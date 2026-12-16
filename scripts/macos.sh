@@ -127,6 +127,11 @@
 #                                      Resources/AppIcon.icns (made from assets/icon.png) and
 #                                      Resources/assets/ (a copy of the app's assets/); ad-hoc
 #                                      signed; then `bundle-check`
+#                                      URL_SCHEME=NAME adds the URL type of `NAME://` links (CFBundleURLTypes, RT13)
+#   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
+#   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
+#   scripts/macos.sh deeplink          the unit test of the scheme URL mapping (Deeplink.swift, on
+#                                      tests/deeplink/cases.tsv; swiftc)
 #   scripts/macos.sh bundle-check APP  a file check of that bundle, no launch: the executable, the
 #                                      plist (plutil -lint, the keys), the icon (a valid icns) and
 #                                      every file of the app's assets/ in Resources/assets/
@@ -996,6 +1001,52 @@ bundle_name() { # app
 	printf '%s%s' "$(printf '%s' "${name:0:1}" | tr '[:lower:]' '[:upper:]')" "${name:1}"
 }
 
+# The Info.plist of NAME.app, on standard output; SCHEME (RT13, `boink build --url-scheme=SCHEME`,
+# `URL_SCHEME=SCHEME scripts/macos.sh bundle APP`) adds CFBundleURLTypes: the app opens `SCHEME://...`
+# links (`application(_:open:)`, App.swift). The entry is the one zig/boink/src/urlscheme.zig writes.
+info_plist() { # NAME [SCHEME]
+	local name=$1 scheme=${2:-}
+	cat << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key><string>$name</string>
+	<key>CFBundleIdentifier</key><string>dev.boink.$name</string>
+	<key>CFBundleName</key><string>$name</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+EOF
+	if [ -n "$scheme" ]; then
+		printf '\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n'
+		printf '\t\t\t<key>CFBundleURLName</key><string>dev.boink.%s</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n' "$name"
+		printf '\t\t\t<array><string>%s</string></array>\n\t\t</dict>\n\t</array>\n' "$scheme"
+	fi
+	printf '</dict>\n</plist>\n'
+}
+
+# The goldens of info_plist (tests/macos/info/): the plain plist and the one with a URL scheme.
+# A file check, no Mac needed (the macos-artifacts step).
+info_plist_check() {
+	local d=tests/macos/info bad=0
+	info_plist Notes | cmp -s - "$d/Notes.plist" || { echo "macos: FAIL info-plist: Notes differs from $d/Notes.plist"; bad=1; }
+	info_plist Notes notes | cmp -s - "$d/Notes-url.plist" || { echo "macos: FAIL info-plist: Notes with a URL scheme differs from $d/Notes-url.plist"; bad=1; }
+	grep -q CFBundleURLTypes "$d/Notes.plist" && { echo "macos: FAIL info-plist: the plain plist has URL types"; bad=1; }
+	[ $bad -eq 0 ] || return 1
+	echo "macos: info-plist: pass (the plain plist and the one with URL types, tests/macos/info)"
+}
+
+# The unit test of the scheme URL mapping (RT13): Deeplink.swift on tests/deeplink/cases.tsv.
+deeplink_test() {
+	local exe=$OUT/deeplink-test
+	swiftc -O -o "$exe" "$ROOT/$PF/host/Deeplink.swift" "$ROOT/$PF/host/deeplink-test/main.swift"
+	"$exe" "$ROOT/tests/deeplink/cases.tsv"
+}
+
 # NAME.app of a built app: the program, Info.plist, the icon and the assets.
 bundle() { # app
 	local app=$1 exe=$ROOT/$OUT/$1 name dir src=examples/macos/$1/assets iconset size
@@ -1016,23 +1067,7 @@ bundle() { # app
 		sips -z $((size * 2)) $((size * 2)) "$src/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
 	done
 	iconutil -c icns "$iconset" -o "$dir/Contents/Resources/AppIcon.icns"
-	cat > "$dir/Contents/Info.plist" << EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleExecutable</key><string>$name</string>
-	<key>CFBundleIdentifier</key><string>dev.boink.$name</string>
-	<key>CFBundleName</key><string>$name</string>
-	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.0</string>
-	<key>CFBundleVersion</key><string>1</string>
-	<key>LSMinimumSystemVersion</key><string>15.0</string>
-	<key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-EOF
+	info_plist "$name" "${URL_SCHEME:-}" > "$dir/Contents/Info.plist"
 	codesign --force --sign - "$dir"
 	echo "macos: $dir"
 	bundle_log "$dir"
@@ -1112,6 +1147,9 @@ window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
+info-plist) [ $# -ge 2 ] && [ $# -le 3 ] || { echo "usage: scripts/macos.sh info-plist NAME [SCHEME]" >&2; exit 2; }; info_plist "$2" "${3:-}" ;;
+info-plist-check) info_plist_check ;;
+deeplink) deeplink_test ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;
 build) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh build APP" >&2; exit 2; }; build "$2" ;;

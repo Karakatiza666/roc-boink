@@ -1,0 +1,38 @@
+# Scheme URL mapping vectors (RT13), read by platforms/blitz/host/src/deeplink.rs and
+# platforms/macos/host/test/Deeplink.swift's unit test: INPUT<TAB>RESULT. RESULT is the route,
+# or `-` for a URL that is dropped. `\n` in an input is a newline. The authority is the first
+# segment; a user, a port or an address in it, a space, a control character, a backslash or a
+# replacement character (invalid UTF-8) anywhere, and a URL that is no `SCHEME://...` are dropped.
+notes://posts/3?x#y	/posts/3?x#y
+notes://posts	/posts
+notes://posts/	/posts/
+notes://posts?q=1	/posts?q=1
+notes://posts#top	/posts#top
+notes://posts/3?x#y#z	/posts/3?x#y#z
+notes://	/
+notes:///about	/about
+notes://?x=1	/?x=1
+notes://#f	/#f
+Notes://Posts/3	/Posts/3
+my-app+v2.x://a/b	/a/b
+notes://posts/%0A	/posts/%0A
+notes://p%41/x	/p%41/x
+notes://posts/../x	/posts/../x
+notes://posts//x	/posts//x
+notes://user@posts/3	-
+notes://user:pw@posts/3	-
+notes://posts:8080/3	-
+notes://[::1]/x	-
+notes://posts/a b	-
+notes://posts/a\nb	-
+notes://posts/a	b	-
+notes://posts/�	-
+notes://posts\x	-
+notes://posts/\x	-
+/posts/3	-
+notes:posts	-
+notes:/posts	-
+1notes://x	-
+://x	-
+no_te://x	-
+	-

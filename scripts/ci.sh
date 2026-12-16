@@ -69,6 +69,8 @@
 #                      are failures; an unselected skipped job is not), and the summary job's needs
 #                      and scripts/macos-overlay-check.sh --self-test and --source: no geometry type
 #                      (CGFloat, NSPoint, NSRect, ...) in a Swift collection of the host (handover 1.6)
+#                      and scripts/macos.sh info-plist-check: the goldens of the bundle's Info.plist, plain and
+#                      with a URL scheme (RT13, tests/macos/info)
 #   macos-engine       zig build macos-engine-test (the macOS engine adapter, TEMPLATE_TARGETS T13:
 #                      the T4 replay on the adapter, C2, C5, timers; the aarch64-macos
 #                      libboink_engine.a and its undefined symbols)
@@ -161,7 +163,9 @@
 #                      plugin platform and API bundles of scripts/release-plugin.sh from a
 #                      local server, fetched by the kind of manifest.json, then roc build and
 #                      boink check of a plugin_tpl copy on their URLs, and fetch_all skips a
-#                      tool row)
+#                      tool row), and the test of `boink build --url-scheme` (RT13,
+#                      tests/release/url_scheme_test.sh: the .desktop, the PowerShell script and the
+#                      plist entry against the goldens of tests/release/url_scheme/, with a fake roc)
 #   release-tools      boink for the four targets of the boink archives (scripts/release-tools.sh
 #                      build-one, one job each, cold 64 to 152 s, at most 1.4 GiB) and their
 #                      test (tests/release/tools_test.sh: the archives and their checks, then
@@ -858,7 +862,7 @@ capped boink-lsp-1 "${Z[@]}" boink-lsp-test-1
 capped boink-lsp-2 "${Z[@]}" boink-lsp-test-2
 capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 capped macos-upstream scripts/macos-upstream-check.sh
-capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source'
+capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check'
 capped macos-engine "${Z[@]}" macos-engine-test
 capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
 capped macos-linux-spec "${Z[@]}" macos-linux-spec
@@ -998,7 +1002,7 @@ else
 	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
-capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
+capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/url_scheme_test.sh" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
 capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \
 	"bash scripts/release-tools.sh build-one x86_64-windows" "bash scripts/release-tools.sh build-one aarch64-macos" \
 	"bash tests/release/tools_test.sh" "bash tests/release/path_scan_test.sh"

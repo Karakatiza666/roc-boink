@@ -358,6 +358,10 @@ docs/TEMPLATES_DESIGN.md) are built with \`bin/boink-build APP.roc [roc build op
 a template app adds \`ops\` (the op list with the templates' read and write sets, so an update
 calls only the holes that read what it wrote), and \`keep\` saves the model over a rebuild in
 dev mode (\`examples/blitz/todos.roc\`). The platform reads only the fields the app gives.
+\`bin/boink-build APP.roc --url-scheme=NAME\` also writes the file that registers \`NAME://\` links
+for the app next to its executable (\`APP.desktop\` on Linux; \`APP-url-scheme.ps1\` with a Windows
+\`--target\`); a link starts the app with \`--route=NAME://...\`, and a second launch hands it to the
+running one.
 \`BOINK_DEV=1 bin/boink-build ...\` makes the dev build: \`dev: {}\` (and a \`keep\` when the app
 gives none) goes into the \`App.{ ... }\` of boink's copy of the app, which links the host's dev
 mode (a kept model, the error overlay, new markup from a \`dev-specs\` file with no build). A
@@ -553,6 +557,15 @@ smoke() {
 		c=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/todomvc_tpl-$f.trace")
 		if [ $f = ops ]; then calls_ops=$c; else calls_view=$c; fi
 	done
+	# RT13: --url-scheme makes the Linux registration next to the executable.
+	local udir=$tdir uexe=$tdir/app-url
+	if (cd "$udir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink-build" app.roc --url-scheme=boinkdemo --output="$uexe" > "$dir/todomvc_tpl-url.build" 2>&1) && [ -x "$uexe" ] \
+		&& grep -qx 'MimeType=x-scheme-handler/boinkdemo;' "$uexe.desktop" && grep -qxF "Exec=$uexe --route=%u" "$uexe.desktop"; then
+		echo "[release-smoke] bin/boink-build app.roc --url-scheme=boinkdemo: app-url.desktop (x-scheme-handler/boinkdemo)"
+	else
+		bad "bin/boink-build todomvc_tpl --url-scheme=boinkdemo (no app-url.desktop with the handler)"
+		tail -15 "$dir/todomvc_tpl-url.build"
+	fi
 	if [ -n "$calls_ops" ] && [ -n "$calls_view" ]; then
 		if [ "$calls_ops" -lt "$calls_view" ]; then
 			echo "[release-smoke] todomvc_tpl: the sets script passes with and without ops (and their allocation limits); hole calls $calls_ops with ops, $calls_view without"

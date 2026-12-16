@@ -12,6 +12,8 @@
 # writes `dev: {}` (and a generated `keep` when the app gives none) into the `App.{ ... }` of
 # its copy, so the executable has the host's dev mode (docs/DEV-MODEL-KEEP.md). A production
 # build has neither.
+# `--url-scheme=NAME` also writes the file that registers `NAME://` links for the app (a Linux
+# .desktop, a Windows PowerShell script, a macOS Info.plist entry); docs/RECIPES.md, "Deep links".
 # The binary goes next to the app (APP_DIR/NAME) unless an --output= option is given.
 # Needs roc on PATH (or ROC=path) and nothing else: only shell builtins are used here.
 set -eu
@@ -37,6 +39,11 @@ boink=
 for f in "$dir"/*.boink; do
 	[ -e "$f" ] && boink=1
 	break
+done
+# --url-scheme=NAME (RT13) is boink's: it builds with roc, then writes the registration of the
+# scheme next to the executable (NAME.desktop on Linux, NAME-url-scheme.ps1 for Windows targets).
+for a in "$@"; do
+	case $a in --url-scheme=*) boink=1 ;; esac
 done
 if [ -n "$boink" ]; then
 	exec "$sdk/bin/boink" build --roc="$ROC" "$@" "$dir/$name.roc"

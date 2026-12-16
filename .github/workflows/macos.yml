@@ -168,6 +168,10 @@ jobs:
       - name: typecheck
         shell: bash
         run: scripts/macos.sh typecheck 2>&1 | tee typecheck.log
+      # RT13: the scheme URL mapping (Deeplink.swift) on the vectors the Blitz host's test reads.
+      - name: deeplink
+        shell: bash
+        run: scripts/macos.sh deeplink 2>&1 | tee deeplink.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:

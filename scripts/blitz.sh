@@ -1756,7 +1756,42 @@ windows_check() {
 	BOINK_SHARED_GPU=0 timeout 60 "$exe" prefs bare --boink-check --boink-exit-after 1500 > "$log0" 2>&1 || code=$?
 	[ $code -eq 0 ] || { cat "$log0"; echo "blitz: FAIL windows with BOINK_SHARED_GPU=0 (exit $code)"; return 1; }
 	grep -qF 'gpu: 3 devices, 3 vello renderers for 3 windows (BOINK_SHARED_GPU=0)' "$log0" || { echo "blitz: FAIL windows: BOINK_SHARED_GPU=0 did not make one device per window: $(grep -o 'gpu: .*' "$log0" || echo 'no gpu line')"; return 1; }
+	deeplink_check "$exe" || return 1
 	echo "blitz: windows ok (three OS windows with their titles and sizes; $(grep -o 'gpu: [0-9]* devices' "$log") for three windows, $(grep -o '[0-9]* devices' "$log0") with BOINK_SHARED_GPU=0)"
+}
+
+# RT13: one instance. The app runs with an instance directory of its own (BOINK_INSTANCE_DIR, under
+# .tmp: never /tmp, and not XDG_RUNTIME_DIR, which the Wayland socket lives in); a second process
+# started with `--route=myapp://posts/3` hands the URL to the first and exits 0 with no window of
+# its own; the first maps it to /posts/3 and pushes it. A second URL with a user in its authority is
+# dropped by the first, with a log line.
+deeplink_check() { # EXE
+	local exe=$1 run=$OUT/deeplink-run log=$OUT/deeplink.log log2=$OUT/deeplink-second.log log3=$OUT/deeplink-bad.log code=0 pid i want sock
+	sock=$run/boink-$(basename "$exe").sock
+	rm -rf "$run"
+	mkdir -p "$run"
+	chmod 700 "$run"
+	BOINK_INSTANCE_DIR=$run timeout 60 "$exe" --boink-check --boink-exit-after 9000 > "$log" 2>&1 &
+	pid=$!
+	for i in $(seq 1 100); do
+		[ -S "$sock" ] && break
+		sleep 0.1
+	done
+	[ -S "$sock" ] || { kill "$pid" 2> /dev/null || true; cat "$log"; echo "blitz: FAIL deeplink: the first instance made no socket in $run"; return 1; }
+	BOINK_INSTANCE_DIR=$run timeout 20 "$exe" --route=myapp://posts/3 > "$log2" 2>&1 || code=$?
+	[ $code -eq 0 ] || { kill "$pid" 2> /dev/null || true; cat "$log2"; echo "blitz: FAIL deeplink: the second launch exited $code (want 0: the first took the URL)"; return 1; }
+	! grep -q 'opened' "$log2" || { kill "$pid" 2> /dev/null || true; cat "$log2"; echo "blitz: FAIL deeplink: the second launch opened a window"; return 1; }
+	BOINK_INSTANCE_DIR=$run timeout 20 "$exe" --route=myapp://user@evil/x > "$log3" 2>&1 || code=$?
+	for i in $(seq 1 100); do
+		grep -q 'deep link dropped' "$log" && grep -q 'deep link: myapp://posts/3 -> /posts/3' "$log" && break
+		sleep 0.1
+	done
+	for want in 'deep link: myapp://posts/3 -> /posts/3' 'deep link dropped (a user, a port or an address in the authority): myapp://user@evil/x'; do
+		grep -qF "$want" "$log" || { kill "$pid" 2> /dev/null || true; cat "$log"; echo "blitz: FAIL deeplink: the first instance has no line with: $want"; return 1; }
+	done
+	wait "$pid" || { cat "$log"; echo "blitz: FAIL deeplink: the first instance did not end well"; return 1; }
+	[ ! -e "$sock" ] || { echo "blitz: FAIL deeplink: the socket is left after the first instance ended"; return 1; }
+	echo "blitz: deeplink ok (a second launch with myapp://posts/3 ended 0 with no window; the first got /posts/3; a URL with a user was dropped; the socket went with the first)"
 }
 
 # Milestone M6: the AT-SPI check (tests/blitz/a11y/run.sh) on eight apps. On macOS (M7)

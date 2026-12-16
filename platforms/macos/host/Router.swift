@@ -33,6 +33,20 @@ extension Host {
         drain()
     }
 
+    /// A deep link while the app runs (RT13, `application(_:open:)`): the route is a push of the
+    /// host's own, as the spec step `navigate` makes it, and the window comes forward.
+    func deepLink(_ route: String) {
+        if halted { return }
+        let url = Array(route.utf8)
+        turn(.event) {
+            url.withUnsafeBufferPointer { boink_engine_nav_push($0.baseAddress, $0.count) }
+            return 1
+        }
+        drain()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     /// A two-finger swipe goes Back or Forward, as in Safari: `deltaX` is positive for Back.
     func listenForSwipes() {
         swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .swipe) { [weak self] event in

@@ -24,6 +24,18 @@ final class HostWindow: NSWindow {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var host: Host?
+    /// The route of a URL scheme link that came before the engine started (RT13: a launch by
+    /// the link; AppKit may call `application(_:open:)` before `applicationDidFinishLaunching`).
+    var launchRoute: String?
+
+    /// A link of the app's URL scheme (`CFBundleURLTypes`): at the start it is the route the app
+    /// opens at, while it runs a push of the host's own. macOS keeps one instance itself.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let route = Deeplink.route(url.absoluteString) else { continue }
+            if let host { host.deepLink(route) } else { launchRoute = route }
+        }
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let window = HostWindow(
@@ -57,8 +69,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         loadStorage()
         var args = Array(CommandLine.arguments.dropFirst())
         var flags = args.joined(separator: " ")
-        if let at = args.firstIndex(where: { $0.hasPrefix("--route=/") }) {
-            let route = String(args.remove(at: at).dropFirst("--route=".count))
+        // A scheme URL (`--route=NAME://...`, or the link that launched the app) is mapped to its
+        // route (Deeplink.swift, RT13); a path is the route as it is.
+        var route: String? = launchRoute
+        if let at = args.firstIndex(where: { $0.hasPrefix("--route=/") || ($0.hasPrefix("--route=") && $0.contains("://")) }) {
+            let value = String(args.remove(at: at).dropFirst("--route=".count))
+            route = value.hasPrefix("/") ? value : (Deeplink.route(value) ?? route)
+        }
+        if let route {
             flags = "\(route)\n0\n" + args.joined(separator: " ")
         }
         host.start(flags: flags, check: driven)

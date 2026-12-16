@@ -24,6 +24,7 @@
 //!   boink dev [dev options] [build options] app.roc   build and reload on the web or Blitz host (dev.zig, 12.1)
 
 const std = @import("std");
+const builtin = @import("builtin");
 const build_info = @import("build_info");
 const Io = std.Io;
 const gen = @import("gen.zig");
@@ -43,6 +44,7 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const sitem = @import("site.zig");
 const hostsm = @import("hosts.zig");
+const urlschemem = @import("urlscheme.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -856,7 +858,101 @@ fn writeKeepStatus(ctx: *Ctx, kp: *const KeepPlan) !void {
 /// `boink build` of a web app with no `--output`: roc builds the wasm into the app's `.boink/`
 /// and the site is written after it (site.zig; the `web` of `Build.roc` says where). With
 /// `--output` roc's own output is the one output, as before.
-fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
+fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
+    // `--url-scheme=NAME` (RT13) is boink's: roc never sees it; the registration file follows
+    // a build that made the executable.
+    var scheme: ?[]const u8 = null;
+    var kept: std.ArrayList([:0]const u8) = .empty;
+    for (all_args) |x| {
+        if (std.mem.startsWith(u8, x, "--url-scheme=")) {
+            scheme = x["--url-scheme=".len..];
+        } else try kept.append(ctx.a, x);
+    }
+    const args = kept.items;
+    const url_scheme = scheme orelse return rocCmdBuild(ctx, sub, args);
+    if (!std.mem.eql(u8, sub, "build")) {
+        try ctx.err.print(ctx.a, "boink: --url-scheme is an option of boink build (the registration of the app's executable)\n", .{});
+        return 2;
+    }
+    if (urlschemem.nameError(url_scheme)) |why| {
+        try ctx.err.print(ctx.a, "boink: --url-scheme={s}: {s}\n", .{ url_scheme, why });
+        return 2;
+    }
+    const app_path = appArg(args) orelse "main.roc";
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app_path, ctx.a, .limited(64 << 20)) catch "";
+    const which = schemam.forApp(app_src);
+    if (which == &schemam.html) {
+        try ctx.err.print(ctx.a, "boink: --url-scheme: a web app has URLs of its own; a URL scheme is for a desktop app (Blitz or macOS)\n", .{});
+        return 2;
+    }
+    if (which != &schemam.blitz and which != &schemam.macos) {
+        try ctx.err.print(ctx.a, "boink: --url-scheme: the {s} platform has no URL schemes (Blitz and macOS apps do)\n", .{which.name});
+        return 2;
+    }
+    // The executable's place is certain when boink names it.
+    const out = outputArg(args);
+    var run_args: std.ArrayList([:0]const u8) = .empty;
+    try run_args.appendSlice(ctx.a, args);
+    const exe_path: []const u8 = out orelse blk: {
+        const dir = std.fs.path.dirname(app_path) orelse ".";
+        const p = try std.fs.path.join(ctx.a, &.{ dir, std.fs.path.stem(app_path) });
+        try run_args.append(ctx.a, try std.fmt.allocPrintSentinel(ctx.a, "--output={s}", .{p}, 0));
+        break :blk p;
+    };
+    const code = try rocCmdBuild(ctx, sub, run_args.items);
+    if (code != 0 and code != 2) return code;
+    return writeUrlScheme(ctx, code, args, app_path, exe_path, url_scheme, which == &schemam.macos);
+}
+
+/// The path of roc's `--output=PATH`, `--output PATH` or `-o PATH`, if the arguments give one.
+fn outputArg(args: []const [:0]const u8) ?[]const u8 {
+    var k: usize = 0;
+    while (k < args.len) : (k += 1) {
+        const x: []const u8 = args[k];
+        if (std.mem.startsWith(u8, x, "--output=")) return x["--output=".len..];
+        if ((std.mem.eql(u8, x, "--output") or std.mem.eql(u8, x, "-o")) and k + 1 < args.len) return args[k + 1];
+    }
+    return null;
+}
+
+/// The registration file of `--url-scheme` next to the executable `exe_path` (RT13,
+/// urlscheme.zig): the kind from the build's `--target=` (the system boink runs on without
+/// one). `code`: roc's exit, which this returns.
+fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []const u8, exe_path: []const u8, scheme: []const u8, macos_app: bool) !u8 {
+    var target: []const u8 = "";
+    for (args) |x| if (std.mem.startsWith(u8, x, "--target=")) {
+        target = x["--target=".len..];
+    };
+    const kind: urlschemem.Kind = if (macos_app or std.mem.indexOf(u8, target, "mac") != null or (target.len == 0 and builtin.os.tag == .macos))
+        .plist
+    else if (std.mem.indexOf(u8, target, "mingw") != null or std.mem.indexOf(u8, target, "win") != null or (target.len == 0 and builtin.os.tag == .windows))
+        .powershell
+    else
+        .desktop;
+    const cwd = Io.Dir.cwd();
+    const abs_dir = blk: {
+        const here = try std.process.currentPathAlloc(ctx.io, ctx.a);
+        break :blk try std.fs.path.resolve(ctx.a, &.{ here, std.fs.path.dirname(exe_path) orelse "." });
+    };
+    var exe_name = std.fs.path.basename(exe_path);
+    if (kind == .powershell and !std.mem.endsWith(u8, exe_name, ".exe")) {
+        const with = try std.fmt.allocPrint(ctx.a, "{s}.exe", .{exe_name});
+        if (cwd.statFile(ctx.io, try std.fs.path.join(ctx.a, &.{ abs_dir, with }), .{})) |_| exe_name = with else |_| {}
+    }
+    const stem = std.fs.path.stem(exe_name);
+    const name = std.fs.path.stem(app_path);
+    const text = switch (kind) {
+        .desktop => try urlschemem.desktop(ctx.a, name, try std.fs.path.join(ctx.a, &.{ abs_dir, exe_name }), scheme),
+        .powershell => try urlschemem.powershell(ctx.a, exe_name, scheme),
+        .plist => try urlschemem.plist(ctx.a, try std.fmt.allocPrint(ctx.a, "dev.boink.{s}", .{name}), scheme),
+    };
+    const file = try std.fs.path.join(ctx.a, &.{ abs_dir, try urlschemem.fileName(ctx.a, kind, stem) });
+    try cwd.writeFile(ctx.io, .{ .sub_path = file, .data = text });
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: the registration of {s}:// is {s} (RECIPES, Deep links)\n", .{ scheme, file }));
+    return code;
+}
+
+fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse return rocCmdRun(ctx, sub, args);
     const code = try rocCmdRun(ctx, sub, plan.args);
@@ -2752,6 +2848,7 @@ test {
     _ = @import("stage.zig");
     _ = @import("site.zig");
     _ = @import("hosts.zig");
+    _ = @import("urlscheme.zig");
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

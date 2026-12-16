@@ -758,6 +758,17 @@ impl App {
         if crate::quit::take() {
             self.close_requested(el, 0);
         }
+        // RT13: the URLs that second launches forwarded: the app hears a `push` of the route, and the
+        // window comes forward (the system may keep it behind: Wayland has no raise of its own).
+        for raw in crate::deeplink::take() {
+            if crate::deeplink::receive(&raw, ui::scroll_y()).is_some() {
+                self.push(0, vec![Pending::Nav]);
+            }
+            if let Some(w) = self.wins.get(&0) {
+                w.window.set_minimized(false);
+                w.window.focus_window();
+            }
+        }
         // EV3: the held moves and wheel turns of this pass, the long presses that are due.
         self.flush_held();
         for (k, p) in ui::long_presses(Instant::now()) {
@@ -1244,9 +1255,12 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     let proxy3 = proxy.clone();
     let proxy4 = proxy.clone();
     let proxy5 = proxy.clone();
+    let proxy6 = proxy.clone();
     scheme::set_wake(Arc::new(move || proxy5.wake_up()));
     crate::quit::install(Arc::new(move || proxy3.wake_up()));
     crate::dev::watch(Arc::new(move || proxy4.wake_up()));
+    // RT13: a second launch with a scheme URL hands it to this instance (`deeplink.rs`).
+    crate::deeplink::listen(Arc::new(move || proxy6.wake_up()));
     // The system clipboard and file dialogs; prints through the writer thread (R16).
     crate::hostio::desktop::use_system_clipboard();
     tasks::enable_real_as(Waker::Func(Arc::new(move || proxy.wake_up())), true, true);
@@ -1282,6 +1296,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         return 1;
     }
     crate::dev::stop();
+    crate::deeplink::stop();
     let mut status = *code.lock().unwrap_or_else(|e| e.into_inner());
     // The app's last state: tasks end, the engine frees everything (R17).
     if !tasks::shutdown() {

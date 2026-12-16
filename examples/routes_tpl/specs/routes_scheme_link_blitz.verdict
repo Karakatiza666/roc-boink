@@ -1,0 +1,6 @@
+test "routes on Blitz: a link of the URL scheme opens the page"
+ok 1 expect-text css "#docs-lang" "Docs in fr"
+ok 2 expect-document-title "Docs"
+ok 3 expect-current-location "/routes_tpl/fr/docs"
+ok 4 expect-law
+passed 4 of 4

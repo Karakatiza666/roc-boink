@@ -229,6 +229,8 @@ pub fn init(check: bool) {
 
 /// `roc_init` with `flags`, the view, the root block. Ops go to the buffer.
 pub fn start(flags: &str) {
+    // A scheme URL in `--route=` is the route it maps to (RT13).
+    let flags = &crate::deeplink::flags(flags);
     crate::nav::init(flags);
     unsafe { boink_engine_start(flags.as_ptr(), flags.len()) }
 }

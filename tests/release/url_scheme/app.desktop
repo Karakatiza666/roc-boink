@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=app
+Exec=@EXE@ --route=%u
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/notes;

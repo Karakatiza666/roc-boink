@@ -55,6 +55,7 @@ pub mod a11y;
 pub mod anim;
 pub mod blitzview;
 pub mod completion;
+pub mod deeplink;
 pub mod dev;
 pub mod devimpl;
 pub mod engine;
@@ -182,5 +183,13 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
             _ => flags.push(a),
         }
     }
-    window::run(&flags.join("\n"), check, opts)
+    // RT13: a launch with a scheme URL (`--route=NAME://...`, what the registration passes) hands
+    // it to the running instance of the app and ends; with none it is the first instance.
+    let flags = flags.join("\n");
+    if let Some(url) = deeplink::launch_url(&flags) {
+        if deeplink::forward(url) {
+            return 0;
+        }
+    }
+    window::run(&flags, check, opts)
 }

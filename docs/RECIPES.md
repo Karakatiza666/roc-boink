@@ -860,6 +860,28 @@ The pointer events (the [GUIDE](GUIDE.md#events) has the guarantees) are `pointe
 
 The order is the same on every host. In one action (a click, a key, a choice) the `input` handlers of an element run before its `change` handlers, then the `click` handlers on its path. A `\|prevent` on a click handler cancels the toggle. A click that the browser forwards from a `label` to its control reaches the handlers once. A handler whose element an earlier handler of the same action removed does not run.
 
+## Deep links
+
+A desktop app can open `notes://posts/3` links from other programs. Build it with the scheme:
+
+```sh
+bin/boink-build app.roc --url-scheme=notes      # or: boink build --url-scheme=notes app.roc
+```
+
+Next to the executable that makes one file, which registers the scheme with the system:
+
+| App | File | What to do with it |
+|---|---|---|
+| Blitz on Linux | `app.desktop` (`MimeType=x-scheme-handler/notes;`, `Exec=/path/app --route=%u`) | the installer copies it to `~/.local/share/applications/` (or `/usr/share/applications/`) and runs `update-desktop-database`; edit `Exec` when the program is installed somewhere else |
+| Blitz on Windows (`--target=x64mingw`) | `app-url-scheme.ps1` | run it next to `app.exe` from the installer: it writes `HKCU\Software\Classes\notes` for the current user (no administrator rights); `-Remove` takes it away |
+| macOS | `URL_SCHEME=notes scripts/macos.sh bundle APP` adds `CFBundleURLTypes` to the bundle's `Info.plist`; `boink build --url-scheme` writes `app-url-types.plist`, the same entry, for your own bundle step | AppKit hands the link to `application(_:open:)`, at the launch and while the app runs |
+
+Boink registers nothing by itself: the files are made at build time, and the installer decides. Web apps have URLs of their own and DVUI has no bundle step, so both refuse `--url-scheme`.
+
+The link is the route, with the authority as the first segment: `notes://posts/3?tab=2#top` is `/posts/3?tab=2#top`. It goes through `Route.parse` like any URL, so an unknown one is the not-found page and a guarded one is redirected. A deep link is untrusted input (any web page can open one), so a link with a user or a port in the authority, a space, a control character, a backslash or invalid UTF-8, or one over 2 KB, is dropped with a log line and never reaches `Router.load!`.
+
+The first launch starts at the route (`--route=notes://posts/3` is the same as `--route=/posts/3`). While the app runs, a link goes to the running instance: on Linux and Windows the second process hands its URL to the first, over a socket in `$XDG_RUNTIME_DIR` (a named pipe on Windows) named after the executable, and exits 0; the first raises its window and the app hears a `push` on `boink.nav`, as for a link inside the app. macOS keeps one instance itself. Name the executables of two apps apart: they share an instance otherwise.
+
 ## Hosting
 
 For the servers of recipes 2 and 3.
