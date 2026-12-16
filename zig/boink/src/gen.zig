@@ -10317,8 +10317,8 @@ pub const Gen = struct {
         try o.ln(a, 0, "# part of its value or of its error. A canceled task settles nothing.");
         // A component's module names no root model (AW6.3): no annotation; the use types it.
         if (!g.component) try o.ln(a, 0, try g.print("boink_start : ({s}, List(U64), U64 -> (Io({{}}) => Try(v, [Canceled, ..e]))), (v -> View({s})), ([Canceled, ..e] -> View({s})) -> ({s}, List(U64), U64, Str, Ctx({s}), (View({s}) => {{}}) => {{}})", .{ M, M, M, M, M, M }));
-        try o.ln(a, 0, "boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {");
-        try o.ln(a, 1, "boink_task! = boink_t(boink_m, boink_env, boink_d)");
+        try o.ln(a, 0, "boink_start = |boink_job, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {");
+        try o.ln(a, 1, "boink_task! = boink_job(boink_m, boink_env, boink_d)");
         try o.ln(a, 1, "boink_ctx.run!(");
         try o.ln(a, 2, "|boink_io|");
         try o.ln(a, 3, "match boink_task!(Io.effects(boink_io)) {");
@@ -10702,12 +10702,12 @@ pub const Gen = struct {
                 try o.ln(a, 0, "# The check note of a form (FM14, in the view only): its issues that no key of a bind leads to,");
                 try o.ln(a, 0, "# one line each. A key has `*` for the key of a row; a path above a key or under it is covered.");
                 try o.ln(a, 0, "boink_orphans : Form(i, c), Str, List(Str) -> Str where [i.check : i -> Form.Report(_o, c)]");
-                try o.ln(a, 0, "boink_orphans = |boink_f, boink_name, boink_keys| {");
+                try o.ln(a, 0, "boink_orphans = |boink_f, boink_name, boink_pats| {");
                 try o.ln(a, 1, "boink_own = match boink_f.draft.check().output {");
                 try o.ln(a, 2, "Ok(_) => []");
                 try o.ln(a, 2, "Err(boink_is) => boink_is");
                 try o.ln(a, 1, "}");
-                try o.ln(a, 1, "boink_lines = boink_own.concat(boink_f.found).map(|boink_x| boink_x.path).keep_if(|boink_p| !boink_keys.any(|boink_k| boink_near(boink_p, boink_k))).map(|boink_p| \"boink: ${boink_name} has an issue at \\\"${boink_p}\\\" and no field there\")");
+                try o.ln(a, 1, "boink_lines = boink_own.concat(boink_f.found).map(|boink_x| boink_x.path).keep_if(|boink_p| !boink_pats.any(|boink_pat| boink_near(boink_p, boink_pat))).map(|boink_p| \"boink: ${boink_name} has an issue at \\\"${boink_p}\\\" and no field there\")");
                 try o.ln(a, 1, "Str.join_with(boink_lines, \"\\n\")");
                 try o.ln(a, 0, "}");
                 try o.ln(a, 0, "");
@@ -10727,7 +10727,7 @@ pub const Gen = struct {
                 try o.ln(a, 0, "boink_range : List(a), List(U64), U64 -> List(a)");
                 try o.ln(a, 0, "boink_range = |boink_xs, boink_env, boink_at|");
                 try o.ln(a, 1, "match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {");
-                try o.ln(a, 2, "(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })");
+                try o.ln(a, 2, "(Ok(boink_from), Ok(boink_count)) => boink_xs.sublist({ start: boink_from, len: boink_count })");
                 try o.ln(a, 2, "_ => boink_xs");
                 try o.ln(a, 1, "}");
                 first = false;
@@ -14674,7 +14674,7 @@ test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, 
         "boink_task_0 = |boink_m, _boink_env, _boink_d| {",
         "boink_task_1 = |_boink_m, _boink_env, _boink_d| |io| load!(\"x\", io)",
         // The start binds the task at the start, from the call (AW9.2).
-        "boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {\n\tboink_task! = boink_t(boink_m, boink_env, boink_d)\n\tboink_ctx.run!(\n\t\t|boink_io|\n\t\t\tmatch boink_task!(Io.effects(boink_io)) {",
+        "boink_start = |boink_job, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {\n\tboink_task! = boink_job(boink_m, boink_env, boink_d)\n\tboink_ctx.run!(\n\t\t|boink_io|\n\t\t\tmatch boink_task!(Io.effects(boink_io)) {",
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, boink_part_1)",
         "boink_await_1 = boink_start(boink_task_1, boink_part_2, |_| View.text(\"\"))",
         "boink_texts_p0 = |boink_i, boink_v0, boink_m, _boink_env, _boink_d|",

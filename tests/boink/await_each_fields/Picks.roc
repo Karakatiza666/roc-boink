@@ -54,7 +54,7 @@ boink_join = |boink_parts| Str.join_with(boink_parts.keep_if(|boink_p| !boink_p.
 boink_range : List(a), List(U64), U64 -> List(a)
 boink_range = |boink_xs, boink_env, boink_at|
 	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
-		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
+		(Ok(boink_from), Ok(boink_count)) => boink_xs.sublist({ start: boink_from, len: boink_count })
 		_ => boink_xs
 	}
 
@@ -79,8 +79,8 @@ boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 # around the await), runs with `Io.effects` (it writes nothing), and its end settles the
 # part of its value or of its error. A canceled task settles nothing.
 boink_start : (Model, List(U64), U64 -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {})
-boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {
-	boink_task! = boink_t(boink_m, boink_env, boink_d)
+boink_start = |boink_job, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {
+	boink_task! = boink_job(boink_m, boink_env, boink_d)
 	boink_ctx.run!(
 		|boink_io|
 			match boink_task!(Io.effects(boink_io)) {

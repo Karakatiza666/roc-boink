@@ -94,12 +94,12 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 # The check note of a form (FM14, in the view only): its issues that no key of a bind leads to,
 # one line each. A key has `*` for the key of a row; a path above a key or under it is covered.
 boink_orphans : Form(i, c), Str, List(Str) -> Str where [i.check : i -> Form.Report(_o, c)]
-boink_orphans = |boink_f, boink_name, boink_keys| {
+boink_orphans = |boink_f, boink_name, boink_pats| {
 	boink_own = match boink_f.draft.check().output {
 		Ok(_) => []
 		Err(boink_is) => boink_is
 	}
-	boink_lines = boink_own.concat(boink_f.found).map(|boink_x| boink_x.path).keep_if(|boink_p| !boink_keys.any(|boink_k| boink_near(boink_p, boink_k))).map(|boink_p| "boink: ${boink_name} has an issue at \"${boink_p}\" and no field there")
+	boink_lines = boink_own.concat(boink_f.found).map(|boink_x| boink_x.path).keep_if(|boink_p| !boink_pats.any(|boink_pat| boink_near(boink_p, boink_pat))).map(|boink_p| "boink: ${boink_name} has an issue at \"${boink_p}\" and no field there")
 	Str.join_with(boink_lines, "\n")
 }
 
@@ -116,7 +116,7 @@ boink_near = |boink_path, boink_key| {
 boink_range : List(a), List(U64), U64 -> List(a)
 boink_range = |boink_xs, boink_env, boink_at|
 	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
-		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
+		(Ok(boink_from), Ok(boink_count)) => boink_xs.sublist({ start: boink_from, len: boink_count })
 		_ => boink_xs
 	}
 

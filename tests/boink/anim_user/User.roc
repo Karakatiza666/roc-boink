@@ -54,7 +54,7 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 boink_range : List(a), List(U64), U64 -> List(a)
 boink_range = |boink_xs, boink_env, boink_at|
 	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
-		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
+		(Ok(boink_from), Ok(boink_count)) => boink_xs.sublist({ start: boink_from, len: boink_count })
 		_ => boink_xs
 	}
 
