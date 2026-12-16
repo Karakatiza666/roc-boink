@@ -145,7 +145,7 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
         // Dev mode (`BOINK_DEV_STATE`, dev.rs): the harness and the window only; the other
         // modes keep SIGTERM's default.
         dev::arm();
-        return uiscript::run(path, check);
+        return uiscript::run(path, check, &args[1..]);
     }
     // The headless real runner (M4): `--boink-run` anywhere, or `--run` first (DVUI's
     // spelling). The other arguments go to `init!`.

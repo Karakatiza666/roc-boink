@@ -1638,8 +1638,27 @@ fn describe(bv: &BlitzView, n: NodeId) -> String {
     s
 }
 
-/// Run `path` on the linked app with a Blitz document and no window.
-pub fn run(path: &str, check: bool) -> i32 {
+/// The app's flags under `--boink-ui`: the script's `args` line, then the command line's
+/// other arguments (`args` without the program name) as in the window, so `--route=/x`
+/// starts the app at /x. One flag a line, as `window::run` joins them.
+fn app_flags(script: &str, args: &[String]) -> String {
+    let mut flags: Vec<&str> = if script.is_empty() { Vec::new() } else { script.split('\n').collect() };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--boink-ui" => {
+                it.next();
+            }
+            "--boink-check" => {}
+            _ => flags.push(a),
+        }
+    }
+    flags.join("\n")
+}
+
+/// Run `path` on the linked app with a Blitz document and no window. `args`: the command
+/// line without the program name (`app_flags`).
+pub fn run(path: &str, check: bool, args: &[String]) -> i32 {
     crate::pointer::use_virtual_clock();
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -1649,6 +1668,7 @@ pub fn run(path: &str, check: bool) -> i32 {
         }
     };
     let flags = src.lines().next().and_then(tokenize).filter(|t| t.w.len() == 2 && t.w[0] == "args").map(|t| t.w[1].clone()).unwrap_or_default();
+    let flags = app_flags(&flags, args);
     let mut stdout = std::io::stdout().lock();
     engine::init(check);
     // The virtual animation clock, at 0 (Q8): CSS transitions and animations move only
@@ -1878,7 +1898,7 @@ fn six_digits(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::six_digits;
+    use super::{app_flags, six_digits};
 
     #[test]
     fn six_significant_digits() {
@@ -1886,5 +1906,16 @@ mod tests {
         assert_eq!(six_digits("matrix(1, 0, 0, 1, 0, 9.999999)"), six_digits("matrix(1, 0, 0, 1, 0, 10)"));
         assert_ne!(six_digits("matrix(1, 0, 0, 1, 0, 14.99)"), six_digits("matrix(1, 0, 0, 1, 0, 15)"));
         assert_eq!(six_digits("rgb(0, 0, 255) h1 12.5px"), "rgb(0, 0, 255) h1 12.5px");
+    }
+
+    /// `app --boink-check --boink-ui FILE --route=/x`: the app starts at /x, as in the window,
+    /// with the script's own `args` first (the route needs `nav::route_of`'s line).
+    #[test]
+    fn the_route_reaches_the_app_under_boink_ui() {
+        let args: Vec<String> = ["--boink-check", "--boink-ui", "f.txt", "--route=/x?q=1", "--other"].map(String::from).to_vec();
+        assert_eq!(app_flags("", &args), "--route=/x?q=1\n--other");
+        assert_eq!(app_flags("a b", &args), "a b\n--route=/x?q=1\n--other");
+        assert_eq!(crate::nav::route_of(&app_flags("", &args)), "/x?q=1");
+        assert_eq!(crate::nav::route_of(&app_flags("", &args[..3])), "/");
     }
 }
