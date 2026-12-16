@@ -1003,7 +1003,7 @@ scripted() {
 }
 
 # Milestone M4: the real IO suite. The CLI ports and the sched apps, built into one directory.
-REAL_APPS=(stdio lines tool fsprobe wsprobe storeprobe openprobe)
+REAL_APPS=(stdio lines tool fsprobe wsprobe storeprobe storewatch openprobe)
 REAL_SCHED=(dashboard search uploads checks signup chat ticker)
 real() {
 	local dir=$OUT/real/bin a

@@ -1,0 +1,16 @@
+# ST9: process A of the two-process storage spec (tests/blitz/real/run.sh). A takes the
+# changes the B scripts write to the shared storage file through the `storage` subscription,
+# and not its own: after its own writes (set-a, forget) no removal is reported.
+real
+until 5000 expect text #val "val: v1"
+# B1 (storewatch-b.txt, set-v2) starts here: a value of the same size.
+until 8000 expect text #val "val: v2"
+# Own writes: a set and a removal. Our removal must not come back as "removed".
+click #set-a
+click #forget
+wait 900
+expect text #note "note: "
+# B2 (set-v3) starts here.
+until 8000 expect text #val "val: v3"
+# B3 (forget) starts here: a removal by another process.
+until 8000 expect text #note "note: removed"

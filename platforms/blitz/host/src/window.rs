@@ -786,6 +786,15 @@ impl App {
         self.a11y_events();
         tasks::after_dispatch();
         tasks::real_turn(0);
+        // ST9: the keys another process wrote to the storage file reach every window.
+        for key in crate::store::take_external() {
+            let mut ks: Vec<usize> = self.wins.keys().copied().collect();
+            ks.sort();
+            for k in ks {
+                let p = ui::storage_event(k, &format!("0	{key}"));
+                ui::run(k, p, &mut self.log);
+            }
+        }
         ui::run_after(&mut self.log);
         // The file inputs whose file chooser ended in this turn get their `change`.
         let _ = ui::run_picks(&mut self.log);

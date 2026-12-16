@@ -259,6 +259,15 @@ void boink_engine_work_done(void);
 void boink_engine_storage_put(uint32_t area, const uint8_t *key, size_t key_len, const uint8_t *value,
                               size_t value_len);
 
+/* ST9: the local store as the defaults suite holds it now, whole: for each entry of the
+ * `boink.storage` dictionary a u32 key length, the key, a u32 value length and the value (native
+ * endian). The local area becomes it with no write back. Returns the number of keys whose value
+ * differs from the store (added, changed, removed); boink_engine_storage_changed gives the
+ * index'th of them (byte order; NULL past the end), valid until the next adopt. Another
+ * process's write gives its keys; the process's own writes give 0. Main thread. */
+uint32_t boink_engine_storage_adopt(const uint8_t *blob, size_t len);
+const uint8_t *boink_engine_storage_changed(uint32_t index, size_t *len);
+
 /* A file the user picked (M13: a file button's open panel, a drop on a drop zone): its path,
  * name, media type and size. Gives its handle for the `files` event's payload, or 0 when the
  * engine keeps 64 picked files already (the payload counts it as refused). */

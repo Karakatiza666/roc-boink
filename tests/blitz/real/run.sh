@@ -5,7 +5,7 @@
 # of tests/dvui/net/servers.py, plain and TLS, with the routes of tests/dvui/real/routes.json
 # and ws_routes.json. No external network.
 #
-#   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe storeprobe openprobe
+#   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe storeprobe storewatch openprobe
 #                    (the html ports in tests/blitz/real/apps), links (tests/blitz/links),
 #                    opener (tests/blitz/opener) and dashboard search uploads checks signup chat ticker (tests/blitz/sched/apps)
 #
@@ -27,6 +27,8 @@
 #   the app up (OP3).
 # - storeprobe: local storage in <data dir>/boink-storage.json across two starts, the session
 #   area in memory, a save through the save chooser, a bad file kept as `.bad` (ST1c).
+# - storewatch: two processes of one app on one storage file; the first takes the second's writes
+#   and removal through the `storage` subscription and fires nothing for its own (ST9).
 # - dashboard, search, uploads, checks, signup: task scripts (`--script`, the text DOM) with
 #   `real` and `until`; the driver checks the law after every step and 0 live allocations at
 #   the end. Canceling in flight: the server counts the requests whose client went away; the
@@ -348,6 +350,46 @@ elif store_want write "save saved" "bin kept, flushed yes" "bin 5" 'k v "quoted"
 			fi
 		fi
 	fi
+fi
+
+# Two processes, one storage file (ST9): process A (storewatch-a.txt) takes the changes that the
+# short processes B1 to B3 (storewatch-b.txt) write to <data dir>/boink-storage.json through the
+# `storage` subscription of `View.persist`: a value of the same size (v1 to v2), a value after A's own
+# removal, a removal. A's own writes (a set, a removal) fire nothing: its note stays empty.
+# Every wait is bounded: A's script has a time limit per step and the process 60 s; B's 20 s;
+# a sync waits at most 10 s for a line of A's output.
+WD=$DIR/watch-data
+mkdir -p "$WD/storewatch"
+printf '{"shared":"v1"}' > "$WD/storewatch/boink-storage.json"
+await_ok() { # N: A's output has the line "ok N:" within 10 s
+	i=0
+	while ! grep -q "^ok $1:" "$DIR/watch-a.out" 2>/dev/null; do
+		i=$((i + 1))
+		kill -0 "$A_PID" 2>/dev/null || return 1
+		[ $i -gt 100 ] && return 1
+		sleep 0.1
+	done
+}
+watch_b() { # EXPECT ACTION AFTER-LINE
+	await_ok "$3" || { bad "storewatch: process A did not reach its line $3 (see watch-a.out)"; return 1; }
+	sed -e "s#@EXPECT@#$1#" -e "s#@ACTION@#$2#" "$HERE/storewatch-b.txt" > "$DIR/watch-b-$2.txt"
+	XDG_DATA_HOME="$WD" BOINK_APP_NAME=storewatch timeout 20 "$BIN/storewatch" --script "$DIR/watch-b-$2.txt" > "$DIR/watch-b-$2.out" 2> "$DIR/watch-b-$2.err" || { bad "storewatch: process B ($2) failed"; cat "$DIR/watch-b-$2.out"; return 1; }
+}
+XDG_DATA_HOME="$WD" BOINK_APP_NAME=storewatch timeout 60 "$BIN/storewatch" --script "$HERE/storewatch-a.txt" > "$DIR/watch-a.out" 2> "$DIR/watch-a.err" &
+A_PID=$!
+PIDS="$PIDS $A_PID"
+if watch_b v1 set-v2 5 && watch_b none set-v3 12 && watch_b v3 forget 14; then
+	if wait "$A_PID"; then
+		good "storewatch: a second process's write (same size), a write after our removal and a removal reached the first through the storage subscription; its own set and removal fired nothing ($(tail -1 "$DIR/watch-a.out"))"
+	else
+		bad "storewatch: process A failed"
+		cat "$DIR/watch-a.out"
+		head -20 "$DIR/watch-a.err"
+	fi
+else
+	kill "$A_PID" 2>/dev/null
+	cat "$DIR/watch-a.out"
+	head -20 "$DIR/watch-a.err"
 fi
 
 aborted; a0=$ABORTED

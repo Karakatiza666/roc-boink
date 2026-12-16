@@ -659,7 +659,7 @@ fn addMacosEngine(b: *std.Build) void {
 
     const test_step = b.step("macos-engine-test", "The macOS engine adapter: unit tests, the T4 replay on the adapter (C2, C5), the native library build, the aarch64-macos library's symbol check");
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -2004,6 +2004,8 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         .{ .name = "pureloop", .src = "tests/dvui/apps/pureloop.roc" },
         // ST1b: the local storage file across two starts.
         .{ .name = "storeprobe", .src = "tests/dvui/apps/storeprobe.roc" },
+        // ST9: two processes on one storage file.
+        .{ .name = "storewatch", .src = "tests/dvui/apps/storewatch.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh", roc });
     var last: *std.Build.Step = &host_obj.step;
@@ -2021,7 +2023,7 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         link.addFileArg(if (app.spec) spec_obj.getEmittedBin() else host_obj.getEmittedBin());
         link.addFileArg(app_a);
     }
-    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected" }) |f|
+    for ([_][]const u8{ "run.sh", "storewatch-a.txt", "storewatch-b.txt", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected" }) |f|
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}", .{f})));
     for ([_][]const u8{ "dashboard", "search", "uploads", "checks", "signup", "chat", "ticker" }) |f| {
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}.scm", .{f})));

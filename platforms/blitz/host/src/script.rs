@@ -29,6 +29,7 @@
 
 use crate::engine;
 use crate::roc;
+use crate::router::{self, Pending};
 use crate::tasks;
 use crate::view;
 use std::io::Write;
@@ -178,8 +179,25 @@ impl Run {
         self.after_step();
     }
 
+    /// ST9: the keys another process wrote to the storage file reach the `storage`
+    /// subscriptions of the page. True when one fired.
+    fn deliver_storage(&mut self) -> bool {
+        let mut fired = false;
+        for key in crate::store::take_external() {
+            let mut out = Vec::new();
+            router::fire_storage_subs(&view::v().dom.subs, &mut out, &format!("0\t{key}"));
+            for p in out {
+                if let Pending::Fire { block, sub, data, .. } = p {
+                    fired |= engine::fire(block, sub, &data);
+                }
+            }
+        }
+        fired
+    }
+
     /// The checks after the mount and after every event or task command.
     fn after_step(&mut self) {
+        self.deliver_storage();
         tasks::after_event();
         if let Some(m) = tasks::take_failure() {
             self.fail(&format!("tasks: {m}"));
@@ -267,6 +285,9 @@ impl Run {
                     self.failed = false;
                     self.out.truncate(mark);
                     tasks::run_for(10_000_000);
+                    if self.deliver_storage() {
+                        self.after_step();
+                    }
                 }
             }
             _ => {

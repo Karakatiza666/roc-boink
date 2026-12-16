@@ -24,6 +24,21 @@
 //!   task waits for the flush (`await_flush`), and the answer is 200, 8 (the disk is full or
 //!   over its quota) or 6 (any other failure of the write); it is logged too. The simulation
 //!   (`seed`) and spec mode keep the local area in memory only and answer at once.
+//! - **Other windows and processes (ST9).** The file is the shared state, so a change by
+//!   another process (the same app in another window, or another app of the same name) is
+//!   noticed by a watcher thread that looks at the file's signature (inode, size, mtime:
+//!   a write is a rename, so the inode moves too) every `WATCH_MS`, from the first storage
+//!   call, and posts a note to the completion queue (which wakes the loop) when it moved.
+//!   A poll is the cheaper design here: a file watcher (the `notify` crate, about 100 KB,
+//!   and a different backend on each OS) would add a dependency for no gain, and the poll
+//!   is bounded and correct on a network disk or a container mount, where inotify is not.
+//!   The note makes the loop (`external_changed`) read the file and compare it with the
+//!   area: the keys whose value differs are the changed ones (`take_external`; the drivers
+//!   fire the `storage` subscriptions of those keys). The process's own writes leave the
+//!   file equal to the area, so they change no key and fire nothing. While a write is
+//!   waiting or in flight the compare waits, so the area's newer values are not taken for
+//!   another process's. Two processes that write at once keep the last whole file (last
+//!   writer wins).
 //! - **Picked files.** A handle per file the user picked (a click on `<input type=file>`:
 //!   the file chooser on its own thread, one file as the web reads one) or dropped on a file
 //!   input in a window: ids from 1, never reused in the process, at most `MAX_FILES` live (a
@@ -60,6 +75,11 @@ pub const FILE_NAME: &str = "boink-storage.json";
 pub const PICK_TASK: u64 = u64::MAX;
 /// The task id of the end of a store write on the IO pool.
 pub const WRITE_TASK: u64 = u64::MAX - 1;
+/// The task id of the watcher's note that the local area's file changed (ST9).
+pub const WATCH_TASK: u64 = u64::MAX - 2;
+/// How often the watcher looks at the file (ms). One `stat` each: the file is small and an
+/// idle app pays no more than that.
+const WATCH_MS: u64 = 200;
 
 #[cfg(feature = "spec")]
 static SPEC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -158,6 +178,10 @@ struct Store {
     writing: bool,
     /// The tasks that wait for the next write of the local area to end (`await_flush`).
     flushers: Vec<Waiter>,
+    /// The file moved since the last compare with the area (ST9).
+    check: bool,
+    /// The keys another process changed, not yet handed to a driver (`take_external`).
+    external: Vec<String>,
     picked: Vec<Picked>,
     next_id: u32,
     waits: Vec<PickWait>,
@@ -172,25 +196,33 @@ struct Store {
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
+impl Store {
+    fn new() -> Store {
+        Store {
+            local: BTreeMap::new(),
+            session: BTreeMap::new(),
+            file: None,
+            dirty: false,
+            writing: false,
+            flushers: Vec::new(),
+            check: false,
+            external: Vec::new(),
+            picked: Vec::new(),
+            next_id: 1,
+            waits: Vec::new(),
+            next_pick: 0,
+            done: Vec::new(),
+            #[cfg(feature = "spec")]
+            setup: Vec::new(),
+            #[cfg(feature = "spec")]
+            saves: Vec::new(),
+        }
+    }
+}
+
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
     let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
-    let s = g.get_or_insert_with(|| Store {
-        local: BTreeMap::new(),
-        session: BTreeMap::new(),
-        file: None,
-        dirty: false,
-        writing: false,
-        flushers: Vec::new(),
-        picked: Vec::new(),
-        next_id: 1,
-        waits: Vec::new(),
-        next_pick: 0,
-        done: Vec::new(),
-        #[cfg(feature = "spec")]
-        setup: Vec::new(),
-        #[cfg(feature = "spec")]
-        saves: Vec::new(),
-    });
+    let s = g.get_or_insert_with(Store::new);
     f(s)
 }
 
@@ -217,8 +249,110 @@ fn load(s: &mut Store) {
         return;
     }
     let path = format!("{}/{FILE_NAME}", String::from_utf8_lossy(&dir.2));
+    // The watcher starts from the file as it was before this read, so a write between the
+    // read and the thread's first look is not missed.
+    let first = sig(&path);
     s.local = read_file(&path);
+    watch(path.clone(), first);
     s.file = Some(Some(path));
+}
+
+/// The file's identity as the watcher sees it: it moves at every write by another process (a
+/// write is a rename onto the file: the inode and the mtime change).
+#[derive(PartialEq)]
+struct Sig(Option<(u64, u64, Option<std::time::SystemTime>)>);
+
+#[cfg(unix)]
+fn sig(path: &str) -> Sig {
+    use std::os::unix::fs::MetadataExt;
+    Sig(std::fs::metadata(path).ok().map(|m| (m.ino(), m.len(), m.modified().ok())))
+}
+
+#[cfg(not(unix))]
+fn sig(path: &str) -> Sig {
+    Sig(std::fs::metadata(path).ok().map(|m| (0, m.len(), m.modified().ok())))
+}
+
+/// Ends the watcher (the quit).
+static WATCH_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The watcher's thread, joined at the quit (the exit checks count threads).
+static WATCHER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+/// Start the watcher of the file: a thread that looks at its signature every `WATCH_MS` and,
+/// when it moved, posts `WATCH_TASK` (which wakes the loop). It ends at the quit (`flush`).
+fn watch(path: String, first: Sig) {
+    let q = hostio::queue();
+    let spawned = std::thread::Builder::new().name("boink-storage-watch".into()).spawn(move || {
+        let mut last = first;
+        while !WATCH_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::park_timeout(std::time::Duration::from_millis(WATCH_MS));
+            let now = sig(&path);
+            if now != last {
+                last = now;
+                post(&q, Waiter { task: WATCH_TASK, seq: 0 }, status::OK, 0, Vec::new(), Vec::new());
+            }
+        }
+    });
+    match spawned {
+        Ok(h) => *WATCHER.lock().unwrap_or_else(|e| e.into_inner()) = Some(h),
+        Err(e) => eprintln!("[host] storage: cannot watch the file for other processes' writes ({e})"),
+    }
+}
+
+/// The quit: end the watcher and wait for its thread.
+fn stop_watch() {
+    WATCH_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(h) = WATCHER.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        h.thread().unpark();
+        let _ = h.join();
+    }
+}
+
+/// The local area in `path` as a quiet read: None for a file that is not an object of
+/// strings (`read_file` owns a bad file at the next start); a missing file is empty.
+fn read_quiet(path: &str) -> Option<BTreeMap<String, String>> {
+    match std::fs::read(path) {
+        Ok(b) => decode(&b).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+        Err(_) => None,
+    }
+}
+
+/// The keys whose value differs between two states of the area (added, changed, removed), in
+/// byte order.
+pub fn changed_keys(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out: Vec<String> = new.iter().filter(|(k, v)| old.get(*k) != Some(*v)).map(|(k, _)| k.clone()).collect();
+    out.extend(old.keys().filter(|k| !new.contains_key(*k)).cloned());
+    out.sort();
+    out
+}
+
+/// The watcher saw the file move (`tasks::drain`).
+pub fn external_changed() {
+    with(|s| {
+        s.check = true;
+        compare(s);
+    })
+}
+
+/// Take the file's state into the area when a note says it moved and no write of ours is
+/// waiting or in flight; the keys that differ are kept for the drivers.
+fn compare(s: &mut Store) {
+    if !s.check || s.dirty || s.writing {
+        return;
+    }
+    let Some(Some(path)) = &s.file else { return };
+    s.check = false;
+    let Some(new) = read_quiet(path) else { return };
+    let keys = changed_keys(&s.local, &new);
+    s.local = new;
+    s.external.extend(keys);
+}
+
+/// The keys of the local area that another process changed since the last call: each is
+/// a `storage` event for the subscriptions of `0<TAB>KEY` in every window.
+pub fn take_external() -> Vec<String> {
+    with(|s| std::mem::take(&mut s.external))
 }
 
 /// The local area in `path`: empty when there is no file; a bad file is kept as `.bad`.
@@ -335,7 +469,10 @@ pub fn end_turn() {
         s.writing = true;
         Some((path.clone(), encode(&s.local), std::mem::take(&mut s.flushers)))
     });
-    let Some((path, text, waiters)) = job else { return };
+    let Some((path, text, waiters)) = job else {
+        with(compare);
+        return;
+    };
     let q = hostio::queue();
     hostio::submit(move || {
         finish_write(&path, text.into_bytes(), waiters, |w, st, why| post(&q, w, st, 0, why, Vec::new()));
@@ -354,12 +491,16 @@ fn finish_write(path: &str, bytes: Vec<u8>, waiters: Vec<Waiter>, mut answer: im
 
 /// A store write ended (`tasks::drain`).
 pub fn write_done() {
-    with(|s| s.writing = false);
+    with(|s| {
+        s.writing = false;
+        compare(s);
+    });
 }
 
 /// The quit, after the IO threads ended: write the local area now if it changed since the
 /// last write.
 pub fn flush() {
+    stop_watch();
     let job = with(|s| {
         let Some(Some(path)) = &s.file else { return None };
         if !s.dirty {
@@ -1131,6 +1272,68 @@ mod tests {
         let mut failed = Vec::new();
         finish_write(&format!("{d}/gone/{FILE_NAME}"), Vec::new(), vec![Waiter { task: 3, seq: 1 }], |_, st, _| failed.push(st));
         assert_eq!(failed, vec![status::FAILED]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn another_process_changes_reach_the_drivers_and_own_writes_do_not() {
+        let d = dir("watch");
+        let path = format!("{d}/{FILE_NAME}");
+        let map = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>();
+        let mut s = Store::new();
+        s.file = Some(Some(path.clone()));
+        s.local = map(&[("a", "1"), ("b", "2")]);
+        // Our own write: the file equals the area, no key changed.
+        assert_eq!(write_logged(&path, encode(&s.local).into_bytes()).0, 200);
+        s.check = true;
+        compare(&mut s);
+        assert!(s.external.is_empty(), "the process's own write fired: {:?}", s.external);
+        // Another process: a changed value, an added key, a removed key.
+        assert_eq!(write_logged(&path, encode(&map(&[("a", "9"), ("c", "3")])).into_bytes()).0, 200);
+        s.check = true;
+        compare(&mut s);
+        assert_eq!(s.external, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert_eq!(s.local, map(&[("a", "9"), ("c", "3")]), "the area takes the file");
+        // The same file again: nothing more.
+        s.external.clear();
+        s.check = true;
+        compare(&mut s);
+        assert!(s.external.is_empty());
+        // A change of the same length as the value it replaces is a change.
+        assert_eq!(write_logged(&path, encode(&map(&[("a", "8"), ("c", "3")])).into_bytes()).0, 200);
+        s.check = true;
+        compare(&mut s);
+        assert_eq!(s.external, vec!["a".to_string()]);
+        // Unwritten changes of ours wait: the file is not taken for theirs.
+        s.external.clear();
+        s.local.insert("z".into(), "mine".into());
+        s.dirty = true;
+        s.check = true;
+        compare(&mut s);
+        assert!(s.external.is_empty() && s.local.contains_key("z") && s.check, "compared while dirty");
+        // A file that is not an object of strings changes nothing; a missing file empties the area.
+        s.dirty = false;
+        std::fs::write(&path, b"[1]").unwrap();
+        compare(&mut s);
+        assert!(s.external.is_empty() && s.local.contains_key("z"));
+        s.check = true;
+        std::fs::remove_file(&path).unwrap();
+        compare(&mut s);
+        assert_eq!(s.external, vec!["a".to_string(), "c".to_string(), "z".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_watcher_notes_a_write_of_the_same_size() {
+        let d = dir("sig");
+        let path = format!("{d}/{FILE_NAME}");
+        let none = sig(&path);
+        assert!(none == sig(&path));
+        write_logged(&path, b"{\"k\":\"v1\"}".to_vec());
+        let one = sig(&path);
+        assert!(one != none, "a new file");
+        write_logged(&path, b"{\"k\":\"v2\"}".to_vec());
+        assert!(sig(&path) != one, "a write that keeps the size moves the signature");
         let _ = std::fs::remove_dir_all(&d);
     }
 

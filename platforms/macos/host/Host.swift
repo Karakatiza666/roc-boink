@@ -317,10 +317,15 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
     /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
     var media: [UInt64: String] = [:]
-    /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). The host
-    /// keeps them and fires none: another process's change of the suite is not observed yet, so
-    /// an app that keeps a value with `View.persist` reads it at the mount and stores its changes.
+    /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). Another
+    /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
+    /// process's own writes fire none.
     var storageSubs: [UInt64: String] = [:]
+    /// The observer of the defaults (`UserDefaults.didChangeNotification`: another process's
+    /// write to the suite as well as this one's), and whether a change came while a batch was
+    /// applied (`drain` reports it then).
+    var storageObserver: NSObjectProtocol?
+    var storageDirty = false
     /// The `title` subscriptions (`<boink:title>`, RT10) by SUB block and index in SUB order: the
     /// last one is the window's title, and `titleBase` is the title before the first.
     /// A stopped title stays in its place until the batch ends: the title that starts next in the batch
@@ -406,6 +411,13 @@ final class Host: NSObject, NSTextFieldDelegate {
         appearanceObserver = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.drain() }
         }
+        // ST9: the local store is the defaults' dictionary, and another process may write it.
+        if storageKept {
+            storageObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.storageDirty = true
+                self?.drain()
+            }
+        }
     }
 
     /// `dark` or `light`: the appearance of the app.
@@ -471,6 +483,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         swipeMonitor = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
+        if let storageObserver { NotificationCenter.default.removeObserver(storageObserver) }
+        storageObserver = nil
         endLock()
         http.cancelAll()
         for timer in timers.values { timer.invalidate() }
@@ -515,6 +529,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             }
             // After the events: a new `media` subscription, or a change of the appearance.
             if !applying && !halted { reportMedia() }
+            if !applying && !halted && storageDirty { reportStorage() }
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
         if !applying && !halted { settlePointer() }

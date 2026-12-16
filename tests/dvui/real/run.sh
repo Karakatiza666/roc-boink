@@ -45,6 +45,9 @@
 #   (`$XDG_DATA_HOME/storeprobe/boink-storage.json`: a turn's write on the job pool, the
 #   exit's flush), the file is the JSON the design names (keys sorted, escapes); a third
 #   start over a file that is not JSON renames it `.bad`, says so on stderr and starts empty.
+# - tests/dvui/apps/storewatch.roc (`--script`, ST9): two processes of one app on one storage
+#   file; the first takes the second's writes and removal through the `storage` subscription
+#   and fires nothing for its own.
 # Every process has a time limit; the servers are killed at the end. A signal (a caller's
 # time limit) ends the run after the clean-up.
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
@@ -56,7 +59,7 @@ mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
 ROC=$1
 shift
-STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13} STOREPROBE=${14}
+STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13} STOREPROBE=${14} STOREWATCH=${15}
 # Log files (applog.zig) of every --run go here, not to the user's ~/.local/state.
 export XDG_STATE_HOME="$DIR/state"
 PIDS=""
@@ -277,6 +280,46 @@ if [ $c3 -ne 0 ] || [ "$(cat "$DIR/store-3.out")" != "$(store_lines 0)" ] || [ "
 	cat "$DIR/store-3.out" "$DIR/store-3.err" | head -20
 else
 	echo "[real] storeprobe --run over a bad file: renamed .bad, a line on stderr, the area empty"
+fi
+
+# Two processes, one storage file (ST9): process A (storewatch-a.txt, `--script` with `real`) takes
+# the changes that the short processes B1 to B3 (storewatch-b.txt) write to
+# <data dir>/boink-storage.json through the `storage` subscription of `View.persist`: a value of
+# the same size (v1 to v2), a value after A's own removal, a removal. A's own writes (a set, a
+# removal) fire nothing: its note stays empty. Every wait is bounded: A's script has a time limit
+# per step and the process 60 s; B's 20 s; a sync waits at most 10 s for a line of A's output.
+WD=$DIR/watch-data
+mkdir -p "$WD/storewatch"
+printf '{"shared":"v1"}' > "$WD/storewatch/boink-storage.json"
+await_ok() { # N: A's output has the line "ok N:" within 10 s
+	i=0
+	while ! grep -q "^ok $1:" "$DIR/watch-a.out" 2>/dev/null; do
+		i=$((i + 1))
+		kill -0 "$A_PID" 2>/dev/null || return 1
+		[ $i -gt 100 ] && return 1
+		sleep 0.1
+	done
+}
+watch_b() { # EXPECT ACTION AFTER-LINE
+	await_ok "$3" || { bad "storewatch: process A did not reach its line $3 (see watch-a.out)"; return 1; }
+	sed -e "s#@EXPECT@#$1#" -e "s#@ACTION@#$2#" "$HERE/storewatch-b.txt" > "$DIR/watch-b-$2.txt"
+	XDG_DATA_HOME="$WD" BOINK_APP_NAME=storewatch timeout 20 "$STOREWATCH" --script "$DIR/watch-b-$2.txt" > "$DIR/watch-b-$2.out" 2> "$DIR/watch-b-$2.err" || { bad "storewatch: process B ($2) failed"; cat "$DIR/watch-b-$2.out"; return 1; }
+}
+XDG_DATA_HOME="$WD" BOINK_APP_NAME=storewatch timeout 60 "$STOREWATCH" --script "$HERE/storewatch-a.txt" > "$DIR/watch-a.out" 2> "$DIR/watch-a.err" &
+A_PID=$!
+PIDS="$PIDS $A_PID"
+if watch_b v1 set-v2 5 && watch_b none set-v3 12 && watch_b v3 forget 14; then
+	if wait "$A_PID"; then
+		echo "[real] storewatch: a second process's write (same size), a write after our removal and a removal reached the first through the storage subscription; its own set and removal fired nothing ($(tail -1 "$DIR/watch-a.out"))"
+	else
+		bad "storewatch: process A failed"
+		cat "$DIR/watch-a.out"
+		head -20 "$DIR/watch-a.err"
+	fi
+else
+	kill "$A_PID" 2>/dev/null
+	cat "$DIR/watch-a.out"
+	head -20 "$DIR/watch-a.err"
 fi
 
 # Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.

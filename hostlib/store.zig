@@ -141,6 +141,42 @@ pub fn keysText(s: *Store, num: u64) []u8 {
     return out.toOwnedSlice(gpa) catch s.oom();
 }
 
+/// ST9: make the local area equal `new_keys` with `new_values` (a file another process
+/// wrote), with no write back, and put the keys whose value differs (added, changed, removed)
+/// in `changed` in byte order. Each key is owned by the caller (`gpa` of the hooks).
+pub fn adopt(s: *Store, new_keys: []const []const u8, new_values: []const []const u8, changed: *std.ArrayList([]u8)) void {
+    const gpa = s.hooks.gpa;
+    const m = s.areaOf(0);
+    const first = changed.items.len;
+    var gone: std.ArrayList([]u8) = .empty;
+    defer gone.deinit(gpa);
+    for (m.keys()) |k| {
+        var kept = false;
+        for (new_keys) |nk| if (std.mem.eql(u8, nk, k)) {
+            kept = true;
+            break;
+        };
+        if (!kept) gone.append(gpa, gpa.dupe(u8, k) catch s.oom()) catch s.oom();
+    }
+    for (new_keys, new_values) |k, v| {
+        if (m.get(k)) |old| if (std.mem.eql(u8, old, v)) continue;
+        s.put(0, k, v);
+        changed.append(gpa, gpa.dupe(u8, k) catch s.oom()) catch s.oom();
+    }
+    for (gone.items) |k| {
+        if (m.fetchSwapRemove(k)) |kv| {
+            gpa.free(kv.key);
+            gpa.free(kv.value);
+        }
+        changed.append(gpa, k) catch s.oom();
+    }
+    std.mem.sort([]u8, changed.items[first..], {}, struct {
+        fn lt(_: void, a: []u8, b: []u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lt);
+}
+
 // ---------------------------------------------------------------- picked files
 
 /// A picked file: a path (picked by the user), or contents (a test run's setup).
@@ -382,6 +418,35 @@ test "keys in byte order; only the local area writes back" {
     s.put(0, "a", "seeded");
     try testing.expectEqualStrings("seeded", s.get(0, "a").?);
     try testing.expectEqualStrings("b=b\na=a\nB=B\nab=ab\n_=_\nab removed\n", test_writes.items);
+}
+
+test "adopt: the keys another process changed, no write back" {
+    var s = testStore();
+    defer s.deinit();
+    defer test_writes.clearAndFree(testing.allocator);
+    s.put(0, "a", "1");
+    s.put(0, "b", "2");
+    s.put(0, "same", "x");
+    s.put(1, "tab", "t");
+    var changed: std.ArrayList([]u8) = .empty;
+    defer {
+        for (changed.items) |k| testing.allocator.free(k);
+        changed.deinit(testing.allocator);
+    }
+    s.adopt(&.{ "same", "c", "a" }, &.{ "x", "3", "9" }, &changed);
+    try testing.expectEqual(@as(usize, 3), changed.items.len);
+    try testing.expectEqualStrings("a", changed.items[0]);
+    try testing.expectEqualStrings("b", changed.items[1]);
+    try testing.expectEqualStrings("c", changed.items[2]);
+    try testing.expectEqualStrings("9", s.get(0, "a").?);
+    try testing.expect(s.get(0, "b") == null);
+    try testing.expectEqualStrings("t", s.get(1, "tab").?);
+    try testing.expectEqualStrings("", test_writes.items);
+    // The same file again changes nothing.
+    var more: std.ArrayList([]u8) = .empty;
+    defer more.deinit(testing.allocator);
+    s.adopt(&.{ "same", "c", "a" }, &.{ "x", "3", "9" }, &more);
+    try testing.expectEqual(@as(usize, 0), more.items.len);
 }
 
 test "at most MAX_FILES live handles" {

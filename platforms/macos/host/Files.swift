@@ -70,6 +70,49 @@ public func boinkHostStorageWrite(_ key: UnsafePointer<UInt8>?, _ keyLen: Int, _
     defaults.set(stored, forKey: storageKey)
 }
 
+/// The dictionary as `boink_engine_storage_adopt` reads it: for each entry a u32 key length, the
+/// key, a u32 value length and the value (native endian).
+func packStorage(_ stored: [String: Any]) -> [UInt8] {
+    var blob: [UInt8] = []
+    func put(_ s: String) {
+        let bytes = Array(s.utf8)
+        withUnsafeBytes(of: UInt32(bytes.count)) { blob.append(contentsOf: $0) }
+        blob.append(contentsOf: bytes)
+    }
+    for (key, value) in stored {
+        guard let text = value as? String else { continue }
+        put(key)
+        put(text)
+    }
+    return blob
+}
+
+extension Host {
+    /// ST9: the defaults changed (this process's own write, or another process's). The engine
+    /// takes the whole dictionary and names the keys whose value differs from its store: the
+    /// own writes (the dictionary equals the store) name none, so only another process's change
+    /// fires the `storage` subscriptions of its keys, one turn each, in key order.
+    func reportStorage() {
+        storageDirty = false
+        let blob = packStorage(storageDefaults().dictionary(forKey: storageKey) ?? [:])
+        let n = blob.withUnsafeBufferPointer { boink_engine_storage_adopt($0.baseAddress, $0.count) }
+        var keys: [String] = []
+        for i in 0..<n {
+            var len = 0
+            if let p = boink_engine_storage_changed(i, &len) {
+                keys.append(String(decoding: UnsafeBufferPointer(start: p, count: len), as: UTF8.self))
+            }
+        }
+        for key in keys {
+            for source in storageSubs.keys.sorted() where !halted && storageSubs[source] == "0\t" + key {
+                let block = UInt32(source >> 32), index = UInt32(source & 0xFFFF_FFFF)
+                let ran = turn(.timer) { boink_engine_fire(block, index, nil, 0) }
+                if ran == 0 { storageSubs.removeValue(forKey: source) }
+            }
+        }
+    }
+}
+
 // MARK: - Saving
 
 /// Save `id` (`Ctx.save_file!`, `Ctx.save_copy!`; main thread, from a task's fiber): the

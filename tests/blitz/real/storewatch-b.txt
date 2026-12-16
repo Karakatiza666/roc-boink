@@ -1,0 +1,6 @@
+# ST9: process B of the two-process storage spec: reads the shared file, then does the one
+# action of $ACTION (set-v2, set-v3, forget; run.sh replaces @EXPECT@ and @ACTION@).
+real
+until 5000 expect text #val "val: @EXPECT@"
+click #@ACTION@
+wait 500

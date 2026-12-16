@@ -604,6 +604,7 @@ pub fn realTurn(max_ns: u64) void {
         _ = real.efd.wait(wms);
     } else real.efd.consume();
     drain();
+    realStorage();
     realEvery();
     _ = sched.turn();
     turn_no += 1;
@@ -683,6 +684,11 @@ pub fn runFor(ns: u64) void {
 fn drain() void {
     var b = real.queue.drain();
     while (b.next()) |c| {
+        if (c.waiter.task == WATCH_TASK) {
+            storeExternal();
+            real.queue.destroy(c);
+            continue;
+        }
         if (c.waiter.task == STORE_TASK or c.waiter.task == PICK_TASK) {
             if (c.waiter.task == STORE_TASK) storeWritten(c) else pickAnswered(c);
             real.queue.destroy(c);
@@ -3145,13 +3151,29 @@ const StoreFile = struct {
     /// write), and those of the write that runs now.
     waiters: std.ArrayList(completion.Waiter) = .empty,
     flight: std.ArrayList(completion.Waiter) = .empty,
+    /// ST9: the watcher thread (see `storeWatchMain`), its stop flag and the signal that
+    /// ends its sleep.
+    watcher: ?std.Thread = null,
+    watch_stop: std.atomic.Value(bool) = .init(false),
+    wake: completion.Signal = .{},
+    /// The file's signature before the first read (the watcher's first `last`).
+    first_sig: StoreSig = .{},
+    /// The file moved since the last compare with the area.
+    check: bool = false,
+    /// The keys another process changed, not yet fired (owned).
+    external: std.ArrayList([]u8) = .empty,
 };
 var store_file: StoreFile = .{};
+
+/// ST9: how often the watcher looks at the file (ms): one `statx` each.
+const STORE_WATCH_MS = 200;
 
 /// The completion waiters of the storage file's writes and of a file button's chooser
 /// (no task waits for them; task ids are smaller).
 const STORE_TASK: u64 = std.math.maxInt(u64);
 const PICK_TASK: u64 = std.math.maxInt(u64) - 1;
+/// The watcher's note that the storage file moved (ST9).
+const WATCH_TASK: u64 = std.math.maxInt(u64) - 2;
 
 fn storeChanged(_: []const u8, _: ?[]const u8) void {
     if (store_file.path != null) store_file.dirty = true;
@@ -3178,6 +3200,10 @@ fn storeLoad() void {
     const dir = dataDir(&buf) catch |e| return storeLog("no data directory ({s}): the local storage is not kept", .{@errorName(e)});
     const path = std.fmt.allocPrintSentinel(gpa, "{s}/boink-storage.json", .{dir}, 0) catch oom();
     store_file.path = path;
+    // The watcher starts from the file as it was before this read, so a write between the
+    // read and the thread's first look is not missed.
+    const first = storeSig(path);
+    defer storeWatchStart(first);
     const rc = linux.openat(linux.AT.FDCWD, path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
     if (linux.errno(rc) == .NOENT) return;
     if (linux.errno(rc) != .SUCCESS) return storeLog("cannot read {s} ({s})", .{ path, @tagName(linux.errno(rc)) });
@@ -3200,6 +3226,124 @@ fn storeLoad() void {
     defer parsed.deinit();
     var it = parsed.value.map.iterator();
     while (it.next()) |e| store.put(0, e.key_ptr.*, e.value_ptr.*);
+}
+
+// ST9: other windows and processes. The file is the shared state; a thread looks at its
+// signature (inode, size, mtime: a write is a rename, so the inode moves too) every
+// `STORE_WATCH_MS` from the first storage call and posts `WATCH_TASK` to the completion queue
+// (which wakes the loop) when it moved. A poll costs no inotify instance (a per-user limit
+// the app shares with every other program, as `watch.zig` notes) and is correct on a
+// network disk or a container mount. The loop then reads the file and compares it with the
+// area (`storeCompare`): the keys whose value differs fire the `storage` subscriptions of
+// `0\tKEY` (`realStorage`). The process's own writes leave the file equal to the area, so
+// they change no key and fire nothing; while a write waits or runs the compare waits too,
+// so the area's newer values are not taken for another process's.
+
+const StoreSig = struct { exists: bool = false, ino: u64 = 0, size: u64 = 0, mtime_ns: i128 = 0 };
+
+fn storeSig(path: [:0]const u8) StoreSig {
+    var sx: linux.Statx = undefined;
+    const rc = linux.statx(linux.AT.FDCWD, path.ptr, 0, .{ .SIZE = true, .MTIME = true, .INO = true }, &sx);
+    if (linux.errno(rc) != .SUCCESS) return .{};
+    return .{ .exists = true, .ino = sx.ino, .size = sx.size, .mtime_ns = @as(i128, sx.mtime.sec) * std.time.ns_per_s + sx.mtime.nsec };
+}
+
+fn storeWatchMain() void {
+    const path = store_file.path orelse return;
+    var last = store_file.first_sig;
+    while (!store_file.watch_stop.load(.acquire)) {
+        const seen = store_file.wake.current();
+        store_file.wake.wait(seen, STORE_WATCH_MS * ms);
+        if (store_file.watch_stop.load(.acquire)) return;
+        const now = storeSig(path);
+        if (!std.meta.eql(now, last)) {
+            last = now;
+            real.queue.postOrStatus(.{ .task = WATCH_TASK, .seq = 0 }, 200, 0, "", "");
+        }
+    }
+}
+
+fn storeWatchStart(first: StoreSig) void {
+    const path = store_file.path orelse return;
+    store_file.first_sig = first;
+    store_file.watcher = std.Thread.spawn(.{ .stack_size = 1 << 20 }, storeWatchMain, .{}) catch |e| {
+        storeLog("cannot watch {s} for other processes' writes ({s})", .{ path, @errorName(e) });
+        return;
+    };
+}
+
+/// The quit: end the watcher and wait for its thread.
+fn storeWatchStop() void {
+    const t = store_file.watcher orelse return;
+    store_file.watch_stop.store(true, .release);
+    store_file.wake.notify();
+    t.join();
+    store_file.watcher = null;
+}
+
+/// The watcher saw the file move (`drain`).
+fn storeExternal() void {
+    store_file.check = true;
+    storeCompare();
+}
+
+/// Take the file's state into the area when a note says it moved and no write of ours waits
+/// or runs; the keys that differ are kept for `realStorage`. A file that is not an object of
+/// strings changes nothing (the next start renames it); a missing file is an empty area.
+fn storeCompare() void {
+    if (!store_file.check or store_file.dirty or store_file.writing) return;
+    const path = store_file.path orelse return;
+    store_file.check = false;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    const rc = linux.openat(linux.AT.FDCWD, path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(rc) == .SUCCESS) {
+        const fd: i32 = @intCast(rc);
+        var chunk: [64 * 1024]u8 = undefined;
+        while (true) {
+            const n = linux.read(fd, &chunk, chunk.len);
+            if (linux.errno(n) != .SUCCESS or n == 0) break;
+            text.appendSlice(gpa, chunk[0..n]) catch oom();
+        }
+        _ = linux.close(fd);
+    } else if (linux.errno(rc) != .NOENT) return;
+    const body: []const u8 = if (text.items.len == 0 and linux.errno(rc) == .NOENT) "{}" else text.items;
+    var parsed = std.json.parseFromSlice(std.json.ArrayHashMap([]const u8), gpa, body, .{}) catch return;
+    defer parsed.deinit();
+    store.adopt(parsed.value.map.keys(), parsed.value.map.values(), &store_file.external);
+}
+
+/// The window loop and the script's turns: fire the `storage` subscriptions of the keys
+/// another process changed (`storeCompare`), in each window.
+fn realStorage() void {
+    if (store_file.external.items.len == 0) return;
+    const ext_keys = store_file.external.toOwnedSlice(gpa) catch oom();
+    defer {
+        for (ext_keys) |k| gpa.free(k);
+        gpa.free(ext_keys);
+    }
+    const t = tree orelse return;
+    for (ext_keys) |key| {
+        const arg = std.fmt.allocPrint(gpa, "0\t{s}", .{key}) catch oom();
+        defer gpa.free(arg);
+        var nodes: std.ArrayList(u32) = .empty;
+        defer nodes.deinit(gpa);
+        t.select("storage", &nodes);
+        // The subscriptions first: a handler may unmount others (their block is then gone).
+        const Hit = struct { block: u32, index: u32 };
+        var hits: std.ArrayList(Hit) = .empty;
+        defer hits.deinit(gpa);
+        for (nodes.items) |h| {
+            const rec = t.subs.get(@as(u64, t.node(h).sub_block) << 32 | t.node(h).sub_index) orelse continue;
+            if (std.mem.eql(u8, rec.arg, arg)) hits.append(gpa, .{ .block = t.node(h).sub_block, .index = t.node(h).sub_index }) catch oom();
+        }
+        for (hits.items) |s| {
+            if (!E.fire(s.block, s.index, "")) continue;
+            note("storage {s}: changed by another process", .{key});
+            law();
+        }
+    }
+    if (E.epoch() != woke_epoch) afterWrite();
 }
 
 /// The local area as the storage file keeps it: a JSON object, keys sorted. Owned.
@@ -3239,7 +3383,7 @@ fn jsonString(out: *std.ArrayList(u8), text: []const u8) void {
 /// After a turn of the real host: a changed local area goes to the job pool as one atomic
 /// write, unless a write runs (its end starts the next one).
 fn storeTurnEnd() void {
-    if (!store_file.dirty or store_file.writing) return;
+    if (!store_file.dirty or store_file.writing) return storeCompare();
     const path = store_file.path orelse return;
     const p = poolOf() catch |e| return storeLog("no job pool ({s})", .{@errorName(e)});
     const body = storeJson();
@@ -3258,6 +3402,7 @@ fn storeTurnEnd() void {
 
 fn storeWritten(c: *completion.Completion) void {
     store_file.writing = false;
+    defer storeCompare();
     // A write canceled at the exit: the flush writes the area.
     if (c.status == 2) store_file.dirty = true else if (c.status != 200) storeLog("the write of {s} failed ({s})", .{ store_file.path orelse "", c.text });
     // The tasks that waited for this write: 200, 8 when the disk is full or over its quota,
@@ -3285,6 +3430,7 @@ fn storeAnswerWrite(i: ?*Info, num: u64) Answer {
 
 /// The exit (after the job pool stopped): the local area's last change, written now.
 fn storeFlush() void {
+    storeWatchStop();
     if (!store_file.dirty and !store_file.writing) return;
     store_file.dirty = false;
     store_file.writing = false;
@@ -3300,6 +3446,9 @@ fn storeFlush() void {
 }
 
 fn storeDeinit() void {
+    storeWatchStop();
+    for (store_file.external.items) |k| gpa.free(k);
+    store_file.external.deinit(gpa);
     store.deinit();
     if (store_file.path) |pth| gpa.free(pth);
     store_file.waiters.deinit(gpa);

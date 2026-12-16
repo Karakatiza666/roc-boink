@@ -232,8 +232,8 @@ The element has no children and takes `stored` (a `Stored` key built once, readi
 | Platform | `local` | `session` | Another tab or process |
 |---|---|---|---|
 | Web | `localStorage` under the prefix `storagePrefix` (the mount option; a site from `boink build` sets `<base>:`), so two apps on one origin do not meet | `sessionStorage` | The `storage` event reaches `persist` |
-| Blitz, DVUI | One file, `boink-storage.json`, in the data directory (`$XDG_DATA_HOME/<app name>`). A store replies when the atomic write is done. The two hosts of one app read the same file | Memory until the app quits | Not seen in this release |
-| macOS | UserDefaults | Memory until the app quits | Not seen in this release |
+| Blitz, DVUI | One file, `boink-storage.json`, in the data directory (`$XDG_DATA_HOME/<app name>`). A store replies when the atomic write is done. The two hosts of one app read the same file | Memory until the app quits | The host looks at the file every 200 ms. When another window or process wrote it, the keys whose value differs reach `persist`; the app's own writes do not |
+| macOS | UserDefaults | Memory until the app quits | The host observes the defaults. A key that another process changed reaches `persist`; the app's own writes do not |
 
 ## Forms
 

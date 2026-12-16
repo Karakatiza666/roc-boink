@@ -32,6 +32,7 @@ const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
 const nav = @import("nav.zig");
 const Store = @import("store");
+const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
 const dev = @import("dev.zig");
 const guard = tasks.guard;
@@ -494,6 +495,34 @@ fn storeFatal(msg: []const u8) noreturn {
 /// (1), with no write back: Swift loads the defaults dictionary with it before the start.
 export fn boink_engine_storage_put(area: u32, key_ptr: ?[*]const u8, key_len: usize, value_ptr: ?[*]const u8, value_len: usize) callconv(.c) void {
     store.put(area, bytes(key_ptr, key_len), bytes(value_ptr, value_len));
+}
+
+/// The keys the last `boink_engine_storage_adopt` changed (owned; replaced by the next).
+var adopted: std.ArrayList([]u8) = .empty;
+
+/// ST9: the app's local store as the defaults suite holds it now (another process may have
+/// written it): the whole `boink.storage` dictionary as `storage_sync.zig` packs it. The local
+/// area becomes it with no write back. The number of keys whose value differs (added, changed,
+/// removed) is returned; `boink_engine_storage_changed` names them. A process's own writes
+/// leave the suite equal to the store: 0, and nothing fires. A buffer that does not unpack
+/// changes nothing (0).
+export fn boink_engine_storage_adopt(blob_ptr: ?[*]const u8, blob_len: usize) callconv(.c) u32 {
+    for (adopted.items) |k| heap.free(k);
+    adopted.clearRetainingCapacity();
+    var keys: std.ArrayList([]const u8) = .empty;
+    defer keys.deinit(heap);
+    var values: std.ArrayList([]const u8) = .empty;
+    defer values.deinit(heap);
+    storage_sync.unpack(heap, bytes(blob_ptr, blob_len), &keys, &values) catch return 0;
+    store.adopt(keys.items, values.items, &adopted);
+    return @intCast(adopted.items.len);
+}
+
+/// The `index`th key of the last `boink_engine_storage_adopt`, in byte order; null past the end.
+export fn boink_engine_storage_changed(index: u32, len: *usize) callconv(.c) ?[*]const u8 {
+    if (index >= adopted.items.len) return null;
+    len.* = adopted.items[index].len;
+    return adopted.items[index].ptr;
 }
 
 /// A picked file (M13; a file button's open panel or a drop): its path, name, media type

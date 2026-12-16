@@ -819,6 +819,10 @@ fn drain() {
             store::write_done();
             continue;
         }
+        if c.task == store::WATCH_TASK {
+            store::external_changed();
+            continue;
+        }
         let s = ts();
         match s.pending.iter_mut().find(|p| p.task == c.task) {
             Some(p) if p.seq == c.seq && p.done.is_none() => {

@@ -411,8 +411,7 @@ pub fn window_event(k: usize, name: &str, data: &str) -> Vec<Pending> {
 }
 
 /// The `storage` subscriptions of window `k` for the key `arg` (`AREA\tKEY`) that another
-/// window or process changed (the spec step `storage-changed`).
-#[cfg(feature = "spec")]
+/// window or process changed (the watcher of `store.rs`, the spec step `storage-changed`).
 pub fn storage_event(k: usize, arg: &str) -> Vec<Pending> {
     let own = subs_of(k);
     let v = view::v();

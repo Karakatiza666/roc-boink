@@ -819,8 +819,9 @@ const Sink = struct {
                         s.title_gone = null;
                     } else s.titles.append(gpa, t) catch oom();
                 } else if (std.mem.eql(u8, kind, "storage")) {
-                    // `View.persist`: the host keeps the subscription and fires none (a change of the
-                    // suite by another process is not observed yet).
+                    // `View.persist`: the Swift host fires it when another process changes the suite
+                    // (ST9, `boink_engine_storage_adopt`); this test host has no second process and
+                    // fires none.
                 } else if (std.mem.eql(u8, kind, "leave")) {
                     // An L3 `View.leave` (RT11): not on macOS yet (0.0.5: windowShouldClose,
                     // applicationShouldTerminate, isDocumentEdited, holding); the template element
