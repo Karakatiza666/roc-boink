@@ -7,7 +7,7 @@
 #    strings, 2 no roc: entry, 3 keys are rows of the lists, 5 no filled URL), and each app.roc
 #    parses (roc fmt of a copy); mutants: a placeholder in Counter.boink, one in the app.roc
 #    body, a roc: entry, an https:// URL, a key that is no row, each fails.
-# 2. (--routes: the web-routes template, subdirectories, not a --platform value, web only.) For each platform: `boink new --urls` writes the template with only its placeholders
+# 2. (--routes: the web-routes and blitz-routes templates, subdirectories, not a --platform value, web and Blitz only.) For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
 # 2b. (A3) The android app of `boink new`, with a list of local paths into this checkout, passes
 #    `boink check` (roc check on platforms/android); mutant: a type error in its Counter.boink fails.
@@ -25,7 +25,7 @@ rm -rf "$work"; mkdir -p "$work"
 fail=0
 bad() { echo "FAIL new_cmd: $*"; fail=1; }
 templates=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
-[ "$templates" = "android|blitz|dvui|macos|web|web-routes" ] || bad "templates/new has $templates"
+[ "$templates" = "android|blitz|blitz-routes|dvui|macos|web|web-routes" ] || bad "templates/new has $templates"
 platforms="android|blitz|dvui|macos|web"
 $chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" || bad "resolve"
 cp -r "$root/templates/new" "$work/tpl-mut"
@@ -34,7 +34,7 @@ if $chk resolve "$work/tpl-mut" "$here/urls.txt" "$here/manifest-macos.json" 2> 
 grep -q 'roc-boink-nope' "$work/mut1.log" || bad "mutant: no message names roc-boink-nope"
 lists="$here/urls.txt $here/manifest-macos.json"
 $chk rules "$root/templates/new" $lists || bad "rules"
-for p in web web-routes blitz dvui macos android; do
+for p in web web-routes blitz blitz-routes dvui macos android; do
   cp "$root/templates/new/$p/app.roc" "$work/parse-$p.roc"
   "$2" fmt "$work/parse-$p.roc" > "$work/parse-$p.log" 2>&1 || bad "$p/app.roc does not parse: $(cat "$work/parse-$p.log")"
 done
@@ -65,11 +65,29 @@ else
   grep -qx 'dist/' "$work/routed/.gitignore" && grep -qx 'dist/' "$work/web/.gitignore" || bad "dist/ is not ignored (routed, web)"
   grep -qF 'writes the site into dist/' <<< "$out" || bad "routes: the next step does not name the site: $out"
 fi
-msg=$(timeout 20 "$boink" new "$work/r2" --routes --platform=blitz --urls="$here/urls.txt" 2>&1) && bad "--routes with blitz was taken"
-grep -qF -- "--routes makes a web app" <<< "$msg" || bad "routes blitz: $msg"
-[ ! -e "$work/r2" ] || bad "--routes with blitz wrote $work/r2"
+# --routes on Blitz: the blitz-routes template with the web one's routes tree, no www/, no site line.
+if ! out=$(timeout 20 "$boink" new "$work/routed-blitz" --routes --platform=blitz --urls="$here/urls.txt" 2>&1); then bad "boink new --routes --platform=blitz: $out"
+else
+  grep -qF "cd $work/routed-blitz && boink dev app.roc" <<< "$out" || bad "routes blitz: no next step in: $out"
+  $chk compare "$root/templates/new/blitz-routes" "$work/routed-blitz" "$here/urls.txt" || bad "compare routes blitz"
+  diff -r "$root/templates/new/web-routes/routes" "$work/routed-blitz/routes" > /dev/null || bad "routes blitz: the routes tree is not the web one's"
+  grep -qF 'platform "https://example.invalid/0.0.0/roc-boink-blitz-' "$work/routed-blitz/app.roc" || bad "routes blitz: the platform is not Blitz"
+  [ ! -e "$work/routed-blitz/www" ] && [ ! -e "$work/routed-blitz/Build.roc" ] || bad "routes blitz: www/ or Build.roc"
+  ! grep -qF 'dist/' <<< "$out" || bad "routes blitz: the next step names a site: $out"
+fi
+# DVUI and macOS have no routed template: the error names the platforms that have one.
+for p in dvui macos android; do
+  u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
+  msg=$(timeout 20 "$boink" new "$work/r2-$p" --routes --platform=$p --urls="$u" 2>&1) && bad "--routes with $p was taken"
+  grep -qF -- "--routes makes a routed app on --platform=web|blitz, not a $p app" <<< "$msg" || bad "routes $p: $msg"
+  [ ! -e "$work/r2-$p" ] || bad "--routes with $p wrote $work/r2-$p"
+done
+msg=$(timeout 20 "$boink" new "$work/r4" --routes --platform=foo --urls="$here/urls.txt" 2>&1) && bad "--routes with an unknown platform was taken"
+grep -qF "the platforms are $platforms" <<< "$msg" || bad "routes foo: $msg"
 msg=$(timeout 20 "$boink" new "$work/r3" --platform=web-routes --urls="$here/urls.txt" 2>&1) && bad "web-routes as a platform was taken"
 grep -qF "the platforms are $platforms" <<< "$msg" || bad "web-routes as a platform: $msg"
+msg=$(timeout 20 "$boink" new "$work/r5" --platform=blitz-routes --urls="$here/urls.txt" 2>&1) && bad "blitz-routes as a platform was taken"
+grep -qF "the platforms are $platforms" <<< "$msg" || bad "blitz-routes as a platform: $msg"
 cp -r "$work/web" "$work/web-mut"; printf ' ' >> "$work/web-mut/app.roc"
 if $chk compare "$root/templates/new/web" "$work/web-mut" "$here/urls.txt" 2> /dev/null; then bad "mutant: a changed output passed compare"; fi
 # The android template is an app of this checkout's Android platform (A3).

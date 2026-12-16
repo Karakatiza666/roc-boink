@@ -1,0 +1,4 @@
+<section>
+	<h1>Not found</h1>
+	<p>Nothing at /{Str.join_with(params.path, "/")}</p>
+</section>

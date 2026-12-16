@@ -263,6 +263,7 @@ The full results, the conditions and the steps to record a run: [perf/jfb/README
 boink new my-app                     # a web app; then: cd my-app && boink dev app.roc
 boink new my-app --platform blitz    # then: cd my-app && boink dev app.roc
 boink new my-app --routes            # a routed web app: routes/ with a layout, a page, about and a not-found page
+boink new my-app --routes --platform blitz   # the same routes on Blitz; then: cd my-app && boink dev app.roc
 ```
 
 `boink dev` (build, watch, a markup change with no build, the model kept over a build) runs on the web, Blitz, macOS and DVUI platforms, from the release bundles with only `roc` and `boink`. On macOS the window keeps its place over a build.
@@ -270,7 +271,7 @@ boink new my-app --routes            # a routed web app: routes/ with a layout, 
 | Flag | Meaning |
 |---|---|
 | `--platform=NAME` | The platform of the app: `web` (the default), `blitz`, `dvui` or `macos`. The names are the directories of `templates/new/`. |
-| `--routes` | A routed web app (web only): `routes/Layout.boink`, `routes/Page.boink`, `routes/about/Page.boink` and `routes/[...path]/Page.boink` (the not-found page) beside `app.roc`, and a `.gitignore` of `.boink/` and `dist/`; no `Build.roc` (the defaults are a site in `dist/` at `/`). Its template is `templates/new/web-routes/`, which is not a `--platform` name. |
+| `--routes` | A routed app on the web (the default) or Blitz (`--platform=blitz`); the other platforms give an error that names them (DVUI and macOS have no `<a href>` links: a routed app there navigates with `Router.push!`). `routes/Layout.boink`, `routes/Page.boink`, `routes/about/Page.boink` and `routes/[...path]/Page.boink` (the not-found page) beside `app.roc`, and a `.gitignore` (`.boink/` and, on the web, `dist/`); no `Build.roc` (on the web the defaults are a site in `dist/` at `/`; Blitz has no `www/` or site). Its template is `templates/new/web-routes/` or `templates/new/blitz-routes/`, which are not `--platform` names. A Blitz app starts at `--route=/url` (the arguments of the app). |
 | `--urls=FILE` | Take the bundle URLs from FILE, a `urls.txt` or a `manifest-macos.json`, and do not download them. |
 
 The directory must be empty or must not exist. boink writes `app.roc`, `Counter.boink` (a counter) and `.gitignore` (the one line `.boink/`: the generated modules live in the hidden copy `.boink/<app>/`) from the template of the platform, and prints the next step (`boink dev app.roc` for web and Blitz, `boink build app.roc` for DVUI and macOS). The header of `app.roc` names the bundles of the release of this boink: boink downloads `urls.txt` of its own version from the GitHub release (`manifest-macos.json` for `macos`) with `curl`, which follows redirects. The download has a time limit of 60 s. Without `curl`, use `--urls`. A dev build of boink has no release, so it needs `--urls`. The environment variable `BOINK_RELEASE_BASE` replaces the base URL `https://github.com/Karakatiza666/roc-boink/releases/download/`. It is a test hook: the release check uses it to point boink at a local server. boink uses only HTTPS, also after a redirect; plain HTTP is allowed only for a base on `http://127.0.0.1`. A downloaded list must be the one of this release: every URL must start with the download URL of this version.

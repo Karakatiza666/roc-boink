@@ -12,9 +12,12 @@
 //! `--urls FILE` reads the list from a file instead: a urls.txt (`name url` lines) or a
 //! manifest.json (`files`: `name`, `url`). A dev build has no release and needs `--urls`.
 //!
-//! `--routes` (RT4) makes a routed web app: the template `web-routes` (a `routes/` tree of a
-//! layout, a page, an `about` page and a not-found page, and no Build.roc: the defaults are a
-//! site in dist/ at /). It is not a `--platform` value.
+//! `--routes` (RT4) makes a routed app on a platform that runs one, web or Blitz: the template
+//! `<platform>-routes` (a `routes/` tree of a layout, a page, an `about` page and a not-found
+//! page, the same on each, and no Build.roc: the defaults are a site in dist/ at / on the web).
+//! It is not a `--platform` value. DVUI and macOS have no `<a href>` links, and their routed
+//! apps navigate with `Router.push!`: they have no routed template, and `--routes` names the
+//! platforms that do.
 
 const std = @import("std");
 const Io = std.Io;
@@ -26,18 +29,26 @@ pub const release_base = "https://github.com/Karakatiza666/roc-boink/releases/do
 /// The time limit of the download, in seconds.
 const fetch_seconds = 60;
 
-/// The template that `--routes` selects (the web one).
-const routes_template = "web-routes";
+/// The suffix of the template that `--routes` selects: `<platform>-routes`.
+const routes_suffix = "-routes";
 
-/// The `--platform` values, from the embedded template list: `web|blitz|...`.
-pub const platforms = blk: {
-    var s: []const u8 = "";
-    for (files.templates) |t| {
-        if (std.mem.eql(u8, t.platform, routes_template)) continue;
-        s = s ++ (if (s.len > 0) "|" else "") ++ t.platform;
+/// The `--platform` values, from the embedded template list: `web|blitz|...`; and the ones
+/// that have a routed template (`--routes`).
+pub const platforms = names(false);
+pub const routed_platforms = names(true);
+
+fn names(comptime routed: bool) []const u8 {
+    comptime {
+        var s: []const u8 = "";
+        for (files.templates) |t| {
+            const is_routed = std.mem.endsWith(u8, t.platform, routes_suffix);
+            if (is_routed != routed) continue;
+            const n = if (routed) t.platform[0 .. t.platform.len - routes_suffix.len] else t.platform;
+            s = s ++ (if (s.len > 0) "|" else "") ++ n;
+        }
+        return s;
     }
-    break :blk s;
-};
+}
 
 pub const usage_line = "boink new <dir> [--platform=" ++ platforms ++ "] [--routes] [--urls=<file>]";
 
@@ -154,6 +165,11 @@ fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8
     return true;
 }
 
+fn hasTemplate(platform: []const u8) bool {
+    for (files.templates) |t| if (std.mem.eql(u8, t.platform, platform) and !std.mem.endsWith(u8, t.platform, routes_suffix)) return true;
+    return false;
+}
+
 pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
     var platform: []const u8 = "web";
     var urls_path: ?[]const u8 = null;
@@ -185,14 +201,14 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         say(io, "boink new: no directory\nusage: {s}\n", .{usage_line});
         return 2;
     };
-    if (routes and !std.mem.eql(u8, platform, "web")) {
-        say(io, "boink new: --routes makes a web app (--platform=web), not a {s} app\n", .{platform});
-        return 2;
-    }
-    const wanted = if (routes) routes_template else platform;
+    const wanted = if (routes) try std.fmt.allocPrint(a, "{s}{s}", .{ platform, routes_suffix }) else platform;
     const template = for (files.templates) |t| {
-        if (std.mem.eql(u8, t.platform, wanted) and (routes or !std.mem.eql(u8, t.platform, routes_template))) break t;
+        if (std.mem.eql(u8, t.platform, wanted) and (routes or !std.mem.endsWith(u8, t.platform, routes_suffix))) break t;
     } else {
+        if (routes and hasTemplate(platform)) {
+            say(io, "boink new: --routes makes a routed app on --platform={s}, not a {s} app (its routed apps are written by hand, with Router.push!)\n", .{ routed_platforms, platform });
+            return 2;
+        }
         say(io, "boink new: no platform `{s}`: the platforms are {s}\n", .{ platform, platforms });
         return 2;
     };
@@ -249,11 +265,12 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         try cwd.writeFile(io, .{ .sub_path = path, .data = text });
     }
     // The folder of the site's own files (`www/` is copied into the site as it is).
-    if (routes) try cwd.createDirPath(io, try std.fs.path.join(a, &.{ target, "www" }));
+    const web = std.mem.eql(u8, platform, "web");
+    if (routes and web) try cwd.createDirPath(io, try std.fs.path.join(a, &.{ target, "www" }));
     const next = if (routes) "boink dev app.roc" else if (std.mem.eql(u8, platform, "web") or std.mem.eql(u8, platform, "blitz")) "boink dev app.roc" else "boink build app.roc";
     var msg: std.ArrayList(u8) = .empty;
     try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ if (routes) "routed " else "", platform, target, target, next });
-    if (routes) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
+    if (routes and web) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
     try Io.File.stdout().writeStreamingAll(io, msg.items);
     return 0;
 }
@@ -315,4 +332,24 @@ test "every template keeps the template rules (RELEASING.md, template/ in a plat
             at = close + 2;
         }
     };
+}
+
+test "a routed template has the platform's template and the routes of the web one; the platform lists leave -routes out" {
+    try std.testing.expectEqualStrings("web|blitz", routed_platforms);
+    try std.testing.expect(std.mem.indexOf(u8, platforms, "routes") == null);
+    for (files.templates) |t| {
+        if (!std.mem.endsWith(u8, t.platform, routes_suffix)) continue;
+        try std.testing.expect(hasTemplate(t.platform[0 .. t.platform.len - routes_suffix.len]));
+        // The routes tree is the same on each platform (only app.roc and .gitignore differ).
+        for (files.templates) |w| {
+            if (!std.mem.eql(u8, w.platform, "web-routes")) continue;
+            for (t.files) |f| {
+                if (!std.mem.startsWith(u8, f.name, "routes/")) continue;
+                const same = for (w.files) |g| {
+                    if (std.mem.eql(u8, g.name, f.name)) break std.mem.eql(u8, g.text, f.text);
+                } else false;
+                try std.testing.expect(same);
+            }
+        }
+    }
 }

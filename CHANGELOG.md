@@ -4,6 +4,10 @@
 
 - R2: FORM PATH checks `Form.check_later!(w, io, spec, "p")` (a misspelled path compiled and the check did nothing) and `F.hint("p")` / `Form.hint(F, "p")`, as it does `issues`, `touch` and `edit`.
 
+- R3: `--route=URL` reaches the app under the Blitz `--boink-ui` harness, as in the window: the command line's other arguments follow the script's `args` line, so a routed app starts at the URL (it started at `/`).
+
+- R4: `boink new --routes --platform blitz` makes a routed Blitz app (the template `blitz-routes`: the web one's `routes/` tree, no `www/`, no site). `--routes` with DVUI, macOS or Android is an error that names the platforms that have a routed template.
+
 - PF2: core `Ctx.edit_map!` and `Ctx.edit_keep_if!`, the reporting walks that generated code calls for `xs = xs.map(f)`, `map_with_index`, `keep_if` and `drop_if` (reports `patch <mask> <indexes>`, `patch <mask>`, `remove`, `keep`). Apps that do not use them pay 0 B.
 
 - LC1: an edit report (`update`, `append`, `remove`, `insert`, `swap`, `move`) re-indexes the items of the `each` only from the lowest place it changed, and a drop self finds its item by its index. An `update` or `append` on a list of 1,000,000 rows no longer reads every item (1.7 ms and 1.5 ms before; about 0.003 ms after).
