@@ -1,0 +1,12 @@
+test "exclusive!: a canceled holder gives the lock to the next waiter"
+ok 1 click css "#hold"
+ok 2 expect-text css "#log" "holding"
+ok 3 host "expect" "locks" "k"
+ok 4 click css "#wait"
+ok 5 advance 200
+ok 6 expect-text css "#log" "holding"
+ok 7 click css "#release"
+ok 8 advance 200
+ok 9 expect-text css "#log" "holding,got"
+ok 10 expect-law
+passed 10 of 10
