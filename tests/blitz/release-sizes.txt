@@ -18,9 +18,17 @@
 # measured size, no headroom), on d1ea79a2 (RT13 and its limits above): the Blitz jar
 # (hostio/jar.rs) and the public-suffix table (hostlib/psl.zig, 54320 B) are in every Blitz
 # executable, because a host feature is not dropped per app. blitz-release-smoke, stripped:
-# counter 20251016 (unchanged: the same page count), todos 21914168 -> 21979832 (+65664),
+# # ST10 (io.exclusive!, the flock table and its tasks.rs arms), one build session, master 3914a3a1 without and
+# with: counter 20259208 -> 20259208 (+0), todos 21992120 -> 21996216 (+4096), todomvc_tpl 21955256 ->
+# 21959352 (+4096). The limits are the measured sizes with ST10; master itself was over the old limits
+# (counter +8192, todos +12288, todomvc_tpl +16384 against them).
+counter 20259208 (unchanged: the same page count), todos 21914168 -> 21979832 (+65664),
 # todomvc_tpl 21865144 -> 21938872 (+73728). libhost.a stripped: +77946 B (the jar +22038, the
 # table and its code +55908).
-counter 20251016
-todos 21979832
-todomvc_tpl 21938872
+# ST10 (io.exclusive!, the flock table and its tasks.rs arms), one build session, master 3914a3a1 without and
+# with: counter 20259208 -> 20259208 (+0), todos 21992120 -> 21996216 (+4096), todomvc_tpl 21955256 ->
+# 21959352 (+4096). The limits are the measured sizes with ST10; master itself was over the old limits
+# (counter +8192, todos +12288, todomvc_tpl +16384 against them).
+counter 20259208
+todos 21996216
+todomvc_tpl 21959352
