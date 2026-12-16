@@ -8,21 +8,15 @@ import Remote
 Query(a, e) :: {
 	entries : Dict(Str, { state : Remote(a, e), last : Try(a, [None]), at : I64, stale : Bool, loading : Bool }),
 	keep : U64,
+	checks : U64,
 }.{
-
-	## When a mounted node loads again. `max_age_ms`: a value older than this is loaded
-	## again at a mount, a key change or a trigger (0: each time; the cached value shows
-	## meanwhile). `refetch` (absent: none): `Every(ms)` loads every `ms` whatever the age;
-	## `OnFocus` (the window gains focus) and `OnOnline` (the network comes back) load when
-	## the value is due. `OnFocus` and `OnOnline` fire on the web only.
-	Policy : { max_age_ms : U64, refetch ?: List([OnFocus, OnOnline, Every(U64)]) }
 
 	## Derived `==` (when `a` and `e` have it).
 	is_eq : _
 
 	## An empty cache that keeps at most `keep` entries (at least 1).
 	empty : U64 -> Query(a, e)
-	empty = |keep| { entries: Dict.empty(), keep: if (keep == 0) 1 else keep }
+	empty = |keep| { entries: Dict.empty(), keep: if (keep == 0) 1 else keep, checks: 0 }
 
 	## The state of `key`: `Idle` when it is not cached, `Loading` while its first load
 	## runs, then `Ready` or `Failed`. A refetch keeps `Ready(old)` until it ends
@@ -71,6 +65,13 @@ Query(a, e) :: {
 	invalidate_prefix : Query(a, e), Str -> Query(a, e)
 	invalidate_prefix = |q, prefix| { ..q, entries: q.entries.map(|k, x| if (k.starts_with(prefix)) { ..x, stale: Bool.True } else x) }
 
+	## Every mounted node of this cache checks the age of its value again now, and loads
+	## it when it is older than its max age: a trigger such as the window gaining focus
+	## (`Html.on_window("focus", |_, m| { ..m, users: m.users.recheck() })`) or the network
+	## coming back (`"online"`). To load whatever the age (a timer), `invalidate`.
+	recheck : Query(a, e) -> Query(a, e)
+	recheck = |q| { ..q, checks: q.checks + 1 }
+
 	## Drop `key`. A mounted node of it loads it again.
 	remove : Query(a, e), Str -> Query(a, e)
 	remove = |q, key| { ..q, entries: q.entries.remove(key) }
@@ -89,16 +90,26 @@ Query(a, e) :: {
 			Err(_) => Bool.True
 		}
 
-	## For `View.query`: `key` is missing or stale, so a mounted node of it loads.
+	## For `View.query`: `key` is missing, or stale with no load running, so a mounted node
+	## of it loads.
 	needs : Query(a, e), Str -> Bool
 	needs = |q, key|
 		match q.entries.get(key) {
-			Ok(x) => x.stale
+			Ok(x) => x.stale and !x.loading
 			Err(_) => Bool.True
 		}
 
-	## For `View.query`: a load of `key` starts at `now`. A new entry is `Loading` and stale
-	## until the load ends; a cached value stays (stale-while-revalidate).
+	## For `View.query`: the key of the node of `key`. It changes (so the node mounts again
+	## and checks `due`) when the entry appears or goes, turns stale, or at a `recheck`; a
+	## load's end keeps it (`started` makes the entry fresh), so a failure does not load
+	## again by itself.
+	marker : Query(a, e), Str -> Str
+	marker = |q, key| "${key}\t${if (q.needs(key)) "!" else ""}${q.checks.to_str()}"
+
+	## For `View.query`: a load of `key` starts at `now`. A new entry is `Loading`; a cached
+	## value stays (stale-while-revalidate). The load answers a staleness set before it, so
+	## it clears `stale`; an `invalidate` while it runs marks it again, and the node loads
+	## once more after it.
 	started : Query(a, e), Str, I64 -> Query(a, e)
 	started = |q, key, now|
 		match q.entries.get(key) {
@@ -107,20 +118,25 @@ Query(a, e) :: {
 					Ready(v) => Ready(v)
 					_ => Loading
 				}
-				{ ..q, entries: q.entries.insert(key, { ..x, state, loading: Bool.True }) }
+				{ ..q, entries: q.entries.insert(key, { ..x, state, stale: Bool.False, loading: Bool.True }) }
 			}
-			Err(_) => { ..q, entries: q.entries.insert(key, { state: Loading, last: Err(None), at: now, stale: Bool.True, loading: Bool.True }) }
+			Err(_) => { ..q, entries: q.entries.insert(key, { state: Loading, last: Err(None), at: now, stale: Bool.False, loading: Bool.True }) }
 		}
 
 	## For `View.query`: the load of `key` ended at `now` with `result`. `Ready` keeps the
-	## value as the last one; `Failed` keeps the last value. Then entries past `keep` go.
+	## value as the last one; `Failed` keeps the last value. An `invalidate` while it ran
+	## stays. Then entries past `keep` go.
 	finished : Query(a, e), Str, Try(a, e), I64 -> Query(a, e)
 	finished = |q, key, result, now| {
 		kept = match result {
 			Ok(v) => Ok(v)
 			Err(_) => q.last(key).map_err(|_| None)
 		}
-		{ ..q, entries: q.entries.insert(key, { state: Remote.of(result), last: kept, at: now, stale: Bool.False, loading: Bool.False }) }.evict(key)
+		again = match q.entries.get(key) {
+			Ok(x) => x.stale
+			Err(_) => Bool.False
+		}
+		{ ..q, entries: q.entries.insert(key, { state: Remote.of(result), last: kept, at: now, stale: again, loading: Bool.False }) }.evict(key)
 	}
 
 	## Drop the least recently loaded entries other than `key` while there are more than `keep`.
@@ -166,8 +182,9 @@ expect {
 		and q1.remove("users/1").get("users/1") == Idle
 }
 
-# A first load is `Loading` and stale until it ends; a refetch keeps the value
-# (stale-while-revalidate); a failed one keeps the last value.
+# A first load is `Loading` until it ends; a refetch keeps the value
+# (stale-while-revalidate); a failed one keeps the last value. The node's key changes
+# at the first load's start, a `recheck` and an `invalidate`, not at a load's end.
 expect {
 	q0 : Query(Str, [Oops])
 	q0 = Query.empty(10)
@@ -177,7 +194,12 @@ expect {
 	d = c.finished("k", Err(Oops), 30)
 	a.get("k") == Loading
 		and a.loading("k")
-		and a.needs("k")
+		and !a.needs("k")
+		and q0.marker("k") != a.marker("k")
+		and a.marker("k") == b.marker("k")
+		and b.marker("k") != b.recheck().marker("k")
+		and b.marker("k") != b.invalidate("k").marker("k")
+		and c.marker("k") == d.marker("k")
 		and a.due("k", 1000, 6)
 		and b.get("k") == Ready("v1")
 		and !b.loading("k")
@@ -190,6 +212,22 @@ expect {
 		and !d.needs("k")
 		and d.due("k", 1000, 31)
 		and q0.last("k") == Err(Missing)
+}
+
+# An `invalidate` while a load runs: the node's key keeps until the load ends, then it
+# changes and the node loads once more.
+expect {
+	q0 : Query(Str, [Oops])
+	q0 = Query.empty(10)
+	b = q0.started("k", 5).finished("k", Ok("v1"), 10)
+	c = b.started("k", 20)
+	d = c.invalidate("k")
+	e = d.finished("k", Ok("v2"), 30)
+	c.marker("k") == d.marker("k")
+		and e.marker("k") != d.marker("k")
+		and e.needs("k")
+		and e.get("k") == Ready("v2")
+		and e.due("k", 1000, 31)
 }
 
 # The least recently loaded entry goes when the cache is full; the one just written stays.

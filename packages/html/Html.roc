@@ -7,7 +7,7 @@ import core.Ctx
 import core.Await
 import core.Io
 import core.Http
-import core.Remote
+import core.Query
 import core.TestHost
 import Anim
 import core.Motion
@@ -320,11 +320,6 @@ Html :: [].{
 	## The leave guard (`View.leave`, `<boink:leave>`).
 	leave : [Path, Query, Fragment], (s -> Bool) -> View(s)
 	leave = |holds, f| View.leave(holds, f)
-
-	## Keep a `Remote` loaded from `key(model)` (`View.load`): `Loading` when the
-	## key changes, then `Ready` or `Failed`; a stale load never writes.
-	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
-	load = |key, lens, load!| View.load(key, lens, load!)
 
 	## An await block (`View.await`, docs/BOINK_TASK_WRITES.md 4.4): `pending` shows while
 	## `task!` runs with the key `key(model)`, then `then(v)` for `Ok(v)`, or `catch(e)` for
@@ -849,20 +844,20 @@ leave_view = Html.el("form", [], [Html.leave(Path, |m| m.draft != ""), Html.leav
 expect TestHost.start(leave_view, { draft: "" }).count("leave") == 1 and TestHost.start(leave_view, { draft: "x" }).count("leave") == 2
 expect TestHost.start(leave_view, { draft: "x" }).lawful() and Html.render(leave_view, { draft: "x" }) == "<form><!--boink:show--><!--/boink:show--><!--boink:show--><!--/boink:show--></form>"
 
-# Task nodes are core task nodes: a task, a keyed task (`effect`), a load.
+# Task nodes are core task nodes: a task, a keyed task (`effect`), a query.
 expect {
-	view : View({ q : Str, r : Remote(Str, [Canceled]) })
+	view : View({ q : Str, r : Query(Str, [Canceled]) })
 	view = Html.el(
 		"p",
 		[],
 		[
 			Html.task("clock", |_| Ok({})),
 			Html.effect(|m| m.q, |_, _| Ok({})),
-			Html.load(|m| "l${m.q}", Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) }), |_, _| Ok("x")),
+			View.query(|m| "l${m.q}", Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) }), 0, |_, _| Ok("x")),
 		],
 	)
-	h = TestHost.start(view, { q: "a", r: Idle })
-	h.tasks() == ["clock ", " a", " la"] and h.lawful() and Html.render(view, { q: "a", r: Idle }) == "<p><!--boink:switch--><!--/boink:switch--><!--boink:switch--><!--/boink:switch--></p>"
+	h = TestHost.start(view, { q: "a", r: Query.empty(10) })
+	h.tasks() == ["clock ", " a", "query"] and h.lawful() and Html.render(view, { q: "a", r: Query.empty(10) }) == "<p><!--boink:switch--><!--/boink:switch--><!--boink:switch--><!--/boink:switch--></p>"
 }
 
 # `each_window` (docs/gpu/blitz-design.md 8.4): 100 rows of 10 px in a 30 px box with an

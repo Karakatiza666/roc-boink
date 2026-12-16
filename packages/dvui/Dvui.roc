@@ -4,7 +4,6 @@ import core.Lift
 import core.Lens
 import core.Ctx
 import core.Io
-import core.Remote
 import core.Input
 import Prop
 import Color
@@ -1507,10 +1506,6 @@ Dvui :: [].{
 	## one template serves every key, and the task writes in the label scope around it.
 	effect : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
 	effect = |key, task!| View.effect(key, task!)
-
-	## Keep a `Remote` loaded from `key(model)` (`View.load`).
-	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
-	load = |key, lens, load!| View.load(key, lens, load!)
 
 	# ---- subscriptions (in the window of their node) ----
 
