@@ -541,15 +541,15 @@ close_bracket = |st| {
 				_ => { at: 0, image: Bool.False, active: Bool.False }
 			}
 			# A bracket that cannot open a link (inside a link) is text.
-			as_text = { ..s0, toks: s0.toks.update(o, |_| Text(opener.at, opener.at + if (opener.image) 2 else 1)) ?? s0.toks, i: i + 1 }
+			as_bad = { ..s0, toks: s0.toks.update(o, |_| Text(opener.at, opener.at + if (opener.image) 2 else 1)) ?? s0.toks, i: i + 1 }
 			if !opener.active {
-				{ ..as_text, text: i }
+				{ ..as_bad, text: i }
 			} else {
 				text_start = opener.at + if (opener.image) 2 else 1
 				match link_tail(s0, text_start, i) {
-					Ok((dest, title, end)) => {
+					Ok((ldest, ltitle, end)) => {
 						kids = emphasis(s0.toks.drop_first(o + 1))
-						node = if (opener.image) Image(opener.at, dest, title, kids) else Link(opener.at, dest, title, kids)
+						node = if (opener.image) Image(opener.at, ldest, ltitle, kids) else Link(opener.at, ldest, ltitle, kids)
 						before = s0.toks.take_first(o)
 						# No link in a link: the brackets before a link cannot open one.
 						before2 = if (opener.image) before else before.map(
@@ -560,7 +560,7 @@ close_bracket = |st| {
 						)
 						{ ..s0, toks: before2.append(node), i: end, text: end }
 					}
-					Err(_) => { ..as_text, text: i }
+					Err(_) => { ..as_bad, text: i }
 				}
 			}
 		}

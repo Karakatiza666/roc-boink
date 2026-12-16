@@ -904,12 +904,12 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 	old_at = olds.fold({ d: Dict.empty(), i: 0 }, |acc, (k, _)| { d: acc.d.insert(k, acc.i), i: acc.i + 1 }).d
 	# A gated list after a write from outside its items: which kept items
 	# changed. After an item write the other items cannot have changed (4.6).
-	mask = match e.gate {
+	gate_mask = match e.gate {
 		Ok(d) if e.hot == Err(All) or e.wide => Ok(d(g.old, model, env, 0, ks.map(|k| old_at.get(k) ?? U64.highest)))
 		_ => Err(NoGate)
 	}
 	changed = |n|
-		match mask {
+		match gate_mask {
 			Ok(bits) => bits.get(n) ?? Bool.True
 			Err(_) => Bool.True
 		}

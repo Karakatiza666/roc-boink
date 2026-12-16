@@ -135,17 +135,17 @@ copy = |w, b, p| {
 	{ ..w, out: w.out.append(b), col: w.col + 1, runs, next: p + 1 }
 }
 
-pc : Str -> Out.Piece
-pc = |s| {
+mk_piece : Str -> Out.Piece
+mk_piece = |s| {
 	b = s.to_utf8()
 	{ bytes: b, pos: b.map_with_index(|_, i| i) }
 }
 
 expect {
-	w = Out.all(Out.put(Out.empty, "<p>"), pc("a{b}c"), Text)
+	w = Out.all(Out.put(Out.empty, "<p>"), mk_piece("a{b}c"), Text)
 	Out.text(w) == "<p>a&#123;b&#125;c" and w.runs == [{ line: 1, col: 4, at: 0, len: 1 }, { line: 1, col: 11, at: 2, len: 1 }, { line: 1, col: 18, at: 4, len: 1 }] and w.anchors.len() == 2
 }
 expect {
-	w = Out.all(Out.empty, pc("ab\ncd"), Verbatim)
+	w = Out.all(Out.empty, mk_piece("ab\ncd"), Verbatim)
 	w.runs == [{ line: 1, col: 1, at: 0, len: 2 }, { line: 2, col: 1, at: 3, len: 2 }]
 }

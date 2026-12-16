@@ -122,9 +122,9 @@ heading_ids = |src, nodes, refs, holes| {
 				$ids = $ids.insert(n.at, id)
 			}
 			Err(_) => {
-				inls = Inline.parse(text, refs, holes)
-				base = slug(text_of(text, inls))
-				if !has_hole(text, inls) and !base.is_empty() {
+				parsed = Inline.parse(text, refs, holes)
+				base = slug(text_of(text, parsed))
+				if !has_hole(text, parsed) and !base.is_empty() {
 					var $id = base
 					var $k = 1.U64
 					while $used.contains($id) {
@@ -210,8 +210,8 @@ is_alpha = |c| (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
 
 ## A hole (or a `{` with no `}`) in the inlines.
 has_hole : Piece, List(Inl) -> Bool
-has_hole = |pc, inls|
-	inls.any(
+has_hole = |pc, items|
+	items.any(
 		|i|
 			match i {
 				Raw(s, _) => pc.bytes.get(s) == Ok('{')
@@ -224,8 +224,8 @@ has_hole = |pc, inls|
 
 ## The text of the inlines, as a reader sees it: no tags, references decoded.
 text_of : Piece, List(Inl) -> List(U8)
-text_of = |pc, inls|
-	inls.fold(
+text_of = |pc, items|
+	items.fold(
 		[],
 		|acc, i|
 			match i {

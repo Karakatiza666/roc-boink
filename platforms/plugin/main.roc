@@ -67,9 +67,9 @@ main_for_host! = |_version| {
 			req = Encoding.Json.parse(line)
 			match req {
 				Ok({ op: "configure" }) => {
-					(reply, started) = configure(line)
+					(cfg, started) = configure(line)
 					$started = started
-					Host.write_line!(reply)
+					Host.write_line!(cfg)
 				}
 				Ok({ op: "transform" }) => Host.write_line!(transform($started, line))
 				Ok({ op: "load" }) => Host.write_line!(load($started, line))
