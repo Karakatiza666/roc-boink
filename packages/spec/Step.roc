@@ -2550,10 +2550,10 @@ Step := [
 			name: "expect-appkit",
 			arity: Exactly(3),
 			parse: |c| {
-				(counter, c1) = Step.choice(c, "AppKit counter", Step.appkit_counters.map(|n| (n, n)))?
+				(which, c1) = Step.choice(c, "AppKit counter", Step.appkit_counters.map(|n| (n, n)))?
 				(min, c2) = Step.uint(c1, "the fewest")?
 				(max, c3) = Step.uint(c2, "the most")?
-				Ok((ExpectAppKit({ counter, min, max }), c3))
+				Ok((ExpectAppKit({ counter: which, min, max }), c3))
 			},
 		},
 		{
