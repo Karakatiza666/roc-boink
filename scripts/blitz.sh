@@ -1767,17 +1767,18 @@ windows_check() {
 # dropped by the first, with a log line.
 deeplink_check() { # EXE
 	local exe=$1 run=$OUT/deeplink-run log=$OUT/deeplink.log log2=$OUT/deeplink-second.log log3=$OUT/deeplink-bad.log code=0 pid i want sock
-	sock=$run/boink-$(basename "$exe").sock
+	sock=
 	rm -rf "$run"
 	mkdir -p "$run"
 	chmod 700 "$run"
 	BOINK_INSTANCE_DIR=$run timeout 60 "$exe" --boink-check --boink-exit-after 9000 > "$log" 2>&1 &
 	pid=$!
 	for i in $(seq 1 100); do
-		[ -S "$sock" ] && break
+		sock=$(ls "$run"/boink-"$(basename "$exe")"-*.sock 2> /dev/null | head -1 || true)
+		[ -n "$sock" ] && [ -S "$sock" ] && break
 		sleep 0.1
 	done
-	[ -S "$sock" ] || { kill "$pid" 2> /dev/null || true; cat "$log"; echo "blitz: FAIL deeplink: the first instance made no socket in $run"; return 1; }
+	[ -n "$sock" ] && [ -S "$sock" ] || { kill "$pid" 2> /dev/null || true; cat "$log"; echo "blitz: FAIL deeplink: the first instance made no socket in $run"; return 1; }
 	BOINK_INSTANCE_DIR=$run timeout 20 "$exe" --route=myapp://posts/3 > "$log2" 2>&1 || code=$?
 	[ $code -eq 0 ] || { kill "$pid" 2> /dev/null || true; cat "$log2"; echo "blitz: FAIL deeplink: the second launch exited $code (want 0: the first took the URL)"; return 1; }
 	! grep -q 'opened' "$log2" || { kill "$pid" 2> /dev/null || true; cat "$log2"; echo "blitz: FAIL deeplink: the second launch opened a window"; return 1; }

@@ -880,7 +880,7 @@ Boink registers nothing by itself: the files are made at build time, and the ins
 
 The link is the route, with the authority as the first segment: `notes://posts/3?tab=2#top` is `/posts/3?tab=2#top`. It goes through `Route.parse` like any URL, so an unknown one is the not-found page and a guarded one is redirected. A deep link is untrusted input (any web page can open one), so a link with a user or a port in the authority, a space, a control character, a backslash or invalid UTF-8, or one over 2 KB, is dropped with a log line and never reaches `Router.load!`.
 
-The first launch starts at the route (`--route=notes://posts/3` is the same as `--route=/posts/3`). While the app runs, a link goes to the running instance: on Linux and Windows the second process hands its URL to the first, over a socket in `$XDG_RUNTIME_DIR` (a named pipe on Windows) named after the executable, and exits 0; the first raises its window and the app hears a `push` on `boink.nav`, as for a link inside the app. macOS keeps one instance itself. Name the executables of two apps apart: they share an instance otherwise.
+The first launch starts at the route (`--route=notes://posts/3` is the same as `--route=/posts/3`). While the app runs, a link goes to the running instance: on Linux and Windows the second process hands its URL to the first, over a socket in `$XDG_RUNTIME_DIR` (a named pipe on Windows) named after the executable and a hash of its path (two apps never share one), and exits 0; the first raises its window and the app hears a `push` on `boink.nav`, as for a link inside the app. macOS keeps one instance itself.
 
 ## Hosting
 

@@ -20,8 +20,8 @@
 //!   process exits 0 when an instance took it; with none it is the first instance. The first
 //!   instance raises its window and the app hears a `push` (`window.rs`, `receive`).
 //!
-//! APPID is the executable's file name, so two apps of one name share an instance: name them
-//! apart. A launch from the menu (no URL) does not forward: it opens another window of the
+//! APPID is the executable's file name and a hash of its canonical path (`app_id`), so two apps do
+//! not share an instance. A launch from the menu (no URL) does not forward: it opens another window of the
 //! app, as before.
 
 use std::path::{Path, PathBuf};
@@ -133,12 +133,27 @@ pub fn receive(raw: &[u8], scroll: f64) -> Option<String> {
     Some(route)
 }
 
-/// The id of this app's instance: the executable's file name, less what a socket name does not
-/// hold.
+/// The id of this app's instance: the executable's file name and a hash of its canonical path
+/// (and, on Windows, whose pipe it is: the pipe namespace is the machine's). Two apps of one
+/// file name at two places do not share an instance. The URL scheme would be the natural key (the
+/// system maps one scheme to one handler), but the first instance cannot know it: a launch from
+/// the menu, the Finder or a terminal carries no URL, and the host is one binary with no
+/// configuration of its own, so only a link names the scheme. The path is the same for the first
+/// instance and for the second launch of the one program the system starts for the link.
 pub fn app_id() -> String {
-    let exe = std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "app".to_string());
-    let id: String = exe.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
-    if id.is_empty() { "app".to_string() } else { id }
+    let exe = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
+    instance_id(exe.as_deref().unwrap_or(Path::new("app")), &std::env::var("USERNAME").unwrap_or_default())
+}
+
+/// `app_id` of the executable `exe` for the user `user` (the tests').
+pub fn instance_id(exe: &Path, user: &str) -> String {
+    let stem: String = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default().chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+    // FNV-1a, 64 bits: the same on every run (std's hasher is not promised to be).
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in exe.as_os_str().as_encoded_bytes().iter().chain(b"\0").chain(user.as_bytes()) {
+        h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
+    }
+    format!("{}-{h:016x}", if stem.is_empty() { "app" } else { &stem })
 }
 
 /// The directory of the instance socket: `$BOINK_INSTANCE_DIR` (a test's own; it must exist),
@@ -382,6 +397,34 @@ mod tests {
             n += 1;
         }
         assert!(n >= 25, "{n} vectors");
+    }
+
+    #[test]
+    fn two_instance_ids_do_not_forward_to_each_other() {
+        let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let a = instance_id(Path::new("/opt/a/notes"), "u");
+        let b = instance_id(Path::new("/opt/b/notes"), "u");
+        assert_ne!(a, b, "one file name at two places");
+        assert_ne!(a, instance_id(Path::new("/opt/a/notes"), "v"), "one program, two users");
+        assert_eq!(a, instance_id(Path::new("/opt/a/notes"), "u"), "stable");
+        assert!(a.starts_with("notes-"));
+        #[cfg(unix)]
+        {
+            let dir = own_dir("ids");
+            listen_in(&dir, &a, Arc::new(|| {})).unwrap();
+            assert!(!forward_in(&dir, &b, "notes://posts/1"), "the other app's URL goes nowhere");
+            assert!(take().is_empty());
+            assert!(forward_in(&dir, &a, "notes://posts/1"));
+            for _ in 0..200 {
+                if !QUEUE.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(take(), [b"notes://posts/1".to_vec()]);
+            stop_in(&dir, &a);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
