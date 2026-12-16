@@ -1332,7 +1332,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// their fields, which both forms wake.
         pub fn fieldsWake(gpa: Allocator, at: u32, mask: u64) u64 {
             if (mask >> @as(u6, @intCast(WIDS.items[at - 1])) != 0) return ALL;
-            return keysMask(joinArms(gpa, 0, at, mask));
+            // `maskOf` with `keys`, not the `keysMask` wrapper: 9 B less in every web host.
+            return maskOf(joinArms(gpa, 0, at, mask), true);
         }
 
         /// The set of paths `labels`, split by a space (a side of a pair: full paths).
