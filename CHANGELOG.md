@@ -8,6 +8,8 @@
 
 - R4: `boink new --routes --platform blitz` makes a routed Blitz app (the template `blitz-routes`: the web one's `routes/` tree, no `www/`, no site). `--routes` with DVUI, macOS or Android is an error that names the platforms that have a routed template.
 
+- R1: `<boink:persist bind:value={path}>` takes a path of any type that the key's codec carries (a record, a tag union, a list), as the RECIPES "Stored settings" recipe shows. It was the error BIND TYPE for every type but `Str`, because the generator read the path as the bind of a text input. Apps that do not use it pay 0 B.
+
 - PF2: core `Ctx.edit_map!` and `Ctx.edit_keep_if!`, the reporting walks that generated code calls for `xs = xs.map(f)`, `map_with_index`, `keep_if` and `drop_if` (reports `patch <mask> <indexes>`, `patch <mask>`, `remove`, `keep`). Apps that do not use them pay 0 B.
 
 - LC1: an edit report (`update`, `append`, `remove`, `insert`, `swap`, `move`) re-indexes the items of the `each` only from the lowest place it changed, and a drop self finds its item by its index. An `update` or `append` on a list of 1,000,000 rows no longer reads every item (1.7 ms and 1.5 ms before; about 0.003 ms after).

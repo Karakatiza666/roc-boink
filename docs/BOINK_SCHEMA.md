@@ -1691,7 +1691,7 @@ Three entries of the core schema (`packages/core/boink.zon`, `subs`) are element
 |---|---|---|
 | `text` | bool | `<boink:title>`: the argument is the text of the element, with holes. It has no handler and no attributes. The last one mounted in document order shows (`View.title`) |
 | `leave` | bool | `<boink:leave when={Bool} holds={Path \| Query \| Fragment} />`: it lowers to a `Show` of a `Sub` whose argument is the level (`0`, `1`, `2`); no handler |
-| `persist` | bool | `<boink:persist stored={key} bind:value={path} onproblem={\|p\| ...} />`: it lowers to `View.persist(key, <lens of the path>, <onproblem as a function of the problem and the model>)`. `value_type` is `Stored.Problem`, the type of `p`. No children |
+| `persist` | bool | `<boink:persist stored={key} bind:value={path} onproblem={\|p\| ...} />`: it lowers to `View.persist(key, <lens of the path>, <onproblem as a function of the problem and the model>)`. `value_type` is `Stored.Problem`, the type of `p`. The path has the type of the key's `Stored(a)`, any `a` that its codec carries (a record, a tag union, a list): it is not the `bind:value` of an input, so the typed-bind entries do not read it. No children |
 
 `when` is a `Bool` expression, and `holds` is one of the three tags, written as it is (static). The errors:
 

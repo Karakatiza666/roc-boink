@@ -3151,6 +3151,14 @@ pub const Gen = struct {
         return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(if (h.writers.len > 0) h.writers else ""), .on = h, .key = kh } };
     }
 
+    /// `el` is `<boink:persist>` (its schema subscription has `persist`).
+    fn isPersist(g: *Gen, el: *const parse.Element) bool {
+        const tag = el.tag.text(g.src);
+        if (!std.mem.startsWith(u8, tag, "boink:")) return false;
+        const sub = g.opts.schema.sub(tag["boink:".len..]) orelse return false;
+        return sub.persist;
+    }
+
     fn checkHandlerValue(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!void {
         const bind = g.attrKind(at.*) == .bind;
         if (at.value != .expr) return g.fail(at.name.start, "HANDLER", "`{s}` needs statements in braces: `{s}={{{s}...}}`.", .{ at.name.text(g.src), at.name.text(g.src), if (bind) "" else "|_| " });
@@ -4320,7 +4328,10 @@ pub const Gen = struct {
                 for (el.attrs) |*at| {
                     switch (g.attrKind(at.*)) {
                         .on, .bind => {
-                            try g.checkHandlerValue(at, el);
+                            // `<boink:persist bind:value>` is a path, not a bind entry of an input: its
+                            // type is the stored key's (any type with a codec), `lowerPersist` checks it.
+                            const persist_bind = g.attrKind(at.*) == .bind and g.isPersist(el);
+                            if (!persist_bind) try g.checkHandlerValue(at, el);
                             if (g.attrKind(at.*) == .bind) {
                                 const be = at.value.expr;
                                 if (try g.asPath(g.src, be.toks)) |pp| try g.payWrite(pp.root, be.span.start);
@@ -4330,6 +4341,7 @@ pub const Gen = struct {
                                 if (g.opts.schema.form != null) if (try g.formBind(at, el)) |f|
                                     try g.note(try g.synthBuf(try g.formCall(f, "invalid")), be.span.start);
                             }
+                            if (persist_bind) continue;
                             const before = g.scope.items.len;
                             try g.pushParam(at, "", true);
                             const body = try g.handlerBody(at, el);

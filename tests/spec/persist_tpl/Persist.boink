@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+import core.Stored
+import core.Codec
+
+# The template of the record test of tests/spec/specs/persist.scm (ST8): `<boink:persist>` keeps a
+# whole record (`settings`, with a tag field) in a `Codec.msgpack` key, the RECIPES "Stored settings"
+# recipe.
+Settings : { theme : [Light, Dark], size : U8 }
+
+Model : { settings : Settings, note : Str }
+
+settings_key : Stored(Settings)
+settings_key = Stored.local("settings", Codec.msgpack({}))
+
+label : Settings -> Str
+label = |s| "${if s.theme == Dark "dark" else "light"} ${s.size.to_str()}"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { settings: { theme: Light, size: 3 }, note: "" }
+</script>
+
+<main>
+	<boink:persist stored={settings_key} bind:value={settings} onproblem={|p| note = Stored.describe(p)} />
+	<p id="settings">settings: {label(settings)}</p>
+	<p id="note">note: {note}</p>
+	<button onclick={|_| settings = { ..settings, size: settings.size + 1 }}>Bigger</button>
+	<button onclick={|_| settings = { ..settings, theme: Dark }}>Dark</button>
+</main>
