@@ -1,0 +1,29 @@
+test "edit map: a map refreshes the holes of the changed fields of the changed rows"
+ok 1 expect-count css ".row" 4
+ok 2 click css "#bump-even"
+ok 3 expect-calls 2
+ok 4 expect-text css ".n" @1 "1"
+ok 5 expect-text css ".n" @0 "0"
+ok 6 expect-law
+ok 7 click css "#mark-first"
+ok 8 expect-calls 1
+ok 9 expect-text css ".l" @0 "a!"
+ok 10 expect-law
+ok 11 click css "#other"
+ok 12 expect-calls 1
+ok 13 expect-law
+ok 14 click css "#drop-b"
+ok 15 expect-calls 0
+ok 16 expect-count css ".row" 3
+ok 17 expect-text css ".l" @1 "c"
+ok 18 expect-law
+ok 19 click css "#keep-low"
+ok 20 expect-calls 0
+ok 21 expect-count css ".row" 2
+ok 22 expect-text css ".l" @1 "c"
+ok 23 expect-law
+ok 24 click css "#renumber"
+ok 25 expect-count css ".row" 2
+ok 26 expect-text css ".l" @0 "a!"
+ok 27 expect-law
+passed 27 of 27
