@@ -1,0 +1,5 @@
+test "exclusive!: a nested take fails at once and a released lock is free again"
+ok 1 click css "#go"
+ok 2 expect-text css "#log" "held,nested: failed exclusive: already held by this task,again: ok"
+ok 3 expect-law
+passed 3 of 3
