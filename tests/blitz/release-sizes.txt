@@ -13,7 +13,7 @@
 # native-host feature row to raise the limits to the measured size, no headroom, 2026-12-16; base
 # 597000b3, blitz-release-smoke, with and without in one build session each): counter 20222344 ->
 # 20238728 (+16384), todomvc_tpl 21840440 -> 21856952 (+16512); libhost.a stripped 51619898 ->
-# 51655282 (+35384). todos did not need a new limit.
-counter 20238728
+# 51655282 (+35384). todos did not need a new limit. Re-measured on c8b380e2 (master with ST9 and SR): counter 20234632 without (already over the old limit on master) and 20251016 with (+16384); todomvc_tpl 21865144 with; libhost.a stripped 51637850 -> 51673082 (+35232). The limits are the sizes with RT13, no headroom.
+counter 20251016
 todos 21914168
-todomvc_tpl 21856952
+todomvc_tpl 21865144
