@@ -1,6 +1,7 @@
 //! The public-suffix lookup of the native hosts' cookie jars (F12): the Public Suffix List
 //! (https://publicsuffix.org, MPL-2.0, `hostlib/psl/`) as a read-only radix tree of labels
-//! (`psl_gen.zig` builds it at build time; its layout is described there). One implementation
+//! (`psl_gen.zig` builds it at build time, minimizes it to a graph of shared states and packs
+//! it in under 60 KB; its layout is described there). One implementation
 //! for the Blitz host (the C function `boink_psl_suffix_len`, linked in the engine library) and
 //! the DVUI host (`suffixLen`).
 //!
@@ -13,45 +14,104 @@ const std = @import("std");
 
 const blob = @embedFile("psl_data");
 
-const rule_flag: u16 = 1;
-const wild_flag: u16 = 2;
-const exc_flag: u16 = 4;
+const rule_flag: u8 = 1;
+const wild_flag: u8 = 2;
+const exc_flag: u8 = 4;
 
-const node_count = std.mem.readInt(u32, blob[0..4], .little);
-const pool_len = std.mem.readInt(u32, blob[4..8], .little);
-
-const Node = struct {
-    label_off: u32,
-    label_len: u8,
-    first: u16,
-    count: u16,
-    flags: u16,
-};
-
-fn node(i: usize) Node {
-    const r = blob[8 + 8 * i ..][0..8];
-    const w = std.mem.readInt(u32, r[0..4], .little);
-    const c = std.mem.readInt(u16, r[6..8], .little);
-    return .{ .label_off = w & 0xff_ffff, .label_len = @intCast(w >> 24), .first = std.mem.readInt(u16, r[4..6], .little), .count = c & 0xfff, .flags = c >> 12 };
+fn u16At(at: usize) usize {
+    return std.mem.readInt(u16, blob[at..][0..2], .little);
 }
 
-fn label(n: Node) []const u8 {
-    const pool = blob[8 + 8 * node_count ..][0..pool_len];
-    return pool[n.label_off..][0..n.label_len];
+fn u32At(at: usize) usize {
+    return std.mem.readInt(u32, blob[at..][0..4], .little);
 }
 
-/// The child of `parent` named `name`, by binary search over its sorted children.
-fn find(parent: Node, name: []const u8) ?Node {
+const label_count = u16At(0);
+const block_count = u16At(2);
+const pool_off = u32At(4);
+const states_off = u32At(8);
+const root_off = u32At(12);
+
+/// A varint at `at.*`, which moves past it.
+fn varint(at: *usize) usize {
+    var v: usize = 0;
+    var shift: u6 = 0;
+    while (true) {
+        const b = blob[at.*];
+        at.* += 1;
+        v |= @as(usize, b & 127) << shift;
+        if (b < 128) return v;
+        shift += 7;
+    }
+}
+
+/// The number of the label `name` in the pool, if it is there: a binary search of the blocks'
+/// first labels, then a scan of one block.
+fn labelId(name: []const u8) ?usize {
+    if (name.len == 0 or name.len > 63) return null;
+    var buf: [64]u8 = undefined;
+    // The last block whose first label is not after `name`.
     var lo: usize = 0;
-    var hi: usize = parent.count;
-    while (lo < hi) {
+    var hi: usize = block_count;
+    while (hi - lo > 1) {
         const mid = (lo + hi) / 2;
-        const c = node(parent.first + mid);
-        switch (std.mem.order(u8, label(c), name)) {
-            .eq => return c,
-            .lt => lo = mid + 1,
-            .gt => hi = mid,
-        }
+        var at = pool_off + u16At(16 + 2 * mid);
+        var len: usize = 0;
+        entry(&at, &buf, &len);
+        if (std.mem.order(u8, buf[0..len], name) == .gt) hi = mid else lo = mid;
+    }
+    var at = pool_off + u16At(16 + 2 * lo);
+    var i = lo * 16;
+    const end = @min(i + 16, label_count);
+    var len: usize = 0;
+    while (i < end) : (i += 1) {
+        entry(&at, &buf, &len);
+        if (std.mem.eql(u8, buf[0..len], name)) return i;
+    }
+    return null;
+}
+
+/// Read the pool entry at `at.*` into `buf`, which holds the label before it up to `len.*`.
+fn entry(at: *usize, buf: *[64]u8, len: *usize) void {
+    var shared: usize = blob[at.*] >> 4;
+    var own: usize = blob[at.*] & 15;
+    at.* += 1;
+    if (shared == 15 or own == 15) {
+        // 0xff: the two numbers follow in whole bytes.
+        shared = blob[at.*];
+        own = blob[at.* + 1];
+        at.* += 2;
+    }
+    @memcpy(buf[shared..][0..own], blob[at.*..][0..own]);
+    len.* = shared + own;
+    at.* += own;
+}
+
+/// A state of the graph: its flags, and its edges (read from `edges_at`).
+const State = struct { flags: u8, count: usize, edges_at: usize };
+
+fn stateAt(off: usize) State {
+    var at = states_off + off;
+    const head = varint(&at);
+    return .{ .flags = @intCast(head & 7), .count = head >> 3, .edges_at = at };
+}
+
+/// The plain rule leaf, which the edges leave implicit.
+const leaf: State = .{ .flags = rule_flag, .count = 0, .edges_at = 0 };
+
+/// The state that the edge of `state` named `id` leads to.
+fn follow(state: State, id: usize) ?State {
+    var at = state.edges_at;
+    var cur: usize = 0;
+    var first = true;
+    var i: usize = 0;
+    while (i < state.count) : (i += 1) {
+        const w = varint(&at);
+        cur = if (first) w >> 1 else cur + 1 + (w >> 1);
+        first = false;
+        const to: ?State = if (w & 1 == 0) leaf else stateAt(varint(&at));
+        if (cur == id) return to;
+        if (cur > id) return null;
     }
     return null;
 }
@@ -60,8 +120,7 @@ fn find(parent: Node, name: []const u8) ?Node {
 /// whole host when it is a suffix itself). An empty `host` is 0.
 pub fn suffixLen(host: []const u8) usize {
     if (host.len == 0) return 0;
-    // `end` is the end of the label being read, from the right.
-    var cur = node(0);
+    var cur = stateAt(root_off);
     var best: usize = 0; // bytes of the suffix so far
     var end = host.len;
     var first = true;
@@ -71,8 +130,9 @@ pub fn suffixLen(host: []const u8) usize {
         if (cur.flags & wild_flag != 0) best = @max(best, host.len - start);
         if (first) best = host.len - start; // the default rule `*`
         first = false;
-        const c = find(cur, host[start..end]) orelse break;
-        if (c.flags & exc_flag != 0) return if (end == host.len) host.len else host.len - end - 1;
+        const id = labelId(host[start..end]) orelse break;
+        const c = follow(cur, id) orelse break;
+        if (c.flags & exc_flag != 0) return host.len -| (end + 1);
         if (c.flags & rule_flag != 0) best = @max(best, host.len - start);
         if (start == 0) break;
         cur = c;
