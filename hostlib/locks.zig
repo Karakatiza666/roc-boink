@@ -18,6 +18,8 @@ extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
 extern fn close(fd: c_int) c_int;
 extern fn flock(fd: c_int, op: c_int) c_int;
 extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
+extern fn __error() *c_int; // macOS
+extern fn __errno_location() *c_int; // Linux
 
 const mac = builtin.os.tag == .macos;
 const O_RDWR: c_int = 2;
@@ -25,6 +27,12 @@ const O_CREAT: c_int = if (mac) 0x200 else 0o100;
 const O_CLOEXEC: c_int = if (mac) 0x1000000 else 0o2000000;
 const LOCK_EX: c_int = 2;
 const LOCK_NB: c_int = 4;
+/// EWOULDBLOCK, the one failure of a non-blocking `flock` that means "held" (the value differs by system).
+const EWOULDBLOCK: c_int = if (mac) 35 else 11;
+
+fn errno() c_int {
+    return if (mac) __error().* else __errno_location().*;
+}
 
 /// How long a task that waits sleeps between two tries, in milliseconds.
 pub const POLL_MS: u64 = 10;
@@ -99,8 +107,7 @@ pub fn tryTake(l: *Locks, dir: ?[]const u8, task: u64, name: []const u8) Take {
         if (fd < 0) return .{ .failed = "cannot open the lock file" };
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
             _ = close(fd);
-            // EWOULDBLOCK is the only failure that means "held" (its value differs by system).
-            return if (std.c._errno().* == @intFromEnum(std.c.E.AGAIN)) .busy else .{ .failed = "cannot lock the lock file" };
+            return if (errno() == EWOULDBLOCK) .busy else .{ .failed = "cannot lock the lock file" };
         }
     }
     const copy = l.gpa.dupe(u8, name) catch {
