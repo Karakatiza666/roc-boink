@@ -471,7 +471,9 @@ mod tests {
         }
         stop_in(&deep, "deep");
         let urls: Vec<String> = take().into_iter().map(|m| String::from_utf8(m).unwrap()).collect();
-        assert_eq!(urls, ["notes://stale", "notes://deep"]);
+        let mut urls = urls;
+        urls.sort();
+        assert_eq!(urls, ["notes://deep", "notes://stale"], "two listeners, two URLs, in either order");
         let _ = std::fs::remove_dir_all(deep.parent().unwrap().parent().unwrap());
     }
 
