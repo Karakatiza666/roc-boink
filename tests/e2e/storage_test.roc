@@ -21,7 +21,6 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 text_of = |id| "(document.getElementById('${id}') || {}).textContent"
@@ -38,16 +37,16 @@ main! = |_args| {
 	expect_eq!(page, "typeof WebAssembly.Suspending", "function", Jspi)?
 
 	# Both mount tasks ran their get and set without the other between.
-	wait_eq!(page, "${text_of("a")} + ' ' + ${text_of("b")}", "1 2", Bumps, 40)?
+	Browser.wait_eq!(page, "${text_of("a")} + ' ' + ${text_of("b")}", "1 2", Bumps, 40)?
 	expect_eq!(page, stored("n"), "2", N)?
 
 	# The task `#tb` stores 41 as MessagePack (0x29: "KQ=="), reads it back and asks for durable
 	# storage (a headless browser refuses; kind 77 waits).
-	wait_eq!(page, "${text_of("tb")}.replace(/ (durable|refused)$/, '')", "42", Tb, 40)?
+	Browser.wait_eq!(page, "${text_of("tb")}.replace(/ (durable|refused)$/, '')", "42", Tb, 40)?
 	expect_eq!(page, stored("tb"), "KQ==", TbRaw)?
 
 	# `#kept` (from the mount) writes its key.
-	wait_eq!(page, text_of("kept"), "kept", Kept, 40)?
+	Browser.wait_eq!(page, text_of("kept"), "kept", Kept, 40)?
 	expect_eq!(page, "Object.keys(localStorage).sort().join(' ')", "/storage/app.wasm:kept /storage/app.wasm:n /storage/app.wasm:tb", Prefix)?
 	# `#late` starts, and is hidden while it waits: canceled. It ignores the `Canceled`
 	# answer and ends `Ok` (TC3): it writes nothing and settles nothing, so the check host
@@ -56,10 +55,10 @@ main! = |_args| {
 	# the `#ticker` task node, whose end writes nothing: the hide is one update
 	# (`stat_all(13)`, the check host's updates; two when the canceled task's end write applied).
 	page.find("#show").click!()?
-	wait_eq!(page, "!!document.getElementById('late-wait') && !!document.getElementById('ticker')", "true", LateWaits, 40)?
+	Browser.wait_eq!(page, "!!document.getElementById('late-wait') && !!document.getElementById('ticker')", "true", LateWaits, 40)?
 	_ = Browser.eval!(page, "window.updates0 = app.exports.stat_all(13)")?
 	page.find("#hide").click!()?
-	wait_eq!(page, "app.tasks()", "0", TasksEnded, 40)?
+	Browser.wait_eq!(page, "app.tasks()", "0", TasksEnded, 40)?
 	expect_eq!(page, "app.exports.stat_all(13) - window.updates0", "1", HideOneUpdate)?
 	expect_eq!(page, "${stored("kept")} + ' ' + ${stored("late")}", "written null", CanceledWritesNothing)?
 	expect_eq!(page, "app.exports.stat_all(5)", "4", CanceledSettlesNothing)?
@@ -74,20 +73,20 @@ main! = |_args| {
 	page.find("#dark").click!()?
 	expect_eq!(page, "${stored("hits")} + ' ' + ${stored("theme")}", "AQ== \"dark\"", Persisted)?
 	page.navigate!("${Browser.base!({})}/storage/")?
-	wait_eq!(page, "${text_of("hits")} + ' ' + ${text_of("theme")}", "hits: 1 theme: dark", Restored, 40)?
+	Browser.wait_eq!(page, "${text_of("hits")} + ' ' + ${text_of("theme")}", "hits: 1 theme: dark", Restored, 40)?
 
 	# Another tab writes `hits` (7: "Bw=="): the model follows. It removes `theme`: the model keeps
 	# its value and says so. A key of another name changes nothing: `hits` is written after it, so
 	# when the page shows 8 the event of the other key is done, and the note is still empty.
 	_ = Browser.eval!(page, "(window.w = window.open('about:blank'), 'opened')")?
 	_ = Browser.eval!(page, other_sets("hits", "Bw=="))?
-	wait_eq!(page, text_of("hits"), "hits: 7", OtherTab, 40)?
+	Browser.wait_eq!(page, text_of("hits"), "hits: 7", OtherTab, 40)?
 	_ = Browser.eval!(page, "(w.localStorage.removeItem(${full("theme")}), 'removed')")?
-	wait_eq!(page, "${text_of("note")} + ' ' + ${text_of("theme")}", "note: removed theme: dark", Removed, 40)?
+	Browser.wait_eq!(page, "${text_of("note")} + ' ' + ${text_of("theme")}", "note: removed theme: dark", Removed, 40)?
 	page.find("#ok").click!()?
 	_ = Browser.eval!(page, other_sets("other", "x"))?
 	_ = Browser.eval!(page, other_sets("hits", "CA=="))?
-	wait_eq!(page, text_of("hits"), "hits: 8", OtherKey, 40)?
+	Browser.wait_eq!(page, text_of("hits"), "hits: 8", OtherKey, 40)?
 	expect_eq!(page, text_of("note"), "note: ", OtherKeyNoProblem)?
 
 	# A write over the quota gives `Quota` in the model, and nothing is stored (`hits` is removed first, so
@@ -95,19 +94,19 @@ main! = |_args| {
 	_ = Browser.eval!(page, "localStorage.removeItem(${full("hits")})")?
 	_ = Browser.eval!(page, "(() => { let n = 0; for (const size of [1 << 20, 1 << 12, 1]) { try { for (;;) localStorage.setItem('fill' + n++, 'x'.repeat(size)) } catch (e) {} } return n })()")?
 	page.find("#hit").click!()?
-	wait_eq!(page, text_of("note"), "note: quota", Quota, 40)?
+	Browser.wait_eq!(page, text_of("note"), "note: quota", Quota, 40)?
 	expect_eq!(page, stored("hits"), "null", QuotaKeeps)?
 	_ = Browser.eval!(page, "Object.keys(localStorage).filter((k) => k.startsWith('fill')).forEach((k) => localStorage.removeItem(k))")?
 
 	# The app's keys, then `clear_stored!` removes them and no other.
 	_ = Browser.eval!(page, "localStorage.setItem('other:keep', '1')")?
 	page.find("#list").click!()?
-	wait_eq!(page, text_of("out"), "keys: kept,n,other,tb", Keys, 40)?
+	Browser.wait_eq!(page, text_of("out"), "keys: kept,n,other,tb", Keys, 40)?
 	page.find("#clear").click!()?
-	wait_eq!(page, text_of("out"), "cleared", Cleared, 40)?
+	Browser.wait_eq!(page, text_of("out"), "cleared", Cleared, 40)?
 	expect_eq!(page, "Object.keys(localStorage).join(' ')", "other:keep", ClearKeepsOthers)?
 	page.find("#durable").click!()?
-	wait_eq!(page, text_of("out"), "durable answered", Durable, 40)?
+	Browser.wait_eq!(page, text_of("out"), "durable answered", Durable, 40)?
 	law!(page, PersistLaw)?
 
 	browser.close!()?
@@ -117,19 +116,6 @@ main! = |_args| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }
 
 law! = |page, label| {

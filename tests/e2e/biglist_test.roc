@@ -9,7 +9,6 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 rows_js = "document.querySelectorAll('#list > .row').length"
@@ -22,7 +21,7 @@ sky = "oklch(0.951 0.026 236.824)"
 # Scroll a box to `top` px, then wait for the row `id` to be mounted.
 scroll_to! = |page, box, top, id| {
 	_ = Browser.eval!(page, "document.getElementById('${box}').scrollTop = ${top.to_str()}")?
-	wait_eq!(page, "!!document.getElementById('${id}')", "true", ScrollTo(box, top), 50)
+	Browser.wait_eq_every!(50, page, "!!document.getElementById('${id}')", "true", ScrollTo(box, top), 50)
 }
 
 main! = |_args| {
@@ -94,16 +93,4 @@ main! = |_args| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(50)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

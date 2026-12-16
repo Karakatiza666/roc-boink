@@ -17,7 +17,6 @@ app [main!] {
 }
 
 import pf.Env
-import pf.Sleep
 import Browser
 
 calls = "app.stats.calls"
@@ -29,7 +28,7 @@ height = "document.getElementById('list').scrollHeight"
 # Scroll the box to `top` px, then wait for the row `id` to be mounted.
 scroll_to! = |page, top, id| {
 	_ = Browser.eval!(page, "document.getElementById('list').scrollTop = ${top.to_str()}")?
-	wait_eq!(page, "!!document.getElementById('${id}')", "true", ScrollTo(top), 50)
+	Browser.wait_eq_every!(50, page, "!!document.getElementById('${id}')", "true", ScrollTo(top), 50)
 }
 
 main! = |_args| {
@@ -56,7 +55,7 @@ main! = |_args| {
 	# keeps its scroll offset (2,424 px: kept place 101), so the window shows kept places 97
 	# to 115; the height counts the kept contacts. Every mounted row matches.
 	page.find("#search").fill!("Turing")?
-	wait_eq!(page, status, "1000 of 10000 contacts", Search, 50)?
+	Browser.wait_eq_every!(50, page, status, "1000 of 10000 contacts", Search, 50)?
 	expect_eq!(page, height, "24000", SearchHeight)?
 	expect_eq!(page, "[...document.querySelectorAll('#list > .row .name')].every((e) => e.textContent.endsWith(' Turing'))", "true", SearchRows)?
 	scroll_to!(page, 0, "c61")?
@@ -67,13 +66,13 @@ main! = |_args| {
 	expect_eq!(page, calls, want, SearchScrollCalls)?
 	# A narrower search, then no match, then all contacts again.
 	page.find("#search").fill!("Grace.Turing1")?
-	wait_eq!(page, status, "11 of 10000 contacts", Narrow, 50)?
+	Browser.wait_eq_every!(50, page, status, "11 of 10000 contacts", Narrow, 50)?
 	page.find("#search").fill!("nobody")?
-	wait_eq!(page, status, "0 of 10000 contacts", NoMatch, 50)?
+	Browser.wait_eq_every!(50, page, status, "0 of 10000 contacts", NoMatch, 50)?
 	expect_eq!(page, "document.querySelector('#list .none').textContent", "No contacts", Empty)?
 	expect_eq!(page, rows_js, "0", EmptyRows)?
 	page.find("#search").fill!("")?
-	wait_eq!(page, status, "10000 of 10000 contacts", All, 50)?
+	Browser.wait_eq_every!(50, page, status, "10000 of 10000 contacts", All, 50)?
 
 	# A selection, then a rename in the detail pane: the row shows the new name.
 	scroll_to!(page, 0, "c1")?
@@ -111,16 +110,4 @@ main! = |_args| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(50)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

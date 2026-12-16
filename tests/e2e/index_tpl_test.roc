@@ -16,14 +16,13 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("index_tpl", "#rows")?
 
 	# At the mount: 5 rows, 10 starts (2 awaits each); all settle.
-	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3,at 4", Mount, 40)?
+	Browser.wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3,at 4", Mount, 40)?
 	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts}", "row-1,row-2,row-3,row-4,row-5|0,1,2,3,4|0,1,2,3,4|10", MountIndex)?
 	law!(page, LawMount)?
 
@@ -40,7 +39,7 @@ main! = |_args| {
 	expect_eq!(page, snap(3), "row-2,row-3,row-4,row-5|0,1,2,3|0,1,2,3|14|wait,wait,wait,wait", Dropped)?
 	law!(page, LawDropped)?
 	# The restarted tasks show the new indexes.
-	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3", Restarted, 40)?
+	Browser.wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3", Restarted, 40)?
 	law!(page, LawRestarted)?
 
 	# Drop self of a middle row (row 3, at 1): rows 4 and 5 move up (1 + 2 * 3 calls).
@@ -48,7 +47,7 @@ main! = |_args| {
 	expect_eq!(page, snap(0), "7|1", DropMidCalls)?
 	expect_eq!(page, snap(1), "row-2,row-4,row-5|0,1,2|0,1,2|16", DroppedMid)?
 	law!(page, LawDroppedMid)?
-	wait_eq!(page, texts("u"), "at 0,at 1,at 2", RestartedMid, 40)?
+	Browser.wait_eq!(page, texts("u"), "at 0,at 1,at 2", RestartedMid, 40)?
 
 	# An edit report (`rows = rows.swap(0, 2)`): no keys call; rows 2 and 5 moved: their 3
 	# index holes each, and 2 starts. Row 4 stays at 1: its `at!` part stays.
@@ -56,7 +55,7 @@ main! = |_args| {
 	expect_eq!(page, snap(0), "6|0", SwapCalls)?
 	expect_eq!(page, snap(1), "row-5,row-4,row-2|0,1,2|0,1,2|18|at 1", Swapped)?
 	law!(page, LawSwap)?
-	wait_eq!(page, texts("u"), "at 0,at 1,at 2", RestartedSwap, 40)?
+	Browser.wait_eq!(page, texts("u"), "at 0,at 1,at 2", RestartedSwap, 40)?
 
 	# An edit report that mounts (`rows.prepend`): the keys of the new range and the new row's
 	# 5 holes (2 `id`, `{i}`, the 2 await keys), and the 3 rows that moved down: 3 * 3.
@@ -64,7 +63,7 @@ main! = |_args| {
 	expect_eq!(page, snap(0), "15|1", PrependCalls)?
 	expect_eq!(page, snap(1), "row-6,row-5,row-4,row-2|0,1,2,3|23", Prepended)?
 	law!(page, LawPrepend)?
-	wait_eq!(page, "${texts("em")} + '|' + ${texts("u")}", "0,1,2,3|at 0,at 1,at 2,at 3", RestartedPrepend, 40)?
+	Browser.wait_eq!(page, "${texts("em")} + '|' + ${texts("u")}", "0,1,2,3|at 0,at 1,at 2,at 3", RestartedPrepend, 40)?
 
 	# A plain write that reorders (`flip`, no edit report): the keys hole and the 3 holes of
 	# each row in the list's scope (2 `id`, the `look!` key), 1 + 4 * 3; then the full keyed
@@ -74,7 +73,7 @@ main! = |_args| {
 	expect_eq!(page, snap(0), "19|4", FlipCalls)?
 	expect_eq!(page, snap(1), "row-2,row-5,row-4,row-6|0,1,2,3|0,1,2,3|25", Flipped)?
 	law!(page, LawFlip)?
-	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3", RestartedFlip, 40)?
+	Browser.wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3", RestartedFlip, 40)?
 
 	# ED1: two edit reports in one handler (an append, then a prepend). The prepend shifts
 	# the appended row, so the list reconciles in full: one keys call for the 6 rows (before
@@ -83,7 +82,7 @@ main! = |_args| {
 	page.find("#twice").click!()?
 	expect_eq!(page, "${rows} + '|' + ${texts("b")}", "row-8,row-2,row-5,row-4,row-6,row-7|0,1,2,3,4,5", Twice)?
 	law!(page, LawTwice)?
-	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3,at 4,at 5", RestartedTwice, 40)?
+	Browser.wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3,at 4,at 5", RestartedTwice, 40)?
 	law!(page, LawEnd)?
 	browser.close!()?
 	Ok({})
@@ -132,17 +131,4 @@ expect_eq! = |page, js, want, label| {
 click! = |page, sel, checks| {
 	_ = Browser.eval!(page, "(() => { document.querySelector('${sel}').click(); window.snap = ${checks}.map(String); return 1 })()")?
 	Ok({})
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

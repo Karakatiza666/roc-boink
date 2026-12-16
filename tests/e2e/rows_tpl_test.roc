@@ -36,7 +36,7 @@ main! = |_args| {
 	{ browser, page } = Browser.open!("rows_tpl", "#rows")?
 
 	# At the mount: 4 starts; rows 1 and 3 settle and start their nested tasks, which settle.
-	wait_eq!(page, "${text_of("got2-1")} + '|' + ${text_of("got2-3")}", "a/2: \"after 300\"|c/2: \"after 300\"", Mount, 40)?
+	Browser.wait_eq!(page, "${text_of("got2-1")} + '|' + ${text_of("got2-3")}", "a/2: \"after 300\"|c/2: \"after 300\"", Mount, 40)?
 	expect_eq!(page, "${text_of("got-1")} + '|' + ${text_of("got-3")}", "a: \"after 300\"|c: \"after 300\"", MountOuter)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait-2")} + '|' + ${text_of("wait-4")}", "6|4|2|wait slow|wait slow", MountCounts)?
 	law!(page, LawMount)?
@@ -49,7 +49,7 @@ main! = |_args| {
 	law!(page, LawDropped)?
 
 	# Row 4 settles: its part starts the nested task, bound to row 4 ("slow/2", 2 s).
-	wait_eq!(page, text_of("got-4"), "slow: \"after 2000\"", Settled4, 40)?
+	Browser.wait_eq!(page, text_of("got-4"), "slow: \"after 2000\"", Settled4, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait2-4")}", "7|5|1|wait slow/2", NestedStart)?
 	law!(page, LawNested)?
 
@@ -92,7 +92,7 @@ main! = |_args| {
 	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("wait-3")} + '|' + ${text_of("got-1")} + '|' + ${text_of("got2-1")} + '|' + app.tasks()", "8|wait cx|a: \"after 300\"|a/2: \"after 300\"|1", Edit)?
 	law!(page, LawEdit)?
 	# Then its new part starts the nested task, bound to the new `q`.
-	wait_eq!(page, text_of("got2-3"), "cx/2: \"after 300\"", Resettled, 40)?
+	Browser.wait_eq!(page, text_of("got2-3"), "cx/2: \"after 300\"", Resettled, 40)?
 	expect_eq!(page, "${text_of("got-3")} + '|' + ${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${rows}", "cx: \"after 300\"|9|7|0|row-3,row-1", EditCounts)?
 	law!(page, LawResettled)?
 
@@ -101,7 +101,7 @@ main! = |_args| {
 	# step. The await shows the value of its start; a task that read the model at its first
 	# step would show "late".
 	page.find("#late").click!()?
-	wait_eq!(page, text_of("tag-got"), "tag []", Probe, 40)?
+	Browser.wait_eq!(page, text_of("tag-got"), "tag []", Probe, 40)?
 	expect_eq!(page, text_of("tag-now"), "late", ProbeWrite)?
 	law!(page, LawProbe)?
 	browser.close!()?
@@ -124,17 +124,4 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

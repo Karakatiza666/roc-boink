@@ -12,7 +12,6 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 calls = "app.stats.calls"
@@ -23,32 +22,32 @@ main! = |_args| {
 	expect_eq!(page, calls, "0", Start)?
 
 	page.find("#next").click!()?
-	wait_eq!(page, text("busy"), "yes", Busy, 40)?
+	Browser.wait_eq!(page, text("busy"), "yes", Busy, 40)?
 	expect_eq!(page, calls, "1", BusyCalls)?
 	expect_eq!(page, text("hits"), "", HitsUntouched)?
 
 	page.find("#next").click!()?
-	wait_eq!(page, "${text("busy")} + '|' + ${text("error")}", "start|none", Group, 40)?
+	Browser.wait_eq!(page, "${text("busy")} + '|' + ${text("error")}", "start|none", Group, 40)?
 	expect_eq!(page, calls, "2", GroupCalls)?
 
 	page.find("#next").click!()?
-	wait_eq!(page, text("hits"), "3 hits", Child, 40)?
+	Browser.wait_eq!(page, text("hits"), "3 hits", Child, 40)?
 	expect_eq!(page, calls, "1", ChildCalls)?
 
 	page.find("#next").click!()?
-	wait_eq!(page, text("other"), "root", Root, 40)?
+	Browser.wait_eq!(page, text("other"), "root", Root, 40)?
 	# All seven holes: the five of writers_test, `loaded` and the `{#if load > 0}`.
 	expect_eq!(page, calls, "7", RootCalls)?
 
 	page.find("#next").click!()?
-	wait_eq!(page, text("busy"), "done", Defer, 40)?
+	Browser.wait_eq!(page, text("busy"), "done", Defer, 40)?
 
 	# A keyed `<boink:effect>` with one writer: its task's write calls the `loaded` hole only.
 	page.find("#load").click!()?
-	wait_eq!(page, text("loaded"), "loaded 1", Load, 40)?
+	Browser.wait_eq!(page, text("loaded"), "loaded 1", Load, 40)?
 	expect_eq!(page, calls, "1", LoadCalls)?
 	page.find("#load").click!()?
-	wait_eq!(page, text("loaded"), "loaded 2", Reload, 40)?
+	Browser.wait_eq!(page, text("loaded"), "loaded 2", Reload, 40)?
 	expect_eq!(page, calls, "1", ReloadCalls)?
 
 	law = Browser.law!(page)?
@@ -64,17 +63,4 @@ text = |id| "document.getElementById('${id}').textContent"
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

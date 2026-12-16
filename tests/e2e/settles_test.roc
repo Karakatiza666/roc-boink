@@ -28,26 +28,26 @@ main! = |_args| {
 
 	# At the mount: the awaits of `#main` (key "a"), `#lang` and the two items started; the
 	# three fast ones settle. "a" and its `io.run!` child still run.
-	wait_eq!(page, text_of("lang"), "en [en]", Lang, 40)?
-	wait_eq!(page, "document.querySelectorAll('.item').length + '|' + app.tasks()", "2|2", Items, 40)?
+	Browser.wait_eq!(page, text_of("lang"), "en [en]", Lang, 40)?
+	Browser.wait_eq!(page, "document.querySelectorAll('.item').length + '|' + app.tasks()", "2|2", Items, 40)?
 	expect_eq!(page, awaits("0"), "4", StartedAtMount)?
 	expect_eq!(page, awaits("1"), "3", SettledAtMount)?
 	before = U64.from_str(Browser.eval!(page, compiles_js)?) ?? 0
 
 	# Key "b": "a" and its child are canceled, "b" runs; then key "c".
 	page.find("#b").click!()?
-	wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Loading b|1", KeyB, 40)?
+	Browser.wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Loading b|1", KeyB, 40)?
 	page.find("#c").click!()?
 	expect_eq!(page, text_of("loading"), "Loading c", KeyC)?
 
 	# "c" settles: one settle (none for "a" and "b"), one compile, the holes of the part only.
-	wait_eq!(page, text_of("got"), "c:\"after 300\" n=0", SettledC, 40)?
+	Browser.wait_eq!(page, text_of("got"), "c:\"after 300\" n=0", SettledC, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")}", "7|4|2", SettleC)?
 	expect_compiles!(page, before, 1, CompilesC)?
 	law!(page, LawC)?
 
 	# The nested await settles; then no task runs: the child of "a" (5 s) was canceled.
-	wait_eq!(page, text_of("nested"), "nested n", Nested, 40)?
+	Browser.wait_eq!(page, text_of("nested"), "nested n", Nested, 40)?
 	expect_eq!(page, "${awaits("1")} + '|' + app.tasks()", "5|0", NestedSettled)?
 	expect_compiles!(page, before, 2, CompilesNested)?
 
@@ -57,15 +57,15 @@ main! = |_args| {
 
 	# A new key under `focus`: pending again, then the part of "fr".
 	page.find("#fr").click!()?
-	wait_eq!(page, text_of("lang"), "fr [fr]", LangFr, 40)?
+	Browser.wait_eq!(page, text_of("lang"), "fr [fr]", LangFr, 40)?
 	expect_eq!(page, awaits("1"), "6", SettledFr)?
 	expect_compiles!(page, before, 3, CompilesFr)?
 
 	# Back to "en", then "fr": the same shapes as before, so no compile (AW2c).
 	page.find("#en").click!()?
-	wait_eq!(page, text_of("lang"), "en [en]", LangEn, 40)?
+	Browser.wait_eq!(page, text_of("lang"), "en [en]", LangEn, 40)?
 	page.find("#fr").click!()?
-	wait_eq!(page, text_of("lang"), "fr [fr]", LangFrAgain, 40)?
+	Browser.wait_eq!(page, text_of("lang"), "fr [fr]", LangFrAgain, 40)?
 	expect_eq!(page, awaits("1"), "8", SettledAgain)?
 	expect_compiles!(page, before, 3, CompilesAgain)?
 	law!(page, LawAgain)?
@@ -74,7 +74,7 @@ main! = |_args| {
 	page.find("#toggle").click!()?
 	expect_eq!(page, "app.tasks()", "1", SideStarted)?
 	page.find("#toggle").click!()?
-	wait_eq!(page, "app.tasks()", "0", SideCanceled, 40)?
+	Browser.wait_eq!(page, "app.tasks()", "0", SideCanceled, 40)?
 	Sleep.millis!(1700)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + !document.getElementById('side')", "11|8|true", NoSideSettle)?
 
@@ -102,17 +102,4 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

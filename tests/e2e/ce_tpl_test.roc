@@ -10,7 +10,6 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 main! = |_args| {
@@ -19,26 +18,26 @@ main! = |_args| {
 
 	# A bubbling event on `#a`: its handler, then the wrapper's; `e` is `a.value`.
 	send!(page, "const a = document.querySelector('#a'); a.value = 'v1'; a.dispatchEvent(new CustomEvent('sl-change', { bubbles: true }))")?
-	wait_eq!(page, log, "a:v1;wrap:v1;", Bubbles, 20)?
+	Browser.wait_eq!(page, log, "a:v1;wrap:v1;", Bubbles, 20)?
 	law!(page, LawBubbles)?
 	# Not bubbling: only the element's own handler.
 	send!(page, "document.querySelector('#a').dispatchEvent(new CustomEvent('sl-change', { bubbles: false }))")?
-	wait_eq!(page, log, "a:v1;wrap:v1;a:v1;", NoBubbles, 20)?
+	Browser.wait_eq!(page, log, "a:v1;wrap:v1;a:v1;", NoBubbles, 20)?
 	# `#b` has no handler: the wrapper's runs (a hyphen in the event name); not bubbling: none.
 	# `detail` is not the data: `b` has no `value`, so `e` is "".
 	send!(page, "const b = document.querySelector('#b'); b.dispatchEvent(new CustomEvent('sl-change', { bubbles: false })); b.dispatchEvent(new CustomEvent('sl-change', { bubbles: true, detail: 'hello' }))")?
-	wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;", Wrapper, 20)?
+	Browser.wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;", Wrapper, 20)?
 	law!(page, LawWrapper)?
 	# An event name with no hyphen on a custom element.
 	send!(page, "document.querySelector('#a').dispatchEvent(new CustomEvent('done', { detail: { x: 1 } }))")?
-	wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;done:v1;", NoHyphen, 20)?
+	Browser.wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;done:v1;", NoHyphen, 20)?
 	# `|stop`: the wrapper's handler does not run.
 	send!(page, "document.querySelector('#c').dispatchEvent(new CustomEvent('sl-change', { bubbles: true }))")?
-	wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;done:v1;c:;", Stop, 20)?
+	Browser.wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;done:v1;c:;", Stop, 20)?
 	law!(page, LawStop)?
 	# From a shadow root: composed reaches the host (bubbling or not); not composed does not.
 	send!(page, "const i = document.querySelector('#s').shadowRoot.querySelector('#in'); i.dispatchEvent(new CustomEvent('sl-change', { bubbles: true, composed: true })); i.dispatchEvent(new CustomEvent('sl-change', { bubbles: false, composed: true })); i.dispatchEvent(new CustomEvent('sl-change', { bubbles: true, composed: false }))")?
-	wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;done:v1;c:;s:;s:;", Shadow, 20)?
+	Browser.wait_eq!(page, log, "a:v1;wrap:v1;a:v1;wrap:;done:v1;c:;s:;s:;", Shadow, 20)?
 	law!(page, LawEnd)?
 	browser.close!()?
 	Ok({})
@@ -54,17 +53,4 @@ send! = |page, js| {
 law! = |page, label| {
 	got = Browser.law!(page)?
 	if got.starts_with("ok ") Ok({}) else Err(RenderLaw(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

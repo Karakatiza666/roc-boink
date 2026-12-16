@@ -13,7 +13,6 @@ app [main!] {
 }
 
 import pf.Env
-import pf.Sleep
 import Browser
 
 calls = "app.stats.calls"
@@ -23,7 +22,7 @@ status = "document.getElementById('status').textContent"
 # Scroll the box to `top` px, then wait for the row `id` to be mounted.
 scroll_to! = |page, top, id| {
 	_ = Browser.eval!(page, "document.getElementById('list').scrollTop = ${top.to_str()}")?
-	wait_eq!(page, "!!document.getElementById('${id}')", "true", ScrollTo(top), 50)
+	Browser.wait_eq_every!(50, page, "!!document.getElementById('${id}')", "true", ScrollTo(top), 50)
 }
 
 main! = |_args| {
@@ -78,16 +77,4 @@ main! = |_args| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(50)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

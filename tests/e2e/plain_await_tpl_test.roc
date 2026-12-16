@@ -15,7 +15,6 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import pf.Stdout
 import Browser
 
@@ -23,7 +22,7 @@ main! = |_args| {
 	{ browser, page } = Browser.open!("plain_await_tpl", "#next")?
 
 	# At the mount: the task of key 1 settles.
-	wait_eq!(page, text_of("got"), "1: \"after 500\" n=0", Mount, 40)?
+	Browser.wait_eq!(page, text_of("got"), "1: \"after 500\" n=0", Mount, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + !document.getElementById('loading')", "1|1|true", MountCounts)?
 	law!(page, LawMount)?
 
@@ -39,7 +38,7 @@ main! = |_args| {
 	page.find("#other").click!()?
 	expect_eq!(page, "${text_of("other")} + '|' + ${text_of("loading")}", "1|Loading 2", PendingWrite)?
 	law!(page, LawPendingWrite)?
-	wait_eq!(page, text_of("got"), "2: \"after 500\" n=1", Next, 40)?
+	Browser.wait_eq!(page, text_of("got"), "2: \"after 500\" n=1", Next, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")}", "2|2", NextCounts)?
 	law!(page, LawNext)?
 
@@ -65,17 +64,4 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

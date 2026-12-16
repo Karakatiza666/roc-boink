@@ -24,7 +24,6 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 calls = "app.stats.calls"
@@ -33,17 +32,17 @@ main! = |_args| {
 	{ browser, page } = Browser.open!("search_tpl", "#q")?
 
 	# At the mount: two starts, two settles.
-	wait_eq!(page, "${text_of("hits")} + '|' + ${text_of("short-got")}", "a: \"after 300\" n=0|got\"after 100\"", Mount, 40)?
+	Browser.wait_eq!(page, "${text_of("hits")} + '|' + ${text_of("short-got")}", "a: \"after 300\" n=0|got\"after 100\"", Mount, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks()", "2|2|0", MountCounts)?
 	law!(page, LawMount)?
 
 	# A new key: pending again; then another key while the task runs: it is canceled.
 	page.find("#q").fill!("slow")?
-	wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching slow|1", Slow, 40)?
+	Browser.wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching slow|1", Slow, 40)?
 	law!(page, LawSlow)?
 	page.find("#q").fill!("b")?
 	expect_eq!(page, text_of("loading"), "Searching b", KeyB)?
-	wait_eq!(page, text_of("hits"), "b: \"after 300\" n=0", SettledB, 40)?
+	Browser.wait_eq!(page, text_of("hits"), "b: \"after 300\" n=0", SettledB, 40)?
 	# 4 starts (a, short, slow, b), 3 settles (no settle of "slow"), the two holes of the part.
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")} + '|' + app.tasks()", "4|3|2|0", SettleB)?
 	law!(page, LawB)?
@@ -62,7 +61,7 @@ main! = |_args| {
 
 	# The catch part: a 404.
 	page.find("#q").fill!("fail")?
-	wait_eq!(page, text_of("why"), "The server answered 404", Catch, 40)?
+	Browser.wait_eq!(page, text_of("why"), "The server answered 404", Catch, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")}", "5|4|1", CatchCounts)?
 	law!(page, LawCatch)?
 
@@ -72,7 +71,7 @@ main! = |_args| {
 	# view, AW5): the key hole and the hole of the new pending part. The new key drops the
 	# `{:catch}` part before its holes are called.
 	expect_eq!(page, "${text_of("loading")} + '|' + ${calls}", "Searching fail|2", RetryPending)?
-	wait_eq!(page, text_of("hits"), "fail: \"after 300\" n=1", Retried, 40)?
+	Browser.wait_eq!(page, text_of("hits"), "fail: \"after 300\" n=1", Retried, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")} + '|' + !document.getElementById('error')", "6|5|2|true", RetryCounts)?
 	law!(page, LawRetry)?
 
@@ -82,7 +81,7 @@ main! = |_args| {
 	# A write while a task waits (TC1): the model has a refcounted part (`note`), and the
 	# pending task holds no part of the model, so the law holds after the write.
 	page.find("#q").fill!("slow")?
-	wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching slow|1", SlowAgain, 40)?
+	Browser.wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching slow|1", SlowAgain, 40)?
 	page.find("#inc").click!()?
 	expect_eq!(page, "${text_of("loading")} + '|' + ${text_of("count")}", "Searching slow|count 2", WritePending)?
 	law!(page, LawWritePending)?
@@ -92,7 +91,7 @@ main! = |_args| {
 	# host passes over the parts an await's task bound; the law holds after the write.
 	long = "slow, a query too long to be a small string"
 	page.find("#q").fill!(long)?
-	wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching ${long}|1", SlowLong, 40)?
+	Browser.wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching ${long}|1", SlowLong, 40)?
 	page.find("#inc").click!()?
 	expect_eq!(page, "${text_of("loading")} + '|' + ${text_of("count")}", "Searching ${long}|count 3", WriteBound)?
 	law!(page, LawWriteBound)?
@@ -114,17 +113,4 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

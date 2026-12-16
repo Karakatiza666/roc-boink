@@ -19,7 +19,6 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 main! = |_args| {
@@ -46,38 +45,38 @@ main! = |_args| {
 	# An invalid submit shows every issue, sends nothing and focuses the first invalid field.
 	page.find("#save").click!()?
 	# The focus comes from the focus effect after the render: wait for it (at most 2 s).
-	wait_eq!(page, "${text_of("email-msg")} + '|' + ${text_of("counts")} + '|' + document.activeElement.id + '|' + ${stats("GET")}.posts", "Not an email address|submits 1 focus 1|name|0", Invalid, 20)?
+	Browser.wait_eq!(page, "${text_of("email-msg")} + '|' + ${text_of("counts")} + '|' + document.activeElement.id + '|' + ${stats("GET")}.posts", "Not an email address|submits 1 focus 1|name|0", Invalid, 20)?
 	law!(page, LawInvalid)?
 
 	# Fast typing: "an", then "ann" before the debounce ends. One request, for "ann"; it is taken.
 	page.find("#name").fill!("an")?
 	page.find("#name").fill!("ann")?
-	wait_eq!(page, text_of("name-msg"), "That name is taken", Taken, 40)?
+	Browser.wait_eq!(page, text_of("name-msg"), "That name is taken", Taken, 40)?
 	expect_eq!(page, "${stats("GET")}.names.ann + '|' + (${stats("GET")}.names.an || 0)", "1|0", OneHit)?
 	law!(page, LawTaken)?
 
 	# A newer edit aborts the older check: the first request is slow (1.5 s).
 	page.find("#name").fill!("slowann")?
-	wait_eq!(page, text_of("checking"), "checking...", Checking, 40)?
+	Browser.wait_eq!(page, text_of("checking"), "checking...", Checking, 40)?
 	page.find("#name").fill!("carol")?
-	wait_eq!(page, "${stats("GET")}.aborts.join(',')", "GET /api/names/slowann", Aborted, 40)?
-	wait_eq!(page, "${text_of("name-msg")} + '|' + ${text_of("checking")}", "|", Checked, 40)?
+	Browser.wait_eq!(page, "${stats("GET")}.aborts.join(',')", "GET /api/names/slowann", Aborted, 40)?
+	Browser.wait_eq!(page, "${text_of("name-msg")} + '|' + ${text_of("checking")}", "|", Checked, 40)?
 	law!(page, LawAborted)?
 
 	# A 422 shows the server's text at its field and focuses it.
 	page.find("#email").fill!("taken@example.com")?
 	page.find("#agree").check!()?
 	page.find("#save").click!()?
-	wait_eq!(page, text_of("email-msg"), "already registered", Server422, 40)?
+	Browser.wait_eq!(page, text_of("email-msg"), "already registered", Server422, 40)?
 	expect_eq!(page, "${text_of("state")} + '|' + document.activeElement.id", "editing|email", Server422Focus)?
 	law!(page, LawServer422)?
 
 	# An edit of `email` while a slow 422 is on its way drops it: the answer is for the old text.
 	page.find("#email").fill!("slow422@example.com")?
 	page.find("#save").click!()?
-	wait_eq!(page, text_of("state"), "sending", Slow422Sending, 40)?
+	Browser.wait_eq!(page, text_of("state"), "sending", Slow422Sending, 40)?
 	page.find("#email").fill!("slow422b@example.com")?
-	wait_eq!(page, text_of("state"), "editing", Slow422Done, 60)?
+	Browser.wait_eq!(page, text_of("state"), "editing", Slow422Done, 60)?
 	expect_eq!(page, text_of("email-msg"), "", Slow422Dropped)?
 	law!(page, LawSlow422)?
 
@@ -86,7 +85,7 @@ main! = |_args| {
 	expect_eq!(page, "${stats("DELETE")}.posts", "0", Reset2)?
 	page.find("#save").click!()?
 	page.find("#save").click!()?
-	wait_eq!(page, text_of("state"), "sent", Sent, 60)?
+	Browser.wait_eq!(page, text_of("state"), "sent", Sent, 60)?
 	expect_eq!(page, "${text_of("outcome")} + '|' + ${text_of("clean")} + '|' + ${stats("GET")}.posts", "Saved|clean|1", SentOnce)?
 	law!(page, LawSent)?
 
@@ -105,19 +104,19 @@ main! = |_args| {
 	page.find("#email").fill!("ok@example.com")?
 	page.find("#row-r3").fill!("bad")?
 	page.find("#save").click!()?
-	wait_eq!(page, "${text_of("row-r2-msg")} + '|' + ${text_of("row-r3-msg")}", "|not allowed", RowPointer, 40)?
+	Browser.wait_eq!(page, "${text_of("row-r2-msg")} + '|' + ${text_of("row-r3-msg")}", "|not allowed", RowPointer, 40)?
 	law!(page, LawPointer)?
 	page.find("#row-r3").fill!("fine")?
 	page.find("#save").click!()?
-	wait_eq!(page, text_of("state"), "sent", RowsSent, 40)?
+	Browser.wait_eq!(page, text_of("state"), "sent", RowsSent, 40)?
 
 	# An unmount during a slow POST aborts it, and the form is editable again when it comes back.
 	page.find("#email").fill!("late2@example.com")?
 	expect_eq!(page, "${stats("DELETE")}.aborts.length", "0", Reset3)?
 	page.find("#save").click!()?
-	wait_eq!(page, "${text_of("state")} + '|' + ${stats("GET")}.posts", "sending|1", Sending, 40)?
+	Browser.wait_eq!(page, "${text_of("state")} + '|' + ${stats("GET")}.posts", "sending|1", Sending, 40)?
 	page.find("#hide").click!()?
-	wait_eq!(page, "${stats("GET")}.aborts.join(',')", "POST /api/signup", PostAborted, 40)?
+	Browser.wait_eq!(page, "${stats("GET")}.aborts.join(',')", "POST /api/signup", PostAborted, 40)?
 	expect_eq!(page, "${text_of("state")} + '|' + !document.getElementById('form')", "editing|true", Unmounted)?
 	page.find("#show").click!()?
 	expect_eq!(page, "document.getElementById('name').value + '|' + document.getElementById('email').value", "carol|late2@example.com", Remounted)?
@@ -147,17 +146,4 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

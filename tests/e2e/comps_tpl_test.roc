@@ -28,7 +28,7 @@ main! = |_args| {
 
 	# Mount: use 1 settles and starts its nested task, which settles; row 1 (empty `q`) settles
 	# its `{:catch}` part; row 2 runs (2 s).
-	wait_eq!(page, text_of("#use1 .got2"), "one a/2: \"after 300\"", Mount, 40)?
+	Browser.wait_eq!(page, text_of("#use1 .got2"), "one a/2: \"after 300\"", Mount, 40)?
 	expect_eq!(page, "${text_of("#use1 .got")} + '|' + ${text_of("#use1 .tag")} + '|' + ${text_of("#row-1 .err")} + '|' + ${text_of("#row-2 .wait")}", "one a: \"after 300\"|x|Missing(\"T\")|wait slow", MountTexts)?
 	expect_eq!(page, counts, "4|3|1", MountCounts)?
 	law!(page, LawMount)?
@@ -37,18 +37,18 @@ main! = |_args| {
 	page.find("#edit-a").click!()?
 	expect_eq!(page, "${counts} + '|' + ${text_of("#use1 .wait")} + '|' + ${text_of("#row-2 .wait")}", "5|3|2|wait ax|wait slow", EditA)?
 	law!(page, LawEditA)?
-	wait_eq!(page, text_of("#use1 .got2"), "one ax/2: \"after 300\"", EditASettled, 40)?
+	Browser.wait_eq!(page, text_of("#use1 .got2"), "one ax/2: \"after 300\"", EditASettled, 40)?
 	expect_eq!(page, "${counts} + '|' + ${text_of("#use1 .got")}", "6|5|1|one ax: \"after 300\"", EditACounts)?
 	law!(page, LawEditASettled)?
 
 	# A write of `title`: the uses in the items start again (their prop), use 1 keeps its parts.
 	page.find("#title").click!()?
-	wait_eq!(page, text_of("#row-1 .err"), "Missing(\"T!\")", Title, 40)?
+	Browser.wait_eq!(page, text_of("#row-1 .err"), "Missing(\"T!\")", Title, 40)?
 	expect_eq!(page, "${counts} + '|' + ${text_of("#row-2 .wait")} + '|' + ${text_of("#use1 .got2")}", "8|6|1|wait slow|one ax/2: \"after 300\"", TitleCounts)?
 	law!(page, LawTitle)?
 
 	# Row 2 settles with the new title; its part shows its own tags and starts its nested task.
-	wait_eq!(page, text_of("#row-2 .got"), "T! slow: \"after 2000\"", Use2Settled, 40)?
+	Browser.wait_eq!(page, text_of("#row-2 .got"), "T! slow: \"after 2000\"", Use2Settled, 40)?
 	expect_eq!(page, "${counts} + '|' + ${all_text("#row-2 .tag")}", "9|7|1|y,z", Use2Counts)?
 	law!(page, LawUse2)?
 
@@ -97,17 +97,4 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
-}
-
-# Poll every 100 ms, `tries` times.
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }

@@ -2,6 +2,7 @@ import pf.Cmd
 import pf.Duration
 import pf.Env
 import pf.OsStr
+import pf.Sleep
 import pf.Stdout
 import playwright.Playwright exposing [assert!]
 import "alloc_limits.txt" as alloc_limits : Str
@@ -42,6 +43,24 @@ Browser :: [].{
 
 	## Evaluate a JS expression in the page, as a string.
 	eval! = |page, js| page.evaluate!("String(${js})")
+
+	## Poll the JS expression `js` (as a string, see [eval!]) every 100 ms until it is
+	## `want`, after at most `tries` more polls. The failure is `Mismatch(label, got)`
+	## with the last value seen.
+	wait_eq! = |page, js, want, label, tries| Browser.wait_eq_every!(100, page, js, want, label, tries)
+
+	## [wait_eq!] with a poll interval of `step_ms` milliseconds.
+	wait_eq_every! = |step_ms, page, js, want, label, tries| {
+		got = Browser.eval!(page, js)?
+		if got == want {
+			Ok({})
+		} else if tries == 0 {
+			Err(Mismatch(label, got))
+		} else {
+			Sleep.millis!(step_ms)?
+			Browser.wait_eq_every!(step_ms, page, js, want, label, tries - 1)
+		}
+	}
 
 	## The allocation gate (docs/TEMPLATES_DESIGN.md 12.3): the Roc allocation calls and
 	## requested bytes of the last update (check host: `stat_allocs`,

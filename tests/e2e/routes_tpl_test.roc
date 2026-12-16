@@ -17,13 +17,12 @@ app [main!] {
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 }
 
-import pf.Sleep
 import Browser
 
 main! = |_args| {
 	# The page's URL ends in `/`: the router replaces it.
 	{ browser, page } = Browser.open!("routes_tpl", "#to-home")?
-	wait_eq!(page, path_js, "/routes_tpl", RootSlash, 40)?
+	Browser.wait_eq!(page, path_js, "/routes_tpl", RootSlash, 40)?
 
 	# The clicks router.js leaves to the browser: the recorder runs after its listener (on the
 	# document, router.js's is on the app's root), notes whether the click was taken, and stops
@@ -38,34 +37,34 @@ main! = |_args| {
 	expect_eq!(page, "window.taken.join(' ') + ' ' + ${path_js}", "false false false false false false /routes_tpl", Untaken)?
 	# A plain click is a push.
 	click_with!(page, "#to-about", "{}")?
-	wait_eq!(page, "window.taken.at(-1) + ' ' + ${path_js}", "true /routes_tpl/about", Taken, 40)?
+	Browser.wait_eq!(page, "window.taken.at(-1) + ' ' + ${path_js}", "true /routes_tpl/about", Taken, 40)?
 	# A reload drops the recorder.
 	page.reload!()?
-	wait_eq!(page, "!!document.getElementById('about')", "true", Reloaded, 40)?
+	Browser.wait_eq!(page, "!!document.getElementById('about')", "true", Reloaded, 40)?
 
 	# The fragment link of this page: the browser's, which scrolls to its target.
 	click!(page, "#to-team")?
-	wait_eq!(page, "${path_js} + location.hash + ' ' + (scrollY > 1000) + ' ' + !!document.getElementById('about')", "/routes_tpl/about#team true true", Fragment, 40)?
+	Browser.wait_eq!(page, "${path_js} + location.hash + ' ' + (scrollY > 1000) + ' ' + !!document.getElementById('about')", "/routes_tpl/about#team true true", Fragment, 40)?
 
 	# A new route: the top, the focus on the app's root, the title announced.
 	click!(page, "#to-posts")?
-	wait_eq!(page, "${path_js} + ' ' + scrollY + ' ' + document.activeElement.id + ' ' + ${live}", "/routes_tpl/posts 0 app Posts", NewRoute, 40)?
+	Browser.wait_eq!(page, "${path_js} + ' ' + scrollY + ' ' + document.activeElement.id + ' ' + ${live}", "/routes_tpl/posts 0 app Posts", NewRoute, 40)?
 	# Offsets of the window and of the box, then a push of the query only: kept.
 	_ = Browser.eval!(page, "(scrollTo(0, 700), document.getElementById('box').scrollTop = 300, 1)")?
 	click!(page, "#next-page")?
-	wait_eq!(page, "${path_js} + location.search + ' ' + scrollY + ' ' + (document.getElementById('box') || {}).scrollTop", "/routes_tpl/posts?page=2 700 300", QueryKept, 40)?
+	Browser.wait_eq!(page, "${path_js} + location.search + ' ' + scrollY + ' ' + (document.getElementById('box') || {}).scrollTop", "/routes_tpl/posts?page=2 700 300", QueryKept, 40)?
 	# A post: the top. Back: the offsets of the list's entry, for the window and the box.
 	click!(page, "#post-3")?
-	wait_eq!(page, "${path_js} + ' ' + scrollY", "/routes_tpl/posts/3 0", PostTop, 40)?
+	Browser.wait_eq!(page, "${path_js} + ' ' + scrollY", "/routes_tpl/posts/3 0", PostTop, 40)?
 	page.go_back!()?
-	wait_eq!(page, "${path_js} + location.search + ' ' + scrollY + ' ' + (document.getElementById('box') || {}).scrollTop", "/routes_tpl/posts?page=2 700 300", BackRestored, 40)?
+	Browser.wait_eq!(page, "${path_js} + location.search + ' ' + scrollY + ' ' + (document.getElementById('box') || {}).scrollTop", "/routes_tpl/posts?page=2 700 300", BackRestored, 40)?
 	# A reload keeps them.
 	page.reload!()?
-	wait_eq!(page, "${path_js} + location.search + ' ' + scrollY + ' ' + (document.getElementById('box') || {}).scrollTop", "/routes_tpl/posts?page=2 700 300", ReloadRestored, 40)?
+	Browser.wait_eq!(page, "${path_js} + location.search + ' ' + scrollY + ' ' + (document.getElementById('box') || {}).scrollTop", "/routes_tpl/posts?page=2 700 300", ReloadRestored, 40)?
 
 	# `beforeunload` while a post's draft has text.
 	click!(page, "#post-3")?
-	wait_eq!(page, "!!document.getElementById('draft')", "true", Post, 40)?
+	Browser.wait_eq!(page, "!!document.getElementById('draft')", "true", Post, 40)?
 	expect_eq!(page, unload, "false", NoDraftNoAsk)?
 	fill!(page, "#draft", "words")?
 	expect_eq!(page, unload, "true", DraftAsks)?
@@ -75,7 +74,7 @@ main! = |_args| {
 
 	# A deep link with a trailing slash: replaced, and its page shows.
 	page.navigate!("${Browser.base!({})}/routes_tpl/about/")?
-	wait_eq!(page, "${path_js} + ' ' + !!document.getElementById('about')", "/routes_tpl/about true", TrailingSlash, 40)?
+	Browser.wait_eq!(page, "${path_js} + ' ' + !!document.getElementById('about')", "/routes_tpl/about true", TrailingSlash, 40)?
 	law!(page, LawSlash)?
 	browser.close!()?
 	Ok({})
@@ -113,16 +112,4 @@ law! = |page, label| {
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if (got == want) Ok({}) else Err(Mismatch(label, got))
-}
-
-wait_eq! = |page, js, want, label, tries| {
-	got = Browser.eval!(page, js)?
-	if got == want {
-		Ok({})
-	} else if tries == 0 {
-		Err(Mismatch(label, got))
-	} else {
-		Sleep.millis!(100)?
-		wait_eq!(page, js, want, label, tries - 1)
-	}
 }
