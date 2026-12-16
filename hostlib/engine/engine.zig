@@ -1072,7 +1072,7 @@ pub fn Engine(comptime H: type) type {
         }
         inline fn holeSite(h: *const Hole) Site {
             if (!COUNTERS) return {};
-            return site(@enumFromInt(h.kind), h.deps);
+            return site(@fromBackingInt(@intCast(h.kind)), h.deps);
         }
         const NO_SITE: Site = if (COUNTERS) .{ .kind = .none, .deps = 0 } else {};
 
@@ -2048,9 +2048,14 @@ pub fn Engine(comptime H: type) type {
             const dropped = DROP_BLK == i and DROP_SLOT == si;
             // A handler that changes this list only by edit reports (W5): apply them, no keys call.
             // Then the updated items refresh, and the kept items as after a select write.
-            const edited = apply and WRITE != .select and applyEdits(i, si, sl);
+            const edited = apply and WRITE != .select and applyEdits(i, si, sl, outer_edits);
             // A new item mounted with the new model; `refreshBlock` skips it (its epoch).
-            if (edited) for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
+            if (edited) {
+                const deps = DEPS;
+                DEPS = EDIT_DEPS;
+                defer DEPS = deps;
+                for (EDIT_UPDATED.items) |id| if (blk(id).live and blk(id).parent == i) refreshBlock(id, null);
+            }
             // The keys read no written field: the list is the same, as after a select write.
             // Also when an item label keeps the list (`rows[].n`, W6: `keysDeps`).
             const same_list = edited or dropped or (SETS and sl.keys_deps & keysDeps(sl) == 0);
@@ -2296,14 +2301,19 @@ pub fn Engine(comptime H: type) type {
         // no keys call for the list, only the items named refresh or mount.
         // -------------------------------------------------------------------
 
-        pub const EditOp = enum(u8) { append, prepend, insert, remove, swap, move, update, clear };
+        pub const EditOp = enum(u8) { append, prepend, insert, remove, swap, move, update, clear, patch, keep };
         /// The read bits of the lists the running handler edits by report (0: none).
         pub var EDITS: u64 = 0;
-        /// The reports, each a head (its count of numbers shifted left 3, or its `EditOp`)
+        /// The reports, each a head (its count of numbers shifted left 4, or its `EditOp`)
         /// and its numbers. One list of u64, so no list type of its own (smaller wasm, W6).
         var EDIT_NUMS: std.ArrayList(u64) = .empty;
         /// The items the `update` reports of this list name.
         var EDIT_UPDATED: std.ArrayList(u32) = .empty;
+        /// PF1: the read bits the items of `EDIT_UPDATED` refresh with: the handler's `DEPS`
+        /// with the bits of the list's own write replaced by those of the `patch` fields.
+        var EDIT_DEPS: u64 = 0;
+        /// DEBUG: the blocks `remove` and `keep` visit (one compaction pass: the list's length).
+        pub var STAT_COMPACT: u32 = 0;
 
         /// The arm table entries the running act reported (`arm <mask>`, the masks OR-ed;
         /// V1, docs/BOINK_RUN_WRITES.md 3.3); bit 63: a bad report, past every table.
@@ -2325,11 +2335,11 @@ pub fn Engine(comptime H: type) type {
             // Plain loops, no `std.mem.eql` or `tokenizeScalar`: smaller wasm (W6).
             var kind: u8 = 0;
             while (true) : (kind += 1) {
-                const nm = compile.tokenOf("append prepend insert remove swap move update clear arm", kind);
+                const nm = compile.tokenOf("append prepend insert remove swap move update clear patch keep arm", kind);
                 if (nm.len == 0) return bad();
                 if (compile.sameStr(op, nm)) break;
             }
-            const arm = kind == 8;
+            const arm = kind == 10;
             if (!arm and EDITS == 0) return;
             const off = EDIT_NUMS.items.len;
             if (!arm) EDIT_NUMS.append(gpa, kind) catch H.oom();
@@ -2352,7 +2362,7 @@ pub fn Engine(comptime H: type) type {
                     nd += 1;
                 }
             }
-            if (!arm) EDIT_NUMS.items[off] |= (EDIT_NUMS.items.len - off - 1) << 3;
+            if (!arm) EDIT_NUMS.items[off] |= (EDIT_NUMS.items.len - off - 1) << 4;
         }
 
         /// The reports of the running handler apply to this each.
@@ -2370,11 +2380,12 @@ pub fn Engine(comptime H: type) type {
 
         /// Apply the reports to the each in slot `si` of block `i`, in order: mount the
         /// new items (their keys by a range), free the removed ones, move blocks, mark the
-        /// updated items (`EDIT_UPDATED`). False when a report does not fit the list (an
+        /// updated items (`EDIT_UPDATED`). `edits`: the read bits of the lists the handler edits by
+        /// report (`EDITS`, which `reconcileKeys` has cleared by now). False when a report does not fit the list (an
         /// index past the end, a range call that gives another count) or comes after a
         /// report that mounts (ED1): the caller then reconciles in full, from the blocks as
         /// they are now.
-        fn applyEdits(i: u32, si: u32, sl: *const Slot) bool {
+        fn applyEdits(i: u32, si: u32, sl: *const Slot, edits: u64) bool {
             EDIT_UPDATED.clearRetainingCapacity();
             // ED1: an item mounts with the model after the handler, which has only the final
             // list, at its report's place. A later report that inserts, removes or moves
@@ -2384,11 +2395,11 @@ pub fn Engine(comptime H: type) type {
             var mounts = false;
             var moves = false;
             var p: usize = 0;
-            while (p < EDIT_NUMS.items.len) : (p += 1 + @as(usize, @intCast(EDIT_NUMS.items[p] >> 3))) {
-                const op: EditOp = @enumFromInt(@as(u3, @truncate(EDIT_NUMS.items[p])));
-                if (op == .update) continue;
+            while (p < EDIT_NUMS.items.len) : (p += 1 + @as(usize, @intCast(EDIT_NUMS.items[p] >> 4))) {
+                const op: EditOp = @fromBackingInt(@intCast(@as(u4, @truncate(EDIT_NUMS.items[p]))));
+                if (op == .update or op == .patch) continue;
                 if (mounts) return false;
-                mounts = @intFromEnum(op) <= @intFromEnum(EditOp.insert);
+                mounts = @backingInt(op) <= @backingInt(EditOp.insert);
                 moves = true;
             }
             // FLIP: the places before the first report that inserts, removes or moves.
@@ -2398,27 +2409,33 @@ pub fn Engine(comptime H: type) type {
             // before it is before every place any report touched, so its index is still its
             // place. `update` and `append` change no place (`mountRange` sets the new indexes).
             var lo: usize = std.math.maxInt(usize);
+            // PF1: `patch` reports narrow the refresh of the items they name to the fields
+            // they name (and what the handler wrote outside the list); an `update` report
+            // in the run, or no `patch`, leaves the full set.
+            var patched: u64 = 0;
             while (p < EDIT_NUMS.items.len) {
                 const head = EDIT_NUMS.items[p];
-                const nums = EDIT_NUMS.items[p + 1 ..][0..@intCast(head >> 3)];
+                const nums = EDIT_NUMS.items[p + 1 ..][0..@intCast(head >> 4)];
                 p += 1 + nums.len;
                 const kids = &blk(i).slots[si].kids;
                 const len = kids.items.len;
-                const op: EditOp = @enumFromInt(@as(u3, @truncate(head)));
+                const op: EditOp = @fromBackingInt(@intCast(@as(u4, @truncate(head))));
                 // The checks the reports share (smaller wasm, W6): the indexes of `remove`,
                 // `update`, `swap` and `move` are in the list; `swap`, `move` and `insert` have two.
-                if (op == .remove or op == .update or op == .swap or op == .move) {
-                    for (nums) |x| if (x >= len) return false;
+                // `patch` has its mask first; `keep` may keep nothing (no index).
+                if (@backingInt(op) >= @backingInt(EditOp.remove) and op != .clear) {
+                    for (nums[@intFromBool(op == .patch)..]) |x| if (x >= len) return false;
                 }
                 const two = op == .swap or op == .move or op == .insert;
                 if (two and nums.len != 2) return false;
                 switch (op) {
-                    .remove, .swap, .move => for (nums) |x| {
+                    .swap, .move => for (nums) |x| {
                         lo = @min(lo, @as(usize, @intCast(x)));
                     },
                     .insert => lo = @min(lo, @as(usize, @intCast(nums[0]))),
-                    .prepend, .clear => lo = 0,
-                    .append, .update => {},
+                    .prepend => lo = 0,
+                    // `remove`, `keep` and `clear` lower it in their pass; the others move nothing.
+                    else => {},
                 }
                 switch (op) {
                     .append, .prepend, .insert => {
@@ -2426,24 +2443,25 @@ pub fn Engine(comptime H: type) type {
                         if (!two and nums.len != 1) return false;
                         if (at > len or !mountRange(i, si, sl, at, nums[nums.len - 1])) return false;
                     },
-                    .remove => {
-                        // The indexes of the list before this report: free from the last.
-                        // Each index once, the largest first. A plain loop and no copy:
-                        // `std.mem.sort` costs about 1.9 KB of wasm (W6).
-                        var last: u64 = std.math.maxInt(u64);
-                        while (true) {
-                            var top: u64 = std.math.maxInt(u64);
-                            for (nums) |x| if (x < last and (top == std.math.maxInt(u64) or x > top)) {
-                                top = x;
-                            };
-                            if (top == std.math.maxInt(u64)) break;
-                            last = top;
-                            const x: usize = @intCast(top);
-                            const id = kids.items[x];
-                            shiftKid(kids.items, x, kids.items.len - 1);
-                            kids.items.len -= 1;
-                            removeIn(i, si, id);
+                    .remove, .keep, .clear => {
+                        // One pass over the kids (F1): mark the listed places, free the blocks
+                        // that go and move the others down. Any order, a repeated index is
+                        // one. `keep` frees the others, and every block when it has no index: that is `clear`.
+                        // The mark is the top bit of the block id (no copy of the list).
+                        const gone: u32 = 1 << 31;
+                        for (nums) |x| kids.items[@intCast(x)] |= gone;
+                        var w: usize = 0;
+                        for (kids.items, 0..) |m, r| {
+                            if (DEBUG) STAT_COMPACT += 1;
+                            if ((m & gone != 0) != (op != .remove)) {
+                                lo = @min(lo, r);
+                                removeIn(i, si, m & ~gone);
+                            } else {
+                                kids.items[w] = m & ~gone;
+                                w += 1;
+                            }
                         }
+                        kids.items.len = w;
                     },
                     .swap => {
                         const a: usize = @intCast(@min(nums[0], nums[1]));
@@ -2455,12 +2473,23 @@ pub fn Engine(comptime H: type) type {
                         moveKid(i, si, sl, a + 1, b);
                     },
                     .move => moveKid(i, si, sl, @intCast(nums[0]), @intCast(nums[1])),
-                    .update => {
-                        for (nums) |x| EDIT_UPDATED.append(gpa, kids.items[@intCast(x)]) catch H.oom();
-                    },
-                    .clear => {
-                        for (kids.items) |id| removeIn(i, si, id);
-                        kids.clearRetainingCapacity();
+                    .update, .patch => {
+                        // PF1: a `patch` has the fields of its mask first: its items (or every
+                        // item, with no index) refresh with the read bits of those fields. A key
+                        // field, or a mask bit past the each's table (it wakes ALL), makes the each reconcile in full.
+                        const patch = op == .patch;
+                        if (patch) {
+                            if (!SETS) return false;
+                            if (nums.len == 0) return false;
+                            const wake = Compiler.fieldsWake(gpa, sl.fields, nums[0]);
+                            if (wake & sl.keys_deps != 0) return false;
+                            patched |= wake;
+                        } else patched |= edits;
+                        const ix = nums[@intFromBool(patch)..];
+                        const all = patch and ix.len == 0;
+                        for (0..if (all) kids.items.len else ix.len) |n| {
+                            EDIT_UPDATED.append(gpa, kids.items[if (all) n else @intCast(ix[n])]) catch H.oom();
+                        }
                     },
                 }
             }
@@ -2474,6 +2503,7 @@ pub fn Engine(comptime H: type) type {
                     blk(id).index = @intCast(n);
                 }
             };
+            EDIT_DEPS = if (patched != 0 and DEPS != compile.ALL) (DEPS & ~edits) | patched else DEPS;
             return true;
         }
 
@@ -3145,7 +3175,6 @@ test "splitKey: an indexed key gives its source index; Lift's filler keys stay p
         try std.testing.expectEqual(@as(u32, 7), at);
     }
 }
-
 
 // The derive child form (K2), by op code. Below DERIVE a list, switch, subscription or select
 // list keeps the functions of the table it was compiled from, so a child with one cannot keep

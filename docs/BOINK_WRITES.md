@@ -187,10 +187,12 @@ As built (W4): the handler op's `n` 1 carries the whole promise, so drop self ne
 |---|---|---|
 | `append`, `prepend` | count | mount that many blocks at the end or the start (their keys by a range) |
 | `insert` | index, count | mount them there |
-| `remove` | indexes | free those blocks |
+| `remove` | indexes | free those blocks: one pass over the list, O(n + k) for k indexes of n, in any order |
+| `keep` | the indexes that stay | free every other block, the same one pass; no index: free all (keep nothing) |
 | `swap` | i, j | move two blocks |
 | `move` | from, to | move one block |
 | `update` | indexes | refresh those items only |
+| `patch` | mask, indexes | refresh those items only, and in them only the holes that read a field of the mask. No index: every item |
 | `clear` | | free all blocks |
 
 | Rule | Reason |
@@ -201,7 +203,10 @@ As built (W4): the handler op's `n` 1 carries the whole promise, so drop self ne
 | Reports on two or more `=` lists in one handler (`=/rows =/cols`, only from a hand-written `Ctx.edit!` or joined `Html.on_edit` acts): none apply; those lists reconcile in full (`Handler.edits` 0, compile.zig) | The guard behind the rule above. The full reconcile is correct |
 | No report: the list did not change | A condition that did not hold costs nothing |
 | Every host passes kind 10 to the engine while the handler runs: web `roc_edit`, desktop `boink_engine_add_edit`, the macOS adapter's `addEdit`, DVUI `Host.edit!` (`roc_edit`, since SW1) | A host that drops it reads as "no report": a stored each keeps its old items. The DVUI platform's `say!` dropped it until SW1, so `rows = rows.swap(0, 1)` left the rows in place and the check reported "a key of an each changed from 1 to 2"; `examples/dvui_tpl/swap` (`dvui-tpl`) runs the edit statements there |
-| Indexes for more than half of the list: the host does a shape refresh | The plain path is then cheaper |
+| `patch` names its changed fields by a mask: bit k is entry k of the field table of the stored mark (`= rows[].id rows[].label`: the label of the mark, then one write label for each field, in bit order, at most 58). The host wakes the read bits of the named fields in the items it refreshes (`Slot.fields`, `EDIT_DEPS`) | The mask of one report is one mask for all its items; two `patch` reports in one run refresh with the union. A `patch` and an `update` in one run refresh all the named items with the full set |
+| A `patch` whose fields meet the keys of the each (a key field changed), whose mask has a bit past the table, or an each with no field table (a mark that is `=` alone, as the L3 `each` writes it, or a view flavor): the each reconciles in full | The keys call sees the new keys. Correct, no gain on those eaches |
+| `patch`, `keep` and `remove` with an index past the end: the each reconciles in full | As for the other reports |
+| A report with more than half of the list (`patch <mask>` for every item, `keep` when fewer items stay than go) is the form of the code that reports: the engine applies what it is given | The text of the report stays short for a large list (the count of indexes of the other form is at most half) |
 | A write of the list by a reply or a task write | Replies are pure `s -> s` functions, so they cannot report: shape or "all", as now |
 | `TestHost` ignores reports and refreshes in full | It is the reference that the check host compares with |
 | Items whose place an edit changes (a swap, a prepend, a remove before them) get their index holes called when the each has the index mark (IX1, 3.3) | Their env index changed; their other holes read nothing the edit changed |

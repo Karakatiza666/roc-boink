@@ -661,6 +661,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             ix: u8 = 0,
             ix_bit: u8 = IX_ALL,
             ctx: Ctx = no_ctx,
+            /// PF1: the field table of the stored mark (a record of `WIDS`, 0: none).
+            fields: Ctx = no_ctx,
             /// HTML: the namespace of the slot's place, where a child that the engine compiles on
             /// its own is printed (`NS_SEED`).
             ns: Ns = .html,
@@ -819,6 +821,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The each op after a stored mark (a label scope whose labels are `=`, as L3
         /// `each` puts around its op): it shows the stored list index for index (W5).
         stored_at: usize = std.math.maxInt(usize),
+        /// The field table of that stored mark (`fieldTable`, PF1), taken by its each.
+        stored_fields: Ctx = if (use_sets) 0 else {},
         /// The index mark before the next each (IX1): its bits and read bits, which that
         /// each takes (`Slot.ix`, `Slot.ix_bit`) before its items compile.
         ix_next: u8 = 0,
@@ -883,6 +887,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         const NO_SET: u32 = 0xFFFF_FFFF;
         /// Writers past this many in one handler or node write all (`writerSet`).
         const MAXW = 32;
+        /// Field table entries of a stored mark: a `patch` mask has at most 18 digits.
+        const MAXF = 58;
         /// Arm table entries of one handler (`armTables`).
         const MAXA = 128;
         /// The path ids of the write set being made: `pathSet` adds, `newSet` takes them.
@@ -1076,7 +1082,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// V1: write set `w` joined with the sets of the entries of an arm table (at `at`
         /// in `WIDS`) that the bits of `mask` name, as one set. `record` keeps one of each,
         /// so a mix of arms that ran before, or one arm alone, makes no new set.
-        pub fn joinArms(gpa: Allocator, w: u64, at: usize, mask: u64) u64 {
+        pub noinline fn joinArms(gpa: Allocator, w: u64, at: usize, mask: u64) u64 {
             var m: u64 = if (w == ALL) ALL else 0;
             for (setIds(w)) |k| addId(gpa, &ACC, k);
             var x = mask;
@@ -1295,8 +1301,33 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const o = &c.ops[k];
             if (o.code != KEYED) return false;
             const a = c.str(k, "a");
-            if (o.n == 0) return a.len == 2 and a[0] == LABEL_MARK and a[1] == '=';
-            return o.n == LABEL_SCOPE and std.mem.eql(u8, a, "=");
+            // `=`, then the field table tokens (PF1: `= rows[].id rows[].label`).
+            if (a.len == 0 or (o.n == 0) != (a[0] == LABEL_MARK) or (o.n != 0 and o.n != LABEL_SCOPE)) return false;
+            const t = a[@intFromBool(o.n == 0)..];
+            return t.len > 0 and t[0] == '=' and (t.len == 1 or t[1] == ' ');
+        }
+
+        /// PF1 (docs/BOINK_WRITES.md 3.4): the field table of the stored mark `a`, the
+        /// tokens after its `=` (at most MAXF): the write set of each, as one record of
+        /// `WIDS` (bit k of a `patch` mask is entry k; no token: an empty table).
+        noinline fn fieldTable(c: *Self, a: []const u8) Ctx {
+            if (!use_sets) return {};
+            var tb: [MAXF]u32 = undefined;
+            var n: usize = 0;
+            const t = if (a[0] == LABEL_MARK) a[1..] else a;
+            while (n < MAXF) : (n += 1) {
+                const tk = tokenOf(t, n + 1);
+                if (tk.len == 0) break;
+                tb[n] = @intCast(c.writeSet(c.setOf(tk, ALL, false)) & NO_SET);
+            }
+            return @intCast(record(c.gpa, tb[0..n]));
+        }
+
+        /// PF1: the read bits that the fields of `mask` wake, bit k the entry k of the field table
+        /// `at` (a `Slot.fields`; its length is the word before it): ALL when a bit is past it.
+        pub fn fieldsWake(gpa: Allocator, at: u32, mask: u64) u64 {
+            if (mask >> @as(u6, @intCast(WIDS.items[at - 1])) != 0) return ALL;
+            return writeMask(joinArms(gpa, 0, at, mask));
         }
 
         /// The set of paths `labels`, split by a space (a side of a pair: full paths).
@@ -1587,6 +1618,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             // the pair scope this mark sits under.
             if (c.isStoredMark(i)) {
                 c.stored_at = p.*;
+                c.stored_fields = c.fieldTable(c.str(i, "a"));
                 if (c.pair_at == i) c.pair_at = p.*;
                 return c.node(b, w, p);
             }
@@ -1797,6 +1829,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW and o.code != DERIVE and o.code != AWAIT) c.pair = .{ "", "" };
                     // Read before the items: the stored mark of an inner each sets it again.
                     const stored = (o.code == EACH or o.code == EACH_SEL) and c.stored_at == i;
+                    const fields = if (stored) c.stored_fields else no_ctx;
                     // The index mark before it, read before the items too: an inner each has its own.
                     const ix = c.takeIndex();
                     const window = c.win_next and (kind == SLOT_EACH or kind == SLOT_EACH_DEPS);
@@ -1826,6 +1859,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,
+                        .fields = fields,
                         .window = window,
                         .ix = ix.bits,
                         .ix_bit = ix.bit,
