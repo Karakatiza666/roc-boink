@@ -85,7 +85,7 @@ def suite(script):
         "- `header-blitz.roc`: platform `fake-blitz`, packages `fake-core`.",
         "- `header-dvui.roc`: platform `fake-dvui-platform`, packages `fake-core` and `fake-dvui`.",
         "- Install boink: `tln tool install example/repo/boink@9.9.9` (tln 0.0.5 or later)",
-        "- New app: `boink new my-app --platform web|blitz|dvui|macos`, then `cd my-app && boink build app.roc`; on web and Blitz, `boink dev app.roc` builds, watches and reloads while you work.",
+        "- New app: `boink new my-app --platform web|blitz|dvui|macos`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
         "`fake-core`, `fake-web`",
         "`roc-boink-runtime.js`",
         "`roc-boink-macos`",
