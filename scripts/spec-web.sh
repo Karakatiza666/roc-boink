@@ -1232,6 +1232,8 @@ EOF
 	served_mutant 'Router.apply keeps the index on a pop' $rs expect-text packages/core/Router.roc '{ url: seen, at: i, entries: put(nav.entries, i, seen), held: None }' '{ url: seen, at: nav.at, entries: put(nav.entries, i, seen), held: None }'
 	served_mutant 'Route.href does not encode a segment' $rs expect-current-location $rg/Route.roc 'Path(q) => at(q.path.map(Router.encode_segment))' 'Path(q) => at(q.path)'
 	served_mutant 'the guard effect is keyed on nothing' $rs expect-current-location $rg/Routes.roc '		Redirect(r) => Route.href(r)' '		Redirect(_) => ""'
+	# R1: a record through `<boink:persist>` (persist_record.scm): the mount read of View.persist drops what the codec decoded.
+	served_mutant 'a persist whose mount read drops the stored value' tests/spec/specs/persist_record.scm expect-text packages/core/View.roc $'Ok(v) => lens.modify(m2, |_| v)\n\t\t\t\t\t\t\t\t\t\t\t\t\t\tErr(Missing) => m2' $'Ok(_) => m2\n\t\t\t\t\t\t\t\t\t\t\t\t\t\tErr(Missing) => m2'
 fi
 
 # --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate

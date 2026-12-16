@@ -1,0 +1,18 @@
+test "<boink:persist>: a record through Codec.msgpack"
+ok 1 expect-text css "#settings" "settings: light 3"
+ok 2 expect-no-storage "settings"
+ok 3 click role button "Bigger"
+ok 4 expect-text css "#settings" "settings: light 4"
+ok 5 expect-storage "settings" "gqRzaXplBKV0aGVtZZGlTGlnaHQ="
+ok 6 click role button "Dark"
+ok 7 expect-text css "#settings" "settings: dark 4"
+ok 8 expect-storage "settings" "gqRzaXplBKV0aGVtZZGkRGFyaw=="
+ok 9 reload
+ok 10 expect-text css "#settings" "settings: dark 4"
+ok 11 expect-text css "#note" "note: "
+ok 12 click role button "Bigger"
+ok 13 expect-text css "#settings" "settings: dark 5"
+ok 14 storage-changed "settings" "gqRzaXplCaV0aGVtZZGkRGFyaw=="
+ok 15 expect-text css "#settings" "settings: dark 9"
+ok 16 expect-law
+passed 16 of 16
