@@ -14,9 +14,13 @@
 //!
 //! The CA bundle is loaded once, at the first HTTPS request (or WebSocket `wss://`): the
 //! system bundle plus `Options.ca_file` (the host passes `BOINK_CA_FILE`). Redirects are
-//! followed (3) for requests without a body.
+//! followed here (at most 20, http(s) only, as fetch: 303 and a POST's 301 or 302 become a GET
+//! without a body or its `content-*` headers, `authorization` is dropped when the origin
+//! changes). `boink-credentials` `include` makes a request send and keep cookies: the run's
+//! jar (`jar.zig`), on every hop of a redirect.
 const std = @import("std");
 const completion = @import("completion.zig");
+const jar = @import("jar.zig");
 const Io = std.Io;
 const Waiter = completion.Waiter;
 const st = completion.status;
@@ -56,6 +60,8 @@ pub const Request = struct {
     /// A smaller body limit than `Options.max_body` (0: that one). The kind-1 text gives it
     /// as the pseudo header `boink-max-bytes` (`Http.max_bytes`), which is not sent.
     max_body: usize = 0,
+    /// `boink-credentials` `include`: the run's cookie jar is sent and kept.
+    credentials: bool = false,
 
     /// Parse the kind-1 text of `Io.call!` (DESIGN.md 5.3): `"METHOD URL\nname\tvalue\n..."`.
     /// `headers` is filled from `header_buf` (slices of `text`); too many headers is an error.
@@ -65,6 +71,7 @@ pub const Request = struct {
         const sp = std.mem.indexOfScalar(u8, first, ' ') orelse return error.BadRequestLine;
         var n: usize = 0;
         var max_body: usize = 0;
+        var credentials = false;
         while (lines.next()) |line| {
             if (line.len == 0) continue;
             const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.BadHeader;
@@ -74,8 +81,9 @@ pub const Request = struct {
             }
             // Any other `boink-` name is a directive of core `Http` (rule H6), never sent. The
             // DVUI host does not apply them yet (0.0.5): `boink-file` fails the request,
-            // `boink-redirect`, `boink-credentials` and `boink-init` are ignored.
+            // `boink-redirect` and `boink-init` are ignored; `boink-credentials` `include` takes the jar.
             if (std.mem.startsWith(u8, line[0..tab], "boink-")) {
+                if (std.mem.eql(u8, line[0..tab], "boink-credentials")) credentials = std.mem.eql(u8, line[tab + 1 ..], "include");
                 if (std.mem.eql(u8, line[0..tab], "boink-file")) return error.FileBodyNotOnDvui;
                 continue;
             }
@@ -83,7 +91,7 @@ pub const Request = struct {
             header_buf[n] = .{ .name = line[0..tab], .value = line[tab + 1 ..] };
             n += 1;
         }
-        return .{ .method = first[0..sp], .url = first[sp + 1 ..], .headers = header_buf[0..n], .body = body, .timeout_ms = timeout_ms, .max_body = max_body };
+        return .{ .method = first[0..sp], .url = first[sp + 1 ..], .headers = header_buf[0..n], .body = body, .timeout_ms = timeout_ms, .max_body = max_body, .credentials = credentials };
     }
 };
 
@@ -100,6 +108,7 @@ const Op = struct {
     body: []u8,
     deadline_ns: u64, // 0: none
     max_body: usize = 0, // 0: `Options.max_body`
+    credentials: bool = false,
     cancel: completion.Cancel = .{},
     state: enum { queued, running } = .queued,
     future: Io.Future(void) = undefined,
@@ -124,6 +133,9 @@ pub const Http = struct {
     opts: Options,
     threaded: Io.Threaded,
     client: std.http.Client,
+    /// The cookies of `credentials(Include)` requests, for the run (F12), under `jar_lock`.
+    jar: jar.Jar,
+    jar_lock: completion.Lock = .{},
 
     lock: completion.Lock = .{},
     /// Bumped by `submit`, `cancel`, `deinit` and every finished worker.
@@ -151,6 +163,7 @@ pub const Http = struct {
                 .concurrent_limit = .limited(opts.concurrent_limit * 2 + 8),
             }),
             .client = undefined,
+            .jar = .init(gpa),
         };
         h.client = .{ .allocator = gpa, .io = h.threaded.io() };
         errdefer h.threaded.deinit();
@@ -170,6 +183,7 @@ pub const Http = struct {
         h.ops.deinit(h.gpa);
         h.client.deinit();
         h.threaded.deinit();
+        h.jar.deinit();
     }
 
     pub fn io(h: *Http) Io {
@@ -198,6 +212,7 @@ pub const Http = struct {
         }
         op.extra = extra.items;
         op.max_body = req.max_body;
+        op.credentials = req.credentials;
         if (req.timeout_ms != 0) op.deadline_ns = nowNs() + req.timeout_ms * std.time.ns_per_ms;
 
         h.lock.lock();
@@ -325,43 +340,99 @@ pub const Http = struct {
         };
     }
 
+    /// The exchange, its redirects followed here (`hop` reads one response).
     fn exchange(h: *Http, op: *Op) !void {
-        const gpa = h.queue.gpa;
-        const uri = try std.Uri.parse(op.url);
-        if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) try h.ensureCa();
-        const has_body = op.method.requestHasBody();
-        if (!has_body and op.body.len != 0) return error.BodyNotAllowedForMethod;
+        var url: []const u8 = op.url;
+        var method = op.method;
+        var headers = op.std_headers;
+        var bodyless = false;
+        var hops: usize = 0;
+        while (try h.hop(op, url, method, headers, bodyless)) |next| {
+            if (hops == max_redirects) return error.TooManyHttpRedirects;
+            hops += 1;
+            if (!std.ascii.startsWithIgnoreCase(next.url, "http://") and !std.ascii.startsWithIgnoreCase(next.url, "https://")) return error.RedirectNotHttp;
+            if (!std.mem.eql(u8, siteOf(next.url), siteOf(url))) headers.authorization = .omit;
+            if (next.to_get) {
+                method = .GET;
+                bodyless = true;
+                headers.content_type = .omit;
+            }
+            url = next.url;
+        }
+    }
 
-        var req = try h.client.request(op.method, uri, .{
-            .headers = op.std_headers,
-            .extra_headers = op.extra,
-            .redirect_behavior = if (has_body) .unhandled else .init(3),
+    const Next = struct { url: []const u8, to_get: bool };
+
+    /// One request and response. A redirect (to follow) is the result `Next`; any other response
+    /// is read into `op`, and the result is null.
+    fn hop(h: *Http, op: *Op, url: []const u8, method: std.http.Method, headers: std.http.Client.Request.Headers, bodyless: bool) !?Next {
+        const gpa = h.queue.gpa;
+        const a = op.arena.allocator();
+        const uri = try std.Uri.parse(url);
+        if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) try h.ensureCa();
+        const body: []const u8 = if (bodyless) &.{} else op.body;
+        const has_body = method.requestHasBody();
+        if (!has_body and body.len != 0) return error.BodyNotAllowedForMethod;
+
+        // The headers of this hop: a body dropped by a redirect takes its `content-*` headers; the
+        // jar's cookies join them, unless the app set a `cookie` header of its own.
+        var extra: std.ArrayList(Header) = .empty;
+        var own_cookie = false;
+        for (op.extra) |hd| {
+            if (std.ascii.eqlIgnoreCase(hd.name, "cookie")) own_cookie = true;
+            if (bodyless and std.ascii.startsWithIgnoreCase(hd.name, "content-")) continue;
+            try extra.append(a, hd);
+        }
+        if (op.credentials and !own_cookie) {
+            h.jar_lock.lock();
+            defer h.jar_lock.unlock();
+            if (try h.jar.header(a, url, unixNow())) |v| try extra.append(a, .{ .name = "cookie", .value = v });
+        }
+
+        var req = try h.client.request(method, uri, .{
+            .headers = headers,
+            .extra_headers = extra.items,
+            .redirect_behavior = .unhandled,
         });
         var ok = false;
         defer {
-            // On any failure (a cancel included) close the connection instead of draining it
-            // back into the pool: draining could block after the cancel was acknowledged.
+            // On any failure (a cancel included, and a redirect: its body is not read) close the
+            // connection instead of draining it back into the pool: draining could block after the
+            // cancel was acknowledged.
             if (!ok) if (req.connection) |c| {
                 c.closing = true;
             };
             req.deinit();
         }
-        if (has_body) try req.sendBodyComplete(op.body) else try req.sendBodiless();
+        if (has_body) try req.sendBodyComplete(@constCast(body)) else try req.sendBodiless();
 
-        var redirect_buf: [8 * 1024]u8 = undefined;
-        var response = try req.receiveHead(if (has_body) &.{} else &redirect_buf);
+        var response = try req.receiveHead(&.{});
 
         // The head lives in the connection's buffer: copy it before reading the body.
         var head: std.ArrayList(u8) = .empty;
         defer head.deinit(gpa);
         var it = response.head.iterateHeaders();
         while (it.next()) |hd| {
+            if (op.credentials and std.ascii.eqlIgnoreCase(hd.name, "set-cookie")) {
+                h.jar_lock.lock();
+                defer h.jar_lock.unlock();
+                try h.jar.set(url, hd.value, unixNow());
+            }
             try head.appendSlice(gpa, hd.name);
             try head.append(gpa, '\t');
             try head.appendSlice(gpa, hd.value);
             try head.append(gpa, '\n');
         }
         const status_code: u16 = @backingInt(response.head.status);
+
+        if (response.head.status.class() == .redirect) if (response.head.location) |loc| {
+            const to_get = switch (response.head.status) {
+                .see_other => method != .HEAD,
+                .moved_permanently, .found => method == .POST,
+                else => false,
+            };
+            return .{ .url = try resolveUrl(a, url, loc), .to_get = to_get };
+        };
 
         const decompress_buf: []u8 = switch (response.head.content_encoding) {
             .identity => &.{},
@@ -374,18 +445,19 @@ pub const Http = struct {
         var decompress: std.http.Decompress = undefined;
         const reader = response.readerDecompressing(&transfer_buf, &decompress, decompress_buf);
         const limit = if (op.max_body != 0) @min(op.max_body, h.opts.max_body) else h.opts.max_body;
-        const body = reader.allocRemaining(gpa, .limited(limit)) catch |err| switch (err) {
+        const resp_body = reader.allocRemaining(gpa, .limited(limit)) catch |err| switch (err) {
             error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
             error.StreamTooLong => return error.BodyTooLarge,
             else => |e| return e,
         };
-        op.out_body = if (body.len == 0) blk: {
-            gpa.free(body);
+        op.out_body = if (resp_body.len == 0) blk: {
+            gpa.free(resp_body);
             break :blk &.{};
-        } else body;
+        } else resp_body;
         op.text = try head.toOwnedSlice(gpa);
         op.status = status_code;
         ok = true;
+        return null;
     }
 
     // ---------------------------------------------------------------- CA bundle
@@ -428,6 +500,35 @@ pub const Http = struct {
         h.ca_state = .loaded;
     }
 };
+
+/// Fetch's redirect limit.
+const max_redirects = 20;
+
+/// The scheme and authority of an absolute URL (`http://a:1`).
+fn siteOf(url: []const u8) []const u8 {
+    const start = if (std.mem.indexOf(u8, url, "://")) |i| i + 3 else 0;
+    return url[0 .. std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len];
+}
+
+/// A `Location` value against the URL it answered (RFC 3986 5.2, dot segments kept).
+fn resolveUrl(a: std.mem.Allocator, base: []const u8, loc: []const u8) ![]const u8 {
+    const first = loc[0 .. std.mem.indexOfAny(u8, loc, "/?#") orelse loc.len];
+    if (std.mem.indexOfScalar(u8, first, ':') != null) return a.dupe(u8, loc);
+    if (std.mem.startsWith(u8, loc, "//")) return std.fmt.allocPrint(a, "{s}{s}", .{ base[0 .. (std.mem.indexOfScalar(u8, base, ':') orelse 0) + 1], loc });
+    const o = siteOf(base);
+    if (std.mem.startsWith(u8, loc, "/")) return std.fmt.allocPrint(a, "{s}{s}", .{ o, loc });
+    const path = base[o.len .. std.mem.indexOfAnyPos(u8, base, o.len, "?#") orelse base.len];
+    if (loc.len == 0 or loc[0] == '?') return std.fmt.allocPrint(a, "{s}{s}{s}", .{ o, path, loc });
+    const dir = if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[0 .. i + 1] else "/";
+    return std.fmt.allocPrint(a, "{s}{s}{s}", .{ o, dir, loc });
+}
+
+/// The wall clock, Unix seconds (cookie expiry).
+fn unixNow() i64 {
+    var ts: std.os.linux.timespec = undefined;
+    _ = std.os.linux.clock_gettime(.REALTIME, &ts);
+    return @intCast(ts.sec);
+}
 
 /// The headers `std.http.Client` writes itself: a request's value overrides the default.
 fn standardHeader(hs: *std.http.Client.Request.Headers, name: []const u8) ?*std.http.Client.Request.Headers.Value {
@@ -485,7 +586,25 @@ test "parse the kind-1 request text" {
     // H6: no `boink-` name is a header.
     const d = try Request.parse("GET http://a\nboink-redirect\tmanual\nboink-init\t{}\nboink-credentials\tinclude\nA\tb", "", 0, &hb);
     try std.testing.expectEqual(@as(usize, 1), d.headers.len);
+    try std.testing.expect(d.credentials);
+    try std.testing.expect((try Request.parse("GET http://a\nboink-credentials\tinclude", "", 0, &hb)).credentials);
+    try std.testing.expect(!(try Request.parse("GET http://a\nboink-credentials\tomit", "", 0, &hb)).credentials);
     try std.testing.expectError(error.FileBodyNotOnDvui, Request.parse("POST http://a\nboink-file\t3", "", 0, &hb));
+}
+
+test "resolve a location" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const b = "http://h:1/a/b?q#f";
+    try std.testing.expectEqualStrings("https://x/y", try resolveUrl(a, b, "https://x/y"));
+    try std.testing.expectEqualStrings("file:///etc/passwd", try resolveUrl(a, b, "file:///etc/passwd"));
+    try std.testing.expectEqualStrings("http://x/y", try resolveUrl(a, b, "//x/y"));
+    try std.testing.expectEqualStrings("http://h:1/y?z", try resolveUrl(a, b, "/y?z"));
+    try std.testing.expectEqualStrings("http://h:1/a/c", try resolveUrl(a, b, "c"));
+    try std.testing.expectEqualStrings("http://h:1/a/b?r", try resolveUrl(a, b, "?r"));
+    try std.testing.expectEqualStrings("http://h/c", try resolveUrl(a, "http://h", "c"));
+    try std.testing.expectEqualStrings("http://h:1", siteOf(b));
 }
 
 test {

@@ -1,0 +1,160 @@
+# The cookie jar's case table (F12): run by the Blitz jar (platforms/blitz/host/src/hostio/jar.rs,
+# a cargo unit test) and the DVUI jar (platforms/dvui/host/jar.zig, in dvui-test-net), so that
+# both apply the same rules. Lines:
+#   reset                        empty the jar
+#   time SECONDS                 the clock (Unix seconds)
+#   set URL | SET-COOKIE         a response from URL carried this Set-Cookie
+#   get URL => COOKIE            a request to URL must send exactly this Cookie header
+#                                (`-`: no Cookie header)
+
+reset
+time 1800000000
+
+# Host-only: sent to the exact host, not to a subdomain or a parent.
+set http://example.test/ | a=1
+get http://example.test/ => a=1
+get http://example.test/x/y?q=1 => a=1
+get http://sub.example.test/ => -
+get http://test/ => -
+get https://EXAMPLE.test:8443/ => a=1
+
+# The same name, domain and path replaces the value.
+set http://example.test/ | a=2
+get http://example.test/ => a=2
+
+# Two cookies: the longer path first.
+reset
+set http://example.test/ | root=1; Path=/
+set http://example.test/ | deep=2; Path=/x
+set http://example.test/ | other=3; Path=/x
+get http://example.test/x => deep=2; other=3; root=1
+get http://example.test/ => root=1
+
+# Domain cookies: the host itself and its subdomains, with or without a leading dot.
+reset
+set http://www.example.test/ | d=1; Domain=example.test
+set http://www.example.test/ | e=1; Domain=.Example.Test
+get http://example.test/ => d=1; e=1
+get http://a.b.example.test/ => d=1; e=1
+get http://notexample.test/ => -
+get http://example.test.evil/ => -
+
+# A Domain that does not match the request host refuses the whole cookie.
+reset
+set http://www.example.test/ | m=1; Domain=other.test
+set http://www.example.test/ | m=1; Domain=sub.www.example.test
+set http://example.test/ | m=1; Domain=www.example.test
+get http://www.example.test/ => -
+get http://other.test/ => -
+get http://sub.www.example.test/ => -
+
+# A single-label Domain is refused, even when it is the host (`localhost`) or a suffix.
+reset
+set http://localhost/ | s=1; Domain=localhost
+set http://a.test/ | s=1; Domain=test
+get http://localhost/ => -
+get http://a.test/ => -
+get http://b.test/ => -
+# ... but the same cookie as a host-only cookie is kept.
+set http://localhost/ | s=1
+get http://localhost/ => s=1
+
+# An IP Domain is refused; an IP host keeps host-only cookies, which no other IP gets.
+reset
+set http://127.0.0.1/ | i=1; Domain=127.0.0.1
+set http://10.0.0.1/ | j=1; Domain=0.0.1
+get http://127.0.0.1/ => -
+get http://10.0.0.1/ => -
+set http://127.0.0.1/ | h=1
+get http://127.0.0.1/ => h=1
+get http://127.0.0.2/ => -
+get http://localhost/ => -
+
+# Path: a prefix on a `/` boundary; the default path is the request path up to its last `/`.
+reset
+set http://p.test/ | x=1; Path=/api
+get http://p.test/api => x=1
+get http://p.test/api/ => x=1
+get http://p.test/api/v1 => x=1
+get http://p.test/apix => -
+get http://p.test/ => -
+get http://p.test/other => -
+set http://p.test/a/b/c | y=1
+get http://p.test/a/b/z => y=1
+get http://p.test/a/b => y=1
+get http://p.test/a/bc => -
+get http://p.test/a => -
+set http://p.test/top | z=1
+get http://p.test/anything => z=1
+# A Path that does not start with `/` is not used: the default path is.
+set http://p.test/k/l | w=1; Path=rel
+get http://p.test/k/zz => w=1; z=1
+get http://p.test/q => z=1
+
+# Secure: stored from and sent over https only.
+reset
+set https://s.test/ | k=1; Secure
+set http://s.test/ | k2=1; Secure
+set http://s.test/ | plain=1
+get https://s.test/ => k=1; plain=1
+get http://s.test/ => plain=1
+
+# Expires: a date in the past is not kept, a date in the future is.
+reset
+set http://e.test/ | past=1; Expires=Wed, 01 Jan 2020 00:00:00 GMT
+set http://e.test/ | future=1; Expires=Fri, 01 Jan 2100 00:00:00 GMT
+set http://e.test/ | dashed=1; Expires=Friday, 01-Jan-00 00:00:00 GMT
+get http://e.test/ => future=1
+# A cookie that expires meanwhile is no longer sent.
+reset
+time 1800000000
+set http://e.test/ | soon=1; Max-Age=60
+set http://e.test/ | later=1; Max-Age=3600
+get http://e.test/ => soon=1; later=1
+time 1800000059
+get http://e.test/ => soon=1; later=1
+time 1800000060
+get http://e.test/ => later=1
+time 1800003600
+get http://e.test/ => -
+# An Expires that passes.
+reset
+time 1800000000
+set http://e.test/ | until=1; Expires=Fri, 15 Jan 2027 08:00:30 GMT
+get http://e.test/ => until=1
+time 1800000030
+get http://e.test/ => -
+
+# Max-Age=0 deletes (and so does a negative one, and a past Expires); Max-Age wins over Expires.
+reset
+time 1800000000
+set http://d.test/ | gone=1
+set http://d.test/ | kept=1
+set http://d.test/ | other=1; Path=/x
+get http://d.test/x => other=1; gone=1; kept=1
+set http://d.test/ | gone=; Max-Age=0
+set http://d.test/ | kept=1; Expires=Wed, 01 Jan 2020 00:00:00 GMT
+get http://d.test/x => other=1
+set http://d.test/ | w1=1; Max-Age=0; Expires=Fri, 01 Jan 2100 00:00:00 GMT
+set http://d.test/ | w2=1; Max-Age=60; Expires=Wed, 01 Jan 2020 00:00:00 GMT
+set http://d.test/ | w3=1; Max-Age=-5
+get http://d.test/x => other=1; w2=1
+# A deletion names the cookie's own path, not another's.
+set http://d.test/ | other=; Max-Age=0
+get http://d.test/x => other=1; w2=1
+set http://d.test/ | other=; Max-Age=0; Path=/x
+get http://d.test/x => w2=1
+
+# HttpOnly and SameSite are accepted and change nothing; so is an unknown attribute.
+reset
+set http://h.test/ | v=1; HttpOnly; SameSite=Strict; Priority=High; Partitioned
+get http://h.test/ => v=1
+
+# Not a cookie: no `=`, an empty name.
+reset
+set http://b.test/ | novalue
+set http://b.test/ | =x
+get http://b.test/ => -
+# An empty value is a cookie.
+set http://b.test/ | empty=
+get http://b.test/ => empty=

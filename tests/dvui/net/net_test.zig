@@ -337,6 +337,92 @@ test "https: 5 requests at once on the local TLS server (CA from a file)" {
     try testing.expect(h.http.getStats().max_running >= 2);
 }
 
+// ==================================================================== cookies (F12)
+
+test "cookie jar: the case table shared with the Blitz host" {
+    const checks = try net.jar.runTable(gpa, @embedFile("cookie_cases.txt"));
+    try testing.expect(checks >= 30);
+}
+
+/// The `Cookie` echo of `/cookies` for a request with the jar (`how`: a `boink-credentials` line).
+fn cookiesOf(h: *H, scheme: []const u8, p: u16, how: []const u8) ![]u8 {
+    var ub: [128]u8 = undefined;
+    var tb: [256]u8 = undefined;
+    const text = try std.fmt.bufPrint(&tb, "GET {s}\n{s}", .{ url(&ub, scheme, p, "/cookies"), how });
+    var hb: [4]net.http.Header = undefined;
+    const c = try h.request(try net.http.Request.parse(text, "", 20_000, &hb));
+    defer h.q.destroy(c);
+    try testing.expectEqual(@as(u16, 200), c.status);
+    return gpa.dupe(u8, c.body);
+}
+
+fn percentEncode(out: *std.ArrayList(u8), s: []const u8) !void {
+    for (s) |ch| if (std.ascii.isAlphanumeric(ch)) try out.append(gpa, ch) else try out.print(gpa, "%{X:0>2}", .{ch});
+}
+
+/// `/setcookie` with the `cs` as `Set-Cookie` headers, then a 302 to `to`; the final body.
+fn setCookies(h: *H, scheme: []const u8, p: u16, how: []const u8, cs: []const []const u8, to: []const u8) ![]u8 {
+    var path: std.ArrayList(u8) = .empty;
+    defer path.deinit(gpa);
+    try path.appendSlice(gpa, "/setcookie?");
+    for (cs) |c| {
+        try path.appendSlice(gpa, "c=");
+        try percentEncode(&path, c);
+        try path.append(gpa, '&');
+    }
+    try path.appendSlice(gpa, "to=");
+    try percentEncode(&path, to);
+    var ub: [512]u8 = undefined;
+    const text = try std.fmt.allocPrint(gpa, "GET {s}\n{s}", .{ url(&ub, scheme, p, path.items), how });
+    defer gpa.free(text);
+    var hb: [4]net.http.Header = undefined;
+    const c = try h.request(try net.http.Request.parse(text, "", 20_000, &hb));
+    defer h.q.destroy(c);
+    try testing.expectEqual(@as(u16, 200), c.status);
+    return gpa.dupe(u8, c.body);
+}
+
+fn expectCookies(h: *H, scheme: []const u8, p: u16, how: []const u8, want: []const u8) !void {
+    const got = try cookiesOf(h, scheme, p, how);
+    defer gpa.free(got);
+    try testing.expectEqualStrings(want, got);
+}
+
+test "http: cookies (the jar of credentials Include) on the wire" {
+    try only("");
+    const p = try port("NET_HTTP");
+    const ps = try port("NET_HTTPS");
+    const base = Resources.now();
+    var h: H = undefined;
+    try h.init(.{ .system_ca = false, .ca_file = env("NET_CA") orelse return error.SkipZigTest });
+    defer Resources.expectBack(base) catch |e| @panic(@errorName(e));
+    defer h.deinit();
+    const inc = "boink-credentials\tinclude";
+    const omit = "boink-credentials\tomit";
+    // A response read without Include keeps nothing.
+    gpa.free(try setCookies(&h, "http", p, "", &.{"ghost=1"}, "/cookies"));
+    gpa.free(try setCookies(&h, "http", p, omit, &.{"ghost=1"}, "/cookies"));
+    try expectCookies(&h, "http", p, inc, "cookie: ");
+    // The server sets a cookie: Include sends it back (it was kept from the 302 hop), Omit and SameOrigin do not.
+    const echoed = try setCookies(&h, "http", p, inc, &.{"sid=abc"}, "/cookies");
+    defer gpa.free(echoed);
+    try testing.expectEqualStrings("cookie: sid=abc", echoed);
+    try expectCookies(&h, "http", p, inc, "cookie: sid=abc");
+    try expectCookies(&h, "http", p, omit, "cookie: ");
+    try expectCookies(&h, "http", p, "", "cookie: ");
+    // An expired cookie is not sent; an IP Domain and a Domain that does not match are refused; a Path is matched (`q` is for a deeper path).
+    gpa.free(try setCookies(&h, "http", p, inc, &.{ "old=1; Expires=Wed, 01 Jan 2020 00:00:00 GMT", "ip=1; Domain=127.0.0.1", "other=1; Domain=other.test", "p=1; Path=/cookies", "q=1; Path=/cookies/x" }, "/echo"));
+    try expectCookies(&h, "http", p, inc, "cookie: p=1; sid=abc");
+    // Secure: set and sent over https only.
+    gpa.free(try setCookies(&h, "https", ps, inc, &.{"sec=1; Secure"}, "/cookies"));
+    try expectCookies(&h, "https", ps, inc, "cookie: p=1; sid=abc; sec=1");
+    try expectCookies(&h, "http", p, inc, "cookie: p=1; sid=abc");
+    // Max-Age=0 deletes.
+    gpa.free(try setCookies(&h, "http", p, inc, &.{ "sid=; Max-Age=0", "p=; Max-Age=0; Path=/cookies" }, "/cookies"));
+    try expectCookies(&h, "http", p, inc, "cookie: ");
+    try expectCookies(&h, "https", ps, inc, "cookie: sec=1");
+}
+
 test "http: cancel in flight, timeout, concurrency limit, network error" {
     try only("");
     const p = try port("NET_HTTP");

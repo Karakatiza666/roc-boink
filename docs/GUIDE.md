@@ -149,8 +149,8 @@ A request belongs to the task that sends it, and the task belongs to a block, a 
 
 | Option | Web | Blitz, macOS, DVUI |
 |---|---|---|
-| `credentials(Omit \| SameOrigin \| Include)` | fetch's `credentials` (default `SameOrigin`) | No cookie jar: a native app neither keeps nor sends cookies, whatever the setting |
-| `redirect(Follow \| Error \| Manual)` | fetch's `redirect`; `Manual` gives an opaque response (status 0) | Blitz and macOS: `Follow` (at most 20, http(s) only), `Error` (a redirect is `Network("redirect")`), `Manual` (the 3xx response with its `location`). DVUI follows redirects for a request with no body and has no modes |
+| `credentials(Omit \| SameOrigin \| Include)` | fetch's `credentials` (default `SameOrigin`) | `Include`: the run's cookie jar (in memory, per run): a response's `Set-Cookie` is kept and sent back by the RFC 6265 domain, path, `Secure` and expiry rules. `Omit` and `SameOrigin` send and keep none |
+| `redirect(Follow \| Error \| Manual)` | fetch's `redirect`; `Manual` gives an opaque response (status 0) | Blitz and macOS: `Follow` (at most 20, http(s) only), `Error` (a redirect is `Network("redirect")`), `Manual` (the 3xx response with its `location`). DVUI follows at most 20 redirects as Blitz does and has no modes |
 | `web({ mode, cache, keepalive, priority, integrity, referrer, referrer_policy })` | passed to `fetch` | Ignored. A native host prints one line to stderr per run when an app sets it |
 | `file_body(id)` (a picked file) | yes | macOS: yes. DVUI: refused. Blitz: `Network("files: not on blitz")` |
 | `res.url` | the final URL after redirects | the same (macOS and Blitz) |

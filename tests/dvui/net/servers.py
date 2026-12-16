@@ -7,7 +7,9 @@ are given) and exits by itself after 300 s so it can never linger.
 http: /slow?ms=N (notices a client that went away: /stats counts it), /echo, /status?code=C,
       /big?n=N, /chunked?n=N&chunks=K, /gzip, /conn, /stats, /redirect, /hops?n=K (K
       relative redirects, then 200 "hops done"), /to?loc=URL&code=C (a redirect to URL),
-      /headers (the method, the request's header names lowercased and sorted, the body)
+      /headers (the method, the request's header names lowercased and sorted, the body),
+      /setcookie?c=SET-COOKIE&c=...[&to=URL] (one Set-Cookie header per `c`; a 302 to URL with
+      `to`, else 200), /cookies (the request's Cookie header, "cookie: " and its value)
       --routes FILE (phase 12, the apps of `zig build dvui-test-real`): a JSON object
       {"METHOD /path?query": {"status": S, "body": "...", "delay_ms": N}, ...}; a key matches
       the request line's target exactly, then without its query, then a key ending in "*"
@@ -170,6 +172,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send(200, b"hops done")
         elif p == "/to":
             self.send(int(q.get("code", "302")), b"moved", [("Location", q["loc"])])
+        elif p == "/setcookie":
+            hs = [("Set-Cookie", c) for c in parse_qs(u.query).get("c", [])]
+            if "to" in q:
+                self.send(302, b"", hs + [("Location", q["to"])])
+            else:
+                self.send(200, b"set", hs)
+        elif p == "/cookies":
+            self.send(200, ("cookie: " + (self.headers.get("Cookie") or "")).encode())
         elif p == "/headers":
             names = sorted(k.lower() for k in self.headers.keys())
             self.send(200, ("%s\n%s\n" % (self.command, " ".join(names))).encode() + req_body)

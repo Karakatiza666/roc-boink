@@ -26,6 +26,7 @@ pub mod desktop;
 pub mod detached;
 pub mod files;
 pub mod http;
+pub mod jar;
 #[cfg(test)]
 mod net_tests;
 pub mod os;

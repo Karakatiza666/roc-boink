@@ -69,6 +69,7 @@ fn req(method: &str, url: String, headers: &[(&str, &str)], body: &[u8], timeout
         timeout_ms,
         max_body: http::MAX_BODY,
         redirect: http::Redirect::Follow,
+        credentials: false,
     }
 }
 
@@ -143,6 +144,56 @@ fn net_http_directives_redirects() {
     assert!(st == 200 && body.starts_with("POST\n") && body.ends_with("\nkept"), "307: {body}");
     let (st, _, body) = x(format!("POST {base}/to?code=303&loc=/headers"), b"gone");
     assert!(st == 200 && body.starts_with("GET\n") && !body.contains("gone"), "303: {body}");
+}
+
+/// F12: `boink-credentials` and the jar, on the wire (the rules themselves are the case table of
+/// `jar.rs`). `/setcookie` sends the `c` values as `Set-Cookie`, `/cookies` echoes the `Cookie`
+/// header.
+#[test]
+fn net_http_cookies() {
+    let Some(p) = ports() else { return };
+    super::jar::reset();
+    let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+    let plain = format!("http://127.0.0.1:{}", p.http);
+    let tls = format!("https://127.0.0.1:{}", p.https);
+    // The `/cookies` echo of a request with `how` (`boink-credentials` line, or none).
+    let cookies = |base: &str, how: &str| {
+        let (st, _, body) = http::exchange(&http::parse(&format!("GET {base}/cookies\n{how}"), Vec::new(), 5000).unwrap(), None);
+        assert_eq!(st, 200);
+        String::from_utf8_lossy(&body).into_owned()
+    };
+    let set = |base: &str, how: &str, c: &[&str], to: &str| {
+        let q: String = c.iter().map(|c| format!("c={}&", enc(c))).collect();
+        let (st, _, body) = http::exchange(&http::parse(&format!("GET {base}/setcookie?{q}to={}\n{how}", enc(to)), Vec::new(), 5000).unwrap(), None);
+        assert_eq!(st, 200);
+        String::from_utf8_lossy(&body).into_owned()
+    };
+    let (inc, omit) = ("boink-credentials\tinclude", "boink-credentials\tomit");
+    // A response read without `Include` keeps nothing.
+    set(&plain, "", &["ghost=1"], "/cookies");
+    set(&plain, omit, &["ghost=1"], "/cookies");
+    assert_eq!(cookies(&plain, inc), "cookie: ", "the jar is empty");
+    // The server sets a cookie: Include sends it back, Omit and SameOrigin (the default) do not.
+    assert_eq!(set(&plain, inc, &["sid=abc"], "/cookies"), "cookie: sid=abc", "kept from the 302 and sent on its next hop");
+    assert_eq!(cookies(&plain, inc), "cookie: sid=abc");
+    assert_eq!(cookies(&plain, omit), "cookie: ", "Omit");
+    assert_eq!(cookies(&plain, ""), "cookie: ", "SameOrigin");
+    // An expired cookie is not sent; a Domain that is an IP or does not match is refused; a Path is matched (`q` is for a deeper path).
+    set(&plain, inc, &["old=1; Expires=Wed, 01 Jan 2020 00:00:00 GMT", "ip=1; Domain=127.0.0.1", "other=1; Domain=other.test", "p=1; Path=/cookies", "q=1; Path=/cookies/x"], "/echo");
+    assert_eq!(cookies(&plain, inc), "cookie: p=1; sid=abc");
+    // Secure: set and sent over https only.
+    set(&tls, inc, &["sec=1; Secure"], "/cookies");
+    assert_eq!(cookies(&tls, inc), "cookie: p=1; sid=abc; sec=1");
+    assert_eq!(cookies(&plain, inc), "cookie: p=1; sid=abc", "a Secure cookie is not sent over http");
+    // Max-Age=0 deletes.
+    set(&plain, inc, &["sid=; Max-Age=0", "p=; Max-Age=0; Path=/cookies"], "/cookies");
+    assert_eq!(cookies(&plain, inc), "cookie: ", "deleted");
+    assert_eq!(cookies(&tls, inc), "cookie: sec=1");
+    // A transfer (`Http.open!`) shares the jar.
+    let ev = events(stream::open(&format!("GET {tls}/cookies\n{inc}"), Vec::new(), 5000).unwrap());
+    let body: Vec<u8> = ev.iter().filter(|e| e.1 == stream::CHUNK).flat_map(|e| e.3.clone()).collect();
+    assert_eq!(String::from_utf8_lossy(&body), "cookie: sec=1", "a transfer");
+    super::jar::reset();
 }
 
 /// The events of a transfer up to its end or failure (at most 10 s; polled: no scheduler here).

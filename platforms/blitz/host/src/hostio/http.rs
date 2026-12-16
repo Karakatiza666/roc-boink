@@ -15,7 +15,8 @@
 //! the origin changes), `error` (a redirect is the network error `redirect`) or `manual`
 //! (the 3xx itself); `boink-file` fails (`files: not on blitz`: Blitz has no picked files);
 //! `boink-init` (the web's own fetch options) is ignored, with one line on standard error
-//! per run; any other is dropped (`boink-credentials`: no cookie jar yet, so no cookies).
+//! per run; `boink-credentials` `include` makes the request send and keep cookies (the run's
+//! jar, `jar.rs`, on every hop of a redirect; any other value: none); any other is dropped.
 //!
 //! **Cancellation.** Each request has its own `Agent` (they share one connector, so the
 //! TLS configuration is built once), and a cancel calls `Agent::shutdown`, which shuts the
@@ -42,6 +43,8 @@ pub struct Request {
     pub timeout_ms: u64,
     pub max_body: u64,
     pub redirect: Redirect,
+    /// `boink-credentials` `include`: the run's cookie jar (`jar.rs`) is sent and kept.
+    pub credentials: bool,
 }
 
 /// `boink-redirect`.
@@ -69,6 +72,7 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
     let mut headers = Vec::new();
     let mut max_body = MAX_BODY;
     let mut redirect = Redirect::Follow;
+    let mut credentials = false;
     for l in lines {
         if l.is_empty() {
             continue;
@@ -78,6 +82,7 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
             None => headers.push((n.to_string(), v.to_string())),
             Some("max-bytes") => max_body = v.parse().map_err(|_| "BadHeader")?,
             Some("redirect") => redirect = if v == "error" { Redirect::Error } else if v == "manual" { Redirect::Manual } else { Redirect::Follow },
+            Some("credentials") => credentials = v == "include",
             Some("file") => return Err("files: not on blitz"),
             Some("init") => {
                 if !INIT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -87,7 +92,7 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
             Some(_) => {}
         }
     }
-    Ok(Request { method: method.to_string(), url: url.to_string(), headers, body, timeout_ms, max_body, redirect })
+    Ok(Request { method: method.to_string(), url: url.to_string(), headers, body, timeout_ms, max_body, redirect, credentials })
 }
 
 /// One connector for every request's agent (its rustls configuration is cached).
@@ -198,8 +203,16 @@ pub(super) fn follow(req: &Request, hop: &mut Hop) -> Result<Result<(u16, Vec<u8
                 b = b.header(n.as_str(), v.as_str());
             }
         }
+        if req.credentials && !req.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("cookie")) {
+            if let Some(c) = super::jar::header_for(&url) {
+                b = b.header("cookie", c);
+            }
+        }
         let resp = hop(b, bodyless)?;
         let st = resp.status().as_u16();
+        if req.credentials {
+            super::jar::store(&url, resp.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()));
+        }
         let location = resp.headers().get("location").and_then(|v| v.to_str().ok());
         if let (true, Some(loc)) = (matches!(st, 301 | 302 | 303 | 307 | 308) && req.redirect != Redirect::Manual, location) {
             if req.redirect == Redirect::Error {
@@ -298,6 +311,10 @@ mod tests {
         assert_eq!((r.redirect, r.headers), (Redirect::Manual, vec![("A".to_string(), "b\tc".to_string())]));
         assert_eq!(parse("GET http://a\nboink-redirect\terror", vec![], 0).unwrap().redirect, Redirect::Error);
         assert_eq!(parse("GET http://a\nboink-file\t3", vec![], 0), Err("files: not on blitz"));
+        // `boink-credentials`: only `include` takes the jar.
+        assert!(parse("GET http://a\nboink-credentials\tinclude", vec![], 0).unwrap().credentials);
+        assert!(!parse("GET http://a\nboink-credentials\tomit", vec![], 0).unwrap().credentials);
+        assert!(!parse("GET http://a", vec![], 0).unwrap().credentials);
     }
 
     #[test]

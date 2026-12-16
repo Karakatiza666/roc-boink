@@ -27,8 +27,10 @@
 // the network error `redirect`; `manual`: the 3xx itself), `boink-file` (the engine puts the
 // picked file's path there: an upload from the file), `boink-init` (the web's own fetch
 // options: ignored, one line on standard error per run); any other is dropped
-// (`boink-credentials`: no cookie storage yet). The Blitz host follows the same
-// rules (`hostio/http.rs`). The answer, for `boink_engine_http_done`:
+// except `boink-credentials` `include`: the request sends and keeps cookies (a second
+// URLSession with a cookie storage of its own, in memory for the run; `Omit` and the default use
+// the first, which has none). The Blitz host follows the same rules (`hostio/http.rs`). The
+// answer, for `boink_engine_http_done`:
 // status 0 a network error with its message, else the HTTP status with the response headers
 // (names lowercased and sorted, as `name\tvalue\n` lines), then `boink-url\t` the final URL,
 // and the body bytes.
@@ -60,6 +62,8 @@ struct HttpRequest {
     let redirect: String
     /// `boink-file`: the picked file to upload in place of `body`.
     let filePath: String?
+    /// `boink-credentials` `include`: the request goes through the session that keeps cookies.
+    let credentials: Bool
 
     /// `text` is `METHOD URL` and `name\tvalue` header lines.
     init(text: String, body: Data) {
@@ -76,6 +80,7 @@ struct HttpRequest {
         var maxBytes = maxHttpBodyBytes
         var redirect = "follow"
         var filePath: String?
+        var credentials = false
         for line in lines {
             guard let tab = line.firstIndex(of: "\t") else { continue }
             let name = String(line[..<tab])
@@ -84,6 +89,7 @@ struct HttpRequest {
             case "boink-max-bytes": maxBytes = max(0, Int(value) ?? maxHttpBodyBytes)
             case "boink-redirect": redirect = value
             case "boink-file": filePath = value
+            case "boink-credentials": credentials = value == "include"
             case "boink-init" where !httpInitLogged:
                 httpInitLogged = true
                 FileHandle.standardError.write(Data("[host] http: the Http.web options (boink-init) are the web's own; ignored\n".utf8))
@@ -94,11 +100,13 @@ struct HttpRequest {
         self.maxBytes = maxBytes
         self.redirect = redirect
         self.filePath = filePath
+        self.credentials = credentials
         self.body = body
     }
 
     /// The URLRequest, or nil when the URL is not an absolute http(s) URL. A native app has
-    /// no page origin and no cache to keep: the session is ephemeral (no cookies, no store).
+    /// no page origin and no cache to keep: the session is ephemeral, and the request does not touch
+    /// cookies unless it says `credentials(Include)` (then the cookie session takes it).
     func urlRequest() -> URLRequest? {
         guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https", u.host != nil else {
             return nil
@@ -108,7 +116,7 @@ struct HttpRequest {
         for (name, value) in headers { q.addValue(value, forHTTPHeaderField: name) }
         if method != "GET" && method != "HEAD" && !body.isEmpty && filePath == nil { q.httpBody = body }
         q.cachePolicy = .reloadIgnoringLocalCacheData
-        q.httpShouldHandleCookies = false
+        q.httpShouldHandleCookies = credentials
         q.timeoutInterval = httpIdleSeconds
         return q
     }
@@ -154,8 +162,20 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     }
 
     let queue: OperationQueue
-    private var transfers: [Int: Transfer] = [:]
+    /// By task: task identifiers are per session, and there are two.
+    private var transfers: [ObjectIdentifier: Transfer] = [:]
     private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: queue)
+    /// The session of `credentials(Include)` requests (F12): an `HTTPCookieStorage` of its own,
+    /// in memory for the run (an ephemeral configuration's storage is private to it and is never
+    /// written to disk, so no cookie outlives the run or reaches `HTTPCookieStorage.shared`),
+    /// which accepts every cookie (a native app has no main document to be the domain of).
+    private lazy var cookieSession: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpShouldSetCookies = true
+        c.httpCookieAcceptPolicy = .always
+        c.httpCookieStorage?.cookieAcceptPolicy = .always
+        return URLSession(configuration: c, delegate: self, delegateQueue: queue)
+    }()
     private var live = false
     /// Set by `cancelAll` (main thread): the session is invalidated and takes no task.
     private var stopped = false
@@ -195,11 +215,12 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
             return
         }
         live = true
-        let task = request.filePath.map { session.uploadTask(with: q, fromFile: URL(fileURLWithPath: $0)) } ?? session.dataTask(with: q)
+        let s = request.credentials ? cookieSession : session
+        let task = request.filePath.map { s.uploadTask(with: q, fromFile: URL(fileURLWithPath: $0)) } ?? s.dataTask(with: q)
         flight.task = task
         let transfer = Transfer(id: id, flight: flight, maxBytes: request.maxBytes, redirect: request.redirect)
         queue.addOperation {
-            self.transfers[task.taskIdentifier] = transfer
+            self.transfers[ObjectIdentifier(task)] = transfer
             task.resume()
         }
     }
@@ -215,7 +236,10 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     func cancelAll() {
         for flight in flights.values { flight.task?.cancel() }
         flights.removeAll()
-        if live { session.invalidateAndCancel() }
+        if live {
+            session.invalidateAndCancel()
+            cookieSession.invalidateAndCancel()
+        }
         stopped = true
     }
 
@@ -248,7 +272,7 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let transfer = transfers[dataTask.taskIdentifier] else { completionHandler(.cancel); return }
+        guard let transfer = transfers[ObjectIdentifier(dataTask)] else { completionHandler(.cancel); return }
         if response.expectedContentLength > Int64(transfer.maxBytes) {
             transfer.failure = tooLarge(transfer)
             completionHandler(.cancel)
@@ -258,7 +282,7 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let transfer = transfers[dataTask.taskIdentifier], transfer.failure == nil else { return }
+        guard let transfer = transfers[ObjectIdentifier(dataTask)], transfer.failure == nil else { return }
         if transfer.body.count + data.count > transfer.maxBytes {
             transfer.failure = tooLarge(transfer)
             dataTask.cancel()
@@ -271,7 +295,7 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     /// follows, as Fetch does, to http(s) only and at most `maxHttpRedirects` times, without
     /// `authorization` once the origin changes.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let transfer = transfers[task.taskIdentifier] else { completionHandler(nil); return }
+        guard let transfer = transfers[ObjectIdentifier(task)] else { completionHandler(nil); return }
         if transfer.redirect == "manual" { completionHandler(nil); return }
         transfer.redirects += 1
         let scheme = request.url?.scheme?.lowercased()
@@ -299,7 +323,7 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let transfer = transfers.removeValue(forKey: task.taskIdentifier) else { return }
+        guard let transfer = transfers.removeValue(forKey: ObjectIdentifier(task)) else { return }
         if let failure = transfer.failure {
             deliver(transfer, .failure(failure))
         } else if let error {
