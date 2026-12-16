@@ -1556,7 +1556,9 @@ test "schema: the subscriptions, core and html, in their order" {
     };
     try std.testing.expectEqual(want.len, k);
     // core alone: no HTML kind, no HTML element.
-    try std.testing.expectEqual(@as(usize, 6), core.subs.len);
+    try std.testing.expectEqual(@as(usize, 7), core.subs.len);
+    // F11: the query cache node, on every frontend.
+    try std.testing.expect(core.sub("query").?.query and html.sub("query") != null and dvui.sub("query") != null);
     // RT11: core's leave guard; DVUI and macOS refuse it with a reason, Blitz keeps it.
     try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") == null and dvui.refusedSub("leave") != null and macos.sub("leave") == null and macos.refusedSub("leave") != null);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
