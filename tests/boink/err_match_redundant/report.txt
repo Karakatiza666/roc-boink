@@ -5,7 +5,7 @@ The fourth branch of this match is redundant.
 {:case Loading(_)}
        ^^^^^^^^^^
 
-This pattern can never match because earlier patterns already cover all the
-values it would match.
+Earlier branches already handle every case covered by this branch, so it will
+never run.
 
 ── 0 errors and 1 warning ────────────────────────────────────────────── app.roc

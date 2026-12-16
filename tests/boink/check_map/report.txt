@@ -16,9 +16,12 @@ This string literal is being used where a non-string type is needed.
 <li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
               ^^^
 
-The type was determined to be:
+Other code expects this to have the type:
 
     U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
 
 ── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:58
 
@@ -42,9 +45,12 @@ This string literal is being used where a non-string type is needed.
 <li><input type="checkbox" value="rice" bind:group={picked} /></li>
                                  ^^^^^^
 
-The type was determined to be:
+Other code expects this to have the type:
 
     U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
 
 ── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:58
 
@@ -82,9 +88,12 @@ This string literal is being used where a non-string type is needed.
 $boink_m = boink_over_picked($boink_m, |picked| picked.drop_if(|boink_x| ["rice"].contains(boink_x)).concat(["rice"].keep_if(|boink_x| (boink_x == "rice" and boink_bound == "true") or (boink_x != "rice" and picked.contains(boink_x)))))
                                                                           ^^^^^^
 
-The type was determined to be:
+Other code expects this to have the type:
 
     U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
 
 ── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:18:54
 
@@ -98,8 +107,11 @@ This string literal is being used where a non-string type is needed.
 $boink_m = boink_over_picked($boink_m, |picked| picked.drop_if(|boink_x| ["rice"].contains(boink_x)).concat(["rice"].keep_if(|boink_x| (boink_x == "rice" and boink_bound == "true") or (boink_x != "rice" and picked.contains(boink_x)))))
                                                                                                              ^^^^^^
 
-The type was determined to be:
+Other code expects this to have the type:
 
     U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
 
 ── 7 errors and 0 warnings ───────────────────────────────────────────── app.roc

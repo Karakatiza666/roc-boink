@@ -5,8 +5,11 @@ This string literal is being used where a non-string type is needed.
 <p in:fly={{ y: "up" }}>b</p>
                 ^^^^
 
-The type was determined to be:
+Other code expects this to have the type:
 
     Dec
+
+String literals can only have the type Str, or another type with a from_quote
+method.
 
 ── 1 error and 0 warnings ────────────────────────────────────────────── app.roc
