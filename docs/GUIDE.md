@@ -43,7 +43,7 @@ A handler can start an `Io` task: direct-style code that waits in place (JSPI, `
 | `on_click_latest(key, pending, task!)` | The same, and a new click cancels the running task under `key` first |
 | `on_input_latest(key, pending, task!)` | Each input writes `pending` with the value and restarts the task: search as you type. An older response never overwrites a newer one |
 | `on_submit_run(pending, task!)` | The submit of a `form` (no page load), with the value of its first text field |
-| `task(name, task!)`, `effect(key, task!)`, `load(key, lens, load!)` | View nodes: a task that runs while the node is mounted, one restarted when `key(model)` changes (one template for all keys; it writes in the label scope around it), a `Remote` kept loaded |
+| `task(name, task!)`, `effect(key, task!)`, `View.query(key, lens, max_age_ms, load!)` | View nodes: a task that runs while the node is mounted, one restarted when `key(model)` changes (one template for all keys; it writes in the label scope around it), the value of `key(model)` kept loaded in a `Query` cache (one shared load per key, kept across navigation) |
 
 ```roc
 search! : Str, Io(Model) => Try({}, [Canceled])
