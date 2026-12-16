@@ -23,7 +23,7 @@ export function stream(files) {
   const all = new Map();
   let nextId = 1;
   return async (k, num, text, body, task) => {
-    if (k === 105) return open(num, text, body, (f) => task?.scopes.at(-1)?.conns.push(f));
+    if (k === 105) return open(num, text, body, task);
     const s = all.get(num);
     if (!s) return [0, 'no such transfer'];
     if (k === 106) return s.next();
@@ -39,7 +39,7 @@ export function stream(files) {
     }
   };
 
-  function open(timeout, text, body, own) {
+  function open(timeout, text, body, task) {
     const [first, ...lines] = text.split('\n');
     const sp = first.indexOf(' ');
     const [method, url] = [first.slice(0, sp), first.slice(sp + 1)];
@@ -80,7 +80,7 @@ export function stream(files) {
       },
     };
     all.set(id, s);
-    own(() => (s.stop(), all.delete(id)));
+    task?.scopes.at(-1)?.conns.push(() => (s.stop(), all.delete(id)));
     const timer = timeout > 0 ? setTimeout(() => ((late = true), ac.abort(), xhr?.abort()), timeout) : 0;
     const head = (status, pairs, final) => {
       clearTimeout(timer);

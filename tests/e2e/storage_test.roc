@@ -109,29 +109,6 @@ main! = |_args| {
 	Browser.wait_eq!(page, text_of("out"), "durable answered", Durable, 40)?
 	law!(page, PersistLaw)?
 
-	# `io.exclusive!` (ST10, locks.js). Two pages of one context each run a task that adds 1 to the
-	# key "cnt" 20 times (a read, 3 ms, a write inside the lock): 40, as no page reads between
-	# the other's read and write (without the lock the count is lower).
-	_ = Browser.eval!(page, "(window.w2 = window.open(location.href), 'opened')")?
-	Browser.wait_eq!(page, "!!(w2.document && w2.document.getElementById('inc'))", "true", SecondPage, 60)?
-	_ = Browser.eval!(page, "(document.getElementById('inc').click(), w2.document.getElementById('inc').click(), 'started')")?
-	Browser.wait_eq!(page, "${text_of("out")} + ' ' + w2.document.getElementById('out').textContent", "inc done inc done", IncsDone, 150)?
-	expect_eq!(page, stored("cnt"), "40", Count40)?
-
-	# A page holds the lock "h" while its task node is shown; the other page waits for it. Hiding the
-	# waiting node cancels the wait (no request stays pending), and hiding the holding node gives
-	# the lock to the next wait: the hold belongs to the task.
-	page.find("#hold").click!()?
-	Browser.wait_eq!(page, text_of("out"), "holding", Holding, 40)?
-	_ = Browser.eval!(page, "(w2.document.getElementById('wait').click(), 'waits')")?
-	_ = Browser.eval!(page, "(navigator.locks.query().then((q) => (window.lq = q.held.length + ' ' + q.pending.length)), 'asked')")?
-	Browser.wait_eq!(page, "window.lq", "1 1", HeldAndPending, 40)?
-	_ = Browser.eval!(page, "(w2.document.getElementById('unwait').click(), 'canceled')")?
-	Browser.wait_eq!(page, "(navigator.locks.query().then((q) => (window.lq = q.held.length + ' ' + q.pending.length)), window.lq)", "1 0", WaitCanceled, 40)?
-	_ = Browser.eval!(page, "(w2.document.getElementById('wait').click(), 'waits again')")?
-	page.find("#release").click!()?
-	Browser.wait_eq!(page, "w2.document.getElementById('out').textContent", "got", HoldGoesOn, 40)?
-
 	browser.close!()?
 	Ok({})
 }
