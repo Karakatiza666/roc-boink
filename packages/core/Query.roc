@@ -56,9 +56,10 @@ Query(a, e) :: {
 	## Mark `key` stale: a mounted node of it loads again now, another at its next mount.
 	invalidate : Query(a, e), Str -> Query(a, e)
 	invalidate = |q, key|
-		match q.entries.get(key) {
-			Ok(x) => { ..q, entries: q.entries.insert(key, { ..x, stale: Bool.True }) }
-			Err(_) => q
+		if q.entries.contains(key) {
+			{ ..q, entries: q.entries.insert(key, { state: q.get(key), last: q.kept(key), at: q.at_of(key, 0), stale: Bool.True, loading: q.loading(key) }) }
+		} else {
+			q
 		}
 
 	## Mark every key that starts with `prefix` stale (`"users/"`).
@@ -112,15 +113,12 @@ Query(a, e) :: {
 	## once more after it.
 	started : Query(a, e), Str, I64 -> Query(a, e)
 	started = |q, key, now|
-		match q.entries.get(key) {
-			Ok(x) => {
-				state = match x.state {
-					Ready(v) => Ready(v)
-					_ => Loading
-				}
-				{ ..q, entries: q.entries.insert(key, { ..x, state, stale: Bool.False, loading: Bool.True }) }
+		{
+			state = match q.get(key) {
+				Ready(v) => Ready(v)
+				_ => Loading
 			}
-			Err(_) => { ..q, entries: q.entries.insert(key, { state: Loading, last: Err(None), at: now, stale: Bool.False, loading: Bool.True }) }
+			{ ..q, entries: q.entries.insert(key, { state, last: q.kept(key), at: q.at_of(key, now), stale: Bool.False, loading: Bool.True }) }
 		}
 
 	## For `View.query`: the load of `key` ended at `now` with `result`. `Ready` keeps the
@@ -128,16 +126,38 @@ Query(a, e) :: {
 	## stays. Then entries past `keep` go.
 	finished : Query(a, e), Str, Try(a, e), I64 -> Query(a, e)
 	finished = |q, key, result, now| {
-		kept = match result {
+		held = match result {
 			Ok(v) => Ok(v)
-			Err(_) => q.last(key).map_err(|_| None)
+			Err(_) => q.kept(key)
 		}
-		again = match q.entries.get(key) {
+		{ ..q, entries: q.entries.insert(key, { state: Remote.of(result), last: held, at: now, stale: q.stale_of(key), loading: Bool.False }) }.evict(key)
+	}
+
+	# The writers read the fields of an entry through these calls, never by a `match` on
+	# `entries.get` in their own body: with `--opt=speed --specialize=yes`
+	# (nightly-2026-12-16-0107675), an `entries.insert` after such a match in one function
+	# updated the dictionary in place while another value still held it, so the model before
+	# the write changed too (docs/gpu/roc-compiler-bugs.md 19).
+	kept : Query(a, e), Str -> Try(a, [None])
+	kept = |q, key|
+		match q.entries.get(key) {
+			Ok(x) => x.last
+			Err(_) => Err(None)
+		}
+
+	at_of : Query(a, e), Str, I64 -> I64
+	at_of = |q, key, otherwise|
+		match q.entries.get(key) {
+			Ok(x) => x.at
+			Err(_) => otherwise
+		}
+
+	stale_of : Query(a, e), Str -> Bool
+	stale_of = |q, key|
+		match q.entries.get(key) {
 			Ok(x) => x.stale
 			Err(_) => Bool.False
 		}
-		{ ..q, entries: q.entries.insert(key, { state: Remote.of(result), last: kept, at: now, stale: again, loading: Bool.False }) }.evict(key)
-	}
 
 	## Drop the least recently loaded entries other than `key` while there are more than `keep`.
 	evict : Query(a, e), Str -> Query(a, e)

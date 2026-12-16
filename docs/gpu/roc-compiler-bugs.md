@@ -824,3 +824,35 @@ reply) stops in the same way.
 `test-roc` step of `build.zig` runs `roc test --specialize=yes` (`roc_lower`) for this file.
 
 **Repro:** none reduced. The command above, in the repository root, on the plugin platform.
+
+## 19. Miscompile: an `insert` after a `match` on `get` of the same `Dict` updates it in place
+
+**Upstream:** not filed.
+
+**Compilers:** `nightly-2026-12-16-0107675` (the pin). Other nightlies were not run.
+
+**Shape:** a method of an opaque `Query(a, e) :: { entries : Dict(Str, {...}), ... }` binds an
+entry with `match q.entries.get(key) { Ok(x) => ... }`, then returns
+`{ ..q, entries: q.entries.insert(key, ...) }.evict(key)`. The caller still holds `q` (`a` below)
+and reads it after the call. With `--specialize=yes` and LLVM (`--opt=speed` or `--opt=size`) the
+insert changes the dictionary that `a` holds: `a` reads as the new value.
+
+| Build of `main.roc` | First line |
+|---|---|
+| interpreter (`roc main.roc`) | `A Loading` |
+| `--opt=dev --specialize=yes` | `A Loading` |
+| `--opt=speed --specialize=no` | `A Loading` |
+| `--opt=speed --specialize=yes` | `A Ready("ann")` (wrong) |
+| `--opt=size --specialize=yes` | `A Ready("ann")` (wrong) |
+
+A method that reads only a `Bool` or a field through another method (`q.stale_of(key)`), then
+inserts, is compiled right. A smaller type (`Bag(a)`, one `Dict` of records, the same `get`,
+`insert` and a conditional `trim`) did not reproduce it.
+
+**In this repo:** found by F11: in the web spec `tests/spec/specs/query.scm` an entry of a
+`Query` vanished after a refetch, because the engine's model from before the write was changed
+too. `packages/core/Query.roc` reads entry fields only through helper methods (`kept`, `at_of`,
+`stale_of`, `get`, `loading`); its writers never match on `entries.get` themselves.
+
+**Repro:** `tests/dvui/compiler-repros/19-dict-insert-after-get-in-place/` (`run.sh ROC
+[seconds]`; core's `Query.roc` before the fix, `Remote.roc` and `main.roc`).
