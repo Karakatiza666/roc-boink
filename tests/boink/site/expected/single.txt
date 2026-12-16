@@ -37,6 +37,8 @@ d2FzbSBieXRlcyBvbmU=
     return { pointer };
   stream: lazy(() => {
     return { stream };
+  locks: lazy(() => {
+    return { locks };
 == boot
 const b64 = document.getElementById('boink-wasm').textContent;
 const at = location.protocol === 'file:' ? location.hash.slice(1) || '/' : (location.pathname.slice(5) || '/') + location.search + location.hash;

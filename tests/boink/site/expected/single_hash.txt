@@ -23,6 +23,8 @@ d2FzbSBieXRlcyBvbmU=
     return { pointer };
   stream: lazy(() => {
     return { stream };
+  locks: lazy(() => {
+    return { locks };
 == boot
 const b64 = document.getElementById('boink-wasm').textContent;
 window.app = await mount({
