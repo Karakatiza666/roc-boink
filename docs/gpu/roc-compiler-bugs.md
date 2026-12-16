@@ -850,9 +850,11 @@ inserts, is compiled right. A smaller type (`Bag(a)`, one `Dict` of records, the
 `insert` and a conditional `trim`) did not reproduce it.
 
 **In this repo:** found by F11: in the web spec `tests/spec/specs/query.scm` an entry of a
-`Query` vanished after a refetch, because the engine's model from before the write was changed
-too. `packages/core/Query.roc` reads entry fields only through helper methods (`kept`, `at_of`,
-`stale_of`, `get`, `loading`); its writers never match on `entries.get` themselves.
+`Query` vanished after a refetch. Reading the fields through helper methods fixed the native
+repro, but the web build (wasm32) still went wrong: a debug line showed the `Dict` holding the key
+`u/1` twice (`keys` = `u/1,u/1`, `len` 2) after an `insert` of an existing key. So
+`packages/core/Query.roc` keeps its entries in a `List` of records with their key (at most `keep`
+of them) and reads entry fields through helper methods; it has no `Dict`.
 
 **Repro:** `tests/dvui/compiler-repros/19-dict-insert-after-get-in-place/` (`run.sh ROC
 [seconds]`; core's `Query.roc` before the fix, `Remote.roc` and `main.roc`).

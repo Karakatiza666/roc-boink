@@ -6,7 +6,7 @@ import Remote
 ## `invalidate` and `remove` in its own writes (after a mutation, an optimistic update).
 ## The cache keeps at most `keep` entries: past that, the least recently loaded go first.
 Query(a, e) :: {
-	entries : Dict(Str, { state : Remote(a, e), last : Try(a, [None]), at : I64, stale : Bool, loading : Bool }),
+	entries : List({ key : Str, state : Remote(a, e), last : Try(a, [None]), at : I64, stale : Bool, loading : Bool }),
 	keep : U64,
 	checks : U64,
 }.{
@@ -16,14 +16,14 @@ Query(a, e) :: {
 
 	## An empty cache that keeps at most `keep` entries (at least 1).
 	empty : U64 -> Query(a, e)
-	empty = |keep| { entries: Dict.empty(), keep: if (keep == 0) 1 else keep, checks: 0 }
+	empty = |keep| { entries: [], keep: if (keep == 0) 1 else keep, checks: 0 }
 
 	## The state of `key`: `Idle` when it is not cached, `Loading` while its first load
 	## runs, then `Ready` or `Failed`. A refetch keeps `Ready(old)` until it ends
 	## (stale-while-revalidate); `loading` says that one runs.
 	get : Query(a, e), Str -> Remote(a, e)
 	get = |q, key|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) => x.state
 			Err(_) => Idle
 		}
@@ -31,7 +31,7 @@ Query(a, e) :: {
 	## The last value `key` had: also while a refetch runs and after one failed.
 	last : Query(a, e), Str -> Try(a, [Missing])
 	last = |q, key|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) => x.last.map_err(|_| Missing)
 			Err(_) => Err(Missing)
 		}
@@ -39,7 +39,7 @@ Query(a, e) :: {
 	## A load of `key` runs: its first one, or a refetch.
 	loading : Query(a, e), Str -> Bool
 	loading = |q, key|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) => x.loading
 			Err(_) => Bool.False
 		}
@@ -50,21 +50,21 @@ Query(a, e) :: {
 	set : Query(a, e), Str, a, I64 -> Query(a, e)
 	set = |q, key, value, at| {
 		out = q.loading(key)
-		{ ..q, entries: q.entries.insert(key, { state: Ready(value), last: Ok(value), at, stale: Bool.False, loading: out }) }.evict(key)
+		q.put({ key, state: Ready(value), last: Ok(value), at, stale: Bool.False, loading: out }).evict(key)
 	}
 
 	## Mark `key` stale: a mounted node of it loads again now, another at its next mount.
 	invalidate : Query(a, e), Str -> Query(a, e)
 	invalidate = |q, key|
-		if q.entries.contains(key) {
-			{ ..q, entries: q.entries.insert(key, { state: q.get(key), last: q.kept(key), at: q.at_of(key, 0), stale: Bool.True, loading: q.loading(key) }) }
+		if q.entries.any(|x| x.key == key) {
+			q.put({ key, state: q.get(key), last: q.kept(key), at: q.at_of(key, 0), stale: Bool.True, loading: q.loading(key) })
 		} else {
 			q
 		}
 
 	## Mark every key that starts with `prefix` stale (`"users/"`).
 	invalidate_prefix : Query(a, e), Str -> Query(a, e)
-	invalidate_prefix = |q, prefix| { ..q, entries: q.entries.map(|k, x| if (k.starts_with(prefix)) { ..x, stale: Bool.True } else x) }
+	invalidate_prefix = |q, prefix| { ..q, entries: q.entries.map(|x| if (x.key.starts_with(prefix)) { ..x, stale: Bool.True } else x) }
 
 	## Every mounted node of this cache checks the age of its value again now, and loads
 	## it when it is older than its max age: a trigger such as the window gaining focus
@@ -75,14 +75,14 @@ Query(a, e) :: {
 
 	## Drop `key`. A mounted node of it loads it again.
 	remove : Query(a, e), Str -> Query(a, e)
-	remove = |q, key| { ..q, entries: q.entries.remove(key) }
+	remove = |q, key| { ..q, entries: q.entries.drop_if(|x| x.key == key) }
 
 	## `key` must load at time `now` with this max age: it is missing, stale, failed, loading
 	## (a running load is shared, so a second start does nothing; a load that was canceled
 	## starts again), or its value is older than `max_age_ms`.
 	due : Query(a, e), Str, U64, I64 -> Bool
 	due = |q, key, max_age_ms, now|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) =>
 				match x.state {
 					Ready(_) => x.stale or x.loading or now - x.at >= max_age_ms.to_i64_wrap()
@@ -95,7 +95,7 @@ Query(a, e) :: {
 	## of it loads.
 	needs : Query(a, e), Str -> Bool
 	needs = |q, key|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) => x.stale and !x.loading
 			Err(_) => Bool.True
 		}
@@ -118,7 +118,7 @@ Query(a, e) :: {
 				Ready(v) => Ready(v)
 				_ => Loading
 			}
-			{ ..q, entries: q.entries.insert(key, { state, last: q.kept(key), at: q.at_of(key, now), stale: Bool.False, loading: Bool.True }) }
+			q.put({ key, state, last: q.kept(key), at: q.at_of(key, now), stale: Bool.False, loading: Bool.True })
 		}
 
 	## For `View.query`: the load of `key` ended at `now` with `result`. `Ready` keeps the
@@ -130,31 +130,35 @@ Query(a, e) :: {
 			Ok(v) => Ok(v)
 			Err(_) => q.kept(key)
 		}
-		{ ..q, entries: q.entries.insert(key, { state: Remote.of(result), last: held, at: now, stale: q.stale_of(key), loading: Bool.False }) }.evict(key)
+		q.put({ key, state: Remote.of(result), last: held, at: now, stale: q.stale_of(key), loading: Bool.False }).evict(key)
 	}
 
-	# The writers read the fields of an entry through these calls, never by a `match` on
-	# `entries.get` in their own body: with `--opt=speed --specialize=yes`
-	# (nightly-2026-12-16-0107675), an `entries.insert` after such a match in one function
-	# updated the dictionary in place while another value still held it, so the model before
-	# the write changed too (docs/gpu/roc-compiler-bugs.md 19).
+	# The entries are a list, not a `Dict`, and the writers read the fields of an entry
+	# through these calls, never by a `match` in their own body: with `--opt=speed
+	# --specialize=yes` (nightly-2026-12-16-0107675) a `Dict` of these records was changed in
+	# place while another value still held it, and on the web it came to hold one key twice
+	# (docs/gpu/roc-compiler-bugs.md 19). A cache holds at most `keep` entries, so a list is
+	# small.
+	put : Query(a, e), { key : Str, state : Remote(a, e), last : Try(a, [None]), at : I64, stale : Bool, loading : Bool } -> Query(a, e)
+	put = |q, entry| { ..q, entries: q.entries.drop_if(|x| x.key == entry.key).append(entry) }
+
 	kept : Query(a, e), Str -> Try(a, [None])
 	kept = |q, key|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) => x.last
 			Err(_) => Err(None)
 		}
 
 	at_of : Query(a, e), Str, I64 -> I64
 	at_of = |q, key, otherwise|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) => x.at
 			Err(_) => otherwise
 		}
 
 	stale_of : Query(a, e), Str -> Bool
 	stale_of = |q, key|
-		match q.entries.get(key) {
+		match q.entries.find_first(|x| x.key == key) {
 			Ok(x) => x.stale
 			Err(_) => Bool.False
 		}
@@ -165,15 +169,15 @@ Query(a, e) :: {
 		if q.entries.len() <= q.keep {
 			q
 		} else {
-			oldest = q.entries.to_list().fold(
+			oldest = q.entries.fold(
 				Err(None),
-				|acc, (k, x)|
-					if k == key {
+				|acc, x|
+					if x.key == key {
 						acc
 					} else {
 						match acc {
 							Ok((_, at)) if at <= x.at => acc
-							_ => Ok((k, x.at))
+							_ => Ok((x.key, x.at))
 						}
 					},
 			)
