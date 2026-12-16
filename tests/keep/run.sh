@@ -14,9 +14,10 @@
 #
 # Both platforms take `main : App(Model)` (FL1): the check platform reads `main.?keep`, and
 # the release platform never reads it (zig/boink/src/flavor.zig cuts the keep functions). So
-# each copy's release wasm must be the same file (cmp) as the release wasm of the same copy
-# without `keep` (`NAME-plain/`, at the same depth: Roc lays out the wasm by the import paths
-# too, so the example itself is not compared). The check build with `keep` must differ from
+# each copy's release wasm must be the same size and the same program (the same file, or the
+# same up to the order of functions: tests/keep/wasm_same.py) as the release wasm of the same
+# copy without `keep` (`NAME-plain/`, at the same depth: Roc lays out the wasm by the import
+# paths too, so the example itself is not compared). The check build with `keep` must differ from
 # the release one (tests/keep/wasm_same.py: not the same program).
 set -u
 roc=$1 opt=$2 out=${3:-build/keep}
@@ -53,7 +54,22 @@ build "$out/todomvc-plain/app.roc" "$out/todomvc-release.wasm" release
 build "$out/todomvc_tpl-plain/app.roc" "$out/todomvc_tpl-release.wasm" release
 [ $fails -eq 0 ] || exit 1
 for n in todomvc todomvc_tpl; do
-	cmp "$out/$n-keep-release.wasm" "$out/$n-release.wasm" && echo "keep: the release wasm of $n is the same with and without keep ($(wc -c < "$out/$n-release.wasm") B)" || { echo "keep: FAIL the release wasm of $n with keep differs from the one without"; fails=$((fails + 1)); }
+	# The rule is that `keep` adds 0 B to a release build, not that the compiler orders its
+	# generated helpers the same way (it does not: with `keep` in an app, a few helpers
+	# come in another order, nightly-2026-12-16-0107675). So: the same size, and the same
+	# program up to the order of functions (wasm_same.py: the same types, imports, exports,
+	# tables, data and the same multiset of function bodies, calls compared by callee).
+	kw="$out/$n-keep-release.wasm" pw="$out/$n-release.wasm"
+	ks=$(wc -c < "$kw") ps=$(wc -c < "$pw")
+	if [ "$ks" != "$ps" ]; then
+		echo "keep: FAIL the keep build of $n adds $((ks - ps)) bytes to the release wasm ($ps B without, $ks B with)"; fails=$((fails + 1))
+	elif cmp -s "$kw" "$pw"; then
+		echo "keep: the release wasm of $n is the same with and without keep ($ps B)"
+	elif why=$(timeout 60 python3 -I tests/keep/wasm_same.py "$kw" "$pw"); then
+		echo "keep: the release wasm of $n is the same size and program with and without keep ($ps B; the order of some functions differs)"
+	else
+		echo "keep: FAIL the keep build of $n changes the release wasm: $why"; fails=$((fails + 1))
+	fi
 	# The check's mutant: the check wasm with keep in it must differ from the release.
 	timeout 60 python3 -I tests/keep/wasm_same.py "$out/$n-keep.wasm" "$out/$n-keep-release.wasm" > /dev/null && { echo "keep: FAIL wasm_same.py takes the check build of $n with keep for its release wasm"; fails=$((fails + 1)); }
 done
