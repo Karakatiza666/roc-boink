@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Form
+
+Draft := { name : Str, email : Str }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |_| { output: Ok({}), hints: [] }
+}
+
+spec : Form.Spec(Draft, {}, [Required])
+spec = { send!: |_out, _io| Ok({}), later: [] }
+
+Model : { signup : Form(Draft, [Required]) }
+</script>
+
+<!-- R2 (FORM PATH): the path of `Form.check_later!` is checked like that of `issues`.
+     `name` is a key; `emial` is not. -->
+<form onsubmit={|_| signup = signup.touch("")}>
+	<input bind:value={signup.draft.name} oninput={|_, ctx| ctx.at(signup).latest!("name", |io, w| Form.check_later!(w, io, spec, "name"))} />
+	<input bind:value={signup.draft.email} oninput={|_, ctx| ctx.at(signup).latest!("email", |io, w| Form.check_later!(w, io, spec, "emial"))} />
+	<p>{signup.state == Sending}</p>
+</form>

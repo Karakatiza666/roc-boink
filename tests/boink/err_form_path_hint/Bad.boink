@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Form
+
+Draft := { name : Str, email : Str }.{
+	check : Draft -> Form.Report({}, [Required])
+	check = |_| { output: Ok({}), hints: [] }
+}
+
+Model : { signup : Form(Draft, [Required]) }
+</script>
+
+<!-- R2 (FORM PATH): the path of `hint` is checked like that of `issues`.
+     `email` is a key (both forms of the call); `nmae` is not. -->
+<form onsubmit={|_| signup = signup.touch("")}>
+	<input bind:value={signup.draft.name} />
+	<input bind:value={signup.draft.email} />
+	<p>{Form.hint(signup, "email").is_ok()} {signup.state == Sending}</p>
+	<p>{signup.hint("nmae").is_ok()}</p>
+</form>

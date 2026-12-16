@@ -1,0 +1,7 @@
+── ● FORM PATH ── Bad.boink:19:130
+
+19 | 	<input bind:value={signup.draft.email} oninput={|_, ctx| ctx.at(signup).latest!("email", |io, w| Form.check_later!(w, io, spec, "emial"))} />
+     	                                                                                                                                ^
+
+`Form.check_later!(..., "emial")`: no `bind:` of the form `signup` has the key `emial` or a key under it, so this reaches no field (a message there never shows). Its keys are `name` and `email` (`*`: the key of an `{#each}` item). Did you mean `email`?
+

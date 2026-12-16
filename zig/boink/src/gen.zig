@@ -2938,7 +2938,7 @@ pub const Gen = struct {
             if (w.len < 2 or w[0] != '"' or w[w.len - 1] != '"' or std.mem.indexOfScalar(u8, w, '\\') != null) continue;
             const lit = w[1 .. w.len - 1];
             const qualified = toks[i - 2].kind == .upper and std.mem.eql(u8, src[toks[i - 2].start..toks[i - 2].end], "Form");
-            if (t.effect and std.mem.eql(u8, m, "check_later") and qualified and commas == 3) {
+            if (t.effect and std.mem.eql(u8, m, "check_later!") and qualified and commas == 3) {
                 // The form of the task: the nearest `ctx.at(F)` before the call.
                 var j = i;
                 const form: ?[]const u8 = while (j > 1) {
@@ -2952,7 +2952,7 @@ pub const Gen = struct {
                 continue;
             }
             if (t.effect) continue;
-            const known = std.mem.eql(u8, m, "issues") or std.mem.eql(u8, m, "touch") or std.mem.eql(u8, m, "edit");
+            const known = std.mem.eql(u8, m, "issues") or std.mem.eql(u8, m, "hint") or std.mem.eql(u8, m, "touch") or std.mem.eql(u8, m, "edit");
             if (!known) continue;
             if (qualified) {
                 if (commas != 1) continue;

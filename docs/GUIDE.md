@@ -297,7 +297,7 @@ Wiring that you write is yours: a handler of the same event as a bind runs with 
 
 | Check | When |
 |---|---|
-| FORM PATH | A literal path in `F.issues("p")`, `touch`, `edit` that is not a field of a form bind of `F` |
+| FORM PATH | A literal path in `F.issues("p")`, `hint`, `touch`, `edit` or `Form.check_later!` that is not a field of a form bind of `F` |
 | BUTTON TYPE | A `<button>` with no `type` in a form with form binds (it would submit the form) |
 | RESET | `type="reset"` in such a form |
 | FORM STATE (warning) | Nothing reads `F.state`: a failed submit would show nothing |

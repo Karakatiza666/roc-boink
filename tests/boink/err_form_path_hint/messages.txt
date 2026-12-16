@@ -1,0 +1,7 @@
+── ● FORM PATH ── Bad.boink:18:18
+
+18 | 	<p>{signup.hint("nmae").is_ok()}</p>
+     	                ^
+
+`signup.hint("nmae")`: no `bind:` of the form `signup` has the key `nmae` or a key under it, so this reaches no field (a message there never shows). Its keys are `name` and `email` (`*`: the key of an `{#each}` item).
+

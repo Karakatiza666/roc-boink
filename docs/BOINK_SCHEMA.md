@@ -1627,7 +1627,7 @@ The checks (each with an error or warning golden in `tests/boink/`):
 
 | Check | When |
 |---|---|
-| FORM PATH (error) | A literal path in `F.issues("p")`, `F.touch("p")`, `F.edit("p")`, `Form.issues(F, "p")` (and `touch`, `edit`) or `Form.check_later!(w, io, spec, "p")` in a `ctx.at(F)` task that is not a key, or a group above a key, of a form bind of `F` (`*` matches an each key; `""` is the whole form) |
+| FORM PATH (error) | A literal path in `F.issues("p")`, `F.hint("p")`, `F.touch("p")`, `F.edit("p")`, `Form.issues(F, "p")` (and `hint`, `touch`, `edit`) or `Form.check_later!(w, io, spec, "p")` in a `ctx.at(F)` task that is not a key, or a group above a key, of a form bind of `F` (`*` matches an each key; `""` is the whole form) |
 | BUTTON TYPE (error) | A `<button>` with no `type` in a `<form>` with form binds: it would submit the form |
 | RESET (error) | `type="reset"` in such a form: the browser resets the fields without input events |
 | FORM STATE (warning) | Nothing in the template reads `F.state`: a failed submit would show nothing |
