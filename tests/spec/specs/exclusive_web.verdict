@@ -1,0 +1,6 @@
+test "exclusive!: the web lock is named under the app's prefix"
+ok 1 click css "#hold"
+ok 2 expect-text css "#log" "holding"
+ok 3 host "expect" "locks" "k"
+ok 4 expect-law
+passed 4 of 4

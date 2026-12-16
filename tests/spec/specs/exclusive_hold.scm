@@ -11,7 +11,6 @@
   (steps
     (click (css "#hold"))
     (expect-text (css "#log") "holding")
-    (only web (host expect locks "k"))
     (click (css "#wait"))
     (advance 200)
     (expect-text (css "#log") "holding")
