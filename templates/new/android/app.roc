@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Counter
 
 # A counter from a template: boink compiles Counter.boink to the module Counter.
@@ -21,5 +21,5 @@ init! = |args, ctx| Counter.init!(args, ctx)
 view : View(Model)
 view = Counter.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Counter.ops

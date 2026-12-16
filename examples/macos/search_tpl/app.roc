@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Search
 
 # `{#await}` on the macOS platform (step M10, AW6 step 6.5b): the twin of the web
@@ -26,5 +26,5 @@ view = Search.view
 
 # The view as template ops: the macOS platform takes them (decision D7), with the settle
 # of an await part.
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Search.ops

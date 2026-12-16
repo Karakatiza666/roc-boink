@@ -468,7 +468,7 @@ platform ""
 | `roc_drop_str`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_hole` | Droppers. `roc_drop_hole` only makes glue emit `Template.Call` | `:129` (`drop_hole_for_host`) |
 | 14 hosted functions (5.1) and 2 experimental ones (5.3) | One for each JS feature; one `wait!` for all waits of a task | `platforms/web/Host.roc` (`call!`, `task!`, `wait!`) |
 
-Boxed functions in the ops take one record and consume it: `Template.Call(s) : { model : Box(s), env : List(U64), ev : Str, block : Block }` (`packages/core/Template.roc:17`).
+Boxed functions in the ops take one record and consume it: `Template.Call(s) : { model : Box(s), env : List(U64), ev : Str, block : Template.Block }` (`packages/core/Template.roc:17`).
 
 | Function | Type | Host call (`platforms/web/host/host.zig`) |
 |---|---|---|

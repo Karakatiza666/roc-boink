@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Names
 
 # roc check of the golden Names.roc (UB1: names in scope that boink does not report).
@@ -21,5 +21,5 @@ init! = |flags, ctx| Names.init!(flags, ctx)
 view : View(Model)
 view = Names.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Names.ops

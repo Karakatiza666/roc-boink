@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Page
 
 Model : Page.Model
@@ -20,5 +20,5 @@ init! = |args, ctx| Page.init!(args, ctx)
 view : View(Model)
 view = Page.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Page.ops

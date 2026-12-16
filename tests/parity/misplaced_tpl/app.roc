@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Cases
 
 # XS1d: the template route of tests/parity/specs/misplaced_tpl.scm (Cases.boink, written by
@@ -22,5 +22,5 @@ init! = |flags, ctx| Cases.init!(flags, ctx)
 view : View(Model)
 view = Cases.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Cases.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Rows
 
 # `{#await}` in an `{#each}` item whose task reads the item (docs/BOINK_TASK_WRITES.md
@@ -24,5 +24,5 @@ init! = |flags, ctx| Rows.init!(flags, ctx)
 view : View(Model)
 view = Rows.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Rows.ops

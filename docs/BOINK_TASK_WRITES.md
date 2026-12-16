@@ -1457,7 +1457,7 @@ Errors (each with an error golden `tests/boink/err_await_*`):
 |---|---|
 | `parse.zig` | `Node.await_` (`task`, `key`, `pending`, `then_`, `catch_`, `short`); `awaitBlock` reads the head (the task ends at a top-level `then` or `key=`) and the parts; the messages above. UNKNOWN BLOCK lists `{#await}` |
 | `gen.zig` | `analyseAwait`: the task's bindings, the key hole (default or `key=`), the parts with their value as a binding of kind `part`. View: `Await(key, pending, boink_await_K)` with `boink_start(task, then, catch)` (a start that reads the model with `io.read!`, runs the task with `Io.effects`, settles `then(v)` or `catch(e)`, and settles nothing on `Canceled`). Ops: `{ c: 17, ..., i: key hole, j: await }` then the pending part; `boink_op` arm 17 boxes the start through `boink_aw(j, ctx, settle!)`. Each part is a function `boink_part_P(v...)` with its own tables `boink_texts_pP`, `boink_keys_pP`, `boink_acts_pP`; nested parts take the chain of outer values. `boink explain` gives the key row of each await (its read set) and marks holes and handlers of a part as all (AW3.4) |
-| `ops` | `ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)` for every app: the second argument is the platform's settle of a part `View`. A template with no await ignores it (`boink_template = \|boink_cx, _boink_settle!\|`) and imports no `Io` |
+| `ops` | `ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)` for every app: the second argument is the platform's settle of a part `View`. A template with no await ignores it (`boink_template = \|boink_cx, _boink_settle!\|`) and imports no `Io` |
 | `flavor.zig` | The web ops flavors call `ops(ctx_for, \|block, part\| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))`; desktop the same with `Template.settled_await_checked` and `settle_roots`. Flavor goldens made again |
 | Core | `Template.settled_await` and `settled_await_checked`: lower a settled part `View` with the settle and the roots, as `Template.settled` does |
 | macOS | `platforms/macos/main.roc`: `ops(ctx_for, \|_, _\| {})` (no await on macOS yet) |
@@ -2029,7 +2029,7 @@ Built 2026-11-28 on `37eb364` (BOINK_CONSOLIDATE row AW11). Before, `boink_raw` 
 
 | Part | Change |
 |---|---|
-| `zig/boink/src/gen.zig` | `boink_raw : U64, (Block -> Ctx(M)), (Block, View(M) => {}) -> Template(M)` lowers each plain view with `Template.lower_settle(view, boink_cx, boink_settle!)`. A template with a plain view gives the settle of its `ops` to `boink_tmpl`, `boink_raw` and `boink_op`; `boink_op` names it `_boink_settle!` when no await and no switch branch reads it. A template with no plain view is unchanged |
+| `zig/boink/src/gen.zig` | `boink_raw : U64, (Template.Block -> Ctx(M)), (Template.Block, View(M) => {}) -> Template(M)` lowers each plain view with `Template.lower_settle(view, boink_cx, boink_settle!)`. A template with a plain view gives the settle of its `ops` to `boink_tmpl`, `boink_raw` and `boink_op`; `boink_op` names it `_boink_settle!` when no await and no switch branch reads it. A template with no plain view is unchanged |
 | Core (`.tmp/aw11/core.patch`, not in the boink patch: the desktop session owns core) | `Pf.settle! : U32, View(s) => {}`: the lowering's settle takes the settled part as a view; `Pf` has no `roots`. `table_settle(ctx, settle!, roots, la)` makes the old settle from a table settle: it lowers the part with `roots` and this same settle, and hands `settle!` the table. `lower_await`, `lower_await_checked`, `settled_await` and `settled_await_checked` use it, so their meaning does not change. New `lower_settle(view, ctx, settle!)`: `lower` with a settle of a part view, as a boink template's `ops` gets it. `await_box` calls `pf.settle!(c.block, part)` and takes no `LowerAttr` |
 | Why core | The settle of a template's `ops` takes a part view (the platform lowers it with `settled_await`). `lower_await` takes a settle of a table and the platform's `roots`, which the template does not have. A table cannot give back its view |
 | Goldens | Only `tests/boink/m2/Shop.roc` (the one golden with a plain view); its `.roc.map` is unchanged (same line count) |
@@ -2264,7 +2264,7 @@ Built 2026-11-28 on `b86ab1d` (BOINK_CONSOLIDATE row AW6, step 6.3a of `.tmp/des
 | Parent op list | A template that uses a component names the settle in `boink_template` and gives it to `boink_list` or `boink_tmpl`, and they give it to `boink_comp = \|..., boink_n, boink_cx, boink_st, boink_settle!\|`. `boink_op` names it `_boink_settle!` when no await and no switch branch reads it (as in AW11) |
 | Component in a component | The middle component names `boink_settle!` and passes it on; a switch branch in a component gives it to `boink_list` too |
 | Today | No component can have an await (`AWAIT COMPONENT` stays until 6.3b). So every component gets the settle; a component that uses no component names it `_boink_settle!` |
-| Type | The settle has the type of the root's: `(Block, View(Model) => {})`. A component module has no annotations; `roc check` of the use types it |
+| Type | The settle has the type of the root's: `(Template.Block, View(Model) => {})`. A component module has no annotations; `roc check` of the use types it |
 
 ### AW6.3a.2 The ladder (build and measure D1; D2 only if D1 costs)
 

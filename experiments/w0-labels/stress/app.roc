@@ -9,7 +9,7 @@ import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, foc
 import core.View
 import core.Lens
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 
 # A test app for the review of the block host (tests/e2e/stress_test.roc):
 # items with a selection, a `switch` as the item (its anchor is the first node
@@ -229,5 +229,5 @@ label = |path, i, o|
 		o.b
 	}
 
-ops : (Block -> Ctx(Model)) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)) -> Template(Model)
 ops = |cx| Template.lower(view, cx).relabel(label)

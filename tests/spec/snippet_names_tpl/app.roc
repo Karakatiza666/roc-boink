@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import SnippetNames
 
 # The template app of tests/spec/specs/snippet_names.scm (docs/TEMPLATES_DESIGN.md 4.6,
@@ -22,5 +22,5 @@ init! = |flags, ctx| SnippetNames.init!(flags, ctx)
 view : View(Model)
 view = SnippetNames.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = SnippetNames.ops

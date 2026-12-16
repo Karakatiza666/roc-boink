@@ -7,7 +7,7 @@ import Counter
 import Plain
 import core.Lift
 import core.Lens
-import core.Template exposing [Block]
+import core.Template
 
 # ---- <script lang="roc">, Shop.boink:6 (verbatim) ----
 Item : { id : U64, name : Str, tally : Counter.Binds }
@@ -36,7 +36,7 @@ Shop :: [].{
 	view = boink_view
 
 	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
-	ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 	ops = boink_template
 }
 
@@ -326,7 +326,7 @@ boink_comp = |boink_n, boink_cx, boink_st, boink_settle!|
 	}
 
 # The plain views used here, lowered at run time.
-boink_raw : U64, (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+boink_raw : U64, (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 boink_raw = |boink_n, boink_cx, boink_settle!|
 	match boink_n {
 		0 => Template.lower_settle(boink_raw_0, boink_cx, boink_settle!)
@@ -359,7 +359,7 @@ boink_op = |boink_o, boink_cx, boink_st, boink_settle!| {
 	}
 }
 
-boink_tmpl : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Block -> Ctx(Model)), _, (Block, View(Model) => {}) -> Template(Model)
+boink_tmpl : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _, (Template.Block, View(Model) => {}) -> Template(Model)
 boink_tmpl = |boink_spec, boink_cx, boink_st, boink_settle!| {
 	boink_acc = boink_spec.fold(
 		{ ops: [], gates: [] },
@@ -379,5 +379,5 @@ boink_tmpl = |boink_spec, boink_cx, boink_st, boink_settle!| {
 }
 
 
-boink_template : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 boink_template = |boink_cx, boink_settle!| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({}), boink_settle!)

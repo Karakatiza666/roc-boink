@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Writers
 
 # The writers of a task in a template (docs/BOINK_TASK_WRITES.md 3.2, step X2). Run with
@@ -22,5 +22,5 @@ init! = |flags, ctx| Writers.init!(flags, ctx)
 view : View(Model)
 view = Writers.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Writers.ops

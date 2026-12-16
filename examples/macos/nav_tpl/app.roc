@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Nav
 
 # The router on the macOS platform (RT6): `Router` and the port `boink.nav`. `boink build`
@@ -23,5 +23,5 @@ view : View(Model)
 view = Nav.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Nav.ops

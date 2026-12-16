@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Forms
 
 # JF1: a `<select bind:value>` over `{#each}` options (tests/parity/specs/select_each.scm, web
@@ -24,5 +24,5 @@ init! = |flags, ctx| Forms.init!(flags, ctx)
 view : View(Model)
 view = Forms.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Forms.ops

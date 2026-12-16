@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import GenNames
 
 # The template app of tests/spec/specs/gen_names.scm (GN1): the
@@ -22,5 +22,5 @@ init! = |flags, ctx| GenNames.init!(flags, ctx)
 view : View(Model)
 view = GenNames.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = GenNames.ops

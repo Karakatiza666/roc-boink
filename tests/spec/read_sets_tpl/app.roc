@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Sets
 
 # The template app of tests/spec/specs/read_sets_items.scm and read_sets_nominal.scm
@@ -23,5 +23,5 @@ init! = |flags, ctx| Sets.init!(flags, ctx)
 view : View(Model)
 view = Sets.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Sets.ops

@@ -6,7 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import core.TestHost
 import core.View
 import Pantry
@@ -23,7 +23,7 @@ init! = |_flags, _ctx| Pantry.start
 view : View(Model)
 view = Pantry.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Pantry.ops
 
 expect {

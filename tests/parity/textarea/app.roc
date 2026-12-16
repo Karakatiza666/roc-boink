@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Notes
 
 # DF2: bound textareas at their first paint (tests/parity/specs/textarea_mount.scm), on the web
@@ -22,5 +22,5 @@ init! = |flags, ctx| Notes.init!(flags, ctx)
 view : View(Model)
 view = Notes.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Notes.ops

@@ -10681,7 +10681,7 @@ pub const Gen = struct {
                 try o.ln(a, 1, "## The view as template ops, for the op list of a parent (the release-ops platform flavor).");
             } else {
                 try o.ln(a, 1, "## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.");
-                try o.ln(a, 1, try g.print("ops : (Block -> Ctx({s})), (Block, View({s}) => {{}}) -> Template({s})", .{ g.model, g.model, g.model }));
+                try o.ln(a, 1, try g.print("ops : (Template.Block -> Ctx({s})), (Template.Block, View({s}) => {{}}) -> Template({s})", .{ g.model, g.model, g.model }));
             }
             try o.ln(a, 1, "ops = boink_template");
         }
@@ -11025,14 +11025,6 @@ pub const Gen = struct {
         // The view lowering (DVUI, D7) lowers `view` at run time: no op list.
         if (!g.viewLowering()) try g.emitOps(&o, root);
         try g.emitPays(&o);
-
-        // The op list names `Block`: expose it from the one `import core.Template` (same line, so the
-        // map holds). A component has no op list and keeps the plain import.
-        if (std.mem.indexOf(u8, o.text.items, "(Block -> Ctx(") != null) {
-            const plain = "\nimport core.Template\n";
-            const at = std.mem.indexOf(u8, o.text.items, plain) orelse unreachable; // an op list comes with the import (above)
-            try o.text.insertSlice(a, at + plain.len - 1, " exposing [Block]");
-        }
 
         // Line map: generated line and column, source line and column, length.
         var m: std.ArrayList(u8) = .empty;
@@ -11695,7 +11687,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The plain views used here, lowered at run time.");
             // The template's settle settles an await in the view (AW11).
-            try o.ln(a, 0, try g.print("boink_raw : U64, (Block -> Ctx({s})), (Block, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
+            try o.ln(a, 0, try g.print("boink_raw : U64, (Template.Block -> Ctx({s})), (Template.Block, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
             try o.ln(a, 0, "boink_raw = |boink_n, boink_cx, boink_settle!|");
             try o.ln(a, 1, "match boink_n {");
             for (g.raw_ops.items, 0..) |_, k| try o.ln(a, 2, try g.print("{d} => Template.lower_settle(boink_raw_{d}, boink_cx, boink_settle!)", .{ k, k }));
@@ -11730,7 +11722,7 @@ pub const Gen = struct {
             if (g.acts_mask) {
                 // The act's arm mask goes to the host (kind 10, `arm`; BOINK_RUN_WRITES 3.3).
                 try o.ln(a, 0, "# A pure act with arms gives its arm mask; the host joins the sets of the arms that ran.");
-                try o.ln(a, 0, try g.print("boink_ab : {s}U64, (Block -> Ctx({s})) -> Box((Template.Call({s}) => Box({s})))", .{ cs, M, M, M }));
+                try o.ln(a, 0, try g.print("boink_ab : {s}U64, (Template.Block -> Ctx({s})) -> Box((Template.Call({s}) => Box({s})))", .{ cs, M, M, M }));
                 try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i, boink_cx| Box.box(|boink_c| {{", .{cnp}));
                 try o.ln(a, 1, try g.print("(boink_m, boink_a) = boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)", .{cnp}));
                 try o.ln(a, 1, "if boink_a != 0 {");
@@ -11844,7 +11836,7 @@ pub const Gen = struct {
         try o.ln(a, 0, "");
         if (has_raw) {
             // A plain view brings its gates: fold ops and gates, renumbering its gate ops.
-            try o.ln(a, 0, try g.print("boink_tmpl : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Block -> Ctx({s})), _{s} -> Template({s})", .{ cs, M, if (settles) try g.print(", (Block, View({s}) => {{}})", .{M}) else "", M }));
+            try o.ln(a, 0, try g.print("boink_tmpl : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Template.Block -> Ctx({s})), _{s} -> Template({s})", .{ cs, M, if (settles) try g.print(", (Template.Block, View({s}) => {{}})", .{M}) else "", M }));
             try o.ln(a, 0, try g.print("boink_tmpl = |{s}boink_spec, boink_cx, boink_st{s}| {{", .{ cnp, sx }));
             try o.ln(a, 1, "boink_acc = boink_spec.fold(");
             try o.ln(a, 2, "{ ops: [], gates: [] },");
@@ -11866,7 +11858,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "}");
             try o.ln(a, 0, "");
         } else {
-            if (!C) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Block -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ cs, M, if (settles) try g.print(", (Block, View({s}) => {{}})", .{M}) else "", M }));
+            if (!C) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Template.Block -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ cs, M, if (settles) try g.print(", (Template.Block, View({s}) => {{}})", .{M}) else "", M }));
             if (slotted) {
                 // The slots (JF7): op 102 gives the ops of a slot, op 103 an element whose kid
                 // count adds the roots of its slots.
@@ -11899,7 +11891,7 @@ pub const Gen = struct {
             // nothing in it settles.
             try o.ln(a, 0, try g.print("boink_template = |boink_step, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_step, boink_props, {s}{s}boink_spec_0, boink_cx, boink_st{s})", .{ sl_p, st, if (g.cn) "boink_cn0({}), " else "", sl_p, sx }));
         } else {
-            try o.ln(a, 0, try g.print("boink_template : (Block -> Ctx({s})), (Block, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
+            try o.ln(a, 0, try g.print("boink_template : (Template.Block -> Ctx({s})), (Template.Block, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
             if (has_raw) {
                 try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| boink_tmpl({s}boink_spec_0, boink_cx, boink_stubs({{}}){s})", .{ st, if (g.cn) "boink_cn0({}), " else "", sx }));
             } else {
@@ -14702,7 +14694,7 @@ test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, 
         "{ c: 17, n: 0, a: \"\", b: \"1\", i: 0, j: 0 }",
         "act: boink_aw(boink_o.j, boink_cx, boink_settle!)",
         "boink_template = |boink_cx, boink_settle!|",
-        "ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)",
+        "ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)",
         "import core.Io",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });

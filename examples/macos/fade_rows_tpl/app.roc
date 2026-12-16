@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import FadeRows
 
 # A windowed table whose rows fade in and out (MA1, docs/ANIMATION_DESIGN.md 4.7). The twin of
@@ -25,5 +25,5 @@ view : View(Model)
 view = FadeRows.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = FadeRows.ops

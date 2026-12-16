@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Copies
 
 # A Ctx item handler appends in place (tests/e2e/copies_test.roc).
@@ -21,5 +21,5 @@ init! = |args, ctx| Copies.init!(args, ctx)
 view : View(Model)
 view = Copies.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Copies.ops

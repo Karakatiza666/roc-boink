@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Bulk
 
 # A list of 1,000 rows mounted at once and a bulk change over 64 rows (step M6), as a
@@ -23,5 +23,5 @@ view : View(Model)
 view = Bulk.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Bulk.ops

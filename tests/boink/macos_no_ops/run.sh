@@ -24,10 +24,10 @@ for sub in check build; do
 	if ! diff -u "$case/messages.txt" <(printf '%s\n' "$got"); then echo "boink $sub: messages differ"; fail=1; fi
 done
 # 2. `ops` by hand.
-sed -e 's/^main = App.{ init!, view }$/main = App.{ init!, view, ops }/' -e 's/^import core.Ctx$/import core.Ctx\nimport core.Template exposing [Block]/' "$work/a/app.roc" > "$work/b/app.roc"
+sed -e 's/^main = App.{ init!, view }$/main = App.{ init!, view, ops }/' -e 's/^import core.Ctx$/import core.Ctx\nimport core.Template/' "$work/a/app.roc" > "$work/b/app.roc"
 cat >> "$work/b/app.roc" <<'EOF'
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)
 EOF
 out=$(cd "$work/b" && timeout 300 "$boink" check --roc="$roc" app.roc 2>&1)

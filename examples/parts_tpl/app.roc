@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Parts
 
 # Components and a plain view at their place (tests/e2e/parts_test.roc,
@@ -27,5 +27,5 @@ view : View(Model)
 view = Parts.view
 
 # The op list for the ops platform flavors (scripts/roc-build-app.sh).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Parts.ops

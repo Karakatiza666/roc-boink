@@ -90,7 +90,7 @@ Before FL1 each platform's `requires` named `init!` and `view`, and the optional
 
 | Axis | Letter | Edit | Platforms |
 |---|---|---|---|
-| ops | O | Gone since FL1 F4: the platform reads `main.?ops`. Before it: requires `ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop). The second argument is the settle of an `{#await}` part: it lowers the part with `Template.settled_await` (web) or `Template.settled_await_checked` (desktop) and calls `settle_for!` (AW3) | web, desktop |
+| ops | O | Gone since FL1 F4: the platform reads `main.?ops`. Before it: requires `ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop). The second argument is the settle of an `{#await}` part: it lowers the part with `Template.settled_await` (web) or `Template.settled_await_checked` (desktop) and calls `settle_for!` (AW3) | web, desktop |
 | gates | G | Gone since C3 (`docs/BOINK_CONSOLIDATE.md`; `boink flavor` gives `error.UnknownAxis`). It provided `roc_drop_diff` and its stub, with a host in `targets/gates/` | (none) |
 | keep | K | Gone since FL1 F4: the check and dev flavors read `main.?keep`. Before it: requires `keep : Ctx.Keep(Model)`; the two keep stubs call it | (none) |
 | dev | D | host in `targets/dev/`; web also exports `dev_specs` | web |

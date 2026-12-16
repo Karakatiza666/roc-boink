@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Keys
 
 # The template app of tests/spec/specs/keys.scm (row KE1): typed key events and the host key
@@ -22,5 +22,5 @@ init! = |flags, ctx| Keys.init!(flags, ctx)
 view : View(Model)
 view = Keys.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Keys.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import core.TestHost
 import Lists
 
@@ -27,7 +27,7 @@ init! = |_args, _ctx| start
 view : View(Model)
 view = Lists.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Lists.ops
 
 # Buttons in order: load, add, fail, then the drop button of each row.

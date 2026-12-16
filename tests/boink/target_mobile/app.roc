@@ -6,7 +6,7 @@ app [Model, main] {
 
 import core.App
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import core.View
 import Shared
 
@@ -23,5 +23,5 @@ init! = |_args, _ctx| { count: 0, draft: "", filter: "All", level: 1, todos: [],
 view : View(Model)
 view = Shared.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Shared.ops

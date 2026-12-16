@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Leave
 
 # The template app of tests/spec/specs/leave.scm (row RT11): `<boink:leave>` on the spec runner,
@@ -22,5 +22,5 @@ init! = |flags, ctx| Leave.init!(flags, ctx)
 view : View(Model)
 view = Leave.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Leave.ops

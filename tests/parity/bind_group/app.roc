@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import BindGroup
 
 # JF1: `bind:group` on radios and checkboxes (tests/parity/specs/bind_group_types.scm, web and Blitz).
@@ -21,5 +21,5 @@ init! = |flags, ctx| BindGroup.init!(flags, ctx)
 view : View(Model)
 view = BindGroup.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = BindGroup.ops

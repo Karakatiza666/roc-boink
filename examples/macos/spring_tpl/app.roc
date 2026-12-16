@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Spring
 
 # The spring timing (MAA4b, docs/ANIMATION_DESIGN.md 4.7): a card that flies in and out with a
@@ -24,5 +24,5 @@ view : View(Model)
 view = Spring.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Spring.ops

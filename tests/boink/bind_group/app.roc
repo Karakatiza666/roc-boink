@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Group
 
 # roc check of the golden Group.roc (bind:group, docs/BOINK_SCHEMA.md 16.9).
@@ -21,5 +21,5 @@ init! = |flags, ctx| Group.init!(flags, ctx)
 view : View(Model)
 view = Group.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Group.ops

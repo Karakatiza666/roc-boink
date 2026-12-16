@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import About
 
 # The about window of roc-native-macos as a .boink template on the macOS platform. `boink build`
@@ -24,5 +24,5 @@ view : View(Model)
 view = About.view
 
 # The view as template ops: the macOS platform takes them (decision D7).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = About.ops

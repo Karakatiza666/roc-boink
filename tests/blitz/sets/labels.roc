@@ -8,7 +8,7 @@ import core.App
 import html.Html exposing [attr, el, text, text_of]
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 
 # Op 7 with `n` 1, the label scope of docs/BOINK_WRITES.md 3.1 (step W1), on the
 # Blitz engine (tests/blitz/sets/labels.scm, zig build spec-blitz). Until W1 a
@@ -28,7 +28,7 @@ init! = |_flags, _ctx| { count: 0 }
 view : View(Model)
 view = el("div", [], [el("button", [attr("id", "inc"), Html.on_click(|m| { count: m.count + 1 })], [text("+")]), el("p", [attr("id", "count")], [text_of(|m| m.count.to_str())])])
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = |_cx, _settle!| Template.{
 	ops: [
 		op(1, 2, "div", ""),

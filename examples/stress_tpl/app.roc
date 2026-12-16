@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Stress
 
 # The block host review app (examples/stress/app.roc) from a template: Stress.boink,
@@ -24,5 +24,5 @@ view : View(Model)
 view = Stress.view
 
 # The op list (`main` gives it; the platform runs it in place of lowering `view`).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Stress.ops

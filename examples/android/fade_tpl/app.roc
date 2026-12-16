@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Fade
 
 # The Fade app on the Android platform (experiments/skip-cross-compile PLAN.md A4). `boink build`
@@ -23,5 +23,5 @@ view : View(Model)
 view = Fade.view
 
 # The view as template ops: the Android platform takes them.
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Fade.ops

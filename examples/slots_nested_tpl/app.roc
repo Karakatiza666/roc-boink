@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Page
 
 # Content in component parents (JF7): P gives Mid content and forwards the app's; Mid gives
@@ -25,5 +25,5 @@ view : View(Model)
 view = Page.view
 
 # The op list for the ops platform flavors (scripts/roc-build-app.sh).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Page.ops

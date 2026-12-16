@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import macos.Mac
 
 # MP1: an item action outside its list (BOINK_CONSOLIDATE MP1). The `RemoveIf` on the button
@@ -34,5 +34,5 @@ view =
 		],
 	)
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)

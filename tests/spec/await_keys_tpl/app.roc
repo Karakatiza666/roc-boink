@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import AwaitKeys
 
 # The template app of tests/spec/specs/await_keys.scm (AK1): the default key of an `{#await}`
@@ -22,5 +22,5 @@ init! = |flags, ctx| AwaitKeys.init!(flags, ctx)
 view : View(Model)
 view = AwaitKeys.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = AwaitKeys.ops

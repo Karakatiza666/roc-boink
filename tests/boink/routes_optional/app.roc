@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import core.TestHost
 import Route
 import Routes
@@ -24,7 +24,7 @@ init! = |flags, ctx| Routes.init!(flags, ctx)
 view : View(Model)
 view = Routes.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Routes.ops
 
 at : Str, Str -> Model

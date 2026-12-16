@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Comps
 
 # `{#await}` in a component (docs/BOINK_TASK_WRITES.md "AW6.3 result"): Comps.boink uses the
@@ -25,5 +25,5 @@ view : View(Model)
 view = Comps.view
 
 # The op list for the ops platform flavors (scripts/roc-build-app.sh).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Comps.ops

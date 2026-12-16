@@ -19,8 +19,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 
 	## The handle of a block (a mounted part of the template: the root, a row, a
 	## branch). The host makes it and gives it back in each `Call`; an app never
-	## reads inside it. Apps name it in the `ops` signature (`import core.Template
-	## exposing [Block]`), so the representation can change without touching them.
+	## reads inside it. Apps name it `Template.Block` in the `ops` signature, so the representation can change without touching them.
 	Block : U32
 
 	## One node or attribute. Codes, with the fields they use:

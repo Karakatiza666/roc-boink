@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Gallery
 
 # T11: Gallery.roc is boink's module of Gallery.boink for the macOS target (run.sh gives
@@ -22,5 +22,5 @@ init! = |_args, _ctx| { name: "", note: "", on: Bool.True, level: 50, pick: "Low
 view : View(Model)
 view = Gallery.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Gallery.ops

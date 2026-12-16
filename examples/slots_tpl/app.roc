@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Slots
 
 # Component children (JF7): Slots.boink gives content to the component Card.boink, in its
@@ -25,5 +25,5 @@ view : View(Model)
 view = Slots.view
 
 # The op list for the ops platform flavors (scripts/roc-build-app.sh).
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Slots.ops

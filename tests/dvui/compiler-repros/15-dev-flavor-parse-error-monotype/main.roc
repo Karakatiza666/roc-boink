@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Tiny
 
 Model : Tiny.Model
@@ -20,5 +20,5 @@ init! = |flags, ctx| Tiny.init!(flags, ctx)
 view : View(Model)
 view = Tiny.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Tiny.ops

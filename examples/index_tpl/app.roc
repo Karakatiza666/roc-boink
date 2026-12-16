@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Index
 
 # Index holes (`{i}`) in an `{#each}` item and in an `{#await}` part, and an item task whose
@@ -24,5 +24,5 @@ init! = |flags, ctx| Index.init!(flags, ctx)
 view : View(Model)
 view = Index.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Index.ops

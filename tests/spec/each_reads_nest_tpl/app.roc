@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Nest
 
 # The template app of tests/spec/specs/each_reads_nest.scm (docs/TEMPLATES_DESIGN.md 5.5, EL1): an item
@@ -22,5 +22,5 @@ init! = |flags, ctx| Nest.init!(flags, ctx)
 view : View(Model)
 view = Nest.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Nest.ops

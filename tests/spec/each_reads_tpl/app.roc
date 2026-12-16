@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Reads
 
 # The template app of tests/spec/specs/each_reads.scm (docs/TEMPLATES_DESIGN.md 5.5, EL1): an item
@@ -22,5 +22,5 @@ init! = |flags, ctx| Reads.init!(flags, ctx)
 view : View(Model)
 view = Reads.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Reads.ops

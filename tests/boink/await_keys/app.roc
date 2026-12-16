@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import AwaitKeys
 
 # roc check of the golden AwaitKeys.roc (tests/spec/await_keys_tpl/AwaitKeys.boink and Card.boink, linked; AK1).
@@ -21,5 +21,5 @@ init! = |flags, ctx| AwaitKeys.init!(flags, ctx)
 view : View(Model)
 view = AwaitKeys.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = AwaitKeys.ops

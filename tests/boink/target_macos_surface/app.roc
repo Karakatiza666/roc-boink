@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Surface
 
 # M19: Surface.roc is boink's module of Surface.boink for the macOS target (run.sh gives
@@ -22,5 +22,5 @@ init! = |_args, _ctx| { level: 0, resets: 0, fit: Bool.False, heard: "" }
 view : View(Model)
 view = Surface.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Surface.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Page
 
 # An `Html.await` in a plain view inside a template (BOINK_CONSOLIDATE AW11): Page.boink
@@ -23,5 +23,5 @@ init! = |flags, ctx| Page.init!(flags, ctx)
 view : View(Model)
 view = Page.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Page.ops

@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Outer
 
 # A template list whose items read an outer field that is a large list
@@ -25,5 +25,5 @@ init! = |flags, ctx| Outer.init!(flags, ctx)
 view : View(Model)
 view = Outer.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Outer.ops

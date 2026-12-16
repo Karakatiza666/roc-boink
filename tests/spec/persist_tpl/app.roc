@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Persist
 
 # The template app of the record test of tests/spec/specs/persist.scm (ST8): `<boink:persist>` of a record.
@@ -21,5 +21,5 @@ init! = |flags, ctx| Persist.init!(flags, ctx)
 view : View(Model)
 view = Persist.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Persist.ops

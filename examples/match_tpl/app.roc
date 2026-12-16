@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Match
 
 # `{#match}` in a template (JF5, docs/TEMPLATES_DESIGN.md): a case change, writes of payload
@@ -24,5 +24,5 @@ init! = |flags, ctx| Match.init!(flags, ctx)
 view : View(Model)
 view = Match.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Match.ops

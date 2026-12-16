@@ -7,7 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 import Parent
 
 # roc check of the goldens Parent.roc and Card.roc (docs/TEMPLATES_DESIGN.md 5.5, DS1): read sets
@@ -22,5 +22,5 @@ init! = |flags, ctx| Parent.init!(flags, ctx)
 view : View(Model)
 view = Parent.view
 
-ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 ops = Parent.ops

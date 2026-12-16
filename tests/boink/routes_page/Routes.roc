@@ -9,7 +9,7 @@ import RoutesPostsLayout
 import RoutesPage
 import RoutesPostsIdPage
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 
 # ---- <script lang="roc">, Routes.boink:9 (verbatim) ----
 # RT2: the router template of this tree, in the shape RT3 generates (rt-router.md 7), with no
@@ -59,7 +59,7 @@ Routes :: [].{
 	view = boink_view
 
 	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
-	ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 	ops = boink_template
 }
 
@@ -308,13 +308,13 @@ boink_op = |boink_o, boink_cx, boink_st, boink_settle!| {
 	}
 }
 
-boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Block -> Ctx(Model)), _, (Block, View(Model) => {}) -> List(Template.Op(Model))
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _, (Template.Block, View(Model) => {}) -> List(Template.Op(Model))
 boink_list = |boink_spec, boink_cx, boink_st, boink_settle!|
 	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp(boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_o, boink_cx, boink_st, boink_settle!)))
 
 boink_kl = |boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st, boink_settle!))
 
-boink_template : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 boink_template = |boink_cx, boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({}), boink_settle!), gates: [] }
 
 boink_pay_0_1_sub : U64, Page -> _

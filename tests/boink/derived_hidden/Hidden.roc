@@ -3,7 +3,7 @@
 import core.View
 import core.Attr
 import core.Ctx
-import core.Template exposing [Block]
+import core.Template
 
 # ---- <script lang="roc">, Hidden.boink:4 (verbatim) ----
 # The template of tests/spec/specs/derived_hidden.scm (docs/TEMPLATES_DESIGN.md 5.5, DS1): a call of a
@@ -62,7 +62,7 @@ Hidden :: [].{
 	view = boink_view
 
 	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
-	ops : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 	ops = boink_template
 }
 
@@ -276,8 +276,8 @@ boink_op = |boink_o, _boink_cx, boink_st| {
 	}
 }
 
-boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Block -> Ctx(Model)), _ -> List(Template.Op(Model))
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _ -> List(Template.Op(Model))
 boink_list = |boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st))
 
-boink_template : (Block -> Ctx(Model)), (Block, View(Model) => {}) -> Template(Model)
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
 boink_template = |boink_cx, _boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }
