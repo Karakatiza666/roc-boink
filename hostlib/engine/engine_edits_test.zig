@@ -92,11 +92,13 @@ const ROOT = [_]TOp{
 };
 
 /// ROOT, then a stored each over `rows` with the field table `id lab tg` (PF1):
-/// <ul>{#each rows}<li>{r.id} {r.lab} {r.tg}</li>{/each}</ul>; the keys read `rows.id`.
+/// <ul>{#each rows}<li>{r.id} {r.lab} {r.tg}</li>{/each}</ul>; the keys read `rows`, as boink
+/// writes the keys of an each (PF3): the key field `id` is a plain path in the table, the other
+/// fields are item labels (`/rows[].lab`), which keep the list (`fieldsWake`, `keysMask`).
 const ROOT_P = [_]TOp{.{ .code = compile.EL, .n = 4, .a = .{ .s = "div" } }} ++ ROOT[1..4].* ++
     [_]TOp{.{ .code = compile.ON, .a = .{ .s = "patch =/rows" }, .act = F_ACT }} ++ ROOT[4..].* ++ [_]TOp{
-    .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "= /rows.id /rows.lab /rows.tg" } },
-    .{ .code = compile.EACH, .b = .{ .s = "/rows.id" }, .keys = F_PKEYS },
+    .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "= /rows.id /rows[].lab /rows[].tg" } },
+    .{ .code = compile.EACH, .b = .{ .s = "/rows" }, .keys = F_PKEYS },
     .{ .code = compile.EL, .n = 3, .a = .{ .s = "li" } },
     .{ .code = compile.TEXT_OF, .b = .{ .s = "/rows.id" }, .text = F_PID },
     .{ .code = compile.TEXT_OF, .b = .{ .s = "/rows.lab" }, .text = F_PLAB },

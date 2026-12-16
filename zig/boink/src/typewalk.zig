@@ -309,10 +309,10 @@ fn closeOf(text: []const u8, open: usize) ?usize {
 }
 
 /// The comma-separated parts of `text` at bracket depth 0, trimmed; empty parts skipped.
-const TopSplit = struct {
+pub const TopSplit = struct {
     text: []const u8,
     i: usize = 0,
-    fn next(s: *TopSplit) ?[]const u8 {
+    pub fn next(s: *TopSplit) ?[]const u8 {
         while (s.i < s.text.len) {
             const start = s.i;
             var depth: usize = 0;

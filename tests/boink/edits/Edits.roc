@@ -130,16 +130,8 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, _boink_ev|
 			}
 			$boink_m
 		}
-		# Edits.boink:33:34 click, shape
-		1 => {
-			var $boink_m = boink_m
-			boink_r1 = $boink_m.next
-			$boink_m = boink_over_rows($boink_m, |rows| rows.append(row(boink_r1)))
-			$boink_m = boink_over_rows($boink_m, |rows| rows.drop_if(|r| r.id == 1))
-			$boink_m
-		}
 		# Edits.boink:34:34 click, full
-		2 => {
+		1 => {
 			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, last: "whole" }
 			boink_r1 = $boink_m.next
@@ -147,7 +139,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, _boink_ev|
 			$boink_m
 		}
 		# Edits.boink:35:32 click, no list
-		3 => {
+		2 => {
 			var $boink_m = boink_m
 			boink_i1 = 0
 			boink_j1 = 1
@@ -158,7 +150,7 @@ boink_acts = |boink_i, boink_m, boink_env, boink_d, _boink_ev|
 			$boink_m
 		}
 		# Edits.boink:42:26 click, list
-		4 => {
+		3 => {
 			var $boink_m = boink_m
 			boink_r1 = boink_item_0($boink_m, boink_env, boink_d)
 			$boink_m = boink_over_rows($boink_m, |rows| rows.append(row(boink_r1.id + 100)))
@@ -275,8 +267,21 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, boink_ev, boink_ctx|
 			Ctx.edit!(boink_ctx, "arm", $boink_a.to_str())
 			$boink_m
 		}
-		# Edits.boink:36:37 keydown, full, edits rows
+		# Edits.boink:33:34 click, shape, edits rows
 		9 => {
+			var $boink_m = boink_m
+			Ctx.edit!(boink_ctx, "arm", "1")
+			boink_r1 = $boink_m.next
+			Ctx.edit!(boink_ctx, "append", "1")
+			$boink_m = boink_over_rows($boink_m, |rows| rows.append(row(boink_r1)))
+			boink_f2 = |r| r.id == 1
+			boink_l2 = $boink_m.rows
+			$boink_m = { ..$boink_m, rows: [] }
+			$boink_m = { ..$boink_m, rows: Ctx.edit_keep_if!(boink_ctx, boink_l2, |boink_it| !boink_f2(boink_it)) }
+			$boink_m
+		}
+		# Edits.boink:36:37 keydown, full, edits rows
+		10 => {
 			var $boink_m = boink_m
 			var $boink_a = 1.U64
 			e = Html.key_data(boink_ev)
@@ -321,12 +326,12 @@ boink_view =
 			View.el("button", [Static("id", "set"), boink_on("click", 0, 0)], [View.text("set")]),
 			View.el("button", [Static("id", "clear"), boink_on_with("click =rows last", 0, 7)], [View.text("clear")]),
 			View.el("button", [Static("id", "maybe"), boink_on_with("click =rows last", 0, 8)], [View.text("maybe")]),
-			View.el("button", [Static("id", "mixed"), boink_on("click", 4, 1)], [View.text("mixed")]),
-			View.el("button", [Static("id", "whole"), boink_on("click", 0, 2)], [View.text("whole")]),
-			View.el("button", [Static("id", "tag"), boink_on("click", 0, 3)], [View.text("tag")]),
-			View.el("input", [Hole(12, "value", boink_t(0)), boink_on_with("keydown =rows", 0, 9)], []),
+			View.el("button", [Static("id", "mixed"), boink_on_with("click =rows", 4, 9)], [View.text("mixed")]),
+			View.el("button", [Static("id", "whole"), boink_on("click", 0, 1)], [View.text("whole")]),
+			View.el("button", [Static("id", "tag"), boink_on("click", 0, 2)], [View.text("tag")]),
+			View.el("input", [Hole(12, "value", boink_t(0)), boink_on_with("keydown =rows", 0, 10)], []),
 			View.el("p", [], [TextOf(boink_t(1)), View.text(" tags")]),
-			View.el("ul", [], [Each(boink_k(0), View.el("li", [], [TextOf(boink_t(2)), View.el("button", [boink_on("click", 1, 4)], [View.text("copy")])]))]),
+			View.el("ul", [], [Each(boink_k(0), View.el("li", [], [TextOf(boink_t(2)), View.el("button", [boink_on("click", 1, 3)], [View.text("copy")])]))]),
 			View.el("ol", [], [Each(boink_k(1), View.el("li", [], [TextOf(boink_t(3))]))]),
 		],
 	)
@@ -386,19 +391,19 @@ boink_spec_0 = [
 	{ c: 2, n: 0, a: "maybe", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "mixed", i: 0, j: 0 },
-	{ c: 24, n: 0, a: "click", b: "1", i: 1, j: 0 },
+	{ c: 24, n: 0, a: "click =rows", b: "1 #b1", i: 9, j: 1 },
 	{ c: 2, n: 0, a: "mixed", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "whole", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "", i: 2, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "", i: 1, j: 0 },
 	{ c: 2, n: 0, a: "whole", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "tag", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "8", i: 3, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "8", i: 2, j: 0 },
 	{ c: 2, n: 0, a: "tag", b: "", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
 	{ c: 12, n: 0, a: "value", b: "4", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "keydown =rows", b: "1 #b0 #1", i: 9, j: 1 },
+	{ c: 20, n: 0, a: "keydown =rows", b: "1 #b0 #1", i: 10, j: 1 },
 	{ c: 1, n: 2, a: "p", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "8", i: 1, j: 0 },
 	{ c: 2, n: 0, a: " tags", b: "", i: 0, j: 0 },
@@ -408,7 +413,7 @@ boink_spec_0 = [
 	{ c: 1, n: 2, a: "li", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "16", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
-	{ c: 21, n: 0, a: "click", b: "1", i: 4, j: 0 },
+	{ c: 21, n: 0, a: "click", b: "1", i: 3, j: 0 },
 	{ c: 2, n: 0, a: "copy", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "ol", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "32", i: 1, j: 0 },

@@ -1325,9 +1325,14 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         /// PF1: the read bits that the fields of `mask` wake, bit k the entry k of the field table
         /// `at` (a `Slot.fields`; its length is the word before it): ALL when a bit is past it.
+        /// As in the keys of a stored each (`keysMask`, PF3): an item label (`rows[].label`, a
+        /// field no key reads) keeps the list, so it does not wake the list's own read (`rows`,
+        /// which the keys of a boink each read); a key field (`rows.id`, no `[]`) or the whole
+        /// item (`rows`) does, and the each reconciles in full. The holes of the items read
+        /// their fields, which both forms wake.
         pub fn fieldsWake(gpa: Allocator, at: u32, mask: u64) u64 {
             if (mask >> @as(u6, @intCast(WIDS.items[at - 1])) != 0) return ALL;
-            return writeMask(joinArms(gpa, 0, at, mask));
+            return keysMask(joinArms(gpa, 0, at, mask));
         }
 
         /// The set of paths `labels`, split by a space (a side of a pair: full paths).

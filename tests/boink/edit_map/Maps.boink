@@ -1,0 +1,77 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# Reporting maps and filters (PF E3, E5.1; docs/TEMPLATES_DESIGN.md 4.5): `xs = xs.map(f)`,
+# `map_with_index`, `keep_if` and `drop_if` in a root handler call `Ctx.edit_map!` or
+# `Ctx.edit_keep_if!`, which report the changed or removed items. A map compares the fields
+# that the items read (`boink_same_<list>`), in the order of the field table on the stored mark.
+Tag : { name : Str }
+
+Pos : { x : U64, y : U64 }
+
+Row : { id : U64, label : Str, done : Bool, score : F64, tags : List(Tag), pos : Pos, note ?: Str, kind : [Plain, Star(U64)], q : Str }
+
+Cell := { v : U64 }
+
+Op : { id : U64, at : Cell }
+
+Item : { id : U64, n : U64 }
+
+Model : { rows : List(Row), ops : List(Op), items : List(Item), cols : List(Item), picked : U64, total : U64 }
+
+show : Item -> Str
+show = |it| "${it.id.to_str()}:${it.n.to_str()}"
+
+look! : Str, Io({}) => Try(Str, [Canceled])
+look! = |q, io| {
+	io.sleep!(10)?
+	Ok("${q}!")
+}
+
+fresh : List(Row) -> List(Row)
+fresh = |xs| xs.take_first(1)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [], ops: [], items: [], cols: [], picked: 0, total: 0 }
+</script>
+
+<main>
+	<!-- G1: a map reports `patch`; the compare reads the fields of the field table. -->
+	<button id="pick" onclick={|_| rows = rows.map(|r| if r.id == picked { ..r, label: "${r.label} !" } else r)}>pick</button>
+	<!-- G2: `map_with_index` passes its function as it is. -->
+	<button id="tenth" onclick={|_| rows = rows.map_with_index(|r, i| if i % 10 == 0 { ..r, label: "${r.label} !!!" } else r)}>tenth</button>
+	<!-- G3: the function reads the list: a plain write. -->
+	<button id="reads" onclick={|_| rows = rows.map(|r| { ..r, done: rows.len() > 2 })}>reads</button>
+	<!-- G7: the filters report `remove` or `keep`. -->
+	<button id="keep" onclick={|_| rows = rows.keep_if(|r| !r.done)}>keep</button>
+	<button id="drop" onclick={|_| items = items.drop_if(|it| it.n == 0); total = total + 1}>drop</button>
+	<!-- G5: the item type holds a nominal type: a plain write. -->
+	<button id="ops" onclick={|_| ops = ops.map(|o| { ..o, id: o.id + 1 })}>ops</button>
+	<!-- G9: two lists mapped in one handler: the first reports, the second is a plain write. -->
+	<button id="both" onclick={|_| items = items.map(|it| { ..it, n: it.n + 1 }); cols = cols.map(|c| { ..c, n: 0 })}>both</button>
+	<!-- G11: full writes of a stored list: `boink explain` notes the reporting form. -->
+	<button id="reset" onclick={|_| rows = fresh(rows)}>reset</button>
+	<button id="whole" onclick={|_| model = { ..model, total: 0 }}>whole</button>
+	<ul>
+		{#each rows as r (r.id)}
+			<!-- G6, G10: a float, a nested field, a tag union, an inner list (the optional field `note`, which no node reads, is not compared). -->
+			<li class={if r.done "done" else ""}>
+				{r.label} {r.score} {r.pos.x} {Str.inspect(r.kind)}
+				{#each r.tags as t (t.name)}<b>{t.name}</b>{/each}
+				<!-- An await in the item: its key reads `r.q`, which the compare must hold. -->
+				{#await |io| look!(r.q, io) then v}<i>{v}</i>{/await}
+				<!-- G8: a map in an item handler: the item write, a plain write. -->
+				<button onclick={|_| rows = rows.map(|x| { ..x, done: Bool.False })}>all</button>
+			</li>
+		{/each}
+	</ul>
+	<ol>
+		<!-- G4: a whole item read: one entry, the whole item with `==`. -->
+		{#each items as it (it.id)}<li>{Str.inspect(it)}</li>{/each}
+	</ol>
+	<p>{#each cols as c (c.id)}<i>{show(c)}</i>{/each}</p>
+	<p>{#each ops as o (o.id)}<i>{o.id}</i>{/each}</p>
+</main>

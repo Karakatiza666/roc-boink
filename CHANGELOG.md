@@ -19,6 +19,8 @@
 
 - R1: `<boink:persist bind:value={path}>` takes a path of any type that the key's codec carries (a record, a tag union, a list), as the RECIPES "Stored settings" recipe shows. It was the error BIND TYPE for every type but `Str`, because the generator read the path as the bind of a text input. Apps that do not use it pay 0 B.
 
+- PF3: boink lowers `xs = xs.map(f)`, `xs = xs.map_with_index(f)`, `xs = xs.keep_if(p)` and `xs = xs.drop_if(p)` in a root handler, on a list that a keyed `{#each}` shows, to the reporting walks: a map refreshes only the items whose read fields changed, and in them only the holes that read those fields, with no keys call unless a key field changed; a filter removes the blocks of the removed items in one pass. The compare is generated from what the items read (`boink_same_<xs>`); a statement whose item type boink cannot compare, or whose function reads the list, stays a plain write, and `boink explain` says why. Apps that do not use these statements pay 0 B.
+
 - PF1: the engine applies the reports `patch <mask> <indexes>` (refresh only the named items, and in them only the holes that read a field of the mask; the field table is on the stored mark of the each) and `keep <indexes>`, and `remove` and `keep` free the blocks in one pass over the list (O(n + k), in any order of the indexes; before, O(k^2) to order the indexes and O(n) for each block). Apps that report no `patch` or `keep` pay the engine growth only (measured in the commit).
 
 - PF2: core `Ctx.edit_map!` and `Ctx.edit_keep_if!`, the reporting walks that generated code calls for `xs = xs.map(f)`, `map_with_index`, `keep_if` and `drop_if` (reports `patch <mask> <indexes>`, `patch <mask>`, `remove`, `keep`). Apps that do not use them pay 0 B.

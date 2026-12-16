@@ -3,6 +3,7 @@
 const std = @import("std");
 const lex = @import("lex.zig");
 const parse = @import("parse.zig");
+const typewalk = @import("typewalk.zig");
 const diagm = @import("diag.zig");
 const srcmap = @import("srcmap.zig");
 const scopem = @import("scope.zig");
@@ -1284,7 +1285,9 @@ const VNode = union(enum) {
     /// `ix`: the labels of its index mark (IX1: `# /rows#`, `# ^`), "" for none; the mark is a
     /// label scope right before the stored mark (or the each).
     /// `edges`: a windowed each's edges hole (`Lift.window_edges`), under a window mark (MC4b).
-    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", edges: ?u32 = null },
+    /// `list`: the root field of a stored each (PF3: its stored mark has the field table of
+    /// the list's reporting maps), "" for none.
+    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", edges: ?u32 = null, list: []const u8 = "" },
     /// `wrap`: the place switch of a windowed each (`Switch` kind 3, EI1).
     switch_: struct { hole: u32, branches: []VNode, wrap: bool = false },
     key: struct { hole: u32, kid: *VNode },
@@ -1344,11 +1347,19 @@ const EditOp = enum {
     update,
     set,
     clear,
+    /// PF E3: a reporting map (`Ctx.edit_map!`): `patch <mask> <indexes>`, the mask over the
+    /// field table of the list's stored eaches (`MapTable`). Only for an item type that boink
+    /// can compare (`comparable`); else the statement is a plain write.
+    map,
+    map_with_index,
+    /// PF E5.1: a reporting filter (`Ctx.edit_keep_if!`): `remove` or `keep` with indexes.
+    keep_if,
+    drop_if,
 
     fn arity(op: EditOp) usize {
         return switch (op) {
             .clear => 0,
-            .append, .prepend, .concat, .drop_at => 1,
+            .append, .prepend, .concat, .drop_at, .map, .map_with_index, .keep_if, .drop_if => 1,
             .swap, .insert, .update, .set => 2,
         };
     }
@@ -1434,7 +1445,21 @@ pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u
 
 /// A handler or a label scope, for `boink explain`: where, what, its set (writes or labels).
 /// `kind` and `len` for the leaves and runs of a handler body (`write`, `run`; the length of its text).
-const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "", verb: []const u8 = "", note: []const u8 = "", kind: []const u8 = "", len: u32 = 0 };
+/// `text`: the row's text after its `what` in place of a set (PF3: a map statement's report).
+const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "", verb: []const u8 = "", note: []const u8 = "", kind: []const u8 = "", len: u32 = 0, text: []const u8 = "" };
+
+fn segsEql(x: []const []const u8, y: []const []const u8) bool {
+    if (x.len != y.len) return false;
+    for (x, y) |p, q| if (!std.mem.eql(u8, p, q)) return false;
+    return true;
+}
+
+/// PF3: an item read of a stored each over root field `list`: `path` from the item.
+const ItemRead = struct { list: []const u8, path: []const []const u8 };
+
+/// PF3, `boink explain`: a reporting statement at `pos` on `list`; `why`: the reason it is a
+/// plain write ("": it reports).
+const MapSite = struct { pos: u32, list: []const u8, op: EditOp, why: []const u8 };
 
 const NamePos = struct { name: []const u8, pos: u32 };
 
@@ -1691,6 +1716,16 @@ pub const Gen = struct {
     stored_fields: std.ArrayList([]const u8) = .empty,
     /// The lists the handler being rendered changes only by edits it reports (`=path`).
     cur_edits: []const []const u8 = &.{},
+    /// PF3: the item paths that the nodes in the items of a stored each read (`placeBits`),
+    /// by list, in order of first read: the compare and the field table of a reporting map.
+    item_reads: std.ArrayList(ItemRead) = .empty,
+    /// PF3: the lists that a root handler maps with a report (`boink_same_<list>`).
+    map_fields: std.ArrayList([]const u8) = .empty,
+    /// PF3, `boink explain`: the `map`, `map_with_index`, `keep_if` and `drop_if` statements.
+    map_sites: std.ArrayList(MapSite) = .empty,
+    /// PF3: the type walk over the script (`comparable`), made on first use.
+    script_mod: ?*typewalk.Mod = null,
+    script_text: []const u8 = "",
     e_counter: u32 = 0,
     used_flag: bool = false,
     used_join: bool = false,
@@ -6606,7 +6641,7 @@ pub const Gen = struct {
     /// labels: what a hole reads, what a handler writes (and its write mode), what a
     /// component or plain view reads and writes at its place. "all" says why.
     fn explainReport(g: *Gen) E![]const u8 {
-        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64, verb: []const u8 = "", note: []const u8 = "", len: u32 = 0, why: []const u8 = "", fun: ?*ScriptFn = null };
+        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64, verb: []const u8 = "", note: []const u8 = "", len: u32 = 0, why: []const u8 = "", fun: ?*ScriptFn = null, text: []const u8 = "" };
         var rows: std.ArrayList(Row) = .empty;
         for ([_]struct { []const u8, []const Arm }{ .{ "hole", g.texts.items }, .{ "keys", g.keys.items } }) |tbl| {
             for (tbl[1]) |arm| {
@@ -6618,6 +6653,8 @@ pub const Gen = struct {
         for (g.ex_leaves.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = x.deps, .len = x.len });
         for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps, .verb = sc.verb, .note = sc.note });
         for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
+        // PF3: the reporting statements, and the notes at full writes of a stored list.
+        for (g.map_sites.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = if (x.op == .clear) "note" else @tagName(x.op), .what = x.list, .deps = 0, .text = try g.mapSiteText(x) });
         // FM3: what boink adds to a form bind (its key, `edit`, touch, `aria-invalid`, `name`) and to its `<form>`.
         for (g.ex_forms.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "form", .what = x.what, .deps = x.deps, .verb = if (x.verb.len > 0) x.verb else "writes" });
         for (g.fns) |*f| if (f.called) try rows.append(g.a, .{ .pos = f.pos, .kind = "function", .what = f.name, .deps = 0, .len = @intCast(f.name.len), .fun = f });
@@ -6639,6 +6676,16 @@ pub const Gen = struct {
             const why_kind = if (r.verb.len > 0) "hole" else if (writes) "handler" else r.kind;
             if (r.fun) |f| {
                 try g.explainFn(&o, f, at, json, k + 1 < rows.items.len);
+                continue;
+            }
+            if (r.text.len > 0) {
+                if (json) {
+                    try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"{s}\", \"what\": ", .{ file, lc.line, lc.col, r.kind });
+                    try jsonStr(g.a, &o, r.what);
+                    try o.appendSlice(g.a, ", \"text\": ");
+                    try jsonStr(g.a, &o, r.text);
+                    try o.appendSlice(g.a, if (k + 1 < rows.items.len) "},\n" else "}\n");
+                } else try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s}\n", .{ file, lc.line, lc.col, r.kind, r.what, r.text });
                 continue;
             }
             const why = if (r.why.len == 0) g.allWhy(why_kind) else if (g.component) try g.print("{s}; it reads the label scope of the use's place", .{r.why}) else r.why;
@@ -6746,12 +6793,356 @@ pub const Gen = struct {
         };
     }
 
+    // ---- reporting maps (PF3, docs/TEMPLATES_DESIGN.md 4.5) ----
+
+    fn noRead(_: *anyopaque, _: []const u8) ?[]const u8 {
+        return null;
+    }
+
+    /// The type walk (typewalk.zig) over the script's own types: its aliases and its nominal
+    /// names. A type of another module is a leaf: gen reads no file.
+    fn typeWalk(g: *Gen) E!typewalk.Walker {
+        if (g.script_mod == null) {
+            const m = try g.a.create(typewalk.Mod);
+            m.* = try typewalk.scanMod(g.a, g.opts.file, g.script_text, "");
+            g.script_mod = m;
+        }
+        return .{ .a = g.a, .loader = .{ .ctx = @ptrCast(g), .read = noRead } };
+    }
+
+    /// The item type of root field `list` (`Row` of `rows : List(Row)`), or null.
+    fn itemTypeOf(g: *Gen, w: *typewalk.Walker, list: []const u8) ?typewalk.TypeRef {
+        const ft = g.fieldType(list) orelse return null;
+        return w.itemType(.{ .text = ft, .mod = g.script_mod.? });
+    }
+
+    fn isFloatType(text: []const u8) bool {
+        const t = std.mem.trim(u8, text, " \t\r\n");
+        return std.mem.eql(u8, t, "F32") or std.mem.eql(u8, t, "F64");
+    }
+
+    /// The parts of a tuple type `(A, B)` or the tags of a closed tag union `[A, B(C)]`
+    /// (`tags`), null for another text or an open union.
+    fn typeParts(g: *Gen, text: []const u8, tags: bool) E!?[]const []const u8 {
+        const t = std.mem.trim(u8, text, " \t\r\n");
+        const open: u8, const close: u8 = if (tags) .{ '[', ']' } else .{ '(', ')' };
+        if (t.len < 2 or t[0] != open or t[t.len - 1] != close) return null;
+        var out: std.ArrayList([]const u8) = .empty;
+        var it = typewalk.TopSplit{ .text = t[1 .. t.len - 1] };
+        while (it.next()) |p| {
+            if (std.mem.startsWith(u8, p, "..")) return null;
+            try out.append(g.a, p);
+        }
+        return out.items;
+    }
+
+    /// The payload types of the tags of a closed tag union, or null.
+    fn tagPayloads(g: *Gen, text: []const u8) E!?[]const []const u8 {
+        const tags = try g.typeParts(text, true) orelse return null;
+        var out: std.ArrayList([]const u8) = .empty;
+        for (tags) |tg| {
+            const p = std.mem.indexOfScalar(u8, tg, '(') orelse continue;
+            if (tg[tg.len - 1] != ')') return null;
+            var it = typewalk.TopSplit{ .text = tg[p + 1 .. tg.len - 1] };
+            while (it.next()) |x| try out.append(g.a, x);
+        }
+        return out.items;
+    }
+
+    /// A value of type `t` holds an `F32` or `F64`.
+    fn hasFloat(g: *Gen, w: *typewalk.Walker, t: typewalk.TypeRef, depth: u32) E!bool {
+        if (depth > 16) return true;
+        switch (w.shape(t)) {
+            .scalar => |s| return isFloatType(s),
+            .record => |r| {
+                for (r.fields) |f| if (try g.hasFloat(w, .{ .text = f.field.ty, .mod = f.mod }, depth + 1)) return true;
+                return false;
+            },
+            .list => |it| return g.hasFloat(w, it, depth + 1),
+            .leaf => |l| {
+                const parts = switch (l.why) {
+                    .tags => try g.tagPayloads(l.text),
+                    .tuple => try g.typeParts(l.text, false),
+                    else => return false,
+                } orelse return false;
+                for (parts) |p| if (try g.hasFloat(w, .{ .text = p, .mod = l.mod orelse t.mod }, depth + 1)) return true;
+                return false;
+            },
+        }
+    }
+
+    /// Why a reporting map cannot compare values of type `t` (PF3), or null: scalars, `Str`,
+    /// and closed records, tuples, tag unions and lists of such types. A float compares by its
+    /// bits (`0.0` and `-0.0` differ), so it may not be in a list, a tag or an optional
+    /// field, which compare with `==`. A nominal or opaque type, a type variable, a function,
+    /// or a type of another module: not comparable.
+    fn whyNotComparable(g: *Gen, w: *typewalk.Walker, t: typewalk.TypeRef, depth: u32) E!?[]const u8 {
+        if (depth > 16) return typewalk.Why.too_deep.text();
+        switch (w.shape(t)) {
+            .scalar => return null,
+            .record => |r| {
+                if (r.open) return typewalk.Why.open_record.text();
+                for (r.fields) |f| {
+                    const ft: typewalk.TypeRef = .{ .text = f.field.ty, .mod = f.mod };
+                    if (try g.whyNotComparable(w, ft, depth + 1)) |why| return try g.print("field `{s}`: {s}", .{ f.field.name, why });
+                    if (f.optional and try g.hasFloat(w, ft, depth + 1)) return try g.print("field `{s}`: an optional float", .{f.field.name});
+                }
+                return null;
+            },
+            .list => |it| {
+                if (try g.whyNotComparable(w, it, depth + 1)) |why| return why;
+                if (try g.hasFloat(w, it, depth + 1)) return "a list that holds floats";
+                return null;
+            },
+            .leaf => |l| {
+                const parts = switch (l.why) {
+                    .tags => try g.tagPayloads(l.text) orelse return "an open tag union",
+                    .tuple => try g.typeParts(l.text, false) orelse return typewalk.Why.bad.text(),
+                    else => return l.why.text(),
+                };
+                for (parts) |p| {
+                    const pt: typewalk.TypeRef = .{ .text = p, .mod = l.mod orelse t.mod };
+                    if (try g.whyNotComparable(w, pt, depth + 1)) |why| return why;
+                    if (l.why == .tags and try g.hasFloat(w, pt, depth + 1)) return "a tag that holds floats";
+                }
+                return null;
+            },
+        }
+    }
+
+    /// Why `xs = xs.map(f)` on root field `list` is a plain write (PF3), or null: it reports.
+    fn mapWhy(g: *Gen, list: []const u8) E!?[]const u8 {
+        var w = try g.typeWalk();
+        const it = g.itemTypeOf(&w, list) orelse return "boink cannot read the item type of the list";
+        if (try g.whyNotComparable(&w, it, 0)) |why| return try g.print("the item type `{s}` is not comparable ({s})", .{ std.mem.trim(u8, it.text, " \t\r\n"), why });
+        return null;
+    }
+
+    /// An entry of the field table of a reporting map: the path from the item, its type,
+    /// and whether its last field is optional (`.?f`).
+    const FieldEntry = struct { path: []const []const u8, ty: typewalk.TypeRef, opt: bool };
+
+    /// The most entries of a field table: a `patch` mask has at most 18 digits (the engine's MAXF).
+    const max_map_entries = 58;
+
+    /// The field table of the reporting maps of root field `list` (PF3, docs/BOINK_WRITES.md
+    /// 3.4): the key fields of its stored eaches, then the item paths their nodes read
+    /// (`item_reads`), each at its depth, cut at a list (an inner list compares whole) and at
+    /// an optional field. Bit k of a `patch` mask is entry k, in `boink_same_<list>` and on the
+    /// stored marks alike. Past 58 entries: one entry, the whole item.
+    fn mapTable(g: *Gen, list: []const u8) E![]const FieldEntry {
+        var w = try g.typeWalk();
+        const item = g.itemTypeOf(&w, list).?;
+        var paths: std.ArrayList([]const []const u8) = .empty;
+        for (g.eaches.items) |e| {
+            if (!g.isStoredEach(e) or !std.mem.eql(u8, e.src.root.field, list)) continue;
+            if (e.key_whole) try paths.append(g.a, &.{});
+            for (e.key_item.items) |f| try paths.append(g.a, try g.a.dupe([]const u8, &.{f}));
+        }
+        for (g.item_reads.items) |r| if (std.mem.eql(u8, r.list, list)) try paths.append(g.a, r.path);
+        var out: std.ArrayList(FieldEntry) = .empty;
+        for (paths.items) |path| {
+            var t = item;
+            var n: usize = 0;
+            var opt = false;
+            while (n < path.len) {
+                const r = switch (w.shape(t)) {
+                    .record => |r| r,
+                    else => break,
+                };
+                const f = for (r.fields) |f| {
+                    if (std.mem.eql(u8, f.field.name, path[n])) break f;
+                } else break;
+                n += 1;
+                t = .{ .text = f.field.ty, .mod = f.mod };
+                if (f.optional) {
+                    opt = true;
+                    break;
+                }
+                if (w.shape(t) == .list) break;
+            }
+            const cut = path[0..n];
+            for (out.items) |e| {
+                if (segsEql(e.path, cut)) break;
+            } else try out.append(g.a, .{ .path = cut, .ty = t, .opt = opt });
+        }
+        if (out.items.len > max_map_entries) return g.a.dupe(FieldEntry, &.{.{ .path = &.{}, .ty = item, .opt = false }});
+        return out.items;
+    }
+
+    /// `x.a.b` (`x.a.?b` when the last field is optional).
+    fn entryRead(g: *Gen, x: []const u8, e: FieldEntry) E![]const u8 {
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(g.a, x);
+        for (e.path, 0..) |seg, k| try o.print(g.a, "{s}{s}", .{ if (e.opt and k + 1 == e.path.len) ".?" else ".", seg });
+        return o.items;
+    }
+
+    /// The Roc test that `x` and `y` of type `t` are equal: `==`, except that a float
+    /// compares by its bits, in a record or a tuple field by field.
+    fn eqText(g: *Gen, w: *typewalk.Walker, t: typewalk.TypeRef, x: []const u8, y: []const u8, depth: u32) E![]const u8 {
+        if (!try g.hasFloat(w, t, depth)) return g.print("{s} == {s}", .{ x, y });
+        var parts: std.ArrayList([]const u8) = .empty;
+        switch (w.shape(t)) {
+            .scalar => return g.print("{s}.to_bits() == {s}.to_bits()", .{ x, y }),
+            .record => |r| for (r.fields) |f| {
+                const dot = if (f.optional) ".?" else ".";
+                try parts.append(g.a, try g.eqText(w, .{ .text = f.field.ty, .mod = f.mod }, try g.print("{s}{s}{s}", .{ x, dot, f.field.name }), try g.print("{s}{s}{s}", .{ y, dot, f.field.name }), depth + 1));
+            },
+            .leaf => |l| for (try g.typeParts(l.text, false) orelse &.{}, 0..) |p, k| {
+                try parts.append(g.a, try g.eqText(w, .{ .text = p, .mod = l.mod orelse t.mod }, try g.print("{s}.{d}", .{ x, k }), try g.print("{s}.{d}", .{ y, k }), depth + 1));
+            },
+            // A list or a tag union with floats is not comparable (`whyNotComparable`).
+            .list => unreachable,
+        }
+        var o: std.ArrayList(u8) = .empty;
+        for (parts.items, 0..) |p, k| try o.print(g.a, "{s}({s})", .{ if (k == 0) "" else " and ", p });
+        return o.items;
+    }
+
+    /// `boink_same_<list>` (PF3): the mask of the field table entries in which two items
+    /// differ, 0 when they are equal in each.
+    fn emitSame(g: *Gen, o: *Out, list: []const u8) E!void {
+        const a = g.a;
+        var w = try g.typeWalk();
+        const item = std.mem.trim(u8, g.itemTypeOf(&w, list).?.text, " \t\r\n");
+        const entries = try g.mapTable(list);
+        try o.ln(a, 0, try g.print("boink_same_{s} : {s}, {s} -> U64", .{ list, item, item }));
+        if (entries.len == 0) {
+            // No node reads an item: no change is seen.
+            try o.ln(a, 0, try g.print("boink_same_{s} = |_, _| 0", .{list}));
+            return;
+        }
+        var tests: std.ArrayList([]const u8) = .empty;
+        for (entries) |e| try tests.append(a, try g.eqText(&w, e.ty, try g.entryRead("boink_x", e), try g.entryRead("boink_y", e), 0));
+        if (entries.len == 1) {
+            try o.ln(a, 0, try g.print("boink_same_{s} = |boink_x, boink_y| if ({s}) 0 else 1", .{ list, tests.items[0] }));
+            return;
+        }
+        try o.ln(a, 0, try g.print("boink_same_{s} = |boink_x, boink_y| {{", .{list}));
+        var join: std.ArrayList(u8) = .empty;
+        for (tests.items, 0..) |t, k| {
+            try o.ln(a, 1, try g.print("boink_f{d} = if ({s}) 0.U64 else {d}", .{ k, t, @as(u64, 1) << @intCast(k) }));
+            if (k == 0) try join.appendSlice(a, "boink_f0") else try join.print(a, ".bitwise_or(boink_f{d})", .{k});
+        }
+        try o.ln(a, 1, join.items);
+        try o.ln(a, 0, "}");
+    }
+
+    /// The labels of the stored mark of a stored each over `list` (W5), with the field table
+    /// of the list's reporting maps after `=` (PF3: `= rows.id rows[].label`): an entry that
+    /// a key of the list's stored eaches reads, or the whole item, is its plain path, so that
+    /// the host reconciles in full when it changed; any other is an item label, which keeps
+    /// the list (`fieldsWake`).
+    fn storedLabels(g: *Gen, list: []const u8) E![]const u8 {
+        if (list.len == 0 or !inList(g.map_fields.items, list)) return "=";
+        var o: std.ArrayList(u8) = .empty;
+        try o.append(g.a, '=');
+        for (try g.mapTable(list)) |e| {
+            var plain = e.path.len == 0;
+            for (g.eaches.items) |info| {
+                if (!g.isStoredEach(info) or !std.mem.eql(u8, info.src.root.field, list)) continue;
+                if (info.key_whole or (e.path.len > 0 and inList(info.key_item.items, e.path[0]))) plain = true;
+            }
+            try o.print(g.a, " {s}{s}", .{ list, if (plain) "" else "[]" });
+            for (e.path) |seg| try o.print(g.a, ".{s}", .{seg});
+        }
+        return o.items;
+    }
+
+    /// `boink explain` (PF3): the rows of the `map`, `map_with_index`, `keep_if` and
+    /// `drop_if` statements of a root handler on a list that a stored each shows, and a note
+    /// at a write of such a list (or of `model`) that is not an edit statement.
+    fn noteMaps(g: *Gen, body: *const Body, edits: []const []const u8) E!void {
+        if (g.opts.explain == .none or g.component or g.each_stack.items.len > 0 or g.stored_fields.items.len == 0) return;
+        for (body.leaves) |lf| switch (lf.kind) {
+            .write => |w| {
+                const t = w.target;
+                if (t.path.len != 0) continue;
+                const r = g.resolve(t.root) orelse continue;
+                if (r != .field or !inList(g.stored_fields.items, t.root)) continue;
+                const ef = try g.editForm(w);
+                const named = mapOpOf(w);
+                if (ef == null and named == null) {
+                    try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = t.root, .op = .clear, .why = try g.print("a full write of `{s}`: its eaches refresh in full; write `{s} = {s}.map(...)` to refresh only the changed items", .{ t.root, t.root, t.root }) });
+                    continue;
+                }
+                const op = if (ef) |e| e.op else named.?;
+                if (op != .map and op != .map_with_index and op != .keep_if and op != .drop_if) continue;
+                const why: []const u8 = if (ef == null)
+                    (if (try g.usesName(w.rhs.sub(w.rhs.toks[4 .. w.rhs.toks.len - 1]), t.root)) try g.print("a plain write: its function reads `{s}`, which the statement writes in place", .{t.root}) else "a plain write: boink does not read its argument as one function")
+                else if (inList(edits, t.root))
+                    ""
+                else if ((op == .map or op == .map_with_index) and try g.mapWhy(t.root) != null)
+                    try g.print("a plain write: {s}", .{(try g.mapWhy(t.root)).?})
+                else
+                    "a plain write: the handler writes the list in another way too, or writes `model`, or reports on another list (one list a handler)";
+                try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = t.root, .op = op, .why = why });
+            },
+            .model => try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = "model", .op = .clear, .why = try g.print("a full write of `model`: the eaches over {s} refresh in full; write `{s} = {s}.map(...)` to refresh only the changed items", .{ try std.mem.join(g.a, ", ", g.stored_fields.items), g.stored_fields.items[0], g.stored_fields.items[0] }) }),
+            else => {},
+        };
+    }
+
+    /// The reporting op `xs = xs.<op>(...)` names, also when its arguments read `xs`.
+    fn mapOpOf(w: Write) ?EditOp {
+        const toks = w.rhs.toks;
+        const buf = w.rhs.buf;
+        if (toks.len < 4 or toks[1].kind != .dot or toks[2].kind != .lower or toks[3].kind != .lparen) return null;
+        if (!std.mem.eql(u8, buf[toks[0].start..toks[0].end], w.target.root)) return null;
+        const op = std.meta.stringToEnum(EditOp, buf[toks[2].start..toks[2].end]) orelse return null;
+        return switch (op) {
+            .map, .map_with_index, .keep_if, .drop_if => op,
+            else => null,
+        };
+    }
+
+    /// The text of a `boink explain` row of a map site.
+    fn mapSiteText(g: *Gen, s: MapSite) E![]const u8 {
+        if (s.why.len > 0) return s.why;
+        if (s.op == .keep_if or s.op == .drop_if) return "reports the removed items (`remove`, or `keep` when fewer stay)";
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(g.a, "reports the changed items (`patch`), compares");
+        for (try g.mapTable(s.list)) |e| {
+            try o.print(g.a, " {s}", .{s.list});
+            for (e.path) |seg| try o.print(g.a, ".{s}", .{seg});
+            if (e.path.len == 0) try o.appendSlice(g.a, " (the whole item)");
+        }
+        return o.items;
+    }
+
     /// The bit of a place's path (W3: the path at its depth, not its root field).
     fn placeBits(g: *Gen, p: Place) E!u64 {
         // A part value is constant in its part (AW6.4): no write changes it.
         if (g.placePart(p) != null) return 0;
         if (g.argOf(p)) |k| return try g.argBits(k);
+        if (p.root == .item) try g.itemRead(p);
         return if (try g.placePath(p)) |path| g.pathBit(path) else ALL_FIELDS;
+    }
+
+    /// PF3: a read of item place `p` where the outermost each is a stored each over a root
+    /// field: its path from that list's item joins `item_reads` (a read in an inner list's
+    /// items is a read of that inner list, whose path ends the path). Every read set of a
+    /// node in the items comes through here (holes, attributes, keys of inner eaches, await
+    /// keys, component props), so the compare of a reporting map and the read sets agree.
+    fn itemRead(g: *Gen, p: Place) E!void {
+        var path = p.path;
+        var k = p.root.item;
+        while (true) {
+            const info = g.eaches.items[k];
+            switch (info.src.root) {
+                .item => |k2| {
+                    path = info.src.path;
+                    k = k2;
+                },
+                .field => |f| {
+                    if (!g.isStoredEach(info)) return;
+                    for (g.item_reads.items) |r| if (std.mem.eql(u8, r.list, f) and segsEql(r.path, path)) return;
+                    return g.item_reads.append(g.a, .{ .list = f, .path = path });
+                },
+                else => return,
+            }
+        }
     }
 
     /// The lists around the current node: an item reads with the env, which changes only when they do.
@@ -8282,6 +8673,7 @@ pub const Gen = struct {
         }
         g.cur_edits = edits;
         defer g.cur_edits = &.{};
+        if (!sub) try g.noteMaps(&an, edits);
         // V's run reports (docs/BOINK_RUN_WRITES.md 3.2, 15), with `Options.arm_reports`.
         const arms = if (sub) null else try g.armTokens(&an, deps, edits.len > 0);
         // An act with the `Ctx` (an edit report, an effect, a `Ctx` parameter) is in the table
@@ -8392,7 +8784,13 @@ pub const Gen = struct {
         var i: usize = 4;
         const end = toks.len - 1;
         while (i < end) {
-            const comma = lex.findTop(toks[0..end], i, .comma) orelse end;
+            // A lambda's parameters (`|r, i| ...`) hold commas of their own.
+            var from = i;
+            if (toks[i].kind == .pipe) {
+                from += 1;
+                while (from < end and toks[from].kind != .pipe) from += 1;
+            }
+            const comma = lex.findTop(toks[0..end], from, .comma) orelse end;
             if (comma == i) return null;
             try args.append(g.a, w.rhs.sub(toks[i..comma]));
             i = comma + 1;
@@ -8453,7 +8851,8 @@ pub const Gen = struct {
             .write => |w| {
                 const p = try g.place(w.target.root, w.target.path) orelse continue;
                 if (p.root != .field) continue;
-                const keeps = if (try g.editForm(w)) |ef| g.keepsKeys(p.root.field, ef) else false;
+                // PF3: a map reports only for an item type boink can compare (`mapWhy`).
+                const keeps = if (try g.editForm(w)) |ef| g.keepsKeys(p.root.field, ef) and ((ef.op != .map and ef.op != .map_with_index) or try g.mapWhy(p.root.field) == null) else false;
                 if (keeps) try good.append(g.a, p.root.field) else try bad.append(g.a, p.root.field);
             },
             .model => return &.{},
@@ -8516,6 +8915,39 @@ pub const Gen = struct {
                 write = try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_edited({s}.swap({s}, {s}))", .{ x, iv, jv })), true);
                 g.used_list = true;
             },
+            .map, .map_with_index, .keep_if, .drop_if => {
+                // PF3: the core walk writes the list and reports (`Ctx.edit_map!`,
+                // `Ctx.edit_keep_if!`). The list is taken out of the model first, so the walk
+                // holds its one reference and writes it in place.
+                const lv = try g.print("boink_l{d}", .{n});
+                const fv = try g.print("boink_f{d}", .{n});
+                const fun = try g.subst(ef.args[0], luses, x, true, h);
+                if (ef.op == .map or ef.op == .drop_if) {
+                    var bf: Buf = .{};
+                    try bf.f(g.a, "{s} = ", .{fv});
+                    try bf.buf(g.a, fun);
+                    try lines.append(g.a, bf);
+                }
+                try lines.append(g.a, try Buf.of(g.a, try g.print("{s} = {s}", .{ lv, old })));
+                try lines.append(g.a, try g.assign(try g.rootSet(mv, x, try Buf.of(g.a, "[]"))));
+                var walk: Buf = .{};
+                switch (ef.op) {
+                    .map => try walk.f(g.a, "Ctx.edit_map!(boink_ctx, {s}, |boink_it, _| {s}(boink_it), boink_same_{s})", .{ lv, fv, x }),
+                    .map_with_index => {
+                        try walk.f(g.a, "Ctx.edit_map!(boink_ctx, {s}, ", .{lv});
+                        try walk.buf(g.a, fun);
+                        try walk.f(g.a, ", boink_same_{s})", .{x});
+                    },
+                    .keep_if => {
+                        try walk.f(g.a, "Ctx.edit_keep_if!(boink_ctx, {s}, ", .{lv});
+                        try walk.buf(g.a, fun);
+                        try walk.s(g.a, ")");
+                    },
+                    else => try walk.f(g.a, "Ctx.edit_keep_if!(boink_ctx, {s}, |boink_it| !{s}(boink_it))", .{ lv, fv }),
+                }
+                if ((ef.op == .map or ef.op == .map_with_index) and !inList(g.map_fields.items, x)) try g.map_fields.append(g.a, x);
+                write = try g.rootSet(mv, x, walk);
+            },
             .insert, .update, .set => {
                 cond = try g.print("{s} {s} {s}.len()", .{ iv, if (ef.op == .insert) "<=" else "<", old });
                 if (ef.op == .insert)
@@ -8535,7 +8967,7 @@ pub const Gen = struct {
         try out.appendSlice(g.a, h.lines.items);
         try out.appendSlice(g.a, lines.items);
         if (cond.len == 0) {
-            if (report) try out.append(g.a, rep);
+            if (report and rep.text.items.len > 0) try out.append(g.a, rep);
             try out.append(g.a, try g.assign(write));
             return out.items;
         }
@@ -9554,7 +9986,9 @@ pub const Gen = struct {
         kid.* = try g.single(body, ea.open, "an `{#each}` item");
         const ix = try g.indexMark(id);
         try g.indexNote(keys, id);
-        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid, .stored = stored, .ix = ix } });
+        const src = g.eaches.items[id].src;
+        const stored_list = if (stored and src.root == .field) src.root.field else "";
+        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid, .stored = stored, .ix = ix, .list = stored_list } });
         try g.lowerElse(out, ea, id, pre);
     }
 
@@ -10881,6 +11315,15 @@ pub const Gen = struct {
             }
         }
 
+        if (g.map_fields.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# ---- reporting maps (PF3): the field table entries in which two items differ ----");
+            for (g.map_fields.items, 0..) |fname, i| {
+                if (i > 0) try o.ln(a, 0, "");
+                try g.emitSame(&o, fname);
+            }
+        }
+
         if (g.at_helpers.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- the writers of `ctx.at` (docs/BOINK_TASK_WRITES.md 3.2): the task gets `Io.effects` and its writers ----");
@@ -11271,7 +11714,7 @@ pub const Gen = struct {
                 const kd = g.keys.items[ea.keys].deps;
                 // The index mark (IX1), then the stored mark: label scopes whose labels are `# ...` and `=` (W5).
                 if (ea.ix.len > 0) try out.append(g.a, try g.spec(7, 1, try g.print("\"{s}\"", .{ea.ix}), e, 0, 0));
-                if (ea.stored) try out.append(g.a, try g.spec(7, 1, "\"=\"", e, 0, 0));
+                if (ea.stored) try out.append(g.a, try g.spec(7, 1, try g.print("\"{s}\"", .{try g.storedLabels(ea.list)}), e, 0, 0));
                 // A windowed each (MC4b): the window mark, and the edges hole as the each's text.
                 if (ea.edges != null) try out.append(g.a, try g.spec(7, 1, "\"~\"", e, 0, 0));
                 if (ea.by) |by| {
@@ -12143,6 +12586,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const pstart: u32 = if (pk) |k| file.scripts[k].body.start else 0;
     if (opts.route) |r| try routeScript(&g, r, file.scripts, pk);
     g.aliases = pinfo.aliases;
+    if (pk) |k| g.script_text = src[file.scripts[k].body.start..file.scripts[k].body.end];
     if (pk != null) try g.scanFns(pinfo.copy, file.scripts, false);
     for (file.scripts, infos.items) |s, inf| if (s.module) try g.scanFns(inf.copy, file.scripts, true);
     for (pinfo.aliases) |al| {
@@ -15281,5 +15725,35 @@ test "snippet names (SN1): a name of the snippet and the same name of its caller
             std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
         };
+    }
+}
+
+test "PF3: reporting maps: the field table on the stored mark in the order of `boink_same_<list>`, key fields and the whole item plain, the fallbacks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, label : Str, n : U64 }\nOp : { id : U64, c : Cell }\nCell := { v : U64 }\nModel : { rows : List(Row), ops : List(Op), k : U64 }\n</script>\n";
+    const C = struct { body: []const u8, sc: *const Schema = &schemam.html, want: []const []const u8, not: []const []const u8 = &.{} };
+    for ([_]C{
+        // Entry k of the table is bit k of the compare: the key field first, then the reads.
+        .{ .body = "<main><button onclick={|_| rows = rows.map(|r| { ..r, n: r.n + k })}>m</button><ul>{#each rows as r (r.id)}<li>{r.n} {r.label}</li>{/each}</ul></main>", .want = &.{
+            "a: \"= rows.id rows[].n rows[].label\"",
+            "\tboink_f0 = if (boink_x.id == boink_y.id) 0.U64 else 1\n\tboink_f1 = if (boink_x.n == boink_y.n) 0.U64 else 2\n\tboink_f2 = if (boink_x.label == boink_y.label) 0.U64 else 4\n",
+            "Ctx.edit_map!(boink_ctx, boink_l1, |boink_it, _| boink_f1(boink_it), boink_same_rows)",
+            "a: \"click =rows\"",
+        } },
+        // A key of the whole item: every entry is plain (a change of any field reconciles).
+        .{ .body = "<main><button onclick={|_| rows = rows.map(|r| r)}>m</button><ul>{#each rows as r (Str.inspect(r))}<li>{r.n}</li>{/each}</ul></main>", .want = &.{"a: \"= rows rows.n\""} },
+        // No stored each over the list: a plain write.
+        .{ .body = "<main><button onclick={|_| rows = rows.map(|r| r)}>m</button><ul>{#each rows.keep_if(|r| r.n > 0) as r (r.id)}<li>{r.n}</li>{/each}</ul></main>", .want = &.{"boink_over_rows($boink_m, |rows| rows.map(|r| r))"}, .not = &.{ "edit_map!", "boink_same_rows" } },
+        // A nominal type in the item: a plain write.
+        .{ .body = "<main><button onclick={|_| ops = ops.map(|o| o)}>m</button><ul>{#each ops as o (o.id)}<li>{o.id}</li>{/each}</ul></main>", .want = &.{"boink_over_ops($boink_m, |ops| ops.map(|o| o))"}, .not = &.{"edit_map!"} },
+        // The DVUI view lowering: the statement reports, the stored mark has no table.
+        .{ .sc = &schemam.dvui, .body = "<window><button onclick={|_| rows = rows.map(|r| r)}>m</button><column>{#each rows as r (r.id)}<label>{r.label}</label>{/each}</column></window>", .want = &.{ "boink_scope(\"=\", ", "boink_same_rows" }, .not = &.{"\"= rows"} },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.sc }, &d);
+        try expectIn(out.roc, c.want, c.not);
     }
 }

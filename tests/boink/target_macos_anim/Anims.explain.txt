@@ -9,6 +9,7 @@ Anims.boink:31:9  static  in:scale = MacAnim.intro(MacAnim.scale({ start: 0.5 })
 Anims.boink:32:9  static  in:custom = MacAnim.intro(MacAnim.custom({ frame: |t, _u| { opacity: t } })) (macos.MacAnim)  reads nothing
 Anims.boink:33:9  static  in:spin = MacAnim.intro(spin({})) (<script>)  reads nothing
 Anims.boink:35:23  handler  click, full  writes items
+Anims.boink:35:23  note  items  a full write of `items`: its eaches refresh in full; write `items = items.map(...)` to refresh only the changed items
 Anims.boink:36:2  keys  {#each items as t (t.id)}  reads items
 Anims.boink:37:11  static  animate:flip|always = MacAnim.animate(MacAnim.flip({ duration: 200, easing: Linear }).always()) (macos.MacAnim)  reads nothing
 Anims.boink:38:11  hole  text  reads items.id

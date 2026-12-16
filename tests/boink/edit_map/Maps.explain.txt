@@ -1,0 +1,42 @@
+Maps.boink:24:1  function  show  it reads id n
+Maps.boink:43:33  handler  click, full, edits rows  writes rows
+Maps.boink:43:33  map  rows  reports the changed items (`patch`), compares rows.id rows.done rows.label rows.score rows.pos.x rows.kind rows.tags rows.q
+Maps.boink:45:34  handler  click, full, edits rows  writes rows
+Maps.boink:45:34  map_with_index  rows  reports the changed items (`patch`), compares rows.id rows.done rows.label rows.score rows.pos.x rows.kind rows.tags rows.q
+Maps.boink:47:34  handler  click, full  writes rows
+Maps.boink:47:34  map  rows  a plain write: its function reads `rows`, which the statement writes in place
+Maps.boink:49:33  handler  click, shape, edits rows  writes rows
+Maps.boink:49:33  keep_if  rows  reports the removed items (`remove`, or `keep` when fewer stay)
+Maps.boink:50:33  handler  click, full, edits items  writes items total
+Maps.boink:50:33  write  items = items.drop_if(|it| it.n == 0)  writes items
+Maps.boink:50:33  drop_if  items  reports the removed items (`remove`, or `keep` when fewer stay)
+Maps.boink:50:72  write  total = total + 1  writes total
+Maps.boink:52:32  handler  click, full  writes ops
+Maps.boink:52:32  map  ops  a plain write: the item type `Op` is not comparable (field `at`: an opaque or nominal type)
+Maps.boink:54:33  handler  click, full, edits items  writes items cols
+Maps.boink:54:33  write  items = items.map(|it| { ..it, n: it.n + 1 })  writes items
+Maps.boink:54:33  map  items  reports the changed items (`patch`), compares items.id items (the whole item)
+Maps.boink:54:80  write  cols = cols.map(|c| { ..c, n: 0 })  writes cols
+Maps.boink:54:80  map  cols  a plain write: the handler writes the list in another way too, or writes `model`, or reports on another list (one list a handler)
+Maps.boink:56:34  handler  click, full  writes rows
+Maps.boink:56:34  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items
+Maps.boink:57:34  handler  click, full  writes all (it writes `model`, or a place boink cannot follow)
+Maps.boink:57:34  note  model  a full write of `model`: the eaches over rows, items, cols, ops refresh in full; write `rows = rows.map(...)` to refresh only the changed items
+Maps.boink:59:3  keys  {#each rows as r (r.id)}  reads rows
+Maps.boink:61:15  hole  class  reads rows.done
+Maps.boink:62:6  hole  text  reads rows.label
+Maps.boink:62:16  hole  text  reads rows.score
+Maps.boink:62:26  hole  text  reads rows.pos.x
+Maps.boink:62:36  hole  text  reads rows.kind
+Maps.boink:63:5  keys  {#each r.tags as t (t.name)}  reads rows rows.tags
+Maps.boink:63:37  hole  text  reads rows.tags.name
+Maps.boink:65:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Maps.boink:65:13  hole  {#await} key (the model names and item paths the task reads)  reads rows.q
+Maps.boink:65:44  hole  text  reads nothing
+Maps.boink:67:26  handler  click, list  writes rows
+Maps.boink:73:3  keys  {#each items as it (it.id)}  reads items
+Maps.boink:73:35  hole  text  reads items
+Maps.boink:75:5  keys  {#each cols as c (c.id)}  reads cols
+Maps.boink:75:33  hole  text  reads cols.id cols.n
+Maps.boink:76:5  keys  {#each ops as o (o.id)}  reads ops
+Maps.boink:76:32  hole  text  reads ops.id

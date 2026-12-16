@@ -9,6 +9,7 @@ Labels.boink:22:34  handler  click, no list  writes open
 Labels.boink:23:33  handler  click, no list  writes tab
 Labels.boink:24:33  handler  click, no list  writes k
 Labels.boink:25:35  handler  click, full  writes all (it writes `model`, or a place boink cannot follow)
+Labels.boink:25:35  note  model  a full write of `model`: the eaches over todos, rows refresh in full; write `todos = todos.map(...)` to refresh only the changed items
 Labels.boink:27:4  keys  {#each todos as todo (todo.id)}  reads todos
 Labels.boink:29:30  hole  bind:checked  reads todos.done
 Labels.boink:29:30  handler  bind:checked (change), item  writes todos[].done
