@@ -8,7 +8,7 @@
 +		law: "./law/release/main.roc",
  		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
  		# and the rest). Apps that name `Ws.*` types add the same URL.
- 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
+ 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.9/6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH62.tar.zst",
 @@ -24,8 +24,6 @@
  		"roc_drop_model": drop_model_for_host,
  		"roc_drop_str": drop_str_for_host,

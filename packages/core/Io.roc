@@ -546,7 +546,7 @@ unpack = |r| {
 
 # Little-endian bytes as a number.
 le_u64 : List(U8) -> U64
-le_u64 = |bytes| bytes.rev().fold(0, |acc, b| acc * 256 + b.to_u64())
+le_u64 = |bytes| bytes.fold_rev(0, |b, acc| acc * 256 + b.to_u64())
 
 canceled_or_ok : Io.Answer -> Try({}, [Canceled])
 canceled_or_ok = |r| if (r.status == 2) Err(Canceled) else Ok({})

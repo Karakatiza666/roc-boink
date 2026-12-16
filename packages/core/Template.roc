@@ -200,7 +200,7 @@ lower_node = |roots, pf, st, la| {
 		match node {
 			El(_, attrs, cs) => {
 				$acc = attrs.fold($acc, |a, at| la(at, pf, st, a))
-				$todo = $todo.concat(cs.rev())
+				$todo = cs.fold_rev($todo, |c, t| t.append(c))
 			}
 			Gate(g, c) => {
 				$gates = $gates.append(diff_box(g))
