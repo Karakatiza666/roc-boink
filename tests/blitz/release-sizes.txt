@@ -14,6 +14,13 @@
 # 597000b3, blitz-release-smoke, with and without in one build session each): counter 20222344 ->
 # 20238728 (+16384), todomvc_tpl 21840440 -> 21856952 (+16512); libhost.a stripped 51619898 ->
 # 51655282 (+35384). todos did not need a new limit. Re-measured on c8b380e2 (master with ST9 and SR): counter 20234632 without (already over the old limit on master) and 20251016 with (+16384); todomvc_tpl 21865144 with; libhost.a stripped 51637850 -> 51673082 (+35232). The limits are the sizes with RT13, no headroom.
+# F12 (native hosts' cookie jars; the user allows a native-host feature to raise a limit to the
+# measured size, no headroom), on d1ea79a2 (RT13 and its limits above): the Blitz jar
+# (hostio/jar.rs) and the public-suffix table (hostlib/psl.zig, 54320 B) are in every Blitz
+# executable, because a host feature is not dropped per app. blitz-release-smoke, stripped:
+# counter 20251016 (unchanged: the same page count), todos 21914168 -> 21979832 (+65664),
+# todomvc_tpl 21865144 -> 21938872 (+73728). libhost.a stripped: +77946 B (the jar +22038, the
+# table and its code +55908).
 counter 20251016
-todos 21914168
-todomvc_tpl 21865144
+todos 21979832
+todomvc_tpl 21938872
