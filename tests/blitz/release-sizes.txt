@@ -9,6 +9,11 @@
 # is accepted as measured; finding the cause is a 0.0.5 follow-up (the limits are the sizes of
 # that run, as before, no headroom): counter 20176648 -> 20230536 (+53888), todos 21798968 ->
 # 21914168 (+115200), todomvc_tpl 21749816 -> 21856824 (+107008).
-counter 20230536
+# RT13 (URL schemes, the instance socket and the scheme URL mapping of the Blitz host; the user allowed a
+# native-host feature row to raise the limits to the measured size, no headroom, 2026-12-16; base
+# 597000b3, blitz-release-smoke, with and without in one build session each): counter 20222344 ->
+# 20238728 (+16384), todomvc_tpl 21840440 -> 21856952 (+16512); libhost.a stripped 51619898 ->
+# 51655282 (+35384). todos did not need a new limit.
+counter 20238728
 todos 21914168
-todomvc_tpl 21856824
+todomvc_tpl 21856952
