@@ -7,7 +7,15 @@ import core.Ctx
 # plain `{#each}` and in an `{#each}` over a filtered list.
 Group : { id : Str, xs : List(I64) }
 
-Model : { groups : List(Group) }
+# PF4 (E6): a list of 100,000 cells that a `map` statement writes. The each over it is hidden
+# (`show`), so the page holds no 100,000 rows: the statement still reports (a stored each shows
+# the list), and its write must not copy the list.
+Cell : { id : U64, n : U64 }
+
+seventh : List(Cell) -> U64
+seventh = |cells| (cells.get(7) ?? { id: 0, n: 0 }).n
+
+Model : { groups : List(Group), cells : List(Cell), show : Bool }
 </script>
 
 <script module lang="roc">
@@ -15,7 +23,7 @@ Model : { groups : List(Group) }
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {
 	size = 50_000 + flags.count_utf8_bytes()
-	{ groups: ["a", "b", "c"].map(|id| { id, xs: List.repeat(0, size) }) }
+	{ groups: ["a", "b", "c"].map(|id| { id, xs: List.repeat(0, size) }), cells: (0.U64..<(size + 50_000)).iter().map(|i| { id: i, n: 0 }).collect(), show: Bool.False }
 }
 </script>
 
@@ -36,4 +44,13 @@ init! = |flags, _ctx| {
 			</li>
 		{/each}
 	</ol>
+	<!-- PF4 (E6): `map` over 100,000 cells changes one cell: the list is written in place. -->
+	<button class="map" onclick={|_| cells = cells.map(|c| if c.id == 7 { ..c, n: c.n + 1 } else c)}>map</button>
+	<button class="show" onclick={|_| show = !show}>show</button>
+	<p class="cell">{seventh(cells)}</p>
+	{#if show}
+		<div class="cells">
+			{#each cells as c (c.id)}<i>{c.n}</i>{/each}
+		</div>
+	{/if}
 </main>

@@ -264,9 +264,11 @@ Ctx(s) := {
 	## half of the items changed. No report when no compared field changed.
 	edit_map! : Ctx(s), List(a), (a, U64 -> a), (a, a -> U64) => List(a)
 	edit_map! = |ctx, xs, f, diff| {
+		# `n` before the walk: a use of `xs` after it keeps a second reference, and the walk's `set` copies the list.
+		n = xs.len()
 		r = map_walk(xs, f, diff)
 		if r.mask != 0 {
-			if r.hit.len() * 2 > xs.len() {
+			if r.hit.len() * 2 > n {
 				edit!(ctx, "patch", r.mask.to_str())
 			} else {
 				edit!(ctx, "patch", nums_of(r.mask, r.hit))
@@ -281,11 +283,12 @@ Ctx(s) := {
 	## every item stays.
 	edit_keep_if! : Ctx(s), List(a), (a -> Bool) => List(a)
 	edit_keep_if! = |ctx, xs, keep| {
+		n = xs.len()
 		r = keep_walk(xs, keep)
 		gone = r.gone.len()
 		if gone > 0 {
 			if r.list.len() < gone {
-				edit!(ctx, "keep", Str.join_with(kept_indexes(xs.len(), r.gone).map(|i| i.to_str()), " "))
+				edit!(ctx, "keep", Str.join_with(kept_indexes(n, r.gone).map(|i| i.to_str()), " "))
 			} else {
 				edit!(ctx, "remove", Str.join_with(r.gone.map(|i| i.to_str()), " "))
 			}

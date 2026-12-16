@@ -71,7 +71,8 @@ main! = |_args| {
 
 # The template twin (examples/copies_tpl, RL2b): a Ctx item handler that appends to the item's
 # list writes it in place, in a plain `{#each}` and in one over a filtered list. The first
-# append grows the list (a new buffer), so the second is the one checked.
+# append grows the list (a new buffer), so the second is the one checked. Then a `map` statement
+# over 100,000 cells (PF4, E6).
 template! = |{}| {
 	{ browser, page } = Browser.open!("copies_tpl", "ol")?
 	page.find("ul > li:nth-child(2) .ctx").click!()?
@@ -82,6 +83,15 @@ template! = |{}| {
 	page.find("ol > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ol > li:nth-child(2) span").has_text("c=50002"))?
 	in_place!(page, TplFilteredItemCtx)?
+	# PF4 (E6): a `map` statement over 100,000 cells (800 KB or more) writes the list in place:
+	# the report and the walk allocate a few small values. The first call writes the list the
+	# model got from `init!`, the second one the list the first call wrote.
+	page.find(".map").click!()?
+	assert!(page.find(".cell").has_text("1"))?
+	in_place!(page, TplMap)?
+	page.find(".map").click!()?
+	assert!(page.find(".cell").has_text("2"))?
+	in_place!(page, TplMapAgain)?
 	law = Browser.law!(page)?
 	browser.close!()?
 	if law.starts_with("ok ") Ok({}) else Err(RenderLaw(law))
