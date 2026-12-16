@@ -19,9 +19,11 @@ extern fn close(fd: c_int) c_int;
 extern fn flock(fd: c_int, op: c_int) c_int;
 extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
 extern fn __error() *c_int; // macOS
-extern fn __errno_location() *c_int; // Linux
+extern fn __errno_location() *c_int; // Linux (glibc, musl)
+extern fn __errno() *c_int; // Android (bionic)
 
 const mac = builtin.os.tag == .macos;
+const android = builtin.abi.isAndroid();
 const O_RDWR: c_int = 2;
 const O_CREAT: c_int = if (mac) 0x200 else 0o100;
 const O_CLOEXEC: c_int = if (mac) 0x1000000 else 0o2000000;
@@ -31,7 +33,7 @@ const LOCK_NB: c_int = 4;
 const EWOULDBLOCK: c_int = if (mac) 35 else 11;
 
 fn errno() c_int {
-    return if (mac) __error().* else __errno_location().*;
+    return if (mac) __error().* else if (android) __errno().* else __errno_location().*;
 }
 
 /// How long a task that waits sleeps between two tries, in milliseconds.

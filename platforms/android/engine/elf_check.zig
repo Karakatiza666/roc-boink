@@ -25,6 +25,7 @@ const BIONIC = [_][]const u8{
     "write",                "close",             "open",                "pread",             "fopen",                "fwrite",
     "fclose",               "getenv",            "sysconf",             "pthread_create",    "pthread_detach",       "pthread_mutex_lock",
     "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_signal", "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize",
+    "flock",                "mkdir",
     "__emutls_get_address",
 };
 /// The Roc runtime and the hosted functions (platforms/android/Host.roc).
