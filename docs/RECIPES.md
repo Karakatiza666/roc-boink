@@ -695,6 +695,34 @@ A function is called in the hole: `{left(model)}`. `{left}` alone is the error F
 
 `{@const}` is not for a value of the whole template. It names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), for the rest of that block. At the root, or in an element outside a block, `{@const}` is the error CONST PLACE, which points to a script function.
 
+## Update some rows of a long list
+
+A handler that writes a list as a whole (`rows = f(rows)`, `model = update(model)`) refreshes every item of the `{#each}` that shows it, and reads the keys of the whole list. To change some rows of a long list, write a map or a filter, so the host refreshes only the changed rows.
+
+```
+<script lang="roc">
+Row : { id : U64, label : Str, done : Bool }
+
+Model : { rows : List(Row), picked : U64 }
+</script>
+
+<button onclick={|_| rows = rows.map(|r| if r.id == picked { ..r, label: "${r.label} !" } else r)}>Mark</button>
+<button onclick={|_| rows = rows.map_with_index(|r, i| if i % 10 == 0 { ..r, done: Bool.True } else r)}>Every 10th</button>
+<button onclick={|_| rows = rows.keep_if(|r| !r.done)}>Remove done</button>
+{#each rows as r (r.id)}
+	<p class:done={r.done}>{r.label}</p>
+{/each}
+```
+
+| Step | What to do |
+|---|---|
+| Write the statement | `rows = rows.map(f)`, `rows = rows.map_with_index(f)`, `rows = rows.keep_if(p)` or `rows = rows.drop_if(p)` in a handler at the root of the template. `rows` is a model field that an `{#each}` shows, and `f` and `p` do not read `rows` |
+| Return the item itself for the rows that stay | `if cond { ..r, label: ... } else r`. The host compares the old and the new item field by field (the fields that the template reads), so a row that `f` returns unchanged costs a compare and no hole call |
+| Do not change the key | A change of the field in `(r.id)` makes the host read the keys of the whole list again (correct, not cheap) |
+| Check it | `boink explain` shows `map rows  reports the changed items (patch), compares rows.id rows.label rows.done`. At a full write of the list it shows a note: `write rows = rows.map(...) to refresh only the changed items`. A map that boink cannot compare (an item with an opaque type) is a plain write, and `explain` gives the reason |
+
+"Update every 10th row" of 1,000 rows (js-framework-benchmark, `examples/jsbench_tpl`) calls 100 holes with the statement, and 3,002 holes and 1,000 keys with `model = update_10th(model)`.
+
 ## Stored settings
 
 A value that must survive a restart is a `Stored(a)`: a name, an area and a codec. Make the key once, with the codec for the whole app, and name only the key at each call.

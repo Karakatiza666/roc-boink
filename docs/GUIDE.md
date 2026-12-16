@@ -1,6 +1,6 @@
 # The Boink guide
 
-The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, windowed lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
+The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, edit statements for lists, windowed lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
 
 ## Contents
 
@@ -12,6 +12,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Forms](#forms)
 - [Routing](#routing)
 - [Events](#events)
+- [Writing lists: edit statements](#writing-lists-edit-statements)
 - [Windowed lists](#windowed-lists)
 - [Promises: `{#await}`](#promises-await)
 - [Lists of any value: `{#each}` over `iter`](#lists-of-any-value-each-over-iter)
@@ -526,6 +527,41 @@ On a value element, the compile error VALUE EVENT names the handler to use in pl
 | Multi-touch gestures | `Input.Pointers` | yes | yes | yes | yes |
 
 Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input.Pointers` for rotation), phases of a wheel gesture (momentum has no web API), `pointerType` strings other than mouse, pen and touch, and drag and drop. A list of recipes: [docs/RECIPES.md](RECIPES.md).
+
+## Writing lists: edit statements
+
+A handler that changes a list of a model field with one of the statements below tells the host what it changed. The host then refreshes only those items, and does not read the keys of the whole list. Any other write of the list (`rows = f(rows)`, `model = ...`) refreshes every item of the `{#each}` that shows it.
+
+| Statement | The host does |
+|---|---|
+| `xs = xs.append(e)`, `prepend`, `concat(ys)`, `insert(i, e)` | mounts the new items |
+| `xs = xs.drop_at(i)`, `drop(x)` in an item | frees the item |
+| `xs = xs.swap(i, j)` | moves two items |
+| `xs = xs.update(i, f)`, `xs = xs.set(i, e)` | refreshes item `i` |
+| `xs = xs.map(f)`, `xs = xs.map_with_index(f)` | refreshes the items that `f` changed, and in them only the holes that read a changed field |
+| `xs = xs.keep_if(p)`, `xs = xs.drop_if(p)` | frees the removed items in one pass (a list of 1,000,000 rows too) |
+| `xs = []` | frees all items |
+
+Write a map to refresh only the changed rows. "Update every 10th row" of 1,000 rows:
+
+```
+<button onclick={|_| rows = rows.map_with_index(|r, i| if i % 10 == 0 { ..r, label: "${r.label} !!!" } else r)}>Update every 10th row</button>
+{#each rows as row (row.id)}
+	<tr><td>{row.id}</td><td>{row.label}</td></tr>
+{/each}
+```
+
+The handler calls the `label` hole of the 100 changed rows (about 100 calls, no keys call). The write `model = update_10th(model)` of the same change calls 3 holes of each of the 1,000 rows and the keys hole (3,002 hole calls and 1,000 keys).
+
+| Rule | Detail |
+|---|---|
+| Where | A handler at the root of the template, not in an item or a component; one list for each handler (a second list in the same handler is a plain write) |
+| Arguments | The function may not read the list it writes (`rows = rows.map(|r| { ..r, n: rows.len() })` is a plain write) |
+| Compared fields | boink compares the old and the new item in the fields that the template reads (holes, attributes, keys, `{#await}` keys, props). A field that no node reads is written and not compared. A change of a field that the key reads reconciles the whole list |
+| The item type | A record of numbers, strings, booleans, tags, optional fields, records and lists. A nominal or opaque type (`Cell := ...`) is a plain write; `boink explain` says why, and notes a full write of a list that a map could refresh |
+| Cost | 0 bytes for an app that does not use them. A `map` adds its function and a compare function to the app (jsbench: about 1 KB) |
+
+`boink explain` prints `map rows  reports the changed items (patch), compares rows.id rows.label` at each statement. Platforms: web, Blitz and macOS refresh the named items and holes; DVUI reconciles the list in full for a `map` (its view lowering has no field table) and applies `keep_if` and `drop_if` as removals.
 
 ## Windowed lists
 
