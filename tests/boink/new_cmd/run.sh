@@ -79,7 +79,7 @@ fi
 for p in dvui macos android; do
   u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
   msg=$(timeout 20 "$boink" new "$work/r2-$p" --routes --platform=$p --urls="$u" 2>&1) && bad "--routes with $p was taken"
-  grep -qF -- "--routes makes a routed app on --platform=web|blitz, not a $p app" <<< "$msg" || bad "routes $p: $msg"
+  grep -qF -- "--routes makes a routed app on --platform=blitz|web, not a $p app" <<< "$msg" || bad "routes $p: $msg"
   [ ! -e "$work/r2-$p" ] || bad "--routes with $p wrote $work/r2-$p"
 done
 msg=$(timeout 20 "$boink" new "$work/r4" --routes --platform=foo --urls="$here/urls.txt" 2>&1) && bad "--routes with an unknown platform was taken"

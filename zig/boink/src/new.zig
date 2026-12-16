@@ -335,7 +335,7 @@ test "every template keeps the template rules (RELEASING.md, template/ in a plat
 }
 
 test "a routed template has the platform's template and the routes of the web one; the platform lists leave -routes out" {
-    try std.testing.expectEqualStrings("web|blitz", routed_platforms);
+    try std.testing.expectEqualStrings("blitz|web", routed_platforms);
     try std.testing.expect(std.mem.indexOf(u8, platforms, "routes") == null);
     for (files.templates) |t| {
         if (!std.mem.endsWith(u8, t.platform, routes_suffix)) continue;
