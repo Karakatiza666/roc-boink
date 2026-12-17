@@ -4,7 +4,8 @@
 //! the settled part in, the settle of a block that is not a live pending block (dropped,
 //! reported), a settle that calls no hole outside the part, a settled part with a nested
 //! await, a settle in an `each` item, and the render law of a page with settled parts
-//! (`lawPage`, op 0 of each table), and the cache of settled parts by shape (AW2c). A fake
+//! (`lawPage`, op 0 of each table), the cache of settled parts by shape (AW2c), and the
+//! delayed await (RT14: the timer edges of `delay={ms}`, on a virtual clock). A fake
 //! host: a function is a number, a string and a table are slices of the test allocator (a
 //! table that is not dropped is a leak).
 
@@ -99,6 +100,12 @@ var CALLS: std.ArrayList(u32) = .empty;
 /// Live tables (each one allocation of the test allocator).
 var TABLES: u32 = 0;
 
+/// The delay of the await in ms (0: the key has no delay, RT14).
+var DELAY_MS: u32 = 0;
+/// The virtual clock (ms) and the timers of delayed awaits (`H.delayTimer`).
+var NOW: u64 = 0;
+var TIMERS: std.ArrayList(struct { bh: u32, at: u64 }) = .empty;
+
 /// A start the host saw: the pending block's handle, the key, the start box.
 const Start = struct { bh: u32, key: []u8, f: u32 };
 var STARTS: std.ArrayList(Start) = .empty;
@@ -179,7 +186,10 @@ const H = struct {
         const env = envText(arg.env, &e);
         out.* = rocStr(switch (f) {
             F_TITLE => TITLE,
-            F_KEY => std.fmt.bufPrint(&b, "{s}{s}", .{ KEY, env }) catch unreachable,
+            F_KEY => if (DELAY_MS > 0)
+                std.fmt.bufPrint(&b, "\x04{d}\x04{s}{s}", .{ DELAY_MS, KEY, env }) catch unreachable
+            else
+                std.fmt.bufPrint(&b, "{s}{s}", .{ KEY, env }) catch unreachable,
             F_SHOW => if (SHOWN_PART) "y" else "",
             F_NKEY => "n",
             F_COUNT => std.fmt.bufPrint(&b, "c{d}", .{COUNT}) catch unreachable,
@@ -197,6 +207,10 @@ const H = struct {
     }
     pub fn dropTable(t: TTemplate) void {
         t.drop();
+    }
+    /// The timer of a delayed await (RT14): `advance` calls `delayFire` when it is due.
+    pub fn delayTimer(bh: u32, ms: u32) void {
+        TIMERS.append(A, .{ .bh = bh, .at = NOW + ms }) catch oom();
     }
     pub fn oom() noreturn {
         @panic("await test: out of memory");
@@ -336,6 +350,8 @@ fn reset() void {
     LABEL = "";
     ITEMS = &.{};
     COUNT = 0;
+    DELAY_MS = 0;
+    NOW = 0;
     E.REPORT.clearRetainingCapacity();
 }
 
@@ -358,6 +374,8 @@ fn cleanup() void {
     FREED = .empty;
     CALLS.deinit(A);
     CALLS = .empty;
+    TIMERS.deinit(A);
+    TIMERS = .empty;
 }
 
 fn mountView(o: []TOp) u32 {
@@ -692,4 +710,191 @@ test "op AWAIT: label scopes in a settled part (AW5): `@part` and `/count` aroun
     try tt.expectEqual(@as(usize, 3), all.len);
     try tt.expect(std.mem.indexOfScalar(u32, all, F_COUNT) != null and std.mem.indexOfScalar(u32, all, F_VAL + 3) != null and std.mem.indexOfScalar(u32, all, F_KEY) != null);
     try tt.expectEqualStrings("c2", SHOWN[E.blk(kid).base + t.holes[1].ref]);
+}
+
+// ---------------------------------------------------------------------------
+// The delayed await (RT14, `delay={ms}`): the key hole gives DELAY_MARK, the delay, DELAY_MARK,
+// the key. The host's timers run on a virtual clock (`advance`).
+// ---------------------------------------------------------------------------
+
+/// The clock moves `ms`: the due timers fire in time order (`E.delayFire`). The fires that
+/// changed the view.
+fn advance(ms: u64) u32 {
+    NOW += ms;
+    var fired: u32 = 0;
+    while (true) {
+        var next: ?usize = null;
+        for (TIMERS.items, 0..) |t, n| if (t.at <= NOW and (next == null or t.at < TIMERS.items[next.?].at)) {
+            next = n;
+        };
+        const n = next orelse return fired;
+        const t = TIMERS.orderedRemove(n);
+        fired += @intFromBool(E.delayFire(t.bh));
+    }
+}
+
+/// The part of the await in the root (in the show), or null when it shows nothing.
+fn shownPart() ?u32 {
+    const part = E.blk(0).slots[0].kids.items[0];
+    const kids = E.blk(part).slots[0].kids.items;
+    return if (kids.len > 0) kids[0] else null;
+}
+
+/// The await shows its pending part.
+fn showsPending() bool {
+    const kid = shownPart() orelse return false;
+    const part = E.blk(0).slots[0].kids.items[0];
+    return E.blk(kid).tmpl == E.tmpl(E.blk(part).tmpl).slots[0].child;
+}
+
+/// The await shows the part settled with value `v`.
+fn showsValue(v: []const u8) bool {
+    const kid = shownPart() orelse return false;
+    if (E.blk(kid).kind != .settled) return false;
+    return std.mem.eql(u8, v, SHOWN[E.blk(kid).base + E.tmpl(E.blk(kid).tmpl).holes[0].ref]);
+}
+
+/// A delayed view at the start (`o`, the test's op list): the hosts set EPOCH 1 before the root mounts.
+fn mountDelayed(ms: u32, o: []TOp) u32 {
+    DELAY_MS = ms;
+    E.EPOCH = 1;
+    return mountView(o);
+}
+
+test "delay (RT14): the start's render shows the pending part at once; a settle before the delay swaps the part in and no pending part mounts" {
+    reset();
+    defer cleanup();
+    var o = viewOps();
+    const root = mountDelayed(150, &o);
+    // The start's render (as a server page shows it): the pending part, no timer.
+    try tt.expect(showsPending());
+    try tt.expectEqual(@as(usize, 0), TIMERS.items.len);
+    try tt.expectEqualStrings("a", STARTS.items[0].key);
+    try tt.expectEqual(@as(?bool, true), endTask(0, 1));
+    try tt.expect(showsValue("v1"));
+
+    // A restart: the old part stays, the new task's block is dormant (out of the slot).
+    KEY = "b";
+    write(root);
+    try tt.expectEqual(@as(usize, 2), STARTS.items.len);
+    try tt.expectEqualStrings("b", STARTS.items[1].key);
+    try tt.expect(showsValue("v1"));
+    try tt.expectEqual(@as(usize, 1), TIMERS.items.len);
+    // The old part refreshes as any part while the task runs.
+    try tt.expectEqual(@as(u32, 0), advance(149));
+    try tt.expect(showsValue("v1"));
+    // The settle at 149 ms: the part swaps in, the pending part never mounted.
+    try tt.expectEqual(@as(?bool, true), endTask(1, 2));
+    try tt.expect(showsValue("v2"));
+    try tt.expect(freed(STARTS.items[1].bh));
+    // The timer of the block that went does nothing.
+    try tt.expectEqual(@as(u32, 0), advance(10));
+    try tt.expect(showsValue("v2"));
+    try tt.expectEqual(@as(usize, 0), E.REPORT.items.len);
+}
+
+test "delay (RT14): a settle just after the delay waits until the pending part showed `ms`" {
+    reset();
+    defer cleanup();
+    var o = viewOps();
+    const root = mountDelayed(150, &o);
+    try tt.expectEqual(@as(?bool, true), endTask(0, 1));
+    KEY = "b";
+    write(root);
+    // At 150 ms the pending part replaces the old part, and the minimum starts.
+    try tt.expectEqual(@as(u32, 0), advance(149));
+    try tt.expect(showsValue("v1"));
+    try tt.expectEqual(@as(u32, 1), advance(1));
+    try tt.expect(showsPending());
+    // It is the task's own block, filled in: the task's owner did not change.
+    try tt.expectEqual(E.handleOf(shownPart().?), STARTS.items[1].bh);
+    // The settle at 151 ms waits for the end of the minimum (300 ms).
+    try tt.expectEqual(@as(u32, 0), advance(1));
+    try tt.expectEqual(@as(?bool, true), endTask(1, 2));
+    try tt.expect(showsPending());
+    try tt.expectEqual(@as(u32, 0), advance(148));
+    try tt.expect(showsPending());
+    try tt.expectEqual(@as(u32, 1), advance(1));
+    try tt.expect(showsValue("v2"));
+    // A settle after the minimum swaps the part in at once.
+    KEY = "c";
+    write(root);
+    _ = advance(150);
+    try tt.expect(showsPending());
+    _ = advance(150);
+    try tt.expect(showsPending());
+    try tt.expectEqual(@as(?bool, true), endTask(2, 3));
+    try tt.expect(showsValue("v3"));
+    try tt.expectEqual(@as(usize, 0), E.REPORT.items.len);
+}
+
+test "delay (RT14): a restart keeps the part that shows; a new key and a hidden await cancel the dormant task" {
+    reset();
+    defer cleanup();
+    var o = viewOps();
+    const root = mountDelayed(150, &o);
+    try tt.expectEqual(@as(?bool, true), endTask(0, 1));
+    // Two restarts in the delay: the first dormant block goes (its task is canceled), the old part stays.
+    KEY = "b";
+    write(root);
+    _ = advance(50);
+    KEY = "c";
+    write(root);
+    try tt.expect(freed(STARTS.items[1].bh));
+    try tt.expect(showsValue("v1"));
+    try tt.expectEqual(@as(?bool, null), endTask(1, 9));
+    // The first timer (at 150 ms) is the canceled block's: nothing changes.
+    try tt.expectEqual(@as(u32, 0), advance(100));
+    try tt.expect(showsValue("v1"));
+    // The second start's own delay ends at 200 ms.
+    try tt.expectEqual(@as(u32, 1), advance(50));
+    try tt.expect(showsPending());
+    // A restart while the pending part shows keeps it until the new delay ends.
+    KEY = "d";
+    write(root);
+    try tt.expect(freed(STARTS.items[2].bh) or showsPending());
+    try tt.expect(showsPending());
+    _ = advance(150);
+    try tt.expect(showsPending());
+    try tt.expectEqual(E.handleOf(shownPart().?), STARTS.items[3].bh);
+    // Hidden: the await and its task go; its timers do nothing.
+    KEY = "e";
+    write(root);
+    const dormant = STARTS.items[4].bh;
+    SHOWN_PART = false;
+    write(root);
+    try tt.expect(freed(dormant));
+    try tt.expectEqual(@as(?bool, null), endTask(4, 9));
+    try tt.expectEqual(@as(u32, 0), advance(400));
+    try tt.expectEqual(@as(usize, 0), E.REPORT.items.len);
+}
+
+test "delay (RT14): an await mounted by a refresh shows nothing in the delay; the render law skips its span" {
+    reset();
+    defer cleanup();
+    DELAY_MS = 150;
+    SHOWN_PART = false;
+    E.EPOCH = 1;
+    var o = viewOps();
+    const root = mountView(&o);
+    SHOWN_PART = true;
+    write(root);
+    try tt.expectEqual(@as(usize, 1), STARTS.items.len);
+    try tt.expect(shownPart() == null);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(A);
+    E.lawPage("<div><i>t0</i>\x02<p>Loading</p>\x03</div>", &out);
+    try tt.expectEqualStrings("<div><i>t0</i></div>", out.items);
+    _ = advance(150);
+    try tt.expect(showsPending());
+    out.clearRetainingCapacity();
+    E.lawPage("<div><i>t0</i>\x02<p>Loading</p>\x03</div>", &out);
+    try tt.expectEqualStrings("<div><i>t0</i><p>Loading</p></div>", out.items);
+    // A delay of 0 (a hole read at the start) is an await without delay.
+    DELAY_MS = 0;
+    KEY = "b";
+    write(root);
+    try tt.expect(showsPending());
+    try tt.expectEqual(E.handleOf(shownPart().?), STARTS.items[1].bh);
+    try tt.expectEqual(@as(usize, 0), E.REPORT.items.len);
 }

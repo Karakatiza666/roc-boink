@@ -5163,8 +5163,17 @@ pub const Gen = struct {
         // The key hole: `key=`, or the values of the model names the task reads.
         var key: u32 = undefined;
         var key_deps: u64 = 0;
+        // `delay=` (RT14): the key hole gives `View.delay_key(delay, key)`, so the host reads the
+        // delay at each start and compares the key alone; the delay's names join the key's
+        // bindings (one prelude), and `delay_key` takes a U64.
+        const dc: ?Code = if (aw.delay) |de| g.exprCode(de) else null;
         if (aw.key) |ke| {
-            key = try g.simpleHole(ke.span.start, "{#await} key=", "boink_str", ke);
+            if (dc) |d| {
+                const kc = g.exprCode(ke);
+                g.table = .texts;
+                const kr = try g.wrapped("boink_str", kc);
+                key = try g.textHole(ke.span.start, "{#await} key= and delay=", &.{ kc, d }, try g.delayKey(d, kr));
+            } else key = try g.simpleHole(ke.span.start, "{#await} key=", "boink_str", ke);
         } else {
             g.table = .texts;
             var keep: std.ArrayList(Bound) = .empty;
@@ -5205,9 +5214,17 @@ pub const Gen = struct {
                 if (vals.items.len > 1) try r.s(g.a, ")");
                 try r.s(g.a, ")");
             }
+            if (dc) |d| {
+                for (try g.flatBound(try g.bindings(&.{d}, null))) |b| {
+                    for (keep.items) |kb| {
+                        if (std.mem.eql(u8, kb.name, b.name)) break;
+                    } else try keep.append(g.a, b);
+                }
+                r = try g.delayKey(d, r);
+            }
             const lines = try g.prelude(keep.items, "boink_m");
             g.next_deps = try g.readSet(keep.items);
-            key = try g.addArm(&g.texts, true, aw.task.span.start, if (item) "{#await} key (the model names and item paths the task reads)" else "{#await} key (the model names the task reads)", lines, r);
+            key = try g.addArm(&g.texts, true, aw.task.span.start, if (dc != null) "{#await} key (the model names the task reads) and delay=" else if (item) "{#await} key (the model names and item paths the task reads)" else "{#await} key (the model names the task reads)", lines, r);
         }
         key_deps = g.texts.items[key].deps;
         const id: u32 = @intCast(g.awaits.items.len);
@@ -5230,6 +5247,17 @@ pub const Gen = struct {
             g.parts.items[pid].tree = tree;
         };
         return .{ .await_ = .{ .id = id, .pending = pending } };
+    }
+
+    /// The key text of an `{#await}` with `delay=` (RT14): `View.delay_key(<delay>, <key>)`.
+    fn delayKey(g: *Gen, d: Code, key: Buf) !Buf {
+        var b: Buf = .{};
+        try b.s(g.a, "View.delay_key(");
+        try b.code(g.a, d, d.start, d.end);
+        try b.s(g.a, ", ");
+        try b.buf(g.a, key);
+        try b.s(g.a, ")");
+        return b;
     }
 
     /// `bs` with the names of its constants' blocks, under names of their own (`boink_k1`).

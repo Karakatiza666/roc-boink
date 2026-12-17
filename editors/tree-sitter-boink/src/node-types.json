@@ -57,8 +57,18 @@
     "type": "await_start",
     "named": true,
     "fields": {
+      "delay": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      },
       "key": {
-        "multiple": false,
+        "multiple": true,
         "required": false,
         "types": [
           {
@@ -789,6 +799,10 @@
   },
   {
     "type": "const",
+    "named": false
+  },
+  {
+    "type": "delay",
     "named": false
   },
   {

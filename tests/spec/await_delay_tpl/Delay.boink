@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# The web and Blitz twin of tests/spec/specs/await_delay.scm (RT14): `{#await}` with
+# `delay={150}`. A task sleeps `load_ms` and gives `n`; "fast" and "slow" start it again.
+# The DVUI and macOS twins are tests/boink/target_dvui_await_delay and
+# tests/boink/target_macos_await_delay.
+Model : { shown : Bool, load_ms : U64, n : U64 }
+
+load! : U64, U64, Io({}) => Try(U64, [Canceled])
+load! = |ms, n, io| {
+	io.sleep!(ms)?
+	Ok(n)
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { shown: Bool.False, load_ms: 100, n: 0 }
+</script>
+
+<main>
+	<button onclick={|_| shown = !shown}>toggle</button>
+	<button onclick={|_| {
+		load_ms = 100
+		n = n + 1
+	}}>fast</button>
+	<button onclick={|_| {
+		load_ms = 200
+		n = n + 1
+	}}>slow</button>
+	{#if shown}
+		{#await |io| load!(load_ms, n, io) delay={150}}
+			<p>Searching</p>
+		{:then k}
+			<p>result {k}</p>
+		{/await}
+	{/if}
+</main>

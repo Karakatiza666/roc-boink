@@ -902,7 +902,14 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
             else => {},
         },
-        .expr => |x| try exprItems(&an, &out, x.start, off, x.owner, x.word, x.tag, x.ty),
+        .expr => |x| {
+            try exprItems(&an, &out, x.start, off, x.owner, x.word, x.tag, x.ty);
+            // The attributes at the end of an `{#await}` header (AW3, RT14).
+            if (inHeader(src, @intCast(off), "{#await")) {
+                try out.append(a, .{ .label = "key", .kind = K.keyword, .detail = "key={expr}: a new key starts the task again" });
+                try out.append(a, .{ .label = "delay", .kind = K.keyword, .detail = "delay={ms}: no pending part in the first ms, then at least ms" });
+            }
+        },
     }
     return out.items;
 }
@@ -1573,6 +1580,16 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
             range = rangeOf(src, ws, we);
         }
     }
+    // `delay=` and `key=` in an `{#await}` header (RT14, AW3).
+    if (md.items.len == 0 and std.mem.startsWith(u8, src[we..], "={") and inHeader(src, ws, "{#await")) {
+        if (std.mem.eql(u8, word, "delay")) {
+            try md.appendSlice(a, await_delay_doc);
+            range = rangeOf(src, ws, we);
+        } else if (std.mem.eql(u8, word, "key")) {
+            try md.appendSlice(a, await_key_doc);
+            range = rangeOf(src, ws, we);
+        }
+    }
     // A static directive's name: its entry, its call, the kind and the modifiers (D3).
     if (ctx == .attr_name) if (try directiveHover(a, req.schema, src, ctx.attr_name.start, an.self.arg_names)) |h| {
         try md.appendSlice(a, h.md);
@@ -1676,8 +1693,13 @@ fn inLazyOptions(src: []const u8, start: u32, off: u32) bool {
 /// `pos` is in the header of an `{#each}`, at the depth of its own braces: the last `{#`
 /// before it opens `{#each`, and every brace after that is closed.
 fn inEachHeader(src: []const u8, pos: u32) bool {
+    return inHeader(src, pos, "{#each");
+}
+
+/// `pos` is in the header of the block that `start` opens (`{#each`, `{#await`), outside braces.
+fn inHeader(src: []const u8, pos: u32, start: []const u8) bool {
     const open = std.mem.lastIndexOf(u8, src[0..pos], "{#") orelse return false;
-    if (!std.mem.startsWith(u8, src[open..], "{#each")) return false;
+    if (!std.mem.startsWith(u8, src[open..], start)) return false;
     var depth: i32 = 0;
     for (src[open..pos]) |c| switch (c) {
         '{' => depth += 1,
@@ -1686,6 +1708,11 @@ fn inEachHeader(src: []const u8, pos: u32) bool {
     };
     return depth == 1;
 }
+
+/// The hover of `delay=` in an `{#await}` header (RT14).
+const await_delay_doc = "**`delay=`** the milliseconds (`U64`, a literal or a model expression read at each start) of the pending part's delay: `{#await task delay={150}}`.\n\nIn the first `ms` after a start the await shows what it showed before: nothing on its first mount, the previous part on a restart. A settle in that time shows its part at once. Else the pending part shows at `ms` and stays at least `ms`, so a fast load does not flash it. A server render, and the render that starts the app, show the pending part at once. L3: `View.await_delayed`.\n";
+/// The hover of `key=` in an `{#await}` header (AW3).
+const await_key_doc = "**`key=`** the key of the task: a new key cancels the running task and starts it again. Without `key=`, the key is the model names and item paths the task reads.\n";
 
 /// `` `A` or `B` ``.
 fn typeList(a: Allocator, names: []const []const u8) Allocator.Error![]const u8 {
@@ -2492,6 +2519,33 @@ test "lsp_analyze: `lazy` and `onrange=` of a lazy each (WN2): the schema's doc,
     // A target with no lazy entry says so.
     const bl = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "(row.id) la"), .schema = &schemam.blitz })).?;
     try testing.expect(std.mem.indexOf(u8, bl.contents.value, "the blitz schema has no lazy list yet") != null);
+}
+
+test "lsp_analyze: `delay=` and `key=` of an `{#await}` (RT14): the hover and the completion" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\import core.Io
+        \\
+        \\Model : { q : Str, wait_ms : U64 }
+        \\
+        \\find! : Str, Io({}) => Try(Str, [Canceled])
+        \\find! = |q, _io| Ok(q)
+        \\</script>
+        \\
+        \\<div>
+        \\  {#await |io| find!(q, io) key={q} delay={wait_ms}}<p>x</p>{/await}
+        \\</div>
+        \\
+    ;
+    const d = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/D.boink", .text = src, .position = pointAfter(src, "} del") })).?;
+    try testing.expect(std.mem.indexOf(u8, d.contents.value, "**`delay=`**") != null and std.mem.indexOf(u8, d.contents.value, "View.await_delayed") != null);
+    const k = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/D.boink", .text = src, .position = pointAfter(src, "io) ke") })).?;
+    try testing.expect(std.mem.indexOf(u8, k.contents.value, "**`key=`**") != null);
+    const items = try complete(a, testing.io, .{ .op = "complete", .path = "/x/D.boink", .text = src, .position = pointAfter(src, "find!(q, io) ") });
+    try testing.expect(hasLabel(items, "delay") and hasLabel(items, "key"));
 }
 
 test "lsp_analyze: a form bind (FM3): the hover lists what boink adds; FORM PATH and TYPED ATTRIBUTE as diagnostics" {

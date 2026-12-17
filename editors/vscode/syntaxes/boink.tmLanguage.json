@@ -557,7 +557,7 @@
     },
     "key-option": {
       "name": "meta.await-key.boink",
-      "begin": "(?<![\\w$.])(key)\\s*(=)\\s*(\\{)",
+      "begin": "(?<![\\w$.])(key|delay)\\s*(=)\\s*(\\{)",
       "end": "\\}",
       "beginCaptures": {
         "1": {

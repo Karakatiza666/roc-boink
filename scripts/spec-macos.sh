@@ -27,7 +27,7 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-macos
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/slots.scm)
+specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/await_delay.scm tests/spec/specs/slots.scm)
 # SPEC_ONLY=REGEX: only the specs whose path matches (no mutants: they need every app built).
 if [ -n "${SPEC_ONLY:-}" ]; then
 	mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -E "$SPEC_ONLY")

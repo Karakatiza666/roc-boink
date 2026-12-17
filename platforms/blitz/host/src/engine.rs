@@ -44,6 +44,7 @@ unsafe extern "C" {
     fn boink_engine_ops_clear();
     fn boink_engine_render() -> RocStr;
     fn boink_engine_settle(block: u32, table: *mut Template, drop: bool) -> bool;
+    fn boink_engine_delay_fire(block: u32) -> bool;
     fn boink_engine_check_report(len: *mut usize) -> *const u8;
     fn boink_engine_deinit();
     fn boink_engine_unmount();
@@ -377,6 +378,12 @@ pub fn settle(block: u32, table: *mut Template, drop: bool) -> bool {
     unsafe { boink_engine_settle(block, table, drop) }
 }
 
+/// The timer of the delayed await whose pending block is `block` is due (RT14): the
+/// pending part shows, or its minimum ends (ops to the buffer). False when nothing changed.
+pub fn delay_fire(block: u32) -> bool {
+    unsafe { boink_engine_delay_fire(block) }
+}
+
 /// The static render of the model in law mode, each settled await part replaced by the
 /// render of its table's op 0 (`View.render_in`), for the render law.
 pub fn render() -> String {
@@ -653,6 +660,12 @@ pub fn live(handle: u32) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn boink_host_on_free(block: u32) {
     crate::tasks::on_free(block);
+}
+
+/// The engine's timer of a delayed await (RT14): `delay_fire(block)` after `ms`.
+#[unsafe(no_mangle)]
+pub extern "C" fn boink_host_delay_timer(block: u32, ms: u32) {
+    crate::tasks::delay_timer(block, ms);
 }
 
 /// A log line from the engine.

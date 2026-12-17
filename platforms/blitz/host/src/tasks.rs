@@ -358,6 +358,9 @@ struct State {
     sim_choosers: std::collections::VecDeque<Option<String>>,
     sim_watches: Vec<SimWatch>,
     sim_spawns: Vec<SimSpawn>,
+    /// The timers of delayed awaits (RT14): the pending block and its time on the
+    /// scheduler's clock (ns; 0 before the scheduler runs).
+    delays: Vec<(u32, u64)>,
 }
 
 struct Global(UnsafeCell<Option<State>>);
@@ -420,6 +423,7 @@ impl State {
             sim_choosers: std::collections::VecDeque::new(),
             sim_watches: Vec::new(),
             sim_spawns: Vec::new(),
+            delays: Vec::new(),
         }
     }
 }
@@ -709,7 +713,7 @@ pub fn idle() -> bool {
     if mode() == Mode::Record || !sched::running() {
         return true;
     }
-    if sched::runnable() > 0 || sched::yielded() > 0 || sched::next_deadline().is_some() {
+    if sched::runnable() > 0 || sched::yielded() > 0 || sched::next_deadline().is_some() || !ts().delays.is_empty() {
         return false;
     }
     if !ts().pending.is_empty() {
@@ -734,7 +738,7 @@ pub fn wait_bound() -> Option<u64> {
     if ts().queue.as_ref().is_some_and(|q| q.has_items()) || view::task_starts_pending() {
         return Some(0);
     }
-    sched::next_deadline().map(|d| d.saturating_sub(sched::now()))
+    [sched::next_deadline(), next_delay()].into_iter().flatten().min().map(|d| d.saturating_sub(sched::now()))
 }
 
 /// One loop turn of the real host: start mounted task nodes, wait at most `max_ns` for
@@ -752,6 +756,7 @@ pub fn real_turn(max_ns: u64) {
         }
     }
     drain();
+    fire_delays(sched::now());
     sched::turn();
     ts().turn_no += 1;
     law();
@@ -1138,6 +1143,7 @@ pub fn deinit() {
     for (_, f, _, _) in std::mem::take(&mut s.queued) {
         roc::decref_fn(f);
     }
+    s.delays.clear();
     if mode() == Mode::Record {
         return;
     }
@@ -1178,16 +1184,49 @@ fn settle() {
 fn advance(by: u64) {
     let target = ts().vnow + by;
     settle();
-    while let Some(d) = sched::next_deadline() {
+    loop {
+        let d_delay = next_delay();
+        let Some(d) = [sched::next_deadline(), d_delay].into_iter().flatten().min() else { break };
         if d > target {
             break;
         }
         let s = ts();
         s.vnow = s.vnow.max(d);
+        if d_delay == Some(d) {
+            fire_delays(d);
+        }
         settle();
     }
     ts().vnow = target;
     settle();
+}
+
+// ---------------------------------------------------------------- delayed awaits (RT14)
+
+/// `boink_host_delay_timer`: the engine's timer of a delayed await's pending block `bh`
+/// (`{#await}` `delay={ms}`), due `ms` from now on the scheduler's clock.
+pub fn delay_timer(bh: u32, ms: u32) {
+    let now = if mode() == Mode::Record || !sched::running() { 0 } else { (sched::st().clock)() };
+    ts().delays.push((bh, now.saturating_add(ms as u64 * MS)));
+}
+
+/// The time of the first delay timer.
+fn next_delay() -> Option<u64> {
+    ts().delays.iter().map(|d| d.1).min()
+}
+
+/// Fire the delay timers due at clock time `now`, in time order (`engine::delay_fire`).
+fn fire_delays(now: u64) {
+    loop {
+        let due = ts().delays.iter().enumerate().filter(|(_, d)| d.1 <= now).min_by_key(|(_, d)| d.1).map(|(k, _)| k);
+        let Some(k) = due else { return };
+        let (bh, _) = ts().delays.remove(k);
+        if engine::delay_fire(bh) {
+            view::flush();
+            note(format!("delay: the await of block {} changed", bh & 0xFFFFF));
+            law();
+        }
+    }
 }
 
 /// The render law after a turn: the DOM equals `View.render` of the model.

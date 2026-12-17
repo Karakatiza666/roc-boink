@@ -104,6 +104,10 @@ pub fn Engine(comptime H: type) type {
         /// The lazy slot (WN, `View.EachBy` kind 3): a host with the hook `lazy` (the LAZY record) has
         /// it; any other host does not know op LAZY and carries none of its code.
         const LAZY = @hasDecl(H, "lazy");
+        /// The delayed await (`delay={ms}`, RT14; `compile.DELAY_MARK`): a host with the hook
+        /// `delayTimer` has it, unless it leaves it out (`delay_on` false: the web host without
+        /// the flavor, so an app with no delay pays no byte for it).
+        const DELAY = @hasDecl(H, "delayTimer") and (!@hasDecl(H, "delay_on") or H.delay_on);
 
         /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11); a host without `sets` has none.
         const SETS = @hasDecl(H, "sets") and H.sets;
@@ -504,6 +508,20 @@ pub fn Engine(comptime H: type) type {
             /// A lazy slot's state (WN); its `key` is the selected key (flag 2). A host without
             /// the lazy slot has no field.
             lazy: if (LAZY) ?*LazyState else void = if (LAZY) null else {},
+            /// A delayed await's start (RT14). A host without the delayed await has no field.
+            delay: if (DELAY) Delay else void = if (DELAY) .{} else {},
+        };
+
+        /// The state of a delayed await slot (RT14, `delayAwaitKey`). `cur` is the pending block
+        /// of the running start. In phase 1 it is dormant: allocated and live (it owns the task),
+        /// but out of `kids`, with no nodes, holes, handlers or subscriptions; the part shown
+        /// before stays in `kids`. Its first timer fills it in (phase 2, the pending part shows),
+        /// its second ends the minimum (phase 3). A settle in phase 2 waits in `table`.
+        const Delay = struct {
+            cur: u32 = NONE,
+            phase: u8 = 0,
+            ms: u32 = 0,
+            table: ?RocTemplate = null,
         };
 
         pub const Block = struct {
@@ -526,6 +544,8 @@ pub fn Engine(comptime H: type) type {
             /// Refresh number of the last skip of this block by a gate (for the debug check).
             skipped: u32 = 0,
             live: bool = false,
+            /// A delayed await's pending block before its delay ended (RT14): no nodes yet.
+            dormant: if (DELAY) bool else void = if (DELAY) false else {},
             cells: []Cell = &.{},
             slots: []SlotState = &.{},
         };
@@ -604,7 +624,7 @@ pub fn Engine(comptime H: type) type {
             const b = blk(i);
             // A leaving block stopped its subscriptions when it left.
             const live = b.live;
-            if (!ANIM or live) stopSubs(i);
+            if ((!ANIM or live) and !(DELAY and b.dormant)) stopSubs(i);
             // A derive keeps its table in `key` (`tableOf`).
             for (b.slots, tmpl(b.tmpl).slots) |*s, *sl| if (sl.kind == compile.DERIVE and s.key.items.len > 0) dropTable(tableOf(s.key.items));
             if (b.kind == .settled) dropTable(tableOf(b.key.items));
@@ -613,6 +633,7 @@ pub fn Engine(comptime H: type) type {
                 s.kids.deinit(gpa);
                 s.key.deinit(gpa);
                 if (LAZY) if (s.lazy) |lz| lz.free();
+                if (DELAY) delayStop(s);
                 // Empty: `removeBlock` removed and freed the leaving blocks first.
                 if (ANIM) s.gone.deinit(gpa);
             }
@@ -732,6 +753,8 @@ pub fn Engine(comptime H: type) type {
             b.live = false;
             LIVE -= 1;
             LEAVING += 1;
+            // A delayed start in the subtree ends: its dormant block goes, so its task is canceled.
+            if (DELAY) for (b.slots) |*s| delayStop(s);
             for (b.slots) |s| for (s.kids.items) |k| freeze(k);
         }
 
@@ -1424,6 +1447,7 @@ pub fn Engine(comptime H: type) type {
         noinline fn awaitKey(i: u32, si: u32, sl: *const Slot, refresh: bool) void {
             const s = callText(holeFn(i, sl.text, sl.key), site(.@"await-key", sl.deps));
             defer H.dropStr(s);
+            if (DELAY) return delayAwaitKey(i, si, sl, refresh, slice(&s));
             const key = slice(&s);
             const st = &blk(i).slots[si];
             if (refresh and std.mem.eql(u8, st.key.items, key)) {
@@ -1445,6 +1469,190 @@ pub fn Engine(comptime H: type) type {
             if (@hasDecl(H, "startAwait")) H.startAwait(handleOf(kid), sl.branch, &arg) else H.callErased(sl.branch, @as(*anyopaque, @ptrCast(&MODEL)), &arg);
             if (DEBUG) STAT_AWAITS += 1;
             if (COUNTERS) TOTALS.awaits += 1;
+        }
+
+        // -------------------------------------------------------------------
+        // Delayed awaits (`delay={ms}`, `View.await_delayed`, RT14; docs/TEMPLATES_DESIGN.md 4.3).
+        // In the first `ms` after a start the await shows what it showed before: nothing on its
+        // first mount, the part it showed on a restart. The pending block is made at the start
+        // and owns the task, but stays dormant (no nodes) out of the slot's `kids`. A settle in
+        // that time swaps the part in at once. Else the host's timer (`H.delayTimer`) fills the
+        // pending block in at `ms`, in place of the part shown before, and it stays at least
+        // `ms` more: a settle in that time waits for the second timer. Each timer names the
+        // pending block, so a timer of a block that went, or of an older start, does nothing.
+        // -------------------------------------------------------------------
+
+        /// The key of key hole text `s`, and its delay in `ms` (0: none). A delayed await's text
+        /// is `DELAY_MARK`, the delay in decimal, `DELAY_MARK`, the key (`compile.DELAY_MARK`).
+        fn delayKey(s: []const u8, ms: *u32) []const u8 {
+            if (s.len == 0 or s[0] != compile.DELAY_MARK) return s;
+            const end = std.mem.indexOfScalarPos(u8, s, 1, compile.DELAY_MARK) orelse return s;
+            var v: u64 = 0;
+            for (s[1..end]) |c| {
+                if (c < '0' or c > '9') break;
+                v = @min(v * 10 + (c - '0'), std.math.maxInt(u32));
+            }
+            ms.* = @intCast(v);
+            return s[end + 1 ..];
+        }
+
+        /// `awaitKey` on a host with the delayed await, from key hole text `text`.
+        fn delayAwaitKey(i: u32, si: u32, sl: *const Slot, refresh: bool, text: []const u8) void {
+            var ms: u32 = 0;
+            const key = delayKey(text, &ms);
+            const st = &blk(i).slots[si];
+            if (refresh and std.mem.eql(u8, st.key.items, key)) {
+                if (st.kids.items.len > 0) refreshBlock(st.kids.items[0], null);
+                return;
+            }
+            st.key.clearRetainingCapacity();
+            st.key.appendSlice(gpa, key) catch H.oom();
+            // A new start ends the delayed one before it: its dormant block (and so its task)
+            // and a settle that waited for the minimum go; what shows stays.
+            delayStop(st);
+            var kid: u32 = undefined;
+            // The start's render (a hydrated page shows the server's pending part) shows the
+            // pending part at once, as a server render does.
+            if (ms > 0 and EPOCH > 1) {
+                // The pending block, dormant: `mountBlock` without its nodes (`wakePending` adds them).
+                sendTemplate(sl.child);
+                const t = tmpl(sl.child);
+                kid = newBlock();
+                const cells = gpa.alloc(Cell, t.holes.len) catch H.oom();
+                @memset(cells, .{});
+                const slots = gpa.alloc(SlotState, t.slots.len) catch H.oom();
+                @memset(slots, .{});
+                const b = blk(kid);
+                b.* = .{ .gen = b.gen, .tmpl = sl.child, .parent = i, .kind = .part, .base = takeBase(sl.child), .epoch = EPOCH, .live = true, .dormant = true, .cells = cells, .slots = slots };
+                LIVE += 1;
+                useTemplate(sl.child, true);
+                st.delay = .{ .cur = kid, .phase = 1, .ms = ms };
+                H.delayTimer(handleOf(kid), ms);
+            } else {
+                if (refresh) dropPart(i, si);
+                kid = awaitPart(i, si, sl.child, "", refresh);
+            }
+            // As `awaitKey`: the task writes nothing, its replies and tasks get the empty write set.
+            if (SETS) ACT_DEPS = 0;
+            defer if (SETS) {
+                ACT_DEPS = compile.ALL;
+            };
+            var arg = CallArg{ .model = H.box(MODEL), .env = envArg(), .ev = H.rocStr(key), .block = handleOf(kid) };
+            if (@hasDecl(H, "startAwait")) H.startAwait(handleOf(kid), sl.branch, &arg) else H.callErased(sl.branch, @as(*anyopaque, @ptrCast(&MODEL)), &arg);
+            if (DEBUG) STAT_AWAITS += 1;
+            if (COUNTERS) TOTALS.awaits += 1;
+        }
+
+        /// Fill dormant pending block `i` of await slot `sl` of block `p` in: its nodes before
+        /// the slot's anchor, its holes, handlers, subscriptions and slots (`mountBlock`'s rest).
+        fn wakePending(p: u32, sl: *const Slot, i: u32) void {
+            const t = tmpl(sl.child);
+            const b = blk(i);
+            b.dormant = false;
+            b.epoch = EPOCH;
+            H.clone(sl.child, b.base, anchorOf(p, sl));
+            // The part reads with the env of the await's block.
+            setEnv(p);
+            if (t.nderives > 0) runDerives(i, t, true);
+            for (0..t.holes.len) |hi| runHole(i, hi, true);
+            for (t.handlers, 0..) |*hd, k| H.on(i, hd, @intCast(k));
+            for (t.subs, 0..) |*sb, k| H.sub(i, sb, @intCast(k));
+            for (0..t.slots.len) |si| mountSlot(i, @intCast(si));
+        }
+
+        /// The delayed start of slot state `st` ends: its dormant block and a waiting table go.
+        fn delayStop(st: *SlotState) void {
+            const d = st.delay;
+            st.delay = .{};
+            if (d.phase == 1) freeBlock(d.cur);
+            if (d.table) |t| dropTable(t);
+        }
+
+        /// The await slot of block `p` whose running delayed start has pending block `i`.
+        fn delaySlot(p: u32, i: u32) ?u32 {
+            for (blk(p).slots, tmpl(blk(p).tmpl).slots, 0..) |*st, *sl, k| {
+                if (sl.kind == SLOT_AWAIT and st.delay.phase != 0 and st.delay.cur == i) return @intCast(k);
+            }
+            return null;
+        }
+
+        /// The host's timer of a delayed await (`H.delayTimer`) for pending block handle `bh`
+        /// is due. The delay ended: the pending part shows in place of the part shown before,
+        /// and the minimum starts. The minimum ended: a settle that waited mounts now. True
+        /// when there are ops to apply; false for a block that went or an older start.
+        pub fn delayFire(bh: u32) bool {
+            if (!DELAY) @compileError("delayFire: a host without `delayTimer`");
+            const i = liveBlock(bh) orelse return false;
+            const p = blk(i).parent;
+            if (p == NONE) return false;
+            const si = delaySlot(p, i) orelse return false;
+            const st = &blk(p).slots[si];
+            switch (st.delay.phase) {
+                1 => {
+                    STAT_CALLS = 0;
+                    if (COUNTERS) {
+                        TOTALS.updates += 1;
+                        LAST = TOTALS;
+                    }
+                    dropPart(p, si);
+                    wakePending(p, &tmpl(blk(p).tmpl).slots[si], i);
+                    appendKid(p, si, introOf(i));
+                    st.delay.phase = 2;
+                    H.delayTimer(bh, st.delay.ms);
+                    return true;
+                },
+                2 => {
+                    const t = st.delay.table orelse {
+                        st.delay.phase = 3;
+                        return false;
+                    };
+                    st.delay = .{};
+                    settleIn(p, si, t);
+                    return true;
+                },
+                else => return false,
+            }
+        }
+
+        /// `settle` on a host with the delayed await. The pending block of a delayed start is
+        /// dormant (phase 1: it goes, the part replaces what shows), shows in its minimum
+        /// (phase 2: the part waits for `delayFire`), or showed `ms` (phase 3: as `settle`).
+        fn delaySettle(bh: u32, t: RocTemplate) bool {
+            const i = liveBlock(bh) orelse return staleSettle(t);
+            const p = blk(i).parent;
+            if (blk(i).kind != .part or p == NONE) return staleSettle(t);
+            const si: u32 = for (blk(p).slots, tmpl(blk(p).tmpl).slots, 0..) |*st, *sl, k| {
+                if (sl.kind == SLOT_AWAIT and sl.child == blk(i).tmpl and ((st.kids.items.len > 0 and st.kids.items[0] == i) or (st.delay.phase != 0 and st.delay.cur == i))) break @intCast(k);
+            } else return staleSettle(t);
+            if (t.ops.items().len < 2) H.fail("engine: a settled table without its part");
+            const st = &blk(p).slots[si];
+            if (st.delay.phase != 0 and st.delay.cur == i) switch (st.delay.phase) {
+                1 => delayStop(st),
+                2 => {
+                    if (st.delay.table) |old| dropTable(old);
+                    st.delay.table = t;
+                    return true;
+                },
+                else => st.delay = .{},
+            };
+            settleIn(p, si, t);
+            return true;
+        }
+
+        /// The end of `settle`: settled table `t` replaces the part of await slot `si` of block `p`.
+        fn settleIn(p: u32, si: u32, t: RocTemplate) void {
+            STAT_CALLS = 0;
+            if (DEBUG) STAT_SETTLES += 1;
+            if (COUNTERS) {
+                TOTALS.settles += 1;
+                TOTALS.updates += 1;
+                LAST = TOTALS;
+            }
+            dropPart(p, si);
+            const ct = settledPart(blk(p).tmpl, si, t);
+            setEnv(p);
+            _ = awaitPart(p, si, ct, std.mem.asBytes(&t), true);
+            if (DEBUG) STAT_SETTLE_CALLS = STAT_CALLS;
         }
 
         /// Mount template `ct` as the part of await slot `si` of block `i`: the pending part
@@ -1471,6 +1679,7 @@ pub fn Engine(comptime H: type) type {
         /// Else `t` is dropped and the check host reports it: a task whose block went was not
         /// canceled. False then.
         pub noinline fn settle(bh: u32, t: RocTemplate) bool {
+            if (DELAY) return delaySettle(bh, t);
             const i = liveBlock(bh) orelse return staleSettle(t);
             const p = blk(i).parent;
             if (blk(i).kind != .part or p == NONE) return staleSettle(t);
@@ -1551,10 +1760,23 @@ pub fn Engine(comptime H: type) type {
 
         /// The kids of the await slots under block `i`, in document order.
         fn awaitsOf(i: u32, out: *std.ArrayList(u32)) void {
-            for (blk(i).slots, tmpl(blk(i).tmpl).slots) |*st, *sl| for (st.kids.items) |kid| {
-                if (sl.kind == SLOT_AWAIT) out.append(gpa, kid) catch H.oom();
-                awaitsOf(kid, out);
-            };
+            for (blk(i).slots, tmpl(blk(i).tmpl).slots) |*st, *sl| {
+                // A delayed await that shows nothing yet (RT14): its span renders nothing.
+                if (DELAY and sl.kind == SLOT_AWAIT and st.kids.items.len == 0) out.append(gpa, NONE) catch H.oom();
+                for (st.kids.items) |kid| {
+                    if (sl.kind == SLOT_AWAIT) out.append(gpa, kid) catch H.oom();
+                    awaitsOf(kid, out);
+                }
+            }
+        }
+
+        /// Move `at.*` past the byte 3 that closes the span it is in.
+        inline fn lawSkip(s: []const u8, at: *usize) void {
+            var depth: usize = 1;
+            while (at.* < s.len and depth > 0) : (at.* += 1) {
+                if (s[at.*] == 2) depth += 1;
+                if (s[at.*] == 3) depth -= 1;
+            }
         }
 
         /// Copy `s` from `at.*` to its end or to the byte 3 that closes the span it is in.
@@ -1569,17 +1791,17 @@ pub fn Engine(comptime H: type) type {
                 }
                 const kid: ?u32 = if (k.* < kids.len) kids[k.*] else null;
                 k.* += 1;
+                if (DELAY and kid != null and kid.? == NONE) {
+                    lawSkip(s, at);
+                    continue;
+                }
                 const entry = if (kid) |x| TMPLS.items[blk(x).tmpl].entry else NONE;
                 if (entry == NONE) {
                     lawSpan(s, at, kids, k, out);
                     continue;
                 }
                 // A settled part: skip the pending render, put the render of op 0 in its place.
-                var depth: usize = 1;
-                while (at.* < s.len and depth > 0) : (at.* += 1) {
-                    if (s[at.*] == 2) depth += 1;
-                    if (s[at.*] == 3) depth -= 1;
-                }
+                lawSkip(s, at);
                 setEnv(kid.?);
                 const r = callText(tableOf(blk(kid.?).key.items).ops.items()[0].text, NO_SITE);
                 defer H.dropStr(r);
@@ -3016,7 +3238,9 @@ pub fn Engine(comptime H: type) type {
                 SLOT_AWAIT => {
                     const s = callText(holeFn(i, sl.text, sl.key), NO_SITE);
                     defer H.dropStr(s);
-                    if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the key of an await", st.key.items, slice(&s));
+                    var ms: u32 = 0;
+                    const key = if (DELAY) delayKey(slice(&s), &ms) else slice(&s);
+                    if (!std.mem.eql(u8, st.key.items, key)) stale(why, "the key of an await", st.key.items, key);
                     if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
                 },
                 else => {},

@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+Model : { q : Str, wait_ms : U64, n : U64 }
+
+find! : Str, Io({}) => Try(List(Str), [Canceled])
+find! = |q, io| {
+	io.sleep!(10)?
+	Ok([q])
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { q: "a", wait_ms: 200, n: 0 }
+</script>
+
+<main>
+	<!-- A literal delay: the key is the names the task reads. -->
+	{#await |io| find!(q, io) delay={150}}
+		<p>Searching {q}</p>
+	{:then hits}
+		<p>{hits.len()} hits</p>
+	{/await}
+	<!-- A delay read from the model at the start, with an explicit key. -->
+	{#await |io| find!(q, io) key={"${q}/${n.to_str()}"} delay={wait_ms}}
+		<p>Again</p>
+	{:then hits}
+		<p>{hits.len()} again</p>
+	{/await}
+</main>

@@ -1,0 +1,11 @@
+Delay.boink:17:36  handler  click, no list  writes shown
+Delay.boink:18:34  handler  click, no list  writes load_ms n
+Delay.boink:19:4  write  load_ms = 100  writes load_ms
+Delay.boink:20:4  write  n = n + 1  writes n
+Delay.boink:22:34  handler  click, no list  writes load_ms n
+Delay.boink:23:4  write  load_ms = 200  writes load_ms
+Delay.boink:24:4  write  n = n + 1  writes n
+Delay.boink:26:8  hole  {#if}  reads shown
+Delay.boink:27:12  hole  {#await} key (the model names the task reads) and delay=  reads load_ms n
+Delay.boink:29:4  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Delay.boink:30:20  hole  text  reads nothing

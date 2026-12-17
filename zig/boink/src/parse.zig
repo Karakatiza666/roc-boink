@@ -82,6 +82,8 @@ pub const Const = struct { name: Span, e: Expr, open: u32 };
 pub const Await = struct {
     task: Expr,
     key: ?Expr, // `key={e}`
+    /// `delay={ms}` (RT14): the pending part waits `ms` and then stays at least `ms`.
+    delay: ?Expr = null,
     pending: []Node,
     then_: ?AwaitPart,
     catch_: ?AwaitPart,
@@ -728,19 +730,33 @@ pub const Parser = struct {
         return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}`, `{{#await}}`, `{{#snippet}}`, `{{#render}}` and `{{#match}}`.", .{w});
     }
 
-    /// `{#await TASK [then NAME] [key={EXPR}]}`, then the parts up to `{/await}` (AW3).
+    /// A literal `delay=` that is no U64 (RT14): why, or null (a whole number, or not a literal:
+    /// roc checks the type of an expression).
+    fn badDelay(e: []const u8) ?[]const u8 {
+        if (e.len == 0) return null;
+        if (e[0] == '-') return "a negative number";
+        if (e[0] == '"') return "a string";
+        if (!std.ascii.isDigit(e[0])) return null;
+        if (std.mem.indexOfScalar(u8, e, '.') != null) return "not a whole number";
+        const digits = if (std.mem.endsWith(u8, e, ".U64")) e[0 .. e.len - 4] else e;
+        _ = std.fmt.parseInt(u64, digits, 0) catch return "not a number of type U64";
+        return null;
+    }
+
+    /// `{#await TASK [then NAME] [key={EXPR}] [delay={MS}]}`, then the parts up to `{/await}`
+    /// (AW3; `delay=`, RT14).
     fn awaitBlock(ps: *Parser, open: usize) error{ Reported, OutOfMemory }!Await {
         while (ps.p < ps.src.len and (ps.src[ps.p] == ' ' or ps.src[ps.p] == '\t')) ps.p += 1;
         if (ps.p < ps.src.len and ps.src[ps.p] == '}') return ps.fail(open, "AWAIT", "`{{#await}}` needs a task: `{{#await |io| load!(id, io)}}`.", .{});
         const whole = try ps.exprTo(ps.p, '}');
         const tag_end = whole.span.end;
         const t = whole.toks;
-        // The task ends at the first `then` or `key=` outside brackets.
+        // The task ends at the first `then`, `key=` or `delay=` outside brackets.
         var end: usize = t.len;
         for (t, 0..) |tk, k| {
             if (tk.kind != .lower or depthAt(t, k) != 0) continue;
             const word_ = ps.src[tk.start..tk.end];
-            if (std.mem.eql(u8, word_, "then") or (std.mem.eql(u8, word_, "key") and k + 1 < t.len and t[k + 1].kind == .eq)) {
+            if (std.mem.eql(u8, word_, "then") or ((std.mem.eql(u8, word_, "key") or std.mem.eql(u8, word_, "delay")) and k + 1 < t.len and t[k + 1].kind == .eq)) {
                 end = k;
                 break;
             }
@@ -759,14 +775,30 @@ pub const Parser = struct {
             }
         }
         var key: ?Expr = null;
-        if (k < t.len and t[k].kind == .lower and std.mem.eql(u8, ps.src[t[k].start..t[k].end], "key") and k + 1 < t.len and t[k + 1].kind == .eq) {
-            if (k + 2 >= t.len or t[k + 2].kind != .lbrace) return ps.fail(t[k].start, "AWAIT", "`key=` takes an expression in braces: `key={{\"${{id}}/${{retry}}\"}}`.", .{});
-            const close = lex.matching(t, k + 2) orelse return ps.fail(t[k].start, "AWAIT", "Unclosed `key={{...}}`.", .{});
-            if (close == k + 3) return ps.fail(t[k].start, "AWAIT", "`key={{}}` needs an expression: `key={{\"${{id}}/${{retry}}\"}}`.", .{});
-            key = .{ .span = trimSpan(ps.src, t[k + 2].end, t[close].start), .toks = t[k + 3 .. close] };
-            k = close + 1;
+        var delay: ?Expr = null;
+        // The attributes, in any order: `key={e}` and `delay={ms}` (RT14).
+        while (k < t.len and t[k].kind == .lower and k + 1 < t.len and t[k + 1].kind == .eq) {
+            const name = ps.src[t[k].start..t[k].end];
+            const is_key = std.mem.eql(u8, name, "key");
+            if (!is_key and !std.mem.eql(u8, name, "delay")) break;
+            if (if (is_key) key != null else delay != null) return ps.fail(t[k].start, "AWAIT", "A second `{s}=` on `{{#await}}`.", .{name});
+            if (is_key) {
+                if (k + 2 >= t.len or t[k + 2].kind != .lbrace) return ps.fail(t[k].start, "AWAIT", "`key=` takes an expression in braces: `key={{\"${{id}}/${{retry}}\"}}`.", .{});
+                const close = lex.matching(t, k + 2) orelse return ps.fail(t[k].start, "AWAIT", "Unclosed `key={{...}}`.", .{});
+                if (close == k + 3) return ps.fail(t[k].start, "AWAIT", "`key={{}}` needs an expression: `key={{\"${{id}}/${{retry}}\"}}`.", .{});
+                key = .{ .span = trimSpan(ps.src, t[k + 2].end, t[close].start), .toks = t[k + 3 .. close] };
+                k = close + 1;
+            } else {
+                if (k + 2 >= t.len or t[k + 2].kind != .lbrace) return ps.fail(t[k].start, "AWAIT", "`delay=` takes the milliseconds in braces, a number or a model expression of type U64: `delay={{150}}`.", .{});
+                const close = lex.matching(t, k + 2) orelse return ps.fail(t[k].start, "AWAIT", "Unclosed `delay={{...}}`.", .{});
+                if (close == k + 3) return ps.fail(t[k].start, "AWAIT", "`delay={{}}` needs the milliseconds: `delay={{150}}`.", .{});
+                const d: Expr = .{ .span = trimSpan(ps.src, t[k + 2].end, t[close].start), .toks = t[k + 3 .. close] };
+                if (badDelay(ps.src[d.span.start..d.span.end])) |why| return ps.fail(d.span.start, "AWAIT", "`delay={{{s}}}`: {s}. The delay is a whole number of milliseconds (U64), a literal or a model expression: `delay={{150}}`, `delay={{wait_ms}}`.", .{ ps.src[d.span.start..d.span.end], why });
+                delay = d;
+                k = close + 1;
+            }
         }
-        if (k < t.len) return ps.fail(t[k].start, "AWAIT", "Unexpected text: `{{#await task}}`, `{{#await task then value}}`, optionally `key={{expression}}` at the end.", .{});
+        if (k < t.len) return ps.fail(t[k].start, "AWAIT", "Unexpected text: `{{#await task}}`, `{{#await task then value}}`, optionally `key={{expression}}` and `delay={{ms}}` at the end.", .{});
         ps.p = tag_end + 1;
         const first = try ps.nodesUntil(.block);
         var pending: []Node = first;
@@ -800,7 +832,7 @@ pub const Parser = struct {
             if (is_then) then_ = part else catch_ = part;
         }
         try ps.closeBlock("await", open);
-        return .{ .task = task, .key = key, .pending = pending, .then_ = then_, .catch_ = catch_, .short = short, .open = @intCast(open), .tag_end = tag_end + 1 };
+        return .{ .task = task, .key = key, .delay = delay, .pending = pending, .then_ = then_, .catch_ = catch_, .short = short, .open = @intCast(open), .tag_end = tag_end + 1 };
     }
 
     /// `{#match e}`, then `{:case PAT [if GUARD]}` parts up to `{/match}` (JF5). Only white

@@ -254,6 +254,11 @@ pub fn Engine(comptime Sink: type) type {
                 defer ACT = before;
                 roc.callErased(f, @ptrCast(&Core.MODEL), arg);
             }
+            /// The timer of a delayed await (RT14, `{#await}` `delay={ms}`): the scheduler
+            /// calls `delayFire(bh)` after `ms` (`delay_timer`, tasks.zig).
+            pub fn delayTimer(bh: u32, ms: u32) void {
+                if (delay_timer) |f| f(bh, ms);
+            }
             pub fn gateReady() bool {
                 return GATE_OK;
             }
@@ -368,6 +373,17 @@ pub fn Engine(comptime Sink: type) type {
         /// Called with the handle of each block about to be freed (children first
         /// within a removal is not promised; the block's parents are still intact).
         pub var on_free: ?*const fn (bh: u32) void = null;
+        /// The scheduler's timer for a delayed await (RT14): it calls `delayFire` when due.
+        pub var delay_timer: ?*const fn (bh: u32, ms: u32) void = null;
+
+        /// The timer of a delayed await's pending block `bh` is due (RT14): the pending part
+        /// shows, or its minimum ends. True when the tree changed.
+        pub fn delayFire(bh: u32) bool {
+            Core.DBG_EVENT = "delay";
+            const ok = Core.delayFire(bh);
+            flushReport();
+            return ok;
+        }
 
         /// Keep the model as it was before each write while this is set (R9: the
         /// scheduler snapshots the part of a freed anchor from it). It costs the

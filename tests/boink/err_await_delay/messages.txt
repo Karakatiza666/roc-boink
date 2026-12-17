@@ -1,0 +1,7 @@
+── ● AWAIT ── Bad.boink:10:39
+
+10 | <div>{#await |io| load!(q, io) delay={-5}}<p>x</p>{/await}</div>
+                                           ^
+
+`delay={-5}`: a negative number. The delay is a whole number of milliseconds (U64), a literal or a model expression: `delay={150}`, `delay={wait_ms}`.
+

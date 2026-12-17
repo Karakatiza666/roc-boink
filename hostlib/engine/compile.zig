@@ -96,6 +96,11 @@ pub const OWN_N: u32 = 0xFFFF;
 /// of the settled part (op 0 its render closure, then the part), which the engine compiles at
 /// run time and mounts in place of the pending part (`Engine.settle`).
 pub const AWAIT: u8 = 17;
+/// A delayed await (`delay={ms}`, `View.await_delayed`, RT14): its key hole gives
+/// DELAY_MARK, the delay in ms as a decimal number, DELAY_MARK, then the key. A host with
+/// the delayed await (`Engine` DELAY) reads the delay at each start and compares only the
+/// key; any other host reads the whole text as the key, so the await works without delay.
+pub const DELAY_MARK: u8 = 4;
 /// A lazy each (WN, `View.EachBy` kind 3): `keys` its keys hole, `text` its header hole, and
 /// one child op, the carrier of its part: an EL that is no element, `a` its options
 /// ("<initial> <overscan> <stripe> <flags>"), `n` 2 when a SUB of kind "range" (its range

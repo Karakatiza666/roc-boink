@@ -262,6 +262,12 @@ pub fn Adapter(comptime R: type) type {
                 defer ACT_BLOCK = before;
                 R.callErased(f, @ptrCast(&E.MODEL), @ptrCast(arg));
             }
+            /// The timer of a delayed await (RT14, `{#await}` `delay={ms}`): a TIMER record whose
+            /// reply (kind `delay`) is the engine's `delayFire` for pending block `bh`.
+            pub fn delayTimer(bh: u32, ms: u32) void {
+                const id = keep(.{ .block = bh, .f = null, .kind = .delay, .deps = 0 });
+                _ = emit(TIMER, .{ id, ms, 0, 0 }, .{}, .{});
+            }
 
             // Animation (T18a, docs/ANIMATION_DESIGN.md 4.6; the DVUI adapter's hooks).
             /// A block mounted by a refresh with an intro.
@@ -591,6 +597,11 @@ pub fn Adapter(comptime R: type) type {
                 return run_tasks != null;
             }
             const i = entry(id) orelse return false;
+            if (REPLIES.items[i].kind == .delay) {
+                E.DBG_EVENT = "delay";
+                E.STAT_CALLS = 0;
+                return E.delayFire(take(i).block);
+            }
             if (REPLIES.items[i].kind != .timer) return false;
             return runReply(i, time);
         }
@@ -606,7 +617,8 @@ pub fn Adapter(comptime R: type) type {
         // { model, env, status, headers, body, time, value } and whose result is the model.
         // -------------------------------------------------------------------
 
-        const Kind = enum(u8) { timer, fail };
+        /// `delay`: the timer of a delayed await (RT14, `H.delayTimer`), with no function.
+        const Kind = enum(u8) { timer, fail, delay };
         /// `gen` counts the uses of a table entry: a reply id is `index | gen << ID_BITS`,
         /// so the id of a canceled or replaced timer never names the entry's next reply.
         const Reply = struct { block: u32, f: R.Callable, kind: Kind, key: []u8 = &.{}, deps: u64, gen: u32 = 0, live: bool = true };
@@ -653,7 +665,7 @@ pub fn Adapter(comptime R: type) type {
 
         fn drop(i: u32) void {
             const r = take(i);
-            R.dropCallable(r.f);
+            if (r.kind != .delay) R.dropCallable(r.f);
         }
 
         /// `Host.timer!`: block, key ("": none), delay, reply (owned).

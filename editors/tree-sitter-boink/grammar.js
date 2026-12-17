@@ -16,7 +16,7 @@
  *   {#each rows as row (row.id) lazy onrange={|r| shown = r}}   {#each rows as r (r.id) lazy={{ initial: 100 }}}
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
  *   {#match e} {:case Tag(a, b) if c} {:case A | B} {/match}
- *   {#await t key={k}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
+ *   {#await t key={k} delay={ms}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
  *   {#render name(x)}{:else} fallback {/render}    an optional slot with a fallback
  *   <Counter bind:count={total} label="Total" />   a component
@@ -166,12 +166,16 @@ module.exports = grammar({
       optional(seq('as', field('name', $._binder))),
       '}',
     ),
-    // `{#await task}`, `{#await task then v}`, with `key={e}` at the end (AW3).
+    // `{#await task}`, `{#await task then v}`, with `key={e}` (AW3) and `delay={ms}` (RT14)
+    // at the end, in any order.
     await_start: $ => seq(
       '{#', token.immediate('await'),
       field('task', $.expression),
       optional(seq('then', optional(field('value', $._binder)))),
-      optional(seq('key', '=', '{', field('key', $.expression), '}')),
+      repeat(choice(
+        seq('key', '=', '{', field('key', $.expression), '}'),
+        seq('delay', '=', '{', field('delay', $.expression), '}'),
+      )),
       '}',
     ),
     then_tag: $ => seq('{:', token.immediate('then'), optional(field('value', $._binder)), '}'),

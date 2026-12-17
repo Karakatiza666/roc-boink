@@ -12,7 +12,7 @@
 //! it after an engine call returned (`boink_engine_ops`, `boink_engine_arena`) and clears it.
 //! Calls into Rust: `boink_host_fatal` (OOM, engine failures, Zig panics),
 //! `boink_host_on_free` (a block is about to be freed, or freezes as it leaves),
-//! `boink_host_log` (reports),
+//! `boink_host_log` (reports), `boink_host_delay_timer` (the timer of a delayed await, RT14),
 //! `boink_host_roc_allocs` (Roc's allocation counters, for the allocation gate) and
 //! `boink_host_kept_model` (dev mode level 3: the kept model in place of `init!`'s).
 //!
@@ -106,6 +106,9 @@ fn cFree(_: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
 extern fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn;
 extern fn boink_host_on_free(block: u32) void;
 extern fn boink_host_log(ptr: [*]const u8, len: usize) void;
+/// The timer of a delayed await's pending block `block` (RT14): the host calls
+/// `boink_engine_delay_fire` after `ms`.
+extern fn boink_host_delay_timer(block: u32, ms: u32) void;
 extern fn boink_host_roc_allocs(out: *[2]u64) void;
 /// Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.2): the model `init!` gave (owned) in,
 /// the model to mount with out: the kept one when the host loaded it with
@@ -338,6 +341,10 @@ const Native = struct {
         ACT = .{ .block = bh, .sub = false, .index = NONE, .event = "await" };
         defer ACT = before;
         file.callErased(f, @ptrCast(&E.MODEL), arg);
+    }
+    /// The timer of a delayed await (RT14, `{#await}` `delay={ms}`).
+    pub fn delayTimer(bh: u32, ms: u32) void {
+        boink_host_delay_timer(bh, ms);
     }
     pub fn gateReady() bool {
         return GATE_OK;
@@ -814,6 +821,20 @@ export fn boink_engine_render() RocStr {
     defer page.deinit(gpa);
     E.lawPage(s.asSlice(), &page);
     return str(page.items);
+}
+
+/// The timer of delayed await pending block `bh` is due (RT14, `boink_host_delay_timer`): the
+/// pending part shows (ops to the buffer), or its minimum ends and a settle that waited mounts.
+/// False when nothing changed (the block went, or an older start's timer).
+export fn boink_engine_delay_fire(bh: u32) bool {
+    enter("boink_engine_delay_fire");
+    defer leave();
+    E.DBG_EVENT = "delay";
+    E.STAT_CALLS = 0;
+    const ok = E.delayFire(bh);
+    LAST_CALLS = E.STAT_CALLS;
+    TOTAL_CALLS += E.STAT_CALLS;
+    return ok;
 }
 
 /// The end of an await's task (`Host.settle!`, on the main stack): the table of the settled

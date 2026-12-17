@@ -694,6 +694,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | The settle | The host replaces the pending part with the settled part, and calls only the holes of that part |
 | Sets of a settled part | A write calls only the holes of a settled part that read the field it writes: boink writes the read and write labels into the part's view (AW5) |
 | Retry | Read a counter in the task or in `key=`, and increment it in `{:catch}` (as above) |
+| No pending flash | `delay={ms}` (a `U64`: a literal, or an expression of the model read at each start): in the first `ms` after a start the await shows what it showed before (nothing on its first mount, the old part on a restart), and a settle in that time shows its part at once. Else the pending part shows at `ms` and stays at least `ms`. `{#await \|io\| search!(query, io) delay={150}}`. The render that starts the app and a server render show the pending part at once. A web release build of an app with `delay=` takes the `lazy` platform flavor (boink picks it) |
 
 | Limit | Plan row |
 |---|---|
@@ -703,7 +704,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | In a component on html (AW6.3, `examples/comps_tpl`) and on DVUI (AW6.3d, `examples/dvui_tpl/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
 | A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
 
-The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
+The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), and with a delay `View.await_delayed(ms, key, task!, pending, then, catch)` (`ms : s -> U64`). Examples: `examples/search_tpl` (template), `examples/settles/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
 
 ## Lists of any value: `{#each}` over `iter`
 

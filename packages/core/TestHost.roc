@@ -132,7 +132,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## The awaits mounted now, in document order (those in settled parts too), as
 	## "key" while the task runs and "key settled" after it settled.
 	awaits : TestHost(s) -> List(Str)
-	awaits = |h| awaits_of(h.live, []).map(|a| if (a.settled) "${a.key} settled" else a.key)
+	awaits = |h| awaits_of(h.live, []).map(|a| if (a.settled) "${View.undelay(a.key)} settled" else View.undelay(a.key))
 
 	## Run the task of await number `n` (in the order of `awaits`) with `aw`, for example
 	## `Await.scripted`, as a host runs a pending block's task: at once, with the key it

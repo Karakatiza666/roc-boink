@@ -455,6 +455,7 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     sched.busy_hosts = BUSY_HOSTS;
     roc.log_crash_itself = true;
     E.on_free = &onFree;
+    E.delay_timer = &delayTimer;
     vnow = 0;
     woke_epoch = E.epoch();
     // Tasks that init! started while nothing ran (recorded): owned by the root, or by
@@ -546,6 +547,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     sched.propagate_crash = true;
     roc.log_crash_itself = true;
     E.on_free = &onFree;
+    E.delay_timer = &delayTimer;
     woke_epoch = E.epoch();
     const hosted = @import("hosted.zig");
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
@@ -598,6 +600,7 @@ pub fn realTurn(max_ns: u64) void {
     if (sched.runnable() > 0 or sched.yielded() > 0) wait = 0 else {
         if (sched.nextDeadline()) |d| wait = @min(wait, d -| roc.sched.now());
         if (realEveryBound()) |b| wait = @min(wait, b);
+        if (nextDelay()) |d| wait = @min(wait, d -| sched.clock());
     }
     if (wait > 0) {
         const wms: i32 = @intCast(@min((wait + ms - 1) / ms, std.math.maxInt(i32)));
@@ -606,6 +609,7 @@ pub fn realTurn(max_ns: u64) void {
     drain();
     realStorage();
     realEvery();
+    fireDelays(sched.clock());
     _ = sched.turn();
     turn_no += 1;
     if (real.check_law) law();
@@ -632,7 +636,8 @@ pub fn waitBound() ?u64 {
     if (sched.runnable() > 0 or sched.yielded() > 0) return 0;
     if (real.queue.head.load(.acquire) != null) return 0;
     if (tree) |t| if (events_seen < t.task_events.items.len) return 0;
-    const timer: ?u64 = if (sched.nextDeadline()) |d| d -| roc.sched.now() else null;
+    const deadline: ?u64 = if (sched.nextDeadline()) |d| @min(d, nextDelay() orelse d) else nextDelay();
+    const timer: ?u64 = if (deadline) |d| d -| sched.clock() else null;
     const next_tick = realEveryBound();
     if (timer == null) return next_tick;
     if (next_tick == null) return timer;
@@ -1017,6 +1022,8 @@ pub fn deinit() void {
     if (mode == .real) deinitReal();
     roc.log_crash_itself = false;
     E.on_free = null;
+    E.delay_timer = null;
+    delays.clearAndFree(gpa);
     sched.deinit();
     for (snaps.items) |sn| {
         abi.roc_drop_model(sn.model);
@@ -1071,15 +1078,52 @@ fn advance(by: u64) void {
         // due at the same time, BOINK_SPECS 5).
         const d_timer = sched.nextDeadline();
         const d_every = nextEvery(vnow);
-        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64));
+        const d_delay = nextDelay();
+        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64));
         if (d > target) break;
         const before = vnow;
         vnow = @max(vnow, d);
         if (d_every == d) tickEvery(before, vnow, vnow / ms);
+        if (d_delay == d) fireDelays(vnow);
         settle();
     }
     vnow = target;
     settle();
+}
+
+// ---------------------------------------------------------------- delayed awaits (RT14)
+
+/// The timers of delayed awaits (`{#await}` `delay={ms}`, `E.delay_timer`): the pending block
+/// and its time on the scheduler's clock (ns). Before the scheduler runs, the clock is 0.
+const DelayTimer = struct { bh: u32, at: u64 };
+var delays: std.ArrayList(DelayTimer) = .empty;
+
+fn delayTimer(bh: u32, after_ms: u32) void {
+    const now: u64 = if (mode == .record) 0 else sched.clock();
+    delays.append(gpa, .{ .bh = bh, .at = now +| @as(u64, after_ms) * ms }) catch oom();
+}
+
+/// The time of the first delay timer, or null without one.
+fn nextDelay() ?u64 {
+    var best: ?u64 = null;
+    for (delays.items) |d| if (best == null or d.at < best.?) {
+        best = d.at;
+    };
+    return best;
+}
+
+/// Fire the delay timers due at clock time `now`, in time order (`E.delayFire`).
+fn fireDelays(now: u64) void {
+    while (true) {
+        var k: ?usize = null;
+        for (delays.items, 0..) |d, n| if (d.at <= now and (k == null or d.at < delays.items[k.?].at)) {
+            k = n;
+        };
+        const d = delays.orderedRemove(k orelse return);
+        if (!E.delayFire(d.bh)) continue;
+        note("delay: the await of block {d} changed", .{d.bh & E.Core.IDX_MASK});
+        law();
+    }
 }
 
 // ---------------------------------------------------------------- `every` subscriptions

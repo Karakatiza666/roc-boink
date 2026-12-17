@@ -128,6 +128,32 @@ View(s) := [
 				),
 		)
 
+	## `await` with a delay (`{#await}` `delay={ms}`, docs/TEMPLATES_DESIGN.md 4.3): in the first
+	## `ms(model)` milliseconds after a start the await shows what it showed before (nothing
+	## on its first mount, the previous part on a restart), and a settle in that time shows
+	## its part at once. Else the pending part shows at `ms` and stays at least `ms`. The
+	## delay is read at each start. A server render, and the render that starts the app,
+	## show the pending part at once. A host without the delayed await runs it as `await`.
+	await_delayed : (s -> U64), (s -> Str), (Str, Io({}) => Try(v, [Canceled, ..e])), View(s), (v -> View(s)), ([Canceled, ..e] -> View(s)) -> View(s)
+	await_delayed = |ms, key, task!, pending, then, catch|
+		View.await(|s| View.delay_key(ms(s), key(s)), |k, io| task!(View.undelay(k), io), pending, then, catch)
+
+	## The key text of a delayed await (RT14): byte 4, the delay in decimal, byte 4, the key
+	## (`compile.DELAY_MARK`). The engine reads the delay at a start and compares the key only.
+	delay_key : U64, Str -> Str
+	delay_key = |ms, key| "\u(4)${ms.to_str()}\u(4)${key}"
+
+	## The key of a key text, without the delay of `delay_key`.
+	undelay : Str -> Str
+	undelay = |k|
+		if (k.starts_with("\u(4)"))
+			match k.drop_prefix("\u(4)").split_first("\u(4)") {
+				Ok({ before: _, after }) => after
+				Err(_) => k
+			}
+		else
+			k
+
 	## The static render at an env, for a settled part (its render closure). `law`: an
 	## await part is printed between the bytes 2 and 3 (the law check masks it).
 	render_in : View(s), s, List(U64), Bool -> Str
@@ -1084,6 +1110,10 @@ escape_attr = |t| View.escape_text(t).replace_each("\"", "&quot;")
 
 is_void : Str -> Bool
 is_void = |tag| ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"].contains(tag)
+
+# RT14: the key text of a delayed await, and its key.
+expect View.undelay(View.delay_key(150, "k/1")) == "k/1"
+expect View.undelay("k") == "k"
 
 expect View.render(View.el("p", [Static("class", "a")], [View.text("x < y & \"z\"")]), {}) == "<p class=\"a\">x &lt; y &amp; \"z\"</p>"
 

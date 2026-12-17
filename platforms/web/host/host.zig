@@ -28,6 +28,10 @@ const SETS = @import("boink_options").sets;
 /// Dev mode level 2 (docs/TEMPLATES_DESIGN.md 12.1): only the dev host (root dev_host.zig, for
 /// `boink dev`, which exports `dev_specs`) has it.
 const DEV = @hasDecl(@import("boink_options"), "dev");
+/// The delayed await (`{#await}` `delay={ms}`, RT14): the check and dev hosts have it; a
+/// release host has it only in the flavor that asks for it, so an app with no delay pays no
+/// byte for it. On a host without it a delayed await works as one without delay.
+const DELAY_HOST = DEBUG or DEV or @hasDecl(@import("boink_options"), "lazy");
 
 comptime {
     _ = lib.exports;
@@ -282,6 +286,9 @@ const Web = struct {
     /// `bh` owns it, so a new key or a freed block cancels it and its `io.run!` children
     /// (`taskLive`). Not a child of a running task: a task write or a settle can mount an await.
     pub const startAwait = host_.startAwait;
+    /// The timers of the delayed await (RT14, `delayTimer`).
+    pub const delay_on = DELAY_HOST;
+    pub const delayTimer = host_.delayTimer;
     /// A handler's block owns the tasks it starts (5.1). A reply or a task write
     /// starts none, so their blocks do no harm here.
     pub inline fn onWriteFrom(bh: u32) void {
@@ -495,7 +502,8 @@ const E_WROTE: u32 = 18;
 /// `call`: the answer of a `Call` (status, number, text, bytes); `task_fn`: a
 /// direct-style task that did not run yet; `task`: the reply it gave (its end write);
 /// `deferred`: an `io.defer!` write, applied when its scope ends (R8).
-const ReplyKind = enum(u8) { time, call, task_fn, task, deferred };
+/// `delay`: the timer of a delayed await (RT14), whose reply is the engine's (`delayTimer`).
+const ReplyKind = enum(u8) { time, call, task_fn, task, deferred, delay };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
 /// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
@@ -1072,6 +1080,7 @@ fn bytesFrom(ptr: usize, len: usize) abi.RocListWith(u8, false) {
 
 /// A timer: the time in ms since the Unix epoch.
 export fn reply_time(id: u32, now: f64) u32 {
+    if (DELAY_HOST and id < REPLIES.items.len and REPLIES.items[id].kind == .delay) return delayReply(id);
     const r = takeReply(id, .time) orelse return 0;
     var arg = replyArg();
     arg.time = @intFromFloat(now);
@@ -1096,6 +1105,31 @@ export fn reply_call(id: u32, status: u32, lo: u32, hi: u32, tp: usize, tl: usiz
     arg.body = body;
     applyReply(r.f, &arg, r.deps);
     return 1;
+}
+
+/// The timer of a delayed await (RT14): a TIMER effect with no key, as `Host.timer!` writes
+/// it (runtime.js needs no code of its own), whose reply (kind `delay`) calls the engine, not Roc.
+fn delayTimer(bh: u32, ms: u32) void {
+    _ = eReply(E_TIMER, bh, DELAY_F, .delay);
+    eBytes("");
+    eU64(ms);
+}
+/// The function of a `delay` reply: never called and never dropped (JS drops only keyed timers).
+const DELAY_F: Callable = @ptrFromInt(8);
+
+/// Delayed await timer `id` is due: the engine shows the pending part, or ends its minimum.
+noinline fn delayReply(id: u32) u32 {
+    const r = REPLIES.items[id];
+    REPLIES.items[id].f = null;
+    FREE_REPLIES.append(gpa, id) catch trap();
+    if (DEBUG) {
+        E.DBG_EVENT = "delay";
+        updateStart();
+    }
+    const fired = E.delayFire(r.block);
+    STAT_OPS = ops.count();
+    if (DEBUG) updateEnd();
+    return @intFromBool(fired);
 }
 
 /// The argument of a reply: the model, the env, and empty payload fields.

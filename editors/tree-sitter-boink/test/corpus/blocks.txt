@@ -254,6 +254,28 @@ key, const, snippet, render, html
     (expression)))
 
 ============================================================
+await with delay=, before and after key=
+============================================================
+
+{#await |io| search!(q, io) delay={150}}{/await}
+{#await |io| search!(q, io) key={q} delay={wait_ms}}{/await}
+
+---
+
+(document
+  (await_start
+    (expression)
+    (expression))
+  (block_end
+    (block_name))
+  (await_start
+    (expression)
+    (expression)
+    (expression))
+  (block_end
+    (block_name)))
+
+============================================================
 await, then, catch, the short form, key=
 ============================================================
 
