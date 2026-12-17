@@ -265,7 +265,7 @@ pub fn Adapter(comptime R: type) type {
             /// The timer of a delayed await (RT14, `{#await}` `delay={ms}`): a TIMER record whose
             /// reply (kind `delay`) is the engine's `delayFire` for pending block `bh`.
             pub fn delayTimer(bh: u32, ms: u32) void {
-                const id = keep(.{ .block = bh, .f = null, .kind = .delay, .deps = 0 });
+                const id = keep(.{ .block = bh, .f = undefined, .kind = .delay, .deps = 0 });
                 _ = emit(TIMER, .{ id, ms, 0, 0 }, .{}, .{});
             }
 
