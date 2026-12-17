@@ -1,14 +1,15 @@
 <script lang="roc">
 import core.Ctx
+import core.Lazy
 
 # A lazy list on DVUI (docs/dvui/TEMPLATES.md, docs/TEMPLATES_DESIGN.md 5.13): `lazy` mounts only the
-# rows in view of the `scroll`. The host (cull.zig) owns
+# rows in view of the `scroll`, and `onrange` gets the places in view. The host (cull.zig) owns
 # the window: it walks the mounted rows, sizes the leading and the trailing space from the
 # length of the list and the mean row height, and asks the engine for the rows that come into
 # view. A scroll writes no model and calls no handler of a row.
 Row : { id : U64, name : Str, n : U64 }
 
-Model : { rows : List(Row) }
+Model : { rows : List(Row), shown : Lazy.Shown }
 
 count : U64
 count = 200
@@ -19,7 +20,7 @@ row_of = |i| { id: i, name: "row ${i.to_str()}", n: 0 }
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect() }
+init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) } }
 </script>
 
 <window title="Lazy ({rows.len()})" size="480 520">
@@ -28,8 +29,9 @@ init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect() }
 		<button id="jump" onclick={|_, ctx| ctx.scroll_to!("#list", Index(60), Start)}>Jump</button>
 		<button id="find" onclick={|_, ctx| ctx.scroll_to!("#list", Key("40"), Center)}>Find</button>
 		<button id="prepend" onclick|shape={|_| rows = rows.prepend(row_of(rows.len()))}>Prepend</button>
+		<label id="status">{shown.start} of {shown.len}</label>
 		<scroll id="list" axis="y" height="400">
-			{#each rows as row (row.id) lazy={{ initial: 30, overscan: 2 }}}
+			{#each rows as row (row.id) lazy={{ initial: 30, overscan: 2 }} onrange={|r| shown = r}}
 				<button class="row" onclick={|_| row.n = row.n + 1}>{row.name}: {row.n}</button>
 			{/each}
 		</scroll>

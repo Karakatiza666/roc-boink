@@ -260,6 +260,11 @@ pub const LABEL_TABLE: u32 = 2;
 pub const LABEL_SCOPE: u32 = 1;
 pub const LABEL_MARK: u8 = 1;
 
+/// An op that is a label scope: KEYED with `n` LABEL_SCOPE, or `n` 0 whose `a` starts with LABEL_MARK.
+pub fn isLabelScope(code: u8, n: u32, a: []const u8) bool {
+    return code == KEYED and (n == LABEL_SCOPE or (n == 0 and a.len > 0 and a[0] == LABEL_MARK));
+}
+
 /// Op KEYED with `n` 0 whose `a` starts with this byte: a write base (AW14 D2; `a` after the
 /// byte: its paths, split by a space). One child; no node and no slot. Under it the relative
 /// tokens of a handler's write labels (`click n`) join to the base, not to the label scope:
@@ -1878,7 +1883,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         key = &c.ops[p.*].a;
                         p.* += 1;
                         if (c.ops[p.* - 1].n == 2) {
-                            if (p.* >= c.ops.len or c.ops[p.*].code != SUB) return error.OutOfMemory;
+                            // The write labels of the handler are one label scope (`Lift.scope`) around its SUB.
+                            const at = p.* + @intFromBool(p.* < c.ops.len and isLabelScope(c.ops[p.*].code, c.ops[p.*].n, c.str(p.*, "a")));
+                            if (at >= c.ops.len or c.ops[at].code != SUB) return error.OutOfMemory;
                             try c.node(b, w, p);
                         }
                     }

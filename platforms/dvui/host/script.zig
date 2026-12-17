@@ -82,7 +82,7 @@
 //!     expect shown SEL true|false  the node was walked (drawn) in the last frame
 //!     expect culled SEL FIRST LAST the long list in scroll SEL walked items FIRST..LAST
 //!     expect walked_max SEL N      ... and at most N of them
-//!     expect range SEL START END LEN  a lazy each (WN6): the places in view of the scroll SEL
+//!     expect range SEL START END LEN  (END may be `*`) a lazy each (WN6): the places in view of the scroll SEL
 //!                                  (the last range event's values), of LEN places
 //!     expect offset SEL PX         the scroll offset
 //!     expect top_kept SEL          the marked first item is still at its marked place
@@ -2510,7 +2510,8 @@ pub const Dv = if (!use_dvui) struct {
                 const sc = scrollOf(r, h) orelse return true;
                 const l = listOf(r, sc) orelse return true;
                 var got: [3]u32 = undefined;
-                for (w[2..5], &got) |t, *g| g.* = std.fmt.parseInt(u32, t, 10) catch return usage(r, "expect range SEL START END LEN");
+                // END may be `*` (any: it depends on the layout).
+                for (w[2..5], &got, 0..) |t, *g, k| g.* = if (k == 1 and eq(u8, t, "*")) l.shown[1] else std.fmt.parseInt(u32, t, 10) catch return usage(r, "expect range SEL START END LEN");
                 if (!l.heard or l.shown[0] != got[0] or l.shown[1] != got[1] or l.shown[2] != got[2]) r.fail("places in view of {s}: expected {d} {d} of {d}, got {d} {d} of {d}", .{ w[1], got[0], got[1], got[2], l.shown[0], l.shown[1], l.shown[2] });
                 return true;
             }

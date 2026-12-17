@@ -83,6 +83,21 @@ const ROOT = [_]TOp{
     .{ .code = compile.TEXT_OF, .b = .{ .s = "/rows.n" }, .text = F_N },
 };
 
+/// ROOT with the write labels of the range handler as a label scope around its SUB (what boink
+/// writes for `onrange={|r| shown = r}`: `Lift.scope`): LAZY, carrier, KEYED, SUB, item.
+const ROOT_SCOPED = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.ON, .a = .{ .s = "rows =/rows" }, .act = F_ACT },
+    .{ .code = compile.ON, .a = .{ .s = "plain /rows" }, .act = F_ACT },
+    .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "=" } },
+    .{ .code = compile.LAZY, .b = .{ .s = "/rows /rows" }, .keys = F_KEYS, .text = F_HEAD },
+    .{ .code = compile.EL, .n = 2, .a = .{ .s = "3 1 6 0" } },
+    .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "/shown" } },
+    .{ .code = compile.SUB, .a = .{ .s = "range" }, .act = F_RANGE },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "li" } },
+    .{ .code = compile.TEXT_OF, .b = .{ .s = "/rows.n" }, .text = F_N },
+};
+
 /// <ul> {#each big} <li>{r}</li> {/each} {#each rows lazy} <li>{r}</li> {/each} </ul>: the dev warning.
 const BIG_ROOT = [_]TOp{
     .{ .code = compile.EL, .n = 2, .a = .{ .s = "ul" } },
@@ -576,6 +591,24 @@ test "lazy slot: the pin keeps the focused row mounted out of the places while i
     try tt.expectEqual(@as(?u32, 7), F.E.lazyFind(F.E.handleOf(0), 0, "h"));
     try tt.expectEqual(@as(?u32, null), F.E.lazyFind(F.E.handleOf(0), 0, "z"));
     try tt.expectEqual(@as(u32, 2), F.CALLS[F_KEYS]);
+    try F.stop();
+}
+
+test "lazy slot: the range handler's write labels are a label scope between the carrier and its SUB: it compiles, and the range handler fires" {
+    const F = Fake(true, 6);
+    var b: [64]u8 = undefined;
+    F.set("abcdefghij");
+    try F.start(&ROOT_SCOPED);
+    try tt.expectEqualStrings("abc", F.shown(&b, 0));
+    // The record names the subscription (0), found after the scope.
+    try tt.expectEqual(@as(u32, 0), F.REC.?.range);
+    // The handler runs: one call of the range act.
+    F.CALLS = @splat(0);
+    F.E.runActs(0, F.REC.?.range, .{}, true);
+    try tt.expectEqual(@as(u32, 1), F.CALLS[F_RANGE]);
+    _ = F.range(0, 2, 5, 2);
+    try tt.expectEqualStrings("cde", F.shown(&b, 0));
+    try tt.expectEqualStrings("", F.law());
     try F.stop();
 }
 

@@ -3257,9 +3257,15 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// The subscription of the range handler of lazy slot `sl` in template `ti`: the SUB op
-        /// right after its carrier (whose `a` is `sl.key`), or NONE.
+        /// right after its carrier (whose `a` is `sl.key`), or after the label scope that holds the
+        /// handler's write labels (the op right after the carrier, `compile.isLabelScope`), or NONE.
         fn rangeSub(ti: u32, sl: *const Slot) u32 {
-            const at = @intFromPtr(@as(*const H.Op, @alignCast(@fieldParentPtr("a", sl.key)))) + @sizeOf(H.Op);
+            const carrier: *const H.Op = @alignCast(@fieldParentPtr("a", sl.key));
+            if (carrier.n != 2) return NONE;
+            const next: *const H.Op = @ptrFromInt(@intFromPtr(carrier) + @sizeOf(H.Op));
+            const scoped = compile.isLabelScope(next.code, next.n, slice(&next.a));
+            const skip: usize = if (scoped) @sizeOf(H.Op) else 0;
+            const at = @intFromPtr(next) + skip;
             for (tmpl(ti).subs, 0..) |*sb, k| {
                 if (@intFromPtr(@as(*const H.Op, @alignCast(@fieldParentPtr("a", sb.kind)))) == at) return @intCast(k);
             }
