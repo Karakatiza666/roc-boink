@@ -3,6 +3,7 @@
 // children, as the engine inserts, removes and moves them.
 
 import AppKit
+import BoinkEngine
 
 /// The table keeps its own row model (`rows`) in step with the node tree:
 /// each child insert, remove or move the engine commands is one
