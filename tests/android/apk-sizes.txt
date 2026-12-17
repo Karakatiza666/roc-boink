@@ -4,8 +4,11 @@
 # The debug APK is mostly the Compose dex (no R8 in a debug build); the release APK has R8 shrinking and no Probe
 # (release-apk: debug-signed for the checks; dex 1872480 B of 18.4 MB in the debug APK, resources.arsc 89688 B of 468372 B).
 # A9: apk +32 B (Probe.kt, the safe drawing insets of Views.kt, adjustResize).
+# WN8 re-measure (counter_tpl, Roc nightly-2026-12-16-0107675, Zig 0.17.0, NDK 27.2.12479018, Pixel 8 Pro host check): the Roc nightly bump alone
+#   gave so-arm64-v8a 999136, so-x86_64 1130232, apk 28771828, release-apk 4194413 at 02dd9d45; the lazy list (4 JNI natives, LazyRows) adds
+#   so +5216 / +4976 B, apk +70512 B, release-apk +37744 B. The limits are the measured sizes.
 # Notices: assets/licenses/ (bionic BSD-2-Clause, Apache-2.0) added: apk +5658 B, release-apk +5170 B.
-so-arm64-v8a 975800
-so-x86_64 1106608
-apk 28731820
-release-apk 4154405
+so-arm64-v8a 1004352
+so-x86_64 1135208
+apk 28842340
+release-apk 4232157
