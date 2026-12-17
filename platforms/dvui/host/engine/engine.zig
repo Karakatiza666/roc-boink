@@ -238,6 +238,12 @@ pub fn Engine(comptime Sink: type) type {
                 if (on_free) |f| f(handleOf(i));
             }
             pub fn onWriteFrom(_: u32) void {}
+            /// WN6: the LAZY record of a lazy each (the places the engine mounts, its length);
+            /// the host's walk sizes the rest of the list from it (`cull.zig`). Having this hook
+            /// is what makes the engine know op LAZY.
+            pub fn lazy(r: *const Core.LazyOp) void {
+                SINK.lazy(r.*);
+            }
             /// The start of an await's task (docs/BOINK_TASK_WRITES.md 4.3, AW2): while it
             /// runs, `ACT` is the pending block `bh` (index NONE), so `Host.start!` makes that
             /// block the task's owner (a freed block cancels it, R6); the engine sets
@@ -533,14 +539,93 @@ pub fn Engine(comptime Sink: type) type {
 
         /// The static render of the current model for the render law (`View.render_in` in
         /// law mode), with each settled await part replaced by the render of its op 0
-        /// (`Core.lawPage`). The caller frees it with `gpa`.
+        /// (`Core.lawPage`) and the rows of each lazy each cut to the places the engine mounts
+        /// (`View.ranged`). The caller frees it with `gpa`.
         pub fn render() []u8 {
             abi.increfBox(Core.MODEL, 1);
             const s = abi.roc_render(Core.MODEL);
             defer s.decref(&roc.host);
             var page: std.ArrayList(u8) = .empty;
             Core.lawPage(s.asSlice(), &page);
-            return page.toOwnedSlice(gpa) catch oom();
+            var rows: std.ArrayList([3]u64) = .empty;
+            defer rows.deinit(gpa);
+            if (Core.BLOCKS.items.len > 0 and blk(0).live) lazyRows(0, &rows);
+            return ranged(&page, rows.items);
+        }
+
+        /// The places of each lazy each under live block `i` in document order (`View.Rows`:
+        /// start, end, pinned place + 1 or 0). A lazy each comes before the lazy eaches in its rows.
+        fn lazyRows(i: u32, out: *std.ArrayList([3]u64)) void {
+            for (blk(i).slots, Core.tmpl(blk(i).tmpl).slots) |*st, *sl| {
+                if (sl.kind == compile.SLOT_LAZY) {
+                    if (st.lazy) |lz| out.append(gpa, .{ lz.at, lz.to, if (lz.pin == NONE) 0 else @as(u64, lz.pin) + 1 }) catch oom();
+                }
+                for (st.kids.items) |kid| lazyRows(kid, out);
+            }
+        }
+
+        /// `View.ranged` (packages/core/View.roc): a page in law mode has each lazy each between
+        /// the bytes 0x16 and 0x18 and each of its rows after a byte 0x17; keep the rows at the
+        /// places of the next range (one range for each lazy each, in document order; a lazy each
+        /// in a row that is cut has none) and drop the marks. Consumes `page`.
+        fn ranged(page: *std.ArrayList(u8), rows: []const [3]u64) []u8 {
+            defer page.deinit(gpa);
+            if (std.mem.indexOfScalar(u8, page.items, 0x16) == null) return page.toOwnedSlice(gpa) catch oom();
+            const Frame = struct { r: [3]u64, at: u64, keep: bool };
+            var open: std.ArrayList(Frame) = .empty;
+            defer open.deinit(gpa);
+            var out: std.ArrayList(u8) = .empty;
+            var k: usize = 0;
+            for (page.items) |b| {
+                if (b == 0x16) {
+                    var all = true;
+                    for (open.items) |f| all = all and f.keep;
+                    var r: [3]u64 = .{ 0, 0, 0 };
+                    if (all) {
+                        if (k < rows.len) r = rows[k];
+                        k += 1;
+                    }
+                    open.append(gpa, .{ .r = r, .at = 0, .keep = false }) catch oom();
+                } else if (b == 0x17) {
+                    if (open.items.len > 0) {
+                        const f = &open.items[open.items.len - 1];
+                        f.keep = (f.at >= f.r[0] and f.at < f.r[1]) or f.at + 1 == f.r[2];
+                        f.at += 1;
+                    }
+                } else if (b == 0x18) {
+                    if (open.items.len > 0) _ = open.pop();
+                } else {
+                    var all = true;
+                    for (open.items) |f| all = all and f.keep;
+                    if (all) out.append(gpa, b) catch oom();
+                }
+            }
+            return out.toOwnedSlice(gpa) catch oom();
+        }
+
+        // -------------------------------------------------------------------
+        // Lazy eaches (WN6; docs/dvui/TEMPLATES.md): the host's range, pin and find.
+        // -------------------------------------------------------------------
+
+        /// The host's range of lazy slot `si` of block handle `bh`: places `[start, end)`, `view`
+        /// the place of the first row in view. A window move: no Roc update, no model write.
+        pub fn lazyRange(bh: u32, si: u32, from: u32, to: u32, view: u32) void {
+            Core.DBG_EVENT = "lazy range";
+            Core.lazyRange(bh, si, from, to, view);
+            flushReport();
+        }
+
+        /// The row of lazy slot `si` of block `bh` that holds the focus (`row` a block handle in
+        /// it, or NONE): it stays mounted out of the places.
+        pub fn lazyPin(bh: u32, si: u32, row: u32) void {
+            Core.DBG_EVENT = "lazy pin";
+            Core.lazyPin(bh, si, row);
+            flushReport();
+        }
+
+        /// The place of the row with key `key` in lazy slot `si` of block `bh`, or null.
+        pub fn lazyFind(bh: u32, si: u32, key: []const u8) ?u32 {
+            return Core.lazyFind(bh, si, key);
         }
 
         /// The end of an await's task (`Host.settle!`, on the main stack): the table of the

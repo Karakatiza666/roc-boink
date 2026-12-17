@@ -1,0 +1,47 @@
+# A lazy list template (examples/dvui_tpl/lazy/Rows.boink): `lazy` on DVUI. The engine mounts
+# only the rows in view of the `scroll` (docs/dvui/TEMPLATES.md). The headless host has no
+# layout, so it keeps the first `initial` rows (30). Lines with `dvui` run only in the DVUI
+# walk, which has the layout, and lines with `headless` only on the headless host:
+# `zig build dvui-tpl` runs this script on the headless host; `zig build dvui-test-walk -Ddvui`
+# runs it on the walk host (`-Ddvui-only=tpl-lazy` for this app only), at --opt speed and dev,
+# with the Taffy layout and with BOINK_LAYOUT=dvui.
+headless expect count button.row 30
+headless expect text button.row "row 29: 0" @29
+expect text button.row "row 0: 0" @0
+expect attr window title "Lazy (200)"
+# The walk has the viewport (400 px of rows of about 28 px): the engine mounts the rows in view and
+# 2 more on each side, not 200. Every mounted row is walked.
+dvui expect walked_max #list 24
+# A scroll is host state: the host asks the engine for the rows that come into view (the keys and
+# the header, the new rows' holes), writes no model and calls no handler. About rows 83 to 101 are
+# mounted (the range depends on the layout).
+dvui scroll #list 2400
+dvui expect walked_max #list 24
+# An item write: the item's `{row.n}` and the title hole (it reads `rows`); no keys hole, no other
+# item, and not `{row.name}`: it has its own scope `/rows.name` (SC1).
+headless click text "row 20: 0"
+dvui click text "row 90: 0"
+expect calls 3
+# An append (`onclick|shape`: the items keep their values): the title hole, the keys hole and the
+# header hole; row 200 is out of the places, so it has no holes.
+click #add
+expect calls 3
+# `ctx.scroll_to!`: an index puts its row at the top, a key puts its row in the middle. The host
+# sets the offset from the mean row height, then from the sizes of the rows it measured.
+dvui click #jump
+dvui click text "row 60: 0"
+dvui click #find
+dvui click text "row 40: 0"
+dvui expect walked_max #list 24
+# Scroll anchoring: a row put above the rows in view moves the places of the rows below it by one,
+# and the first row in view stays where it was on the screen.
+dvui scroll #list 2400
+dvui mark_top #list
+click #prepend
+dvui expect top_kept #list
+headless expect text button.row "row 201: 0" @0
+dvui expect walked_max #list 24
+dvui scroll #list 0
+dvui expect walked_max #list 24
+expect text button.row "row 201: 0" @0
+expect law

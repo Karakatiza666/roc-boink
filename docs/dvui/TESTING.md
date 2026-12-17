@@ -347,7 +347,7 @@ the same result with the two layouts. `-Ddvui-only=NAME` runs one app.
 | Apps | Built with | Script | Runner |
 |---|---|---|---|
 | the `.roc` apps of examples/dvui and tests/dvui/apps | `roc build` | tests/dvui/scripts/NAME.txt | `--script` |
-| `tpl-window`, `tpl-fade` (examples/dvui_tpl/window and fade) | `boink build` | the app's own script (`window.txt`, `fade.txt`) | `--boink-test`: the `dvui` lines run |
+| `tpl-lazy`, `tpl-fade` (examples/dvui_tpl/lazy and fade) | `boink build` | the app's own script (`lazy.txt`, `fade.txt`) | `--boink-test`: the `dvui` lines run |
 
 `zig build dvui-tpl` runs all the examples/dvui_tpl apps on the headless host, which skips the
 `dvui` lines. Thus the cull lines of `window.txt` (`dvui expect culled`, `walked_max`, `shown`,

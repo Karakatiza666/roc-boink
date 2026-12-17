@@ -234,6 +234,13 @@ ctx_for = |block| {
 				_ = Host.call!(85, 2, "", [])
 				{}
 			}
+			# `ctx.scroll_to!` (WN6): the selector and the target ("k <key> <align>" or
+			# "i <index> <align>"); the walk of the lazy each takes it at its next frame
+			# (call kind 86).
+			3 => {
+				_ = Host.call!(86, 0, a, b.to_utf8())
+				{}
+			}
 			# Navigation, ports and modals have no desktop meaning.
 			_ => {}
 		},

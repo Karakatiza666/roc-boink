@@ -82,6 +82,8 @@
 //!     expect shown SEL true|false  the node was walked (drawn) in the last frame
 //!     expect culled SEL FIRST LAST the long list in scroll SEL walked items FIRST..LAST
 //!     expect walked_max SEL N      ... and at most N of them
+//!     expect range SEL START END LEN  a lazy each (WN6): the places in view of the scroll SEL
+//!                                  (the last range event's values), of LEN places
 //!     expect offset SEL PX         the scroll offset
 //!     expect top_kept SEL          the marked first item is still at its marked place
 //!     expect offset_kept SEL       the offset is the one at `mark_top`
@@ -117,6 +119,8 @@
 //!                                  layout runs, nodes laid out, measures, restyles (counts, not time)
 //!     dvui STEP                    (E8e) STEP runs in the DVUI walk only; headless it is skipped (a
 //!                                  FLIP play needs the places of the layout, which headless has not)
+//!     headless STEP                (WN6) STEP runs on the headless host only (a lazy each mounts its first
+//!                                  `initial` rows there; the walk has the viewport and mounts the rows in view)
 //!
 //! Added for the app-facing runner (`--boink-test`, docs/dvui/TESTING.md, improve-C T1):
 //!
@@ -431,7 +435,7 @@ pub const Run = struct {
         // `dvui STEP`: the step runs in the DVUI walk only (a fact of the layout, which the
         // headless host does not have).
         var line: []const []const u8 = t.items[0..t.n];
-        if (line.len > 1 and eq(u8, line[0], "dvui")) line = line[1..];
+        if (line.len > 1 and (eq(u8, line[0], "dvui") or eq(u8, line[0], "headless"))) line = line[1..];
         const w = checks.rewriteText(line, &sel_buf, &ww);
         const cmd = w[0];
         for ([_][]const u8{ "screenshot", "idle", "close", "focus" }) |win| if (eq(u8, cmd, win))
@@ -861,7 +865,7 @@ pub fn run(path: []const u8) u8 {
             break;
         }
         if (t.n == 0) continue;
-        if (!use_dvui and t.n > 1 and std.mem.eql(u8, t.items[0], "dvui")) {
+        if (t.n > 1 and ((!use_dvui and std.mem.eql(u8, t.items[0], "dvui")) or (use_dvui and std.mem.eql(u8, t.items[0], "headless")))) {
             print("skip {d}: {s}\n", .{ n, r.text });
             continue;
         }
@@ -2499,6 +2503,15 @@ pub const Dv = if (!use_dvui) struct {
                 const h = r.pick(w[1], nth) orelse return true;
                 const got = walker.seen.contains(h);
                 if (got != eq(u8, w[2], "true")) r.fail("{s} shown: expected {s}, got {}", .{ w[1], w[2], got });
+                return true;
+            }
+            if (eq(u8, what, "range") and w.len == 5) {
+                const h = r.pick(w[1], nth) orelse return true;
+                const sc = scrollOf(r, h) orelse return true;
+                const l = listOf(r, sc) orelse return true;
+                var got: [3]u32 = undefined;
+                for (w[2..5], &got) |t, *g| g.* = std.fmt.parseInt(u32, t, 10) catch return usage(r, "expect range SEL START END LEN");
+                if (!l.heard or l.shown[0] != got[0] or l.shown[1] != got[1] or l.shown[2] != got[2]) r.fail("places in view of {s}: expected {d} {d} of {d}, got {d} {d} of {d}", .{ w[1], got[0], got[1], got[2], l.shown[0], l.shown[1], l.shown[2] });
                 return true;
             }
             if ((eq(u8, what, "culled") and w.len == 4) or (eq(u8, what, "walked_max") and w.len == 3) or (eq(u8, what, "offset") and w.len == 3) or (eq(u8, what, "top_kept") and w.len == 2) or (eq(u8, what, "offset_kept") and w.len == 2)) {

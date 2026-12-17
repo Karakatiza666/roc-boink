@@ -306,12 +306,26 @@ fn oom() noreturn {
     @panic("walk: out of memory");
 }
 
+/// WN6, a lazy each (`cull.zig`): what the walk asks of the engine, run after the walk
+/// (`Walker.dispatchQueued`). A range: slot `slot` of block handle `block` mounts places
+/// `[start, end)`, `view` the place of the first row in view. A pin: the row of block `row`
+/// (NONE: no row) holds the focus. A fire: the range handler `index` of block `block` hears `data`.
+/// A find: the place of `key` in the slot, for the goal of a `scroll_to!` on list node `list`.
+pub const LazyMove = struct { block: u32, slot: u32, start: u32, end: u32, view: u32 };
+pub const LazyPin = struct { block: u32, slot: u32, row: u32 };
+pub const LazyFire = struct { block: u32, index: u32, data: []u8 };
+pub const LazyFind = struct { list: u32, block: u32, slot: u32, key: []u8, how: u2 };
+
 pub const Walker = struct {
     gpa: std.mem.Allocator,
     tree: *Tree,
     arena: std.heap.ArenaAllocator,
     queue: std.ArrayList(Record) = .empty,
     synthetic: std.ArrayList(Synthetic) = .empty,
+    lazy_moves: std.ArrayList(LazyMove) = .empty,
+    lazy_pins: std.ArrayList(LazyPin) = .empty,
+    lazy_fires: std.ArrayList(LazyFire) = .empty,
+    lazy_finds: std.ArrayList(LazyFind) = .empty,
     stats: Stats = .{},
     /// One line per record run (or dropped, with a ` (dropped)` suffix) since `clearLog`.
     log: std.ArrayList(u8) = .empty,
@@ -377,6 +391,12 @@ pub const Walker = struct {
         w.queue.deinit(w.gpa);
         for (w.synthetic.items) |s| w.gpa.free(s.data);
         w.synthetic.deinit(w.gpa);
+        w.lazy_moves.deinit(w.gpa);
+        w.lazy_pins.deinit(w.gpa);
+        for (w.lazy_fires.items) |f| w.gpa.free(f.data);
+        w.lazy_fires.deinit(w.gpa);
+        for (w.lazy_finds.items) |f| w.gpa.free(f.key);
+        w.lazy_finds.deinit(w.gpa);
         for (w.pending_subs.items) |r| {
             w.gpa.free(r.data);
             w.gpa.free(r.line);
@@ -1386,7 +1406,49 @@ pub const Walker = struct {
             }
         }
         w.queue.clearRetainingCapacity();
-        return ran;
+        return ran + w.dispatchLazy(E);
+    }
+
+    /// WN6: what the walk asked of the lazy eaches (`cull.zig`): the finds of `scroll_to!`
+    /// (a goal), the pins, the range moves, then the range events. Each is a call of the engine
+    /// with no model write (the events' handlers write). Returns how many ran.
+    fn dispatchLazy(w: *Walker, comptime E: type) usize {
+        var n: usize = 0;
+        for (w.lazy_finds.items) |f| {
+            defer w.gpa.free(f.key);
+            E.Core.STAT_CALLS = 0;
+            const p = E.lazyFind(f.block, f.slot, f.key) orelse continue;
+            w.calls += E.Core.STAT_CALLS;
+            cull.setGoal(w, f.list, p, @fromBackingInt(@intCast(f.how)));
+            n += 1;
+        }
+        w.lazy_finds.clearRetainingCapacity();
+        for (w.lazy_pins.items) |m| {
+            E.Core.STAT_CALLS = 0;
+            E.lazyPin(m.block, m.slot, m.row);
+            w.calls += E.Core.STAT_CALLS;
+            n += 1;
+        }
+        w.lazy_pins.clearRetainingCapacity();
+        for (w.lazy_moves.items) |m| {
+            E.Core.STAT_CALLS = 0;
+            E.lazyRange(m.block, m.slot, m.start, m.end, m.view);
+            w.calls += E.Core.STAT_CALLS;
+            n += 1;
+        }
+        w.lazy_moves.clearRetainingCapacity();
+        // The handlers of the range events may write the model, which refreshes the lists.
+        for (w.lazy_fires.items) |f| {
+            defer w.gpa.free(f.data);
+            E.Core.STAT_CALLS = 0;
+            if (E.fire(f.block, f.index, f.data)) {
+                w.calls += E.Core.STAT_CALLS;
+                w.stats.dispatched += 1;
+                n += 1;
+            }
+        }
+        w.lazy_fires.clearRetainingCapacity();
+        return n;
     }
 };
 

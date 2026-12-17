@@ -1739,6 +1739,12 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         pointerEffect(num, a.text());
         return answer(200, 0, "", "");
     }
+    // WN6: `Ctx.scroll_to!` (say kind 3): `text` the selector, `body` "k <key> <align>" or
+    // "i <index> <align>"; the walk takes it at its next frame (`cull.zig`). Any mode.
+    if (kind == 86) {
+        scrollToCall(a.text(), a.body());
+        return answer(200, 0, "", "");
+    }
     // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): DVUI has no HTTP transfers
     // yet (0.0.5), so each answers a network error that says so (any mode, on or off a task).
     if (kind >= 105 and kind <= 109) return answer(3, 0, transfers_unsupported, "");
@@ -2584,6 +2590,27 @@ pub fn takePointerEffects() PointerEffects {
     const fx = pointer_effects;
     pointer_effects = .{};
     return fx;
+}
+
+/// WN6: a `scroll_to!` of a handler: the selector and the target, as the platform gave them.
+pub const ScrollTo = struct { sel: []u8, spec: []u8 };
+var scroll_tos: std.ArrayList(ScrollTo) = .empty;
+const SCROLL_TOS_MAX = 16;
+
+fn scrollToCall(sel: []const u8, spec: []const u8) void {
+    // A host with no walk takes none: the oldest call goes first.
+    if (scroll_tos.items.len == SCROLL_TOS_MAX) freeScrollTo(scroll_tos.orderedRemove(0));
+    scroll_tos.append(gpa, .{ .sel = gpa.dupe(u8, sel) catch oom(), .spec = gpa.dupe(u8, spec) catch oom() }) catch oom();
+}
+
+/// The oldest `scroll_to!` not taken yet (the caller frees it with `freeScrollTo`).
+pub fn takeScrollTo() ?ScrollTo {
+    return if (scroll_tos.items.len == 0) null else scroll_tos.orderedRemove(0);
+}
+
+pub fn freeScrollTo(r: ScrollTo) void {
+    gpa.free(r.sel);
+    gpa.free(r.spec);
 }
 
 fn pointerEffect(num: u64, text: []const u8) void {

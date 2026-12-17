@@ -172,17 +172,18 @@ fn drawnCount(t: *Tree, h: u32, limit: usize) usize {
     return k;
 }
 
-/// The list `cull.zig` culls (`cull.findList`): a scroll with many children, or the only
-/// drawn column or row of a scroll with many children.
+/// The list `cull.zig` culls (`cull.findList`): a scroll with a lazy each or with many
+/// children, or the only drawn column or row of a scroll that has one (WN6: a lazy each
+/// is a list whatever its length).
 pub fn isCulledList(t: *Tree, h: u32) bool {
     const n = t.node(h);
-    if (n.kind == .scroll) return drawnCount(t, h, LIST_MIN) >= LIST_MIN;
+    if (n.kind == .scroll) return t.lazyOf(h) != null or drawnCount(t, h, LIST_MIN) >= LIST_MIN;
     if (n.kind != .column and n.kind != .row) return false;
     const p = n.parent;
     if (p == NONE or t.node(p).kind != .scroll) return false;
-    if (drawnCount(t, p, LIST_MIN) >= LIST_MIN) return false;
+    if (t.lazyOf(p) != null or drawnCount(t, p, LIST_MIN) >= LIST_MIN) return false;
     if (drawnCount(t, p, 2) != 1) return false;
-    return drawnCount(t, h, LIST_MIN) >= LIST_MIN;
+    return t.lazyOf(h) != null or drawnCount(t, h, LIST_MIN) >= LIST_MIN;
 }
 
 pub fn roleOf(t: *Tree, h: u32) Role {
@@ -762,7 +763,7 @@ pub const Layout = struct {
         // ---- CSS-only box properties
         if (comp) {
             const ms = [_]struct { Prop, *Length }{
-                .{ .margin_left, &st.margin.left },  .{ .margin_top, &st.margin.top },
+                .{ .margin_left, &st.margin.left },   .{ .margin_top, &st.margin.top },
                 .{ .margin_right, &st.margin.right }, .{ .margin_bottom, &st.margin.bottom },
             };
             for (ms) |x| if (win(n, x[0])) |v| if (lenOf(v)) |len| {
@@ -773,7 +774,7 @@ pub const Layout = struct {
                 st.position = if (eq(u8, v.kw, "absolute") or eq(u8, v.kw, "fixed")) .absolute else if (eq(u8, v.kw, "relative") or eq(u8, v.kw, "sticky")) .relative else .static;
             };
             const ins = [_]struct { Prop, *Length }{
-                .{ .left, &st.inset.left },  .{ .top, &st.inset.top },
+                .{ .left, &st.inset.left },   .{ .top, &st.inset.top },
                 .{ .right, &st.inset.right }, .{ .bottom, &st.inset.bottom },
             };
             for (ins) |x| if (win(n, x[0])) |v| if (lenOf(v)) |len| {

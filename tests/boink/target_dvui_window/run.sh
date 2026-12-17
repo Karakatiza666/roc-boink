@@ -9,7 +9,7 @@
 #   3. `boink check` of a copy of the case (at the same depth) finds no errors;
 #   4. `roc test` of app.roc over this output (roc test exits 0 when an expect fails: read
 #      its summary).
-# The DVUI run is examples/dvui_tpl/window (zig build dvui-tpl).
+# The DVUI host runs the lazy list instead (examples/dvui_tpl/lazy, zig build dvui-tpl).
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3

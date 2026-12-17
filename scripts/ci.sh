@@ -233,7 +233,7 @@
 #                      to 20 and the seed-0 task trace against NAME.trace, with a trace mutant
 #                      and a seed mutant
 #   dvui-hello         zig build dvui-hello -Ddvui
-#   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui_tpl window and fade
+#   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui_tpl lazy and fade
 #                      templates, with their `dvui` lines)
 #   spec-dvui-walk     zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
 #                      driver on DVUI's testing backend, runner dvui-walk; docs/BOINK_SPECS.md

@@ -5,6 +5,7 @@ import core.Lens
 import core.Ctx
 import core.Io
 import core.Input
+import core.Lazy
 import Prop
 import Color
 import Style
@@ -1393,6 +1394,20 @@ Dvui :: [].{
 	## round-trips.
 	each : Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	each = |lens, key, item| Lift.each_eq_computed(lens, key, item)
+
+	## A lazy keyed list (`{#each xs as x (x.id) lazy}`; docs/dvui/TEMPLATES.md): the engine
+	## mounts only the rows in view of the scroll that holds it (`Dvui.scroll`, or the
+	## `column` or `row` that is the scroll's only child) and the rows `overscan` places past
+	## its edges. The host sizes the rest from the mean row height, and keeps the first row in
+	## view in its place when rows come or go above it. `Lazy.{}` has the defaults. Item
+	## writes and `Ctx.edit!` reports are as for `Lift.each` (a stored list: the model's
+	## list is the list this shows); `on_range` of the options gets the rows in view.
+	each_lazy : Lens(s, List(a)), (a -> Str), Lazy(s), View(a) -> View(s)
+	each_lazy = |lens, key, opts, item| Lift.each_lazy(lens, key, opts, item)
+
+	## `each_lazy` over the items that `keep` keeps (`{#each xs.keep_if(f) as x (x.id) lazy}`).
+	each_lazy_kept : Lens(s, List(a)), (a -> Bool), (a -> Str), Lazy(s), View(a) -> View(s)
+	each_lazy_kept = |lens, keep, key, opts, item| Lift.each_lazy_kept(lens, keep, key, opts, item)
 
 	## The same as `each` (`Lift.each_eq_computed`): the name `Html` and `Lift`
 	## use for a list that the lens computes, such as `Lens.filtered`.

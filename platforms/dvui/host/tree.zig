@@ -284,6 +284,13 @@ pub const TaskEvent = struct {
 };
 
 const SubRec = struct { node: u32, task: bool, arg: []const u8 };
+
+/// The LAZY record of a lazy each (WN6, the engine's `LazyOp`), kept for the anchor node of
+/// its slot: `gen` the anchor's generation then, `block` and `slot` name the slot for
+/// `lazyRange`, `lazyPin` and `lazyFind`. `start` and `end` (clamped to `len`) are the places
+/// the engine mounts; `pin` the pinned place (`NONE`: none); `range` the subscription of the
+/// range handler (`NONE`: none).
+pub const LazyRec = struct { gen: u32, block: u32, slot: u32, len: u32, start: u32, end: u32, pin: u32, range: u32, initial: u32, overscan: u32, stripe: u32 };
 const TitleRec = struct { key: u64, text: []u8, alive: bool = true };
 
 pub const Tree = struct {
@@ -291,6 +298,10 @@ pub const Tree = struct {
     nodes: std.ArrayList(Node) = .empty,
     tmpls: std.ArrayList(?Tmpl) = .empty,
     subs: std.AutoHashMapUnmanaged(u64, SubRec) = .empty,
+    /// WN6: the record of each lazy each, by the handle of its anchor node, and the anchor of
+    /// the lazy each in each parent (`lazyOf`).
+    lazies: std.AutoHashMapUnmanaged(u32, LazyRec) = .empty,
+    lazy_at: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     /// RT10: the mounted `<boink:title>` subscriptions in SUB order (key, text, owned); the last one
     /// is the main window's title.
     titles: std.ArrayList(TitleRec) = .empty,
@@ -338,6 +349,8 @@ pub const Tree = struct {
         };
         t.tmpls.deinit(gpa);
         t.subs.deinit(gpa);
+        t.lazies.deinit(gpa);
+        t.lazy_at.deinit(gpa);
         for (t.titles.items) |x| gpa.free(x.text);
         t.titles.deinit(gpa);
         t.task_events.deinit(gpa);
@@ -610,6 +623,39 @@ pub const Tree = struct {
                 t.title_gone = null;
             } else t.titles.append(t.gpa, rec) catch oom();
         }
+    }
+
+    /// The LAZY record of a lazy each (WN6): after each refresh of its slot. The engine mounts
+    /// the rows first, so the anchor is live here.
+    pub fn lazy(t: *Tree, r: anytype) void {
+        t.ops += 1;
+        t.lazy_at.put(t.gpa, t.node(r.anchor).parent, r.anchor) catch oom();
+        t.lazies.put(t.gpa, r.anchor, .{
+            .gen = t.node(r.anchor).gen,
+            .block = r.block,
+            .slot = r.slot,
+            .len = r.len,
+            .start = r.start,
+            .end = r.end,
+            .pin = r.pin,
+            .range = r.range,
+            .initial = r.initial,
+            .overscan = r.overscan,
+            .stripe = r.stripe,
+        }) catch oom();
+        t.dirty = true;
+    }
+
+    /// The record of the lazy each in the children of `h` (a scroll, a column or a row), or
+    /// null. Its anchor is a child of `h`, after the rows.
+    pub fn lazyOf(t: *Tree, h: u32) ?*LazyRec {
+        if (t.lazies.count() == 0) return null;
+        const a = t.lazy_at.get(h) orelse return null;
+        if (a >= t.nodes.items.len) return null;
+        const n = t.node(a);
+        if (!n.live or n.parent != h) return null;
+        const r = t.lazies.getPtr(a) orelse return null;
+        return if (r.gen == n.gen) r else null;
     }
 
     /// The text of the last mounted `<boink:title>` (RT10); null with none: the window keeps its own title.
