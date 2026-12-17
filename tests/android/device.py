@@ -495,7 +495,19 @@ class Run:
         for word, turn in (("eggs", 5), ("bread", 7)):
             self.d.text(word)
             self.d.tap("Add", root=root)
-            self.d.wait_state(strip(c[turn], "turn"), drop=("turn",))
+            if turn == 7:
+                # The third row is past `initial: 2`: the corpus state (turn 7) is the engine before the host asks for a
+                # range, and a device whose viewport shows 3 rows realizes the third at once (lazy realized end 3, a
+                # row's listeners, the row in the tree). Compare what the range does not touch, then the lazy record
+                # (all of it but the realized end, which is 2 or 3).
+                skip = ("turn", "lazy", "tree", "listeners")
+                self.d.wait_state(strip(c[turn], *skip), drop=skip)
+                s = self.d.wait_texts(lambda t: "3 left" in "".join(t), "3 rows")
+                lz, want = s["lazy"][0], c[turn]["lazy"][0]
+                if lz[:4] != want[:4] or lz[4] not in (2, 3) or lz[5:] != want[5:]:
+                    raise Fail(f"lazy record {lz} differs from the corpus {want} beyond the realized end")
+            else:
+                self.d.wait_state(strip(c[turn], "turn"), drop=("turn",))
         n = 3
         for i in range(1, 21):
             self.d.text(f"r{i:02d}")
