@@ -85,6 +85,20 @@ export fn boink_engine_save_done(id: u32, status: u16, _: [*c]const u8, _: usize
     _ = entry(std.fmt.bufPrint(&buf, "save-done {d} {d}", .{ id, status }) catch unreachable);
 }
 
+// A lazy each (WN8): the fake serves no corpus turn for these; the bridge test only checks that they are linked.
+export fn boink_engine_lazy_range(_: u32, _: u32, _: u32, _: u32, _: u32) void {}
+
+export fn boink_engine_lazy_pin(_: u32, _: u32, _: u32) void {}
+
+export fn boink_engine_lazy_find(_: u32, _: u32, _: [*c]const u8, _: usize) u32 {
+    return 0xFFFF_FFFF;
+}
+
+export fn boink_engine_ask(_: [*c]u32, _: [*c]u32, _: [*c][*c]const u8, len: [*c]usize) u32 {
+    len.* = 0;
+    return 0;
+}
+
 export fn boink_engine_work_done() void {
     _ = entry("work-done");
 }

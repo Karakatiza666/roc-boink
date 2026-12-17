@@ -1,0 +1,8 @@
+Rows.boink:9:3  hole  {#each} lazy header  reads rows
+Rows.boink:9:3  keys  {#each rows as r (r) lazy={{ initial: 4, overscan: 2 }} onrange={|s| shown = s}}  reads rows
+Rows.boink:9:24  lazy  initial 4, overscan 2, stripe 2, onrange  reads nothing
+Rows.boink:9:72  handler  range, no list  writes shown
+Rows.boink:10:16  hole  text  reads rows
+Rows.boink:13:9  hole  text  reads shown.start
+Rows.boink:13:26  hole  text  reads shown.end
+Rows.boink:13:41  hole  text  reads shown.len

@@ -20,18 +20,24 @@
 7 step "submit form"
 7 dispatch 0 0 "" -> 1
 8 step "dump"
-8 step "toggle checkbox \"eggs\""
-8 dispatch 2 0 "true" -> 1
+8 step "scroll list 1 2"
+8 range 0 0 1 3 1
 9 step "dump"
-9 step "choose picker \"Active\""
-9 dispatch 0 2 "Active" -> 1
+9 step "scroll list 0 2"
+9 range 0 0 0 2 0
 10 step "dump"
-10 step "choose picker \"Done\""
-10 dispatch 0 2 "Done" -> 1
+10 step "toggle checkbox \"eggs\""
+10 dispatch 2 0 "true" -> 1
 11 step "dump"
-11 step "choose picker \"All\""
-11 dispatch 0 2 "All" -> 1
-12 step "click button \"Delete\" @0"
-12 dispatch 1048578 1 "" -> 1
+11 step "choose picker \"Active\""
+11 dispatch 0 2 "Active" -> 1
+12 step "dump"
+12 step "choose picker \"Done\""
+12 dispatch 0 2 "Done" -> 1
 13 step "dump"
-13 step "render"
+13 step "choose picker \"All\""
+13 dispatch 0 2 "All" -> 1
+14 step "click button \"Delete\" @0"
+14 dispatch 3145729 1 "" -> 1
+15 step "dump"
+15 step "render"

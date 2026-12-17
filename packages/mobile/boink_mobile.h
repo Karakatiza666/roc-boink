@@ -54,6 +54,8 @@
  *   T timer ID NOW_MS -> R              boink_engine_timer
  *   T left BLOCK -> R                   boink_engine_left
  *   T reply ID STATUS "BODY"            boink_engine_http_done
+ *   T range BLOCK SLOT START END VIEW   boink_engine_lazy_range (a lazy list, WN8)
+ *   T pin BLOCK SLOT ROW                boink_engine_lazy_pin (a lazy list, WN8)
  *
  * A quoted value is bytes: \" and \\ are the quote and the backslash, \xNN is byte NN, and
  * each other byte is a byte of 0x20 to 0x7e.
@@ -61,10 +63,30 @@
  * state.jsonl: one JSON object per turn, the mirror after the turn: "turn", "tree" (each
  * node as [handle, block, kind, tag or text, {attribute: value or true}, children]),
  * "listeners" ([block, index, event, handle] of each mounted HANDLER), "subs", "timers",
- * "leaving". An applier replays turns.bin, makes the same state after each turn, and makes
+ * "leaving", and "lazy" when a lazy list is mounted (see Lazy lists below). An applier replays turns.bin, makes the same state after each turn, and makes
  * the same dispatch for each step (DESIGN-android-host.md 4).
  */
 #define BOINK_MOBILE_CORPUS_MAGIC "BMOB"
+
+/* --- Lazy lists (an extension of wire v1, WN8) --------------------------------- */
+
+/*
+ * A `list` whose only child is a lazy each (`{#each xs as x (x.id) lazy}`, `Mobile.each_lazy`)
+ * mounts only the rows in view. The extension adds to v1, and a corpus without a lazy list
+ * never has it, so an applier of the first v1 corpora reads them unchanged:
+ *
+ *   - the record LAZY (BOINK_OP_LAZY, boink_engine.h): the list has `len` items; the mounted
+ *     `list` children are the places START to END and the pinned row. s1 is "START END PIN
+ *     SHIFT RANGE INITIAL OVERSCAN STRIPE" in decimal (BOINK_NONE is 4294967295);
+ *   - the SLOT kind BOINK_SLOT_LAZY (7) of the slot that holds the rows;
+ *   - the entries boink_engine_lazy_range (the places the host wants mounted), _pin (the row
+ *     that holds the focus) and _find (the place of a key), and the ask kind 6 of
+ *     boink_engine_ask (`ctx.scroll_to!`).
+ *
+ * An applier that has no lazy list shows each LAZY record as a no-op: the rows it was given
+ * are the rows in the batch. state.jsonl has "lazy": [[block, slot, len, start, end, pin,
+ * shift, range, initial, overscan, stripe]] for each mounted lazy list, sorted.
+ */
 
 /* --- Tags (A1-SPEC.md 2.2) ------------------------------------------------- */
 

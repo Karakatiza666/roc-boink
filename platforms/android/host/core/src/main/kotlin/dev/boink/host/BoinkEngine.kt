@@ -34,6 +34,14 @@ object BoinkEngine {
     @JvmStatic external fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray)
     @JvmStatic external fun saveDone(id: Int, status: Int, where: ByteArray)
     @JvmStatic external fun workDone()
+
+    // A lazy each (WN8): the places to mount, the row that holds the focus, the place of a key, and the next ask of the turn.
+    @JvmStatic external fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int)
+    @JvmStatic external fun lazyPin(block: Int, slot: Int, row: Int)
+    @JvmStatic external fun lazyFind(block: Int, slot: Int, key: ByteArray): Int
+
+    /** The kind of the next ask in the first byte, then its text; empty when there is none. */
+    @JvmStatic external fun ask(): ByteArray
     @JvmStatic external fun ops(): ByteArray
     @JvmStatic external fun arena(): ByteArray
     @JvmStatic external fun clear()

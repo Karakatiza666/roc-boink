@@ -1318,12 +1318,14 @@ The template form `{#each xs as x (x.id) lazy}` (the template form of `Lift.each
 
 ### 22.2 The entries
 
-| | html | blitz | macos | dvui | mobile, android, ios | core |
-|---|---|---|---|---|---|---|
-| entry | yes | the html entry | yes | yes | none | none |
-| `parents` | any | any | `list` | `scroll`, `column`, `row` | | |
-| `only` | no | no | yes | no | | |
-| `within` | | | | `scroll` | | |
+| | html | blitz | macos | dvui | mobile, android | ios | core |
+|---|---|---|---|---|---|---|---|
+| entry | yes | the html entry | yes | yes | yes | none | none |
+| `parents` | any | any | `list` | `scroll`, `column`, `row` | `list` | | |
+| `only` | no | no | yes | no | yes | | |
+| `within` | | | | `scroll` | | | |
+
+The `ios` target drops the entry of `mobile` (`schema.zig`): the SwiftUI host has no LAZY hook yet.
 
 ### 22.3 Compile errors (`resolve`, `lazyError`)
 

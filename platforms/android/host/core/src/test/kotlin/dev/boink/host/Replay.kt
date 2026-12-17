@@ -29,6 +29,8 @@ class CorpusEngine(private val turns: List<CorpusTurn>, private val results: Lis
     override fun fire(block: Int, sub: Int, data: ByteArray) = serve()
     override fun timer(id: Int, now: Long) = serve()
     override fun left(block: Int) = serve()
+    override fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int) { serve() }
+    override fun lazyPin(block: Int, slot: Int, row: Int) { serve() }
     override fun ops() = rec
     override fun arena() = arena
 
@@ -63,6 +65,12 @@ class CheckingEngine(private val inner: Engine, private val calls: ArrayDeque<Ca
     override fun fire(block: Int, sub: Int, data: ByteArray) = expect("fire", Mirror.u(block).toString(), Mirror.u(sub).toString(), q(data)) { inner.fire(block, sub, data) }
     override fun timer(id: Int, now: Long) = expect("timer", Mirror.u(id).toString(), now.toString()) { inner.timer(id, now) }
     override fun left(block: Int) = expect("left", Mirror.u(block).toString()) { inner.left(block) }
+    override fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int) {
+        expect("range", Mirror.u(block).toString(), Mirror.u(slot).toString(), Mirror.u(start).toString(), Mirror.u(end).toString(), Mirror.u(view).toString()) { inner.lazyRange(block, slot, start, end, view); 1 }
+    }
+    override fun lazyPin(block: Int, slot: Int, row: Int) {
+        expect("pin", Mirror.u(block).toString(), Mirror.u(slot).toString(), Mirror.u(row).toString()) { inner.lazyPin(block, slot, row); 1 }
+    }
     override fun ops() = inner.ops()
     override fun arena() = inner.arena()
     override fun clear() = inner.clear()
@@ -169,6 +177,11 @@ class Replayer(val case: Case, engine: Engine) {
                 // ...and the sink's late left (an engine probe) gets 0 and an empty turn.
                 val c = calls.first()
                 host.call("left late") { it.left(c.args[0].toLong().toInt()) }
+            }
+            // The rows in view of a lazy list, on a host with no layout: the places [FIRST, FIRST + COUNT) are mounted.
+            "scroll" -> {
+                val first = w[w.size - 2].toInt()
+                host.lazyRange(locate(w.subList(1, w.size - 2)), first, first + w[w.size - 1].toInt(), first)
             }
             "caret" -> {
                 val n = locate(w.drop(1))

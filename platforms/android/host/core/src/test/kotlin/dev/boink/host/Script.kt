@@ -84,6 +84,10 @@ class ScriptEngine : Engine {
     val batches = ArrayDeque<Ops>()
     val calls = ArrayList<String>()
     var result = 1
+
+    /** The place that lazyFind gives, and the asks (kind byte, then text) that the next turns leave. */
+    var found = Wire.NONE
+    val asks = ArrayDeque<ByteArray>()
     var inside = false
     var reentered = 0
     var deinits = 0
@@ -111,6 +115,10 @@ class ScriptEngine : Engine {
     override fun fire(block: Int, sub: Int, data: ByteArray) = entry("fire $block $sub")
     override fun timer(id: Int, now: Long) = entry("timer $id $now")
     override fun left(block: Int) = entry("left $block")
+    override fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int) { entry("range $block $slot $start $end $view") }
+    override fun lazyPin(block: Int, slot: Int, row: Int) { entry("pin $block $slot $row") }
+    override fun lazyFind(block: Int, slot: Int, key: ByteArray): Int { calls.add("find $block $slot ${key.decodeToString()}"); return found }
+    override fun ask(): ByteArray? = asks.removeFirstOrNull()
     override fun ops() = rec
     override fun arena() = arena
 

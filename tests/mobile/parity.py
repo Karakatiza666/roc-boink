@@ -27,6 +27,8 @@ import tempfile
 
 NONE = 0xFFFFFFFF
 TEMPLATE, PROTO, ATTRDEF, HANDLER, SLOT, CLONE, TEXT, ATTR, PROP, BOOL, STYLE, SUB, UNSUB, MOVE, REMOVE, INTRO, LEAVE, REVIVE, FLIP = range(1, 20)
+# LAZY (20) is the wire v1 extension of WN8: a lazy each was refreshed. An old corpus has none.
+LAZY = 20
 TIMER, TIMER_CANCEL = 32, 33
 ELEMENT, TEXTP, HOLE_TEXT, ANCHOR, SUBP = range(5)
 STATIC, HOLE_ATTR, HOLE_PROP, HOLE_BOOL, HOLE_STYLE = range(10, 15)
@@ -261,7 +263,7 @@ class Mirror:
     def __init__(self, wire):
         self.wire = wire
         self.tmpls = {}
-        self.nodes = {0: {"kind": ELEMENT, "name": "window", "parent": NONE, "kids": [], "block": NONE, "tmpl": NONE, "base": 0, "attrs": []}}
+        self.nodes = {0: {"kind": ELEMENT, "name": "window", "parent": NONE, "kids": [], "block": NONE, "tmpl": NONE, "base": 0, "attrs": [], "lazy": None}}
         self.subs, self.timers, self.leaving = {}, {}, []
 
     def node(self, h, why):
@@ -334,7 +336,7 @@ class Mirror:
                 for p, pr in enumerate(self.tmpls[a]["protos"]):
                     h = b + p
                     need(h not in self.nodes, f"{where}: node {h} is in use")
-                    self.nodes[h] = {"kind": pr["kind"], "name": pr["name"], "parent": NONE, "kids": [], "block": d, "tmpl": a, "base": b,
+                    self.nodes[h] = {"kind": pr["kind"], "name": pr["name"], "parent": NONE, "kids": [], "block": d, "tmpl": a, "base": b, "lazy": None,
                                      "attrs": [[x[1], x[2] if x[0] == STATIC else "", x[0] == STATIC, x[0]] for x in pr["defs"]]}
                     if pr["parent"] == NONE:
                         self.insert(h, c, where)
@@ -383,6 +385,15 @@ class Mirror:
             elif code == REVIVE:
                 need(c in self.leaving, f"{where}: REVIVE of block {c}, which is not leaving")
                 self.leaving.remove(c)
+            elif code == LAZY:
+                # a=block, b=slot, c=anchor (its parent is the list), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
+                anchor = self.node(c, where)
+                need(anchor["parent"] != NONE, f"{where}: LAZY anchor {c} has no parent")
+                nums = s1.split(" ")
+                need(len(nums) == 8 and all(re.fullmatch(r"-?[0-9]+", w) for w in nums), f"{where}: LAZY numbers {s1!r}")
+                start, end, pin, shift, rng, initial, overscan, stripe = map(int, nums)
+                need(0 <= start <= end, f"{where}: LAZY range {start} {end}")
+                self.nodes[anchor["parent"]]["lazy"] = [a, b, d, start, end, pin, shift, rng, initial, overscan, stripe]
             elif code == TIMER:
                 self.timers[a] = b | c << 32
             elif code == TIMER_CANCEL:
@@ -420,8 +431,13 @@ class Mirror:
         return [h, n["block"], n["kind"], n["name"], attrs, [self.tree(k) for k in n["kids"]]]
 
     def state(self, t):
-        return {"turn": t, "tree": self.tree(), "listeners": self.listeners(), "subs": sorted([b, i, k, a] for (b, i), (k, a) in self.subs.items()),
-                "timers": sorted([i, ms] for i, ms in self.timers.items()), "leaving": list(self.leaving)}
+        st = {"turn": t, "tree": self.tree(), "listeners": self.listeners(), "subs": sorted([b, i, k, a] for (b, i), (k, a) in self.subs.items()),
+              "timers": sorted([i, ms] for i, ms in self.timers.items()), "leaving": list(self.leaving)}
+        # [block, slot, len, start, end, pin, shift, range, initial, overscan, stripe] of each lazy list; the key is there only when one is.
+        lazy = sorted(n["lazy"] for n in self.nodes.values() if n["lazy"] is not None)
+        if lazy:
+            st["lazy"] = lazy
+        return st
 
     def dump(self, h=0, depth=0):
         """The tree as the recording sink's `dump` step prints it."""
@@ -538,6 +554,9 @@ def replay(wire, version, turns_bin, intents, transcript):
                     blocks.setdefault((block, index), m.nodes[ls[0][3]]["tmpl"])
             elif r == 1:
                 need((block, index) in m.subs, f"{at}: fire {block} {index}: no SUB")
+        elif what in ("range", "pin"):
+            # A host's range or pin of a lazy each (WN8): a turn of its own; the list is mounted.
+            need(any(n["lazy"] is not None and n["lazy"][0] == int(w[2]) and n["lazy"][1] == int(w[3]) for n in m.nodes.values()), f"{at}: {what} {w[2]} {w[3]}: no lazy list")
         elif what == "timer":
             need(int(w[2]) in m.timers, f"{at}: timer {w[2]} is not pending")
             del m.timers[int(w[2])]
@@ -651,6 +670,13 @@ def mutants(wire_path, pairs):
 
         muts = {"op code (CLONE to MOVE)": edit(code), "reordered field (HANDLER a and b)": edit(order), "dropped handler": edit(dropped),
                 "wire version": data[:4] + struct.pack("<I", version + 1) + data[8:], "truncated": data[:-1]}
+        if any(r[0] == LAZY for recs, _ in turns for r in recs):
+            # A lazy list (WN8): its LAZY record names an anchor that is not mounted.
+            def lazy_anchor(ts):
+                t, k = first(ts, lambda r: r[0] == LAZY)
+                ts[t][0][k][3] = NONE
+
+            muts["lazy anchor is no node"] = edit(lazy_anchor)
         caught = 0
         for label, bytes_ in muts.items():
             try:

@@ -75,6 +75,12 @@ t("E13c palette_of hole is theme", M, 'Hole(11, "palette"', 'Hole(11, "theme"')
 t("P1 on-primary written on_primary", M, 'entry("on-primary"', 'entry("on_primary"')
 t("P2 OnPrimary is onprimary", M, 'OnPrimary => "on-primary"', 'OnPrimary => "onprimary"')
 
+# each_lazy and each_lazy_kept (WN8)
+t("L1 each_lazy is a column", M, 'View.node("list", flat(props), [Lift.each_lazy(lens, key, opts, item)])', 'View.node("column", flat(props), [Lift.each_lazy(lens, key, opts, item)])')
+t("L2 each_lazy drops the options", M, "[Lift.each_lazy(lens, key, opts, item)]", "[Lift.each_lazy(lens, key, Lazy.{}, item)]")
+t("L3 each_lazy_kept keeps every item", M, "[Lift.each_lazy_kept(lens, keep, key, opts, item)]", "[Lift.each_lazy_kept(lens, |_| Bool.True, key, opts, item)]")
+t("L4 each_lazy_kept is not kept", M, "[Lift.each_lazy_kept(lens, keep, key, opts, item)]", "[Lift.each_lazy(lens, key, opts, item)]")
+
 # Typing cases N1 to N20, O1, O2 (spec 3.2)
 ty("N1 Row accepts align_x", "bad_n01_align_x_on_row", add_method("Row", "align_x", "align_y"))
 ty("N2 Column accepts align_y", "bad_n02_align_y_on_column", add_method("Column", "align_y", "align_x"))

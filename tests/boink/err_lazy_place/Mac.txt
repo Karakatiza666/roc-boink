@@ -3,5 +3,5 @@
 7 | 		<text>Names</text>
     		^
 
-A lazy each is the only child of its parent element (white space and `{@const}` aside): the table of the list has one row for each place.
+A lazy each is the only child of its parent element (white space and `{@const}` aside): the list has one row for each place.
 

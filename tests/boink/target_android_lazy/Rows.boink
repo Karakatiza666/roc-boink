@@ -1,0 +1,14 @@
+<script lang="roc">
+import core.Lazy
+
+Model : { rows : List(Str), shown : Lazy.Shown }
+</script>
+
+<column>
+	<list>
+		{#each rows as r (r) lazy={{ initial: 4, overscan: 2 }} onrange={|s| shown = s}}
+			<row><text>{r}</text></row>
+		{/each}
+	</list>
+	<text>{shown.start} to {shown.end} of {shown.len}</text>
+</column>

@@ -1164,7 +1164,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
     const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
         .{ .name = "controls", .module = "Controls" },
-        .{ .name = "rows", .module = "Rows", .twin = "todos" },
+        // WN8: the rows list is lazy (initial 2, `scroll` steps): its op stream is not that of the macOS todos app, a plain keyed each.
+        .{ .name = "rows", .module = "Rows" },
         .{ .name = "fade", .module = "Fade", .twin = "fade" },
         // A6: tasks (cancel, owner, abandon) and await (pending, settle, superseded) on the real scheduler.
         .{ .name = "tasks", .module = "Tasks", .twin = "tasks" },
@@ -1255,10 +1256,12 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
     step.dependOn(&freeze.step);
 
     // The fixed app set: tap and text, the V1 controls, keyed rows and forms, motion, tasks and timers.
-    const apps = [_]struct { name: []const u8, module: []const u8 }{
+    // `ios`: the app is also built with `--target=ios`, and its op stream must equal the android build's. Not for
+    // a lazy list (WN8): the ios schema has no `lazy` entry until the SwiftUI host has the LAZY hook.
+    const apps = [_]struct { name: []const u8, module: []const u8, ios: bool = true }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "controls", .module = "Controls" },
-        .{ .name = "rows", .module = "Rows" },
+        .{ .name = "rows", .module = "Rows", .ios = false },
         .{ .name = "fade", .module = "Fade" },
         .{ .name = "tasks", .module = "Tasks" },
     };
@@ -1271,6 +1274,7 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         const app_dir = b.fmt("examples/android/{s}_tpl", .{app.name});
         // android first: with -Dmobile-parity-update it writes the corpus that ios must equal.
         for ([_][]const u8{ "android", "ios" }) |target| {
+            if (!app.ios and std.mem.eql(u8, target, "ios")) continue;
             const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{target}), "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("parity-{s}-{s}.a", .{ app.name, target }));
             build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));

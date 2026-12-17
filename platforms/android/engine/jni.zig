@@ -260,6 +260,46 @@ fn jLeft(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint) callconv(.c) c.jint {
     return @bitCast(r);
 }
 
+/// A lazy each (WN8): mount the places `[start, end)` of slot `slot` of block `block` (a window move).
+fn jLazyRange(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, slot: c.jint, start: c.jint, end: c.jint, view: c.jint) callconv(.c) void {
+    enter();
+    c.boink_engine_lazy_range(@bitCast(block), @bitCast(slot), @bitCast(start), @bitCast(end), @bitCast(view));
+    leave(env);
+}
+
+/// A lazy each (WN8): the block handle of the row that holds the focus, or BOINK_NONE.
+fn jLazyPin(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, slot: c.jint, row: c.jint) callconv(.c) void {
+    enter();
+    c.boink_engine_lazy_pin(@bitCast(block), @bitCast(slot), @bitCast(row));
+    leave(env);
+}
+
+/// A lazy each (WN8): the place of the row with key `key`, or BOINK_NONE.
+fn jLazyFind(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, slot: c.jint, key: c.jbyteArray) callconv(.c) c.jint {
+    const k = bytesIn(env, key);
+    defer release(k);
+    enter();
+    const r = c.boink_engine_lazy_find(@bitCast(block), @bitCast(slot), k.ptr, k.len);
+    leave(env);
+    return @bitCast(r);
+}
+
+/// The next ask of the last turn (boink_engine_ask): the kind in the first byte, then its text; empty when
+/// there is none. The host answers kind 6 (`ctx.scroll_to!`) and drops the others.
+fn jAsk(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
+    var from: u32 = 0;
+    var to: u32 = 0;
+    var text: [*c]const u8 = null;
+    var len: usize = 0;
+    const kind = c.boink_engine_ask(&from, &to, &text, &len);
+    if (kind == 0) return bytesOut(env, &.{});
+    const m = malloc(len + 1) orelse oom();
+    defer free(m);
+    m[0] = @intCast(kind);
+    if (len > 0) @memcpy(m[1 .. len + 1], text[0..len]);
+    return bytesOut(env, m[0 .. len + 1]);
+}
+
 fn jHttpDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, head: c.jbyteArray, body: c.jbyteArray) callconv(.c) void {
     if (status < 0 or status > 0xffff) {
         _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: an HTTP status is 0 to 65535");
@@ -349,6 +389,10 @@ const methods = [_]c.JNINativeMethod{
     native("httpDone", "(II[B[B)V", &jHttpDone),
     native("saveDone", "(II[B)V", &jSaveDone),
     native("workDone", "()V", &jWorkDone),
+    native("lazyRange", "(IIIII)V", &jLazyRange),
+    native("lazyPin", "(III)V", &jLazyPin),
+    native("lazyFind", "(II[B)I", &jLazyFind),
+    native("ask", "()[B", &jAsk),
     native("ops", "()[B", &jOps),
     native("arena", "()[B", &jArena),
     native("clear", "()V", &jClear),

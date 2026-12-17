@@ -38,6 +38,10 @@ class Node internal constructor(
     /** One value per definition: null is absent, "" is present and empty (BOOL presence). */
     internal val values: SnapshotStateList<String?> = mutableStateListOf<String?>().also { l -> defs.forEach { l.add(if (it.code == Wire.STATIC) it.value else null) } }
 
+    /** The lazy each of a `list` (the LAZY record, WN8), or null. */
+    var lazy: LazyList? by mutableStateOf(null)
+        internal set
+
     /** A leaving block's node: it stays on screen for its outro and takes no input. */
     var leaving: Boolean by mutableStateOf(false)
         internal set
@@ -236,6 +240,16 @@ class Mirror {
                     siblings(node(a, where), node(b, where)).forEach { it.leaving = false }
                     out.revives.add(c)
                 }
+                Wire.LAZY -> {
+                    // a=block, b=slot, c=anchor (its parent is the list), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
+                    val list = node(c, where).parent ?: throw WireError("$where: LAZY anchor ${u(c)} has no parent")
+                    val nums = s1.split(" ")
+                    need(nums.size == 8 && nums.all { w -> NUMBER.matches(w) }) { "$where: LAZY numbers \"$s1\"" }
+                    val v = nums.map { w -> w.toLong().toInt() }
+                    need(v[0] >= 0 && v[0] <= v[1]) { "$where: LAZY range ${v[0]} ${v[1]}" }
+                    val lz = list.lazy?.takeIf { it.block == a && it.slot == b } ?: LazyList(a, b).also { list.lazy = it }
+                    lz.record(d, v)
+                }
                 Wire.TIMER -> {
                     val ms = (b.toLong() and 0xffffffffL) or ((c.toLong() and 0xffffffffL) shl 32)
                     timers.remove(a)
@@ -312,6 +326,11 @@ class Mirror {
     /** The state.jsonl line of turn [t] (tests/mobile/parity.py `Mirror.state`). */
     fun state(t: Int): String {
         val m = LinkedHashMap<String, Any>()
+        // [block, slot, len, start, end, pin, shift, range, initial, overscan, stripe] of each lazy list; the key is there only when one is.
+        val lazies = nodes.values.mapNotNull { n ->
+            n.lazy?.let { z -> listOf<Any>(u(z.block), u(z.slot), u(z.len), u(z.start), u(z.end), u(z.pin), z.shift.toLong(), u(z.range), u(z.initial), u(z.overscan), u(z.stripe)) }
+        }
+        if (lazies.isNotEmpty()) m["lazy"] = lazies.sortedWith(Json.order)
         m["leaving"] = leaving.map(::u)
         m["listeners"] = listeners()
         m["subs"] = subs.map { (k, v) -> listOf(u(k.first), u(k.second), v.first, v.second) }.sortedWith(Json.order)
@@ -347,6 +366,8 @@ class Mirror {
     }
 
     companion object {
+        private val NUMBER = Regex("-?[0-9]+")
+
         /** A u32 field as its unsigned value. */
         fun u(x: Int): Long = x.toLong() and 0xffffffffL
 

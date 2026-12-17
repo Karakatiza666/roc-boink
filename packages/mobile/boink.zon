@@ -161,6 +161,14 @@
         .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "submit", .words = .{""}, .doc = "no value: the button submits its form" },
     },
+    // The lazy list (`{#each xs as x (x.id) lazy}`, WN8): the LazyColumn of its `list` has one item for
+    // each place, the host asks for the rows in view. The each is the only child of a `list`. Android
+    // only: the `ios` target drops the entry (zig/boink/src/schema.zig), so `lazy` there is LAZY TARGET.
+    .lazy = .{
+        .parents = .{"list"},
+        .only = true,
+        .doc = "a lazy list: the LazyColumn of its list has an item for each place and mounts only the rows in view; `onrange` gets the rows in view",
+    },
     // A leave guard needs the system Back hook of A7.
     .refused_subs = .{
         .{ .kind = "leave", .doc = "Mobile back has no leave guard yet." },

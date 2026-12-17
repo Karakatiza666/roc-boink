@@ -26,7 +26,7 @@ test "boink_engine.h: the record, proto and attribute codes equal ops.zig's" {
         .{ c.BOINK_OP_BOOL, ops.BOOL },                    .{ c.BOINK_OP_STYLE, ops.STYLE },              .{ c.BOINK_OP_SUB, ops.SUB },
         .{ c.BOINK_OP_UNSUB, ops.UNSUB },                  .{ c.BOINK_OP_MOVE, ops.MOVE },                .{ c.BOINK_OP_REMOVE, ops.REMOVE },
         .{ c.BOINK_OP_INTRO, ops.INTRO },                  .{ c.BOINK_OP_LEAVE, ops.LEAVE },              .{ c.BOINK_OP_REVIVE, ops.REVIVE },
-        .{ c.BOINK_OP_FLIP, ops.FLIP },                    .{ c.BOINK_PROTO_ELEMENT, ops.PROTO_ELEMENT }, .{ c.BOINK_PROTO_TEXT, ops.PROTO_TEXT },
+        .{ c.BOINK_OP_FLIP, ops.FLIP },                    .{ c.BOINK_OP_LAZY, ops.LAZY },                .{ c.BOINK_PROTO_ELEMENT, ops.PROTO_ELEMENT }, .{ c.BOINK_PROTO_TEXT, ops.PROTO_TEXT },
         .{ c.BOINK_PROTO_HOLE_TEXT, ops.PROTO_HOLE_TEXT }, .{ c.BOINK_PROTO_ANCHOR, ops.PROTO_ANCHOR },   .{ c.BOINK_PROTO_SUB, ops.PROTO_SUB },
         .{ c.BOINK_ATTR_STATIC, ops.ATTR_STATIC },         .{ c.BOINK_ATTR_ATTR, ops.ATTR_ATTR },         .{ c.BOINK_ATTR_PROP, ops.ATTR_PROP },
         .{ c.BOINK_ATTR_BOOL, ops.ATTR_BOOL },             .{ c.BOINK_ATTR_STYLE, ops.ATTR_STYLE },

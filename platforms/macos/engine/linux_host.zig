@@ -37,6 +37,8 @@
 //!     select LOC N               the field gets the focus (as `type`), then the caret goes to N
 //!     caret LOC                  prints `caret focused N` (the caret) or `caret not focused`
 //!     advance MS                 the fake clock moves MS; due timers fire in time order
+//!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
+//!                                host's range; this host has no layout)
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -114,6 +116,8 @@ const entry = struct {
     extern fn boink_engine_http_done(id: u32, status: u16, head: ?[*]const u8, head_len: usize, body: ?[*]const u8, body_len: usize) void;
     extern fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32;
     extern fn boink_engine_left(block: u32) u32;
+    extern fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) void;
+    extern fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) void;
 };
 fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void {
     Corpus.intent("start", .{}, if (flags) |f| f[0..len] else "", null);
@@ -143,12 +147,19 @@ fn boink_engine_left(block: u32) u32 {
     Corpus.intent("left", .{block}, null, r);
     return r;
 }
+/// A lazy each's range and pin are turns of their own (WN8): an intent line each (`range`, `pin`).
+fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) void {
+    entry.boink_engine_lazy_range(block, slot, start, end, view);
+    Corpus.intent("range", .{ block, slot, start, end, view }, null, null);
+}
+fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) void {
+    entry.boink_engine_lazy_pin(block, slot, row);
+    Corpus.intent("pin", .{ block, slot, row }, null, null);
+}
 extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
-extern fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) void;
-extern fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) void;
 extern fn boink_engine_lazy_find(block: u32, slot: u32, key: [*]const u8, len: usize) u32;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
@@ -2798,6 +2809,18 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         boink_engine_http_done(id, status, null, 0, body.ptr, body.len);
         s.calls += boink_engine_test_calls();
         s.sync();
+    } else if (eq(u8, verb, "scroll")) {
+        // `scroll LOC FIRST COUNT` (WN8): the rows in view of a lazy list. This host has no layout, so the
+        // places `[FIRST, FIRST + COUNT)` are mounted (the host's range, a turn of its own).
+        if (w.len < 4) return error.BadStep;
+        const l = try locate(s, w[1 .. w.len - 2]);
+        if (1 + l.used + 2 != w.len) return error.BadStep;
+        const first = std.fmt.parseInt(u32, w[w.len - 2], 10) catch return error.BadStep;
+        const count = std.fmt.parseInt(u32, w[w.len - 1], 10) catch return error.BadStep;
+        const t = s.tables.get(l.h) orelse return error.BadStep;
+        if (t.lazy == null) return error.BadStep;
+        s.rangeLazy(l.h, first, first + count);
+        try afterTurn(s);
     } else if (eq(u8, verb, "send")) {
         if (w.len < 3 or isQuoted(w[1])) return error.BadStep;
         if (w.len < 4 or !isQuoted(w[w.len - 1])) return error.BadStep;

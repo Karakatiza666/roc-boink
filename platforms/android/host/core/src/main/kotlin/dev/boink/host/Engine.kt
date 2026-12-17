@@ -11,6 +11,18 @@ interface Engine {
     fun saveDone(id: Int, status: Int, where: ByteArray) {}
     fun workDone() {}
 
+    /** A lazy each (WN8): mount the places [start, end) of slot [slot] of [block] (a window move); [view] is the first place in view. */
+    fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int) {}
+
+    /** A lazy each: [row] is the block of the row that holds the focus, or Wire.NONE. */
+    fun lazyPin(block: Int, slot: Int, row: Int) {}
+
+    /** A lazy each: the place of the row with [key], or Wire.NONE. */
+    fun lazyFind(block: Int, slot: Int, key: ByteArray): Int = Wire.NONE
+
+    /** The next ask of the last turn: its kind in the first byte, then its text; null or empty when there is none. */
+    fun ask(): ByteArray? = null
+
     /** The records of the last entry, copied (count x 36 bytes, native order). */
     fun ops(): ByteArray
 
@@ -30,6 +42,10 @@ class JniEngine : Engine {
     override fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray) = BoinkEngine.httpDone(id, status, head, body)
     override fun saveDone(id: Int, status: Int, where: ByteArray) = BoinkEngine.saveDone(id, status, where)
     override fun workDone() = BoinkEngine.workDone()
+    override fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int) = BoinkEngine.lazyRange(block, slot, start, end, view)
+    override fun lazyPin(block: Int, slot: Int, row: Int) = BoinkEngine.lazyPin(block, slot, row)
+    override fun lazyFind(block: Int, slot: Int, key: ByteArray) = BoinkEngine.lazyFind(block, slot, key)
+    override fun ask() = BoinkEngine.ask()
     override fun ops() = BoinkEngine.ops()
     override fun arena() = BoinkEngine.arena()
     override fun clear() = BoinkEngine.clear()

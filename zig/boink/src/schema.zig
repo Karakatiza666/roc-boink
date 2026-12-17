@@ -1108,7 +1108,12 @@ fn mobileHost(comptime name: []const u8, comptime refuse: RefusedAttr) Schema {
 /// The Android target (Compose): `mobile` less the SwiftUI extension `image.ios-symbol`.
 pub const android: Schema = mobileHost("android", .{ .tag = "image", .attr = "ios-symbol", .doc = "SF Symbols require SwiftUI. Use `asset` on a shared image." });
 /// The iOS target (SwiftUI): `mobile` less the Compose extension `button.compose-ripple-color`.
-pub const ios: Schema = mobileHost("ios", .{ .tag = "button", .attr = "compose-ripple-color", .doc = "Material ripple color requires Compose. Use the native button feedback." });
+/// It has no `lazy` entry: the SwiftUI host does not know op LAZY yet, so `lazy` is LAZY TARGET.
+pub const ios: Schema = blk: {
+    var s = mobileHost("ios", .{ .tag = "button", .attr = "compose-ripple-color", .doc = "Material ripple color requires Compose. Use the native button feedback." });
+    s.lazy = null;
+    break :blk s;
+};
 
 /// `s` with its includes: the lists of the included schemas first, then its own; the
 /// subscriptions sorted by `order`. Duplicate names are a compile error.
@@ -1793,7 +1798,7 @@ test "schema: typed entries by tag win over the entry with no tag" {
     try std.testing.expect(t.typedOf("row", "width") == null);
 }
 
-test "schema: the lazy entries (WN2, WN4): html, blitz, macos and dvui have one; core and the mobile targets refuse" {
+test "schema: the lazy entries (WN2, WN4, WN8): html, blitz, macos, dvui and android have one; core and ios refuse" {
     try std.testing.expect(core.lazy == null);
     const h = html.lazy.?;
     try std.testing.expect(h.parents.len == 0 and !h.only and h.within.len == 0 and h.doc.len > 0);
@@ -1803,8 +1808,11 @@ test "schema: the lazy entries (WN2, WN4): html, blitz, macos and dvui have one;
     try std.testing.expect(!v.only and v.parents.len == 3 and eql(v.within, "scroll") and has(v.parents, "scroll") and has(v.parents, "column") and has(v.parents, "row"));
     // Blitz has the html entry (its host has the lazy hook, WN4).
     try std.testing.expect(blitz.lazy != null and eql(blitz.lazy.?.doc, h.doc));
+    // The Android host has the lazy hook (WN8): the `mobile` entry, the only child of a `list` as on macOS.
+    const a = android.lazy.?;
+    try std.testing.expect(mobile.lazy != null and a.only and a.parents.len == 1 and eql(a.parents[0], "list") and eql(a.doc, mobile.lazy.?.doc));
     // The hosts that have no lazy hook yet: no entry, so `lazy` is LAZY TARGET and boink gives them no op LAZY.
-    try std.testing.expect(mobile.lazy == null and android.lazy == null and ios.lazy == null);
+    try std.testing.expect(ios.lazy == null);
     // A schema that includes core keeps its own.
     const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .lazy = .{ .doc = "d" } });
     try std.testing.expect(t.lazy != null);

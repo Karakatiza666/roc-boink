@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -32,13 +34,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
@@ -141,7 +147,7 @@ private fun Element(host: Host, n: Node) {
         }
         // Rows are lazy items keyed by identity; offscreen writes stay in the mirror.
         "list" -> PaletteScope(n) {
-            LazyColumn(mod.insets(n), verticalArrangement = Arrangement.spacedBy(spacing(n))) {
+            if (n.lazy != null) LazyRows(host, n, mod) else LazyColumn(mod.insets(n), verticalArrangement = Arrangement.spacedBy(spacing(n))) {
                 items(n.kids.filter { it.kind == Wire.ELEMENT || it.kind == Wire.TEXT_NODE || it.kind == Wire.HOLE_TEXT }, key = { "${it.id}:${it.generation}" }) { NodeView(host, it) }
             }
         }
@@ -201,6 +207,66 @@ private fun Element(host: Host, n: Node) {
         }
         // image is V2 (A1-SPEC.md 2.4): the schema refuses it for V1 apps.
         else -> {}
+    }
+}
+
+/**
+ * A lazy `list` (WN8): the LazyColumn has an item for each place of the list. The engine mounts the rows near the
+ * view; a place that is not mounted is a placeholder as high as the last row that was laid out. The view tells the
+ * host which places it shows (`lazyView`), and runs the scrolls that the app asked for (`ctx.scroll_to!`). LazyColumn
+ * keeps the first item in view by its key (the identity of a row), so rows that come in above it do not move it.
+ */
+@Composable
+private fun LazyRows(host: Host, n: Node, mod: Modifier) {
+    val lz = n.lazy ?: return
+    val plan = lazyPlan(n)
+    val state = rememberLazyListState()
+    val density = LocalDensity.current
+    var rowHeight by remember { mutableStateOf(56.dp) }
+    LaunchedEffect(state, n) {
+        snapshotFlow {
+            val v = state.layoutInfo.visibleItemsInfo
+            if (v.isEmpty()) null else listOf(v.first().index, v.last().index + 1, lz.len, lz.pin, lz.start, lz.end)
+        }.collect { r -> if (r != null) host.lazyView(n, r[0], r[1]) }
+    }
+    val request = lz.scroll
+    LaunchedEffect(request) {
+        if (request != null) {
+            val info = state.layoutInfo
+            val viewport = info.viewportSize.height
+            val item = with(density) { rowHeight.roundToPx() }
+            val shown = info.visibleItemsInfo.firstOrNull { x -> x.index == request.place }
+            when (request.align) {
+                "center" -> state.scrollToItem(request.place, -((viewport - item) / 2))
+                "end" -> state.scrollToItem(request.place, -(viewport - item))
+                "nearest" -> when {
+                    shown != null && shown.offset >= 0 && shown.offset + shown.size <= viewport -> {}
+                    request.place < state.firstVisibleItemIndex -> state.scrollToItem(request.place)
+                    else -> state.scrollToItem(request.place, -(viewport - item))
+                }
+                else -> state.scrollToItem(request.place)
+            }
+            lz.scrolled(request)
+        }
+    }
+    LazyColumn(mod.insets(n), state = state, verticalArrangement = Arrangement.spacedBy(spacing(n))) {
+        items(
+            count = plan.count,
+            key = { i -> if (i >= plan.len) "boink-leaving" else plan.rowAt(i)?.let { r -> "${r.node.id}:${r.node.generation}" } ?: "place:$i" },
+        ) { i ->
+            val row = if (i < plan.len) plan.rowAt(i) else null
+            if (i >= plan.len) {
+                for (o in plan.orphans) NodeView(host, o)
+            } else if (row == null) {
+                Spacer(Modifier.height(rowHeight))
+            } else {
+                Column(Modifier.onSizeChanged { size -> rowHeight = with(density) { size.height.toDp() } }) {
+                    for (b in row.before) NodeView(host, b)
+                    NodeView(host, row.node)
+                    for (a in row.after) NodeView(host, a)
+                }
+            }
+        }
     }
 }
 

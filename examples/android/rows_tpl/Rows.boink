@@ -2,8 +2,9 @@
 import core.Ctx
 
 # The mobile twin of examples/macos/todos_tpl (A1-SPEC.md 2.1, decision D1): add, toggle,
-# filter, delete and a count, over a keyed list (`list`: each item is one row). The filter
-# is a `picker` (macOS: `segmented`).
+# filter, delete and a count, over a lazy keyed list (`list`: each item is one row; the host mounts
+# the rows in view, WN8). The filter is a `picker` (macOS: `segmented`). `initial: 2` mounts two
+# rows on a host with no layout, so the steps scroll the list.
 Todo : { id : U64, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, filter : Str }
@@ -43,7 +44,7 @@ init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, filter: "All" }
 	</form>
 	<picker choices={["All", "Active", "Done"]} bind:value={filter} />
 	<list width={Fill} height={Fill}>
-		{#each todos.keep_if(|t| shows(filter, t)) as todo (todo.id)}
+		{#each todos.keep_if(|t| shows(filter, t)) as todo (todo.id) lazy={{ initial: 2 }}}
 			<row spacing={8} align={Center}>
 				<checkbox title={todo.title} bind:checked={todo.done} width={Fill} />
 				<button variant={Text} onclick={|_| todos = todos.drop_if(|t| t.id == todo.id)}>Delete</button>

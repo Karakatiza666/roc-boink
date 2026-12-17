@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 1 PROTO 11 ATTRDEF 14 HANDLER 3 SLOT 1 CLONE 1 TEXT 1 ATTR 10 PROP 2 | views 7 calls 14 blocks 1
+= TEMPLATE 1 PROTO 11 ATTRDEF 14 HANDLER 3 SLOT 1 CLONE 1 TEXT 1 ATTR 10 PROP 2 LAZY 1 | views 7 calls 15 blocks 1
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16" :width "fill"
@@ -19,17 +19,17 @@ caret focused 3
 > caret text-field
 caret focused 2
 > submit form
-= TEMPLATE 1 PROTO 4 ATTRDEF 6 HANDLER 2 CLONE 1 TEXT 1 ATTR 6 PROP 1 | views 3 calls 10 blocks 2
+= TEMPLATE 1 PROTO 4 ATTRDEF 6 HANDLER 2 CLONE 1 TEXT 1 ATTR 6 PROP 1 LAZY 1 | views 3 calls 11 blocks 2
 > caret text-field
 caret focused 0
 > fill text-field "eggs"
 = PROP 1 | views 0 calls 1 blocks 2
 > submit form
-= CLONE 1 TEXT 1 ATTR 6 PROP 1 | views 3 calls 12 blocks 3
+= CLONE 1 TEXT 1 ATTR 6 PROP 1 LAZY 1 | views 3 calls 13 blocks 3
 > fill text-field "bread"
 = PROP 1 | views 0 calls 1 blocks 3
 > submit form
-= CLONE 1 TEXT 1 ATTR 6 PROP 1 | views 3 calls 14 blocks 4
+= TEXT 1 PROP 1 LAZY 1 | views 0 calls 9 blocks 3
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16" :width "fill"
@@ -43,13 +43,44 @@ caret focused 0
         (button :variant "text" "Delete"))
       (row :spacing "8" :align "center"
         (checkbox :title "eggs" :checked "false" :width "fill")
+        (button :variant "text" "Delete")))
+    (text :color "secondary" "3" " left")))
+> scroll list 1 2
+= CLONE 1 ATTR 6 REMOVE 1 LAZY 1 | views 3 calls 8 blocks 3
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16" :width "fill"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :variant "filled" "Add"))
+    (picker :choices "All\nActive\nDone" :value "All")
+    (list :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "eggs" :checked "false" :width "fill")
         (button :variant "text" "Delete"))
       (row :spacing "8" :align "center"
         (checkbox :title "bread" :checked "false" :width "fill")
         (button :variant "text" "Delete")))
     (text :color "secondary" "3" " left")))
+> scroll list 0 2
+= CLONE 1 ATTR 6 REMOVE 1 LAZY 1 | views 3 calls 8 blocks 3
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16" :width "fill"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :variant "filled" "Add"))
+    (picker :choices "All\nActive\nDone" :value "All")
+    (list :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "milk" :checked "false" :width "fill")
+        (button :variant "text" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "eggs" :checked "false" :width "fill")
+        (button :variant "text" "Delete")))
+    (text :color "secondary" "3" " left")))
 > toggle checkbox "eggs"
-= TEXT 1 ATTR 1 | views 0 calls 3 blocks 4
+= TEXT 1 ATTR 1 LAZY 1 | views 0 calls 4 blocks 3
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16" :width "fill"
@@ -63,13 +94,10 @@ caret focused 0
         (button :variant "text" "Delete"))
       (row :spacing "8" :align "center"
         (checkbox :title "eggs" :checked "true" :width "fill")
-        (button :variant "text" "Delete"))
-      (row :spacing "8" :align "center"
-        (checkbox :title "bread" :checked "false" :width "fill")
         (button :variant "text" "Delete")))
     (text :color "secondary" "2" " left")))
 > choose picker "Active"
-= PROP 1 REMOVE 1 | views 0 calls 2 blocks 3
+= CLONE 1 ATTR 6 PROP 1 REMOVE 1 LAZY 1 | views 3 calls 9 blocks 3
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16" :width "fill"
@@ -86,7 +114,7 @@ caret focused 0
         (button :variant "text" "Delete")))
     (text :color "secondary" "2" " left")))
 > choose picker "Done"
-= CLONE 1 ATTR 6 PROP 1 REMOVE 2 | views 3 calls 8 blocks 2
+= CLONE 1 ATTR 6 PROP 1 REMOVE 2 LAZY 1 | views 3 calls 9 blocks 2
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16" :width "fill"
@@ -100,9 +128,9 @@ caret focused 0
         (button :variant "text" "Delete")))
     (text :color "secondary" "2" " left")))
 > choose picker "All"
-= CLONE 2 ATTR 12 PROP 1 | views 6 calls 14 blocks 4
+= CLONE 1 ATTR 6 PROP 1 LAZY 1 | views 3 calls 9 blocks 3
 > click button "Delete" @0
-= TEXT 1 REMOVE 1 | views 0 calls 6 blocks 3
+= CLONE 1 TEXT 1 ATTR 6 REMOVE 1 LAZY 1 | views 3 calls 11 blocks 3
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16" :width "fill"
@@ -121,4 +149,4 @@ caret focused 0
 > render
 <column spacing="8" padding="16 16 16 16" width="fill"><form spacing="8"><text-field value="" placeholder="What needs to be done?" width="fill"></text-field><button submit="" variant="filled">Add</button></form><picker choices="All
 Active
-Done" value="All"></picker><list width="fill" height="fill"><row spacing="8" align="center"><checkbox title="eggs" checked="true" width="fill"></checkbox><button variant="text">Delete</button></row><row spacing="8" align="center"><checkbox title="bread" checked="false" width="fill"></checkbox><button variant="text">Delete</button></row></list><text color="secondary">1 left</text></column>
+Done" value="All"></picker><list width="fill" height="fill"><row spacing="8" align="center"><checkbox title="eggs" checked="true" width="fill"></checkbox><button variant="text">Delete</button></row><row spacing="8" align="center"><checkbox title="bread" checked="false" width="fill"></checkbox><button variant="text">Delete</button></row></list><text color="secondary">1 left</text></column>

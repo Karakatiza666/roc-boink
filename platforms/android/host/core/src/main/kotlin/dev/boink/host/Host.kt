@@ -177,6 +177,7 @@ class Host(
             val applied = mirror.apply(batch, turns)
             turns += 1
             after(applied)
+            asks()
             onTurn(turns - 1, r)
         } catch (e: WireError) {
             halted = e
@@ -405,6 +406,119 @@ class Host(
     /** The platform focus moved to or from [node]; the caret stays where the user put it. */
     fun focused(node: Node, has: Boolean) {
         if (has) focus = node.key else if (focus == node.key) focus = null
+        pinRow(node, has)
+    }
+
+    // ---------------------------------------------------------------- lazy lists (WN8)
+
+    /**
+     * The engine mounts the places [start, end) of the lazy list [list] (a window move: no Roc update, no model
+     * write); [view] is the place of the first row in view.
+     */
+    fun lazyRange(list: Node, start: Int, end: Int, view: Int) {
+        checkMain()
+        val lz = list.lazy ?: return
+        if (terminated || halted != null || mirror.live(list.key) == null) return
+        call("lazy-range") { it.lazyRange(lz.block, lz.slot, start, end, view); 1 }
+    }
+
+    /**
+     * The places [first, end) of the lazy list [list] are in view (from the layout). The rows past each edge
+     * (`overscan`) must be mounted: when they are not, the engine mounts them. Then the range event gets the rows in view.
+     */
+    fun lazyView(list: Node, first: Int, end: Int) {
+        checkMain()
+        val lz = list.lazy ?: return
+        val len = lz.len
+        val a = first.coerceIn(0, len)
+        val b = end.coerceIn(a, len)
+        lz.shownFirst = a
+        lz.shownEnd = b
+        val want0 = maxOf(0, a - lz.overscan)
+        val want1 = minOf(len, b + lz.overscan)
+        if (want0 < lz.start || want1 > lz.end) lazyRange(list, want0, want1, a)
+        lazyReport(list, a, b)
+    }
+
+    /** The range event of [list]: the places in view, once for each change (the handler exists only when the template has `onrange`). */
+    private fun lazyReport(list: Node, first: Int, end: Int) {
+        val lz = list.lazy ?: return
+        if (lz.range == Wire.NONE) return
+        val pin = if (lz.pin == Wire.NONE) "-" else lz.pin.toString()
+        val data = "$first $end ${lz.len} $pin"
+        if (data == lz.sent) return
+        lz.sent = data
+        fire(lz.block, lz.range, data.toByteArray())
+    }
+
+    /** A control in a row of a lazy list took or lost the focus: the row is the engine's pin while the control holds the focus. */
+    private fun pinRow(node: Node, has: Boolean) {
+        var row: Node = node
+        var p = node.parent
+        while (p != null && p.lazy == null) {
+            row = p
+            p = p.parent
+        }
+        val list = p ?: return
+        val lz = list.lazy ?: return
+        if (terminated || halted != null) return
+        if (has) {
+            lz.pinnedBy = node.key
+            call("lazy-pin") { it.lazyPin(lz.block, lz.slot, node.block); 1 }
+            return
+        }
+        if (lz.pinnedBy != node.key) return
+        // A field that scrolled out of the view loses the focus when Compose drops it: its row stays pinned until the focus moves.
+        val place = lazyPlan(list).rows.firstOrNull { it.node === row }?.place
+        val inView = place == null || lz.shownEnd == 0 || (place >= lz.shownFirst && place < lz.shownEnd)
+        if (!inView) return
+        lz.pinnedBy = null
+        call("lazy-pin") { it.lazyPin(lz.block, lz.slot, Wire.NONE); 1 }
+    }
+
+    /** The asks of the last turn: `ctx.scroll_to!` (kind 6) is for a lazy list; the others are not for this host. */
+    private fun asks() {
+        while (true) {
+            val a = engine.ask()
+            if (a == null || a.isEmpty()) return
+            if (a[0].toInt() == 6) scrollAsk(a.copyOfRange(1, a.size).decodeToString())
+        }
+    }
+
+    private fun scrollAsk(text: String) {
+        val nl = text.indexOf('\n')
+        if (nl < 0) return
+        val first = firstMatch(mirror.root, text.substring(0, nl)) ?: return
+        val list = firstLazy(first) ?: return
+        val lz = list.lazy ?: return
+        if (lz.len == 0) return
+        val req = text.substring(nl + 1)
+        val sp = req.lastIndexOf(' ')
+        if (req.length < 5 || sp < 3) return
+        val what = req.substring(2, sp)
+        val place = when (req[0]) {
+            'i' -> (what.toLongOrNull() ?: return).coerceIn(0L, (lz.len - 1).toLong()).toInt()
+            'k' -> engine.lazyFind(lz.block, lz.slot, what.toByteArray())
+            else -> return
+        }
+        if (place == Wire.NONE) return
+        lz.ask(LazyScroll(place, req.substring(sp + 1)))
+    }
+
+    // The first element of the tree that [selector] matches (`#id`, else a tag name), and the first lazy list at or in it.
+    private fun firstMatch(n: Node, selector: String): Node? {
+        if (n !== mirror.root && n.kind == Wire.ELEMENT) {
+            val hit = if (selector.startsWith("#")) n.attr("id") == selector.substring(1) else n.tag == selector
+            if (hit) return n
+        }
+        for (k in n.kids) firstMatch(k, selector)?.let { return it }
+        return null
+    }
+
+    private fun firstLazy(n: Node): Node? {
+        if (n.lazy != null) return n
+        for (k in n.kids) firstLazy(k)?.let { return it }
+        return null
     }
 
     fun select(node: Node, at: Int) {

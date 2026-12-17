@@ -10488,7 +10488,7 @@ pub const Gen = struct {
     fn lazyPlace(g: *Gen, ea: *const parse.Each, lz: schemam.Lazy, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
         const sc = g.opts.schema;
         if (lz.parents.len == 0) return;
-        const only = "A lazy each is the only child of its parent element (white space and `{{@const}}` aside): the table of the list has one row for each place.";
+        const only = "A lazy each is the only child of its parent element (white space and `{{@const}}` aside): the list has one row for each place.";
         const el = parent orelse return g.fail(ea.open, "LAZY PLACE", "On {s} a lazy each is {s}, not at the root of the template.", .{ sc.name, try g.lazyParents(lz) });
         if (lz.only) for (siblings) |*n| switch (n.*) {
             .each => |*x| if (x != ea) return g.fail(x.open, "LAZY PLACE", only, .{}),
@@ -16598,8 +16598,9 @@ test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and
     const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), shown : Lazy.Shown }\n</script>\n";
     const Case = struct { sc: ?*const Schema = null, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
-        // A schema with no `lazy` entry (the mobile targets).
-        .{ .sc = &schemam.android, .body = "<column><list>{#each rows as r (r.id) lazy}<text>{r.name}</text>{/each}</list></column>", .title = "LAZY TARGET", .text = "The android schema has no lazy list", .at = "lazy}" },
+        // A schema with no `lazy` entry (ios), and a lazy each of android outside a `list`.
+        .{ .sc = &schemam.ios, .body = "<column><list>{#each rows as r (r.id) lazy}<text>{r.name}</text>{/each}</list></column>", .title = "LAZY TARGET", .text = "The ios schema has no lazy list", .at = "lazy}" },
+        .{ .sc = &schemam.android, .body = "<column>{#each rows as r (r.id) lazy}<text>{r.name}</text>{/each}</column>", .title = "LAZY PLACE", .text = "On android a lazy each is the only child of a `<list>`, not in `<column>`.", .at = "{#each" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, speed: 2 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`lazy={{...}}` has no option `speed`: the options are `initial`, `overscan` and `stripe`.", .at = "speed" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, initial: 6 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`initial` is there two times in `lazy={{...}}`.", .at = "initial: 6" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: n }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`initial` of `lazy={{...}}` is a whole number", .at = "n }}" },
@@ -16631,6 +16632,7 @@ test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and
         .{ .sc = &schemam.dvui, .body = "<window><scroll><label>top</label>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</scroll></window>" },
         .{ .sc = &schemam.dvui, .body = "<window><scroll><column>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</column></scroll></window>" },
         .{ .sc = &schemam.macos, .body = "<vstack><list>{#each rows as r (r.id) lazy onrange={|v| shown = v}}<row><text>{r.name}</text></row>{/each}</list></vstack>" },
+        .{ .sc = &schemam.android, .body = "<column><list>{#each rows as r (r.id) lazy onrange={|v| shown = v}}<row><text>{r.name}</text></row>{/each}</list></column>" },
     };
     for (ok) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });

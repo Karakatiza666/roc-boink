@@ -1,6 +1,7 @@
 # examples/android/rows_tpl on the Android recording sink (zig build android-linux-test): the
 # steps of tests/macos/todos.steps, with the filter as a picker (decision D1): add, toggle,
-# filter, delete. A row is one CLONE with its views; a filter step removes and mounts rows.
+# filter, delete, over a lazy list (initial 2: `scroll` moves the rows mounted).
+# A row is one CLONE with its views; a filter step removes and mounts rows.
 start
 dump
 # C6: typing keeps the focus and the caret. The engine writes each value back (`bind`);
@@ -16,6 +17,11 @@ fill text-field "eggs"
 submit form
 fill text-field "bread"
 submit form
+dump
+# A lazy list (WN8): the sink has no layout, so the list mounts the places [0, 2). `scroll` moves them.
+scroll list 1 2
+dump
+scroll list 0 2
 dump
 toggle checkbox "eggs"
 dump

@@ -41,7 +41,7 @@ class WireTest {
         val ops = enum("OP")
         val mine = mapOf("TEMPLATE" to Wire.TEMPLATE, "PROTO" to Wire.PROTO, "ATTRDEF" to Wire.ATTRDEF, "HANDLER" to Wire.HANDLER, "SLOT" to Wire.SLOT, "CLONE" to Wire.CLONE,
             "TEXT" to Wire.TEXT, "ATTR" to Wire.ATTR, "PROP" to Wire.PROP, "BOOL" to Wire.BOOL, "STYLE" to Wire.STYLE, "SUB" to Wire.SUB, "UNSUB" to Wire.UNSUB, "MOVE" to Wire.MOVE,
-            "REMOVE" to Wire.REMOVE, "INTRO" to Wire.INTRO, "LEAVE" to Wire.LEAVE, "REVIVE" to Wire.REVIVE, "FLIP" to Wire.FLIP, "TIMER" to Wire.TIMER, "TIMER_CANCEL" to Wire.TIMER_CANCEL)
+            "REMOVE" to Wire.REMOVE, "INTRO" to Wire.INTRO, "LEAVE" to Wire.LEAVE, "REVIVE" to Wire.REVIVE, "FLIP" to Wire.FLIP, "LAZY" to Wire.LAZY, "TIMER" to Wire.TIMER, "TIMER_CANCEL" to Wire.TIMER_CANCEL)
         assertEquals(ops, mine)
         assertEquals(enum("PROTO"), mapOf("ELEMENT" to Wire.ELEMENT, "TEXT" to Wire.TEXT_NODE, "HOLE_TEXT" to Wire.HOLE_TEXT, "ANCHOR" to Wire.ANCHOR, "SUB" to Wire.SUB_NODE))
         assertEquals(enum("ATTR"), mapOf("STATIC" to Wire.STATIC, "ATTR" to Wire.HOLE_ATTR, "PROP" to Wire.HOLE_PROP, "BOOL" to Wire.HOLE_BOOL, "STYLE" to Wire.HOLE_STYLE))

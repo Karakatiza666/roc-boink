@@ -3,6 +3,7 @@ import core.View
 import core.Attr
 import core.Lift
 import core.Lens
+import core.Lazy
 import core.TestHost
 
 ## The mobile frontend: the shared vocabulary of the Android and iOS hosts. A namespace, as `Mac` is.
@@ -288,6 +289,21 @@ Mobile :: [].{
 	## A scrolling list; each child is one row.
 	list : List(Mobile.Prop(s, Mobile.ListBox)), List(View(s)) -> View(s)
 	list = |props, rows| View.node("list", flat(props), rows)
+
+	## A `list` of a long keyed list that mounts only the rows in view (the lazy `{#each}`,
+	## Android). The list has one item for each place of the list: a place that is not mounted
+	## is an empty item as high as the rows drawn, and the host asks the engine for the rows in
+	## view, plus `overscan` rows past each edge, and for the row that holds the focus (it stays
+	## mounted while it is scrolled out). The model keeps no window: `on_range` of the options
+	## gets the rows in view (`Lazy.Shown`). A host with no layout (the recording sink,
+	## `TestHost`) mounts places `[0, initial)`. Item writes, `drop` and edit reports are as for
+	## `Lift.each`.
+	each_lazy : List(Mobile.Prop(s, Mobile.ListBox)), Lens(s, List(a)), (a -> Str), Lazy(s), View(a) -> View(s)
+	each_lazy = |props, lens, key, opts, item| View.node("list", flat(props), [Lift.each_lazy(lens, key, opts, item)])
+
+	## `each_lazy` over the items of the list that `keep` keeps (`{#each xs.keep_if(f) ... lazy}`).
+	each_lazy_kept : List(Mobile.Prop(s, Mobile.ListBox)), Lens(s, List(a)), (a -> Bool), (a -> Str), Lazy(s), View(a) -> View(s)
+	each_lazy_kept = |props, lens, keep, key, opts, item| View.node("list", flat(props), [Lift.each_lazy_kept(lens, keep, key, opts, item)])
 
 	## A column whose `submit_button` sends `submit`.
 	form : List(Mobile.Prop(s, Mobile.Form)), List(View(s)) -> View(s)
@@ -684,4 +700,63 @@ expect {
 		and h5.count("checkbox") == 0
 		and h6.count("checkbox") == 1
 		and [h1, h2, h3, h4, h5, h6].all(|h| h.lawful())
+}
+
+# --- each_lazy: the list of the lazy each (WN8) ---
+
+LazyModel : { rows : List(Str), shown : Lazy.Shown }
+
+lazy_view : View(LazyModel)
+lazy_view =
+	Mobile.each_lazy(
+		[],
+		Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) }),
+		|r| r,
+		Lazy.{ initial: 4, on_range: |r, m| { ..m, shown: r } },
+		Mobile.row([], [Mobile.text([], [View.text_of(|r| r)])]),
+	)
+
+lazy_start : {} -> TestHost(LazyModel)
+lazy_start = |{}| TestHost.start(lazy_view, { rows: (0.U64..<100).iter().map(|i| "r${i.to_str()}").collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) } })
+
+lazy_rows : TestHost(LazyModel) -> Str
+lazy_rows = |h| {
+	parts = TestHost.html(h).split_on("<row><text>")
+	Str.join_with(parts.drop_first(1).map(|p| p.split_on("<").first() ?? ""), " ")
+}
+
+## The lazy list: the list holds only the mounted rows, no gap and no filler; the host has no
+## layout, so the places are `[0, initial)`, and a `scroll` moves them.
+expect {
+	h0 = lazy_start({})
+	h1 = TestHost.scroll(h0, "list", 20, 3)
+	lazy_rows(h0) == "r0 r1 r2 r3"
+		and h0.range("list") == Ok({ start: 0, end: 4, len: 100, pinned: Err(None) })
+		and h0.lawful()
+		and lazy_rows(h1) == "r20 r21 r22"
+		and h1.range("list") == Ok({ start: 20, end: 23, len: 100, pinned: Err(None) })
+		and h1.lawful()
+		and h1.model().shown == { start: 20, end: 23, len: 100, pinned: Err(None) }
+}
+
+## `each_lazy_kept` counts the places of the kept list only.
+expect {
+	h = TestHost.start(
+		Mobile.each_lazy_kept(
+			[],
+			Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) }),
+			|r| r != "b",
+			|r| r,
+			Lazy.{ initial: 2 },
+			Mobile.row([], [Mobile.text([], [View.text_of(|r| r)])]),
+		),
+		{ rows: ["a", "b", "c", "d"] },
+	)
+	lazy_rows_of(h) == "a c" and h.range("list") == Ok({ start: 0, end: 2, len: 3, pinned: Err(None) }) and h.lawful()
+}
+
+lazy_rows_of : TestHost({ rows : List(Str) }) -> Str
+lazy_rows_of = |h| {
+	parts = TestHost.html(h).split_on("<row><text>")
+	Str.join_with(parts.drop_first(1).map(|p| p.split_on("<").first() ?? ""), " ")
 }

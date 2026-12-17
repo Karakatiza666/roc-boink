@@ -27,6 +27,7 @@ object Wire {
     const val LEAVE = 17
     const val REVIVE = 18
     const val FLIP = 19
+    const val LAZY = 20 // the wire v1 extension of WN8: a lazy each was refreshed
     const val TIMER = 32
     const val TIMER_CANCEL = 33
 
@@ -44,7 +45,7 @@ object Wire {
     const val HOLE_BOOL = 13
     const val HOLE_STYLE = 14
 
-    val SLOT_KINDS = setOf(0, 1, 2, 4, 5, 6, 16, 17)
+    val SLOT_KINDS = setOf(0, 1, 2, 4, 5, 6, 7, 16, 17)
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
     val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image")

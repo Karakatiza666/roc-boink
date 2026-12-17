@@ -655,14 +655,14 @@ A lazy list mounts only the rows in view of its scroll box, plus a few rows past
 | Focus | The row that has the focus stays mounted while it is out of view |
 | `{i}` | The index in the list, not the place among the mounted rows. An index with `keep_if` is an error, as for any `{#each}` |
 | `keep_if`, `select=`, `{:else}` | As for any `{#each}`. With `keep_if`, a place is a place among the kept items, and `len` is the number of kept items. A row's item writes and `drop` use its index in the list |
-| Place of the each | A component, or another `{#each}`, may hold a lazy each. The each in a template is the only child of its parent on macOS (a `list`) and in a `<scroll>` (or its only `<column>` or `<row>`) on DVUI |
+| Place of the each | A component, or another `{#each}`, may hold a lazy each. The each in a template is the only child of its parent on macOS and Android (a `list`) and in a `<scroll>` (or its only `<column>` or `<row>`) on DVUI |
 | A scroll in the list | A list write keeps the first row in view where it is on the screen (scroll anchoring) |
 | Transitions | A scroll plays no intro, outro or FLIP. After a model write, the rows that stay mounted slide to their new places when the row has `animate:flip`. A row that a model write pushes out of the range or pulls into it, and that stays in the list, plays no outro or intro. A row inserted or removed inside the range plays its intro or outro, local or `\|global` (docs/ANIMATION_DESIGN.md 4.7) |
 | First paint, no layout | The first refresh mounts `initial` rows. The host then measures and moves the range before the browser paints. A host with no layout (the test host, the native specs, a render on the server) mounts places `[0, initial)`; the spec step `scroll` sets the range and `expect-range` reads it. A page that the server rendered keeps its rows when it hydrates |
 | Dev build | A dev build logs one line for each `{#each}` that is not lazy and mounts 1,000 rows or more |
 | Cost | Every web host carries the lazy slot (one host, no flavor): an app that has no lazy each pays its bytes too. [perf/feature-costs.tsv](../perf/feature-costs.tsv) has the cost of the feature for each host |
 
-Scroll from code with `ctx.scroll_to!(selector, target, align)`. `selector` is a CSS selector (`#contacts`, or an element name on macOS): the first lazy list at or inside the first element that matches. `target` is `Key(k)` (the key of a shown row) or `Index(i)` (the place `i`, at most `len - 1`). `align` is `Start`, `Center`, `End` (the row at the top, middle or bottom of the box) or `Nearest` (the smallest scroll that shows the whole row). A key that is not shown, or a selector with no list, does nothing. The call does not move the focus; `ctx.focus!` after it can. To keep the scroll position of a list, save `r.start` from `onrange` and call `ctx.scroll_to!(box, Index(saved), Start)` after the load.
+Scroll from code with `ctx.scroll_to!(selector, target, align)`. `selector` is a CSS selector (`#contacts`, or an element name on macOS and Android): the first lazy list at or inside the first element that matches. `target` is `Key(k)` (the key of a shown row) or `Index(i)` (the place `i`, at most `len - 1`). `align` is `Start`, `Center`, `End` (the row at the top, middle or bottom of the box) or `Nearest` (the smallest scroll that shows the whole row). A key that is not shown, or a selector with no list, does nothing. The call does not move the focus; `ctx.focus!` after it can. To keep the scroll position of a list, save `r.start` from `onrange` and call `ctx.scroll_to!(box, Index(saved), Start)` after the load.
 
 | Target | What the host does |
 |---|---|
@@ -673,8 +673,8 @@ Scroll from code with `ctx.scroll_to!(selector, target, align)`. `selector` is a
 | Error | When |
 |---|---|
 | `LAZY OPTION` | a field of `lazy={{...}}` that is not `initial`, `overscan` or `stripe`, a field two times, or a value that is not a whole number |
-| `LAZY PLACE` | macOS: the each is not the only child of a `list`. DVUI: the each is not in a `scroll`, `column` or `row`, or its `column` or `row` is not the only child of a `scroll` |
-| `LAZY TARGET` | the target has no lazy list (Android and iOS) |
+| `LAZY PLACE` | macOS and Android: the each is not the only child of a `list`. DVUI: the each is not in a `scroll`, `column` or `row`, or its `column` or `row` is not the only child of a `scroll` |
+| `LAZY TARGET` | the target has no lazy list (iOS) |
 | `EACH` | `onrange=` with no `lazy`, or a second `lazy` or `onrange=` |
 | `LAZY HANDLER` | the `onrange` handler writes a model field past the 28th: its write set does not fit the op of the handler |
 | `WINDOW GONE` | `window=`: the windowed list was replaced by `lazy` |
@@ -692,7 +692,7 @@ From a windowed list (before 0.0.5):
 | `select=` with `window=` was an error | `select=` with `lazy` works |
 | `Ui.table_state(28, 168)`, `Ui.table(labels, id, ...)` | `Ui.table_state`, `Ui.table(id, ...)` |
 
-Examples: `examples/contacts_tpl` (10,000 contacts, a search filter, a selection, a detail pane and a button that scrolls to the selection; `examples/macos/contacts_tpl` is the macOS twin), `examples/lazy_tpl` (100,000 rows), `examples/biglist` (L3, `Html.each_lazy`), `examples/hydrate_lazy` (a server-rendered page that hydrates). The L3 forms are `Html.each_lazy`, `Mac.each_lazy` and `Dvui.each_lazy`, with `Mac.each_lazy_kept` and `Dvui.each_lazy_kept` for a filter. Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.13.
+Examples: `examples/contacts_tpl` (10,000 contacts, a search filter, a selection, a detail pane and a button that scrolls to the selection; `examples/macos/contacts_tpl` is the macOS twin), `examples/lazy_tpl` (100,000 rows), `examples/biglist` (L3, `Html.each_lazy`), `examples/hydrate_lazy` (a server-rendered page that hydrates). The L3 forms are `Html.each_lazy`, `Mac.each_lazy`, `Mobile.each_lazy` (Android) and `Dvui.each_lazy`, with `Mac.each_lazy_kept`, `Mobile.each_lazy_kept` and `Dvui.each_lazy_kept` for a filter. On Android the list is a LazyColumn with one item for each place: a place that is not mounted is a placeholder as high as the last row laid out, the rows near the view are mounted (`overscan`), a text field that has the focus keeps its row mounted, and LazyColumn keeps the first item in view where it is when rows come in above it. `examples/android/rows_tpl` is a lazy list. Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.13.
 
 ## Promises: `{#await}`
 
