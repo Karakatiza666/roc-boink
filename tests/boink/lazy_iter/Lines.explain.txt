@@ -1,5 +1,5 @@
 Lines.boink:8:2  hole  {#each} lazy header  reads rows
-Lines.boink:8:2  keys  {#each rows.iter() as r, i (r.id) lazy}  reads rows (iterated: the items are read-only; its items read its index, all: the index mark refreshes them when the items shift)
+Lines.boink:8:2  keys  {#each rows.iter() as r, i (r.id) lazy}  reads rows (iterated: the items are read-only; its items read its index, rows: the index mark refreshes them when the items shift)
 Lines.boink:8:36  lazy  initial 50, overscan 4, stripe 2  reads nothing
-Lines.boink:9:8  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Lines.boink:9:8  hole  text  reads rows
 Lines.boink:9:13  hole  text  reads rows

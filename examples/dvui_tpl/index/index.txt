@@ -82,3 +82,36 @@ advance 100
 expect counters started=6 running=0
 expect texts label.pi "0" "1" "2" "3" "4"
 expect law
+# IT3: `{#each users as (id, u), i (id)}` over a `Dict` (the view flavor). A row shows its position
+# (`{i.to_str()}`), the name and the age. The items are read-only: a handler writes the container.
+expect texts label.ui "0" "1" "2"
+expect texts label.un "ann" "bo" "cy"
+expect law
+# `users = users.insert(4, ...)`, a new key: a row mounts at the end. A write that reaches the
+# source calls the 3 holes of each row that was there, the keys hole and the 3 holes of the new row.
+click #uadd
+expect calls 13
+expect texts label.ui "0" "1" "2" "3"
+expect texts label.un "ann" "bo" "cy" "u4"
+expect texts label.ua "31" "25" "40" "24"
+expect law
+# `users = users.insert(1, ...)`, an existing key with a new value: no row mounts; the 3 holes
+# of each of the 4 rows and the keys hole run.
+click #uupd
+expect calls 13
+expect texts label.un "ann!" "bo" "cy" "u4"
+expect texts label.ua "99" "25" "40" "24"
+expect law
+# A handler in an item writes a root field (`picked = id`): only the hole of `picked` runs.
+click button.upick @2
+expect calls 1
+expect texts label.pk "3"
+expect law
+# `users = users.remove(2)`: `Dict.remove` moves the last pair into the freed place, and every
+# `{i}` shows the position in the new order. The holes of the 4 rows that were there and the
+# keys hole run.
+click button.udel @1
+expect calls 13
+expect texts label.ui "0" "1" "2"
+expect texts label.un "ann!" "u4" "cy"
+expect law

@@ -1,0 +1,125 @@
+> start
+= TEMPLATE 2 PROTO 18 ATTRDEF 10 HANDLER 3 SLOT 2 CLONE 4 TEXT 9 ATTR 14 | views 20 calls 24 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Add")
+      (button "Update"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "0")
+        (text "ann")
+        (text :color "secondary-label" "31")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "1")
+        (text "bo")
+        (text :color "secondary-label" "25")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "2")
+        (text "cy")
+        (text :color "secondary-label" "40")
+        (button "Remove")))))
+> click button "Add"
+= CLONE 1 TEXT 3 ATTR 2 | views 5 calls 15 blocks 5
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Add")
+      (button "Update"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "0")
+        (text "ann")
+        (text :color "secondary-label" "31")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "1")
+        (text "bo")
+        (text :color "secondary-label" "25")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "2")
+        (text "cy")
+        (text :color "secondary-label" "40")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "3")
+        (text "u4")
+        (text :color "secondary-label" "24")
+        (button "Remove")))))
+> click button "Update"
+= TEXT 2 | views 0 calls 13 blocks 5
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Add")
+      (button "Update"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "0")
+        (text "ann!")
+        (text :color "secondary-label" "99")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "1")
+        (text "bo")
+        (text :color "secondary-label" "25")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "2")
+        (text "cy")
+        (text :color "secondary-label" "40")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "3")
+        (text "u4")
+        (text :color "secondary-label" "24")
+        (button "Remove")))))
+> click button "Remove" @1
+= TEXT 1 MOVE 1 REMOVE 1 | views 0 calls 13 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Add")
+      (button "Update"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "0")
+        (text "ann!")
+        (text :color "secondary-label" "99")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "1")
+        (text "u4")
+        (text :color "secondary-label" "24")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "2")
+        (text "cy")
+        (text :color "secondary-label" "40")
+        (button "Remove")))))
+> click button "Remove" @0
+= TEXT 1 MOVE 1 REMOVE 1 | views 0 calls 10 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (hstack :spacing "8"
+      (button "Add")
+      (button "Update"))
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8"
+        (text "0")
+        (text "cy")
+        (text :color "secondary-label" "40")
+        (button "Remove"))
+      (row :spacing "8"
+        (text "1")
+        (text "u4")
+        (text :color "secondary-label" "24")
+        (button "Remove")))))

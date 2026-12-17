@@ -706,7 +706,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl, search_tpl and edits_tpl with `boink build
+//                            examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl, search_tpl, edits_tpl and dict_tpl with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -731,7 +731,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl, search_tpl and edits_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl, search_tpl, edits_tpl and dict_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
@@ -742,6 +742,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "search", .module = "Search" },
         // PF4: reporting maps and a filter (a patch calls only the holes of the changed fields).
         .{ .name = "edits", .module = "Edits" },
+        // IT3: `{#each}` over a `Dict` (an insert, an update and a remove).
+        .{ .name = "dict", .module = "Users" },
         // FM11: the form of examples/macos/form_tpl: `maxlength` typing, the blur touch and `invalid`.
         .{ .name = "form", .module = "Signup" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).

@@ -1,0 +1,39 @@
+<script lang="roc">
+import core.Ctx
+
+# `{#each}` over a `Dict` (IT3, docs/TEMPLATES_DESIGN.md 5.12a; the transcript is
+# tests/macos/dict.out). The items of the each are read-only: "Add" inserts a new key, "Update"
+# inserts key 1 again with a new value, and the "Remove" of a row removes its key. `{i}` is the
+# position in the shown sequence, so it changes for the rows after a removed row.
+User : { name : Str, age : U64 }
+
+Model : { users : Dict(U64, User), uid : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	users: Dict.empty().insert(1, { name: "ann", age: 31 }).insert(2, { name: "bo", age: 25 }).insert(3, { name: "cy", age: 40 }),
+	uid: 4,
+}
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(360)}>
+	<hstack spacing={8}>
+		<button onclick={|_| {
+			users = users.insert(uid, { name: "u${uid.to_str()}", age: 20 + uid })
+			uid = uid + 1
+		}}>Add</button>
+		<button onclick={|_| users = users.insert(1, { name: "ann!", age: 99 })}>Update</button>
+	</hstack>
+	<list opening-height={320} width={Fill} height={Fill}>
+		{#each users as (id, u), i (id)}
+			<row spacing={8}>
+				<text>{i}</text>
+				<text>{u.name}</text>
+				<text color={SecondaryLabel}>{u.age}</text>
+				<button onclick={|_| users = users.remove(id)}>Remove</button>
+			</row>
+		{/each}
+	</list>
+</vstack>

@@ -10,7 +10,15 @@ import core.Io
 # the hole calls of a click before the restarted tasks settle.
 Row : { id : U64, q : Str }
 
-Model : { rows : List(Row), next : U64 }
+# IT3: `{#each}` over a `Dict`, a `Set` and a range (docs/TEMPLATES_DESIGN.md 5.12a). A row shows
+# its rank `{i + 1}`: boink shares one arm between holes of equal text, and a `{i}` here would
+# share it with the `{i}` of the `rows` each (and read the fields of both). The items of
+# these eaches are read-only: a handler writes the container (`users = users.insert(...)`,
+# `users = users.remove(id)`). The section reads no field of the `rows` section above, and the
+# `rows` section reads none of these, so a write of one never calls a hole of the other.
+User : { name : Str, age : U64 }
+
+Model : { rows : List(Row), next : U64, users : Dict(U64, User), uid : U64, tags : Set(Str), stars : U64, picked : U64, clicks : U64 }
 
 look! : Str, Io({}) => Try(Str, [Canceled])
 look! = |q, io| {
@@ -35,7 +43,16 @@ flip = |rs| rs.swap(0, rs.len() - 1) ?? rs
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { rows: [row_of(1), row_of(2), row_of(3), row_of(4), row_of(5)], next: 6 }
+init! = |_flags, _ctx| {
+	rows: [row_of(1), row_of(2), row_of(3), row_of(4), row_of(5)],
+	next: 6,
+	users: Dict.empty().insert(1, { name: "ann", age: 31 }).insert(2, { name: "bo", age: 25 }).insert(3, { name: "cy", age: 40 }),
+	uid: 4,
+	tags: Set.empty().insert("a").insert("b"),
+	stars: 2,
+	picked: 0,
+	clicks: 0,
+}
 </script>
 
 <main>
@@ -70,4 +87,31 @@ init! = |_flags, _ctx| { rows: [row_of(1), row_of(2), row_of(3), row_of(4), row_
 			</li>
 		{/each}
 	</ul>
+	<section id="iter">
+		<button id="u-add" onclick={|_| {
+			users = users.insert(uid, { name: "u${uid.to_str()}", age: 20 + uid })
+			uid = uid + 1
+		}}>add user</button>
+		<button id="u-upd" onclick={|_| users = users.insert(1, { name: "ann!", age: 99 })}>update ann</button>
+		<button id="t-add" onclick={|_| tags = tags.insert("t${tags.len().to_str()}")}>add tag</button>
+		<button id="star" onclick={|_| stars = stars + 1}>star</button>
+		<button id="click" onclick={|_| clicks = clicks + 1}>click</button>
+		<p id="picked">{picked}</p>
+		<p id="clicks">{clicks}</p>
+		<ul id="users">
+			{#each users as (id, u), i (id)}
+				<li id="u-{id}" class:odd={i % 2 == 1} class:picked={picked == id}>
+					<b class="ui">{i + 1}</b>
+					<span class="un">{u.name}</span>
+					<em class="ua">{u.age}</em>
+					<button id="pick-{id}" onclick={|_| picked = id}>pick</button>
+					<button id="del-{id}" onclick={|_| users = users.remove(id)}>remove</button>
+				</li>
+			{:else}
+				<li id="no-users">No users</li>
+			{/each}
+		</ul>
+		<p id="tags">{#each tags as t (t)}<span>{t}</span>{/each}</p>
+		<p id="stars">{#each 0..<stars as s (s)}<i>{s}</i>{/each}</p>
+	</section>
 </main>

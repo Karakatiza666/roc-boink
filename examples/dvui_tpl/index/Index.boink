@@ -12,7 +12,14 @@ import core.Http
 # items when the row moves.
 Row : { id : U64, q : Str, n : U64, tags : List(Str) }
 
-Model : { rows : List(Row), next : U64 }
+# IT3: `{#each}` over a `Dict` (the view flavor, `each_computed`): a row shows its position
+# (`{i.to_str()}`: boink shares one arm between holes of equal code, so a plain `{i}` would be the
+# hole of the `rows` each), the name and the age. Its handlers write the container
+# (`users.insert`, `users.remove`) or a root field (`picked = id`). The items of an iterated each
+# are read-only.
+User : { name : Str, age : U64 }
+
+Model : { rows : List(Row), next : U64, users : Dict(U64, User), uid : U64, picked : U64 }
 
 look! : Str, Io({}) => Try(Str, Http.Error)
 look! = |q, io| Http.get("http://index.test/q/${q}").send!(io, Http.as_text)
@@ -32,7 +39,13 @@ front = |rs, k| rs.prepend(row_of(k))
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { rows: [row_of(1), row_of(2), row_of(3), row_of(4)], next: 5 }
+init! = |_args, _ctx| {
+	rows: [row_of(1), row_of(2), row_of(3), row_of(4)],
+	next: 5,
+	users: Dict.empty().insert(1, { name: "ann", age: 31 }).insert(2, { name: "bo", age: 25 }).insert(3, { name: "cy", age: 40 }),
+	uid: 4,
+	picked: 0,
+}
 </script>
 
 <window title="index">
@@ -47,6 +60,21 @@ init! = |_args, _ctx| { rows: [row_of(1), row_of(2), row_of(3), row_of(4)], next
 			rows = front(rows, next)
 			next = next + 1
 		}}>unshift</button>
+		<button id="uadd" onclick={|_| {
+			users = users.insert(uid, { name: "u${uid.to_str()}", age: 20 + uid })
+			uid = uid + 1
+		}}>add user</button>
+		<button id="uupd" onclick={|_| users = users.insert(1, { name: "ann!", age: 99 })}>update ann</button>
+		<label class="pk">{picked}</label>
+		{#each users as (id, u), i (id)}
+			<column class="urow">
+				<label class="ui">{i.to_str()}</label>
+				<label class="un">{u.name}</label>
+				<label class="ua">{u.age}</label>
+				<button class="upick" onclick={|_| picked = id}>pick</button>
+				<button class="udel" onclick={|_| users = users.remove(id)}>remove</button>
+			</column>
+		{/each}
 		{#each rows as row, i (row.id)}
 			<column class="row">
 				<button class="drop" onclick={|_| drop(row)}>drop</button>

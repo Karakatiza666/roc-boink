@@ -82,7 +82,7 @@ boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
 boink_view : View(Model)
 boink_view =
-	View.el("ul", [], [boink_scope("# /", EachBy(3, boink_k(0), boink_t(0), View.el("50 4 2 0", [], [View.el("li", [], [TextOf(boink_t(1)), View.text(": "), TextOf(boink_t(2))])])))])
+	View.el("ul", [], [boink_scope("# /rows", EachBy(3, boink_k(0), boink_t(0), View.el("50 4 2 0", [], [View.el("li", [], [TextOf(boink_t(1)), View.text(": "), TextOf(boink_t(2))])])))])
 
 # ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
 # The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
@@ -97,11 +97,11 @@ boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "# /", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "# /rows", b: "", i: 0, j: 0 },
 	{ c: 18, n: 0, a: "", b: "1 1", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "50 4 2 0", b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "li", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 1, j: 0 },
 	{ c: 2, n: 0, a: ": ", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "1", i: 2, j: 0 },
 ]

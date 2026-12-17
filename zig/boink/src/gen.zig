@@ -7524,8 +7524,9 @@ pub const Gen = struct {
     fn indexBits(g: *Gen, id: u32) E!u64 {
         const src = g.eaches.items[id].src;
         if (g.placePart(src) != null) return 0;
-        // IT1: the positions of an iterated list shift with any change of its source.
-        if (g.placeIter(src) != null) return ALL_FIELDS;
+        // IT1: the positions of an iterated list shift with a change of what its source reads
+        // (a write of another field cannot move them).
+        if (g.placeIter(src)) |k| return try g.boundBits(g.eaches.items[k].iter_b);
         if (g.argOf(src)) |k| {
             if (try g.argBits(k) == 0) return 0;
             // From the root in a component too: a relative label joins to the write base,
@@ -9132,6 +9133,8 @@ pub const Gen = struct {
         if (lex.matching(toks, 3) != toks.len - 1) return null;
         const op = std.meta.stringToEnum(EditOp, buf[toks[2].start..toks[2].end]) orelse return null;
         if (op == .clear) return null;
+        // `insert`, `update` and `set` are List edits: a Dict or Set field has methods of those names.
+        if (g.fieldType(t.root)) |ty| if (!g.isListType(ty)) return null;
         var args: std.ArrayList(Code) = .empty;
         var i: usize = 4;
         const end = toks.len - 1;
@@ -15650,6 +15653,34 @@ test "V2: reports by default; pure acts return their mask, the base report of an
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
         const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
         try expectIn(out.roc, &.{ "var $boink_m = boink_m\n\t\t\tCtx.edit!(boink_ctx, \"arm\", \"1\")\n", " #b" }, &.{"$boink_a"});
+    }
+}
+
+test "IT3: insert and remove of a Dict or Set field are plain writes, not list edits" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { users : Dict(U64, Str), tags : Set(Str), rows : List(Str), n : U64 }\n</script>\n<main><b onclick={|_| ";
+    const tail = "}>b</b>{#each users as (k, u) (k)}<p>{u}</p>{/each}{#each tags as t (t)}<i>{t}</i>{/each}{#each rows as r (r)}<s>{r}</s>{/each}</main>";
+    const Case = struct { body: []const u8, want: []const []const u8, not: []const []const u8 };
+    const cases = [_]Case{
+        .{ .body = "users = users.insert(n, \"x\")", .want = &.{"users.insert("}, .not = &.{"boink_edited("} },
+        .{ .body = "users = users.remove(n)", .want = &.{"users.remove("}, .not = &.{"boink_edited("} },
+        .{ .body = "tags = tags.insert(\"x\")", .want = &.{"tags.insert("}, .not = &.{"boink_edited("} },
+        // A List field keeps its edit.
+        .{ .body = "rows = rows.insert(0, \"x\")", .want = &.{"boink_edited(rows.insert("}, .not = &.{} },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body, tail });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            std.debug.print("{s}\n{s}\n", .{ c.body, d.out.items });
+            return e;
+        };
+        expectIn(out.roc, c.want, c.not) catch |e| {
+            std.debug.print("body: {s}\n", .{c.body});
+            return e;
+        };
     }
 }
 

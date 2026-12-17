@@ -2,8 +2,8 @@ Many.boink:15:1  function  by_age  m reads users
 Many.boink:18:1  function  tagged  m reads rows.id rows.label rows.note
 Many.boink:35:3  hole  {#each} outer fields: picked  reads picked
 Many.boink:35:3  hole  {#each} {:else}  reads users
-Many.boink:35:3  keys  {#each users as (id, u), i (id)}  reads users (iterated: the items are read-only; its items read its index, all: the index mark refreshes them when the items shift)
-Many.boink:36:19  hole  class:odd  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Many.boink:35:3  keys  {#each users as (id, u), i (id)}  reads users (iterated: the items are read-only; its items read its index, users: the index mark refreshes them when the items shift)
+Many.boink:36:19  hole  class:odd  reads users
 Many.boink:36:44  handler  click, item  writes picked
 Many.boink:36:58  hole  text  reads users
 Many.boink:36:68  hole  text  reads users
@@ -14,11 +14,11 @@ Many.boink:42:35  hole  text  reads stars
 Many.boink:43:6  keys  {#each by_age(model) as (id, u) (id)}  reads users (iterated: the items are read-only)
 Many.boink:43:47  hole  text  reads users
 Many.boink:44:6  keys  {#each rows as { id, label, note: _ }, i (id)}  reads rows (its items read its index, rows#: the index mark refreshes them when the items shift)
-Many.boink:44:57  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Many.boink:44:57  hole  text  reads rows rows#
 Many.boink:44:62  hole  text  reads rows.label
 Many.boink:44:89  handler  click, list  writes rows
-Many.boink:45:6  keys  {#each rows.keep_if(|r| r.id > 0).iter() as r, i (r.id)}  reads rows (iterated: the items are read-only; its items read its index, all: the index mark refreshes them when the items shift)
-Many.boink:45:67  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Many.boink:45:6  keys  {#each rows.keep_if(|r| r.id > 0).iter() as r, i (r.id)}  reads rows (iterated: the items are read-only; its items read its index, rows: the index mark refreshes them when the items shift)
+Many.boink:45:67  hole  text  reads rows rows#
 Many.boink:45:72  hole  text  reads rows
 Many.boink:46:7  keys  {#each groups as (g, names) (g)}  reads groups (iterated: the items are read-only)
 Many.boink:46:43  keys  {#each names as n (n)}  reads groups (iterated: the items are read-only)

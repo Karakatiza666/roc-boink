@@ -695,6 +695,71 @@ A function is called in the hole: `{left(model)}`. `{left}` alone is the error F
 
 `{@const}` is not for a value of the whole template. It names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), for the rest of that block. At the root, or in an element outside a block, `{@const}` is the error CONST PLACE, which points to a script function.
 
+## A sorted view of a Dict
+
+An `{#each}` over a `Dict` shows the pairs in the order of the `Dict`: the order of the inserts, until a `remove` moves the last pair into the freed place. To show another order, write a function of the `<script>` that makes a sorted `List` of the pairs, and give its result to the `{#each}`.
+
+```
+<script lang="roc">
+User : { name : Str, age : U64 }
+
+Model : { users : Dict(U64, User), picked : U64 }
+
+oldest_first : Dict(U64, User) -> List((U64, User))
+oldest_first = |users| List.from_iter(users.iter()).sort_by_reversed(|(_, u)| u.age)
+
+expect oldest_first(Dict.empty().insert(1, { name: "ann", age: 25 }).insert(2, { name: "bo", age: 31 })).map(|(k, _)| k) == [2, 1]
+</script>
+
+<main>
+	<button onclick={|_| users = users.insert(3, { name: "cy", age: 40 })}>Add</button>
+	<ol>
+		{#each oldest_first(users) as (id, u), i (id)}
+			<li class:picked={picked == id} onclick={|_| picked = id}>
+				{i + 1}. {u.name} ({u.age})
+				<button onclick={|_| users = users.remove(id)}>Remove</button>
+			</li>
+		{:else}
+			<li>No users</li>
+		{/each}
+	</ol>
+</main>
+```
+
+| Step | What to do |
+|---|---|
+| Write the function | A top-level definition of the `<script>` with a type annotation. It takes the field (`users`), so the `{#each}` reads only that field. `List.from_iter(users.iter())` makes the list of `(key, value)` pairs; `sort_by` and `sort_by_reversed` take a function from a pair to the value to sort by. Equal values keep their order |
+| Test it | An `expect` beside it: `roc test` runs it on a plain value |
+| Show it | `{#each oldest_first(users) as (id, u), i (id)}`. The pattern `(id, u)` names the key and the value. The key is `(id)`. `i` is the position in the sorted list |
+| Write the container | The items are read-only. A write to `u` or to `id` is the error `EACH WRITE`, which gives the fix: `users = users.insert(id, { ..u, age: 41 })`, `users = users.remove(id)`. A handler may write other fields (`picked = id`) |
+| Check it | `boink explain` shows `keys {#each oldest_first(users) ...} reads users (iterated: the items are read-only)` |
+
+On the web, Blitz, macOS and Android, the function runs once for each refresh that reaches `users`, and every item reads its value from that list. A write of another field (`picked`) does not run it. The sort costs O(n log n) for each write of `users`: for a list of thousands of items, keep the list sorted in the model (a `List` field) and write the edits of the list.
+
+## Number a filtered list
+
+`{#each todos.keep_if(f) as t (t.id)}` shows the kept items and keeps them writable, but the index `i` is not allowed there: its place in the environment is the index in `todos`, not in the shown list (the error `EACH` says so). To show the number of each kept item (1, 2, 3, with no gap), iterate the filtered list: `.iter()` makes it a source with an index.
+
+```
+<script lang="roc">
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo) }
+</script>
+
+<ol>
+	{#each todos.keep_if(|t| !t.done).iter() as t, i (t.id)}
+		<li>{i + 1}. {t.title}</li>
+	{/each}
+</ol>
+```
+
+| Step | What to do |
+|---|---|
+| Write the source | `todos.keep_if(|t| !t.done).iter()`: the filtered list, then `.iter()`. `i` is the position in the filtered list, as `.iter().with_index()` gives it |
+| Know the limit | The items are read-only (`t.done = ...` is `EACH WRITE`). To change an item from the list, write the list: `todos = todos.map(|x| if x.id == t.id { ..x, done: Bool.True } else x)` |
+| Keep the items writable | Drop the index: `{#each todos.keep_if(|t| !t.done) as t (t.id)}` takes `t.done = ...`, `bind:` and `drop(t)`, and shows no number |
+
 ## Update some rows of a long list
 
 A handler that writes a list as a whole (`rows = f(rows)`, `model = update(model)`) refreshes every item of the `{#each}` that shows it, and reads the keys of the whole list. To change some rows of a long list, write a map or a filter, so the host refreshes only the changed rows.

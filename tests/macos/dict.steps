@@ -1,0 +1,14 @@
+# examples/macos/dict_tpl on the Linux test host (zig build macos-linux-test), IT3: `{#each}`
+# over a `Dict`. "Add" inserts a new key (a row mounts at the end), "Update" inserts key 1
+# again with a new value (the text holes of that row), a "Remove" removes a key (the row goes,
+# and the rows after it show their new position).
+start
+dump
+click button "Add"
+dump
+click button "Update"
+dump
+click button "Remove" @1
+dump
+click button "Remove" @0
+dump

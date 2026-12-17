@@ -1,0 +1,44 @@
+test "Index on Blitz: a Dict each with an insert, an update and a remove"
+ok 1 expect-text css "#u-1 .ui" "1"
+ok 2 expect-text css "#u-3 .un" "cy"
+ok 3 expect-count css "#users li" 3
+ok 4 expect-text css "#tags" "ab"
+ok 5 expect-count css "#stars i" 2
+ok 6 expect-law
+ok 7 click css "#u-add"
+ok 8 expect-count css "#users li" 4
+ok 9 expect-text css "#u-4 .ui" "4"
+ok 10 expect-text css "#u-4 .un" "u4"
+ok 11 expect-text css "#u-4 .ua" "24"
+ok 12 expect-law
+ok 13 click css "#u-upd"
+ok 14 expect-count css "#users li" 4
+ok 15 expect-text css "#u-1 .un" "ann!"
+ok 16 expect-text css "#u-1 .ua" "99"
+ok 17 expect-law
+ok 18 click css "#pick-3"
+ok 19 expect-text css "#picked" "3"
+ok 20 expect-law
+ok 21 click css "#del-2"
+ok 22 expect-absent css "#u-2"
+ok 23 expect-count css "#users li" 3
+ok 24 expect-text css "#u-1 .ui" "1"
+ok 25 expect-text css "#u-4 .ui" "2"
+ok 26 expect-text css "#u-3 .ui" "3"
+ok 27 expect-law
+ok 28 click css "#t-add"
+ok 29 expect-text css "#tags" "abt2"
+ok 30 click css "#star"
+ok 31 expect-count css "#stars i" 3
+ok 32 expect-law
+ok 33 click css "#del-1"
+ok 34 click css "#del-3"
+ok 35 click css "#del-4"
+ok 36 expect-count css "#users li" 1
+ok 37 expect-text css "#no-users" "No users"
+ok 38 expect-law
+ok 39 click css "#u-add"
+ok 40 expect-absent css "#no-users"
+ok 41 expect-text css "#u-5 .un" "u5"
+ok 42 expect-law
+passed 42 of 42
