@@ -29,6 +29,10 @@
 //!   FLIP     a=anchor (4.5, 8.6: an each with `animate` is about to insert, remove or move
 //!            items; the host records the places of the marked items before the anchor and
 //!            plays their moves after the batch)
+//!   LAZY     s1=twelve words (u32, little endian): block handle, slot, anchor, len, start, end,
+//!            pin, shift, range sub, initial, overscan, stripe; s2=the first node of each kid
+//!            (WN4: a lazy each refreshed; the host sizes its spacers and asks the engine for its
+//!            places, `boink_engine_lazy_range`, `_pin` and `_find`)
 //!   HOLE     a=handle, s1=name (a mount skipped the write of a false boolean hole: no DOM
 //!            write, the host learns that the element has the hole and that the model's
 //!            value is false, so it can show that value after a refused edit)
@@ -50,6 +54,7 @@ pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
 pub const FLIP: u32 = 15;
 pub const HOLE: u32 = 16;
+pub const LAZY: u32 = 17;
 
 /// One op. 36 bytes, align 4; `host/src/engine.rs` has the same layout.
 pub const Op = extern struct {

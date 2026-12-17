@@ -1,10 +1,10 @@
 test "Blitz m5/biglist-focus"
 ok 1 host "type" "#r6 .note" "hello"
 ok 2 expect-focused css "#r6 .note"
-ok 3 expect-text css "#status" "100000 rows; 0 done; focus 6"
+ok 3 expect-text css "#status" "10000 rows; 0 done; focus 6"
 ok 4 wheel css "#list" 2400
 ok 5 expect-count css "#r6" 1
-ok 6 expect-count css "#list > .row" 20
+ok 6 expect-count css "#list > .row" 19
 ok 7 expect-focused css "#r6 .note"
 ok 8 expect-rect css "#r6" 9 -2231 462 24
 ok 9 expect-css css "#r6" "background-color" "rgb(255, 255, 255)"
@@ -18,7 +18,7 @@ ok 16 expect-value css "#r6 .note" "hello world"
 ok 17 expect-rect css "#r6" 9 69 462 24
 ok 18 wheel css "#list" 2300
 ok 19 host "type" "#r101 .note" "far"
-ok 20 expect-text css "#status" "100000 rows; 0 done; focus 101"
+ok 20 expect-text css "#status" "10000 rows; 0 done; focus 101"
 ok 21 wheel css "#list" -2400
 ok 22 expect-count css "#r101" 1
 ok 23 expect-focused css "#r101 .note"
@@ -32,7 +32,7 @@ ok 30 wheel css "#list" -2300
 ok 31 host "type" "#r6 .note" ""
 ok 32 press focused "Tab"
 ok 33 expect-focused css "#r7 .done"
-ok 34 expect-text css "#status" "100000 rows; 0 done; focus 7"
+ok 34 expect-text css "#status" "10000 rows; 0 done; focus 7"
 ok 35 wheel css "#list" 2400
 ok 36 expect-count css "#r6" 0
 ok 37 expect-count css "#r7" 1

@@ -1,20 +1,20 @@
 ; Converted from tests/blitz/m5/biglist-focus.txt by scripts/spec-from-txt.py blitz
 ; (docs/BOINK_SPECS.md 6.9, SP4c). Milestone M5: the focused row of a culled list
-; (`Html.each_window`) stays mounted while it is scrolled out (at its place, after a gap
+; (`Html.each_lazy`, WN4) stays mounted while it is scrolled out (at its place, after a gap
 ; spacer), so its node, the focus, the caret and the typed text survive; Tab moves on from it;
 ; it keeps its stripe.
 (test "Blitz m5/biglist-focus"
   (setup
     (app "examples/biglist/blitz.roc")
-    (args "100000")
+    (args "10000")
     (hosts blitz))
   (steps
     (only blitz (host type "#r6 .note" "hello"))
     (expect-focused (css "#r6 .note"))
-    (expect-text (css "#status") "100000 rows; 0 done; focus 6")
+    (expect-text (css "#status") "10000 rows; 0 done; focus 6")
     (wheel (css "#list") 2400)
     (expect-count (css "#r6") 1)
-    (expect-count (css "#list > .row") 20)
+    (expect-count (css "#list > .row") 19)
     (expect-focused (css "#r6 .note"))
     (expect-rect (css "#r6") 9 -2231 462 24)
     (expect-css (css "#r6") background-color "rgb(255, 255, 255)")
@@ -30,7 +30,7 @@
     ; Below the window: a row focused far down, then the box scrolled back to the top.
     (wheel (css "#list") 2300)
     (only blitz (host type "#r101 .note" "far"))
-    (expect-text (css "#status") "100000 rows; 0 done; focus 101")
+    (expect-text (css "#status") "10000 rows; 0 done; focus 101")
     (wheel (css "#list") -2400)
     (expect-count (css "#r101") 1)
     (expect-focused (css "#r101 .note"))
@@ -44,7 +44,7 @@
     (only blitz (host type "#r6 .note" ""))
     (press "Tab")
     (expect-focused (css "#r7 .done"))
-    (expect-text (css "#status") "100000 rows; 0 done; focus 7")
+    (expect-text (css "#status") "10000 rows; 0 done; focus 7")
     ; A row the focus left is unpinned: scrolled out, it unmounts; its text is in the model.
     (wheel (css "#list") 2400)
     (expect-count (css "#r6") 0)

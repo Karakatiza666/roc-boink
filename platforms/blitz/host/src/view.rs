@@ -161,6 +161,13 @@ pub fn flush() {
         if matches!(op, Op::Hole { .. }) {
             continue;
         }
+        // A lazy each refreshed (WN4): `lazy::pump` sizes its spacers from the record.
+        if let Op::Lazy(r) = op {
+            if v.blitz.is_some() {
+                crate::lazy::record(r);
+            }
+            continue;
+        }
         if v.print_ops {
             v.op_lines.push(format!("  {op}"));
         }

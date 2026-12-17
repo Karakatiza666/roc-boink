@@ -27,3 +27,5 @@ lazy each	WN3	web wasm jsbench_tpl	7368	b79c2d77	scripts/perf-record.sh sizes, r
 lazy each	WN3	web wasm outer_tpl	7335	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 84303 B (record of b79c2d77) to 91638 B; the lazy slot is in every web host (the one-host layout)
 lazy each	WN3	web wasm (all perf/sizes.tsv rows)	7328 to 7390	b79c2d77	scripts/perf-record.sh sizes: each web/size row grows by 7328 to 7390 B, web/speed/jsbench_tpl by 8187 B
 lazy each	WN3	runtime.js	3451	b79c2d77	scripts/perf-record.sh sizes: runtime.js.br (Brotli quality 11) 21256 B to 24707 B; raw 82162 B to 95500 B (+13338 B); lazy.js folded in, no add-on
+lazy each	WN4	Blitz stripped	49248 to 53472	WN4 commit	blitz-release-smoke on the WN4 commit against the RT14 measured sizes (the Blitz host had no other change): counter +53472, todos +49248, todomvc_tpl +49248
+lazy each	WN4	Blitz libhost.a	107320	WN4 commit	blitz-release-smoke, stripped libhost.a: 51812914 B (RT14) to 51920234 B (lazy.rs, the engine's lazy slot and exports)

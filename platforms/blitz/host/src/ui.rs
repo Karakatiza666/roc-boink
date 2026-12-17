@@ -677,6 +677,8 @@ enum After {
     Focus(String, bool),
     /// `Ctx.show_modal!` (true) or `close_modal!` (false)
     Modal(String, bool),
+    /// `Ctx.scroll_to!` (WN4): "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN"
+    Scroll(String),
 }
 
 static AFTER: std::sync::Mutex<Vec<After>> = std::sync::Mutex::new(Vec::new());
@@ -686,6 +688,12 @@ static RAISE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 /// (last) element matching `sel` once the update that asked is applied (`run`).
 pub fn request_focus(sel: String, last: bool) {
     AFTER.lock().unwrap().push(After::Focus(sel, last));
+}
+
+/// `Ctx.scroll_to!` (`Host.call!` kind 58, port `boink.scroll`): scroll the first lazy each at or in
+/// the first element matching the selector, once the update that asked is applied (`run`).
+pub fn request_scroll(text: String) {
+    AFTER.lock().unwrap().push(After::Scroll(text));
 }
 
 /// MR3: the focus moves and modals a task asked for (a `Ctx.focus!` in a task body: the
@@ -804,6 +812,11 @@ fn apply_after(log: &mut Vec<String>) -> Vec<Pending> {
         let (sel, last, modal) = match req {
             After::Focus(sel, last) => (sel, last, None),
             After::Modal(sel, show) => (sel, false, Some(show)),
+            After::Scroll(text) => {
+                view::flush();
+                crate::lazy::scroll_to(&text);
+                continue;
+            }
         };
         view::flush();
         let Some(all) = view::v().blitz.as_ref() else { continue };

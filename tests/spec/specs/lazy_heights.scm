@@ -7,7 +7,7 @@
   (setup
     (app "tests/spec/lazy_heights/app.roc")
     (bare)
-    (hosts web))
+    (hosts web blitz))
   (steps
     (size 400 600)
     (expect-rect (css "#r0") 0 0 300 60)

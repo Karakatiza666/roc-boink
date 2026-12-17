@@ -48,6 +48,9 @@ unsafe extern "C" {
     fn boink_engine_check_report(len: *mut usize) -> *const u8;
     fn boink_engine_deinit();
     fn boink_engine_unmount();
+    fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32);
+    fn boink_engine_lazy_pin(block: u32, slot: u32, kid: u32) -> u32;
+    fn boink_engine_lazy_find(block: u32, slot: u32, key_ptr: *const u8, key_len: usize) -> u32;
 }
 
 /// One op record, as `ops.zig` `Op` (36 bytes, align 4).
@@ -82,6 +85,7 @@ pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
 pub const FLIP: u32 = 15;
 pub const HOLE: u32 = 16;
+pub const LAZY: u32 = 17;
 
 /// `before` for "the end of the root".
 pub const NONE: u32 = 0xFFFF_FFFF;
@@ -117,6 +121,31 @@ pub enum Op {
     /// A mount skipped the write of a false boolean hole: no DOM write; the element has the
     /// hole `name`, and the model's value is false (the field shows it after a refused edit).
     Hole { h: u32, name: String },
+    /// A lazy each refreshed (WN4, `ops.zig` LAZY): the slot, its places and its options, and the
+    /// first node of each kid. The host sizes its spacers from it (`lazy.rs`).
+    Lazy(Box<LazyRec>),
+}
+
+/// The LAZY record: the block handle and slot name the lazy each for `lazy_range`, `lazy_pin`
+/// and `lazy_find`; `anchor` is its anchor node; `start` and `end` its places (clamped to
+/// `len`); `pin` the pinned place (NONE: none); `shift` how many places the first row in view
+/// moved in this write; `range` the subscription of its range handler (NONE: none); `kids`
+/// the first node of each kid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LazyRec {
+    pub block: u32,
+    pub slot: u32,
+    pub anchor: u32,
+    pub len: u32,
+    pub start: u32,
+    pub end: u32,
+    pub pin: u32,
+    pub shift: i32,
+    pub range: u32,
+    pub initial: u32,
+    pub overscan: u32,
+    pub stripe: u32,
+    pub kids: Vec<u32>,
 }
 
 fn before_text(b: u32) -> String {
@@ -164,6 +193,7 @@ impl fmt::Display for Op {
             Op::Revive { first, last, base } => write!(f, "REVIVE #{first}..#{last} base=#{base}"),
             Op::Flip { anchor } => write!(f, "FLIP #{anchor}"),
             Op::Hole { h, name } => write!(f, "HOLE #{h} {name}"),
+            Op::Lazy(r) => write!(f, "LAZY block={} slot={} len={} places={}..{} pin={} kids={}", r.block, r.slot, r.len, r.start, r.end, before_text(r.pin), r.kids.len()),
         }
     }
 }
@@ -202,6 +232,11 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         REVIVE => Op::Revive { first: o.a, last: o.b, base: o.c },
         FLIP => Op::Flip { anchor: o.a },
         HOLE => Op::Hole { h: o.a, name: s1() },
+        LAZY => {
+            let words = |off: u32, len: u32| -> Vec<u32> { arena[off as usize..(off + len) as usize].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() };
+            let w = words(o.s1_off, o.s1_len);
+            Op::Lazy(Box::new(LazyRec { block: w[0], slot: w[1], anchor: w[2], len: w[3], start: w[4], end: w[5], pin: w[6], shift: w[7] as i32, range: w[8], initial: w[9], overscan: w[10], stripe: w[11], kids: words(o.s2_off, o.s2_len) }))
+        }
         c => roc::fatal(&format!("engine: unknown op code {c}")),
     }
 }
@@ -244,6 +279,25 @@ pub fn dispatch(block: u32, handler: u32, data: &str) -> bool {
 /// Fire a subscription (a task node's starter, a timer, a key); false when its block is gone.
 pub fn fire(block: u32, sub: u32, data: &str) -> bool {
     unsafe { boink_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
+}
+
+/// The places `[start, end)` of lazy slot `slot` of block `block` (a scroll, a resize, the first
+/// measure, `scroll_to!`): the engine mounts them as a window move (ops to the buffer); `view` is
+/// the place of the first row in view.
+pub fn lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) {
+    unsafe { boink_engine_lazy_range(block, slot, start, end, view) }
+}
+
+/// Kid number `kid` of lazy slot `slot` of block `block` holds the focus (NONE: none): it stays
+/// mounted out of the places. False when the block is gone.
+pub fn lazy_pin(block: u32, slot: u32, kid: u32) -> bool {
+    unsafe { boink_engine_lazy_pin(block, slot, kid) != 0 }
+}
+
+/// The place of the row with key `key` in the list of lazy slot `slot` of block `block`.
+pub fn lazy_find(block: u32, slot: u32, key: &str) -> Option<u32> {
+    let p = unsafe { boink_engine_lazy_find(block, slot, key.as_ptr(), key.len()) };
+    if p == NONE { None } else { Some(p) }
 }
 
 /// The outro of leaving block `block` ended: the engine frees it and its REMOVE goes to the

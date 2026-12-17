@@ -447,6 +447,11 @@ pub fn Engine(comptime H: type) type {
         /// host's exit).
         pub fn freeAllTemplates() void {
             freeTemplates();
+            // The buffers of the lazy slot (WN): a host that keeps no dev swap frees them here.
+            if (LAZY) inline for (.{ &LAZY_EDGES, &LAZY_SEL }) |l| {
+                l.deinit(gpa);
+                l.* = .empty;
+            };
             // The paths of the read and write sets (W1), and the edit report lists (W5).
             if (SETS) {
                 Compiler.freePaths(gpa);
@@ -3919,10 +3924,10 @@ pub fn Engine(comptime H: type) type {
             if (DEV_VIEW) |v| H.dropLowered(v);
             DEV_VIEW = null;
             // The buffers of the lazy slot and of the dev warning (WN).
-            if (LAZY) inline for (.{ &DEV_RANGES, &LAZY_EDGES, &LAZY_SEL }) |l| {
-                l.deinit(gpa);
-                l.* = .empty;
-            };
+            if (LAZY) {
+                DEV_RANGES.deinit(gpa);
+                DEV_RANGES = .empty;
+            }
             if (BIG) {
                 BIG_SEEN.deinit(gpa);
                 BIG_SEEN = .empty;

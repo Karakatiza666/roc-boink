@@ -30,11 +30,14 @@ m3/todos.add 6 416
 m3/todos.toggle 5 480
 m3/todos.remove 6 416
 
-# examples/biglist/blitz.roc, 100,000 rows in `each_window`: a scroll by 5 rows, then by
-# 1. Was 12 calls / 6,401,156 bytes and 10 / 6,401,148: the app's `status` hole copied the
-# 100,000 rows with keep_if(...).len() on every refresh; it counts them with count_if now.
-m5/biglist.scroll 11 1140
-m5/biglist.scroll-row 9 1132
+# examples/biglist/blitz.roc, 10,000 rows in a lazy each (`Html.each_lazy`, WN4): a scroll by 5
+# rows, then by 1. The last update of the step is the range handler (`onrange` writes `shown`,
+# the status text refreshes): 36 calls / 1,475 bytes for both. They were 11 / 1,140 and 9 / 1,132
+# with `each_window` (its handler was the scroll event, which refreshed one hole). Before that:
+# 12 calls / 6,401,156 bytes and 10 / 6,401,148: the app's `status` hole copied the 100,000 rows
+# with keep_if(...).len() on every refresh; it counts them with count_if now.
+m5/biglist.scroll 36 1475
+m5/biglist.scroll-row 36 1475
 
 # examples/blitz/switch_keys.roc: a new key after 3,300 (remount and switch), the mount
 # of 2,000 rows each with a switch, the shift of their values.

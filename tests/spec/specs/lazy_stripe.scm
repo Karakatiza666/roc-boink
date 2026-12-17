@@ -6,7 +6,7 @@
 (test "lazy: the stripes after scrolls of 1, 2 and 7 rows"
   (setup
     (app "tests/spec/lazy/app.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (expect-css (css "#box #r0") background-color "rgb(0, 128, 0)")
     (expect-css (css "#box #r1") background-color "rgba(0, 0, 0, 0)")

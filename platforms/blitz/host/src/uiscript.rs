@@ -452,6 +452,8 @@ impl Run {
         ui::run_queued_events(&mut self.log);
         // The leaving blocks whose outro ended (A4).
         ui::run_leaves(&mut self.log);
+        // The lazy eaches: spacers, the places in view, the range events (WN4).
+        crate::lazy::pump(&mut self.log);
         for l in std::mem::take(&mut self.log) {
             self.say(&l);
         }

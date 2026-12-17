@@ -682,6 +682,8 @@ Step := [
 			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
 			CloseWindow | ExpectHeld(_) => Bool.True
 			Wheel(_, _, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
+			# A lazy each (WN4): the box scrolls so that place FIRST is at its top; the rows in view.
+			Scroll(_) | ExpectRange(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
 			Until({ check, .. }) => Step.blitz_runs(check)

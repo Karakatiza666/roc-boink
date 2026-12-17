@@ -1118,6 +1118,30 @@ impl Spec {
                 evs.push(UiEvent::PointerUp(pointer(bv, x1, y1, MouseEventButtons::empty())));
                 self.r.send(evs);
             }
+            // A lazy each (WN4, `lazy.rs`): the box scrolls so that place FIRST is at its top, and the
+            // step fails when the box then shows a count of rows other than COUNT.
+            "scroll" => {
+                let (l, rest) = loc(1)?;
+                let [first, count] = rest else { return Err("usage: scroll LOC FIRST COUNT".into()) };
+                let (first, count) = (num(first)?, num(count)?);
+                let n = self.resolve(&l)?;
+                let r = crate::lazy::goto_first(cur(), n, first as u32);
+                self.r.settle();
+                let (a, e) = r?;
+                if a as u64 != first || e as u64 != first + count {
+                    return Err(format!("the box shows {a} to {e}, not {first} to {}", first + count));
+                }
+            }
+            "expect-range" => {
+                let (l, rest) = loc(1)?;
+                let [start, end, len] = rest else { return Err("usage: expect-range LOC START END LEN".into()) };
+                let (start, end, len) = (num(start)?, num(end)?, num(len)?);
+                let n = self.resolve(&l)?;
+                let (a, e, total) = crate::lazy::range_of(cur(), n)?;
+                if (a as u64, e as u64, total as u64) != (start, end, len) {
+                    return Err(format!("the rows in view are {a} {e} {total}"));
+                }
+            }
             "expect-rect" => {
                 let (l, rest) = loc(1)?;
                 let want: Vec<f64> = rest.iter().filter_map(|v| v.parse::<f64>().ok()).collect();

@@ -1,5 +1,5 @@
 ; MC4b (docs/ANIMATION_DESIGN.md 4.7): a row that crosses the edge of a lazy each plays
-; nothing, on the web runner (Blitz joins it with WN4). `#box` mounts `#r0` to `#r3`;
+; nothing, on the web and Blitz runners with the same lines. `#box` mounts `#r0` to `#r3`;
 ; each row fades in and out (1 s, linear, global). `#ins` puts `#x` at the top of the full
 ; list: `#x` fades in, `#r3` (pushed out) goes at once, with no outro. `#del` removes
 ; `#r0` inside the slice: it fades out, and `#r4` (pulled in) comes with no intro.
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/flip/lazy_cross_web.roc")
     (bare)
-    (hosts web))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-count (css "#box .it") 4)

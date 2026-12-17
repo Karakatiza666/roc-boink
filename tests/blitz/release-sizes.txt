@@ -34,6 +34,11 @@
 # and with: counter 20259208 -> 20267400 (+8192), todos 21996216 -> 22008632 (+12416), todomvc_tpl
 # 21959352 -> 21971768 (+12416); libhost.a stripped 51780354 -> 51812914 (+32560). The limits are
 # the measured sizes with RT14, no headroom.
-counter 20267400
-todos 22008632
-todomvc_tpl 21971768
+# WN4 (the lazy each on the Blitz host: lazy.rs, the engine's lazy slot and its exports, in every Blitz
+# executable, as a host feature is not dropped per app), blitz-release-smoke on the WN4 commit against
+# the RT14 sizes above (the Blitz host had no other change between them): counter 20267400 ->
+# 20320872 (+53472), todos 22008632 -> 22057880 (+49248), todomvc_tpl 21971768 -> 22021016 (+49248);
+# libhost.a stripped 51812914 -> 51920234 (+107320). The limits are the measured sizes with WN4, no headroom.
+counter 20320872
+todos 22057880
+todomvc_tpl 22021016

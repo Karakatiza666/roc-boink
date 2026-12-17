@@ -810,6 +810,8 @@ impl App {
         // The file inputs whose file chooser ended in this turn get their `change`.
         let _ = ui::run_picks(&mut self.log);
         view::flush();
+        // The lazy eaches: spacers, the places in view, the range events (WN4).
+        crate::lazy::pump(&mut self.log);
         if let Some(m) = tasks::take_failure() {
             eprintln!("[host] {m}");
         }

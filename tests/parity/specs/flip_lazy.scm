@@ -1,12 +1,12 @@
-; MC4c (docs/ANIMATION_DESIGN.md 4.7): FLIP on the rows of a lazy each, on the web runner;
-; the Blitz runner joins it with WN4. `#box` mounts `#r0` to `#r3` (20 px high, `#r0` at 20).
+; MC4c (docs/ANIMATION_DESIGN.md 4.7): FLIP on the rows of a lazy each, on the web and Blitz runners with
+; the same lines. `#box` mounts `#r0` to `#r3` (20 px high, `#r0` at 20).
 ; `#ins` puts `#x` at index 1, inside the slice: `#r1` and `#r2` stay mounted and slide down
 ; one row (200 ms, linear), `#r0` does not move, `#x` comes in, `#r3` goes out of the slice.
 (test "Parity flip_lazy: the rows of a lazy each that stay mounted slide after an insert"
   (setup
     (app "tests/parity/flip/lazy_web.roc")
     (bare)
-    (hosts web))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-rect (css "#r1") 0 40 100 20)

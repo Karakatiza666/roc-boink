@@ -233,6 +233,12 @@ ctx_for = |block| {
 				_ = Host.call!(11, 2, a, [])
 				{}
 			}
+			# `Ctx.scroll_to!` (WN4): the host's own port `boink.scroll` (`lazy.rs`), the selector,
+			# a line feed, then `b`; the host scrolls the lazy each after the update.
+			3 => {
+				_ = Host.call!(58, 6, "boink.scroll", "${a}\n${b}".to_utf8())
+				{}
+			}
 			# `Ctx.focus!` (milestone M5): the host moves the focus after the update.
 			9 => {
 				_ = Host.call!(49, if (b == "last") 1 else 0, a, [])

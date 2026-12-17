@@ -664,6 +664,9 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/pointer.scm capture-not-retargeted "the moves of a captured pointer where the pointer is" '^fail 39 expect-text css "#dragout" ' "at the move of the captured drag" || exit 1
 		kill_host_mutant tests/blitz/specs/pointer.scm lock-escape-kept "Escape that does not end the pointer lock" '^fail 20 expect-text css "#lockout" ' "at the lock's end" || exit 1
 		kill_host_mutant tests/blitz/specs/pointer.scm pen-as-mouse "a pen's events with kind Mouse" '^fail 22 expect-text css "#penout" ' "at the pen's kind" || exit 1
+		# WN4 M13 (lazy.rs): every row has the height of the first measured row, the measured ones too.
+		# Row 500 is then not at the top of the box after `scroll_to!`.
+		kill_host_mutant tests/spec/specs/lazy_heights.scm lazy-first-row-height "spacer heights from the first row only" '^fail 5 expect-rect css "#r500" ' "at row 500 after scroll_to!" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

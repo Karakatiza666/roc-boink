@@ -1,7 +1,0 @@
-── ● LAZY TARGET ── Blitz.boink:8:30
-
-8 | 	{#each rows as row (row.id) lazy}
-    	                            ^
-
-The blitz schema has no lazy list: `lazy` needs a frontend whose host mounts only the rows in view (the `lazy` entry of its schema, docs/BOINK_SCHEMA.md 22).
-

@@ -981,7 +981,7 @@ fn target(handles: &[Option<(usize, NodeId)>], op: &Op) -> Option<usize> {
         }
     };
     match op {
-        Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => None,
+        Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } | Op::Lazy(_) => None,
         Op::Clone { before, .. } | Op::Move { before, .. } => Some(if *before == NONE { 0 } else { doc(*before) }),
         Op::Text { h, .. } | Op::Attr { h, .. } | Op::Prop { h, .. } | Op::Bool { h, .. } | Op::On { h, .. } | Op::Hole { h, .. } => Some(doc(*h)),
         Op::Remove { first, .. } | Op::Intro { first, .. } | Op::Leave { first, .. } | Op::Revive { first, .. } => Some(doc(*first)),
@@ -1390,7 +1390,7 @@ impl Blitz {
                     i += 1;
                     continue;
                 }
-                Op::Sub { .. } | Op::Unsub { .. } => {
+                Op::Sub { .. } | Op::Unsub { .. } | Op::Lazy(_) => {
                     i += 1;
                     continue;
                 }
@@ -1468,7 +1468,7 @@ impl Blitz {
             }
             i += 1;
             match op {
-                Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => {}
+                Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } | Op::Lazy(_) => {}
                 Op::Clone { tmpl, base, before } => {
                     let Some((html, refs, has_window)) = templates.get(tmpl) else { crate::roc::fatal(&format!("blitz applier: no template {tmpl}")) };
                     // The insertion parent: `before`'s parent, or the main `<body>`.
@@ -1898,6 +1898,10 @@ impl Blitz {
                 continue;
             }
             let cn = v.doc.get_node(c).unwrap();
+            // The spacers and fillers of a lazy each (`lazy.rs`) are the host's, not the view's.
+            if crate::lazy::is_spacer(cn) {
+                continue;
+            }
             match &cn.data {
                 NodeData::Text(t) => text.push_str(&t.content),
                 NodeData::Element(el) => {
@@ -1924,6 +1928,12 @@ impl Blitz {
         }
         out.push_str(&esc(&text));
         out
+    }
+
+    /// The top nodes of the leaving blocks of window `k` (their outro runs): not rows of a lazy
+    /// each any more, so `lazy.rs` leaves their height out of the row before them.
+    pub fn leaving_nodes(&self, k: usize) -> Vec<NodeId> {
+        self.anim.leaves.iter().filter(|l| l.k == k).flat_map(|l| l.nodes.iter().copied()).collect()
     }
 
     /// The elements matching a CSS selector in every open window (the main window first),

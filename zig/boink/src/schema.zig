@@ -1108,8 +1108,6 @@ pub const blitz: Schema = blk: {
     }
     const subs = kept;
     s.subs = &subs;
-    // The Blitz host has no lazy hook yet (op LAZY): a lazy each there is LAZY TARGET.
-    s.lazy = null;
     s.refused_attrs = &.{
         .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
         .{ .tag = "select", .attr = "size", .over = 1, .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, \"Desktop on Blitz\")." },
@@ -1995,7 +1993,7 @@ test "schema: the window checks (LW2), one bad entry each" {
     try std.testing.expect(windowCheck(comptime with(good_host, "parents", &.{"column"})) == null);
 }
 
-test "schema: the lazy entries (WN2): html, macos and dvui have one; core, blitz and the mobile targets refuse" {
+test "schema: the lazy entries (WN2, WN4): html, blitz, macos and dvui have one; core and the mobile targets refuse" {
     try std.testing.expect(core.lazy == null);
     const h = html.lazy.?;
     try std.testing.expect(h.parents.len == 0 and !h.only and h.within.len == 0 and h.doc.len > 0);
@@ -2003,8 +2001,10 @@ test "schema: the lazy entries (WN2): html, macos and dvui have one; core, blitz
     try std.testing.expect(m.only and m.parents.len == 1 and eql(m.parents[0], "list") and m.doc.len > 0);
     const v = dvui.lazy.?;
     try std.testing.expect(!v.only and v.parents.len == 3 and eql(v.within, "scroll") and has(v.parents, "scroll") and has(v.parents, "column") and has(v.parents, "row"));
+    // Blitz has the html entry (its host has the lazy hook, WN4).
+    try std.testing.expect(blitz.lazy != null and eql(blitz.lazy.?.doc, h.doc));
     // The hosts that have no lazy hook yet: no entry, so `lazy` is LAZY TARGET and boink gives them no op LAZY.
-    try std.testing.expect(blitz.lazy == null and mobile.lazy == null and android.lazy == null and ios.lazy == null);
+    try std.testing.expect(mobile.lazy == null and android.lazy == null and ios.lazy == null);
     // A schema that includes core keeps its own.
     const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .lazy = .{ .doc = "d" } });
     try std.testing.expect(t.lazy != null);

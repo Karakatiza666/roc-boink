@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/flip/lazy_local_web.roc")
     (bare)
-    (hosts web))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-count (css "#box .it") 4)
@@ -35,7 +35,7 @@
     (expect-count (css "#box .it") 4)
     (expect-animating false)
     ; A scroll moves the places: the rows that leave or come in play nothing, whatever their transitions
-    ; (the web runner only: the box scrolls on a host with a layout).
+    ; (a runner with a layout: the box scrolls).
     (scroll (css "#box") 6 3)
     (expect-count (css "#box .it") 5)
     (expect-animating false)

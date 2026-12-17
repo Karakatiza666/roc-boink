@@ -2117,6 +2117,10 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
                 Ok(id) => crate::pointer::release(id),
                 Err(_) => crate::pointer::request_unlock(),
             }
+        } else if num == 6 && a.text() == "boink.scroll" {
+            // `Ctx.scroll_to!` (say kind 3, WN4): "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN";
+            // the lazy each scrolls after the update (`ui::run`, `lazy::scroll_to`).
+            crate::ui::request_scroll(String::from_utf8_lossy(&a.body()).into_owned());
         } else {
             crate::ignored::call(num);
         }

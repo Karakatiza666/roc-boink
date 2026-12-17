@@ -315,6 +315,16 @@ const Native = struct {
     pub fn flip(anchor: u32) void {
         emit(ops.FLIP, .{ anchor, 0, 0, 0 }, .{}, .{});
     }
+    /// A lazy each refreshed (WN4): the host sizes its spacers from this record and asks the
+    /// engine for the places in view (`boink_engine_lazy_range`, `_pin`, `_find`). `s1` has
+    /// twelve words, `s2` the first node of each kid of the slot.
+    pub fn lazy(r: *const E.LazyOp) void {
+        const head = BUF.words(counting, &.{ r.block, r.slot, r.anchor, r.len, r.start, r.end, r.pin, @bitCast(r.shift), r.range, r.initial, r.overscan, r.stripe }) catch file.oom();
+        var kids: std.ArrayList(u32) = .empty;
+        defer kids.deinit(counting);
+        for (E.blk(E.liveBlock(r.block).?).slots[r.slot].kids.items) |k| kids.append(counting, E.firstNode(k)) catch file.oom();
+        emit(ops.LAZY, .{ 0, 0, 0, 0 }, head, BUF.words(counting, kids.items) catch file.oom());
+    }
     /// A block of a leaving subtree freezes: the host cancels its tasks now, as `onFree`
     /// does (the block is still live here). Its `onFree` at `left` then has nothing to do.
     pub fn onLeave(i: u32) void {
@@ -820,7 +830,46 @@ export fn boink_engine_render() RocStr {
     var page: std.ArrayList(u8) = .empty;
     defer page.deinit(gpa);
     E.lawPage(s.asSlice(), &page);
+    E.lawLazy(&page);
     return str(page.items);
+}
+
+/// The host's places for lazy slot `si` of block handle `bh` (a scroll, a resize, its first
+/// measure, `scroll_to!`): the engine mounts places `[start, end)` as a window move (ops to the
+/// buffer); `view` is the place of the first row in view. No Roc update runs.
+export fn boink_engine_lazy_range(bh: u32, si: u32, start: u32, end: u32, view: u32) void {
+    enter("boink_engine_lazy_range");
+    defer leave();
+    E.DBG_EVENT = "range";
+    E.STAT_CALLS = 0;
+    updateStart();
+    E.lazyRange(bh, si, start, end, view);
+    LAST_CALLS = E.STAT_CALLS;
+    TOTAL_CALLS += E.STAT_CALLS;
+}
+
+/// The row of lazy slot `si` of block handle `bh` that holds the focus is its kid number `kid`
+/// (NONE: no row). 1 when it ran.
+export fn boink_engine_lazy_pin(bh: u32, si: u32, kid: u32) u32 {
+    enter("boink_engine_lazy_pin");
+    defer leave();
+    const i = liveBlock(bh) orelse return 0;
+    const kids = blk(i).slots[si].kids.items;
+    E.DBG_EVENT = "pin";
+    E.STAT_CALLS = 0;
+    updateStart();
+    E.lazyPin(bh, si, if (kid < kids.len) E.handleOf(kids[kid]) else NONE);
+    LAST_CALLS = E.STAT_CALLS;
+    TOTAL_CALLS += E.STAT_CALLS;
+    return 1;
+}
+
+/// The place of the row with key `key` in the list that lazy slot `si` of block handle `bh`
+/// shows, or NONE (`Ctx.scroll_to!` with `Key`).
+export fn boink_engine_lazy_find(bh: u32, si: u32, key_ptr: [*]const u8, key_len: usize) u32 {
+    enter("boink_engine_lazy_find");
+    defer leave();
+    return E.lazyFind(bh, si, key_ptr[0..key_len]) orelse NONE;
 }
 
 /// The timer of delayed await pending block `bh` is due (RT14, `boink_host_delay_timer`): the
