@@ -754,19 +754,22 @@ fn showsValue(v: []const u8) bool {
     return std.mem.eql(u8, v, SHOWN[E.blk(kid).base + E.tmpl(E.blk(kid).tmpl).holes[0].ref]);
 }
 
-/// A delayed view at the start (`o`, the test's op list): the hosts set EPOCH 1 before the root mounts.
+/// A delayed view at the start (`o`, the test's op list) that hydrates a server render: the
+/// hosts set EPOCH 1 (and the web host HYDRATE) before the root mounts.
 fn mountDelayed(ms: u32, o: []TOp) u32 {
     DELAY_MS = ms;
     E.EPOCH = 1;
+    E.HYDRATE = true;
+    defer E.HYDRATE = false;
     return mountView(o);
 }
 
-test "delay (RT14): the start's render shows the pending part at once; a settle before the delay swaps the part in and no pending part mounts" {
+test "delay (RT14): a hydration shows the pending part at once; a settle before the delay swaps the part in and no pending part mounts" {
     reset();
     defer cleanup();
     var o = viewOps();
     const root = mountDelayed(150, &o);
-    // The start's render (as a server page shows it): the pending part, no timer.
+    // The hydration (as the server page shows it): the pending part, no timer.
     try tt.expect(showsPending());
     try tt.expectEqual(@as(usize, 0), TIMERS.items.len);
     try tt.expectEqualStrings("a", STARTS.items[0].key);
@@ -866,6 +869,41 @@ test "delay (RT14): a restart keeps the part that shows; a new key and a hidden 
     try tt.expect(freed(dormant));
     try tt.expectEqual(@as(?bool, null), endTask(4, 9));
     try tt.expectEqual(@as(u32, 0), advance(400));
+    try tt.expectEqual(@as(usize, 0), E.REPORT.items.len);
+}
+
+test "delay (RT14): a first mount that does not hydrate shows nothing in the delay; a settle in it swaps the part in, else the pending part shows at the delay" {
+    reset();
+    defer cleanup();
+    DELAY_MS = 150;
+    E.EPOCH = 1;
+    var o = viewOps();
+    const root = mountView(&o);
+    // Nothing shows; the task runs from its dormant block, and the timer waits.
+    try tt.expect(shownPart() == null);
+    try tt.expectEqual(@as(usize, 1), STARTS.items.len);
+    try tt.expectEqual(@as(usize, 1), TIMERS.items.len);
+    try tt.expectEqual(@as(u32, 0), advance(100));
+    try tt.expectEqual(@as(?bool, true), endTask(0, 1));
+    try tt.expect(showsValue("v1"));
+    try tt.expectEqual(@as(u32, 0), advance(100));
+    try tt.expect(showsValue("v1"));
+    _ = root;
+    try tt.expectEqual(@as(usize, 0), E.REPORT.items.len);
+}
+
+test "delay (RT14): a first mount that does not hydrate shows the pending part at the delay when no settle came" {
+    reset();
+    defer cleanup();
+    DELAY_MS = 150;
+    E.EPOCH = 1;
+    var o = viewOps();
+    _ = mountView(&o);
+    try tt.expectEqual(@as(u32, 0), advance(149));
+    try tt.expect(shownPart() == null);
+    try tt.expectEqual(@as(u32, 1), advance(1));
+    try tt.expect(showsPending());
+    try tt.expectEqual(E.handleOf(shownPart().?), STARTS.items[0].bh);
     try tt.expectEqual(@as(usize, 0), E.REPORT.items.len);
 }
 

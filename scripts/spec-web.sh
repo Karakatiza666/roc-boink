@@ -839,7 +839,7 @@ EOF
 	# minimum swaps the part in at once (the pending part leaves at 200 ms), and one that mounts
 	# the pending part at once on a restart (the old results blink).
 	served_mutant 'a delayed await without its minimum' tests/spec/specs/await_delay.scm expect-count hostlib/engine/engine.zig $'                2 => {\n                    if (st.delay.table) |old| dropTable(old);\n                    st.delay.table = t;\n                    return true;\n                },' '                2 => st.delay = .{},'
-	served_mutant 'a delayed await without its delay on a restart' tests/spec/specs/await_delay.scm expect-count hostlib/engine/engine.zig 'if (ms > 0 and EPOCH > 1) {' 'if (ms > 0 and EPOCH > 1 and !refresh) {'
+	served_mutant 'a delayed await without its delay on a restart' tests/spec/specs/await_delay.scm expect-count hostlib/engine/engine.zig 'if (ms > 0 and !(HYDRATE and EPOCH <= 1)) {' 'if (ms > 0 and !(HYDRATE and EPOCH <= 1) and !refresh) {'
 	# F4, the task modes (examples/structured): `first!` that starts a second task while one runs
 	# under its key (newest wins), `Fut.cancel!` that cancels its caller's whole tree, and a root
 	# task that its row's removal cancels (the root owner of kind 65 ignored).

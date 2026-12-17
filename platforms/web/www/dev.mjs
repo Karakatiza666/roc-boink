@@ -85,7 +85,7 @@ process.stdin.on('data', (chunk) => {
 process.stdin.on('end', () => process.exit(0));
 
 // runtime.js with the saved model put before `start` (a dev page only).
-const startLine = '  guarded(() => x.start(fp, fl));\n';
+const startLine = '  guarded(() => x.start(fp, fl, hydrating));\n';
 const keepPut =
   "  // boink dev (dev.mjs, D4d): the model the last page saved, for keep.load in start; not in a restart after a trap (KT6).\n" +
   "  try { const k = JSON.parse(sessionStorage.getItem('boink-dev-keep') ?? 'null'); if (!life.n && k?.ok && x.keep_put) x.keep_put(...writeStr(k.text)); } catch {}\n";

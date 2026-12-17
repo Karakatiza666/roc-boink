@@ -1,43 +1,42 @@
 test "await delay: no pending flash on a fast load, a pending part shows at least the delay, a restart keeps the old part"
-ok 1 click role button "toggle"
-ok 2 expect-count text "Searching" 0
-ok 3 advance 99
-ok 4 expect-count text "Searching" 0
-ok 5 expect-count text "result 0" 0
-ok 6 advance 1
-ok 7 expect-count text "result 0" 1
-ok 8 expect-count text "Searching" 0
-ok 9 advance 200
-ok 10 expect-count text "Searching" 0
-ok 11 click role button "slow"
-ok 12 expect-count text "result 0" 1
-ok 13 expect-law
-ok 14 advance 149
-ok 15 expect-count text "result 0" 1
-ok 16 expect-count text "Searching" 0
-ok 17 advance 1
-ok 18 expect-count text "Searching" 1
-ok 19 expect-count text "result 0" 0
-ok 20 advance 50
-ok 21 expect-count text "Searching" 1
-ok 22 advance 99
-ok 23 expect-count text "Searching" 1
-ok 24 advance 1
-ok 25 expect-count text "result 1" 1
-ok 26 expect-count text "Searching" 0
-ok 27 click role button "fast"
-ok 28 advance 50
-ok 29 expect-count text "result 1" 1
-ok 30 expect-count text "Searching" 0
-ok 31 advance 50
-ok 32 expect-count text "result 2" 1
-ok 33 expect-count text "Searching" 0
-ok 34 click role button "slow"
-ok 35 advance 50
-ok 36 click role button "toggle"
-ok 37 expect-count text "result 2" 0
-ok 38 advance 400
-ok 39 expect-count text "Searching" 0
-ok 40 expect-count text "result 3" 0
-ok 41 expect-law
-passed 41 of 41
+ok 1 expect-count text "Searching" 0
+ok 2 advance 99
+ok 3 expect-count text "Searching" 0
+ok 4 expect-count text "result 0" 0
+ok 5 advance 1
+ok 6 expect-count text "result 0" 1
+ok 7 expect-count text "Searching" 0
+ok 8 advance 200
+ok 9 expect-count text "Searching" 0
+ok 10 click role button "slow"
+ok 11 expect-count text "result 0" 1
+ok 12 expect-law
+ok 13 advance 149
+ok 14 expect-count text "result 0" 1
+ok 15 expect-count text "Searching" 0
+ok 16 advance 1
+ok 17 expect-count text "Searching" 1
+ok 18 expect-count text "result 0" 0
+ok 19 advance 50
+ok 20 expect-count text "Searching" 1
+ok 21 advance 99
+ok 22 expect-count text "Searching" 1
+ok 23 advance 1
+ok 24 expect-count text "result 1" 1
+ok 25 expect-count text "Searching" 0
+ok 26 click role button "fast"
+ok 27 advance 50
+ok 28 expect-count text "result 1" 1
+ok 29 expect-count text "Searching" 0
+ok 30 advance 50
+ok 31 expect-count text "result 2" 1
+ok 32 expect-count text "Searching" 0
+ok 33 click role button "slow"
+ok 34 advance 50
+ok 35 click role button "toggle"
+ok 36 expect-count text "result 2" 0
+ok 37 advance 400
+ok 38 expect-count text "Searching" 0
+ok 39 expect-count text "result 3" 0
+ok 40 expect-law
+passed 40 of 40

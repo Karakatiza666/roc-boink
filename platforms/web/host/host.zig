@@ -28,10 +28,6 @@ const SETS = @import("boink_options").sets;
 /// Dev mode level 2 (docs/TEMPLATES_DESIGN.md 12.1): only the dev host (root dev_host.zig, for
 /// `boink dev`, which exports `dev_specs`) has it.
 const DEV = @hasDecl(@import("boink_options"), "dev");
-/// The delayed await (`{#await}` `delay={ms}`, RT14): the check and dev hosts have it; a
-/// release host has it only in the flavor that asks for it, so an app with no delay pays no
-/// byte for it. On a host without it a delayed await works as one without delay.
-const DELAY_HOST = DEBUG or DEV or @hasDecl(@import("boink_options"), "lazy");
 
 comptime {
     _ = lib.exports;
@@ -287,7 +283,6 @@ const Web = struct {
     /// (`taskLive`). Not a child of a running task: a task write or a settle can mount an await.
     pub const startAwait = host_.startAwait;
     /// The timers of the delayed await (RT14, `delayTimer`).
-    pub const delay_on = DELAY_HOST;
     pub const delayTimer = host_.delayTimer;
     /// A handler's block owns the tasks it starts (5.1). A reply or a task write
     /// starts none, so their blocks do no harm here.
@@ -420,7 +415,10 @@ fn updateEnd() void {
 }
 
 /// Initialise the app with the flags string JS wrote via js_alloc, then mount the view.
-export fn start(flags_ptr: usize, flags_len: usize) void {
+/// `hydrate` 1: the mount adopts a server render (a delayed await shows its pending part at
+/// once, RT14).
+export fn start(flags_ptr: usize, flags_len: usize, hydrate: u32) void {
+    E.HYDRATE = hydrate != 0;
     lib.canary.writeStackCanary();
     lib.roc.LOG_CRASH = true;
     if (DEBUG) E.DBG_EVENT = "init";
@@ -1080,7 +1078,7 @@ fn bytesFrom(ptr: usize, len: usize) abi.RocListWith(u8, false) {
 
 /// A timer: the time in ms since the Unix epoch.
 export fn reply_time(id: u32, now: f64) u32 {
-    if (DELAY_HOST and id < REPLIES.items.len and REPLIES.items[id].kind == .delay) return delayReply(id);
+    if (id < REPLIES.items.len and REPLIES.items[id].kind == .delay) return delayReply(id);
     const r = takeReply(id, .time) orelse return 0;
     var arg = replyArg();
     arg.time = @intFromFloat(now);

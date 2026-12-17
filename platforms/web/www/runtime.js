@@ -2824,7 +2824,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   if (check) x.debug_on?.(life.n, life.limit);
   const [fp, fl] = writeStr(flags);
   const t0 = performance.now();
-  guarded(() => x.start(fp, fl));
+  guarded(() => x.start(fp, fl, hydrating));
   if (!life.dead) apply(t0);
   if (held && !life.dead) deliverHeld();
   // The pointer add-on that the first update asked for is there before the mount ends: a

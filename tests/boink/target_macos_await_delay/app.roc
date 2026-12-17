@@ -13,11 +13,12 @@ import Delay
 
 # RT14: Delay.roc is boink's module of Delay.boink for the macOS target (the platform line
 # picks the macos schema), the macOS twin of tests/spec/specs/await_delay.scm. The expect
-# shows the await (the test host runs no task and no timer) and checks its key and the law.
+# starts with the await shown (the test host runs no task and no timer), checks its key and the
+# law, and hides it.
 Model : Delay.Model
 
 start : Model
-start = { shown: Bool.False, load_ms: 100, n: 0 }
+start = { shown: Bool.True, load_ms: 100, n: 0 }
 
 main = App.{ init!, view, ops }
 
@@ -34,5 +35,5 @@ ops = Delay.ops
 expect {
 	h0 = TestHost.start(view, start)
 	h1 = TestHost.fire_on(h0, "button", 0, "click", "")
-	h0.lawful() and h1.awaits() == ["(100, 0)"] and h1.lawful()
+	h0.awaits() == ["(100, 0)"] and h0.lawful() and h1.awaits() == [] and h1.lawful()
 }

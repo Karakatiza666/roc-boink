@@ -1710,7 +1710,7 @@ fn inHeader(src: []const u8, pos: u32, start: []const u8) bool {
 }
 
 /// The hover of `delay=` in an `{#await}` header (RT14).
-const await_delay_doc = "**`delay=`** the milliseconds (`U64`, a literal or a model expression read at each start) of the pending part's delay: `{#await task delay={150}}`.\n\nIn the first `ms` after a start the await shows what it showed before: nothing on its first mount, the previous part on a restart. A settle in that time shows its part at once. Else the pending part shows at `ms` and stays at least `ms`, so a fast load does not flash it. A server render, and the render that starts the app, show the pending part at once. L3: `View.await_delayed`.\n";
+const await_delay_doc = "**`delay=`** the milliseconds (`U64`, a literal or a model expression read at each start) of the pending part's delay: `{#await task delay={150}}`.\n\nIn the first `ms` after a start the await shows what it showed before: nothing on its first mount, the previous part on a restart. A settle in that time shows its part at once. Else the pending part shows at `ms` and stays at least `ms`, so a fast load does not flash it. A server render, and the hydration of its page, show the pending part at once. L3: `View.await_delayed`.\n";
 /// The hover of `key=` in an `{#await}` header (AW3).
 const await_key_doc = "**`key=`** the key of the task: a new key cancels the running task and starts it again. Without `key=`, the key is the model names and item paths the task reads.\n";
 

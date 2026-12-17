@@ -104,10 +104,9 @@ pub fn Engine(comptime H: type) type {
         /// The lazy slot (WN, `View.EachBy` kind 3): a host with the hook `lazy` (the LAZY record) has
         /// it; any other host does not know op LAZY and carries none of its code.
         const LAZY = @hasDecl(H, "lazy");
-        /// The delayed await (`delay={ms}`, RT14; `compile.DELAY_MARK`): a host with the hook
-        /// `delayTimer` has it, unless it leaves it out (`delay_on` false: the web host without
-        /// the flavor, so an app with no delay pays no byte for it).
-        const DELAY = @hasDecl(H, "delayTimer") and (!@hasDecl(H, "delay_on") or H.delay_on);
+        /// The delayed await (`delay={ms}`, RT14; `compile.DELAY_MARK`): a host with a timer
+        /// (the hook `delayTimer`) has it. Every host has one, but not the engine's unit-test hosts.
+        const DELAY = @hasDecl(H, "delayTimer");
 
         /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11); a host without `sets` has none.
         const SETS = @hasDecl(H, "sets") and H.sets;
@@ -558,6 +557,10 @@ pub fn Engine(comptime H: type) type {
         /// Node handle 0 is the root container (the sink's, or the DOM root's).
         var NEXT_HANDLE: u32 = 1;
         pub var EPOCH: u32 = 0;
+        /// The start's render hydrates a server render (the web host's `start` sets it from
+        /// runtime.js): a delayed await shows its pending part at once, as the server render
+        /// did. Any other first mount gets the delay. Native hosts never hydrate.
+        pub var HYDRATE: bool = false;
         pub var LIVE: u32 = 0;
 
         pub inline fn blk(i: u32) *Block {
@@ -1511,9 +1514,9 @@ pub fn Engine(comptime H: type) type {
             // and a settle that waited for the minimum go; what shows stays.
             delayStop(st);
             var kid: u32 = undefined;
-            // The start's render (a hydrated page shows the server's pending part) shows the
-            // pending part at once, as a server render does.
-            if (ms > 0 and EPOCH > 1) {
+            // A hydration (the start's render of a server page) shows the pending part at once,
+            // as the server render did.
+            if (ms > 0 and !(HYDRATE and EPOCH <= 1)) {
                 // The pending block, dormant: `mountBlock` without its nodes (`wakePending` adds them).
                 sendTemplate(sl.child);
                 const t = tmpl(sl.child);

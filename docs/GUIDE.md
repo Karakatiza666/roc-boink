@@ -694,7 +694,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | The settle | The host replaces the pending part with the settled part, and calls only the holes of that part |
 | Sets of a settled part | A write calls only the holes of a settled part that read the field it writes: boink writes the read and write labels into the part's view (AW5) |
 | Retry | Read a counter in the task or in `key=`, and increment it in `{:catch}` (as above) |
-| No pending flash | `delay={ms}` (a `U64`: a literal, or an expression of the model read at each start): in the first `ms` after a start the await shows what it showed before (nothing on its first mount, the old part on a restart), and a settle in that time shows its part at once. Else the pending part shows at `ms` and stays at least `ms`. `{#await \|io\| search!(query, io) delay={150}}`. The render that starts the app and a server render show the pending part at once. A web release build of an app with `delay=` takes the `lazy` platform flavor (boink picks it) |
+| No pending flash | `delay={ms}` (a `U64`: a literal, or an expression of the model read at each start): in the first `ms` after a start the await shows what it showed before (nothing on its first mount, the old part on a restart), and a settle in that time shows its part at once. Else the pending part shows at `ms` and stays at least `ms`. `{#await \|io\| search!(query, io) delay={150}}`. The app start gets the delay too, but a server render and the hydration of its page show the pending part at once. A server render, and the hydration of its page, show the pending part at once |
 
 | Limit | Plan row |
 |---|---|
