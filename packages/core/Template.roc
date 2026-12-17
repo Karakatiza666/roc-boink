@@ -47,9 +47,10 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## the selection (`on_select`). Bit 2 without bit 1 (22) means nothing: the host
 	## reads it as 20. 16 a derived value, a node (docs/BOINK_CONSOLIDATE.md 11.2): `branch`
 	## gives its table, `[]` when the value did not change, else op 16 (the next derive,
-	## which holds the new value) and then the readers. `n` 1: the readers are holes of
-	## the template, marked `n` = (derive + 1) x 256 + reader (boink; `b` its read set,
-	## `a` its place); `n` 0: the readers are the child part (`View.Derive`). No child op.
+	## which holds the new value) and then the readers. `n` 1: the readers are ops of the
+	## template with a reader mark in the high half of their `n` (hostlib/engine/compile.zig,
+	## READER_SHIFT; boink; `b` its read set, `a` its place), and `n` 3 a derive with no equality
+	## cut-off (an iterated `{#each}`); `n` 0: the readers are the child part (`View.Derive`). No child op.
 	## 17 an await (docs/BOINK_TASK_WRITES.md 4.3): `text` gives the key, `act` starts the
 	## task (the host calls it with the model and env of the await's block, the pending
 	## part's block and the key in `ev`; the start gets the model, env and depth 0, as a

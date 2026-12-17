@@ -1129,6 +1129,10 @@ const EachInfo = struct {
     iter_b: []const Gen.Bound = &.{},
     pat: ?parse.Expr = null,
     pat_names: []const PatName = &.{},
+    /// IT2: the keys hole of an iterated each as a reader of its derive: the bindings of the
+    /// key, then `boink_l.map(...)` over the list that the derive holds.
+    it_klines: []const Buf = &.{},
+    it_kres: Buf = .{},
     /// In content for a dynamic slot (C4): the each depth at the content's top. Its env
     /// entry is at `boink_cn.k` plus its depth below that top.
     cn_top: ?u32 = null,
@@ -1173,6 +1177,23 @@ const EachInfo = struct {
 };
 
 const Table = enum(u3) { texts, keys, acts, acts_with, helper, none };
+
+/// IT2: a reader of a derive: a text hole, a keys hole, or an inner derive (`idx` its derive).
+const ItKind = enum { text, keys, branch };
+const ItReader = struct { kind: ItKind, idx: u32 };
+
+/// IT2 (.tmp/design/v005/it.md 3.2): the derive of iterated each `each` (op 16 with `n` 1 +
+/// DERIVE_NEW): its list, made once for each refresh that reaches its source. It is in the
+/// template whose root is `host`: the template of the each, or the nearest one above it that
+/// adds no env entry and whose root is an element. Reader j is `readers[j - 1]`.
+/// `keys`: the each's keys hole. `outer`: the derive whose list its own list is made from (its
+/// function is a reader of that derive), or null.
+const ItDerive = struct { each: u32, keys: u32, host: *const VNode, outer: ?u32 = null, readers: std.ArrayList(ItReader) = .empty };
+
+/// IT2: a template of the op list (`itWalk`, `specOf`): its root node, whether it is an item
+/// (it adds an env entry), whether its root is an element that can hold derives, and how many
+/// derives it holds.
+const ItFrame = struct { root: *const VNode, item: bool, el: bool = false, hosts: u32 = 0 };
 
 /// Content of a use for a dynamic slot (C4, `scope.Slot.dynamic`): its functions take
 /// `boink_cn`, its eaches index the env from `boink_cn.k`. `top`: the each depth at its top;
@@ -1302,7 +1323,8 @@ const VNode = union(enum) {
     /// `edges`: a windowed each's edges hole (`Lift.window_edges`), under a window mark (MC4b).
     /// `list`: the root field of a stored each (PF3: its stored mark has the field table of
     /// the list's reporting maps), "" for none.
-    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", edges: ?u32 = null, list: []const u8 = "" },
+    /// `it`: the id of an iterated each (IT1), which the op list gives a derive (IT2, `itPlan`).
+    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", edges: ?u32 = null, list: []const u8 = "", it: ?u32 = null },
     /// `wrap`: the place switch of a windowed each (`Switch` kind 3, EI1).
     switch_: struct { hole: u32, branches: []VNode, wrap: bool = false },
     key: struct { hole: u32, kid: *VNode },
@@ -1628,6 +1650,21 @@ pub const Gen = struct {
     pat_skip: []const PatName = &.{},
     eaches: std.ArrayList(EachInfo) = .empty,
     each_counter: u32 = 0,
+    /// IT2 (`itPlan`): the derives of the op list, one for each iterated `{#each}` that has one.
+    it_derives: std.ArrayList(ItDerive) = .empty,
+    /// IT2: for each each id, its derive (null: none); the derive whose list its items come
+    /// from (`it_root`: its own, or that of the each whose item its accessor reads); the body of
+    /// its item accessor (`boink_item_K`), and whether a reader reads its item from a list
+    /// (`boink_di_K`).
+    it_of: []?u32 = &.{},
+    it_root: []?u32 = &.{},
+    it_acc: []?Buf = &.{},
+    it_di: []bool = &.{},
+    /// IT2: the templates around the op that `specOf` makes, innermost last; the next node is
+    /// the root of the last one (`it_at_root`); in content of a use (`it_off`) no op reads a derive.
+    it_frames: std.ArrayList(ItFrame) = .empty,
+    it_at_root: bool = false,
+    it_off: u32 = 0,
     /// `{#match}` blocks in the order of the walk (JF5), and the payload names of their cases.
     match_counter: u32 = 0,
     matches: std.ArrayList(MatchInfo) = .empty,
@@ -10293,6 +10330,7 @@ pub const Gen = struct {
             try kr.s(g.a, "| ");
             try kr.buf(g.a, try g.wrapped("boink_str", kc));
             try kr.s(g.a, ")");
+            try g.itKeys(id, kc);
         } else if (info.keep) |pc| {
             // Indexed keys "\u(01)<index> <key>" of the kept items: the host puts the source index in the env (5.12).
             klines = try g.withKeep(klines, pc);
@@ -10333,7 +10371,7 @@ pub const Gen = struct {
         try g.indexNote(keys, id);
         const src = g.eaches.items[id].src;
         const stored_list = if (stored and src.root == .field) src.root.field else "";
-        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid, .stored = stored, .ix = ix, .list = stored_list } });
+        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid, .stored = stored, .ix = ix, .list = stored_list, .it = if (info.iter != null) id else null } });
         try g.lowerElse(out, ea, id, pre);
     }
 
@@ -11774,6 +11812,9 @@ pub const Gen = struct {
             }
         }
 
+        // IT2: the derives of the op list, before the accessors: a derive's function reads
+        // the items its source names.
+        if (!g.viewLowering() and !g.component and !g.cn) try g.itPlan(&root);
         // Each accessors. The selection helpers use the item accessor; a
         // nested accessor uses the outer one.
         for (g.eaches.items) |*info| {
@@ -11792,8 +11833,9 @@ pub const Gen = struct {
             if (info.used_select) if (info.sel) |sel| if (sel.root == .item) {
                 g.eaches.items[sel.root.item].used_over = true;
             };
-            // IT1: the accessor of an iterated each reads the items its source names.
-            if (info.iter != null and info.used_item) g.markBoundItems(info.iter_b);
+            // IT1: the accessor of an iterated each reads the items its source names, and so
+            // does its derive (IT2).
+            if (info.iter != null and (info.used_item or (g.it_of.len > 0 and g.it_of[k] != null))) g.markBoundItems(info.iter_b);
         }
         for (g.eaches.items, 0..) |info, id| {
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
@@ -11819,6 +11861,7 @@ pub const Gen = struct {
                 try hb.f(g.a, "boink_item_{d} = |{s}boink_m, boink_env, boink_d| ", .{ id, try g.accHead(body.text.items, ecn) });
                 try hb.buf(g.a, body);
                 try o.lines(a, 0, hb);
+                if (g.it_acc.len > 0 and !ecn) g.it_acc[id] = body;
                 sep = true;
             } else if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
@@ -11830,6 +11873,7 @@ pub const Gen = struct {
                 if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
                 const body = try g.print("{s}.get({s}) ?? {s}", .{ try g.listExpr(@intCast(id), "boink_m"), idx, crash_ });
                 try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, if (g.placeArg(info.src)) "boink_cn, " else try g.accHead(body, ecn), body }));
+                if (g.it_acc.len > 0 and !ecn and !g.placeArg(info.src)) g.it_acc[id] = try Buf.of(g.a, body);
                 sep = true;
             };
             if (info.used_over) {
@@ -12052,7 +12096,7 @@ pub const Gen = struct {
         if (g.cn) try g.emitCn0(&o);
 
         // The view lowering (DVUI, D7) lowers `view` at run time: no op list.
-        if (!g.viewLowering()) try g.emitOps(&o, root);
+        if (!g.viewLowering()) try g.emitOps(&o, &root);
         try g.emitPays(&o);
 
         // Line map: generated line and column, source line and column, length.
@@ -12094,7 +12138,7 @@ pub const Gen = struct {
         g.cur_fold = null;
         defer g.cur_fold = saved;
         var out: std.ArrayList([]const u8) = .empty;
-        for (nodes) |n| try g.specOf(&out, n);
+        for (nodes) |*n| try g.itSpecIn(&out, n);
         g.spec_lists.items[id] = out.items;
         return id;
     }
@@ -12123,6 +12167,10 @@ pub const Gen = struct {
         const saved = g.cur_fold;
         g.cur_fold = fold;
         defer g.cur_fold = saved;
+        // IT2: the content goes into the templates of the component: no derive of this module
+        // is in reach of its ops.
+        g.it_off += 1;
+        defer g.it_off -= 1;
         var out: std.ArrayList([]const u8) = .empty;
         for (roots) |r| {
             if (r != .slot) {
@@ -12269,9 +12317,13 @@ pub const Gen = struct {
     /// Codes as `Template.Op`, and 100 a component's ops, 101 a plain view.
     fn specOf(g: *Gen, out: *std.ArrayList([]const u8), n: VNode) E!void {
         const e = "\"\"";
+        // IT2: the root element of a template holds the template's derives, before its kids.
+        const at_root = g.it_at_root;
+        g.it_at_root = false;
         switch (n) {
             .el => |el| {
                 const kids = try g.builtKids(el);
+                const nd: usize = if (at_root) g.it_frames.items[g.it_frames.items.len - 1].hosts else 0;
                 var slots: std.ArrayList(SlotKid) = .empty;
                 for (kids) |k| if (k == .slot) try slots.append(g.a, .{ .idx = k.slot.idx, .fb = if (k.slot.fallback) |f| f.len else 0 });
                 if (slots.items.len > 0) {
@@ -12281,20 +12333,21 @@ pub const Gen = struct {
                         g.folds.items[f].count = true;
                     } else g.list_count = true;
                     try out.append(g.a, try g.spec(103, kids.len - slots.items.len, try g.print("\"{s}\"", .{el.tag}), e, g.slot_counts.items.len - 1, 0));
-                } else try out.append(g.a, try g.spec(1, kids.len, try g.print("\"{s}\"", .{el.tag}), e, 0, 0));
+                } else try out.append(g.a, try g.spec(1, kids.len + nd, try g.print("\"{s}\"", .{el.tag}), e, 0, 0));
                 for (el.attrs) |at| try out.append(g.a, switch (at) {
                     .static => |x| try g.spec(10, 0, try g.print("\"{s}\"", .{x.name}), x.lit, 0, 0),
-                    .hole => |x| try g.spec(x.kind, 0, try g.print("\"{s}\"", .{x.name}), try g.holeSets(x.idx), x.idx, 0),
+                    .hole => |x| try g.spec(x.kind, try g.itMark(.text, x.idx), try g.print("\"{s}\"", .{x.name}), try g.holeSets(x.idx), x.idx, 0),
                     .on => |h| if (try g.compEvent(h)) |ev| try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{ev}), e) else try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{h.event}), if (h.arms.len > 0) try g.print("\"{d} {s}\"", .{ h.deps, h.arms }) else try g.setsLit(&.{h.deps})),
                     .call => |b| try g.staticSpec(b),
                 });
+                if (nd > 0) try g.itDeriveSpecs(out);
                 for (kids) |k| try g.specOf(out, k);
             },
             .text => |t| try out.append(g.a, try g.spec(2, 0, t, e, 0, 0)),
-            .text_of => |h| try out.append(g.a, try g.spec(3, 0, e, try g.holeSets(h), h, 0)),
+            .text_of => |h| try out.append(g.a, try g.spec(3, try g.itMark(.text, h), e, try g.holeSets(h), h, 0)),
             .show => |x| {
-                try out.append(g.a, try g.spec(5, 0, e, try g.holeSets(x.hole), x.hole, 0));
-                try g.specOf(out, x.kid.*);
+                try out.append(g.a, try g.spec(5, try g.itMark(.text, x.hole), e, try g.holeSets(x.hole), x.hole, 0));
+                try g.itSpecIn(out, x.kid);
             },
             .each => |ea| {
                 const kd = g.keys.items[ea.keys].deps;
@@ -12303,33 +12356,38 @@ pub const Gen = struct {
                 if (ea.stored) try out.append(g.a, try g.spec(7, 1, try g.print("\"{s}\"", .{try g.storedLabels(ea.list)}), e, 0, 0));
                 // A windowed each (MC4b): the window mark, and the edges hole as the each's text.
                 if (ea.edges != null) try out.append(g.a, try g.spec(7, 1, "\"~\"", e, 0, 0));
+                // IT2: the keys of an each are a reader of a derive (of its own, when it is iterated),
+                // but not with a selection (op 9 `n` 0: its `text` is the selected key, which reads
+                // no item) or a window (its `text` gives the edges).
+                const mk = if (ea.edges != null or (ea.by != null and ea.by.?.kind != 1)) 0 else try g.itMark(.keys, ea.keys);
                 if (ea.by) |by| {
                     // Kind 3: a lazy each (op 18), its carrier after it; the other kinds are op 9 (`n` the kind).
+                    // A lazy each's keys stay its own function (`mk` is 0 for kind 3).
                     if (by.kind == 3) g.op_lazy = true;
-                    try out.append(g.a, try g.spec(if (by.kind == 3) 18 else 9, if (by.kind == 3) 0 else by.kind, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, ea.edges orelse by.hole));
+                    try out.append(g.a, try g.spec(if (by.kind == 3) 18 else 9, if (by.kind == 3) 0 else by.kind | mk, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, ea.edges orelse by.hole));
                 } else if (ea.edges) |ed| {
                     g.op_window = true;
                     try out.append(g.a, try g.spec(4, 1, e, try g.setsLit(&.{kd}), ea.keys, ed));
-                } else try out.append(g.a, try g.spec(4, 0, e, try g.setsLit(&.{kd}), ea.keys, 0));
-                try g.specOf(out, ea.kid.*);
+                } else try out.append(g.a, try g.spec(4, mk, e, try g.setsLit(&.{kd}), ea.keys, 0));
+                try g.itSpecIn(out, ea.kid);
             },
             .key => |k| {
-                const id = try g.specList(&.{k.kid.*});
+                const id = try g.specList(k.kid[0..1]);
                 try g.branch_tables.append(g.a, .{ .keyed = id });
                 // `n` 1: the branch does not read the key, the host compiles it one time (E8).
-                try out.append(g.a, try g.spec(6, 1, e, try g.holeSets(k.hole), k.hole, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, 1 | try g.itMark(.text, k.hole), e, try g.holeSets(k.hole), k.hole, g.branch_tables.items.len - 1));
             },
             .switch_ => |sw| {
                 var ids: std.ArrayList(u32) = .empty;
-                for (sw.branches) |br| try ids.append(g.a, try g.specList(&.{br}));
+                for (sw.branches) |*br| try ids.append(g.a, try g.specList(br[0..1]));
                 try g.branch_tables.append(g.a, .{ .arms = ids.items });
-                try out.append(g.a, try g.spec(6, switchKind(sw), e, try g.holeSets(sw.hole), sw.hole, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, switchKind(sw) | try g.itMark(.text, sw.hole), e, try g.holeSets(sw.hole), sw.hole, g.branch_tables.items.len - 1));
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
                 try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on), .title = std.mem.eql(u8, x.kind, "title") } });
                 // The key hole's read set (X2): a write that misses it does not call it.
-                try out.append(g.a, try g.spec(6, 0, e, try g.holeSets(kh), kh, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, try g.itMark(.text, kh), e, try g.holeSets(kh), kh, g.branch_tables.items.len - 1));
             } else {
                 if (x.on.with) g.op_cx = true;
                 // A write set past bit 27 does not fit in `n`: a label scope of its paths
@@ -12407,8 +12465,8 @@ pub const Gen = struct {
                 g.op_cx = true;
                 g.op_settle = true;
                 const kh = g.awaits.items[x.id].key;
-                try out.append(g.a, try g.spec(17, 0, e, try g.holeSets(kh), kh, x.id));
-                try g.specOf(out, x.pending.*);
+                try out.append(g.a, try g.spec(17, try g.itMark(.text, kh), e, try g.holeSets(kh), kh, x.id));
+                try g.itSpecIn(out, x.pending);
             },
             // FM14: a note is in the view only.
             .note => {},
@@ -12599,9 +12657,11 @@ pub const Gen = struct {
         return false;
     }
 
-    fn emitOps(g: *Gen, o: *Out, root: VNode) !void {
+    fn emitOps(g: *Gen, o: *Out, root: *const VNode) !void {
         const a = g.a;
-        _ = try g.specList(&.{root});
+        g.itRoots();
+        _ = try g.specList(root[0..1]);
+        try g.emitIt(o);
         const C = g.component;
         const M = g.model;
         // C4: `boink_cn` after the props, in a module with content for a dynamic slot; the
@@ -12823,14 +12883,16 @@ pub const Gen = struct {
         try o.ln(a, 1, "match boink_code {");
         // One box function for each table, so each table has one call site (no inlined copies).
         const tb = try g.print("boink_tb({s}boink_o.i)", .{sp});
+        // IT2: a reader mark is in `n` (`itMark`); with no derive, `n` 0 makes less code.
+        const it_n = if (g.it_derives.items.len > 0) "boink_o.n" else "0";
         if (mainArms(g.texts.items) > 0) {
-            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{tb}));
+            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: boink_code, n: {s}, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, tb }));
         }
         if (mainArms(g.keys.items) > 0) {
             const kb = try g.print("boink_kb({s}boink_o.i)", .{sp});
             // A windowed each (MC4b): `n` 1, its edges hole in `j`.
             const et = if (g.op_window) try g.print("if (boink_o.n == 1) boink_tb({s}boink_o.j) else boink_st.text", .{sp}) else "boink_st.text";
-            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: boink_o.b, text: {s}, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ et, kb }));
+            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: {s}, a: \"\", b: boink_o.b, text: {s}, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, et, kb }));
             // BG3: op 9 (an each with `select=` or outer fields) always adds a text arm, so an
             // each without a text arm never gives op 9, and `boink_tb` does not exist then.
             if (mainArms(g.texts.items) > 0) {
@@ -12851,7 +12913,10 @@ pub const Gen = struct {
             try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| {s}) }}", .{ tb, br }));
         }
         if (g.op_settle) {
-            try o.ln(a, 2, try g.print("17 => {{ code: 17, n: 0, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw({s}boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{ tb, sp }));
+            try o.ln(a, 2, try g.print("17 => {{ code: 17, n: {s}, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw({s}boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{ it_n, tb, sp }));
+        }
+        if (g.it_derives.items.len > 0) {
+            try o.ln(a, 2, "16 => { code: 16, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_dvb(boink_o.i) }");
         }
         if (mainArms(g.acts.items) > 0 or any_with) {
             const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ if (g.acts_mask) cnp else sp, if (g.acts_mask) ", boink_cx" else "" });
@@ -12933,6 +12998,407 @@ pub const Gen = struct {
                 try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| Template.{{ ops: boink_list({s}boink_spec_0, boink_cx, boink_stubs({{}}){s}), gates: [] }}", .{ st, if (g.cn) "boink_cn0({}), " else "", sx }));
             }
         }
+    }
+
+    // ---- IT2: derives of iterated eaches (.tmp/design/v005/it.md 3.2) ----
+    //
+    // An iterated `{#each}` (IT1) reads an item by making its list from its source: one item
+    // read is O(n). In the op list (web, Blitz, macOS, Android) such an each gets a derive (op
+    // 16 with `n` 1 + DERIVE_NEW, hostlib/engine/compile.zig) that makes the list one time for
+    // each refresh that reaches the source. Its table holds the list. Each op whose function
+    // reads an item of the list is a reader: the high half of its `n` is a reader mark, and the
+    // engine calls the function of the reader's op in the table, a copy of the op's own that
+    // reads the item from the list (`boink_di_K`). An inner iterated each whose source reads the
+    // outer item gets a derive that is a reader of the outer one. The view (DVUI, the render law)
+    // keeps the IT1 functions.
+
+    /// The derives of the op list (`it_derives`): one for each iterated each that has a template
+    /// to hold it (`itHost`), at most 15 in one template. Called before the accessors are
+    /// written: a derive's function reads the items its source names.
+    fn itPlan(g: *Gen, root: *const VNode) E!void {
+        const n = g.eaches.items.len;
+        g.it_of = try g.a.alloc(?u32, n);
+        @memset(g.it_of, null);
+        g.it_root = try g.a.alloc(?u32, n);
+        @memset(g.it_root, null);
+        g.it_acc = try g.a.alloc(?Buf, n);
+        @memset(g.it_acc, null);
+        g.it_di = try g.a.alloc(bool, n);
+        @memset(g.it_di, false);
+        var frames: std.ArrayList(ItFrame) = .empty;
+        try g.itIn(root, true, &frames);
+    }
+
+    /// The template with root `root` (`item`: an each's item, which adds an env entry; the root
+    /// template counts as one: no template is above it).
+    fn itIn(g: *Gen, root: *const VNode, item: bool, frames: *std.ArrayList(ItFrame)) E!void {
+        try frames.append(g.a, .{ .root = root, .item = item, .el = root.* == .el and itHostEl(root.el.tag) });
+        defer _ = frames.pop();
+        try g.itWalk(root, frames);
+    }
+
+    fn itWalk(g: *Gen, n: *const VNode, frames: *std.ArrayList(ItFrame)) E!void {
+        switch (n.*) {
+            .el => |el| for (el.kids) |*k| try g.itWalk(k, frames),
+            .show => |x| try g.itIn(x.kid, false, frames),
+            .key => |k| try g.itIn(k.kid, false, frames),
+            .switch_ => |sw| for (sw.branches) |*br| try g.itIn(br, false, frames),
+            .await_ => |x| try g.itIn(x.pending, false, frames),
+            .each => |ea| {
+                if (ea.it) |id| if (g.itEligible(id, ea.keys)) if (itHost(frames.items)) |f| if (f.hosts < 15) {
+                    f.hosts += 1;
+                    g.it_of[id] = @intCast(g.it_derives.items.len);
+                    try g.it_derives.append(g.a, .{ .each = id, .keys = ea.keys, .host = f.root });
+                };
+                try g.itIn(ea.kid, true, frames);
+            },
+            // The content of a use goes into the component's templates: out of reach.
+            else => {},
+        }
+    }
+
+    /// The template that holds the derive of an each in the last of `frames`: the nearest one
+    /// at or above it, below the nearest item, whose root is an element (a show, switch or
+    /// await part adds no env entry, so a derive above it sees the same items).
+    fn itHost(frames: []ItFrame) ?*ItFrame {
+        var k = frames.len;
+        while (k > 0) {
+            k -= 1;
+            if (frames[k].el) return &frames[k];
+            if (frames[k].item) return null;
+        }
+        return null;
+    }
+
+    /// An element whose content the HTML parser reads as text holds no anchor.
+    fn itHostEl(tag: []const u8) bool {
+        for ([_][]const u8{ "textarea", "title", "style", "script", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext", "template" }) |t| {
+            if (std.ascii.eqlIgnoreCase(t, tag)) return false;
+        }
+        return true;
+    }
+
+    /// Each `id` (keys hole `keys`) gets a derive: it is iterated, its keys hole has its reader
+    /// form (`itKeys`) and is in the module's own tables (not in an await part), and it is not
+    /// in content for a dynamic slot.
+    fn itEligible(g: *const Gen, id: u32, keys: u32) bool {
+        const info = g.eaches.items[id];
+        return info.iter != null and info.it_kres.text.items.len > 0 and g.keys.items[keys].part == null and !g.eachCn(id);
+    }
+
+    /// The keys hole of iterated each `id` (key `kc`) as a reader of its derive: the bindings of
+    /// the key alone, then `boink_l.map(...)` over the derive's list.
+    fn itKeys(g: *Gen, id: u32, kc: Code) E!void {
+        const info = g.eaches.items[id];
+        try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
+        g.pat_skip = info.pat_names;
+        const kb = try g.bindings(&.{kc}, info.item_name);
+        g.pat_skip = &.{};
+        g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
+        var r: Buf = .{};
+        try r.s(g.a, "boink_l.map(|");
+        try g.keyParam(&r, info, kc);
+        try r.s(g.a, "| ");
+        try r.buf(g.a, try g.wrapped("boink_str", kc));
+        try r.s(g.a, ")");
+        const lines = try g.prelude(kb, "boink_m");
+        g.eaches.items[id].it_klines = lines;
+        g.eaches.items[id].it_kres = r;
+    }
+
+    /// For each each, the derive whose list its items come from: its own, or the one of the
+    /// item that its accessor reads (`itPick`). Each ids grow inwards, so an outer each is first.
+    fn itRoots(g: *Gen) void {
+        for (g.it_root, 0..) |*r, x| {
+            if (g.it_of[x]) |d| {
+                r.* = d;
+            } else if (g.it_acc[x]) |acc| r.* = g.itPick(acc.text.items);
+        }
+    }
+
+    const it_call = "(boink_m, boink_env, boink_d)";
+
+    /// The each whose accessor call `boink_item_K(boink_m, boink_env, boink_d)` starts at `at` in
+    /// `t`, and the end of the call; null: no such call.
+    fn itCallAt(t: []const u8, at: usize) ?struct { each: u32, end: usize } {
+        const p = at + "boink_item_".len;
+        var e = p;
+        while (e < t.len and std.ascii.isDigit(t[e])) e += 1;
+        if (e == p or !std.mem.startsWith(u8, t[e..], it_call)) return null;
+        return .{ .each = std.fmt.parseInt(u32, t[p..e], 10) catch return null, .end = e + it_call.len };
+    }
+
+    /// The derive that code `t` reads items of: of the items it reads (`boink_item_K` calls)
+    /// that come from a derive's list (`it_root`), the innermost one's. Its other item reads
+    /// stay IT1 reads (O(n), never wrong).
+    fn itPick(g: *const Gen, t: []const u8) ?u32 {
+        var best: ?u32 = null;
+        var depth: u32 = 0;
+        var p: usize = 0;
+        while (std.mem.indexOfPos(u8, t, p, "boink_item_")) |at| {
+            p = at + 1;
+            const c = itCallAt(t, at) orelse continue;
+            if (c.each >= g.it_root.len) continue;
+            const d = g.it_root[c.each] orelse continue;
+            const dd = g.eaches.items[g.it_derives.items[d].each].depth;
+            if (best == null or dd > depth) {
+                best = d;
+                depth = dd;
+            }
+        }
+        return best;
+    }
+
+    /// `b` with each read of an item that comes from the list of derive `d` read from that list
+    /// (`boink_l`): `boink_item_K(...)` becomes `boink_di_K(boink_l, ...)`.
+    fn itSubst(g: *Gen, b: Buf, d: u32) E!Buf {
+        const t = b.text.items;
+        var out: Buf = .{};
+        var from: usize = 0;
+        var p: usize = 0;
+        while (std.mem.indexOfPos(u8, t, p, "boink_item_")) |at| {
+            p = at + 1;
+            const c = itCallAt(t, at) orelse continue;
+            if (c.each >= g.it_root.len or g.it_root[c.each] == null or g.it_root[c.each].? != d) continue;
+            try itCopy(g.a, &out, b, from, at);
+            try out.f(g.a, "boink_di_{d}(boink_l, boink_m, boink_env, boink_d)", .{c.each});
+            g.it_di[c.each] = true;
+            from = c.end;
+            p = from;
+        }
+        try itCopy(g.a, &out, b, from, t.len);
+        return out;
+    }
+
+    /// Append `b[start..end]` to `out`, with the runs (the line map) inside it.
+    fn itCopy(a: Allocator, out: *Buf, b: Buf, start: usize, end: usize) !void {
+        const base = out.text.items.len;
+        for (b.runs.items) |r| if (r.at >= start and r.at + r.len <= end) try out.runs.append(a, .{ .at = @intCast(base + r.at - start), .src = r.src, .len = r.len });
+        try out.text.appendSlice(a, b.text.items[start..end]);
+    }
+
+    /// The reader mark (`n` from bit 16) of the op at hand whose function is the `kind` hole
+    /// `idx`: 0 when it reads no item of a derive's list, or the derive is out of reach.
+    fn itMark(g: *Gen, kind: ItKind, idx: u32) E!u64 {
+        if (g.it_derives.items.len == 0 or g.it_off > 0) return 0;
+        // The keys of an each with a derive read its own list.
+        if (kind == .keys) for (g.it_derives.items, 0..) |dv, d| if (dv.keys == idx) return g.itMarkOf(@intCast(d), kind, idx);
+        const arm = if (kind == .keys) g.keys.items[idx] else g.texts.items[idx];
+        if (arm.part != null) return 0;
+        return g.itMarkOf(g.itPick(arm.key) orelse return 0, kind, idx);
+    }
+
+    /// The mark of reader `kind` `idx` of derive `d`, from the op at hand: its level (the
+    /// templates with derives from the op's up to the derive's), the derive's place in its
+    /// template, the reader's number (a new one on first use). 0 past 15 levels or 255 readers.
+    fn itMarkOf(g: *Gen, d: u32, kind: ItKind, idx: u32) E!u64 {
+        const dv = &g.it_derives.items[d];
+        var level: u64 = 0;
+        var k = g.it_frames.items.len;
+        const found = while (k > 0) {
+            k -= 1;
+            const f = g.it_frames.items[k];
+            if (f.root == dv.host) break true;
+            if (f.hosts > 0) level += 1;
+        } else false;
+        if (!found or level > 15) return 0;
+        var slot: u64 = 0;
+        for (g.it_derives.items[0..d]) |o| slot += @intFromBool(o.host == dv.host);
+        const j = for (dv.readers.items, 1..) |r, x| {
+            if (r.kind == kind and r.idx == idx) break x;
+        } else blk: {
+            if (dv.readers.items.len >= 255) return 0;
+            try dv.readers.append(g.a, .{ .kind = kind, .idx = idx });
+            break :blk dv.readers.items.len;
+        };
+        return (level << 12 | (slot + 1) << 8 | j) << 16;
+    }
+
+    /// The template with root `root` in the op list (`specOf`), with the derives it holds.
+    fn itSpecIn(g: *Gen, out: *std.ArrayList([]const u8), root: *const VNode) E!void {
+        if (g.it_derives.items.len == 0) return g.specOf(out, root.*);
+        var hosts: u32 = 0;
+        for (g.it_derives.items) |dv| hosts += @intFromBool(dv.host == root);
+        try g.it_frames.append(g.a, .{ .root = root, .item = false, .hosts = hosts });
+        defer _ = g.it_frames.pop();
+        g.it_at_root = true;
+        try g.specOf(out, root.*);
+    }
+
+    /// The derive ops of the template at hand, in the order of their eaches: `n` 1 +
+    /// DERIVE_NEW, and a reader mark when the list is made from an item of an outer derive's
+    /// list; `a` a place no hole reads (the readers keep their own read sets); `b` the read set
+    /// of the each's keys (its source's, and its key's); `i` the derive.
+    fn itDeriveSpecs(g: *Gen, out: *std.ArrayList([]const u8)) E!void {
+        const host = g.it_frames.items[g.it_frames.items.len - 1].root;
+        for (g.it_derives.items, 0..) |dv, d| {
+            if (dv.host != host) continue;
+            const f = try g.itListFn(@intCast(d));
+            var mark: u64 = 0;
+            if (g.itPick(f.text.items)) |p| {
+                mark = try g.itMarkOf(p, .branch, @intCast(d));
+                if (mark != 0) g.it_derives.items[d].outer = p;
+            }
+            try out.append(g.a, try g.spec(16, 1 | 2 | mark, "\"/\\u(2)\"", try g.setsLit(&.{g.keys.items[dv.keys].deps}), d, 0));
+        }
+    }
+
+    /// The list of derive `d`: its source's bindings, then `List.from_iter((SRC).iter())`.
+    fn itListFn(g: *Gen, d: u32) E!Buf {
+        return g.iterExpr(g.it_derives.items[d].each, "");
+    }
+
+    /// `|p, ...|` for a function with parameters `ps` and body `body`: `_p` for one it does not read.
+    fn itParams(g: *Gen, ps: []const []const u8, body: []const u8) E![]const u8 {
+        var b: std.ArrayList(u8) = .empty;
+        for (ps, 0..) |p, k| {
+            if (k > 0) try b.appendSlice(g.a, ", ");
+            if (!usesWord(body, p)) try b.append(g.a, '_');
+            try b.appendSlice(g.a, p);
+        }
+        return b.items;
+    }
+
+    /// The text of an arm, its lines and its result.
+    fn itText(g: *Gen, lines: []const Buf, result: Buf) E![]const u8 {
+        var t: std.ArrayList(u8) = .empty;
+        for (lines) |l| {
+            try t.appendSlice(g.a, l.text.items);
+            try t.append(g.a, '\n');
+        }
+        try t.appendSlice(g.a, result.text.items);
+        return t.items;
+    }
+
+    /// The code of the derives (IT2): for each, its table (`boink_dt_K`: op 0, then its readers),
+    /// the functions of its readers by kind (`boink_dr_K` texts, `boink_dk_K` keys, `boink_db_K`
+    /// the lists of inner derives), and for a derive that is no reader its list (`boink_dl_K`);
+    /// then the item reads from a list (`boink_di_K`) and the derive functions of the op list
+    /// (`boink_dvb`).
+    fn emitIt(g: *Gen, o: *Out) E!void {
+        if (g.it_derives.items.len == 0) return;
+        const a = g.a;
+        const M = g.model;
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, "# ---- derives of the iterated eaches (op 16): each list made once for each refresh ----");
+        try o.ln(a, 0, "# The op 0 of a table, and the base of each reader op.");
+        try o.ln(a, 0, "boink_dop = |boink_st| { code: 16, n: 0, a: \"\", b: \"\", text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }");
+        for (g.it_derives.items, 0..) |dv, d| {
+            const info = g.eaches.items[dv.each];
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, try g.print("# ---- the derive of {s}, {s} ----", .{ try g.tagText(info.node), try g.locStr(info.node.open) }));
+            // The readers by kind, as arms of a match on the reader number.
+            var arms: [3]std.ArrayList(Arm) = .{ .empty, .empty, .empty };
+            var nums: [3]std.ArrayList(usize) = .{ .empty, .empty, .empty };
+            for (dv.readers.items, 1..) |r, j| {
+                var lines: std.ArrayList(Buf) = .empty;
+                var result: Buf = .{};
+                switch (r.kind) {
+                    .text => {
+                        const arm = g.texts.items[r.idx];
+                        for (arm.lines) |l| try lines.append(a, try g.itSubst(l, @intCast(d)));
+                        result = try g.itSubst(arm.result, @intCast(d));
+                    },
+                    .keys => {
+                        // The keys of this derive's each read its list; any other keys hole reads an item of it.
+                        const own = dv.keys == r.idx;
+                        const arm = g.keys.items[r.idx];
+                        for (if (own) info.it_klines else arm.lines) |l| try lines.append(a, try g.itSubst(l, @intCast(d)));
+                        result = try g.itSubst(if (own) info.it_kres else arm.result, @intCast(d));
+                    },
+                    .branch => {
+                        // An inner derive: its list made from an item of this list.
+                        const inner = g.eaches.items[g.it_derives.items[r.idx].each];
+                        for (try g.prelude(inner.iter_b, "boink_m")) |l| try lines.append(a, try g.itSubst(l, @intCast(d)));
+                        var res: Buf = .{};
+                        try res.f(a, "boink_dt_{d}(List.from_iter((", .{r.idx});
+                        try res.code(a, inner.iter.?, inner.iter.?.start, inner.iter.?.end);
+                        try res.s(a, ").iter()))");
+                        result = try g.itSubst(res, @intCast(d));
+                    },
+                }
+                const k = @backingInt(r.kind);
+                try arms[k].append(a, .{ .loc = 0, .what = "", .lines = lines.items, .result = result, .key = "" });
+                try nums[k].append(a, j);
+            }
+            // The table.
+            const names = [3][]const u8{ "boink_dr", "boink_dk", "boink_db" };
+            const fields = [3][]const u8{ "text", "keys", "branch" };
+            const locals = [3][]const u8{ "boink_rt", "boink_rk", "boink_rb" };
+            try o.ln(a, 0, try g.print("boink_dt_{d} : List(_) -> Template({s})", .{ d, M }));
+            try o.ln(a, 0, try g.print("boink_dt_{d} = |boink_l| {{", .{d}));
+            // The list has the type of the list function's result: the readers alone leave a
+            // number of an item open (it would default to Dec).
+            try o.ln(a, 1, try g.print("_ = |boink_x, boink_e| [boink_l, boink_dl_{d}(boink_x, boink_e, 0)]", .{d}));
+            try o.ln(a, 1, "boink_st = boink_stubs({})");
+            try o.ln(a, 1, "boink_o0 = boink_dop(boink_st)");
+            for (0..3) |k| if (arms[k].items.len > 0) try o.ln(a, 1, try g.print("{s} = |boink_j| {{ ..boink_o0, {s}: Box.box(|boink_c| {s}_{d}(boink_j, boink_l, Box.unbox(boink_c.model), boink_c.env, 0)) }}", .{ locals[k], fields[k], names[k], d }));
+            var ops: std.ArrayList(u8) = .empty;
+            try ops.appendSlice(a, "boink_o0");
+            for (dv.readers.items, 1..) |r, j| try ops.print(a, ", {s}({d})", .{ locals[@backingInt(r.kind)], j });
+            try o.ln(a, 1, try g.print("Template.{{ ops: [{s}], gates: [] }}", .{ops.items}));
+            try o.ln(a, 0, "}");
+            // The reader functions.
+            const rets = [3][]const u8{ "Str", "List(Str)", try g.print("Template({s})", .{M}) };
+            for (0..3) |k| if (arms[k].items.len > 0) {
+                var text: std.ArrayList(u8) = .empty;
+                for (arms[k].items) |arm| try text.appendSlice(a, try g.itText(arm.lines, arm.result));
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, try g.print("{s}_{d} : U64, List(_), {s}, List(U64), U64 -> {s}", .{ names[k], d, M, rets[k] }));
+                try o.ln(a, 0, try g.print("{s}_{d} = |boink_j, {s}|", .{ names[k], d, try g.itParams(&.{ "boink_l", "boink_m", "boink_env", "boink_d" }, text.items) }));
+                try o.ln(a, 1, "match boink_j {");
+                for (arms[k].items, nums[k].items) |arm, j| {
+                    if (arm.lines.len == 0 and !arm.result.multiLine()) {
+                        var b: Buf = .{};
+                        try b.f(a, "{d} => ", .{j});
+                        try b.buf(a, arm.result);
+                        try o.lines(a, 2, b);
+                    } else {
+                        try o.ln(a, 2, try g.print("{d} => {{", .{j}));
+                        for (arm.lines) |l| try o.lines(a, 3, l);
+                        try o.lines(a, 3, arm.result);
+                        try o.ln(a, 2, "}");
+                    }
+                }
+                try o.ln(a, 2, try g.print("_ => crash \"boink: no reader ${{boink_j.to_str()}} of a derive in {s}\"", .{g.opts.file}));
+                try o.ln(a, 1, "}");
+            };
+            // The list of the derive from the model and the env of its block: the function of a
+            // derive that is no reader, and the type of every derive's list.
+            {
+                const body = try g.itListFn(@intCast(d));
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, try g.print("boink_dl_{d} : {s}, List(U64), U64 -> List(_)", .{ d, M }));
+                var hb: Buf = .{};
+                try hb.f(a, "boink_dl_{d} = |{s}| ", .{ d, try g.itParams(&.{ "boink_m", "boink_env", "boink_d" }, body.text.items) });
+                try hb.buf(a, body);
+                try o.lines(a, 0, hb);
+            }
+        }
+        // The item reads from a list, inner first: one reads the item of the each around it.
+        var x = g.it_di.len;
+        while (x > 0) {
+            x -= 1;
+            if (!g.it_di[x]) continue;
+            const info = g.eaches.items[x];
+            var body: Buf = .{};
+            if (g.it_of[x] != null) {
+                try body.f(a, "boink_l.get({s}) ?? crash \"boink: stale each index ({s})\"", .{ try g.eachIdx(@intCast(x)), try g.locStr(info.node.open) });
+            } else body = try g.itSubst(g.it_acc[x].?, g.it_root[x].?);
+            try o.ln(a, 0, "");
+            var hb: Buf = .{};
+            try hb.f(a, "boink_di_{d} = |{s}| ", .{ x, try g.itParams(&.{ "boink_l", "boink_m", "boink_env", "boink_d" }, body.text.items) });
+            try hb.buf(a, body);
+            try o.lines(a, 0, hb);
+        }
+        // The derive functions of the op list (op 16's `branch`): an inner derive's is its reader's.
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, try g.print("boink_dvb : U64 -> Box((Template.Call({s}) -> Template({s})))", .{ M, M }));
+        try o.ln(a, 0, "boink_dvb = |boink_i|");
+        try o.ln(a, 1, "match boink_i {");
+        for (g.it_derives.items, 0..) |dv, d| if (dv.outer == null) try o.ln(a, 2, try g.print("{d} => Box.box(|boink_c| boink_dt_{d}(boink_dl_{d}(Box.unbox(boink_c.model), boink_c.env, 0)))", .{ d, d, d }));
+        try o.ln(a, 2, "_ => Box.box(|_| Template.{ ops: [], gates: [] })");
+        try o.ln(a, 1, "}");
     }
 
     /// The model with the list of `info` changed by `op` (`.update(...)`).

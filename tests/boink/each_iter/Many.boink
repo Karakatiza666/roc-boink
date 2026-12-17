@@ -2,6 +2,9 @@
 # IT1 (docs/TEMPLATES_DESIGN.md 5.12a): `{#each}` over any value with `iter`, and tuple and
 # record patterns. A List field with a plain item name keeps writable items; every other each
 # is read-only: its list is made from its source, and the index `i` is the `with_index` index.
+# IT2: in the op list each iterated each has a derive that makes its list; the ops that read an
+# item read it from that list (reader marks), through the level of an inner derive, and the
+# derive of an iterated each in an item of another reads the outer list.
 User : { name : Str, age : U64 }
 
 Row : { id : U64, label : Str, note : Str }
@@ -10,6 +13,9 @@ Model : { users : Dict(U64, User), tags : Set(Str), rows : List(Row), groups : D
 
 by_age : Model -> List((U64, User))
 by_age = |m| List.from_iter(m.users.iter())
+
+tagged : Model -> List({ id : U64, tags : List(Str) })
+tagged = |m| m.rows.map(|r| { id: r.id, tags: [r.label, r.note] })
 </script>
 
 <script module lang="roc">
@@ -39,4 +45,5 @@ init! = |_flags, _ctx| {
 	<ol>{#each rows.keep_if(|r| r.id > 0).iter() as r, i (r.id)}<li>{i}. {r.label}</li>{/each}</ol>
 	<div>{#each groups as (g, names) (g)}<ul>{#each names as n (n)}<li>{g}{n}</li>{/each}</ul>{/each}</div>
 	<p>{#each users as (id, u) (id)}{#each 0..<u.age as k (k)}{k}{/each}{/each}</p>
+	<div>{#each tagged(model) as r (r.id)}<p class:big={r.id > 1}>{#if r.id > 1}<b>{r.id}</b>{/if}{#each r.tags as t (t)}<i>{t}{r.id}</i>{/each}</p>{/each}</div>
 </main>

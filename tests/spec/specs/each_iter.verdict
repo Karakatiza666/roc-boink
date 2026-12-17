@@ -1,0 +1,18 @@
+test "each iter: the derives of iterated eaches"
+ok 1 expect-text css "#g" "1+p1-q1-2r2-"
+ok 2 expect-count css ".many" 1
+ok 3 click css "#add"
+ok 4 expect-law
+ok 5 expect-text css "#g" "1+p1-q1-2r2-3+a3-b3-"
+ok 6 expect-count css ".many" 2
+ok 7 click css "#ren"
+ok 8 expect-law
+ok 9 expect-text css "#g" "1z1-2r2-3+a3-b3-"
+ok 10 expect-count css ".many" 1
+ok 11 click css "#hide"
+ok 12 expect-law
+ok 13 expect-text css "#g" "1z1-3+a3-b3-"
+ok 14 click css "#lbl"
+ok 15 expect-law
+ok 16 expect-text css "#g" "1z1L3+a3Lb3L"
+passed 16 of 16

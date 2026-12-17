@@ -59,6 +59,15 @@ expect {
 	a.lawful() and shows(a.html(), "di") and b.lawful() and shows(b.html(), "bob") and c.lawful() and !shows(c.html(), "ann") and d.lawful() and shows(d.html(), "<i>3</i>") and e.lawful() and shows(e.html(), "2: z")
 }
 
+# IT2: an iterated each in an item of another (its list made from the outer item): a write of
+# an outer item changes the inner items, and of the outer list adds an outer item with its own.
+expect {
+	h = TestHost.start(view, start)
+	a = h.write(|m| { ..m, rows: m.rows.map(|r| if r.id == 2 { ..r, note: "w" } else r) })
+	b = a.write(|m| { ..m, rows: m.rows.append({ id: 5, label: "k", note: "v" }) })
+	h.lawful() and shows(h.html(), "<i>m2</i>") and a.lawful() and shows(a.html(), "<i>w2</i>") and !shows(a.html(), "<i>m2</i>") and b.lawful() and shows(b.html(), "<i>v5</i>") and shows(b.html(), "<b>5</b>")
+}
+
 # Emptied: the `{:else}` shows.
 expect {
 	h = TestHost.start(view, start).write(|m| { ..m, users: Dict.empty() })

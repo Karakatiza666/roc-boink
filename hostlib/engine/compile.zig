@@ -55,12 +55,17 @@ pub const STYLE: u8 = 14;
 /// (`[]` when the value did not change, else op 16, the next derive, then the readers).
 /// A node (an anchor and a slot of kind DERIVE, no child op). `n` 1 (boink): before any
 /// other slot op of its template, so slot k is derive k; `b` is its read set, `a` its place
-/// (a write set); its readers are holes and `show` flags of its template and the templates
-/// under it whose `n` is READER_MIN or more. `n` 0 (`View.computed`, step K2): a slot like
-/// any other, after the derives of `n` 1; `b` its read set (the scope's); the ops of its
-/// table after op 0 are its child, which the engine compiles at run time (`DERIVE_PLACE`)
-/// and mounts at the anchor.
+/// (a write set); its readers are ops of its template and the templates under it with a
+/// reader mark (READER_SHIFT). `n` 1 + DERIVE_NEW: the same, with no equality cut-off (IT2).
+/// `n` 0 (`View.computed`, step K2): a slot like any other, after the derives of `n` 1; `b`
+/// its read set (the scope's); the ops of its table after op 0 are its child, which the
+/// engine compiles at run time (`DERIVE_PLACE`) and mounts at the anchor.
 pub const DERIVE: u8 = 16;
+/// A derive (`n` 1) with no equality cut-off (IT2, an iterated `{#each}`): each run gives a
+/// new table, and op 0 of a table is no next derive (the check host calls it, and it gives
+/// `[]`). The engine calls the derive's own function (or its reader's) at mount and at each
+/// refresh whose write meets its read set.
+pub const DERIVE_NEW: u32 = 2;
 /// The place of the child of a derive with `n` 0: the read path of a hole of the child
 /// that names no labels (it reads the value only). No handler writes it; the engine wakes
 /// the holes of the child when the value changes (a write of all wakes them too).
@@ -70,12 +75,20 @@ pub const DERIVE_PLACE = "\x02";
 /// the table it compiles the child from (the child of a later table with the same shape
 /// keeps the nodes and calls the new functions).
 pub const CHILD_READER: u32 = 0xFFFF_FFFF;
-/// A hole or `show` op with this `n` or more reads a derive: `n` = (derive + 1) x 256 +
-/// reader, and the engine calls the `text` of op `reader` of that derive's table. The engine
-/// reads the mark from the op (through the hole's `name`, which points into the op), so
-/// `Hole` and `Slot` do not grow (a larger `Hole` costs about 400 B of wasm). At most 255
-/// derives in a template, 255 readers each.
-pub const READER_MIN: u32 = 256;
+/// The reader mark of an op (IT2) is the high half of its `n` (`n >> READER_SHIFT`; 0: none),
+/// on any op kind, so the low half keeps the op's own flags (`OWN_N`). Bits 0 to 7: the reader,
+/// the op of the derive's table whose function the engine calls in place of the op's own
+/// (`text` for a hole, a `show` flag, the key of a switch or an await and the selected key of
+/// an each; `keys` for the keys of an each; `branch` for a derive). Bits 8 to 11: the derive + 1
+/// (at most 15 derives in a template). Bits 12 to 15: the level, the number of blocks with
+/// derives to pass, from the op's block up, before the block whose derive it reads (an inner
+/// list's item reads the outer item past the block that holds the inner derive). The engine
+/// reads the mark from the op (through the `name` of a hole and the `key` of a slot, which
+/// point into the op), so `Hole` and `Slot` do not grow (a larger `Hole` costs about 400 B of
+/// wasm). CHILD_READER is no mark: no generator gives an op the low half 0xFFFF.
+pub const READER_SHIFT = 16;
+/// The low half of `n`: the op's own flags.
+pub const OWN_N: u32 = 0xFFFF;
 /// An await block (docs/BOINK_TASK_WRITES.md 4.3, step AW2): `text` its key hole, `act` the
 /// start of its task, and one child op, its pending part. A node (an anchor and a slot of kind
 /// AWAIT, whose `branch` is the op's `act`). The engine mounts the pending part and calls the
@@ -1617,10 +1630,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const i = p.*;
             const o = &c.ops[i];
             p.* += 1;
+            // The op's own flags: the high half of `n` is a reader mark (READER_SHIFT).
+            const own = o.n & OWN_N;
             // A gate around the each of a pair scope: the pair goes to the each.
-            if (use_sets and c.pair_at == i and o.code == EACH_SEL and o.n >= GATE_N) c.pair_at = p.*;
+            if (use_sets and c.pair_at == i and o.code == EACH_SEL and own >= GATE_N) c.pair_at = p.*;
             // Without the gate engine a gate is transparent: its child takes its place.
-            if (!use_gates and o.code == EACH_SEL and o.n >= GATE_N) return c.node(b, w, p);
+            if (!use_gates and o.code == EACH_SEL and own >= GATE_N) return c.node(b, w, p);
             // Op KEYED makes no slot: a plain scope (`n` 0 with no label mark: its child, with
             // the sets of the scope around it), a label table (its child compiles with the
             // names of its masks), a label scope (`n` 1 or the mark: the sets under it are
@@ -1807,16 +1822,17 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 },
                 EACH, EACH_SEL, SHOW, SWITCH, DERIVE, AWAIT, LAZY => {
                     // The derives of `n` 1 are the first slots of their template (slot k is derive k):
-                    // one after another slot is a malformed template. `n` 0 (the child form) is any slot.
-                    if (o.code == DERIVE and (o.n > 1 or (o.n == 1 and b.slots.items.len != b.nderives))) return error.OutOfMemory;
+                    // one after another slot is a malformed template. `n` 0 (the child form) is any
+                    // slot. DERIVE_NEW goes with `n` 1 only.
+                    if (o.code == DERIVE and (own > 1 + DERIVE_NEW or own == DERIVE_NEW or (own & 1 == 1 and b.slots.items.len != b.nderives))) return error.OutOfMemory;
                     const r = if (html) r: {
                         const r = try c.here(b, w);
                         try anchor(gpa, b);
                         break :r r;
                     } else try c.proto(b, .{ .kind = .anchor, .parent = w.parent, .name = c.empty, .arg = c.empty });
-                    if (use_gates and o.code == EACH_SEL and o.n >= GATE_N) {
-                        if (o.n - GATE_N >= c.gates.len) return error.OutOfMemory; // malformed: the host traps on it
-                        const diff = c.gates[o.n - GATE_N];
+                    if (use_gates and o.code == EACH_SEL and own >= GATE_N) {
+                        if (own - GATE_N >= c.gates.len) return error.OutOfMemory; // malformed: the host traps on it
+                        const diff = c.gates[own - GATE_N];
                         // A gate and the each after it are one gated each slot; a gate before
                         // any other node is a gated part with its own child template.
                         // A stored mark between the gate and its each (`Lift.each_eq`).
@@ -1836,7 +1852,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     }
                     const kind: u8 = switch (o.code) {
                         EACH => SLOT_EACH,
-                        EACH_SEL => if (o.n == 1) SLOT_EACH_DEPS else SLOT_EACH_SEL,
+                        EACH_SEL => if (own == 1) SLOT_EACH_DEPS else SLOT_EACH_SEL,
                         SHOW => SLOT_SHOW,
                         DERIVE => DERIVE,
                         AWAIT => AWAIT,
@@ -1886,10 +1902,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         // An await keeps the start of its task here (a slot has no `act`).
                         .branch = if (o.code == AWAIT) o.act else o.branch,
                         .diff = o.branch,
-                        .once = o.code == SWITCH and (o.n == 1 or o.n == 2),
-                        .wrap = o.code == SWITCH and o.n == WRAP_N,
+                        .once = o.code == SWITCH and (own == 1 or own == 2),
+                        .wrap = o.code == SWITCH and own == WRAP_N,
                         .deps = deps,
-                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
+                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and own & 1 == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,
                         .fields = fields,
                         .window = window,
@@ -1899,10 +1915,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         // the context here (LC1). A `View.effect` branch is bounded by it, and
                         // so is a switch or await child under a write base (LC1b): its "" is
                         // the use's scope, not all. A derive child keeps `DERIVE_PLACE`.
-                        .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context((o.code == SWITCH and o.n == 2) or (c.base.len > 0 and o.code != DERIVE)) else no_ctx,
+                        .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context((o.code == SWITCH and own == 2) or (c.base.len > 0 and o.code != DERIVE)) else no_ctx,
                         .ns = placeNs(b),
                     });
-                    b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
+                    b.nderives += @intFromBool(o.code == DERIVE and own & 1 == 1);
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
                 // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a

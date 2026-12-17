@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/each_iter.scm (docs/TEMPLATES_DESIGN.md 5.12a, IT2): an
+# iterated each over a script function, and in its items an iterated each over a List of the
+# item. In the op list each has a derive that makes its list one time for each refresh; the
+# inner derive makes its list from an item of the outer list. The inner items read the inner
+# item, the outer item (a reader one level up) and a model field.
+Row : { id : U64, tags : List(Str), on : Bool }
+
+Model : { rows : List(Row), label : Str }
+
+shown : Model -> List(Row)
+shown = |m| m.rows.keep_if(|r| r.on)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	rows: [{ id: 1, tags: ["p", "q"], on: Bool.True }, { id: 2, tags: ["r"], on: Bool.True }],
+	label: "-",
+}
+</script>
+
+<main>
+	<button id="add" onclick={|_| rows = rows.append({ id: rows.len() + 1, tags: ["a", "b"], on: Bool.True })}>add</button>
+	<button id="ren" onclick={|_| rows = rows.map(|r| if r.id == 1 { ..r, tags: ["z"] } else r)}>ren</button>
+	<button id="hide" onclick={|_| rows = rows.map(|r| if r.id == 2 { ..r, on: Bool.False } else r)}>hide</button>
+	<button id="lbl" onclick={|_| label = "L"}>lbl</button>
+	<ul id="g">{#each shown(model) as r (r.id)}<li class:many={r.tags.len() > 1}>{r.id}{#if r.tags.len() > 1}+{/if}{#each r.tags as s (s)}<i>{s}{r.id}{label}</i>{/each}</li>{/each}</ul>
+</main>

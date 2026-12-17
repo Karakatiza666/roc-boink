@@ -57,10 +57,10 @@ ops = |_cx, _settle!| Template.{
 		{ ..op(3, 0, "", "n"), text: Box.box(|c| Box.unbox(c.model).n.to_str()) },
 		op(1, 1, "p", ""),
 		op(10, 0, "id", "half"),
-		# Reader 1 of derive 0: `n` = (0 + 1) x 256 + 1.
-		op(3, 257, "", "half"),
-		# Reader 2 of derive 0: the flag of the show.
-		op(5, 258, "", "half"),
+		# Reader 1 of derive 0: the mark in the high half of `n`, ((0 + 1) x 256 + 1) x 65536.
+		op(3, 16842752, "", "half"),
+		# Reader 2 of derive 0: the flag of the show, ((0 + 1) x 256 + 2) x 65536.
+		op(5, 16908288, "", "half"),
 		op(1, 1, "b", ""),
 		op(10, 0, "id", "big"),
 		op(2, 0, "big", ""),

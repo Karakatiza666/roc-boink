@@ -1367,7 +1367,7 @@ pub fn Engine(comptime H: type) type {
             const anchor = anchorOf(i, sl);
             switch (sl.kind) {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
-                    const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
+                    const keys = callKeys(keysFn(i, sl), site(.keys, sl.keys_deps));
                     if (DEBUG) dbgKeys(keys.items());
                     for (keys.items(), 0..) |*k, n| {
                         var at: u32 = @intCast(n);
@@ -1389,7 +1389,7 @@ pub fn Engine(comptime H: type) type {
                     if (callFlag(holeFn(i, sl.text, sl.key), site(.show, sl.deps))) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor));
                 },
                 SLOT_SWITCH => {
-                    const s = callText(sl.text, site(.@"switch", sl.deps));
+                    const s = callText(holeFn(i, sl.text, sl.key), site(.@"switch", sl.deps));
                     const key = slice(&s);
                     blk(i).slots[si].key.appendSlice(gpa, key) catch H.oom();
                     const ct = branchTemplate(ti, si, key);
@@ -1422,7 +1422,7 @@ pub fn Engine(comptime H: type) type {
         /// The key hole of await slot `si` (template slot `sl`) of block `i`: at its mount
         /// (`refresh` false) and when the key changed, the pending part mounts and its task starts.
         noinline fn awaitKey(i: u32, si: u32, sl: *const Slot, refresh: bool) void {
-            const s = callText(sl.text, site(.@"await-key", sl.deps));
+            const s = callText(holeFn(i, sl.text, sl.key), site(.@"await-key", sl.deps));
             defer H.dropStr(s);
             const key = slice(&s);
             const st = &blk(i).slots[si];
@@ -1467,7 +1467,7 @@ pub fn Engine(comptime H: type) type {
         /// pending block of an await, the pending block is freed and the part mounts in its
         /// place, from an entry of the slot (`settledPart`; its op 0, the render closure, is
         /// not mounted): only its holes are called. The part's block keeps `t` in its `key`
-        /// (`tableOf`): its holes call the ops of `t` (`childFn`), and its free drops `t`.
+        /// (`tableOf`): its holes call the ops of `t` (`childOp`), and its free drops `t`.
         /// Else `t` is dropped and the check host reports it: a task whose block went was not
         /// canceled. False then.
         pub noinline fn settle(bh: u32, t: RocTemplate) bool {
@@ -1642,7 +1642,7 @@ pub fn Engine(comptime H: type) type {
                     if (DEBUG) DBG_SKIP = true;
                     continue;
                 }
-                if (!nextTable(&blk(i).slots[si], d, mount)) continue;
+                if (!nextTable(i, &blk(i).slots[si], d, mount)) continue;
                 if (SETS and !mount) joinWrite(d.keys_deps);
             }
         }
@@ -1657,30 +1657,48 @@ pub fn Engine(comptime H: type) type {
             KDEPS |= m;
         }
 
-        /// The function of a hole or `show` flag: its own, or the reader's in its derive's table.
-        /// `name` is the `a` of its op (`Hole.name`, `Slot.key`): the op's `n` is the mark.
-        inline fn holeFn(i: u32, f: Callable, name: *const RocStr) Callable {
-            const n = @as(*const H.Op, @alignCast(@fieldParentPtr("a", name))).n;
-            return if (n < compile.READER_MIN) f else readerFn(i, n, name);
+        /// The op whose `a` is `name` (`Hole.name` and `Slot.key` point into their op).
+        inline fn opOf(name: *const RocStr) *const H.Op {
+            return @alignCast(@fieldParentPtr("a", name));
         }
 
-        /// Reader `n` in block `i`. CHILD_READER: a hole of the child of a derive (`childFn`).
-        /// Else `n` = (derive + 1) x 256 + reader: the text of op `reader` of the table of that
-        /// derive, in the nearest block at or above `i` with derives.
-        noinline fn readerFn(i: u32, n: u32, name: *const RocStr) Callable {
-            if (n == compile.CHILD_READER) return childFn(i, name);
-            const rd: u16 = @truncate(n);
+        /// The text function of a hole, a `show` flag, or the key of a switch, an await or a
+        /// selection: its own `f`, or, when its op (`name` is the op's `a`) has a reader mark, the
+        /// text of its reader in its derive's table.
+        inline fn holeFn(i: u32, f: Callable, name: *const RocStr) Callable {
+            const n = opOf(name).n;
+            return if (n >> compile.READER_SHIFT == 0) f else readerOp(i, n, name).text;
+        }
+
+        /// The keys function of each slot `sl` of block `i`: its own, or its reader's (IT2).
+        fn keysFn(i: u32, sl: *const Slot) Callable {
+            const n = opOf(sl.key).n;
+            return if (n >> compile.READER_SHIFT == 0) sl.keys else readerOp(i, n, sl.key).keys;
+        }
+
+        /// The reader op of the op with `n` (its mark, `compile.READER_SHIFT`) and `a` `name`, in
+        /// block `i`. CHILD_READER: a hole of the child of a derive (`childOp`). Else op `reader`
+        /// of the table of derive `derive` of the block with derives that is `level` such blocks
+        /// above the first one at or above `i`.
+        noinline fn readerOp(i: u32, n: u32, name: *const RocStr) *const H.Op {
+            if (n == compile.CHILD_READER) return childOp(i, name);
+            const m = n >> compile.READER_SHIFT;
+            var level = m >> 12;
             var at = i;
-            while (tmpl(blk(at).tmpl).nderives == 0) : (at = blk(at).parent) {
+            while (true) : (at = blk(at).parent) {
+                if (tmpl(blk(at).tmpl).nderives > 0) {
+                    if (level == 0) break;
+                    level -= 1;
+                }
                 if (blk(at).parent == NONE) badDerive();
             }
-            // Derive `d` is slot `d` (the derives are the first slots).
-            const d = (rd >> 8) - 1;
+            // Derive `d` is slot `d` (the derives are the first slots); 0 in the mark is none.
+            const d = (m >> 8 & 0xF) -% 1;
             if (d >= tmpl(blk(at).tmpl).nderives) badDerive();
             const ops = tableOf(blk(at).slots[d].key.items).ops.items();
-            const j = rd & 0xFF;
+            const j = m & 0xFF;
             if (j == 0 or j >= ops.len) badDerive();
-            return ops[j].text;
+            return &ops[j];
         }
 
         // The child form (`View.computed`, op DERIVE with `n` 0, step K2). The derive is a slot;
@@ -1688,18 +1706,22 @@ pub fn Engine(comptime H: type) type {
         // branch is, into an entry of the slot (`childTemplate`): at the mount of the slot,
         // and for a table with a new shape. The engine marks the reader ops of the table it
         // compiles from (CHILD_READER), so a hole of the child calls the same op of the
-        // current table (`childFn`), and the child of a later table with the same shape
+        // current table (`childOp`), and the child of a later table with the same shape
         // (`sameShape`) keeps its nodes. A changed value refreshes the child with every hole
         // called (`refreshEvery`); its holes that name no labels read DERIVE_PLACE, so a write
         // that does not change the value calls none of them. A new shape mounts the child again.
 
-        /// The next table of derive slot `sl` with state `st`: at its mount its first table;
-        /// at a refresh the table that op 0 of the current one gives, `[]` (false: the old
-        /// table stays) or a new one, which replaces the old. A table that is not `[]` has op
-        /// 0 the next derive, then its readers (`n` 1) or child (`n` 0). The one place both
+        /// The next table of derive slot `sl` of block `i` with state `st`: at its mount its
+        /// first table; at a refresh the table that op 0 of the current one gives, `[]` (false:
+        /// the old table stays) or a new one, which replaces the old. A table that is not `[]`
+        /// has op 0 the next derive, then its readers (`n` 1) or child (`n` 0). A derive with
+        /// DERIVE_NEW (IT2) calls its own function at each run, and a derive with a reader mark
+        /// its reader's `branch` (an inner list made from an outer item). The one place both
         /// derive forms step their table (`runDerives`, `deriveChild`).
-        noinline fn nextTable(st: *SlotState, sl: *const Slot, mount: bool) bool {
-            const nt = callTable(if (mount) sl.branch else tableOf(st.key.items).ops.items()[0].branch);
+        noinline fn nextTable(i: u32, st: *SlotState, sl: *const Slot, mount: bool) bool {
+            const n = opOf(sl.key).n;
+            const own = if (n >> compile.READER_SHIFT == 0) sl.branch else readerOp(i, n, sl.key).branch;
+            const nt = callTable(if (mount or n & compile.DERIVE_NEW != 0) own else tableOf(st.key.items).ops.items()[0].branch);
             const ops = nt.ops.items();
             if (!mount and ops.len == 0) {
                 dropTable(nt);
@@ -1714,7 +1736,7 @@ pub fn Engine(comptime H: type) type {
         /// The child of table `y` keeps the template compiled from table `x` (`childTemplate`):
         /// the same ops after op 0 (code, `a`, `b`, and `n` but for a reader op marked in `x`),
         /// and each one an element, a text, a hole, a `show` flag or a scope, whose functions
-        /// `childFn` looks up in the current table. A list, switch, handler, subscription or
+        /// `childOp` looks up in the current table. A list, switch, handler, subscription or
         /// derive keeps functions of the table it was compiled from: a new table mounts it again.
         fn sameShape(x: []const H.Op, y: []const H.Op) bool {
             if (x.len != y.len) return false;
@@ -1740,7 +1762,7 @@ pub fn Engine(comptime H: type) type {
         /// A new entry of slot `si` of template `ti` and `key` for the part of table `t` (ops
         /// 1..: a derive child, a settled await part), which keeps a reference to `t`. Its
         /// reader ops get the mark CHILD_READER, so a hole calls the same op of the table of
-        /// its block (`childFn`), and a later table of the same shape (`sameShape`) can use
+        /// its block (`childOp`), and a later table of the same shape (`sameShape`) can use
         /// the entry.
         noinline fn partEntry(ti: u32, si: u32, key: []const u8, t: RocTemplate) u32 {
             for (t.ops.items()) |*o| {
@@ -1750,12 +1772,12 @@ pub fn Engine(comptime H: type) type {
             return addEntry(ti, si, key, t, 1);
         }
 
-        /// The function of reader op `name` of a part compiled from a table (`partEntry`), for
-        /// block `i` of the part: the same op of the current table of the part. The root block
+        /// The reader op of op `name` of a part compiled from a table (`partEntry`), for block
+        /// `i` of the part: the same op of the current table of the part. The root block
         /// of the part is the one whose template is an entry of a derive or await slot. A
         /// derive child's table is its derive's, in the block above; a settled await part
         /// keeps its own (`settle`).
-        noinline fn childFn(i: u32, name: *const RocStr) Callable {
+        noinline fn childOp(i: u32, name: *const RocStr) *const H.Op {
             var at = i;
             while (true) : (at = blk(at).parent) {
                 const id = TMPLS.items[blk(at).tmpl].entry;
@@ -1763,11 +1785,10 @@ pub fn Engine(comptime H: type) type {
                 if (blk(at).parent == NONE) badDerive();
             }
             const e = &SWITCH.items[TMPLS.items[blk(at).tmpl].entry];
-            const op: *const H.Op = @alignCast(@fieldParentPtr("a", name));
-            const j = (@intFromPtr(op) - @intFromPtr(e.lowered.ops.items().ptr)) / @sizeOf(H.Op);
+            const j = (@intFromPtr(opOf(name)) - @intFromPtr(e.lowered.ops.items().ptr)) / @sizeOf(H.Op);
             const ops = tableOf(if (blk(at).kind == .settled) blk(at).key.items else blk(blk(at).parent).slots[e.slot].key.items).ops.items();
             if (j >= ops.len) badDerive();
-            return ops[j].text;
+            return &ops[j];
         }
 
         /// The child form of derive slot `si` of block `i`: at its mount (`mount`), its first
@@ -1779,7 +1800,7 @@ pub fn Engine(comptime H: type) type {
             const sl = &tmpl(ti).slots[si];
             // The slot states of a block are their own allocation: a mount does not move them.
             const st = &blk(i).slots[si];
-            if (!nextTable(st, sl, mount)) return refreshBlock(st.kids.items[0], on);
+            if (!nextTable(i, st, sl, mount)) return refreshBlock(st.kids.items[0], on);
             const nt = tableOf(st.key.items);
             if (!mount) {
                 const kid = st.kids.items[0];
@@ -1903,7 +1924,7 @@ pub fn Engine(comptime H: type) type {
                     } else dropPart(i, si);
                 },
                 SLOT_SWITCH => {
-                    const s = callText(sl.text, site(.@"switch", sl.deps));
+                    const s = callText(holeFn(i, sl.text, sl.key), site(.@"switch", sl.deps));
                     const key = slice(&s);
                     const st = &blk(i).slots[si];
                     if (std.mem.eql(u8, st.key.items, key)) {
@@ -2022,7 +2043,7 @@ pub fn Engine(comptime H: type) type {
             // An `each_with`: the write reaches the shared state its items read (all when
             // unlabelled), so every item refreshes, after an item write too (C2). No hole call.
             if (sl.kind == SLOT_EACH_DEPS) return true;
-            const s = callText(sl.text, site(.select, sl.deps));
+            const s = callText(holeFn(i, sl.text, sl.key), site(.select, sl.deps));
             defer H.dropStr(s);
             const st = &blk(i).slots[si];
             if (std.mem.eql(u8, st.key.items, slice(&s))) return false;
@@ -2127,7 +2148,7 @@ pub fn Engine(comptime H: type) type {
                 }
                 break :w first.len() >= 2;
             } else false;
-            const keys = if (lazy) lazyKeys(blk(i).slots[si].lazy.?, sl, site(.keys, sl.keys_deps)) else callKeys(sl.keys, site(.keys, sl.keys_deps));
+            const keys = if (lazy) lazyKeys(blk(i).slots[si].lazy.?, sl, site(.keys, sl.keys_deps)) else callKeys(keysFn(i, sl), site(.keys, sl.keys_deps));
             defer H.dropKeys(keys);
             const ks = keys.items();
             if (DEBUG) dbgKeys(ks);
@@ -2547,7 +2568,7 @@ pub fn Engine(comptime H: type) type {
             ENV.append(gpa, at) catch H.oom();
             ENV.append(gpa, k) catch H.oom();
             ENV_OK = false;
-            const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
+            const keys = callKeys(keysFn(i, sl), site(.keys, sl.keys_deps));
             defer H.dropKeys(keys);
             _ = ENV.pop();
             _ = ENV.pop();
@@ -2648,7 +2669,7 @@ pub fn Engine(comptime H: type) type {
             ENV_OK = false;
             const calls = STAT_CALLS;
             const nkeys = STAT_KEYS;
-            const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
+            const keys = callKeys(keysFn(l, sl), site(.keys, sl.keys_deps));
             PRE_CALLS = STAT_CALLS - calls;
             PRE_KEYS = STAT_KEYS - nkeys;
             defer H.dropKeys(keys);
@@ -2934,7 +2955,7 @@ pub fn Engine(comptime H: type) type {
                     const kept = SETS and WPATHS != 0 and sl.keys_deps & DEPS != 0 and sl.keys_deps & keysDeps(sl) == 0;
                     const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .select and why == .none) .select else why;
                     const keys_why: Why = if (kept and !edited and !dropped and (why == .none or why == .deps)) .items else qwhy;
-                    const keys = if (LAZY and sl.kind == SLOT_LAZY) lazyKeys(st.lazy.?, sl, NO_SITE) else callKeys(sl.keys, NO_SITE);
+                    const keys = if (LAZY and sl.kind == SLOT_LAZY) lazyKeys(st.lazy.?, sl, NO_SITE) else callKeys(keysFn(i, sl), NO_SITE);
                     defer H.dropKeys(keys);
                     const ks = keys.items();
                     var same = ks.len == st.kids.items.len;
@@ -2961,7 +2982,7 @@ pub fn Engine(comptime H: type) type {
                         return;
                     }
                     if (sl.kind == SLOT_EACH_SEL) {
-                        const s = callText(sl.text, NO_SITE);
+                        const s = callText(holeFn(i, sl.text, sl.key), NO_SITE);
                         defer H.dropStr(s);
                         if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the selected key", st.key.items, slice(&s));
                     }
@@ -2981,7 +3002,7 @@ pub fn Engine(comptime H: type) type {
                     if (v and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
                 },
                 SLOT_SWITCH => {
-                    const s = callText(sl.text, NO_SITE);
+                    const s = callText(holeFn(i, sl.text, sl.key), NO_SITE);
                     defer H.dropStr(s);
                     const same = std.mem.eql(u8, st.key.items, slice(&s));
                     if (!same) stale(why, "the key of a switch", st.key.items, slice(&s));
@@ -2993,7 +3014,7 @@ pub fn Engine(comptime H: type) type {
                     if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
                 },
                 SLOT_AWAIT => {
-                    const s = callText(sl.text, NO_SITE);
+                    const s = callText(holeFn(i, sl.text, sl.key), NO_SITE);
                     defer H.dropStr(s);
                     if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the key of an await", st.key.items, slice(&s));
                     if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);

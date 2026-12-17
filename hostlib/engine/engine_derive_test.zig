@@ -259,6 +259,12 @@ const H = struct {
 
 const E = Engine(H);
 
+/// The reader mark (`compile.READER_SHIFT`) of reader `j` of derive `d`, `level` blocks with
+/// derives up.
+fn mark(level: u32, d: u32, j: u32) u32 {
+    return (level << 12 | (d + 1) << 8 | j) << compile.READER_SHIFT;
+}
+
 /// <div [handlers "add" (writes todos) and "name" (writes title)]> {derive: place `left`, reads `reads`}
 ///   <p>{reader 1: "left N", reads left}</p> <i>{title, reads title}</i>
 ///   {show reader 2 (N > 2): <b>more</b>} </div>
@@ -269,10 +275,10 @@ fn viewOps(reads: []const u8) [11]TOp {
         .{ .code = compile.ON, .a = .{ .s = "name title" } },
         .{ .code = compile.DERIVE, .n = 1, .a = .{ .s = "left" }, .b = .{ .s = reads }, .branch = F_DERIVE },
         .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
-        .{ .code = compile.TEXT_OF, .n = 256 + 1, .b = .{ .s = "left" } },
+        .{ .code = compile.TEXT_OF, .n = mark(0, 0, 1), .b = .{ .s = "left" } },
         .{ .code = compile.EL, .n = 1, .a = .{ .s = "i" } },
         .{ .code = compile.TEXT_OF, .b = .{ .s = "title" }, .text = F_TITLE },
-        .{ .code = compile.SHOW, .n = 256 + 2, .b = .{ .s = "left" } },
+        .{ .code = compile.SHOW, .n = mark(0, 0, 2), .b = .{ .s = "left" } },
         .{ .code = compile.EL, .n = 1, .a = .{ .s = "b" } },
         .{ .code = compile.TEXT, .a = .{ .s = "more" } },
     };
@@ -475,4 +481,388 @@ test "op DERIVE, child form: the check host says \"derived\" when the derive's r
     write(root, 0);
     try tt.expectEqualStrings("left 2", SHOWN[childHandle(0)]);
     try tt.expect(std.mem.startsWith(u8, E.REPORT.items, "broken promise: derived: after the "));
+}
+
+// ---------------------------------------------------------------------------
+// IT2 (.tmp/design/v005/it.md 3.2): the reader marks in the high half of `n`, on any op kind
+// (T8), beside the op's own flags in the low half (T9). The view has the shape boink gives an
+// iterated `{#each}` in the item of another: a derive for each list (DERIVE_NEW: no cut-off),
+// the inner derive a reader of the outer one, and every function that reads an item a reader.
+// The own function of each marked op is G_BAD: a call of it fails the test.
+// ---------------------------------------------------------------------------
+
+/// A group of the model: its key and its items (an outer item that holds an inner list).
+const Group = struct { key: []const u8, items: []const []const u8 };
+
+/// The model: GROUPS (the path `groups`) and SEL (`sel`).
+var GROUPS: []const Group = &.{};
+var SEL: []const u8 = "s0";
+/// The outer lists and the inner lists that the tables hold: a reader function is a number,
+/// which names the list of its table by its place here.
+var OUTER: std.ArrayList([]const Group) = .empty;
+var INNER: std.ArrayList([]const []const u8) = .empty;
+/// Calls of the outer derive (its own function) and of the inner derive (its reader).
+var OUT_CALLS: u32 = 0;
+var IN_CALLS: u32 = 0;
+/// Calls of the start box of the await.
+var STARTS2: u32 = 0;
+
+const G_BAD = 1;
+const G_SEL = 2;
+const G_OUT = 3;
+const G_EMPTY = 4;
+const G_BRANCH = 5;
+const G_START = 6;
+/// The readers of an outer table (+ the place of its list in OUTER): the keys, the inner
+/// derive, the key of the item, the flag (more than one inner item), the switch key, the
+/// await key.
+const G_OKEYS = 10_000;
+const G_OIN = 11_000;
+const G_ONAME = 12_000;
+const G_OFLAG = 13_000;
+const G_OSW = 14_000;
+const G_OAW = 15_000;
+/// The readers of an inner table (+ the place of its list in INNER): the keys, the item.
+const G_IKEYS = 20_000;
+const G_IITEM = 21_000;
+
+fn envAt(env: List(u64), k: usize) usize {
+    const e = env.items();
+    if (k >= e.len) @panic("derive test: no env entry");
+    return @intCast(e[k]);
+}
+
+fn table2(ops: []const TOp) TTemplate {
+    return made(A.dupe(TOp, ops) catch @panic("oom"));
+}
+
+/// The outer table of the list GROUPS: op 0 is no next derive (DERIVE_NEW: it gives `[]`),
+/// then the readers.
+fn outerTable() TTemplate {
+    OUT_CALLS += 1;
+    const s: u32 = @intCast(OUTER.items.len);
+    OUTER.append(A, GROUPS) catch @panic("oom");
+    return table2(&.{
+        .{ .code = compile.DERIVE, .branch = G_EMPTY },
+        .{ .code = compile.EACH, .keys = G_OKEYS + s },
+        .{ .code = compile.DERIVE, .branch = G_OIN + s },
+        .{ .code = compile.TEXT_OF, .text = G_ONAME + s },
+        .{ .code = compile.TEXT_OF, .text = G_OFLAG + s },
+        .{ .code = compile.TEXT_OF, .text = G_OSW + s },
+        .{ .code = compile.TEXT_OF, .text = G_OAW + s },
+    });
+}
+
+/// The inner table of the item at place `at` of outer list `s`.
+fn innerTable(s: u32, at: usize) TTemplate {
+    IN_CALLS += 1;
+    const t: u32 = @intCast(INNER.items.len);
+    INNER.append(A, OUTER.items[s][at].items) catch @panic("oom");
+    return table2(&.{
+        .{ .code = compile.DERIVE, .branch = G_EMPTY },
+        .{ .code = compile.EACH, .keys = G_IKEYS + t },
+        .{ .code = compile.TEXT_OF, .text = G_IITEM + t },
+    });
+}
+
+/// The branch of the switch (`n` 1: compiled one time): <em>sw</em>.
+var BRANCH_OPS = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "em" } },
+    .{ .code = compile.TEXT, .a = .{ .s = "sw" } },
+};
+
+const H2 = struct {
+    pub const RocStr = TS;
+    pub const Callable = u32;
+    pub const EnvList = List(u64);
+    pub const KeyList = List(TS);
+    pub const BoolList = List(bool);
+    pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+    pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
+    pub const RocTemplate = TTemplate;
+    pub const Op = TOp;
+    pub const Model = usize;
+    pub const no_model: usize = 0;
+    pub const no_ev = TS{};
+    pub const roc_host: u8 = 0;
+    pub const gpa = A;
+
+    pub const output = compile.Output.html;
+    pub const gates = false;
+    pub const sets = true;
+    pub const debug = true;
+    pub const dev = true;
+    pub const check_default = true;
+    pub const style_groups = true;
+    pub const mount_writes_false = false;
+    pub const hint_shape = "";
+    pub const hint_gate = "";
+
+    pub fn box(m: usize) usize {
+        return m;
+    }
+    pub fn increfModel(_: usize) void {}
+    pub fn slice(s: *const TS) []const u8 {
+        return s.s;
+    }
+    pub fn strOf(s: *const TS) []const u8 {
+        return s.s;
+    }
+    pub fn rocStr(key: []const u8) TS {
+        return .{ .s = A.dupe(u8, key) catch oom(), .own = true };
+    }
+    pub fn dropStr(s: TS) void {
+        if (s.own) A.free(s.s);
+    }
+    pub fn dropKeys(ks: KeyList) void {
+        for (ks.items()) |k| dropStr(k);
+        A.free(ks.items());
+    }
+    fn keysOf(names: []const []const u8) KeyList {
+        const ks = A.alloc(TS, names.len) catch oom();
+        for (names, ks) |k, *o| o.* = rocStr(k);
+        return .{ .elements_ptr = ks.ptr, .length = ks.len, .capacity_or_alloc_ptr = ks.len };
+    }
+    pub fn callErased(f: u32, out: anytype, arg: anytype) void {
+        const T = @TypeOf(out);
+        if (f == G_BAD) @panic("derive test: a marked op called its own function, not its reader");
+        if (T == *KeyList) {
+            if (f >= G_IKEYS and f < G_IITEM) {
+                out.* = keysOf(INNER.items[f - G_IKEYS]);
+            } else if (f >= G_OKEYS and f < G_OIN) {
+                const gs = OUTER.items[f - G_OKEYS];
+                var names: [8][]const u8 = undefined;
+                for (gs, 0..) |g, k| names[k] = g.key;
+                out.* = keysOf(names[0..gs.len]);
+            } else unused();
+        } else if (T == *TTemplate) {
+            if (f == G_BRANCH) dropStr(arg.ev);
+            out.* = switch (f) {
+                G_OUT => outerTable(),
+                G_EMPTY => .{ .ops = .{} },
+                G_BRANCH => .{ .ops = .{ .elements_ptr = &BRANCH_OPS, .length = BRANCH_OPS.len, .capacity_or_alloc_ptr = BRANCH_OPS.len } },
+                else => if (f >= G_OIN and f < G_ONAME) innerTable(f - G_OIN, envAt(arg.env, 0)) else unused(),
+            };
+        } else if (T == *TS) {
+            var b: [32]u8 = undefined;
+            out.* = rocStr(if (f == G_SEL)
+                SEL
+            else if (f >= G_IITEM and f < G_IITEM + 1000)
+                INNER.items[f - G_IITEM][envAt(arg.env, 1)]
+            else if (f >= G_ONAME and f < G_OFLAG)
+                OUTER.items[f - G_ONAME][envAt(arg.env, 0)].key
+            else if (f >= G_OFLAG and f < G_OSW)
+                (if (OUTER.items[f - G_OFLAG][envAt(arg.env, 0)].items.len > 1) "y" else "")
+            else if (f >= G_OSW and f < G_OAW)
+                OUTER.items[f - G_OSW][envAt(arg.env, 0)].key
+            else if (f >= G_OAW and f < G_OAW + 1000)
+                std.fmt.bufPrint(&b, "k{s}", .{OUTER.items[f - G_OAW][envAt(arg.env, 0)].key}) catch unreachable
+            else
+                unused());
+        } else {
+            // The start box of the await.
+            if (f != G_START) unused();
+            STARTS2 += 1;
+            dropStr(arg.ev);
+        }
+    }
+    pub fn dropTable(t: TTemplate) void {
+        t.drop();
+    }
+    pub fn oom() noreturn {
+        @panic("derive test: out of memory");
+    }
+    pub fn fail(comptime msg: []const u8) noreturn {
+        @panic(msg);
+    }
+
+    pub fn lowered(_: TTemplate) void {}
+    pub fn dropLowered(t: TTemplate) void {
+        t.drop();
+    }
+    pub fn sendTemplate(_: u32, _: anytype) void {}
+    pub fn clone(_: u32, _: u32, _: u32) void {}
+    pub fn writeHole(_: u32, _: anytype, _: []const u8, _: bool) void {}
+    pub fn writeStyle(_: u32, _: u32, _: anytype) void {}
+    pub fn on(_: u32, _: anytype, _: u32) void {}
+    pub fn sub(_: u32, _: anytype, _: u32) void {}
+    pub fn unsub(_: u32, _: u32) void {}
+    pub fn move(_: u32, _: u32) void {}
+    pub fn remove(_: u32) void {}
+    pub fn onFree(_: u32) void {}
+    pub fn onWriteFrom(_: u32) void {}
+    pub fn gateReady() bool {
+        return false;
+    }
+    pub fn increfBefore() void {}
+    pub fn beforeModel() usize {
+        return 0;
+    }
+    pub fn actStart(_: u32, _: anytype) u32 {
+        return 0;
+    }
+    pub fn actEnd(_: u32) void {}
+    pub fn refreshed() void {}
+    pub fn checked() void {}
+};
+
+const E2 = Engine(H2);
+
+/// The place of a derive of IT2: a path that no hole reads.
+const IT_PLACE = "/\x02";
+
+/// <div [handlers "add" (writes groups) and "pick" (writes sel)]>
+///   {derive 0: the groups (DERIVE_NEW)}
+///   {each_with (`n` 1, its items watch `sel`), keys reader 1 of derive 0:
+///     <li> {derive 0 of the item: reader 2 of the outer derive, level 1 (past its own block)}
+///          {outer key: reader 3, level 1} {sel}
+///          {each, keys reader 1 of the inner derive: <i>{item: reader 2}{outer key: reader 3, level 1}</i>}
+///          {show, flag reader 4, level 1: <b>many</b>}
+///          {switch `n` 1 (once), key reader 5, level 1: <em>sw</em>}
+///          {await, key reader 6, level 1: <u>...</u>} </li>}
+/// </div>
+fn itOps() [20]TOp {
+    const new = 1 | compile.DERIVE_NEW;
+    return .{
+        .{ .code = compile.EL, .n = 2, .a = .{ .s = "div" } },
+        .{ .code = compile.ON, .a = .{ .s = "add groups" } },
+        .{ .code = compile.ON, .a = .{ .s = "pick sel" } },
+        .{ .code = compile.DERIVE, .n = new, .a = .{ .s = IT_PLACE }, .b = .{ .s = "groups" }, .branch = G_OUT },
+        .{ .code = compile.EACH_SEL, .n = 1 | mark(0, 0, 1), .b = .{ .s = "groups sel" }, .text = G_BAD, .keys = G_BAD },
+        .{ .code = compile.EL, .n = 7, .a = .{ .s = "li" } },
+        .{ .code = compile.DERIVE, .n = new | mark(1, 0, 2), .a = .{ .s = IT_PLACE }, .b = .{ .s = "groups" }, .branch = G_BAD },
+        .{ .code = compile.TEXT_OF, .n = mark(1, 0, 3), .b = .{ .s = "groups" }, .text = G_BAD },
+        .{ .code = compile.TEXT_OF, .b = .{ .s = "sel" }, .text = G_SEL },
+        .{ .code = compile.EACH, .n = mark(0, 0, 1), .b = .{ .s = "groups" }, .keys = G_BAD },
+        .{ .code = compile.EL, .n = 2, .a = .{ .s = "i" } },
+        .{ .code = compile.TEXT_OF, .n = mark(0, 0, 2), .b = .{ .s = "groups" }, .text = G_BAD },
+        .{ .code = compile.TEXT_OF, .n = mark(1, 0, 3), .b = .{ .s = "groups" }, .text = G_BAD },
+        .{ .code = compile.SHOW, .n = mark(1, 0, 4), .b = .{ .s = "groups" }, .text = G_BAD },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "b" } },
+        .{ .code = compile.TEXT, .a = .{ .s = "many" } },
+        .{ .code = compile.SWITCH, .n = 1 | mark(1, 0, 5), .b = .{ .s = "groups" }, .text = G_BAD, .branch = G_BRANCH },
+        .{ .code = compile.AWAIT, .n = mark(1, 0, 6), .b = .{ .s = "groups" }, .text = G_BAD, .act = G_START },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "u" } },
+        .{ .code = compile.TEXT, .a = .{ .s = "..." } },
+    };
+}
+
+/// Run handler `n` of the root (0 "add", 1 "pick") as `runActs` would after its acts.
+fn write2(root: u32, n: u32) void {
+    E2.DEPS = E2.Compiler.writeMask(E2.tmpl(root).handlers[n].deps);
+    E2.writeFrom(0);
+    E2.refreshAll(.full);
+}
+
+/// The text of hole `hole` of block `b`.
+fn cell(b: u32, hole: usize) []const u8 {
+    return E2.blk(b).cells[hole].text.items;
+}
+
+fn kids2(b: u32, slot: usize) []const u32 {
+    return E2.blk(b).slots[slot].kids.items;
+}
+
+fn cleanup2() void {
+    E2.removeRoot();
+    E2.devDeinit();
+    E2.ENV_OK = false;
+    E2.BLOCKS.deinit(A);
+    E2.BLOCKS = .empty;
+    E2.FREE_BLOCKS.deinit(A);
+    E2.FREE_BLOCKS = .empty;
+    E2.ENV.deinit(A);
+    E2.ENV = .empty;
+    E2.STEPS.deinit(A);
+    E2.STEPS = .empty;
+    E2.STEP_BYTES.deinit(A);
+    E2.STEP_BYTES = .empty;
+    E2.SEL_OLD.deinit(A);
+    E2.SEL_OLD = .empty;
+    E2.REPORT.deinit(A);
+    E2.REPORT = .empty;
+    OUTER.deinit(A);
+    OUTER = .empty;
+    INNER.deinit(A);
+    INNER = .empty;
+}
+
+/// Item `li` of the outer list: its key, its inner items (each with the outer key), its show.
+fn expectItem(li: u32, key: []const u8, items: []const []const u8, many: bool) !void {
+    try tt.expectEqualStrings(key, cell(li, 0));
+    try tt.expectEqualStrings(SEL, cell(li, 1));
+    const inner = kids2(li, 1);
+    try tt.expectEqual(items.len, inner.len);
+    for (inner, items) |b, it| {
+        try tt.expectEqualStrings(it, cell(b, 0));
+        try tt.expectEqualStrings(key, cell(b, 1));
+    }
+    try tt.expectEqual(@as(usize, if (many) 1 else 0), kids2(li, 2).len);
+    // The switch key and the await key are in the slot states.
+    try tt.expectEqualStrings(key, E2.blk(li).slots[3].key.items);
+    try tt.expect(std.mem.endsWith(u8, E2.blk(li).slots[4].key.items, key));
+}
+
+test "IT2 marks (T9): the low half of `n` keeps each op's own flags beside a reader mark" {
+    defer cleanup2();
+    var o = itOps();
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &o, .length = o.len, .capacity_or_alloc_ptr = o.len } };
+    const root = E2.addTemplates(view);
+    const rs = E2.tmpl(root).slots;
+    // The root: its derive (`n` 1 + DERIVE_NEW) and the each_with (`n` 1 and a mark).
+    try tt.expectEqual(@as(u32, 1), E2.tmpl(root).nderives);
+    try tt.expectEqual(compile.DERIVE, rs[0].kind);
+    try tt.expectEqual(compile.SLOT_EACH_DEPS, rs[1].kind);
+    // The item: its derive (DERIVE_NEW and a mark) counts, and the switch (`n` 1 and a mark) is `once`.
+    const is = E2.tmpl(rs[1].child).slots;
+    try tt.expectEqual(@as(u32, 1), E2.tmpl(rs[1].child).nderives);
+    try tt.expectEqual(compile.DERIVE, is[0].kind);
+    try tt.expectEqual(compile.SLOT_EACH, is[1].kind);
+    try tt.expectEqual(compile.SLOT_SHOW, is[2].kind);
+    try tt.expectEqual(compile.SLOT_SWITCH, is[3].kind);
+    try tt.expect(is[3].once and !is[3].wrap);
+    try tt.expectEqual(compile.AWAIT, is[4].kind);
+}
+
+test "IT2 readers (T8): keys, holes, a show, a switch key and an await key call their reader; a level-1 reader passes the block of an inner derive; an inner derive is a reader of the outer one" {
+    defer cleanup2();
+    GROUPS = &.{ .{ .key = "a", .items = &.{ "x", "y" } }, .{ .key = "b", .items = &.{"z"} } };
+    SEL = "s0";
+    OUT_CALLS = 0;
+    IN_CALLS = 0;
+    STARTS2 = 0;
+    var o = itOps();
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &o, .length = o.len, .capacity_or_alloc_ptr = o.len } };
+    const root = E2.addTemplates(view);
+    _ = E2.mountBlock(root, NONE, .root, "", 0, NONE);
+    // One outer derive; one inner derive in each item, from the outer table.
+    try tt.expectEqual(@as(u32, 1), OUT_CALLS);
+    try tt.expectEqual(@as(u32, 2), IN_CALLS);
+    try tt.expectEqual(@as(u32, 2), STARTS2);
+    var items = kids2(0, 1);
+    try tt.expectEqual(@as(usize, 2), items.len);
+    try expectItem(items[0], "a", &.{ "x", "y" }, true);
+    try expectItem(items[1], "b", &.{"z"}, false);
+
+    // A write of `groups`: one new outer table, the kept item `b` moves to place 0 and makes its
+    // inner table again from the new outer table (its env entry is 0 now), `c` mounts.
+    GROUPS = &.{ .{ .key = "b", .items = &.{ "z", "w" } }, .{ .key = "c", .items = &.{"q"} } };
+    write2(root, 0);
+    try tt.expectEqual(@as(u32, 2), OUT_CALLS);
+    try tt.expectEqual(@as(u32, 4), IN_CALLS);
+    items = kids2(0, 1);
+    try tt.expectEqual(@as(usize, 2), items.len);
+    try expectItem(items[0], "b", &.{ "z", "w" }, true);
+    try expectItem(items[1], "c", &.{"q"}, false);
+    try tt.expectEqual(@as(usize, 0), E2.REPORT.items.len);
+
+    // A write of `sel`: no derive runs, and only the `sel` holes are called.
+    SEL = "s1";
+    E2.STAT_CALLS = 0;
+    write2(root, 1);
+    try tt.expectEqual(@as(u32, 2), OUT_CALLS);
+    try tt.expectEqual(@as(u32, 4), IN_CALLS);
+    try tt.expectEqual(@as(u32, 2), E2.STAT_CALLS);
+    try expectItem(items[0], "b", &.{ "z", "w" }, true);
+    try tt.expectEqual(@as(usize, 0), E2.REPORT.items.len);
 }
