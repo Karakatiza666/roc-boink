@@ -10,6 +10,7 @@
     (app "tests/spec/await_delay_tpl/app.roc")
     (app "tests/boink/target_dvui_await_delay/app.roc" dvui)
     (app "tests/boink/target_macos_await_delay/app.roc" macos)
+    (seed 1)
     (hosts web blitz dvui macos))
   (steps
     ; A first mount: nothing in the delay; the settle at 100 ms shows the part, no pending part.
