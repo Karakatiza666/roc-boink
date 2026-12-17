@@ -465,7 +465,11 @@ app_of = |setup| {
 ## compile, a timer: `testQuiet.pending`) is waited for up to `mount_ms`; one that loaded
 ## with nothing pending and no app fails at once. Then set the location the spec starts at
 ## (no `popstate`: the native runner fires no `url` subscription at the start either),
-## unless it is `Err(Keep)` (a served page keeps the URL it was opened at).
+## unless it is `Err(Keep)` (a served page keeps the URL it was opened at), or unless the app
+## has moved the URL itself since the page opened: an app that starts the router and sends a
+## command in `init!` (tests/spec/router/app.roc) runs it when its add-on has loaded, which
+## may come before this step (a loaded machine), and the set would then undo the app's move
+## (and its history state). The app's own URL wins, whichever comes first.
 open! = |page, url, location| {
 	page.navigate_with!({ url, wait_until: Commit }).map_err(Str.inspect)?
 	mounted!(page, location)
@@ -478,7 +482,7 @@ open! = |page, url, location| {
 ## `onFatal` (`testFatals`; RD1a: an app with tasks without JSPI) is opened too.
 mounted! = |page, location| {
 	replace = match location {
-		Ok(l) => "history.replaceState(null, '', ${js_str(l)}); "
+		Ok(l) => "if (location.href === (performance.getEntriesByType('navigation')[0]?.name ?? location.href)) history.replaceState(null, '', ${js_str(l)}); "
 		Err(Keep) => ""
 	}
 	limit = mount_ms.to_str()

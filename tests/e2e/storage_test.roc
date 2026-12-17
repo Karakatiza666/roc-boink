@@ -74,6 +74,9 @@ main! = |_args| {
 	expect_eq!(page, "${stored("hits")} + ' ' + ${stored("theme")}", "AQ== \"dark\"", Persisted)?
 	page.navigate!("${Browser.base!({})}/storage/")?
 	Browser.wait_eq!(page, "${text_of("hits")} + ' ' + ${text_of("theme")}", "hits: 1 theme: dark", Restored, 40)?
+	# The reloaded page runs `#kept` again: it writes its key 0.5 s after the mount, and its part shows
+	# once it has. Wait for that, so the write cannot come after `clear_stored!` below.
+	Browser.wait_eq!(page, text_of("kept"), "kept", KeptAgain, 40)?
 
 	# Another tab writes `hits` (7: "Bw=="): the model follows. It removes `theme`: the model keeps
 	# its value and says so. A key of another name changes nothing: `hits` is written after it, so
