@@ -56,7 +56,15 @@ pub const Each = struct {
     tag_end: u32, // offset after the closing `}` of the block tag
     select: ?Expr, // `select={path}`: the field that holds the selected key
     window: ?Expr = null, // `window={path}`: the field that holds the window (a windowed list)
+    /// `lazy` or `lazy={{ initial: 100 }}` (WN2): the each mounts only the rows in view.
+    lazy: ?LazyOpt = null,
+    /// `onrange={|r| ...}` (WN2): the handler of the rows in view of a lazy each, as an `on` attribute
+    /// of `range` (`param` the name between the bars).
+    onrange: ?Attr = null,
 };
+/// The `lazy` option of an `{#each}` header: where its word is, and the record of its options
+/// (the tokens between the inner braces of `lazy={{{{...}}}}`, null for the bare word).
+pub const LazyOpt = struct { at: u32, fields: ?Expr = null };
 pub const Key = struct { e: Expr, as_: ?Span, body: []Node, open: u32 };
 /// `{#snippet name(a, b)}...{/snippet}`: expanded at each `{@render name(...)}`.
 pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32 };
@@ -590,11 +598,53 @@ pub const Parser = struct {
                 k = close + 1;
             }
             // The options after the key, in any order, each at most once: `select={path}`,
-            // `window={path}`.
+            // `lazy`, `lazy={{{{...}}}}`, `onrange={handler}`, `window={path}`.
             var select: ?Expr = null;
             var window: ?Expr = null;
-            while (k < whole.toks.len and whole.toks[k].kind == .lower and k + 1 < whole.toks.len and whole.toks[k + 1].kind == .eq) {
+            var lazy: ?LazyOpt = null;
+            var onrange: ?Attr = null;
+            while (k < whole.toks.len and whole.toks[k].kind == .lower) {
                 const name = ps.src[whole.toks[k].start..whole.toks[k].end];
+                const has_eq = k + 1 < whole.toks.len and whole.toks[k + 1].kind == .eq;
+                if (std.mem.eql(u8, name, "lazy") and !has_eq) {
+                    // The bare word: every option at its default.
+                    if (lazy != null) return ps.fail(whole.toks[k].start, "EACH", "A second `lazy`: each option of `{{#each}}` is there at most once.", .{});
+                    lazy = .{ .at = whole.toks[k].start };
+                    k += 1;
+                    continue;
+                }
+                if (!has_eq) break;
+                if (std.mem.eql(u8, name, "lazy")) {
+                    if (lazy != null) return ps.fail(whole.toks[k].start, "EACH", "A second `lazy`: each option of `{{#each}}` is there at most once.", .{});
+                    if (k + 2 >= whole.toks.len or whole.toks[k + 2].kind != .lbrace) return ps.fail(whole.toks[k].start, "EACH", "`lazy=` takes the options in two braces: `lazy={{{{ initial: 100 }}}}`.", .{});
+                    const close = lex.matching(whole.toks, k + 2) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed `lazy={{{{...}}}}`.", .{});
+                    if (close == k + 3 or whole.toks[k + 3].kind != .lbrace) return ps.fail(whole.toks[k].start, "EACH", "`lazy=` takes the options in two braces: `lazy={{{{ initial: 100 }}}}`.", .{});
+                    const inner = lex.matching(whole.toks, k + 3) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed `lazy={{{{...}}}}`.", .{});
+                    if (inner + 1 != close) return ps.fail(whole.toks[k].start, "EACH", "`lazy=` takes the options in two braces: `lazy={{{{ initial: 100 }}}}`.", .{});
+                    lazy = .{ .at = whole.toks[k].start, .fields = .{ .span = trimSpan(ps.src, whole.toks[k + 3].end, whole.toks[inner].start), .toks = whole.toks[k + 4 .. inner] } };
+                    k = close + 1;
+                    continue;
+                }
+                if (std.mem.eql(u8, name, "onrange")) {
+                    if (onrange != null) return ps.fail(whole.toks[k].start, "EACH", "A second `onrange=`: each option of `{{#each}}` is there at most once.", .{});
+                    if (k + 2 >= whole.toks.len or whole.toks[k + 2].kind != .lbrace) return ps.fail(whole.toks[k].start, "EACH", "`onrange=` takes a handler in braces: `onrange={{|r| shown = r}}`.", .{});
+                    const close = lex.matching(whole.toks, k + 2) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed `onrange={{...}}`.", .{});
+                    if (close == k + 3) return ps.fail(whole.toks[k].start, "EACH", "`onrange={{}}` needs a handler: `onrange={{|r| shown = r}}`.", .{});
+                    var e: Expr = .{ .span = trimSpan(ps.src, whole.toks[k + 2].end, whole.toks[close].start), .toks = whole.toks[k + 3 .. close] };
+                    var param: ?Span = null;
+                    var ctx: ?Span = null;
+                    if (handlerParam(ps.src, e.span.start, e.span.end)) |hp| {
+                        param = hp.name;
+                        ctx = hp.ctx;
+                        var t: usize = 0;
+                        while (t < e.toks.len and e.toks[t].start < hp.body) t += 1;
+                        e = .{ .span = trimSpan(ps.src, hp.body, e.span.end), .toks = e.toks[t..] };
+                    }
+                    const nm: Span = .{ .start = whole.toks[k].start, .end = whole.toks[k].end };
+                    onrange = .{ .name = nm, .form = .on, .prefix = "on", .arg = .{ .start = nm.start + 2, .end = nm.end }, .mods = &.{}, .value = .{ .expr = e }, .param = param, .ctx = ctx };
+                    k = close + 1;
+                    continue;
+                }
                 const slot: *?Expr = if (std.mem.eql(u8, name, "select")) &select else if (std.mem.eql(u8, name, "window")) &window else break;
                 if (k + 2 >= whole.toks.len or whole.toks[k + 2].kind != .lbrace) return ps.fail(whole.toks[k].start, "EACH", "`{s}=` takes the field in braces: `{s}={{field}}`.", .{ name, name });
                 if (slot.* != null) return ps.fail(whole.toks[k].start, "EACH", "A second `{s}=`: each option of `{{#each}}` is there at most once.", .{name});
@@ -606,7 +656,7 @@ pub const Parser = struct {
                 slot.* = .{ .span = trimSpan(ps.src, whole.toks[k + 2].end, whole.toks[close].start), .toks = whole.toks[k + 3 .. close] };
                 k = close + 1;
             }
-            if (k < whole.toks.len) return ps.fail(whole.toks[k].start, "EACH", "Unexpected text: `{{#each list as item (key)}}`, optionally `select={{field}}` and `window={{field}}` after the key.", .{});
+            if (k < whole.toks.len) return ps.fail(whole.toks[k].start, "EACH", "Unexpected text: `{{#each list as item (key)}}`, optionally `select={{field}}`, `lazy`, `lazy={{{{ initial: 100 }}}}`, `onrange={{|r| ...}}` and `window={{field}}` after the key.", .{});
             ps.p = tag_end + 1;
             const body = try ps.nodesUntil(.block);
             var else_: ?[]Node = null;
@@ -617,7 +667,7 @@ pub const Parser = struct {
                 else_ = try ps.nodesUntil(.block);
             }
             try ps.closeBlock("each", open);
-            return .{ .each = .{ .src = src_e, .item = item, .pat = pat, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1, .select = select, .window = window } };
+            return .{ .each = .{ .src = src_e, .item = item, .pat = pat, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1, .select = select, .window = window, .lazy = lazy, .onrange = onrange } };
         } else if (std.mem.eql(u8, w, "key")) {
             var e = try ps.hole(ps.p);
             // `{#key e as k}`: `k` is the value of `e`, constant in the block.

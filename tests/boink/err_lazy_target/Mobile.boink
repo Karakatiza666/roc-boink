@@ -1,0 +1,13 @@
+<script lang="roc">
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row) }
+</script>
+
+<column>
+	<list>
+		{#each rows as row (row.id) lazy}
+			<text>{row.name}</text>
+		{/each}
+	</list>
+</column>

@@ -84,6 +84,11 @@
 #                       ^^ variable.other.property.roc
 #                           ^^^^^^ meta.each-option.boink keyword.control.boink
 #                                   ^^^^ meta.each-option.boink
+{#each rows as row (row.id) lazy={{ initial: 20 }} onrange={|r| shown = r}}{/each}
+#                           ^^^^ meta.each-option.boink keyword.control.boink
+#                                                  ^^^^^^^ meta.each-option.boink keyword.control.boink
+{#each rows as row (row.id) lazy}{/each}
+#                           ^^^^ keyword.control.boink
 {#each todos as todo, i (todo.id) select={sel}}{:else}none{/each}
 #                                 ^^^^^^ keyword.control.boink
 #                                                     ^^^^ - meta.block.boink

@@ -473,6 +473,13 @@
         .types = .{ "Lift.Window", "Mac.ListWindow" },
         .doc = "a windowed list: mounts only the rows in view of its list (Mac.list_window(rows))",
     },
+    // The lazy list: the table of its `list` has one row for each place, the host asks for the rows
+    // in view. The each is the only child of a `list`.
+    .lazy = .{
+        .parents = .{"list"},
+        .only = true,
+        .doc = "a lazy list: the table of its list has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
+    },
     // RT11: core's leave guard is not on macOS yet (0.0.5: windowShouldClose,
     // applicationShouldTerminate, isDocumentEdited and the router's holding). A template that
     // uses it is the SUBSCRIPTION error with this reason; the host ignores an L3 `View.leave`.

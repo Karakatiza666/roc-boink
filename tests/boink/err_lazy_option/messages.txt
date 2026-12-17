@@ -1,0 +1,7 @@
+── ● LAZY OPTION ── Bad.boink:8:51
+
+8 | 	{#each rows as row (row.id) lazy={{ initial: 10, window: 5 }}}
+    	                                                 ^
+
+`lazy={{...}}` has no option `window`: the options are `initial`, `overscan` and `stripe`.
+

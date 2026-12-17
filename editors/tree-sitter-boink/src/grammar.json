@@ -725,6 +725,14 @@
               {
                 "type": "SYMBOL",
                 "name": "_each_window"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_each_lazy"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_each_onrange"
               }
             ]
           }
@@ -827,6 +835,77 @@
         {
           "type": "FIELD",
           "name": "window",
+          "content": {
+            "type": "SYMBOL",
+            "name": "expression"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "_each_lazy": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "lazy"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "="
+                },
+                {
+                  "type": "STRING",
+                  "value": "{"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "lazy",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "expression"
+                  }
+                },
+                {
+                  "type": "STRING",
+                  "value": "}"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "_each_onrange": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "onrange"
+        },
+        {
+          "type": "STRING",
+          "value": "="
+        },
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "FIELD",
+          "name": "onrange",
           "content": {
             "type": "SYMBOL",
             "name": "expression"

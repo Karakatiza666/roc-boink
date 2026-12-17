@@ -1,0 +1,12 @@
+<script lang="roc">
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), sel : Str }
+</script>
+
+<div class="box" id="list">
+	{#each rows as row (row.id.to_str()) select={sel} lazy}
+		<p class:on={selected}>{row.name}</p>
+	{/each}
+	<button onclick={|_| sel = "7"}>pick</button>
+</div>

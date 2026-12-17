@@ -506,6 +506,22 @@ pub const Constraint = struct { attr: []const u8, flag: bool = false, value: []c
 /// `""` in the list: no `type` attribute).
 pub const FormElement = struct { tag: []const u8, types: []const []const u8 = &.{} };
 
+/// The lazy list of a frontend (`{#each xs as x (x.id) lazy}`, docs/BOINK_SCHEMA.md 22): the host
+/// has the lazy hook (op LAZY, the `LAZY` record), mounts only the rows in view and owns the
+/// window. No entry: `lazy` is the error LAZY TARGET, so boink never gives a lazy each to a
+/// host that does not know op LAZY.
+pub const Lazy = struct {
+    /// The tags that can be the parent of a lazy each; empty: any tag.
+    parents: []const []const u8 = &.{},
+    /// The each is the only child of its parent (white space and `{@const}` aside).
+    only: bool = false,
+    /// A parent in `parents` other than this tag must be the only child of an element with this
+    /// tag (DVUI: a `column` or `row` in a `scroll`); empty: no such rule.
+    within: []const u8 = "",
+    /// The language server hover of `lazy`.
+    doc: []const u8 = "",
+};
+
 /// The windowed list of a frontend (docs/BOINK_SCHEMA.md 22). No entry: `window=` is an error.
 pub const Window = struct {
     mode: WindowMode = .lift,
@@ -708,6 +724,9 @@ pub const Schema = struct {
     /// The windowed list (docs/BOINK_SCHEMA.md 22); null: `window=` is an error. It is the
     /// schema's own: an included schema cannot set it.
     window: ?Window = null,
+    /// The lazy list (docs/BOINK_SCHEMA.md 22); null: `lazy` is the error LAZY TARGET. The
+    /// frontend's own, as `window`.
+    lazy: ?Lazy = null,
     /// The handler modifiers that the target's hosts honor (`prevent`, `stop`; JF4,
     /// docs/BOINK_SCHEMA.md 23). An `on<ev>|prevent` or `on<ev>|stop` not in this list is
     /// a MODIFIER error. It is the frontend's own: an included schema cannot set it.
@@ -1089,6 +1108,8 @@ pub const blitz: Schema = blk: {
     }
     const subs = kept;
     s.subs = &subs;
+    // The Blitz host has no lazy hook yet (op LAZY): a lazy each there is LAZY TARGET.
+    s.lazy = null;
     s.refused_attrs = &.{
         .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
         .{ .tag = "select", .attr = "size", .over = 1, .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, \"Desktop on Blitz\")." },
@@ -1196,6 +1217,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (f.script_urls != .keep) @compileError("boink schema `" ++ inc ++ "`: `script_urls` is for a frontend; an included schema cannot set it");
         if (f.hole_free.len > 0) @compileError("boink schema `" ++ inc ++ "`: `hole_free` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
+        if (f.lazy != null) @compileError("boink schema `" ++ inc ++ "`: `lazy` is for a frontend; an included schema cannot set it");
         if (f.handler_mods.len > 0 or f.handler_mods_doc.len > 0 or f.handler_mods_on.len > 0) @compileError("boink schema `" ++ inc ++ "`: `handler_mods` is for a frontend; an included schema cannot set it");
         if (f.retired_events.len > 0 or f.value_events.len > 0) @compileError("boink schema `" ++ inc ++ "`: `retired_events` and `value_events` are for a frontend; an included schema cannot set them");
     }
@@ -1295,6 +1317,7 @@ pub fn resolve(comptime s: Schema) Schema {
         for (r.void_elements ++ r.raw_text ++ r.raw_content) |t| if (r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t ++ "` is not an element");
     }
     if (windowError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
+    if (lazyError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
     if (r.group.tag.len > 0 and r.closed and r.element(r.group.tag) == null) @compileError("boink schema `" ++ s.name ++ "`: the `group` `" ++ r.group.tag ++ "` is not an element");
     return r;
 }
@@ -1325,6 +1348,19 @@ fn eventsError(comptime r: Schema) ?[]const u8 {
         if (std.mem.count(u8, w.value, "{ev}") != 1) return "the `when_read` value of `" ++ v.value_type ++ "` needs `{ev}` one time";
         for (w.events) |e| if (!has(v.events, e)) return "the `when_read` event `" ++ e ++ "` is not an event of `" ++ v.value_type ++ "`";
     };
+    return null;
+}
+
+/// What is wrong with the `lazy` entry of the resolved schema `r`; null: nothing (or no entry).
+fn lazyError(comptime r: Schema) ?[]const u8 {
+    const l = r.lazy orelse return null;
+    if (l.doc.len == 0) return "a `lazy` needs `doc` (the hover of `lazy`)";
+    for (l.parents) |t| if (t.len == 0) return "an empty name in the `parents` of `lazy`";
+    if (l.within.len > 0 and l.parents.len == 0) return "the `within` of `lazy` needs `parents`";
+    if (r.closed) {
+        for (l.parents) |t| if (r.element(t) == null) return "the lazy parent `" ++ t ++ "` is not an element";
+        if (l.within.len > 0 and r.element(l.within) == null) return "the `within` element `" ++ l.within ++ "` of `lazy` is not an element";
+    }
     return null;
 }
 
@@ -1957,4 +1993,30 @@ test "schema: the window checks (LW2), one bad entry each" {
     try expectWindowError("the window parent `tbody` is not an element", comptime windowError(.{ .name = "t", .closed = true, .elements = els, .window = good_lift }));
     // Open: any parent.
     try std.testing.expect(windowCheck(comptime with(good_host, "parents", &.{"column"})) == null);
+}
+
+test "schema: the lazy entries (WN2): html, macos and dvui have one; core, blitz and the mobile targets refuse" {
+    try std.testing.expect(core.lazy == null);
+    const h = html.lazy.?;
+    try std.testing.expect(h.parents.len == 0 and !h.only and h.within.len == 0 and h.doc.len > 0);
+    const m = macos.lazy.?;
+    try std.testing.expect(m.only and m.parents.len == 1 and eql(m.parents[0], "list") and m.doc.len > 0);
+    const v = dvui.lazy.?;
+    try std.testing.expect(!v.only and v.parents.len == 3 and eql(v.within, "scroll") and has(v.parents, "scroll") and has(v.parents, "column") and has(v.parents, "row"));
+    // The hosts that have no lazy hook yet: no entry, so `lazy` is LAZY TARGET and boink gives them no op LAZY.
+    try std.testing.expect(blitz.lazy == null and mobile.lazy == null and android.lazy == null and ios.lazy == null);
+    // A schema that includes core keeps its own.
+    const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .lazy = .{ .doc = "d" } });
+    try std.testing.expect(t.lazy != null);
+    try std.testing.expect((comptime resolve(.{ .name = "test2", .include = &.{"core"} })).lazy == null);
+}
+
+test "schema: the lazy checks (WN2), one bad entry each" {
+    const ok: Lazy = .{ .parents = &.{"scroll"}, .within = "scroll", .doc = "d" };
+    try std.testing.expect((comptime lazyError(.{ .name = "t", .lazy = ok })) == null);
+    try std.testing.expectEqualStrings("a `lazy` needs `doc` (the hover of `lazy`)", (comptime lazyError(.{ .name = "t", .lazy = .{} })).?);
+    try std.testing.expectEqualStrings("an empty name in the `parents` of `lazy`", (comptime lazyError(.{ .name = "t", .lazy = .{ .parents = &.{""}, .doc = "d" } })).?);
+    try std.testing.expectEqualStrings("the `within` of `lazy` needs `parents`", (comptime lazyError(.{ .name = "t", .lazy = .{ .within = "scroll", .doc = "d" } })).?);
+    const els = [_]Element{.{ .name = "list" }};
+    try std.testing.expectEqualStrings("the lazy parent `scroll` is not an element", (comptime lazyError(.{ .name = "t", .closed = true, .elements = &els, .lazy = ok })).?);
 }

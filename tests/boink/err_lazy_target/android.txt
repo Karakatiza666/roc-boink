@@ -1,0 +1,7 @@
+── ● LAZY TARGET ── Mobile.boink:9:31
+
+9 | 		{#each rows as row (row.id) lazy}
+    		                            ^
+
+The android schema has no lazy list: `lazy` needs a frontend whose host mounts only the rows in view (the `lazy` entry of its schema, docs/BOINK_SCHEMA.md 22).
+

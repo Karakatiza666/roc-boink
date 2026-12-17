@@ -104,6 +104,54 @@ each with a tuple or record pattern and an index
     (block_name)))
 
 ============================================================
+each with lazy, its options and a range handler
+============================================================
+
+<div>
+	{#each rows as row (row.id) lazy}
+		<p>{row.name}</p>
+	{/each}
+	{#each rows as row (row.id) lazy={{ initial: 100, overscan: 8 }} onrange={|r| shown = r} select={sel}}
+		<p>{row.name}</p>
+	{/each}
+</div>
+
+---
+
+(document
+  (start_tag
+    (tag_name))
+  (each_start
+    (expression)
+    (identifier)
+    (expression))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (each_start
+    (expression)
+    (identifier)
+    (expression)
+    (expression)
+    (expression)
+    (expression))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (end_tag
+    (tag_name)))
+
+============================================================
 each with window and select in either order
 ============================================================
 

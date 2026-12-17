@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+import Items
+
+Group : { id : Str, rows : List(U64) }
+
+Model : { gs : List(Group), mark : Str, a : List(Str), b : List(Str) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	gs: [{ id: "g1", rows: [1, 2, 3, 4, 5] }, { id: "g2", rows: [6, 7, 8, 9, 10, 11] }],
+	mark: "",
+	a: ["a0", "a1", "a2", "a3", "a4", "a5"],
+	b: ["b0", "b1", "b2", "b3", "b4"],
+}
+</script>
+
+<!-- A lazy each in the item of another each (each item has its own range), and in a component
+     (each use has its own range): WN2. -->
+<main>
+	{#each gs as g (g.id)}
+		<section id={g.id}>
+			{#each g.rows as r (r) lazy={{ initial: 3 }}}
+				<p>{g.id}:{r}{mark}</p>
+			{/each}
+		</section>
+	{/each}
+	<Items bind:rows={a} title="A" />
+	<Items bind:rows={b} title="B" />
+	<button class="mark" onclick={|_| mark = "!"}>mark</button>
+</main>

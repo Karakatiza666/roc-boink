@@ -1,0 +1,13 @@
+<script lang="roc">
+Row : { id : U64, name : Str, n : U64 }
+
+Model : { rows : List(Row) }
+</script>
+
+<window title="Rows">
+	<scroll id="list" axis="y" height="400">
+		{#each rows as row (row.id) lazy={{ initial: 30 }}}
+			<button class="row" onclick={|_| row.n = row.n + 1}>{row.name}: {row.n}</button>
+		{/each}
+	</scroll>
+</window>

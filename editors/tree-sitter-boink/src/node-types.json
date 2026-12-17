@@ -320,6 +320,26 @@
           }
         ]
       },
+      "lazy": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      },
+      "onrange": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      },
       "select": {
         "multiple": true,
         "required": false,
@@ -800,12 +820,20 @@
     "named": false
   },
   {
+    "type": "lazy",
+    "named": false
+  },
+  {
     "type": "match",
     "named": false
   },
   {
     "type": "modifier",
     "named": true
+  },
+  {
+    "type": "onrange",
+    "named": false
   },
   {
     "type": "raw_text",

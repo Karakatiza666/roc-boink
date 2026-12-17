@@ -659,6 +659,16 @@ def check_hover(srv):
     expect_hover("hover: the window path and its handlers", W("window={wi"), ["win : Html.ListWindow", "**handler** `scroll, window` writes `win`", "**handler** `focusout, window unpin` writes `win`", "**window** `win: scroll box <div>, spacer <div>` reads `win`"])
     expect_hover("hover: the window parts of an each", W("{#each ro"), ["**keys of** `window keys` reads `win`, `rows`", "**hole** `window top` reads `win`, `rows`", "**hole** `window gap` reads `win`"])
     srv.close(rows)
+    # A lazy each (WN2): `lazy` gives the schema's doc, `onrange=` its handler; the options of
+    # `lazy={{...}}` complete; the lazy row and the range handler of `boink explain`.
+    lazy_rows = os.path.join(ROOT, "tests/boink/lazy/Rows.boink")
+    text = srv.open(lazy_rows)
+    Z = lambda needle: srv.at("textDocument/hover", lazy_rows, *pos_of(text, needle))
+    expect_hover("hover: `lazy` of a lazy each", Z("(row.id) la"), ["**`lazy`** a lazy list", "`initial`", "`overscan`", "`stripe`"])
+    expect_hover("hover: `onrange=` of a lazy each", Z("}} onrang"), ["**`onrange=`**", "r : Lazy.Shown", "`{ start, end, len, pinned }`"])
+    expect_hover("hover: the lazy parts of an each", Z("{#each ro"), ["**keys of** `{#each rows", "**hole** `{#each} lazy header` reads `mark`, `rows`"])
+    expect_labels("complete: the options of `lazy={{...}}`", srv.at("textDocument/completion", lazy_rows, *pos_of(text, "lazy={{ initial: 20, ")), ["initial", "overscan", "stripe"], ["rows", "mark"])
+    srv.close(lazy_rows)
     # `{#await}` (AW3): the key read set of each await, a part value, a hole in a part.
     users = os.path.join(ROOT, "tests/boink/await/Users.boink")
     text = srv.open(users)

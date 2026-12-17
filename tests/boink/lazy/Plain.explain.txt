@@ -1,0 +1,5 @@
+Plain.boink:10:2  hole  {#each} lazy header  reads lines
+Plain.boink:10:2  keys  {#each lines as line (line.id) lazy={{ initial: 7 }}}  reads lines
+Plain.boink:10:33  lazy  initial 7, overscan 4, stripe 2  reads nothing
+Plain.boink:11:10  hole  id  reads lines.name
+Plain.boink:11:22  hole  id  reads lines.name

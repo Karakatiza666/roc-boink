@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row) }
+</script>
+
+<div>
+	{#each rows as row (row.id) lazy={{ initial: 10, window: 5 }}}
+		<p>{row.name}</p>
+	{/each}
+</div>

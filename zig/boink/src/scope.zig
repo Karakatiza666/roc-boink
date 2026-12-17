@@ -172,8 +172,10 @@ const Walk = struct {
             },
             .each => |*x| {
                 if (off <= x.tag_end) {
-                    // In the block tag: the key and `select=` see the item.
-                    if (off > x.item.end) try w.pushItem(x);
+                    // In the block tag: the key and `select=` see the item; the range handler of a
+                    // lazy each (`onrange=`, WN2) stands at the each, outside its item.
+                    const in_range = if (x.onrange) |oa| off >= oa.name.start and off <= oa.value.expr.span.end + 1 else false;
+                    if (off > x.item.end and !in_range) try w.pushItem(x);
                     return;
                 }
                 if (x.else_) |els| if (els.len > 0 and nodeStart(els[0]) <= off) {

@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { rows : List(Str) }
+</script>
+
+<vstack>
+	<list>
+		{#each rows as r (r) lazy}
+			<row><text>{r}</text></row>
+		{/each}
+	</list>
+</vstack>

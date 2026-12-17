@@ -1124,6 +1124,15 @@ fn itemRootAt(a: Allocator, req: Request, off: u32) bool {
 fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8, tag: []const u8, ty: []const u8) !void {
     const a = an.a;
     const src = an.req.text;
+    // WN2: in the braces of `lazy={{ ... }}` of an `{#each}` header: its options.
+    if (owner == .block and std.mem.eql(u8, word, "each") and inLazyOptions(src, start, off)) {
+        for ([_][2][]const u8{
+            .{ "initial", "initial: N, the rows mounted before the host knows the layout, and on a host with no layout (default 50)" },
+            .{ "overscan", "overscan: N, the rows mounted past each edge of the view (default 4)" },
+            .{ "stripe", "stripe: N, the host keeps :nth-child(An+B) true for each A that divides N (default 2)" },
+        }) |w| try out.append(a, .{ .label = w[0], .kind = K.property, .detail = w[1] });
+        return;
+    }
     const before = pathBefore(a, src, start, off);
     const tree = treeAt(a, src, an.req.good, off);
     var scope = Scope.init(an, tree, src, off);
@@ -1547,6 +1556,23 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         } else try md.print(a, "**`window=`**: the {s} schema has no windowed list\n", .{req.schema.name});
         range = rangeOf(src, ws, we);
     }
+    // `lazy`, `lazy={{...}}` and `onrange={...}` in an `{#each}` header (WN2): the schema's doc of its lazy list.
+    if (md.items.len == 0 and inEachHeader(src, ws)) {
+        if (std.mem.eql(u8, word, "lazy") and !std.mem.startsWith(u8, src[we..], ".")) {
+            if (req.schema.lazy) |lz| {
+                try md.print(a, "**`lazy`** {s}\n\nThe host owns the window: it mounts the rows in view and the rows past each edge (`overscan`), and sizes the rest. `lazy={{{{ initial: 100, overscan: 8, stripe: 6 }}}}` sets the options (whole numbers): `initial` the rows mounted before the host knows the layout and on a host with no layout (default 50), `overscan` the rows past each edge (default 4), `stripe` the period of `:nth-child` colors that the host keeps true (default 2). With `onrange` the handler gets the rows in view.\n", .{lz.doc});
+                if (lz.parents.len > 0) {
+                    var names: std.ArrayList(u8) = .empty;
+                    for (lz.parents, 0..) |t, k| try names.print(a, "{s}`<{s}>`", .{ if (k == 0) "" else ", ", t });
+                    try md.print(a, "\nOn {s}: {s}{s}.\n", .{ req.schema.name, if (lz.only) "the only child of " else "in ", names.items });
+                }
+            } else try md.print(a, "**`lazy`**: the {s} schema has no lazy list yet\n", .{req.schema.name});
+            range = rangeOf(src, ws, we);
+        } else if (std.mem.eql(u8, word, "onrange") and std.mem.startsWith(u8, src[we..], "={")) {
+            try md.appendSlice(a, "**`onrange=`** the handler of the rows in view of a lazy `{#each}`: `onrange={|r| shown = r}`.\n\n```roc\nr : Lazy.Shown\n```\n`{ start, end, len, pinned }`: places `start` to `end` (exclusive) of `len`, and the place of the row that holds the focus. The host calls it after the first layout and after a scroll, a resize or a list write that changes one of them, at most once for each frame. Only with `lazy`.\n");
+            range = rangeOf(src, ws, we);
+        }
+    }
     // A static directive's name: its entry, its call, the kind and the modifiers (D3).
     if (ctx == .attr_name) if (try directiveHover(a, req.schema, src, ctx.attr_name.start, an.self.arg_names)) |h| {
         try md.appendSlice(a, h.md);
@@ -1632,6 +1658,19 @@ fn payloadHover(a: Allocator, scope: *Scope, word: []const u8, b: scopem.Binding
         if (scope.typeOfPathIn(path, k)) |t| if (scope.an.walk().tagArg(t, b.tag, b.arg)) |ty|
             return std.fmt.allocPrint(a, "```roc\n{s} : {s}\n```\nargument {d} of `{s}`, in `{{:case {s}}}`\n", .{ word, ty.text, b.arg + 1, b.tag, b.detail });
     return std.fmt.allocPrint(a, "`{s}`: a payload of `{{:case {s}}}`\n", .{ word, b.detail });
+}
+
+/// `off` is in the inner braces of the last `lazy={{ ... }}` between `start` and `off` (WN2).
+fn inLazyOptions(src: []const u8, start: u32, off: u32) bool {
+    const seg = src[start..off];
+    const i = std.mem.lastIndexOf(u8, seg, "lazy={") orelse return false;
+    var depth: i32 = 0;
+    for (seg[i + 5 ..]) |c| switch (c) {
+        '{' => depth += 1,
+        '}' => depth -= 1,
+        else => {},
+    };
+    return depth == 2;
 }
 
 /// `pos` is in the header of an `{#each}`, at the depth of its own braces: the last `{#`
@@ -2416,6 +2455,43 @@ test "lsp_analyze: `window=` of a windowed each (LW3): the schema's doc, the win
             return error.TestUnexpectedResult;
         };
     try testing.expect(std.mem.indexOf(u8, dpath.contents.value, "writes `win`") == null);
+}
+
+test "lsp_analyze: `lazy` and `onrange=` of a lazy each (WN2): the schema's doc, the explain rows, the options" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\Row : { id : U64, name : Str }
+        \\
+        \\Model : { rows : List(Row), shown : Lazy.Shown }
+        \\</script>
+        \\
+        \\<div>
+        \\  {#each rows as row (row.id) lazy={{ initial: 20, }} onrange={|r| shown = r}}
+        \\    <p>{row.name}</p>
+        \\  {/each}
+        \\</div>
+        \\
+    ;
+    const kw = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "(row.id) la") })).?;
+    for ([_][]const u8{ "**`lazy`** a lazy list", "`initial`", "`overscan`", "`stripe`" }) |want|
+        if (std.mem.indexOf(u8, kw.contents.value, want) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ want, kw.contents.value });
+            return error.TestUnexpectedResult;
+        };
+    const on = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "onrang") })).?;
+    try testing.expect(std.mem.indexOf(u8, on.contents.value, "**`onrange=`**") != null and std.mem.indexOf(u8, on.contents.value, "r : Lazy.Shown") != null);
+    // The options complete inside the braces of `lazy={{ ... }}`, and the model's names do not.
+    const opts = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "lazy={{ initial: 20, ") });
+    try testing.expect(hasLabel(opts, "initial") and hasLabel(opts, "overscan") and hasLabel(opts, "stripe") and !hasLabel(opts, "rows"));
+    // Outside them (the handler) the names of the model.
+    const body = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "onrange={|r| sh") });
+    try testing.expect(hasLabel(body, "shown") and !hasLabel(body, "initial"));
+    // A target with no lazy entry says so.
+    const bl = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "(row.id) la"), .schema = &schemam.blitz })).?;
+    try testing.expect(std.mem.indexOf(u8, bl.contents.value, "the blitz schema has no lazy list yet") != null);
 }
 
 test "lsp_analyze: a form bind (FM3): the hover lists what boink adds; FORM PATH and TYPED ATTRIBUTE as diagnostics" {

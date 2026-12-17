@@ -1,0 +1,13 @@
+<script lang="roc" component>
+# A lazy each in a component (WN2): each use has its own range.
+Binds : { rows : List(Str) }
+
+Props : { title : Str }
+</script>
+
+<section class="items">
+	<h2>{title}</h2>
+	{#each rows as r (r) lazy={{ initial: 3 }}}
+		<p>{r}</p>
+	{/each}
+</section>

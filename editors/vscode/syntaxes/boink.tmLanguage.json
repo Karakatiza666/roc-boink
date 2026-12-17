@@ -462,7 +462,7 @@
       "patterns": [
         {
           "name": "meta.each-option.boink",
-          "begin": "(?<![\\w$.])(select|window)\\s*(=)\\s*(\\{)",
+          "begin": "(?<![\\w$.])(select|window|lazy|onrange)\\s*(=)\\s*(\\{)",
           "end": "\\}",
           "beginCaptures": {
             "1": {
@@ -486,6 +486,10 @@
               "include": "source.roc.boink#expression"
             }
           ]
+        },
+        {
+          "name": "keyword.control.boink",
+          "match": "(?<![\\w$.])lazy(?![\\w!=])(?=\\s*[}\\w])"
         },
         {
           "name": "meta.each-pattern.boink",

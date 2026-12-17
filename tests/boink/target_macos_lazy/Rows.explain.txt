@@ -1,0 +1,4 @@
+Rows.boink:7:3  hole  {#each} lazy header  reads rows
+Rows.boink:7:3  keys  {#each rows as r (r) lazy}  reads rows
+Rows.boink:7:24  lazy  initial 50, overscan 4, stripe 2  reads nothing
+Rows.boink:8:16  hole  text  reads rows

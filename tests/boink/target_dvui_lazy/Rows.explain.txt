@@ -1,0 +1,6 @@
+Rows.boink:9:3  hole  {#each} lazy header  reads rows
+Rows.boink:9:3  keys  {#each rows as row (row.id) lazy={{ initial: 30 }}}  reads rows
+Rows.boink:9:31  lazy  initial 30, overscan 4, stripe 2  reads nothing
+Rows.boink:10:37  handler  click, item  writes rows[].n
+Rows.boink:10:57  hole  text  reads rows.name
+Rows.boink:10:69  hole  text  reads rows.n

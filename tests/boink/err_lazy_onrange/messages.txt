@@ -1,0 +1,7 @@
+── ● EACH ── Bad.boink:8:30
+
+8 | 	{#each rows as row (row.id) onrange={|r| shown = r}}
+    	                            ^
+
+`onrange=` needs `lazy`: only a lazy each knows which rows are in view. Write `{#each list as item (key) lazy onrange={|r| ...}}`.
+

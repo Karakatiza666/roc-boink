@@ -1,0 +1,12 @@
+Nested.boink:23:2  hole  {#each} outer fields: mark  reads mark
+Nested.boink:23:2  keys  {#each gs as g (g.id)}  reads gs
+Nested.boink:24:16  hole  id  reads gs.id
+Nested.boink:25:4  hole  {#each} lazy header  reads mark gs gs.id gs.rows
+Nested.boink:25:4  keys  {#each g.rows as r (r) lazy={{ initial: 3 }}}  reads gs gs.rows
+Nested.boink:25:27  lazy  initial 3, overscan 4, stripe 2  reads nothing
+Nested.boink:26:9  hole  id  reads gs.id
+Nested.boink:26:16  hole  text  reads gs.rows
+Nested.boink:26:19  hole  text  reads mark
+Nested.boink:30:2  scope  <Items>  labels a
+Nested.boink:31:2  scope  <Items>  labels b
+Nested.boink:32:36  handler  click, no list  writes mark

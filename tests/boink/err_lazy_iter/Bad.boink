@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), picked : U64 }
+</script>
+
+<ul>
+	{#each rows.iter() as r (r.id) select={picked} lazy}
+		<li>{r.label}</li>
+	{/each}
+</ul>

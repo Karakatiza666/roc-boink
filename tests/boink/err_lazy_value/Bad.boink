@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), n : U64 }
+</script>
+
+<div>
+	{#each rows as row (row.id) lazy={{ overscan: n }}}
+		<p>{row.name}</p>
+	{/each}
+</div>

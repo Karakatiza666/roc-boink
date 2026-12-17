@@ -1,0 +1,7 @@
+── ● LAZY PLACE ── DvuiColumn.boink:13:4
+
+13 | 			{#each rows as row (row.id) lazy}
+     			^
+
+On dvui a lazy each in `<column>` needs that `<column>` to be the only child of a `<scroll>`: the scroll area is the `<scroll>`, and it walks the rows in view.
+

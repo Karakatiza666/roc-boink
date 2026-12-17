@@ -1,0 +1,7 @@
+── ● EACH ── Bad.boink:8:35
+
+8 | 	{#each rows as row (row.id) lazy lazy={{ initial: 5 }}}
+    	                                 ^
+
+A second `lazy`: each option of `{#each}` is there at most once.
+

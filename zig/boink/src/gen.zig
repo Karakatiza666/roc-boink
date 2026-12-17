@@ -1793,6 +1793,8 @@ pub const Gen = struct {
     used_scope: bool = false,
     /// An op row of a windowed each (op 4 with `n` 1) carries its edges hole in `j` (MC4b).
     op_window: bool = false,
+    /// The op list has a lazy each (op 18): its `boink_op` arm.
+    op_lazy: bool = false,
     /// AW5: the tree of an `{:then}` or `{:catch}` part is being written. The platform lowers
     /// a part from its view at the settle, so boink writes the labels into it, as in the
     /// view lowering: the part root has the scope `/@part` (no field write changes it), each
@@ -4311,6 +4313,14 @@ pub const Gen = struct {
                 if (g.resolve(u.name) != null) return g.fail(u.start, "SELECT", "The key of an `{{#each ... select=}}` may read only its item.", .{});
             }
         }
+        if (ea.onrange) |oa| if (ea.lazy == null)
+            return g.fail(oa.name.start, "EACH", "`onrange=` needs `lazy`: only a lazy each knows which rows are in view. Write `{{#each list as item (key) lazy onrange={{|r| ...}}}}`.", .{});
+        if (ea.lazy) |lz| {
+            const sc = g.opts.schema;
+            if (sc.lazy == null) return g.fail(lz.at, "LAZY TARGET", "The {s} schema has no lazy list: `lazy` needs a frontend whose host mounts only the rows in view (the `lazy` entry of its schema, docs/BOINK_SCHEMA.md 22).", .{sc.name});
+            if (ea.window) |we| return g.fail(we.span.start, "EACH", "`lazy` and `window=` together: a lazy each has no window field, the host owns the window. Remove `window=`.", .{});
+            _ = try g.lazyOptions(lz);
+        }
         if (ea.window) |we| {
             const p = try g.windowPlace(ea, info, we);
             if (g.opts.schema.window.?.mode == .lift) info.win = p;
@@ -4626,6 +4636,17 @@ pub const Gen = struct {
                 }
                 if (ea.else_) |el| try g.analyse(el);
                 if (ea.select) |se| try g.note(g.exprCode(se), se.span.start);
+                // WN2: the range handler of a lazy each stands at the each, outside its item.
+                if (ea.onrange) |*oa| if (ea.lazy != null) {
+                    const before = g.scope.items.len;
+                    try g.checkHandlerValue(oa, &lazy_el);
+                    try g.pushParam(oa, "", true);
+                    const body = try g.handlerBody(oa, &lazy_el);
+                    if (g.needsCtx(oa, &body) and g.pureComponent())
+                        return g.fail(oa.value.expr.span.start, "COMPONENT", "A handler with a `Ctx` (an effect statement) in a component: not yet, the handlers of a component are pure for now.", .{});
+                    try g.noteBody(&body, oa.value.expr.span.start);
+                    g.scope.shrinkRetainingCapacity(before);
+                };
                 // The window field: a root write of it refreshes the window's keys (not `no list`).
                 // In mode `host` nothing reads it.
                 if (ea.window) |we| try g.note(g.exprCode(we), we.span.start);
@@ -10191,6 +10212,11 @@ pub const Gen = struct {
         const id = try g.pushEach(ea);
         const info = &g.eaches.items[id];
         var by: @FieldType(@FieldType(VNode, "each"), "by") = null;
+        // A lazy each (WN2): the flags of its options (1: the items read outer fields, 2: a
+        // selection), the selected key and the read set of what its header reads besides the list.
+        var lz_flags: u32 = 0;
+        var lz_sel: ?Buf = null;
+        var lz_deps: u64 = 0;
         if (info.sel) |sel| {
             // `each_sel`: the selected key hole; the items may not read outer fields or places.
             if (info.watch_all) |pos|
@@ -10205,7 +10231,12 @@ pub const Gen = struct {
             const r = try Buf.of(g.a, try g.readPlace(sel, "boink_m"));
             const what = try g.print("{{#each}} select: {s}", .{try collapse(g.a, ea.select.?.span.text(g.src))});
             g.next_deps = if (g.component) ALL_FIELDS else (try g.placeBits(sel)) | (try g.enclosingBits(&.{}));
-            by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
+            // A lazy each reads the selected key in its header (flag 2 of its options).
+            if (ea.lazy != null) {
+                lz_flags = 2;
+                lz_sel = r;
+                lz_deps = g.next_deps;
+            } else by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
         } else if (info.outer.items.len > 0 or info.watch.items.len > 0 or info.watch_all != null) {
             // An `each_with` of the outer fields and the watched places (EL1): the host does not
             // call its hole; a write of them refreshes all items (C2). The lists around it only
@@ -10224,8 +10255,14 @@ pub const Gen = struct {
             for (info.watch.items) |w| od |= try g.placeBits(w);
             if (info.watch_all != null) od = ALL_FIELDS;
             g.next_deps = if (g.component) ALL_FIELDS else od;
-            by = .{ .kind = 1, .hole = try g.addArm(&g.texts, false, ea.open, what, &.{}, r) };
+            // A lazy each: flag 1 of its options; its header holds these reads, so a write of
+            // them refreshes the rows that are mounted (the host does not call it for the rows).
+            if (ea.lazy != null) {
+                lz_flags = 1;
+                lz_deps = g.next_deps;
+            } else by = .{ .kind = 1, .hole = try g.addArm(&g.texts, false, ea.open, what, &.{}, r) };
         }
+        if (ea.lazy != null) return g.lowerLazy(out, ea, id, lz_flags, lz_sel, lz_deps, pre, parent, siblings);
         if (info.win != null) return g.lowerWindow(out, ea, id, by, pre, parent, siblings);
         // A windowed each in mode `host` (DVUI): the place checks, then a plain keyed each;
         // the host culls its rows. Nothing writes the window field (docs/TEMPLATES_DESIGN.md 5.13).
@@ -10376,6 +10413,194 @@ pub const Gen = struct {
             }
         }
     }
+
+    // ---- the lazy list (WN2, docs/TEMPLATES_DESIGN.md 5.13) ----
+
+    /// The options of `lazy={{ ... }}`: `initial`, `overscan` and `stripe`, each a whole number
+    /// (the defaults are those of `Lazy` in packages/core/Lazy.roc: 50, 4 and 2). The options are
+    /// the static text of the each, so a value is a literal.
+    fn lazyOptions(g: *Gen, lz: parse.LazyOpt) E![3]u64 {
+        var out: [3]u64 = .{ 50, 4, 2 };
+        const names = [3][]const u8{ "initial", "overscan", "stripe" };
+        const fe = lz.fields orelse return out;
+        const toks = fe.toks;
+        var seen: [3]bool = .{ false, false, false };
+        var k: usize = 0;
+        while (k < toks.len) {
+            if (toks[k].kind != .lower) return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` takes `name: number` options: `initial`, `overscan` and `stripe`, as in `lazy={{{{ initial: 100, overscan: 8 }}}}`.", .{});
+            const name = g.src[toks[k].start..toks[k].end];
+            var which: ?usize = null;
+            for (names, 0..) |nm, i| if (std.mem.eql(u8, nm, name)) {
+                which = i;
+            };
+            const i = which orelse {
+                if (std.mem.eql(u8, name, "on_range"))
+                    return g.fail(toks[k].start, "LAZY OPTION", "`on_range` is the handler of `Lift.each_lazy`: a template writes `onrange={{|r| ...}}` after `lazy`.", .{});
+                return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` has no option `{s}`: the options are `initial`, `overscan` and `stripe`.", .{name});
+            };
+            if (seen[i]) return g.fail(toks[k].start, "LAZY OPTION", "`{s}` is there two times in `lazy={{{{...}}}}`.", .{name});
+            seen[i] = true;
+            if (k + 2 >= toks.len or toks[k + 1].kind != .colon or toks[k + 2].kind != .num)
+                return g.fail(toks[@min(k + 2, toks.len - 1)].start, "LAZY OPTION", "`{s}` of `lazy={{{{...}}}}` is a whole number: `{s}: {d}`.", .{ name, name, out[i] });
+            var num: std.ArrayList(u8) = .empty;
+            for (g.src[toks[k + 2].start..toks[k + 2].end]) |c| if (c != '_') try num.append(g.a, c);
+            out[i] = std.fmt.parseInt(u64, num.items, 10) catch
+                return g.fail(toks[k + 2].start, "LAZY OPTION", "`{s}` of `lazy={{{{...}}}}` is a whole number: `{s}: {d}`.", .{ name, name, out[i] });
+            k += 3;
+            if (k < toks.len) {
+                if (toks[k].kind != .comma) return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` takes `name: number` options with a comma between them.", .{});
+                k += 1;
+            }
+        }
+        return out;
+    }
+
+    /// The place checks of a lazy each (pass 2, the schema's `lazy` entry): its parent is one of
+    /// `parents`, it is the only child of it with `only`, and with `within` a parent other than
+    /// that tag is the only child of an element of that tag.
+    fn lazyPlace(g: *Gen, ea: *const parse.Each, lz: schemam.Lazy, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
+        const sc = g.opts.schema;
+        if (lz.parents.len == 0) return;
+        const only = "A lazy each is the only child of its parent element (white space and `{{@const}}` aside): the table of the list has one row for each place.";
+        const el = parent orelse return g.fail(ea.open, "LAZY PLACE", "On {s} a lazy each is {s}, not at the root of the template.", .{ sc.name, try g.lazyParents(lz) });
+        if (lz.only) for (siblings) |*n| switch (n.*) {
+            .each => |*x| if (x != ea) return g.fail(x.open, "LAZY PLACE", only, .{}),
+            .text => |t| if (!isWs(t.text(g.src))) return g.fail(t.start, "LAZY PLACE", only, .{}),
+            .const_ => {},
+            else => return g.fail(nodeStart(n.*), "LAZY PLACE", only, .{}),
+        };
+        const tag = el.tag.text(g.src);
+        if (!has(lz.parents, tag)) return g.fail(ea.open, "LAZY PLACE", "On {s} a lazy each is {s}, not in `<{s}>`.", .{ sc.name, try g.lazyParents(lz), tag });
+        if (lz.within.len == 0 or std.mem.eql(u8, tag, lz.within)) return;
+        const bad = "On {s} a lazy each in `<{s}>` needs that `<{s}>` to be the only child of a `<{s}>`: the scroll area is the `<{s}>`, and it walks the rows in view.";
+        const n = g.el_stack.items.len;
+        if (n < 2 or !std.mem.eql(u8, g.el_stack.items[n - 2].tag.text(g.src), lz.within))
+            return g.fail(ea.open, "LAZY PLACE", bad, .{ sc.name, tag, tag, lz.within, lz.within });
+        for (g.el_stack.items[n - 2].kids) |*kn| switch (kn.*) {
+            .element => |*x| if (x != el) return g.fail(ea.open, "LAZY PLACE", bad, .{ sc.name, tag, tag, lz.within, lz.within }),
+            .text => |t| if (!isWs(t.text(g.src))) return g.fail(ea.open, "LAZY PLACE", bad, .{ sc.name, tag, tag, lz.within, lz.within }),
+            else => return g.fail(ea.open, "LAZY PLACE", bad, .{ sc.name, tag, tag, lz.within, lz.within }),
+        };
+    }
+
+    /// `` in a `<list>` ``, `` the only child of a `<list>` `` or `` in a `<scroll>`, `<column>` or `<row>` ``
+    /// for the message of LAZY PLACE.
+    fn lazyParents(g: *Gen, lz: schemam.Lazy) ![]const u8 {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (lz.parents) |x| try names.append(g.a, try g.print("`<{s}>`", .{x}));
+        const j = try joinOr(g.a, names.items);
+        return if (lz.only) g.print("the only child of a {s}", .{j}) else g.print("in a {s}", .{j});
+    }
+
+    /// A lazy each (WN2): `EachBy` kind 3 (op LAZY): its keys hole gives the indexed keys of the
+    /// places `[start, end)` and the pinned place, its header hole the length, the edge keys and
+    /// the pinned key (`Lift.lazy_keys`, `lazy_header`, and the kept forms with `keep_if`, which
+    /// the L3 form `Lift.each_lazy` shares), then the selected key with `select=`. Its part is
+    /// the carrier, an element that is no element: its tag the options text "<initial> <overscan>
+    /// <stripe> <flags>", its kids the range handler (a subscription of kind "range") when there
+    /// is `onrange=`, then the item. The host owns the window: the lowering writes no window field
+    /// and no spacer.
+    fn lowerLazy(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, id: u32, flags: u32, sel: ?Buf, extra_deps: u64, pre: bool, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
+        const lz_entry = g.opts.schema.lazy.?;
+        try g.lazyPlace(ea, lz_entry, parent, siblings);
+        const opt = try g.lazyOptions(ea.lazy.?);
+        const info = &g.eaches.items[id];
+        try g.addImport("import core.Lift");
+        const kc = g.exprCode(ea.key.?);
+        try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
+        g.pat_skip = info.pat_names;
+        const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else if (info.iter) |ic| try g.bindings(&.{ kc, ic }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
+        g.pat_skip = &.{};
+        g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
+        // The key as a function of the item (or of the pattern, IT1), and the env depth of the each.
+        var keyfn: Buf = .{};
+        try keyfn.s(g.a, "|");
+        try g.keyParam(&keyfn, info.*, kc);
+        try keyfn.s(g.a, "| ");
+        try keyfn.buf(g.a, try g.wrapped("boink_str", kc));
+        const at = if (info.cn_top) |t| blk: {
+            break :blk try g.print("boink_d + boink_cn.k + {d}", .{info.depth - t});
+        } else if (g.component) blk: {
+            break :blk try g.print("boink_d + boink_step + {d}", .{info.depth});
+        } else if (info.depth == 0) "boink_d" else try g.print("boink_d + {d}", .{info.depth});
+        const deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits(kb));
+        // The keys hole.
+        const kp = try g.lazyPlan(.keys, "keys", id, kb, at, keyfn);
+        g.next_deps = deps;
+        if (!g.component) g.next_why = boundWhy(kb);
+        const keys = try g.addArm(&g.keys, false, ea.open, try g.tagText(ea), kp.lines, kp.r);
+        // The stored mark (W5), as for a plain each.
+        const stored = g.markedEach(info.*) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
+        // The header hole: the length, the edge keys and the pinned key, then ` <selected key>` (flag 2).
+        const hp = try g.lazyPlan(.texts, "header", id, kb, at, keyfn);
+        var hr = hp.r;
+        if (sel) |sb| {
+            var w: Buf = .{};
+            try w.s(g.a, "\"${");
+            try w.buf(g.a, hr);
+            try w.s(g.a, "} ${");
+            try w.buf(g.a, sb);
+            try w.s(g.a, "}\"");
+            hr = w;
+        }
+        g.next_deps = if (g.component) ALL_FIELDS else deps | extra_deps;
+        const header = try g.addArm(&g.texts, false, ea.open, "{#each} lazy header", hp.lines, hr);
+        // The item.
+        const before = try g.pushItemScope(id);
+        const body = try g.lower(ea.body, pre);
+        g.popItemScope(before);
+        const item = try g.single(body, ea.open, "an `{#each}` item");
+        // The range handler: a subscription of this template, at the each (not in its item).
+        var kids: std.ArrayList(VNode) = .empty;
+        if (ea.onrange) |*oa| {
+            try g.addImport("import core.Lazy");
+            try g.checkHandlerValue(oa, &lazy_el);
+            const h = try g.handler(oa, &lazy_el, "range", "Lazy.shown({ev})", null, .{});
+            // The carrier takes the subscription op itself: a label scope of a write set past
+            // 28 bits would stand between them.
+            if (!g.component and h.deps != ALL_FIELDS and h.deps >> 28 != 0)
+                return g.fail(oa.value.expr.span.start, "LAZY HANDLER", "`onrange` writes a model field past the 28th: its write set does not fit the op of the range handler. Move the field up in `Model`, or write fewer fields.", .{});
+            try kids.append(g.a, .{ .sub = .{ .kind = "range", .arg = "\"\"", .on = h, .key = null } });
+        }
+        try kids.append(g.a, item);
+        const opts_text = try g.print("{d} {d} {d} {d}", .{ opt[0], opt[1], opt[2], flags });
+        const carrier = try g.a.create(VNode);
+        carrier.* = .{ .el = .{ .tag = opts_text, .attrs = &.{}, .kids = try kids.toOwnedSlice(g.a) } };
+        const ix = try g.indexMark(id);
+        try g.indexNote(keys, id);
+        const stored_list = if (stored and g.eaches.items[id].src.root == .field) g.eaches.items[id].src.root.field else "";
+        try out.append(g.a, .{ .each = .{ .keys = keys, .by = .{ .kind = 3, .hole = header }, .kid = carrier, .stored = stored, .ix = ix, .list = stored_list } });
+        try g.ex_leaves.append(g.a, .{ .pos = ea.lazy.?.at, .kind = "lazy", .what = try g.print("initial {d}, overscan {d}, stripe {d}{s}", .{ opt[0], opt[1], opt[2], if (ea.onrange != null) ", onrange" else "" }), .deps = 0 });
+        try g.lowerElse(out, ea, id, pre);
+    }
+
+    /// The prelude and the code of one hole of a lazy each: `Lift.lazy_<part>(LIST, boink_env,
+    /// AT, KEY)`, over the kept items with `keep_if` (`Lift.lazy_kept_<part>`) and over the list
+    /// that an iterated source makes (IT1).
+    fn lazyPlan(g: *Gen, table: Table, part: []const u8, id: u32, kb: []const Bound, at: []const u8, keyfn: Buf) E!struct { lines: []const Buf, r: Buf } {
+        g.table = table;
+        const info = &g.eaches.items[id];
+        // The list is read in the table of the hole: a prop or an item it reads is marked there.
+        const list = if (info.iter != null) "" else try g.listExpr(id, "boink_m");
+        g.markEnv();
+        if (info.cn_top != null) g.markCn() else if (g.component) g.markScope();
+        var lines = try g.prelude(kb, "boink_m");
+        var r: Buf = .{};
+        if (info.keep) |pc| {
+            lines = try g.withKeep(lines, pc);
+            try r.f(g.a, "Lift.lazy_kept_{s}({s}, boink_keep, boink_env, {s}, ", .{ part, list, at });
+        } else if (info.iter) |ic| {
+            try r.f(g.a, "Lift.lazy_{s}(List.from_iter((", .{part});
+            try r.code(g.a, ic, ic.start, ic.end);
+            try r.f(g.a, ").iter()), boink_env, {s}, ", .{at});
+        } else try r.f(g.a, "Lift.lazy_{s}({s}, boink_env, {s}, ", .{ part, list, at });
+        try r.buf(g.a, keyfn);
+        try r.s(g.a, ")");
+        return .{ .lines = lines, .r = r };
+    }
+
+    /// The element that `onrange=` stands on for the checks of a handler: none (an `{#each}` header has none).
+    const lazy_el: parse.Element = .{ .tag = .{ .start = 0, .end = 0 }, .attrs = &.{}, .kids = &.{}, .open = 0 };
 
     // ---- the windowed list (docs/TEMPLATES_DESIGN.md 5.13, docs/BOINK_SCHEMA.md 22) ----
 
@@ -12079,7 +12304,9 @@ pub const Gen = struct {
                 // A windowed each (MC4b): the window mark, and the edges hole as the each's text.
                 if (ea.edges != null) try out.append(g.a, try g.spec(7, 1, "\"~\"", e, 0, 0));
                 if (ea.by) |by| {
-                    try out.append(g.a, try g.spec(9, by.kind, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, ea.edges orelse by.hole));
+                    // Kind 3: a lazy each (op 18), its carrier after it; the other kinds are op 9 (`n` the kind).
+                    if (by.kind == 3) g.op_lazy = true;
+                    try out.append(g.a, try g.spec(if (by.kind == 3) 18 else 9, if (by.kind == 3) 0 else by.kind, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, ea.edges orelse by.hole));
                 } else if (ea.edges) |ed| {
                     g.op_window = true;
                     try out.append(g.a, try g.spec(4, 1, e, try g.setsLit(&.{kd}), ea.keys, ed));
@@ -12608,6 +12835,10 @@ pub const Gen = struct {
             // each without a text arm never gives op 9, and `boink_tb` does not exist then.
             if (mainArms(g.texts.items) > 0) {
                 try o.ln(a, 2, try g.print("9 => {{ code: 9, n: boink_o.n, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, kb }));
+            }
+            // WN2: op 18 (a lazy each) is as op 9: its keys hole and its header hole.
+            if (g.op_lazy) {
+                try o.ln(a, 2, try g.print("18 => {{ code: 18, n: 0, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, kb }));
             }
         }
         if (g.branch_tables.items.len > 0) {
@@ -16202,5 +16433,109 @@ test "PF3: reporting maps: the field table on the stored mark in the order of `b
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
         const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.sc }, &d);
         try expectIn(out.roc, c.want, c.not);
+    }
+}
+
+fn expectHas(roc: []const u8, wants: []const []const u8) !void {
+    for (wants) |n|
+        if (std.mem.indexOf(u8, roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, roc });
+            return error.TestUnexpectedResult;
+        };
+}
+
+test "lazy list (WN2): the lowering to op 18 (html), its options, its range handler, and the `keep_if` and `select=` forms" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str, n : I64 }\nModel : { rows : List(Row), shown : Lazy.Shown, sel : Str, lo : I64 }\n</script>\n";
+    // The bare word: the defaults, flags 0; the keys and header holes are the helpers of `Lift.each_lazy`.
+    const s1 = head ++ "<div>{#each rows as r (r.id) lazy}<p>{r.name}</p>{/each}</div>";
+    var d1: Diag = .{ .gpa = a, .file = "M.boink", .src = s1 };
+    const o1 = try compile(a, s1, .{ .file = "M.boink", .module = "M" }, &d1);
+    try expectHas(o1.roc, &.{
+        "Lift.lazy_keys(boink_m.rows, boink_env, boink_d, |r| boink_str(r.id))",
+        "Lift.lazy_header(boink_m.rows, boink_env, boink_d, |r| boink_str(r.id))",
+        "EachBy(3, boink_k(0), boink_t(0), View.el(\"50 4 2 0\", [], [",
+        "{ c: 18, n: 0, a: \"\", b: ",
+        "{ c: 1, n: 1, a: \"50 4 2 0\", b: \"\", i: 0, j: 0 }",
+        "18 => { code: 18, n: 0,",
+    });
+    // No window field, no spacer, no scroll handler, no window mark.
+    for ([_][]const u8{ "window_", "boink-spacer", "Lift.Window", "\"~\"" }) |n| try std.testing.expect(std.mem.indexOf(u8, o1.roc, n) == null);
+    // Options and the range handler (a subscription of kind "range" before the item); the event is `Lazy.shown`.
+    const s2 = head ++ "<div>{#each rows as r (r.id) lazy={{ initial: 7, stripe: 6 }} onrange={|v| shown = v}}<p>{r.name}</p>{/each}</div>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
+    const o2 = try compile(a, s2, .{ .file = "M.boink", .module = "M" }, &d2);
+    try expectHas(o2.roc, &.{
+        "\"7 4 6 0\"",
+        "Sub(\"range\", \"\", boink_on(\"range\", ",
+        "v = Lazy.shown(boink_ev)",
+        "import core.Lazy",
+        "{ c: 1, n: 2, a: \"7 4 6 0\", b: \"\", i: 0, j: 0 }",
+        "{ c: 8, n: ",
+        "a: \"range\", b: \"\"",
+    });
+    // `keep_if`: the kept helpers over the filter, as for a plain each; `select=`: flag 2 and the selected key in the header.
+    const s3 = head ++ "<div>{#each rows.keep_if(|x| x.n >= lo) as r (r.id) select={sel} lazy}<p class:on={selected}>{r.name}</p>{/each}</div>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = s3 };
+    const o3 = try compile(a, s3, .{ .file = "M.boink", .module = "M" }, &d3);
+    try expectHas(o3.roc, &.{
+        "Lift.lazy_kept_keys(boink_m.rows, boink_keep, boink_env, boink_d, |r| boink_str(r.id))",
+        "\"${Lift.lazy_kept_header(boink_m.rows, boink_keep, boink_env, boink_d, |r| boink_str(r.id))} ${boink_m.sel}\"",
+        "\"50 4 2 2\"",
+    });
+    // An outer field read by the item: flag 1.
+    const s4 = head ++ "<div>{#each rows as r (r.id) lazy}<p>{r.name}{sel}</p>{/each}</div>";
+    var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = s4 };
+    const o4 = try compile(a, s4, .{ .file = "M.boink", .module = "M" }, &d4);
+    try expectHas(o4.roc, &.{"\"50 4 2 1\""});
+}
+
+test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and LAZY HANDLER" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), shown : Lazy.Shown }\n</script>\n";
+    const Case = struct { sc: ?*const Schema = null, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        // A schema with no `lazy` entry (the plain test schema, blitz, the mobile targets).
+        .{ .sc = &schemam.blitz, .body = "<div>{#each rows as r (r.id) lazy}<p>{r.name}</p>{/each}</div>", .title = "LAZY TARGET", .text = "The blitz schema has no lazy list: `lazy` needs a frontend whose host mounts only the rows in view", .at = "lazy}" },
+        .{ .sc = &schemam.android, .body = "<column><list>{#each rows as r (r.id) lazy}<text>{r.name}</text>{/each}</list></column>", .title = "LAZY TARGET", .text = "The android schema has no lazy list", .at = "lazy}" },
+        .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, speed: 2 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`lazy={{...}}` has no option `speed`: the options are `initial`, `overscan` and `stripe`.", .at = "speed" },
+        .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, initial: 6 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`initial` is there two times in `lazy={{...}}`.", .at = "initial: 6" },
+        .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: n }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`initial` of `lazy={{...}}` is a whole number", .at = "n }}" },
+        .{ .body = "<div>{#each rows as r (r.id) lazy={{ on_range: 1 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`on_range` is the handler of `Lift.each_lazy`", .at = "on_range" },
+        .{ .body = "<div>{#each rows as r (r.id) onrange={|v| shown = v}}<p>{r.name}</p>{/each}</div>", .title = "EACH", .text = "`onrange=` needs `lazy`", .at = "onrange" },
+        .{ .body = "<div>{#each rows as r (r.id) lazy lazy}<p>{r.name}</p>{/each}</div>", .title = "EACH", .text = "A second `lazy`: each option of `{#each}` is there at most once.", .at = "lazy}" },
+        .{ .body = "<div>{#each rows as r (r.id) lazy onrange={|v| shown = v} onrange={|v| shown = v}}<p>{r.name}</p>{/each}</div>", .title = "EACH", .text = "A second `onrange=`", .at = "onrange={|v| shown = v}}" },
+        .{ .sc = &schemam.macos, .body = "<vstack><list><text>t</text>{#each rows as r (r.id) lazy}<row><text>{r.name}</text></row>{/each}</list></vstack>", .title = "LAZY PLACE", .text = "A lazy each is the only child of its parent element", .at = "<text>t" },
+        .{ .sc = &schemam.macos, .body = "<vstack>{#each rows as r (r.id) lazy}<row><text>{r.name}</text></row>{/each}</vstack>", .title = "LAZY PLACE", .text = "On macos a lazy each is the only child of a `<list>`, not in `<vstack>`.", .at = "{#each" },
+        .{ .sc = &schemam.dvui, .body = "<window>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</window>", .title = "LAZY PLACE", .text = "On dvui a lazy each is in a `<scroll>`, `<column>` or `<row>`, not in `<window>`.", .at = "{#each" },
+        .{ .sc = &schemam.dvui, .body = "<window><scroll><column><label>x</label></column><column>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</column></scroll></window>", .title = "LAZY PLACE", .text = "needs that `<column>` to be the only child of a `<scroll>`", .at = "{#each" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const sc: *const Schema = c.sc orelse &schemam.html;
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d));
+        const it = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, it.title) or std.mem.indexOf(u8, it.body, c.text) == null) {
+            std.debug.print("{s}: want {s} with {s}, got {s}: {s}\n", .{ c.body, c.title, c.text, it.title, it.body });
+            return error.TestUnexpectedResult;
+        }
+        const at = std.mem.indexOf(u8, src, c.at).?;
+        try std.testing.expectEqual(@as(u32, @intCast(at)), it.pos);
+    }
+    // Accepted: a dvui each in a scroll, in a lone column of a scroll, and a macOS each in a list.
+    const ok = [_]struct { sc: *const Schema, body: []const u8 }{
+        .{ .sc = &schemam.dvui, .body = "<window><scroll><label>top</label>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</scroll></window>" },
+        .{ .sc = &schemam.dvui, .body = "<window><scroll><column>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</column></scroll></window>" },
+        .{ .sc = &schemam.macos, .body = "<vstack><list>{#each rows as r (r.id) lazy onrange={|v| shown = v}}<row><text>{r.name}</text></row>{/each}</list></vstack>" },
+    };
+    for (ok) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        _ = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.sc }, &d);
     }
 }

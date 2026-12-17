@@ -40,6 +40,13 @@
         .types = .{"Lift.Window"},
         .doc = "a windowed list: on DVUI a keyed each that the host culls; the window field is not written",
     },
+    // The lazy list: the host walks the rows in view of the scroll area and sizes the rest from the
+    // mean row height. The each is in a `scroll`, or in a `column` or `row` that is its only child.
+    .lazy = .{
+        .parents = .{ "scroll", "column", "row" },
+        .within = "scroll",
+        .doc = "a lazy list: mounts only the rows in view of its scroll area, the host owns the window; `onrange` gets the rows in view",
+    },
     // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
     // boink error at its place, not a check line of the host at run time.
     .closed = true,

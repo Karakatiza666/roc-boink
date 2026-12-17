@@ -1,0 +1,7 @@
+── ● EACH WRITE ── Bad.boink:8:41
+
+8 | 	{#each rows.iter() as r (r.id) select={picked} lazy}
+    	                                       ^
+
+`select=` on `{#each rows.iter()}`, a value with `iter` that is not a List field: its items are read-only, and the selection helpers write through the item. Keep the selected key in a field and test it: `onclick={|_| picked = r.id}` and `class:selected={picked == r.id}`.
+

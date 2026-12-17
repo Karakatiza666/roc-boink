@@ -1,0 +1,13 @@
+<script lang="roc">
+Line : { id : U64, name : Str }
+
+Model : { lines : List(Line) }
+</script>
+
+<!-- The parity case: the render of the template equals the render of `Lift.each_lazy` with
+     the same item, on the same model (app.roc). -->
+<div class="box" id="box">
+	{#each lines as line (line.id) lazy={{ initial: 7 }}}
+		<p id={line.name}>{line.name}</p>
+	{/each}
+</div>

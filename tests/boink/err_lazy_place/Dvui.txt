@@ -1,0 +1,7 @@
+── ● LAZY PLACE ── Dvui.boink:8:2
+
+8 | 	{#each rows as row (row.id) lazy}
+    	^
+
+On dvui a lazy each is in a `<scroll>`, `<column>` or `<row>`, not in `<window>`.
+

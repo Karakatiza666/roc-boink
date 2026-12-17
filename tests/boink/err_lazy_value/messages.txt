@@ -1,0 +1,7 @@
+── ● LAZY OPTION ── Bad.boink:8:48
+
+8 | 	{#each rows as row (row.id) lazy={{ overscan: n }}}
+    	                                              ^
+
+`overscan` of `lazy={{...}}` is a whole number: `overscan: 4`.
+

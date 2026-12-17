@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), shown : Lazy.Shown }
+</script>
+
+<div>
+	{#each rows as row (row.id) onrange={|r| shown = r}}
+		<p>{row.name}</p>
+	{/each}
+</div>

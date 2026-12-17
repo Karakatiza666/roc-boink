@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : U64, name : Str, n : I64 }
+
+Model : { rows : List(Row), lo : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: (0.U64..<100).iter().map(|i| { id: i, name: "r${i.to_str()}", n: (i % 4).to_i64_wrap() }).collect(), lo: 0 }
+</script>
+
+<main>
+	<div class="box" id="list">
+		{#each rows.keep_if(|r| r.n >= lo) as row (row.id) lazy={{ initial: 10 }}}
+			<p id={row.name} class="row" onclick={|_| row.n = row.n + 1}>{row.name} {row.n}<button class="drop" onclick={|_| drop(row)}>x</button></p>
+		{:else}
+			<p class="none">No rows</p>
+		{/each}
+	</div>
+	<button class="lo" onclick={|_| lo = lo + 1}>more</button>
+</main>

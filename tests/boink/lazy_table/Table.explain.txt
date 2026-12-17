@@ -1,0 +1,5 @@
+Table.boink:10:4  hole  {#each} lazy header  reads rows
+Table.boink:10:4  keys  {#each rows as row (row.id) lazy}  reads rows
+Table.boink:10:32  lazy  initial 50, overscan 4, stripe 2  reads nothing
+Table.boink:11:13  hole  id  reads rows.name
+Table.boink:11:28  hole  id  reads rows.name

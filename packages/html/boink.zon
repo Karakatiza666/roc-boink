@@ -769,4 +769,10 @@
         .types = .{ "Lift.Window", "Html.ListWindow" },
         .doc = "a windowed list: mounts only the rows in view of its scroll box (Html.list_window(row_px, height_px))",
     },
+    // The lazy list (`{#each xs as x (x.id) lazy}`): the host measures the rows, sizes its own
+    // spacers and mounts the rows in view (op LAZY). No place rule: the scroll box is the nearest
+    // ancestor that scrolls, or the document.
+    .lazy = .{
+        .doc = "a lazy list: mounts only the rows in view of its scroll box (or of the page), the host owns the window; `onrange` gets the rows in view",
+    },
 }
