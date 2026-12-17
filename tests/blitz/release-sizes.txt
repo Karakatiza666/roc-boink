@@ -29,6 +29,11 @@
 # with: counter 20259208 -> 20259208 (+0), todos 21992120 -> 21996216 (+4096), todomvc_tpl 21955256 ->
 # 21959352 (+4096). The limits are the measured sizes with ST10; master itself was over the old limits
 # (counter +8192, todos +12288, todomvc_tpl +16384 against them).
-counter 20259208
-todos 21996216
-todomvc_tpl 21959352
+# RT14 (the delayed await: the engine's delay timer and its tasks.rs timer list, in every Blitz
+# executable, as a host feature is not dropped per app), one build session, master 7bbce96f without
+# and with: counter 20259208 -> 20267400 (+8192), todos 21996216 -> 22008632 (+12416), todomvc_tpl
+# 21959352 -> 21971768 (+12416); libhost.a stripped 51780354 -> 51812914 (+32560). The limits are
+# the measured sizes with RT14, no headroom.
+counter 20267400
+todos 22008632
+todomvc_tpl 21971768
