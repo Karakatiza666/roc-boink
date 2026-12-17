@@ -17024,8 +17024,7 @@ test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and
     const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), shown : Lazy.Shown }\n</script>\n";
     const Case = struct { sc: ?*const Schema = null, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
-        // A schema with no `lazy` entry (the plain test schema, blitz, the mobile targets).
-        .{ .sc = &schemam.blitz, .body = "<div>{#each rows as r (r.id) lazy}<p>{r.name}</p>{/each}</div>", .title = "LAZY TARGET", .text = "The blitz schema has no lazy list: `lazy` needs a frontend whose host mounts only the rows in view", .at = "lazy}" },
+        // A schema with no `lazy` entry (the mobile targets).
         .{ .sc = &schemam.android, .body = "<column><list>{#each rows as r (r.id) lazy}<text>{r.name}</text>{/each}</list></column>", .title = "LAZY TARGET", .text = "The android schema has no lazy list", .at = "lazy}" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, speed: 2 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`lazy={{...}}` has no option `speed`: the options are `initial`, `overscan` and `stripe`.", .at = "speed" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, initial: 6 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`initial` is there two times in `lazy={{...}}`.", .at = "initial: 6" },
@@ -17052,8 +17051,9 @@ test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and
         const at = std.mem.indexOf(u8, src, c.at).?;
         try std.testing.expectEqual(@as(u32, @intCast(at)), it.pos);
     }
-    // Accepted: a dvui each in a scroll, in a lone column of a scroll, and a macOS each in a list.
+    // Accepted: a dvui each in a scroll, in a lone column of a scroll, a macOS each in a list, and a Blitz each in a block.
     const ok = [_]struct { sc: *const Schema, body: []const u8 }{
+        .{ .sc = &schemam.blitz, .body = "<div>{#each rows as r (r.id) lazy}<p>{r.name}</p>{/each}</div>" },
         .{ .sc = &schemam.dvui, .body = "<window><scroll><label>top</label>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</scroll></window>" },
         .{ .sc = &schemam.dvui, .body = "<window><scroll><column>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</column></scroll></window>" },
         .{ .sc = &schemam.macos, .body = "<vstack><list>{#each rows as r (r.id) lazy onrange={|v| shown = v}}<row><text>{r.name}</text></row>{/each}</list></vstack>" },
