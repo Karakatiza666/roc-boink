@@ -55,7 +55,6 @@ pub const Each = struct {
     open: u32, // offset of `{#each`
     tag_end: u32, // offset after the closing `}` of the block tag
     select: ?Expr, // `select={path}`: the field that holds the selected key
-    window: ?Expr = null, // `window={path}`: the field that holds the window (a windowed list)
     /// `lazy` or `lazy={{ initial: 100 }}` (WN2): the each mounts only the rows in view.
     lazy: ?LazyOpt = null,
     /// `onrange={|r| ...}` (WN2): the handler of the rows in view of a lazy each, as an `on` attribute
@@ -600,9 +599,8 @@ pub const Parser = struct {
                 k = close + 1;
             }
             // The options after the key, in any order, each at most once: `select={path}`,
-            // `lazy`, `lazy={{{{...}}}}`, `onrange={handler}`, `window={path}`.
+            // `lazy`, `lazy={{{{...}}}}`, `onrange={handler}`.
             var select: ?Expr = null;
-            var window: ?Expr = null;
             var lazy: ?LazyOpt = null;
             var onrange: ?Attr = null;
             while (k < whole.toks.len and whole.toks[k].kind == .lower) {
@@ -647,18 +645,17 @@ pub const Parser = struct {
                     k = close + 1;
                     continue;
                 }
-                const slot: *?Expr = if (std.mem.eql(u8, name, "select")) &select else if (std.mem.eql(u8, name, "window")) &window else break;
+                if (std.mem.eql(u8, name, "window")) return ps.fail(whole.toks[k].start, "WINDOW GONE", "`window=` is gone: a lazy list replaces the windowed list. Write `{{#each list as item (key) lazy}}`: the host owns the window, `lazy={{{{ initial: 100 }}}}` tunes it and `onrange={{|r| ...}}` gets the rows in view (docs/TEMPLATES_DESIGN.md 5.13).", .{});
+                if (!std.mem.eql(u8, name, "select")) break;
+                const slot: *?Expr = &select;
                 if (k + 2 >= whole.toks.len or whole.toks[k + 2].kind != .lbrace) return ps.fail(whole.toks[k].start, "EACH", "`{s}=` takes the field in braces: `{s}={{field}}`.", .{ name, name });
                 if (slot.* != null) return ps.fail(whole.toks[k].start, "EACH", "A second `{s}=`: each option of `{{#each}}` is there at most once.", .{name});
                 const close = lex.matching(whole.toks, k + 2) orelse return ps.fail(whole.toks[k].start, "EACH", "Unclosed `{s}={{...}}`.", .{name});
-                if (close == k + 3) {
-                    if (slot == &window) return ps.fail(whole.toks[k].start, "EACH", "`window={{}}` needs the field that holds the window: `window={{win}}`.", .{});
-                    return ps.fail(whole.toks[k].start, "EACH", "`select={{}}` needs the field that holds the selected key.", .{});
-                }
+                if (close == k + 3) return ps.fail(whole.toks[k].start, "EACH", "`select={{}}` needs the field that holds the selected key.", .{});
                 slot.* = .{ .span = trimSpan(ps.src, whole.toks[k + 2].end, whole.toks[close].start), .toks = whole.toks[k + 3 .. close] };
                 k = close + 1;
             }
-            if (k < whole.toks.len) return ps.fail(whole.toks[k].start, "EACH", "Unexpected text: `{{#each list as item (key)}}`, optionally `select={{field}}`, `lazy`, `lazy={{{{ initial: 100 }}}}`, `onrange={{|r| ...}}` and `window={{field}}` after the key.", .{});
+            if (k < whole.toks.len) return ps.fail(whole.toks[k].start, "EACH", "Unexpected text: `{{#each list as item (key)}}`, optionally `select={{field}}`, `lazy`, `lazy={{{{ initial: 100 }}}}` and `onrange={{|r| ...}}` after the key.", .{});
             ps.p = tag_end + 1;
             const body = try ps.nodesUntil(.block);
             var else_: ?[]Node = null;
@@ -669,7 +666,7 @@ pub const Parser = struct {
                 else_ = try ps.nodesUntil(.block);
             }
             try ps.closeBlock("each", open);
-            return .{ .each = .{ .src = src_e, .item = item, .pat = pat, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1, .select = select, .window = window, .lazy = lazy, .onrange = onrange } };
+            return .{ .each = .{ .src = src_e, .item = item, .pat = pat, .index = index, .key = key, .body = body, .else_ = else_, .open = @intCast(open), .tag_end = tag_end + 1, .select = select, .lazy = lazy, .onrange = onrange } };
         } else if (std.mem.eql(u8, w, "key")) {
             var e = try ps.hole(ps.p);
             // `{#key e as k}`: `k` is the value of `e`, constant in the block.

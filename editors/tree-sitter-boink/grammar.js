@@ -11,7 +11,7 @@
  *   {#if c} {:else if c2} {:else} {/if}
  *   {#each todos as todo, i (todo.id) select={sel}} {:else} {/each}
  *   {#each users as (id, u), i (id)} (a tuple or record pattern after `as`)
- *   {#each rows as row (row.id) window={win}} (options in any order; that each is there
+ *   {#each rows as row (row.id) select={sel}}  (options in any order; that each is there
  *                                              at most once is boink's check, EACH)
  *   {#each rows as row (row.id) lazy onrange={|r| shown = r}}   {#each rows as r (r.id) lazy={{ initial: 100 }}}
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
@@ -143,9 +143,9 @@ module.exports = grammar({
       field('item', choice($._binder, $.each_pattern)),
       optional(seq(',', field('index', $._binder))),
       optional(seq('(', field('key', $.expression), ')')),
-      // The options after the key, in any order. A second `select=`, `lazy` or `window=` is
+      // The options after the key, in any order. A second `select=`, `lazy` or `onrange=` is
       // boink's error (EACH), not a syntax error, so it parses here.
-      repeat(choice($._each_select, $._each_window, $._each_lazy, $._each_onrange)),
+      repeat(choice($._each_select, $._each_lazy, $._each_onrange)),
       '}',
     ),
     // IT1: a tuple or record pattern after `as` (`(id, u)`, `{ name, age }`), a Roc token
@@ -155,7 +155,6 @@ module.exports = grammar({
       seq('{', repeat($._roc_item), '}'),
     ),
     _each_select: $ => seq('select', '=', '{', field('select', $.expression), '}'),
-    _each_window: $ => seq('window', '=', '{', field('window', $.expression), '}'),
     // WN2: `lazy` (the bare word), `lazy={{ initial: 100 }}` (its options are one record, a Roc
     // brace group), and `onrange={|r| shown = r}` (a handler: its text is a Roc expression).
     _each_lazy: $ => seq('lazy', optional(seq('=', '{', field('lazy', $.expression), '}'))),
@@ -237,7 +236,7 @@ module.exports = grammar({
     _word: $ => NAME,
     // `.at`, `.as!`, `.then`: a field or method name with its dot is one token, so a
     // name that is also a template keyword (`at`, `as`, `then`, `key`, `select`,
-    // `window`, `lazy`, `onrange`, `if`) does not end the expression: `ctx.at(hits).run!(go!)` is one
+    // `lazy`, `onrange`, `if`) does not end the expression: `ctx.at(hits).run!(go!)` is one
     // expression. Only a keyword with no dot before it (`{@render M.view at p}`) does.
     _field: $ => token(seq('.', NAME)),
     _upper: $ => /[A-Z][A-Za-z0-9_]*/,

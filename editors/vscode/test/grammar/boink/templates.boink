@@ -76,7 +76,7 @@
 {/if}
 # ^^ keyword.control.boink
 #   ^ punctuation.definition.block.boink
-{#each rows as row (row.id) window={win}}
+{#each rows as row (row.id) select={sel}}
 # ^^^^ keyword.control.boink
 #      ^^^^ variable.other.readwrite.roc
 #           ^^ keyword.control.boink

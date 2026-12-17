@@ -650,15 +650,6 @@ def check_hover(srv):
     text = srv.open(items)
     expect_hover("hover: a slot's name in its render", srv.at("textDocument/hover", items, *pos_of(text, "{@render ro")), ["`row`: a slot of this component: a `{#snippet row(...)}` at a use, with 1 parameter(s)"])
     srv.close(items)
-    # A windowed each (LW3): `window=` gives the schema's doc; the path, its type and the
-    # window rows of `boink explain` (the scroll and pin handlers write only the path).
-    rows = os.path.join(ROOT, "tests/boink/window/Rows.boink")
-    text = srv.open(rows)
-    W = lambda needle: srv.at("textDocument/hover", rows, *pos_of(text, needle))
-    expect_hover("hover: `window=` of a windowed each", W("(row.id) wind"), ["**`window=`** a windowed list", "`Lift.Window` or `Html.ListWindow`"])
-    expect_hover("hover: the window path and its handlers", W("window={wi"), ["win : Html.ListWindow", "**handler** `scroll, window` writes `win`", "**handler** `focusout, window unpin` writes `win`", "**window** `win: scroll box <div>, spacer <div>` reads `win`"])
-    expect_hover("hover: the window parts of an each", W("{#each ro"), ["**keys of** `window keys` reads `win`, `rows`", "**hole** `window top` reads `win`, `rows`", "**hole** `window gap` reads `win`"])
-    srv.close(rows)
     # A lazy each (WN2): `lazy` gives the schema's doc, `onrange=` its handler; the options of
     # `lazy={{...}}` complete; the lazy row and the range handler of `boink explain`.
     lazy_rows = os.path.join(ROOT, "tests/boink/lazy/Rows.boink")

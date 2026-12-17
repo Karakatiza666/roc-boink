@@ -462,7 +462,7 @@
       "patterns": [
         {
           "name": "meta.each-option.boink",
-          "begin": "(?<![\\w$.])(select|window|lazy|onrange)\\s*(=)\\s*(\\{)",
+          "begin": "(?<![\\w$.])(select|lazy|onrange)\\s*(=)\\s*(\\{)",
           "end": "\\}",
           "beginCaptures": {
             "1": {

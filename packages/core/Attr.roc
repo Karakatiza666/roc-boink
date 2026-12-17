@@ -22,10 +22,7 @@ Attr(s) := [
 	## skips the kept items that are not around the handler (4.6); 8, drop self:
 	## a `remove_if` in a stored list, which removes its own item or nothing
 	## (`Ctx.Zoom.drop_self`; the op has it as `n` 1, docs/BOINK_WRITES.md 3.3);
-	## 16, window move: the scroll and pin handlers of a windowed each, which write
-	## the window only, so the rows they mount or unmount play no animation (the op
-	## has it as `n` 2, docs/ANIMATION_DESIGN.md 4.7); 32 `|prevent` and 64 `|stop` (JF4, `n`
-	## 4 and 8); 128 `|capture`, 256 samples (the handler reads `e.samples`) and 512 `|lock` of
+	## 16 is unused; 32 `|prevent` and 64 `|stop` (JF4, `n` 4 and 8); 128 `|capture`, 256 samples (the handler reads `e.samples`) and 512 `|lock` of
 	## a pointer handler (`Html.on_pointer_down`; `n` 16, 32 and 64).
 	## Event names are a contract between a frontend and its platform.
 	## The function is `Pure(Out.Fn(s))`, or `With(Ctx.Act(s))` for a handler

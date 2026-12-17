@@ -716,8 +716,6 @@ mount_marked = |view, ix, model, env, path, st|
 	match view {
 		Each(keys, item) => mount_each(keys, item, ix, [], NoSel, model, env, path, st)
 		EachBy(1, keys, _, item) => mount_each(keys, item, ix, [], AllItems, model, env, path, st)
-		# Kind 2 (the rows of a windowed each): a plain each; the edges hole only drives animation.
-		EachBy(2, keys, _, item) => mount_each(keys, item, ix, [], NoSel, model, env, path, st)
 		# Kind 3: a lazy each; its part is the carrier of its options, range handler and item.
 		EachBy(3, keys, head, El(o, _, parts)) => {
 			n = Lazy.numbers(o)

@@ -43,8 +43,8 @@ const SPACER_CSS: &str = "flex: none; margin: 0; padding: 0; border: 0; overflow
 
 /// Whether `n` is a spacer or a filler of a lazy each.
 pub fn is_spacer(n: &Node) -> bool {
-    // The host's own nodes carry `data-boink-lazy`: a windowed each (`Html.each_window`) has app
-    // nodes of the same class, which are part of the render law.
+    // The host's own nodes carry `data-boink-lazy`: an app's own node of the same class is part
+    // of the render law.
     n.attr(local_name!("class")) == Some(SPACER) && n.attr(LocalName::from("data-boink-lazy")).is_some()
 }
 

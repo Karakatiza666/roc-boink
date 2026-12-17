@@ -82,12 +82,12 @@ final class Probe {
     /// which a spec run turns on and a release run never does).
     var engine = 0.0, apply = 0.0, layout = 0.0, check = 0.0
     var counts: [UInt32: Int] = [:]
-    /// The elements the step's CLONE records made (a `list-gap` makes no view).
+    /// The elements the step's CLONE records made.
     var made: [Node] = []
     var calls: UInt32 = 0
 
     func count(_ code: UInt32) { counts[code, default: 0] += 1 }
-    func add(_ n: Node) { if n.name != nil, n.name != Host.listGapName { made.append(n) } }
+    func add(_ n: Node) { if n.name != nil { made.append(n) } }
     /// An engine entry ran: its hole calls.
     func ran() {
         calls += boink_engine_test_calls()

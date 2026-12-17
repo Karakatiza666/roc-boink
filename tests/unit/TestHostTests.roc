@@ -345,17 +345,6 @@ expect {
 	h.model().rows == [{ id: "a", n: 0 }, { id: "b", n: 1 }] and h.lawful()
 }
 
-# A windowed each (the rows each of kind 2 under the window mark) refreshes after an
-# insert at the top of its full window: the new row comes in, the last row goes (MC4b).
-expect {
-	rows = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
-	win = Lens.new(|m| m.win, |m, f| { ..m, win: f(m.win) })
-	add = Html.el("button", [Html.on_click(|m| { ..m, rows: ["x"].concat(m.rows) })], [])
-	view = Html.el("div", [], [add, Html.each_window([Html.attr("id", "box")], rows, |r| r, win, Html.el("p", [], [Html.text_of(|r| r)]))])
-	h = TestHost.start(view, { rows: ["a", "b", "c", "d", "e"], win: { ..Html.list_window(10, 20), overscan: 0 } }).fire_on("button", 0, "click", "")
-	h.count("#box p") == 3 and h.html().contains("<p>x</p><p>a</p><p>b</p>") and !h.html().contains("<p>c</p>") and h.lawful()
-}
-
 # View.persist (ST8): at mount one task node "persist 0" (the change number) and the `storage` subscription of the
 # key (area 0, a tab, the name); it shows nothing; a changed value is a new number (the
 # host starts the node again), the same value is not; a write that touches nothing else keeps it.

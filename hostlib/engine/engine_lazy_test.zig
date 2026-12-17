@@ -1,5 +1,4 @@
-//! Tests of the lazy slot of the shared engine (WN1, .tmp/design/v005/wn.md 3.2; the port of
-//! engine_window_test.zig). A lazy each (op LAZY) mounts the rows at places `[start, end)` of
+//! Tests of the lazy slot of the shared engine (WN1, .tmp/design/v005/wn.md 3.2). A lazy each (op LAZY) mounts the rows at places `[start, end)` of
 //! its list and the pinned row. The host moves the places (`lazyRange`: a window move, so the
 //! rows it mounts or unmounts play no intro, outro or FLIP, MC4), pins the row with the focus
 //! (`lazyPin`) and finds a key (`lazyFind`); after each refresh it gets one LAZY record. A

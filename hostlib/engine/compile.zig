@@ -41,8 +41,6 @@ pub const TEXT_OF: u8 = 3;
 pub const EACH: u8 = 4;
 pub const SHOW: u8 = 5;
 pub const SWITCH: u8 = 6;
-/// The `n` of a SWITCH that is the place switch of a windowed each (`Slot.wrap`, EI1).
-pub const WRAP_N: u32 = 3;
 pub const KEYED: u8 = 7;
 pub const SUB: u8 = 8;
 pub const EACH_SEL: u8 = 9;
@@ -160,13 +158,6 @@ pub const IX_OUTER: u8 = 2;
 /// `Slot.ix_bit` of an index path that reads all.
 pub const IX_ALL: u8 = 0xFF;
 
-/// `Slot.window` (docs/ANIMATION_DESIGN.md 4.7, MC4b): a window mark, a label scope before
-/// the rows each of a windowed list whose token 0 is `~`. Like the index mark, it has no
-/// scope of its own. The each after it is windowed: its `text` gives the edge keys, the
-/// keys of the rows just above and just below the window (`Lift.window_edges`), which the
-/// engine calls only while the rows can animate. No path starts with `~`.
-pub const WINDOW_MARK: u8 = '~';
-
 // Handler modes (docs/BOINK_SIGNALS.md, 4.6). UP: the origin is
 // the scope of the list around the item. QUIET, only with UP (`on_select`, the
 // select mode): the write is the selection and changes no list an `each` shows, so
@@ -179,11 +170,6 @@ const NONE_AT: usize = std.math.maxInt(usize) - 1;
 pub const MODE_UP: u8 = 1;
 pub const MODE_QUIET: u8 = 2;
 pub const MODE_SHAPE: u8 = 4;
-/// The `n` bit of a handler op (ON to ON + 7) of a window move: the Roc mode bit 16 (the
-/// op's `n` is the mode over 8; bit 1 of `n` is drop self). The scroll and pin handlers
-/// of a windowed each (`Lift.each_window`, boink's `window=`) have it: they write the
-/// window only, so the rows they mount or unmount play no animation (docs/ANIMATION_DESIGN.md 4.7).
-pub const WINDOW_N: u32 = 2;
 /// The `n` bits of a handler op with a modifier (JF4): `|prevent` (Roc mode bit 32) and
 /// `|stop` (mode bit 64). The engine ORs them over the acts of one event (`Handler`).
 pub const PREVENT_N: u32 = 4;
@@ -598,9 +584,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// more lists: a report does not name its list, so they reconcile in full (ED1).
         /// `arms`: its arm tables, a record of `WIDS` (`armTables`), or 0: it does not
         /// narrow (docs/BOINK_RUN_WRITES.md 3.3, V1).
-        /// `window`: every act of the event is a window move (`n` 2 on its op, mode bit 16):
-        /// it writes the window of a windowed each only, so its refresh plays no intro,
-        /// outro or FLIP (docs/ANIMATION_DESIGN.md 4.7).
         /// `prevent`, `stop` (JF4): one act of the event has `|prevent` (`n` 4) or `|stop`
         /// (`n` 8): the host cancels the event's default action (preventDefault), or runs no
         /// handler on an ancestor after this one (stopPropagation). A host ORs them over the
@@ -617,7 +600,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             drop_self: bool = false,
             edits: Deps = if (use_sets) 0 else {},
             arms: u32 = 0,
-            window: bool = false,
             prevent: bool = false,
             stop: bool = false,
             /// EV1: `|capture`, a samples reader, `|lock` of one act of the event (ORed as `prevent`);
@@ -658,16 +640,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// there (a write set).
         /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1 or 2):
         /// one template for every key, remounted when the key changes.
-        /// `wrap`: the place switch of a windowed each (op 6 with `n` 3, `Lift.each_window`):
-        /// a wrapper that the library adds, not a block for transitions (EI1,
-        /// docs/ANIMATION_DESIGN.md 4.7). A row's local intro and outro play when its item mounts or goes.
         /// `stored`: the each shows a stored list index for index (a stored mark before its
         /// op, W5): an edit report of a handler that names its list applies to it.
         /// The `deps` of an `each_with` (op 9, `n` 1) on a host with sets: what its items
         /// watch, when the each is directly under a pair scope (`rows|shared`, its second
         /// side) or its op's `b` states the set (boink: the outer fields the items read); else
         /// all. A write that overlaps them refreshes every item, an item write too (W4, C2).
-        /// `window`: a window mark is before the each (`WINDOW_MARK`); its `text` gives the edge keys.
         /// `ix`: the IX_SELF and IX_OUTER bits of the index mark before the each (0: none);
         /// `ix_bit` the number of the read bit of its index path (with IX_SELF and sets;
         /// IX_ALL for `/` or for paths of more than one bit; `ixDeps` gives the read bits).
@@ -691,8 +669,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             keys_deps: Deps = all_deps,
             stored: bool = false,
             fold: bool = false,
-            window: bool = false,
-            wrap: bool = false,
             ix: u8 = 0,
             ix_bit: u8 = IX_ALL,
             ctx: Ctx = no_ctx,
@@ -862,8 +838,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// each takes (`Slot.ix`, `Slot.ix_bit`) before its items compile.
         ix_next: u8 = 0,
         ix_next_deps: Deps = if (use_sets) 0 else {},
-        /// A window mark before the next each (MC4b), which that each takes.
-        win_next: bool = false,
         /// The frames of the write bases with an id around the current op (JF7), innermost
         /// first, each `1 id 0 scope 0 base`: the text the label context carries.
         uses: []const u8 = "",
@@ -1683,12 +1657,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 if (c.pair_at == i) c.pair_at = p.*;
                 return c.node(b, w, p);
             }
-            // A window mark (MC4b): token 0 is `~`. The each after it takes it.
-            if (o.code == KEYED and o.n <= LABEL_SCOPE and labels.len == 1 and labels[0] == WINDOW_MARK) {
-                c.win_next = true;
-                if (c.pair_at == i) c.pair_at = p.*;
-                return c.node(b, w, p);
-            }
             if (o.code == KEYED) {
                 // Without sets a label scope is only its child: nothing to keep.
                 if (!use_sets and (o.n == LABEL_SCOPE or marked or based or slotted or o.n == LABEL_TABLE)) return c.node(b, w, p);
@@ -1879,8 +1847,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const fields = if (stored) c.stored_fields else no_ctx;
                     // The index mark before it, read before the items too: an inner each has its own.
                     const ix = c.takeIndex();
-                    const window = c.win_next and (kind == SLOT_EACH or kind == SLOT_EACH_DEPS);
-                    c.win_next = false;
                     // A lazy each's carrier: its options, then its range handler (`n` 2), a
                     // subscription of this template, then its item.
                     var key = &o.a;
@@ -1916,12 +1882,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .branch = if (o.code == AWAIT) o.act else o.branch,
                         .diff = o.branch,
                         .once = o.code == SWITCH and (own == 1 or own == 2),
-                        .wrap = o.code == SWITCH and own == WRAP_N,
                         .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and own & 1 == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,
                         .fields = fields,
-                        .window = window,
                         .ix = ix.bits,
                         .ix_bit = ix.bit,
                         // The child of a switch, await or derive compiles on its own: it keeps
@@ -2075,7 +2039,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     }
                     var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
                     var drop_self = true;
-                    var window = true;
                     // The write set of the event: the paths of all its acts, one set.
                     var ws: u64 = 0;
                     for (k..attrs.end) |j| {
@@ -2093,7 +2056,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         if (use_sets) ws |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
                         const m = modeOf(c.ops[j].code);
                         drop_self = drop_self and c.ops[j].n & 1 != 0;
-                        window = window and c.ops[j].n & WINDOW_N != 0;
                         h.prevent = h.prevent or c.ops[j].n & PREVENT_N != 0;
                         h.stop = h.stop or c.ops[j].n & STOP_N != 0;
                         if (opts.pointer) {
@@ -2122,7 +2084,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (one_origin) h.mode |= all & (MODE_QUIET | MODE_SHAPE);
                     h.mode = selectMode(h.mode);
                     h.drop_self = drop_self;
-                    h.window = window;
                     try b.handlers.append(gpa, h);
                 }
             }

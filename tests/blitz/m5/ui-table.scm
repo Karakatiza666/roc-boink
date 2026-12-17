@@ -9,10 +9,10 @@
     (size 640 720)
     ; Milestone M5, packages/ui: `Ui.table` (examples/widgets, 1,000 people): sortable headers
     ; (`aria-sort`, again for descending), a resizable column (drag its separator, or its keys),
-    ; and a culled body (`Html.each_window`; zebra rows keep their stripe while it scrolls).
+    ; and a lazy body (`Html.each_lazy`; zebra rows keep their stripe while it scrolls).
     (expect-attr (css "#people") "role" "table")
     (expect-attr (css "#people") "aria-rowcount" "1001")
-    (expect-count (css "#people-body [role=row]") 11)
+    (expect-count (css "#people-body [role=row]") 12)
     (expect-text (css "#people-body .ui-tr:nth-child(3)") "Ada 020Oslo")
     (expect-attr (css "#people [role=columnheader]" :nth 0) "aria-sort" "none")
     (click (css "#people-sort-1"))
@@ -34,9 +34,9 @@
     (expect-attr (css "#people-resize-0") "aria-valuenow" "125")
     (only blitz (drag (css "#people-resize-1") 0.5 0.5 -10 0.5))
     (expect-attr (css "#people-resize-1") "aria-valuenow" "40")
-    ; The body scrolls and culls (7 rows: the window starts at row 3, the second child after the
-    ; top spacer, which counts as one element); stripes follow the row's index in the list: rows
-    ; 3, 5 (children 2, 4) striped, row 4 (child 3) not; then the window starts at row 4.
+    ; The body scrolls and the lazy each mounts the rows in view (the range, 4 rows of overscan).
+    ; Stripes follow the row's index in the list (`stripe`), not its place among the children:
+    ; rows 3 and 5 striped, row 4 not; then the range starts at row 4.
     (wheel (css "#people-body") 196)
     (expect-text (css "#people-body .ui-tr:nth-child(2)") "Ada 12060Oslo")
     (expect-css (css "#people-body .ui-tr:nth-child(2)") background-color "rgb(242, 242, 244)")

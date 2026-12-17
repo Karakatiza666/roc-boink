@@ -26,22 +26,13 @@ import BoinkEngine
 /// for the rows in sight and `overscan` rows past each edge (`boink_engine_lazy_range`), gives
 /// it the row that holds the first responder (`boink_engine_lazy_pin`), keeps the first row in
 /// sight where it is when rows come in above it (scroll anchoring), and tells the app's
-/// range handler the rows in sight.
-///
-/// A windowed list (`Mac.each_window`, C3) has `list-gap` children among its rows: a
-/// `list-gap` with `rows` = n stands for n table rows that are not mounted (it has no
-/// view). The table's rows are the sum along the children: a gap adds its `rows`, a `row`
-/// is the next index; so `numberOfRows` is the length of the whole list, and a row
-/// outside the mounted ones is a placeholder until the engine mounts it. The list sends
-/// `scroll` with "FIRST COUNT", the first row in sight and the rows in sight, once the
-/// run loop is idle after the visible rows or the row count changed (A5). Each row sends
-/// `focusin` and `focusout`, so the engine keeps the focused row mounted (the `pin` of
-/// the schema's `window`).
+/// range handler the rows in sight. It asks once the run loop is idle after the visible
+/// rows or the row count changed (A5).
 final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     static let bulkLimit = 64
     let table = NSTableView()
     unowned let host: Host
-    /// The rows the list holds: every row, or a windowed list's window.
+    /// The rows the list holds: every row, or a lazy list's mounted rows.
     private(set) var rows: [Node] = []
     private var cells: [ObjectIdentifier: (row: Node, cell: NSTableCellView)] = [:]
 
@@ -84,9 +75,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// not reported as the user's.
     private var quiet = false
 
-    // A windowed list (it has a `list-gap` child): its table rows, in runs.
+    // A lazy list: its table rows, in runs.
     private(set) var windowed = false
-    /// A run of table rows: one mounted `row`, or the rows of a `list-gap`.
+    /// A run of table rows: one mounted `row`, or the places that are not mounted.
     private struct Run {
         let first: Int
         let count: Int
@@ -100,7 +91,6 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// The list element, which hears the `scroll` event.
     private weak var owner: Node?
     /// The report last sent, so the same one is not sent again.
-    private var asked: (first: Int, count: Int, total: Int)?
     private var reportQueued = false
     /// A row the user selected outside the mounted ones: selected for the
     /// engine once the window holds it.
@@ -155,7 +145,8 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         return rows.firstIndex(where: { $0 === n })
     }
 
-    /// The table rows along `owner`'s children: a `list-gap` is its `rows`, a `row` is one.
+    /// The table rows along `owner`'s children: a `row` is one; a lazy list's places that are not
+    /// mounted are runs of their own (`walkLazyRuns`).
     private func walkRuns(_ owner: Node) {
         let before = runs
         runs = []
@@ -165,16 +156,8 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
         var at = 0
         for child in owner.children where child.name != nil {
-            if child.name == Host.listGapName {
-                let n = Int(child.attrs["rows"] ?? "") ?? 0
-                if n > 0 {
-                    runs.append(Run(first: at, count: n, node: nil))
-                    at += n
-                }
-            } else {
-                runs.append(Run(first: at, count: 1, node: child))
-                at += 1
-            }
+            runs.append(Run(first: at, count: 1, node: child))
+            at += 1
         }
         total = at
     }
@@ -234,19 +217,13 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
     }
 
-    /// Send the engine the first row in sight and the rows in sight ("FIRST COUNT"),
-    /// unless it has them (A5); true when it sent them.
+    /// Send the engine the rows in sight, unless it has them (A5); true when it sent them.
     @discardableResult
     func report() -> Bool {
         guard windowed, let owner, total > 0, !halted else { return false }
         let visible = table.rows(in: table.visibleRect)
         guard visible.length > 0 else { return false }
-        if owner.lazyEach != nil { return reportLazy(owner, visible) }
-        let want = (first: visible.location, count: visible.length, total: total)
-        if let asked, asked == want { return false }
-        asked = want
-        host.dispatch("scroll", at: owner, text: "\(want.first) \(want.count)")
-        return true
+        return reportLazy(owner, visible)
     }
 
     /// A lazy list's report: the engine mounts the rows in sight and `overscan` rows past each edge,
@@ -362,7 +339,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func inserted(_ n: Node, in parent: Node) {
-        if n.name == Host.listGapName || parent.lazyEach != nil {
+        if parent.lazyEach != nil {
             windowed = true
             owner = parent
         }
@@ -449,8 +426,8 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// End the batch: make its row changes, or reload from the node tree.
     func finish(_ owner: Node) {
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
-        // finds the gaps of a windowed list.
-        if bulk, !windowed, owner.lazyEach != nil || owner.children.contains(where: { $0.name == Host.listGapName }) { windowed = true }
+        // finds the LAZY record of a lazy list.
+        if bulk, !windowed, owner.lazyEach != nil { windowed = true }
         if bulk {
             queued = []
             next = nil

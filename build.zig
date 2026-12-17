@@ -664,9 +664,7 @@ pub fn build(b: *std.Build) void {
 //                           boink_engine_test.h, for the Swift host's step mode)
 //   zig build macos-engine-test
 //                           on the build machine: the op buffer test, the T4 replay on the
-//                           adapter (counter, todos, C2, C5, timers; a fake Roc; the C3
-//                           windowed list from the op list of the boink golden
-//                           tests/boink/target_macos_window), the
+//                           adapter (counter, todos, C2, C5, timers; a fake Roc), the
 //                           adapter over the real glue built for this machine, then the
 //                           aarch64-macos library and its symbol check (nm_check.zig)
 fn addMacosEngine(b: *std.Build) void {
@@ -688,10 +686,6 @@ fn addMacosEngine(b: *std.Build) void {
             .optimize = .debug,
             .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
         });
-        // LW4: the adapter test replays the op list of a boink golden (the windowed list).
-        mod.addAnonymousImport("target_macos_window", .{ .root_source_file = b.path("tests/boink/target_macos_window/Rows.roc") });
-        // LW6: and of the windowed list over `keep_if` (Keep.roc).
-        mod.addAnonymousImport("target_macos_window_keep", .{ .root_source_file = b.path("tests/boink/target_macos_window/Keep.roc") });
         const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = mod }));
         t.has_side_effects = true;
         if (last) |l| t.step.dependOn(l);
@@ -876,8 +870,6 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
         .optimize = .debug,
         .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
     });
-    fake.addAnonymousImport("target_macos_window", .{ .root_source_file = b.path("tests/boink/target_macos_window/Rows.roc") });
-    fake.addAnonymousImport("target_macos_window_keep", .{ .root_source_file = b.path("tests/boink/target_macos_window/Keep.roc") });
     const fake_run = b.addRunArtifact(b.addTest(.{ .name = "android-engine-fake", .root_module = fake }));
     fake_run.has_side_effects = true;
     test_step.dependOn(&fake_run.step);

@@ -39,7 +39,7 @@ The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswe
 
 | Step (TEMPLATE_TARGETS 5.2) | Content | Runs on Linux? |
 |---|---|---|
-| T4, T4w | recording-host probes: op stream of counter and todos; table form of `each_window` | yes |
+| T4, T4w | recording-host probes: op stream of counter and todos; table form of a lazy list | yes |
 | T10 | import of the upstream Swift views, encoders, licence files, `platforms/macos/UPSTREAM.md` | copy only |
 | T11 | `packages/macos`: `Mac.roc` (builders, typed props, encoders) and `boink.zon` | `roc test`, `roc check` |
 | T12 | `platforms/macos/main.roc` and `Host.roc` (Roc platform, `ops` path, targets `arm64mac` and, since M0, `x64glibc`); `examples/macos/counter_tpl`, `todos_tpl` (and `counter`, L3, a compile check) | `boink check`, `roc check`, `roc test`; no host, no link |
@@ -131,7 +131,7 @@ Budget practice: one push per real attempt, with only the jobs the step needs in
 | Core storage and files (O3) | one generic reply effect `Ctx.Effect` case `Call(U32, U64, Str, List(U8))`, the Reply twin of `Io.call!`; storage kinds 70 to 73, file kinds 80 to 84; step C0 first (move `Digest`, `DigestFile`, `Url` onto it, with sizes before and after). Approved by the core owner and the user: the web handling goes in `runtime.js` (a budget raise is the user's call), `storage` gets its own field in `Allow` unless that costs bytes in apps that never call `restrict`, 64 live handles, a test-only decoder, spec steps on SP3b's `Step` and `Emit` shape. Core and spec hunks go to the core owner before they land. Design: `.tmp/design/core-storage-files.md`; shared change, so rule 4.2 applies (goldens, `zig build test`, `sizes`) |
 | Starter and player (M19 b, d) | audio (D9), ports (D8: `<boink:port>` and an audio session as a port service), `file_button`, storage, lyrics. The visualizer's Gallery mode waits for audio and files too |
 | Metal (D12) | `SurfaceMetal.swift`, `SurfaceShaders.swift`, `AVTiming.swift` are not taken: a surface with shader sources reports `fallback` |
-| Cleanup queue, open items | Windowed each: no animation on scroll (user decision 2026-11-28): the engine must emit no animation record for rows a windowed each mounts or unmounts by scrolling (a shared-engine change, cleared with the engine owner, not built). The Linux `zig build macos-engine-test` nm-check step failed locally in an earlier run (log `.tmp/mac-eng.log`, 2026-11-28) while the CI `engine` job was green. At 88d574b it passes (23 of 23 tests) in a fresh worktree on three paths: `zig build macos-engine-test` with the warm cache, the same with a cold `--cache-dir`, and `scripts/ci.sh --only macos-engine`. Cause not found, not reproducible now; the old log lists 15 undefined symbols of a library older than M9, M13 and M18, so a stale library or an outdated `LIBSYSTEM` list is the likely cause. Proposals for the owners: check only the blocks a select write could change in the convention check (spec runs only), a node mirror as an array by handle with attributes by index (`tests/macos/bench.md`). Unsettled: `store_struct` and `store_tag` add no visibility edge in the Roc compiler's `arc_solve.zig`, so a value stored into a struct that later crosses to a worker might keep a non-atomic count |
+| Cleanup queue, open items | Lazy each: no animation on scroll (user decision 2026-11-28): the engine must emit no animation record for rows a lazy each mounts or unmounts by scrolling (a shared-engine change, cleared with the engine owner, not built). The Linux `zig build macos-engine-test` nm-check step failed locally in an earlier run (log `.tmp/mac-eng.log`, 2026-11-28) while the CI `engine` job was green. At 88d574b it passes (23 of 23 tests) in a fresh worktree on three paths: `zig build macos-engine-test` with the warm cache, the same with a cold `--cache-dir`, and `scripts/ci.sh --only macos-engine`. Cause not found, not reproducible now; the old log lists 15 undefined symbols of a library older than M9, M13 and M18, so a stale library or an outdated `LIBSYSTEM` list is the likely cause. Proposals for the owners: check only the blocks a select write could change in the convention check (spec runs only), a node mirror as an array by handle with attributes by index (`tests/macos/bench.md`). Unsettled: `store_struct` and `store_tag` add no visibility edge in the Roc compiler's `arc_solve.zig`, so a value stored into a struct that later crosses to a worker might keep a non-atomic count |
 
 ### 1.4 What was never run on a real Mac by a person
 
@@ -164,7 +164,7 @@ Line counts of the upstream host files [measured, `wc -l`]:
 | Document | Sections | Why |
 |---|---|---|
 | `docs/TEMPLATE_TARGETS.md` | 1.4, 1.5 (comparison, C1 to C6), 2 (decisions D1 to D7), 3.5, 3.6, 5.2 (T4f, T13, T14, T17, T18), 5.5 (benchmark) | the design |
-| `docs/TEMPLATES_DESIGN.md` | 4 (the language; 4.3 `{#await}`, 4.5 handler statements, 4.8 task writers), 5.9 (line map), 5.10 (ops export), 5.13 (windowed list), 6 (build) | `.boink` and `boink` |
+| `docs/TEMPLATES_DESIGN.md` | 4 (the language; 4.3 `{#await}`, 4.5 handler statements, 4.8 task writers), 5.9 (line map), 5.10 (ops export), 5.13 (lazy list), 6 (build) | `.boink` and `boink` |
 | `docs/BOINK_SCHEMA.md` | 20.1 (`awaits`), 21 (the macOS schema), 22 (`window`) | the schema fields of `packages/macos/boink.zon` |
 | `docs/BOINK_WRITES.md` | 3 (labels, write descriptors, edit reports), 7 (steps) | sets and edits, which the macOS engine uses as is |
 | `docs/BOINK_RUN_WRITES.md` | 3 (arms and arm reports) | run-time write sets; they reach the engine through `roc_edit` |
@@ -239,43 +239,27 @@ Engine options: sets on, gates off, the convention check a start flag (`BOINK_ST
 | C2 | a SLOT with d=1 names a list's child template; a row is a CLONE of it, the handle range base .. base + n protos - 1; MOVE and REMOVE of a row stay in its range |
 | C5 | no ON record: CLONE d is the block handle, the template's HANDLER records name the handlers |
 | SLOT kinds | `boink_engine.h:136-146` names kinds 0, 1, 2, 4, 5, 6, 16 (`BOINK_SLOT_DERIVE`) and 17 (`BOINK_SLOT_AWAIT`, named 2026-11-28; a test pins the values to the engine's). The engine's slot kinds 16 (a derived value, K1 and K2) and 17 (an await block) reach the SLOT records too [source: hostlib/engine/compile.zig:1284-1285]. The applier must accept them as anchors with no view (1.8); use the names, not the numbers |
-| C3 | a windowed list (`Mac.each_window`, T13b): the `list` children are `row` and `list-gap` elements; a `list-gap` with `rows` = n is n table rows not mounted (no view). The first gap's `rows` is the start index, the `row` children after it are the rows in sight, the last gap's `rows` is the rows after them; `numberOfRows` is the sum. No value is in points |
+| C3 | a lazy list (`Mac.each_lazy`, T13b): the `list` children are the `row` elements that are mounted; the LAZY record gives the table's row count (`len`), the range and the pinned place. The table has one row for each place, and a row that is not mounted is a placeholder. The host asks the engine for the rows in sight (`boink_engine_lazy_range`); no value is in points (`boink_engine.h`) |
 
 Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.15.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine).
 
-Windowed lists (C3, T13b). `Mac.each_window(props, lens, key, win, item)` with `Mac.list_window(rows)` in the model: `Lift.each_window` with `row` 1 and `stripe` 1, so the spacers count rows and there is no filler. The adapter code did not change. What the Swift applier does (M6, `Lists.swift` and `Applier.swift`):
+Lazy lists (C3, T13b). `Mac.each_lazy(props, lens, key, opts, item)` is a `list` over `Lift.each_lazy`. The model holds no window: the host owns it. The adapter code does the following:
 
 | Part | What to do |
 |---|---|
-| `list-gap` | make no view; keep its `rows` as a run of rows not mounted |
-| table index | walk the list children: a gap adds its `rows`, a `row` is the next index |
-| a CLONE of a place | a template with one anchor (no view); the `row` or `list-gap` is the CLONE of a switch branch before it |
-| `scroll` | send "FIRST COUNT": the first row in sight and the number of rows in sight; send it again after the row count changes (A5) |
-| insert or remove outside the window | `noteNumberOfRowsChanged` and a reload of the rows in sight, or `reloadData` above 64 changes (A6) |
-| focus | a row sends `focusin` and `focusout`, so the focused row stays mounted when it scrolls out (spec `examples/macos/focus_tpl/specs/pin.scm`, steps `focus`, `blur`, `expect-focused`) |
+| LAZY record | the table's length (`len`), the range `[start, end)`, the pinned place, the anchor shift and the index of the range handler's SUB record |
+| table index | the mounted rows in order are the places `start` to `end`; every other place is a placeholder |
+| rows in sight | ask the engine for the rows in sight and `overscan` rows past each edge (`boink_engine_lazy_range`), once the run loop is idle after the visible rows or the row count changed (A5) |
+| insert or remove outside the range | `noteNumberOfRowsChanged` and a reload of the rows in sight, or `reloadData` above 64 changes (A6) |
+| focus | the row of the first responder is the pin (`boink_engine_lazy_pin`), so the focused row stays mounted when it scrolls out (spec `examples/macos/focus_tpl/specs/pin.scm`, steps `focus`, `blur`, `expect-focused`) |
+| anchor | a list write that moves the first row in sight reports the shift; the host keeps that row where it is |
+| `ctx.scroll_to!` | `boink_engine_lazy_find` gives the place of a key, then the table scrolls |
 
-Records of the T13b test (100,000 rows, 30 rows in sight, overscan 4) [measured]:
-
-| Step | start | rows in sight | len | Records | CLONE | REMOVE | ATTR | TEXT | gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| mount | 0 | 35 | 100,000 | 131 | 71 | 0 | 2 | 35 | 2 |
-| scroll 50000 | 49,996 | 39 | 100,000 | 154 | 78 | 35 | 2 | 39 | 2 |
-| scroll 50001 (1 row) | 49,997 | 39 | 100,000 | 6 | 2 | 1 | 2 | 1 | 2 |
-| scroll 50005 (4 rows) | 50,001 | 39 | 100,000 | 18 | 8 | 4 | 2 | 4 | 2 |
-| scroll 99970 (end) | 99,966 | 34 | 100,000 | 143 | 68 | 39 | 2 | 34 | 2 |
-| insert above | 99,966 | 35 | 100,001 | 3 | 2 | 0 | 0 | 1 | 2 |
-| remove above | 99,966 | 35 | 100,001 | 1 | 0 | 1 | 0 | 0 | 2 |
-| pin, scroll back | 49,996 | 39 + 1 | 100,000 | 158 | 80 | 33 | 3 | 39 | 3 |
-| unpin | 49,996 | 39 | 100,000 | 3 | 0 | 2 | 1 | 0 | 2 |
-| filter: every 3rd row | 33,334 | 0 | 33,334 | 41 | 0 | 39 | 2 | 0 | 2 |
-
-The CLONE count is 2 for each row (the place's anchor and its `row`) plus the root at mount. Every step: 0 ON, 0 STYLE, 0 values in points.
-
-The `.boink` form (LW4, docs/TEMPLATES_DESIGN.md 5.13). A `.boink` app writes the windowed list as a keyed each with `window=` in a `list`, and keeps a `Mac.ListWindow` in the model:
+The `.boink` form (docs/TEMPLATES_DESIGN.md 5.13). A `.boink` app writes the lazy list as a keyed each with `lazy` in a `list`:
 
 ```
 <list>
-	{#each contacts as c (c.id) window={win}}
+	{#each contacts as c (c.id) lazy onrange={|r| shown = r}}
 		<row><text>{c.name}</text></row>
 	{/each}
 </list>
@@ -283,13 +267,11 @@ The `.boink` form (LW4, docs/TEMPLATES_DESIGN.md 5.13). A `.boink` app writes th
 
 | Part | Rule |
 |---|---|
-| Model | `win : Mac.ListWindow`, set in `init!` with `Mac.list_window(rows)` |
-| Place | the each is the only child of a `list` (`WINDOW PLACE` if not) |
-| Output | the C3 form of `Mac.each_window`: a top `list-gap`, the rows each (a switch of the item and a gap `list-gap`), a bottom `list-gap`; each gap has a `rows` hole (kind 11) with no unit. The `list` has the scroll handler (mode 4, it writes only the window) |
-| Not in the form | fillers (`fill` is false), (the focus pin: the macos schema entry has `pin`, `focusin` and `focusout` on the item's root `row`, since M6) |
-| Tests | golden `tests/boink/target_macos_window` (`roc test`: the gaps of the `Mac.each_window` expects, parity with `Mac.each_window`); `zig build macos-engine-test`: the two LW4 tests replay the op list of that golden's `Rows.roc` (read when the test compiles) for the T13b steps, with the same table checks; a one-row scroll is 6 records, as T13b [measured] |
-| `keep_if` (LW6) | `{#each contacts.keep_if(\|c\| matches(query, c)) as c (c.id) window={win}}`: the window counts the kept rows; a scroll runs the filter 3 times over the list (keys, top, bottom) [measured, the adapter test] |
-| App (LW7) | `examples/macos/contacts_tpl`: 10,000 contacts, a `text-field` search (`bind:value={query}`), the windowed list in a `list` (`Mac.list_window(30)`), a row `onselect` selection (an outer field `sel`), a detail pane with a rename field. `zig build boink-test` runs `boink check` on it (with `roc check`); `specs/search-select.scm` runs on both test hosts (M6: `scroll`, `expect-rows`, `expect-views`). The web twin `examples/contacts_tpl` runs in the browser suite |
+| Model | `shown : Lazy.Shown` for `onrange=`, when the app reads the rows in sight |
+| Place | the each is the only child of a `list` (`LAZY PLACE` if not) |
+| Tests | golden `tests/boink/target_macos_lazy`; `zig build macos-engine-test` and `macos-linux-spec` (the Linux test host) replay the records of the lazy slot |
+| `keep_if` | `{#each contacts.keep_if(\|c\| matches(query, c)) as c (c.id) lazy}`: the places count the kept rows |
+| App (LW7) | `examples/macos/contacts_tpl`: 10,000 contacts, a `text-field` search (`bind:value={query}`), the lazy list in a `list`, a row `onselect` selection (an outer field `sel`), a detail pane with a rename field. `zig build boink-test` runs `boink check` on it (with `roc check`); `specs/search-select.scm` runs on both test hosts (M6: `scroll`, `expect-rows`, `expect-views`). The web twin `examples/contacts_tpl` runs in the browser suite |
 
 ### 1.8 Features added since 2026-11-24, and what a macOS host does for each
 
@@ -309,7 +291,7 @@ The shared parts changed a lot after the first version of this brief. Most chang
 | Animation bits in the `.tree` output: a template knows its `ANIM_*` bits | E8a (done), `hostlib/engine/compile.zig:137-141, :473-475` | built (M14 to M16) | Done: the hooks `intro`, `leave`, `revive`, `flip`, `onLeave` and the entry `boink_engine_left`; the records INTRO, LEAVE, REVIVE, FLIP (`docs/ANIMATION_DESIGN.md` 4.6); `packages/macos/MacAnim.roc` and `.engine` in the schema (`docs/ANIMATION_ENGINES.md` 6.4); the Core Animation player `host/Anim.swift` (reduced motion gives duration 0). A windowed each plays no animation (`docs/ANIMATION_DESIGN.md` 4.7); the engine rule for rows mounted by scrolling is open (1.3b) |
 | `.scm` specs: one spec format and runners for the native TestHost, web, desktop, DVUI and now macOS | SP0 to SP3 (done), SP3b to SP6, `docs/BOINK_SPECS.md` | built (M3, 6.3): the fifth runner | Done: the Linux test host and the Swift test host read the canonical step lines of `Emit.driver` (host `macos`); `scripts/macos.sh spec APP NAME`. Upstream's `expect-dump` is not used: structure-only dumps (O5) |
 | Size record: `perf/sizes.tsv`, CI step `sizes` | BM0, BM1, BM1r, `docs/BOINK_BENCHMARKS.md` 3, 4 | no macOS row; web wasm only | Must, for a shared-part change: the `sizes` step passes (4.2). A macOS row is not planned. Test code (step and spec modes, counters, evaluators) adds 0 B to the release library: it is injected by `-Dmacos-test-entries` and `-D BOINK_TEST` |
-| Windowed list in `.boink`: `{#each ... window={win}}`, `keep_if` | LW1 to LW7, `docs/TEMPLATES_DESIGN.md` 5.13 | built (M6) | Done: the Swift side of 1.7 |
+| Lazy list in `.boink`: `{#each ... lazy}`, `keep_if` | WN2, WN5, `docs/TEMPLATES_DESIGN.md` 5.13 | built (M6) | Done: the Swift side of 1.7 |
 | HTTP: `Http.send!`, `ctx.get!` | `docs/gpu/DESIGN.md` 5.3 kind 1 | built (M12, `b1dd20a`) | Done: URLSession off the main thread in `Http.swift`; the timeout and the cancel are the scheduler's; answers enter by `boink_engine_http_done` as a turn of their own; test builds simulate HTTP (`stub-http`, `run-effect`) |
 | Workers: pure Roc jobs | `Worker.roc`, deviations W1 to W10 | built (M18, `bb4e626`, `de14d79`) | Done: a pool of background threads (`workers.zig`), answers by `boink_host_work_wake` and `boink_engine_work_done`. The Roc runtime counts references atomically for every value a host sees, which makes a shared job safe |
 | Surface and overlay | upstream `ui-surface`, `ui-overlay` | built (M19 a, c, `f75afa6`) | Done: `Drawing.swift` with Core Graphics, a `shader` event at each batch's end, `expect-surfaces`, `expect-scene`; Metal is not taken |
@@ -369,14 +351,14 @@ Upstream at `15f3a0e` (2026-11-24) had 9 examples and 2 benchmarks [source: gh a
 | `examples/about` | `examples/macos/about_tpl` | `.boink` | `asset_image` (PNG and PDF from `assets/`), segmented control, text styles, the app icon | assets in the bundle |
 | `examples/stopwatch` | `examples/macos/stopwatch_tpl` | `.boink` | an interval only while running (`<boink:every>` under a condition in the `.boink` form), laps list, monospaced digits, default button; a reload test | timers; storage for the reload test [inferred] |
 | `examples/gallery` | `examples/macos/gallery_tpl` | `.boink` | tabs over 4 pages, dropdown, slider, text area, symbols, progress bars, text styles, semantic colours named under the pointer (hover), Command-N and Command-K shortcuts | keys (C4), hover |
-| `examples/contacts` | `examples/macos/contacts_tpl` (also `bulk_tpl`) | `.boink` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3). The template exists (LW7, `boink check` on Linux): the `.boink` window form with `keep_if`; T14 makes it run |
+| `examples/contacts` | `examples/macos/contacts_tpl` (also `bulk_tpl`) | `.boink` | 10,000 contacts in a lazy `table_list`, search filter, selection, detail pane | windowed list (C2, C3). The template exists (LW7, `boink check` on Linux): the `.boink` window form with `keep_if`; T14 makes it run |
 | `examples/http-fetch` | `examples/macos/http_fetch_tpl` | `.boink` | URL field, Fetch and Cancel, a new Fetch supersedes the old one, timeout, status, size and start of body | HTTP (stage 2), task cancel |
 | `examples/file-inspector` | `examples/macos/file_inspector_tpl` | `.boink` | open panel, Finder drop, file handles (not bytes), SHA-256 digest, preview, save panel | files (stage 2), drop |
 | `examples/workers` | `examples/macos/workers_tpl` | `.boink` | off-main-thread jobs (Mandelbrot bands), cancel, crash containment, timeout, `on_cancel: Finish`, file read, a kept preparation | long tasks; expect a deviation (3.4 note) |
 | `examples/player` (new at `1b4142f`) | `examples/macos/player_tpl` | `.boink` | play a chosen, dropped or bundled audio file; transport, a 10-band equalizer, levels; the host's `Audio` session through ports | audio (`host/Audio*.swift`, not taken in T10); expect a deviation |
 | `examples/starter` (new at `1b4142f`) | `examples/macos/starter_tpl` | `.boink` | a music starter app: playback, lyrics over reactive visuals (Command-L), an export worker; app logic in `logic/` | audio, drawing surfaces (`ui-surface`, `ui-overlay`, not taken in T10), workers; expect a deviation |
 | `examples/visualizer` (new at `1b4142f`) | `examples/macos/visualizer_tpl` | `.boink` | drawing at the display's pace: scope, echo trail, bands, Metal shaders and their errors, audio and picture sync | drawing surfaces and Metal (`host/Drawing.swift`, `host/Surface*.swift`, not taken in T10), audio; expect a deviation |
-| `bench/rows` | `examples/macos/bench_rows_tpl` | `.boink` | N rows (100,000 and more) in a windowed list or a full list, search, selection, a 100 ms tick on a few rows; N from storage at launch | benchmark app; windowed list; storage at boot |
+| `bench/rows` | `examples/macos/bench_rows_tpl` | `.boink` | N rows (100,000 and more) in a lazy list or a full list, search, selection, a 100 ms tick on a few rows; N from storage at launch | benchmark app; windowed list; storage at boot |
 | `bench/grid` | `examples/macos/bench_grid_tpl` | `.boink` | N by N fixed-size boxes, hover makes a cell hot, a one-shot timer per cell cools it; the frame fast path | benchmark app; hover; many timers |
 
 `about` and `stopwatch` are `.boink` apps like the rest (user decision 2026-11-28; the plan had them as L3).
@@ -398,7 +380,7 @@ From `docs/TEMPLATE_TARGETS.md` 5.5.
 | Apps | upstream `bench/rows`, `bench/grid`, `examples/todos`; here the `.boink` versions of 3.1 |
 | Split per turn | engine ms, apply ms, layout ms, on both stacks (upstream: `ROC_BENCH=1` [source: upstream host/Host.swift:160-171]) |
 | Counters, both stacks | `makeView`, constraint activations, `insertRows`, `removeRows`, `moveRow`, `stringValue` sets |
-| Scenarios | mount 1,000 rows; type 1 character in a field in a 1,000-row list; swap 2 rows; toggle a filter; scroll a windowed list of 100,000 rows; the 10k frame grid |
+| Scenarios | mount 1,000 rows; type 1 character in a field in a 1,000-row list; swap 2 rows; toggle a filter; scroll a lazy list of 100,000 rows; the 10k frame grid |
 | Also | time to first window, RSS, binary size |
 | Pass rule | AppKit mutation counts equal or lower than upstream; total per turn at most 1.2 times upstream; engine plus apply under 2 ms at 1,000 rows |
 | Runs | same Mac, release builds, power adapter on, 5 runs per scenario, report the median and the spread |
@@ -566,7 +548,7 @@ Stop and ask the repository owner if a step needs a change to the shared engine 
 | Counter runs | |
 | Todos runs: add, toggle, filter, delete, keyed moves | |
 | A text field keeps focus and caret while typing | |
-| A list of 1,000 rows scrolls; a windowed list of 100,000 rows scrolls | |
+| A list of 1,000 rows scrolls; a lazy list of 100,000 rows scrolls | |
 | One wrong typed attribute gives a `roc check` error at the `.boink` line | |
 | One unknown element or attribute gives a `boink` error at the `.boink` line | |
 | Time to first window | |

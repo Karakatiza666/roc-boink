@@ -635,8 +635,7 @@ impl EventHandler for Router<'_> {
                     st.prevent_default();
                 }
             }
-            // `scroll` does not bubble; its data is "TOP HEIGHT" of the box (px), as `runtime.js`
-            // (`Html.each_window`).
+            // `scroll` does not bubble; its data is "TOP HEIGHT" of the box (px), as `runtime.js`.
             DomEventData::Scroll(e) => {
                 let data = format!("{} {}", e.scroll_top.max(0.0).round() as i64, e.client_height.max(0));
                 self.dispatch(&[target], "scroll", &data, st);

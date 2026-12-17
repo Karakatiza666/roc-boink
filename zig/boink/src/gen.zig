@@ -1139,10 +1139,6 @@ const EachInfo = struct {
     /// `{#each xs.keep_if(f) ...}`: `f`. The keys hole gives indexed keys (5.12).
     keep: ?Code = null,
     sel: ?Place = null, // `select={path}`
-    /// `window={path}` (a windowed list, docs/TEMPLATES_DESIGN.md 5.13): a root field path,
-    /// when the schema's window mode is `lift`. Mode `host` keeps it null: the each lowers
-    /// as a plain keyed each (`lowerEach`).
-    win: ?Place = null,
     outer: std.ArrayList([]const u8) = .empty,
     outer_pos: std.ArrayList(u32) = .empty, // the first read of each outer field
     /// EL1 (docs/TEMPLATES_DESIGN.md 5.5): the places that its items read, or write and that
@@ -1284,14 +1280,11 @@ const Helper = struct { comment: []const u8, text: Buf };
 const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32 };
 
 /// `writers`: the writer tokens of its `ctx.at` tasks (`>/hits >/busy+/error`, X2b), "" for none.
-/// `window`: a window move (the scroll and pin handlers of a windowed each): the op has
-/// `n` 2 (the view, mode bit 16), and the rows its refresh mounts or unmounts play no
-/// animation (docs/ANIMATION_DESIGN.md 4.7).
 /// `prevent`, `stop`: the handler modifiers `|prevent` and `|stop` (JF4): mode bits 32 and
 /// 64 of the `On`, op `n` bits 4 and 8.
 /// `capture`, `samples`, `lock` (EV1): `|capture`, a handler that reads the samples of a
 /// move (schema `when_read`), `|lock`: mode bits 128, 256 and 512, op `n` bits 16, 32, 64.
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", window: bool = false, prevent: bool = false, stop: bool = false, capture: bool = false, samples: bool = false, lock: bool = false };
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", prevent: bool = false, stop: bool = false, capture: bool = false, samples: bool = false, lock: bool = false };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
 const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -1320,13 +1313,11 @@ const VNode = union(enum) {
     /// before it (op 7, `n` 1, `a` "=", W5), so the host applies edit reports to it.
     /// `ix`: the labels of its index mark (IX1: `# /rows#`, `# ^`), "" for none; the mark is a
     /// label scope right before the stored mark (or the each).
-    /// `edges`: a windowed each's edges hole (`Lift.window_edges`), under a window mark (MC4b).
     /// `list`: the root field of a stored each (PF3: its stored mark has the field table of
     /// the list's reporting maps), "" for none.
     /// `it`: the id of an iterated each (IT1), which the op list gives a derive (IT2, `itPlan`).
-    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", edges: ?u32 = null, list: []const u8 = "", it: ?u32 = null },
-    /// `wrap`: the place switch of a windowed each (`Switch` kind 3, EI1).
-    switch_: struct { hole: u32, branches: []VNode, wrap: bool = false },
+    each: struct { keys: u32, by: ?struct { kind: u8, hole: u32 }, kid: *VNode, stored: bool = false, ix: []const u8 = "", list: []const u8 = "", it: ?u32 = null },
+    switch_: struct { hole: u32, branches: []VNode },
     key: struct { hole: u32, kid: *VNode },
     /// `labels`: the paths it reads and writes at its place (W3), split by a space, for a
     /// label scope around its ops; "": all.
@@ -1499,9 +1490,6 @@ const ItemRead = struct { list: []const u8, path: []const []const u8 };
 const MapSite = struct { pos: u32, list: []const u8, op: EditOp, why: []const u8 };
 
 const NamePos = struct { name: []const u8, pos: u32 };
-
-/// The scroll handler of a windowed each, for the attributes of its scroll box.
-const PendingScroll = struct { box: *const parse.Element, on: HRef };
 
 /// FM3: a `bind:` into the draft of a form, `F.draft.<rest>` with `F` declared `Form(...)`.
 const FormBind = struct {
@@ -1828,8 +1816,6 @@ pub const Gen = struct {
     /// root); `used_scope`: the view has a scope (`boink_scope`).
     view_scope: []const u8 = "/",
     used_scope: bool = false,
-    /// An op row of a windowed each (op 4 with `n` 1) carries its edges hole in `j` (MC4b).
-    op_window: bool = false,
     /// The op list has a lazy each (op 18): its `boink_op` arm.
     op_lazy: bool = false,
     /// AW5: the tree of an `{:then}` or `{:catch}` part is being written. The platform lowers
@@ -1838,16 +1824,13 @@ pub const Gen = struct {
     /// node a scope of its read set, each direct text hole its own, each handler its labels.
     part_tree: bool = false,
     /// The element whose kids `lower` is lowering (null: the body of a block or the root),
-    /// and the elements around the node being lowered: the scroll box of a windowed each.
+    /// and the elements around the node being lowered.
     kids_of: ?*const parse.Element = null,
     el_stack: std.ArrayList(*const parse.Element) = .empty,
     /// FM10: the typed select whose options are being lowered (`option_value` holes), and the
     /// one that `lowerAttrs` of the element just found (the kids are lowered after it).
     opt_ctx: ?OptCtx = null,
     opt_next: ?OptCtx = null,
-    /// The scroll handlers of windowed eaches, each for its scroll box (an element around
-    /// the each), which `lower` appends to the box's attributes.
-    pending_scroll: std.ArrayList(PendingScroll) = .empty,
     /// The `{#await}` blocks and their parts (AW3), and the part being lowered.
     awaits: std.ArrayList(AwaitInfo) = .empty,
     parts: std.ArrayList(PartInfo) = .empty,
@@ -4293,17 +4276,14 @@ pub const Gen = struct {
         const is_iter = iter_code != null;
         if (!is_iter and g.placePart(src) != null) {
             if (ea.select) |se| return g.fail(se.span.start, "AWAIT EACH", "`select=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: the list is constant in its part, so its items are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp_root, ea.item.text(g.src) });
-            if (ea.window) |we| return g.fail(we.span.start, "AWAIT EACH", "`window=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: a windowed list is a root field of the model.", .{sp_root});
         }
         if (!is_iter and g.placeArg(src)) {
             if (ea.select) |se| return g.fail(se.span.start, "SLOT", "`select=` on an `{{#each}}` over `{s}`, a slot argument: slot arguments are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp_root, ea.item.text(g.src) });
-            if (ea.window) |we| return g.fail(we.span.start, "SLOT", "`window=` on an `{{#each}}` over `{s}`, a slot argument: a windowed list is a root field of the model.", .{sp_root});
         }
         // IT1: only a List path with a plain item name has writable items.
         if (is_iter or ea.pat != null) {
             const why = if (is_iter) "a value with `iter` that is not a List field" else "a pattern";
             if (ea.select) |se| return g.fail(se.span.start, "EACH WRITE", "`select=` on `{{#each {s}}}`, {s}: its items are read-only, and the selection helpers write through the item. Keep the selected key in a field and test it: `onclick={{|_| picked = {s}}}` and `class:selected={{picked == {s}}}`.", .{ ea.src.span.text(g.src), why, g.eachKeyHint(ea), g.eachKeyHint(ea) });
-            if (ea.window) |we| return g.fail(we.span.start, "WINDOW", "`window=` on `{{#each {s}}}`, {s}: a windowed each is over a root List field of the model, with a plain item name.", .{ ea.src.span.text(g.src), why });
             if (keep != null) return g.fail(ea.pat.?.span.start, "EACH PATTERN", "A pattern with `keep_if`: the kept items are places that a write reaches by their index in the source list, and a pattern makes the items read-only. Iterate the kept list: `{{#each {s}.iter() as {s} ({s})}}`.", .{ ea.src.span.text(g.src), ea.item.text(g.src), g.eachKeyHint(ea) });
         }
         const pat_names: []const PatName = if (ea.pat) |pe| try g.patBinders(pe.toks) else &.{};
@@ -4355,12 +4335,7 @@ pub const Gen = struct {
         if (ea.lazy) |lz| {
             const sc = g.opts.schema;
             if (sc.lazy == null) return g.fail(lz.at, "LAZY TARGET", "The {s} schema has no lazy list: `lazy` needs a frontend whose host mounts only the rows in view (the `lazy` entry of its schema, docs/BOINK_SCHEMA.md 22).", .{sc.name});
-            if (ea.window) |we| return g.fail(we.span.start, "EACH", "`lazy` and `window=` together: a lazy each has no window field, the host owns the window. Remove `window=`.", .{});
             _ = try g.lazyOptions(lz);
-        }
-        if (ea.window) |we| {
-            const p = try g.windowPlace(ea, info, we);
-            if (g.opts.schema.window.?.mode == .lift) info.win = p;
         }
         // Types, when the script declares them.
         var ty: ?[]const u8 = switch (src.root) {
@@ -4384,7 +4359,7 @@ pub const Gen = struct {
     /// Not an inner each: its keys read the lists around it, so an edit of the outer list
     /// would reach every inner list (the host matches a report by the keys' read set).
     fn isStoredEach(g: *Gen, info: EachInfo) bool {
-        return !g.component and info.depth == 0 and info.keep == null and info.win == null and info.src.root == .field and info.src.path.len == 0;
+        return !g.component and info.depth == 0 and info.keep == null and info.src.root == .field and info.src.path.len == 0;
     }
 
     /// An each with the stored mark: a stored each, or one directly over a payload name of a
@@ -4392,7 +4367,7 @@ pub const Gen = struct {
     /// does not call its keys. A payload list has no edit reports.
     fn markedEach(g: *Gen, info: EachInfo) bool {
         if (g.isStoredEach(info)) return true;
-        return !g.component and info.depth == 0 and info.keep == null and info.win == null and info.src.root == .payload and info.src.path.len == 0;
+        return !g.component and info.depth == 0 and info.keep == null and info.src.root == .payload and info.src.path.len == 0;
     }
 
     /// Push the names an item sees: the item, its index, `selected`.
@@ -4684,12 +4659,6 @@ pub const Gen = struct {
                     try g.noteBody(&body, oa.value.expr.span.start);
                     g.scope.shrinkRetainingCapacity(before);
                 };
-                // The window field: a root write of it refreshes the window's keys (not `no list`).
-                // In mode `host` nothing reads it.
-                if (ea.window) |we| try g.note(g.exprCode(we), we.span.start);
-                if (g.eaches.items[id].win) |wp| {
-                    if (!inList(g.key_fields.items, wp.root.field)) try g.key_fields.append(g.a, wp.root.field);
-                }
                 // EL1: an each in an item reads its list there. An iterated source (IT1) is code:
                 // its reads are noted where the each is.
                 if (g.eaches.items[id].iter) |ic| try g.note(ic, ea.src.span.start) else try g.watchRead(g.eaches.items[id].src, ea.src.span.start);
@@ -9379,7 +9348,7 @@ pub const Gen = struct {
     fn onlyDropsSelf(g: *Gen, body: *const Body) E!bool {
         const id = g.innermostEach() orelse return false;
         const info = g.eaches.items[id];
-        if (info.keep != null or info.win != null or info.key_list or body.effect or body.leaves.len == 0) return false;
+        if (info.keep != null or info.key_list or body.effect or body.leaves.len == 0) return false;
         for (body.leaves) |lf| switch (lf.kind) {
             // A snippet name can be the name of this item and stand for another.
             .drop => |t| {
@@ -9490,7 +9459,7 @@ pub const Gen = struct {
     }
 
     fn hrefEvent(g: *Gen, h: HRef, event: []const u8) ![]const u8 {
-        const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0) | @as(u8, if (h.window) 16 else 0);
+        const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0);
         // The handler modifiers (JF4): mode bits 32 (prevent) and 64 (stop); EV1: 128
         // (capture), 256 (samples) and 512 (lock).
         const flags = @as(u16, if (h.prevent) 32 else 0) | @as(u16, if (h.stop) 64 else 0) | @as(u16, if (h.capture) 128 else 0) | @as(u16, if (h.samples) 256 else 0) | @as(u16, if (h.lock) 512 else 0);
@@ -10148,8 +10117,6 @@ pub const Gen = struct {
                         kids = r.kids;
                     }
                 }
-                // The scroll handler of a windowed each in it, when this is its scroll box.
-                if (g.pending_scroll.items.len > 0) attrs = try g.scrollAttrs(el, attrs);
                 try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids, .pos = el.open } });
             },
             .text => |t| {
@@ -10331,15 +10298,6 @@ pub const Gen = struct {
             } else by = .{ .kind = 1, .hole = try g.addArm(&g.texts, false, ea.open, what, &.{}, r) };
         }
         if (ea.lazy != null) return g.lowerLazy(out, ea, id, lz_flags, lz_sel, lz_deps, pre, parent, siblings);
-        if (info.win != null) return g.lowerWindow(out, ea, id, by, pre, parent, siblings);
-        // A windowed each in mode `host` (DVUI): the place checks, then a plain keyed each;
-        // the host culls its rows. Nothing writes the window field (docs/TEMPLATES_DESIGN.md 5.13).
-        if (ea.window) |we| {
-            const box = try g.windowBox(ea, parent, siblings);
-            // The window type (`Lift.Window`) resolves as in mode `lift`: the template is the same on every target.
-            try g.addImport("import core.Lift");
-            try g.ex_leaves.append(g.a, .{ .pos = we.span.start, .kind = "window", .what = try g.print("{s}: mode host, the {s} host culls the rows in <{s}>; nothing writes {s}", .{ we.span.text(g.src), g.opts.schema.name, box.tag.text(g.src), we.span.text(g.src) }), .deps = 0 });
-        }
         // Keys hole.
         g.table = .keys;
         const list = if (info.iter != null) "" else try g.listExpr(id, "boink_m");
@@ -10671,240 +10629,6 @@ pub const Gen = struct {
     /// The element that `onrange=` stands on for the checks of a handler: none (an `{#each}` header has none).
     const lazy_el: parse.Element = .{ .tag = .{ .start = 0, .end = 0 }, .attrs = &.{}, .kids = &.{}, .open = 0 };
 
-    // ---- the windowed list (docs/TEMPLATES_DESIGN.md 5.13, docs/BOINK_SCHEMA.md 22) ----
-
-    /// The checks of `window={path}` that need no parent (pass 1): the target has a window
-    /// entry that boink lowers, the each is at the root of an app template with no
-    /// `select=` (version 1), and the path is a root field path of a
-    /// type in the entry's `types` when the script declares it. The window place.
-    fn windowPlace(g: *Gen, ea: *const parse.Each, info: EachInfo, we: parse.Expr) E!Place {
-        const sc = g.opts.schema;
-        const pos = we.span.start;
-        const w = sc.window orelse return g.fail(pos, "WINDOW TARGET", "The {s} schema has no windowed list: `window=` needs a frontend schema with a `window` entry (docs/BOINK_SCHEMA.md 22).", .{sc.name});
-        if (g.component or info.depth > 0) return g.fail(pos, "WINDOW", "A windowed each is at the root of an app template (version 1): not in a component and not in another `{{#each}}`.", .{});
-        if (ea.select) |se| return g.fail(se.span.start, "WINDOW", "`select=` and `window=` together: read the selection as an outer field (`{{#if c.id == sel}}`); only the mounted rows refresh.", .{});
-        const bad = "`window={{{s}}}` takes a model field (or a field path) that holds the window, of type `{s}`.";
-        const pp = try g.asPath(g.src, we.toks) orelse return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
-        const p = try g.place(pp.root, pp.path) orelse return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
-        if (p.root != .field) return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
-        var ty: ?[]const u8 = g.fieldType(p.root.field);
-        for (p.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
-        if (ty) |t0| {
-            const t = std.mem.trim(u8, t0, " \t\r\n");
-            // A type alias of the script names its body (`W : Lift.Window`).
-            var body = t;
-            for (g.aliases) |al| if (std.mem.eql(u8, al.name, t)) {
-                body = std.mem.trim(u8, al.body, " \t\r\n");
-            };
-            if (!has(w.types, t) and !has(w.types, body)) {
-                var names: std.ArrayList([]const u8) = .empty;
-                for (w.types) |x| try names.append(g.a, try g.print("`{s}`", .{x}));
-                return g.fail(pos, "WINDOW TYPE", "`{s}` is a `{s}`; a windowed each needs a {s} (the `types` of the {s} schema's `window`).", .{ we.span.text(g.src), t, try joinOr(g.a, names.items), sc.name });
-            }
-        }
-        return p;
-    }
-
-    /// The checks of the place of a windowed each (pass 2): it is the only child of an
-    /// element (white space and `{@const}` aside), in the entry's `parents`, and an element
-    /// not in `through` is around it. The scroll box.
-    fn windowBox(g: *Gen, ea: *const parse.Each, parent: ?*const parse.Element, siblings: []const parse.Node) E!*const parse.Element {
-        const sc = g.opts.schema;
-        const w = sc.window.?;
-        const only = "A windowed each is the only child of its parent element (white space and `{{@const}}` aside): the spacers size from the top of the scroll box.";
-        const el = parent orelse return g.fail(ea.open, "WINDOW PLACE", only, .{});
-        for (siblings) |*n| switch (n.*) {
-            .each => |*x| if (x != ea) return g.fail(x.open, "WINDOW PLACE", only, .{}),
-            .text => |t| if (!isWs(t.text(g.src))) return g.fail(t.start, "WINDOW PLACE", only, .{}),
-            .const_ => {},
-            else => return g.fail(nodeStart(n.*), "WINDOW PLACE", only, .{}),
-        };
-        const tag = el.tag.text(g.src);
-        if (w.parents.len > 0 and !has(w.parents, tag)) {
-            var names: std.ArrayList([]const u8) = .empty;
-            for (w.parents) |x| try names.append(g.a, try g.print("`<{s}>`", .{x}));
-            return g.fail(ea.open, "WINDOW PLACE", "On {s} a windowed each is the only child of a {s}, not of `<{s}>`.", .{ sc.name, try joinOr(g.a, names.items), tag });
-        }
-        // The scroll box: the parent, or the first element around it not in `through`.
-        var k = g.el_stack.items.len;
-        while (k > 0) {
-            k -= 1;
-            const box = g.el_stack.items[k];
-            if (!has(w.through, box.tag.text(g.src))) return box;
-        }
-        return g.fail(ea.open, "WINDOW PLACE", "A windowed each in `<{s}>` needs a scroll box around it: `<{s}>` gives the scroll handler to the element around it.", .{ tag, tag });
-    }
-
-    /// The attributes of `el` with the scroll handlers of the windowed eaches whose box it is.
-    fn scrollAttrs(g: *Gen, el: *const parse.Element, attrs: []const AttrIR) E![]const AttrIR {
-        var out: std.ArrayList(AttrIR) = .empty;
-        var rest: std.ArrayList(PendingScroll) = .empty;
-        try out.appendSlice(g.a, attrs);
-        for (g.pending_scroll.items) |p| {
-            if (p.box == el) try out.append(g.a, .{ .on = p.on }) else try rest.append(g.a, p);
-        }
-        if (out.items.len == attrs.len) return attrs;
-        g.pending_scroll = rest;
-        return out.toOwnedSlice(g.a);
-    }
-
-    /// `Str.concat(e.to_str(), "px")`: a size of the window with the schema's suffix.
-    fn sizeText(g: *Gen, e: []const u8) ![]const u8 {
-        const suffix = g.opts.schema.window.?.suffix;
-        if (suffix.len == 0) return g.print("{s}.to_str()", .{e});
-        return g.print("Str.concat({s}.to_str(), {s})", .{ e, try g.strLit(suffix) });
-    }
-
-    /// A spacer element of the schema's entry, its size from text hole `idx`.
-    fn spacerNode(g: *Gen, sp: *const schemam.Spacer, idx: u32) E!VNode {
-        var attrs: std.ArrayList(AttrIR) = .empty;
-        for (sp.statics) |x| try attrs.append(g.a, .{ .static = .{ .name = x.name, .lit = try g.strLit(x.value) } });
-        try attrs.append(g.a, .{ .hole = .{ .kind = sp.hole, .name = sp.name, .idx = idx } });
-        return .{ .el = .{ .tag = sp.tag, .attrs = try attrs.toOwnedSlice(g.a), .kids = &.{} } };
-    }
-
-    /// A window handler (scroll, pin, unpin): mode 4, it writes the window path only; a
-    /// window move (mode bit 16), so its refresh plays no animation.
-    fn windowHandler(g: *Gen, event: []const u8, pos: u32, what: []const u8, lines: []const Buf, rhs: []const u8, wbits: u64) E!HRef {
-        const p = g.eaches.items[g.innermostEach().?].win.?;
-        var full: std.ArrayList([]const u8) = .empty;
-        try full.append(g.a, p.root.field);
-        try full.appendSlice(g.a, p.path);
-        const result = try g.pathUpdate("boink_m", full.items, try Buf.of(g.a, rhs));
-        g.next_deps = wbits;
-        const idx = try g.addArm(&g.acts, false, pos, what, lines, result);
-        try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = wbits });
-        return .{ .event = event, .mode = 4, .idx = idx, .with = false, .deps = wbits, .window = true };
-    }
-
-    /// A windowed each in `lift` mode (docs/TEMPLATES_DESIGN.md 5.13): the parts of
-    /// `Lift.each_window` from the schema's `window` entry, on the helpers of `Lift` (one
-    /// plan for the L3 form and this one). In order: the top spacer, the fillers (`fill`),
-    /// the rows (an each of a switch: "0" the item, "1" a gap spacer), the bottom spacer,
-    /// then the `{:else}`. The scroll handler goes on the scroll box; the item's root
-    /// element gets the pin handlers (`pin`). Every handler has mode 4 and writes only the
-    /// window path, so a scroll calls no hole of a row that stays; and mode bit 16 (a
-    /// window move), so the rows a scroll mounts or unmounts play no animation.
-    fn lowerWindow(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, id: u32, by: @FieldType(@FieldType(VNode, "each"), "by"), pre: bool, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
-        const w = g.opts.schema.window.?;
-        const box = try g.windowBox(ea, parent, siblings);
-        const sp = w.spacerOf(parent.?.tag.text(g.src)).?;
-        try g.addImport("import core.Lift");
-        const info = g.eaches.items[id];
-        const win = info.win.?;
-        const we = ea.window.?;
-        const list = try g.listExpr(id, "boink_m");
-        const wexpr = try g.readPlace(win, "boink_m");
-        const wbits = try g.placeBits(win);
-        // The key as a function of the item, and the names it reads besides the item.
-        const kc = g.exprCode(ea.key.?);
-        try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
-        // With `keep_if` the plan holes also read the filter (`boink_keep`) and its names.
-        const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
-        g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
-        const ldeps = (try g.boundBits(kb)) | (try g.placeBits(info.src)) | wbits;
-        var keyfn: Buf = .{};
-        try keyfn.f(g.a, "|{s}| ", .{info.item_name});
-        try keyfn.buf(g.a, try g.wrapped("boink_str", kc));
-        // `Lift.<helper>(LIST, WIN, KEY)` with the key's prelude: a hole of the plan. With
-        // `keep_if`: `Lift.window_kept_<part>(LIST, boink_keep, WIN, KEY)`, the plan over the
-        // kept items; a row's env entry is its index in the source list (5.12).
-        const Plan = struct {
-            fn hole(gg: *Gen, table: *std.ArrayList(Arm), tbl: Table, helper: []const u8, what: []const u8, e: *const parse.Each, kbs: []const Bound, keep: ?Code, l: []const u8, wx: []const u8, kf: Buf, deps: u64, size: bool) E!u32 {
-                gg.table = tbl;
-                var lines = try gg.prelude(kbs, "boink_m");
-                var c: Buf = .{};
-                if (keep) |pc| {
-                    lines = try gg.withKeep(lines, pc);
-                    try c.f(gg.a, "Lift.window_kept_{s}({s}, boink_keep, {s}, ", .{ helper["window_".len..], l, wx });
-                } else try c.f(gg.a, "Lift.{s}({s}, {s}, ", .{ helper, l, wx });
-                try c.buf(gg.a, kf);
-                try c.s(gg.a, ")");
-                var r: Buf = .{};
-                if (size) {
-                    const suffix = gg.opts.schema.window.?.suffix;
-                    if (suffix.len > 0) try r.s(gg.a, "Str.concat(");
-                    try r.buf(gg.a, c);
-                    try r.s(gg.a, ".to_str()");
-                    if (suffix.len > 0) try r.f(gg.a, ", {s})", .{try gg.strLit(suffix)});
-                } else r = c;
-                gg.next_deps = deps;
-                return gg.addArm(table, false, e.open, what, lines, r);
-            }
-        };
-        const top = try Plan.hole(g, &g.texts, .texts, "window_top", "window top", ea, kb, info.keep, list, wexpr, keyfn, ldeps, true);
-        try out.append(g.a, try g.spacerNode(sp, top));
-        if (w.fill) {
-            // Zero-size spacers after the top spacer keep the row stripe (`Lift.Window.stripe`).
-            const fkeys = try Plan.hole(g, &g.keys, .keys, "window_fill_keys", "window fill", ea, kb, info.keep, list, wexpr, keyfn, ldeps, false);
-            g.table = .texts;
-            g.next_deps = 0;
-            const zero = try g.addArm(&g.texts, true, ea.open, "window filler", &.{}, try Buf.of(g.a, try g.strLit(try g.print("0{s}", .{w.suffix}))));
-            const fk = try g.a.create(VNode);
-            fk.* = try g.spacerNode(sp, zero);
-            try out.append(g.a, .{ .each = .{ .keys = fkeys, .by = null, .kid = fk } });
-        }
-        // The rows: indexed keys (a row's env entry is its index in the list, a gap's is
-        // above every index, `Lift.window_keys`), so the place and gap holes read the env.
-        const keys = try Plan.hole(g, &g.keys, .keys, "window_keys", "window keys", ea, kb, info.keep, list, wexpr, keyfn, ldeps, false);
-        g.table = .texts;
-        g.markEnv();
-        g.next_deps = 0;
-        const at_place = try g.addArm(&g.texts, false, ea.open, "window place", &.{}, try Buf.of(g.a, "if (Lift.window_is_gap(boink_env, boink_d)) \"1\" else \"0\""));
-        g.table = .texts;
-        g.markEnv();
-        g.next_deps = wbits;
-        const gap = try g.addArm(&g.texts, false, ea.open, "window gap", &.{}, try Buf.of(g.a, try g.sizeText(try g.print("Lift.window_gap(boink_env, boink_d, {s})", .{wexpr}))));
-        // The item, with the pin handlers on its root element. The window handlers sit at
-        // `window={...}`, where the item and its index are in scope.
-        if (w.pin != null and itemRoot(g.src, ea.body) == null)
-            return g.fail(ea.open, "WINDOW ITEM ROOT", "The item of a windowed each is one element: it gets the focus handlers (`{s}`, `{s}`) that keep a focused row mounted.", .{ w.pin.?.in, w.pin.?.out });
-        const before = try g.pushItemScope(id);
-        const body = try g.lower(ea.body, pre);
-        var item = try g.single(body, ea.open, "an `{#each}` item");
-        g.table = .acts;
-        g.uses_ev[@backingInt(Table.acts)] = true;
-        const scroll = try g.windowHandler(w.scroll, we.span.start, try g.print("{s}, window", .{w.scroll}), &.{}, try g.print("Lift.window_scrolled({s}, boink_ev)", .{wexpr}), wbits);
-        try g.pending_scroll.append(g.a, .{ .box = box, .on = scroll });
-        if (w.pin) |pin| {
-            if (item != .el) return g.fail(ea.open, "WINDOW ITEM ROOT", "The item of a windowed each is one element: it gets the focus handlers (`{s}`, `{s}`) that keep a focused row mounted. A component is not one.", .{ pin.in, pin.out });
-            g.table = .acts;
-            const pb = try g.bindings(&.{kc}, null);
-            const plines = try g.prelude(pb, "boink_m");
-            var key: Buf = .{};
-            try key.buf(g.a, try g.wrapped("boink_str", kc));
-            const at = try g.envIdx(0);
-            const pin_on = try g.windowHandler(pin.in, we.span.start, try g.print("{s}, window pin", .{pin.in}), plines, try g.print("Lift.window_pinned({s}, {s}, {s})", .{ wexpr, key.text.items, at }), wbits);
-            g.table = .acts;
-            const unpin_on = try g.windowHandler(pin.out, we.span.start, try g.print("{s}, window unpin", .{pin.out}), &.{}, try g.print("Lift.window_unpinned({s}, {s})", .{ wexpr, try g.envIdx(0) }), wbits);
-            var attrs: std.ArrayList(AttrIR) = .empty;
-            try attrs.appendSlice(g.a, item.el.attrs);
-            try attrs.append(g.a, .{ .on = pin_on });
-            try attrs.append(g.a, .{ .on = unpin_on });
-            item.el.attrs = try attrs.toOwnedSlice(g.a);
-        }
-        g.popItemScope(before);
-        const branches = try g.a.alloc(VNode, 2);
-        branches[0] = item;
-        branches[1] = try g.spacerNode(sp, gap);
-        const sw = try g.a.create(VNode);
-        sw.* = .{ .switch_ = .{ .hole = at_place, .branches = branches, .wrap = true } };
-        try g.indexNote(keys, id);
-        // The edge keys of the window (MC4b): a row that crosses the window edge plays nothing.
-        const edges = try Plan.hole(g, &g.texts, .texts, "window_edges", "window edges", ea, kb, info.keep, list, wexpr, keyfn, ldeps, false);
-        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = sw, .ix = try g.indexMark(id), .edges = edges } });
-        const bottom = try Plan.hole(g, &g.texts, .texts, "window_bottom", "window bottom", ea, kb, info.keep, list, wexpr, keyfn, ldeps, true);
-        try out.append(g.a, try g.spacerNode(sp, bottom));
-        try g.ex_leaves.append(g.a, .{ .pos = we.span.start, .kind = "window", .what = try g.print("{s}: scroll box <{s}>, spacer <{s}>", .{ we.span.text(g.src), box.tag.text(g.src), sp.tag }), .deps = wbits });
-        try g.lowerElse(out, ea, id, pre);
-    }
-
-    /// The kind of a switch op: 3 for the place switch of a windowed each (a wrapper that
-    /// is not a block for transitions, EI1), else 0.
-    fn switchKind(sw: @FieldType(VNode, "switch_")) u32 {
-        return if (sw.wrap) 3 else 0;
-    }
-
     fn single(g: *Gen, nodes: []VNode, pos: u32, what: []const u8) E!VNode {
         if (nodes.len == 1) return nodes[0];
         if (nodes.len == 0) return .{ .text = "\"\"" };
@@ -11008,7 +10732,7 @@ pub const Gen = struct {
                 defer g.key_depth -= 1;
                 // One branch (a `{#match}` with one case): no `if`, the key is not read.
                 if (sw.branches.len == 1) {
-                    try o.f(g.a, "Switch(\n\t{d},\n\t{s},\n\t|_{s}|\n", .{ switchKind(sw), try g.tRef(sw.hole), kn });
+                    try o.f(g.a, "Switch(\n\t{d},\n\t{s},\n\t|_{s}|\n", .{ 0, try g.tRef(sw.hole), kn });
                     var kb: Buf = .{};
                     try g.emitBranch(&kb, sw.branches[0]);
                     try kb.s(g.a, ",");
@@ -11016,7 +10740,7 @@ pub const Gen = struct {
                     try o.s(g.a, ")");
                     return;
                 }
-                try o.f(g.a, "Switch(\n\t{d},\n\t{s},\n\t|{s}|\n", .{ switchKind(sw), try g.tRef(sw.hole), kn });
+                try o.f(g.a, "Switch(\n\t{d},\n\t{s},\n\t|{s}|\n", .{ 0, try g.tRef(sw.hole), kn });
                 for (sw.branches, 0..) |br, i| {
                     if (i == 0) try o.f(g.a, "\t\tif {s} == \"0\" {{\n", .{kn}) else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if {s} == \"{d}\" {{\n", .{ kn, i }) else try o.s(g.a, "\t\t} else {\n");
                     var kb: Buf = .{};
@@ -11223,18 +10947,6 @@ pub const Gen = struct {
     }
 
     fn eachCall(g: *Gen, o: *Buf, e: @FieldType(VNode, "each")) E!void {
-        // A windowed each (MC4b): the window mark, then `EachBy` with the edges hole (kind 2,
-        // or the kind of its `by`, whose watched hole the engine does not call).
-        if (e.edges) |ed| {
-            g.used_scope = true;
-            var kb: Buf = .{};
-            try g.call(&kb, "EachBy", &.{ try g.print("{d}", .{if (e.by) |by| by.kind else 2}), try g.kRef(e.keys), try g.tRef(ed) }, e.kid.*);
-            try kb.s(g.a, ",");
-            try o.s(g.a, "boink_scope(\n\t\"~\",\n");
-            try g.indentedN(o, kb, 1);
-            try o.s(g.a, ")");
-            return;
-        }
         if (e.by) |by|
             try g.call(o, "EachBy", &.{ try g.print("{d}", .{by.kind}), try g.kRef(e.keys), try g.tRef(by.hole) }, e.kid.*)
         else
@@ -11323,13 +11035,8 @@ pub const Gen = struct {
                     try o.f(g.a, "boink_scope(\"{s}\", ", .{e.ix});
                 }
                 if (mark) try o.s(g.a, "boink_scope(\"=\", ");
-                if (e.edges) |ed| {
-                    // A windowed each (MC4b): the window mark and the edges hole.
-                    g.used_scope = true;
-                    try o.f(g.a, "boink_scope(\"~\", EachBy({d}, {s}, {s}, ", .{ if (e.by) |by| by.kind else 2, try g.kRef(e.keys), try g.tRef(ed) });
-                } else if (e.by) |by| try o.f(g.a, "EachBy({d}, {s}, {s}, ", .{ by.kind, try g.kRef(e.keys), try g.tRef(by.hole) }) else try o.f(g.a, "Each({s}, ", .{try g.kRef(e.keys)});
+                if (e.by) |by| try o.f(g.a, "EachBy({d}, {s}, {s}, ", .{ by.kind, try g.kRef(e.keys), try g.tRef(by.hole) }) else try o.f(g.a, "Each({s}, ", .{try g.kRef(e.keys)});
                 try g.flat(o, e.kid.*);
-                if (e.edges != null) try o.s(g.a, ")");
                 try o.s(g.a, if (mark) "))" else ")");
                 if (ix) try o.s(g.a, ")");
             },
@@ -12270,9 +11977,9 @@ pub const Gen = struct {
 
     fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
         if (h.with) g.op_cx = true;
-        // `n`: 1 drop self, 2 window move, 4 prevent, 8 stop (JF4), 16 capture, 32 samples,
+        // `n`: 1 drop self, 4 prevent, 8 stop (JF4), 16 capture, 32 samples,
         // 64 lock (EV1); the mode bits above 7 over 8.
-        const n = @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.window) 2 else 0) | @as(u64, if (h.prevent) 4 else 0) | @as(u64, if (h.stop) 8 else 0) | @as(u64, if (h.capture) 16 else 0) | @as(u64, if (h.samples) 32 else 0) | @as(u64, if (h.lock) 64 else 0);
+        const n = @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.prevent) 4 else 0) | @as(u64, if (h.stop) 8 else 0) | @as(u64, if (h.capture) 16 else 0) | @as(u64, if (h.samples) 32 else 0) | @as(u64, if (h.lock) 64 else 0);
         return g.spec(c, n, a, b, h.idx, if (h.with) 1 else 0);
     }
 
@@ -12385,20 +12092,15 @@ pub const Gen = struct {
                 // The index mark (IX1), then the stored mark: label scopes whose labels are `# ...` and `=` (W5).
                 if (ea.ix.len > 0) try out.append(g.a, try g.spec(7, 1, try g.print("\"{s}\"", .{ea.ix}), e, 0, 0));
                 if (ea.stored) try out.append(g.a, try g.spec(7, 1, try g.print("\"{s}\"", .{try g.storedLabels(ea.list)}), e, 0, 0));
-                // A windowed each (MC4b): the window mark, and the edges hole as the each's text.
-                if (ea.edges != null) try out.append(g.a, try g.spec(7, 1, "\"~\"", e, 0, 0));
                 // IT2: the keys of an each are a reader of a derive (of its own, when it is iterated),
                 // but not with a selection (op 9 `n` 0: its `text` is the selected key, which reads
-                // no item) or a window (its `text` gives the edges).
-                const mk = if (ea.edges != null or (ea.by != null and ea.by.?.kind != 1)) 0 else try g.itMark(.keys, ea.keys);
+                // no item) or a lazy each.
+                const mk = if (ea.by != null and ea.by.?.kind != 1) 0 else try g.itMark(.keys, ea.keys);
                 if (ea.by) |by| {
                     // Kind 3: a lazy each (op 18), its carrier after it; the other kinds are op 9 (`n` the kind).
                     // A lazy each's keys stay its own function (`mk` is 0 for kind 3).
                     if (by.kind == 3) g.op_lazy = true;
-                    try out.append(g.a, try g.spec(if (by.kind == 3) 18 else 9, if (by.kind == 3) 0 else by.kind | mk, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, ea.edges orelse by.hole));
-                } else if (ea.edges) |ed| {
-                    g.op_window = true;
-                    try out.append(g.a, try g.spec(4, 1, e, try g.setsLit(&.{kd}), ea.keys, ed));
+                    try out.append(g.a, try g.spec(if (by.kind == 3) 18 else 9, if (by.kind == 3) 0 else by.kind | mk, e, try g.setsLit(&.{ kd, g.texts.items[by.hole].deps }), ea.keys, by.hole));
                 } else try out.append(g.a, try g.spec(4, mk, e, try g.setsLit(&.{kd}), ea.keys, 0));
                 try g.itSpecIn(out, ea.kid);
             },
@@ -12412,7 +12114,7 @@ pub const Gen = struct {
                 var ids: std.ArrayList(u32) = .empty;
                 for (sw.branches) |*br| try ids.append(g.a, try g.specList(br[0..1]));
                 try g.branch_tables.append(g.a, .{ .arms = ids.items });
-                try out.append(g.a, try g.spec(6, switchKind(sw) | try g.itMark(.text, sw.hole), e, try g.holeSets(sw.hole), sw.hole, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, try g.itMark(.text, sw.hole), e, try g.holeSets(sw.hole), sw.hole, g.branch_tables.items.len - 1));
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
@@ -12817,7 +12519,7 @@ pub const Gen = struct {
             try o.ln(a, 1, "}");
             // Each view as an annotated top-level value. Roc nightly 67e986d: `--opt=speed`
             // (lambda-set specialization) of `lower_settle` on an unannotated top-level view
-            // with an `each_window` (`Ui.table`) did not finish in 600 s; annotated, 8 s.
+            // with a windowed each did not finish in 600 s; annotated, 8 s.
             // A local annotation or an annotated wrapper function does not help.
             for (g.raw_ops.items, 0..) |r, k| {
                 try o.ln(a, 0, "");
@@ -12921,9 +12623,7 @@ pub const Gen = struct {
         }
         if (mainArms(g.keys.items) > 0) {
             const kb = try g.print("boink_kb({s}boink_o.i)", .{sp});
-            // A windowed each (MC4b): `n` 1, its edges hole in `j`.
-            const et = if (g.op_window) try g.print("if (boink_o.n == 1) boink_tb({s}boink_o.j) else boink_st.text", .{sp}) else "boink_st.text";
-            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: {s}, a: \"\", b: boink_o.b, text: {s}, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, et, kb }));
+            try o.ln(a, 2, try g.print("4 => {{ code: 4, n: {s}, a: \"\", b: boink_o.b, text: boink_st.text, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, kb }));
             // BG3: op 9 (an each with `select=` or outer fields) always adds a text arm, so an
             // each without a text arm never gives op 9, and `boink_tb` does not exist then.
             if (mainArms(g.texts.items) > 0) {
@@ -15515,7 +15215,6 @@ test "IT1: the items of an each that is not a List field with a plain name are r
         .{ .body = "{#each tags as t (t)}<b onclick={|_| drop(t)}>b</b>{/each}", .title = "EACH WRITE", .text = "Write the container: `tags = tags.insert(item)` or `tags = tags.remove(item)`." },
         .{ .body = "{#each tags as t (t) select={p}}<b>{t}</b>{/each}", .title = "EACH WRITE", .text = "Keep the selected key in a field and test it: `onclick={|_| picked = t}` and `class:selected={picked == t}`." },
         .{ .body = "{#each rs as { id, t } (id)}<input bind:value={t} />{/each}", .title = "EACH WRITE", .text = "Name the item to write its fields: `{#each rs as item (id)}`." },
-        .{ .body = "{#each tags as t (t) window={p}}<b>{t}</b>{/each}", .title = "WINDOW", .text = "a windowed each is over a root List field of the model, with a plain item name" },
         .{ .body = "{#each rs as Ok(x) (x)}<b>{x}</b>{/each}", .title = "EACH PATTERN", .text = "`Ok` in the pattern of `{#each}`" },
         .{ .body = "{#each rs as (a, [b, ..]) (a)}<b>{a}</b>{/each}", .title = "EACH PATTERN", .text = "`[` in the pattern of `{#each}`" },
         .{ .body = "{#each rs as (a, a) (a)}<b>{a}</b>{/each}", .title = "EACH PATTERN", .text = "`a` is bound twice in the pattern." },
@@ -15821,131 +15520,6 @@ test "handler bodies (R1): statement starts and the record rule (3.2)" {
             return e;
         };
     }
-}
-
-test "windowed list (LW3): the lowering from the schema's `window` entry; the target and place errors" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    // A macOS-like `lift` entry: a `gap` spacer with a rows hole, no suffix, no fillers, no
-    // pin, a `list` parent. The lowering follows the entry: no `px`, no filler each, no
-    // focus handlers.
-    const rows_schema: Schema = comptime schemam.resolve(.{
-        .name = "test",
-        .window = .{
-            .spacers = &.{.{ .tag = "gap", .hole = 11, .name = "rows" }},
-            .scroll = "moved",
-            .parents = &.{"list"},
-            .types = &.{"Lift.Window"},
-            .doc = "d",
-        },
-    });
-    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), win : Lift.Window }\n</script>\n";
-    const src = head ++ "<list>{#each rows as r (r.id) window={win}}<item>{r.name}</item>{/each}</list>";
-    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &rows_schema }, &d);
-    for ([_][]const u8{
-        "\"list\",\n\t\t[boink_on(\"moved\", 20, 0)],",
-        "View.node(\"gap\", [Hole(11, \"rows\", boink_t(0))], [])",
-        "Lift.window_top(boink_m.rows, boink_m.win, |r| boink_str(r.id)).to_str()",
-        "Lift.window_keys(boink_m.rows, boink_m.win, |r| boink_str(r.id))",
-        "Lift.window_gap(boink_env, boink_d, boink_m.win).to_str()",
-        "{ ..boink_m, win: Lift.window_scrolled(boink_m.win, boink_ev) }",
-    }) |n|
-        if (std.mem.indexOf(u8, out.roc, n) == null) {
-            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
-            return error.TestUnexpectedResult;
-        };
-    for ([_][]const u8{ "px", "window_fill_keys", "window_pinned", "focusin" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
-    // The parent must be in `parents`.
-    const s2 = head ++ "<div>{#each rows as r (r.id) window={win}}<item>{r.name}</item>{/each}</div>";
-    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
-    try std.testing.expectError(error.Reported, compile(a, s2, .{ .file = "M.boink", .module = "M", .schema = &rows_schema }, &d2));
-    try std.testing.expectEqualStrings("WINDOW PLACE", d2.items.items[0].title);
-    try std.testing.expectEqualStrings("On test a windowed each is the only child of a `<list>`, not of `<div>`.", d2.items.items[0].body);
-    // A schema with no `window` entry.
-    const none: Schema = comptime schemam.resolve(.{ .name = "plain" });
-    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &none }, &d3));
-    try std.testing.expectEqualStrings("WINDOW TARGET", d3.items.items[0].title);
-    try std.testing.expectEqualStrings("The plain schema has no windowed list: `window=` needs a frontend schema with a `window` entry (docs/BOINK_SCHEMA.md 22).", d3.items.items[0].body);
-    // html: no each is stored, no drop self, the spacers and fillers in px.
-    const s4 = head ++ "<div>{#each rows as r (r.id) window={win}}<p onclick={|_| drop(r)}>{r.name}</p>{/each}</div>";
-    var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = s4 };
-    const o4 = try compile(a, s4, .{ .file = "M.boink", .module = "M" }, &d4);
-    for ([_][]const u8{ "boink_on(\"click\", 0, 0)", "Lift.window_fill_keys(", "\"0px\"", "boink_on(\"focusin\", 20, 2)" }) |n|
-        if (std.mem.indexOf(u8, o4.roc, n) == null) {
-            std.debug.print("missing {s} in:\n{s}\n", .{ n, o4.roc });
-            return error.TestUnexpectedResult;
-        };
-    try std.testing.expect(std.mem.indexOf(u8, o4.roc, "c: 7, n: 1, a: \"=\"") == null and std.mem.indexOf(u8, o4.roc, "boink_range") == null);
-}
-
-test "windowed list (LW5): mode `host` (dvui) lowers a plain keyed each after the place checks" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), win : Lift.Window }\n</script>\n";
-    const src = head ++ "<window><scroll>{#each rows as r (r.id) window={win}}<label>{r.name}</label>{/each}</scroll></window>";
-    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
-    // A stored keyed each (the range keys of a plain each); the type's module is imported.
-    for ([_][]const u8{ "import core.Lift\n", "boink_range(boink_m.rows, boink_env, boink_d).map(|r| boink_str(r.id))", "Each(boink_k(0)" }) |n|
-        if (std.mem.indexOf(u8, out.roc, n) == null) {
-            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
-            return error.TestUnexpectedResult;
-        };
-    // No part of the `lift` lowering: no helper, no handler, no write of the window.
-    for ([_][]const u8{ "Lift.window_", "boink_on(", "win:" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
-    try std.testing.expect(std.mem.indexOf(u8, out.explain, "window  win: mode host, the dvui host culls the rows in <scroll>; nothing writes win") != null);
-    // The place checks of the entry hold: a parent in `parents`, the only child.
-    const bad = [_]struct { body: []const u8, text: []const u8 }{
-        .{ .body = "<window>{#each rows as r (r.id) window={win}}<label>{r.name}</label>{/each}</window>", .text = "On dvui a windowed each is the only child of a `<scroll>`, `<column>` or `<row>`, not of `<window>`." },
-        .{ .body = "<window><scroll><label>top</label>{#each rows as r (r.id) window={win}}<label>{r.name}</label>{/each}</scroll></window>", .text = "A windowed each is the only child of its parent element (white space and `{@const}` aside): the spacers size from the top of the scroll box." },
-    };
-    for (bad) |c| {
-        const s = try std.mem.concat(a, u8, &.{ head, c.body });
-        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s };
-        try std.testing.expectError(error.Reported, compile(a, s, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
-        try std.testing.expectEqualStrings("WINDOW PLACE", d2.items.items[0].title);
-        try std.testing.expectEqualStrings(c.text, d2.items.items[0].body);
-    }
-}
-
-test "windowed list (LW6): `keep_if` with `window=`: the kept plan helpers in mode `lift`, the plain keep each in mode `host`" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str, n : I64 }\nModel : { rows : List(Row), win : Lift.Window, lo : I64 }\n</script>\n";
-    // html: each plan hole binds the filter and calls the kept helper; the filter's field is in its read set.
-    const src = head ++ "<div>{#each rows.keep_if(|x| x.n >= lo) as r (r.id) window={win}}<p>{r.name}</p>{/each}</div>";
-    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
-    for ([_][]const u8{
-        "boink_keep = |x| x.n >= lo",
-        "Lift.window_kept_top(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
-        "Lift.window_kept_fill_keys(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
-        "Lift.window_kept_keys(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
-        "Lift.window_kept_bottom(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
-        "Lift.window_pinned(boink_m.win, boink_str(r.id), boink_env.get(boink_d) ?? 0)",
-    }) |n|
-        if (std.mem.indexOf(u8, out.roc, n) == null) {
-            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
-            return error.TestUnexpectedResult;
-        };
-    for ([_][]const u8{ "Lift.window_keys(", "Lift.window_top(", "Lift.window_bottom(", "Lift.window_fill_keys(" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
-    try std.testing.expect(std.mem.indexOf(u8, out.explain, "keys  window keys  reads win lo rows") != null);
-    // dvui (mode `host`): the plain keyed each over the kept items, as without `window=`.
-    const dsrc = head ++ "<window><scroll>{#each rows.keep_if(|x| x.n >= lo) as r (r.id) window={win}}<label>{r.name}</label>{/each}</scroll></window>";
-    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dsrc };
-    const o2 = try compile(a, dsrc, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
-    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "boink_m.rows.fold_with_index([], |boink_acc, r, boink_at| if (boink_keep(r))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "Lift.window_") == null);
-    // An index with `keep_if` stays an error with `window=` (5.12).
-    const isrc = head ++ "<div>{#each rows.keep_if(|x| x.n >= lo) as r, i (r.id) window={win}}<p>{i}</p>{/each}</div>";
-    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = isrc };
-    try std.testing.expectError(error.Reported, compile(a, isrc, .{ .file = "M.boink", .module = "M" }, &d3));
-    try std.testing.expectEqualStrings("EACH", d3.items.items[0].title);
 }
 
 test "component settle (AW6.3a, D1): every component's `ops` takes the settle; the parent passes its own" {

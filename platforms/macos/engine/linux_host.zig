@@ -476,9 +476,6 @@ const Table = struct {
     /// The effect of the rows in `faded_out` (one spec per list).
     out_effect: anim.RowEffect = .fade,
     queue: std.ArrayList(TableChange) = .empty,
-    asked: ?[3]u64 = null,
-    first: u64 = 0,
-    count: u64 = 30,
 };
 
 const Node = struct {
@@ -813,7 +810,7 @@ const Sink = struct {
                     for (attrs, set) |a, *x| x.* = a.code == ops.ATTR_STATIC;
                     const h = op.b + @as(u32, @intCast(pi));
                     s.place(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.d, .gen = 0 });
-                    if (p.kind == ops.PROTO_ELEMENT and !std.mem.eql(u8, p.name, "list-gap"))
+                    if (p.kind == ops.PROTO_ELEMENT)
                         s.made.append(gpa, .{ h, s.gens.items[h] }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
@@ -1145,8 +1142,8 @@ const Sink = struct {
         s.ak[@backingInt(if (insert) AK.insertAnimated else AK.removeAnimated)] += 1;
     }
 
-    /// The table rows before each of the siblings `first ..= last` of `list` (a `list-gap` is its
-    /// `rows`, a row is one), before they are taken out. Empty rows when `list` has no table.
+    /// The table rows before each of the siblings `first ..= last` of `list` (a row is one, a lazy
+    /// list's row its place), before they are taken out. Empty rows when `list` has no table.
     fn rowIndexes(s: *Sink, list: u32, first: u32, last: u32) []u64 {
         var out: std.ArrayList(u64) = .empty;
         var at: u64 = 0;
@@ -1168,8 +1165,7 @@ const Sink = struct {
         for (s.node(list).kids.items) |k| {
             if (k == first) on = true;
             if (on) out.append(gpa, at) catch oom();
-            const c = s.node(k);
-            at += if (std.mem.eql(u8, c.name, "list-gap")) (std.fmt.parseInt(u64, attrOf(c, "rows") orelse "0", 10) catch 0) else 1;
+            at += 1;
             if (k == last) break;
         }
         return out.toOwnedSlice(gpa) catch oom();
@@ -1187,7 +1183,6 @@ const Sink = struct {
         const t = s.tables.getPtr(s.node(h).parent) orelse return;
         if (!t.realized) return;
         t.dirty = true;
-        if (std.mem.eql(u8, s.node(h).name, "list-gap")) t.windowed = true;
         if (!tableBegin(t)) return;
         // The mark may come after the insert in the batch: it is read at the flush.
         t.queue.append(gpa, .{ .kind = 0, .effect = null, .h = h }) catch oom();
@@ -1279,11 +1274,7 @@ const Sink = struct {
             }
             const t = s.tables.getPtr(l).?;
             t.dirty = false;
-            var has_gap = false;
-            for (s.node(l).kids.items) |k| if (std.mem.eql(u8, s.node(k).name, "list-gap")) {
-                has_gap = true;
-            };
-            if (t.bulk and !t.windowed and (has_gap or t.lazy != null)) t.windowed = true;
+            if (t.bulk and !t.windowed and t.lazy != null) t.windowed = true;
             if (t.bulk) {
                 t.queue.clearRetainingCapacity();
             } else for (t.queue.items) |c| switch (c.kind) {
@@ -1469,28 +1460,6 @@ const Sink = struct {
         s.sync();
     }
 
-    /// The window report of each windowed list (`ListBox.report`, queued when the batch ends):
-    /// the rows in sight, as its own turn, unless the engine has them.
-    fn reportWindows(s: *Sink) void {
-        var keys: std.ArrayList(u32) = .empty;
-        defer keys.deinit(gpa);
-        var it = s.tables.iterator();
-        while (it.next()) |e| if (e.value_ptr.windowed and e.value_ptr.realized) keys.append(gpa, e.key_ptr.*) catch oom();
-        for (keys.items) |l| {
-            if (l >= s.nodes.items.len or s.nodes.items[l] == null) continue;
-            const t = s.tables.getPtr(l).?;
-            const total = listRows(s, l);
-            if (total == 0) continue;
-            const want = [3]u64{ t.first, @min(t.count, total), total };
-            if (t.asked) |a| if (a[0] == want[0] and a[1] == want[1] and a[2] == want[2]) continue;
-            t.asked = want;
-            var buf: [48]u8 = undefined;
-            const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ want[0], want[1] }) catch continue;
-            if (s.route(l, "scroll") == null) continue;
-            send(s, l, "scroll", ev) catch {};
-        }
-    }
-
     fn animNode(s: *Sink, op: AnimOp, block: u32, h: u32, base: u32, started: *bool) void {
         const n = s.node(h);
         if (n.kind == ops.PROTO_ELEMENT) {
@@ -1592,7 +1561,6 @@ const Sink = struct {
             const b = s.due_left.orderedRemove(0);
             s.giveBack(b);
         }
-        s.reportWindows();
         s.reportLazy();
     }
 
@@ -2645,7 +2613,7 @@ fn takesFocus(n: *const Node) bool {
     return !std.mem.eql(u8, enabled, "false");
 }
 
-/// The row of a windowed list (a `list` with a `list-gap` child, C3) at or above `h`, or NONE.
+/// The row of a lazy list at or above `h`, or NONE.
 fn windowedRow(s: *Sink, h: u32) u32 {
     var cur = h;
     while (cur != NONE and cur != 0) {
@@ -2653,12 +2621,7 @@ fn windowedRow(s: *Sink, h: u32) u32 {
         if (n.parent != NONE and n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "row")) {
             const list = s.node(n.parent);
             if (std.mem.eql(u8, list.name, "list")) {
-                if (s.lazyListOf(cur) != null) return cur;
-                for (list.kids.items) |k| {
-                    const c = s.node(k);
-                    if (c.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, c.name, "list-gap")) return cur;
-                }
-                return NONE;
+                return if (s.lazyListOf(cur) != null) cur else NONE;
             }
         }
         cur = n.parent;
@@ -3065,7 +3028,7 @@ fn text1(w: []const []const u8, at: usize) Bad![]const u8 {
 /// The rows a list shows in this host, which has no table (`expect-views`).
 const LIST_SIGHT: u64 = 30;
 
-/// The table rows of list `h` (C3): each `list-gap` is its `rows`, each `row` is one.
+/// The table rows of list `h`: a lazy list's places, else each `row` is one.
 fn listRows(s: *Sink, h: u32) u64 {
     if (s.tables.get(h)) |t| if (t.lazy) |lz| {
         // A lazy list (WN): the table has one row for each place (the mutant: one for each mounted row).
@@ -3080,9 +3043,7 @@ fn listRows(s: *Sink, h: u32) u64 {
     for (s.node(h).kids.items) |k| {
         const c = s.node(k);
         if (c.kind != ops.PROTO_ELEMENT) continue;
-        if (std.mem.eql(u8, c.name, "list-gap")) {
-            total += std.fmt.parseInt(u64, Sink.attrOf(c, "rows") orelse "0", 10) catch 0;
-        } else total += 1;
+        total += 1;
     }
     return total;
 }
@@ -3439,25 +3400,18 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         _ = try ptrWheel(s, h, dy, try parsePtr(args[1..]));
         return;
     } else if (eq(u8, verb, "scroll")) {
-        // The list's own report: "FIRST COUNT", the first row in sight and the rows in sight (A5).
+        // The rows in sight of a lazy list: "FIRST COUNT" (A5).
         if (args.len != 2) return error.BadStep;
-        var buf: [48]u8 = undefined;
         const first = try num(args[0]);
         const rows = try num(args[1]);
-        const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ first, rows }) catch return error.BadStep;
         // A lazy list (WN): this host has no layout, so the places mounted are `[first, first + count)`.
         if (s.tables.get(h)) |t| if (t.lazy != null) {
             s.rangeLazy(h, @intCast(first), @intCast(first + rows));
             try afterTurn(s);
             return;
         };
-        // The table scrolled to `first` and reports what is in sight (`ListBox.scroll`).
-        if (s.tables.getPtr(h)) |t| {
-            t.first = first;
-            t.count = rows;
-            t.asked = .{ first, rows, listRows(s, h) };
-        }
-        return send(s, h, "scroll", ev);
+        // A list that is not lazy has no window to move.
+        return error.BadStep;
     } else if (eq(u8, verb, "submit")) {
         if (args.len != 0) return error.BadStep;
         return send(s, h, "submit", "");

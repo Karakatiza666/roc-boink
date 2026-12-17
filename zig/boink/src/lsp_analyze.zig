@@ -1554,15 +1554,6 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
             }
         }
     }
-    // `window=` in an `{#each}` header (LW3): the schema's doc of its windowed list.
-    if (md.items.len == 0 and std.mem.eql(u8, word, "window") and std.mem.startsWith(u8, src[we..], "={") and inEachHeader(src, ws)) {
-        if (req.schema.window) |w| switch (w.mode) {
-            .lift => try md.print(a, "**`window=`** {s}\n\nThe field that holds the window, of type {s}. A scroll writes it (mode 4): the rows that stay in view are not refreshed.\n", .{ w.doc, try typeList(a, w.types) }),
-            // LW5: a plain keyed each; the host culls the rows (risk R3).
-            .host => try md.print(a, "**`window=`** {s}\n\nThe field that holds the window, of type {s}. The {s} host culls the rows: nothing writes the field, so it keeps its value from `init!`.\n", .{ w.doc, try typeList(a, w.types), req.schema.name }),
-        } else try md.print(a, "**`window=`**: the {s} schema has no windowed list\n", .{req.schema.name});
-        range = rangeOf(src, ws, we);
-    }
     // `lazy`, `lazy={{...}}` and `onrange={...}` in an `{#each}` header (WN2): the schema's doc of its lazy list.
     if (md.items.len == 0 and inEachHeader(src, ws)) {
         if (std.mem.eql(u8, word, "lazy") and !std.mem.startsWith(u8, src[we..], ".")) {
@@ -1713,13 +1704,6 @@ fn inHeader(src: []const u8, pos: u32, start: []const u8) bool {
 const await_delay_doc = "**`delay=`** the milliseconds (`U64`, a literal or a model expression read at each start) of the pending part's delay: `{#await task delay={150}}`.\n\nIn the first `ms` after a start the await shows what it showed before: nothing on its first mount, the previous part on a restart. A settle in that time shows its part at once. Else the pending part shows at `ms` and stays at least `ms`, so a fast load does not flash it. A server render, and the hydration of its page, show the pending part at once. L3: `View.await_delayed`.\n";
 /// The hover of `key=` in an `{#await}` header (AW3).
 const await_key_doc = "**`key=`** the key of the task: a new key cancels the running task and starts it again. Without `key=`, the key is the model names and item paths the task reads.\n";
-
-/// `` `A` or `B` ``.
-fn typeList(a: Allocator, names: []const []const u8) Allocator.Error![]const u8 {
-    var o: std.ArrayList(u8) = .empty;
-    for (names, 0..) |n, k| try o.print(a, "{s}`{s}`", .{ if (k == 0) "" else if (k + 1 == names.len) " or " else ", ", n });
-    return o.items;
-}
 
 /// The hover of the `static` directive whose name starts at `start` (`in:css|global`): the
 /// entry's doc, the Roc code boink writes, the kind's and the modifiers' docs.
@@ -2425,63 +2409,6 @@ test "lsp_analyze: a focus call's unknown literal id (KT4), the ids of a compone
     var r2 = req;
     r2.text = try std.mem.replaceOwned(u8, a, user, "#innr", "#inner");
     for ((try diagnoseUses(a, testing.io, r2)).diagnostics) |d| try testing.expect(!std.mem.eql(u8, d.code, "UNKNOWN ID"));
-}
-
-test "lsp_analyze: `window=` of a windowed each (LW3): the schema's doc, the window rows of `boink explain`, the fields" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const src =
-        \\<script lang="roc">
-        \\import html.Html
-        \\
-        \\Row : { id : U64, name : Str }
-        \\
-        \\Model : { rows : List(Row), win : Html.ListWindow }
-        \\</script>
-        \\
-        \\<div>
-        \\  {#each rows as row (row.id) window={win}}
-        \\    <p>{row.name}</p>
-        \\  {/each}
-        \\</div>
-        \\
-    ;
-    const kw = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = src, .position = pointAfter(src, "(row.id) wind") })).?;
-    try testing.expect(std.mem.indexOf(u8, kw.contents.value, "**`window=`** a windowed list") != null);
-    try testing.expect(std.mem.indexOf(u8, kw.contents.value, "`Lift.Window` or `Html.ListWindow`") != null);
-    const path = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = src, .position = pointAfter(src, "window={w") })).?;
-    for ([_][]const u8{ "win : Html.ListWindow", "**handler** `scroll, window` writes `win`", "**handler** `focusin, window pin` writes `win`", "**window** `win: scroll box <div>, spacer <div>` reads `win`" }) |want|
-        if (std.mem.indexOf(u8, path.contents.value, want) == null) {
-            std.debug.print("missing {s} in:\n{s}\n", .{ want, path.contents.value });
-            return error.TestUnexpectedResult;
-        };
-    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Win.boink", .text = src, .position = pointAfter(src, "window={") });
-    try testing.expect(hasLabel(fields, "win") and hasLabel(fields, "rows"));
-    // LW5: on DVUI (mode `host`) the field is not written, and the explain row says so.
-    const dsrc =
-        \\<script lang="roc">
-        \\Row : { id : U64, name : Str }
-        \\
-        \\Model : { rows : List(Row), win : Lift.Window }
-        \\</script>
-        \\
-        \\<window><scroll>
-        \\  {#each rows as row (row.id) window={win}}
-        \\    <label>{row.name}</label>
-        \\  {/each}
-        \\</scroll></window>
-        \\
-    ;
-    const dkw = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = dsrc, .position = pointAfter(dsrc, "(row.id) wind"), .schema = &schemam.dvui })).?;
-    try testing.expect(std.mem.indexOf(u8, dkw.contents.value, "The dvui host culls the rows: nothing writes the field") != null);
-    const dpath = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = dsrc, .position = pointAfter(dsrc, "window={w"), .schema = &schemam.dvui })).?;
-    for ([_][]const u8{ "win : Lift.Window", "**window** `win: mode host, the dvui host culls the rows in <scroll>; nothing writes win`" }) |want|
-        if (std.mem.indexOf(u8, dpath.contents.value, want) == null) {
-            std.debug.print("missing {s} in:\n{s}\n", .{ want, dpath.contents.value });
-            return error.TestUnexpectedResult;
-        };
-    try testing.expect(std.mem.indexOf(u8, dpath.contents.value, "writes `win`") == null);
 }
 
 test "lsp_analyze: `lazy` and `onrange=` of a lazy each (WN2): the schema's doc, the explain rows, the options" {

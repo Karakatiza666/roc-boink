@@ -1,7 +1,0 @@
-── ● EACH ── Bad.boink:10:43
-
-10 | 	{#each rows as row (row.id) lazy window={win}}
-     	                                         ^
-
-`lazy` and `window=` together: a lazy each has no window field, the host owns the window. Remove `window=`.
-

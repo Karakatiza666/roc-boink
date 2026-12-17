@@ -1298,114 +1298,61 @@ Each mutant ran in a copy (`.tmp/t11/mutant.sh`): boink and its unit tests (`mai
 | 2 | The host part of 21.2 (match before AppKit, the text entry rule) and of the `key` event is for the applier | T14 |
 | 3 | A static `width`, `padding`, `color` or `keys` text is not checked (no word list fits the grammar), as 18.7 point 4 | if wanted |
 | 4 | `tabs` (a segmented control above a switch of pages), `busy` and `submit_button` have no element of their own: in a template they are `segmented` with `{#if}`, `<progress indeterminate>` and `<button submit role="default">`. `Mac.roc` has `busy` and `submit_button` as builders | if an example needs it |
-| 5 | The windowed list is in the schema since LW2 (section 22); gen reads it from LW3 | C3, T4w, LW3 |
+| 5 | The lazy list is in the schema (section 22); gen reads it | WN2 |
 | 6 | The language server uses the HTML schema; its word completion by tag works with the macOS schema (unit test) | T9 |
 
-## 22. The windowed list: schema field `window` (LW2, 2026-11-27)
+## 22. The lazy list: schema field `lazy` (WN2, 2026-12-16)
 
-Step W2 of the windowed-list design (`{#each xs as x (x.id) window={win}}`, the template form of `Lift.each_window`). LW2 adds the schema data only. Nothing reads the entry yet: the parser option `window=` and its lowering come in LW3. So all boink output is the same as before.
+The template form `{#each xs as x (x.id) lazy}` (the template form of `Lift.each_lazy`). The host mounts only the rows in view and owns the window, so the schema holds only the place rule and the hover. The windowed list and its schema field `window` (LW2) are gone: `window=` is the error WINDOW GONE.
 
-### 22.1 Schema field `window`
+### 22.1 Schema field `lazy`
 
-`window : ?Window`, default null. A schema with no entry makes `window=` an error (LW3, `WINDOW TARGET`). The entry is the frontend's own: an included schema cannot set it (a compile error in `resolve`, as `lowering`, 20.1). Core has none.
+`lazy : ?Lazy`, default null. A schema with no entry makes `lazy` the error LAZY TARGET: boink never gives a lazy each (op 18) to a host that does not know the op. The entry is the frontend's own: an included schema cannot set it (a compile error in `resolve`, as `lowering`, 20.1). Core has none.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `mode` | `lift` or `host` | `lift` | `lift`: boink mounts the rows of the window only, with spacers and a scroll handler (the plan of `Lift.each_window`). `host`: a plain keyed each that the host culls; boink checks and types the window path and writes nothing for it |
-| `spacers` | list of `Spacer` | empty | the element for the rows that are not mounted. An entry with a `parent` wins over the entry with no parent (`spacerOf(parent)`), as `tag` in `typed` (18.2) |
-| `suffix` | text | `""` | the text after the size number (`px`) |
-| `fill` | bool | false | mount filler rows after the top spacer (the row stripe) |
-| `scroll` | text | `""` | the event of the scroll box; its text is "A B" |
-| `pin` | `?{ in, out }` | null | the focus events on the root element of an item that keep its row mounted |
-| `parents` | list of tags | empty (any) | the allowed parents of a windowed each |
-| `through` | list of tags | empty | parents that give the scroll handler to their own parent |
-| `types` | list of type names | empty | the declared field types that boink accepts for the window path |
-| `doc` | text | `""` | the language server hover of `window=` |
-
-| `Spacer` field | Type | Default | Meaning |
-|---|---|---|---|
-| `parent` | text | `""` (any) | the parent of the each that this entry is for |
-| `tag` | text | - | the spacer element |
-| `hole` | u8 | 0 | the hole kind of the size |
-| `name` | text | `""` | the attribute of the size |
-| `statics` | list of `{ name, value }` | empty | static attributes of the spacer |
-
-The spacer element and the `scroll` event are the host's. A closed schema need not list them in `elements` and `events` (`list-gap` is not a macOS element of a template).
+| `parents` | list of tags | empty (any) | the allowed parents of a lazy each |
+| `only` | bool | false | the each is the only child of its parent (white space and `{@const}` aside) |
+| `within` | tag | `""` | a parent in `parents` other than this tag must be the only child of an element with this tag (DVUI: a `column` or `row` in a `scroll`) |
+| `doc` | text | `""` | the language server hover of `lazy` |
 
 ### 22.2 The entries
 
-| Field | html | macos | dvui |
-|---|---|---|---|
-| `mode` | `lift` | `lift` | `host` |
-| `spacers` | `tr` for parent `tbody` and `table`; `div` for any other parent. Each: hole 14, `height`, statics `class="boink-spacer"`, `aria-hidden="true"` | `list-gap`, hole 11, `rows` | none |
-| `suffix` | `px` | `""` | `""` |
-| `fill` | true | false | false |
-| `scroll` | `scroll` | `scroll` | `""` |
-| `pin` | `focusin`, `focusout` | `focusin`, `focusout` (M6: the table's row cells send them) | null |
-| `parents` | empty (any) | `list` | `scroll`, `column`, `row` |
-| `through` | `tbody`, `table` | empty | empty |
-| `types` | `Lift.Window`, `Html.ListWindow` | `Lift.Window`, `Mac.ListWindow` | `Lift.Window` |
+| | html | blitz | macos | dvui | mobile, android, ios | core |
+|---|---|---|---|---|---|---|
+| entry | yes | the html entry | yes | yes | none | none |
+| `parents` | any | any | `list` | `scroll`, `column`, `row` | | |
+| `only` | no | no | yes | no | | |
+| `within` | | | | `scroll` | | |
 
-### 22.3 Compile errors (`resolve`, `windowError`)
+### 22.3 Compile errors (`resolve`, `lazyError`)
 
-| Mode | The entry is bad when |
+| Check | Message |
 |---|---|
-| both | `types` is empty, or has an empty name; `doc` is empty |
-| `host` | it has `spacers`; it has `suffix`, `fill`, `scroll`, `pin` or `through` |
-| `lift` | `scroll` is empty; no spacer has an empty `parent`; two spacers have one `parent`; a spacer has no `tag`, or a tag that is not a tag name; a spacer has no `hole` or no `name`; a static of a spacer has the size name, or two statics have one name; `parents` is not empty and a spacer's `parent` is not in `parents` or `through` |
-| both | `pin` has an empty `in` or `out`, or one event for both |
-| both, closed schema | a tag of `parents` or `through` is not an element |
+| no `doc` | a `lazy` needs `doc` (the hover of `lazy`) |
+| an empty `parents` name | an empty name in the `parents` of `lazy` |
+| `within` with no `parents` | the `within` of `lazy` needs `parents` |
+| a closed schema: a `parents` tag or the `within` tag is not an element | the lazy parent `T` is not an element; the `within` element `T` of `lazy` is not an element |
 
-### 22.4 Gates
+### 22.4 What gen reads
 
-Worktree on master `55d5901`; each job in a 16 GB, 600 s scope.
+gen reads the entry for `{#each xs as x (x.id) lazy}` (docs/TEMPLATES_DESIGN.md 5.13). There is no target name in the lowering. The lowering is the same for every target: `EachBy` kind 3 (op 18).
 
-| Gate | Result |
+| Field | Use |
 |---|---|
-| `zig/boink` `zig build test` | pass, with the new tests "the window entries (LW2)" and "the window checks (LW2), one bad entry each" (each check of 22.3) |
-| `zig build boink-test` | pass; no golden changed |
-| `zig build boink-lsp-test` | pass; no golden changed |
-| Sizes | no release code changed (only `zig/boink` and the `.zon` files) |
+| no entry | `LAZY TARGET` at the word `lazy` |
+| `parents` | `LAZY PLACE` when the parent of the each is not in it, or the each is at the root of the template |
+| `only` | `LAZY PLACE` when the each has a sibling |
+| `within` | a `column` or `row` parent needs to be the only child of the `within` element, else `LAZY PLACE` |
+| `doc` | the language server hover of `lazy` |
 
-### 22.5 Mutants
-
-| Mutant | Killed by |
+| Part | Rule |
 |---|---|
-| a spacer with no `hole` passes | unit test "the window checks" |
-| a `host` window with `spacers` passes | unit test "the window checks" |
-| `spacerOf` ignores the entry for the parent | unit test "the window entries" |
-| the closed-schema check of `parents` and `through` off | unit test "the window checks" |
-| `packages/dvui/boink.zon`: a `host` window with a spacer | compile error of `resolve` |
+| Options | `lazy={{ initial, overscan, stripe }}`: whole numbers, each optional, each at most once (`LAZY OPTION`). The `on_range` field of the L3 type is not an option of the template (`onrange=`) |
+| `onrange=` | a handler with `r : Lazy.Shown`; only with `lazy` (`EACH`); its write set must fit the op (`LAZY HANDLER`) |
+| `window=` | `WINDOW GONE` at the word, with the text that tells to write `lazy` |
 
-### 22.6 The readers of the entry (LW3, 2026-11-27)
-
-gen reads the entry for `{#each xs as x (x.id) window={win}}` (docs/TEMPLATES_DESIGN.md 5.13). There is no target name in the lowering: each field gives one part.
-
-| Field | What gen makes of it |
-|---|---|
-| no entry | `WINDOW TARGET` at the path |
-| `mode` | `lift`: the lowering. `host` (LW5): the place checks of `parents` (and the only-child rule), then a plain keyed each with no spacer, no handler and no write of the window; an explain row `window` that says nothing writes the path |
-| `spacers` | the top, bottom, gap and filler spacers: `spacerOf(<parent tag>)`, its statics, then `Hole(hole, name, ...)` |
-| `suffix` | the size text: `Str.concat(n.to_str(), "px")`; empty: `n.to_str()` |
-| `fill` | the filler each (`Lift.window_fill_keys`) and its constant spacer (`0` and the suffix) |
-| `scroll` | the event of the scroll handler on the scroll box |
-| `pin` | the `in` and `out` handlers on the item's root element; with `pin`, an item that is not one element is `WINDOW ITEM ROOT` |
-| `parents` | `WINDOW PLACE` when the parent of the each is not in it |
-| `through` | the scroll box is the first element around the each that is not in it |
-| `types` | `WINDOW TYPE` when the script declares the field type and it is not in it |
-| `doc` | the language server hover of `window=` |
-
-The macos entry is read since step LW4: `list-gap` spacers with a `rows` hole (kind 11), the suffix empty, no fillers, no pin, the each the only child of a `list` (C3, the table form of docs/TEMPLATE_TARGETS.md T13b). Golden: `tests/boink/target_macos_window`.
-
-The dvui entry is read since step LW5 (mode `host`). gen reads `mode`, `parents` and `types` only: the other fields are empty for `host` (22.3). The each is the plain keyed each of the same template without `window=`, and the DVUI host culls it (platforms/dvui/host/cull.zig). Nothing writes the window field on DVUI (risk R3 of the design): app code that reads `win.top` sees the value from `init!`, and the engine mounts every row.
-
-| Part | dvui (mode `host`) |
-|---|---|
-| Lowering | the plain keyed each (a stored each); `import core.Lift` for the window type, as in mode `lift` |
-| Checks | `WINDOW`, `WINDOW TYPE` (`types`: `Lift.Window`), `WINDOW PLACE` (`parents`: `scroll`, `column`, `row`; the only child of the parent). The rule "a `column` or `row` parent is the only child of a `scroll`" (cull.zig) is not checked: such an each is a plain each that the host does not cull |
-| `boink explain` | `window  win: mode host, the dvui host culls the rows in <scroll>; nothing writes win  reads nothing` |
-| Language server | the hover of `window=` says that the host culls the rows and that nothing writes the field |
-| Tests | gen unit test "windowed list (LW5)"; goldens `target_dvui_window` (equal to the plain each, `boink check`, `roc test`) and `err_window_dvui_place`; `zig build dvui-tpl` runs examples/dvui_tpl/window |
+Tests: the unit tests "the lazy entries (WN2, WN4)" and "the lazy checks (WN2), one bad entry each" of `schema.zig`, the gen unit tests of the lowering and of the errors, the goldens `lazy*`, `target_macos_lazy`, `target_dvui_lazy`, `err_lazy_*` and `err_window_gone`.
 
 ## 23. Handler modifiers: schema fields `handler_mods` and `handler_mods_doc` (JF4, 2026-12-03)
 
@@ -1430,7 +1377,7 @@ A handler with no modifier gives the same Roc as before. The pointer modifiers o
 
 | `handler_mods_on` | list of `{ name, on, doc }` | empty | the events a modifier is allowed on, for a modifier that is not for every handler (`capture` and `lock`: `pointerdown` only; macOS `prevent`: `wheel` and `contextmenu` only). On another event the modifier is the error MODIFIER, and `doc` (when given) is its reason |
 
-All three are the frontend's own: an included schema cannot set them (a compile error in `resolve`, as `window`, 22.1).
+All three are the frontend's own: an included schema cannot set them (a compile error in `resolve`, as `lazy`, 22.1).
 
 | Target | `handler_mods` | `handler_mods_doc` |
 |---|---|---|
@@ -1493,7 +1440,7 @@ The engine (hostlib/engine/compile.zig) gives `Handler` two booleans, `prevent` 
 
 ## 24. Markup checks of the html schema
 
-The html schema holds the data of boink's checks of HTML markup. DVUI and macOS do not set these fields, so they get none of the checks. Each field is the frontend's own: an included schema cannot set it (a compile error in `resolve`, as `window`, 22.1).
+The html schema holds the data of boink's checks of HTML markup. DVUI and macOS do not set these fields, so they get none of the checks. Each field is the frontend's own: an included schema cannot set it (a compile error in `resolve`, as `lazy`, 22.1).
 
 ### 24.1 `hole_free` (HE1)
 

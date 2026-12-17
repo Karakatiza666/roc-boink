@@ -73,7 +73,6 @@ extension Host {
     /// The mirror's name of the schema's element `tag` (upstream's `ui-` names).
     static func elementName(_ tag: String) -> String { "ui-" + tag }
     /// The names the applier compares with for each node or record, made once.
-    static let listGapName = elementName("list-gap")
     static let hoverName = elementName("hover")
 
     /// Milliseconds since the Unix epoch, as `boink_engine_timer` and `every` take them.
@@ -419,8 +418,6 @@ extension Host {
         if n.attrs[name] == value { return }
         if n.view == nil || AnimPlayer.isSpec(name) {
             if let value { n.attrs[name] = value } else { n.attrs.removeValue(forKey: name) }
-            // A `list-gap` has no view: a new `rows` changes its list's table rows (C3).
-            if n.name == Host.listGapName, let list = n.parent { markChildren(list) }
             return
         }
         setAttr(n, name, value)
@@ -452,10 +449,9 @@ extension Host {
     }
 
     /// Make the views of `n` and the nodes under it that have none, each with its
-    /// attributes in their ATTRDEF order. A `list-gap` makes no view, and a list's rows
-    /// are the table's (`realize`).
+    /// attributes in their ATTRDEF order. A list's rows are the table's (`realize`).
     private func build(_ n: Node) {
-        if n.view == nil, let name = n.name, name != Host.listGapName {
+        if n.view == nil, n.name != nil {
             makeView(n)
             relayout = true
             for d in n.defs where !AnimPlayer.isSpec(d.name) { if let value = n.attrs[d.name] { applyAttr(n, d.name, value) } }

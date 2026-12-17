@@ -2919,7 +2919,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     if (own && field !== t) e.preventDefault();
     // Event data: a key event (KE1, `keyData`; `keypress` the key name), the checked state of a checkbox, the value of a
     // field, for a submit the value of the form's first text field, for a scroll
-    // "TOP HEIGHT" of the box (px; `Html.each_window`). For a transition or animation
+    // "TOP HEIGHT" of the box (px). For a transition or animation
     // event: its property or animation name, then " ::before" or " ::after" when a
     // pseudo-element runs it (the same data as the Blitz host). FM10: a number field with text
     // that is no number (the browser's `value` is "") sends U+0015, which `Bind.entry` reads as

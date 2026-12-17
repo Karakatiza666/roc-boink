@@ -32,14 +32,6 @@
         .{ .name = "prevent", .doc = "its host sends an event to one handler and has no default action to prevent" },
         .{ .name = "stop", .doc = "its host sends an event to one handler only" },
     },
-    // The windowed list (docs/BOINK_SCHEMA.md 22): `host`, a plain keyed each that the host
-    // culls (cull.zig). boink checks and types the window path; nothing writes it.
-    .window = .{
-        .mode = .host,
-        .parents = .{ "scroll", "column", "row" },
-        .types = .{"Lift.Window"},
-        .doc = "a windowed list: on DVUI a keyed each that the host culls; the window field is not written",
-    },
     // The lazy list: the host walks the rows in view of the scroll area and sizes the rest from the
     // mean row height. The each is in a `scroll`, or in a `column` or `row` that is its only child.
     .lazy = .{

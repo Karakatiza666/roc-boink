@@ -1,9 +1,0 @@
-<script lang="roc">
-Model : { tags : Set(Str), win : Str }
-</script>
-
-<main>
-	{#each tags as t (t) window={win}}
-		<p>{t}</p>
-	{/each}
-</main>

@@ -1146,9 +1146,7 @@ test "FLIP and devSwap: a swap with a leaving marked item emits no flip, and not
 
 // EI1 (docs/ANIMATION_DESIGN.md 4.7): an item whose template is the author's own show or
 // switch keeps Svelte's local rule: the part mounts and goes with its item, so its local
-// intro and outro do not play. Only the library's wrapper (a switch of `n` 3, the place
-// switch of `each_window`) is not a block for transitions: there the row plays, named by
-// the part (the block whose clone the hosts play).
+// intro and outro do not play.
 
 /// <div> {#each F_KEYS} {#show F_SHOW} <p data-boink-t="css">{F_TEXT}</p> {/show} {/each} </div>
 const EACH_SHOW = [_]TOp{
@@ -1197,13 +1195,4 @@ test "an author's show or switch in an item: its local intro and outro do not pl
     const got_switch = try insertRemove(Fake(46, false), &sw);
     try tt.expectEqual(@as(u32, 0), got_switch[0]);
     try tt.expectEqual(@as(u32, 0), got_switch[1]);
-}
-
-test "the library's wrapper switch in an item (n 3): the part's local intro and outro play, named by the part (EI1)" {
-    const F = Fake(47, false);
-    var sw = eachSwitch(compile.WRAP_N);
-    const got = try insertRemove(F, &sw);
-    try tt.expectEqual(@as(u32, 1), got[0]);
-    try tt.expectEqual(@as(u32, 1), got[1]);
-    try tt.expectEqual(@as(u32, 1), got[2]);
 }

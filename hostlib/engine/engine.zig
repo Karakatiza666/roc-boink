@@ -322,12 +322,9 @@ pub fn Engine(comptime H: type) type {
             CREATED = null;
             STAT_COMPILES += 1;
             // MC4c: the FLIP mark of a part counts for the template that holds it, so an each
-            // whose item is a switch (a windowed each's rows) flips. A local intro or outro
-            // in a part plays only when the part itself mounts or goes, but the part of a
-            // wrapper (`Slot.wrap`, EI1) is its item's: its IN and OUT marks go up too, so
-            // `rowsAnimate` keeps the edges.
+            // whose item is a switch flips. A local intro or outro in a part plays only when
+            // the part itself mounts or goes.
             if (FLIP) TMPLS.items[ti].t.anim |= tmpl(child).anim & compile.ANIM_FLIP;
-            if (ANIM and tmpl(ti).slots[si].wrap) TMPLS.items[ti].t.anim |= tmpl(child).anim & (ANIM_IN | ANIM_OUT);
             const id: u32 = FREE_ENTRIES.pop() orelse blk: {
                 SWITCH.append(gpa, .{}) catch H.oom();
                 break :blk @intCast(SWITCH.items.len - 1);
@@ -504,7 +501,6 @@ pub fn Engine(comptime H: type) type {
         const SlotState = struct {
             kids: std.ArrayList(u32) = .empty,
             /// The current key of a switch, or the selected key of an each with a selection.
-            /// A windowed each (`Slot.window`): its edge keys as last shown (MC4b, `Edges`).
             key: std.ArrayList(u8) = .empty,
             /// Leaving blocks of the slot (4.2): removed from `kids`, their nodes still in
             /// place (in no order).
@@ -682,10 +678,9 @@ pub fn Engine(comptime H: type) type {
 
         /// Blocks in leaving subtrees (frozen, not counted in LIVE).
         pub var LEAVING: u32 = 0;
-        /// The refresh of a window move (`Handler.window`: a scroll or pin handler of a
-        /// windowed each): the rows it mounts or unmounts play no intro, outro or FLIP
-        /// (docs/ANIMATION_DESIGN.md 4.7). A row that a model write inserts or removes
-        /// inside the window plays as in any each.
+        /// The refresh of a range move (`rangeMove`, a lazy each): the rows it mounts or
+        /// unmounts play no intro, outro or FLIP (docs/ANIMATION_DESIGN.md 4.7). A row that a
+        /// model write inserts or removes inside the range plays as in any each.
         pub var WINDOW_MOVE: bool = false;
         /// The ANIM_GLOBAL_* bits of all templates: a mount or a removal then looks at its subtree.
         var GLOBAL_ANIM: u8 = 0;
@@ -696,28 +691,6 @@ pub fn Engine(comptime H: type) type {
             if (tmpl(b.tmpl).anim & bit != 0) return true;
             for (b.slots) |s| for (s.kids.items) |k| if (hasAnim(k, bit)) return true;
             return false;
-        }
-
-        /// The block that plays the transitions of block `i`: `i`, or the part of the
-        /// wrapper that `i` is (`Slot.wrap`, EI1), down to the first block that is not one.
-        /// The hosts play the elements of the clone of the block that INTRO, LEAVE and REVIVE
-        /// name; a leave named by the part ends the leave of its item (`left`).
-        fn ownOf(i: u32) u32 {
-            var o = i;
-            while (true) {
-                const b = blk(o);
-                const t = tmpl(b.tmpl);
-                if (t.slots.len == 0 or !t.slots[0].wrap or b.slots[0].kids.items.len == 0) return o;
-                o = b.slots[0].kids.items[0];
-            }
-        }
-
-        /// The item whose wrapper part `i` is (`ownOf`), or null.
-        fn wrapperOf(i: u32) ?u32 {
-            const p = blk(i).parent;
-            if (p == NONE) return null;
-            const t = tmpl(blk(p).tmpl);
-            return if (t.slots.len > 0 and t.slots[0].wrap) p else null;
         }
 
         /// Removed block `i` plays an outro: its own, or a global one under it.
@@ -744,8 +717,8 @@ pub fn Engine(comptime H: type) type {
         }
 
         fn removeIn(i: u32, si: u32, kid: u32) void {
-            if (ANIM and !WINDOW_MOVE and hasOutro(ownOf(kid))) {
-                H.leave(ownOf(kid));
+            if (ANIM and !WINDOW_MOVE and hasOutro(kid)) {
+                H.leave(kid);
                 freeze(kid);
                 blk(i).slots[si].gone.append(gpa, kid) catch H.oom();
                 return;
@@ -784,25 +757,22 @@ pub fn Engine(comptime H: type) type {
         /// leaving one, or a block freed already (with a block around it).
         pub fn left(bh: u32) bool {
             if (!ANIM) @compileError("left: a host without `leave`");
-            var i = bh & IDX_MASK;
+            const i = bh & IDX_MASK;
             if (i >= BLOCKS.items.len or handleOf(i) != bh) return false;
-            // A leave named by the part of a wrapper (`ownOf`) is its item's.
-            while (true) {
-                if (blk(i).live or blk(i).parent == NONE) return false;
-                for (blk(blk(i).parent).slots) |*s| for (s.gone.items, 0..) |g, n| if (g == i) {
-                    _ = s.gone.swapRemove(n);
-                    removeBlock(i);
-                    return true;
-                };
-                i = wrapperOf(i) orelse return false;
-            }
+            if (blk(i).live or blk(i).parent == NONE) return false;
+            for (blk(blk(i).parent).slots) |*s| for (s.gone.items, 0..) |g, n| if (g == i) {
+                _ = s.gone.swapRemove(n);
+                removeBlock(i);
+                return true;
+            };
+            return false;
         }
 
         /// A refresh mounts a block in slot `si` of `parent` (`refreshSlot`, `reconcile`, an
         /// edit report): it plays its intro (4.3), or one of the global intros under it. A
         /// mount in a new parent (`mountSlot`) and the first mount play none. With revival
         /// (4.4), a leaving block of the slot with the same template and key comes back instead.
-        /// `quiet`: a row that came into a window only through its edge plays no intro (MC4b).
+        /// `quiet`: a row that came into the range only through its edge plays no intro (MC4b).
         fn mountNew(ti: u32, parent: u32, si: u32, kind: Kind, key: []const u8, index: u32, before: u32, quiet: bool) u32 {
             if (REVIVE and LEAVING > 0) if (takeGone(parent, si, ti, key)) |id| {
                 blk(id).index = index;
@@ -819,8 +789,7 @@ pub fn Engine(comptime H: type) type {
         /// intros under it.
         fn introOf(id: u32) u32 {
             if (!ANIM or WINDOW_MOVE) return id;
-            const o = ownOf(id);
-            if (tmpl(blk(o).tmpl).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(o, compile.ANIM_GLOBAL_IN))) H.intro(o);
+            if (tmpl(blk(id).tmpl).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN))) H.intro(id);
             return id;
         }
 
@@ -832,17 +801,17 @@ pub fn Engine(comptime H: type) type {
         }
 
         // -------------------------------------------------------------------
-        // Crossing rows of a windowed each (docs/ANIMATION_DESIGN.md 4.7, MC4b). A row that
-        // leaves or comes into the window only through its edge plays nothing. The state is
-        // the edge keys of the last refresh, A (the row just above the window) and Z (the row
-        // just below), in the slot's `key`. A leaver that is the new edge row, or lies beyond
+        // Crossing rows of a lazy each (docs/ANIMATION_DESIGN.md 4.7, MC4b). A row that
+        // leaves or comes into the range only through its edge plays nothing. The state is
+        // the edge keys of the last refresh, A (the row just above the range) and Z (the row
+        // just below), in the lazy state's `edges`. A leaver that is the new edge row, or lies beyond
         // it, plays no outro; an enterer that is the old edge row, or lies beyond it, plays no
-        // intro. Exact for every single insert, removal and window move, and for batches at
+        // intro. Exact for every single insert, removal and range move, and for batches at
         // one place; the known differences are in 4.7.
         // -------------------------------------------------------------------
 
-        /// The env entry of a gap or filler place (`Lift.win_spacer`): never an edge row.
-        const GAP_AT: u32 = 1 << 31;
+        /// A `bot` place that no row reaches: no crosser at that edge.
+        const NO_EDGE: u32 = std.math.maxInt(u32);
 
         /// Edge keys as the edges hole gives them: "<len A> <len Z> A Z", "-" for none.
         const Edges = struct {
@@ -877,35 +846,30 @@ pub fn Engine(comptime H: type) type {
         /// The places that bound the crossers of one refresh (indexes in the list). A leaver
         /// before `top_old` (at or before the old index of A') or at or after `bot_old` (Z')
         /// crossed; so did an enterer before `top_new` (A) or at or after `bot_new` (Z).
-        /// GAP_AT for `bot`: no crosser at that edge; gap places never cross.
+        /// NO_EDGE for `bot`: no crosser at that edge.
         const Cross = struct {
             top_old: u32 = 0,
-            bot_old: u32 = GAP_AT,
+            bot_old: u32 = NO_EDGE,
             top_new: u32 = 0,
-            bot_new: u32 = GAP_AT,
+            bot_new: u32 = NO_EDGE,
             fn out(c: Cross, at: u32) bool {
-                return at < c.top_old or (at >= c.bot_old and at < GAP_AT);
+                return at < c.top_old or (at >= c.bot_old);
             }
             fn in(c: Cross, at: u32) bool {
-                return at < c.top_new or (at >= c.bot_new and at < GAP_AT);
+                return at < c.top_new or (at >= c.bot_new);
             }
         };
 
-        /// The rows of windowed each `sl` can play an intro or an outro: the edges matter.
+        /// The rows of lazy each `sl` can play an intro or an outro: the edges matter.
         fn rowsAnimate(sl: *const Slot) bool {
-            return ANIM and (sl.window or (LAZY and sl.kind == SLOT_LAZY)) and (tmpl(sl.child).anim & (ANIM_IN | ANIM_OUT) != 0 or GLOBAL_ANIM & (compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT) != 0);
+            return ANIM and LAZY and sl.kind == SLOT_LAZY and (tmpl(sl.child).anim & (ANIM_IN | ANIM_OUT) != 0 or GLOBAL_ANIM & (compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT) != 0);
         }
 
-        /// Call the edges hole of windowed each `sl` in slot `si` of block `i` and keep the
-        /// edges; gives the old ones' crossers against them (none after a window move).
-        noinline fn crossers(i: u32, si: u32, sl: *const Slot, old: []const u32, plan: keyed.Plan, ks: []const RocStr, new_keys: []const []const u8) Cross {
-            // A lazy each: the edges its header gave (`lazyHead`), kept in its state.
-            const lazy = LAZY and sl.kind == SLOT_LAZY;
-            const s: RocStr = if (lazy) undefined else callText(sl.text, site(.keys, sl.keys_deps));
-            defer if (!lazy) H.dropStr(s);
-            const e = if (lazy) LAZY_EDGES.items else slice(&s);
-            const st = &blk(i).slots[si];
-            const kept = if (lazy) &st.lazy.?.edges else &st.key;
+        /// Keep the edges of lazy each in slot `si` of block `i` (the edges its header gave,
+        /// `lazyHead`); gives the old ones' crossers against them (none after a range move).
+        noinline fn crossers(i: u32, si: u32, old: []const u32, plan: keyed.Plan, ks: []const RocStr, new_keys: []const []const u8) Cross {
+            const e = LAZY_EDGES.items;
+            const kept = &blk(i).slots[si].lazy.?.edges;
             var c: Cross = .{};
             if (!WINDOW_MOVE) {
                 const o = Edges.parse(kept.items);
@@ -926,8 +890,7 @@ pub fn Engine(comptime H: type) type {
             return c;
         }
 
-        fn keepEdges(st: anytype, e: []const u8) void {
-            const k: *std.ArrayList(u8) = if (@TypeOf(st) == *SlotState) &st.key else st;
+        fn keepEdges(k: *std.ArrayList(u8), e: []const u8) void {
             k.clearRetainingCapacity();
             k.appendSlice(gpa, e) catch H.oom();
         }
@@ -963,7 +926,7 @@ pub fn Engine(comptime H: type) type {
         fn revive(i: u32) void {
             thaw(i);
             refreshEvery(i);
-            H.revive(ownOf(i));
+            H.revive(i);
         }
 
         /// A refresh of block `i` with everything called: no read set, gate, select or shape
@@ -1406,12 +1369,6 @@ pub fn Engine(comptime H: type) type {
                         appendKid(i, si, mountBlock(sl.child, i, .item, key, at, anchor));
                     }
                     H.dropKeys(keys);
-                    // A windowed each keeps its first edges (MC4b), after its rows compiled their bits.
-                    if (rowsAnimate(sl)) {
-                        const e = callText(sl.text, site(.keys, sl.keys_deps));
-                        keepEdges(&blk(i).slots[si], slice(&e));
-                        H.dropStr(e);
-                    }
                     _ = watchChanged(i, si, sl);
                     if (BIG) bigEach(i, si);
                 },
@@ -2463,8 +2420,8 @@ pub fn Engine(comptime H: type) type {
             } else null;
             defer if (mask) |m| m.decref(H.roc_host);
 
-            // A windowed each: the rows that crossed its edge play nothing (MC4b).
-            const cross: Cross = if (rowsAnimate(sl)) crossers(i, si, sl, old, plan, ks, new_keys) else .{};
+            // A lazy each: the rows that crossed its edge play nothing (MC4b).
+            const cross: Cross = if (LAZY and rowsAnimate(sl)) crossers(i, si, old, plan, ks, new_keys) else .{};
             // FLIP: the places before the first insert, removal or move.
             if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0 and reorders(plan)) flipFirst(i, sl);
             for (old, 0..) |o, j| {
@@ -2624,10 +2581,6 @@ pub fn Engine(comptime H: type) type {
             }
             if (!sub and t.handlers[n].drop_self) dropSelf(i);
             defer DROP_BLK = NONE;
-            if (ANIM or FLIP) WINDOW_MOVE = !sub and t.handlers[n].window;
-            defer if (ANIM or FLIP) {
-                WINDOW_MOVE = false;
-            };
             defer if (SETS) {
                 EDITS = 0;
                 EDIT_NUMS.clearRetainingCapacity();
@@ -3945,8 +3898,7 @@ pub fn Engine(comptime H: type) type {
 /// "\x01<index> <key>". The item's env entry is the index into the source list,
 /// not its position, so the item reads and writes its source element. Gives the
 /// key, and sets `at.*` to the index (left as it is for a plain key). A key with
-/// \x01 and no digits before the space is plain: Lift.each_window's fillers
-/// ("\x01gap N", "\x01fill J").
+/// \x01 and no digits before the space is plain.
 pub noinline fn splitKey(k: []const u8, at: *u32) []const u8 {
     if (k.len == 0 or k[0] != 1) return k;
     var v: u32 = 0;
@@ -4008,7 +3960,6 @@ test {
     _ = @import("engine_writers_test.zig");
     _ = @import("engine_arms_test.zig");
     _ = @import("engine_await_test.zig");
-    _ = @import("engine_window_test.zig");
     _ = @import("engine_lazy_test.zig");
     _ = @import("engine_index_test.zig");
     _ = @import("engine_origin_test.zig");

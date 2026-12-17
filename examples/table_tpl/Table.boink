@@ -20,7 +20,7 @@ cmp = |a, b| if a < b Before else if a > b After else Same
 # The view of a `{@render}` without a type annotation, as apps write it. boink lowers it
 # through an annotated value of its own: unannotated, `--opt=speed` on Roc nightly 67e986d
 # did not finish in 600 s (WT1).
-people_table = Ui.table("table", "people", table_lens, people_lens, |p| p.id.to_str(), [
+people_table = Ui.table("people", table_lens, people_lens, |p| p.id.to_str(), [
 	{ title: "Name", width: 160, cell: Html.text_of(|p| p.name), order: |_, _| Same },
 	{ title: "Age", width: 80, cell: Html.text_of(|p| p.age.to_str()), order: |a, b| cmp(a.age, b.age) },
 ])
@@ -29,7 +29,7 @@ people_table = Ui.table("table", "people", table_lens, people_lens, |p| p.id.to_
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
-	table: Ui.table_state(28, 168),
+	table: Ui.table_state,
 	people: [{ id: 1, name: "Dora", age: 41 }, { id: 2, name: "Ada", age: 36 }, { id: 3, name: "Chen", age: 29 }],
 }
 </script>

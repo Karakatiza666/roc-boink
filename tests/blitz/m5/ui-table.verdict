@@ -2,7 +2,7 @@ test "Blitz m5/ui-table"
 ok 1 size 640 720 1
 ok 2 expect-attr css "#people" "role" "table"
 ok 3 expect-attr css "#people" "aria-rowcount" "1001"
-ok 4 expect-count css "#people-body [role=row]" 11
+ok 4 expect-count css "#people-body [role=row]" 12
 ok 5 expect-text css "#people-body .ui-tr:nth-child(3)" "Ada 020Oslo"
 ok 6 expect-attr css "#people [role=columnheader]" @0 "aria-sort" "none"
 ok 7 click css "#people-sort-1"

@@ -369,16 +369,6 @@
             "named": true
           }
         ]
-      },
-      "window": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "expression",
-            "named": true
-          }
-        ]
       }
     }
   },
@@ -884,10 +874,6 @@
   {
     "type": "unquoted_value",
     "named": true
-  },
-  {
-    "type": "window",
-    "named": false
   },
   {
     "type": "{",

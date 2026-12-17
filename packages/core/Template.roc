@@ -185,12 +185,11 @@ lower_node = |roots, pf, st, la| {
 			TextOf(f) => op_with(3, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
 			El(tag, _, cs) => op(st, 1, cs.len().to_u32_wrap(), tag, "")
 			Each(keys, _) => op_with(4, "", "", { text: st.text, keys: keys_box(keys), act: st.act, branch: st.branch })
-			# Kinds 0 and 1: op 9 with `n` the kind. Kind 2: a plain each whose watched hole the
-			# engine calls only under a window mark (`Lift.window_edges`, MC4b): op 4 with that hole
-			# as its text (op 9 `n` 2 and up are gates). Kind 3: a lazy each (op 18), its part after
-			# it. One branch for all kinds: a branch costs code in every app (docs 7.2).
+			# Kinds 0 and 1: op 9 with `n` the kind (op 9 `n` 2 and up are gates). Kind 3: a lazy
+			# each (op 18), its part after it. One branch for all kinds: a branch costs code in every
+			# app (docs 7.2).
 			EachBy(kind, keys, watch, _) => {
-				code: if (kind == 2) 4 else if (kind == 3) 18 else 9,
+				code: if (kind == 3) 18 else 9,
 				n: if (kind < 2) kind.to_u32() else 0,
 				a: "",
 				b: "",

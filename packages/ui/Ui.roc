@@ -3,6 +3,7 @@ import core.View
 import core.Lens
 import core.Ctx
 import core.Attr
+import core.Lazy
 import html.Anim
 import core.TestHost
 import "ui.css" as ui_css : Str
@@ -540,27 +541,23 @@ Ui :: [].{
 
 	## The state of a `table`: the sorted column (1 + its index; 0 for none) and
 	## direction, the column widths the user set, a column resize in progress (1 +
-	## the column; the pointer's x in CSS px and the width at its start), and the
-	## window of the body's rows (culled: `Html.each_window`).
-	Table : { sort : U64, desc : Bool, widths : List(U64), drag : U64, x0 : F64, w0 : U64, win : Html.ListWindow }
+	## the column; the pointer's x in CSS px and the width at its start). The body
+	## mounts only the rows in view (`Html.each_lazy`), so the state holds no window.
+	Table : { sort : U64, desc : Bool, widths : List(U64), drag : U64, x0 : F64, w0 : U64 }
 
-	## A table state for rows of `row` px in a body `height` px high.
-	table_state : U64, U64 -> Ui.Table
-	table_state = |row, height| { sort: 0, desc: Bool.False, widths: [], drag: 0, x0: 0.0, w0: 0, win: Html.list_window(row, height) }
+	## A table state: no column sorted, the columns at their default widths.
+	table_state : Ui.Table
+	table_state = { sort: 0, desc: Bool.False, widths: [], drag: 0, x0: 0.0, w0: 0 }
 
 	## A data table (`role=table` of `role=row`s and `role=cell`s on a CSS grid):
 	## sortable headers (a header's button sorts the rows behind `rows` by its
 	## column, again for descending; `aria-sort`), resizable columns (drag the
 	## `role=separator` handle at a header's right edge, which takes the pointer, or
-	## focus it and press Left and Right), and a scrolling body that mounts only the rows it shows. Sorting
-	## writes the list in its new order.
-	##
-	## `labels` is the caller's path of `lens` (the table state), e.g. `"table"`: the
-	## write labels of the body's scroll handler, which writes only the window of the
-	## state, so a scroll skips the parts in scopes of other fields (a `select`'s
-	## options, a `tree`'s rows).
-	table : Str, Str, Lens(s, Ui.Table), Lens(s, List(a)), (a -> Str), List(Ui.Column(a)) -> View(s)
-	table = |labels, id, lens, rows, key, cols| {
+	## focus it and press Left and Right), and a scrolling body that mounts only the rows in
+	## view (a lazy list: `Html.each_lazy`, the rows may have any height). Sorting writes the
+	## list in its new order.
+	table : Str, Lens(s, Ui.Table), Lens(s, List(a)), (a -> Str), List(Ui.Column(a)) -> View(s)
+	table = |id, lens, rows, key, cols| {
 		st = |m| lens.read(m)
 		width = |m, i|
 			match st(m).widths.get(i) {
@@ -648,7 +645,6 @@ Ui :: [].{
 			[class("ui-tr"), attr("role", "row")],
 			cols.map(|c| el("div", [class("ui-td"), attr("role", "cell")], [c.cell])),
 		)
-		win = Lens.new(|m| st(m).win, |m, f| lens.modify(m, |t| { ..t, win: f(t.win) }))
 		el(
 			"div",
 			[
@@ -660,7 +656,7 @@ Ui :: [].{
 			],
 			[
 				el("div", [class("ui-tr ui-thead"), attr("role", "row")], cols.map_with_index(|c, i| header(c, i))),
-				el("div", [attr("id", "${id}-body"), class("ui-table-body"), Html.on_window_scroll(win).writes(labels)], Html.window_rows(rows, key, win, "div", row_view)),
+				el("div", [attr("id", "${id}-body"), class("ui-table-body")], [Html.each_lazy(rows, key, Lazy.{}, row_view)]),
 			],
 		)
 	}

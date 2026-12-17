@@ -820,7 +820,7 @@ test "IT2 marks (T9): the low half of `n` keeps each op's own flags beside a rea
     try tt.expectEqual(compile.SLOT_EACH, is[1].kind);
     try tt.expectEqual(compile.SLOT_SHOW, is[2].kind);
     try tt.expectEqual(compile.SLOT_SWITCH, is[3].kind);
-    try tt.expect(is[3].once and !is[3].wrap);
+    try tt.expect(is[3].once);
     try tt.expectEqual(compile.AWAIT, is[4].kind);
 }
 

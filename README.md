@@ -9,6 +9,7 @@ Boink is a UI framework for [Roc](https://roc-lang.org): [the Shpadoinkle archit
 - **Components.** Bindable props (`bind:count={total}`), value props and slots, `{@render children()}` ([components](docs/GUIDE.md#components-bindable-props), [slots](docs/GUIDE.md#component-children-slots)).
 - **Effects through a context.** A handler that needs effects takes `ctx` as its second parameter, `onclick={|_, ctx| ...}`; a handler with one parameter is pure.
 - **Tasks and `{#await}`.** Direct-style code that waits in place, structured concurrency (`Task.all!`, `Task.scope!`), WebSockets, and a block that shows a pending, a result and an error part ([tasks](docs/GUIDE.md#tasks), [promises](docs/GUIDE.md#promises-await)).
+- **Lazy lists.** `{#each rows as r (r.id) lazy}` mounts only the rows in view, with rows of any height, scrolling from code (`ctx.scroll_to!`) and a handler for the rows in view; every web host carries it, and [perf/feature-costs.tsv](perf/feature-costs.tsv) has its cost ([lazy lists](docs/GUIDE.md#lazy-lists)).
 - **Server-side rendering and hydration.** Render a page per request on a server, then hydrate it in the browser ([recipe 3](docs/RECIPES.md#3-ssr-with-hydration)).
 - **Desktop and macOS.** Blitz (HTML and CSS in a native window), DVUI, and AppKit on macOS, from the same model and handlers ([platforms](#platforms)).
 - **`boink dev`.** Build, watch, a markup edit with no build, and the model kept over a rebuild, on every platform.
@@ -101,7 +102,7 @@ One model, one set of handlers, several targets. Each has a recipe with the comm
 ## Learn more
 
 - [tutorial/](tutorial/README.md): the basics, then the web, then the desktop, one step at a time.
-- [docs/GUIDE.md](docs/GUIDE.md): shared state, tasks, HTTP, storage, forms, routing, events, windowed lists, `{#await}`, `{#match}`, components and slots, plugins, editors.
+- [docs/GUIDE.md](docs/GUIDE.md): shared state, tasks, HTTP, storage, forms, routing, events, lazy lists, `{#await}`, `{#match}`, components and slots, plugins, editors.
 - [docs/RECIPES.md](docs/RECIPES.md): how to deploy and test an app, platform by platform.
 - [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md): the `.boink` language and its rules.
 - [examples/](examples/): runnable apps, from `counter/app.roc` to TodoMVC, a chat and a 100,000-row list.

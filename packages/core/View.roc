@@ -30,9 +30,7 @@ View(s) := [
 	## the old and the new selected item refresh. Kind 1 (`each_with`): the host
 	## does not call the hole; a write that reaches the list (by the labels of the
 	## pair scope around it, else every write) refreshes all items. One variant
-	## for both: each variant costs code in each lift (docs 7.2). Kind 2 (the rows
-	## of `Lift.each_window`): a plain each; under a window mark the host calls the
-	## hole for the edge keys (`Lift.window_edges`), else never.
+	## for both: each variant costs code in each lift (docs 7.2). Kind 2 is unused.
 	## Kind 3 (`Lift.each_lazy`, WN): a lazy each. The host owns the window and mounts only
 	## the rows at places `[start, end)` of the list it shows, plus the row that holds the
 	## focus. The watched hole is its header: the length, the edge keys and the key at the
@@ -56,10 +54,7 @@ View(s) := [
 	## the branch does not read the key, so the host keeps one template and
 	## remounts it when the key changes. Kind 2 (`View.effect`): kind 1 whose branch
 	## is one task node; the task writes in the label scope around the switch (a
-	## branch of kind 0 or 1 compiles alone, at the root). Kind 3 (`Lift.each_window`'s
-	## place switch): kind 0 that the library adds around a row, not a block for
-	## transitions: the row's own intro and outro play when its item mounts or goes.
-	## One variant for all, as `EachBy`.
+	## branch of kind 0 or 1 compiles alone, at the root). One variant for all, as `EachBy`.
 	Switch(U8, Out.Text(s), (Str -> View(s))),
 
 	## A scope. A key that starts with byte 1 is a label scope (`Lift.scope`,

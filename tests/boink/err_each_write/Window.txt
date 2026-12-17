@@ -1,7 +1,0 @@
-── ● WINDOW ── Window.boink:6:31
-
-6 | 	{#each tags as t (t) window={win}}
-    	                             ^
-
-`window=` on `{#each tags}`, a value with `iter` that is not a List field: a windowed each is over a root List field of the model, with a plain item name.
-

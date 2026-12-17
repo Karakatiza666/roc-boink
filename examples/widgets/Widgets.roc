@@ -35,7 +35,7 @@ Widgets :: [].{
 		volume: Ui.slider_state(40),
 		color: Ui.color_state("#3366cc"),
 		tree: Ui.tree_state,
-		table: Ui.table_state(28, 168),
+		table: Ui.table_state,
 		people: (0.U64..<n).iter().map(|i| person(i)).collect(),
 		log: "",
 		name: "",
@@ -68,7 +68,7 @@ Widgets :: [].{
 						Ui.tree("tree|tree", "files", "Files", tree_lens, |_| files),
 					],
 				),
-				Ui.table("table", "people", table_lens, people_lens, |p| p.id.to_str(), columns),
+				Ui.table("people", table_lens, people_lens, |p| p.id.to_str(), columns),
 				Ui.dialog(
 					"dlg",
 					dialog_lens,

@@ -1,0 +1,7 @@
+── ● WINDOW GONE ── Bad.boink:8:30
+
+8 | 	{#each rows as row (row.id) window={win}}
+    	                            ^
+
+`window=` is gone: a lazy list replaces the windowed list. Write `{#each list as item (key) lazy}`: the host owns the window, `lazy={{ initial: 100 }}` tunes it and `onrange={|r| ...}` gets the rows in view (docs/TEMPLATES_DESIGN.md 5.13).
+

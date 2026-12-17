@@ -152,14 +152,14 @@ each with lazy, its options and a range handler
     (tag_name)))
 
 ============================================================
-each with window and select in either order
+each with lazy and select in either order
 ============================================================
 
 <div>
-	{#each rows as row (row.id) window={win}}
+	{#each rows as row (row.id) lazy}
 		<p>{row.name}</p>
 	{/each}
-	{#each rows as row (row.id) window={ui.win} select={sel}}
+	{#each rows as row (row.id) lazy select={sel}}
 		<p>{row.name}</p>
 	{/each}
 </div>
@@ -172,7 +172,6 @@ each with window and select in either order
   (each_start
     (expression)
     (identifier)
-    (expression)
     (expression))
   (start_tag
     (tag_name))
@@ -185,7 +184,6 @@ each with window and select in either order
   (each_start
     (expression)
     (identifier)
-    (expression)
     (expression)
     (expression))
   (start_tag
@@ -335,7 +333,7 @@ await, then, catch, the short form, key=
 a second each option parses (boink reports EACH)
 ============================================================
 
-{#each rows as row (row.id) window={win} window={win}}{/each}
+{#each rows as row (row.id) select={a} select={b}}{/each}
 
 ---
 
@@ -344,8 +342,8 @@ a second each option parses (boink reports EACH)
     source: (expression)
     item: (identifier)
     key: (expression)
-    window: (expression)
-    window: (expression))
+    select: (expression)
+    select: (expression))
   (block_end
     name: (block_name)))
 

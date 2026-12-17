@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # IT1: only the items of a List field with a plain item name are places. A write to an item of
 # any other `{#each}` (a `Dict`, a `Set`, a range, a call; a pattern; an inner list of such an
-# item) is the error EACH WRITE, with the way to write the container; `window=` is WINDOW.
+# item) is the error EACH WRITE, with the way to write the container.
 # Usage: run.sh <boink> <roc> <work dir>
 #   X.boink gives exactly X.txt: `boink emit X.boink` fails (exit 1) with it.
 set -u
