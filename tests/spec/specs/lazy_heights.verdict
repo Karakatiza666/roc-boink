@@ -1,0 +1,17 @@
+test "lazy: rows of 20 and 60 px, scroll_to! and a row that grows"
+ok 1 size 400 600 1
+ok 2 expect-rect css "#r0" 0 0 300 60
+ok 3 expect-rect css "#r1" 0 60 300 20
+ok 4 click css "#to500"
+ok 5 expect-rect css "#r500" 0 0 300 20
+ok 6 expect-rect css "#r501" 0 20 300 60
+ok 7 click css "#near501"
+ok 8 expect-rect css "#r501" 0 20 300 60
+ok 9 expect-law
+ok 10 click css "#to0"
+ok 11 expect-rect css "#r2" 0 80 300 20
+ok 12 click css "#grow"
+ok 13 expect-rect css "#r1" 0 60 300 100
+ok 14 expect-rect css "#r2" 0 160 300 20
+ok 15 expect-law
+passed 15 of 15

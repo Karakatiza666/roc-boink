@@ -132,6 +132,7 @@ Step := [
 	Slide(Loc, Dec),
 	Dump,
 	Scroll({ target : Loc, first : U64, count : U64 }),
+	ExpectRange({ target : Loc, start : U64, end : U64, len : U64 }),
 	ExpectRows(Loc, U64),
 	ExpectViews({ target : Loc, min : U64, max : U64 }),
 	ExpectAppKit({ counter : Str, min : U64, max : U64 }),
@@ -722,7 +723,7 @@ Step := [
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | ExpectTitle(_) | Slide(_, _) | Dump => Bool.True
-			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) | ExpectAppKit(_) => Bool.True
+			Scroll(_) | ExpectRange(_) | ExpectRows(_, _) | ExpectViews(_) | ExpectAppKit(_) => Bool.True
 			Scheme(_) | Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
@@ -869,6 +870,7 @@ Step := [
 			Slide(_, _) => "slide"
 			Dump => "dump"
 			Scroll(_) => "scroll"
+			ExpectRange(_) => "expect-range"
 			ExpectRows(_, _) => "expect-rows"
 			ExpectViews(_) => "expect-views"
 			ExpectAppKit(_) => "expect-appkit"
@@ -1050,7 +1052,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
 
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
@@ -2527,6 +2529,17 @@ Step := [
 				(first, c2) = Step.uint(c1, "the first row in sight")?
 				(shown, c3) = Step.uint(c2, "the number of rows in sight")?
 				Ok((Scroll({ target, first, count: shown }), c3))
+			},
+		},
+		{
+			name: "expect-range",
+			arity: Exactly(4),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(start, c2) = Step.uint(c1, "the first row in view")?
+				(end, c3) = Step.uint(c2, "the end of the rows in view")?
+				(len, c4) = Step.uint(c3, "the length of the list")?
+				Ok((ExpectRange({ target, start, end, len }), c4))
 			},
 		},
 		{

@@ -920,6 +920,20 @@ step! = |page, st, s|
 			text = page.find(selector(target)).text!().map_err(Str.inspect)?
 			if (text.split_on(", ").contains(want)) Ok(st) else Err("no such entry in ${Emit.quote(text)}")
 		}
+		# A lazy each (WN3, runtime.js): the box scrolls so that place FIRST is at its top, and the rows
+		# in view are COUNT; `expect-range` reads the rows in view.
+		Scroll({ target, first, count }) => {
+			got = on_loc!(page, target, "(el) => { const s = app.lazy(el, ${first.to_str()}); return s ? [s.va, s.vb + 1].join(' ') : 'none' }")?
+			match got.split_on(" ").map(|v| U64.from_str(v) ?? 0) {
+				[a, e] if got != "none" =>
+					if (a == first and e == a + count) Ok(st) else Err("the box shows ${a.to_str()} to ${e.to_str()}, not ${first.to_str()} to ${(first + count).to_str()}")
+				_ => Err("no lazy each in the element (${got})")
+			}
+		}
+		ExpectRange({ target, start, end, len }) => {
+			got = on_loc!(page, target, "(el) => { const s = app.lazy(el); return s ? (s.len ? [s.va, s.vb + 1, s.len] : [0, 0, 0]).join(' ') : 'none' }")?
+			if (got == "${start.to_str()} ${end.to_str()} ${len.to_str()}") Ok(st) else Err("the rows in view are ${got}")
+		}
 		ExpectRect({ target, x, y, width, height }) => {
 			got = on_loc!(page, target, "(el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 1000) / 1000).join(' ') }")?
 			if (near_all(got, [x, y, width, height])) Ok(st) else Err("the rect is ${got}")
@@ -1231,7 +1245,7 @@ adopted_js = "(() => { const h = window.app?.hydration; if (!h) return 'the page
 
 ## Why the page did not hydrate with the server's nodes, or "".
 hydrated_js : Str
-hydrated_js = "(() => { const h = window.app?.hydration; if (!h) return 'the page has no app.hydration'; if (h.hydrated !== true) return 'not hydrated: ' + (h.error ?? 'app.hydration.hydrated is ' + h.hydrated); const kept = window.serverNodes; if (!Array.isArray(kept)) return 'the page keeps no server nodes (window.serverNodes, the test hook of a check-flavor page script)'; const now = [...document.querySelectorAll(\"#app *\")]; if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]); return k < 0 ? '' : 'element ' + k + ' under #app (<' + now[k].localName + '>) is not the server node' })()"
+hydrated_js = "(() => { const h = window.app?.hydration; if (!h) return 'the page has no app.hydration'; if (h.hydrated !== true) return 'not hydrated: ' + (h.error ?? 'app.hydration.hydrated is ' + h.hydrated); const kept = window.serverNodes; if (!Array.isArray(kept)) return 'the page keeps no server nodes (window.serverNodes, the test hook of a check-flavor page script)'; const now = [...document.querySelectorAll(\"#app *:not(.boink-spacer)\")]; if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]); return k < 0 ? '' : 'element ' + k + ' under #app (<' + now[k].localName + '>) is not the server node' })()"
 
 ## Whether the numbers of `got` (space-separated) are each within 0.5 of `want`
 ## (the Blitz harness's tolerance for boxes and offsets).

@@ -137,12 +137,12 @@ if [ $stripped = 1 ] && { [ -n "$serve" ] || [ $apps = 1 ]; }; then
 	echo "spec-web: SPEC_WEB_RUNTIME=stripped runs the two lists only (no --serve-dir or --apps)" >&2
 	exit 2
 fi
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/title.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/await_delay.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm tests/spec/specs/each_iter.scm tests/spec/specs/edit_map.scm examples/fetch/specs/fetch.scm tests/spec/specs/fetch_stub.scm tests/spec/specs/form_task.scm tests/spec/specs/fetch_directives.scm tests/spec/specs/fetch_stream.scm examples/api/specs/api.scm examples/api/specs/api-web.scm examples/form_tpl/specs/form.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/raw_text_web.scm tests/spec/specs/template_reader.scm tests/spec/specs/static_inert.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/focus.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/nojspi_tasks.scm tests/spec/specs/nojspi_plain.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/spec/specs/router.scm tests/spec/specs/leave.scm tests/spec/specs/static_nodes.scm tests/spec/specs/typed_multiple.scm tests/spec/specs/persist.scm tests/spec/specs/persist_record.scm tests/spec/specs/query.scm tests/spec/specs/stored_msgpack.scm tests/spec/specs/exclusive.scm tests/spec/specs/exclusive_hold.scm tests/spec/specs/exclusive_web.scm tests/spec/specs/form_hints.scm tests/spec/specs/pointer.scm tests/spec/specs/pointer_values.scm tests/spec/specs/pointer_web.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/title.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/await_delay.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm tests/spec/specs/each_iter.scm tests/spec/specs/edit_map.scm examples/fetch/specs/fetch.scm tests/spec/specs/fetch_stub.scm tests/spec/specs/form_task.scm tests/spec/specs/fetch_directives.scm tests/spec/specs/fetch_stream.scm examples/api/specs/api.scm examples/api/specs/api-web.scm examples/form_tpl/specs/form.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/raw_text_web.scm tests/spec/specs/template_reader.scm tests/spec/specs/static_inert.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/focus.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/nojspi_tasks.scm tests/spec/specs/nojspi_plain.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/spec/specs/router.scm tests/spec/specs/leave.scm tests/spec/specs/static_nodes.scm tests/spec/specs/typed_multiple.scm tests/spec/specs/persist.scm tests/spec/specs/persist_record.scm tests/spec/specs/query.scm tests/spec/specs/stored_msgpack.scm tests/spec/specs/exclusive.scm tests/spec/specs/exclusive_hold.scm tests/spec/specs/exclusive_web.scm tests/spec/specs/form_hints.scm tests/spec/specs/pointer.scm tests/spec/specs/pointer_values.scm tests/spec/specs/pointer_web.scm tests/spec/specs/lazy_basic.scm tests/spec/specs/lazy_heights.scm tests/spec/specs/lazy_stripe.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
-served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm examples/hydrate_repair/specs/*.scm examples/hydrate_await/specs/*.scm)
+served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm examples/hydrate_repair/specs/*.scm examples/hydrate_await/specs/*.scm examples/hydrate_lazy/specs/*.scm)
 [ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 # The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
@@ -245,7 +245,7 @@ check_stamp() {
 need_build() {
 	local f
 	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
-	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html" "site/build/$opt/hydrate_repair.wasm" "site/build/$opt/hydrate_repair.html" "site/build/$opt/hydrate_await.wasm" "site/build/$opt/hydrate_await.html"; do
+	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html" "site/build/$opt/hydrate_repair.wasm" "site/build/$opt/hydrate_repair.html" "site/build/$opt/hydrate_await.wasm" "site/build/$opt/hydrate_await.html" "site/build/$opt/hydrate_lazy.wasm" "site/build/$opt/hydrate_lazy.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
 }
@@ -1114,7 +1114,7 @@ EOF
 	served_mutant 'M7: no repair line' $hr/hydr_extra_row.scm host $rt 'if (check) globalThis.boinkRepair?.(kind, n, root);' 'if (false) globalThis.boinkRepair?.(kind, n, root);'
 	served_mutant 'M9: the markers not read' $hr/hydr_clean.scm expect-hydrated $rt 'if (MARKED[k[j + 1]]) kinds.set(' 'if (false) kinds.set('
 	served_mutant 'M9: the markers without their stack' $hr/hydr_marker_nested.scm expect-same-node $rt "        if (d[0] !== '/') depth++;" ''
-	served_mutant 'M9: an await region not marked' examples/hydrate_await/specs/hydr_await_shift.scm host $rt "4: 'each', 5: 'each', 17: 'await' };" "4: 'each', 5: 'each' };"
+	served_mutant 'M9: an await region not marked' examples/hydrate_await/specs/hydr_await_shift.scm host $rt "5: 'each', 7: 'each', 17: 'await' };" "5: 'each', 7: 'each' };"
 	served_mutant 'M9: a broken marker is an error' $hr/hydr_marker_broken.scm host $rt '    // A missing, broken or unpaired marker: the region is made again (M9), and J6 holds in it.' "    throw new Error('broken marker');"
 	served_mutant 'A1: the static attributes not written' $hr/hydr_attr_view.scm expect-attr $rt '          if (getAttr(el, a.name) !== a.value) a.name' '          if (false) a.name'
 	served_mutant 'A2: no sweep' $hr/hydr_attr_extra.scm expect-no-attr $rt 'if (!given.has(a.name) && swept(a.name, nameOf(el))) dropAttr(el, a.name);' ';'
@@ -1247,6 +1247,22 @@ EOF
 	served_mutant 'the release (79) is not sent on an Err path' tests/spec/specs/exclusive.scm expect-text packages/core/Io.roc $'\t\t\tresult = body!(io)\n\t\t\t_ = (io.call!)(79, r.num, "", [])\n\t\t\tvalue = result?\n' $'\t\t\tresult = body!(io)\n\t\t\tvalue = result?\n\t\t\t_ = (io.call!)(79, r.num, "", [])\n'
 	served_mutant 'a hold outlives its task' tests/spec/specs/exclusive_hold.scm expect-text platforms/web/www/locks.js 'task?.scopes.at(-1)?.conns.push(hold.free);' ''
 	served_mutant 'a lock named without the app prefix' tests/spec/specs/exclusive_web.scm host platforms/web/www/locks.js 'navigator.locks.request(prefix + name,' 'navigator.locks.request(name,'
+	# WN3 (docs/GUIDE.md "Lazy lists", .tmp/design/v005/wn.md 15.2), the web host of the lazy each. M1: the slice that the
+	# host asks for has one place too few (the design's M1, a place missing in the middle, is this
+	# one: the law of the places cannot see a hole that the host makes with a whole range); M2: a range move
+	# plays the transitions of the rows; M3: the focus pin is never sent; M4: one stripe filler too few;
+	# M5: the range event of values that did not change; M7: the header's length one too small; M8: the place
+	# of a key one too far (the design's M8, the source index for the place in a kept list, is this
+	# kind: the place that `scroll_to!` gets from the engine); M9: the hydration that does not know a lazy region.
+	# M6 (the native runner) and M10 (the release strings) is scripts/lazy-release-check.mjs, a part of test-node.
+	served_mutant 'WN3 M1: the host asks for one place too few' tests/spec/specs/lazy_basic.scm expect-count platforms/web/www/runtime.js 'ask(s, start, end, a);' 'ask(s, start, end > start + 2 ? end - 1 : end, a);'
+	served_mutant 'WN3 M2: a range move with no WINDOW_MOVE' tests/parity/specs/lazy_local.scm expect-count hostlib/engine/engine.zig $'            WRITE = .shape;\n            WINDOW_MOVE = true;\n            RANGE_MOVE = true;' $'            WRITE = .shape;\n            RANGE_MOVE = true;'
+	served_mutant 'WN3 M3: the focus pin is never sent' tests/spec/specs/lazy_basic.scm expect-count platforms/web/www/runtime.js 'if (guarded(() => x.lazy_pin(s.bh, s.si, k))) apply();' ''
+	served_mutant 'WN3 M4: one stripe filler too few' tests/spec/specs/lazy_stripe.scm expect-css platforms/web/www/runtime.js 'const want = s.stripe > 1 ? (((s.c0 + place - 1 - c) % s.stripe) + s.stripe) % s.stripe : 0;' 'const want = Math.max(0, (s.stripe > 1 ? (((s.c0 + place - 1 - c) % s.stripe) + s.stripe) % s.stripe : 0) - 1);'
+	served_mutant 'WN3 M5: a range event for values that did not change' tests/spec/specs/lazy_basic.scm expect-text platforms/web/www/runtime.js 'if (data === s.sent) return;' ''
+	served_mutant 'WN3 M7: the length of the header one too small' tests/spec/specs/lazy_basic.scm expect-range packages/core/Lift.roc '"${p.len.to_str()} ${n(a)} ${n(z)} ${n(pk)} ${a ?? ""} ${z ?? ""} ${pk ?? ""}"' '"${p.len.minus_saturated(1).to_str()} ${n(a)} ${n(z)} ${n(pk)} ${a ?? ""} ${z ?? ""} ${pk ?? ""}"'
+	served_mutant 'WN3 M8: the place of a key one too far' tests/spec/specs/lazy_basic.scm expect-range hostlib/engine/engine.zig 'if (std.mem.eql(u8, splitKey(slice(k), &idx), key)) return @intCast(n);' 'if (std.mem.eql(u8, splitKey(slice(k), &idx), key)) return @intCast(n + 1);'
+	served_mutant 'WN3 M9: hydration that does not know a lazy region' examples/hydrate_lazy/specs/hydrate_lazy.scm expect-hydrated platforms/web/www/runtime.js "5: 'each', 7: 'each', 17: 'await'" "5: 'each', 17: 'await'"
 fi
 
 # --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate
@@ -1264,12 +1280,12 @@ if [ $build = 1 ]; then
 		{ "$@" >"$work/out/$name.build" 2>&1 && : >"$work/out/$name.ok"; } &
 		running=$((running + 1))
 	}
-	names=(runner hydrate hydrate_fields hydrate_repair hydrate_await)
+	names=(runner hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy)
 	one runner web_build tests/spec "$work/web"
 	# The served apps with their static render: examples/hydrate, examples/hydrate_fields (the
 	# server render of a textarea and a select, JF1), examples/hydrate_repair and
 	# examples/hydrate_await (JF3).
-	for a in hydrate hydrate_fields hydrate_repair hydrate_await; do
+	for a in hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy; do
 		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a
 	done
 	for i in "${!build_srcs[@]}"; do

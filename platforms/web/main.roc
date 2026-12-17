@@ -51,7 +51,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "start", "dispatch", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "start", "dispatch", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -100,6 +100,8 @@ ctx_for = |block| {
 		match kind {
 			1 => Host.cancel!(a)
 			2 => Host.log!(a)
+			# `Ctx.scroll_to!` (WN3): a port of the runtime, the selector, a line feed, then `b`.
+			3 => Host.port!("boink.scroll", "${a}\n${b}")
 			6 => Host.port!(a, b)
 			7 => Host.show_modal!(a)
 			8 => Host.close_modal!(a)

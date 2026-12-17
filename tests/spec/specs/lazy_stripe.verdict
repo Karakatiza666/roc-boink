@@ -1,0 +1,24 @@
+test "lazy: the stripes after scrolls of 1, 2 and 7 rows"
+ok 1 expect-css css "#box #r0" "background-color" "rgb(0, 128, 0)"
+ok 2 expect-css css "#box #r1" "background-color" "rgba(0, 0, 0, 0)"
+ok 3 expect-css css "#six #r2" "background-color" "rgb(255, 0, 0)"
+ok 4 scroll css "#box" 1 7
+ok 5 expect-css css "#box #r2" "background-color" "rgb(0, 128, 0)"
+ok 6 expect-css css "#box #r1" "background-color" "rgba(0, 0, 0, 0)"
+ok 7 scroll css "#six" 1 7
+ok 8 expect-css css "#six #r2" "background-color" "rgb(255, 0, 0)"
+ok 9 expect-css css "#six #r3" "background-color" "rgba(0, 0, 0, 0)"
+ok 10 scroll css "#box" 3 7
+ok 11 expect-css css "#box #r4" "background-color" "rgb(0, 128, 0)"
+ok 12 expect-css css "#box #r3" "background-color" "rgba(0, 0, 0, 0)"
+ok 13 scroll css "#six" 3 7
+ok 14 expect-css css "#six #r5" "background-color" "rgb(255, 0, 0)"
+ok 15 expect-css css "#six #r4" "background-color" "rgba(0, 0, 0, 0)"
+ok 16 scroll css "#box" 10 7
+ok 17 expect-css css "#box #r10" "background-color" "rgb(0, 128, 0)"
+ok 18 expect-css css "#box #r11" "background-color" "rgba(0, 0, 0, 0)"
+ok 19 scroll css "#six" 10 7
+ok 20 expect-css css "#six #r11" "background-color" "rgb(255, 0, 0)"
+ok 21 expect-css css "#six #r10" "background-color" "rgba(0, 0, 0, 0)"
+ok 22 expect-law
+passed 22 of 22

@@ -1,16 +1,14 @@
-# A contact list as a template (examples/contacts_tpl, docs/TEMPLATES_DESIGN.md 5.13, step
-# LW7): `{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) window={win}}` over
-# 10,000 contacts of 24 px in a 240 px box, a search field that writes `query`, a selection
-# (`sel`, an outer field of the rows) and a detail pane that renames the selected contact.
-# Only the window and an overscan of 4 rows are mounted. A scroll writes only the window
-# path (mode 4): `app.stats.calls`, the hole calls of a one-row scroll, counts the 4 plan
-# holes (keys, fill keys, top and bottom spacers) and the 5 holes of the one new row (place,
-# id, class, name, note), and no hole of a row that stays (CONTACTS_SCROLL_CALLS, 9; a
-# scroll that mounts a filler calls its hole too). The filter runs once in each plan hole,
-# so a scroll costs 4 passes over the list. A search writes `query`: the plan
-# holes and the status hole run again, and the window counts the kept contacts. The
-# focused row's text field keeps its node, its focus and its text while the row is
-# scrolled out. The render law holds after every update, so no skipped hole is stale.
+# A contact list as a template (examples/contacts_tpl, docs/GUIDE.md "Lazy lists"):
+# `{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) lazy}` over 10,000 contacts of
+# 24 px in a 240 px box, a search field that writes `query`, a selection (`sel`, an outer
+# field of the rows) and a detail pane that renames the selected contact. Only the rows in
+# view and an overscan of 4 are mounted. A scroll writes only the range: `app.stats.calls`,
+# the hole calls of a one-row scroll, counts the 2 plan holes (keys and header) and the 4
+# holes of the one new row (id, class, name, note), and no hole of a row that stays
+# (CONTACTS_SCROLL_CALLS, 6). A search writes `query`: the plan holes and the status hole run
+# again, and the list counts the kept contacts. The focused row's text field keeps its node,
+# its focus and its text while the row is scrolled out. The render law holds after every
+# update, so no skipped hole is stale.
 app [main!] {
 	pf: platform "https://github.com/Karakatiza666/basic-cli/releases/download/0.32.0-boink.1/CbqrJzn3RpXkHWXfzy7ypHX1B9VMYdBNa38L7SnaxrME.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -33,20 +31,20 @@ scroll_to! = |page, top, id| {
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("contacts_tpl", "#c1")?
-	expect_eq!(page, rows_js, "15", Mounted)?
+	expect_eq!(page, rows_js, "14", Mounted)?
 	expect_eq!(page, height, "240000", ScrollHeight)?
 	expect_eq!(page, status, "10000 of 10000 contacts", Status)?
 	expect_eq!(page, "document.querySelector('#c1 .name').textContent", "Ada Hopper", FirstName)?
 
 	# One row down at the top, then one row down in the middle of the list: one row in,
 	# (in the middle) one row out, no hole of a kept row called. c116 comes in at 2,424 px
-	# (rows of index 97 to 115 are mounted: the overscan is 4 above and below).
-	want = Env.var_str!("CONTACTS_SCROLL_CALLS") ?? "9"
-	scroll_to!(page, 24, "c16")?
+	# (rows of index 98 to 115 are mounted: the overscan is 4 above and below).
+	want = Env.var_str!("CONTACTS_SCROLL_CALLS") ?? "6"
+	scroll_to!(page, 24, "c15")?
 	expect_eq!(page, calls, want, TopCalls)?
-	scroll_to!(page, 2400, "c115")?
+	scroll_to!(page, 2400, "c114")?
 	_ = Browser.eval!(page, "window.n105 = document.getElementById('c105')")?
-	scroll_to!(page, 2424, "c116")?
+	scroll_to!(page, 2424, "c115")?
 	expect_eq!(page, calls, want, MiddleCalls)?
 	expect_eq!(page, "document.getElementById('c96') === null", "true", C96Gone)?
 	expect_eq!(page, "document.getElementById('c105') === window.n105", "true", KeptNode)?
@@ -59,10 +57,10 @@ main! = |_args| {
 	expect_eq!(page, height, "24000", SearchHeight)?
 	expect_eq!(page, "[...document.querySelectorAll('#list > .row .name')].every((e) => e.textContent.endsWith(' Turing'))", "true", SearchRows)?
 	scroll_to!(page, 0, "c61")?
-	expect_eq!(page, names_js, "Ada Turing,Alan Turing,Barbara Turing,Claude Turing,Donald Turing,Edsger Turing,Frances Turing,Grace Turing,John Turing,Margaret Turing,Ada Turing,Alan Turing,Barbara Turing,Claude Turing,Donald Turing", SearchTop)?
+	expect_eq!(page, names_js, "Ada Turing,Alan Turing,Barbara Turing,Claude Turing,Donald Turing,Edsger Turing,Frances Turing,Grace Turing,John Turing,Margaret Turing,Ada Turing,Alan Turing,Barbara Turing,Claude Turing", SearchTop)?
 	expect_eq!(page, "document.querySelectorAll('#list > .row')[10].id", "c161", SearchKeptPlace)?
 	# A one-row scroll in the filtered list: as many calls as without a filter.
-	scroll_to!(page, 24, "c166")?
+	scroll_to!(page, 24, "c165")?
 	expect_eq!(page, calls, want, SearchScrollCalls)?
 	# A narrower search, then no match, then all contacts again.
 	page.find("#search").fill!("Grace.Turing1")?

@@ -8,7 +8,8 @@
 # header of the conditions: commit, date, machine, flavor, tools).
 #   web/size/<app>.wasm    release flavor (a template app runs its `ops`), --opt=size:
 #                          counter, jsbench, todomvc, stress, api, form, shared, outer_tpl, widgets
-#                          (the CONSOLIDATE gate word "sizes"), jsbench_tpl, todomvc_tpl
+#                          (the CONSOLIDATE gate word "sizes"), jsbench_tpl, todomvc_tpl, and contacts_tpl
+#                          (a lazy each, WN3)
 #   web/speed/jsbench_tpl.wasm   the same at --opt=speed (the jfb entry)
 #   web/size/parts_tpl.wasm   release, --opt=size, recorded only (budget "-", in NOBUDGET):
 #                          the components app (BOINK_TASK_WRITES "AW6.3a result")
@@ -98,6 +99,7 @@ web/size/outer_tpl.wasm size examples/outer_tpl/app.roc
 web/size/widgets.wasm size examples/widgets/app.roc
 web/size/jsbench_tpl.wasm size examples/jsbench_tpl/app.roc
 web/size/todomvc_tpl.wasm size examples/todomvc_tpl/app.roc
+web/size/contacts_tpl.wasm size examples/contacts_tpl/app.roc
 web/size/routes_tpl.wasm size examples/routes_tpl/app.roc
 web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc
 web/size/parts_tpl.wasm size examples/parts_tpl/app.roc

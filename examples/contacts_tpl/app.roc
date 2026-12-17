@@ -10,9 +10,9 @@ import core.Ctx
 import core.Template
 import Contacts
 
-# A contact list as a template (docs/TEMPLATES_DESIGN.md 5.13, step LW7): a windowed list
+# A contact list as a template (docs/TEMPLATES_DESIGN.md 5.13, a lazy list
 # of 10,000 contacts with a search filter, `{#each contacts.keep_if(|c| matches(query, c))
-# as c (c.id) window={win}}`, a selection and a detail pane. Run with
+# as c (c.id) lazy}`, a selection and a detail pane. Run with
 # tests/e2e/contacts_tpl_test.roc (scripts/l3-sets.sh, and the e2e-web suite).
 Model : Contacts.Model
 

@@ -1,6 +1,6 @@
-# List culling on the web (examples/biglist, `Html.each_window`, docs/gpu/blitz-design.md
-# 8.4): 100,000 rows of 24 px, only the window and an overscan mounted between spacers. A
-# scroll moves the window and keeps the nodes of the rows that stay; the focused row stays
+# List culling on the web (examples/biglist, `Html.each_lazy`, docs/gpu/blitz-design.md
+# 8.4): 100,000 rows of 24 px, only the rows in view and an overscan mounted between spacers. A
+# scroll moves the places and keeps the nodes of the rows that stay; the focused row stays
 # mounted (its node, focus and text) while scrolled out; rows keep the CSS `:nth-child`
 # stripe and Tailwind's `odd:`/`even:` of their index in the whole list after scrolls by
 # odd numbers of rows; the render law holds after every update.
@@ -26,22 +26,22 @@ scroll_to! = |page, box, top, id| {
 
 main! = |_args| {
 	{ browser, page } = Browser.open!("biglist", "#r0")?
-	expect_eq!(page, rows_js, "15", Mounted)?
+	expect_eq!(page, rows_js, "14", Mounted)?
 	expect_eq!(page, "document.querySelectorAll('#list > .boink-spacer').length", "3", Spacers)?
 	expect_eq!(page, "document.getElementById('list').scrollHeight", "2400000", ScrollHeight)?
 	expect_eq!(page, "document.querySelector('#list > .row:nth-child(3)').id", "r0", Third)?
 	expect_eq!(page, bg_js("r0"), white, Zebra0)?
 	expect_eq!(page, bg_js("r1"), blue, Zebra1)?
 
-	# 5 rows down (the window starts at row 1), then 1, then 3: odd numbers of rows.
+	# 5 rows down (the places start at row 1), then 1, then 3: odd numbers of rows.
 	_ = Browser.eval!(page, "window.n7 = document.getElementById('r7')")?
-	scroll_to!(page, "list", 120, "r19")?
+	scroll_to!(page, "list", 120, "r18")?
 	expect_eq!(page, "document.getElementById('r0') === null", "true", R0Gone)?
 	expect_eq!(page, "[1, 2, 5].map((i) => getComputedStyle(document.getElementById('r' + i)).backgroundColor).join(' | ')", "${blue} | ${white} | ${blue}", Zebra5)?
-	scroll_to!(page, "list", 144, "r20")?
+	scroll_to!(page, "list", 144, "r19")?
 	expect_eq!(page, "document.getElementById('r1') === null", "true", R1Gone)?
 	expect_eq!(page, "[2, 3, 6].map((i) => getComputedStyle(document.getElementById('r' + i)).backgroundColor).join(' | ')", "${white} | ${blue} | ${white}", Zebra6)?
-	scroll_to!(page, "list", 216, "r23")?
+	scroll_to!(page, "list", 216, "r22")?
 	expect_eq!(page, "[5, 9, 10].map((i) => getComputedStyle(document.getElementById('r' + i)).backgroundColor).join(' | ')", "${blue} | ${blue} | ${white}", Zebra9)?
 	# Kept rows keep their nodes.
 	expect_eq!(page, "document.getElementById('r7') === window.n7", "true", KeptNode)?
@@ -49,17 +49,17 @@ main! = |_args| {
 	# Tailwind `odd:`/`even:` on the second list after scrolls by 5, 1 and 3 rows.
 	expect_eq!(page, "[0, 1].map((i) => getComputedStyle(document.getElementById('t' + i)).backgroundColor).join(' | ')", "${amber} | ${sky}", Tw0)?
 	scroll_to!(page, "tw", 120, "t12")?
-	scroll_to!(page, "tw", 144, "t15")?
+	scroll_to!(page, "tw", 144, "t14")?
 	expect_eq!(page, "document.getElementById('t1') === null", "true", T1Gone)?
 	expect_eq!(page, "[2, 7].map((i) => getComputedStyle(document.getElementById('t' + i)).backgroundColor).join(' | ')", "${amber} | ${sky}", Tw6)?
-	scroll_to!(page, "tw", 216, "t18")?
+	scroll_to!(page, "tw", 216, "t17")?
 	expect_eq!(page, "[9, 10].map((i) => getComputedStyle(document.getElementById('t' + i)).backgroundColor).join(' | ')", "${sky} | ${amber}", Tw9)?
 
-	# The focused row stays mounted while scrolled out, above and below the window.
+	# The focused row stays mounted while scrolled out, above and below the places.
 	scroll_to!(page, "list", 0, "r0")?
 	page.find("#r6 .note").fill!("hello")?
 	_ = Browser.eval!(page, "window.n6 = document.querySelector('#r6 .note')")?
-	expect_eq!(page, "document.getElementById('status').textContent", "100000 rows; 0 done; focus 6", Pinned)?
+	Browser.wait_eq_every!(50, page, "document.getElementById('status').textContent", "100000 rows; 0 done; focus 6", Pinned, 50)?
 	scroll_to!(page, "list", 2400, "r100")?
 	expect_eq!(page, "document.querySelector('#r6 .note') === window.n6 && document.activeElement === window.n6", "true", PinnedAbove)?
 	expect_eq!(page, "Math.round(document.getElementById('r6').getBoundingClientRect().top - document.getElementById('list').getBoundingClientRect().top + 2400)", "145", PinnedAt)?
@@ -77,7 +77,7 @@ main! = |_args| {
 	# A checkbox writes its own row (the index in the list).
 	scroll_to!(page, "list", 2400, "r103")?
 	page.find("#r103 .done").click!()?
-	expect_eq!(page, "document.getElementById('status').textContent", "100000 rows; 1 done; focus 103", Toggled)?
+	Browser.wait_eq_every!(50, page, "document.getElementById('status').textContent", "100000 rows; 1 done; focus 103", Toggled, 50)?
 	scroll_to!(page, "list", 0, "r0")?
 	scroll_to!(page, "list", 2400, "r103")?
 	expect_eq!(page, "document.querySelector('#r103 .done').checked", "true", Kept)?

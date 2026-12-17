@@ -98,11 +98,11 @@ none-size) run() { size; }; wit=$out/todomvc_tpl.wasm ;;
 tpl-render)
 	edit zig/boink/src/flavor.zig '        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.render, .new = try noTemplateRender(a, t.render) } } });' '        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.render, .new = t.render } } });'
 	run() { size; }; wit=$out/todomvc_tpl.wasm ;;
-none-l3) run() { l3; }; wit=build/l3-sets-speed/window_tpl.wasm ;;
+none-l3) run() { l3; }; wit=build/l3-sets-speed/lazy_tpl.wasm ;;
 ops-ignored)
 	edit platforms/web/main.roc '		Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))' '		Ok(_) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)'
 	edit zig/boink/src/flavor.zig '\t\tOk(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))\n' '\t\tOk(_) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)\n'
-	run() { l3; }; wit=build/l3-sets-speed/window_tpl.wasm ;;
+	run() { l3; }; wit=build/l3-sets-speed/lazy_tpl.wasm ;;
 none-keep) run() { keep; }; wit=build/keep/todomvc-keep-release.wasm ;;
 keep-in-release)
 	edit zig/boink/src/flavor.zig '        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.keep_provides, .new = "" } } });

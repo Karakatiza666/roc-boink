@@ -1556,6 +1556,8 @@ absorb = |st, sent|
 				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block, log: [], wrote: 0 }) }
 				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
 				Said(2, msg, _) => { ..s1, log: s1.log.append(msg) }
+				# `ctx.scroll_to!` (kind 3): a host with no layout moves the slice of the lazy each.
+				Said(3, selector, target) => rehost(s1, TestHost.scroll_to(s1.host, selector, target))
 				Said(6, port, value) => {
 					noted = { ..s1, outbox: s1.outbox.append({ port, value }) }
 					if (port == "boink.nav") nav_command(noted, value) else noted
@@ -2203,6 +2205,25 @@ step = |st, s|
 			expect_true(got == want, if (got) "it is disabled" else "it is enabled")?
 			Ok(st)
 		}
+		# A lazy each (WN): TestHost has no layout, so `scroll` makes the places [FIRST, FIRST + COUNT)
+		# and `expect-range` reads the rows in view (the places it mounts).
+		Scroll({ target, first, count }) =>
+			match target.by {
+				Css(sel) => Ok(rehost(st, TestHost.scroll(st.host, sel, first, count)))
+				_ => Err(Fail("scroll takes a css locator"))
+			}
+		ExpectRange({ target, start: first, end, len }) =>
+			match target.by {
+				Css(sel) =>
+					match TestHost.range(st.host, sel) {
+						Ok(r) => {
+							expect_true(r.start == first and r.end == end and r.len == len, "the rows in view are ${r.start.to_str()} to ${r.end.to_str()} of ${r.len.to_str()}")?
+							Ok(st)
+						}
+						Err(NoLazy) => Err(Fail("no lazy each in the element"))
+					}
+				_ => Err(Fail("expect-range takes a css locator"))
+			}
 		ExpectFocused(loc) => {
 			(_, e) = read(st, loc)?
 			expect_true(st.focus == Ok(e.node), "it does not have the focus")?

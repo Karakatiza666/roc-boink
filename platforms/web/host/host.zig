@@ -277,6 +277,25 @@ const Web = struct {
         ops.push(anchor);
     }
 
+    /// A lazy each refreshed (WN3): the runtime (www/runtime.js) sizes its spacers from this
+    /// record: the block handle and slot (for `lazy_range` and `lazy_pin`), the anchor node, the
+    /// length, the places and the pinned place, the anchor shift, the range subscription, the
+    /// options, then the first node of each row of the slot.
+    pub fn lazy(r: *const E.LazyOp) void {
+        ops.op(ops.LAZY);
+        ops.push(12 + @as(u32, @intCast(blk(liveBlock(r.block).?).slots[r.slot].kids.items.len)));
+        for ([_]u32{ r.block, r.slot, r.anchor, r.len, r.start, r.end, r.pin, @bitCast(r.shift), r.range, r.initial, r.overscan, r.stripe }) |w| ops.push(w);
+        const kids = blk(liveBlock(r.block).?).slots[r.slot].kids.items;
+        for (kids) |k| ops.push(E.firstNode(k));
+    }
+
+    /// The dev warning (WN): an `{#each}` that is not lazy mounted `n` rows (dev host only).
+    pub fn bigEach(i: u32, si: u32, n: u32) void {
+        var buf: [160]u8 = undefined;
+        const t = std.fmt.bufPrint(&buf, "boink: the {{#each}} of template {d} (slot {d}) mounted {d} rows. Add lazy to mount only the rows in view (GUIDE, Lazy lists).", .{ blk(i).tmpl, si, n }) catch return;
+        lib.roc.logPushCopy(@intFromPtr(t.ptr), t.len, lib.roc.LOG_LEVEL_LOG);
+    }
+
     pub inline fn onFree(_: u32) void {}
     /// The start of an await's task (docs/BOINK_TASK_WRITES.md 4.3, AW2): the pending block
     /// `bh` owns it, so a new key or a freed block cancels it and its `io.run!` children
@@ -453,6 +472,39 @@ export fn boink_left(bh: u32) u32 {
     E.STAT_CALLS = 0;
     STAT_OPS = ops.count();
     return 1;
+}
+
+/// The add-on moves lazy slot `si` of block handle `bh` to places `[first, end)` (a scroll, a
+/// resize, its first measure; `view` is the place of the first row in view): the engine mounts
+/// and unmounts rows as a window move and writes a LAZY record. Returns 1 (ops to apply).
+fn lazy_range(bh: u32, si: u32, first: u32, end: u32, view: u32) callconv(.c) u32 {
+    if (DEBUG) updateStart();
+    E.lazyRange(bh, si, first, end, view);
+    return 1;
+}
+
+/// The row of lazy slot `si` of block `bh` that holds the focus is its kid number `kid` (NONE:
+/// none): it stays mounted out of the places.
+fn lazy_pin(bh: u32, si: u32, kid: u32) callconv(.c) u32 {
+    const i = liveBlock(bh) orelse return 0;
+    const kids = blk(i).slots[si].kids.items;
+    if (DEBUG) updateStart();
+    E.lazyPin(bh, si, if (kid < kids.len) handleOf(kids[kid]) else NONE);
+    return 1;
+}
+
+/// The place of the row with key `key` (JS wrote it via js_alloc) in the list that lazy slot
+/// `si` of block `bh` shows, or NONE (`Ctx.scroll_to!` with `Key`).
+fn lazy_find(bh: u32, si: u32, ptr: usize, len: usize) callconv(.c) u32 {
+    const k = StrOps.fromParts(ptr, len);
+    defer abi.roc_drop_str(k);
+    return E.lazyFind(bh, si, slice(&k)) orelse NONE;
+}
+
+comptime {
+    @export(&lazy_range, .{ .name = "lazy_range" });
+    @export(&lazy_pin, .{ .name = "lazy_pin" });
+    @export(&lazy_find, .{ .name = "lazy_find" });
 }
 
 fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
@@ -1177,6 +1229,7 @@ var LAW_PAGE: std.ArrayList(u8) = .empty;
 fn lawPage(static: []const u8) []const u8 {
     LAW_PAGE.clearRetainingCapacity();
     E.lawPage(static, &LAW_PAGE);
+    E.lawLazy(&LAW_PAGE);
     takeNotes(&LAW_PAGE);
     return LAW_PAGE.items;
 }

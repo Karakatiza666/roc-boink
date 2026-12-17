@@ -275,6 +275,7 @@ Emit := [].{
 			Wheel(l, dy, o) => [Emit.loc(l), dy.to_str()].concat(Emit.ptr(o))
 			Slide(l, v) => [Emit.loc(l), Emit.dec(v)]
 			Scroll({ target, first, count }) => [Emit.loc(target), first.to_str(), count.to_str()]
+			ExpectRange({ target, start, end, len }) => [Emit.loc(target), start.to_str(), end.to_str(), len.to_str()]
 			ExpectRows(l, k) => [Emit.loc(l), k.to_str()]
 			Frame(k) => [k.to_str()]
 			StepSource({ source, count }) => [q(source), count.to_str()]

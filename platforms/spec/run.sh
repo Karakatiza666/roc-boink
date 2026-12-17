@@ -212,6 +212,37 @@ PY
   nav_mutant() { native_mutant "$1" "$2" "$3" "$4" "$5" examples/navigation/specs/navigation.scm examples/navigation/app.roc; }
   nav_mutant "back and forward fire no pop" 'nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")' 'Ok(moved)' 2 mutant-nav-pop
   nav_mutant "replace pushes" '"replace" => { ..st, location: arg, pending:' '"replace" => { ..st, location: arg, back: st.back.append(st.location), forward: [], pending:' 1 mutant-nav-replace
+  # WN3 M6: a host with no layout mounts the places [0, 50) when the app sets `initial: 7`:
+  # tests/spec/specs/lazy_basic.scm, in a copy of the tree whose TestHost.roc has the mutant, fails
+  # at its first count of rows.
+  m="$(cd "$out" && pwd)/mutant-lazy-initial"
+  rm -rf "$m"
+  mkdir -p "$m/platforms" "$m/tests/spec/specs"
+  cp -r packages "$m/packages"
+  cp -r platforms/web platforms/spec "$m/platforms/"
+  cp -r tests/spec/lazy tests/spec/emit.roc "$m/tests/spec/"
+  cp tests/spec/specs/lazy_basic.scm tests/spec/specs/lazy_basic.verdict "$m/tests/spec/specs/"
+  ln -s "$PWD/scripts" "$m/scripts"
+  if ! python3 -I - "$m/packages/core/TestHost.roc" <<'PY'; then
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "{ start: 0, end: n.initial, pin: 0 }"
+assert s.count(old) == 2, "the lazy initial mutant does not apply: " + old
+open(p, "w").write(s.replace(old, "{ start: 0, end: 50, pin: 0 }"))
+PY
+    echo "spec-native: the mutant (a host with no layout ignores initial) does not apply (TestHost.roc changed)" >&2
+    fail=1
+  else
+    (cd "$m" && SPECS=tests/spec/specs/lazy_basic.scm timeout 300 bash platforms/spec/run.sh "$mroc" "$mzig" "$m/out" >"$m/log" 2>&1)
+    if killed=$(grep -m1 '^fail ' "$m/out/lazy_basic.native" 2>/dev/null); then
+      echo "spec-native: mutant (a host with no layout ignores initial) killed: $killed"
+    else
+      cat "$m/log" >&2
+      echo "spec-native: the mutant (a host with no layout ignores initial) was not killed at a step" >&2
+      fail=1
+    fi
+  fi
   # F5: the stubs of the native runner, in the same copy of the tree: a stub answer that ignores
   # its `:after`, an `expect-request :count` that accepts any number of requests, and a header
   # match that ignores the value; tests/spec/specs/fetch_stub.scm fails at a step.

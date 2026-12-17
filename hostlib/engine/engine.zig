@@ -1761,6 +1761,64 @@ pub fn Engine(comptime H: type) type {
             lawSpan(static, &at, kids.items, &k, out);
         }
 
+        /// The render law of a page with lazy eaches (WN3), for a check host: `page` is the law
+        /// render, in which every place of each lazy each is between the bytes 0x16 and 0x18, a
+        /// row after each 0x17 (`View.render_law`). The rows that the live lazy slots do not
+        /// mount go, and the marks go: what `View.ranged` does with the hosts' ranges, in place.
+        pub fn lawLazy(page: *std.ArrayList(u8)) void {
+            if (!DEBUG or !LAZY) @compileError("lawLazy: a host without `debug` and `lazy`");
+            var ranges: std.ArrayList([3]u64) = .empty;
+            defer ranges.deinit(gpa);
+            if (rootBlock()) |r| lawRanges(r, &ranges);
+            // For each open lazy each: its range ({0, 0, 0} when it is in a row that is cut), the
+            // places seen, whether the row at hand is kept.
+            const Open = struct { r: [3]u64, at: u64, keep: bool };
+            var open: std.ArrayList(Open) = .empty;
+            defer open.deinit(gpa);
+            var k: usize = 0;
+            var all = true;
+            const b = page.items;
+            var w: usize = 0;
+            for (b) |c| {
+                switch (c) {
+                    0x16 => {
+                        const r = if (all and k < ranges.items.len) ranges.items[k] else [3]u64{ 0, 0, 0 };
+                        if (all) k += 1;
+                        open.append(gpa, .{ .r = r, .at = 0, .keep = false }) catch H.oom();
+                        all = false;
+                    },
+                    0x17 => if (open.items.len > 0) {
+                        const f = &open.items[open.items.len - 1];
+                        f.keep = (f.at >= f.r[0] and f.at < f.r[1]) or f.at + 1 == f.r[2];
+                        f.at += 1;
+                        all = lawKept(open.items);
+                    },
+                    0x18 => if (open.items.len > 0) {
+                        _ = open.pop();
+                        all = lawKept(open.items);
+                    },
+                    else => if (all) {
+                        b[w] = c;
+                        w += 1;
+                    },
+                }
+            }
+            page.shrinkRetainingCapacity(w);
+        }
+
+        fn lawKept(open: anytype) bool {
+            for (open) |f| if (!f.keep) return false;
+            return true;
+        }
+
+        /// The places `{start, end, pin + 1}` of each lazy slot under block `i`, in document order.
+        fn lawRanges(i: u32, out: *std.ArrayList([3]u64)) void {
+            for (blk(i).slots, tmpl(blk(i).tmpl).slots) |*st, *sl| {
+                if (sl.kind == SLOT_LAZY) if (st.lazy) |lz| out.append(gpa, .{ lz.at, lz.to, if (lz.pin == NONE) 0 else @as(u64, lz.pin) + 1 }) catch H.oom();
+                for (st.kids.items) |kid| lawRanges(kid, out);
+            }
+        }
+
         /// The kids of the await slots under block `i`, in document order.
         fn awaitsOf(i: u32, out: *std.ArrayList(u32)) void {
             for (blk(i).slots, tmpl(blk(i).tmpl).slots) |*st, *sl| {

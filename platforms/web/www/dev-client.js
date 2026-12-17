@@ -14,11 +14,17 @@
 // `init!`, then `keep.load`. After the mount this file reads `keep_status` and sends one line
 // to the terminal (/__boink/keep): `kept (N bytes)` or `not kept: <reason>; fresh start`.
 // A "not kept" also shows a notice at the top of the page, which does not take clicks.
+// The lazy eaches (WN3): the same two moments keep, for each scroll box of a lazy each (the elements with
+// `data-boink-lazy`, in document order), the place of the first row in view and the pixels of it
+// that are above the box, in sessionStorage as `boink-dev-lazy`, and the next page scrolls each box back
+// (`app.lazy(box, place)`, the runtime's hook of the spec runner).
 // The overlay and the notice are children of <html>, after <body>, so not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
 const events = new EventSource('/__boink/events');
 let seq = 0;
 const KEY = 'boink-dev-keep';
+const LAZY = 'boink-dev-lazy';
+const boxes = () => [...document.querySelectorAll('[data-boink-lazy]')];
 // Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
 let nokeep = null;
 
@@ -72,6 +78,37 @@ addEventListener('pagehide', () => {
   } catch {}
 });
 
+// The place of the first row in view of each box and the pixels of it above the box (null: at the top).
+const anchors = () =>
+  boxes().map((el) => {
+    const s = window.app?.lazy?.(el);
+    return s?.ael ? [s.va, Math.round(-s.atop)] : null;
+  });
+// Scroll each box back to its anchor (a level 2 swap mounts the view again, a reload the page).
+function scrollBack(a, at) {
+  boxes().forEach((el, i) => {
+    if (!at?.[i]) return;
+    a.lazy(el, at[i][0]);
+    el.scrollTop += at[i][1];
+  });
+}
+addEventListener('pagehide', () => {
+  try {
+    sessionStorage.setItem(LAZY, JSON.stringify(anchors()));
+  } catch {}
+});
+
+// After the mount: the lazy eaches scroll back.
+async function restoreLazy() {
+  let at = null;
+  try {
+    at = JSON.parse(sessionStorage.getItem(LAZY) ?? 'null');
+    sessionStorage.removeItem(LAZY);
+  } catch {}
+  const a = at && (await app(4000));
+  if (a?.lazy) scrollBack(a, at);
+}
+
 // After the mount: what became of the saved model, in the terminal and over the page.
 async function report() {
   let entry = null;
@@ -110,12 +147,14 @@ async function applySpecs(s) {
     return;
   }
   const bytes = new TextEncoder().encode(s.data);
+  const at = anchors();
   const ok = a.devApply((x) => {
     const p = x.js_alloc(bytes.length);
     new Uint8Array(x.memory.buffer, p, bytes.length).set(bytes);
     return x.dev_specs(p, bytes.length);
   });
   if (ok) {
+    scrollBack(a, at);
     show('');
     console.info(`boink dev: markup ${s.seq} applied with no build (level 2)`);
   } else {
@@ -130,6 +169,7 @@ events.addEventListener('hello', (e) => {
     if (nokeep === null) {
       nokeep = s.nokeep ?? '';
       report();
+      restoreLazy();
     }
     show(s.error);
     applySpecs(s.specs);

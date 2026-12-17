@@ -1,0 +1,40 @@
+test "lazy: the rows in view, scroll, scroll_to! and the focus pin"
+ok 1 expect-count css "#box .row" 7
+ok 2 expect-count css "#odd .row" 7
+ok 3 expect-range css "#box" 0 7 100
+ok 4 expect-text css "#status" "1 to 7 of 100, pin -"
+ok 5 expect-text css "#fires" "1"
+ok 6 scroll css "#box" 10 7
+ok 7 expect-range css "#box" 10 17 100
+ok 8 expect-count css "#box .row" 7
+ok 9 expect-text css "#box .row" @0 "row 10"
+ok 10 expect-text css "#status" "11 to 17 of 100, pin -"
+ok 11 expect-text css "#fires" "2"
+ok 12 expect-law
+ok 13 click css "#to50"
+ok 14 expect-range css "#box" 50 57 100
+ok 15 expect-text css "#box .row" @0 "row 50"
+ok 16 expect-text css "#fires" "3"
+ok 17 click css "#to-key30"
+ok 18 expect-range css "#box" 30 37 100
+ok 19 expect-text css "#fires" "4"
+ok 20 click css "#to-key7"
+ok 21 expect-range css "#odd" 3 10 50
+ok 22 expect-text css "#odd .row" @0 "row 7"
+ok 23 expect-text css "#fires" "4"
+ok 24 expect-law
+ok 25 scroll css "#box" 0 7
+ok 26 focus css "#box #r2 .note"
+ok 27 fill css "#box #r2 .note" "abc"
+ok 28 scroll css "#box" 20 7
+ok 29 expect-range css "#box" 20 27 100
+ok 30 expect-count css "#box #r2" 1
+ok 31 expect-count css "#box .row" 8
+ok 32 expect-text css "#status" "21 to 27 of 100, pin 2"
+ok 33 expect-value css "#box #r2 .note" "abc"
+ok 34 expect-law
+ok 35 scroll css "#box" 0 7
+ok 36 expect-count css "#box .row" 7
+ok 37 expect-value css "#box #r2 .note" "abc"
+ok 38 expect-law
+passed 38 of 38

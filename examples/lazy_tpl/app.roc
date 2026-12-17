@@ -10,8 +10,8 @@ import core.Ctx
 import core.Template
 import Rows
 
-# A windowed template list (docs/TEMPLATES_DESIGN.md 5.13, step LW3): `{#each rows as
-# row, i (row.id) window={win}}` over 100,000 rows. Run with tests/e2e/window_tpl_test.roc
+# A lazy template list (docs/TEMPLATES_DESIGN.md 5.13): `{#each rows as row, i (row.id)
+# lazy onrange=...}` over 100,000 rows. Run with tests/e2e/lazy_tpl_test.roc
 # (scripts/l3-sets.sh, and the e2e-web suite).
 Model : Rows.Model
 

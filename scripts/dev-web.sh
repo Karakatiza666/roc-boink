@@ -2,7 +2,7 @@
 # The D1 and D2 gates of `boink dev` on the web host (docs/TEMPLATES_DESIGN.md 12.1):
 # tests/e2e/dev_web.mjs edits copies of examples/todomvc (L3) and examples/todomvc_tpl (a
 # template) while `boink dev` serves them, in headless Chromium.
-# Usage: dev-web.sh <roc> <port> (uses <port> to <port>+2). Run from the repo root after
+# Usage: dev-web.sh <roc> <port> (uses <port> to <port>+4). Run from the repo root after
 # zig build host boink plugin-host (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
 # two levels deep, as examples/<app>/, so the relative paths of the app headers hold. The
 # terminal of each `boink dev` is .tmp/dev-web-l3.log and .tmp/dev-web-boink.log (not in the
@@ -15,7 +15,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 port=$2
 cd "$root"
-scripts/free-port.sh --check "$port" 3 || exit 1
+scripts/free-port.sh --check "$port" 5 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 boink=${BOINK:-zig-out/bin/boink}
@@ -47,6 +47,19 @@ printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width
 printf 'body { margin: 0 }\n' > "$rt/www/style.css"
 printf 'app [build] {\n\tpf: platform "../../platforms/plugin/main.roc",\n\tplugin: "../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: Web.site("dist").base("/docs") }\n' > "$rt/Build.roc"
 
+# The lazy `{#each}` (WN3): a copy of examples/lazy_tpl with 2,000 rows, and the same list as a plain
+# `{#each}` of 1,500 rows (tests/e2e/dev_lazy.mjs: the dev warning, the scroll position over a
+# markup edit and over a reload with the model kept).
+lz=.tmp/dev-web-lazy pl=.tmp/dev-web-plain
+for d in "$lz" "$pl"; do
+  mkdir -p "$d"
+  find "$d" -maxdepth 1 -type f -delete
+  cp examples/lazy_tpl/app.roc examples/lazy_tpl/Rows.boink "$d/"
+done
+sed -i 's#?? 100000#?? 2000#' "$lz/Rows.boink"
+sed -i -e 's#?? 100000#?? 1500#' -e 's# lazy={{ initial: 15 }} onrange={|r| shown = r}##' "$pl/Rows.boink"
+grep -q '?? 2000' "$lz/Rows.boink" && grep -q '?? 1500' "$pl/Rows.boink" && ! grep -q 'lazy=' "$pl/Rows.boink" || { echo "the lazy copies of examples/lazy_tpl did not take their edits" >&2; exit 1; }
+
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 dev() { # dir port: boink dev in the background, with a time limit; wait for its first build
@@ -64,9 +77,14 @@ dev() { # dir port: boink dev in the background, with a time limit; wait for its
 dev "$l3" "$port"
 dev "$tpl" "$((port + 1))"
 dev "$rt" "$((port + 2))"
+dev "$lz" "$((port + 3))"
+dev "$pl" "$((port + 4))"
 bad=0
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   timeout "${DEV_WEB_TIMEOUT:-200}" node tests/e2e/dev_web.mjs "http://127.0.0.1:$port/" "$l3" "http://127.0.0.1:$((port + 1))/" "$tpl" || bad=1
+# The lazy each: the dev warning of a plain each, the scroll position over a markup edit and a reload.
+PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  timeout 120 node tests/e2e/dev_lazy.mjs "http://127.0.0.1:$((port + 3))/" "$lz" "http://127.0.0.1:$((port + 4))/" || bad=1
 # The site of the routed copy: the base, the history fallback, www/ subdirectories (RT16d).
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" || bad=1

@@ -480,6 +480,15 @@ pub fn build(b: *std.Build) void {
         test_node.dependOn(&run.step);
     }
 
+    {
+        // The test code of the lazy each adds no byte to a release (WN3, M10): the dev warning is in no release host.
+        const run = b.addSystemCommand(&.{ "node", "scripts/lazy-release-check.mjs" });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        b.step("lazy-release-check", "The dev warning of the lazy each is in no release host (scripts/lazy-release-check.mjs, M10)").dependOn(&run.step);
+        test_node.dependOn(&run.step);
+    }
+
     // Browser suite (headless Chromium): tests/e2e/ and examples/*/tests/.
     b.step("e2e-web", "Run the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
     // The same suite in seven parts of about equal time (tests/e2e/parts.txt; the list of

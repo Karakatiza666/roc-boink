@@ -12,6 +12,8 @@
 //!   REVIVE first, last (4.4: a leaving block came back; JS reverses its outro)
 //!   FLIP anchor (4.5: an each with `animate` is about to insert, remove or move items; JS
 //!   records the places of the marked items before the anchor and plays the moves after the ops)
+//!   LAZY n, then n words: block handle, slot, anchor, len, start, end, pin, shift, range sub,
+//!   initial, overscan, stripe, then the first node of each kid (WN3: a lazy each refreshed; runtime.js sizes its spacers)
 
 const lib = @import("hostlib");
 const mem = lib.mem;
@@ -32,6 +34,7 @@ pub const INTRO: u32 = 12;
 pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
 pub const FLIP: u32 = 15;
+pub const LAZY: u32 = 16;
 
 pub var CMDS = wordbuf.WordBuf{};
 var COUNT: u32 = 0;
@@ -46,7 +49,7 @@ pub fn reset() void {
     GEN +%= 1;
 }
 
-/// DOM ops since the last reset. TEMPLATE, SUB, UNSUB, INTRO, LEAVE, REVIVE and FLIP are not DOM ops.
+/// DOM ops since the last reset. TEMPLATE, SUB, UNSUB, INTRO, LEAVE, REVIVE, FLIP and LAZY are not DOM ops.
 pub fn count() u32 {
     return COUNT;
 }

@@ -2,16 +2,17 @@ import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Lens
 import core.Attr
+import core.Lazy
 
-## A long list with culling (`Html.each_window`, docs/gpu/blitz-design.md 8.4), shared by
+## A long list with culling (`Html.each_lazy`, docs/gpu/blitz-design.md 8.4), shared by
 ## the web app (app.roc, tests/e2e/biglist_test.roc) and the desktop app (blitz.roc,
-## tests/blitz/m5). Two windows over one list of N rows: `#list`, zebra-striped with plain
+## tests/blitz/m5). Two lazy lists over one list of N rows: `#list`, zebra-striped with plain
 ## CSS `:nth-child(even)`, rows with a checkbox and a text field; `#tw`, striped with
 ## Tailwind's `odd:` and `even:` (tw.css, from biglist.css). Rows are 24 px high.
 BigList :: [].{
 	Row : { id : U64, label : Str, done : Bool, note : Str }
 
-	Model : { rows : List(BigList.Row), win : Html.ListWindow, tw : Html.ListWindow, plain : Bool }
+	Model : { rows : List(BigList.Row), shown : Lazy.Shown, plain : Bool }
 
 	## A model with `n` rows; `plain`: the rows in a plain `each`, every row mounted (the
 	## baseline of the culling measurement, tests/blitz/m5/README.md).
@@ -19,8 +20,7 @@ BigList :: [].{
 	init = |n, plain| {
 		plain,
 		rows: (0.U64..<n).iter().map(|i| { id: i, label: "Row ${i.to_str()}", done: Bool.False, note: "" }).collect(),
-		win: Html.list_window(24, 240),
-		tw: Html.list_window(24, 120),
+		shown: { start: 0, end: 0, len: 0, pinned: Err(None) },
 	}
 
 	## The view, with `tw` (Tailwind's output) in a `style` element.
@@ -33,8 +33,8 @@ BigList :: [].{
 				el("style", [], [text(css)]),
 				el("style", [], [text(tw_css)]),
 				el("p", [attr("id", "status")], [text_of(status)]),
-				Html.show(|m| !m.plain, Html.each_window([attr("id", "list")], rows_lens, key, win_lens, row_view)),
-				Html.show(|m| !m.plain, Html.each_window([attr("id", "tw"), class("h-30 overflow-y-auto border")], rows_lens, key, tw_lens, tw_row)),
+				Html.show(|m| !m.plain, el("div", [attr("id", "list")], [Html.each_lazy(rows_lens, key, Lazy.{ initial: 15, on_range: |r, m| { ..m, shown: r } }, row_view)])),
+				Html.show(|m| !m.plain, el("div", [attr("id", "tw"), class("h-30 overflow-y-auto border")], [Html.each_lazy(rows_lens, key, Lazy.{ initial: 8 }, tw_row)])),
 				Html.show(|m| m.plain, el("div", [attr("id", "list")], [Html.each(rows_lens, key, row_view)])),
 			],
 		)
@@ -55,19 +55,16 @@ css =
 rows_lens : Lens(BigList.Model, List(BigList.Row))
 rows_lens = Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) })
 
-win_lens : Lens(BigList.Model, Html.ListWindow)
-win_lens = Lens.new(|m| m.win, |m, f| { ..m, win: f(m.win) })
-
-tw_lens : Lens(BigList.Model, Html.ListWindow)
-tw_lens = Lens.new(|m| m.tw, |m, f| { ..m, tw: f(m.tw) })
-
 key : BigList.Row -> Str
 key = |r| r.id.to_str()
 
 status : BigList.Model -> Str
 status = |m| {
 	done = m.rows.count_if(|r| r.done)
-	focus = if (m.win.focus == "") "-" else m.win.focus
+	focus = match m.shown.pinned {
+		Ok(p) => p.to_str()
+		Err(None) => "-"
+	}
 	"${m.rows.len().to_str()} rows; ${done.to_str()} done; focus ${focus}"
 }
 

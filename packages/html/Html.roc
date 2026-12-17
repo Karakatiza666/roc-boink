@@ -1,6 +1,7 @@
 # Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 import core.View
 import core.Attr
+import core.Lazy
 import core.Lift
 import core.Lens
 import core.Ctx
@@ -434,6 +435,18 @@ Html :: [].{
 	## no labels writes both (docs/BOINK_WRITES.md 5).
 	each_with : Lens(s, List(a)), (a -> Str), Lens(s, b), View(Lens.Shared(a, b)) -> View(s)
 	each_with = |lens, key, sh, item| Lift.each_with(lens, key, sh, item)
+
+	## A long keyed list that mounts only the rows in view of its scroll box (`{#each ... lazy}`
+	## of a template): the host finds the box (the nearest ancestor with `overflow-y: auto` or
+	## `scroll`, else the document), measures the rows, sizes the spacers and mounts the rows
+	## at places `[start, end)` plus `overscan` rows past each edge and the row that holds the
+	## focus. Write the scroll box around it, with a height and `overflow-y: auto`. The rows may
+	## have any height. `opts`: `Lazy.{}` for the defaults, or `Lazy.{ initial: 100, overscan: 8,
+	## stripe: 6, on_range: |r, m| { ..m, shown: r } }`. A host with no layout mounts places
+	## `[0, initial)`. A row plays its intro and outro when a model write inserts or removes it,
+	## and none when a scroll mounts or unmounts it (docs/ANIMATION_DESIGN.md 4.7).
+	each_lazy : Lens(s, List(a)), (a -> Str), Lazy(s), View(a) -> View(s)
+	each_lazy = |lens, key, opts, item| Lift.each_lazy(lens, key, opts, item)
 
 	## The window of an `each_window` (`Lift.Window`): scroll offset, box height,
 	## row height and overscan in px and rows, and the row that holds the focus.

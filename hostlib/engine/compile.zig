@@ -1866,7 +1866,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         SHOW => SLOT_SHOW,
                         DERIVE => DERIVE,
                         AWAIT => AWAIT,
-                        LAZY => if (opts.lazy) SLOT_LAZY else SLOT_EACH,
+                        // A host without the lazy slot fails on the op: it never mounts every row.
+                        LAZY => if (opts.lazy) SLOT_LAZY else if (@import("builtin").is_test) return error.OutOfMemory else @trap(),
                         else => SLOT_SWITCH,
                     };
                     // An each other than the one of the pair scope: its items are outside the pair.

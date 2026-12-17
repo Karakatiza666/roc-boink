@@ -11,7 +11,7 @@
 #      and examples/edits/app.roc on the check host: the TodoMVC behavior specs
 #      (examples/todomvc/specs/, scripts/spec-web.sh --serve-dir) and key_calls_test, stress_test, scopes_test, drops_test, shared_test (W4), jsbench_test and edits_test (W5,
 #      edit reports), where a hole that a skipped refresh left stale is a broken promise;
-#      and the windowed templates examples/window_tpl with window_tpl_test (LW3: a scroll
+#      and the lazy template examples/lazy_tpl with lazy_tpl_test (WN3: a scroll
 #      calls no hole of a row that stays) and examples/contacts_tpl with contacts_tpl_test
 #      (LW7: the same over the kept items of a search filter).
 # Usage: l3-sets.sh <roc> <opt> <port> (uses <port> to <port>+2). Run from the repo root
@@ -31,7 +31,7 @@ for a in todomvc:examples/todomvc/app.roc stress:examples/stress/app.roc; do
   build "${a%%:*}" "${a#*:}" rel release-nosets
   build "${a%%:*}" "${a#*:}" ops release
 done
-for a in todomvc:examples/todomvc/app.roc stress:examples/stress/app.roc scopes:examples/scopes/app.roc drops:examples/drops/app.roc shared:examples/shared/app.roc jsbench:examples/jsbench/app.roc edits:examples/edits/app.roc window_tpl:examples/window_tpl/app.roc contacts_tpl:examples/contacts_tpl/app.roc; do
+for a in todomvc:examples/todomvc/app.roc stress:examples/stress/app.roc scopes:examples/scopes/app.roc drops:examples/drops/app.roc shared:examples/shared/app.roc jsbench:examples/jsbench/app.roc edits:examples/edits/app.roc lazy_tpl:examples/lazy_tpl/app.roc contacts_tpl:examples/contacts_tpl/app.roc; do
   build "${a%%:*}" "${a#*:}" sets ""
 done
 # The TodoMVC behavior specs on the sets build, with the goldens of the L3 app's
@@ -63,7 +63,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://
 # The counts of the tests' defaults are those of a host with sets (W6): TODOMVC_ADD_CALLS 12,
 # SHARED_BUY_CALLS 23, the jsbench edit reports, the keys of edits_test and scopes_test.
 pass=0 fail=0
-for t in examples/todomvc/tests/key_calls_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc tests/e2e/drops_test.roc tests/e2e/shared_test.roc tests/e2e/jsbench_test.roc tests/e2e/edits_test.roc tests/e2e/window_tpl_test.roc tests/e2e/contacts_tpl_test.roc; do
+for t in examples/todomvc/tests/key_calls_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc tests/e2e/drops_test.roc tests/e2e/shared_test.roc tests/e2e/jsbench_test.roc tests/e2e/edits_test.roc tests/e2e/lazy_tpl_test.roc tests/e2e/contacts_tpl_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"; printf '%s\n' "$res" | grep '^labels \|^alloc-limit ' || true
   else

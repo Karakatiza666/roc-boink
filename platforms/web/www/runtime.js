@@ -11,6 +11,7 @@
 //   MOVE(8) first last before | REMOVE(9) first last
 //   SUB(10) block index kind arg | UNSUB(11) block index
 //   INTRO(12) first last | LEAVE(13) block first last | REVIVE(14) first last | FLIP(15) anchor
+//   LAZY(16) n block slot anchor len start end pin shift range initial overscan stripe (first node)*(n-12)
 // A name is an sref (interned, as in the Joy runtime). A value is inline:
 // its byte length, then the bytes in little-endian words.
 //
@@ -135,6 +136,7 @@ const INTRO = 12;
 const LEAVE = 13;
 const REVIVE = 14;
 const FLIP = 15;
+const LAZY = 16;
 const NONE = 0xffffffff;
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -170,14 +172,14 @@ const swept = (name, tag) => /^on/i.test(name) || URL_ATTR.test(name) || ANIM_AT
 const TEXT_ONLY = new Set('textarea title style script xmp iframe noembed noframes noscript plaintext'.split(' '));
 // The region a slot of each kind marks in the page render (`View.region`, M9), by the engine's
 // slot kind (hostlib/engine/compile.zig: SLOT_EACH 0, SLOT_SHOW 1, SLOT_SWITCH 2, SLOT_EACH_SEL 4,
-// SLOT_EACH_DEPS 5, AWAIT 17). A derive and a gate have none: they are adopted by place.
-const MARKED = { 0: 'each', 1: 'show', 2: 'switch', 4: 'each', 5: 'each', 17: 'await' };
+// SLOT_EACH_DEPS 5, SLOT_LAZY 7, AWAIT 17). A derive and a gate have none: they are adopted by place.
+const MARKED = { 0: 'each', 1: 'show', 2: 'switch', 4: 'each', 5: 'each', 7: 'each', 17: 'await' };
 // The properties that `prop_of` and `bool_of` write: the state of a control, which its attribute
 // does not show once it changed. Every other name is an attribute only (no `innerHTML`).
 const PROPS = new Set(['value', 'checked', 'selected', 'selectedIndex', 'indeterminate', 'muted', 'scrollTop', 'scrollLeft']);
 // The attributes the runtime writes, which the render law ignores: the phases of an animation, and
 // the pointer add-on's mark (`|capture`, `oncontextmenu|prevent`; EV2).
-const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition', 'data-boink-pointer']);
+const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition', 'data-boink-pointer', 'data-boink-lazy']);
 
 // What the runtime keeps on a node is behind symbols, and it reads and writes a node that can be a
 // form by the functions of the prototypes: a form field with the name of a property (`parentNode`,
@@ -190,8 +192,8 @@ const own = (type, names) =>
     const d = Object.getOwnPropertyDescriptor(type.prototype, k);
     return Function.prototype.call.bind(d.get ?? d.value);
   });
-const [parentOf, childrenOf, firstOf, nextOf, prevOf, kindOf, isIn, insertIn, appendTo, removeFrom, hasIn, cloneOf] = own(Node, 'parentNode childNodes firstChild nextSibling previousSibling nodeType isConnected insertBefore appendChild removeChild contains cloneNode');
-const [nameOf, nsOf, attrsOf, getAttr, setAttr, dropAttr, flipAttr, hasAttr, findAll, rectOf, play, playsOf, scrolled, heightOf, closestOf] = own(Element, 'localName namespaceURI attributes getAttribute setAttribute removeAttribute toggleAttribute hasAttribute querySelectorAll getBoundingClientRect animate getAnimations scrollTop clientHeight closest');
+const [parentOf, childrenOf, firstOf, nextOf, prevOf, kindOf, isIn, insertIn, appendTo, removeFrom, hasIn, cloneOf, positionOf] = own(Node, 'parentNode childNodes firstChild nextSibling previousSibling nodeType isConnected insertBefore appendChild removeChild contains cloneNode compareDocumentPosition');
+const [nameOf, nsOf, attrsOf, getAttr, setAttr, dropAttr, flipAttr, hasAttr, findAll, rectOf, play, playsOf, scrolled, heightOf, closestOf, clientTopOf, scrollToOf] = own(Element, 'localName namespaceURI attributes getAttribute setAttribute removeAttribute toggleAttribute hasAttribute querySelectorAll getBoundingClientRect animate getAnimations scrollTop clientHeight closest clientTop scrollTo');
 const [styleOf, focusHtml] = own(HTMLElement, 'style focus');
 const [fieldsOf] = own(HTMLFormElement, 'elements');
 const [listenOn] = own(EventTarget, 'addEventListener');
@@ -457,6 +459,435 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   let hooks;
   const withPointer = (f) => (withPointer.p ??= addon('pointer').then((m) => (hooks = m.pointer({ root, signal: owned.signal, scan, handle, c, rectOf })), (e) => console.error(e.message))).then((h) => h && f(h));
   outPorts.set('boink.pointer', (v) => withPointer((p) => p.say(v)));
+  outPorts.set('boink.scroll', (v) => lazyScroll(v));
+  // The lazy `{#each}` (WN3, docs/GUIDE.md "Lazy lists"). The engine mounts the rows at
+  // places [start, end) of the list and keeps the row that holds the focus; the host owns the window,
+  // and this is the web host of it. `lazyOp(record)` runs for each
+  // LAZY op (platforms/web/host/ops.zig) and `lazyScroll` for each `Ctx.scroll_to!` (the port `boink.scroll`).
+//
+  // For each lazy each (a "slot": block handle and slot number) it keeps:
+  // - the scroll box: the nearest ancestor of the each's parent (the parent too) whose `overflow-y` is
+  //   `auto`, `scroll` or `overlay`, else the document;
+  // - the measured heights of the rows, by place. A row's height is its distance to the next row (so
+  //   margins and gaps count), or its own box for the pinned row. An unmeasured row has the mean of the
+  //   measured ones;
+  // - the spacers (class `boink-spacer`, `aria-hidden`): a top one before the first row, a gap one beside
+  //   the pinned row when it is out of the places, a bottom one after the each's anchor, and zero-height
+  //   fillers after a spacer so that `:nth-child(An+B)` holds for each `A` that divides `stripe`;
+  // - the focus pin (`focusin`, `focusout`), the range event (`onrange`, once for each frame) and the
+  //   anchor: the first row in view keeps its place on the screen when rows come in or go above it.
+  // A pass is: measure the rows, size the spacers, find the places in view, and when they are not the
+  // mounted ones ask the engine for them (`lazy_range`; at most three passes, in one task, so the first
+  // paint has the right rows). The render law of the check host ignores the elements of class
+  // `boink-spacer`.
+  const { lazyOp, lazyScroll, lazyAt } = (() => {
+    const SPACER = 'boink-spacer';
+    const isSpacer = (n) => kindOf(n) === 1 && getAttr(n, 'class') === SPACER;
+    const isEl = (n) => kindOf(n) === 1;
+    const slots = new Map();
+    let sheet;
+
+    // ---- heights ----
+
+    // Heights by place: the map, their count and sum, and the sorted places with the running sums.
+    const setH = (s, p, v) => {
+      const o = s.map.get(p);
+      if (o === v) return;
+      if (o === undefined) s.n++;
+      s.sum += v - (o ?? 0);
+      s.map.set(p, v);
+      s.dirty = true;
+    };
+    const mean = (s) => (s.n ? s.sum / s.n : 24);
+    // The offset of place `p` from the first place: measured rows by their height, the others by the mean.
+    function off(s, p) {
+      if (s.dirty) {
+        s.keys = [...s.map.keys()].sort((a, b) => a - b);
+        s.pre = new Float64Array(s.keys.length + 1);
+        s.keys.forEach((k, i) => (s.pre[i + 1] = s.pre[i] + s.map.get(k)));
+        s.dirty = false;
+      }
+      let lo = 0;
+      let hi = s.keys.length;
+      while (lo < hi) {
+        const m = (lo + hi) >> 1;
+        if (s.keys[m] < p) lo = m + 1;
+        else hi = m;
+      }
+      return s.pre[lo] + (p - lo) * mean(s);
+    }
+    // The place that holds the offset `y`.
+    function placeAt(s, y) {
+      let lo = 0;
+      let hi = s.len - 1;
+      while (lo < hi) {
+        const m = (lo + hi + 1) >> 1;
+        if (off(s, m) <= y) lo = m;
+        else hi = m - 1;
+      }
+      return lo;
+    }
+    // The rows moved by `by` places (a list write that moved the first row in view).
+    function rekey(s, by) {
+      const old = [...s.map];
+      s.map = new Map();
+      s.n = 0;
+      s.sum = 0;
+      for (const [p, v] of old) if (p + by >= 0) setH(s, p + by, v);
+    }
+
+    // ---- geometry ----
+
+    // The box's top (below its border) and scroll offset in the viewport, and the height of its view.
+    function geo(s) {
+      const b = s.box;
+      s.bt = s.doc ? 0 : rectOf(b).top + clientTopOf(b);
+      s.st = s.doc ? scrolled(document.scrollingElement) : scrolled(b);
+      s.vh = Math.min(s.doc ? innerHeight : heightOf(b), innerHeight);
+    }
+    // The position of `el` in the box's scrolled content.
+    const ypos = (s, el) => rectOf(el).top - s.bt + s.st;
+    const firstEl = (n, stop) => {
+      for (; n && n !== stop; n = nextOf(n)) if (isEl(n) && !isSpacer(n)) return n;
+      return null;
+    };
+    const above = (s) => s.pin !== NONE && s.pin < s.at;
+    const below = (s) => s.pin !== NONE && s.pin >= s.to;
+    // The place of kid `k`: the pinned row first when it is above the places, last when below.
+    const placeOfKid = (s, k) => (above(s) ? (k === 0 ? s.pin : s.at + k - 1) : below(s) && k === s.kn.length - 1 ? s.pin : s.at + k);
+
+    function measure(s) {
+      geo(s);
+      const { kn } = s;
+      const last = kn.length - 1;
+      for (let k = 0; k <= last; k++) {
+        const el = firstEl(kn[k]);
+        if (!el) continue;
+        const pinned = (above(s) && k === 0) || (below(s) && k === last);
+        let h;
+        if (pinned) {
+          let end = el;
+          for (let n = nextOf(el); n && n !== kn[k + 1] && n !== s.anchor && !isSpacer(n); n = nextOf(n)) if (isEl(n)) end = n;
+          h = rectOf(end).bottom - rectOf(el).top;
+        } else {
+          const next = k < last && !(below(s) && k + 1 === last) ? firstEl(kn[k + 1]) : below(s) ? s.gap.el : s.bot;
+          h = next ? ypos(s, next) - ypos(s, el) : 0;
+          // The rows that are leaving (an outro) between this row and the next are not its height.
+          if (next) for (let n = nextOf(el); n && n !== next; n = nextOf(n)) if (isEl(n) && n[LEAVING] && !isSpacer(n)) h -= rectOf(n).height;
+        }
+        if (h > 0) setH(s, placeOfKid(s, k), h);
+        if (!s.seen.has(el)) {
+          s.seen.add(el);
+          s.ro.observe(el);
+        }
+      }
+    }
+
+    // ---- spacers and fillers ----
+
+    function spacer(s, filler) {
+      const pn = nameOf(s.parent);
+      const tag = /^(table|tbody|thead|tfoot)$/.test(pn) ? 'tr' : /^(ul|ol)$/.test(pn) ? 'li' : 'div';
+      const el = document.createElement(tag);
+      setAttr(el, 'class', SPACER);
+      setAttr(el, 'aria-hidden', 'true');
+      // The render law (`canon`) skips the nodes that it marks as leaving.
+      el[LEAVING] = true;
+      el.style.cssText = filler ? 'display: none' : 'flex: none; margin: 0; padding: 0; border: 0; overflow-anchor: none; list-style: none';
+      if (tag === 'tr' && !filler) el.append(Object.assign(document.createElement('td'), { style: 'padding: 0; border: 0' }));
+      return el;
+    }
+    function high(el, h) {
+      const v = `${Math.max(0, Math.round(h * 100) / 100)}px`;
+      const t = nameOf(el) === 'tr' ? el.firstChild : el;
+      if (t.style.height !== v) t.style.height = v;
+    }
+    // `group`: a spacer and its fillers, right before `ref`; the fillers make the row at `place` the
+    // child that the same row has in the list with no spacer, modulo `stripe`.
+    function put(s, g, ref, place) {
+      const els = [g.el, ...g.fill];
+      let c = 0;
+      for (let n = s.parent.firstChild; n && n !== ref; n = nextOf(n)) if (isEl(n) && !els.includes(n)) c++;
+      // The elements before the top spacer: the same in the list with no spacer.
+      if (g === s.top) s.c0 = c;
+      const want = s.stripe > 1 ? (((s.c0 + place - 1 - c) % s.stripe) + s.stripe) % s.stripe : 0;
+      while (g.fill.length > want) removeFrom(s.parent, g.fill.pop());
+      while (g.fill.length < want) g.fill.push(spacer(s, true));
+      const seq = [g.el, ...g.fill];
+      let r = ref;
+      for (let i = seq.length - 1; i >= 0; i--) {
+        if (nextOf(seq[i]) !== r || parentOf(seq[i]) !== s.parent) insertIn(s.parent, seq[i], r);
+        r = seq[i];
+      }
+    }
+
+    function layout(s) {
+      const { at, to, pin, len, kn } = s;
+      const o = (p) => off(s, p);
+      let top;
+      let gap = 0;
+      let bot;
+      if (above(s)) {
+        top = o(pin);
+        gap = o(at) - o(pin + 1);
+        bot = o(len) - o(to);
+      } else if (below(s)) {
+        top = o(at);
+        gap = o(pin) - o(to);
+        bot = o(len) - o(pin + 1);
+      } else {
+        top = o(at);
+        bot = o(len) - o(to);
+      }
+      high(s.top.el, top);
+      high(s.gap.el, gap);
+      high(s.bot, bot);
+      put(s, s.top, kn[0] ?? s.anchor, above(s) ? pin : at);
+      if (above(s)) put(s, s.gap, kn[1] ?? s.anchor, at);
+      else if (below(s)) put(s, s.gap, kn[kn.length - 1], pin);
+      else {
+        for (const n of [s.gap.el, ...s.gap.fill]) if (parentOf(n)) removeFrom(s.parent, n);
+        s.gap.fill = [];
+      }
+      if (prevOf(s.bot) !== s.anchor || parentOf(s.bot) !== s.parent) insertIn(s.parent, s.bot, nextOf(s.anchor));
+    }
+
+    // ---- the places in view ----
+
+    function view(s) {
+      geo(s);
+      const y = s.st - ypos(s, s.top.el);
+      // A row is in view when more than half a pixel of it is.
+      const a = s.len ? placeAt(s, Math.max(0, y) + 0.5) : 0;
+      const b = s.len ? placeAt(s, Math.max(0, y + s.vh - 0.5)) : -1;
+      return [a, b];
+    }
+
+    // Keep the first row in view at its place on the screen (CSS scroll anchoring, in this host: a
+    // browser without it, and the places that the spacers estimate). Only when nothing scrolled.
+    function restore(s) {
+      if (!s.ael || !isIn(s.ael)) return;
+      geo(s);
+      if (s.st !== s.st0) return;
+      const d = rectOf(s.ael).top - s.bt - s.atop;
+      if (Math.abs(d) >= 1) scrollBy(s, d);
+    }
+    function keep(s) {
+      geo(s);
+      s.st0 = s.st;
+      s.ael = null;
+      // At the top of the box nothing is anchored (as CSS scroll anchoring): a row inserted above shows.
+      for (const n of s.st > 0 ? s.kn : []) {
+        const el = firstEl(n);
+        if (el && rectOf(el).bottom > s.bt + 0.5) {
+          s.ael = el;
+          s.atop = rectOf(el).top - s.bt;
+          break;
+        }
+      }
+    }
+    function scrollBy(s, d) {
+      scrollAt(s, s.st + d);
+    }
+    function scrollAt(s, v) {
+      scrollToOf(s.doc ? document.scrollingElement : s.box, { top: v, behavior: 'instant' });
+      s.st = scrolled(s.doc ? document.scrollingElement : s.box);
+      s.st0 = s.st;
+      s.ael = null;
+    }
+
+    // ---- a pass ----
+
+    function ask(s, start, end, a) {
+      if (guarded(() => x.lazy_range(s.bh, s.si, start, end, a))) apply();
+    }
+
+    function settle(s, scrolled) {
+      if (s.busy) return;
+      if (!isIn(s.anchor)) return drop(s);
+      s.busy = true;
+      try {
+        if (s.shift) {
+          rekey(s, s.shift);
+          s.shift = 0;
+        }
+        if (!scrolled) restore(s);
+        for (let pass = 0; pass < 3; pass++) {
+          measure(s);
+          layout(s);
+          const [a, b] = view(s);
+          s.va = a;
+          s.vb = b;
+          const start = s.len ? Math.max(0, a - s.overscan) : 0;
+          const end = s.len ? Math.min(s.len, b + 1 + s.overscan) : 0;
+          if (start === s.at && end === s.to) break;
+          ask(s, start, end, a);
+        }
+        keep(s);
+        s.seen.forEach((el) => isIn(el) || (s.seen.delete(el), s.sizes.delete(el), s.ro.unobserve(el)));
+        if (s.range !== NONE && !s.raf) s.raf = requestAnimationFrame(() => emit(s));
+      } finally {
+        s.busy = false;
+      }
+    }
+    const later = (s) => {
+      if (!s.queued) {
+        s.queued = true;
+        queueMicrotask(() => ((s.queued = false), settle(s, false)));
+      }
+    };
+
+    // The range event: the rows in view, when they changed since the last one.
+    function emit(s) {
+      cancelAnimationFrame(s.raf);
+      s.raf = 0;
+      if (s.range === NONE) return;
+      const data = s.len ? `${s.va} ${s.vb + 1} ${s.len} ${s.pin === NONE ? '-' : s.pin}` : `0 0 0 -`;
+      if (data === s.sent) return;
+      s.sent = data;
+      fire(s.bh, s.range, data);
+    }
+
+    // ---- the focus pin ----
+
+    // The kid that holds the focus (its number), or NONE.
+    function kidOf(s) {
+      let n = document.activeElement;
+      while (n && parentOf(n) !== s.parent) n = parentOf(n);
+      if (!n || isSpacer(n) || n === s.anchor || (positionOf(s.anchor, n) & Node.DOCUMENT_POSITION_PRECEDING) === 0) return NONE;
+      for (let k = s.kn.length - 1; k >= 0; k--) if (s.kn[k] === n || positionOf(s.kn[k], n) & Node.DOCUMENT_POSITION_FOLLOWING) return k;
+      return NONE;
+    }
+    function pin(s) {
+      const k = kidOf(s);
+      const place = k === NONE ? NONE : placeOfKid(s, k);
+      if (place === s.pin) return;
+      if (guarded(() => x.lazy_pin(s.bh, s.si, k))) apply();
+    }
+
+    // ---- slots ----
+
+    function boxOf(el) {
+      for (let n = el; n && isEl(n) && n !== document.body && n !== document.documentElement; n = parentOf(n)) if (/auto|scroll|overlay/.test(getComputedStyle(n).overflowY)) return n;
+      return null;
+    }
+
+    function create(key, bh, si, anchor) {
+      const parent = parentOf(anchor);
+      const box = boxOf(parent);
+      const s = { bh, si, anchor, parent, box: box ?? document.scrollingElement, doc: !box, map: new Map(), n: 0, sum: 0, dirty: true, keys: [], pre: null, seen: new Set(), kn: [], shift: 0, sent: '', ac: new AbortController() };
+      s.top = { el: spacer(s, false), fill: [] };
+      s.gap = { el: spacer(s, false), fill: [] };
+      s.bot = spacer(s, false);
+      s.ro = new ResizeObserver((es) => {
+        let dirty = s.doc;
+        for (const e of es) {
+          if (e.target === s.box) dirty = true;
+          else {
+            const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
+            if (s.sizes.get(e.target) !== undefined && s.sizes.get(e.target) !== h) dirty = true;
+            s.sizes.set(e.target, h);
+          }
+        }
+        if (dirty) later(s);
+      });
+      s.sizes = new Map();
+      // The host keeps the first row in view in place (`keep`, `restore`): the browser's anchoring would move it too.
+      setAttr(s.box, 'data-boink-lazy', '');
+      if (!sheet) (sheet = new CSSStyleSheet()).replaceSync('[data-boink-lazy] { overflow-anchor: none }'), (document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]);
+      const sg = { signal: s.ac.signal };
+      (s.doc ? document : s.box).addEventListener('scroll', () => settle(s, true), { ...sg, passive: true });
+      if (s.doc) addEventListener('resize', () => later(s), sg);
+      else s.ro.observe(s.box);
+      parent.addEventListener('focusin', () => pin(s), sg);
+      parent.addEventListener('focusout', () => setTimeout(() => isIn(s.anchor) && pin(s), 0), sg);
+      slots.set(key, s);
+      return s;
+    }
+
+    function drop(s) {
+      s.ac.abort();
+      s.ro.disconnect();
+      cancelAnimationFrame(s.raf);
+      for (const n of [s.top.el, ...s.top.fill, s.gap.el, ...s.gap.fill, s.bot]) if (parentOf(n)) removeFrom(parentOf(n), n);
+      slots.delete(`${s.bh}:${s.si}`);
+    }
+
+    // A LAZY op (after its length): block handle, slot, anchor, len, start, end, pin, shift, range sub,
+    // initial, overscan, stripe, the first node of each kid.
+    function op(r) {
+      for (const s of slots.values()) if (!isIn(s.anchor)) drop(s);
+      const key = `${r[0]}:${r[1]}`;
+      const anchor = nodes[r[2]];
+      let s = slots.get(key);
+      if (s && s.anchor !== anchor) {
+        drop(s);
+        s = null;
+      }
+      s ??= create(key, r[0], r[1], anchor);
+      s.len = r[3];
+      s.at = r[4];
+      s.to = r[5];
+      s.pin = r[6];
+      s.shift += r[7] | 0;
+      s.range = r[8];
+      s.overscan = r[10];
+      s.stripe = r[11];
+      s.kn = Array.from(r.subarray(12), (h) => nodes[h]);
+      if (!s.busy) later(s);
+    }
+
+    // ---- scrolling from code ----
+
+    function goto(s, p, align) {
+      if (!s.len) return;
+      p = Math.min(p, s.len - 1);
+      for (let i = 0; i < 3; i++) {
+        geo(s);
+        const R = ypos(s, s.top.el);
+        const v0 = s.st - R;
+        const a = off(s, p);
+        const z = off(s, p + 1);
+        let y;
+        if (align === 'start') y = a;
+        else if (align === 'center') y = (a + z) / 2 - s.vh / 2;
+        else if (align === 'end') y = z - s.vh;
+        else if (a < v0) y = a;
+        else if (z > v0 + s.vh) y = z - s.vh;
+        else return;
+        const target = Math.max(0, R + y);
+        if (i > 0 && Math.abs(target - s.st) < 1) return;
+        scrollAt(s, target);
+        settle(s, true);
+      }
+    }
+
+    // The first lazy each at or in `el`.
+    function find(el) {
+      const all = [...slots.values()].filter((s) => el && hasIn(el, s.anchor));
+      return all.sort((a, b) => (positionOf(a.anchor, b.anchor) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))[0];
+    }
+
+    // `Ctx.scroll_to!`: "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN".
+    function scroll(v) {
+      const nl = v.indexOf('\n');
+      let el;
+      try {
+        el = nodes[0].querySelector(v.slice(0, nl));
+      } catch {}
+      const s = find(el);
+      const b = v.slice(nl + 1);
+      const sp = b.lastIndexOf(' ');
+      if (!s) return;
+      const arg = b.slice(2, sp);
+      let p = b[0] === 'i' ? Number(arg) : x.lazy_find(s.bh, s.si, ...writeStr(arg)) >>> 0;
+      if (p !== NONE) goto(s, p, b.slice(sp + 1));
+    }
+
+    // `Ctx.scroll_to!` and the spec runner: `first` set moves the box so that place `first` is at its top.
+    return { lazyOp: op, lazyScroll: scroll, lazyAt: (el, first) => { const s = find(el); if (s) { first == null ? settle(s, true) : goto(s, first, 'start'); emit(s); } return s; } };
+  })();
+
   // Timers with a key (debounce): key -> { handle, id }.
   const keyed = new Map();
   // write: bytes Roc allocated in the handler or reply of the last update (copies show here).
@@ -1086,6 +1517,10 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           // The places are already kept (`flipFirst`, before the batch).
           i++;
           break;
+        case LAZY: {
+          lazyOp(w.slice(i + 1, (i += 1 + w[i])));
+          break;
+        }
         default:
           throw new Error(`boink: unknown op ${op} at word ${i - 1}`);
       }
@@ -1141,6 +1576,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
         return i + 3;
       case FLIP:
         return i + 1;
+      case LAZY:
+        return i + 1 + w[i];
       case REMOVE:
       case UNSUB:
       case INTRO:
@@ -1153,8 +1590,6 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
         skipName();
         skipInline();
         return i;
-      default:
-        throw new Error(`boink: unknown op ${op} at word ${i - 1}`);
     }
   }
 
@@ -1591,8 +2026,8 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
         const o = addons.router().then((m) => m.leave(arg));
         return () => o.then((f) => f());
       }
+      // `range` (the rows in view of a lazy each): the lazy each fires its handler; no other kind is unknown.
       default:
-        console.error(`boink: unknown subscription ${kind}`);
         return () => {};
     }
   }
@@ -2832,6 +3267,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   await withPointer.p;
   return {
     exports: x,
+    lazy: lazyAt,
     law,
     promises,
     stats,
