@@ -1,0 +1,23 @@
+# perf/feature-costs.tsv: the bytes that each heavy feature adds to each host or artifact.
+# Each host carries every feature, also for an app that does not use it (the one-host layout,
+# 2026-12-17). This table shows where the bytes go, so that a feature can be made smaller, or
+# moved to an `-extra` artifact, later.
+# This table is a record only. No gate reads it. perf/sizes.tsv and tests/blitz/release-sizes.txt
+# hold the gated sizes.
+# Add a row when a feature changes the size of a host: measure the host without and with the
+# feature, on one base and in one build session.
+# columns: feature, row (the plan row or commit), host or artifact, bytes (added), measured on (commit), how measured
+feature	row	host	bytes	measured on	how measured
+await delay	RT14	web wasm counter	5020	1799109d	scripts/perf-record.sh sizes, release --opt=size: 80308 B (record of 76eb7d9a) to 85328 B; the engine's delay timer, the dormant pending block and the hydrate flag of start
+await delay	RT14	web wasm comps_tpl	3933	7bbce96f	release --opt=size, the plain host with the delay forced on (no hydrate flag): 142457 B to 146390 B
+await delay	RT14	web wasm (all perf/sizes.tsv rows)	3968 to 5020	1799109d	scripts/perf-record.sh sizes: each web/size and web/speed row grows by 3968 B (storage) to 5020 B (counter)
+await delay	RT14	runtime.js	5	1799109d	scripts/perf-record.sh sizes: runtime.js.br (Brotli quality 11) 21251 B to 21256 B; raw +11 B (the hydrate argument of start)
+await delay	RT14	Blitz stripped	8192 to 12416	bcb448b7	blitz-release-smoke, one build session with master 7bbce96f: counter +8192, todos +12416, todomvc_tpl +12416
+await delay	RT14	Blitz libhost.a	32560	bcb448b7	blitz-release-smoke, stripped libhost.a: 51780354 B (master 7bbce96f) to 51812914 B
+await delay	RT14	macOS libboink_engine.a	17768	1799109d	zig build macos-engine (aarch64-macos.15.0): 2323168 B (master 7bbce96f) to 2340936 B
+await delay	RT14	DVUI libhost.a	14872	1799109d	zig build dvui-release, headless libhost.a: 4102272 B (master 7bbce96f) to 4117144 B
+engine readers of iterated eaches	IT2	web wasm	234 to 238	76eb7d9a	scripts/perf-record.sh sizes (IT2 log, 77d8f7d9): every web wasm row grows by 234 to 238 B (reader marks with a level, DERIVE_NEW, the slot readers)
+lazy each	WN5	macOS libboink_engine.a	100088	19274103	zig build macos-engine (aarch64-macos.15.0), WN5 log: 2190160 B to 2290248 B (the lazy slot code and its three entries)
+lazy each	WN6	DVUI libhost.a	33752	f73bdbc0	zig build dvui-release, WN6 log, base 0952a8d4: headless libhost.a 4007128 B to 4040880 B
+lazy each	WN6	DVUI libhost.a (window)	59336	f73bdbc0	zig build dvui-release -Ddvui, WN6 log, base 0952a8d4: window libhost.a 9554746 B to 9614082 B
+public-suffix table	F12	Blitz and DVUI executables	54320	3f09156f	the size of the table in hostlib/psl.zig (a DAFSA with varint edges and a front-coded label pool), F12 log

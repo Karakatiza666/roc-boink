@@ -22,6 +22,8 @@ main = App.{ init!, view, ops, keep }   # the model kept over a rebuild in dev m
 | macOS (`platforms/macos/`) | main.roc | `init!`, `view` (the static render), `ops` (the op list the AppKit host draws from), `keep` and `dev` in a dev build | none (section 1.4) |
 | spec (`platforms/spec/`, test only) | main.roc | `init!`, `view` | none (section 1.5) |
 
+Each host carries every feature, also for an app that does not use it. `perf/feature-costs.tsv` records how many bytes each heavy feature adds to each host (web wasm, runtime.js, Blitz, macOS, DVUI), so that a feature can be made smaller or moved to an `-extra` artifact later. The gated sizes are in `perf/sizes.tsv` and `tests/blitz/release-sizes.txt`.
+
 `boink flavor --list --platform=web|blitz` prints the flavor table of `zig/boink/src/flavor.zig`; its `appPlatform` reads an app's platform line (`platforms/web/<file>`, `platforms/blitz/main.roc`, `platforms/macos/main.roc`), which `boink dev` uses to pick its host and boink uses to refuse a macOS app without `ops`.
 
 ### 1.1 Web (`platforms/web/`)
