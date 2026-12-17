@@ -39,6 +39,9 @@
 # the RT14 sizes above (the Blitz host had no other change between them): counter 20267400 ->
 # 20320872 (+53472), todos 22008632 -> 22057880 (+49248), todomvc_tpl 21971768 -> 22021016 (+49248);
 # libhost.a stripped 51812914 -> 51920234 (+107320). The limits are the measured sizes with WN4, no headroom.
-counter 20320872
-todos 22057880
-todomvc_tpl 22021016
+# WN7 (the window removal, blitz-release-smoke, limits set to the measured size, no headroom):
+# counter 20320872 -> 20316776 (-4096), todos 22057880 -> 22053784 (-4096), todomvc_tpl 22021016 ->
+# 22012824 (-8192); libhost.a stripped 51920234 -> 51912850 (-7384).
+counter 20316776
+todos 22053784
+todomvc_tpl 22012824
