@@ -21,3 +21,9 @@ lazy each	WN5	macOS libboink_engine.a	100088	19274103	zig build macos-engine (aa
 lazy each	WN6	DVUI libhost.a	33752	f73bdbc0	zig build dvui-release, WN6 log, base 0952a8d4: headless libhost.a 4007128 B to 4040880 B
 lazy each	WN6	DVUI libhost.a (window)	59336	f73bdbc0	zig build dvui-release -Ddvui, WN6 log, base 0952a8d4: window libhost.a 9554746 B to 9614082 B
 public-suffix table	F12	Blitz and DVUI executables	54320	3f09156f	the size of the table in hostlib/psl.zig (a DAFSA with varint edges and a front-coded label pool), F12 log
+lazy each	WN3	web wasm counter	7349	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 85328 B (record of b79c2d77) to 92677 B; the lazy slot is in every web host (the one-host layout)
+lazy each	WN3	web wasm todomvc_tpl	7361	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 108374 B (record of b79c2d77) to 115735 B; the lazy slot is in every web host (the one-host layout)
+lazy each	WN3	web wasm jsbench_tpl	7368	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 101592 B (record of b79c2d77) to 108960 B; the lazy slot is in every web host (the one-host layout)
+lazy each	WN3	web wasm outer_tpl	7335	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 84303 B (record of b79c2d77) to 91638 B; the lazy slot is in every web host (the one-host layout)
+lazy each	WN3	web wasm (all perf/sizes.tsv rows)	7328 to 7390	b79c2d77	scripts/perf-record.sh sizes: each web/size row grows by 7328 to 7390 B, web/speed/jsbench_tpl by 8187 B
+lazy each	WN3	runtime.js	3451	b79c2d77	scripts/perf-record.sh sizes: runtime.js.br (Brotli quality 11) 21256 B to 24707 B; raw 82162 B to 95500 B (+13338 B); lazy.js folded in, no add-on
