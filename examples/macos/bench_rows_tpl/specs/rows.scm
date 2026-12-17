@@ -2,7 +2,7 @@
 ; as counts. `expect-appkit COUNTER MIN MAX` is the AppKit work since the last action (the Mac
 ; runner counts it; the Linux test host has no AppKit, passes the AppKit counters and counts
 ; `ops` and `handler`, the records). C1: views are made for the rows in sight (`makeView`
-; stays near the views in sight at 1,000 rows), C3: `numberOfRows` is the list length (no
+; stays near the views in sight at 1,000 rows), WN: `numberOfRows` is the list length (no
 ; filler row), C5: no HANDLER record per row (`handler`). A batch of more than 64 row changes
 ; is one reload of the table (`reload`), not one update for each row. The times of each
 ; action (engine, apply, layout) are printed by the Mac runner and recorded in
@@ -94,9 +94,9 @@
     (only macos (expect-rows (css "list" :nth 0) 0))
     (only macos (expect-appkit makeView 0 0))
     (only macos (expect-appkit reload 0 1))
-    ; A windowed list of 100,000 rows: views for the rows in sight only (C2, C3).
-    (click (role button :name "Window 100,000"))
-    (expect-visible (text "100000 windowed rows"))
+    ; A lazy list of 100,000 rows: a table row for each place, views for the rows in sight only (C2, WN).
+    (click (role button :name "Lazy 100,000"))
+    (expect-visible (text "100000 lazy rows"))
     (only macos (expect-rows (css "list" :nth 1) 100000))
     (only macos (expect-views (css "list" :nth 1) 1 40))
     (only macos (expect-appkit makeView 1 40))

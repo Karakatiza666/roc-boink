@@ -288,6 +288,14 @@ pub fn Adapter(comptime R: type) type {
                 if (on_free) |f| f(E.handleOf(i));
             }
 
+            /// A lazy slot was refreshed (WN): its LAZY record, from which the host sizes its table.
+            /// The numbers go in the text of `s1`, in the order `ops.zig` names.
+            pub fn lazy(r: *const E.LazyOp) void {
+                var buf: [96]u8 = undefined;
+                const text = std.fmt.bufPrint(&buf, "{d} {d} {d} {d} {d} {d} {d} {d}", .{ r.start, r.end, r.pin, r.shift, r.range, r.initial, r.overscan, r.stripe }) catch unreachable;
+                _ = emit(ops.LAZY, .{ r.block, r.slot, r.anchor, r.len }, bstr(text), .{});
+            }
+
             pub fn gateReady() bool {
                 return false;
             }
@@ -313,7 +321,7 @@ pub fn Adapter(comptime R: type) type {
         pub const E = shared.Engine(H);
 
         fn isList(kind: u8) bool {
-            return kind == compile.SLOT_EACH or kind == compile.SLOT_EACH_SEL or kind == compile.SLOT_EACH_DEPS;
+            return kind == compile.SLOT_EACH or kind == compile.SLOT_EACH_SEL or kind == compile.SLOT_EACH_DEPS or kind == compile.SLOT_LAZY;
         }
 
         /// A task node: a subscription of kind "task" (`View.task`, `View.effect`).
@@ -546,6 +554,29 @@ pub fn Adapter(comptime R: type) type {
             enter("boink_engine_left");
             defer finish();
             return E.left(bh);
+        }
+
+        /// The host's range of lazy slot `si` of block handle `bh` (a LAZY record): it mounts
+        /// places `[start, end)`, as a window move; `view` is the place of the first row in view.
+        pub fn lazyRange(bh: u32, si: u32, from: u32, to: u32, view: u32) void {
+            enter("boink_engine_lazy_range");
+            defer finish();
+            E.lazyRange(bh, si, from, to, view);
+        }
+
+        /// The row that holds the focus in lazy slot `si` of block handle `bh`: the block handle
+        /// of the row (or of a block in it), or NONE.
+        pub fn lazyPin(bh: u32, si: u32, row: u32) void {
+            enter("boink_engine_lazy_pin");
+            defer finish();
+            E.lazyPin(bh, si, row);
+        }
+
+        /// The place of the row with key `key` in lazy slot `si` of block handle `bh`, or NONE.
+        pub fn lazyFind(bh: u32, si: u32, key: []const u8) u32 {
+            enter("boink_engine_lazy_find");
+            defer finish();
+            return E.lazyFind(bh, si, key) orelse NONE;
         }
 
         /// Timer `id` (a TIMER record) is due: its reply runs with `time` (ms since the

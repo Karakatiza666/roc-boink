@@ -74,8 +74,8 @@ ok 72 expect-visible text "0 rows"
 ok 73 expect-rows css "list" @0 0
 ok 74 expect-appkit makeView 0 0
 ok 75 expect-appkit reload 0 1
-ok 76 click role button "Window 100,000"
-ok 77 expect-visible text "100000 windowed rows"
+ok 76 click role button "Lazy 100,000"
+ok 77 expect-visible text "100000 lazy rows"
 ok 78 expect-rows css "list" @1 100000
 ok 79 expect-views css "list" @1 1 40
 ok 80 expect-appkit makeView 1 40

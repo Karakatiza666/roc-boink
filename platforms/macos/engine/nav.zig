@@ -42,6 +42,8 @@ pub fn reset(first: []const u8) void {
     load_url = null;
     if (focus_sel) |f| gpa.free(f);
     focus_sel = null;
+    for (scrolls.items) |t| gpa.free(t);
+    scrolls.clearRetainingCapacity();
     at = 0;
     urls.append(gpa, dupe(first)) catch oom();
 }
@@ -173,8 +175,19 @@ pub fn askFocus(selector: []const u8) void {
     focus_sel = dupe(selector);
 }
 
+/// The scroll requests of the turn (`Ctx.scroll_to!`, say kind 3), in order: `SELECTOR\nk KEY ALIGN` or
+/// `SELECTOR\ni INDEX ALIGN`, owned.
+var scrolls: std.ArrayList([]u8) = .empty;
+
+/// `ctx.scroll_to!(selector, target, align)`: the host scrolls the first lazy list at or in the
+/// first element that `selector` matches, after the turn.
+pub fn askScroll(request: []const u8) void {
+    scrolls.append(gpa, dupe(request)) catch oom();
+}
+
 /// One ask: `kind` 1, 2, 3 a navigation (push, replace, pop) with the entries before and after;
-/// 4 a URL for the system to open (`text`); 5 a focus request (`text` `first\nSELECTOR` or `last\nSELECTOR`); 0 nothing.
+/// 4 a URL for the system to open (`text`); 5 a focus request (`text` `first\nSELECTOR` or `last\nSELECTOR`);
+/// 6 a scroll request (`text` `SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`); 0 nothing.
 pub const Ask = struct { kind: u32 = 0, from: u32 = 0, to: u32 = 0, text: []const u8 = "" };
 
 var ask_buf: ?[]u8 = null;
@@ -197,6 +210,10 @@ pub fn ask() Ask {
         focus_sel = null;
         ask_buf = f;
         return .{ .kind = 5, .text = f };
+    }
+    if (scrolls.items.len > 0) {
+        ask_buf = scrolls.orderedRemove(0);
+        return .{ .kind = 6, .text = ask_buf.? };
     }
     return .{};
 }

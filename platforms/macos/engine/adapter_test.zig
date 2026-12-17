@@ -2504,5 +2504,8 @@ test "boink_engine.h: the animation record codes equal ops.zig's, and boink_engi
     try tt.expectEqual(ops.LEAVE, try headerValue("BOINK_OP_LEAVE"));
     try tt.expectEqual(ops.REVIVE, try headerValue("BOINK_OP_REVIVE"));
     try tt.expectEqual(ops.FLIP, try headerValue("BOINK_OP_FLIP"));
+    try tt.expectEqual(ops.LAZY, try headerValue("BOINK_OP_LAZY"));
+    try tt.expectEqual(@as(u32, compile.SLOT_LAZY), try headerValue("BOINK_SLOT_LAZY"));
+    for ([_][]const u8{ "boink_engine_lazy_range(", "boink_engine_lazy_pin(", "boink_engine_lazy_find(" }) |f| try tt.expect(std.mem.indexOf(u8, @embedFile("boink_engine.h"), f) != null);
     try tt.expect(std.mem.indexOf(u8, @embedFile("boink_engine.h"), "uint32_t boink_engine_left(uint32_t block);") != null);
 }

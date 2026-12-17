@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 import Focus
 
-# The keyboard focus (M6, M7) as a .boink template on the macOS platform: a windowed list
+# The keyboard focus (M6, M7) as a .boink template on the macOS platform: a lazy list
 # whose rows have a field, and plain and Command shortcuts.
 Model : Focus.Model
 

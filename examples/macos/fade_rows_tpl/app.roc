@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 import FadeRows
 
-# A windowed table whose rows fade in and out (MA1, docs/ANIMATION_DESIGN.md 4.7). The twin of
+# A lazy table whose rows fade in and out (MA1, docs/ANIMATION_DESIGN.md 4.7). The twin of
 # fade_tpl for the rows of a `list`: the table fades a row that a model write inserts or removes
 # (`insertRows`, `removeRows` with `.effectFade`), and a row that a scroll or an edge crossing
 # mounts or unmounts does not fade. Its spec counts the animated row updates.

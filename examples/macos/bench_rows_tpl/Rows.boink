@@ -1,18 +1,17 @@
 <script lang="roc">
 import core.Ctx
-import macos.Mac
 
 # The rows benchmark of step M17 (docs/BOINK_MACOS_HANDOVER.md 3.3), as a .boink template
 # on the macOS platform. The left table is the js-framework-benchmark set over 1,000 rows:
 # Create (mount), Replace (all new keys), Update (every 10th label), Swap (rows 1 and 998),
 # Remove (one row), Clear, and the Odd filter (500 rows go and come back in one batch);
 # the field beside them is the "type 1 character with 1,000 rows" scenario. The right table
-# is a windowed list of 100,000 rows (C2, C3: a start index and a row count, views only for
+# is a lazy list of 100,000 rows (C2, WN: the table has a row for each place, views only for
 # the rows in sight). The scenarios are one click or one fill each; the flag `create`
 # mounts the 1,000 rows at launch (a timed run of a release build, tests/macos/bench.md).
 Row : { id : U64, label : Str }
 
-Model : { rows : List(Row), only_odd : Bool, field : Str, big : List(U64), win : Mac.ListWindow }
+Model : { rows : List(Row), only_odd : Bool, field : Str, big : List(U64) }
 
 # 1,000 rows of generation `gen`: the ids of one generation are 1000 * gen + 0 to 999, so a
 # Replace gives every row a new key.
@@ -35,7 +34,7 @@ swapped = |rows| rows.swap(1, 998) ?? rows
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |args, _ctx| { rows: if args == "create" make(0) else [], only_odd: Bool.False, field: "", big: [], win: Mac.list_window(30) }
+init! = |args, _ctx| { rows: if args == "create" make(0) else [], only_odd: Bool.False, field: "", big: [] }
 </script>
 
 <hstack spacing={16} padding={All(16)} align={Top}>
@@ -59,10 +58,10 @@ init! = |args, _ctx| { rows: if args == "create" make(0) else [], only_odd: Bool
 		</list>
 	</vstack>
 	<vstack spacing={8} align={Fill} width={AtLeast(240)}>
-		<button onclick={|_| big = (0.U64..<100000).iter().map(|i| i).collect()}>Window 100,000</button>
-		<text color={SecondaryLabel}>{big.len()} windowed rows</text>
+		<button onclick={|_| big = (0.U64..<100000).iter().map(|i| i).collect()}>Lazy 100,000</button>
+		<text color={SecondaryLabel}>{big.len()} lazy rows</text>
 		<list opening-height={320} width={Fill} height={Fill}>
-			{#each big as n (n) window={win}}
+			{#each big as n (n) lazy}
 				<row spacing={8}>
 					<text>Row {n}</text>
 				</row>

@@ -18,6 +18,15 @@ import AppKit
 /// for it (`Host.realize`), so a list of thousands of rows creates views
 /// only for the rows scrolled into sight.
 ///
+/// A lazy list (`Mac.each_lazy`, `{#each ... lazy}`, WN) has the mounted rows only among its
+/// children, and its LAZY record (`Node.lazyEach`) gives the table's length: the table has one
+/// row for each place of the list, the mounted rows are places `start ..< end` and the pinned
+/// one, and any other row is a placeholder as high as the rows drawn. The list asks the engine
+/// for the rows in sight and `overscan` rows past each edge (`boink_engine_lazy_range`), gives
+/// it the row that holds the first responder (`boink_engine_lazy_pin`), keeps the first row in
+/// sight where it is when rows come in above it (scroll anchoring), and tells the app's
+/// range handler the rows in sight.
+///
 /// A windowed list (`Mac.each_window`, C3) has `list-gap` children among its rows: a
 /// `list-gap` with `rows` = n stands for n table rows that are not mounted (it has no
 /// view). The table's rows are the sum along the children: a gap adds its `rows`, a `row`
@@ -97,6 +106,11 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private var pendingSelection: Int?
     /// A placeholder row's height: the first drawn row's.
     private var estimate = 0.0
+    /// A lazy list: the first row in sight and where its top is in the clip view, as of the last
+    /// report (scroll anchoring).
+    private var anchor: (place: Int, offset: CGFloat)?
+    /// A lazy list: the range event last sent.
+    private var sentRange: RangeSeen?
     /// The row that holds the focus (`focusin` sent, no `focusout` yet).
     private weak var focused: Node?
     private var focusWatch: NSKeyValueObservation?
@@ -142,7 +156,12 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     /// The table rows along `owner`'s children: a `list-gap` is its `rows`, a `row` is one.
     private func walkRuns(_ owner: Node) {
+        let before = runs
         runs = []
+        if let lz = owner.lazyEach {
+            walkLazyRuns(owner, lz, before)
+            return
+        }
         var at = 0
         for child in owner.children where child.name != nil {
             if child.name == Host.listGapName {
@@ -157,6 +176,49 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             }
         }
         total = at
+    }
+
+    /// The table rows of a lazy list: the mounted rows in order are places `start ..< end`, with the
+    /// pinned row before them (its place is below `start`) or after them (at or above `end`); every
+    /// other place is a placeholder. A row that waits for its outro (`leaving`) keeps the table row
+    /// it had, so the table animates its removal when its REMOVE comes; the rows after it are one
+    /// table row down until then.
+    private func walkLazyRuns(_ owner: Node, _ lz: LazyList, _ before: [Run]) {
+        var leavers: [(row: Int, node: Node)] = []
+        var mounted: [Node] = []
+        for n in owner.children where n.name != nil {
+            if !n.leaving { mounted.append(n); continue }
+            if let row = before.first(where: { $0.node === n })?.first { leavers.append((row, n)) }
+        }
+        let pinnedOut = lz.pin.map { $0 < lz.start || $0 >= lz.end } ?? false
+        var at = 0
+        for (k, n) in mounted.enumerated() {
+            var place = lz.start + k
+            if pinnedOut, let pin = lz.pin {
+                if pin < lz.start { place = k == 0 ? pin : lz.start + k - 1 } else if k == mounted.count - 1 { place = pin }
+            }
+            if place < at || place >= lz.len { continue }
+            if place > at { runs.append(Run(first: at, count: place - at, node: nil)) }
+            runs.append(Run(first: place, count: 1, node: n))
+            at = place + 1
+        }
+        if lz.len > at { runs.append(Run(first: at, count: lz.len - at, node: nil)) }
+        for leaver in leavers.sorted(by: { $0.row < $1.row }) { insertRun(leaver.row, leaver.node) }
+        total = lz.len + leavers.count
+    }
+
+    /// Put `n` in the runs as table row `row`; the runs from there on are one row down.
+    private func insertRun(_ row: Int, _ n: Node) {
+        var i = 0
+        while i < runs.count, runs[i].first + runs[i].count <= row { i += 1 }
+        if i < runs.count, runs[i].first < row {
+            let r = runs[i]
+            runs[i] = Run(first: r.first, count: row - r.first, node: r.node)
+            runs.insert(Run(first: row, count: r.first + r.count - row, node: r.node), at: i + 1)
+            i += 1
+        }
+        runs.insert(Run(first: row, count: 1, node: n), at: i)
+        for k in (i + 1)..<runs.count { runs[k] = Run(first: runs[k].first + 1, count: runs[k].count, node: runs[k].node) }
     }
 
     /// Ask, once this pass of the run loop is over, whether the engine's window
@@ -178,11 +240,36 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         guard windowed, let owner, total > 0, !halted else { return false }
         let visible = table.rows(in: table.visibleRect)
         guard visible.length > 0 else { return false }
+        if owner.lazyEach != nil { return reportLazy(owner, visible) }
         let want = (first: visible.location, count: visible.length, total: total)
         if let asked, asked == want { return false }
         asked = want
         host.dispatch("scroll", at: owner, text: "\(want.first) \(want.count)")
         return true
+    }
+
+    /// A lazy list's report: the engine mounts the rows in sight and `overscan` rows past each edge,
+    /// and the app's range handler hears the rows in sight when one of its four values changed.
+    /// True when the engine's range moved.
+    private func reportLazy(_ owner: Node, _ visible: NSRange) -> Bool {
+        guard let lz = owner.lazyEach else { return false }
+        let first = visible.location
+        let end = visible.location + visible.length
+        anchor = (first, table.rect(ofRow: first).minY - table.visibleRect.minY)
+        var moved = false
+        let start = max(first - lz.overscan, 0)
+        let stop = min(end + lz.overscan, lz.len)
+        if start != lz.start || stop != lz.end {
+            moved = true
+            host.lazyRange(lz, start: start, end: stop, view: first)
+        }
+        guard let now = owner.lazyEach, now.range != nil else { return moved }
+        let seen = RangeSeen(first: first, end: min(end, now.len), len: now.len, pin: now.pin)
+        if sentRange != seen {
+            sentRange = seen
+            host.lazyFire(now, "\(seen.first) \(seen.end) \(seen.len) \(seen.pin.map { String($0) } ?? "-")")
+        }
+        return moved
     }
 
     override func reflectScrolledClipView(_ clip: NSClipView) {
@@ -241,6 +328,12 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         guard windowed, !host.applying, !halted else { return }
         let now = row(holding: responder)
         if now === focused { return }
+        if let lz = owner?.lazyEach {
+            // A lazy list: the row that holds the first responder is the engine's pin.
+            focused = now
+            host.lazyPin(lz, row: now?.block)
+            return
+        }
         if let old = focused, old.parent === owner { host.dispatch("focusout", at: old) }
         focused = now
         if let now { host.dispatch("focusin", at: now) }
@@ -268,7 +361,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func inserted(_ n: Node, in parent: Node) {
-        if n.name == Host.listGapName {
+        if n.name == Host.listGapName || parent.lazyEach != nil {
             windowed = true
             owner = parent
         }
@@ -356,7 +449,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     func finish(_ owner: Node) {
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
         // finds the gaps of a windowed list.
-        if bulk, !windowed, owner.children.contains(where: { $0.name == Host.listGapName }) { windowed = true }
+        if bulk, !windowed, owner.lazyEach != nil || owner.children.contains(where: { $0.name == Host.listGapName }) { windowed = true }
         if bulk {
             queued = []
             next = nil
@@ -422,6 +515,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         quiet = false
         bulk = false
         changes = 0
+        keepAnchor(owner)
         if let p = pendingSelection, let n = node(at: p) {
             pendingSelection = nil
             if table.selectedRow == p { DispatchQueue.main.async { [weak self] in self?.host.dispatch("select", at: n) } }
@@ -536,6 +630,45 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         reflectScrolledClipView(contentView)
     }
 
+    /// Scroll the clip view to offset `y`, within the table (not past either end).
+    private func scrollOffset(to y: CGFloat) {
+        let most = max(table.frame.height - contentView.bounds.height, 0)
+        contentView.scroll(to: NSPoint(x: contentView.bounds.origin.x, y: min(max(y, 0), most)))
+        reflectScrolledClipView(contentView)
+    }
+
+    /// `ctx.scroll_to!` on a lazy list: row `place` at the top (`start`), the middle (`center`) or
+    /// the bottom (`end`) of the rows in sight, or scrolled as little as shows the whole row
+    /// (`nearest`; not at all when it shows). The rows of the new place mount after the scroll,
+    /// and their true heights move the row a little: the scroll is made again once the table
+    /// has laid them out.
+    func scroll(toPlace place: Int, align: String, again: Bool = true) {
+        guard place >= 0, place < shownTotal else { return }
+        let row = table.rect(ofRow: place)
+        let view = contentView.bounds
+        switch align {
+        case "start": scrollOffset(to: row.minY)
+        case "center": scrollOffset(to: row.midY - view.height / 2)
+        case "end": scrollOffset(to: row.maxY - view.height)
+        default:
+            if row.minY < view.minY { scrollOffset(to: row.minY) } else if row.maxY > view.maxY { scrollOffset(to: row.maxY - view.height) }
+        }
+        guard again else { return }
+        DispatchQueue.main.async { [weak self] in self?.scroll(toPlace: place, align: align, again: false) }
+    }
+
+    /// Scroll anchoring (WN): a list write moved the first row in sight (the LAZY record's `shift`):
+    /// the clip view moves with it, so the row stays where it was on the screen.
+    private func keepAnchor(_ owner: Node) {
+        guard let lz = owner.lazyEach, lz.shift != 0 else { return }
+        owner.lazyEach?.shift = 0
+        guard let a = anchor else { return }
+        let place = a.place + lz.shift
+        guard place >= 0, place < shownTotal else { return }
+        scrollOffset(to: table.rect(ofRow: place).minY - a.offset)
+        anchor = (place, a.offset)
+    }
+
     /// Select table row `at` as the user would.
     func select(row at: Int) {
         table.scrollRowToVisible(at)
@@ -549,7 +682,120 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 }
 
+/// The rows in sight of a lazy list, as the range handler last heard them.
+private struct RangeSeen: Equatable {
+    let first: Int
+    let end: Int
+    let len: Int
+    let pin: Int?
+}
+
+/// A lazy each's LAZY record (boink_engine.h): its table has `len` rows; places `start ..< end`
+/// are mounted, and the row at `pin` when it is out of them.
+struct LazyList {
+    /// The block and slot that name the each in the engine's entries.
+    let block: UInt32
+    let slot: UInt32
+    let len: Int
+    let start: Int
+    let end: Int
+    let pin: Int?
+    /// How many places the first row in sight moved in the write (scroll anchoring); 0 once used.
+    var shift: Int
+    /// The SUB record of the range handler (the `onrange`), if it has one.
+    let range: UInt32?
+    let initial: Int
+    let overscan: Int
+    let stripe: Int
+}
+
 extension Host {
+    /// `boink_engine_lazy_range`: the lazy each mounts places `start ..< end`, as a window move.
+    func lazyRange(_ lz: LazyList, start: Int, end: Int, view: Int) {
+        if halted || applying { return }
+        turn(.scroll) {
+            boink_engine_lazy_range(lz.block, lz.slot, UInt32(start), UInt32(end), UInt32(view))
+            return 1
+        }
+        drain()
+    }
+
+    /// `boink_engine_lazy_pin`: the row (its block handle) that holds the first responder, or none.
+    func lazyPin(_ lz: LazyList, row: UInt32?) {
+        if halted || applying { return }
+        turn(.event) {
+            boink_engine_lazy_pin(lz.block, lz.slot, row ?? noHandle)
+            return 1
+        }
+        drain()
+    }
+
+    /// `boink_engine_lazy_find`: the place of the row with key `key`, or nil.
+    func lazyFind(_ lz: LazyList, key: String) -> Int? {
+        if halted || applying { return nil }
+        let bytes = Array(key.utf8)
+        var place = noHandle
+        turn(.event, layout: false) {
+            place = bytes.withUnsafeBufferPointer { boink_engine_lazy_find(lz.block, lz.slot, $0.baseAddress, $0.count) }
+            return 1
+        }
+        return place == noHandle ? nil : Int(place)
+    }
+
+    /// The range event: the app's range handler (the SUB record named by the LAZY record) gets the
+    /// rows in sight, "FIRST END LEN PINNED" (`-` for no pin).
+    func lazyFire(_ lz: LazyList, _ data: String) {
+        guard let sub = lz.range, !halted, !applying else { return }
+        let bytes = Array(data.utf8)
+        turn(.event) { bytes.withUnsafeBufferPointer { boink_engine_fire(lz.block, sub, $0.baseAddress, $0.count) } }
+        drain()
+    }
+
+    /// `ctx.scroll_to!` (`SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`): the first lazy list at or
+    /// in the first element that `SELECTOR` (`#id`, or an element's name) matches scrolls so that the row
+    /// shows. A key that the list does not show does nothing.
+    func scrollTo(_ text: String) {
+        guard let nl = text.firstIndex(of: "\n") else { return }
+        let selector = String(text[..<nl])
+        let request = String(text[text.index(after: nl)...])
+        guard let space = request.lastIndex(of: " "), request.count > 4, request.distance(from: request.startIndex, to: space) >= 2 else { return }
+        let align = String(request[request.index(after: space)...])
+        let what = String(request[request.index(request.startIndex, offsetBy: 2)..<space])
+        func hit(_ n: Node) -> Bool {
+            selector.hasPrefix("#") ? n.attrs["id"] == String(selector.dropFirst()) : n.name == Host.elementName(selector)
+        }
+        // The first lazy list at or in a match.
+        func lazyIn(_ n: Node, _ inside: Bool) -> Node? {
+            let here = inside || hit(n)
+            if here, n.lazyEach != nil, n.view is ListBox { return n }
+            for child in n.children {
+                if let found = lazyIn(child, here) { return found }
+            }
+            return nil
+        }
+        // The first element that matches decides: its subtree is searched, then the search ends.
+        func firstMatch(_ n: Node) -> Node? {
+            if hit(n) { return n }
+            for child in n.children {
+                if let found = firstMatch(child) { return found }
+            }
+            return nil
+        }
+        var target: Node?
+        if let match = firstMatch(root) { target = lazyIn(match, true) }
+        guard let list = target, let lz = list.lazyEach, let box = list.view as? ListBox, lz.len > 0 else { return }
+        let place: Int
+        if request.hasPrefix("i") {
+            place = min(Int(what) ?? 0, lz.len - 1)
+        } else if request.hasPrefix("k") {
+            guard let found = lazyFind(lz, key: what) else { return }
+            place = found
+        } else {
+            return
+        }
+        box.scroll(toPlace: place, align: align)
+    }
+
     /// Give a list row that has none its views, with every attribute and
     /// text the engine has set on it so far.
     func realize(_ row: Node) {

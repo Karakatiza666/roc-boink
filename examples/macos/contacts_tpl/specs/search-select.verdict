@@ -1,26 +1,32 @@
 test "search-select"
 ok 1 expect-visible text "10000 of 10000 contacts"
 ok 2 expect-visible text "No contact selected"
-ok 3 expect-rows css "list" 10000
-ok 4 expect-views css "list" 1 40
-ok 5 expect-visible text "Ada.Hopper0@example.com"
-ok 6 fill css "text-field" "Ada"
-ok 7 expect-visible text "1000 of 10000 contacts"
-ok 8 expect-rows css "list" 1000
-ok 9 expect-views css "list" 1 40
-ok 10 expect-visible text "Ada.Knuth10@example.com"
-ok 11 click role listitem "Ada Knuth Ada.Knuth10@example.com"
-ok 12 expect-absent text "No contact selected"
-ok 13 expect-count text "Ada.Knuth10@example.com" 2
-ok 14 scroll css "list" 500 17
-ok 15 expect-rows css "list" 1000
-ok 16 expect-views css "list" 1 40
-ok 17 expect-visible text "Ada.Hopper5000@example.com"
-ok 18 expect-count text "Ada.Knuth10@example.com" 1
-ok 19 scroll css "list" 0 17
-ok 20 expect-count text "Ada.Knuth10@example.com" 2
-ok 21 fill css "text-field" @0 ""
-ok 22 expect-visible text "10000 of 10000 contacts"
-ok 23 expect-rows css "list" 10000
-ok 24 expect-views css "list" 1 40
-passed 24 of 24
+ok 3 expect-visible text "From row 1 of 10000"
+ok 4 expect-rows css "list" 10000
+ok 5 expect-views css "list" 1 40
+ok 6 expect-visible text "Ada.Hopper0@example.com"
+ok 7 fill css "text-field" "Ada"
+ok 8 expect-visible text "1000 of 10000 contacts"
+ok 9 expect-visible text "From row 1 of 1000"
+ok 10 expect-rows css "list" 1000
+ok 11 expect-views css "list" 1 40
+ok 12 expect-visible text "Ada.Knuth10@example.com"
+ok 13 click role listitem "Ada Knuth Ada.Knuth10@example.com"
+ok 14 expect-absent text "No contact selected"
+ok 15 expect-count text "Ada.Knuth10@example.com" 2
+ok 16 scroll css "list" 500 17
+ok 17 expect-visible text "From row 501 of 1000"
+ok 18 expect-rows css "list" 1000
+ok 19 expect-views css "list" 1 40
+ok 20 expect-visible text "Ada.Hopper5000@example.com"
+ok 21 expect-count text "Ada.Knuth10@example.com" 1
+ok 22 click role button "Show the selected contact"
+ok 23 expect-visible text "From row 1 of 1000"
+ok 24 expect-count text "Ada.Knuth10@example.com" 2
+ok 25 scroll css "list" 0 17
+ok 26 expect-count text "Ada.Knuth10@example.com" 2
+ok 27 fill css "text-field" @0 ""
+ok 28 expect-visible text "10000 of 10000 contacts"
+ok 29 expect-rows css "list" 10000
+ok 30 expect-views css "list" 1 40
+passed 30 of 30

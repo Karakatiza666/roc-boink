@@ -11,8 +11,8 @@ import core.Template
 import Contacts
 
 # The contacts app of roc-native-macos (examples/contacts) as a .boink template on the macOS
-# platform (docs/BOINK_MACOS_HANDOVER.md 3.1, step LW7): a windowed list with a search
-# filter, a selection and a detail pane.
+# platform (docs/BOINK_MACOS_HANDOVER.md 3.1, step LW7): a lazy list with a search
+# filter, a selection, a scroll to it and a detail pane.
 Model : Contacts.Model
 
 main = App.{ init!, view, ops }

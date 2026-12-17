@@ -51,6 +51,16 @@
 //! anchor inside the range. A MOVE or REMOVE of a row gives its first and last top-level
 //! node, both in the range.
 //!
+//! WN (a lazy list, `Mac.each_lazy`, `{#each ... lazy}`): the `list` has the mounted rows only,
+//! the rows at places `[start, end)` of the list and at most one pinned row. After each refresh
+//! of the slot, one record:
+//!   LAZY     a=block handle, b=slot index (of the block's template), c=anchor node (its parent
+//!            is the `list`), d=len (the table's row count); s1="START END PIN SHIFT RANGE
+//!            INITIAL OVERSCAN STRIPE": the mounted places (clamped to len), PIN the pinned place
+//!            (NONE: none), SHIFT how many places the first row in view moved in this write (a
+//!            signed number), RANGE the index of the range handler's SUB record (NONE: none),
+//!            then the options. The host calls `boink_engine_lazy_range`, `_pin` and `_find`.
+//!
 //! C3 (a windowed list, `Mac.each_window`): the `list` children are `row` elements and
 //! `list-gap` elements; a `list-gap` with `rows` = n is n table rows not mounted. The
 //! first gap's `rows` is the start index, the rows after it the rows in sight, the
@@ -76,9 +86,11 @@ pub const INTRO: u32 = 16;
 pub const LEAVE: u32 = 17;
 pub const REVIVE: u32 = 18;
 pub const FLIP: u32 = 19;
+/// The lazy each's record (WN, `View.EachBy` kind 3), after each refresh of a lazy slot.
+pub const LAZY: u32 = 20;
 /// The highest view or animation code (a reader's table size is LAST + 1; the effect
 /// records TIMER and TIMER_CANCEL, 32 and 33, are in `adapter.zig`).
-pub const LAST: u32 = FLIP;
+pub const LAST: u32 = LAZY;
 
 /// PROTO kinds: `compile.ProtoKind` in order.
 pub const PROTO_ELEMENT: u32 = 0;

@@ -67,6 +67,18 @@ extern "C" {
  * FLIP     a=anchor node: a keyed each whose item root has data-boink-animate will insert,
  *          remove or move items in this batch. Keep the places of the marked nodes before
  *          the anchor now; play their moves after the batch's layout
+ * LAZY    a=block handle, b=slot index in the block's template, c=anchor node (its parent is the
+ *          `list`), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE" (decimal): a lazy
+ *          each (WN, `{#each ... lazy}`) was refreshed. The table has `len` rows. The mounted rows
+ *          (the `row` children of the list, in order) are the places START to END (exclusive,
+ *          clamped to len), and the pinned row (the place PIN, BOINK_NONE: none) when it is out of
+ *          them: before the first when PIN < START, after the last when PIN >= END. SHIFT: how many
+ *          places the first row in view moved in this write (signed): the host keeps that row where
+ *          it is on the screen (scroll anchoring). RANGE: the index of the SUB record of kind
+ *          "range" of the block's template (BOINK_NONE: no handler): fire it with the rows in
+ *          view, "FIRST END LEN PINNED" ("-" for no pin). The host then calls
+ *          boink_engine_lazy_range with the places it wants mounted, boink_engine_lazy_pin with the row
+ *          that holds the focus, and boink_engine_lazy_find for scroll_to!.
  * TIMER    a=timer id, b=ms (low 32 bits), c=ms (high 32 bits): call
  *          boink_engine_timer(id, now) after that delay
  * TIMER_CANCEL a=timer id: the timer is canceled (or replaced by a new one with its key)
@@ -131,6 +143,7 @@ enum {
     BOINK_OP_LEAVE = 17,
     BOINK_OP_REVIVE = 18,
     BOINK_OP_FLIP = 19,
+    BOINK_OP_LAZY = 20,
     BOINK_OP_TIMER = 32,
     BOINK_OP_TIMER_CANCEL = 33
 };
@@ -161,6 +174,7 @@ enum {
     BOINK_SLOT_EACH_SEL = 4,
     BOINK_SLOT_EACH_DEPS = 5,
     BOINK_SLOT_GATE = 6,
+    BOINK_SLOT_LAZY = 7, /* a lazy each (WN): the table of its list has a row for each place */
     BOINK_SLOT_DERIVE = 16, /* a derived value (K1, K2): an anchor with no view */
     BOINK_SLOT_AWAIT = 17   /* an await block (AW): an anchor with no view */
 };
@@ -206,8 +220,25 @@ const uint8_t *boink_engine_nav_url(size_t *len);
  * entry `from` to entry `to` (scroll positions are kept per entry); 4: open `text` with the
  * system (a `Router.load!`, or a push to another origin); 5: `ctx.focus!`, `text` the
  * "first\nSELECTOR" or "last\nSELECTOR" (`#id` or `[invalid]`): the first (or last) matching view in key-view order becomes the first
- * responder. `text` is valid until the next call. */
+ * responder; 6: `ctx.scroll_to!`, `text` "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN" (ALIGN
+ * `start`, `center`, `end` or `nearest`): the first lazy list at or in the first element that
+ * SELECTOR (`#id`) matches scrolls so that the row shows (boink_engine_lazy_find gives the place
+ * of a key). `text` is valid until the next call. */
 uint32_t boink_engine_ask(uint32_t *from, uint32_t *to, const uint8_t **text, size_t *len);
+
+/* A lazy each (a LAZY record): mount the places [start, end) of slot `slot` of block `block`, as a
+ * window move (no intro, outro or FLIP); `view` is the place of the first row in view (the anchor
+ * of scroll anchoring). No Roc update runs and no model is written. A mutating entry. */
+void boink_engine_lazy_range(uint32_t block, uint32_t slot, uint32_t start, uint32_t end, uint32_t view);
+
+/* The row that holds the focus in the lazy each: `row` is the block handle of the row (or of a block
+ * in it; the `block` of its nodes), BOINK_NONE when none does. The pinned row stays mounted while it
+ * is scrolled out. A mutating entry. */
+void boink_engine_lazy_pin(uint32_t block, uint32_t slot, uint32_t row);
+
+/* The place of the row with key `key` in the list the lazy each shows, or BOINK_NONE (O(n)). Read
+ * only for the host, but an entry of the engine: call it outside the engine, on the main thread. */
+uint32_t boink_engine_lazy_find(uint32_t block, uint32_t slot, const uint8_t *key, size_t key_len);
 
 /* Timer `id` (a TIMER record) is due; `now_ms`: ms since the Unix epoch. 1: its reply
  * ran; 0: canceled, already run, or its block is gone. */

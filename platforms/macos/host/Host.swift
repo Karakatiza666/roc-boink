@@ -190,6 +190,10 @@ final class Node {
     var natural: Natural?
     /// The parent, held strongly; `detach` and `Host.forget` let go of it.
     var parent: Node?
+    /// A `list`'s lazy each (the LAZY record of its slot, WN); nil for any other node.
+    var lazyEach: LazyList?
+    /// A top-level node of a block that was removed and waits for its outro (LEAVE, until its REMOVE or REVIVE).
+    var leaving = false
     /// Whether the node is in the host's `dirty` list.
     var marked = false
     /// The children, in order.

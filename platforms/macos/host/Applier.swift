@@ -4,7 +4,7 @@
 // nodes made at its end (C1).
 //
 // Records: TEMPLATE (with its PROTO, ATTRDEF, HANDLER and SLOT records), CLONE, TEXT,
-// ATTR, PROP, BOOL, SUB, UNSUB, MOVE, REMOVE, TIMER, TIMER_CANCEL, and the animation records
+// ATTR, PROP, BOOL, SUB, UNSUB, MOVE, REMOVE, LAZY, TIMER, TIMER_CANCEL, and the animation records
 // INTRO, LEAVE, REVIVE and FLIP, which go to the player (Anim.swift, step M16). STYLE never
 // comes (the macOS schema has no style groups) and is fatal. A `data-boink-*` attribute is
 // an animation spec: the mirror keeps it for the player, no view gets it.
@@ -205,11 +205,17 @@ extension Host {
         case UInt32(BOINK_OP_INTRO):
             anim.intro(siblings(op.a, op.b), base: op.d)
         case UInt32(BOINK_OP_LEAVE):
-            anim.leave(siblings(op.b, op.c), block: op.a)
+            let going = siblings(op.b, op.c)
+            for n in going { n.leaving = true }
+            anim.leave(going, block: op.a)
         case UInt32(BOINK_OP_REVIVE):
-            anim.revive(siblings(op.a, op.b), block: op.c)
+            let back = siblings(op.a, op.b)
+            for n in back { n.leaving = false }
+            anim.revive(back, block: op.c)
         case UInt32(BOINK_OP_FLIP):
             anim.flip(before: node(op.a))
+        case UInt32(BOINK_OP_LAZY):
+            lazyRecord(op, s1())
         case UInt32(BOINK_OP_TIMER):
             startTimer(op.a, UInt64(op.b) | UInt64(op.c) << 32)
         case UInt32(BOINK_OP_TIMER_CANCEL):
@@ -265,7 +271,7 @@ extension Host {
         for _ in 0..<Int(head.d) {
             let slot = next(UInt32(BOINK_OP_SLOT))
             switch slot.b {
-            case UInt32(BOINK_SLOT_EACH), UInt32(BOINK_SLOT_SHOW), UInt32(BOINK_SLOT_SWITCH), UInt32(BOINK_SLOT_EACH_SEL), UInt32(BOINK_SLOT_EACH_DEPS), UInt32(BOINK_SLOT_GATE), UInt32(BOINK_SLOT_DERIVE), UInt32(BOINK_SLOT_AWAIT):
+            case UInt32(BOINK_SLOT_EACH), UInt32(BOINK_SLOT_SHOW), UInt32(BOINK_SLOT_SWITCH), UInt32(BOINK_SLOT_EACH_SEL), UInt32(BOINK_SLOT_EACH_DEPS), UInt32(BOINK_SLOT_GATE), UInt32(BOINK_SLOT_LAZY), UInt32(BOINK_SLOT_DERIVE), UInt32(BOINK_SLOT_AWAIT):
                 break
             default:
                 fatal("TEMPLATE \(head.a): slot kind \(slot.b) is not one this host knows")
@@ -275,6 +281,24 @@ extension Host {
         anim.parseStatics(protos)
         templates[head.a] = Template(protos: protos)
         return k
+    }
+
+    // MARK: Lazy lists
+
+    /// LAZY: the lazy each of a `list` was refreshed (boink_engine.h). The list is the anchor's
+    /// parent; its table has `len` rows, and the rows it mounts are places `start ..< end` and
+    /// the pinned one. `text` is "START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
+    private func lazyRecord(_ op: boink_op, _ text: String) {
+        let numbers = text.split(separator: " ").compactMap { Int64($0) }
+        guard numbers.count == 8 else { fatal("LAZY: \(text) is not eight numbers") }
+        guard let list = node(op.c).parent else { fatal("LAZY: the anchor \(op.c) has no parent") }
+        guard list.name == Host.elementName("list") else { fatal("LAZY: the each is not the only child of a list (it is in \(list.name ?? "a text"))") }
+        func place(_ n: Int64) -> Int? { n == Int64(noHandle) ? nil : Int(n) }
+        list.lazyEach = LazyList(
+            block: op.a, slot: op.b, len: Int(op.d), start: Int(numbers[0]), end: Int(numbers[1]),
+            pin: place(numbers[2]), shift: Int(numbers[3]), range: place(numbers[4]).map { UInt32($0) },
+            initial: Int(numbers[5]), overscan: Int(numbers[6]), stripe: Int(numbers[7]))
+        markChildren(list)
     }
 
     // MARK: Structure
@@ -494,9 +518,11 @@ extension Host {
             #endif
             return
         }
-        if kind == "port" {
+        if kind == "port" || kind == "range" {
             // The router's `boink.nav` (RT6): the engine adapter delivers its events after the
             // handler that sent the command (engine/nav.zig); the host has no source to start.
+            // A lazy each's range handler (WN) is the same: the list fires it itself, with the
+            // index its LAZY record gives (Lists.swift `report`).
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

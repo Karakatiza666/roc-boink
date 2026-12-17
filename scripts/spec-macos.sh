@@ -157,6 +157,19 @@ if [ $mutant = 1 ]; then
 	echo "spec-macos: Linux fallback mutant killed: $(grep -m1 '^fail ' "$work/out/fade-rows.mutant" | sed 's/ # .*//')"
 fi
 if [ $mutant = 1 ]; then
+	# The lazy-rows mutant (WN, M11): the table of a lazy list has a row for each row mounted, not for
+	# each place (`numberOfRows` is `len`; BOINK_LINUX_MUTANT=lazy-rows). The contacts spec's
+	# `expect-rows` must fail, at its first one.
+	exe=$work/bin/$(echo examples/macos/contacts_tpl/app.roc | tr / _ | sed 's/\.roc$//')
+	BOINK_LINUX_MUTANT=lazy-rows run_lines "$exe" "$work/lines/search-select.txt" "$work/out/search-select.lazy-rows" || exit 1
+	if ! grep -Eq '^fail [0-9]+ expect-rows css "list" 10000' "$work/out/search-select.lazy-rows"; then
+		sed 's/^/  /' "$work/out/search-select.lazy-rows" | head -20 >&2
+		echo "spec-macos: the lazy-rows mutant (M11) was not killed at expect-rows css \"list\" 10000" >&2
+		exit 1
+	fi
+	echo "spec-macos: mutant lazy-rows (M11) killed: $(grep -m1 '^fail ' "$work/out/search-select.lazy-rows" | sed 's/ # .*//')"
+fi
+if [ $mutant = 1 ]; then
 	# The pointer mutants (EV7), in the test host: `click-before-action` (the elements around a control get
 	# its click before the control's change: G4) and `capture-ignored` (a captured pointer's moves and end go
 	# to the element under the step, not the capturing one: G7) must each fail pointer.scm.

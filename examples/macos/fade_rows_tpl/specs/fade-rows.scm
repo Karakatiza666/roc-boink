@@ -1,12 +1,12 @@
-; MA1, MAA2 (docs/ANIMATION_DESIGN.md 4.7): the rows of a windowed list fade by the table. A row has
+; MA1, MAA2 (docs/ANIMATION_DESIGN.md 4.7): the rows of a lazy list fade by the table. A row has
 ; `in:row_fade` and `out:row_fade`, local (EI1). `expect-appkit insertAnimated` and `removeAnimated` count the table's
 ; row inserts and removals that animate (`.effectFade`); the Mac runner counts them, the Linux
 ; test host passes them.
-; - Add: a model insert inside the window fades the new row in (1 animated insert). The row that
-;   the window pushes out at the far edge is not a removal: it does not fade (0 animated removals).
-; - Scroll: the window moves, rows mount and unmount, nothing fades (0 and 0), also back again.
-; - Drop: a model removal inside the window fades the row out (1 animated removal). The row that
-;   the window pulls in at the far edge does not fade in (0 animated inserts).
+; - Add: a model insert inside the range fades the new row in (1 animated insert). The row that
+;   the range pushes out at the far edge is not a removal: it does not fade (0 animated removals).
+; - Scroll: the range moves, rows mount and unmount, nothing fades (0 and 0), also back again.
+; - Drop: a model removal inside the range fades the row out (1 animated removal). The row that
+;   the range pulls in at the far edge does not fade in (0 animated inserts).
 (test "fade-rows"
   (setup
     (app "examples/macos/fade_rows_tpl/app.roc" macos))

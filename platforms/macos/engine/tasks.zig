@@ -606,6 +606,11 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             nav.askFocus(text);
             return answer(200, 0, "");
         },
+        // `ctx.scroll_to!` (WN, say kind 3): the host scrolls a lazy list after the turn.
+        94 => {
+            nav.askScroll(text);
+            return answer(200, 0, "");
+        },
         83 => return answer(if (store.release(num)) 200 else 4, 0, ""),
         // `io.exclusive!` ends a hold (the task's end does too, `onEnd`).
         79 => return answer(if (locks.release(num)) 200 else 4, 0, ""),

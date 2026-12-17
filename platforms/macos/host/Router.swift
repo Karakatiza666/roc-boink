@@ -68,6 +68,7 @@ extension Host {
             switch kind {
             case 1, 2, 3: routeChanged(kind: Int(kind), from: Int(from), to: Int(to))
             case 4: if let url = URL(string: words) { NSWorkspace.shared.open(url) }
+            case 6: scrollTo(words)
             default: focusBySelector(words)
             }
         }

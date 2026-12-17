@@ -426,6 +426,15 @@ export fn boink_engine_timer(id: u32, time_ms: i64) callconv(.c) u32 {
 export fn boink_engine_left(block: u32) callconv(.c) u32 {
     return @intFromBool(A.left(block));
 }
+export fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) callconv(.c) void {
+    A.lazyRange(block, slot, start, end, view);
+}
+export fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) callconv(.c) void {
+    A.lazyPin(block, slot, row);
+}
+export fn boink_engine_lazy_find(block: u32, slot: u32, key: [*]const u8, len: usize) callconv(.c) u32 {
+    return A.lazyFind(block, slot, key[0..len]);
+}
 export fn boink_engine_live(block: u32) callconv(.c) u32 {
     return @intFromBool(A.live(block));
 }

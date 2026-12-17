@@ -226,6 +226,9 @@ ctx_for = |block| {
 			# command (`a` the port, `b` the text) moves the history, and the event comes back on
 			# the app's `<boink:port name="boink.nav">` after the handler.
 			6 => if (a == "boink.nav") nav!(92, b)
+			# `ctx.scroll_to!` (WN): `a` the selector, `b` "k KEY ALIGN" or "i INDEX ALIGN"; the host
+			# scrolls the first lazy list at or in the first match, after the turn.
+			3 => nav!(94, "${a}\n${b}")
 			# `ctx.focus!` (FM11): `#id` or `[invalid]`; the host moves the first responder after the turn.
 			9 => nav!(93, "${b}\n${a}")
 			# Modals and the other navigation sends have no macOS meaning.

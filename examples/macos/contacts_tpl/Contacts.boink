@@ -1,15 +1,16 @@
 <script lang="roc">
 import core.Ctx
-import macos.Mac
+import core.Lazy
 
 # The contacts app of roc-native-macos (examples/contacts) as a .boink template on the macOS
-# platform (docs/BOINK_MACOS_HANDOVER.md 3.1, step LW7): 10,000 contacts in a windowed list
-# (C3: a start index and a row count, no points), a search field that filters the list, a
-# selection and a detail pane that edits the selected contact. The web twin is
+# platform (docs/BOINK_MACOS_HANDOVER.md 3.1, step LW7): 10,000 contacts in a lazy list
+# (WN: a table row for each place, views for the rows in sight), a search field that filters
+# the list, a selection, a button that scrolls to it, and a detail pane that edits the
+# selected contact. The web twin is
 # examples/contacts_tpl.
 Contact : { id : U64, name : Str, email : Str, note : Str }
 
-Model : { contacts : List(Contact), query : Str, sel : U64, win : Mac.ListWindow }
+Model : { contacts : List(Contact), query : Str, sel : U64, shown : Lazy.Shown }
 
 firsts : List(Str)
 firsts = ["Ada", "Alan", "Barbara", "Claude", "Donald", "Edsger", "Frances", "Grace", "John", "Margaret"]
@@ -40,18 +41,20 @@ renamed = |cs, id, name| cs.map(|c| if c.id == id { ..c, name } else c)
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { contacts: (0.U64..<10000).iter().map(contact).collect(), query: "", sel: 0, win: Mac.list_window(30) }
+init! = |_args, _ctx| { contacts: (0.U64..<10000).iter().map(contact).collect(), query: "", sel: 0, shown: { start: 0, end: 0, len: 0, pinned: Err(None) } }
 </script>
 
-<!-- The list mounts the rows in view (30 at the start; the host sends the first row and
-     the row count on a scroll) and an overscan of 4. A `list-gap` stands for the rows that
-     are not mounted. A row's select event sets `sel`, an outer field that the rows read. -->
+<!-- The table has a row for each contact that matches, and the host mounts the rows in view
+     and an overscan of 4 (50 rows where there is no layout). `onrange` gets the rows in view.
+     A row's select event sets `sel`, an outer field that the rows read. -->
 <hstack spacing={16} padding={All(16)} align={Top}>
 	<vstack spacing={8} align={Fill} width={AtLeast(360)}>
 		<text-field bind:value={query} placeholder="Search" width={Fill} />
 		<text color={SecondaryLabel}>{contacts.keep_if(|c| matches(query, c)).len()} of {contacts.len()} contacts</text>
-		<list opening-height={480} width={Fill} height={Fill}>
-			{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) window={win}}
+		<text color={SecondaryLabel}>From row {shown.start + 1} of {shown.len}</text>
+		<button onclick={|_, ctx| ctx.scroll_to!("#contacts", Key(sel.to_str()), Center)}>Show the selected contact</button>
+		<list id="contacts" opening-height={480} width={Fill} height={Fill}>
+			{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) lazy onrange={|r| shown = r}}
 				<row spacing={6} onselect={|_| sel = c.id}>
 					<text weight={if c.id == sel Bold else Regular}>{c.name}</text>
 					<text color={SecondaryLabel}>{c.email}</text>

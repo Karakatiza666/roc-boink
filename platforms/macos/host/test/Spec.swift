@@ -650,7 +650,8 @@ extension StepRun {
             host.wheel(path: host.nodePath(of: n), x: i.x, y: i.y, dx: 0, dy: Double(dy), zoom: zoom || i.mods & 8 != 0, mods: i.mods)
         case "scroll":
             // The list scrolled so row FIRST is the first in sight; the list then reports
-            // the rows it sees (A5). COUNT is the Linux test host's, which has no table.
+            // the rows it sees (A5; a lazy list asks the engine for them). COUNT is the Linux
+            // test host's, which has no table: the places it mounts.
             guard args.count == 2, let first = Int(args[0]), Int(args[1]) != nil else { throw Stop.bad }
             guard let box = n.view as? ListBox else { throw fail("not a list") }
             host.window.display()

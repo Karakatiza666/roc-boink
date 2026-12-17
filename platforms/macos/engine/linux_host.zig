@@ -147,6 +147,9 @@ extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
+extern fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) void;
+extern fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) void;
+extern fn boink_engine_lazy_find(block: u32, slot: u32, key: [*]const u8, len: usize) u32;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -429,12 +432,37 @@ const Swapping = struct { gen: u32, removed: bool = false, inserted: bool = fals
 /// Lists.swift `flush` does, by its row `h`.
 const TableChange = struct { kind: u8, effect: ?anim.RowEffect, h: u32 = NONE };
 
+/// A LAZY record (`boink_engine.h`): the lazy each of a list.
+const LazyRec = struct {
+    block: u32,
+    slot: u32,
+    anchor: u32,
+    len: u32,
+    start: u32,
+    end: u32,
+    pin: u32,
+    shift: i32,
+    range: u32,
+    initial: u32,
+    overscan: u32,
+    stripe: u32,
+};
+
 /// The state of a list's table that Lists.swift keeps between its calls, with the same names:
 /// `bulk` and `changes` of the batch, `shown` (`shownTotal`), the marks `fade_in` (`fadingIn`,
 /// handle and gen), `fading` (rows of a LEAVE record), `faded_out` (the table rows a windowed
 /// list's removed fading rows had), the queue, and the window report (`asked`, and the rows in
 /// sight that a scroll set).
 const Table = struct {
+    /// The list's lazy each (WN, the LAZY record): the table has `lazy.len` rows (Lists.swift `lazy`).
+    lazy: ?LazyRec = null,
+    /// The table row (the place) of each mounted row, as of the last `finishWindowed`: handle, place
+    /// (Lists.swift `runs`).
+    places: std.ArrayList([2]u32) = .empty,
+    /// The range event last sent ("START END LEN PIN"), owned; null before the first.
+    sent: ?[]const u8 = null,
+    /// The rows of a lazy list that wait for their outro: each keeps its table row (Lists.swift `walkLazyRuns`).
+    leavers: u64 = 0,
     realized: bool = false,
     dirty: bool = true,
     windowed: bool = false,
@@ -467,6 +495,8 @@ const Node = struct {
     block: u32,
     /// Bumped each time the handle is used again.
     gen: u32,
+    /// A top-level node of a block that waits for its outro (LEAVE, until REMOVE or REVIVE).
+    leaving: bool = false,
 };
 
 const Timer = struct { id: u32, due: i64 };
@@ -564,6 +594,9 @@ const Sink = struct {
     mutant_route: bool = false,
     mutant_focus_last: bool = false,
     mutant_blur: bool = false,
+    /// `BOINK_LINUX_MUTANT=lazy-rows` (M11, scripts/spec-macos.sh): the table's row count of a lazy
+    /// list is the rows mounted, not `len` (Lists.swift `numberOfRows`); `expect-rows` must fail.
+    mutant_lazy_rows: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -593,6 +626,7 @@ const Sink = struct {
             s.mutant_route = std.mem.eql(u8, m, "route-dropped");
             s.mutant_focus_last = std.mem.eql(u8, m, "focus-last");
             s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
+            s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -826,6 +860,9 @@ const Sink = struct {
                     // An L3 `View.leave` (RT11): not on macOS yet (0.0.5: windowShouldClose,
                     // applicationShouldTerminate, isDocumentEdited, holding); the template element
                     // is refused by the schema. The host keeps it and does nothing.
+                } else if (std.mem.eql(u8, kind, "range")) {
+                    // A lazy each's range handler (WN): the host fires it itself, from the LAZY
+                    // record (`reportLazy`); it is no source.
                 } else if (std.mem.eql(u8, kind, "port")) {
                     // The router's `boink.nav` (RT6): the engine adapter delivers its events
                     // after the handler that sent the command; the host fires nothing.
@@ -862,6 +899,7 @@ const Sink = struct {
             ops.LEAVE => {
                 // The nodes stay: no REMOVE until `left`.
                 _ = s.node(op.b);
+                s.markLeaving(op.b, op.c, true);
                 s.leaving.append(gpa, .{ .block = op.a, .first = op.b, .last = op.c }) catch oom();
                 if (s.anim_on and !s.animRange(.leave, op.a, op.b, op.c, op.d)) s.due_left.append(gpa, op.a) catch oom();
             },
@@ -873,6 +911,7 @@ const Sink = struct {
                     break;
                 };
                 if (!found) std.debug.panic("sink: REVIVE of block {d}, which is not leaving", .{op.c});
+                s.markLeaving(op.a, op.b, false);
                 s.revived.append(gpa, op.c) catch oom();
                 if (s.anim_on) {
                     for (s.due_left.items, 0..) |b, i| if (b == op.c) {
@@ -911,6 +950,30 @@ const Sink = struct {
                     break;
                 };
             },
+            ops.LAZY => {
+                // "START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE" in s1.
+                var f: [8]i64 = undefined;
+                var it = std.mem.tokenizeScalar(u8, arena[op.s1_off..][0..op.s1_len], ' ');
+                for (&f) |*x| x.* = std.fmt.parseInt(i64, it.next() orelse "0", 10) catch std.debug.panic("sink: a LAZY record with a bad number", .{});
+                const list = s.node(op.c).parent;
+                const t = s.tables.getPtr(list) orelse std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
+                t.lazy = .{
+                    .block = op.a,
+                    .slot = op.b,
+                    .anchor = op.c,
+                    .len = op.d,
+                    .start = @intCast(f[0]),
+                    .end = @intCast(f[1]),
+                    .pin = @intCast(f[2]),
+                    .shift = @intCast(f[3]),
+                    .range = @intCast(f[4]),
+                    .initial = @intCast(f[5]),
+                    .overscan = @intCast(f[6]),
+                    .stripe = @intCast(f[7]),
+                };
+                t.windowed = true;
+                t.dirty = true;
+            },
             ops.PROTO, ops.ATTRDEF, ops.HANDLER, ops.SLOT => std.debug.panic("sink: record {d} outside a TEMPLATE", .{op.code}),
             else => unreachable,
         }
@@ -940,8 +1003,8 @@ const Sink = struct {
             .{ ops.SLOT, "SLOT" },             .{ ops.CLONE, "CLONE" },   .{ ops.TEXT, "TEXT" },       .{ ops.ATTR, "ATTR" },
             .{ ops.PROP, "PROP" },             .{ ops.BOOL, "BOOL" },     .{ ops.STYLE, "STYLE" },     .{ ops.SUB, "SUB" },
             .{ ops.UNSUB, "UNSUB" },           .{ ops.MOVE, "MOVE" },     .{ ops.REMOVE, "REMOVE" },   .{ ops.INTRO, "INTRO" },
-            .{ ops.LEAVE, "LEAVE" },           .{ ops.REVIVE, "REVIVE" }, .{ ops.FLIP, "FLIP" },       .{ TIMER, "TIMER" },
-            .{ TIMER_CANCEL, "TIMER_CANCEL" },
+            .{ ops.LEAVE, "LEAVE" },           .{ ops.REVIVE, "REVIVE" }, .{ ops.FLIP, "FLIP" },       .{ ops.LAZY, "LAZY" },
+            .{ TIMER, "TIMER" },               .{ TIMER_CANCEL, "TIMER_CANCEL" },
         };
         put("=");
         for (names) |nm| if (s.counts[nm[0]] > 0) print(" {s} {d}", .{ nm[1], s.counts[nm[0]] });
@@ -1088,6 +1151,20 @@ const Sink = struct {
         var out: std.ArrayList(u64) = .empty;
         var at: u64 = 0;
         var on = false;
+        // A lazy list: the place each row had at the last `finishWindowed` (Lists.swift `index(of:)`).
+        if (s.tables.getPtr(list)) |t| if (t.lazy != null) {
+            for (s.node(list).kids.items) |k| {
+                if (k == first) on = true;
+                if (on) {
+                    const row_place: u64 = for (t.places.items) |p| {
+                        if (p[0] == k) break p[1];
+                    } else 0;
+                    out.append(gpa, row_place) catch oom();
+                }
+                if (k == last) break;
+            }
+            return out.toOwnedSlice(gpa) catch oom();
+        };
         for (s.node(list).kids.items) |k| {
             if (k == first) on = true;
             if (on) out.append(gpa, at) catch oom();
@@ -1206,7 +1283,7 @@ const Sink = struct {
             for (s.node(l).kids.items) |k| if (std.mem.eql(u8, s.node(k).name, "list-gap")) {
                 has_gap = true;
             };
-            if (t.bulk and !t.windowed and has_gap) t.windowed = true;
+            if (t.bulk and !t.windowed and (has_gap or t.lazy != null)) t.windowed = true;
             if (t.bulk) {
                 t.queue.clearRetainingCapacity();
             } else for (t.queue.items) |c| switch (c.kind) {
@@ -1242,6 +1319,7 @@ const Sink = struct {
     /// `redrawStale` (rows in sight whose view is stale) are not modelled: this host has no views.
     fn finishWindowed(s: *Sink, l: u32, t: *Table) void {
         s.tick(.finishWindowed);
+        s.lazyPlaces(l, t);
         const total = listRows(s, l);
         if (t.shown == total) return;
         const before = t.shown;
@@ -1281,6 +1359,114 @@ const Sink = struct {
             }
             s.tick(.rowsChanged);
         }
+    }
+
+    /// Set `leaving` on the siblings `first ..= last`.
+    fn markLeaving(s: *Sink, first: u32, last: u32, on: bool) void {
+        const p = s.node(first).parent;
+        if (p == NONE) return;
+        const kids = s.node(p).kids.items;
+        var inside = false;
+        for (kids) |k| {
+            if (k == first) inside = true;
+            if (inside) s.node(k).leaving = on;
+            if (k == last) break;
+        }
+    }
+
+    /// The place of each mounted row of lazy list `l` (Lists.swift `walkRuns`): the mounted rows are
+    /// the places `[start, end)` in order, and the pinned row before them (`pin < start`) or after
+    /// them (`pin >= end`).
+    fn lazyPlaces(s: *Sink, l: u32, t: *Table) void {
+        const old = t.places.toOwnedSlice(gpa) catch oom();
+        defer gpa.free(old);
+        t.leavers = 0;
+        const lz = t.lazy orelse return;
+        const pinned_out = lz.pin != NONE and (lz.pin < lz.start or lz.pin >= lz.end);
+        // The rows that wait for their outro keep the table row they had, in order.
+        var leavers: std.ArrayList([2]u32) = .empty;
+        defer leavers.deinit(gpa);
+        var mounted: std.ArrayList(u32) = .empty;
+        defer mounted.deinit(gpa);
+        for (s.node(l).kids.items) |h| {
+            const n = s.node(h);
+            if (n.kind != ops.PROTO_ELEMENT) continue;
+            if (!n.leaving) {
+                mounted.append(gpa, h) catch oom();
+                continue;
+            }
+            for (old) |o| if (o[0] == h) leavers.append(gpa, o) catch oom();
+        }
+        std.mem.sort([2]u32, leavers.items, {}, struct {
+            fn less(_: void, x: [2]u32, y: [2]u32) bool {
+                return x[1] < y[1];
+            }
+        }.less);
+        for (mounted.items, 0..) |h, i| {
+            const k: u32 = @intCast(i);
+            var at: u32 = lz.start + k;
+            if (pinned_out and lz.pin < lz.start) at = if (k == 0) lz.pin else lz.start + k - 1;
+            if (pinned_out and lz.pin >= lz.end and i + 1 == mounted.items.len) at = lz.pin;
+            var row = at;
+            for (leavers.items) |lv| if (lv[1] <= row) {
+                row += 1;
+            };
+            t.places.append(gpa, .{ h, row }) catch oom();
+        }
+        for (leavers.items) |lv| t.places.append(gpa, lv) catch oom();
+        t.leavers = leavers.items.len;
+    }
+
+    /// The range event of each lazy list that has a handler (Lists.swift `report`): the rows in view
+    /// are the rows mounted (this host has no layout), once for each change of the four values.
+    fn reportLazy(s: *Sink) void {
+        var keys: std.ArrayList(u32) = .empty;
+        defer keys.deinit(gpa);
+        var it = s.tables.iterator();
+        while (it.next()) |e| if (e.value_ptr.lazy != null and e.value_ptr.realized) keys.append(gpa, e.key_ptr.*) catch oom();
+        for (keys.items) |l| {
+            if (l >= s.nodes.items.len or s.nodes.items[l] == null) continue;
+            const t = s.tables.getPtr(l) orelse continue;
+            const lz = t.lazy orelse continue;
+            if (lz.range == NONE) continue;
+            var buf: [96]u8 = undefined;
+            const pin: []const u8 = if (lz.pin == NONE) "-" else std.fmt.bufPrint(buf[64..], "{d}", .{lz.pin}) catch "-";
+            const ev = std.fmt.bufPrint(buf[0..64], "{d} {d} {d} {s}", .{ lz.start, lz.end, lz.len, pin }) catch continue;
+            if (t.sent) |old| if (std.mem.eql(u8, old, ev)) continue;
+            if (t.sent) |old| gpa.free(old);
+            t.sent = dupe(ev);
+            if (boink_engine_fire(lz.block, lz.range, ev.ptr, ev.len) != 0) {
+                s.calls += boink_engine_test_calls();
+                s.sync();
+            }
+        }
+    }
+
+    /// Lists.swift `focusMoved` on a lazy list: the row that holds the focus is the engine's pin.
+    fn pinLazy(s: *Sink, list: u32, row_block: u32) void {
+        const t = s.tables.getPtr(list) orelse return;
+        const lz = t.lazy orelse return;
+        boink_engine_lazy_pin(lz.block, lz.slot, row_block);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+    }
+
+    /// The lazy list that row `h` is in, or null.
+    fn lazyListOf(s: *Sink, h: u32) ?u32 {
+        const p = s.node(h).parent;
+        if (p == NONE) return null;
+        if (s.tables.get(p)) |t| if (t.lazy != null) return p;
+        return null;
+    }
+
+    /// A range of lazy list `l` (a `scroll` step, `scroll_to!`): the engine mounts `[start, end)`, then
+    /// the batch (Lists.swift `report` calling `boink_engine_lazy_range`). `view` is the first row in view.
+    fn rangeLazy(s: *Sink, l: u32, start: u32, end: u32) void {
+        const t = s.tables.getPtr(l) orelse return;
+        const lz = t.lazy orelse return;
+        boink_engine_lazy_range(lz.block, lz.slot, start, end, start);
+        s.calls += boink_engine_test_calls();
+        s.sync();
     }
 
     /// The window report of each windowed list (`ListBox.report`, queued when the batch ends):
@@ -1407,6 +1593,7 @@ const Sink = struct {
             s.giveBack(b);
         }
         s.reportWindows();
+        s.reportLazy();
     }
 
     /// The shader status of each surface the batch wrote (Drawing.swift `updateShaders` on
@@ -2125,7 +2312,64 @@ fn afterTurn(s: *Sink) Bad!void {
         const kind = boink_engine_ask(&from, &to, &text, &len);
         if (kind == 0) break;
         if (kind == 5) try focusBySelector(s, text[0..len]);
+        if (kind == 6) scrollTo(s, text[0..len]);
     }
+}
+
+/// The first lazy list at or in the first element `sel` matches (`#id`, else a tag name), or NONE.
+fn lazyIn(s: *Sink, h: u32, sel: []const u8, inside: *bool) u32 {
+    const n = s.node(h);
+    if (n.kind != ops.PROTO_ELEMENT) return NONE;
+    if (!inside.*) {
+        const hit = if (sel.len > 1 and sel[0] == '#') std.mem.eql(u8, Sink.attrOf(n, "id") orelse "\x00", sel[1..]) else std.mem.eql(u8, n.name, sel);
+        if (hit) inside.* = true;
+    }
+    if (inside.* and s.tables.get(h) != null and s.tables.get(h).?.lazy != null) return h;
+    for (n.kids.items) |k| {
+        const was = inside.*;
+        const f = lazyIn(s, k, sel, inside);
+        if (f != NONE) return f;
+        // Only the subtree of the first match counts: leaving it ends the search.
+        if (!was and inside.*) return NONE;
+    }
+    return NONE;
+}
+
+/// `ctx.scroll_to!` (`SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`) on a host with no layout (the
+/// rule of `TestHost.scroll_to`): `start`, `center`, `end` put the place first, in the middle or last
+/// in a slice of `initial` rows; `nearest` moves the slice only when the place is out of it.
+fn scrollTo(s: *Sink, text: []const u8) void {
+    const nl = std.mem.indexOfScalar(u8, text, '\n') orelse return;
+    var inside = false;
+    const l = lazyIn(s, 0, text[0..nl], &inside);
+    if (l == NONE) return;
+    const lz = s.tables.get(l).?.lazy.?;
+    if (lz.len == 0) return;
+    const req = text[nl + 1 ..];
+    if (req.len < 5 or req[1] != ' ') return;
+    const last_sp = std.mem.lastIndexOfScalar(u8, req, ' ') orelse return;
+    if (last_sp < 2) return;
+    const what = req[2..last_sp];
+    const align_ = req[last_sp + 1 ..];
+    var place: u32 = undefined;
+    if (req[0] == 'i') {
+        const i = std.fmt.parseInt(u32, what, 10) catch return;
+        place = @min(i, lz.len - 1);
+    } else if (req[0] == 'k') {
+        place = boink_engine_lazy_find(lz.block, lz.slot, what.ptr, what.len);
+        if (place == NONE) return;
+    } else return;
+    const size = lz.initial;
+    const eq = std.mem.eql;
+    var start: u32 = place;
+    if (eq(u8, align_, "center")) {
+        start = place -| size / 2;
+    } else if (eq(u8, align_, "end") or (eq(u8, align_, "nearest") and place >= lz.end)) {
+        start = (place + 1) -| size;
+    } else if (eq(u8, align_, "nearest") and place >= lz.start) {
+        return;
+    }
+    s.rangeLazy(l, start, start + size);
 }
 
 /// An element a focus request may reach: the controls that take the first responder.
@@ -2409,6 +2653,7 @@ fn windowedRow(s: *Sink, h: u32) u32 {
         if (n.parent != NONE and n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "row")) {
             const list = s.node(n.parent);
             if (std.mem.eql(u8, list.name, "list")) {
+                if (s.lazyListOf(cur) != null) return cur;
                 for (list.kids.items) |k| {
                     const c = s.node(k);
                     if (c.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, c.name, "list-gap")) return cur;
@@ -2450,6 +2695,15 @@ fn moveFocusTo(s: *Sink, to: u32) Bad!void {
     if (next[0] == s.focus_row[0] and next[1] == s.focus_row[1]) return;
     const old = s.focus_row;
     s.focus_row = next;
+    // A lazy list (WN): the row that holds the focus is the engine's pin, in place of the
+    // `focusin` and `focusout` of a windowed list.
+    const old_lazy = if (alive(s, old)) s.lazyListOf(old[0]) else null;
+    const next_lazy = if (alive(s, next)) s.lazyListOf(next[0]) else null;
+    if (old_lazy != null or next_lazy != null) {
+        if (old_lazy) |l| if (next_lazy == null or next_lazy.? != l) s.pinLazy(l, NONE);
+        if (next_lazy) |l| s.pinLazy(l, s.node(next[0]).block);
+        return;
+    }
     if (alive(s, old) and windowedRow(s, old[0]) == old[0] and s.route(old[0], "focusout") != null) try send(s, old[0], "focusout", "");
     if (alive(s, next) and s.route(next[0], "focusin") != null) try send(s, next[0], "focusin", "");
 }
@@ -2813,6 +3067,15 @@ const LIST_SIGHT: u64 = 30;
 
 /// The table rows of list `h` (C3): each `list-gap` is its `rows`, each `row` is one.
 fn listRows(s: *Sink, h: u32) u64 {
+    if (s.tables.get(h)) |t| if (t.lazy) |lz| {
+        // A lazy list (WN): the table has one row for each place (the mutant: one for each mounted row).
+        if (!s.mutant_lazy_rows) return lz.len + t.leavers;
+        var mounted: u64 = 0;
+        for (s.node(h).kids.items) |k| if (s.node(k).kind == ops.PROTO_ELEMENT) {
+            mounted += 1;
+        };
+        return mounted;
+    };
     var total: u64 = 0;
     for (s.node(h).kids.items) |k| {
         const c = s.node(k);
@@ -3182,6 +3445,12 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const first = try num(args[0]);
         const rows = try num(args[1]);
         const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ first, rows }) catch return error.BadStep;
+        // A lazy list (WN): this host has no layout, so the places mounted are `[first, first + count)`.
+        if (s.tables.get(h)) |t| if (t.lazy != null) {
+            s.rangeLazy(h, @intCast(first), @intCast(first + rows));
+            try afterTurn(s);
+            return;
+        };
         // The table scrolled to `first` and reports what is in sight (`ListBox.scroll`).
         if (s.tables.getPtr(h)) |t| {
             t.first = first;

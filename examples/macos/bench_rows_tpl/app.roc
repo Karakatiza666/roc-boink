@@ -11,7 +11,7 @@ import core.Template
 import Rows
 
 # The rows benchmark (step M17, docs/BOINK_MACOS_HANDOVER.md 3.3): a table of 1,000 rows
-# that Create, Replace, Update, Swap, Remove, Clear and the filter change, and a windowed
+# that Create, Replace, Update, Swap, Remove, Clear and the filter change, and a lazy
 # table of 100,000 rows. Its specs count the AppKit work of each.
 Model : Rows.Model
 
