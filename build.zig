@@ -1047,7 +1047,10 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         .target = linux,
         .optimize = .ReleaseSafe,
         .link_libc = true,
-        .imports = &.{.{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) }},
+        .imports = &.{
+            .{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) },
+            .{ .name = "jar", .module = jarModule(b, linux, .ReleaseSafe) },
+        },
     }) });
     const engine = b.addLibrary(.{ .linkage = .static, .name = "boink_engine_linux", .root_module = b.createModule(.{
         .root_source_file = dir.path(b, "android_root.zig"),
