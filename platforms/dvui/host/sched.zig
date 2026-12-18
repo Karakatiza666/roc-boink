@@ -1352,7 +1352,7 @@ test "scope close cancels a running child, waits for it, runs its defers last fi
     for (0..4) |_| _ = sched.turn();
     // The yield returns at once (budget left): the child starts at the close.
     try testing.expectEqualStrings("clLr", trace.items);
-    try testing.expectEqualSlices(u32, &.{ 3, 2, 1 }, defers_run.items);
+    try testing.expectEqualSlices(u64, &.{ 3, 2, 1 }, defers_run.items);
     try testing.expectEqual(@as(usize, 0), sched.live());
     try testing.expectEqual(@as(isize, 0), Fake.live);
 }
@@ -1482,7 +1482,7 @@ test "R14: a crash abandons its ancestors up to the root; siblings are canceled,
     // x: the crash; the sleeping sibling (tag 's') was canceled and ended quietly
     // (its note comes after its sleep, so it prints 's'); v: the other tree.
     try testing.expectEqualStrings("xsv", trace.items);
-    try testing.expectEqualSlices(u32, &.{7}, defers_run.items);
+    try testing.expectEqualSlices(u64, &.{7}, defers_run.items);
     try testing.expectEqual(@as(usize, 3), sched.stats.abandoned);
     try testing.expectEqual(@as(usize, 0), sched.live());
     try testing.expectEqual(@as(usize, 0), sched.pool.in_use);
