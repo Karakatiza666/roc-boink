@@ -38,6 +38,15 @@
 #define BOINK_MOBILE_RECORD_SIZE 48u
 #define BOINK_MOBILE_RECORD_ALIGN 8u
 
+/* --- Subscriptions --------------------------------------------------------- */
+
+/*
+ * The SUB kinds a mobile host gets, in the s1 and s2 strings of a SUB record: `every`
+ * (the period in milliseconds), `media`, `title`, `port` (the router's `boink.nav`),
+ * `range` (the rows in view of a lazy list) and `storage` (s2 is `AREA\tKEY`). The
+ * Android host never fires `storage`: its store has no second writer.
+ */
+
 /* --- Conformance corpus (tests/mobile/parity/<case>/) ------------------------ */
 
 /*

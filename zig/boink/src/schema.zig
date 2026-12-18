@@ -1770,6 +1770,31 @@ test "schema: macos copies each core sub equal to core's, or refuses it" {
     try std.testing.expect(macos.sub("persist") != null and macos.sub("query") != null);
 }
 
+test "schema: mobile copies each core sub equal to core's, or refuses it" {
+    // The mobile schema has no `include` of core: a change of a core entry must reach the copy.
+    // Only `title` words its `doc` for the screen, so `doc` is not compared there.
+    for (core.subs) |c| {
+        if (mobile.sub(c.word())) |m| {
+            var a = c;
+            var b = m.*;
+            if (eql(c.kind, "title")) {
+                a.doc = "";
+                b.doc = "";
+            }
+            try std.testing.expectEqualDeep(a, b);
+        } else {
+            var refused = false;
+            for (mobile.refused_subs) |r| refused = refused or eql(r.kind, c.kind);
+            try std.testing.expect(refused);
+        }
+    }
+    // `persist` and `query` are equal with their `doc`, and the targets have them.
+    for ([_][]const u8{ "persist", "query" }) |w| {
+        try std.testing.expectEqualDeep(core.sub(w).?.*, mobile.sub(w).?.*);
+        try std.testing.expect(android.sub(w) != null and ios.sub(w) != null);
+    }
+}
+
 test "schema: android and ios (A2) are mobile less the other host's extension" {
     // Selection: the platform directory and `--target`; the base is no target.
     try std.testing.expect(forPlatform("../../../platforms/android/main.roc") == &android);
