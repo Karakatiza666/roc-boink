@@ -53,6 +53,8 @@
 
 - Roc pin: nightly-2026-12-16-0107675 (was nightly-2026-11-30-67e986d). Plain `roc check`, `roc test` and `roc run` (without `--specialize=yes`) of an app that uses `View.persist` no longer crash in `boxy_lowering` (docs/repro/view-persist-no-specialize.md).
 
+- basic-cli pin: 0.33.0, the official release (`https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst`), in the 55 headers that had the fork 0.32.0-boink.1. The new release adds TLS (`Tls`, `Tcp.connect_tls!`, a `tls` field in the `Http.send!` options, two tags `TlsErr` and `BadPem` in the Http transport error); nothing in this repository needs a change.
+
 ## 0.0.4 (2026-12-15)
 
 - `<boink:persist stored={...} bind:value={...} onproblem={...} />`: the template element of `View.persist` (see ST8). The `bind:` path gives the lens, `onproblem` is a handler of the `Stored.Problem`. Tutorial lesson 2 and the recipe "Stored settings" use it.

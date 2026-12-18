@@ -4,7 +4,7 @@
 # the steps after a settle go in its continuation; a failed check crashes the program.
 # This is a program, not an `expect`: an `expect` cannot call an effectful function.
 app [main!] {
-	pf: platform "https://github.com/Karakatiza666/basic-cli/releases/download/0.32.0-boink.1/CbqrJzn3RpXkHWXfzy7ypHX1B9VMYdBNa38L7SnaxrME.tar.zst",
+	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
 }
