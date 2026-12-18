@@ -48,7 +48,8 @@
 #   scripts/macos.sh live APP          live HTTP (step M12): the app built by `build APP` in the step
 #                                      mode, its requests going out for real to `python3 -m http.server`
 #                                      on 127.0.0.1 (a free port, never the internet): a fetch, a
-#                                      ping and a refused connection (port 9); the `await-http` step
+#                                      ping and a refused connection (port 9), then the cookies of F12 against tests/dvui/net/servers.py
+#                                      (Ping with `Include` keeps them across a redirect, Fetch sends none); the `await-http` step
 #                                      runs the run loop until the answers are in; the tree dumps
 #                                      are checked for the badges and texts (.tmp/macos/APP.live.out)
 #   scripts/macos.sh timing APP FLAGS  a timed launch (tests/macos/bench.md): the app built by
@@ -401,6 +402,17 @@ live() { # app
 		curl -s -o /dev/null "$url" && break
 		sleep 0.2
 	done
+	# The cookie server (F12): /setcookie?c=SET-COOKIE&to=URL answers 302 with a cookie, /cookies shows the
+	# request's Cookie header (tests/dvui/net/servers.py, the server of the other hosts' cookie tests).
+	rm -f "$ROOT/$OUT/live-cookie.port"
+	python3 "$ROOT/tests/dvui/net/servers.py" http "$ROOT/$OUT/live-cookie.port" > "$ROOT/$OUT/live-cookie-server.log" 2>&1 &
+	cookie_server=$!
+	for i in $(seq 1 50); do
+		[ -s "$ROOT/$OUT/live-cookie.port" ] && break
+		sleep 0.2
+	done
+	cport=$(cat "$ROOT/$OUT/live-cookie.port" 2> /dev/null)
+	cookies_url=http://127.0.0.1:${cport:-0}
 	cat > "$steps" <<-EOF
 		start
 		fill text-field "$url"
@@ -414,15 +426,30 @@ live() { # app
 		submit form
 		await-http
 		dump
+		fill text-field "$cookies_url/setcookie?c=a%3D1&to=/cookies"
+		click button "Ping"
+		await-http
+		dump
+		fill text-field "$cookies_url/setcookie?c=bb%3D22&to=/cookies"
+		click button "Ping"
+		await-http
+		dump
+		fill text-field "$cookies_url/cookies"
+		submit form
+		await-http
+		dump
 	EOF
 	rm -f "$out" "$ROOT/$OUT/$app.live.err"
 	env -u ROC_ASSETS BOINK_STEPS="$steps" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 90 "$exe" > "$out" 2> "$ROOT/$OUT/$app.live.err" || code=$?
-	kill "$server" 2> /dev/null || true
+	kill "$server" "$cookie_server" 2> /dev/null || true
 	echo "macos: live $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines), server log:"
 	sed -n '1,10s/^/  /p' "$ROOT/$OUT/live-server.log"
 	[ -s "$ROOT/$OUT/$app.live.err" ] && { echo "macos: live $app: stderr:"; sed -n '1,60s/^/  /p' "$ROOT/$OUT/$app.live.err"; }
 	# The first fetch: the badge, the size and the URL, the preview; then the ping; then a refused connection.
-	for want in '"200"' "\"#1: 13 bytes from $url\"" '"Hello, world."' '"Ping: 200, 13 bytes"' '"NETWORK"'; do
+	# Then the cookies (F12): Ping keeps them (`Include`): the 302 sets a=1 and the redirect carries it ("cookie: a=1",
+	# 11 bytes); the next Ping sends it again with the new one ("cookie: a=1; bb=22", 18 bytes); Fetch never sends one
+	# ("cookie:", 8 bytes with the space the server writes).
+	for want in '"200"' "\"#1: 13 bytes from $url\"" '"Hello, world."' '"Ping: 200, 13 bytes"' '"NETWORK"' '"Ping: 200, 11 bytes"' '"Ping: 200, 18 bytes"' "\"#3: 8 bytes from $cookies_url/cookies\""; do
 		if grep -qF -- "$want" "$out"; then echo "  ok   the dumps have $want"; else echo "  FAIL the dumps lack $want"; bad=1; fi
 	done
 	[ "$code" -eq 0 ] || { echo "macos: FAIL live $app: exit $code"; return 1; }

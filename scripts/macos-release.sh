@@ -13,6 +13,8 @@
 #   scripts/macos-release.sh stopwatch    UserDefaults across two launches of Stopwatch.app
 #   scripts/macos-release.sh ats          App Transport Security of HttpFetch.app (a local server)
 #   scripts/macos-release.sh quarantine   About.app with a quarantine flag: spctl, open
+#   scripts/macos-release.sh sync         Sync.app: another process's write of UserDefaults (ST9), the flock files (ST10)
+#   scripts/macos-release.sh deeplink     Nav.app with a URL scheme: a cold launch by a link and a link while it runs (RT13)
 #
 # Needs: scripts/macos.sh host (the release build) and zig build boink done first.
 set -u
@@ -702,6 +704,159 @@ keysprobe() {
 	return $bad
 }
 
+# Wait up to N seconds until the static texts of NAME have the text WANT (a line of them). Prints the last texts.
+wait_text() { # name want seconds
+	local i end=$((SECONDS + $3))
+	texts=
+	for ((i = 0; i < $3 * 2 && SECONDS < end; i++)); do
+		texts=$(ax_texts "$1")
+		case $texts in *"$2"*) return 0 ;; esac
+		sleep 0.5
+	done
+	return 1
+}
+
+# `held` or `free`: whether another process can take the flock of a lock file now.
+lock_state() { # path
+	python3 -I -c '
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("free")
+except OSError:
+    print("held")
+' "$1" 2> /dev/null || echo "no file"
+}
+
+# ST9 and ST10 on the release host (no test host keeps the defaults or takes a flock file): Sync.app.
+# ST9: a write of the app's defaults by another process (`defaults write`) reaches the nodes of its keys, in
+# the standard defaults and in the suite of BOINK_STORAGE_SUITE; both keys of one write change in one go.
+# ST10: the lock files of `io.exclusive!` are `flock` files under Application Support; another process
+# cannot take a held one; a canceled waiter takes nothing.
+sync() {
+	local id=dev.boink.Sync bundle=$ROOT/$OUT/Sync.app suite=dev.boink.sync-suite said lock state
+	lock="$HOME/Library/Application Support/boink-app/boink-locks/k.lock"
+	note "### ST9 (UserDefaults of another process) and ST10 (flock files), Sync.app"
+	[ -d "$bundle" ] || { wrong "no $bundle"; return 1; }
+	defaults delete "$id" > /dev/null 2>&1
+	defaults delete "$suite" > /dev/null 2>&1
+	rm -rf "$HOME/Library/Application Support/boink-app/boink-locks"
+	# One run per store: the standard defaults, then the suite.
+	for run in standard suite; do
+		if [ $run = standard ]; then
+			open "$bundle" || wrong "$run: open failed"
+			domain=$id
+		else
+			open --env BOINK_STORAGE_SUITE=$suite "$bundle" || wrong "$run: open failed"
+			domain=$suite
+		fi
+		opened Sync "$run"
+		texts=$(ax_texts Sync)
+		case $texts in *"a: "*) ;; *) wrong "$run: the window has no text a" ;; esac
+		defaults write "$domain" boink.storage -dict a from-outside
+		if wait_text Sync "a: from-outside" 10; then
+			note "- **$run: another process's write reached the node of \`a\` (no restart)**"
+		else
+			wrong "$run: \`defaults write $domain\` did not reach the node of a in 10 s; texts: $(printf '%s' "$texts" | tr '\n' '|')"
+		fi
+		# Two keys in one write: both nodes change.
+		defaults write "$domain" boink.storage -dict a first b second
+		if wait_text Sync "b: second" 10 && case $texts in *"a: first"*) true ;; *) false ;; esac; then
+			note "- **$run: one write of two keys changed both nodes**"
+		else
+			wrong "$run: the write of a and b did not change both nodes; texts: $(printf '%s' "$texts" | tr '\n' '|')"
+		fi
+		# The app's own write: stored, and shown, with the other key kept.
+		said=$(ax_press Sync "Set a")
+		sleep 1
+		note "- $run: $said; defaults: \`$(defaults read "$domain" boink.storage 2>&1 | tr -d '\n ' | cut -c1-120)\`"
+		case $(defaults read "$domain" boink.storage 2>&1) in *'a = one'*'b = second'* | *'b = second'*'a = one'*) ;; *) wrong "$run: the app's own write is not in the defaults" ;; esac
+		texts=$(ax_texts Sync)
+		case $texts in *"a: one"*"b: second"*) note "- **$run: the app's own write shows, and no change comes back from it**" ;; *) wrong "$run: after its own write the texts are $(printf '%s' "$texts" | tr '\n' '|')" ;; esac
+		# BL1: the block of "b" and "Inner" removed and mounted again has a new handle; its button and its
+		# storage subscription (SourceKey of the new block) still work.
+		ax_press Sync "Hide inner" > /dev/null
+		sleep 0.5
+		ax_press Sync "Show inner" > /dev/null
+		sleep 0.5
+		ax_press Sync Inner > /dev/null
+		wait_text Sync "taps: 1" 10 && note "- **$run: a block mounted again takes a click**" || wrong "$run: Inner did not count after the block was mounted again; texts: $(printf '%s' "$texts" | tr '\n' '|')"
+		defaults write "$domain" boink.storage -dict a one b remounted
+		wait_text Sync "b: remounted" 10 && note "- **$run: the storage subscription of the block mounted again fires**" || wrong "$run: the node of b did not hear another process after its block was mounted again; texts: $(printf '%s' "$texts" | tr '\n' '|')"
+		if [ $run = standard ]; then
+			# ST10 on the first run: a hold, a waiter, a flock from outside.
+			said=$(ax_press Sync Hold)
+			wait_text Sync "log: holding" 10 || wrong "Hold: the task did not take the lock"
+			state=$(lock_state "$lock")
+			note "- Hold: $said; lock file \`$lock\`: $state"
+			[ "$state" = held ] || wrong "the lock file is not held by the app ($state)"
+			ax_press Sync Wait > /dev/null
+			sleep 1
+			ax_press Sync "Stop waiting" > /dev/null
+			sleep 0.5
+			ax_press Sync Release > /dev/null
+			sleep 1.5
+			texts=$(ax_texts Sync)
+			state=$(lock_state "$lock")
+			note "- after Release (the waiter canceled while it polled): lock $state, texts $(printf '%s' "$texts" | tr '\n' '|' | cut -c1-200)"
+			[ "$state" = free ] || wrong "after Release the lock is $state"
+			case $texts in *"got"*) wrong "a canceled waiter took the lock" ;; esac
+			ax_press Sync Section > /dev/null
+			wait_text Sync "again: ok" 10 && note "- **Section: a nested take failed at once, the second take after the first section ended**" || wrong "Section did not end with again: ok"
+			state=$(lock_state "$lock")
+			[ "$state" = free ] || wrong "after Section the lock is $state"
+		fi
+		said=$(quit_app Sync)
+		note "- $run: $said"
+		[ "$said" != killed ] || wrong "$run: the app did not quit"
+	done
+	defaults delete "$id" > /dev/null 2>&1
+	defaults delete "$suite" > /dev/null 2>&1
+	return $bad
+}
+
+# RT13: Nav.app with the URL scheme `boinknav://`: the bundle's Info.plist is registered with LaunchServices
+# (lsregister, no dialog), a link opens the app (a cold launch: the link is the route of its first turn),
+# and a link while it runs is a push the app hears.
+deeplink() {
+	local scheme=boinknav bundle=$ROOT/$OUT/Nav.app ls=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+	note "### RT13 deep links (Nav.app, $scheme://)"
+	prep nav_tpl > /dev/null 2>&1 || { wrong "nav_tpl was not built"; return 1; }
+	URL_SCHEME=$scheme scripts/macos.sh bundle nav_tpl > "$REL/deeplink-bundle.log" 2>&1 || { wrong "bundle nav_tpl with URL_SCHEME=$scheme failed"; return 1; }
+	note "- Info.plist scheme: \`$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$bundle/Contents/Info.plist" 2>&1)\`; plutil -lint: $(plutil -lint "$bundle/Contents/Info.plist" 2>&1)"
+	"$ls" -f "$bundle" || wrong "lsregister -f failed"
+	if "$ls" -dump 2> /dev/null | grep -q "$scheme:"; then
+		note "- **LaunchServices lists the scheme $scheme:**"
+	else
+		wrong "LaunchServices does not list the scheme $scheme: after lsregister"
+	fi
+	pkill -x Nav 2> /dev/null
+	sleep 1
+	# Cold launch by a link.
+	lim 20 open "$scheme://posts/3?x=1" || wrong "open of the link failed"
+	if opened Nav "cold launch" && wait_text Nav "/posts/3?x=1 at 0 seen 0" 10; then
+		note "- **cold launch: the app opened at /posts/3?x=1**"
+	else
+		wrong "cold launch: texts $(printf '%s' "${texts:-$(ax_texts Nav)}" | tr '\n' '|')"
+	fi
+	# A link while it runs: one instance, a push the app hears.
+	lim 20 open "$scheme://other/9" || wrong "open of the second link failed"
+	if wait_text Nav "/other/9 at 1 seen 1" 10; then
+		note "- **while running: the link is a push (/other/9 at 1, heard once)**"
+	else
+		wrong "while running: texts $(printf '%s' "$texts" | tr '\n' '|')"
+	fi
+	[ "$(pgrep -x Nav | wc -l | tr -d ' ')" = 1 ] || wrong "more than one process of Nav"
+	# A dropped link changes nothing.
+	lim 20 open "$scheme://user@host/x" || true
+	sleep 1.5
+	texts=$(ax_texts Nav)
+	case $texts in *"/other/9 at 1 seen 1"*) note "- **a link with a user in it is dropped**" ;; *) wrong "a dropped link changed the route: $(printf '%s' "$texts" | tr '\n' '|')" ;; esac
+	note "- $(quit_app Nav)"
+	return $bad
+}
+
 case ${1:-} in
 keysprobe) keysprobe ;;
 axprobe) shift; axprobe "$@" ;;
@@ -711,5 +866,7 @@ shot) shot "$2" ;;
 stopwatch) stopwatch ;;
 ats) ats ;;
 quarantine) quarantine ;;
+sync) sync ;;
+deeplink) deeplink ;;
 *) sed -n '2,/^# Needs/p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

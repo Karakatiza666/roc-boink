@@ -35,6 +35,10 @@ matches = |q, c| q.is_empty() or c.name.contains(q) or c.email.contains(q)
 pick : List(Contact), U64 -> Contact
 pick = |cs, id| cs.find_first(|c| c.id == id) ?? { id: 0, name: "", email: "", note: "" }
 
+# A contact that is not in the list yet: the next id.
+fresh : List(Contact) -> Contact
+fresh = |cs| { id: cs.len() + 1, name: "New Contact", email: "new.contact${(cs.len() + 1).to_str()}@example.com", note: "" }
+
 renamed : List(Contact), U64, Str -> List(Contact)
 renamed = |cs, id, name| cs.map(|c| if c.id == id { ..c, name } else c)
 </script>
@@ -52,7 +56,15 @@ init! = |_args, _ctx| { contacts: (0.U64..<10000).iter().map(contact).collect(),
 		<text-field bind:value={query} placeholder="Search" width={Fill} />
 		<text color={SecondaryLabel}>{contacts.keep_if(|c| matches(query, c)).len()} of {contacts.len()} contacts</text>
 		<text color={SecondaryLabel}>From row {shown.start + 1} of {shown.len}</text>
+		<text color={SecondaryLabel}>To row {shown.end}</text>
 		<button onclick={|_, ctx| ctx.scroll_to!("#contacts", Key(sel.to_str()), Center)}>Show the selected contact</button>
+		<hstack spacing={8}>
+			<button onclick={|_, ctx| ctx.scroll_to!("#contacts", Index(500), Start)}>Row 501 at the top</button>
+			<button onclick={|_, ctx| ctx.scroll_to!("#contacts", Index(500), End)}>Row 501 at the bottom</button>
+			<button onclick={|_, ctx| ctx.scroll_to!("#contacts", Index(500), Center)}>Row 501 in the middle</button>
+			<button onclick={|_, ctx| ctx.scroll_to!("#contacts", Index(3), Nearest)}>Row 4 if out of sight</button>
+			<button onclick={|_| contacts = [fresh(contacts)].concat(contacts)}>Add a contact at the top</button>
+		</hstack>
 		<list id="contacts" opening-height={480} width={Fill} height={Fill}>
 			{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) lazy onrange={|r| shown = r}}
 				<row spacing={6} onselect={|_| sel = c.id}>

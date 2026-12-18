@@ -1,0 +1,12 @@
+test "Sync: persist reads at mount and stores after a change"
+ok 1 expect-visible text "a: seed"
+ok 2 expect-storage "a" "seed"
+ok 3 expect-no-storage "b"
+ok 4 click role button "Set b"
+ok 5 expect-visible text "b: two"
+ok 6 expect-storage "b" "two"
+ok 7 click role button "Set a"
+ok 8 expect-storage "a" "one"
+ok 9 expect-visible text "a: one"
+ok 10 expect-law
+passed 10 of 10

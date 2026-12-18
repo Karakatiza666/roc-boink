@@ -1,0 +1,13 @@
+test "Sync: exclusive, a nested take, a released lock, a canceled holder"
+ok 1 click role button "Section"
+ok 2 expect-visible text "log: held,nested: failed exclusive: already held by this task,again: ok"
+ok 3 click role button "Hold"
+ok 4 expect-visible text "log: held,nested: failed exclusive: already held by this task,again: ok,holding"
+ok 5 click role button "Wait"
+ok 6 advance 200
+ok 7 expect-visible text "log: held,nested: failed exclusive: already held by this task,again: ok,holding"
+ok 8 click role button "Release"
+ok 9 advance 200
+ok 10 expect-visible text "log: held,nested: failed exclusive: already held by this task,again: ok,holding,got"
+ok 11 expect-law
+passed 11 of 11

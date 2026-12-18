@@ -1,0 +1,36 @@
+test "Sync: query dedupes, loads at the root, keeps the max age, invalidates, rechecks"
+ok 1 expect-visible text "user: idle"
+ok 2 stub-http "ann" "/u/1" 200 "ann"
+ok 3 click role button "Home"
+ok 4 expect-visible text "user: loading"
+ok 5 expect-pending-effects 1
+ok 6 click role button "Other"
+ok 7 run-effect 1
+ok 8 expect-pending-effects 0
+ok 9 expect-visible text "user: ann"
+ok 10 expect-visible text "load: idle"
+ok 11 click role button "Home"
+ok 12 expect-visible text "user: ann"
+ok 13 expect-pending-effects 0
+ok 14 stub-http "ann2" "/u/1" 200 "ann 2"
+ok 15 click role button "Invalidate"
+ok 16 expect-pending-effects 1
+ok 17 expect-visible text "load: loading"
+ok 18 expect-visible text "user: ann"
+ok 19 run-effect 2
+ok 20 expect-visible text "user: ann 2"
+ok 21 stub-http "gone" "/u/2" 500 "no"
+ok 22 click role button "Next"
+ok 23 expect-pending-effects 1
+ok 24 run-effect 3
+ok 25 expect-visible text "user: failed"
+ok 26 advance 1000
+ok 27 expect-pending-effects 0
+ok 28 stub-http "back" "/u/2" 200 "bob"
+ok 29 advance 60000
+ok 30 click role button "Recheck"
+ok 31 expect-pending-effects 1
+ok 32 run-effect 4
+ok 33 expect-visible text "user: bob"
+ok 34 expect-law
+passed 34 of 34

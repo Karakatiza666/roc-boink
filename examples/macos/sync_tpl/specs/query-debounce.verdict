@@ -1,0 +1,21 @@
+test "Sync: a debounced key loads once per pause"
+ok 1 stub-http "ann" "/u/1" 200 "ann"
+ok 2 click role button "Home"
+ok 3 expect-pending-effects 1
+ok 4 run-effect 1
+ok 5 expect-visible text "user: ann"
+ok 6 click role button "Debounce 3"
+ok 7 advance 100
+ok 8 click role button "Debounce 4"
+ok 9 advance 100
+ok 10 click role button "Debounce 3"
+ok 11 advance 200
+ok 12 expect-pending-effects 0
+ok 13 stub-http "cy" "/u/3" 200 "cy"
+ok 14 advance 100
+ok 15 expect-pending-effects 1
+ok 16 run-effect 2
+ok 17 expect-visible text "user: cy"
+ok 18 expect-pending-effects 0
+ok 19 expect-law
+passed 19 of 19

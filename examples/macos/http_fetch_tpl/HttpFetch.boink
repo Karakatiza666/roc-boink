@@ -11,7 +11,8 @@ import macos.Mac
 # (`latest!`): a second Fetch cancels the first task, which cancels its request. Cancel cancels
 # the task by its key. The task reads the page with `Http.get(url).send!` (kind 1 of `Host.call!`: URLSession
 # off the main thread, the answer back on the main thread). Ping sends a GET through
-# `ctx.run!(Http.get(url).task(...))`, a task of the block too.
+# `ctx.run!(Http.get(url).credentials(Include).task(...))`, a task of the block too; with `Include` it
+# keeps the cookies of the answers (F12), which Fetch never does.
 Got : { badge : Str, fill : Mac.Color, status : Str, preview : Str }
 
 Model : { url : Str, timeout : Bool, serial : U64, active : Bool, got : Got, ping : Str }
@@ -95,7 +96,7 @@ init! = |_args, _ctx| { url: "https://example.com/", timeout: Bool.False, serial
 			</form>
 			<hstack spacing={8}>
 				<checkbox title="Time out after 2 s" bind:checked={timeout} />
-				<button onclick={|_, ctx| ctx.run!(Http.get(url).task(Http.response, |r| |s| { ..s, ping: pinged(r) }))}>Ping</button>
+				<button onclick={|_, ctx| ctx.run!(Http.get(url).credentials(Include).task(Http.response, |r| |s| { ..s, ping: pinged(r) }))}>Ping</button>
 				<text color={SecondaryLabel}>{ping}</text>
 			</hstack>
 		</vstack>

@@ -512,8 +512,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # The sum of the checks' own limits is 26 minutes.
-    timeout-minutes: 30
+    # The sum of the checks' own limits is 35 minutes.
+    timeout-minutes: 40
     env:
       RELEASES: ${{ needs.select.outputs.releases }}
       SHOTS: ${{ needs.select.outputs.shots }}
@@ -585,6 +585,20 @@ jobs:
         timeout-minutes: 7
         shell: bash
         run: scripts/macos-release.sh quarantine < /dev/null 2>&1 | tee release-quarantine.log
+      - name: ST9 and ST10 (Sync.app, UserDefaults of another process, flock files)
+        id: sync
+        if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'sync_tpl') }}
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: bash
+        run: scripts/macos-release.sh sync < /dev/null 2>&1 | tee release-sync.log
+      - name: RT13 deep links (Nav.app, a URL scheme)
+        id: deeplink
+        if: ${{ !cancelled() && env.RELEASES != '[]' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: scripts/macos-release.sh deeplink < /dev/null 2>&1 | tee release-deeplink.log
       - name: window captures
         id: shots
         if: ${{ !cancelled() && env.SHOTS != '[]' }}
@@ -626,6 +640,8 @@ jobs:
         run: |
           scripts/macos-outcomes.sh warn \
             "ATS=${{ env.RELEASES == '[]' && 'not-asked' || steps.ats.outcome }}" \
+            "ST9 and ST10=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'sync_tpl')) && 'not-asked' || steps.sync.outcome }}" \
+            "deep links=${{ env.RELEASES == '[]' && 'not-asked' || steps.deeplink.outcome }}" \
             "window captures=${{ env.SHOTS == '[]' && 'not-asked' || steps.shots.outcome }}"
       - name: gate (builds, launch smoke, UserDefaults, quarantine)
         if: always()
