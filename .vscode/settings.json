@@ -1,0 +1,33 @@
+{
+  // Generated, vendored and per-agent directories: keep them out of the file watcher
+  // (inotify watches are a shared, limited resource), search and language servers.
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/**": true,
+    "**/.tmp/**": true,
+    "**/.claude/worktrees/**": true,
+    "**/.zig-cache/**": true,
+    "**/zig-out/**": true,
+    "**/zig-pkg/**": true,
+    "tools/zig/**": true,
+    "build/**": true,
+    "dist/**": true,
+    "**/target/**": true,
+    "**/.gradle/**": true,
+    "platforms/android/**/build/**": true
+  },
+  "search.exclude": {
+    "**/.tmp": true,
+    "**/.claude/worktrees": true,
+    "**/.zig-cache": true,
+    "**/zig-out": true,
+    "**/zig-pkg": true,
+    "tools/zig": true,
+    "**/target": true
+  },
+  "files.exclude": {
+    "**/.zig-cache": true
+  },
+  "rust-analyzer.files.excludeDirs": [".tmp", ".claude", "zig-out", "zig-pkg", "tools/zig"]
+}
