@@ -642,14 +642,17 @@ class Run:
         return f"Delete labels and the text below the list on screen; 2 rows deleted in a scrolled list, {len(want)} left"
 
     def t_filter(self):
-        """Each filter shows its rows, and the list scrolls through all of them."""
+        """Each filter shows its rows, the list scrolls through all of them, and the keyboard stays hidden."""
         want = self.titles
         if not want:
             raise Fail("no rows from the item delete")
 
         def choose(old, new):
             self.d.tap(old)
-            self.d.tap(new, settle=0.8)
+            self.d.tap(new, settle=1.2)
+            # focus-scroll hid the keyboard; the field has the focus, and the menu closes: it must stay hidden.
+            if self.d.ime_shown():
+                raise Fail(f"the keyboard opened after the choice of {new}")
 
         self.walk(want)
         choose("All", "Active")

@@ -2,7 +2,7 @@
 <!-- The Boink host app (experiments/skip-cross-compile PLAN.md A7; packaging is A8). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application android:label="Boink" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="stateUnchanged|adjustResize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
