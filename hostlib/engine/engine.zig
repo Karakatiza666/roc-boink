@@ -3731,10 +3731,31 @@ pub fn Engine(comptime H: type) type {
         noinline fn bigEach(i: u32, si: u32) void {
             const n = blk(i).slots[si].kids.items.len;
             if (n < BIG_ROWS) return;
-            const id = @as(u64, blk(i).tmpl) << 32 | si;
-            if (std.mem.indexOfScalar(u64, BIG_SEEN.items, id) != null) return;
-            BIG_SEEN.append(gpa, id) catch H.oom();
+            if (!bigNew(i, si)) return;
             H.bigEach(i, si, @intCast(n));
+        }
+
+        /// True once for each `{#each}` (template and slot) of the session.
+        fn bigNew(i: u32, si: u32) bool {
+            const id = @as(u64, blk(i).tmpl) << 32 | si;
+            if (std.mem.indexOfScalar(u64, BIG_SEEN.items, id) != null) return false;
+            BIG_SEEN.append(gpa, id) catch H.oom();
+            return true;
+        }
+
+        /// The same warning for a host whose release build has no hook at the mount (DVUI,
+        /// macOS): the host's dev poll (`boink dev`) calls `devBigEach`, which looks at the live
+        /// blocks for an each that is not lazy with BIG_ROWS rows or more, and the host hook
+        /// `bigEachLate(i, si, n)` hears each of them once. A release build never calls it.
+        pub fn devBigEach() void {
+            if (!(DEV and @hasDecl(H, "bigEachLate"))) return;
+            for (BLOCKS.items, 0..) |*b, i| {
+                if (!b.live) continue;
+                for (b.slots, 0..) |*st, si| {
+                    if (st.kids.items.len < BIG_ROWS or tmpl(b.tmpl).slots[si].kind == SLOT_LAZY) continue;
+                    if (bigNew(@intCast(i), @intCast(si))) H.bigEachLate(@intCast(i), @intCast(si), @intCast(st.kids.items.len));
+                }
+            }
         }
 
         // -------------------------------------------------------------------

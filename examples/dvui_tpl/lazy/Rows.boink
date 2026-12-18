@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import core.Lazy
+import Items
 
 # A lazy list on DVUI (docs/dvui/TEMPLATES.md, docs/TEMPLATES_DESIGN.md 5.13): `lazy` mounts only the
 # rows in view of the `scroll`, and `onrange` gets the places in view. The host (cull.zig) owns
@@ -9,7 +10,9 @@ import core.Lazy
 # view. A scroll writes no model and calls no handler of a row.
 Row : { id : U64, name : Str, n : U64 }
 
-Model : { rows : List(Row), shown : Lazy.Shown }
+Group : { id : Str, rows : List(U64), shown : Lazy.Shown }
+
+Model : { rows : List(Row), shown : Lazy.Shown, many : List(U64), big : Bool, groups : List(Group), a : Items.Binds, b : Items.Binds }
 
 count : U64
 count = 200
@@ -19,11 +22,20 @@ row_of = |i| { id: i, name: "row ${i.to_str()}", n: 0 }
 </script>
 
 <script module lang="roc">
+none : Lazy.Shown
+none = { start: 0, end: 0, len: 0, pinned: Err(None) }
+
+group : Str -> Group
+group = |id| { id, rows: (0.U64..<40).iter().collect(), shown: none }
+
+items : Str -> Items.Binds
+items = |p| { rows: (0.U64..<40).iter().map(|i| "${p}${i.to_str()}").collect(), shown: none }
+
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) } }
+init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, many: (0.U64..<1000).iter().collect(), big: Bool.False, groups: [group("g1"), group("g2")], a: items("a"), b: items("b") }
 </script>
 
-<window title="Lazy ({rows.len()})" size="480 520">
+<window title="Lazy ({rows.len()})" size="480 900">
 	<column pad="8" gap="4">
 		<button id="add" onclick|shape={|_| rows = rows.append(row_of(rows.len()))}>Add</button>
 		<button id="jump" onclick={|_, ctx| ctx.scroll_to!("#list", Index(60), Start)}>Jump</button>
@@ -35,5 +47,25 @@ init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect(), show
 				<button class="row" onclick={|_| row.n = row.n + 1}>{row.name}: {row.n}</button>
 			{/each}
 		</scroll>
+		{#each groups as g (g.id)}
+			<column class="grp">
+				<label class="gs">{g.id}: {g.shown.start} of {g.shown.len}</label>
+				<scroll id={g.id} axis="y" height="48">
+					{#each g.rows as r (r) lazy={{ initial: 3, overscan: 1 }} onrange={|x| g.shown = x}}
+						<label class="irow">{g.id}:{r}</label>
+					{/each}
+				</scroll>
+			</column>
+		{/each}
+		<Items bind:rows={a.rows} bind:shown={a.shown} />
+		<Items bind:rows={b.rows} bind:shown={b.shown} />
+		<button id="big" onclick={|_| big = !big}>Big</button>
+		{#if big}
+			<column id="plain">
+				{#each many as m (m)}
+					<label>{m}</label>
+				{/each}
+			</column>
+		{/if}
 	</column>
 </window>

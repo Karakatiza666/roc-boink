@@ -244,6 +244,11 @@ pub fn Engine(comptime Sink: type) type {
             pub fn lazy(r: *const Core.LazyOp) void {
                 SINK.lazy(r.*);
             }
+            /// The dev warning (WG): an `{#each}` that is not lazy mounted `n` rows. `boink dev`
+            /// asks for it with `devBigEach` (the host's poll); the same text as the web host.
+            pub fn bigEachLate(i: u32, si: u32, n: u32) void {
+                std.debug.print("[host] boink: the {{#each}} of template {d} (slot {d}) mounted {d} rows. Add lazy to mount only the rows in view (GUIDE, Lazy lists).\n", .{ Core.blk(i).tmpl, si, n });
+            }
             /// The start of an await's task (docs/BOINK_TASK_WRITES.md 4.3, AW2): while it
             /// runs, `ACT` is the pending block `bh` (index NONE), so `Host.start!` makes that
             /// block the task's owner (a freed block cancels it, R6); the engine sets

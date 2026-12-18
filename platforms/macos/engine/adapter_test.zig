@@ -166,6 +166,15 @@ fn Fake(comptime Fix: type) type {
         pub fn fatal(msg: []const u8) noreturn {
             std.debug.panic("{s}", .{msg});
         }
+        /// The host log: the lines that came, to check the dev warning.
+        pub var LOGGED: usize = 0;
+        pub var LOG_LAST: [256]u8 = undefined;
+        pub var LOG_LEN: usize = 0;
+        pub fn log(msg: []const u8) void {
+            LOGGED += 1;
+            LOG_LEN = @min(msg.len, LOG_LAST.len);
+            @memcpy(LOG_LAST[0..LOG_LEN], msg[0..LOG_LEN]);
+        }
         pub fn init(_: []const u8) usize {
             return 1;
         }
@@ -1373,6 +1382,29 @@ test "T18a: a keyed each with animate: FLIP before the changes, INTRO, LEAVE and
     try tt.expectEqual(@as(usize, 0), R.total);
     try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
     try tt.expectEqualStrings("c!a!", itemTexts(R, ul));
+    try T.noReport();
+}
+
+test "WG: the dev poll warns once for an each that is not lazy with 1000 rows or more, with the web host's text" {
+    const T = Harness(AnimAgain(2));
+    const R = &T.REPLAY;
+    Anim.OPEN = false;
+    var csv: std.ArrayList(u8) = .empty;
+    defer csv.deinit(tt.allocator);
+    for (0..1000) |n| try csv.print(tt.allocator, "{s}k{d}", .{ if (n == 0) "" else ",", n });
+    Anim.setKeys(csv.items[0 .. csv.items.len - 5]);
+    T.start();
+    // 999 rows: below the threshold.
+    T.A.devBigEach();
+    try tt.expectEqual(@as(usize, 0), T.F.LOGGED);
+    const ul = R.find(0, "ul", "").?;
+    try T.fire(ul, "input", csv.items);
+    T.A.devBigEach();
+    try tt.expectEqual(@as(usize, 1), T.F.LOGGED);
+    try tt.expect(std.mem.startsWith(u8, T.F.LOG_LAST[0..T.F.LOG_LEN], "boink: the {#each} of template "));
+    try tt.expect(std.mem.endsWith(u8, T.F.LOG_LAST[0..T.F.LOG_LEN], " rows. Add lazy to mount only the rows in view (GUIDE, Lazy lists)."));
+    T.A.devBigEach();
+    try tt.expectEqual(@as(usize, 1), T.F.LOGGED);
     try T.noReport();
 }
 

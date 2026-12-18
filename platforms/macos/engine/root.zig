@@ -254,6 +254,9 @@ const Real = struct {
     pub fn fatal(msg: []const u8) noreturn {
         boink_host_fatal(msg.ptr, msg.len);
     }
+    pub fn log(msg: []const u8) void {
+        boink_host_log(0, msg.ptr, msg.len);
+    }
     /// Call boxed function `f` (borrowed) with the argument at `arg` (consumed by the
     /// callee); the result goes to `ret`.
     pub fn callErased(f: abi.RocErasedCallable, ret: *anyopaque, arg: *anyopaque) void {

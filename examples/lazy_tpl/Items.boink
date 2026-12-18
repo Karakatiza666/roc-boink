@@ -1,0 +1,10 @@
+<script lang="roc" component>
+# A lazy each in a component (WG): each use has its own range.
+Binds : { rows : List(Str) }
+</script>
+
+<div class="ibox" style="height: 48px; overflow-y: auto">
+	{#each rows as r (r) lazy={{ initial: 3, overscan: 1 }}}
+		<p class="irow" style="height: 24px; margin: 0">{r}</p>
+	{/each}
+</div>

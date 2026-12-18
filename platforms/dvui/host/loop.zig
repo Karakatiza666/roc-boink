@@ -675,7 +675,7 @@ pub fn run(args_in: []const []const u8) u8 {
     while (st.open and tasks.exitCode() == null) {
         // Dev mode (`boink dev`, dev.zig): new markup is a frame now; SIGTERM saves the state
         // and ends the app through the shutdown below.
-        if (devmod.on()) switch (devmod.poll(&E.devSwap)) {
+        if (devmod.on()) switch (devmod.poll(&E.devSwap, &E.Core.devBigEach)) {
             1 => dvui_at = 0,
             2 => {
                 devmod.save(E.Core.MODEL);

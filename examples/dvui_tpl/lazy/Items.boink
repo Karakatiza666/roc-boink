@@ -1,0 +1,15 @@
+<script lang="roc" component>
+import core.Lazy
+
+# A lazy each in a component (WG): each use has its own range, which it writes to its `shown`.
+Binds : { rows : List(Str), shown : Lazy.Shown }
+</script>
+
+<column class="items">
+	<label class="cs">{shown.start} of {shown.len}</label>
+	<scroll class="cbox" axis="y" height="48">
+		{#each rows as r (r) lazy={{ initial: 3, overscan: 1 }} onrange={|x| shown = x}}
+			<label class="crow">{r}</label>
+		{/each}
+	</scroll>
+</column>

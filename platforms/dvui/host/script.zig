@@ -82,6 +82,8 @@
 //!     expect shown SEL true|false  the node was walked (drawn) in the last frame
 //!     expect culled SEL FIRST LAST the long list in scroll SEL walked items FIRST..LAST
 //!     expect walked_max SEL N      ... and at most N of them
+//!     expect big_each N            (WG) the dev poll's scan for an each that is not lazy with 1000 rows or
+//!                                  more (`devBigEach`) has heard N eaches in all
 //!     expect range SEL START END LEN  (END may be `*`) a lazy each (WN6): the places in view of the scroll SEL
 //!                                  (the last range event's values), of LEN places
 //!     expect offset SEL PX         the scroll offset
@@ -313,6 +315,9 @@ pub const Run = struct {
     nth_given: bool = false,
     /// Failed inline expects already reported.
     expects_seen: usize = 0,
+    /// Headless, a lazy each's last range event: the anchor node, its generation and the places
+    /// (`lazyFires`).
+    lazy_heard: std.ArrayList([6]u32) = .empty,
 
     pub fn fail(r: *Run, comptime fmt: []const u8, args: anytype) void {
         if (r.probing) {
@@ -382,12 +387,55 @@ pub const Run = struct {
     }
 
     /// The checks after the mount and after every event.
+    /// The range event of each lazy each, headless: the places the engine mounts (the host has no
+    /// layout, so these are the places in view) and the length, once after the mount and again
+    /// when they change, as the walk and the other hosts report them. The handler may write the
+    /// model and refresh the lists, so it runs until no event is left (at most 8 rounds).
+    fn lazyFires(r: *Run) void {
+        var round: usize = 0;
+        while (round < 8) : (round += 1) {
+            var todo: std.ArrayList([6]u32) = .empty;
+            defer todo.deinit(gpa);
+            var it = r.tree.lazies.iterator();
+            while (it.next()) |e| {
+                const z = e.value_ptr.*;
+                const n = r.tree.node(e.key_ptr.*);
+                if (!n.live or n.gen != z.gen or z.range == NONE) continue;
+                const shown = [6]u32{ e.key_ptr.*, z.gen, z.start, z.end, z.len, z.pin };
+                var found = false;
+                var same = false;
+                for (r.lazy_heard.items) |*h| if (h[0] == shown[0]) {
+                    found = true;
+                    same = std.mem.eql(u32, h, &shown);
+                    h.* = shown;
+                    break;
+                };
+                if (!found) r.lazy_heard.append(gpa, shown) catch roc.guard.fatal("out of memory");
+                if (!same) todo.append(gpa, shown) catch roc.guard.fatal("out of memory");
+            }
+            if (todo.items.len == 0) return;
+            for (todo.items) |t| {
+                const z = r.tree.lazies.get(t[0]) orelse continue;
+                var buf: [64]u8 = undefined;
+                const data = if (t[5] == NONE)
+                    std.fmt.bufPrint(&buf, "{d} {d} {d} -", .{ t[2], t[3], t[4] }) catch unreachable
+                else
+                    std.fmt.bufPrint(&buf, "{d} {d} {d} {d}", .{ t[2], t[3], t[4], t[5] }) catch unreachable;
+                // The calls of the step stay: the event's calls come on top of them.
+                const calls = E.Core.STAT_CALLS;
+                _ = E.fire(z.block, z.range, data);
+                E.Core.STAT_CALLS += calls;
+            }
+        }
+    }
+
     pub fn afterStep(r: *Run) void {
         // Phase 10: run the tasks the step started (no-op without `sim`).
         tasks.afterEvent();
         if (tasks.takeFailure()) |m| r.fail("tasks: {s}", .{m});
         // E8: the headless host's plays on the simulation's clock (the walk ticks each frame).
         if (!use_dvui) r.tree.tweenTick(tasks.clockNs());
+        if (!use_dvui) r.lazyFires();
         r.inlineExpects();
         r.law();
         var rep: std.ArrayList(u8) = .empty;
@@ -592,7 +640,7 @@ pub const Run = struct {
         flush();
         var t: u64 = 0;
         while (t < ms) : (t += 25) {
-            switch (devmod.poll(&E.devSwap)) {
+            switch (devmod.poll(&E.devSwap, &E.Core.devBigEach)) {
                 1 => {
                     var dump: std.ArrayList(u8) = .empty;
                     defer dump.deinit(gpa);
@@ -748,6 +796,11 @@ pub const Run = struct {
             defer list.deinit(gpa);
             return r.expectNum("count", w[2], list.items.len);
         }
+        if (eq(u8, what, "big_each") and w.len == 2) {
+            // WG: the dev poll's scan (`devBigEach`), then the eaches that were heard.
+            E.Core.devBigEach();
+            return r.expectNum("eaches heard as too big", w[1], E.Core.BIG_SEEN.items.len);
+        }
         if (eq(u8, what, "calls") and w.len == 2) {
             r.expectNum("hole calls of the last step", w[1], if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS);
             if (Rt1.on and !r.failed and !r.probing) Rt1.check(r, w[1]);
@@ -901,6 +954,7 @@ pub fn run(path: []const u8) u8 {
     if (Rt1.on) Rt1.done();
     const events = r.events;
     r.marked.deinit(gpa);
+    r.lazy_heard.deinit(gpa);
     if (r.want_checks) |want| {
         r.fail("checks armed but no step followed", .{});
         gpa.free(want);

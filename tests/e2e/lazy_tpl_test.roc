@@ -64,6 +64,20 @@ main! = |_args| {
 	scroll_to!(page, 0, "r0")?
 	expect_eq!(page, "document.querySelector('#r101 .note') === window.n101 && document.activeElement === window.n101", "true", PinnedBelow)?
 
+	# A lazy each in the item of another each (the boxes g1 and g2) and in a component (the boxes
+	# ca and cb): few rows of 40 are mounted, and a scroll of one box moves its own range only.
+	expect_eq!(page, few("#g1"), "true", NestedG1)?
+	expect_eq!(page, few("#g2"), "true", NestedG2)?
+	expect_eq!(page, few("#ca"), "true", ComponentA)?
+	expect_eq!(page, few("#cb"), "true", ComponentB)?
+	expect_eq!(page, "${first("#g1")} + ',' + ${first("#g2")} + ',' + ${first("#ca")} + ',' + ${first("#cb")}", "g1:0,g2:0,a0,b0", NestedFirst)?
+	_ = Browser.eval!(page, "document.querySelector('#g2').scrollTop = 960")?
+	Browser.wait_eq_every!(50, page, shows("#g2", "g2:39"), "true", NestedScrollG2, 50)?
+	_ = Browser.eval!(page, "document.querySelector('#cb .ibox').scrollTop = 960")?
+	Browser.wait_eq_every!(50, page, shows("#cb", "b39"), "true", ComponentScrollB, 50)?
+	expect_eq!(page, "${first("#g1")} + ',' + ${first("#ca")}", "g1:0,a0", OthersStay)?
+	expect_eq!(page, "${few("#g2")} && ${few("#cb")}", "true", StillFew)?
+
 	law = Browser.law!(page)?
 	if !law.starts_with("ok ") {
 		Err(RenderLaw(law))
@@ -76,3 +90,11 @@ expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
 	if got == want Ok({}) else Err(Mismatch(label, got))
 }
+
+# The JS of the boxes of the nested lazy eaches: 2 to 9 rows mounted of 40, the text of the first row,
+# and whether a row has a text.
+few = |box| "document.querySelectorAll('${box} .irow').length < 10 && document.querySelectorAll('${box} .irow').length >= 2"
+
+first = |box| "document.querySelector('${box} .irow').textContent"
+
+shows = |box, text| "[...document.querySelectorAll('${box} .irow')].some(e => e.textContent === '${text}')"
