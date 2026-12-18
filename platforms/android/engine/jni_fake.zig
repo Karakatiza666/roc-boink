@@ -85,12 +85,20 @@ export fn boink_engine_save_done(id: u32, status: u16, _: [*c]const u8, _: usize
     _ = entry(std.fmt.bufPrint(&buf, "save-done {d} {d}", .{ id, status }) catch unreachable);
 }
 
-// A lazy each (WN8): the fake serves no corpus turn for these; the bridge test only checks that they are linked.
-export fn boink_engine_lazy_range(_: u64, _: u32, _: u32, _: u32, _: u32) void {}
+// A lazy each (WN8): logged as the other entries are, so the bridge test sees each argument.
+export fn boink_engine_lazy_range(block: u64, slot: u32, start: u32, end: u32, view: u32) void {
+    var buf: [128]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "lazy-range {d} {d} {d} {d} {d}", .{ block, slot, start, end, view }) catch unreachable);
+}
 
-export fn boink_engine_lazy_pin(_: u64, _: u32, _: u64) void {}
+export fn boink_engine_lazy_pin(block: u64, slot: u32, row: u64) void {
+    var buf: [128]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "lazy-pin {d} {d} {d}", .{ block, slot, row }) catch unreachable);
+}
 
-export fn boink_engine_lazy_find(_: u64, _: u32, _: [*c]const u8, _: usize) u32 {
+export fn boink_engine_lazy_find(block: u64, slot: u32, key: [*c]const u8, len: usize) u32 {
+    var buf: [128]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "lazy-find {d} {d} {s}", .{ block, slot, key[0..len] }) catch unreachable);
     return 0xFFFF_FFFF;
 }
 

@@ -76,6 +76,25 @@ class JniBridgeTest {
             throw AssertionError("status 70000 was accepted")
         } catch (_: IllegalArgumentException) {}
         assertEquals(before, logs.size)
+
+        // A 64-bit block (generation > 0) reaches the engine whole, in each call that takes one.
+        val block = (3L shl 32) + 4
+        val row = (((1L shl 21) - 1) shl 32) + 9 // the last generation
+        val jni = JniEngine()
+        jni.dispatch(block, 5, "x".encodeToByteArray())
+        jni.fire(block, 6, ByteArray(0))
+        jni.left(block)
+        jni.lazyRange(block, 1, 2, 3, 4)
+        jni.lazyPin(block, 1, row)
+        jni.lazyPin(block, 1, Wire.NO_BLOCK)
+        assertEquals(Wire.NONE, jni.lazyFind(block, 1, "k".encodeToByteArray()))
+        assertEquals(
+            listOf(
+                "dispatch $block 5 x", "fire $block 6", "left $block", "lazy-range $block 1 2 3 4",
+                "lazy-pin $block 1 $row", "lazy-pin $block 1 4294967295", "lazy-find $block 1 k",
+            ),
+            logs.drop(before).map { it.substringBefore(" now=") },
+        )
         BoinkEngine.deinit()
     }
 }
