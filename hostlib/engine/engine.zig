@@ -3746,14 +3746,28 @@ pub fn Engine(comptime H: type) type {
         /// The same warning for a host whose release build has no hook at the mount (DVUI,
         /// macOS): the host's dev poll (`boink dev`) calls `devBigEach`, which looks at the live
         /// blocks for an each that is not lazy with BIG_ROWS rows or more, and the host hook
-        /// `bigEachLate(i, si, n)` hears each of them once. A release build never calls it.
+        /// `bigEachLate(text)` hears the text of each of them once. A release build never calls it.
         pub fn devBigEach() void {
             if (!(DEV and @hasDecl(H, "bigEachLate"))) return;
             for (BLOCKS.items, 0..) |*b, i| {
                 if (!b.live) continue;
                 for (b.slots, 0..) |*st, si| {
                     if (st.kids.items.len < BIG_ROWS or tmpl(b.tmpl).slots[si].kind == SLOT_LAZY) continue;
-                    if (bigNew(@intCast(i), @intCast(si))) H.bigEachLate(@intCast(i), @intCast(si), @intCast(st.kids.items.len));
+                    if (!bigNew(@intCast(i), @intCast(si))) continue;
+                    // The text of the web host's warning, with no `fmt` (a release host has this code).
+                    var buf: [160]u8 = undefined;
+                    var n: usize = 0;
+                    const parts = [_][]const u8{ "boink: the {#each} of template ", "", " (slot ", "", ") mounted ", "", " rows. Add lazy to mount only the rows in view (GUIDE, Lazy lists)." };
+                    const nums = [_]u32{ b.tmpl, @intCast(si), @intCast(st.kids.items.len) };
+                    for (parts, 0..) |t, k| {
+                        if (k % 2 == 1) {
+                            n += std.fmt.printInt(buf[n..], nums[k / 2], 10, .lower, .{});
+                        } else {
+                            @memcpy(buf[n..][0..t.len], t);
+                            n += t.len;
+                        }
+                    }
+                    H.bigEachLate(buf[0..n]);
                 }
             }
         }

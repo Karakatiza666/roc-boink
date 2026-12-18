@@ -417,10 +417,19 @@ pub const Run = struct {
             for (todo.items) |t| {
                 const z = r.tree.lazies.get(t[0]) orelse continue;
                 var buf: [64]u8 = undefined;
-                const data = if (t[5] == NONE)
-                    std.fmt.bufPrint(&buf, "{d} {d} {d} -", .{ t[2], t[3], t[4] }) catch unreachable
-                else
-                    std.fmt.bufPrint(&buf, "{d} {d} {d} {d}", .{ t[2], t[3], t[4], t[5] }) catch unreachable;
+                var n: usize = 0;
+                // Numbers by `printInt`: the range event is test code, and `bufPrint` of four
+                // numbers is some KB in a release host.
+                for ([_]u32{ t[2], t[3], t[4] }) |v| {
+                    n += std.fmt.printInt(buf[n..], v, 10, .lower, .{});
+                    buf[n] = ' ';
+                    n += 1;
+                }
+                if (t[5] == NONE) {
+                    buf[n] = '-';
+                    n += 1;
+                } else n += std.fmt.printInt(buf[n..], t[5], 10, .lower, .{});
+                const data = buf[0..n];
                 // The calls of the step stay: the event's calls come on top of them.
                 const calls = E.Core.STAT_CALLS;
                 _ = E.fire(z.block, z.range, data);

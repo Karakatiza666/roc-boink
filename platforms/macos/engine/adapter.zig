@@ -302,16 +302,14 @@ pub fn Adapter(comptime R: type) type {
                 if (on_free) |f| f(E.handleOf(i));
             }
 
-            /// A lazy slot was refreshed (WN): its LAZY record, from which the host sizes its table.
-            /// The numbers go in the text of `s1`, in the order `ops.zig` names.
-            /// The dev warning (WG): an `{#each}` that is not lazy mounted `n` rows. The dev poll
-            /// asks for it (`devBigEach`); the same text as the web host, to the host log.
-            pub fn bigEachLate(i: u32, si: u32, n: u32) void {
-                var buf: [192]u8 = undefined;
-                const t = std.fmt.bufPrint(&buf, "boink: the {{#each}} of template {d} (slot {d}) mounted {d} rows. Add lazy to mount only the rows in view (GUIDE, Lazy lists).", .{ E.blk(i).tmpl, si, n }) catch return;
-                R.log(t);
+            /// The dev warning (WG): an `{#each}` that is not lazy mounted 1000 rows or more: the text of
+            /// the web host's warning, from the dev poll (`devBigEach`), to the host log.
+            pub fn bigEachLate(text: []const u8) void {
+                R.log(text);
             }
 
+            /// A lazy slot was refreshed (WN): its LAZY record, from which the host sizes its table.
+            /// The numbers go in the text of `s1`, in the order `ops.zig` names.
             pub fn lazy(r: *const E.LazyOp) void {
                 var buf: [96]u8 = undefined;
                 const text = std.fmt.bufPrint(&buf, "{d} {d} {d} {d} {d} {d} {d} {d}", .{ r.start, r.end, r.pin, r.shift, r.range, r.initial, r.overscan, r.stripe }) catch unreachable;
