@@ -5,6 +5,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -73,19 +74,39 @@ fun BoinkRoot(host: Host) {
         MaterialTheme(colorScheme = boinkScheme(dark, Wire.PALETTE_DEFAULT)) {
             Surface(Modifier.fillMaxSize()) {
                 // Edge to edge (targetSdk 35+): keep content out of the system bars, cutouts and the keyboard.
-                Column(Modifier.safeDrawingPadding()) { ForEachChild(host.mirror.root) { NodeView(host, it) } }
+                Column(Modifier.safeDrawingPadding()) { ColumnKids(host, host.mirror.root) }
             }
         }
     }
 }
 
+/** [place] is what the row or column around the node gives it (`Modifier.weight`). */
 @Composable
-fun NodeView(host: Host, n: Node) {
+fun NodeView(host: Host, n: Node, place: Modifier = Modifier) {
     when (n.kind) {
-        Wire.ELEMENT -> Element(host, n)
+        Wire.ELEMENT -> Element(host, n, place)
         Wire.TEXT_NODE, Wire.HOLE_TEXT -> Text(n.name)
         else -> {} // anchors and subscriptions have no view
     }
+}
+
+private fun fills(n: Node, axis: String) = n.kind == Wire.ELEMENT && Props.length(n.prop(axis)) == Props.Fill
+
+/** False in an item of a list: the height there has no limit, and `fill` is `wrap`. */
+private fun heightHasLimit(n: Node): Boolean {
+    var p: Node? = n
+    while (p != null && p.tag != "list") {
+        val h = Props.length(p.prop("height"))
+        if (h is Props.Fixed || h is Props.AtMost) return true
+        p = p.parent
+    }
+    return p == null
+}
+
+/** The children of a column: those with `height={Fill}` share the room that the others leave. */
+@Composable
+private fun ColumnScope.ColumnKids(host: Host, n: Node) {
+    ForEachChild(n) { NodeView(host, it, if (fills(it, "height") && heightHasLimit(n)) Modifier.weight(1f) else Modifier) }
 }
 
 /** Size, accessibility name, then the outro's alpha (read in the layer only: no recomposition per frame). */
@@ -120,8 +141,8 @@ private fun textOf(n: Node): String = n.kids.filter { it.kind == Wire.TEXT_NODE 
 private fun enabled(n: Node) = n.prop("enabled") != false && !n.leaving
 
 @Composable
-private fun Element(host: Host, n: Node) {
-    val mod = Modifier.common(host, n)
+private fun Element(host: Host, n: Node, place: Modifier) {
+    val mod = place.common(host, n)
     when (n.tag) {
         "column", "form" -> PaletteScope(n) {
             Column(
@@ -132,7 +153,7 @@ private fun Element(host: Host, n: Node) {
                     "end" -> Alignment.End
                     else -> Alignment.Start
                 },
-            ) { ForEachChild(n) { NodeView(host, it) } }
+            ) { ColumnKids(host, n) }
         }
         "row" -> PaletteScope(n) {
             Row(
@@ -143,7 +164,8 @@ private fun Element(host: Host, n: Node) {
                     "bottom" -> Alignment.Bottom
                     else -> Alignment.Top
                 },
-            ) { ForEachChild(n) { NodeView(host, it) } }
+                // Those with `width={Fill}` share the room that the others leave.
+            ) { ForEachChild(n) { NodeView(host, it, if (fills(it, "width")) Modifier.weight(1f) else Modifier) } }
         }
         // Rows are lazy items keyed by identity; offscreen writes stay in the mirror.
         "list" -> PaletteScope(n) {

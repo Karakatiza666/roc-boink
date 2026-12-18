@@ -32,13 +32,17 @@ ABI = {"emulator": "x86_64", "phone": "arm64-v8a"}
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
     ("back", "counter"), ("teardown", "counter"),
-    ("ime", "rows"), ("focus-scroll", "rows"), ("rotation-field", "rows"), ("gboard", "rows"),
+    ("ime", "rows"), ("focus-scroll", "rows"), ("delete", "rows"), ("filter", "rows"), ("rotation-field", "rows"), ("gboard", "rows"),
     ("anims", "fade"),
     ("tasks", "tasks"), ("art-signals", "tasks"),
     ("fatal", "crash"),
 ]
 # An item that goes on from the state another item left: that one runs first.
-NEEDS = {"focus-scroll": "ime", "art-signals": "tasks"}
+NEEDS = {"focus-scroll": "ime", "delete": "focus-scroll", "filter": "delete", "art-signals": "tasks"}
+
+
+# The rows that `focus-scroll` adds after three: more than a screen and the overscan, so a part of the list is not mounted.
+MORE = 40
 
 
 class Fail(Exception):
@@ -155,8 +159,12 @@ class Device:
         return [n for n in root.iter("node") if (text is None or n.get("text") == text) and (cls is None or n.get("class") == cls)]
 
     @staticmethod
+    def box(n):
+        return tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
+
+    @staticmethod
     def center(n):
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+        x1, y1, x2, y2 = Device.box(n)
         return (x1 + x2) // 2, (y1 + y2) // 2
 
     def tap(self, text=None, cls=None, index=0, root=None, settle=0.4):
@@ -208,6 +216,8 @@ class Run:
         self.items = items
         self.results = []
         self.rotation = None
+        # The titles that `delete` leaves, for `filter`.
+        self.titles = None
 
     # ------------------------------------------------------------ helpers
 
@@ -497,8 +507,8 @@ class Run:
             self.d.text(word)
             self.d.tap("Add", root=root)
             self.d.wait_state(strip(c[turn], "turn"), drop=("turn",))
-        n = 3
-        for i in range(1, 21):
+        n, last = 3, f"r{MORE}"
+        for i in range(1, MORE + 1):
             self.d.text(f"r{i:02d}")
             self.d.tap("Add", root=root, settle=0.2)
             n += 1
@@ -511,26 +521,150 @@ class Run:
         else:
             raise Fail("Back did not hide the keyboard")
         root = self.d.ui()
-        if self.d.nodes("r20", root=root):
+        if self.d.nodes(last, root=root):
             raise Fail("the list is not longer than the screen")
-        lists = [x for x in root.iter("node") if x.get("scrollable") == "true"]
-        if not lists:
-            raise Fail("no scrollable list")
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", lists[0].get("bounds")))
+        x1, y1, x2, y2 = self.d.box(self.the_list(root))
         x = (x1 + x2) // 2
-        for _ in range(6):
+        for _ in range(10):
             self.d.sh(f"input swipe {x} {y2 - 40} {x} {y1 + 40} 300")
             time.sleep(0.5)
-            if self.d.nodes("r20"):
+            if self.d.nodes(last):
                 break
         else:
-            raise Fail("r20 never came on screen")
-        self.d.tap("r20")
-        s = self.d.wait_texts(lambda t: f"{n - 1} left" in "".join(t), "toggle of r20")
+            raise Fail(f"{last} never came on screen")
+        self.d.tap(last)
+        s = self.d.wait_texts(lambda t: f"{n - 1} left" in "".join(t), f"toggle of {last}")
         done = [a["title"] for a in attrs(s["tree"], "checkbox") if a.get("checked") == "true"]
-        if done != ["r20"]:
-            raise Fail(f"checked rows are {done}, not r20")
-        return f"focus kept over 23 submits; {n} rows, scrolled, r20 toggled"
+        if done != [last]:
+            raise Fail(f"checked rows are {done}, not {last}")
+        return f"focus kept over {n} submits; {n} rows, scrolled, {last} toggled"
+
+    def the_list(self, root):
+        """The scrollable list of the app (not of another window, such as the notification shade)."""
+        for x in root.iter("node"):
+            if x.get("scrollable") == "true" and x.get("package") == PKG:
+                return x
+        raise Fail("no scrollable list of the app on screen")
+
+    def listing(self, root=None):
+        """The list on screen: its node, and the (title, checkbox node, Delete node) of each row, from the top."""
+        view = self.the_list(root if root is not None else self.d.ui())
+        self.list_box = self.d.box(view)
+        out = []
+        boxes = [x for x in view.iter("node") if x.get("checkable") == "true"]
+        deletes = self.d.nodes("Delete", root=view)
+        for b in sorted(boxes, key=lambda x: self.d.box(x)[1]):
+            title = next((t.get("text") for t in b.iter("node") if t.get("text")), None)
+            _, y1, _, y2 = self.d.box(b)
+            own = [x for x in deletes if y1 <= self.d.center(x)[1] <= y2]
+            out.append((title, b, own[0] if own else None))
+        return view, out
+
+    def whole(self, want):
+        """The rows on screen are a run of `want` with no gap or blank place; gives the (title, top) of each."""
+        view, rows = self.listing()
+        _, top, _, bottom = self.d.box(view)
+        # A row that is cut by an edge can have no title in the dump.
+        rows = [r for r in rows if r[0]]
+        titles = [r[0] for r in rows]
+        if not rows or titles[0] not in want:
+            raise Fail(f"rows on screen are {titles}")
+        at = want.index(titles[0])
+        if titles != want[at : at + len(titles)]:
+            raise Fail(f"rows on screen are {titles}, not a run of {want}")
+        mid = [self.d.center(r[1])[1] for r in rows[1:-1]]
+        steps = {b - a for a, b in zip(mid, mid[1:])}
+        if not steps:
+            raise Fail(f"a gap in the list: the only rows on screen are {titles}")
+        step = max(steps)
+        ends = [self.d.box(rows[0][1])[1] - top, bottom - self.d.box(rows[-1][1])[3]]
+        if step - min(steps) > 2 or max(ends) > step:
+            raise Fail(f"a gap in the list: steps {sorted(steps)}, {ends} px at the edges")
+        return [(r[0], self.d.box(r[1])[1]) for r in rows]
+
+    def drag(self, up, part=0.5):
+        """A slow drag of the list (where `listing` found it) by a part of its height (up: to the rows below)."""
+        x1, y1, x2, y2 = self.list_box
+        x, h = (x1 + x2) // 2, int((y2 - y1) * part)
+        a, b = (y2 - 60, y2 - 60 - h) if up else (y1 + 60, y1 + 60 + h)
+        self.d.sh(f"input swipe {x} {a} {x} {b} 800")
+        time.sleep(0.7)
+
+    def walk(self, want, each=None):
+        """From the first row to the last: every row of `want` comes on screen, in order, with no gap."""
+        for _ in range(12):
+            if self.whole(want)[0][0] == want[0]:
+                break
+            self.drag(up=False, part=0.8)
+        seen = []
+        for _ in range(20):
+            titles = [t for t, _ in self.whole(want)]
+            if each:
+                each()
+            seen += [t for t in titles if t not in seen]
+            if titles[-1] == want[-1]:
+                break
+            self.drag(up=True)
+        if seen != want:
+            raise Fail(f"the rows seen are {seen}, not {want}")
+
+    def t_delete(self):
+        """Fill leaves room for what comes after it; Delete by touch in a scrolled list moves only the rows below."""
+        want = ["milk", "eggs", "bread"] + [f"r{i:02d}" for i in range(1, MORE + 1)]
+        self.listing()
+        self.drag(up=False, part=0.3)
+        for pick in (4, 1):
+            before = self.whole(want)
+            if before[0][0] == want[0]:
+                raise Fail("the list is not scrolled")
+            view, rows = self.listing()
+            cut = [t for t, _, d in rows[1:-1] if d is None]
+            if cut:
+                raise Fail(f"no Delete label on screen in the rows {cut}")
+            title, _, button = next(r for r in rows if r[0] == before[pick][0])
+            x, y = self.d.center(button)
+            self.d.sh(f"input tap {x} {y}")
+            want.remove(title)
+            # The last row is done.
+            self.d.wait_texts(lambda t: f"{len(want) - 1} left" in "".join(t), f"Delete of {title}")
+            # The text after the list (`height={Fill}`) is on screen.
+            if not any(f"{len(want) - 1} left" in (n.get("text") or "") for n in self.d.ui().iter("node")):
+                raise Fail("the text below the list is not on screen")
+            after = self.whole(want)
+            if after[:pick] != before[:pick]:
+                raise Fail(f"the rows above {title} moved: {before[:pick]} to {after[:pick]}")
+            if after[pick] != (before[pick + 1][0], before[pick][1]):
+                raise Fail(f"the place of {title} has {after[pick]}, not {before[pick + 1][0]} at {before[pick][1]}")
+        self.titles = want
+        return f"Delete labels and the text below the list on screen; 2 rows deleted in a scrolled list, {len(want)} left"
+
+    def t_filter(self):
+        """Each filter shows its rows, and the list scrolls through all of them."""
+        want = self.titles
+        if not want:
+            raise Fail("no rows from the item delete")
+
+        def choose(old, new):
+            self.d.tap(old)
+            self.d.tap(new, settle=0.8)
+
+        self.walk(want)
+        choose("All", "Active")
+        self.walk(want[:-1])
+        choose("Active", "All")
+
+        def check_off():
+            for t, b, _ in self.listing()[1]:
+                if t and b.get("checked") == "false":
+                    x, y = self.d.center(b)
+                    self.d.sh(f"input tap {x} {y}")
+            time.sleep(0.4)
+
+        self.walk(want, check_off)
+        self.d.wait_texts(lambda t: "0 left" in "".join(t), "all rows done")
+        choose("All", "Done")
+        self.walk(want)
+        return f"scrolled through All ({len(want)}), Active ({len(want) - 1}), Done ({len(want)})"
 
     def t_rotation_field(self):
         """Rotation keeps a field's text being typed, and the caret at its end."""
@@ -657,7 +791,9 @@ class Run:
 
     def run(self):
         installed = None
-        want = set(self.items) | {NEEDS[i] for i in self.items if i in NEEDS}
+        want = set(self.items)
+        for _ in NEEDS:
+            want |= {NEEDS[i] for i in want if i in NEEDS}
         try:
             for item, app in ITEMS:
                 if want and item not in want:
