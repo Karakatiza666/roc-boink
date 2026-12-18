@@ -1,5 +1,5 @@
 //! ST9: the local store as another process left it (the Swift host observes the defaults
-//! suite and gives the engine its whole `boink.storage` dictionary). The dictionary crosses
+//! suite and gives the engine its whole `boinkStorage` dictionary). The dictionary crosses
 //! the C boundary as one packed buffer: for each entry a u32 key length, the key, a u32 value
 //! length and the value (native endian, UTF-8). `unpack` reads it; `root.zig`
 //! (`boink_engine_storage_adopt`) hands the entries to the store's `adopt`, which makes the

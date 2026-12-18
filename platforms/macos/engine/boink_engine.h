@@ -291,7 +291,7 @@ void boink_engine_storage_put(uint32_t area, const uint8_t *key, size_t key_len,
                               size_t value_len);
 
 /* ST9: the local store as the defaults suite holds it now, whole: for each entry of the
- * `boink.storage` dictionary a u32 key length, the key, a u32 value length and the value (native
+ * `boinkStorage` dictionary a u32 key length, the key, a u32 value length and the value (native
  * endian). The local area becomes it with no write back. Returns the number of keys whose value
  * differs from the store (added, changed, removed); boink_engine_storage_changed gives the
  * index'th of them (byte order; NULL past the end), valid until the next adopt. Another

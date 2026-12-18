@@ -311,7 +311,7 @@ stopwatch() {
 	quit "launch 2"
 	# Seeded: a store written from outside shows at the start.
 	defaults delete "$id" > /dev/null 2>&1
-	defaults write "$id" boink.storage -dict laps 50 || wrong "seeded run: defaults write failed"
+	defaults write "$id" boinkStorage -dict laps 50 || wrong "seeded run: defaults write failed"
 	open "$bundle" || wrong "seeded run: open failed"
 	opened Stopwatch "seeded run"
 	texts=$(ax_texts Stopwatch)
@@ -754,14 +754,14 @@ sync() {
 		opened Sync "$run"
 		texts=$(ax_texts Sync)
 		case $texts in *"a: "*) ;; *) wrong "$run: the window has no text a" ;; esac
-		defaults write "$domain" boink.storage -dict a from-outside
+		defaults write "$domain" boinkStorage -dict a from-outside
 		if wait_text Sync "a: from-outside" 10; then
 			note "- **$run: another process's write reached the node of \`a\` (no restart)**"
 		else
 			wrong "$run: \`defaults write $domain\` did not reach the node of a in 10 s; texts: $(printf '%s' "$texts" | tr '\n' '|')"
 		fi
 		# Two keys in one write: both nodes change.
-		defaults write "$domain" boink.storage -dict a first b second
+		defaults write "$domain" boinkStorage -dict a first b second
 		if wait_text Sync "b: second" 10 && case $texts in *"a: first"*) true ;; *) false ;; esac; then
 			note "- **$run: one write of two keys changed both nodes**"
 		else
@@ -770,8 +770,8 @@ sync() {
 		# The app's own write: stored, and shown, with the other key kept.
 		said=$(ax_press Sync "Set a")
 		sleep 1
-		note "- $run: $said; defaults: \`$(defaults read "$domain" boink.storage 2>&1 | tr -d '\n ' | cut -c1-120)\`"
-		case $(defaults read "$domain" boink.storage 2>&1) in *'a = one'*'b = second'* | *'b = second'*'a = one'*) ;; *) wrong "$run: the app's own write is not in the defaults" ;; esac
+		note "- $run: $said; defaults: \`$(defaults read "$domain" boinkStorage 2>&1 | tr -d '\n ' | cut -c1-120)\`"
+		case $(defaults read "$domain" boinkStorage 2>&1) in *'a = one'*'b = second'* | *'b = second'*'a = one'*) ;; *) wrong "$run: the app's own write is not in the defaults" ;; esac
 		texts=$(ax_texts Sync)
 		case $texts in *"a: one"*"b: second"*) note "- **$run: the app's own write shows, and no change comes back from it**" ;; *) wrong "$run: after its own write the texts are $(printf '%s' "$texts" | tr '\n' '|')" ;; esac
 		# BL1: the block of "b" and "Inner" removed and mounted again has a new handle; its button and its
@@ -782,7 +782,7 @@ sync() {
 		sleep 0.5
 		ax_press Sync Inner > /dev/null
 		wait_text Sync "taps: 1" 10 && note "- **$run: a block mounted again takes a click**" || wrong "$run: Inner did not count after the block was mounted again; texts: $(printf '%s' "$texts" | tr '\n' '|')"
-		defaults write "$domain" boink.storage -dict a one b remounted
+		defaults write "$domain" boinkStorage -dict a one b remounted
 		wait_text Sync "b: remounted" 10 && note "- **$run: the storage subscription of the block mounted again fires**" || wrong "$run: the node of b did not hear another process after its block was mounted again; texts: $(printf '%s' "$texts" | tr '\n' '|')"
 		if [ $run = standard ]; then
 			# ST10 on the first run: a hold, a waiter, a flock from outside.

@@ -513,7 +513,7 @@ export fn boink_engine_storage_put(area: u32, key_ptr: ?[*]const u8, key_len: us
 var adopted: std.ArrayList([]u8) = .empty;
 
 /// ST9: the app's local store as the defaults suite holds it now (another process may have
-/// written it): the whole `boink.storage` dictionary as `storage_sync.zig` packs it. The local
+/// written it): the whole `boinkStorage` dictionary as `storage_sync.zig` packs it. The local
 /// area becomes it with no write back. The number of keys whose value differs (added, changed,
 /// removed) is returned; `boink_engine_storage_changed` names them. A process's own writes
 /// leave the suite equal to the store: 0, and nothing fires. A buffer that does not unpack

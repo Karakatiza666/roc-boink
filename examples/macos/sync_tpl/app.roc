@@ -18,7 +18,7 @@ import Sync
 # Sync.boink: the persist node of the key "a" and the two query nodes of the page Home are `<boink:persist>`
 # and `<boink:query>` there; the rest is `View.persist` and `View.query` in plain Roc.
 # - `View.persist` (ST9): the keys "a" and "b" of the app's local store, the UserDefaults dictionary
-#   `boink.storage`. Another process's write of the suite reaches the node of its key.
+#   `boinkStorage`. Another process's write of the suite reaches the node of its key.
 # - `io.exclusive!` (ST10): "Section" takes the lock "l" and takes it again inside and after its hold;
 #   "Hold" takes "k" and keeps it until "Release"; "Wait" takes "k" when it is free ("Stop waiting"
 #   cancels it while it polls). The lock files are real `flock` files under the app's Application Support

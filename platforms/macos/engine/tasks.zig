@@ -709,7 +709,7 @@ fn lockTake(i: *Info, name: []const u8) Answer {
 }
 
 // Kinds 74 to 76: bytes are kept as standard padded base64 text in the same maps (and the
-// `boink.storage` dictionary) as kinds 70 and 71, so one key reads either way. There is no
+// `boinkStorage` dictionary) as kinds 70 and 71, so one key reads either way. There is no
 // quota on this host (UserDefaults), so no write answers 8.
 
 /// Kind 74: the bytes of a key; 7 missing, 6 when the stored text is not base64.

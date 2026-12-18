@@ -4,8 +4,9 @@
 // The engine keeps the store and the table of picked files (platforms/macos/engine/store.zig)
 // and answers the reads there. This side does only what needs AppKit or the defaults
 // database:
-// - Storage: the app's local store is the dictionary `boink.storage` of its defaults (the
-//   suite `BOINK_STORAGE_SUITE`, else the standard defaults). `loadStorage` gives it to the
+// - Storage: the app's local store is the dictionary `boinkStorage` of its defaults (the
+//   suite `BOINK_STORAGE_SUITE`, else the standard defaults). The key has no dot, so it is also
+//   a KVO key path (ST9, `Host.observeValue`). `loadStorage` gives it to the
 //   engine before the start; `boink_host_storage_write` writes each change back. A test build
 //   never reads or writes the defaults: a spec seeds its own store (`local-storage`). A bytes
 //   value (kinds 74 and 75) is the string of its standard padded base64, so the dictionary
@@ -29,12 +30,13 @@ import BoinkEngine
 
 // MARK: - Storage
 
-/// The defaults dictionary of the app's local store.
-let storageKey = "boink.storage"
+/// The defaults dictionary of the app's local store. A KVO key path is split at each dot, so
+/// the key has none.
+let storageKey = "boinkStorage"
 
-func storageDefaults() -> UserDefaults {
+/// The defaults of the local store, one instance for the process (the KVO observer is on it).
+let storageDefaults: UserDefaults =
     ProcessInfo.processInfo.environment["BOINK_STORAGE_SUITE"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
-}
 
 /// Whether the store is the defaults'. A test build keeps a spec's own store.
 #if BOINK_TEST
@@ -45,7 +47,7 @@ let storageKept = true
 
 /// Give the engine the app's local store, before `boink_engine_start`.
 func loadStorage() {
-    guard storageKept, let stored = storageDefaults().dictionary(forKey: storageKey) else { return }
+    guard storageKept, let stored = storageDefaults.dictionary(forKey: storageKey) else { return }
     for (key, value) in stored {
         guard let text = value as? String else { continue }
         let k = Array(key.utf8), v = Array(text.utf8)
@@ -60,7 +62,7 @@ func loadStorage() {
 public func boinkHostStorageWrite(_ key: UnsafePointer<UInt8>?, _ keyLen: Int, _ value: UnsafePointer<UInt8>?, _ valueLen: Int, _ present: UInt32) {
     guard storageKept else { return }
     let k = String(decoding: UnsafeBufferPointer(start: key, count: key == nil ? 0 : keyLen), as: UTF8.self)
-    let defaults = storageDefaults()
+    let defaults = storageDefaults
     var stored = defaults.dictionary(forKey: storageKey) ?? [:]
     if present != 0 {
         stored[k] = String(decoding: UnsafeBufferPointer(start: value, count: value == nil ? 0 : valueLen), as: UTF8.self)
@@ -88,13 +90,14 @@ func packStorage(_ stored: [String: Any]) -> [UInt8] {
 }
 
 extension Host {
-    /// ST9: the defaults changed (this process's own write, or another process's). The engine
-    /// takes the whole dictionary and names the keys whose value differs from its store: the
-    /// own writes (the dictionary equals the store) name none, so only another process's change
-    /// fires the `storage` subscriptions of its keys, one turn each, in key order.
+    /// ST9: the defaults changed (this process's own write, or another process's), between
+    /// turns (`drain`, never inside an engine call). The engine takes the whole dictionary and
+    /// names the keys whose value differs from its store: the own writes (the dictionary equals
+    /// the store) name none, so only another process's change fires the `storage`
+    /// subscriptions of its keys, one turn each, in key order.
     func reportStorage() {
         storageDirty = false
-        let blob = packStorage(storageDefaults().dictionary(forKey: storageKey) ?? [:])
+        let blob = packStorage(storageDefaults.dictionary(forKey: storageKey) ?? [:])
         let n = blob.withUnsafeBufferPointer { boink_engine_storage_adopt($0.baseAddress, $0.count) }
         var keys: [String] = []
         for i in 0..<n {

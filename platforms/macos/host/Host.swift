@@ -325,11 +325,13 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
     /// process's own writes fire none.
     var storageSubs: [SourceKey: String] = [:]
-    /// The observer of the defaults (`UserDefaults.didChangeNotification`: another process's
-    /// write to the suite as well as this one's), and whether a change came while a batch was
-    /// applied (`drain` reports it then).
-    var storageObserver: NSObjectProtocol?
+    /// ST9: whether this host observes the key `storageKey` of the defaults (KVO, `observeValue`),
+    /// and whether a change came that `drain` did not report yet.
+    var storageObserved = false
     var storageDirty = false
+    /// The depth of engine entries that run now (`turn`): `drain` reports no storage change
+    /// inside one, because the engine is not reentrant.
+    var engineDepth = 0
     /// The `title` subscriptions (`<boink:title>`, RT10) by SUB block and index in SUB order: the
     /// last one is the window's title, and `titleBase` is the title before the first.
     /// A stopped title stays in its place until the batch ends: the title that starts next in the batch
@@ -416,12 +418,33 @@ final class Host: NSObject, NSTextFieldDelegate {
             DispatchQueue.main.async { self?.drain() }
         }
         // ST9: the local store is the defaults' dictionary, and another process may write it.
+        // KVO of the key, not `UserDefaults.didChangeNotification`: that notification is posted
+        // only for changes made in this process, synchronously on the writing thread (inside
+        // the engine call that wrote), and never for another process's write.
         if storageKept {
-            storageObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.storageDirty = true
-                self?.drain()
-            }
+            storageDefaults.addObserver(self, forKeyPath: storageKey, options: [], context: nil)
+            storageObserved = true
         }
+    }
+
+    /// ST9: KVO of the key `storageKey` of the defaults. It comes for this process's own write
+    /// (synchronously, on the main thread, inside the engine call of `boink_host_storage_write`)
+    /// and for another process's write (`defaults write`, another app of the suite; on any
+    /// thread). It only marks the store on the main thread; the next `drain` between turns
+    /// reports it (the one after the current turn, or the one asked for here). So no change
+    /// enters the engine during a turn, and the writes of one turn give one report.
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+                               context: UnsafeMutableRawPointer?) {
+        guard keyPath == storageKey, (object as? UserDefaults) === storageDefaults else {
+            super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
+            return
+        }
+        let mark = { [weak self] in
+            guard let self, !self.stopped, !self.storageDirty else { return }
+            self.storageDirty = true
+            DispatchQueue.main.async { [weak self] in self?.drain() }
+        }
+        if Thread.isMainThread { mark() } else { DispatchQueue.main.async(execute: mark) }
     }
 
     /// `dark` or `light`: the appearance of the app.
@@ -487,8 +510,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         swipeMonitor = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
-        if let storageObserver { NotificationCenter.default.removeObserver(storageObserver) }
-        storageObserver = nil
+        if storageObserved { storageDefaults.removeObserver(self, forKeyPath: storageKey, context: nil) }
+        storageObserved = false
         endLock()
         http.cancelAll()
         for timer in timers.values { timer.invalidate() }
@@ -533,7 +556,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             }
             // After the events: a new `media` subscription, or a change of the appearance.
             if !applying && !halted { reportMedia() }
-            if !applying && !halted && storageDirty { reportStorage() }
+            if !applying && !halted && engineDepth == 0 && storageDirty { reportStorage() }
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
         if !applying && !halted { settlePointer() }
@@ -581,7 +604,9 @@ final class Host: NSObject, NSTextFieldDelegate {
         let origin = page.contentView.bounds.origin
         scrolling.atTurnStart = (x: Double(origin.x), y: Double(origin.y))
         let began = timed ? Bench.now() : 0
+        engineDepth += 1
         let ran = autoreleasepool { call() }
+        engineDepth -= 1
         let engine = timed ? Bench.now() - began : 0
         #if BOINK_TEST
         if ran != 0 { probe?.ran() }
