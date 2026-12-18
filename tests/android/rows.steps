@@ -19,6 +19,9 @@ fill text-field "bread"
 submit form
 dump
 # A lazy list (WN8): the sink has no layout, so the list mounts the places [0, 2). `scroll` moves them.
+# All three rows: what a device asks for when it shows them (tests/android/device.py, focus-scroll).
+scroll list 0 3
+dump
 scroll list 1 2
 dump
 scroll list 0 2

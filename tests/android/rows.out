@@ -45,8 +45,28 @@ caret focused 0
         (checkbox :title "eggs" :checked "false" :width "fill")
         (button :variant "text" "Delete")))
     (text :color "secondary" "3" " left")))
+> scroll list 0 3
+= CLONE 1 ATTR 6 LAZY 1 | views 3 calls 8 blocks 4
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16" :width "fill"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :variant "filled" "Add"))
+    (picker :choices "All\nActive\nDone" :value "All")
+    (list :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "milk" :checked "false" :width "fill")
+        (button :variant "text" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "eggs" :checked "false" :width "fill")
+        (button :variant "text" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "bread" :checked "false" :width "fill")
+        (button :variant "text" "Delete")))
+    (text :color "secondary" "3" " left")))
 > scroll list 1 2
-= CLONE 1 ATTR 6 REMOVE 1 LAZY 1 | views 3 calls 8 blocks 3
+= REMOVE 1 LAZY 1 | views 0 calls 2 blocks 3
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16" :width "fill"
