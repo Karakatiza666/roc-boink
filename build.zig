@@ -851,8 +851,8 @@ fn addAndroidArchive(b: *std.Build, roc: []const u8) void {
 //   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
 //                                  header layout (header_test.zig), the ELF symbol check of both
 //                                  archives (elf_check.zig)
-//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl on the
-//                                  recording sink against tests/android/<app>.out
+//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl and
+//                                  tests/android/lazy_tpl on the recording sink against tests/android/<app>.out
 //                                  (-Dandroid-update writes them, -Dandroid-only=NAME), then
 //                                  tests/android/parity.py against the macOS twin's transcript
 fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
@@ -910,11 +910,11 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
 // The A9 checklist on a device (experiments/skip-cross-compile PLAN.md A9). Not in the default
 // build or CI: it needs a device.
 //   zig build android-device -Dandroid-serial=S [-Dandroid-device-mode=emulator|phone]
-//       scripts/android-device.sh test: counter, rows, fade, tasks (examples/android) and crash
-//       (tests/android/crash_tpl) linked for the mode's ABI, one debug APK each, then
+//       scripts/android-device.sh test: counter, rows, fade, tasks (examples/android), lazy and crash
+//       (tests/android/{lazy,crash}_tpl) linked for the mode's ABI, one debug APK each, then
 //       tests/android/device.py: PASS or FAIL per item
 fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
-    const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, ART signals, fatal) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
+    const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, the lazy list, ART signals, fatal) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
     const serial = b.option([]const u8, "android-serial", "zig build android-device: the adb serial of the device");
     const Mode = enum { emulator, phone };
     const mode = b.option(Mode, "android-device-mode", "zig build android-device: emulator (x86_64) or phone (arm64-v8a, the default)") orelse .phone;
@@ -942,6 +942,7 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "rows", .dir = "examples/android/rows_tpl", .module = "Rows" },
         .{ .name = "fade", .dir = "examples/android/fade_tpl", .module = "Fade" },
         .{ .name = "tasks", .dir = "examples/android/tasks_tpl", .module = "Tasks" },
+        .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
     };
     var last: ?*std.Build.Step = null;
@@ -1159,9 +1160,9 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
             .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
         },
     }) });
-    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
+    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
-    const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "" }{
+    const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
         .{ .name = "controls", .module = "Controls" },
         // WN8: the rows list is lazy (initial 2, `scroll` steps): its op stream is not that of the macOS todos app, a plain keyed each.
@@ -1172,11 +1173,13 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "search", .module = "Search", .twin = "search" },
         // A6: await over HTTP; the host's late answers (`reply`) are dropped.
         .{ .name = "fetch", .module = "Fetch" },
+        // WN8: the app of the device items lazy-*: `ctx.scroll_to!` and `onrange`.
+        .{ .name = "lazy", .module = "Notes", .in = "tests" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
-        const app_dir = b.fmt("examples/android/{s}_tpl", .{app.name});
+        const app_dir = b.fmt("{s}/android/{s}_tpl", .{ app.in, app.name });
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("android-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));

@@ -4,7 +4,7 @@
   device.py MODE SERIAL APK_DIR [ITEM...]
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-tasks.apk and crash.apk (scripts/android-device.sh). ITEM: one of ITEMS (default: all).
+tasks.apk, lazy.apk and crash.apk (scripts/android-device.sh). ITEM: one of ITEMS (default: all).
 Each check prints PASS or FAIL; the exit code is 1 when one failed. The app is uninstalled at
 the end, the rotation settings are restored, and /data/local/tmp/boink-ui.xml is deleted.
 
@@ -35,6 +35,7 @@ ITEMS = [
     ("ime", "rows"), ("focus-scroll", "rows"), ("delete", "rows"), ("filter", "rows"), ("rotation-field", "rows"), ("gboard", "rows"),
     ("anims", "fade"),
     ("tasks", "tasks"), ("art-signals", "tasks"),
+    ("lazy-range", "lazy"), ("lazy-scroll", "lazy"), ("lazy-pin", "lazy"),
     ("fatal", "crash"),
 ]
 # An item that goes on from the state another item left: that one runs first.
@@ -43,6 +44,8 @@ NEEDS = {"focus-scroll": "ime", "delete": "focus-scroll", "filter": "delete", "a
 
 # The rows that `focus-scroll` adds after three: more than a screen and the overscan, so a part of the list is not mounted.
 MORE = 40
+# An absent number (Wire.NONE).
+NONE = 0xFFFFFFFF
 
 
 class Fail(Exception):
@@ -755,6 +758,167 @@ class Run:
         self.d.wait_texts(lambda t: t[0].startswith("loaded at ") and t[1] == "3", "Load after the npe probe")
         self.d.no_crash(pid)
         return "100000 NPEs caught after a guard hit; the app goes on"
+
+    # ------------------------------------------------------------ lazy.apk
+
+    def lazy_view(self):
+        """What is on screen: the (top, bottom) of the list, the {place: (top, bottom)} of its rows, the two status texts."""
+        root = self.d.ui()
+        view = self.the_list(root)
+        _, top, _, bottom = self.d.box(view)
+        # The label is as high as its row (the bounds of a field are not exact: they are at least 48 dp).
+        rows = {}
+        for n in view.iter("node"):
+            m = re.match(r"row (\d+)", n.get("text") or "")
+            if m:
+                _, y1, _, y2 = self.d.box(n)
+                rows[int(m.group(1))] = (y1, y2)
+        if not rows:
+            raise Fail("no rows on screen")
+        status = " ".join(n.get("text") or "" for n in root.iter("node"))
+        shown = re.search(r"(\d+) to (\d+) of (\d+)", status)
+        count = re.search(r"(\d+) events, (\d+) repeats", status)
+        if not shown or not count:
+            raise Fail("no range text on screen: " + status[:200])
+        return (top, bottom), rows, tuple(map(int, shown.groups())), tuple(map(int, count.groups()))
+
+    def lazy_shown(self, what):
+        """The view when the range text names exactly the rows on screen, and no range event was a repeat."""
+        end = time.time() + 5
+        while True:
+            port, rows, shown, (events, repeats) = self.lazy_view()
+            places = sorted(rows)
+            if repeats:
+                raise Fail(f"{what}: {repeats} of {events} range events repeat the range before")
+            if places == list(range(places[0], places[-1] + 1)) and shown == (places[0], places[-1] + 1, 1000):
+                return port, rows, shown, events
+            if time.time() > end:
+                raise Fail(f"{what}: the range text is {shown}, the rows on screen are {places}")
+            time.sleep(0.3)
+
+    def lazy_drag(self, up, ms=300):
+        x1, y1, x2, y2 = self.d.box(self.the_list(self.d.ui()))
+        a, b = (y2 - 60, y1 + 60) if up else (y1 + 60, y2 - 60)
+        self.d.sh(f"input swipe {(x1 + x2) // 4} {a} {(x1 + x2) // 4} {b} {ms}")
+        time.sleep(0.7)
+
+    def t_lazy_range(self):
+        """`onrange` gives the rows on screen, not the mounted ones, once for each change."""
+        self.d.launch(cold=True)
+        _, _, shown, events = self.lazy_shown("start")
+        seen = [shown]
+        for what in ("up", "up", "up", "down", "Last", "down", "First"):
+            if what in ("up", "down"):
+                self.lazy_drag(what == "up")
+            else:
+                self.d.tap(what, settle=0.7)
+            _, _, shown, now = self.lazy_shown(f"after {what}")
+            if shown == seen[-1] or now <= events:
+                raise Fail(f"{what}: range {seen[-1]} to {shown}, events {events} to {now}")
+            lz = self.d.state()["lazy"][0]
+            if lz[5] != NONE:
+                raise Fail(f"{what}: row {lz[5]} is pinned, and no field has the focus")
+            if lz[3] > max(0, shown[0] - 4) or lz[4] < min(1000, shown[1] + 4):
+                raise Fail(f"{what}: the places {lz[3]} to {lz[4]} are mounted, in view are {shown}")
+            # Nothing moves: no event.
+            time.sleep(0.5)
+            if self.lazy_shown(f"rest after {what}")[3] != now:
+                raise Fail(f"{what}: a range event while the list rests")
+            events = now
+            seen.append(shown)
+        return f"{len(seen)} ranges = the rows on screen, {events} events, no repeat"
+
+    def t_lazy_scroll(self):
+        """`ctx.scroll_to!` of row 500, which is higher than the others: Start, Center, End and Nearest."""
+        self.d.launch(cold=True)
+
+        def go(*buttons):
+            for b in buttons:
+                self.d.tap(b, settle=0.7)
+            port, rows, _, _ = self.lazy_shown(" ".join(buttons))
+            if 500 not in rows:
+                raise Fail(f"{' '.join(buttons)}: row 500 is not on screen, {min(rows)} to {max(rows)} are")
+            return port, rows[500]
+
+        (top, bottom), row = go("First", "Start")
+        high = row[1] - row[0]
+        middle = (top + bottom - high) // 2
+        for buttons, want in (
+            (("Start",), top),
+            (("First", "Center"), middle),
+            (("Nearest",), middle),
+            (("First", "End"), bottom - high),
+            (("First", "Nearest"), bottom - high),
+            (("Nearest",), bottom - high),
+            (("Last", "Nearest"), top),
+            (("Last", "Center"), middle),
+            (("Last", "End"), bottom - high),
+        ):
+            _, got = go(*buttons)
+            if abs(got[0] - want) > 2 or abs(got[1] - want - high) > 2:
+                raise Fail(f"{' '.join(buttons)}: row 500 is at {got}, not {(want, want + high)}, in the list {(top, bottom)}")
+        # Cut by an edge: the smallest scroll shows all of it at that edge.
+        for button, move, want in (("Start", 100, top), ("End", -100, bottom - high)):
+            go(button)
+            self.d.sh(f"input swipe 250 {middle} 250 {middle - move} 1000")
+            time.sleep(0.7)
+            cut = self.lazy_view()[1].get(500, (0, 0))
+            if not 0 < cut[1] - cut[0] < high - 2:
+                raise Fail(f"row 500 is at {cut}: not cut by the edge")
+            _, got = go("Nearest")
+            if abs(got[0] - want) > 2 or abs(got[1] - want - high) > 2:
+                raise Fail(f"Nearest of a cut row: row 500 is at {got}, not {(want, want + high)}")
+        return f"row 500 ({high} px) at the top, middle and bottom of {bottom - top} px; Nearest from above, below, in view and cut"
+
+    def t_lazy_pin(self):
+        """The row that holds the focus stays mounted out of view, with the text that only its field has."""
+        self.d.launch(cold=True)
+
+        def note(place):
+            """The text of the field of a row on screen."""
+            _, rows, _, _ = self.lazy_shown(f"row {place}")
+            if place not in rows:
+                raise Fail(f"row {place} is not on screen, {min(rows)} to {max(rows)} are")
+            for n in self.d.nodes(cls="android.widget.EditText"):
+                if self.d.box(n)[1] == rows[place][0]:
+                    return n
+            raise Fail(f"no field in row {place}")
+
+        def away(what, place, text):
+            lz = self.d.state()
+            rec, kept = lz["lazy"][0], [int(x.split()[1]) for x in texts(lz["tree"]) if x.startswith("row ")]
+            if not rec[5] == place < rec[3] or place not in kept or place + 1 in kept:
+                raise Fail(f"{what}: the lazy record is {rec}, mounted rows {kept}")
+            if place in self.lazy_shown(what)[1]:
+                raise Fail(f"{what}: row {place} is still on screen")
+            self.d.tap("First", settle=0.7)
+            got = note(place).get("text")
+            if got != text:
+                raise Fail(f"{what}: the field of row {place} has {got!r} after the way back, not {text!r}")
+
+        def type_in(place, s):
+            x, y = self.d.center(note(place))
+            self.d.sh(f"input tap {x} {y}")
+            time.sleep(1)
+            self.d.text(s)
+            if self.d.ime_shown():
+                self.d.key("KEYCODE_BACK")
+                time.sleep(0.7)
+
+        type_in(3, "keep")
+        for _ in range(4):
+            self.lazy_drag(up=True)
+        away("after drags", 3, "keep")
+        self.d.tap("Last", settle=0.7)
+        away("after Last", 3, "keep")
+        # The focus did not move: the keys still go to the field.
+        self.d.text("er")
+        if note(3).get("text") != "keeper":
+            raise Fail(f"the field has {note(3).get('text')!r} after more keys, not 'keeper'")
+        type_in(5, "next")
+        self.d.tap("Last", settle=0.7)
+        away("focus in row 5", 5, "next")
+        return "the text of row 3, then of row 5, kept while the row was far out of view; only that row stayed mounted"
 
     # ------------------------------------------------------------ crash.apk
 

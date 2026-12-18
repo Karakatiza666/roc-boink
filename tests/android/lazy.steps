@@ -1,0 +1,17 @@
+# tests/android/lazy_tpl on the Android recording sink (zig build android-linux-test): `ctx.scroll_to!`
+# of row 500 of 1000 moves the rows mounted (the sink has no layout: a slice of `initial: 3` rows).
+# A device checks the rows on screen (tests/android/device.py: lazy-range, lazy-scroll, lazy-pin).
+start
+dump
+click button "Start"
+dump
+click button "Center"
+dump
+click button "End"
+dump
+# Row 500 is in the slice: nothing moves.
+click button "Nearest"
+dump
+click button "Last"
+click button "Nearest"
+dump

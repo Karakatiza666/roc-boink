@@ -1,0 +1,196 @@
+> start
+= TEMPLATE 2 PROTO 36 ATTRDEF 17 HANDLER 6 SLOT 1 CLONE 4 TEXT 8 ATTR 22 SUB 1 LAZY 2 | views 25 calls 64 blocks 4
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (text "0" " to " "0" " of " "0")
+    (text "0" " events, " "0" " repeats")
+    (row :spacing "4"
+      (button :variant "text" "Start")
+      (button :variant "text" "Center")
+      (button :variant "text" "End"))
+    (row :spacing "4"
+      (button :variant "text" "Nearest")
+      (button :variant "text" "First")
+      (button :variant "text" "Last"))
+    (list :width "fill" :height "fill"
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 0\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 1\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 2\n-\n-"))
+        (text-field :placeholder "note" :width "fill")))
+    (text "the end")))
+> click button "Start"
+= CLONE 3 TEXT 3 ATTR 9 REMOVE 2 LAZY 1 | views 12 calls 14 blocks 5
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (text "0" " to " "0" " of " "0")
+    (text "0" " events, " "0" " repeats")
+    (row :spacing "4"
+      (button :variant "text" "Start")
+      (button :variant "text" "Center")
+      (button :variant "text" "End"))
+    (row :spacing "4"
+      (button :variant "text" "Nearest")
+      (button :variant "text" "First")
+      (button :variant "text" "Last"))
+    (list :width "fill" :height "fill"
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 0\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 500\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 501\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 502\n-\n-"))
+        (text-field :placeholder "note" :width "fill")))
+    (text "the end")))
+> click button "Center"
+= CLONE 1 TEXT 1 ATTR 3 REMOVE 1 LAZY 1 | views 4 calls 6 blocks 5
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (text "0" " to " "0" " of " "0")
+    (text "0" " events, " "0" " repeats")
+    (row :spacing "4"
+      (button :variant "text" "Start")
+      (button :variant "text" "Center")
+      (button :variant "text" "End"))
+    (row :spacing "4"
+      (button :variant "text" "Nearest")
+      (button :variant "text" "First")
+      (button :variant "text" "Last"))
+    (list :width "fill" :height "fill"
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 0\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 499\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 500\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 501\n-\n-"))
+        (text-field :placeholder "note" :width "fill")))
+    (text "the end")))
+> click button "End"
+= CLONE 1 TEXT 1 ATTR 3 REMOVE 1 LAZY 1 | views 4 calls 6 blocks 5
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (text "0" " to " "0" " of " "0")
+    (text "0" " events, " "0" " repeats")
+    (row :spacing "4"
+      (button :variant "text" "Start")
+      (button :variant "text" "Center")
+      (button :variant "text" "End"))
+    (row :spacing "4"
+      (button :variant "text" "Nearest")
+      (button :variant "text" "First")
+      (button :variant "text" "Last"))
+    (list :width "fill" :height "fill"
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 0\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 498\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 499\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 500\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill")))
+    (text "the end")))
+> click button "Nearest"
+= | views 0 calls 0 blocks 5
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (text "0" " to " "0" " of " "0")
+    (text "0" " events, " "0" " repeats")
+    (row :spacing "4"
+      (button :variant "text" "Start")
+      (button :variant "text" "Center")
+      (button :variant "text" "End"))
+    (row :spacing "4"
+      (button :variant "text" "Nearest")
+      (button :variant "text" "First")
+      (button :variant "text" "Last"))
+    (list :width "fill" :height "fill"
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 0\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 498\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 499\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 500\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill")))
+    (text "the end")))
+> click button "Last"
+= CLONE 3 TEXT 3 ATTR 9 REMOVE 3 LAZY 1 | views 12 calls 14 blocks 5
+> click button "Nearest"
+= CLONE 3 TEXT 3 ATTR 9 REMOVE 3 LAZY 1 | views 12 calls 14 blocks 5
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (text "0" " to " "0" " of " "0")
+    (text "0" " events, " "0" " repeats")
+    (row :spacing "4"
+      (button :variant "text" "Start")
+      (button :variant "text" "Center")
+      (button :variant "text" "End"))
+    (row :spacing "4"
+      (button :variant "text" "Nearest")
+      (button :variant "text" "First")
+      (button :variant "text" "Last"))
+    (list :width "fill" :height "fill"
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 0\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 500\n-\n-\n-\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 501\n-\n-"))
+        (text-field :placeholder "note" :width "fill"))
+      (row :spacing "8"
+        (column
+          (text :height "fill" "row 502\n-\n-"))
+        (text-field :placeholder "note" :width "fill")))
+    (text "the end")))

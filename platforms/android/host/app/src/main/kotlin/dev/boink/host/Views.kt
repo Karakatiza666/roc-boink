@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 
 /** The screen: the default palette for the system mode, then the root's children. */
 @Composable
@@ -254,17 +255,24 @@ private fun LazyRows(host: Host, n: Node, mod: Modifier) {
     val request = lz.scroll
     LaunchedEffect(request) {
         if (request != null) {
-            val info = state.layoutInfo
-            val viewport = info.viewportSize.height
-            val item = with(density) { rowHeight.roundToPx() }
-            val shown = info.visibleItemsInfo.firstOrNull { x -> x.index == request.place }
-            when (request.align) {
-                "center" -> state.scrollToItem(request.place, -((viewport - item) / 2))
-                "end" -> state.scrollToItem(request.place, -(viewport - item))
-                "nearest" -> when {
-                    shown != null && shown.offset >= 0 && shown.offset + shown.size <= viewport -> {}
-                    request.place < state.firstVisibleItemIndex -> state.scrollToItem(request.place)
-                    else -> state.scrollToItem(request.place, -(viewport - item))
+            val viewport = state.layoutInfo.viewportSize.height
+            fun shown() = state.layoutInfo.visibleItemsInfo.firstOrNull { x -> x.index == request.place }
+            val now = shown()
+            val align = when {
+                request.align != "nearest" -> request.align
+                now != null && now.offset >= 0 && now.offset + now.size <= viewport -> "stay"
+                request.place <= state.firstVisibleItemIndex -> "start"
+                else -> "end"
+            }
+            suspend fun put(size: Int) = state.scrollToItem(request.place, if (align == "center") -((viewport - size) / 2) else -(viewport - size))
+            when (align) {
+                "stay" -> {}
+                "center", "end" -> {
+                    put(now?.size ?: with(density) { rowHeight.roundToPx() })
+                    // A placeholder has not the height of its row: when the rows are mounted, put the row again.
+                    snapshotFlow { state.layoutInfo.visibleItemsInfo.filter { x -> x.index <= request.place } }
+                        .first { v -> v.none { x -> x.key.toString().startsWith("place:") } }
+                    shown()?.let { x -> put(x.size) }
                 }
                 else -> state.scrollToItem(request.place)
             }

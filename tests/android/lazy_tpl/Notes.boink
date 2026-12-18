@@ -1,0 +1,48 @@
+<script lang="roc">
+import core.Ctx
+import core.Lazy
+
+# 1000 rows in a lazy list, for the device runner (tests/android/device.py: lazy-range, lazy-pin, lazy-scroll).
+# The note of a row is not in the model: only the host has it, so it is lost when its row is unmounted.
+Model : { rows : List(U64), shown : Lazy.Shown, events : U64, repeats : U64 }
+
+# The label is the highest part of a row, so its bounds are those of the row. Each 100th row is higher.
+# A `height={Fill}` in a list item has no limit to fill: it is `Wrap`.
+label : U64 -> Str
+label = |i| if i % 100 == 0 "row ${i.to_str()}\n-\n-\n-\n-\n-" else "row ${i.to_str()}\n-\n-"
+
+# A range event; one with the values of the event before it is a repeat.
+saw : Model, Lazy.Shown -> Model
+saw = |m, s| { ..m, shown: s, events: m.events + 1, repeats: if s == m.shown m.repeats + 1 else m.repeats }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: (0.U64..<1000).iter().collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, events: 0, repeats: 0 }
+</script>
+
+<column spacing={4} padding={All(8)} width={Fill}>
+	<text>{shown.start} to {shown.end} of {shown.len}</text>
+	<text>{events} events, {repeats} repeats</text>
+	<row spacing={4}>
+		<button variant={Text} onclick={|_, ctx| ctx.scroll_to!("list", Index(500), Start)}>Start</button>
+		<button variant={Text} onclick={|_, ctx| ctx.scroll_to!("list", Index(500), Center)}>Center</button>
+		<button variant={Text} onclick={|_, ctx| ctx.scroll_to!("list", Index(500), End)}>End</button>
+	</row>
+	<row spacing={4}>
+		<button variant={Text} onclick={|_, ctx| ctx.scroll_to!("list", Index(500), Nearest)}>Nearest</button>
+		<button variant={Text} onclick={|_, ctx| ctx.scroll_to!("list", Index(0), Start)}>First</button>
+		<button variant={Text} onclick={|_, ctx| ctx.scroll_to!("list", Index(999), End)}>Last</button>
+	</row>
+	<list width={Fill} height={Fill}>
+		{#each rows as r (r) lazy={{ initial: 3 }} onrange={|s| model = saw(model, s)}}
+			<row spacing={8}>
+				<column>
+					<text height={Fill}>{label(r)}</text>
+				</column>
+				<text-field placeholder="note" width={Fill} />
+			</row>
+		{/each}
+	</list>
+	<text>the end</text>
+</column>
