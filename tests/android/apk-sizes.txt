@@ -9,7 +9,8 @@
 #   so +5216 / +4976 B, apk +70512 B, release-apk +37744 B. The limits are the measured sizes.
 # BL1: 64-bit block handles: so-arm64-v8a +288 B, so-x86_64 +168 B, apk +168 B, release-apk +168 B
 # Notices: assets/licenses/ (bionic BSD-2-Clause, Apache-2.0) added: apk +5658 B, release-apk +5170 B.
-so-arm64-v8a 1004640
-so-x86_64 1135376
-apk 28842508
-release-apk 4232325
+# AD2: the F12 cookie jar and the public suffix list in libboink_app.so (so +85392 / +86720 B, apk +185024 B, release-apk +168640 B).
+so-arm64-v8a 1090032
+so-x86_64 1222096
+apk 29027532
+release-apk 4400965
