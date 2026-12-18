@@ -5,11 +5,15 @@
 ; the same again moves nothing (the row is in sight). A contact added at the top is a write above the
 ; first row in view: the table keeps that row where it is on the screen (the LAZY record's shift), so
 ; the first row in view is the 502nd of 10001 and not the 501st. The Linux test host has no anchoring:
-; its golden is scroll.linux.verdict, which ends at that step.
+; its golden is scroll.linux.verdict, which ends at that step. The first step waits for the status
+; text of the whole list: the host reports the rows in sight on the run loop pass after the first
+; layout, and the runner passes the run loop after each step, so the text with the first row in view
+; is there from step 2 on.
 (test "contacts: scroll_to! with an index, nearest, and scroll anchoring on an insert above"
   (setup
     (app "examples/macos/contacts_tpl/app.roc" macos))
   (steps
+    (expect-visible (text "10000 of 10000 contacts"))
     (expect-visible (text "From row 1 of 10000"))
     (only macos (click (role button :name "Row 501 at the top")))
     (only macos (expect-visible (text "From row 501 of 10000")))

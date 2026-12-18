@@ -1,14 +1,15 @@
 test "contacts: scroll_to! with an index, nearest, and scroll anchoring on an insert above"
-ok 1 expect-visible text "From row 1 of 10000"
-ok 2 click role button "Row 501 at the top"
-ok 3 expect-visible text "From row 501 of 10000"
-ok 4 click role button "Row 4 if out of sight"
-ok 5 expect-visible text "From row 4 of 10000"
-ok 6 click role button "Row 4 if out of sight"
-ok 7 expect-visible text "From row 4 of 10000"
-ok 8 click role button "Row 501 at the top"
-ok 9 expect-visible text "From row 501 of 10000"
-ok 10 click role button "Add a contact at the top"
-fail 11 expect-visible text "From row 502 of 10001"
-skip 12 expect-law
-failed at step 11 of 12
+ok 1 expect-visible text "10000 of 10000 contacts"
+ok 2 expect-visible text "From row 1 of 10000"
+ok 3 click role button "Row 501 at the top"
+ok 4 expect-visible text "From row 501 of 10000"
+ok 5 click role button "Row 4 if out of sight"
+ok 6 expect-visible text "From row 4 of 10000"
+ok 7 click role button "Row 4 if out of sight"
+ok 8 expect-visible text "From row 4 of 10000"
+ok 9 click role button "Row 501 at the top"
+ok 10 expect-visible text "From row 501 of 10000"
+ok 11 click role button "Add a contact at the top"
+fail 12 expect-visible text "From row 502 of 10001"
+skip 13 expect-law
+failed at step 12 of 13
