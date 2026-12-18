@@ -8,9 +8,10 @@
     // Target selection: an app whose platform file is in this directory (step T12). No
     // release yet.
     .platforms = .{"platforms/macos"},
-    // No `include` of core: its `<boink:port>`, `<boink:every>` and `<boink:effect>` are copied
-    // into `subs` below (RT6: the macOS host runs the router's port `boink.nav`). Keep the
-    // entries equal to packages/core/boink.zon.
+    // No `include` of core: its `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:title>`,
+    // `<boink:persist>` and `<boink:query>` are copied into `subs` below (RT6: the macOS host runs
+    // the router's port `boink.nav`). Keep the entries equal to packages/core/boink.zon: a test in
+    // zig/boink/src/schema.zig compares them. `<boink:leave>` is refused (`refused_subs`).
     // The animation engine (docs/TEMPLATE_TARGETS.md T18b, docs/ANIMATION_ENGINES.md 6.4): the
     // module of `transition:`, `in:`, `out:` and `animate:`, `packages/macos/MacAnim.roc`. The
     // macOS host plays its spec with Core Animation (T18c).
@@ -483,6 +484,9 @@
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
+        // ST8 and F11: the stored model value and the query cache node (`View.persist`, `View.query`).
+        .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
+        .{ .kind = "query", .order = 11, .query = true, .doc = "keep a value loaded in a Query cache: key={Str}, bind:value={path of a Query}, max_age={ms}, load={|key, io| ...}; loads when the key is due" },
         .{
             .kind = "media",
             .order = 6,

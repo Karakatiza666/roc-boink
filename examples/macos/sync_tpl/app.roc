@@ -6,17 +6,17 @@ app [Model, main] {
 import core.App
 import core.Codec
 import core.Ctx
-import core.Http
 import core.Io
 import core.Lens
-import core.Query
 import core.Stored
 import core.Template
 import core.View
+import Sync
 
 # The platform features of 0.0.5 on the macOS platform, one app for the specs and the release checks.
-# It is a core-vocabulary app (`View.persist` and `View.query`: a template has no `<boink:persist>` or
-# `<boink:query>` on macOS), lowered at run time like the hidden-item apps of tests/spec.
+# It is a core-vocabulary app lowered at run time like the hidden-item apps of tests/spec, with one template,
+# Sync.boink: the persist node of the key "a" and the two query nodes of the page Home are `<boink:persist>`
+# and `<boink:query>` there; the rest is `View.persist` and `View.query` in plain Roc.
 # - `View.persist` (ST9): the keys "a" and "b" of the app's local store, the UserDefaults dictionary
 #   `boink.storage`. Another process's write of the suite reaches the node of its key.
 # - `io.exclusive!` (ST10): "Section" takes the lock "l" and takes it again inside and after its hold;
@@ -28,29 +28,18 @@ import core.View
 # - `View.query` (F11): the page Home has two nodes of the key u/ID: one request for both. The load
 #   belongs to the root, so it lands after the page went. The answers come from the spec's stubs. The
 #   Debounce buttons change the key after a pause of 300 ms, as a search box does.
-Err : [Canceled, Failed(Str)]
-
-Model : { a : Str, b : Str, problem : Str, log : List(Str), home : Bool, id : Str, users : Query(Str, Err), inner : Bool, taps : U64 }
+Model : Sync.Model
 
 main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { a: "", b: "", problem: "", log: [], home: Bool.False, id: "1", users: Query.empty(10), inner: Bool.True, taps: 0 }
-
-a_key : Stored(Str)
-a_key = Stored.local("a", Codec.text)
+init! = |args, ctx| Sync.init!(args, ctx)
 
 b_key : Stored(Str)
 b_key = Stored.local("b", Codec.text)
 
-a_lens : Lens(Model, Str)
-a_lens = Lens.new(|m| m.a, |m, f| { ..m, a: f(m.a) })
-
 b_lens : Lens(Model, Str)
 b_lens = Lens.new(|m| m.b, |m, f| { ..m, b: f(m.b) })
-
-users_lens : Lens(Model, Query(Str, Err))
-users_lens = Lens.new(|m| m.users, |m, f| { ..m, users: f(m.users) })
 
 problem : Stored.Problem, Model -> Model
 problem = |p, m| { ..m, problem: Stored.describe(p) }
@@ -105,16 +94,6 @@ wait_for! = |io|
 		},
 	)
 
-load_user! : Str, Io(Model) => Try(Str, Err)
-load_user! = |k, io|
-	Http.get("/${k}").send!(io, Http.as_text).map_err(
-		|e|
-			match e {
-				Canceled => Canceled
-				HttpErr(p) => Failed(Http.message(HttpErr(p)))
-			},
-	)
-
 key_of : Model -> Str
 key_of = |m| "u/${m.id}"
 
@@ -143,20 +122,16 @@ act = |name, f!| press_with(name, |m, ctx| {
 	m
 })
 
-node : View(Model)
-node = View.query(key_of, users_lens, 60_000, load_user!)
-
 view : View(Model)
 view =
 	View.el(
 		"vstack",
 		[],
 		[
-			View.persist(a_key, a_lens, problem),
+			Sync.view,
 			# A block that is removed and mounted again (a new generation of its handle): its button and its
 			# `storage` subscription (the key "b") still work.
 			View.show(|m| m.inner, View.el("vstack", [], [View.persist(b_key, b_lens, problem), press("Inner", |m| { ..m, taps: m.taps + 1 })])),
-			View.show(|m| m.home, View.el("vstack", [], [node, node])),
 			text_line("a", |m| m.a),
 			text_line("b", |m| m.b),
 			text_line("problem", |m| m.problem),

@@ -1756,6 +1756,20 @@ test "schema: macos (T11) is closed and lowers its ops; typed entries by tag; li
     try std.testing.expect(s.isEvent("shader"));
 }
 
+test "schema: macos copies each core sub equal to core's, or refuses it" {
+    // The macOS schema has no `include` of core: a change of a core entry must reach the copy.
+    for (core.subs) |c| {
+        if (macos.sub(c.word())) |m| {
+            try std.testing.expectEqualDeep(c, m.*);
+        } else {
+            var refused = false;
+            for (macos.refused_subs) |r| refused = refused or eql(r.kind, c.kind);
+            try std.testing.expect(refused);
+        }
+    }
+    try std.testing.expect(macos.sub("persist") != null and macos.sub("query") != null);
+}
+
 test "schema: android and ios (A2) are mobile less the other host's extension" {
     // Selection: the platform directory and `--target`; the base is no target.
     try std.testing.expect(forPlatform("../../../platforms/android/main.roc") == &android);
