@@ -268,8 +268,8 @@ The shared scripts were written with M1 as drafts and are in `tests/parity/media
 | the same id removed and added twice in one update (`web: resub`): one turn | `media_renew` | ok |
 | law check | all 4 | ok |
 
-On the web, an id never comes back: a block handle has a generation (`hostlib/engine/engine.zig:459`,
-`:500-520`). So `#renew` does not reach the `subs.get(id) === stop` check; the web-only step
+On the web, an id never comes back: a block handle has a generation (`unpack` in `hostlib/engine/engine.zig` drops a handle whose
+generation is old). So `#renew` does not reach the `subs.get(id) === stop` check; the web-only step
 `resub` does. It gives the runtime an op list of its own (UNSUB, SUB, UNSUB, SUB of the colour
 scheme subscription's id) through a copy of the wasm exports. The check stays for the desktop,
 where M2 decides how a sub is keyed.

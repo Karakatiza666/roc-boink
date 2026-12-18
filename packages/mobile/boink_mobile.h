@@ -15,9 +15,6 @@
  * Constants: BOINK_MOBILE_<GROUP>_<NAME> is one word of a group. The test
  * tests/mobile/header_test.zig reads this file with translate-c and compares each group
  * with the same group of tests/mobile/wire-v1.json.
- *
- * BL1 changed the record in place, with no version change (no old host or corpus is kept):
- * a block handle is 64 bits, in the record field `block`; before, it was a 32-bit word.
  */
 #ifndef BOINK_MOBILE_H
 #define BOINK_MOBILE_H
@@ -34,9 +31,9 @@
  * block at byte 40. Node handle 0 is the root; BOINK_NONE is no handle. A block handle is
  * 64 bits: the slot index in the low 32 bits, the slot's generation (21 bits) above it.
  * Keep it whole (Kotlin Long, Swift UInt64): the low word alone is a stale handle. CLONE,
- * SUB, UNSUB, LEAVE, REVIVE and LAZY have their block in `block`; the word that had it
- * before BL1 is 0. A string is a UTF-8 byte range of the arena, not NUL-terminated, and the empty
- * string is offset 0, length 0. Unused fields are 0.
+ * SUB, UNSUB, LEAVE, REVIVE and LAZY have their block in `block`. A string is a UTF-8 byte
+ * range of the arena, not NUL-terminated, and the empty string is offset 0, length 0. Unused
+ * fields are 0.
  */
 #define BOINK_MOBILE_RECORD_SIZE 48u
 #define BOINK_MOBILE_RECORD_ALIGN 8u

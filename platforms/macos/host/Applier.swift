@@ -29,7 +29,7 @@ import BoinkEngine
 /// No handle, no index (`BOINK_NONE`).
 let noHandle = UInt32.max
 /// No block: `BOINK_NONE` as a 64-bit block handle (index `BOINK_NONE`, generation 0). A block
-/// handle is 64 bits (boink_engine.h, BL1): keep it whole, the low word alone is a stale handle.
+/// handle is 64 bits (boink_engine.h): keep it whole, the low word alone is a stale handle.
 let noBlock = UInt64(UInt32.max)
 
 /// A subscription source: the block and the index of its SUB record.

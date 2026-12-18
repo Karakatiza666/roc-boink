@@ -1410,7 +1410,7 @@ test "boink_engine.h: the animation record codes equal ops.zig's, and boink_engi
 }
 
 // ---------------------------------------------------------------------------
-// H7 (BL1): a block handle with a high word (generation) over 0 in the records and the entries
+// H7: a block handle with a high word (generation) over 0 in the records and the entries
 // ---------------------------------------------------------------------------
 
 test "H7: the records and the entries carry the 64-bit block handle; the low word alone is a stale handle" {
@@ -1428,7 +1428,7 @@ test "H7: the records and the entries carry the 64-bit block handle; the low wor
     try tt.expect(left(T, first));
     const i = T.A.E.indexOf(first);
 
-    // A generation past the old 12 and 20 bits: the next mount of the slot has it in the high word.
+    // A generation above 2^20: the next mount of the slot has it in the high word.
     const gen: u32 = (1 << 20) + 5;
     T.A.E.blk(i).gen = gen;
     try T.fire(btn, "click", "");

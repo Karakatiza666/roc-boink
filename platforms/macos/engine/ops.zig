@@ -12,7 +12,7 @@
 //! A block handle (the engine's `Handle`: the block index in the low 32 bits, its generation
 //! in the next 21) is the u64 field `block` of the records that name a block: CLONE, SUB,
 //! UNSUB, LEAVE, REVIVE and LAZY. Every other record has `block` 0. The entries that take a
-//! block handle take it as a u64 (BL1).
+//! block handle take it as a u64.
 //!
 //!   TEMPLATE a=template, b=n protos, c=n handlers, d=n slots. Then, in this order:
 //!            b PROTO records (each one followed by its c ATTRDEF records), c HANDLER

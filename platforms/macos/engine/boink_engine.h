@@ -31,7 +31,7 @@ extern "C" {
  * One record. 48 bytes, align 8. s1 and s2 are byte ranges (offset, length) in the
  * arena of the same batch (boink_engine_arena); UTF-8, not NUL-terminated.
  *
- * Block handles are 64 bits (BL1): the slot index in the low 32 bits, the
+ * Block handles are 64 bits: the slot index in the low 32 bits, the
  * slot's generation (21 bits) above it. A record that names a block (CLONE, SUB, UNSUB,
  * LEAVE, REVIVE, LAZY) has it in `block`; every other record has block = 0. Pass the
  * handle back as it is: never cut it to 32 bits.
