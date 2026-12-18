@@ -68,15 +68,15 @@
   ATTR #10 class="todo"
   ATTR #10 data-id="i2"
   TEXT #12 "bread"
-  ON #11 change block=1048578 handler=0
-  ON #13 click block=1048578 handler=1
+  ON #11 change block=4294967298 handler=0
+  ON #13 click block=4294967298 handler=1
   CLONE t2 base=#18 before=#8
   ATTR #18 class="done"
   ATTR #18 data-id="i0"
   BOOL #19 checked=true
   TEXT #20 "milk"
-  ON #19 change block=1048580 handler=0
-  ON #21 click block=1048580 handler=1
+  ON #19 change block=4294967300 handler=0
+  ON #21 click block=4294967300 handler=1
 > expect count li 2
 > expect attr li[data-id=i0] class "done"
 > click 'li[data-id=i0] .remove'

@@ -42,12 +42,12 @@ pub fn win(k: usize) -> Option<&'static mut BlitzView> {
 }
 
 /// The window a block is shown in (its first node's), the main one when it has none.
-pub fn block_window(b: &Blitz, block: u32) -> usize {
+pub fn block_window(b: &Blitz, block: u64) -> usize {
     engine::first_node(block).and_then(|h| b.node_of(h)).map_or(0, |(k, _)| k)
 }
 
 /// The live subscriptions of blocks shown in window `k` (all of them with one window).
-fn subs_of(k: usize) -> Option<HashMap<(u32, u32), (String, String)>> {
+fn subs_of(k: usize) -> Option<HashMap<(u64, u32), (String, String)>> {
     let v = view::v();
     let b = v.blitz.as_ref()?;
     if b.open().len() <= 1 {
@@ -970,7 +970,7 @@ pub fn media_fires() -> Vec<(usize, Pending)> {
     view::flush();
     let v = view::v();
     let Some(b) = v.blitz.as_ref() else { return Vec::new() };
-    let mut due: Vec<(u64, usize, (u32, u32), String)> = Vec::new();
+    let mut due: Vec<(u64, usize, (u64, u32), String)> = Vec::new();
     for (&(blk, i), m) in v.media.iter_mut() {
         let k = block_window(b, blk);
         let Some(doc) = b.wins.get(k).and_then(|w| w.as_ref()) else { continue };
@@ -1063,7 +1063,7 @@ fn epoch_ms() -> u64 {
 /// The `every` subscriptions that are due now (each gets the time in ms since the epoch).
 pub fn due_timers(now: Instant) -> Vec<Pending> {
     let v = view::v();
-    let mut due: Vec<(u32, u32)> = Vec::new();
+    let mut due: Vec<(u64, u32)> = Vec::new();
     for (&k, t) in v.every.iter_mut() {
         if t.1 <= now {
             due.push(k);

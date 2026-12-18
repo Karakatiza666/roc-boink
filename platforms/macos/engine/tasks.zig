@@ -76,6 +76,8 @@ const Bytes = abi.RocListWith(u8, false);
 const EnvList = abi.RocListWith(u64, false);
 pub const Answer = abi.__AnonStruct_9106d6e78a7e5106;
 const NONE = adapter.NONE;
+const Handle = adapter.Handle;
+const NO_HANDLE = adapter.NO_HANDLE;
 const ALL = std.math.maxInt(u64);
 const ns_per_ms = std.time.ns_per_ms;
 const gpa = engine.heap;
@@ -112,9 +114,9 @@ const Info = struct {
     serial: u32,
     id: TaskId = 0,
     /// The block that owns it (a freed block cancels it).
-    owner: u32,
+    owner: Handle,
     /// The owner's anchor: the key table.
-    anchor: u32,
+    anchor: Handle,
     key: ?[]u8 = null,
     canceled: bool = false,
     /// The write set its writes keep (`A.actWrites` at its start, or its parent's).
@@ -126,7 +128,7 @@ var ON = false;
 var T0: i64 = 0;
 var live: std.ArrayList(*Info) = .empty;
 var serial: u32 = 0;
-const KeyEntry = struct { anchor: u32, key: []u8, id: TaskId };
+const KeyEntry = struct { anchor: Handle, key: []u8, id: TaskId };
 var keys: std.ArrayList(KeyEntry) = .empty;
 /// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
 var root_next = false;
@@ -284,7 +286,7 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     workers.askerGone(t.id);
 }
 
-fn findKey(anchor: u32, key: []const u8) ?usize {
+fn findKey(anchor: Handle, key: []const u8) ?usize {
     for (keys.items, 0..) |k, n| {
         if (k.anchor == anchor and std.mem.eql(u8, k.key, key)) return n;
     }
@@ -292,7 +294,7 @@ fn findKey(anchor: u32, key: []const u8) ?usize {
 }
 
 /// Cancel the task under `key` in `anchor`'s table (not `except`) and drop the entry.
-fn cancelKey(anchor: u32, key: []const u8, except: ?*Info) void {
+fn cancelKey(anchor: Handle, key: []const u8, except: ?*Info) void {
     const n = findKey(anchor, key) orelse return;
     const id = keys.items[n].id;
     if (except) |e| if (e.id == id) return;
@@ -309,7 +311,7 @@ fn enterKey(i: *Info, key: []const u8) void {
 }
 
 /// A block goes: its tasks are canceled, its key table dropped.
-fn onFree(bh: u32) void {
+fn onFree(bh: Handle) void {
     for (live.items) |i| if (i.owner == bh) cancelTask(i, "block gone");
     var n: usize = 0;
     while (n < keys.items.len) {
@@ -361,13 +363,13 @@ fn onEnd(t: *S.Task) void {
 // ---------------------------------------------------------------- the hosted functions
 
 /// `Host.start!`. Takes the box.
-pub fn start(block: u32, key: []const u8, box: Callable) void {
+pub fn start(block: Handle, key: []const u8, box: Callable) void {
     // `Ctx.root` (kind 65 just before): the root block owns it and keeps its key.
     const root = root_next;
     root_next = false;
-    var owner: u32 = 0;
+    var owner: Handle = 0;
     var writes: u64 = A.actWrites();
-    if (A.ACT_BLOCK != NONE) {
+    if (A.ACT_BLOCK != NO_HANDLE) {
         owner = A.ACT_BLOCK;
     } else if (current()) |cur| {
         if (cur.canceled) {
@@ -396,7 +398,7 @@ pub fn start(block: u32, key: []const u8, box: Callable) void {
 }
 
 /// `Host.cancel_key!`: the key table of the block's anchor (or the running task's).
-pub fn cancelKeyOf(block: u32, key: []const u8) void {
+pub fn cancelKeyOf(block: Handle, key: []const u8) void {
     const anchor = if (current()) |i| i.anchor else A.taskAnchor(block) orelse return;
     cancelKey(anchor, key, null);
 }
@@ -410,7 +412,7 @@ fn runDefer(t: *S.Task, d: S.Defer) void {
     } else note("t{d} defer dropped (block gone)", .{t.label});
 }
 
-const Commit = struct { block: u32, out: abi.RocBox, info: *Info, writes: u64 };
+const Commit = struct { block: Handle, out: abi.RocBox, info: *Info, writes: u64 };
 fn doCommit(ctx: *anyopaque) void {
     const c: *Commit = @ptrCast(@alignCast(ctx));
     if (A.taskWriteCommit(c.block, c.out, c.writes)) {
@@ -419,7 +421,7 @@ fn doCommit(ctx: *anyopaque) void {
     } else note("t{d} write dropped (block gone)", .{c.info.serial});
 }
 
-const MainWrite = struct { block: u32, box: Callable, writes: u64 };
+const MainWrite = struct { block: Handle, box: Callable, writes: u64 };
 fn doWrite(ctx: *anyopaque) void {
     const c: *MainWrite = @ptrCast(@alignCast(ctx));
     if (A.taskWrite(c.block, c.box, c.writes)) afterWrite();
@@ -433,7 +435,7 @@ fn afterWrite() void {
 }
 
 /// `Host.write!`. Takes the box.
-pub fn write(block: u32, tagged: u32, box: Callable) void {
+pub fn write(block: Handle, tagged: u32, box: Callable) void {
     partGone(block);
     const cur = current();
     const wmode = tagged & 0xff;
@@ -467,7 +469,7 @@ pub fn write(block: u32, tagged: u32, box: Callable) void {
 /// Takes the box of the settled part's table. A canceled task settles nothing: its table is
 /// dropped (R6). Else, on the main stack, the engine swaps the part in for the pending part
 /// of `block`; a block that is no longer the pending part drops the table.
-pub fn settle(block: u32, table: *abi.Template) void {
+pub fn settle(block: Handle, table: *abi.Template) void {
     const t = table.*;
     if (!abi.isUniqueBox(table)) t.incref(1);
     abi.decrefBoxWith(table, @alignOf(abi.Template), true, null, &engine.HOST);
@@ -480,7 +482,7 @@ pub fn settle(block: u32, table: *abi.Template) void {
     if (sched.current != null) sched.callOnMain(&doSettle, &c) else doSettle(&c);
 }
 
-const Settle = struct { block: u32, table: abi.Template, info: ?*Info };
+const Settle = struct { block: Handle, table: abi.Template, info: ?*Info };
 fn doSettle(ctx: *anyopaque) void {
     const c: *Settle = @ptrCast(@alignCast(ctx));
     const who = if (c.info) |i| i.serial else 0;
@@ -492,19 +494,19 @@ fn doSettle(ctx: *anyopaque) void {
 /// F4: a task of `Ctx.root` (owned by the root block) that reads or writes its part after
 /// the part went is canceled at that touch: the write is dropped, its next wait gives
 /// `Canceled` (as on the web and the other desktop hosts).
-fn partGone(block: u32) void {
+fn partGone(block: Handle) void {
     const i = current() orelse return;
     if (!i.canceled and i.owner == 0 and !A.live(block)) cancelTask(i, "part gone");
 }
 
 /// `Host.model!`: the model now, one reference for Roc.
-pub fn model(block: u32) abi.RocBox {
+pub fn model(block: Handle) abi.RocBox {
     partGone(block);
     return A.modelRef();
 }
 
 /// `Host.env!`: the block's env now (empty when it went).
-pub fn env(block: u32) EnvList {
+pub fn env(block: Handle) EnvList {
     partGone(block);
     var e: std.ArrayList(u64) = .empty;
     defer e.deinit(gpa);

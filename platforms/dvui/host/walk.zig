@@ -80,7 +80,7 @@ const Allocator = std.mem.Allocator;
 /// A widget result, run after the walk.
 pub const Record = struct {
     node: u32,
-    block: u32,
+    block: u64,
     handler: u32,
     event: []const u8,
     /// Frame arena.
@@ -311,10 +311,10 @@ fn oom() noreturn {
 /// `[start, end)`, `view` the place of the first row in view. A pin: the row of block `row`
 /// (NONE: no row) holds the focus. A fire: the range handler `index` of block `block` hears `data`.
 /// A find: the place of `key` in the slot, for the goal of a `scroll_to!` on list node `list`.
-pub const LazyMove = struct { block: u32, slot: u32, start: u32, end: u32, view: u32 };
-pub const LazyPin = struct { block: u32, slot: u32, row: u32 };
-pub const LazyFire = struct { block: u32, index: u32, data: []u8 };
-pub const LazyFind = struct { list: u32, block: u32, slot: u32, key: []u8, how: u2 };
+pub const LazyMove = struct { block: u64, slot: u32, start: u32, end: u32, view: u32 };
+pub const LazyPin = struct { block: u64, slot: u32, row: u64 };
+pub const LazyFire = struct { block: u64, index: u32, data: []u8 };
+pub const LazyFind = struct { list: u32, block: u64, slot: u32, key: []u8, how: u2 };
 
 pub const Walker = struct {
     gpa: std.mem.Allocator,

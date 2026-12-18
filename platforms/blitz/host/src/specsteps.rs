@@ -163,7 +163,7 @@ struct Spec {
     /// clock, as the harness's `wait`.
     vnow: u64,
     /// The next virtual tick of each `every` subscription (block, index) seen.
-    every_next: HashMap<(u32, u32), u64>,
+    every_next: HashMap<(u64, u32), u64>,
     /// RT11: the outcome of the last `close-window`: `close` (a leave guard held it) or `none`.
     close_held: &'static str,
 }
@@ -406,7 +406,7 @@ impl Spec {
         let target = self.vnow + ms;
         for _ in 0..100_000 {
             view::flush();
-            let live: Vec<((u32, u32), u64)> = view::v().every.iter().map(|(&k, t)| (k, (t.0.as_millis() as u64).max(1))).collect();
+            let live: Vec<((u64, u32), u64)> = view::v().every.iter().map(|(&k, t)| (k, (t.0.as_millis() as u64).max(1))).collect();
             self.every_next.retain(|k, _| live.iter().any(|(l, _)| l == k));
             for &(k, p) in &live {
                 let now = self.vnow;

@@ -48,7 +48,7 @@ comptime {
     if (@FieldType(Op, "code") != u8 or @FieldType(Op, "n") != u32) @compileError("op code or n");
     const CallArg = Real.CallArg;
     if (@FieldType(CallArg, "model") != abi.RocBox or @FieldType(CallArg, "env") != Real.EnvList or
-        @FieldType(CallArg, "ev") != abi.RocStr or @FieldType(CallArg, "block") != u32) @compileError("Template.Call layout");
+        @FieldType(CallArg, "ev") != abi.RocStr or @FieldType(CallArg, "block") != u64) @compileError("Template.Call layout");
     const RA = Real.ReplyArg;
     if (@FieldType(RA, "model") != abi.RocBox or @FieldType(RA, "env") != Real.EnvList or @FieldType(RA, "time") != i64 or
         @FieldType(RA, "status") != u16 or @FieldType(RA, "value") != abi.RocStr) @compileError("reply argument layout (Host.roc)");
@@ -56,7 +56,7 @@ comptime {
     if (@FieldType(Real.WriteArg, "env") != Real.EnvList or @FieldType(Real.WriteArg, "model") != abi.RocBox) @compileError("Host.write! argument layout");
     if (@typeInfo(@TypeOf(abi.roc_call)).@"fn".return_type.? != tasks.Answer) @compileError("Host.call! answer");
     if (@typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].? != *abi.Template) @compileError("Host.settle! table");
-    if (@sizeOf(ops.Op) != 36) @compileError("boink_op layout (boink_engine.h)");
+    if (@sizeOf(ops.Op) != 48 or @offsetOf(ops.Op, "block") != 40) @compileError("boink_op layout (boink_engine.h)");
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +213,7 @@ const Real = struct {
     pub const EnvList = abi.RocListWith(u64, false);
     pub const KeyList = abi.RocList(abi.RocStr);
     pub const BoolList = abi.RocListWith(bool, false);
-    pub const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+    pub const CallArg = abi.__AnonStruct_67bc5834d04a4014;
     pub const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
     pub const RocTemplate = abi.Template;
     pub const Op = abi.TemplateOps;
@@ -290,7 +290,7 @@ pub const A = adapter.Adapter(Real);
 // The hosted functions (platforms/macos/Host.roc). Roc gives each argument owned.
 // ---------------------------------------------------------------------------
 
-export fn roc_timer(block: u32, key: abi.RocStr, ms: u64, f: abi.RocErasedCallable) callconv(.c) void {
+export fn roc_timer(block: u64, key: abi.RocStr, ms: u64, f: abi.RocErasedCallable) callconv(.c) void {
     A.hostTimer(block, bytesOf(&key), ms, f);
     key.decref(&HOST);
 }
@@ -298,7 +298,7 @@ export fn roc_cancel(key: abi.RocStr) callconv(.c) void {
     A.hostCancel(bytesOf(&key));
     key.decref(&HOST);
 }
-export fn roc_fail(block: u32, f: abi.RocErasedCallable) callconv(.c) void {
+export fn roc_fail(block: u64, f: abi.RocErasedCallable) callconv(.c) void {
     A.hostFail(block, f);
 }
 export fn roc_log(s: abi.RocStr) callconv(.c) void {
@@ -323,28 +323,28 @@ export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(
     defer text.decref(&HOST);
     return tasks.call(kind, num, bytesOf(&text), body.items());
 }
-export fn roc_write(block: u32, mode: u32, f: abi.RocErasedCallable) callconv(.c) void {
+export fn roc_write(block: u64, mode: u32, f: abi.RocErasedCallable) callconv(.c) void {
     tasks.enter();
     defer tasks.leave();
     tasks.write(block, mode, f);
 }
-export fn roc_model(block: u32) callconv(.c) abi.RocBox {
+export fn roc_model(block: u64) callconv(.c) abi.RocBox {
     tasks.enter();
     defer tasks.leave();
     return tasks.model(block);
 }
-export fn roc_env(block: u32) callconv(.c) abi.RocListWith(u64, false) {
+export fn roc_env(block: u64) callconv(.c) abi.RocListWith(u64, false) {
     tasks.enter();
     defer tasks.leave();
     return tasks.env(block);
 }
-export fn roc_start(block: u32, key: abi.RocStr, f: abi.RocErasedCallable) callconv(.c) void {
+export fn roc_start(block: u64, key: abi.RocStr, f: abi.RocErasedCallable) callconv(.c) void {
     tasks.enter();
     defer tasks.leave();
     defer key.decref(&HOST);
     tasks.start(block, bytesOf(&key), f);
 }
-export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
+export fn roc_cancel_key(block: u64, key: abi.RocStr) callconv(.c) void {
     tasks.enter();
     defer tasks.leave();
     defer key.decref(&HOST);
@@ -352,7 +352,7 @@ export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
 }
 /// `Host.settle!` (step M10): the end of an await's task, with the box of its settled
 /// part's table (owned).
-export fn roc_settle(block: u32, table: *abi.Template) callconv(.c) void {
+export fn roc_settle(block: u64, table: *abi.Template) callconv(.c) void {
     tasks.enter();
     defer tasks.leave();
     tasks.settle(block, table);
@@ -387,10 +387,10 @@ export fn boink_engine_start(flags_ptr: ?[*]const u8, flags_len: usize, flags: u
     tasks.init();
     A.start(bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
 }
-export fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
+export fn boink_engine_dispatch(block: u64, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
     return @intFromBool(A.dispatch(block, handler, bytes(data, len)));
 }
-export fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
+export fn boink_engine_fire(block: u64, sub: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
     return @intFromBool(A.fire(block, sub, bytes(data, len)));
 }
 /// The router's host (RT6, `nav.zig`): the host's own Back and Forward (`n` entries along the
@@ -423,19 +423,19 @@ export fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize
 export fn boink_engine_timer(id: u32, time_ms: i64) callconv(.c) u32 {
     return @intFromBool(A.timer(id, time_ms));
 }
-export fn boink_engine_left(block: u32) callconv(.c) u32 {
+export fn boink_engine_left(block: u64) callconv(.c) u32 {
     return @intFromBool(A.left(block));
 }
-export fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) callconv(.c) void {
+export fn boink_engine_lazy_range(block: u64, slot: u32, start: u32, end: u32, view: u32) callconv(.c) void {
     A.lazyRange(block, slot, start, end, view);
 }
-export fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) callconv(.c) void {
+export fn boink_engine_lazy_pin(block: u64, slot: u32, row: u64) callconv(.c) void {
     A.lazyPin(block, slot, row);
 }
-export fn boink_engine_lazy_find(block: u32, slot: u32, key: [*]const u8, len: usize) callconv(.c) u32 {
+export fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) callconv(.c) u32 {
     return A.lazyFind(block, slot, key[0..len]);
 }
-export fn boink_engine_live(block: u32) callconv(.c) u32 {
+export fn boink_engine_live(block: u64) callconv(.c) u32 {
     return @intFromBool(A.live(block));
 }
 export fn boink_engine_live_blocks() callconv(.c) u32 {

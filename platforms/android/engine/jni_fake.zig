@@ -9,7 +9,7 @@ const c = @import("jni_c");
 var corpus: []u8 = &.{};
 var at: usize = 12;
 var turns_left: u32 = 0;
-var rec: [16384]u8 align(4) = undefined;
+var rec: [16384]u8 align(8) = undefined;
 var arena: [16384]u8 = undefined;
 var n_rec: usize = 0;
 var n_arena: usize = 0;
@@ -38,7 +38,7 @@ fn entry(what: []const u8) u32 {
     const count = u32At(at);
     const alen = u32At(at + 4);
     at += 8;
-    n_rec = count * 36;
+    n_rec = count * @sizeOf(c.boink_op);
     @memcpy(rec[0..n_rec], corpus[at .. at + n_rec]);
     at += n_rec;
     n_arena = alen;
@@ -55,12 +55,12 @@ export fn boink_engine_start(flags: [*c]const u8, len: usize, _: u32) void {
     _ = entry("start");
 }
 
-export fn boink_engine_dispatch(block: u32, handler: u32, data: [*c]const u8, len: usize) u32 {
+export fn boink_engine_dispatch(block: u64, handler: u32, data: [*c]const u8, len: usize) u32 {
     var buf: [256]u8 = undefined;
     return entry(std.fmt.bufPrint(&buf, "dispatch {d} {d} {s}", .{ block, handler, data[0..len] }) catch unreachable);
 }
 
-export fn boink_engine_fire(block: u32, sub: u32, _: [*c]const u8, _: usize) u32 {
+export fn boink_engine_fire(block: u64, sub: u32, _: [*c]const u8, _: usize) u32 {
     var buf: [64]u8 = undefined;
     return entry(std.fmt.bufPrint(&buf, "fire {d} {d}", .{ block, sub }) catch unreachable);
 }
@@ -70,7 +70,7 @@ export fn boink_engine_timer(id: u32, now: i64) u32 {
     return entry(std.fmt.bufPrint(&buf, "timer {d} {d}", .{ id, now }) catch unreachable);
 }
 
-export fn boink_engine_left(block: u32) u32 {
+export fn boink_engine_left(block: u64) u32 {
     var buf: [64]u8 = undefined;
     return entry(std.fmt.bufPrint(&buf, "left {d}", .{block}) catch unreachable);
 }
@@ -86,11 +86,11 @@ export fn boink_engine_save_done(id: u32, status: u16, _: [*c]const u8, _: usize
 }
 
 // A lazy each (WN8): the fake serves no corpus turn for these; the bridge test only checks that they are linked.
-export fn boink_engine_lazy_range(_: u32, _: u32, _: u32, _: u32, _: u32) void {}
+export fn boink_engine_lazy_range(_: u64, _: u32, _: u32, _: u32, _: u32) void {}
 
-export fn boink_engine_lazy_pin(_: u32, _: u32, _: u32) void {}
+export fn boink_engine_lazy_pin(_: u64, _: u32, _: u64) void {}
 
-export fn boink_engine_lazy_find(_: u32, _: u32, _: [*c]const u8, _: usize) u32 {
+export fn boink_engine_lazy_find(_: u64, _: u32, _: [*c]const u8, _: usize) u32 {
     return 0xFFFF_FFFF;
 }
 
@@ -104,7 +104,7 @@ export fn boink_engine_work_done() void {
 }
 
 export fn boink_engine_ops(len: [*c]usize) [*c]const c.boink_op {
-    len.* = n_rec / 36;
+    len.* = n_rec / @sizeOf(c.boink_op);
     return @ptrCast(@alignCast(&rec));
 }
 

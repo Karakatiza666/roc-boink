@@ -28,8 +28,13 @@ extern "C" {
 #define BOINK_TASK_TIMER 0xFFFFFu
 
 /*
- * One record. 36 bytes, align 4. s1 and s2 are byte ranges (offset, length) in the
+ * One record. 48 bytes, align 8. s1 and s2 are byte ranges (offset, length) in the
  * arena of the same batch (boink_engine_arena); UTF-8, not NUL-terminated.
+ *
+ * Block handles are 64 bits (BL1): the slot index in the low 32 bits, the
+ * slot's generation (21 bits) above it. A record that names a block (CLONE, SUB, UNSUB,
+ * LEAVE, REVIVE, LAZY) has it in `block`; every other record has block = 0. Pass the
+ * handle back as it is: never cut it to 32 bits.
  *
  * Node handles: 0 is the root container (the window's content). A block is one
  * mounted template; its nodes are base + proto index, so a CLONE of a template with
@@ -46,28 +51,28 @@ extern "C" {
  *          part; each branch of a switch is a template of its own), d=1 for a list
  * CLONE    a=template, b=base handle, c=before handle (BOINK_NONE: at the end of the
  *          root; else the new top-level nodes go before that node, in its parent),
- *          d=block handle
+ *          block=block handle
  * TEXT     a=node, s2=value
  * ATTR     a=node, b=attribute index, s1=name, s2=value. PROP and STYLE the same
  * BOOL     a=node, b=attribute index, c=0 or 1, s1=name
- * SUB      a=node (zero size), b=block handle, c=subscription index, s1=kind, s2=argument
- * UNSUB    b=block handle, c=subscription index
+ * SUB      a=node (zero size), block=block handle, c=subscription index, s1=kind, s2=argument
+ * UNSUB    block=block handle, c=subscription index
  * MOVE     a=first, b=last, c=before: the top-level node range a..b (siblings) goes
  *          before node c
  * REMOVE   a=first, b=last: the sibling range a..b and every node under it go
  * INTRO   a=first, b=last, d=base handle: a block mounted by a refresh plays its intros
  *          (the nodes first..last, the elements with data-boink-t or data-boink-in)
- * LEAVE    a=block handle, b=first, c=last, d=base handle: the block was removed and has
+ * LEAVE    block=block handle, b=first, c=last, d=base handle: the block was removed and has
  *          an outro (data-boink-t or data-boink-out). Its nodes stay, with no REMOVE,
- *          until the host calls boink_engine_left(a) (at once when it has nothing to
+ *          until the host calls boink_engine_left(block) (at once when it has nothing to
  *          play); that call makes the REMOVE of first..last
- * REVIVE   a=first, b=last, c=block handle, d=base handle: leaving block c is mounted
- *          again, its nodes in place (a MOVE may come before): the outro turns into the
- *          intro from where it is. A later boink_engine_left(c) does nothing
+ * REVIVE   a=first, b=last, block=block handle, d=base handle: leaving block `block` is
+ *          mounted again, its nodes in place (a MOVE may come before): the outro turns into
+ *          the intro from where it is. A later boink_engine_left(block) does nothing
  * FLIP     a=anchor node: a keyed each whose item root has data-boink-animate will insert,
  *          remove or move items in this batch. Keep the places of the marked nodes before
  *          the anchor now; play their moves after the batch's layout
- * LAZY    a=block handle, b=slot index in the block's template, c=anchor node (its parent is the
+ * LAZY    block=block handle, b=slot index in the block's template, c=anchor node (its parent is the
  *          `list`), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE" (decimal): a lazy
  *          each (WN, `{#each ... lazy}`) was refreshed. The table has `len` rows. The mounted rows
  *          (the `row` children of the list, in order) are the places START to END (exclusive,
@@ -92,8 +97,8 @@ extern "C" {
  *
  * Events (C5): there is no ON record. The handlers of a block are the HANDLER records
  * of its template, on the nodes base + proto. An event on node h of the block of a
- * CLONE (base, block handle d) with event name e goes to
- * boink_engine_dispatch(d, k, data, len), where k is the index of the HANDLER record
+ * CLONE (base b, block handle `block`) with event name e goes to
+ * boink_engine_dispatch(block, k, data, len), where k is the index of the HANDLER record
  * with proto h - base and event e. A subscription goes to boink_engine_fire with the
  * block and index of its SUB record.
  *
@@ -114,6 +119,8 @@ typedef struct boink_op {
     uint32_t a, b, c, d;
     uint32_t s1_off, s1_len;
     uint32_t s2_off, s2_len;
+    uint32_t pad;   /* 0 */
+    uint64_t block; /* the block handle (CLONE, SUB, UNSUB, LEAVE, REVIVE, LAZY), else 0 */
 } boink_op;
 
 enum {
@@ -189,10 +196,10 @@ void boink_engine_start(const uint8_t *flags, size_t flags_len, uint32_t start_f
 
 /* Run handler `handler` of block `block` with the event data (UTF-8; for a text field
  * its value). 1: it ran (records in the buffer); 0: the block is gone (dropped). */
-uint32_t boink_engine_dispatch(uint32_t block, uint32_t handler, const uint8_t *data, size_t len);
+uint32_t boink_engine_dispatch(uint64_t block, uint32_t handler, const uint8_t *data, size_t len);
 
 /* Run subscription `sub` of block `block` (a SUB record). 1 or 0 as dispatch. */
-uint32_t boink_engine_fire(uint32_t block, uint32_t sub, const uint8_t *data, size_t len);
+uint32_t boink_engine_fire(uint64_t block, uint32_t sub, const uint8_t *data, size_t len);
 
 /* The router's host (RT6, the port `boink.nav`; engine/nav.zig). The host keeps the history:
  * the app's commands (`Router.push!`, `replace!`, `go!`) move it and the app is told through
@@ -222,16 +229,16 @@ uint32_t boink_engine_ask(uint32_t *from, uint32_t *to, const uint8_t **text, si
 /* A lazy each (a LAZY record): mount the places [start, end) of slot `slot` of block `block`, as a
  * window move (no intro, outro or FLIP); `view` is the place of the first row in view (the anchor
  * of scroll anchoring). No Roc update runs and no model is written. A mutating entry. */
-void boink_engine_lazy_range(uint32_t block, uint32_t slot, uint32_t start, uint32_t end, uint32_t view);
+void boink_engine_lazy_range(uint64_t block, uint32_t slot, uint32_t start, uint32_t end, uint32_t view);
 
 /* The row that holds the focus in the lazy each: `row` is the block handle of the row (or of a block
  * in it; the `block` of its nodes), BOINK_NONE when none does. The pinned row stays mounted while it
  * is scrolled out. A mutating entry. */
-void boink_engine_lazy_pin(uint32_t block, uint32_t slot, uint32_t row);
+void boink_engine_lazy_pin(uint64_t block, uint32_t slot, uint64_t row);
 
 /* The place of the row with key `key` in the list the lazy each shows, or BOINK_NONE (O(n)). Read
  * only for the host, but an entry of the engine: call it outside the engine, on the main thread. */
-uint32_t boink_engine_lazy_find(uint32_t block, uint32_t slot, const uint8_t *key, size_t key_len);
+uint32_t boink_engine_lazy_find(uint64_t block, uint32_t slot, const uint8_t *key, size_t key_len);
 
 /* Timer `id` (a TIMER record) is due; `now_ms`: ms since the Unix epoch. 1: its reply
  * ran; 0: canceled, already run, or its block is gone. */
@@ -240,10 +247,10 @@ uint32_t boink_engine_timer(uint32_t id, int64_t now_ms);
 /* The outro of leaving block `block` (a LEAVE record) ended. 1: its nodes go (a REMOVE
  * record in the buffer) and the block is freed; 0: no such leaving block (it revived, was
  * freed with a block around it, or is live): nothing happens. */
-uint32_t boink_engine_left(uint32_t block);
+uint32_t boink_engine_left(uint64_t block);
 
 /* 1 when block handle `block` is mounted. */
-uint32_t boink_engine_live(uint32_t block);
+uint32_t boink_engine_live(uint64_t block);
 /* Mounted blocks. */
 uint32_t boink_engine_live_blocks(void);
 

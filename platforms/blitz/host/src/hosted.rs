@@ -38,7 +38,7 @@ pub extern "C" fn roc_call(kind: u32, num: u64, text: RocStr, body: RocListWith<
 
 /// `Host.write!`: a write of a task (mode 0 now, mode 1 `defer!`) or of `Ctx.access!`.
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_write(block: u32, mode: u32, f: RocErasedCallable) {
+pub extern "C" fn roc_write(block: u64, mode: u32, f: RocErasedCallable) {
     enter();
     tasks::write(block, mode, f);
     leave();
@@ -46,7 +46,7 @@ pub extern "C" fn roc_write(block: u32, mode: u32, f: RocErasedCallable) {
 
 /// `Host.model!`: the model now (or the R9 snapshot), one more reference.
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_model(block: u32) -> RocBox {
+pub extern "C" fn roc_model(block: u64) -> RocBox {
     enter();
     let m = if tasks::mode() == Mode::Record { engine::model_ref(block) } else { tasks::model(block) };
     leave();
@@ -55,7 +55,7 @@ pub extern "C" fn roc_model(block: u32) -> RocBox {
 
 /// `Host.env!`: the env of the block (or the R9 snapshot's).
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_env(block: u32) -> RocListWith<u64, false> {
+pub extern "C" fn roc_env(block: u64) -> RocListWith<u64, false> {
     enter();
     let e = if tasks::mode() == Mode::Record { engine::env_of(block) } else { tasks::env(block) };
     leave();
@@ -64,7 +64,7 @@ pub extern "C" fn roc_env(block: u32) -> RocListWith<u64, false> {
 
 /// `Host.start!`: start a task (recorded until `sim`/`real` in a script).
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_start(block: u32, key: RocStr, task: RocErasedCallable) {
+pub extern "C" fn roc_start(block: u64, key: RocStr, task: RocErasedCallable) {
     enter();
     let k = roc::take_str(key);
     tasks::start_task(block, &k, task);
@@ -73,7 +73,7 @@ pub extern "C" fn roc_start(block: u32, key: RocStr, task: RocErasedCallable) {
 
 /// `Host.cancel_key!`: cancel the task under a key of the block's anchor (R11).
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_cancel_key(block: u32, key: RocStr) {
+pub extern "C" fn roc_cancel_key(block: u64, key: RocStr) {
     enter();
     let k = roc::take_str(key);
     tasks::cancel_key_of(block, &k);
@@ -98,7 +98,7 @@ pub extern "C" fn roc_edit(op: RocStr, nums: RocStr) {
 /// `Host.settle!`: the end of an await's task, with the table of its settled part (owned):
 /// the engine swaps it in for the pending part of `block` (docs/BOINK_TASK_WRITES.md 4.3).
 #[unsafe(no_mangle)]
-pub extern "C" fn roc_settle(block: u32, table: *mut Template) {
+pub extern "C" fn roc_settle(block: u64, table: *mut Template) {
     enter();
     tasks::settle_await(block, table);
     leave();

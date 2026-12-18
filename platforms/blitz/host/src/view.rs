@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub struct View {
     pub dom: Dom,
     /// Task nodes mounted whose starter has not run yet: (block, index).
-    starts: Vec<(u32, u32)>,
+    starts: Vec<(u64, u32)>,
     /// Ops applied (cumulative), for the driver's step lines.
     pub applied: usize,
     /// Print every op applied (`--boink-ops`, the M0 driver).
@@ -27,14 +27,14 @@ pub struct View {
     /// Check the render law (`law`); the window loop turns it on with `--boink-check` only.
     pub law_on: bool,
     /// The `every` subscriptions: (block, index) -> (period, next time).
-    pub every: HashMap<(u32, u32), (Duration, Instant)>,
+    pub every: HashMap<(u64, u32), (Duration, Instant)>,
     /// The `media` subscriptions (docs/COLOR_SCHEME_DESIGN.md 6.3): (block, index) -> state.
-    pub media: HashMap<(u32, u32), Media>,
+    pub media: HashMap<(u64, u32), Media>,
     /// The order of the next `media` SUB, so that mount values go out in op order.
     media_seq: u64,
     /// The `title` subscriptions (`<boink:title>`) in SUB order: the last one is the main window's
     /// title, and the title before the first one is `title_base`.
-    titles: Vec<((u32, u32), String, bool)>,
+    titles: Vec<((u64, u32), String, bool)>,
     title_base: String,
     /// The `frame` subscriptions (docs/ANIMATION_DESIGN.md 8.7) in SUB order.
     pub frame: Vec<Frame>,
@@ -51,7 +51,7 @@ pub struct View {
 /// A `frame` subscription: its (block, index), its place in SUB order and the frame at
 /// its mount (it fires first at a later frame).
 pub struct Frame {
-    pub key: (u32, u32),
+    pub key: (u64, u32),
     pub seq: u64,
     pub at: u64,
 }
@@ -71,7 +71,7 @@ fn frame_op(frame: &mut Vec<Frame>, seq: &mut u64, now: u64, op: &Op) {
 }
 
 /// The `frame` subscriptions that fire at frame `now`, in SUB order: those mounted before it.
-pub fn due_frames(frame: &[Frame], now: u64) -> Vec<((u32, u32), u64)> {
+pub fn due_frames(frame: &[Frame], now: u64) -> Vec<((u64, u32), u64)> {
     frame.iter().filter(|f| f.at < now).map(|f| (f.key, f.seq)).collect()
 }
 
@@ -86,7 +86,7 @@ pub struct Media {
 
 /// A `media` SUB or UNSUB: a SUB is a new subscription with nothing sent yet, also when
 /// the same (block, index) was removed in the same update (no stale value).
-fn media_op(media: &mut HashMap<(u32, u32), Media>, seq: &mut u64, op: &Op) {
+fn media_op(media: &mut HashMap<(u64, u32), Media>, seq: &mut u64, op: &Op) {
     match op {
         Op::Sub { block, index, kind, arg } if kind == "media" => {
             let mut parts = arg.split('\n');
@@ -215,7 +215,7 @@ pub fn flush() {
     // With no Blitz document (the M0 driver) nothing plays: every leave ends at once
     // (docs/ANIMATION_DESIGN.md 4.2), and the engine's REMOVE ops are applied now.
     if v.blitz.is_none() {
-        let gone: Vec<u32> = ops.iter().filter_map(|op| if let Op::Leave { block, .. } = op { Some(*block) } else { None }).collect();
+        let gone: Vec<u64> = ops.iter().filter_map(|op| if let Op::Leave { block, .. } = op { Some(*block) } else { None }).collect();
         if !gone.is_empty() {
             for b in gone {
                 engine::left(b);
@@ -226,7 +226,7 @@ pub fn flush() {
 }
 
 /// The next task node to start (still mounted), if any.
-pub fn next_task_start() -> Option<(u32, u32)> {
+pub fn next_task_start() -> Option<(u64, u32)> {
     let v = v();
     while !v.starts.is_empty() {
         let (b, i) = v.starts.remove(0);
@@ -266,7 +266,7 @@ pub fn law() -> Option<(String, String)> {
 
 /// The `id` of the nearest element at or around the first node of `block` (a task node's
 /// name in the trace), if any.
-pub fn nearest_id(block: u32) -> Option<String> {
+pub fn nearest_id(block: u64) -> Option<String> {
     let h = engine::first_node(block)?;
     let v = v();
     let mut at = v.dom.node_of(h)?;
@@ -306,7 +306,7 @@ pub fn task_nodes() -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn sub(block: u32, arg: &str) -> Op {
+    fn sub(block: u64, arg: &str) -> Op {
         Op::Sub { block, index: 0, kind: "media".into(), arg: arg.into() }
     }
 
@@ -325,7 +325,7 @@ mod tests {
         assert!(m.is_empty());
     }
 
-    fn fsub(block: u32) -> Op {
+    fn fsub(block: u64) -> Op {
         Op::Sub { block, index: 0, kind: "frame".into(), arg: String::new() }
     }
 

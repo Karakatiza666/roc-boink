@@ -51,7 +51,7 @@ const KeyList = abi.RocList(RocStr);
 const RocTemplate = abi.Template;
 const Op = abi.TemplateOps;
 // The one argument of a boxed hole, handler or subscription (Template.Call).
-const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+const CallArg = abi.__AnonStruct_67bc5834d04a4014;
 // The argument of a gate (Template.Pair) and its result.
 const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
 const BoolList = abi.RocListWith(bool, false);
@@ -66,7 +66,7 @@ comptime {
     if (@typeInfo(@TypeOf(abi.roc_drop_diff)).@"fn".param_types[0].? != Callable) @compileError("roc_drop_diff");
     if (@FieldType(Op, "code") != u8 or @FieldType(Op, "n") != u32) @compileError("op code or n");
     if (@FieldType(CallArg, "model") != abi.RocBox or @FieldType(CallArg, "env") != EnvList or
-        @FieldType(CallArg, "ev") != RocStr or @FieldType(CallArg, "block") != u32) @compileError("Template.Call layout");
+        @FieldType(CallArg, "ev") != RocStr or @FieldType(CallArg, "block") != u64) @compileError("Template.Call layout");
 }
 
 const HOLE_TEXT = compile.HOLE_TEXT;
@@ -109,7 +109,7 @@ pub fn Engine(comptime Sink: type) type {
             pub const EnvList = abi.RocListWith(u64, false);
             pub const KeyList = abi.RocList(abi.RocStr);
             pub const BoolList = abi.RocListWith(bool, false);
-            pub const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+            pub const CallArg = abi.__AnonStruct_67bc5834d04a4014;
             pub const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
             pub const RocTemplate = abi.Template;
             pub const Op = abi.TemplateOps;
@@ -237,7 +237,7 @@ pub fn Engine(comptime Sink: type) type {
                 if (!blk(i).live) return;
                 if (on_free) |f| f(handleOf(i));
             }
-            pub fn onWriteFrom(_: u32) void {}
+            pub fn onWriteFrom(_: u64) void {}
             /// WN6: the LAZY record of a lazy each (the places the engine mounts, its length);
             /// the host's walk sizes the rest of the list from it (`cull.zig`). Having this hook
             /// is what makes the engine know op LAZY.
@@ -248,7 +248,7 @@ pub fn Engine(comptime Sink: type) type {
             /// runs, `ACT` is the pending block `bh` (index NONE), so `Host.start!` makes that
             /// block the task's owner (a freed block cancels it, R6); the engine sets
             /// `ACT_DEPS` (`actWrites`) to the empty set around it.
-            pub fn startAwait(bh: u32, f: abi.RocErasedCallable, arg: *abi.__AnonStruct_68bb6c7b15edbf44) void {
+            pub fn startAwait(bh: u64, f: abi.RocErasedCallable, arg: *abi.__AnonStruct_67bc5834d04a4014) void {
                 const before = ACT;
                 ACT = .{ .block = bh, .sub = false, .index = NONE, .event = "await" };
                 defer ACT = before;
@@ -256,7 +256,7 @@ pub fn Engine(comptime Sink: type) type {
             }
             /// The timer of a delayed await (RT14, `{#await}` `delay={ms}`): the scheduler
             /// calls `delayFire(bh)` after `ms` (`delay_timer`, tasks.zig).
-            pub fn delayTimer(bh: u32, ms: u32) void {
+            pub fn delayTimer(bh: u64, ms: u32) void {
                 if (delay_timer) |f| f(bh, ms);
             }
             pub fn gateReady() bool {
@@ -268,7 +268,7 @@ pub fn Engine(comptime Sink: type) type {
             pub fn beforeModel() abi.RocBox {
                 return BEFORE;
             }
-            pub fn actStart(_: u32, _: u8) void {}
+            pub fn actStart(_: u64, _: u8) void {}
             pub fn actEnd(_: void) void {
                 ACT = null;
             }
@@ -326,23 +326,23 @@ pub fn Engine(comptime Sink: type) type {
 
         /// E8: the outro of leaving block `bh` ended (the sink's player): its nodes go and
         /// it is freed. A block that revived or went with a block around it: no op.
-        fn leftBlock(bh: u32) void {
+        fn leftBlock(bh: u64) void {
             _ = Core.left(bh);
             flushReport();
         }
 
         /// Run handler `hi` of block handle `bh` with event data `ev`. False when the
         /// block is gone (the event is dropped).
-        pub fn dispatch(bh: u32, hi: u32, ev: []const u8) bool {
+        pub fn dispatch(bh: u64, hi: u32, ev: []const u8) bool {
             return runAct(bh, hi, ev, false);
         }
 
         /// Run subscription `si` of block handle `bh` (a task node's starter, a timer, a key).
-        pub fn fire(bh: u32, si: u32, ev: []const u8) bool {
+        pub fn fire(bh: u64, si: u32, ev: []const u8) bool {
             return runAct(bh, si, ev, true);
         }
 
-        fn runAct(bh: u32, n: u32, ev_bytes: []const u8, sub: bool) bool {
+        fn runAct(bh: u64, n: u32, ev_bytes: []const u8, sub: bool) bool {
             const i = liveBlock(bh) orelse return false;
             const before = ACT;
             ACT = .{ .block = bh, .sub = sub, .index = n, .event = if (sub) strOf(Core.tmpl(blk(i).tmpl).subs[n].arg) else Core.tmpl(blk(i).tmpl).handlers[n].name };
@@ -367,18 +367,18 @@ pub fn Engine(comptime Sink: type) type {
         /// The handler or subscription (a task node's starter) whose acts run now:
         /// `Host.start!` gives the task that owner (5.1). `event` is the handler's
         /// event, or the subscription's argument ("name key" of a task node).
-        pub const Act = struct { block: u32, sub: bool, index: u32, event: []const u8 };
+        pub const Act = struct { block: u64, sub: bool, index: u32, event: []const u8 };
         pub var ACT: ?Act = null;
 
         /// Called with the handle of each block about to be freed (children first
         /// within a removal is not promised; the block's parents are still intact).
-        pub var on_free: ?*const fn (bh: u32) void = null;
+        pub var on_free: ?*const fn (bh: u64) void = null;
         /// The scheduler's timer for a delayed await (RT14): it calls `delayFire` when due.
-        pub var delay_timer: ?*const fn (bh: u32, ms: u32) void = null;
+        pub var delay_timer: ?*const fn (bh: u64, ms: u32) void = null;
 
         /// The timer of a delayed await's pending block `bh` is due (RT14): the pending part
         /// shows, or its minimum ends. True when the tree changed.
-        pub fn delayFire(bh: u32) bool {
+        pub fn delayFire(bh: u64) bool {
             Core.DBG_EVENT = "delay";
             const ok = Core.delayFire(bh);
             flushReport();
@@ -422,7 +422,7 @@ pub fn Engine(comptime Sink: type) type {
         }
 
         /// The env of live block `bh` (item indexes, root first) into `out`.
-        pub fn envOf(bh: u32, out: *std.ArrayList(u64)) bool {
+        pub fn envOf(bh: u64, out: *std.ArrayList(u64)) bool {
             const i = liveBlock(bh) orelse return false;
             out.clearRetainingCapacity();
             var at = i;
@@ -435,14 +435,14 @@ pub fn Engine(comptime Sink: type) type {
 
         /// The anchor of live block `bh` (5.1): its nearest `each` item block at or
         /// above it, or the root block.
-        pub fn taskAnchor(bh: u32) ?u32 {
+        pub fn taskAnchor(bh: u64) ?u64 {
             var at = liveBlock(bh) orelse return null;
             while (blk(at).kind != .item and blk(at).parent != NONE) at = blk(at).parent;
             return handleOf(at);
         }
 
         /// The kind of live block `bh`.
-        pub fn kindOf(bh: u32) ?Kind {
+        pub fn kindOf(bh: u64) ?Kind {
             const i = liveBlock(bh) orelse return null;
             return blk(i).kind;
         }
@@ -480,7 +480,7 @@ pub fn Engine(comptime Sink: type) type {
         /// then refresh from the root with the block's scope path as the origin, as
         /// after a handler (R3); `writes` is the task's write set (`actWrites`). False
         /// (and nothing written) when the block is gone.
-        pub fn taskWrite(bh: u32, f: Callable, writes: u64) bool {
+        pub fn taskWrite(bh: u64, f: Callable, writes: u64) bool {
             const i = liveBlock(bh) orelse return false;
             var env: std.ArrayList(u64) = .empty;
             defer env.deinit(gpa);
@@ -510,7 +510,7 @@ pub fn Engine(comptime Sink: type) type {
         /// copies the path to the change). Null (nothing called) when the block is
         /// gone. Then, on the main stack with nothing run in between,
         /// `taskWriteCommit` makes the result the model and refreshes.
-        pub fn taskWriteCompute(bh: u32, f: Callable) ?abi.RocBox {
+        pub fn taskWriteCompute(bh: u64, f: Callable) ?abi.RocBox {
             _ = liveBlock(bh) orelse return null;
             var env: std.ArrayList(u64) = .empty;
             defer env.deinit(gpa);
@@ -529,7 +529,7 @@ pub fn Engine(comptime Sink: type) type {
         /// The second half (main stack): `out` (owned) becomes the model; the old
         /// one is kept for R9 while `KEEP_BEFORE`, else dropped; refresh as after a
         /// handler, with write set `writes`. When the block went in between (it cannot), `out` is dropped.
-        pub fn taskWriteCommit(bh: u32, out: abi.RocBox, writes: u64) bool {
+        pub fn taskWriteCommit(bh: u64, out: abi.RocBox, writes: u64) bool {
             const i = liveBlock(bh) orelse {
                 abi.roc_drop_model(out);
                 return false;
@@ -625,22 +625,22 @@ pub fn Engine(comptime Sink: type) type {
 
         /// The host's range of lazy slot `si` of block handle `bh`: places `[start, end)`, `view`
         /// the place of the first row in view. A window move: no Roc update, no model write.
-        pub fn lazyRange(bh: u32, si: u32, from: u32, to: u32, view: u32) void {
+        pub fn lazyRange(bh: u64, si: u32, from: u32, to: u32, view: u32) void {
             Core.DBG_EVENT = "lazy range";
             Core.lazyRange(bh, si, from, to, view);
             flushReport();
         }
 
         /// The row of lazy slot `si` of block `bh` that holds the focus (`row` a block handle in
-        /// it, or NONE): it stays mounted out of the places.
-        pub fn lazyPin(bh: u32, si: u32, row: u32) void {
+        /// it, or NONE): it stays mounted out of the places. A handle is 64 bits (BL1).
+        pub fn lazyPin(bh: u64, si: u32, row: u64) void {
             Core.DBG_EVENT = "lazy pin";
             Core.lazyPin(bh, si, row);
             flushReport();
         }
 
         /// The place of the row with key `key` in lazy slot `si` of block `bh`, or null.
-        pub fn lazyFind(bh: u32, si: u32, key: []const u8) ?u32 {
+        pub fn lazyFind(bh: u64, si: u32, key: []const u8) ?u32 {
             return Core.lazyFind(bh, si, key);
         }
 
@@ -649,7 +649,7 @@ pub fn Engine(comptime Sink: type) type {
         /// handle `bh` (docs/BOINK_TASK_WRITES.md 4.3). The part replaces the pending part;
         /// false (the table dropped; the check reports it) when `bh` is not a live pending
         /// block. `drop`: the task was canceled, so the table is only dropped (R6).
-        pub fn settle(bh: u32, table: *RocTemplate, drop: bool) bool {
+        pub fn settle(bh: u64, table: *RocTemplate, drop: bool) bool {
             const t = table.*;
             if (!abi.isUniqueBox(table)) t.incref(1);
             abi.decrefBoxWith(table, @alignOf(RocTemplate), true, null, &roc.host);

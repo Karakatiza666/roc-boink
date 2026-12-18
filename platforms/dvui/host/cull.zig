@@ -582,7 +582,7 @@ fn lazyStep(w: *Walker, l: *List, z: *const LazyRec, start: f32, len: f32, gap: 
 
 /// The block handle of a handler in the subtree of row `it`: the engine finds the row from any
 /// block in it.
-fn rowBlock(w: *Walker, it: u32) ?u32 {
+fn rowBlock(w: *Walker, it: u32) ?u64 {
     const n = w.tree.node(it);
     if (n.handlers.items.len > 0) return n.handlers.items[0].block;
     var c = n.first;
@@ -599,7 +599,7 @@ fn queueMove(w: *Walker, z: *const LazyRec, start: u32, end: u32, view: u32) voi
     w.lazy_moves.append(w.gpa, m) catch oom();
 }
 
-fn queuePin(w: *Walker, z: *const LazyRec, row: u32) void {
+fn queuePin(w: *Walker, z: *const LazyRec, row: u64) void {
     for (w.lazy_pins.items) |*x| if (x.block == z.block and x.slot == z.slot) {
         x.row = row;
         return;

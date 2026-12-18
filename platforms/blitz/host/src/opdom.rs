@@ -44,7 +44,7 @@ struct Tmpl {
 }
 
 /// A handler a node listens with: (event, block handle, handler index).
-pub type Listener = (String, u32, u32, u8);
+pub type Listener = (String, u64, u32, u8);
 
 pub struct Dom {
     pub nodes: Vec<Node>,
@@ -54,7 +54,7 @@ pub struct Dom {
     templates: HashMap<u32, Tmpl>,
     listeners: HashMap<usize, Vec<Listener>>,
     /// Live subscriptions: (block, index) -> (kind, arg).
-    pub subs: HashMap<(u32, u32), (String, String)>,
+    pub subs: HashMap<(u64, u32), (String, String)>,
     /// The top nodes of the ranges of leaving blocks (not the view's any more) -> the base
     /// handles of the leaves that mark them.
     leaving: HashMap<usize, Vec<u32>>,
@@ -419,7 +419,7 @@ impl Dom {
     /// The handlers an event at node `target` runs, nearest first (`runtime.js`
     /// `onEvent`); an event that does not bubble runs only its target's, and a `|stop`
     /// handler is the last (JF4).
-    pub fn handlers_for(&self, target: usize, event: &str, bubbles: bool) -> Vec<(u32, u32)> {
+    pub fn handlers_for(&self, target: usize, event: &str, bubbles: bool) -> Vec<(u64, u32)> {
         let mut found = Vec::new();
         let mut at = Some(target);
         let mut stop = false;

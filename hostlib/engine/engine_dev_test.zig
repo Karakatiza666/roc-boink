@@ -72,7 +72,7 @@ fn HostOf(comptime with_sets: bool, comptime tag: u8) type {
         pub const EnvList = List(u64);
         pub const KeyList = List(TS);
         pub const BoolList = List(bool);
-        pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+        pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u64 };
         pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
         pub const RocTemplate = TTemplate;
         pub const Op = TOp;
@@ -143,7 +143,7 @@ fn HostOf(comptime with_sets: bool, comptime tag: u8) type {
             REMOVED += 1;
         }
         pub fn onFree(_: u32) void {}
-        pub fn onWriteFrom(_: u32) void {}
+        pub fn onWriteFrom(_: u64) void {}
         pub fn gateReady() bool {
             return false;
         }
@@ -151,12 +151,12 @@ fn HostOf(comptime with_sets: bool, comptime tag: u8) type {
         pub fn beforeModel() usize {
             return 0;
         }
-        pub fn actStart(_: u32, _: anytype) u32 {
+        pub fn actStart(_: u64, _: anytype) u32 {
             return 0;
         }
         pub fn actEnd(_: u32) void {}
         /// A real host's start box takes the key (`ev`); here it is dropped.
-        pub fn startAwait(_: u32, f: u32, arg: anytype) void {
+        pub fn startAwait(_: u64, f: u32, arg: anytype) void {
             AW_STARTS += 1;
             AW_ACT = f;
             dropStr(arg.ev);

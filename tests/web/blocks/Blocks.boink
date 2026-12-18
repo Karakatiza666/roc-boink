@@ -1,0 +1,19 @@
+<script lang="roc">
+Model : { rows : List(U64), shown : Bool, clicks : U64 }
+</script>
+
+<script module lang="roc">
+# flags: the number of rows (decimal).
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx| {
+	n = U64.from_str(flags) ?? 0
+	{ rows: (0..<n).iter().fold(List.with_capacity(n), |rows, i| rows.append(i)), shown: Bool.False, clicks: 0 }
+}
+</script>
+
+<main>
+	<button onclick={|_| shown = !shown}>toggle</button>
+	{#if shown}<b onclick={|_| clicks = clicks + 1}>row</b>{/if}
+	<p>{clicks}</p>
+	{#each rows as r (r)}<i onclick={|_| clicks = clicks + 1}></i>{/each}
+</main>

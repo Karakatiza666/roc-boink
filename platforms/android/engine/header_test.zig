@@ -7,9 +7,10 @@ const tt = std.testing;
 const c = @import("c");
 const ops = @import("ops");
 
-test "boink_engine.h: boink_op is 36 bytes, align 4, with the fields of ops.Op at the same offsets" {
-    try tt.expectEqual(@as(usize, 36), @sizeOf(c.boink_op));
-    try tt.expectEqual(@as(usize, 4), @alignOf(c.boink_op));
+test "boink_engine.h: boink_op is 48 bytes, align 8, with the fields of ops.Op at the same offsets" {
+    try tt.expectEqual(@as(usize, 48), @sizeOf(c.boink_op));
+    try tt.expectEqual(@as(usize, 8), @alignOf(c.boink_op));
+    try tt.expectEqual(@as(usize, 40), @offsetOf(c.boink_op, "block"));
     const names = @typeInfo(ops.Op).@"struct".field_names;
     inline for (names) |f| {
         try tt.expectEqual(@sizeOf(@FieldType(ops.Op, f)), @sizeOf(@FieldType(c.boink_op, f)));

@@ -111,19 +111,19 @@ const MAX_FIRES = 10_000;
 // The entries that start a turn. With `BOINK_CORPUS` each call is an intent line (Corpus).
 const entry = struct {
     extern fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void;
-    extern fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32;
+    extern fn boink_engine_dispatch(block: u64, handler: u32, data: ?[*]const u8, len: usize) u32;
     extern fn boink_engine_timer(id: u32, now_ms: i64) u32;
     extern fn boink_engine_http_done(id: u32, status: u16, head: ?[*]const u8, head_len: usize, body: ?[*]const u8, body_len: usize) void;
-    extern fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32;
-    extern fn boink_engine_left(block: u32) u32;
-    extern fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) void;
-    extern fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) void;
+    extern fn boink_engine_fire(block: u64, sub: u32, data: ?[*]const u8, len: usize) u32;
+    extern fn boink_engine_left(block: u64) u32;
+    extern fn boink_engine_lazy_range(block: u64, slot: u32, start: u32, end: u32, view: u32) void;
+    extern fn boink_engine_lazy_pin(block: u64, slot: u32, row: u64) void;
 };
 fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void {
     Corpus.intent("start", .{}, if (flags) |f| f[0..len] else "", null);
     entry.boink_engine_start(flags, len, start_flags);
 }
-fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32 {
+fn boink_engine_dispatch(block: u64, handler: u32, data: ?[*]const u8, len: usize) u32 {
     const r = entry.boink_engine_dispatch(block, handler, data, len);
     Corpus.intent("dispatch", .{ block, handler }, if (data) |d| d[0..len] else "", r);
     return r;
@@ -137,22 +137,22 @@ fn boink_engine_http_done(id: u32, status: u16, head: ?[*]const u8, head_len: us
     entry.boink_engine_http_done(id, status, head, head_len, body, body_len);
     Corpus.intent("reply", .{ id, status }, if (body) |d| d[0..body_len] else "", null);
 }
-fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32 {
+fn boink_engine_fire(block: u64, sub: u32, data: ?[*]const u8, len: usize) u32 {
     const r = entry.boink_engine_fire(block, sub, data, len);
     Corpus.intent("fire", .{ block, sub }, if (data) |d| d[0..len] else "", r);
     return r;
 }
-fn boink_engine_left(block: u32) u32 {
+fn boink_engine_left(block: u64) u32 {
     const r = entry.boink_engine_left(block);
     Corpus.intent("left", .{block}, null, r);
     return r;
 }
 /// A lazy each's range and pin are turns of their own (WN8): an intent line each (`range`, `pin`).
-fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) void {
+fn boink_engine_lazy_range(block: u64, slot: u32, start: u32, end: u32, view: u32) void {
     entry.boink_engine_lazy_range(block, slot, start, end, view);
     Corpus.intent("range", .{ block, slot, start, end, view }, null, null);
 }
-fn boink_engine_lazy_pin(block: u32, slot: u32, row: u32) void {
+fn boink_engine_lazy_pin(block: u64, slot: u32, row: u64) void {
     entry.boink_engine_lazy_pin(block, slot, row);
     Corpus.intent("pin", .{ block, slot, row }, null, null);
 }
@@ -160,7 +160,7 @@ extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
-extern fn boink_engine_lazy_find(block: u32, slot: u32, key: [*]const u8, len: usize) u32;
+extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -268,7 +268,13 @@ const Corpus = struct {
         if (!on) return;
         u32le(@intCast(o.len));
         u32le(@intCast(arena.len));
-        for (o) |op| inline for (@typeInfo(ops.Op).@"struct".field_names) |f| u32le(@field(op, f));
+        // Each field little-endian, in order: the record bytes of boink_engine.h (48 bytes).
+        const info = @typeInfo(ops.Op).@"struct";
+        for (o) |op| inline for (info.field_names, info.field_types) |name, T| {
+            var w: [@sizeOf(T)]u8 = undefined;
+            std.mem.writeInt(T, &w, @field(op, name), .little);
+            bin.appendSlice(gpa, &w) catch oom();
+        };
         bin.appendSlice(gpa, arena) catch oom();
         turns += 1;
     }
@@ -445,7 +451,7 @@ const TableChange = struct { kind: u8, effect: ?anim.RowEffect, h: u32 = NONE };
 
 /// A LAZY record (`boink_engine.h`): the lazy each of a list.
 const LazyRec = struct {
-    block: u32,
+    block: u64,
     slot: u32,
     anchor: u32,
     len: u32,
@@ -500,7 +506,7 @@ const Node = struct {
     /// The CLONE that made it: template, base, block handle.
     tmpl: u32,
     base: u32,
-    block: u32,
+    block: u64,
     /// Bumped each time the handle is used again.
     gen: u32,
     /// A top-level node of a block that waits for its outro (LEAVE, until REMOVE or REVIVE).
@@ -509,18 +515,18 @@ const Node = struct {
 
 const Timer = struct { id: u32, due: i64 };
 /// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
-const Every = struct { block: u32, index: u32, period: i64, due: i64 };
+const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 
 /// A `media` subscription (step M20a, `prefers-color-scheme`): `last` is the value it was told
 /// last, null before its first report.
-const Media = struct { block: u32, index: u32, last: ?bool = null };
+const Media = struct { block: u64, index: u32, last: ?bool = null };
 
 /// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
 /// window's title.
-const TitleSub = struct { block: u32, index: u32, text: []u8, alive: bool = true };
+const TitleSub = struct { block: u64, index: u32, text: []u8, alive: bool = true };
 
 /// A block of a LEAVE record: its handle and its first and last node.
-const Leaving = struct { block: u32, first: u32, last: u32 };
+const Leaving = struct { block: u64, first: u32, last: u32 };
 
 /// Spec mode (step M16): one play of a node, as the Core Animation player of the Swift host
 /// plays it (platforms/macos/host/Anim.swift), on the fake clock. `t0` is the clock time
@@ -531,7 +537,7 @@ const Play = struct {
     spec: *const anim.Spec,
     side: anim.Side,
     t0: f64,
-    block: u32 = NONE,
+    block: u64 = NONE,
     flip: bool = false,
 };
 
@@ -556,7 +562,7 @@ const Sink = struct {
     /// The blocks that wait for `left` (LEAVE, in order), and the handles of those that
     /// revived (REVIVE) since the last `left late`.
     leaving: std.ArrayList(Leaving) = .empty,
-    revived: std.ArrayList(u32) = .empty,
+    revived: std.ArrayList(u64) = .empty,
     subs: u32 = 0,
     /// The fake clock (ms since the Unix epoch).
     now: i64 = 1_700_000_000_000,
@@ -588,7 +594,7 @@ const Sink = struct {
     plays: std.ArrayList(Play) = .empty,
     flip_first: std.ArrayList(FlipFirst) = .empty,
     /// Leaving blocks with nothing to play: given back after the batch.
-    due_left: std.ArrayList(u32) = .empty,
+    due_left: std.ArrayList(u64) = .empty,
     /// Reduced motion (the `motion` step): a spec without `always` does not play.
     reduced: bool = false,
     /// `BOINK_LINUX_MUTANT=fallback` (the Linux fallback mutant, scripts/spec-macos.sh): the
@@ -814,13 +820,13 @@ const Sink = struct {
             ops.CLONE => {
                 if (op.a >= s.tmpls.items.len) std.debug.panic("sink: CLONE of template {d} before its TEMPLATE", .{op.a});
                 const t = s.tmpls.items[op.a] orelse std.debug.panic("sink: CLONE of template {d} before its TEMPLATE", .{op.a});
-                if (op.d == NONE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
+                if (op.block == NONE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
                 for (t.protos, 0..) |p, pi| {
                     const attrs = gpa.dupe(PAttr, p.attrs) catch oom();
                     const set = gpa.alloc(bool, attrs.len) catch oom();
                     for (attrs, set) |a, *x| x.* = a.code == ops.ATTR_STATIC;
                     const h = op.b + @as(u32, @intCast(pi));
-                    s.place(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.d, .gen = 0 });
+                    s.place(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.block, .gen = 0 });
                     if (p.kind == ops.PROTO_ELEMENT)
                         s.made.append(gpa, .{ h, s.gens.items[h] }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
@@ -852,9 +858,9 @@ const Sink = struct {
                 s.subs += 1;
                 const kind = S.s1(arena, op);
                 if (std.mem.eql(u8, kind, "media")) {
-                    s.medias.append(gpa, .{ .block = op.b, .index = op.c }) catch oom();
+                    s.medias.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
-                    const t: TitleSub = .{ .block = op.b, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
+                    const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
                     if (s.title_gone) |i| {
                         gpa.free(s.titles.items[i].text);
                         s.titles.items[i] = t;
@@ -876,7 +882,7 @@ const Sink = struct {
                     // after the handler that sent the command; the host fires nothing.
                 } else if (std.mem.eql(u8, kind, "every")) {
                     const period = std.fmt.parseInt(i64, S.s2(arena, op), 10) catch 0;
-                    if (period > 0) s.everies.append(gpa, .{ .block = op.b, .index = op.c, .period = period, .due = s.now + period }) catch oom();
+                    if (period > 0) s.everies.append(gpa, .{ .block = op.block, .index = op.c, .period = period, .due = s.now + period }) catch oom();
                 } else {
                     // As the Swift host (Applier.swift `subscribe`): a kind this host does not
                     // run is a failure, not a subscription that never fires. Task nodes make
@@ -886,15 +892,15 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
-                for (s.medias.items, 0..) |m, i| if (m.block == op.b and m.index == op.c) {
+                for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
                     _ = s.medias.orderedRemove(i);
                     break;
                 };
-                for (s.everies.items, 0..) |e, i| if (e.block == op.b and e.index == op.c) {
+                for (s.everies.items, 0..) |e, i| if (e.block == op.block and e.index == op.c) {
                     _ = s.everies.orderedRemove(i);
                     break;
                 };
-                for (s.titles.items, 0..) |*t, i| if (t.alive and t.block == op.b and t.index == op.c) {
+                for (s.titles.items, 0..) |*t, i| if (t.alive and t.block == op.block and t.index == op.c) {
                     t.alive = false;
                     s.title_gone = i;
                     break;
@@ -908,25 +914,25 @@ const Sink = struct {
                 // The nodes stay: no REMOVE until `left`.
                 _ = s.node(op.b);
                 s.markLeaving(op.b, op.c, true);
-                s.leaving.append(gpa, .{ .block = op.a, .first = op.b, .last = op.c }) catch oom();
-                if (s.anim_on and !s.animRange(.leave, op.a, op.b, op.c, op.d)) s.due_left.append(gpa, op.a) catch oom();
+                s.leaving.append(gpa, .{ .block = op.block, .first = op.b, .last = op.c }) catch oom();
+                if (s.anim_on and !s.animRange(.leave, op.block, op.b, op.c, op.d)) s.due_left.append(gpa, op.block) catch oom();
             },
             ops.REVIVE => {
                 var found = false;
-                for (s.leaving.items, 0..) |l, i| if (l.block == op.c) {
+                for (s.leaving.items, 0..) |l, i| if (l.block == op.block) {
                     _ = s.leaving.orderedRemove(i);
                     found = true;
                     break;
                 };
-                if (!found) std.debug.panic("sink: REVIVE of block {d}, which is not leaving", .{op.c});
+                if (!found) std.debug.panic("sink: REVIVE of block {d}, which is not leaving", .{op.block});
                 s.markLeaving(op.a, op.b, false);
-                s.revived.append(gpa, op.c) catch oom();
+                s.revived.append(gpa, op.block) catch oom();
                 if (s.anim_on) {
-                    for (s.due_left.items, 0..) |b, i| if (b == op.c) {
+                    for (s.due_left.items, 0..) |b, i| if (b == op.block) {
                         _ = s.due_left.orderedRemove(i);
                         break;
                     };
-                    _ = s.animRange(.revive, op.c, op.a, op.b, op.d);
+                    _ = s.animRange(.revive, op.block, op.a, op.b, op.d);
                 }
             },
             ops.MOVE => {
@@ -966,7 +972,7 @@ const Sink = struct {
                 const list = s.node(op.c).parent;
                 const t = s.tables.getPtr(list) orelse std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
                 t.lazy = .{
-                    .block = op.a,
+                    .block = op.block,
                     .slot = op.b,
                     .anchor = op.c,
                     .len = op.d,
@@ -1101,7 +1107,7 @@ const Sink = struct {
     /// A record's range `first ..= last` (top nodes, with their subtrees): the marked
     /// elements of the block (handle = base + proto index), and those inside it whose spec
     /// is `global`. True when an outro started.
-    fn animRange(s: *Sink, op: AnimOp, block: u32, first: u32, last: u32, base: u32) bool {
+    fn animRange(s: *Sink, op: AnimOp, block: u64, first: u32, last: u32, base: u32) bool {
         const p = s.node(first).parent;
         const kids = gpa.dupe(u32, s.node(p).kids.items) catch oom();
         defer gpa.free(kids);
@@ -1445,7 +1451,7 @@ const Sink = struct {
     }
 
     /// Lists.swift `focusMoved` on a lazy list: the row that holds the focus is the engine's pin.
-    fn pinLazy(s: *Sink, list: u32, row_block: u32) void {
+    fn pinLazy(s: *Sink, list: u32, row_block: u64) void {
         const t = s.tables.getPtr(list) orelse return;
         const lz = t.lazy orelse return;
         boink_engine_lazy_pin(lz.block, lz.slot, row_block);
@@ -1471,7 +1477,7 @@ const Sink = struct {
         s.sync();
     }
 
-    fn animNode(s: *Sink, op: AnimOp, block: u32, h: u32, base: u32, started: *bool) void {
+    fn animNode(s: *Sink, op: AnimOp, block: u64, h: u32, base: u32, started: *bool) void {
         const n = s.node(h);
         if (n.kind == ops.PROTO_ELEMENT) {
             const own = n.base == base;
@@ -1646,7 +1652,7 @@ const Sink = struct {
     }
 
     /// The outro of leaving block `b` ended: `boink_engine_left`, which must remove it.
-    fn giveBack(s: *Sink, b: u32) void {
+    fn giveBack(s: *Sink, b: u64) void {
         for (s.leaving.items, 0..) |x, i| if (x.block == b) {
             _ = s.leaving.orderedRemove(i);
             break;
@@ -1659,7 +1665,7 @@ const Sink = struct {
     /// last outro ended is given back.
     fn animTick(s: *Sink) void {
         if (!s.anim_on) return;
-        var ended: std.ArrayList(u32) = .empty;
+        var ended: std.ArrayList(u64) = .empty;
         defer ended.deinit(gpa);
         var k: usize = 0;
         while (k < s.plays.items.len) {
@@ -1816,7 +1822,7 @@ const Sink = struct {
     }
 
     /// C5 routing: the block handle and handler index of `event` on node `h`.
-    fn route(s: *Sink, h: u32, event: []const u8) ?[2]u32 {
+    fn route(s: *Sink, h: u32, event: []const u8) ?struct { u64, u32 } {
         const n = s.node(h);
         const t = s.tmpls.items[n.tmpl].?;
         const proto = h - n.base;
@@ -2693,7 +2699,7 @@ fn focusFirst(s: *Sink) Bad!void {
 /// for each block that revived since (a no-op for the engine).
 fn left(s: *Sink, late: bool) Bad!void {
     if (late) {
-        const hs = gpa.dupe(u32, s.revived.items) catch oom();
+        const hs = gpa.dupe(u64, s.revived.items) catch oom();
         defer gpa.free(hs);
         s.revived.clearRetainingCapacity();
         if (hs.len == 0) {

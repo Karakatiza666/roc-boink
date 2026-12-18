@@ -15,6 +15,9 @@
  * Constants: BOINK_MOBILE_<GROUP>_<NAME> is one word of a group. The test
  * tests/mobile/header_test.zig reads this file with translate-c and compares each group
  * with the same group of tests/mobile/wire-v1.json.
+ *
+ * BL1 changed the record in place, with no version change (no old host or corpus is kept):
+ * a block handle is 64 bits, in the record field `block`; before, it was a 32-bit word.
  */
 #ifndef BOINK_MOBILE_H
 #define BOINK_MOBILE_H
@@ -26,23 +29,28 @@
 /* --- Records --------------------------------------------------------------- */
 
 /*
- * A record is nine uint32_t in native byte order (little-endian on both Android ABIs and on
- * iOS): code, a, b, c, d, s1_off, s1_len, s2_off, s2_len. Handle 0 is the root; BOINK_NONE
- * is no handle. A string is a UTF-8 byte range of the arena, not NUL-terminated, and the
- * empty string is offset 0, length 0. Unused fields are 0.
+ * A record is ten uint32_t and one uint64_t in native byte order (little-endian on both
+ * Android ABIs and on iOS): code, a, b, c, d, s1_off, s1_len, s2_off, s2_len, pad (0), then
+ * block at byte 40. Node handle 0 is the root; BOINK_NONE is no handle. A block handle is
+ * 64 bits: the slot index in the low 32 bits, the slot's generation (21 bits) above it.
+ * Keep it whole (Kotlin Long, Swift UInt64): the low word alone is a stale handle. CLONE,
+ * SUB, UNSUB, LEAVE, REVIVE and LAZY have their block in `block`; the word that had it
+ * before BL1 is 0. A string is a UTF-8 byte range of the arena, not NUL-terminated, and the empty
+ * string is offset 0, length 0. Unused fields are 0.
  */
-#define BOINK_MOBILE_RECORD_SIZE 36u
-#define BOINK_MOBILE_RECORD_ALIGN 4u
+#define BOINK_MOBILE_RECORD_SIZE 48u
+#define BOINK_MOBILE_RECORD_ALIGN 8u
 
 /* --- Conformance corpus (tests/mobile/parity/<case>/) ------------------------ */
 
 /*
  * turns.bin: the batches of one step list, as the Linux recording sink read them before
- * each clear (zig build mobile-parity). All numbers are little-endian uint32_t.
+ * each clear (zig build mobile-parity). All numbers are little-endian uint32_t, except the
+ * uint64_t block of a record.
  *
  *   "BMOB"  wire version  turn count
  *   then for each turn (an empty batch is a turn too):
- *     record count N  arena length L  N * 36 record bytes  L arena bytes
+ *     record count N  arena length L  N * 48 record bytes  L arena bytes
  *
  * intents.txt: one line per event, in order. The first word is the number of turns before
  * the event: the batch of an entry is the turn with that index.

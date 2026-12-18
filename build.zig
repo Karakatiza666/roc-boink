@@ -29,6 +29,7 @@
 //!   zig build spec-dvui-1 to -3, spec-dvui-mutants    spec-dvui in four parts, one CI step each
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
+//!   zig build blocks-test the 64-bit block handles of the web host (tests/web/blocks/, H5 and H6); part of test
 //!   zig build strip-js-test  the comment stripper of the release runtime.js (scripts/strip-js-comments.mjs); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
@@ -349,7 +350,7 @@ pub fn build(b: *std.Build) void {
     roc_test_host.has_side_effects = true;
     test_roc_host.dependOn(&roc_test_host.step);
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
-    const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; strip-js-test, the comment stripper of the release runtime.js");
+    const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
@@ -469,6 +470,17 @@ pub fn build(b: *std.Build) void {
         if (boink_step) |s| run.step.dependOn(s);
         run.setEnvironmentVariable("BOINK", boink_path);
         b.step("keep-test", "The web platform's keep (dev mode level 3): TodoMVC through roc_keep_save and roc_keep_load").dependOn(&run.step);
+        test_node.dependOn(&run.step);
+    }
+    {
+        // The 64-bit block handles of the web host (BL2): a generation past 2^12 and an index
+        // past 2^20 in the release wasm, driven in node (tests/web/blocks/run.sh, bounded).
+        const run = b.addSystemCommand(&.{ "tests/web/blocks/run.sh", roc, opt });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        if (boink_step) |s| run.step.dependOn(s);
+        run.setEnvironmentVariable("BOINK", boink_path);
+        b.step("blocks-test", "The 64-bit block handles of the web host (tests/web/blocks): H5 and H6 in node").dependOn(&run.step);
         test_node.dependOn(&run.step);
     }
     {

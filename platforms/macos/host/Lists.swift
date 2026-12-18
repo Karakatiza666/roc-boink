@@ -671,8 +671,8 @@ private struct RangeSeen: Equatable {
 /// A lazy each's LAZY record (boink_engine.h): its table has `len` rows; places `start ..< end`
 /// are mounted, and the row at `pin` when it is out of them.
 struct LazyList {
-    /// The block and slot that name the each in the engine's entries.
-    let block: UInt32
+    /// The block (64 bits) and slot that name the each in the engine's entries.
+    let block: UInt64
     let slot: UInt32
     let len: Int
     let start: Int
@@ -699,10 +699,10 @@ extension Host {
     }
 
     /// `boink_engine_lazy_pin`: the row (its block handle) that holds the first responder, or none.
-    func lazyPin(_ lz: LazyList, row: UInt32?) {
+    func lazyPin(_ lz: LazyList, row: UInt64?) {
         if halted || applying { return }
         turn(.event) {
-            boink_engine_lazy_pin(lz.block, lz.slot, row ?? noHandle)
+            boink_engine_lazy_pin(lz.block, lz.slot, row ?? noBlock)
             return 1
         }
         drain()

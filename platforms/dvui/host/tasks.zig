@@ -154,15 +154,15 @@ fn simClock() u64 {
 
 /// The owner of a task: block handle, and the subscription index of a task node
 /// (NONE for a handler's block, the root, or init).
-const Owner = struct { block: u32, sub: u32 };
+const Owner = struct { block: u64, sub: u32 };
 
 const Info = struct {
     serial: u32,
     id: TaskId = 0,
     owner: Owner,
-    anchor: u32,
+    anchor: u64,
     /// The block whose env and model the task's `Io` reads (`block` of `start!`).
-    env_block: u32,
+    env_block: u64,
     key: ?[]u8 = null,
     path: []u8,
     /// Canceled (set by the scheduler's `on_cancel`, also for a cascade).
@@ -188,7 +188,7 @@ var live: std.ArrayList(*Info) = .empty;
 var serial: u32 = 0;
 var started_count: usize = 0;
 
-const KeyEntry = struct { anchor: u32, key: []u8, id: TaskId };
+const KeyEntry = struct { anchor: u64, key: []u8, id: TaskId };
 var keys: std.ArrayList(KeyEntry) = .empty;
 /// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
 var root_next: bool = false;
@@ -200,7 +200,7 @@ pub fn takeRoot() bool {
 }
 
 /// R9: the model and env of a freed block, while tasks that read through it run.
-const Snap = struct { block: u32, model: abi.RocBox, env: []u64, refs: u32 };
+const Snap = struct { block: u64, model: abi.RocBox, env: []u64, refs: u32 };
 var snaps: std.ArrayList(Snap) = .empty;
 /// Live tasks whose env block is not the root (`E.KEEP_BEFORE` while > 0).
 var item_tasks: usize = 0;
@@ -1095,10 +1095,10 @@ fn advance(by: u64) void {
 
 /// The timers of delayed awaits (`{#await}` `delay={ms}`, `E.delay_timer`): the pending block
 /// and its time on the scheduler's clock (ns). Before the scheduler runs, the clock is 0.
-const DelayTimer = struct { bh: u32, at: u64 };
+const DelayTimer = struct { bh: u64, at: u64 };
 var delays: std.ArrayList(DelayTimer) = .empty;
 
-fn delayTimer(bh: u32, after_ms: u32) void {
+fn delayTimer(bh: u64, after_ms: u32) void {
     const now: u64 = if (mode == .record) 0 else sched.clock();
     delays.append(gpa, .{ .bh = bh, .at = now +| @as(u64, after_ms) * ms }) catch oom();
 }
@@ -1121,7 +1121,7 @@ fn fireDelays(now: u64) void {
         };
         const d = delays.orderedRemove(k orelse return);
         if (!E.delayFire(d.bh)) continue;
-        note("delay: the await of block {d} changed", .{d.bh & E.Core.IDX_MASK});
+        note("delay: the await of block {d} changed", .{E.Core.indexOf(d.bh)});
         law();
     }
 }
@@ -1132,7 +1132,7 @@ fn fireDelays(now: u64) void {
 /// for another node or a period of 0.
 fn everyPeriod(t: *tree_mod.Tree, h: u32) ?u64 {
     if (t.node(h).kind != .sub or !std.mem.eql(u8, t.tagOf(h), "every")) return null;
-    const rec = t.subs.get(@as(u64, t.node(h).sub_block) << 32 | t.node(h).sub_index) orelse return null;
+    const rec = t.subs.get(.{ .block = t.node(h).sub_block, .index = t.node(h).sub_index }) orelse return null;
     const p = std.fmt.parseInt(u64, rec.arg, 10) catch return null;
     if (p == 0) return null;
     return p *| ms;
@@ -1165,7 +1165,7 @@ fn tickEvery(from: u64, to: u64, data_ms: u64) void {
     defer nodes.deinit(t.gpa);
     t.select("every", &nodes);
     // The subscriptions first: a tick may unmount others (their block is then gone).
-    const Due = struct { block: u32, index: u32, period: u64 };
+    const Due = struct { block: u64, index: u32, period: u64 };
     var due: std.ArrayList(Due) = .empty;
     defer due.deinit(gpa);
     for (nodes.items) |h| {
@@ -1240,7 +1240,7 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     note("t{d} cancel ({s})", .{ i.serial, why });
 }
 
-fn findKey(anchor: u32, key: []const u8) ?usize {
+fn findKey(anchor: u64, key: []const u8) ?usize {
     for (keys.items, 0..) |k, n| {
         if (k.anchor == anchor and std.mem.eql(u8, k.key, key)) return n;
     }
@@ -1253,7 +1253,7 @@ fn infoById(id: TaskId) ?*Info {
 }
 
 /// Cancel the task under `key` in `anchor`'s table (not `except`) and drop the entry.
-fn cancelKey(anchor: u32, key: []const u8, except: ?*Info) void {
+fn cancelKey(anchor: u64, key: []const u8, except: ?*Info) void {
     const n = findKey(anchor, key) orelse return;
     const id = keys.items[n].id;
     if (except) |e| if (e.id == id) return;
@@ -1269,7 +1269,7 @@ fn enterKey(i: *Info, key: []const u8) void {
     i.key = gpa.dupe(u8, key) catch oom();
 }
 
-fn onFree(bh: u32) void {
+fn onFree(bh: u64) void {
     var refs: u32 = 0;
     for (live.items) |i| {
         if (i.owner.block == bh) cancelTask(i, if (i.owner.sub != NONE) "node gone" else "block gone");
@@ -1292,16 +1292,16 @@ fn onFree(bh: u32) void {
     }
 }
 
-fn snapOf(bh: u32) ?*Snap {
+fn snapOf(bh: u64) ?*Snap {
     for (snaps.items) |*sn| if (sn.block == bh) return sn;
     return null;
 }
 
 /// The `id` attribute of the nearest element around subscription `index` of `block`
 /// (the task node itself has none), for task paths: `#search load roc`.
-fn nearestId(block: u32, index: u32) ?[]const u8 {
+fn nearestId(block: u64, index: u32) ?[]const u8 {
     const t = tree orelse return null;
-    const rec = t.subs.get(@as(u64, block) << 32 | index) orelse return null;
+    const rec = t.subs.get(.{ .block = block, .index = index }) orelse return null;
     var h = t.node(rec.node).parent;
     while (h != NONE and h != 0) : (h = t.node(h).parent) {
         if (t.attrOf(h, "id")) |id| if (id.len > 0) return id;
@@ -1310,7 +1310,7 @@ fn nearestId(block: u32, index: u32) ?[]const u8 {
 }
 
 /// Start a task (`Host.start!`). Takes the key and the box.
-pub fn startTask(block: u32, key: []const u8, box: Callable) void {
+pub fn startTask(block: u64, key: []const u8, box: Callable) void {
     const root = takeRoot();
     startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null, root);
 }
@@ -1328,7 +1328,7 @@ pub fn recordAct() ?RecordedAct {
 
 /// `startTask` with the act that started the task (null: a task or `init!` did); `root`:
 /// owned by the root block, which keeps its key table (`Ctx.root`).
-fn startTaskAs(block: u32, key: []const u8, box: Callable, act: ?RecordedAct, root: bool) void {
+fn startTaskAs(block: u64, key: []const u8, box: Callable, act: ?RecordedAct, root: bool) void {
     var owner: Owner = .{ .block = 0, .sub = NONE };
     var path: std.ArrayList(u8) = .empty;
     var writes: u64 = E.actWrites();
@@ -1497,10 +1497,10 @@ fn runDefer(t: *S.Task, d: S.Defer) void {
 }
 
 /// The anchor of each block a defer was registered for (the block may go first).
-const DeferAnchor = struct { block: u32, anchor: u32 };
+const DeferAnchor = struct { block: u64, anchor: u64 };
 var defer_anchors: std.ArrayList(DeferAnchor) = .empty;
 
-fn rememberAnchor(block: u32) void {
+fn rememberAnchor(block: u64) void {
     for (defer_anchors.items) |a| if (a.block == block) return;
     const anchor = E.taskAnchor(block) orelse return;
     if (anchor == block) return;
@@ -1577,7 +1577,7 @@ fn onEnd(t: *S.Task) void {
 
 // ---------------------------------------------------------------- writes, model, env
 
-const WriteCall = struct { block: u32, box: Callable, info: ?*Info, writes: u64 };
+const WriteCall = struct { block: u64, box: Callable, info: ?*Info, writes: u64 };
 
 /// A write on the main stack (a handler's `access!`, a task with no fiber).
 fn doWrite(ctx: *anyopaque) void {
@@ -1595,7 +1595,7 @@ fn doWrite(ctx: *anyopaque) void {
 
 /// The second half of a task's write, on the main stack: the new model, the refresh
 /// with the write's set (`writes`).
-const Commit = struct { block: u32, out: abi.RocBox, info: *Info, writes: u64 };
+const Commit = struct { block: u64, out: abi.RocBox, info: *Info, writes: u64 };
 fn doCommit(ctx: *anyopaque) void {
     const c: *Commit = @ptrCast(@alignCast(ctx));
     counts.writes += 1;
@@ -1615,7 +1615,7 @@ fn afterWrite() void {
 /// `Host.write!`. Takes the box. `tagged`: the mode (0 now, 1 at the end of the scope)
 /// in bits 0 to 7, a writer tag (core `Writer`) from bit 8: the write has that writer's
 /// set (`E.writerSet`, X2b).
-pub fn write(block: u32, tagged: u32, box: Callable) void {
+pub fn write(block: u64, tagged: u32, box: Callable) void {
     if (mode == .record) guard.fatal("Host.write! with no scheduler running (a script needs `sim`)");
     partGone(block);
     const cur = currentInfo();
@@ -1659,7 +1659,7 @@ pub fn write(block: u32, tagged: u32, box: Callable) void {
 /// `Host.settle!`: the end of an await's task (docs/BOINK_TASK_WRITES.md 4.3). Takes the box
 /// of the settled part's table. A canceled task settles nothing: its table is dropped (R6).
 /// Else, on the main stack, the engine swaps the part in for the pending part of `block`.
-pub fn settleAwait(block: u32, table: *abi.Template) void {
+pub fn settleAwait(block: u64, table: *abi.Template) void {
     const cur = currentInfo();
     var c = SettleCall{ .block = block, .table = table, .info = cur, .drop = false };
     if (cur) |i| if (i.canceled) {
@@ -1670,7 +1670,7 @@ pub fn settleAwait(block: u32, table: *abi.Template) void {
     sched.callOnMain(&doSettle, &c);
 }
 
-const SettleCall = struct { block: u32, table: *abi.Template, info: ?*Info, drop: bool };
+const SettleCall = struct { block: u64, table: *abi.Template, info: ?*Info, drop: bool };
 fn doSettle(ctx: *anyopaque) void {
     const c: *SettleCall = @ptrCast(@alignCast(ctx));
     const who = if (c.info) |i| i.serial else 0;
@@ -1685,13 +1685,13 @@ fn doSettle(ctx: *anyopaque) void {
 /// F4: a task of `Ctx.root` (owned by the root block) that reads or writes its part after
 /// the part went is canceled at that touch: the write is dropped, its next wait gives
 /// `Canceled` (as on the web, which has no snapshot for the read).
-fn partGone(block: u32) void {
+fn partGone(block: u64) void {
     const i = currentInfo() orelse return;
     if (!i.canceled and i.owner.block == 0 and E.liveBlock(block) == null) cancelTask(i, "part gone");
 }
 
 /// `Host.model!`: the model now, or the snapshot of a freed block (R9).
-pub fn model(block: u32) abi.RocBox {
+pub fn model(block: u64) abi.RocBox {
     if (mode == .record) guard.fatal("Host.model! with no scheduler running");
     partGone(block);
     if (E.liveBlock(block) == null) if (snapOf(block)) |sn| {
@@ -1702,7 +1702,7 @@ pub fn model(block: u32) abi.RocBox {
 }
 
 /// `Host.env!`: the block's env now, or the snapshot's (R9).
-pub fn env(block: u32) EnvList {
+pub fn env(block: u64) EnvList {
     if (mode == .record) guard.fatal("Host.env! with no scheduler running");
     partGone(block);
     var e: std.ArrayList(u64) = .empty;
@@ -1712,7 +1712,7 @@ pub fn env(block: u32) EnvList {
 }
 
 /// `Host.cancel_key!` from a handler: the key table of the block's anchor.
-pub fn cancelKeyOf(block: u32, key: []const u8) void {
+pub fn cancelKeyOf(block: u64, key: []const u8) void {
     if (mode == .record) return;
     const anchor = if (currentInfo()) |i| i.anchor else E.taskAnchor(block) orelse return;
     note("cancel key {s}", .{key});
@@ -3410,11 +3410,11 @@ fn realStorage() void {
         defer nodes.deinit(gpa);
         t.select("storage", &nodes);
         // The subscriptions first: a handler may unmount others (their block is then gone).
-        const Hit = struct { block: u32, index: u32 };
+        const Hit = struct { block: u64, index: u32 };
         var hits: std.ArrayList(Hit) = .empty;
         defer hits.deinit(gpa);
         for (nodes.items) |h| {
-            const rec = t.subs.get(@as(u64, t.node(h).sub_block) << 32 | t.node(h).sub_index) orelse continue;
+            const rec = t.subs.get(.{ .block = t.node(h).sub_block, .index = t.node(h).sub_index }) orelse continue;
             if (std.mem.eql(u8, rec.arg, arg)) hits.append(gpa, .{ .block = t.node(h).sub_block, .index = t.node(h).sub_index }) catch oom();
         }
         for (hits.items) |s| {

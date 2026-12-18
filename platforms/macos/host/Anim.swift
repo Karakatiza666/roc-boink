@@ -320,14 +320,14 @@ final class AnimPlay {
     let side: Side
     /// The player's time (seconds) of progress 0, before the delay.
     let begin: Double
-    /// The leaving block of an outro; `noHandle` otherwise.
-    let block: UInt32
+    /// The leaving block of an outro; `noBlock` otherwise.
+    let block: UInt64
     /// A FLIP: the delta (old place less the new one, points, in the superview).
     let flip: (x: Double, y: Double)?
     /// The animation keys on the layer.
     var keys: [String] = []
 
-    init(node: Node, layer: CALayer, spec: AnimSpec, side: Side, begin: Double, block: UInt32, flip: (x: Double, y: Double)?) {
+    init(node: Node, layer: CALayer, spec: AnimSpec, side: Side, begin: Double, block: UInt64, flip: (x: Double, y: Double)?) {
         self.node = node
         self.layer = layer
         self.spec = spec
@@ -364,18 +364,18 @@ final class AnimPlayer {
     /// The play of each animated node.
     private(set) var plays: [ObjectIdentifier: AnimPlay] = [:]
     /// The blocks of LEAVE records that wait for `boink_engine_left`, in order.
-    private(set) var leaving: [UInt32] = []
+    private(set) var leaving: [UInt64] = []
     /// The records of the batch, played at its end.
     private enum Pending {
-        case intro([Node], UInt32)
-        case leave([Node], UInt32)
-        case revive([Node], UInt32)
+        case intro([Node], UInt64)
+        case leave([Node], UInt64)
+        case revive([Node], UInt64)
     }
     private var pending: [Pending] = []
     /// FLIP: the marked items' places before the batch.
     private var firsts: [(node: Node, x: Double, y: Double)] = []
     /// Leaving blocks to give back after the batch.
-    private var due: [UInt32] = []
+    private var due: [UInt64] = []
     /// The containers with a `data-boink-t` whose children the batch changed (MAA3): those with a
     /// removal and an insertion play their swap at the batch's end.
     private var swapping: [ObjectIdentifier: (node: Node, removed: Bool, inserted: Bool)] = [:]
@@ -510,7 +510,7 @@ final class AnimPlayer {
 
     /// INTRO: the range's top nodes (`siblings`), `base` the block's first node.
     func intro(_ tops: [Node], base: UInt32) {
-        let block = host.nodes[base]?.block ?? noHandle
+        let block = host.nodes[base]?.block ?? noBlock
         for n in tops {
             // A table row: the table fades it in as it inserts it (MA1), as it fades a leaving
             // row out. A window move has no INTRO record, so a scrolled-in row is not here.
@@ -521,13 +521,13 @@ final class AnimPlayer {
     }
 
     /// LEAVE of block `block`: its nodes stay until it is given back.
-    func leave(_ tops: [Node], block: UInt32) {
+    func leave(_ tops: [Node], block: UInt64) {
         leaving.append(block)
         pending.append(.leave(tops, block))
     }
 
     /// REVIVE of leaving block `block`.
-    func revive(_ tops: [Node], block: UInt32) {
+    func revive(_ tops: [Node], block: UInt64) {
         leaving.removeAll { $0 == block }
         due.removeAll { $0 == block }
         pending.append(.revive(tops, block))
@@ -553,7 +553,7 @@ final class AnimPlayer {
 
     /// The batch's end, after its layout: the records' plays start, the moves play, and the
     /// blocks with nothing to play are returned (the caller gives them back).
-    func finish() -> [UInt32] {
+    func finish() -> [UInt64] {
         playSwaps()
         let todo = pending
         pending = []
@@ -589,7 +589,7 @@ final class AnimPlayer {
             if abs(dx) < 0.5 && abs(dy) < 0.5 { continue }
             if let p = plays[ObjectIdentifier(f.node)], p.flip == nil { continue }
             if !playsNow(s) { stop(f.node); continue }
-            start(f.node, s, .intro, p0: 0, block: noHandle, flip: (dx, dy))
+            start(f.node, s, .intro, p0: 0, block: noBlock, flip: (dx, dy))
         }
         let out = due
         due = []
@@ -597,7 +597,7 @@ final class AnimPlayer {
     }
 
     /// Block `block` was given back (its REMOVE came) or freed.
-    func gone(_ block: UInt32) { leaving.removeAll { $0 == block } }
+    func gone(_ block: UInt64) { leaving.removeAll { $0 == block } }
 
     private func alive(_ n: Node) -> Bool { n.id.map { host.nodes[$0] === n } ?? false }
 
@@ -611,10 +611,10 @@ final class AnimPlayer {
     private func introNode(_ n: Node, own: Bool) {
         guard n.name != nil, let s = specFor(n, .intro), s.row == nil, s.swap == nil, own || s.global else { return }
         if !playsNow(s) { stop(n); return }
-        start(n, s, .intro, p0: 0, block: noHandle, flip: nil)
+        start(n, s, .intro, p0: 0, block: noBlock, flip: nil)
     }
 
-    private func leaveNode(_ n: Node, _ block: UInt32, own: Bool) -> Bool {
+    private func leaveNode(_ n: Node, _ block: UInt64, own: Bool) -> Bool {
         guard n.name != nil, let s = specFor(n, .outro), s.row == nil, s.swap == nil, own || s.global else { return false }
         if !playsNow(s) { stop(n); return false }
         var p0 = 0.0
@@ -622,10 +622,10 @@ final class AnimPlayer {
         return start(n, s, .outro, p0: p0, block: block, flip: nil)
     }
 
-    private func reviveNode(_ n: Node, _ block: UInt32, own: Bool) {
+    private func reviveNode(_ n: Node, _ block: UInt64, own: Bool) {
         guard let p = plays[ObjectIdentifier(n)], p.side == .outro, p.block == block else { return }
         guard let s = specFor(n, .intro), own || s.global, playsNow(s) else { stop(n); return }
-        start(n, s, .intro, p0: 1 - progress(p), block: noHandle, flip: nil)
+        start(n, s, .intro, p0: 1 - progress(p), block: noBlock, flip: nil)
     }
 
     // MARK: Plays
@@ -672,7 +672,7 @@ final class AnimPlayer {
     /// Start a play of `n` from progress `p0` (0: a fresh play, which waits its delay; more:
     /// it goes on at once from there). True when it plays.
     @discardableResult
-    private func start(_ n: Node, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt32, flip: (x: Double, y: Double)?) -> Bool {
+    private func start(_ n: Node, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt64, flip: (x: Double, y: Double)?) -> Bool {
         guard let view = n.view else { return false }
         if s.disclose { return disclose(n, view, s, side, p0: p0, block: block) }
         // A spring is not a FLIP timing.
@@ -765,7 +765,7 @@ final class AnimPlayer {
         return [Double(f.origin.x), Double(f.origin.y), Double(f.size.width), Double(f.size.height)]
     }
 
-    private func disclose(_ n: Node, _ view: NSView, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt32) -> Bool {
+    private func disclose(_ n: Node, _ view: NSView, _ s: AnimSpec, _ side: AnimPlay.Side, p0: Double, block: UInt64) -> Bool {
         guard let stack = view.superview as? NSStackView, stack.arrangedSubviews.contains(where: { $0 === view }) else { return false }
         stop(n)
         view.wantsLayer = true

@@ -14,7 +14,7 @@ class LazyScroll(val place: Int, val align: String)
  * rows (the children of the list) are the places [start, end) and the row at place [pin] when that is out
  * of them. A number that is absent is Wire.NONE.
  */
-class LazyList(val block: Int, val slot: Int) {
+class LazyList(val block: Long, val slot: Int) {
     var len: Int by mutableIntStateOf(0)
         private set
     var start: Int by mutableIntStateOf(0)

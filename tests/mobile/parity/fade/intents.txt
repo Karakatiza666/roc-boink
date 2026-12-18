@@ -18,11 +18,11 @@
 6 dispatch 0 0 "" -> 1
 7 step "dump"
 7 step "left late"
-7 left 1048580 -> 0
+7 left 4294967300 -> 0
 8 step "click button \"toggle\""
 8 dispatch 0 0 "" -> 1
 9 step "left"
-9 left 1048580 -> 1
+9 left 4294967300 -> 1
 10 step "dump"
 10 step "click button \"rotate\""
 10 dispatch 0 1 "" -> 1

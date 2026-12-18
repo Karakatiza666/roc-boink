@@ -223,8 +223,8 @@ extension Host {
 
     /// The handlers of `event` on `path`, nearest first, as engine events with their payload; a handler
     /// with `|stop` ends the walk after it. `prevented`: one of them has `|prevent`.
-    func collect(_ path: [Node], _ event: String, _ payload: (Node, Listener) -> [UInt8]) -> (events: [(UInt32, UInt32, [UInt8])], prevented: Bool) {
-        var events: [(UInt32, UInt32, [UInt8])] = []
+    func collect(_ path: [Node], _ event: String, _ payload: (Node, Listener) -> [UInt8]) -> (events: [(UInt64, UInt32, [UInt8])], prevented: Bool) {
+        var events: [(UInt64, UInt32, [UInt8])] = []
         var prevented = false
         for n in path {
             guard let l = n.listeners[event], let block = route(n) else { continue }

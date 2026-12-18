@@ -39,7 +39,7 @@ const EnvList = abi.RocListWith(u64, false);
 const RocTemplate = abi.Template;
 const Op = abi.TemplateOps;
 // The one argument of a boxed hole, handler or subscription (Template.Call).
-const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+const CallArg = abi.__AnonStruct_67bc5834d04a4014;
 // The argument of a gate (Template.Pair).
 const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
 // The argument of a task's write box (`{ model, env } -> model`).
@@ -54,7 +54,7 @@ comptime {
         @FieldType(PairArg, "env") != EnvList or @FieldType(PairArg, "map") != EnvList) @compileError("Template.Pair layout");
     if (@FieldType(Op, "code") != u8 or @FieldType(Op, "n") != u32) @compileError("op code or n");
     if (@FieldType(CallArg, "model") != abi.RocBox or @FieldType(CallArg, "env") != EnvList or
-        @FieldType(CallArg, "ev") != RocStr or @FieldType(CallArg, "block") != u32) @compileError("Template.Call layout");
+        @FieldType(CallArg, "ev") != RocStr or @FieldType(CallArg, "block") != u64) @compileError("Template.Call layout");
     if (@FieldType(WriteArg, "env") != EnvList or @FieldType(WriteArg, "model") != abi.RocBox) @compileError("write arg layout");
     if (@sizeOf(abi.RocHost) != 7 * @sizeOf(usize)) @compileError("RocHost layout");
 }
@@ -104,11 +104,11 @@ fn cFree(_: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
 // ---------------------------------------------------------------------------
 
 extern fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn;
-extern fn boink_host_on_free(block: u32) void;
+extern fn boink_host_on_free(block: u64) void;
 extern fn boink_host_log(ptr: [*]const u8, len: usize) void;
 /// The timer of a delayed await's pending block `block` (RT14): the host calls
 /// `boink_engine_delay_fire` after `ms`.
-extern fn boink_host_delay_timer(block: u32, ms: u32) void;
+extern fn boink_host_delay_timer(block: u64, ms: u32) void;
 extern fn boink_host_roc_allocs(out: *[2]u64) void;
 /// Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.2): the model `init!` gave (owned) in,
 /// the model to mount with out: the kept one when the host loaded it with
@@ -159,7 +159,11 @@ fn bstr(v: []const u8) ops.Str {
     return BUF.str(gpa, v) catch oom();
 }
 fn emit(code: u32, n: [4]u32, s1: ops.Str, s2: ops.Str) void {
-    BUF.push(gpa, code, n, s1, s2) catch oom();
+    BUF.push(gpa, code, n, 0, s1, s2) catch oom();
+}
+/// A record that names block `bh` (64 bits, in the record's `block`).
+fn emitBlock(code: u32, n: [4]u32, bh: E.Handle, s1: ops.Str, s2: ops.Str) void {
+    BUF.push(gpa, code, n, bh, s1, s2) catch oom();
 }
 
 const Native = struct {
@@ -168,7 +172,7 @@ const Native = struct {
     pub const EnvList = abi.RocListWith(u64, false);
     pub const KeyList = abi.RocList(abi.RocStr);
     pub const BoolList = abi.RocListWith(bool, false);
-    pub const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+    pub const CallArg = abi.__AnonStruct_67bc5834d04a4014;
     pub const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
     pub const RocTemplate = abi.Template;
     pub const Op = abi.TemplateOps;
@@ -279,13 +283,13 @@ const Native = struct {
         emit(ops.ATTR, .{ E.blk(i).base + ref, 0, 0, 0 }, bstr("style"), bstr(value.items));
     }
     pub fn on(i: u32, hd: *const E.Compiler.Handler, k: u32) void {
-        emit(ops.ON, .{ E.blk(i).base + hd.ref, E.handleOf(i), hd.wire(k), 0 }, bstr(hd.name), .{});
+        emitBlock(ops.ON, .{ E.blk(i).base + hd.ref, 0, hd.wire(k), 0 }, E.handleOf(i), bstr(hd.name), .{});
     }
     pub fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
-        emit(ops.SUB, .{ E.handleOf(i), k, 0, 0 }, bstr(sb.kind.asSlice()), bstr(sb.arg.asSlice()));
+        emitBlock(ops.SUB, .{ 0, k, 0, 0 }, E.handleOf(i), bstr(sb.kind.asSlice()), bstr(sb.arg.asSlice()));
     }
     pub fn unsub(i: u32, k: u32) void {
-        emit(ops.UNSUB, .{ E.handleOf(i), k, 0, 0 }, .{}, .{});
+        emitBlock(ops.UNSUB, .{ 0, k, 0, 0 }, E.handleOf(i), .{}, .{});
     }
     pub fn move(id: u32, before: u32) void {
         emit(ops.MOVE, .{ E.firstNode(id), E.lastNode(id), before, 0 }, .{}, .{});
@@ -301,7 +305,7 @@ const Native = struct {
         emit(ops.INTRO, .{ E.firstNode(i), E.lastNode(i), E.blk(i).base, 0 }, .{}, .{});
     }
     pub fn leave(i: u32) void {
-        emit(ops.LEAVE, .{ E.handleOf(i), E.firstNode(i), E.lastNode(i), E.blk(i).base }, .{}, .{});
+        emitBlock(ops.LEAVE, .{ 0, E.firstNode(i), E.lastNode(i), E.blk(i).base }, E.handleOf(i), .{}, .{});
     }
     /// Revival (docs/ANIMATION_DESIGN.md 4.4, 8.4): a refresh mounted leaving block `i` again.
     /// The host cancels its leave and reverses its elements to the enter phase. A late
@@ -316,14 +320,14 @@ const Native = struct {
         emit(ops.FLIP, .{ anchor, 0, 0, 0 }, .{}, .{});
     }
     /// A lazy each refreshed (WN4): the host sizes its spacers from this record and asks the
-    /// engine for the places in view (`boink_engine_lazy_range`, `_pin`, `_find`). `s1` has
-    /// twelve words, `s2` the first node of each kid of the slot.
+    /// engine for the places in view (`boink_engine_lazy_range`, `_pin`, `_find`). `block` is
+    /// the block handle, `s1` has eleven words, `s2` the first node of each kid of the slot.
     pub fn lazy(r: *const E.LazyOp) void {
-        const head = BUF.words(counting, &.{ r.block, r.slot, r.anchor, r.len, r.start, r.end, r.pin, @bitCast(r.shift), r.range, r.initial, r.overscan, r.stripe }) catch file.oom();
+        const head = BUF.words(counting, &.{ r.slot, r.anchor, r.len, r.start, r.end, r.pin, @bitCast(r.shift), r.range, r.initial, r.overscan, r.stripe }) catch file.oom();
         var kids: std.ArrayList(u32) = .empty;
         defer kids.deinit(counting);
         for (E.blk(E.liveBlock(r.block).?).slots[r.slot].kids.items) |k| kids.append(counting, E.firstNode(k)) catch file.oom();
-        emit(ops.LAZY, .{ 0, 0, 0, 0 }, head, BUF.words(counting, kids.items) catch file.oom());
+        emitBlock(ops.LAZY, .{ 0, 0, 0, 0 }, r.block, head, BUF.words(counting, kids.items) catch file.oom());
     }
     /// A block of a leaving subtree freezes: the host cancels its tasks now, as `onFree`
     /// does (the block is still live here). Its `onFree` at `left` then has nothing to do.
@@ -342,18 +346,18 @@ const Native = struct {
         defer IN_ON_FREE = false;
         boink_host_on_free(E.handleOf(i));
     }
-    pub fn onWriteFrom(_: u32) void {}
+    pub fn onWriteFrom(_: E.Handle) void {}
     /// The start of an await's task (docs/BOINK_TASK_WRITES.md 4.3, AW2): while it runs,
     /// the acting "handler" is the pending block `bh` (index NONE), so `Host.start!` makes
     /// that block the task's owner (a freed block cancels it, R6) with the empty write set.
-    pub fn startAwait(bh: u32, f: file.Callable, arg: *file.CallArg) void {
+    pub fn startAwait(bh: E.Handle, f: file.Callable, arg: *file.CallArg) void {
         const before = ACT;
         ACT = .{ .block = bh, .sub = false, .index = NONE, .event = "await" };
         defer ACT = before;
         file.callErased(f, @ptrCast(&E.MODEL), arg);
     }
     /// The timer of a delayed await (RT14, `{#await}` `delay={ms}`).
-    pub fn delayTimer(bh: u32, ms: u32) void {
+    pub fn delayTimer(bh: E.Handle, ms: u32) void {
         boink_host_delay_timer(bh, ms);
     }
     pub fn gateReady() bool {
@@ -365,7 +369,7 @@ const Native = struct {
     pub fn beforeModel() abi.RocBox {
         return BEFORE;
     }
-    pub fn actStart(_: u32, _: u8) void {}
+    pub fn actStart(_: E.Handle, _: u8) void {}
     /// The acts ran: a `Host.start!` from the refresh after them has no acting handler.
     pub fn actEnd(_: void) void {
         ACT = null;
@@ -514,7 +518,7 @@ export fn boink_engine_start(flags_ptr: [*]const u8, flags_len: usize) void {
 /// docs/ANIMATION_DESIGN.md 4.2): its nodes go (REMOVE to the buffer) and the engine frees
 /// it. 1 when it did, 0 for any other handle (a live block, or a leaving block that went
 /// with a block around it).
-export fn boink_engine_left(bh: u32) u32 {
+export fn boink_engine_left(bh: u64) u32 {
     enter("boink_engine_left");
     defer leave();
     return @intFromBool(E.left(bh));
@@ -522,20 +526,20 @@ export fn boink_engine_left(bh: u32) u32 {
 
 /// Run handler `hi` of block handle `bh` with the event data. 1 when it ran (ops may
 /// be in the buffer), 0 when the block is gone (the event is dropped).
-export fn boink_engine_dispatch(bh: u32, hi: u32, data_ptr: [*]const u8, data_len: usize) u32 {
+export fn boink_engine_dispatch(bh: u64, hi: u32, data_ptr: [*]const u8, data_len: usize) u32 {
     enter("boink_engine_dispatch");
     defer leave();
     return @intFromBool(runAct(bh, hi, data_ptr[0..data_len], false));
 }
 
 /// Run subscription `si` of block handle `bh` (a timer tick, a key, a task node's start).
-export fn boink_engine_fire(bh: u32, si: u32, data_ptr: [*]const u8, data_len: usize) u32 {
+export fn boink_engine_fire(bh: u64, si: u32, data_ptr: [*]const u8, data_len: usize) u32 {
     enter("boink_engine_fire");
     defer leave();
     return @intFromBool(runAct(bh, si, data_ptr[0..data_len], true));
 }
 
-fn runAct(bh: u32, n: u32, ev: []const u8, sub: bool) bool {
+fn runAct(bh: u64, n: u32, ev: []const u8, sub: bool) bool {
     const i = liveBlock(bh) orelse return false;
     const t = E.tmpl(blk(i).tmpl);
     if (n >= (if (sub) t.subs.len else t.handlers.len)) fatal("engine: no such handler");
@@ -557,7 +561,7 @@ fn runAct(bh: u32, n: u32, ev: []const u8, sub: bool) bool {
 /// more reference, so a crash leaves the engine's model whole, R14) and the env of
 /// block `bh`. False (nothing called) when the block is gone. Not a mutating entry:
 /// it runs while the main stack is outside the engine (the scheduler's turn).
-export fn boink_engine_write_compute(bh: u32, f: Callable, out: *abi.RocBox) bool {
+export fn boink_engine_write_compute(bh: u64, f: Callable, out: *abi.RocBox) bool {
     if (IN_ENGINE) fatal("engine: boink_engine_write_compute while the engine runs");
     _ = liveBlock(bh) orelse return false;
     var arg = WriteArg{ .env = envList(bh), .model = E.MODEL };
@@ -573,7 +577,7 @@ export fn boink_engine_write_compute(bh: u32, f: Callable, out: *abi.RocBox) boo
 /// set the task keeps from the handler that started it (`boink_engine_act_writes`; ALL:
 /// unknown), so the refresh skips the holes whose labels it misses (WRITES W2, 3.5).
 /// False when the block went in between (`out` is dropped).
-export fn boink_engine_write_commit(bh: u32, out: abi.RocBox, writes: u64) bool {
+export fn boink_engine_write_commit(bh: u64, out: abi.RocBox, writes: u64) bool {
     enter("boink_engine_write_commit");
     defer leave();
     const i = liveBlock(bh) orelse {
@@ -600,7 +604,7 @@ export fn boink_engine_write_commit(bh: u32, out: abi.RocBox, writes: u64) bool 
 /// at the end of a task's scope, or a write made on the main stack (a handler's
 /// `access!`, queued by the host until the handler's engine call returned). `writes` as
 /// for `boink_engine_write_commit`. False (and nothing called) when the block is gone.
-export fn boink_engine_defer_apply(bh: u32, f: Callable, writes: u64) bool {
+export fn boink_engine_defer_apply(bh: u64, f: Callable, writes: u64) bool {
     enter("boink_engine_defer_apply");
     defer leave();
     const i = liveBlock(bh) orelse return false;
@@ -671,7 +675,7 @@ export fn boink_engine_add_edit(op_ptr: [*]const u8, op_len: usize, nums_ptr: [*
 /// whether it is a subscription, its index, and its event (a handler's event name, or
 /// a subscription's argument: "name key" of a task node). Null when none runs:
 /// `Host.start!` then belongs to the running task's owner, or to the root at init.
-export fn boink_engine_act(block: *u32, sub: *u32, index: *u32, ev_len: *usize) ?[*]const u8 {
+export fn boink_engine_act(block: *u64, sub: *u32, index: *u32, ev_len: *usize) ?[*]const u8 {
     const a = ACT orelse return null;
     block.* = a.block;
     sub.* = @intFromBool(a.sub);
@@ -679,19 +683,19 @@ export fn boink_engine_act(block: *u32, sub: *u32, index: *u32, ev_len: *usize) 
     ev_len.* = a.event.len;
     return a.event.ptr;
 }
-const Act = struct { block: u32, sub: bool, index: u32, event: []const u8 };
+const Act = struct { block: u64, sub: bool, index: u32, event: []const u8 };
 var ACT: ?Act = null;
 
 /// The anchor of live block `bh` (DESIGN.md 5.1): its nearest `each` item block at or
 /// above it, or the root block; NONE when `bh` is gone. A read entry.
-export fn boink_engine_anchor(bh: u32) u32 {
-    var at = liveBlock(bh) orelse return NONE;
+export fn boink_engine_anchor(bh: u64) u64 {
+    var at = liveBlock(bh) orelse return E.NO_HANDLE;
     while (blk(at).kind != .item and blk(at).parent != NONE) at = blk(at).parent;
     return E.handleOf(at);
 }
 
 /// The first node handle of live block `bh` (NONE when gone), for task names. A read entry.
-export fn boink_engine_first_node(bh: u32) u32 {
+export fn boink_engine_first_node(bh: u64) u32 {
     const i = liveBlock(bh) orelse return NONE;
     return E.firstNode(i);
 }
@@ -717,7 +721,7 @@ export fn boink_engine_before_model() abi.RocBox {
 
 /// The model now, with one more reference for the caller (`Host.model!`). A read
 /// entry: allowed from `boink_host_on_free`.
-export fn boink_engine_model(bh: u32) abi.RocBox {
+export fn boink_engine_model(bh: u64) abi.RocBox {
     _ = bh;
     abi.increfBox(E.MODEL, 1);
     return E.MODEL;
@@ -725,11 +729,11 @@ export fn boink_engine_model(bh: u32) abi.RocBox {
 
 /// The env of block `bh` (item indexes, root first), owned by the caller
 /// (`Host.env!`). Empty when the block is gone. A read entry.
-export fn boink_engine_env(bh: u32) EnvList {
+export fn boink_engine_env(bh: u64) EnvList {
     return envList(bh);
 }
 
-fn envList(bh: u32) EnvList {
+fn envList(bh: u64) EnvList {
     const i = liveBlock(bh) orelse return EnvList.empty();
     var buf: [64]u64 = undefined;
     var n: usize = 0;
@@ -747,7 +751,7 @@ fn envList(bh: u32) EnvList {
 }
 
 /// Block handle `bh` is still mounted (stale replies, stale events).
-export fn boink_engine_live(bh: u32) bool {
+export fn boink_engine_live(bh: u64) bool {
     return liveBlock(bh) != null;
 }
 
@@ -837,7 +841,7 @@ export fn boink_engine_render() RocStr {
 /// The host's places for lazy slot `si` of block handle `bh` (a scroll, a resize, its first
 /// measure, `scroll_to!`): the engine mounts places `[start, end)` as a window move (ops to the
 /// buffer); `view` is the place of the first row in view. No Roc update runs.
-export fn boink_engine_lazy_range(bh: u32, si: u32, start: u32, end: u32, view: u32) void {
+export fn boink_engine_lazy_range(bh: u64, si: u32, start: u32, end: u32, view: u32) void {
     enter("boink_engine_lazy_range");
     defer leave();
     E.DBG_EVENT = "range";
@@ -850,7 +854,7 @@ export fn boink_engine_lazy_range(bh: u32, si: u32, start: u32, end: u32, view: 
 
 /// The row of lazy slot `si` of block handle `bh` that holds the focus is its kid number `kid`
 /// (NONE: no row). 1 when it ran.
-export fn boink_engine_lazy_pin(bh: u32, si: u32, kid: u32) u32 {
+export fn boink_engine_lazy_pin(bh: u64, si: u32, kid: u32) u32 {
     enter("boink_engine_lazy_pin");
     defer leave();
     const i = liveBlock(bh) orelse return 0;
@@ -858,7 +862,7 @@ export fn boink_engine_lazy_pin(bh: u32, si: u32, kid: u32) u32 {
     E.DBG_EVENT = "pin";
     E.STAT_CALLS = 0;
     updateStart();
-    E.lazyPin(bh, si, if (kid < kids.len) E.handleOf(kids[kid]) else NONE);
+    E.lazyPin(bh, si, if (kid < kids.len) E.handleOf(kids[kid]) else E.NO_HANDLE);
     LAST_CALLS = E.STAT_CALLS;
     TOTAL_CALLS += E.STAT_CALLS;
     return 1;
@@ -866,7 +870,7 @@ export fn boink_engine_lazy_pin(bh: u32, si: u32, kid: u32) u32 {
 
 /// The place of the row with key `key` in the list that lazy slot `si` of block handle `bh`
 /// shows, or NONE (`Ctx.scroll_to!` with `Key`).
-export fn boink_engine_lazy_find(bh: u32, si: u32, key_ptr: [*]const u8, key_len: usize) u32 {
+export fn boink_engine_lazy_find(bh: u64, si: u32, key_ptr: [*]const u8, key_len: usize) u32 {
     enter("boink_engine_lazy_find");
     defer leave();
     return E.lazyFind(bh, si, key_ptr[0..key_len]) orelse NONE;
@@ -875,7 +879,7 @@ export fn boink_engine_lazy_find(bh: u32, si: u32, key_ptr: [*]const u8, key_len
 /// The timer of delayed await pending block `bh` is due (RT14, `boink_host_delay_timer`): the
 /// pending part shows (ops to the buffer), or its minimum ends and a settle that waited mounts.
 /// False when nothing changed (the block went, or an older start's timer).
-export fn boink_engine_delay_fire(bh: u32) bool {
+export fn boink_engine_delay_fire(bh: u64) bool {
     enter("boink_engine_delay_fire");
     defer leave();
     E.DBG_EVENT = "delay";
@@ -891,7 +895,7 @@ export fn boink_engine_delay_fire(bh: u32) bool {
 /// (docs/BOINK_TASK_WRITES.md 4.3). The part replaces the pending part (ops to the buffer);
 /// false (the table dropped, the check reports it) when `bh` is not a live pending block.
 /// `drop`: the task was canceled, so the table is only dropped (R6).
-export fn boink_engine_settle(bh: u32, table: *RocTemplate, drop: bool) bool {
+export fn boink_engine_settle(bh: u64, table: *RocTemplate, drop: bool) bool {
     enter("boink_engine_settle");
     defer leave();
     const t = table.*;

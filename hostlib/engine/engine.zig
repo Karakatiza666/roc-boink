@@ -550,13 +550,20 @@ pub fn Engine(comptime H: type) type {
             slots: []SlotState = &.{},
         };
 
-        const GEN_SHIFT: u5 = 20;
-        pub const IDX_MASK: u32 = (1 << GEN_SHIFT) - 1;
+        /// A block handle (docs/design BL, option B): the block index in the low 32 bits and
+        /// the slot's generation in the next `GEN_BITS`, so a handle is below 2^53 and is one
+        /// exact JS Number. Index NONE is never a block.
+        pub const Handle = u64;
+        pub const GEN_BITS: u6 = 21;
+        /// The last generation of a slot: a slot that frees at it is retired (`freeBlock`).
+        pub const GEN_MAX: u32 = (1 << GEN_BITS) - 1;
+        /// No block: index NONE, which no block has, so no live handle equals it.
+        pub const NO_HANDLE: Handle = NONE;
 
         pub var BLOCKS: std.ArrayList(Block) = .empty;
         pub var FREE_BLOCKS: std.ArrayList(u32) = .empty;
         /// Node handle 0 is the root container (the sink's, or the DOM root's).
-        var NEXT_HANDLE: u32 = 1;
+        pub var NEXT_HANDLE: u32 = 1;
         pub var EPOCH: u32 = 0;
         /// The start's render hydrates a server render (the web host's `start` sets it from
         /// runtime.js): a delayed await shows its pending part at once, as the server render
@@ -568,14 +575,37 @@ pub fn Engine(comptime H: type) type {
             return &BLOCKS.items[i];
         }
 
-        pub fn handleOf(i: u32) u32 {
-            return i | (blk(i).gen << GEN_SHIFT);
+        pub fn handleOf(i: u32) Handle {
+            return pack(i, blk(i).gen);
+        }
+
+        /// The handle of index `i` with generation `gen` (at most GEN_MAX).
+        pub inline fn pack(i: u32, gen: u32) Handle {
+            return @as(Handle, gen) << 32 | i;
+        }
+
+        /// The index part of handle `bh`.
+        pub inline fn indexOf(bh: Handle) u32 {
+            return @truncate(bh);
+        }
+
+        /// The generation part of handle `bh`.
+        pub inline fn genOf(bh: Handle) u32 {
+            return @truncate(bh >> 32);
+        }
+
+        /// The index of handle `bh`, or null when the index is past the blocks or the slot has
+        /// another generation now (a late handle of a freed block).
+        pub fn unpack(bh: Handle) ?u32 {
+            const i = indexOf(bh);
+            if (i >= BLOCKS.items.len or blk(i).gen != genOf(bh)) return null;
+            return i;
         }
 
         fn newBlock() u32 {
             if (FREE_BLOCKS.pop()) |i| return i;
+            if (BLOCKS.items.len >= NONE) H.fail("engine: too many blocks");
             const i: u32 = @intCast(BLOCKS.items.len);
-            if (i > IDX_MASK) H.fail("engine: too many blocks");
             BLOCKS.append(gpa, .{}) catch H.oom();
             return i;
         }
@@ -588,7 +618,14 @@ pub fn Engine(comptime H: type) type {
                 _ = FREE_BASES.swapRemove(k);
                 return f.base;
             };
+            return takeNodes(n) orelse H.fail("engine: too many nodes");
+        }
+
+        /// `n` new node handles from `NEXT_HANDLE`: the first of them, or null when they do not
+        /// fit. Node handles are u32 and NONE is no node, so about 2^32 / nodes per row rows fit.
+        pub fn takeNodes(n: u32) ?u32 {
             const b = NEXT_HANDLE;
+            if (n > NONE - b) return null;
             NEXT_HANDLE += n;
             return b;
         }
@@ -647,7 +684,7 @@ pub fn Engine(comptime H: type) type {
             b.key.deinit(gpa);
             TMPLS.items[b.tmpl].free.append(gpa, b.base) catch H.oom();
             useTemplate(b.tmpl, false);
-            const gen = (b.gen + 1) & (NONE >> GEN_SHIFT);
+            const gen = (b.gen + 1) & GEN_MAX;
             b.* = .{ .gen = gen };
             if (!ANIM or live) LIVE -= 1 else LEAVING -= 1;
             // A slot whose generation wraps is not used again, so an old handle never names a new block.
@@ -755,10 +792,9 @@ pub fn Engine(comptime H: type) type {
         /// The host's outro of leaving block `bh` ended: its nodes go and it is freed.
         /// False (and no op) for any other handle: a live block, a block under a
         /// leaving one, or a block freed already (with a block around it).
-        pub fn left(bh: u32) bool {
+        pub fn left(bh: Handle) bool {
             if (!ANIM) @compileError("left: a host without `leave`");
-            const i = bh & IDX_MASK;
-            if (i >= BLOCKS.items.len or handleOf(i) != bh) return false;
+            const i = unpack(bh) orelse return false;
             if (blk(i).live or blk(i).parent == NONE) return false;
             for (blk(blk(i).parent).slots) |*s| for (s.gone.items, 0..) |g, n| if (g == i) {
                 _ = s.gone.swapRemove(n);
@@ -1545,7 +1581,7 @@ pub fn Engine(comptime H: type) type {
         /// is due. The delay ended: the pending part shows in place of the part shown before,
         /// and the minimum starts. The minimum ended: a settle that waited mounts now. True
         /// when there are ops to apply; false for a block that went or an older start.
-        pub fn delayFire(bh: u32) bool {
+        pub fn delayFire(bh: Handle) bool {
             if (!DELAY) @compileError("delayFire: a host without `delayTimer`");
             const i = liveBlock(bh) orelse return false;
             const p = blk(i).parent;
@@ -1582,7 +1618,7 @@ pub fn Engine(comptime H: type) type {
         /// `settle` on a host with the delayed await. The pending block of a delayed start is
         /// dormant (phase 1: it goes, the part replaces what shows), shows in its minimum
         /// (phase 2: the part waits for `delayFire`), or showed `ms` (phase 3: as `settle`).
-        fn delaySettle(bh: u32, t: RocTemplate) bool {
+        fn delaySettle(bh: Handle, t: RocTemplate) bool {
             const i = liveBlock(bh) orelse return staleSettle(t);
             const p = blk(i).parent;
             if (blk(i).kind != .part or p == NONE) return staleSettle(t);
@@ -1643,7 +1679,7 @@ pub fn Engine(comptime H: type) type {
         /// (`tableOf`): its holes call the ops of `t` (`childOp`), and its free drops `t`.
         /// Else `t` is dropped and the check host reports it: a task whose block went was not
         /// canceled. False then.
-        pub noinline fn settle(bh: u32, t: RocTemplate) bool {
+        pub noinline fn settle(bh: Handle, t: RocTemplate) bool {
             if (DELAY) return delaySettle(bh, t);
             const i = liveBlock(bh) orelse return staleSettle(t);
             const p = blk(i).parent;
@@ -2087,7 +2123,7 @@ pub fn Engine(comptime H: type) type {
         // the index of a freed one, is not the step (SE1).
         // -------------------------------------------------------------------
 
-        const Step = struct { off: u32, len: u32, id: u32 };
+        const Step = struct { off: u32, len: u32, id: Handle };
         pub var STEPS: std.ArrayList(Step) = .empty;
         pub var STEP_BYTES: std.ArrayList(u8) = .empty;
 
@@ -3008,9 +3044,9 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// The block of handle `bh` if it is still mounted.
-        pub fn liveBlock(bh: u32) ?u32 {
-            const i = bh & IDX_MASK;
-            if (i >= BLOCKS.items.len or !blk(i).live or handleOf(i) != bh) return null;
+        pub fn liveBlock(bh: Handle) ?u32 {
+            const i = unpack(bh) orelse return null;
+            if (!blk(i).live) return null;
             return i;
         }
 
@@ -3319,7 +3355,7 @@ pub fn Engine(comptime H: type) type {
         /// in view moved in this write; the host moves the range by it, as a window move, so that
         /// the row keeps its place on the screen. `range`: the subscription of its range handler
         /// (NONE: none), which the host fires with `Lazy.data`. Then its options.
-        pub const LazyOp = struct { block: u32, slot: u32, anchor: u32, len: u32, start: u32, end: u32, pin: u32, shift: i32, range: u32, initial: u32, overscan: u32, stripe: u32 };
+        pub const LazyOp = struct { block: Handle, slot: u32, anchor: u32, len: u32, start: u32, end: u32, pin: u32, shift: i32, range: u32, initial: u32, overscan: u32, stripe: u32 };
 
         /// A range move is being refreshed (`lazyRange`, `lazyPin`): the header and the keys of
         /// the slot are called, though the model did not change.
@@ -3583,7 +3619,7 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// The block of lazy slot `si` of live block handle `bh`, or null.
-        fn lazySlot(bh: u32, si: u32) ?u32 {
+        fn lazySlot(bh: Handle, si: u32) ?u32 {
             const i = liveBlock(bh) orelse return null;
             if (si >= blk(i).slots.len or tmpl(blk(i).tmpl).slots[si].kind != SLOT_LAZY) return null;
             return i;
@@ -3613,7 +3649,7 @@ pub fn Engine(comptime H: type) type {
         /// of block handle `bh` mounts places `[start, end)` (clamped to its length), as a window
         /// move; `view` is the place of the first row in view, its anchor. It calls no Roc update
         /// and writes no model.
-        pub fn lazyRange(bh: u32, si: u32, start: u32, end: u32, view: u32) void {
+        pub fn lazyRange(bh: Handle, si: u32, start: u32, end: u32, view: u32) void {
             if (!LAZY) @compileError("lazyRange: a host without `lazy`");
             const i = lazySlot(bh, si) orelse return;
             const lz = blk(i).slots[si].lazy.?;
@@ -3629,17 +3665,17 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// The row that holds the focus in lazy slot `si` of block handle `bh`: the block handle
-        /// of the row or of a block in it (NONE: no row holds it). The pinned row stays mounted
+        /// of the row or of a block in it (NO_HANDLE: no row holds it). The pinned row stays mounted
         /// out of the places while the key at its place is its key. A pin out of the places
         /// that goes unmounts its row (a window move); else only the LAZY record.
-        pub fn lazyPin(bh: u32, si: u32, row: u32) void {
+        pub fn lazyPin(bh: Handle, si: u32, row: Handle) void {
             if (!LAZY) @compileError("lazyPin: a host without `lazy`");
             const i = lazySlot(bh, si) orelse return;
             const lz = blk(i).slots[si].lazy.?;
             const sl = &tmpl(blk(i).tmpl).slots[si];
             const was_out = lz.pin != NONE and (lz.pin < lz.at or lz.pin >= lz.to);
             var place: u32 = NONE;
-            if (row != NONE) {
+            if (row != NO_HANDLE) {
                 var r = liveBlock(row) orelse return;
                 while (blk(r).parent != i) r = if (blk(r).parent == NONE) return else blk(r).parent;
                 const key = blk(r).key.items;
@@ -3655,7 +3691,7 @@ pub fn Engine(comptime H: type) type {
 
         /// The place of the row with key `key` in the list that lazy slot `si` of block handle
         /// `bh` shows, or null (`scroll_to!` with `Key`): one keys call over every place, O(n).
-        pub fn lazyFind(bh: u32, si: u32, key: []const u8) ?u32 {
+        pub fn lazyFind(bh: Handle, si: u32, key: []const u8) ?u32 {
             if (!LAZY) @compileError("lazyFind: a host without `lazy`");
             const i = lazySlot(bh, si) orelse return null;
             const sl = &tmpl(blk(i).tmpl).slots[si];
@@ -3830,8 +3866,8 @@ pub fn Engine(comptime H: type) type {
             // The new root must be block 0 again, where `refreshAll`, `verify` and `rootBlock`
             // start. The old root is freed last, so `newBlock` takes its index first. But a
             // block whose generation wraps is not used again (`freeBlock`): the root's index is,
-            // after 4096 swaps (dev mode only: a handle of its first generation is that old).
-            const wraps = BLOCKS.items.len > 0 and blk(0).gen == NONE >> GEN_SHIFT;
+            // after 2^21 swaps (dev mode only: a handle of its first generation is that old).
+            const wraps = BLOCKS.items.len > 0 and blk(0).gen == GEN_MAX;
             // The lazy eaches keep their places over the swap (WN, level 2): the new mount takes
             // them in the same order (`lazyMount`).
             if (LAZY) if (rootBlock()) |r| keepRanges(r);

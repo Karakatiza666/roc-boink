@@ -59,7 +59,7 @@ struct Group {
 }
 
 struct Slot {
-    bh: u32,
+    bh: u64,
     si: u32,
     win: usize,
     anchor: NodeId,

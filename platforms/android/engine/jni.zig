@@ -32,7 +32,7 @@ comptime {
     for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer" }) |n| {
         if (@TypeOf(@field(c, n)) != @TypeOf(@field(@This(), n))) @compileError(n ++ ": not the prototype of boink_engine.h");
     }
-    if (@sizeOf(c.boink_op) != 36 or @alignOf(c.boink_op) != 4) @compileError("op ABI");
+    if (@sizeOf(c.boink_op) != 48 or @alignOf(c.boink_op) != 8 or @offsetOf(c.boink_op, "block") != 40) @compileError("op ABI");
 }
 
 // ---------------------------------------------------------------- state (main thread)
@@ -228,7 +228,7 @@ fn jStart(env: [*c]c.JNIEnv, _: c.jclass, flags: c.jbyteArray, options: c.jint) 
     leave(env);
 }
 
-fn jDispatch(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, handler: c.jint, data: c.jbyteArray) callconv(.c) c.jint {
+fn jDispatch(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong, handler: c.jint, data: c.jbyteArray) callconv(.c) c.jint {
     const d = bytesIn(env, data);
     defer release(d);
     enter();
@@ -237,7 +237,7 @@ fn jDispatch(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, handler: c.jint, dat
     return @bitCast(r);
 }
 
-fn jFire(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, sub: c.jint, data: c.jbyteArray) callconv(.c) c.jint {
+fn jFire(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong, sub: c.jint, data: c.jbyteArray) callconv(.c) c.jint {
     const d = bytesIn(env, data);
     defer release(d);
     enter();
@@ -253,7 +253,7 @@ fn jTimer(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, now: c.jlong) callconv(.c)
     return @bitCast(r);
 }
 
-fn jLeft(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint) callconv(.c) c.jint {
+fn jLeft(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong) callconv(.c) c.jint {
     enter();
     const r = c.boink_engine_left(@bitCast(block));
     leave(env);
@@ -261,21 +261,21 @@ fn jLeft(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint) callconv(.c) c.jint {
 }
 
 /// A lazy each (WN8): mount the places `[start, end)` of slot `slot` of block `block` (a window move).
-fn jLazyRange(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, slot: c.jint, start: c.jint, end: c.jint, view: c.jint) callconv(.c) void {
+fn jLazyRange(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong, slot: c.jint, start: c.jint, end: c.jint, view: c.jint) callconv(.c) void {
     enter();
     c.boink_engine_lazy_range(@bitCast(block), @bitCast(slot), @bitCast(start), @bitCast(end), @bitCast(view));
     leave(env);
 }
 
 /// A lazy each (WN8): the block handle of the row that holds the focus, or BOINK_NONE.
-fn jLazyPin(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, slot: c.jint, row: c.jint) callconv(.c) void {
+fn jLazyPin(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong, slot: c.jint, row: c.jlong) callconv(.c) void {
     enter();
     c.boink_engine_lazy_pin(@bitCast(block), @bitCast(slot), @bitCast(row));
     leave(env);
 }
 
 /// A lazy each (WN8): the place of the row with key `key`, or BOINK_NONE.
-fn jLazyFind(env: [*c]c.JNIEnv, _: c.jclass, block: c.jint, slot: c.jint, key: c.jbyteArray) callconv(.c) c.jint {
+fn jLazyFind(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong, slot: c.jint, key: c.jbyteArray) callconv(.c) c.jint {
     const k = bytesIn(env, key);
     defer release(k);
     enter();
@@ -335,10 +335,11 @@ fn jWorkDone(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
 fn jOps(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
     var n: usize = 0;
     const p = c.boink_engine_ops(&n);
-    // Check before the multiplication: count x 36 must fit a Java array.
-    if (n > @as(usize, std.math.maxInt(c.jsize)) / 36) return tooBig(env);
+    // Check before the multiplication: count x 48 must fit a Java array.
+    const size = @sizeOf(c.boink_op);
+    if (n > @as(usize, std.math.maxInt(c.jsize)) / size) return tooBig(env);
     if (n == 0) return bytesOut(env, &.{});
-    return bytesOut(env, @as([*]const u8, @ptrCast(p))[0 .. n * 36]);
+    return bytesOut(env, @as([*]const u8, @ptrCast(p))[0 .. n * size]);
 }
 
 fn jArena(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
@@ -382,16 +383,16 @@ fn native(comptime name: [:0]const u8, comptime sig: [:0]const u8, f: anytype) c
 
 const methods = [_]c.JNINativeMethod{
     native("start", "([BI)V", &jStart),
-    native("dispatch", "(II[B)I", &jDispatch),
-    native("fire", "(II[B)I", &jFire),
+    native("dispatch", "(JI[B)I", &jDispatch),
+    native("fire", "(JI[B)I", &jFire),
     native("timer", "(IJ)I", &jTimer),
-    native("left", "(I)I", &jLeft),
+    native("left", "(J)I", &jLeft),
     native("httpDone", "(II[B[B)V", &jHttpDone),
     native("saveDone", "(II[B)V", &jSaveDone),
     native("workDone", "()V", &jWorkDone),
-    native("lazyRange", "(IIIII)V", &jLazyRange),
-    native("lazyPin", "(III)V", &jLazyPin),
-    native("lazyFind", "(II[B)I", &jLazyFind),
+    native("lazyRange", "(JIIII)V", &jLazyRange),
+    native("lazyPin", "(JIJ)V", &jLazyPin),
+    native("lazyFind", "(JI[B)I", &jLazyFind),
     native("ask", "()[B", &jAsk),
     native("ops", "()[B", &jOps),
     native("arena", "()[B", &jArena),

@@ -105,7 +105,7 @@ extension Host {
         }
         for key in keys {
             for source in storageSubs.keys.sorted() where !halted && storageSubs[source] == "0\t" + key {
-                let block = UInt32(source >> 32), index = UInt32(source & 0xFFFF_FFFF)
+                let block = source.block, index = source.index
                 let ran = turn(.timer) { boink_engine_fire(block, index, nil, 0) }
                 if ran == 0 { storageSubs.removeValue(forKey: source) }
             }

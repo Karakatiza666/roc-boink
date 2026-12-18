@@ -146,7 +146,7 @@ pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);
 
 /// A handler a node listens with: (event, block handle, handler index).
 /// (event, block, handler, flags): `flags` the handler modifiers (JF4, `router::PREVENT`, `router::STOP`).
-pub type Listener = (String, u32, u32, u8);
+pub type Listener = (String, u64, u32, u8);
 
 /// The event name of the mark a LEAVE puts on each top node of its range: the router
 /// gives the events under it to no handler (`runtime.js` `onEvent`, `__boinkLeaving`).
@@ -161,7 +161,7 @@ pub const GUARD_S: f64 = 10.0;
 
 /// A leaving block that waits for the end of its outro.
 struct Leave {
-    block: u32,
+    block: u64,
     /// The base handle of the block's clone: a REVIVE finds its leave by it.
     base: u32,
     /// The window whose document holds its nodes.
@@ -1200,7 +1200,7 @@ impl Blitz {
     /// that passed `GUARD_S`, in LEAVE order: the
     /// host calls the engine's `left` for each. The intros that ended lose `data-enter` and
     /// `data-transition`. Reads the animation state of the last style pass.
-    pub fn finished_leaves(&mut self) -> Vec<u32> {
+    pub fn finished_leaves(&mut self) -> Vec<u64> {
         if self.anim.entering.is_empty() && self.anim.leaves.is_empty() && self.anim.motions.is_empty() && self.anim.flips.is_empty() {
             return Vec::new();
         }

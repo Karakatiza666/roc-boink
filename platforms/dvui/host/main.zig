@@ -54,7 +54,7 @@ const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
 
 const Op = abi.__AnonStruct_abc85d7b07eebe63;
-const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+const CallArg = abi.__AnonStruct_67bc5834d04a4014;
 const EnvList = abi.RocListWith(u64, false);
 const gpa = std.heap.c_allocator;
 

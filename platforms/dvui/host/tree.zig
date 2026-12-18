@@ -201,7 +201,7 @@ pub const PointerFlags = struct { capture: bool = false, samples: bool = false, 
 
 /// One handler of a node: the event name, the block handle and the handler index for
 /// `engine.dispatch`, and its pointer modifiers.
-pub const Handler = struct { event: []const u8, block: u32, index: u32, ptr: PointerFlags = .{} };
+pub const Handler = struct { event: []const u8, block: u64, index: u32, ptr: PointerFlags = .{} };
 
 /// E8e: where a node was drawn (logical px, its border box's origin) and its generation.
 pub const Place = struct { gen: u32, x: f32, y: f32 };
@@ -255,7 +255,7 @@ pub const Node = struct {
     edit: std.ArrayList(u8) = .empty,
     handlers: std.ArrayList(Handler) = .empty,
     /// A subscription node: its block handle and subscription index.
-    sub_block: u32 = NONE,
+    sub_block: u64 = NONE,
     sub_index: u32 = 0,
     /// CSS M1: the node's computed style and restyle state (`style.zig`).
     css: NodeCss = .{},
@@ -276,7 +276,7 @@ pub const NodeCss = struct {
 pub const TaskEvent = struct {
     what: enum { mount, free },
     /// Block handle and subscription index (`engine.fire(block, index, "")` starts it).
-    block: u32,
+    block: u64,
     index: u32,
     node: u32,
     /// "name key", borrowed from the template ops.
@@ -290,14 +290,16 @@ const SubRec = struct { node: u32, task: bool, arg: []const u8 };
 /// `lazyRange`, `lazyPin` and `lazyFind`. `start` and `end` (clamped to `len`) are the places
 /// the engine mounts; `pin` the pinned place (`NONE`: none); `range` the subscription of the
 /// range handler (`NONE`: none).
-pub const LazyRec = struct { gen: u32, block: u32, slot: u32, len: u32, start: u32, end: u32, pin: u32, range: u32, initial: u32, overscan: u32, stripe: u32 };
-const TitleRec = struct { key: u64, text: []u8, alive: bool = true };
+pub const LazyRec = struct { gen: u32, block: u64, slot: u32, len: u32, start: u32, end: u32, pin: u32, range: u32, initial: u32, overscan: u32, stripe: u32 };
+/// The key of a subscription: its block handle (64 bits) and its index in the block.
+pub const SubKey = struct { block: u64, index: u32 };
+const TitleRec = struct { key: SubKey, text: []u8, alive: bool = true };
 
 pub const Tree = struct {
     gpa: Allocator,
     nodes: std.ArrayList(Node) = .empty,
     tmpls: std.ArrayList(?Tmpl) = .empty,
-    subs: std.AutoHashMapUnmanaged(u64, SubRec) = .empty,
+    subs: std.AutoHashMapUnmanaged(SubKey, SubRec) = .empty,
     /// WN6: the record of each lazy each, by the handle of its anchor node, and the anchor of
     /// the lazy each in each parent (`lazyOf`).
     lazies: std.AutoHashMapUnmanaged(u32, LazyRec) = .empty,
@@ -326,7 +328,7 @@ pub const Tree = struct {
     /// E8: the plays of the marked nodes.
     tween: tween.Player,
     /// E8: a leaving block's outro ended (the engine's `left`, set by the engine).
-    on_left: ?*const fn (block: u32) void = null,
+    on_left: ?*const fn (block: u64) void = null,
     /// E8e: where each `Flags.flip` node was drawn in the last walk (the walk writes it).
     places: std.AutoHashMapUnmanaged(u32, Place) = .empty,
     /// E8e: the places kept by `flip` since the last walk, for the next walk (`flipTo`).
@@ -597,17 +599,17 @@ pub const Tree = struct {
         return NONE;
     }
 
-    pub fn on(t: *Tree, h: u32, event: []const u8, block: u32, index: u32, ptr: PointerFlags) void {
+    pub fn on(t: *Tree, h: u32, event: []const u8, block: u64, index: u32, ptr: PointerFlags) void {
         t.ops += 1;
         t.node(h).handlers.append(t.gpa, .{ .event = event, .block = block, .index = index, .ptr = ptr }) catch oom();
     }
 
-    fn subKey(block: u32, index: u32) u64 {
-        return @as(u64, block) << 32 | index;
+    pub fn subKey(block: u64, index: u32) SubKey {
+        return .{ .block = block, .index = index };
     }
 
     /// Subscription `index` of block `block` mounted at node `h`.
-    pub fn sub(t: *Tree, h: u32, block: u32, index: u32, kind: []const u8, arg: []const u8) void {
+    pub fn sub(t: *Tree, h: u32, block: u64, index: u32, kind: []const u8, arg: []const u8) void {
         t.ops += 1;
         const n = t.node(h);
         n.sub_block = block;
@@ -674,10 +676,10 @@ pub const Tree = struct {
     }
 
     /// Subscription `index` of block `block` stopped (its block is freed).
-    pub fn unsub(t: *Tree, block: u32, index: u32) void {
+    pub fn unsub(t: *Tree, block: u64, index: u32) void {
         t.ops += 1;
         const rec = (t.subs.fetchRemove(subKey(block, index)) orelse @panic("tree: unsub of an unknown subscription")).value;
-        for (t.titles.items, 0..) |*x, i| if (x.alive and x.key == subKey(block, index)) {
+        for (t.titles.items, 0..) |*x, i| if (x.alive and std.meta.eql(x.key, subKey(block, index))) {
             x.alive = false;
             t.title_gone = i;
             break;
@@ -749,7 +751,7 @@ pub const Tree = struct {
     /// The hook `op` on the nodes of block handle `block`: its range `first ..= last` (top
     /// nodes) with their subtrees, `base` the handle of the block's first prototype.
     /// True when an outro play started (`leave`).
-    fn animRange(t: *Tree, op: AnimOp, block: u32, first: u32, last: u32, base: u32) bool {
+    fn animRange(t: *Tree, op: AnimOp, block: u64, first: u32, last: u32, base: u32) bool {
         var started = false;
         var at = first;
         while (true) {
@@ -771,7 +773,7 @@ pub const Tree = struct {
         return started;
     }
 
-    fn animNode(t: *Tree, op: AnimOp, block: u32, h: u32, base: u32, started: *bool) void {
+    fn animNode(t: *Tree, op: AnimOp, block: u64, h: u32, base: u32, started: *bool) void {
         const n = t.node(h);
         if (n.flags.anim and n.pkind == .element) {
             // The block's own node (handle = base + prototype index), or a global spec.
@@ -803,13 +805,13 @@ pub const Tree = struct {
 
     /// Hook `leave`: block handle `block` left with an outro; its nodes stay, leaving, until
     /// its plays end (none: the next tick), then `on_left(block)`.
-    pub fn leave(t: *Tree, block: u32, first: u32, last: u32, base: u32) void {
+    pub fn leave(t: *Tree, block: u64, first: u32, last: u32, base: u32) void {
         if (!t.animRange(.leave, block, first, last, base)) t.tween.leaveNow(block);
     }
 
     /// Hook `revive`: leaving block `block` is live again; its outros turn into intros from
     /// where they are.
-    pub fn revive(t: *Tree, block: u32, first: u32, last: u32, base: u32) void {
+    pub fn revive(t: *Tree, block: u64, first: u32, last: u32, base: u32) void {
         t.tween.keep(block);
         _ = t.animRange(.revive, block, first, last, base);
     }
@@ -821,7 +823,7 @@ pub const Tree = struct {
             t.tween.now = now;
             return;
         }
-        var gone: std.ArrayList(u32) = .empty;
+        var gone: std.ArrayList(u64) = .empty;
         defer gone.deinit(t.gpa);
         t.tween.tick(now, &gone);
         for (gone.items) |b| if (t.on_left) |f| f(b);
@@ -1323,8 +1325,8 @@ test "E8: a data-boink-* spec is no prop; a leaving range plays, is out of the d
     var t = try Tree.init(tt.allocator);
     defer t.deinit();
     const S = struct {
-        var left: u32 = NONE;
-        fn onLeft(b: u32) void {
+        var left: u64 = NONE;
+        fn onLeft(b: u64) void {
             left = b;
         }
     };

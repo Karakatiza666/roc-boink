@@ -15,22 +15,25 @@
 //!   TEXT     a=handle, s2=value
 //!   ATTR     a=handle, s1=name, s2=value       PROP the same
 //!   BOOL     a=handle, s1=name, b=0/1
-//!   ON       a=handle, s1=event, b=block handle, c=handler word: the handler index, bit 30
+//! A block handle is 64 bits (the slot index in the low 32 bits, its generation above):
+//! a record that names a block has it in `block` (ON, SUB, UNSUB, LEAVE, LAZY), else 0.
+//!
+//!   ON       a=handle, s1=event, block=block handle, c=handler word: the handler index, bit 30
 //!            `|prevent`, bit 31 `|stop` (JF4, compile.zig `Handler.wire`)
 //!   MOVE     a=first, b=last, c=before         REMOVE a=first, b=last
-//!   SUB      a=block handle, b=sub index, s1=kind, s2=arg
-//!   UNSUB    a=block handle, b=sub index
+//!   SUB      block=block handle, b=sub index, s1=kind, s2=arg
+//!   UNSUB    block=block handle, b=sub index
 //!   INTRO    a=first, b=last, c=base handle (docs/ANIMATION_DESIGN.md 4.3, 8.3: a block
 //!            that a refresh mounted plays its intro)
-//!   LEAVE    a=block handle, b=first, c=last, d=base handle (4.2: a removed block with an
+//!   LEAVE    block=block handle, b=first, c=last, d=base handle (4.2: a removed block with an
 //!            outro; the host calls `boink_engine_left(block)` when the outro ended)
 //!   REVIVE   a=first, b=last, c=base handle (4.4, 8.4: a leaving block came back; the
 //!            host cancels its leave and reverses it to the enter phase)
 //!   FLIP     a=anchor (4.5, 8.6: an each with `animate` is about to insert, remove or move
 //!            items; the host records the places of the marked items before the anchor and
 //!            plays their moves after the batch)
-//!   LAZY     s1=twelve words (u32, little endian): block handle, slot, anchor, len, start, end,
-//!            pin, shift, range sub, initial, overscan, stripe; s2=the first node of each kid
+//!   LAZY     block=block handle; s1=eleven words (u32, little endian): slot, anchor, len, start,
+//!            end, pin, shift, range sub, initial, overscan, stripe; s2=the first node of each kid
 //!            (WN4: a lazy each refreshed; the host sizes its spacers and asks the engine for its
 //!            places, `boink_engine_lazy_range`, `_pin` and `_find`)
 //!   HOLE     a=handle, s1=name (a mount skipped the write of a false boolean hole: no DOM
@@ -56,7 +59,7 @@ pub const FLIP: u32 = 15;
 pub const HOLE: u32 = 16;
 pub const LAZY: u32 = 17;
 
-/// One op. 36 bytes, align 4; `host/src/engine.rs` has the same layout.
+/// One op. 48 bytes, align 8; `host/src/engine.rs` has the same layout.
 pub const Op = extern struct {
     code: u32,
     a: u32 = 0,
@@ -67,10 +70,13 @@ pub const Op = extern struct {
     s1_len: u32 = 0,
     s2_off: u32 = 0,
     s2_len: u32 = 0,
+    pad: u32 = 0,
+    /// The block handle (ON, SUB, UNSUB, LEAVE, LAZY), else 0.
+    block: u64 = 0,
 };
 
 comptime {
-    if (@sizeOf(Op) != 36 or @alignOf(Op) != 4) @compileError("Op layout");
+    if (@sizeOf(Op) != 48 or @alignOf(Op) != 8 or @offsetOf(Op, "block") != 40) @compileError("Op layout");
 }
 
 /// A string in the arena.
@@ -109,8 +115,8 @@ pub const Buf = struct {
     }
 
     /// An op with up to four numbers and two strings.
-    pub fn push(b: *Buf, gpa: std.mem.Allocator, code: u32, n: [4]u32, s1: Str, s2: Str) error{OutOfMemory}!void {
-        try b.ops.append(gpa, .{ .code = code, .a = n[0], .b = n[1], .c = n[2], .d = n[3], .s1_off = s1.off, .s1_len = s1.len, .s2_off = s2.off, .s2_len = s2.len });
+    pub fn push(b: *Buf, gpa: std.mem.Allocator, code: u32, n: [4]u32, block: u64, s1: Str, s2: Str) error{OutOfMemory}!void {
+        try b.ops.append(gpa, .{ .code = code, .a = n[0], .b = n[1], .c = n[2], .d = n[3], .s1_off = s1.off, .s1_len = s1.len, .s2_off = s2.off, .s2_len = s2.len, .block = block });
     }
 
     /// DOM ops in the buffer (TEMPLATE, SUB and UNSUB are not DOM ops).
@@ -133,11 +139,11 @@ test "op records and the arena" {
     defer b.deinit(gpa);
     const html = try b.str(gpa, "<div><!----></div>");
     const refs = try b.words(gpa, &.{ 1, 0, 2, 0, 0 });
-    try b.push(gpa, TEMPLATE, .{ 0, 2, 0, 0 }, html, refs);
-    try b.push(gpa, CLONE, .{ 0, 0, 0xFFFF_FFFF, 0 }, .{}, .{});
+    try b.push(gpa, TEMPLATE, .{ 0, 2, 0, 0 }, 0, html, refs);
+    try b.push(gpa, CLONE, .{ 0, 0, 0xFFFF_FFFF, 0 }, 0, .{}, .{});
     const name = try b.str(gpa, "class");
     const value = try b.str(gpa, "big");
-    try b.push(gpa, ATTR, .{ 1, 0, 0, 0 }, name, value);
+    try b.push(gpa, ATTR, .{ 1, 0, 0, 0 }, 0, name, value);
     try std.testing.expectEqual(@as(usize, 3), b.ops.items.len);
     try std.testing.expectEqual(@as(usize, 2), b.domOps());
     const t = b.ops.items[0];

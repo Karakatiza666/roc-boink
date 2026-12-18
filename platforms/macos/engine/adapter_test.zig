@@ -130,7 +130,7 @@ fn Fake(comptime Fix: type) type {
         pub const EnvList = List(u64);
         pub const KeyList = List(TS);
         pub const BoolList = List(bool);
-        pub const CallArg = struct { model: usize, env: List(u64), ev: TS, block: u32 };
+        pub const CallArg = struct { model: usize, env: List(u64), ev: TS, block: u64 };
         pub const PairArg = struct { old: usize, new: usize, env: List(u64), map: List(u64) };
         pub const RocTemplate = TTemplate;
         pub const Op = TOp;
@@ -229,11 +229,11 @@ const Node = struct {
     /// The CLONE that made it: template, base, block handle.
     tmpl: u32,
     base: u32,
-    block: u32,
+    block: u64,
 };
 
 /// A list row (C2): the CLONE of a list's child template, with its handle range.
-const Row = struct { base: u32, n: u32, block: u32 };
+const Row = struct { base: u32, n: u32, block: u64 };
 
 const Replay = struct {
     tmpls: std.ArrayList(?Tmpl) = .empty,
@@ -254,7 +254,7 @@ const Replay = struct {
 
     fn init() Replay {
         var r = Replay{};
-        r.nodes.append(GPA, Node{ .kind = ops.PROTO_ELEMENT, .name = "#root", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE }) catch oomF();
+        r.nodes.append(GPA, Node{ .kind = ops.PROTO_ELEMENT, .name = "#root", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = adapter.NO_HANDLE }) catch oomF();
         return r;
     }
 
@@ -382,13 +382,13 @@ const Replay = struct {
             },
             ops.CLONE => {
                 const t = r.tmpls.items[op.a] orelse std.debug.panic("replay: CLONE of template {d} before its TEMPLATE", .{op.a});
-                if (op.d == NONE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
+                if (op.block == adapter.NO_HANDLE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
                 for (t.protos, 0..) |p, pi| {
                     const attrs = FA.dupe(PAttr, p.attrs) catch oomF();
                     const set = FA.alloc(bool, attrs.len) catch oomF();
                     for (attrs, set) |a, *x| x.* = a.code == ops.ATTR_STATIC;
                     const h = op.b + @as(u32, @intCast(pi));
-                    r.put(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.d });
+                    r.put(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.block });
                     if (p.parent == NONE) {
                         r.insertBefore(h, op.c);
                     } else {
@@ -397,7 +397,7 @@ const Replay = struct {
                     }
                 }
                 if (op.a < r.is_row.items.len and r.is_row.items[op.a])
-                    r.rows.put(GPA, op.b, .{ .base = op.b, .n = @intCast(t.protos.len), .block = op.d }) catch oomF();
+                    r.rows.put(GPA, op.b, .{ .base = op.b, .n = @intCast(t.protos.len), .block = op.block }) catch oomF();
             },
             ops.TEXT => {
                 r.node(op.a).name = s2(buf, op);
@@ -490,7 +490,7 @@ const Replay = struct {
 
     /// C5 routing: the block handle and handler index of `event` on node `h`, from the
     /// node's CLONE (block handle) and its template's HANDLER records.
-    fn route(r: *Replay, h: u32, event: []const u8) struct { block: u32, handler: u32 } {
+    fn route(r: *Replay, h: u32, event: []const u8) struct { block: u64, handler: u32 } {
         const n = r.node(h);
         const t = r.tmpls.items[n.tmpl].?;
         const proto = h - n.base;
@@ -573,7 +573,7 @@ const Counter = struct {
     fn keys(_: u32, _: []const u64) []const []const u8 {
         unreachable;
     }
-    fn act(f: u32, _: u32, _: []const u64, _: []const u8) void {
+    fn act(f: u32, _: u64, _: []const u64, _: []const u8) void {
         COUNT += if (f == A_INC) 1 else -1;
     }
     fn reply(_: u32, _: i64) void {
@@ -696,7 +696,7 @@ const Todos = struct {
     }
     /// The draft's number of new todos ("" one).
     var ADD_N: usize = 1;
-    fn act(f: u32, _: u32, env: []const u64, ev: []const u8) void {
+    fn act(f: u32, _: u64, env: []const u64, ev: []const u8) void {
         switch (f) {
             A_DRAFT => DRAFT = dupe(ev),
             A_ADD => add(ADD_N),
@@ -828,8 +828,8 @@ const Ticks = struct {
     var COUNT: i64 = 0;
     var FAILED: u32 = 0;
     var LAST_TIME: i64 = 0;
-    pub var HOST: ?*const fn (u32, []const u8, u64, u32) void = null;
-    pub var HOST_FAIL: ?*const fn (u32, u32) void = null;
+    pub var HOST: ?*const fn (u64, []const u8, u64, u32) void = null;
+    pub var HOST_FAIL: ?*const fn (u64, u32) void = null;
     const F_COUNT = K_TEXT + 1;
     const A_ARM = K_ACT + 1;
     const A_FAIL = K_ACT + 2;
@@ -854,7 +854,7 @@ const Ticks = struct {
     fn keys(_: u32, _: []const u64) []const []const u8 {
         unreachable;
     }
-    fn act(f: u32, block: u32, _: []const u64, _: []const u8) void {
+    fn act(f: u32, block: u64, _: []const u64, _: []const u8) void {
         switch (f) {
             A_ARM => HOST.?(block, "tick", 1000, R_TICK),
             A_FAIL => HOST_FAIL.?(block, R_FAIL),
@@ -918,13 +918,13 @@ test "T13 effects: a timer by key replaces the old one; a failed effect replies 
 /// the start of the other one is still queued.
 const TaskNodes = struct {
     const Item = struct { id: []const u8, kill: bool = false };
-    const Start = struct { owner: u32, env: []const u64 };
+    const Start = struct { owner: u64, env: []const u64 };
     var ITEMS: std.ArrayList(Item) = .empty;
     var NEXT: u64 = 0;
     var STARTS: std.ArrayList(Start) = .empty;
-    var FREED: std.ArrayList(u32) = .empty;
+    var FREED: std.ArrayList(u64) = .empty;
     var ADD_KILL = false;
-    pub var ACT: ?*const u32 = null;
+    pub var ACT: ?*const u64 = null;
 
     const F_KEYS = K_KEYS + 1;
     const A_ADD = K_ACT + 1;
@@ -965,7 +965,7 @@ const TaskNodes = struct {
             NEXT += 1;
         }
     }
-    fn act(f: u32, _: u32, env: []const u64, _: []const u8) void {
+    fn act(f: u32, _: u64, env: []const u64, _: []const u8) void {
         switch (f) {
             A_ADD => add(2),
             A_DROP => _ = ITEMS.orderedRemove(0),
@@ -981,7 +981,7 @@ const TaskNodes = struct {
             else => unreachable,
         }
     }
-    fn freed(bh: u32) void {
+    fn freed(bh: u64) void {
         FREED.append(GPA, bh) catch oomF();
     }
     fn reply(_: u32, _: i64) void {
@@ -1038,7 +1038,7 @@ test "task nodes: each starts at the end of the entry that mounts it, owned by i
     TaskNodes.FREED.clearRetainingCapacity();
     try T.fire(drop, "click", "");
     try tt.expectEqualStrings(TaskNodes.render(), R.dump());
-    try tt.expectEqualSlices(u32, &.{first}, TaskNodes.FREED.items);
+    try tt.expectEqualSlices(u64, &.{first}, TaskNodes.FREED.items);
     try tt.expectEqual(@as(usize, 0), T.count(ops.UNSUB));
     try tt.expectEqual(@as(usize, 5), S.items.len);
     // A row that goes in the entry that mounted it, before its start: it never starts.
@@ -1062,9 +1062,9 @@ test "task nodes: each starts at the end of the entry that mounts it, owned by i
 /// `<div>{await key: <p>Loading</p>}</div>`. The fake starter records `ACT_BLOCK` and the
 /// block handle the engine passes for the pending part.
 const AwaitNode = struct {
-    var ACT: ?*const u32 = null;
-    var SEEN: ?u32 = null;
-    var PENDING: ?u32 = null;
+    var ACT: ?*const u64 = null;
+    var SEEN: ?u64 = null;
+    var PENDING: ?u64 = null;
     const F_KEY = K_TEXT + 1;
     const A_START = K_ACT + 1;
     const OPS = [_]TOp{
@@ -1079,7 +1079,7 @@ const AwaitNode = struct {
     fn keys(_: u32, _: []const u64) []const []const u8 {
         unreachable;
     }
-    fn act(f: u32, block: u32, _: []const u64, _: []const u8) void {
+    fn act(f: u32, block: u64, _: []const u64, _: []const u8) void {
         if (f != A_START) unreachable;
         SEEN = ACT.?.*;
         PENDING = block;
@@ -1160,7 +1160,7 @@ const Anim = struct {
     fn keys(_: u32, _: []const u64) []const []const u8 {
         return KEYS.items;
     }
-    fn act(f: u32, _: u32, _: []const u64, ev: []const u8) void {
+    fn act(f: u32, _: u64, _: []const u64, ev: []const u8) void {
         switch (f) {
             A_TOGGLE => OPEN = !OPEN,
             A_SET => setKeys(ev),
@@ -1208,16 +1208,16 @@ fn animOf(R: *const Replay, code: u32) ops.Op {
 }
 
 /// The host's end of an outro: `boink_engine_left`, then the batch it made.
-fn left(comptime T: type, bh: u32) bool {
+fn left(comptime T: type, bh: u64) bool {
     const ok = T.A.left(bh);
     T.sync();
     return ok;
 }
 
 /// The block handle of the LEAVE record in the batch whose first node holds `text`.
-fn leaveOf(R: *Replay, text: []const u8) u32 {
+fn leaveOf(R: *Replay, text: []const u8) u64 {
     for (R.anim.items) |o| {
-        if (o.code == ops.LEAVE and std.mem.eql(u8, R.textUnder(o.b), text)) return o.a;
+        if (o.code == ops.LEAVE and std.mem.eql(u8, R.textUnder(o.b), text)) return o.block;
     }
     std.debug.panic("no LEAVE of {s}", .{text});
 }
@@ -1266,15 +1266,15 @@ test "T18a: the first mount plays nothing; a show part intro, leave, left, and r
     const lv = animOf(R, ops.LEAVE);
     try tt.expectEqual(p, lv.b);
     try tt.expectEqual(p, lv.c);
-    try tt.expect(!T.A.live(lv.a)); // frozen: not live, not mounted
+    try tt.expect(!T.A.live(lv.block)); // frozen: not live, not mounted
     try tt.expectEqual(@as(u32, 1), T.A.E.LEAVING);
 
     // The outro ended: `left` removes its nodes and frees it. Again: a stale handle, no record.
-    try tt.expect(left(T, lv.a));
+    try tt.expect(left(T, lv.block));
     try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
     try tt.expectEqual(@as(?u32, null), R.find(0, "p", ""));
     try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
-    try tt.expect(!left(T, lv.a));
+    try tt.expect(!left(T, lv.block));
     try tt.expectEqual(@as(usize, 0), R.total);
 
     // Revive: show, hide, show again before `left`. The block comes back: a REVIVE of the
@@ -1291,17 +1291,17 @@ test "T18a: the first mount plays nothing; a show part intro, leave, left, and r
     const rv = animOf(R, ops.REVIVE);
     try tt.expectEqual(p2, rv.a);
     try tt.expectEqual(p2, rv.b);
-    try tt.expectEqual(lv2.a, rv.c);
+    try tt.expectEqual(lv2.block, rv.block);
     try tt.expectEqual(@as(?u32, p2), R.find(0, "p", ""));
     try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
     // The outro's late end finds a live block: no record, the node stays.
-    try tt.expect(!left(T, lv2.a));
+    try tt.expect(!left(T, lv2.block));
     try tt.expectEqual(@as(usize, 0), R.total);
     try tt.expectEqual(@as(?u32, p2), R.find(0, "p", ""));
 
     // Hide and leave once more, left: the revived block goes like any other.
     try T.fire(btn, "click", "");
-    try tt.expect(left(T, animOf(R, ops.LEAVE).a));
+    try tt.expect(left(T, animOf(R, ops.LEAVE).block));
     try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
     try tt.expectEqual(@as(?u32, null), R.find(0, "p", ""));
     try T.noReport();
@@ -1363,10 +1363,10 @@ test "T18a: a keyed each with animate: FLIP before the changes, INTRO, LEAVE and
     try tt.expectEqual(@as(usize, 0), T.count(ops.INTRO));
     try tt.expectEqual(@as(usize, 1), T.count(ops.FLIP));
     try tt.expectEqualStrings("a!", R.textUnder(animOf(R, ops.REVIVE).a));
-    try tt.expectEqual(a_handle, animOf(R, ops.REVIVE).c);
+    try tt.expectEqual(a_handle, animOf(R, ops.REVIVE).block);
     try tt.expectEqual(@as(u32, 2), T.A.E.LEAVING);
     // The outros of b and d end: their nodes go. The late end of a's outro is a no-op.
-    try tt.expect(left(T, b_leave.a));
+    try tt.expect(left(T, b_leave.block));
     try tt.expect(left(T, d_handle));
     try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
     try tt.expect(!left(T, a_handle));
@@ -1406,5 +1406,47 @@ test "boink_engine.h: the animation record codes equal ops.zig's, and boink_engi
     try tt.expectEqual(ops.LAZY, try headerValue("BOINK_OP_LAZY"));
     try tt.expectEqual(@as(u32, compile.SLOT_LAZY), try headerValue("BOINK_SLOT_LAZY"));
     for ([_][]const u8{ "boink_engine_lazy_range(", "boink_engine_lazy_pin(", "boink_engine_lazy_find(" }) |f| try tt.expect(std.mem.indexOf(u8, @embedFile("boink_engine.h"), f) != null);
-    try tt.expect(std.mem.indexOf(u8, @embedFile("boink_engine.h"), "uint32_t boink_engine_left(uint32_t block);") != null);
+    try tt.expect(std.mem.indexOf(u8, @embedFile("boink_engine.h"), "uint32_t boink_engine_left(uint64_t block);") != null);
+}
+
+// ---------------------------------------------------------------------------
+// H7 (BL1): a block handle with a high word (generation) over 0 in the records and the entries
+// ---------------------------------------------------------------------------
+
+test "H7: the records and the entries carry the 64-bit block handle; the low word alone is a stale handle" {
+    const T = Harness(AnimAgain(7));
+    const R = &T.REPLAY;
+    Anim.OPEN = false;
+    Anim.setKeys("");
+    T.start();
+    const btn = animButton(R);
+
+    // Show, hide, left: the part's slot is free with generation 1.
+    try T.fire(btn, "click", "");
+    try T.fire(btn, "click", "");
+    const first = animOf(R, ops.LEAVE).block;
+    try tt.expect(left(T, first));
+    const i = T.A.E.indexOf(first);
+
+    // A generation past the old 12 and 20 bits: the next mount of the slot has it in the high word.
+    const gen: u32 = (1 << 20) + 5;
+    T.A.E.blk(i).gen = gen;
+    try T.fire(btn, "click", "");
+    try tt.expectEqual(@as(usize, 1), T.count(ops.CLONE));
+    // The replay keeps the `block` of the CLONE on each node (it panics on a CLONE with none).
+    const bh = R.node(R.find(0, "p", "").?).block;
+    try tt.expectEqual(T.A.E.pack(i, gen), bh);
+    try tt.expect(bh >> 32 != 0);
+    try tt.expect(T.A.live(bh));
+    try tt.expect(!T.A.live(bh & 0xFFFF_FFFF)); // cut to 32 bits: generation 0, stale
+
+    // The LEAVE record and `left` take the whole handle; the low word does nothing.
+    try T.fire(btn, "click", "");
+    const lv = animOf(R, ops.LEAVE);
+    try tt.expectEqual(bh, lv.block);
+    try tt.expectEqual(@as(u32, 0), lv.a);
+    try tt.expect(!left(T, bh & 0xFFFF_FFFF));
+    try tt.expect(left(T, bh));
+    try tt.expect(!T.A.live(bh));
+    try T.noReport();
 }

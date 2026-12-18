@@ -27,10 +27,10 @@ class Host(
 
     private sealed class Turn {
         class Start(val flags: ByteArray, val options: Int) : Turn()
-        class Dispatch(val owner: NodeKey, val block: Int, val index: Int, val data: ByteArray) : Turn()
-        class Fire(val block: Int, val sub: Int, val data: ByteArray) : Turn()
+        class Dispatch(val owner: NodeKey, val block: Long, val index: Int, val data: ByteArray) : Turn()
+        class Fire(val block: Long, val sub: Int, val data: ByteArray) : Turn()
         class Timer(val id: Int, val token: Long, val now: Long) : Turn()
-        class Left(val block: Int, val token: Long) : Turn()
+        class Left(val block: Long, val token: Long) : Turn()
         class Call(val what: String, val run: (Engine) -> Int) : Turn()
     }
 
@@ -210,7 +210,7 @@ class Host(
     }
 
     /** A subscription delivery (SUB): fire(block, index, data). */
-    fun fire(block: Int, sub: Int, data: ByteArray) {
+    fun fire(block: Long, sub: Int, data: ByteArray) {
         checkMain()
         if ((block to sub) in mirror.subs) post(Turn.Fire(block, sub, data))
     }
@@ -250,8 +250,8 @@ class Host(
 
     private class Play(val token: Long, val nodes: List<NodeKey>, val start: Long, val ms: Long)
 
-    private val plays = LinkedHashMap<Int, Play>()
-    private val released = LinkedHashMap<Int, Long>()
+    private val plays = LinkedHashMap<Long, Play>()
+    private val released = LinkedHashMap<Long, Long>()
 
     /** The frame time of animations (ms, monotonic); Compose reads it to draw outros. */
     var frameNow: Long by mutableLongStateOf(0L)
@@ -273,9 +273,9 @@ class Host(
     }
 
     /** True while an outro of [block] is in flight or its left is queued. */
-    fun leavingBlock(block: Int) = block in plays || block in released
+    fun leavingBlock(block: Long) = block in plays || block in released
 
-    private fun release(block: Int) {
+    private fun release(block: Long) {
         val p = plays.remove(block) ?: return
         released[block] = p.token
         post(Turn.Left(block, p.token))
@@ -473,7 +473,7 @@ class Host(
         val inView = place == null || lz.shownEnd == 0 || (place >= lz.shownFirst && place < lz.shownEnd)
         if (!inView) return
         lz.pinnedBy = null
-        call("lazy-pin") { it.lazyPin(lz.block, lz.slot, Wire.NONE); 1 }
+        call("lazy-pin") { it.lazyPin(lz.block, lz.slot, Wire.NO_BLOCK); 1 }
     }
 
     /** The asks of the last turn: `ctx.scroll_to!` (kind 6) is for a lazy list; the others are not for this host. */

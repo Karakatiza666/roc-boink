@@ -214,7 +214,7 @@ A reply is a boxed function, as on the web platform: the host calls it with `{ m
 | Library | `root.zig` | `Adapter` over the glue; the Roc runtime symbols (`roc_alloc` and the others, over libSystem `malloc`); the hosted functions of `Host.roc`; the C entries |
 | Tasks, workers | `tasks.zig`, `workers.zig` | the task layer on the DVUI scheduler (M9, HTTP wait tokens M12); the worker pool and its stop and crash containment (M18) |
 | Test host | `linux_host.zig`, `scene_eval.zig`, `anim_eval.zig`, `test_root.zig` | the Linux test target (M0): a recording sink, the step and spec modes, scene and keyframe evaluators; test entries are in `boink_engine_test.h` and cost the release library 0 B |
-| Records | `ops.zig`, `boink_engine.h` | the 36-byte `boink_op` and its codes |
+| Records | `ops.zig`, `boink_engine.h` | the 48-byte `boink_op` and its codes |
 | Glue | `roc_platform_abi.zig` | `roc glue platforms/blitz/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
 | Tests | `adapter_test.zig`, `nm_check.zig` | the T4 replay on the adapter with a fake Roc; the symbol check of the aarch64-macos library |
 

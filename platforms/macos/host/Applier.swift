@@ -28,6 +28,16 @@ import BoinkEngine
 
 /// No handle, no index (`BOINK_NONE`).
 let noHandle = UInt32.max
+/// No block: `BOINK_NONE` as a 64-bit block handle (index `BOINK_NONE`, generation 0). A block
+/// handle is 64 bits (boink_engine.h, BL1): keep it whole, the low word alone is a stale handle.
+let noBlock = UInt64(UInt32.max)
+
+/// A subscription source: the block and the index of its SUB record.
+struct SourceKey: Hashable, Comparable {
+    let block: UInt64
+    let index: UInt32
+    static func < (l: SourceKey, r: SourceKey) -> Bool { (l.block, l.index) < (r.block, r.index) }
+}
 
 /// One ATTRDEF record: an attribute of a proto.
 struct AttrDef {
@@ -173,9 +183,9 @@ extension Host {
         case UInt32(BOINK_OP_STYLE):
             fatal("a STYLE record: the macOS schema has no style groups")
         case UInt32(BOINK_OP_SUB):
-            subscribe(op.b, op.c, s1(), s2())
+            subscribe(op.block, op.c, s1(), s2())
         case UInt32(BOINK_OP_UNSUB):
-            if let i = titles.firstIndex(where: { $0.key == Host.sourceKey(op.b, op.c) }) {
+            if let i = titles.firstIndex(where: { $0.key == Host.sourceKey(op.block, op.c) }) {
                 titles[i].alive = false
                 titleGone = i
                 #if BOINK_TEST
@@ -183,7 +193,7 @@ extension Host {
                 #endif
                 break
             }
-            if media.removeValue(forKey: Host.sourceKey(op.b, op.c)) != nil || storageSubs.removeValue(forKey: Host.sourceKey(op.b, op.c)) != nil {
+            if media.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil || storageSubs.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
                 #endif
@@ -192,11 +202,11 @@ extension Host {
             #if BOINK_TEST
             if let clock = fakeClock {
                 clock.subs -= 1
-                clock.removeEvery(op.b, op.c)
+                clock.removeEvery(op.block, op.c)
                 break
             }
             #endif
-            sources.removeValue(forKey: Host.sourceKey(op.b, op.c))?.invalidate()
+            sources.removeValue(forKey: Host.sourceKey(op.block, op.c))?.invalidate()
         case UInt32(BOINK_OP_MOVE):
             move(op.a, op.b, before: op.c)
         case UInt32(BOINK_OP_REMOVE):
@@ -206,11 +216,11 @@ extension Host {
         case UInt32(BOINK_OP_LEAVE):
             let going = siblings(op.b, op.c)
             for n in going { n.leaving = true }
-            anim.leave(going, block: op.a)
+            anim.leave(going, block: op.block)
         case UInt32(BOINK_OP_REVIVE):
             let back = siblings(op.a, op.b)
             for n in back { n.leaving = false }
-            anim.revive(back, block: op.c)
+            anim.revive(back, block: op.block)
         case UInt32(BOINK_OP_FLIP):
             anim.flip(before: node(op.a))
         case UInt32(BOINK_OP_LAZY):
@@ -294,7 +304,7 @@ extension Host {
         guard list.name == Host.elementName("list") else { fatal("LAZY: the each is not the only child of a list (it is in \(list.name ?? "a text"))") }
         func place(_ n: Int64) -> Int? { n == Int64(noHandle) ? nil : Int(n) }
         list.lazyEach = LazyList(
-            block: op.a, slot: op.b, len: Int(op.d), start: Int(numbers[0]), end: Int(numbers[1]),
+            block: op.block, slot: op.b, len: Int(op.d), start: Int(numbers[0]), end: Int(numbers[1]),
             pin: place(numbers[2]), shift: Int(numbers[3]), range: place(numbers[4]).map { UInt32($0) },
             initial: Int(numbers[5]), overscan: Int(numbers[6]), stripe: Int(numbers[7]))
         markChildren(list)
@@ -307,7 +317,7 @@ extension Host {
     /// the root). No view yet (C1: `finishBatch`).
     private func clone(_ op: boink_op) {
         guard let t = templates[op.a] else { fatal("CLONE of template \(op.a) before its TEMPLATE") }
-        if op.d == noHandle { fatal("C5: the CLONE at \(op.b) has no block handle") }
+        if op.block == noBlock { fatal("C5: the CLONE at \(op.b) has no block handle") }
         var made: [Node] = []
         made.reserveCapacity(t.protos.count)
         for (i, p) in t.protos.enumerated() {
@@ -328,7 +338,7 @@ extension Host {
                 n = Node(.comment)
             }
             n.id = h
-            n.block = op.d
+            n.block = op.block
             nodes[h] = n
             made.append(n)
             #if BOINK_TEST
@@ -465,7 +475,7 @@ extension Host {
 
     /// The outro of leaving block `block` ended (or it had none): `boink_engine_left`, one
     /// turn; its REMOVE takes the nodes. 0 (it revived or went with a block around it): nothing.
-    func giveBack(_ block: UInt32) {
+    func giveBack(_ block: UInt64) {
         anim.gone(block)
         turn(.timer) { boink_engine_left(block) }
     }
@@ -499,12 +509,12 @@ extension Host {
         drain()
     }
 
-    static func sourceKey(_ block: UInt32, _ index: UInt32) -> UInt64 { UInt64(block) << 32 | UInt64(index) }
+    static func sourceKey(_ block: UInt64, _ index: UInt32) -> SourceKey { SourceKey(block: block, index: index) }
 
     /// SUB: start the host source of subscription `index` of `block`. `every` (the
     /// argument in ms) fires with the time in ms since the Unix epoch. In the step mode
     /// an `every` source runs on the fake clock, on `advance` (the Linux test host's rule).
-    private func subscribe(_ block: UInt32, _ index: UInt32, _ kind: String, _ arg: String) {
+    private func subscribe(_ block: UInt64, _ index: UInt32, _ kind: String, _ arg: String) {
         if kind == "media" {
             // `FEATURE\nVALUE...`: the only feature is `prefers-color-scheme` (the schema checks).
             guard arg.split(separator: "\n").first == "prefers-color-scheme" else { fatal("media: the feature of \(arg) is not one this host knows") }
@@ -577,7 +587,7 @@ extension Host {
     }
 
     /// A subscription source fires: one turn.
-    func fire(_ block: UInt32, _ index: UInt32) {
+    func fire(_ block: UInt64, _ index: UInt32) {
         if halted || applying { return }
         let data = Array(String(Host.nowMs()).utf8)
         turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(block, index, $0.baseAddress, $0.count) } }

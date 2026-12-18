@@ -91,7 +91,7 @@ const F_SPK = 23; // {k} in the slot content of `slotPartTable`
 /// The text holes called, in order.
 var CALLS: std.ArrayList(u32) = .empty;
 /// The pending blocks of the awaits the host saw start.
-var STARTS: std.ArrayList(u32) = .empty;
+var STARTS: std.ArrayList(u64) = .empty;
 
 fn made(ops: []const TOp) TTemplate {
     const o = A.dupe(TOp, ops) catch @panic("oom");
@@ -158,7 +158,7 @@ const H = struct {
     pub const EnvList = List(u64);
     pub const KeyList = List(TS);
     pub const BoolList = List(bool);
-    pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+    pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u64 };
     pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
     pub const RocTemplate = TTemplate;
     pub const Op = TOp;
@@ -219,7 +219,7 @@ const H = struct {
         var b: [8]u8 = undefined;
         out.* = rocStr(if (f == F_SKEY or f == F_AKEY) "a" else std.fmt.bufPrint(&b, "{d}", .{f}) catch unreachable);
     }
-    pub fn startAwait(bh: u32, _: u32, arg: *CallArg) void {
+    pub fn startAwait(bh: u64, _: u32, arg: *CallArg) void {
         STARTS.append(A, bh) catch oom();
         dropStr(arg.ev);
     }
@@ -247,7 +247,7 @@ const H = struct {
     pub fn move(_: u32, _: u32) void {}
     pub fn remove(_: u32) void {}
     pub fn onFree(_: u32) void {}
-    pub fn onWriteFrom(_: u32) void {}
+    pub fn onWriteFrom(_: u64) void {}
     pub fn gateReady() bool {
         return false;
     }
@@ -255,7 +255,7 @@ const H = struct {
     pub fn beforeModel() usize {
         return 0;
     }
-    pub fn actStart(_: u32, _: anytype) u32 {
+    pub fn actStart(_: u64, _: anytype) u32 {
         return 0;
     }
     pub fn actEnd(_: u32) void {}

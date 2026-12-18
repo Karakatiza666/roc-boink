@@ -109,7 +109,7 @@ pub fn Sched(comptime R: type) type {
 
         /// A write applied when its scope ends; `tag` is the host's (a block), and so is
         /// `writes` (the write set it refreshes, of its task or its writer; all by default).
-        pub const Defer = struct { tag: u32, f: Callable, writes: u64 = std.math.maxInt(u64) };
+        pub const Defer = struct { tag: u64, f: Callable, writes: u64 = std.math.maxInt(u64) };
 
         pub const Scope = struct {
             id: u64,
@@ -1311,11 +1311,11 @@ test "callOnMain runs host code on the main stack and returns to the task" {
 
 // ---------------------------------------------------------------- phase 11
 
-var defers_run: std.ArrayList(u32) = .empty;
+var defers_run: std.ArrayList(u64) = .empty;
 fn recordDefer(_: *S.Task, d: S.Defer) void {
     defers_run.append(testing.allocator, d.tag) catch @panic("oom");
 }
-fn fakeDefer(tag: u32) S.Defer {
+fn fakeDefer(tag: u64) S.Defer {
     return .{ .tag = tag, .f = Fake.make(&noop) };
 }
 

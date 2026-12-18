@@ -116,7 +116,7 @@ pub enum Body {
 /// (the write set it refreshes: of its task, or of its writer).
 #[derive(Clone, Copy)]
 pub struct Defer {
-    pub tag: u32,
+    pub tag: u64,
     pub f: Callable,
     pub writes: u64,
 }
@@ -1350,7 +1350,7 @@ mod tests {
     static FAKE_LIVE: AtomicIsize = AtomicIsize::new(0);
     thread_local! {
         static TRACE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-        static DEFERS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+        static DEFERS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
     }
     static mut VCLOCK: u64 = 0;
 
@@ -1706,7 +1706,7 @@ mod tests {
     fn record_defer(_: *mut Task, d: Defer) {
         DEFERS.with(|v| v.borrow_mut().push(d.tag));
     }
-    fn fake_defer(tag: u32) -> Defer {
+    fn fake_defer(tag: u64) -> Defer {
         Defer { tag, f: fake(noop), writes: u64::MAX }
     }
     fn long_sleeper() {

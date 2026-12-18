@@ -78,7 +78,7 @@ extension Host {
         var kept = 0
         while kept < hovered.count, kept < next.count, hovered[kept] === next[kept] { kept += 1 }
         if kept == hovered.count, kept == next.count { return }
-        var events: [(UInt32, UInt32, [UInt8])] = []
+        var events: [(UInt64, UInt32, [UInt8])] = []
         func event(_ n: Node, _ word: String) {
             guard let listener = n.listeners["hover"], let id = route(n) else { return }
             events.append((id, listener.handler, Array(word.utf8)))

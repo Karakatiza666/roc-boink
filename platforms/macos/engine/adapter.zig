@@ -11,7 +11,7 @@
 //! What the adapter adds to the engine's output (the T4 proposals A1 and the C2 record):
 //! - C5 (A1): no ON record. The TEMPLATE record carries the template's handlers
 //!   (HANDLER: node proto, index, mode, event), and CLONE carries the block handle in
-//!   field d. The engine calls `H.on` once per handler per mounted block: the adapter
+//!   field `block`. The engine calls `H.on` once per handler per mounted block: the adapter
 //!   writes nothing for it (it only fills in the CLONE's block handle).
 //! - C2: TEMPLATE also carries its slots (SLOT: anchor, kind, child template, list
 //!   flag), so a list row is the CLONE of a list's child template, with the handle
@@ -49,6 +49,10 @@ const nav = @import("nav.zig");
 pub const compile = shared.compile;
 
 pub const NONE = compile.NONE;
+/// A block handle (the engine's `Handle`: index in the low 32 bits, generation above).
+pub const Handle = u64;
+/// No block (the engine's `NO_HANDLE`).
+pub const NO_HANDLE: Handle = NONE;
 
 /// Effect records in the op buffer (after the view ops; `boink_engine.h`).
 ///   TIMER        a=timer id, b=ms low 32 bits, c=ms high 32 bits: call
@@ -83,12 +87,16 @@ pub fn Adapter(comptime R: type) type {
             return BUF.str(gpa, v) catch oom();
         }
         fn emit(code: u32, n: [4]u32, s1: ops.Str, s2: ops.Str) usize {
-            return BUF.push(gpa, code, n, s1, s2) catch oom();
+            return BUF.push(gpa, code, n, 0, s1, s2) catch oom();
+        }
+        /// A record that names block handle `bh` (its `block` field).
+        fn emitBlock(code: u32, n: [4]u32, bh: Handle, s1: ops.Str, s2: ops.Str) usize {
+            return BUF.push(gpa, code, n, bh, s1, s2) catch oom();
         }
 
         // -------------------------------------------------------------------
         // C5: the block handle of a CLONE. The engine's `H.clone` has no block index,
-        // so the CLONE is written with d = NONE and filled in by the first hook that
+        // so the CLONE is written with block = NO_HANDLE and filled in by the first hook that
         // has the block: its first handler or subscription, its free, or (for a block
         // with none) the end of the entry.
         // -------------------------------------------------------------------
@@ -102,7 +110,7 @@ pub fn Adapter(comptime R: type) type {
             while (k > 0) {
                 k -= 1;
                 if (PENDING.items[k].base == base) {
-                    BUF.ops.items[PENDING.items[k].op].d = E.handleOf(i);
+                    BUF.ops.items[PENDING.items[k].op].block = E.handleOf(i);
                     _ = PENDING.orderedRemove(k);
                     return;
                 }
@@ -117,7 +125,7 @@ pub fn Adapter(comptime R: type) type {
             for (PENDING.items) |p| by_base.put(gpa, p.base, p.op) catch oom();
             for (E.BLOCKS.items, 0..) |*b, i| {
                 if (!b.live) continue;
-                if (by_base.get(b.base)) |op| BUF.ops.items[op].d = E.handleOf(@intCast(i));
+                if (by_base.get(b.base)) |op| BUF.ops.items[op].block = E.handleOf(@intCast(i));
             }
             PENDING.clearRetainingCapacity();
         }
@@ -201,7 +209,7 @@ pub fn Adapter(comptime R: type) type {
                 for (t.slots) |sl| _ = emit(ops.SLOT, .{ sl.ref, sl.kind, sl.child, @intFromBool(isList(sl.kind)) }, .{}, .{});
             }
             pub fn clone(ti: u32, base: u32, before: u32) void {
-                const k = emit(ops.CLONE, .{ ti, base, before, NONE }, .{}, .{});
+                const k = emitBlock(ops.CLONE, .{ ti, base, before, 0 }, E.NO_HANDLE, .{}, .{});
                 PENDING.append(R.gpa, .{ .op = k, .base = base }) catch A.oom();
             }
             pub fn writeHole(node: u32, h: *const E.Hole, value: []const u8, flag: bool) void {
@@ -229,14 +237,14 @@ pub fn Adapter(comptime R: type) type {
                 if (k == 0) resolve(i);
                 if (isTask(sb)) return queueStart(E.handleOf(i), k);
                 if (isNav(sb)) NAV_SUBS.append(R.gpa, .{ .bh = E.handleOf(i), .k = k }) catch A.oom();
-                _ = emit(ops.SUB, .{ E.blk(i).base + sb.ref, E.handleOf(i), k, 0 }, bstr(R.slice(sb.kind)), bstr(R.slice(sb.arg)));
+                _ = emitBlock(ops.SUB, .{ E.blk(i).base + sb.ref, 0, k, 0 }, E.handleOf(i), bstr(R.slice(sb.kind)), bstr(R.slice(sb.arg)));
             }
             pub fn unsub(i: u32, k: u32) void {
                 // A task node that goes before its start does not start. A started task
                 // is canceled by its block's free (`on_free`), which comes first.
                 if (isTask(&E.tmpl(E.blk(i).tmpl).subs[k])) return dropStart(E.handleOf(i), k);
                 if (isNav(&E.tmpl(E.blk(i).tmpl).subs[k])) dropNav(E.handleOf(i), k);
-                _ = emit(ops.UNSUB, .{ 0, E.handleOf(i), k, 0 }, .{}, .{});
+                _ = emitBlock(ops.UNSUB, .{ 0, 0, k, 0 }, E.handleOf(i), .{}, .{});
             }
             pub fn move(i: u32, before: u32) void {
                 _ = emit(ops.MOVE, .{ E.firstNode(i), E.lastNode(i), before, 0 }, .{}, .{});
@@ -250,13 +258,13 @@ pub fn Adapter(comptime R: type) type {
                 // A frozen (leaving) block had its call at `onLeave`.
                 if (E.blk(i).live) if (on_free) |f| f(E.handleOf(i));
             }
-            pub fn onWriteFrom(_: u32) void {}
+            pub fn onWriteFrom(_: Handle) void {}
             /// The start of an await's task (step M10, docs/BOINK_TASK_WRITES.md 4.3, AW2;
             /// the DVUI adapter's hook): while it runs, `ACT_BLOCK` is the pending part's
             /// block `bh`, so `Host.start!` makes that block the task's owner (a freed
             /// block cancels it, R6). The engine sets `ACT_DEPS` to the empty set around
             /// it, so the task keeps no write set (`Io.effects`).
-            pub fn startAwait(bh: u32, f: R.Callable, arg: *R.CallArg) void {
+            pub fn startAwait(bh: Handle, f: R.Callable, arg: *R.CallArg) void {
                 const before = ACT_BLOCK;
                 ACT_BLOCK = bh;
                 defer ACT_BLOCK = before;
@@ -264,7 +272,7 @@ pub fn Adapter(comptime R: type) type {
             }
             /// The timer of a delayed await (RT14, `{#await}` `delay={ms}`): a TIMER record whose
             /// reply (kind `delay`) is the engine's `delayFire` for pending block `bh`.
-            pub fn delayTimer(bh: u32, ms: u32) void {
+            pub fn delayTimer(bh: Handle, ms: u32) void {
                 const id = keep(.{ .block = bh, .f = undefined, .kind = .delay, .deps = 0 });
                 _ = emit(TIMER, .{ id, ms, 0, 0 }, .{}, .{});
             }
@@ -276,11 +284,11 @@ pub fn Adapter(comptime R: type) type {
             }
             /// A removed block with an outro leaves: no REMOVE until `left`.
             pub fn leave(i: u32) void {
-                _ = emit(ops.LEAVE, .{ E.handleOf(i), E.firstNode(i), E.lastNode(i), E.blk(i).base }, .{}, .{});
+                _ = emitBlock(ops.LEAVE, .{ 0, E.firstNode(i), E.lastNode(i), E.blk(i).base }, E.handleOf(i), .{}, .{});
             }
             /// A leaving block was mounted again.
             pub fn revive(i: u32) void {
-                _ = emit(ops.REVIVE, .{ E.firstNode(i), E.lastNode(i), E.handleOf(i), E.blk(i).base }, .{}, .{});
+                _ = emitBlock(ops.REVIVE, .{ E.firstNode(i), E.lastNode(i), 0, E.blk(i).base }, E.handleOf(i), .{}, .{});
             }
             /// A keyed each with `animate` is about to insert, remove or move items.
             pub fn flip(anchor: u32) void {
@@ -299,7 +307,7 @@ pub fn Adapter(comptime R: type) type {
             pub fn lazy(r: *const E.LazyOp) void {
                 var buf: [96]u8 = undefined;
                 const text = std.fmt.bufPrint(&buf, "{d} {d} {d} {d} {d} {d} {d} {d}", .{ r.start, r.end, r.pin, r.shift, r.range, r.initial, r.overscan, r.stripe }) catch unreachable;
-                _ = emit(ops.LAZY, .{ r.block, r.slot, r.anchor, r.len }, bstr(text), .{});
+                _ = emitBlock(ops.LAZY, .{ 0, r.slot, r.anchor, r.len }, r.block, bstr(text), .{});
             }
 
             pub fn gateReady() bool {
@@ -309,10 +317,10 @@ pub fn Adapter(comptime R: type) type {
             pub fn beforeModel() R.Model {
                 return R.no_model;
             }
-            pub fn actStart(_: u32, _: u8) void {}
+            pub fn actStart(_: Handle, _: u8) void {}
             /// The acts ran: a task started after them (from the refresh) has no act.
             pub fn actEnd(_: void) void {
-                ACT_BLOCK = NONE;
+                ACT_BLOCK = NO_HANDLE;
             }
             /// The convention check runs between these two (`refreshAll`): a test
             /// build times it (`CHECK_NS`).
@@ -343,7 +351,7 @@ pub fn Adapter(comptime R: type) type {
         /// The mounted `boink.nav` subscriptions (block handle, subscription index).
         var NAV_SUBS: std.ArrayList(Start) = .empty;
 
-        fn dropNav(bh: u32, k: u32) void {
+        fn dropNav(bh: Handle, k: u32) void {
             for (NAV_SUBS.items, 0..) |s, n| if (s.bh == bh and s.k == k) {
                 _ = NAV_SUBS.orderedRemove(n);
                 return;
@@ -378,13 +386,13 @@ pub fn Adapter(comptime R: type) type {
 
         /// The task nodes mounted in this entry whose task has not started (block handle,
         /// subscription index), in mount order.
-        const Start = struct { bh: u32, k: u32 };
+        const Start = struct { bh: Handle, k: u32 };
         var STARTS: std.ArrayList(Start) = .empty;
 
-        fn queueStart(bh: u32, k: u32) void {
+        fn queueStart(bh: Handle, k: u32) void {
             STARTS.append(gpa, .{ .bh = bh, .k = k }) catch oom();
         }
-        fn dropStart(bh: u32, k: u32) void {
+        fn dropStart(bh: Handle, k: u32) void {
             for (STARTS.items, 0..) |s, n| if (s.bh == bh and s.k == k) {
                 _ = STARTS.orderedRemove(n);
                 return;
@@ -519,27 +527,27 @@ pub fn Adapter(comptime R: type) type {
 
         /// Run handler `hi` of block handle `bh` with event data `ev`. False when the
         /// block is gone (the event is dropped).
-        pub fn dispatch(bh: u32, hi: u32, ev: []const u8) bool {
+        pub fn dispatch(bh: Handle, hi: u32, ev: []const u8) bool {
             enter("boink_engine_dispatch");
             defer finish();
             return runAct(bh, hi, ev, false);
         }
 
         /// Run subscription `si` of block handle `bh` (a SUB record's block and index).
-        pub fn fire(bh: u32, si: u32, ev: []const u8) bool {
+        pub fn fire(bh: Handle, si: u32, ev: []const u8) bool {
             enter("boink_engine_fire");
             defer finish();
             return runAct(bh, si, ev, true);
         }
 
-        fn runAct(bh: u32, n: u32, ev: []const u8, sub: bool) bool {
+        fn runAct(bh: Handle, n: u32, ev: []const u8, sub: bool) bool {
             const i = E.liveBlock(bh) orelse return false;
             const t = E.tmpl(E.blk(i).tmpl);
             if (n >= (if (sub) t.subs.len else t.handlers.len)) R.fatal("engine: no such handler");
             // A task that the acts start is owned by this block (`actEnd` clears it).
             ACT_BLOCK = bh;
             E.runActs(i, n, R.rocStr(ev), sub);
-            ACT_BLOCK = NONE;
+            ACT_BLOCK = NO_HANDLE;
             return true;
         }
 
@@ -556,7 +564,7 @@ pub fn Adapter(comptime R: type) type {
         /// record) and it is freed. False, with no record, for any other handle: a live
         /// block, a block under a leaving one, a block that revived, or one freed with a
         /// block around it.
-        pub fn left(bh: u32) bool {
+        pub fn left(bh: Handle) bool {
             enter("boink_engine_left");
             defer finish();
             return E.left(bh);
@@ -564,7 +572,7 @@ pub fn Adapter(comptime R: type) type {
 
         /// The host's range of lazy slot `si` of block handle `bh` (a LAZY record): it mounts
         /// places `[start, end)`, as a window move; `view` is the place of the first row in view.
-        pub fn lazyRange(bh: u32, si: u32, from: u32, to: u32, view: u32) void {
+        pub fn lazyRange(bh: Handle, si: u32, from: u32, to: u32, view: u32) void {
             enter("boink_engine_lazy_range");
             defer finish();
             E.lazyRange(bh, si, from, to, view);
@@ -572,14 +580,14 @@ pub fn Adapter(comptime R: type) type {
 
         /// The row that holds the focus in lazy slot `si` of block handle `bh`: the block handle
         /// of the row (or of a block in it), or NONE.
-        pub fn lazyPin(bh: u32, si: u32, row: u32) void {
+        pub fn lazyPin(bh: Handle, si: u32, row: Handle) void {
             enter("boink_engine_lazy_pin");
             defer finish();
             E.lazyPin(bh, si, row);
         }
 
         /// The place of the row with key `key` in lazy slot `si` of block handle `bh`, or NONE.
-        pub fn lazyFind(bh: u32, si: u32, key: []const u8) u32 {
+        pub fn lazyFind(bh: Handle, si: u32, key: []const u8) u32 {
             enter("boink_engine_lazy_find");
             defer finish();
             return E.lazyFind(bh, si, key) orelse NONE;
@@ -621,7 +629,7 @@ pub fn Adapter(comptime R: type) type {
         const Kind = enum(u8) { timer, fail, delay };
         /// `gen` counts the uses of a table entry: a reply id is `index | gen << ID_BITS`,
         /// so the id of a canceled or replaced timer never names the entry's next reply.
-        const Reply = struct { block: u32, f: R.Callable, kind: Kind, key: []u8 = &.{}, deps: u64, gen: u32 = 0, live: bool = true };
+        const Reply = struct { block: Handle, f: R.Callable, kind: Kind, key: []u8 = &.{}, deps: u64, gen: u32 = 0, live: bool = true };
         const ID_BITS = 20;
         const ID_MASK: u32 = (1 << ID_BITS) - 1;
         const GEN_MASK: u32 = (1 << (32 - ID_BITS)) - 1;
@@ -669,7 +677,7 @@ pub fn Adapter(comptime R: type) type {
         }
 
         /// `Host.timer!`: block, key ("": none), delay, reply (owned).
-        pub fn hostTimer(block: u32, key: []const u8, ms: u64, f: R.Callable) void {
+        pub fn hostTimer(block: Handle, key: []const u8, ms: u64, f: R.Callable) void {
             if (key.len > 0) cancelKey(key);
             const id = keep(.{ .block = block, .f = f, .kind = .timer, .key = gpa.dupe(u8, key) catch oom(), .deps = E.ACT_DEPS });
             _ = emit(TIMER, .{ id, @truncate(ms), @truncate(ms >> 32), 0 }, .{}, .{});
@@ -692,7 +700,7 @@ pub fn Adapter(comptime R: type) type {
         }
 
         /// `Host.fail!`: an effect this stage does not run. Its reply runs at the end of the entry.
-        pub fn hostFail(block: u32, f: R.Callable) void {
+        pub fn hostFail(block: Handle, f: R.Callable) void {
             const id = keep(.{ .block = block, .f = f, .kind = .fail, .deps = E.ACT_DEPS });
             FAILS.append(gpa, id & ID_MASK) catch oom();
         }
@@ -725,10 +733,10 @@ pub fn Adapter(comptime R: type) type {
 
         /// The handle of the block whose handler or subscription acts run now (NONE
         /// outside them): a task started there is owned by it.
-        pub var ACT_BLOCK: u32 = NONE;
+        pub var ACT_BLOCK: Handle = NO_HANDLE;
         /// Called with the handle of each block about to go (freed, or frozen when it
         /// leaves), while it and its parents are intact.
-        pub var on_free: ?*const fn (bh: u32) void = null;
+        pub var on_free: ?*const fn (bh: Handle) void = null;
         /// Called at the end of every entry: run the tasks that can run now.
         pub var run_tasks: ?*const fn () Wake = null;
         var WAKE_ARMED = false;
@@ -749,7 +757,7 @@ pub fn Adapter(comptime R: type) type {
         }
 
         /// The env of live block `bh` (item indexes, root first) into `out`.
-        pub fn envOf(bh: u32, out: *std.ArrayList(u64)) bool {
+        pub fn envOf(bh: Handle, out: *std.ArrayList(u64)) bool {
             const i = E.liveBlock(bh) orelse return false;
             out.clearRetainingCapacity();
             var at = i;
@@ -762,7 +770,7 @@ pub fn Adapter(comptime R: type) type {
 
         /// The anchor of live block `bh`: its nearest `each` item block at or above it, or
         /// the root block. The anchor holds the key table of the tasks it owns.
-        pub fn taskAnchor(bh: u32) ?u32 {
+        pub fn taskAnchor(bh: Handle) ?Handle {
             var at = E.liveBlock(bh) orelse return null;
             while (E.blk(at).kind != .item and E.blk(at).parent != NONE) at = E.blk(at).parent;
             return E.handleOf(at);
@@ -774,7 +782,7 @@ pub fn Adapter(comptime R: type) type {
             return E.MODEL;
         }
 
-        fn writeArg(bh: u32, m: R.Model) R.WriteArg {
+        fn writeArg(bh: Handle, m: R.Model) R.WriteArg {
             var env: std.ArrayList(u64) = .empty;
             defer env.deinit(gpa);
             _ = envOf(bh, &env);
@@ -785,7 +793,7 @@ pub fn Adapter(comptime R: type) type {
         /// model`) with one more reference to the model, so a crash in it leaves the
         /// engine's model whole. Null (nothing called) when the block is gone. The caller
         /// runs it on the task's fiber, then `taskWriteCommit` on the main stack.
-        pub fn taskWriteCompute(bh: u32, f: R.Callable) ?R.Model {
+        pub fn taskWriteCompute(bh: Handle, f: R.Callable) ?R.Model {
             _ = E.liveBlock(bh) orelse return null;
             var arg = writeArg(bh, E.MODEL);
             R.increfModel(E.MODEL);
@@ -796,7 +804,7 @@ pub fn Adapter(comptime R: type) type {
 
         /// The second half: `out` (owned) becomes the model, then the refresh with write
         /// set `writes`, as after a handler. False (and `out` dropped) when the block went.
-        pub fn taskWriteCommit(bh: u32, out: R.Model, writes: u64) bool {
+        pub fn taskWriteCommit(bh: Handle, out: R.Model, writes: u64) bool {
             const i = E.liveBlock(bh) orelse {
                 R.dropModel(out);
                 return false;
@@ -809,7 +817,7 @@ pub fn Adapter(comptime R: type) type {
 
         /// A write on the main stack (a defer, a write from a handler's acts): `f`
         /// (borrowed) gets the model, written in place. False when the block is gone.
-        pub fn taskWrite(bh: u32, f: R.Callable, writes: u64) bool {
+        pub fn taskWrite(bh: Handle, f: R.Callable, writes: u64) bool {
             const i = E.liveBlock(bh) orelse return false;
             var arg = writeArg(bh, E.MODEL);
             var out: R.Model = R.no_model;
@@ -831,7 +839,7 @@ pub fn Adapter(comptime R: type) type {
         /// of the settled part, for the await whose pending part is block handle `bh`. The
         /// part replaces the pending part (its records go to the op buffer). False, with
         /// `t` dropped, when `bh` is not a live pending block (the check reports it).
-        pub fn settle(bh: u32, t: R.RocTemplate) bool {
+        pub fn settle(bh: Handle, t: R.RocTemplate) bool {
             E.DBG_EVENT = "settle";
             const ok = E.settle(bh, t);
             if (ok) TASK_CALLS += E.STAT_CALLS;
@@ -847,7 +855,7 @@ pub fn Adapter(comptime R: type) type {
         // Read entries and the end
         // -------------------------------------------------------------------
 
-        pub fn live(bh: u32) bool {
+        pub fn live(bh: Handle) bool {
             return E.liveBlock(bh) != null;
         }
 

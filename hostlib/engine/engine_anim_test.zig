@@ -63,7 +63,7 @@ const F_KEY = 6;
 
 /// One op the host got: its kind and its words.
 const Kind = enum { clone, remove, leave, intro, unsub, revive, move, sub, write, flip };
-const Got = struct { kind: Kind, a: u32 = 0, b: u32 = 0, c: u32 = 0 };
+const Got = struct { kind: Kind, a: u64 = 0, b: u32 = 0, c: u32 = 0 };
 
 /// A fake host with animation (`intro`, `leave`, `revive`, `flip`); `id` gives each test its own
 /// engine; `with_sets` builds it with read and write sets.
@@ -96,7 +96,7 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
             pub const EnvList = List(u64);
             pub const KeyList = List(TS);
             pub const BoolList = List(bool);
-            pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+            pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u64 };
             pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
             pub const RocTemplate = TTemplate;
             pub const Op = TOp;
@@ -204,7 +204,7 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
                 log(.{ .kind = .flip, .a = anchor });
             }
             pub fn onFree(_: u32) void {}
-            pub fn onWriteFrom(_: u32) void {}
+            pub fn onWriteFrom(_: u64) void {}
             pub fn gateReady() bool {
                 return false;
             }
@@ -212,7 +212,7 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
             pub fn beforeModel() usize {
                 return 0;
             }
-            pub fn actStart(_: u32, _: anytype) u32 {
+            pub fn actStart(_: u64, _: anytype) u32 {
                 return 0;
             }
             pub fn actEnd(_: u32) void {}

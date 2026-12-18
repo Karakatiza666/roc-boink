@@ -650,7 +650,7 @@ const Spec = struct {
             var hits: std.ArrayList(u32) = .empty;
             defer hits.deinit(gpa);
             for (nodes.items) |h| {
-                const rec = t.subs.get(@as(u64, t.node(h).sub_block) << 32 | t.node(h).sub_index) orelse continue;
+                const rec = t.subs.get(.{ .block = t.node(h).sub_block, .index = t.node(h).sub_index }) orelse continue;
                 if (eq(u8, rec.arg, arg)) hits.append(gpa, h) catch oom();
             }
             for (hits.items) |h| s.r.fire(h, "storage", "");

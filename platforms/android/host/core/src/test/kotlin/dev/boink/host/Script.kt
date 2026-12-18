@@ -18,11 +18,12 @@ class Ops {
         return off to b.size
     }
 
-    fun rec(code: Int, a: Int = 0, b: Int = 0, c: Int = 0, d: Int = 0, s1: String = "", s2: String = ""): Ops {
+    fun rec(code: Int, a: Int = 0, b: Int = 0, c: Int = 0, d: Int = 0, s1: String = "", s2: String = "", block: Long = 0L): Ops {
         val (o1, l1) = s(s1)
         val (o2, l2) = s(s2)
         val bb = ByteBuffer.allocate(Wire.RECORD_SIZE).order(ByteOrder.LITTLE_ENDIAN)
-        for (x in intArrayOf(code, a, b, c, d, o1, l1, o2, l2)) bb.putInt(x)
+        for (x in intArrayOf(code, a, b, c, d, o1, l1, o2, l2, 0)) bb.putInt(x)
+        bb.putLong(block)
         recs.write(bb.array())
         return this
     }
@@ -32,13 +33,13 @@ class Ops {
     fun attrdef(code: Int, index: Int, name: String, value: String = "") = rec(Wire.ATTRDEF, code, index, s1 = name, s2 = value)
     fun handler(proto: Int, index: Int, event: String) = rec(Wire.HANDLER, proto, index, 0, s1 = event)
     fun slot(anchor: Int, kind: Int, child: Int, list: Int) = rec(Wire.SLOT, anchor, kind, child, list)
-    fun clone(tmpl: Int, base: Int, before: Int, block: Int) = rec(Wire.CLONE, tmpl, base, before, block)
+    fun clone(tmpl: Int, base: Int, before: Int, block: Long) = rec(Wire.CLONE, tmpl, base, before, block = block)
     fun text(node: Int, v: String) = rec(Wire.TEXT, node, s2 = v)
     fun prop(node: Int, index: Int, name: String, v: String) = rec(Wire.PROP, node, index, s1 = name, s2 = v)
     fun move(first: Int, last: Int, before: Int) = rec(Wire.MOVE, first, last, before)
     fun remove(first: Int, last: Int) = rec(Wire.REMOVE, first, last)
-    fun leave(block: Int, first: Int, last: Int, base: Int) = rec(Wire.LEAVE, block, first, last, base)
-    fun revive(first: Int, last: Int, block: Int, base: Int) = rec(Wire.REVIVE, first, last, block, base)
+    fun leave(block: Long, first: Int, last: Int, base: Int) = rec(Wire.LEAVE, 0, first, last, base, block = block)
+    fun revive(first: Int, last: Int, block: Long, base: Int) = rec(Wire.REVIVE, first, last, 0, base, block = block)
     fun timer(id: Int, ms: Long) = rec(Wire.TIMER, id, ms.toInt(), (ms ushr 32).toInt())
 
     fun records(): ByteArray = recs.toByteArray()
@@ -76,7 +77,7 @@ object Fixture {
         .text(LABEL, "0")
 
     /** Row block [block] at [base], before the list anchor (or before node [before]). */
-    fun row(ops: Ops, base: Int, block: Int, before: Int = ANCHOR): Ops = ops.clone(2, base, before, block)
+    fun row(ops: Ops, base: Int, block: Long, before: Int = ANCHOR): Ops = ops.clone(2, base, before, block)
 }
 
 /** Each entry takes the next scripted batch; it checks that it is never entered twice at once. */
@@ -111,13 +112,13 @@ class ScriptEngine : Engine {
     }
 
     override fun start(flags: ByteArray, options: Int) { entry("start") }
-    override fun dispatch(block: Int, handler: Int, data: ByteArray) = entry("dispatch $block $handler ${data.decodeToString()}")
-    override fun fire(block: Int, sub: Int, data: ByteArray) = entry("fire $block $sub")
+    override fun dispatch(block: Long, handler: Int, data: ByteArray) = entry("dispatch $block $handler ${data.decodeToString()}")
+    override fun fire(block: Long, sub: Int, data: ByteArray) = entry("fire $block $sub")
     override fun timer(id: Int, now: Long) = entry("timer $id $now")
-    override fun left(block: Int) = entry("left $block")
-    override fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int) { entry("range $block $slot $start $end $view") }
-    override fun lazyPin(block: Int, slot: Int, row: Int) { entry("pin $block $slot $row") }
-    override fun lazyFind(block: Int, slot: Int, key: ByteArray): Int { calls.add("find $block $slot ${key.decodeToString()}"); return found }
+    override fun left(block: Long) = entry("left $block")
+    override fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int) { entry("range $block $slot $start $end $view") }
+    override fun lazyPin(block: Long, slot: Int, row: Long) { entry("pin $block $slot $row") }
+    override fun lazyFind(block: Long, slot: Int, key: ByteArray): Int { calls.add("find $block $slot ${key.decodeToString()}"); return found }
     override fun ask(): ByteArray? = asks.removeFirstOrNull()
     override fun ops() = rec
     override fun arena() = arena

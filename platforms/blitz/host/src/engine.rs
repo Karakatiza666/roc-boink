@@ -18,23 +18,23 @@ use std::fmt;
 unsafe extern "C" {
     fn boink_engine_init(roc_host: *mut RocHost, flags: u32);
     fn boink_engine_start(flags_ptr: *const u8, flags_len: usize);
-    fn boink_engine_dispatch(block: u32, handler: u32, data_ptr: *const u8, data_len: usize) -> u32;
-    fn boink_engine_fire(block: u32, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
-    fn boink_engine_left(block: u32) -> u32;
-    fn boink_engine_write_compute(block: u32, f: RocErasedCallable, out: *mut RocBox) -> bool;
-    fn boink_engine_write_commit(block: u32, out: RocBox, writes: u64) -> bool;
-    fn boink_engine_defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool;
+    fn boink_engine_dispatch(block: u64, handler: u32, data_ptr: *const u8, data_len: usize) -> u32;
+    fn boink_engine_fire(block: u64, sub: u32, data_ptr: *const u8, data_len: usize) -> u32;
+    fn boink_engine_left(block: u64) -> u32;
+    fn boink_engine_write_compute(block: u64, f: RocErasedCallable, out: *mut RocBox) -> bool;
+    fn boink_engine_write_commit(block: u64, out: RocBox, writes: u64) -> bool;
+    fn boink_engine_defer_apply(block: u64, f: RocErasedCallable, writes: u64) -> bool;
     fn boink_engine_act_writes() -> u64;
     fn boink_engine_writer_set(writes: u64, tag: u32) -> u64;
-    fn boink_engine_model(block: u32) -> RocBox;
-    fn boink_engine_env(block: u32) -> RocListWith<u64, false>;
-    fn boink_engine_live(handle: u32) -> bool;
+    fn boink_engine_model(block: u64) -> RocBox;
+    fn boink_engine_env(block: u64) -> RocListWith<u64, false>;
+    fn boink_engine_live(handle: u64) -> bool;
     fn boink_engine_epoch() -> u32;
     fn boink_engine_live_blocks() -> u32;
     fn boink_engine_stats(out: *mut [u64; 15]);
-    fn boink_engine_act(block: *mut u32, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
-    fn boink_engine_anchor(block: u32) -> u32;
-    fn boink_engine_first_node(block: u32) -> u32;
+    fn boink_engine_act(block: *mut u64, sub: *mut u32, index: *mut u32, ev_len: *mut usize) -> *const u8;
+    fn boink_engine_anchor(block: u64) -> u64;
+    fn boink_engine_first_node(block: u64) -> u32;
     fn boink_engine_running() -> bool;
     fn boink_engine_add_edit(op_ptr: *const u8, op_len: usize, nums_ptr: *const u8, nums_len: usize);
     fn boink_engine_keep_before(on: bool);
@@ -43,17 +43,19 @@ unsafe extern "C" {
     fn boink_engine_arena(len: *mut usize) -> *const u8;
     fn boink_engine_ops_clear();
     fn boink_engine_render() -> RocStr;
-    fn boink_engine_settle(block: u32, table: *mut Template, drop: bool) -> bool;
-    fn boink_engine_delay_fire(block: u32) -> bool;
+    fn boink_engine_settle(block: u64, table: *mut Template, drop: bool) -> bool;
+    fn boink_engine_delay_fire(block: u64) -> bool;
     fn boink_engine_check_report(len: *mut usize) -> *const u8;
     fn boink_engine_deinit();
     fn boink_engine_unmount();
-    fn boink_engine_lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32);
-    fn boink_engine_lazy_pin(block: u32, slot: u32, kid: u32) -> u32;
-    fn boink_engine_lazy_find(block: u32, slot: u32, key_ptr: *const u8, key_len: usize) -> u32;
+    fn boink_engine_lazy_range(block: u64, slot: u32, start: u32, end: u32, view: u32);
+    fn boink_engine_lazy_pin(block: u64, slot: u32, kid: u32) -> u32;
+    fn boink_engine_lazy_find(block: u64, slot: u32, key_ptr: *const u8, key_len: usize) -> u32;
 }
 
-/// One op record, as `ops.zig` `Op` (36 bytes, align 4).
+/// One op record, as `ops.zig` `Op` (48 bytes, align 8). A record that names a block (ON, SUB,
+/// UNSUB, LEAVE, LAZY) has its 64-bit handle in `block`: the slot index in the low 32 bits, the
+/// generation above. Keep it whole: the low word alone is a stale handle.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RawOp {
@@ -66,8 +68,10 @@ pub struct RawOp {
     pub s1_len: u32,
     pub s2_off: u32,
     pub s2_len: u32,
+    pub pad: u32,
+    pub block: u64,
 }
-const _: () = assert!(std::mem::size_of::<RawOp>() == 36 && std::mem::align_of::<RawOp>() == 4);
+const _: () = assert!(std::mem::size_of::<RawOp>() == 48 && std::mem::align_of::<RawOp>() == 8 && std::mem::offset_of!(RawOp, block) == 40);
 
 pub const TEMPLATE: u32 = 1;
 pub const CLONE: u32 = 2;
@@ -89,6 +93,8 @@ pub const LAZY: u32 = 17;
 
 /// `before` for "the end of the root".
 pub const NONE: u32 = 0xFFFF_FFFF;
+/// No block: index NONE, generation 0 (the engine's `NO_HANDLE`).
+pub const NO_BLOCK: u64 = NONE as u64;
 
 /// An op with its strings copied out of the engine's arena.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,16 +107,16 @@ pub enum Op {
     Bool { h: u32, name: String, on: bool },
     /// `flags`: the handler modifiers (JF4), `router::PREVENT` and `router::STOP`: bits 30
     /// and 31 of the op's handler word (compile.zig `Handler.wire`).
-    On { h: u32, event: String, block: u32, handler: u32, flags: u8 },
+    On { h: u32, event: String, block: u64, handler: u32, flags: u8 },
     Move { first: u32, last: u32, before: u32 },
     Remove { first: u32, last: u32 },
-    Sub { block: u32, index: u32, kind: String, arg: String },
-    Unsub { block: u32, index: u32 },
+    Sub { block: u64, index: u32, kind: String, arg: String },
+    Unsub { block: u64, index: u32 },
     /// A block a refresh mounted plays its intro (docs/ANIMATION_DESIGN.md 4.3, 8.3): its
     /// range, and the base handle of its clone (its own marked elements).
     Intro { first: u32, last: u32, base: u32 },
     /// A removed block with an outro (4.2): its nodes stay, frozen, until `left(block)`.
-    Leave { block: u32, first: u32, last: u32, base: u32 },
+    Leave { block: u64, first: u32, last: u32, base: u32 },
     /// A leaving block came back (4.4): its leave ends without `left`, and its elements
     /// reverse to the enter phase. Its range after the refresh, and its clone's base handle.
     Revive { first: u32, last: u32, base: u32 },
@@ -133,7 +139,7 @@ pub enum Op {
 /// the first node of each kid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LazyRec {
-    pub block: u32,
+    pub block: u64,
     pub slot: u32,
     pub anchor: u32,
     pub len: u32,
@@ -222,20 +228,20 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         ATTR => Op::Attr { h: o.a, name: s1(), value: s2() },
         PROP => Op::Prop { h: o.a, name: s1(), value: s2() },
         BOOL => Op::Bool { h: o.a, name: s1(), on: o.b != 0 },
-        ON => Op::On { h: o.a, event: s1(), block: o.b, handler: o.c & 0x07ff_ffff, flags: crate::router::listener_flags(o.c) },
+        ON => Op::On { h: o.a, event: s1(), block: o.block, handler: o.c & 0x07ff_ffff, flags: crate::router::listener_flags(o.c) },
         MOVE => Op::Move { first: o.a, last: o.b, before: o.c },
         REMOVE => Op::Remove { first: o.a, last: o.b },
-        SUB => Op::Sub { block: o.a, index: o.b, kind: s1(), arg: s2() },
-        UNSUB => Op::Unsub { block: o.a, index: o.b },
+        SUB => Op::Sub { block: o.block, index: o.b, kind: s1(), arg: s2() },
+        UNSUB => Op::Unsub { block: o.block, index: o.b },
         INTRO => Op::Intro { first: o.a, last: o.b, base: o.c },
-        LEAVE => Op::Leave { block: o.a, first: o.b, last: o.c, base: o.d },
+        LEAVE => Op::Leave { block: o.block, first: o.b, last: o.c, base: o.d },
         REVIVE => Op::Revive { first: o.a, last: o.b, base: o.c },
         FLIP => Op::Flip { anchor: o.a },
         HOLE => Op::Hole { h: o.a, name: s1() },
         LAZY => {
             let words = |off: u32, len: u32| -> Vec<u32> { arena[off as usize..(off + len) as usize].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() };
             let w = words(o.s1_off, o.s1_len);
-            Op::Lazy(Box::new(LazyRec { block: w[0], slot: w[1], anchor: w[2], len: w[3], start: w[4], end: w[5], pin: w[6], shift: w[7] as i32, range: w[8], initial: w[9], overscan: w[10], stripe: w[11], kids: words(o.s2_off, o.s2_len) }))
+            Op::Lazy(Box::new(LazyRec { block: o.block, slot: w[0], anchor: w[1], len: w[2], start: w[3], end: w[4], pin: w[5], shift: w[6] as i32, range: w[7], initial: w[8], overscan: w[9], stripe: w[10], kids: words(o.s2_off, o.s2_len) }))
         }
         c => roc::fatal(&format!("engine: unknown op code {c}")),
     }
@@ -272,43 +278,43 @@ pub fn start(flags: &str) {
 }
 
 /// Run a handler; false when its block is gone.
-pub fn dispatch(block: u32, handler: u32, data: &str) -> bool {
+pub fn dispatch(block: u64, handler: u32, data: &str) -> bool {
     unsafe { boink_engine_dispatch(block, handler, data.as_ptr(), data.len()) != 0 }
 }
 
 /// Fire a subscription (a task node's starter, a timer, a key); false when its block is gone.
-pub fn fire(block: u32, sub: u32, data: &str) -> bool {
+pub fn fire(block: u64, sub: u32, data: &str) -> bool {
     unsafe { boink_engine_fire(block, sub, data.as_ptr(), data.len()) != 0 }
 }
 
 /// The places `[start, end)` of lazy slot `slot` of block `block` (a scroll, a resize, the first
 /// measure, `scroll_to!`): the engine mounts them as a window move (ops to the buffer); `view` is
 /// the place of the first row in view.
-pub fn lazy_range(block: u32, slot: u32, start: u32, end: u32, view: u32) {
+pub fn lazy_range(block: u64, slot: u32, start: u32, end: u32, view: u32) {
     unsafe { boink_engine_lazy_range(block, slot, start, end, view) }
 }
 
 /// Kid number `kid` of lazy slot `slot` of block `block` holds the focus (NONE: none): it stays
 /// mounted out of the places. False when the block is gone.
-pub fn lazy_pin(block: u32, slot: u32, kid: u32) -> bool {
+pub fn lazy_pin(block: u64, slot: u32, kid: u32) -> bool {
     unsafe { boink_engine_lazy_pin(block, slot, kid) != 0 }
 }
 
 /// The place of the row with key `key` in the list of lazy slot `slot` of block `block`.
-pub fn lazy_find(block: u32, slot: u32, key: &str) -> Option<u32> {
+pub fn lazy_find(block: u64, slot: u32, key: &str) -> Option<u32> {
     let p = unsafe { boink_engine_lazy_find(block, slot, key.as_ptr(), key.len()) };
     if p == NONE { None } else { Some(p) }
 }
 
 /// The outro of leaving block `block` ended: the engine frees it and its REMOVE goes to the
 /// buffer. False when the handle names no leaving block (it went with a block around it).
-pub fn left(block: u32) -> bool {
+pub fn left(block: u64) -> bool {
     unsafe { boink_engine_left(block) != 0 }
 }
 
 /// On a task's fiber: run the task's write box (borrowed) on the model and the env of
 /// `block`; the new model, or None when the block is gone (nothing called).
-pub fn write_compute(block: u32, f: RocErasedCallable) -> Option<RocBox> {
+pub fn write_compute(block: u64, f: RocErasedCallable) -> Option<RocBox> {
     let mut out: RocBox = std::ptr::null_mut();
     if unsafe { boink_engine_write_compute(block, f, &mut out) } { Some(out) } else { None }
 }
@@ -319,14 +325,14 @@ pub const ALL_WRITES: u64 = u64::MAX;
 /// On the main stack, right after `write_compute`: install `out` (owned) and refresh.
 /// `writes`: the write set the task keeps (`act_writes` when it started; `ALL_WRITES`
 /// when unknown), so the refresh skips the holes whose labels it misses (WRITES W2).
-pub fn write_commit(block: u32, out: RocBox, writes: u64) -> bool {
+pub fn write_commit(block: u64, out: RocBox, writes: u64) -> bool {
     unsafe { boink_engine_write_commit(block, out, writes) }
 }
 
 /// On the main stack, outside the engine: apply write box `f` (borrowed) through
 /// `block` now (R8 defers, main-stack writes); false when the block is gone. `writes`
 /// as for `write_commit`.
-pub fn defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool {
+pub fn defer_apply(block: u64, f: RocErasedCallable, writes: u64) -> bool {
     unsafe { boink_engine_defer_apply(block, f, writes) }
 }
 
@@ -346,14 +352,14 @@ pub fn writer_set(writes: u64, tag: u32) -> u64 {
 
 /// The handler or subscription whose acts run now.
 pub struct Act {
-    pub block: u32,
+    pub block: u64,
     pub sub: bool,
     pub index: u32,
     pub event: String,
 }
 
 pub fn act() -> Option<Act> {
-    let (mut block, mut sub, mut index, mut len) = (0u32, 0u32, 0u32, 0usize);
+    let (mut block, mut sub, mut index, mut len) = (0u64, 0u32, 0u32, 0usize);
     let p = unsafe { boink_engine_act(&mut block, &mut sub, &mut index, &mut len) };
     if p.is_null() {
         return None;
@@ -363,13 +369,13 @@ pub fn act() -> Option<Act> {
 }
 
 /// The anchor of a live block (its nearest `each` item block or the root), None when gone.
-pub fn anchor(block: u32) -> Option<u32> {
+pub fn anchor(block: u64) -> Option<u64> {
     let a = unsafe { boink_engine_anchor(block) };
-    if a == NONE { None } else { Some(a) }
+    if a == NO_BLOCK { None } else { Some(a) }
 }
 
 /// The first node handle of a live block.
-pub fn first_node(block: u32) -> Option<u32> {
+pub fn first_node(block: u64) -> Option<u32> {
     let n = unsafe { boink_engine_first_node(block) };
     if n == NONE { None } else { Some(n) }
 }
@@ -400,7 +406,7 @@ pub fn before_model() -> RocBox {
 }
 
 /// The env of a block as a Vec (empty when the block is gone or has no items around it).
-pub fn env_vec(block: u32) -> Vec<u64> {
+pub fn env_vec(block: u64) -> Vec<u64> {
     let l = unsafe { boink_engine_env(block) };
     let v = l.as_slice().to_vec();
     unsafe { l.decref(roc::host()) };
@@ -428,13 +434,13 @@ pub fn take_ops() -> Vec<Op> {
 /// whose pending part is `block` (docs/BOINK_TASK_WRITES.md 4.3): swapped in for the
 /// pending part (ops to the buffer). False when `block` is not a live pending block (the
 /// table is dropped; the check reports it), or with `drop` (a canceled task, R6).
-pub fn settle(block: u32, table: *mut Template, drop: bool) -> bool {
+pub fn settle(block: u64, table: *mut Template, drop: bool) -> bool {
     unsafe { boink_engine_settle(block, table, drop) }
 }
 
 /// The timer of the delayed await whose pending block is `block` is due (RT14): the
 /// pending part shows, or its minimum ends (ops to the buffer). False when nothing changed.
-pub fn delay_fire(block: u32) -> bool {
+pub fn delay_fire(block: u64) -> bool {
     unsafe { boink_engine_delay_fire(block) }
 }
 
@@ -694,17 +700,17 @@ pub fn deinit() {
 }
 
 /// `Host.model!`: the model with one more reference.
-pub fn model_ref(_block: u32) -> RocBox {
+pub fn model_ref(_block: u64) -> RocBox {
     unsafe { boink_engine_model(0) }
 }
 
 /// `Host.env!`: the env of a block, owned by the caller.
-pub fn env_of(block: u32) -> RocListWith<u64, false> {
+pub fn env_of(block: u64) -> RocListWith<u64, false> {
     unsafe { boink_engine_env(block) }
 }
 
 /// A block handle is still mounted.
-pub fn live(handle: u32) -> bool {
+pub fn live(handle: u64) -> bool {
     unsafe { boink_engine_live(handle) }
 }
 
@@ -712,13 +718,13 @@ pub fn live(handle: u32) -> bool {
 /// 4.2): cancel the tasks it owns (R7) and keep the R9 snapshot. May call only the
 /// engine's read entries.
 #[unsafe(no_mangle)]
-pub extern "C" fn boink_host_on_free(block: u32) {
+pub extern "C" fn boink_host_on_free(block: u64) {
     crate::tasks::on_free(block);
 }
 
 /// The engine's timer of a delayed await (RT14): `delay_fire(block)` after `ms`.
 #[unsafe(no_mangle)]
-pub extern "C" fn boink_host_delay_timer(block: u32, ms: u32) {
+pub extern "C" fn boink_host_delay_timer(block: u64, ms: u32) {
     crate::tasks::delay_timer(block, ms);
 }
 

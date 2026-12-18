@@ -41,6 +41,6 @@
 14 step "choose picker \"All\""
 14 dispatch 0 2 "All" -> 1
 15 step "click button \"Delete\" @0"
-15 dispatch 2097155 1 "" -> 1
+15 dispatch 8589934595 1 "" -> 1
 16 step "dump"
 16 step "render"

@@ -143,9 +143,9 @@ impl Run {
     }
 
     /// The nth match with its own handler for `event`; without `@n`, the only one.
-    fn target(&mut self, sel: &str, t: &Tokens, event: &str) -> Option<(usize, u32, u32)> {
+    fn target(&mut self, sel: &str, t: &Tokens, event: &str) -> Option<(usize, u64, u32)> {
         let list = self.matches(sel);
-        let with: Vec<(usize, u32, u32)> = list
+        let with: Vec<(usize, u64, u32)> = list
             .iter()
             .filter_map(|&n| dom().handlers_for(n, event, false).first().map(|&(b, h)| (n, b, h)))
             .collect();
@@ -168,7 +168,7 @@ impl Run {
         None
     }
 
-    fn fire(&mut self, target: (usize, u32, u32), data: &str) {
+    fn fire(&mut self, target: (usize, u64, u32), data: &str) {
         let (_, block, handler) = target;
         view::flush();
         if !engine::dispatch(block, handler, data) {

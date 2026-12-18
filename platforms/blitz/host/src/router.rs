@@ -76,8 +76,8 @@ pub fn is_file_input(d: &BaseDocument, n: NodeId) -> bool {
 /// handler of the field itself answers its edit, `fields.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
-    Dispatch { event: String, block: u32, handler: u32, data: String, answers: Option<(usize, NodeId)>, at: Option<NodeId> },
-    Fire { kind: String, block: u32, sub: u32, data: String },
+    Dispatch { event: String, block: u64, handler: u32, data: String, answers: Option<(usize, NodeId)>, at: Option<NodeId> },
+    Fire { kind: String, block: u64, sub: u32, data: String },
     /// The user edited a field of the batch's window (an `input` or `change` event, the toggle
     /// of a `details`): nothing to dispatch; `ui::run` shows the model's value in it after the
     /// batch when a handler of the field ran.
@@ -92,7 +92,7 @@ pub struct Router<'a> {
     pub win: usize,
     pub listeners: &'a HashMap<NodeId, Vec<Listener>>,
     /// Live subscriptions: (block, index) -> (kind, arg).
-    pub subs: &'a HashMap<(u32, u32), (String, String)>,
+    pub subs: &'a HashMap<(u64, u32), (String, String)>,
     pub out: &'a mut Vec<Pending>,
     /// G4: the click handlers of a toggle's click, held until its `change` (`held_for`, the
     /// checkbox or radio button), else until the end of the UI event (`Drop`).
@@ -103,7 +103,7 @@ pub struct Router<'a> {
 }
 
 impl<'a> Router<'a> {
-    pub fn new(win: usize, listeners: &'a HashMap<NodeId, Vec<Listener>>, subs: &'a HashMap<(u32, u32), (String, String)>, out: &'a mut Vec<Pending>) -> Self {
+    pub fn new(win: usize, listeners: &'a HashMap<NodeId, Vec<Listener>>, subs: &'a HashMap<(u64, u32), (String, String)>, out: &'a mut Vec<Pending>) -> Self {
         Router { win, listeners, subs, out, held: Vec::new(), held_for: None, late_input: Vec::new() }
     }
 }
@@ -478,7 +478,7 @@ impl Router<'_> {
         let data = key_data(k);
         let key = data.split('\t').next().unwrap_or_default().to_string();
         let mut prevent = false;
-        let mut hits: Vec<(u32, u32)> = Vec::new();
+        let mut hits: Vec<(u64, u32)> = Vec::new();
         for (&(b, i), (kind, arg)) in self.subs.iter() {
             if kind != "key" {
                 continue;
@@ -505,8 +505,8 @@ fn anim_data(name: &str, pseudo: &str) -> String {
 }
 
 /// Fire the `window` subscriptions for `name` (sorted, so the order is stable).
-pub fn fire_window_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, name: &str, data: &str) {
-    let mut hits: Vec<(u32, u32)> = subs.iter().filter(|(_, (k, a))| k == "window" && a == name).map(|(&k, _)| k).collect();
+pub fn fire_window_subs(subs: &HashMap<(u64, u32), (String, String)>, out: &mut Vec<Pending>, name: &str, data: &str) {
+    let mut hits: Vec<(u64, u32)> = subs.iter().filter(|(_, (k, a))| k == "window" && a == name).map(|(&k, _)| k).collect();
     hits.sort();
     for (b, i) in hits {
         out.push(Pending::Fire { kind: "window".into(), block: b, sub: i, data: data.to_string() });
@@ -515,8 +515,8 @@ pub fn fire_window_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut 
 
 /// Fire the `port` subscriptions of the router (`boink.nav`) with the event text `data`, in a
 /// stable order (RT5).
-pub fn fire_nav_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, data: &str) {
-    let mut hits: Vec<(u32, u32)> = subs.iter().filter(|(_, (k, a))| k == "port" && a == "boink.nav").map(|(&k, _)| k).collect();
+pub fn fire_nav_subs(subs: &HashMap<(u64, u32), (String, String)>, out: &mut Vec<Pending>, data: &str) {
+    let mut hits: Vec<(u64, u32)> = subs.iter().filter(|(_, (k, a))| k == "port" && a == "boink.nav").map(|(&k, _)| k).collect();
     hits.sort();
     for (b, i) in hits {
         out.push(Pending::Fire { kind: "port".into(), block: b, sub: i, data: data.to_string() });
@@ -543,8 +543,8 @@ fn fragment_href(d: &BaseDocument, chain: &[NodeId]) -> Option<String> {
 
 /// Fire the `storage` subscriptions whose arg is `arg` (`AREA\tKEY`: a key another window or
 /// process changed; `View.persist`), in a stable order.
-pub fn fire_storage_subs(subs: &HashMap<(u32, u32), (String, String)>, out: &mut Vec<Pending>, arg: &str) {
-    let mut hits: Vec<(u32, u32)> = subs.iter().filter(|(_, (k, a))| k == "storage" && a == arg).map(|(&k, _)| k).collect();
+pub fn fire_storage_subs(subs: &HashMap<(u64, u32), (String, String)>, out: &mut Vec<Pending>, arg: &str) {
+    let mut hits: Vec<(u64, u32)> = subs.iter().filter(|(_, (k, a))| k == "storage" && a == arg).map(|(&k, _)| k).collect();
     hits.sort();
     for (b, i) in hits {
         out.push(Pending::Fire { kind: "storage".into(), block: b, sub: i, data: String::new() });

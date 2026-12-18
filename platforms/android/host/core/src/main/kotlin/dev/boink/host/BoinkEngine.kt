@@ -27,18 +27,18 @@ object BoinkEngine {
     }
 
     @JvmStatic external fun start(flags: ByteArray, options: Int)
-    @JvmStatic external fun dispatch(block: Int, handler: Int, data: ByteArray): Int
-    @JvmStatic external fun fire(block: Int, sub: Int, data: ByteArray): Int
+    @JvmStatic external fun dispatch(block: Long, handler: Int, data: ByteArray): Int
+    @JvmStatic external fun fire(block: Long, sub: Int, data: ByteArray): Int
     @JvmStatic external fun timer(id: Int, now: Long): Int
-    @JvmStatic external fun left(block: Int): Int
+    @JvmStatic external fun left(block: Long): Int
     @JvmStatic external fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray)
     @JvmStatic external fun saveDone(id: Int, status: Int, where: ByteArray)
     @JvmStatic external fun workDone()
 
     // A lazy each (WN8): the places to mount, the row that holds the focus, the place of a key, and the next ask of the turn.
-    @JvmStatic external fun lazyRange(block: Int, slot: Int, start: Int, end: Int, view: Int)
-    @JvmStatic external fun lazyPin(block: Int, slot: Int, row: Int)
-    @JvmStatic external fun lazyFind(block: Int, slot: Int, key: ByteArray): Int
+    @JvmStatic external fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int)
+    @JvmStatic external fun lazyPin(block: Long, slot: Int, row: Long)
+    @JvmStatic external fun lazyFind(block: Long, slot: Int, key: ByteArray): Int
 
     /** The kind of the next ask in the first byte, then its text; empty when there is none. */
     @JvmStatic external fun ask(): ByteArray

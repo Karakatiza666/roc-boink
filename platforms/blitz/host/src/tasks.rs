@@ -139,7 +139,7 @@ pub enum Mode {
 /// for a handler's block, the root, or init).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Owner {
-    block: u32,
+    block: u64,
     sub: u32,
 }
 
@@ -147,9 +147,9 @@ struct Info {
     serial: u32,
     id: TaskId,
     owner: Owner,
-    anchor: u32,
+    anchor: u64,
     /// The block whose env and model the task's `Io` reads (`block` of `start!`).
-    env_block: u32,
+    env_block: u64,
     key: Option<String>,
     path: String,
     /// Canceled (set by the scheduler's `on_cancel`, also for a cascade).
@@ -164,14 +164,14 @@ struct Info {
 }
 
 struct KeyEntry {
-    anchor: u32,
+    anchor: u64,
     key: String,
     id: TaskId,
 }
 
 /// R9: the model and env of a freed block, while tasks that read through it run.
 struct Snap {
-    block: u32,
+    block: u64,
     model: RocBox,
     env: Vec<u64>,
     refs: u32,
@@ -327,13 +327,13 @@ struct State {
     trace: String,
     failure: Option<String>,
     /// The anchor of each block a defer was registered for (the block may go first).
-    defer_anchors: Vec<(u32, u32)>,
+    defer_anchors: Vec<(u64, u64)>,
     /// Tasks `Host.start!` gave before `sim`/`real` (record mode): block, key, box, and
     /// the act that started it with its write set (an await's task: its pending block).
-    recorded: Vec<(u32, String, RocErasedCallable, Option<(engine::Act, u64)>)>,
+    recorded: Vec<(u64, String, RocErasedCallable, Option<(engine::Act, u64)>)>,
     /// Main-stack writes made while the engine ran: block, box, writer's serial (0: none),
     /// write set (`engine::act_writes`).
-    queued: Vec<(u32, RocErasedCallable, u32, u64)>,
+    queued: Vec<(u64, RocErasedCallable, u32, u64)>,
     // Real mode.
     t0: u64,
     real_trace: bool,
@@ -360,7 +360,7 @@ struct State {
     sim_spawns: Vec<SimSpawn>,
     /// The timers of delayed awaits (RT14): the pending block and its time on the
     /// scheduler's clock (ns; 0 before the scheduler runs).
-    delays: Vec<(u32, u64)>,
+    delays: Vec<(u64, u64)>,
 }
 
 struct Global(UnsafeCell<Option<State>>);
@@ -1205,7 +1205,7 @@ fn advance(by: u64) {
 
 /// `boink_host_delay_timer`: the engine's timer of a delayed await's pending block `bh`
 /// (`{#await}` `delay={ms}`), due `ms` from now on the scheduler's clock.
-pub fn delay_timer(bh: u32, ms: u32) {
+pub fn delay_timer(bh: u64, ms: u32) {
     let now = if mode() == Mode::Record || !sched::running() { 0 } else { (sched::st().clock)() };
     ts().delays.push((bh, now.saturating_add(ms as u64 * MS)));
 }
@@ -1268,7 +1268,7 @@ fn on_cancel(t: *mut Task, why: &str) {
     note(format!("t{} cancel ({why})", inf(i).serial));
 }
 
-fn find_key(anchor: u32, key: &str) -> Option<usize> {
+fn find_key(anchor: u64, key: &str) -> Option<usize> {
     ts().keys.iter().position(|k| k.anchor == anchor && k.key == key)
 }
 
@@ -1277,7 +1277,7 @@ fn info_by_id(id: TaskId) -> Option<*mut Info> {
 }
 
 /// Cancel the task under `key` in `anchor`'s table (not `except`) and drop the entry.
-fn cancel_key(anchor: u32, key: &str, except: Option<*mut Info>) {
+fn cancel_key(anchor: u64, key: &str, except: Option<*mut Info>) {
     let Some(n) = find_key(anchor, key) else { return };
     let id = ts().keys[n].id;
     if let Some(e) = except {
@@ -1302,7 +1302,7 @@ fn enter_key(i: *mut Info, key: &str) {
 
 /// A block is about to be freed (`boink_host_on_free`, inside the engine): cancel the
 /// tasks it owns, keep the R9 snapshot, drop its key table.
-pub fn on_free(bh: u32) {
+pub fn on_free(bh: u64) {
     if mode() == Mode::Record {
         return;
     }
@@ -1324,12 +1324,12 @@ pub fn on_free(bh: u32) {
     ts().keys.retain(|k| k.anchor != bh);
 }
 
-fn snap_of(bh: u32) -> Option<usize> {
+fn snap_of(bh: u64) -> Option<usize> {
     ts().snaps.iter().position(|s| s.block == bh)
 }
 
 /// Start a task (`Host.start!`). Takes the box.
-pub fn start_task(block: u32, key: &str, task: RocErasedCallable) {
+pub fn start_task(block: u64, key: &str, task: RocErasedCallable) {
     // `Ctx.root` (kind 65 just before): the root block owns the task.
     let root = std::mem::take(&mut ts().root_next);
     let act = engine::act().map(|a| (a, engine::act_writes()));
@@ -1343,7 +1343,7 @@ pub fn start_task(block: u32, key: &str, task: RocErasedCallable) {
 
 /// `start_task` with the act that started the task (None: a task or `init!` did); `root`:
 /// owned by the root block, which keeps its key table (`Ctx.root`).
-fn start_task_as(block: u32, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>, root: bool) {
+fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>, root: bool) {
     let mut owner = Owner { block: 0, sub: NONE };
     let mut path = String::new();
     let mut writes = engine::ALL_WRITES;
@@ -1563,7 +1563,7 @@ fn run_defer(t: *mut Task, d: Defer) {
     }
 }
 
-fn remember_anchor(block: u32) {
+fn remember_anchor(block: u64) {
     if ts().defer_anchors.iter().any(|a| a.0 == block) {
         return;
     }
@@ -1643,7 +1643,7 @@ fn on_end(t: *mut Task) {
 // ---------------------------------------------------------------- writes, model, env
 
 /// A write on the main stack, outside the engine.
-fn do_write(block: u32, f: RocErasedCallable, who: u32, writes: u64) {
+fn do_write(block: u64, f: RocErasedCallable, who: u32, writes: u64) {
     if !engine::live(block) {
         ts().counts.dropped += 1;
         note(format!("t{who} write dropped (block gone)"));
@@ -1677,7 +1677,7 @@ fn after_write() {
 /// `Host.write!`. Takes the box. `tagged`: the mode (0 now, 1 at the end of the scope) in
 /// bits 0 to 7, a writer tag (core `Writer`) from bit 8: the write has that writer's set
 /// (`engine::writer_set`, X2b).
-pub fn write(block: u32, tagged: u32, f: RocErasedCallable) {
+pub fn write(block: u64, tagged: u32, f: RocErasedCallable) {
     if mode() == Mode::Record {
         guard::fatal("Host.write! with no scheduler running (a script needs `sim`)");
     }
@@ -1748,7 +1748,7 @@ pub fn write(block: u32, tagged: u32, f: RocErasedCallable) {
 /// `Host.settle!`: the end of an await's task (docs/BOINK_TASK_WRITES.md 4.3). Takes the box
 /// of the settled part's table. A canceled task settles nothing: its table is dropped (R6).
 /// Else, on the main stack, the engine swaps the part in for the pending part of `block`.
-pub fn settle_await(block: u32, table: *mut Template) {
+pub fn settle_await(block: u64, table: *mut Template) {
     if mode() == Mode::Record {
         guard::fatal("Host.settle! with no scheduler running (a script needs `sim`)");
     }
@@ -1773,7 +1773,7 @@ pub fn settle_await(block: u32, table: *mut Template) {
 /// F4: a task of `Ctx.root` (owned by the root block) that reads or writes its part after
 /// the part went is canceled at that touch: the write is dropped, its next wait gives
 /// `Canceled` (as on the web, which has no snapshot for the read).
-fn part_gone(block: u32) {
+fn part_gone(block: u64) {
     if let Some(i) = current_info() {
         if !inf(i).canceled && inf(i).owner.block == 0 && !engine::live(block) {
             cancel_task(i, "part gone");
@@ -1782,7 +1782,7 @@ fn part_gone(block: u32) {
 }
 
 /// `Host.model!`: the model now, or the snapshot of a freed block (R9).
-pub fn model(block: u32) -> RocBox {
+pub fn model(block: u64) -> RocBox {
     if mode() == Mode::Record {
         guard::fatal("Host.model! with no scheduler running");
     }
@@ -1798,7 +1798,7 @@ pub fn model(block: u32) -> RocBox {
 }
 
 /// `Host.env!`: the block's env now, or the snapshot's (R9).
-pub fn env(block: u32) -> RocListWith<u64, false> {
+pub fn env(block: u64) -> RocListWith<u64, false> {
     if mode() == Mode::Record {
         guard::fatal("Host.env! with no scheduler running");
     }
@@ -1814,7 +1814,7 @@ pub fn env(block: u32) -> RocListWith<u64, false> {
 }
 
 /// `Host.cancel_key!` from a handler: the key table of the block's anchor.
-pub fn cancel_key_of(block: u32, key: &str) {
+pub fn cancel_key_of(block: u64, key: &str) {
     if mode() == Mode::Record {
         return;
     }

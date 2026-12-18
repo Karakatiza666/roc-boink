@@ -1382,36 +1382,36 @@ const _: () = assert!(core::mem::size_of::<AnonStructE035cbf1eb8ca6c7>() == 32, 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::align_of::<AnonStructE035cbf1eb8ca6c7>() == 4, "AnonStructE035cbf1eb8ca6c7 alignment mismatch");
 
-/// Element type for __AnonStruct_68bb6c7b15edbf44
+/// Element type for __AnonStruct_67bc5834d04a4014
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct AnonStruct68bb6c7b15edbf44 {
+pub struct AnonStruct67bc5834d04a4014 {
+    pub block: u64,
     pub env: RocListWith<u64, false>,
     pub ev: RocStr,
     pub model: RocBox,
-    pub block: u32,
 }
 
-/// Element type for __AnonStruct_68bb6c7b15edbf44
+/// Element type for __AnonStruct_67bc5834d04a4014
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct AnonStruct68bb6c7b15edbf44 {
+pub struct AnonStruct67bc5834d04a4014 {
+    pub block: u64,
     pub env: RocListWith<u64, false>,
     pub ev: RocStr,
     pub model: RocBox,
-    pub block: u32,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<AnonStruct68bb6c7b15edbf44>() == 64, "AnonStruct68bb6c7b15edbf44 size mismatch");
+const _: () = assert!(core::mem::size_of::<AnonStruct67bc5834d04a4014>() == 64, "AnonStruct67bc5834d04a4014 size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<AnonStruct68bb6c7b15edbf44>() == 8, "AnonStruct68bb6c7b15edbf44 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<AnonStruct67bc5834d04a4014>() == 8, "AnonStruct67bc5834d04a4014 alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<AnonStruct68bb6c7b15edbf44>() == 32, "AnonStruct68bb6c7b15edbf44 size mismatch");
+const _: () = assert!(core::mem::size_of::<AnonStruct67bc5834d04a4014>() == 40, "AnonStruct67bc5834d04a4014 size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<AnonStruct68bb6c7b15edbf44>() == 4, "AnonStruct68bb6c7b15edbf44 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<AnonStruct67bc5834d04a4014>() == 8, "AnonStruct67bc5834d04a4014 alignment mismatch");
 
 /// Tag discriminant for Try.
 #[repr(u8)]
@@ -1746,12 +1746,12 @@ pub struct HostCallArgs {
 }
 
 /// Arguments for Host.cancel_key!
-/// Roc signature: U32, Str => {}
+/// Roc signature: U64, Str => {}
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostCancelKeyArgs {
-    pub arg0: u32,
+    pub arg0: u64,
     pub arg1: RocStr,
 }
 
@@ -1766,12 +1766,12 @@ pub struct HostEditArgs {
 }
 
 /// Arguments for Host.env!
-/// Roc signature: U32 => List(U64)
+/// Roc signature: U64 => List(U64)
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostEnvArgs {
-    pub arg0: u32,
+    pub arg0: u64,
 }
 
 /// Arguments for Host.first!
@@ -1793,12 +1793,12 @@ pub struct HostJoinArgs {
 }
 
 /// Arguments for Host.model!
-/// Roc signature: U32 => Box(rigid)
+/// Roc signature: U64 => Box(rigid)
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostModelArgs {
-    pub arg0: u32,
+    pub arg0: u64,
 }
 
 /// Arguments for Host.scope_close!
@@ -1811,12 +1811,12 @@ pub struct HostScopeCloseArgs {
 }
 
 /// Arguments for Host.settle!
-/// Roc signature: U32, Box(Template(rigid)) => {}
+/// Roc signature: U64, Box(Template(rigid)) => {}
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostSettleArgs {
-    pub arg0: u32,
+    pub arg0: u64,
     pub arg1: *mut Template,
 }
 
@@ -1830,12 +1830,12 @@ pub struct HostSpawnArgs {
 }
 
 /// Arguments for Host.start!
-/// Roc signature: U32, Str, Box({} => {}) => {}
+/// Roc signature: U64, Str, Box({} => {}) => {}
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostStartArgs {
-    pub arg0: u32,
+    pub arg0: u64,
     pub arg1: RocStr,
     pub arg2: RocErasedCallable,
 }
@@ -1850,12 +1850,12 @@ pub struct HostTakeArgs {
 }
 
 /// Arguments for Host.write!
-/// Roc signature: U32, U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => {}
+/// Roc signature: U64, U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => {}
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostWriteArgs {
-    pub arg0: u32,
+    pub arg0: u64,
     pub arg1: u32,
     pub arg2: RocErasedCallable,
 }
@@ -2018,7 +2018,7 @@ impl AnonStructE035cbf1eb8ca6c7 {
     }
 }
 
-impl AnonStruct68bb6c7b15edbf44 {
+impl AnonStruct67bc5834d04a4014 {
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -2227,11 +2227,11 @@ unsafe extern "C" {
     pub fn roc_call(arg0: u32, arg1: u64, arg2: RocStr, arg3: RocListWith<u8, false>) -> AnonStruct9106d6e78a7e5106;
 
     /// Hosted symbol for Host.cancel_key!
-    /// Roc signature: U32, Str => {}
+    /// Roc signature: U64, Str => {}
     /// Owned arguments. Release each exactly once before returning, unless it is
     /// moved into storage or into the result:
     ///     unsafe { arg1.decref(roc_host); }
-    pub fn roc_cancel_key(arg0: u32, arg1: RocStr);
+    pub fn roc_cancel_key(arg0: u64, arg1: RocStr);
 
     /// Hosted symbol for Host.dev!
     /// Roc signature: {} => {}
@@ -2246,9 +2246,9 @@ unsafe extern "C" {
     pub fn roc_edit(arg0: RocStr, arg1: RocStr);
 
     /// Hosted symbol for Host.env!
-    /// Roc signature: U32 => List(U64)
+    /// Roc signature: U64 => List(U64)
     /// The result is owned by Roc: return exactly one owned reference.
-    pub fn roc_env(arg0: u32) -> RocListWith<u64, false>;
+    pub fn roc_env(arg0: u64) -> RocListWith<u64, false>;
 
     /// Hosted symbol for Host.first!
     /// Roc signature: List(U64) => U64
@@ -2262,9 +2262,9 @@ unsafe extern "C" {
     pub fn roc_join(arg0: u64) -> u16;
 
     /// Hosted symbol for Host.model!
-    /// Roc signature: U32 => Box(rigid)
+    /// Roc signature: U64 => Box(rigid)
     /// The result is owned by Roc: return exactly one owned reference.
-    pub fn roc_model(arg0: u32) -> RocBox;
+    pub fn roc_model(arg0: u64) -> RocBox;
 
     /// Hosted symbol for Host.scope_close!
     /// Roc signature: U64 => {}
@@ -2275,11 +2275,11 @@ unsafe extern "C" {
     pub fn roc_scope_open() -> u64;
 
     /// Hosted symbol for Host.settle!
-    /// Roc signature: U32, Box(Template(rigid)) => {}
+    /// Roc signature: U64, Box(Template(rigid)) => {}
     /// Owned arguments. Release each exactly once before returning, unless it is
     /// moved into storage or into the result:
     ///     unsafe { decref_box_with(arg1 as RocBox, core::mem::align_of::<Template>(), true, Some(decref_box_payload_type27), roc_host); }
-    pub fn roc_settle(arg0: u32, arg1: *mut Template);
+    pub fn roc_settle(arg0: u64, arg1: *mut Template);
 
     /// Hosted symbol for Host.spawn!
     /// Roc signature: Box({} => Box({} -> rigid)) => U64
@@ -2289,12 +2289,12 @@ unsafe extern "C" {
     pub fn roc_spawn(arg0: RocErasedCallable) -> u64;
 
     /// Hosted symbol for Host.start!
-    /// Roc signature: U32, Str, Box({} => {}) => {}
+    /// Roc signature: U64, Str, Box({} => {}) => {}
     /// Owned arguments. Release each exactly once before returning, unless it is
     /// moved into storage or into the result:
     ///     unsafe { arg1.decref(roc_host); }
     ///     unsafe { decref_erased_callable(arg2, roc_host); }
-    pub fn roc_start(arg0: u32, arg1: RocStr, arg2: RocErasedCallable);
+    pub fn roc_start(arg0: u64, arg1: RocStr, arg2: RocErasedCallable);
 
     /// Hosted symbol for Host.take!
     /// Roc signature: U64 => Box({} -> rigid)
@@ -2302,11 +2302,11 @@ unsafe extern "C" {
     pub fn roc_take(arg0: u64) -> RocErasedCallable;
 
     /// Hosted symbol for Host.write!
-    /// Roc signature: U32, U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => {}
+    /// Roc signature: U64, U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => {}
     /// Owned arguments. Release each exactly once before returning, unless it is
     /// moved into storage or into the result:
     ///     unsafe { decref_erased_callable(arg2, roc_host); }
-    pub fn roc_write(arg0: u32, arg1: u32, arg2: RocErasedCallable);
+    pub fn roc_write(arg0: u64, arg1: u32, arg2: RocErasedCallable);
 
     /// Hosted symbol for Host.ws!
     /// Roc signature: U32, U64, U64, List(U8) => { body : List(U8), num : U64, status : U16, text : Str }

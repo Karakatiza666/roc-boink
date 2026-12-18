@@ -5,7 +5,7 @@
   "transcript": "tests/android/controls.out",
   "wire_version": 1,
   "turns": 9,
-  "turns_sha256": "913a5664a8e13a32f624feb5e60b7feb8c6910cb54d9343aaedc1e7ef715e42d",
+  "turns_sha256": "02a8a3dc8aa2adc073013c5c6ef0339febbf7baf8348dab734193d9d98fedcab",
   "intents_sha256": "7fa30dd6f4ef95aac9d108364d53f06cbc88f4de2125bc81425cc74fe3d0c88e",
   "state_sha256": "bb334e96360c7c7ac95d70b5eb4f40c318d4cf20e2f839edcef7da5a87a88a94",
   "clock_start_ms": 1700000000000,

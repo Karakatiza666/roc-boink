@@ -809,7 +809,7 @@ fn matches(sp: Spec, ke: dvui.Event.Key) bool {
         sp.cmd == (m.has(.lcommand) or m.has(.rcommand));
 }
 
-const KeySub = struct { node: u32, block: u32, index: u32, spec: ?Spec, text: []const u8 = "" };
+const KeySub = struct { node: u32, block: u64, index: u32, spec: ?Spec, text: []const u8 = "" };
 
 /// After the walk: key presses that no widget took go to the shortcuts.
 pub fn afterWalk(w: *Walker) void {
@@ -855,8 +855,8 @@ fn keySubs(w: *Walker, phase: enum { before, after }, win: u32) void {
         // Batch 3B: only the subscriptions of the window whose events these are.
         if (keyWin(w, rec.node) != win) continue;
         const key = e.key_ptr.*;
-        const block: u32 = @intCast(key >> 32);
-        const index: u32 = @truncate(key);
+        const block = key.block;
+        const index = key.index;
         if (std.mem.startsWith(u8, rec.arg, "shortcut\n")) {
             const spec = parseSpec(rec.arg["shortcut\n".len..]) orelse {
                 if (phase == .after) w.tree.check("<key> shortcut: bad keys \"{s}\"", .{rec.arg["shortcut\n".len..]});
@@ -952,8 +952,8 @@ pub const Cols = struct {
 /// Host state of the batch 3B widgets (in `State.b3`).
 pub const State3 = struct {
     cols: std.AutoHashMapUnmanaged(u32, *Cols) = .empty,
-    /// The last scheme sent to each `on_scheme` subscription (by block << 32 | index).
-    scheme_sent: std.AutoHashMapUnmanaged(u64, bool) = .empty,
+    /// The last scheme sent to each `on_scheme` subscription.
+    scheme_sent: std.AutoHashMapUnmanaged(tree_mod.SubKey, bool) = .empty,
 
     pub fn deinit(s: *State3, gpa: Allocator) void {
         var it = s.cols.valueIterator();
@@ -1464,7 +1464,7 @@ fn windowSubs(w: *Walker, name: []const u8, win: u32, data: []const u8, only_new
             gop.value_ptr.* = v;
         }
         const line = std.fmt.allocPrint(a, "{s} window {s}", .{ name, data }) catch oom();
-        w.queue.append(w.gpa, .{ .node = rec.node, .block = @intCast(key >> 32), .handler = @truncate(key), .event = name, .data = a.dupe(u8, data) catch oom(), .line = line, .sub = true }) catch oom();
+        w.queue.append(w.gpa, .{ .node = rec.node, .block = key.block, .handler = key.index, .event = name, .data = a.dupe(u8, data) catch oom(), .line = line, .sub = true }) catch oom();
     }
 }
 

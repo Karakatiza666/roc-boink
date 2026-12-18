@@ -14,6 +14,8 @@
 //!   records the places of the marked items before the anchor and plays the moves after the ops)
 //!   LAZY n, then n words: block handle, slot, anchor, len, start, end, pin, shift, range sub,
 //!   initial, overscan, stripe, then the first node of each kid (WN3: a lazy each refreshed; runtime.js sizes its spacers)
+//! A block handle (engine `Handle`, u64) is two words: the low word (the block index), then the
+//! high word (the generation, below 2^21). The exports that take a handle take the same two words.
 
 const lib = @import("hostlib");
 const mem = lib.mem;

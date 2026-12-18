@@ -104,13 +104,13 @@ var TABLES: u32 = 0;
 var DELAY_MS: u32 = 0;
 /// The virtual clock (ms) and the timers of delayed awaits (`H.delayTimer`).
 var NOW: u64 = 0;
-var TIMERS: std.ArrayList(struct { bh: u32, at: u64 }) = .empty;
+var TIMERS: std.ArrayList(struct { bh: u64, at: u64 }) = .empty;
 
 /// A start the host saw: the pending block's handle, the key, the start box.
-const Start = struct { bh: u32, key: []u8, f: u32 };
+const Start = struct { bh: u64, key: []u8, f: u32 };
 var STARTS: std.ArrayList(Start) = .empty;
 /// Block handles the engine freed: a task owned by one of them is canceled.
-var FREED: std.ArrayList(u32) = .empty;
+var FREED: std.ArrayList(u64) = .empty;
 /// The last text written at each node handle.
 var SHOWN: [256][]const u8 = @splat("");
 var BUF: [256][32]u8 = undefined;
@@ -130,7 +130,7 @@ const H = struct {
     pub const EnvList = List(u64);
     pub const KeyList = List(TS);
     pub const BoolList = List(bool);
-    pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+    pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u64 };
     pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
     pub const RocTemplate = TTemplate;
     pub const Op = TOp;
@@ -201,7 +201,7 @@ const H = struct {
         });
     }
     /// The start of an await: the host keeps it; the pending block owns its task.
-    pub fn startAwait(bh: u32, f: u32, arg: *CallArg) void {
+    pub fn startAwait(bh: u64, f: u32, arg: *CallArg) void {
         STARTS.append(A, .{ .bh = bh, .key = A.dupe(u8, arg.ev.s) catch oom(), .f = f }) catch oom();
         dropStr(arg.ev);
     }
@@ -209,7 +209,7 @@ const H = struct {
         t.drop();
     }
     /// The timer of a delayed await (RT14): `advance` calls `delayFire` when it is due.
-    pub fn delayTimer(bh: u32, ms: u32) void {
+    pub fn delayTimer(bh: u64, ms: u32) void {
         TIMERS.append(A, .{ .bh = bh, .at = NOW + ms }) catch oom();
     }
     pub fn oom() noreturn {
@@ -239,7 +239,7 @@ const H = struct {
     pub fn onFree(i: u32) void {
         FREED.append(A, E.handleOf(i)) catch oom();
     }
-    pub fn onWriteFrom(_: u32) void {}
+    pub fn onWriteFrom(_: u64) void {}
     pub fn gateReady() bool {
         return false;
     }
@@ -247,7 +247,7 @@ const H = struct {
     pub fn beforeModel() usize {
         return 0;
     }
-    pub fn actStart(_: u32, _: anytype) u32 {
+    pub fn actStart(_: u64, _: anytype) u32 {
         return 0;
     }
     pub fn actEnd(_: u32) void {}
@@ -331,8 +331,8 @@ fn awaitKid() u32 {
     return E.blk(part).slots[0].kids.items[0];
 }
 
-fn freed(bh: u32) bool {
-    return std.mem.indexOfScalar(u32, FREED.items, bh) != null;
+fn freed(bh: u64) bool {
+    return std.mem.indexOfScalar(u64, FREED.items, bh) != null;
 }
 
 /// The host's side of a task's end: a task whose owner was freed was canceled, and a

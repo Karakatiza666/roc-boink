@@ -19,7 +19,7 @@
   TEMPLATE t1 refs=[0] html="<div id=\"pb\" data-boink-out=\"css\"></div>"
   CLONE t1 base=#11 before=#7
 > click #b
-  LEAVE block=1048577 #11..#11 base=#11
+  LEAVE block=4294967297 #11..#11 base=#11
   REMOVE #11..#11
 > expect count #pb 0
 > click #g
@@ -30,7 +30,7 @@
   INTRO #13..#13 base=#12
 > expect count #gin 1
 > click #g
-  LEAVE block=2097153 #13..#13 base=#12
+  LEAVE block=8589934593 #13..#13 base=#12
   REMOVE #13..#13
 > expect count #pg 0
 > expect law

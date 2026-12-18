@@ -125,15 +125,15 @@ final class FakeClock {
     }
 
     /// `every` subscriptions: fire `boink_engine_fire(block, index)` each `period` ms.
-    var everies: [(block: UInt32, index: UInt32, period: Int64, due: Int64)] = []
+    var everies: [(block: UInt64, index: UInt32, period: Int64, due: Int64)] = []
     /// SUB records less UNSUB records (the `expect-subs` step).
     var subs = 0
 
-    func addEvery(_ block: UInt32, _ index: UInt32, _ ms: Int64) {
+    func addEvery(_ block: UInt64, _ index: UInt32, _ ms: Int64) {
         everies.append((block, index, ms, now + ms))
     }
 
-    func removeEvery(_ block: UInt32, _ index: UInt32) {
+    func removeEvery(_ block: UInt64, _ index: UInt32) {
         if let i = everies.firstIndex(where: { $0.block == block && $0.index == index }) { everies.remove(at: i) }
     }
 }

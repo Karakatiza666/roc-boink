@@ -19,7 +19,8 @@ class Template(val id: Int, val protos: List<Proto>, val handlers: List<HandlerD
 class Node internal constructor(
     val id: Int,
     val generation: Long,
-    val block: Int,
+    /** The 64-bit block handle of the node's CLONE (Wire.NO_BLOCK for the root). */
+    val block: Long,
     val tmpl: Int,
     val base: Int,
     val kind: Int,
@@ -63,8 +64,8 @@ class Node internal constructor(
 class Applied {
     val timers = ArrayList<Pair<Int, Long>>() // id, delay ms; a negative delay cancels
     val intros = ArrayList<List<Node>>()
-    val leaves = ArrayList<Pair<Int, List<Node>>>() // block, its top-level nodes
-    val revives = ArrayList<Int>()
+    val leaves = ArrayList<Pair<Long, List<Node>>>() // block, its top-level nodes
+    val revives = ArrayList<Long>()
     val flips = ArrayList<Int>()
     val props = ArrayList<Pair<Node, String>>() // a live value (PROP) the engine wrote
     val removed = ArrayList<NodeKey>()
@@ -74,12 +75,12 @@ class Mirror {
     private val tmpls = HashMap<Int, Template>()
     private val nodes = HashMap<Int, Node>()
     private var generations = 0L
-    val root = Node(0, 0, Wire.NONE, Wire.NONE, 0, Wire.ELEMENT, "window", emptyList())
+    val root = Node(0, 0, Wire.NO_BLOCK, Wire.NONE, 0, Wire.ELEMENT, "window", emptyList())
 
     // Engine-side tables, kept in record order (the subjects of state.jsonl).
-    val subs = LinkedHashMap<Pair<Int, Int>, Pair<String, String>>()
+    val subs = LinkedHashMap<Pair<Long, Int>, Pair<String, String>>()
     val timers = LinkedHashMap<Int, Long>()
-    val leaving = ArrayList<Int>()
+    val leaving = ArrayList<Long>()
 
     init {
         nodes[0] = root
@@ -123,8 +124,11 @@ class Mirror {
             val b = batch.word(k, 2)
             val c = batch.word(k, 3)
             val d = batch.word(k, 4)
+            val blk = batch.block(k)
             val s1 = batch.str(k, 5)
             val s2 = batch.str(k, 7)
+            need(batch.word(k, 9) == 0) { "$where: pad ${u(batch.word(k, 9))}" }
+            need(blk == 0L || code in Wire.BLOCK_CODES) { "$where: record code $code with a block handle" }
             k += 1
             when (code) {
                 Wire.TEMPLATE -> {
@@ -175,12 +179,12 @@ class Mirror {
                 }
                 Wire.CLONE -> {
                     val tm = tmpls[a] ?: throw WireError("$where: CLONE of template ${u(a)} before its TEMPLATE")
-                    need(d != Wire.NONE) { "$where: CLONE with no block" }
+                    need(blk != Wire.NO_BLOCK && d == 0) { "$where: CLONE with no block" }
                     for ((p, pr) in tm.protos.withIndex()) {
                         val h = b + p
                         need(h != Wire.NONE && h !in nodes) { "$where: node ${u(h)} is in use" }
                         generations += 1
-                        val node = Node(h, generations, d, a, b, pr.kind, pr.name, pr.defs)
+                        val node = Node(h, generations, blk, a, b, pr.kind, pr.name, pr.defs)
                         nodes[h] = node
                         if (pr.parent == Wire.NONE) insert(node, c, where) else nodes.getValue(b + pr.parent).also { node.parent = it; it.kids.add(node) }
                     }
@@ -206,10 +210,10 @@ class Mirror {
                 Wire.STYLE -> throw WireError("$where: STYLE, and the V1 schema has no style groups")
                 Wire.SUB -> {
                     node(a, where)
-                    subs.remove(b to c)
-                    subs[b to c] = s1 to s2
+                    subs.remove(blk to c)
+                    subs[blk to c] = s1 to s2
                 }
-                Wire.UNSUB -> subs.remove(b to c)
+                Wire.UNSUB -> subs.remove(blk to c)
                 Wire.MOVE, Wire.REMOVE -> {
                     val p = node(a, where).parent ?: throw WireError("$where: node ${u(a)} has no parent")
                     val i = p.kids.indexOfFirst { it.id == a }
@@ -231,23 +235,23 @@ class Mirror {
                     val first = node(b, where)
                     val range = siblings(first, node(c, where))
                     range.forEach { it.leaving = true }
-                    leaving.add(a)
-                    out.leaves.add(a to range)
+                    leaving.add(blk)
+                    out.leaves.add(blk to range)
                 }
                 Wire.REVIVE -> {
-                    need(c in leaving) { "$where: REVIVE of block ${u(c)}, which is not leaving" }
-                    leaving.remove(c)
+                    need(blk in leaving) { "$where: REVIVE of block $blk, which is not leaving" }
+                    leaving.remove(blk)
                     siblings(node(a, where), node(b, where)).forEach { it.leaving = false }
-                    out.revives.add(c)
+                    out.revives.add(blk)
                 }
                 Wire.LAZY -> {
-                    // a=block, b=slot, c=anchor (its parent is the list), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
+                    // block=block, b=slot, c=anchor (its parent is the list), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
                     val list = node(c, where).parent ?: throw WireError("$where: LAZY anchor ${u(c)} has no parent")
                     val nums = s1.split(" ")
                     need(nums.size == 8 && nums.all { w -> NUMBER.matches(w) }) { "$where: LAZY numbers \"$s1\"" }
                     val v = nums.map { w -> w.toLong().toInt() }
                     need(v[0] >= 0 && v[0] <= v[1]) { "$where: LAZY range ${v[0]} ${v[1]}" }
-                    val lz = list.lazy?.takeIf { it.block == a && it.slot == b } ?: LazyList(a, b).also { list.lazy = it }
+                    val lz = list.lazy?.takeIf { it.block == blk && it.slot == b } ?: LazyList(blk, b).also { list.lazy = it }
                     lz.record(d, v)
                 }
                 Wire.TIMER -> {
@@ -305,7 +309,7 @@ class Mirror {
     // ---------------------------------------------------------------- routing (C5)
 
     /** The handler of [event] on [node] itself: (block, index), or null. */
-    fun handler(node: Node, event: String): Pair<Int, Int>? {
+    fun handler(node: Node, event: String): Pair<Long, Int>? {
         val t = tmpls[node.tmpl] ?: return null
         val proto = node.id - node.base
         return t.handlers.firstOrNull { it.proto == proto && it.event == event }?.let { node.block to it.index }
@@ -316,7 +320,7 @@ class Mirror {
         val out = ArrayList<List<Any>>()
         for ((h, n) in nodes) {
             val t = tmpls[n.tmpl] ?: continue
-            for (x in t.handlers) if (n.base + x.proto == h) out.add(listOf(u(n.block), u(x.index), x.event, u(h)))
+            for (x in t.handlers) if (n.base + x.proto == h) out.add(listOf(n.block, u(x.index), x.event, u(h)))
         }
         return out.sortedWith(Json.order)
     }
@@ -328,12 +332,12 @@ class Mirror {
         val m = LinkedHashMap<String, Any>()
         // [block, slot, len, start, end, pin, shift, range, initial, overscan, stripe] of each lazy list; the key is there only when one is.
         val lazies = nodes.values.mapNotNull { n ->
-            n.lazy?.let { z -> listOf<Any>(u(z.block), u(z.slot), u(z.len), u(z.start), u(z.end), u(z.pin), z.shift.toLong(), u(z.range), u(z.initial), u(z.overscan), u(z.stripe)) }
+            n.lazy?.let { z -> listOf<Any>(z.block, u(z.slot), u(z.len), u(z.start), u(z.end), u(z.pin), z.shift.toLong(), u(z.range), u(z.initial), u(z.overscan), u(z.stripe)) }
         }
         if (lazies.isNotEmpty()) m["lazy"] = lazies.sortedWith(Json.order)
-        m["leaving"] = leaving.map(::u)
+        m["leaving"] = leaving.toList()
         m["listeners"] = listeners()
-        m["subs"] = subs.map { (k, v) -> listOf(u(k.first), u(k.second), v.first, v.second) }.sortedWith(Json.order)
+        m["subs"] = subs.map { (k, v) -> listOf(k.first, u(k.second), v.first, v.second) }.sortedWith(Json.order)
         m["timers"] = timers.map { (id, ms) -> listOf(u(id), ms.toULong()) }.sortedWith(Json.order)
         m["tree"] = tree(root)
         m["turn"] = t.toLong()
@@ -343,7 +347,7 @@ class Mirror {
     private fun tree(n: Node): List<Any> {
         val attrs = sortedMapOf<String, Any>(Json.keys)
         for ((i, d) in n.defs.withIndex()) n.values[i]?.let { attrs[d.name] = if (d.code == Wire.HOLE_BOOL) true else it }
-        return listOf(u(n.id), u(n.block), n.kind.toLong(), n.name, attrs, n.kids.map(::tree))
+        return listOf(u(n.id), n.block, n.kind.toLong(), n.name, attrs, n.kids.map(::tree))
     }
 
     /** The tree as the recording sink's `dump` step prints it. */

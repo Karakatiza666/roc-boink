@@ -4,7 +4,7 @@
 //! macOS engine adapter (platforms/macos/engine: `root.zig`, `adapter.zig`, `ops.zig`,
 //! `nav.zig`, `tasks.zig`, `workers.zig`, `dev.zig`, `boink_engine.h`) and the Android glue
 //! (`roc_platform_abi.zig`, the same bytes as the macOS glue: `scripts/glue.sh --check
-//! android`). So the C ABI `boink_engine_*` and the 36-byte op are the macOS ones.
+//! android`). So the C ABI `boink_engine_*` and the 48-byte op are the macOS ones.
 //!
 //! This root adds no entry. It selects the shared root and checks the target: arm64-v8a or
 //! x86_64 (bionic), or x86_64 glibc for the recording sink (`linux_host.zig` here). The task

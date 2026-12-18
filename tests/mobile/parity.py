@@ -241,6 +241,11 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
 
 # ---------------------------------------------------------------- the reference applier
 
+# A record: code, a, b, c, d, s1_off, s1_len, s2_off, s2_len, pad (uint32_t), then the
+# 64-bit block handle (CLONE, SUB, UNSUB, LEAVE, REVIVE, LAZY; else 0). 48 bytes, little-endian.
+RECORD = struct.Struct("<10IQ")
+
+
 def read_turns(data, version):
     need(len(data) >= 12 and data[:4] == b"BMOB", "turns.bin: no BMOB magic")
     v, n = struct.unpack_from("<II", data, 4)
@@ -250,9 +255,9 @@ def read_turns(data, version):
         need(at + 8 <= len(data), f"turn {t}: truncated")
         count, alen = struct.unpack_from("<II", data, at)
         at += 8
-        need(at + count * 36 + alen <= len(data), f"turn {t}: truncated")
-        recs = [struct.unpack_from("<9I", data, at + 36 * k) for k in range(count)]
-        at += count * 36
+        need(at + count * RECORD.size + alen <= len(data), f"turn {t}: truncated")
+        recs = [RECORD.unpack_from(data, at + RECORD.size * k) for k in range(count)]
+        at += count * RECORD.size
         turns.append((recs, data[at:at + alen]))
         at += alen
     need(at == len(data), f"turns.bin: {len(data) - at} bytes after the last turn")
@@ -285,8 +290,10 @@ class Mirror:
                 raise Bad(f"turn {t} record {k}: string is not UTF-8")
         k = 0
         while k < len(recs):
-            code, a, b, c, d, s1o, s1l, s2o, s2l = recs[k]
+            code, a, b, c, d, s1o, s1l, s2o, s2l, pad, blk = recs[k]
             where = f"turn {t} record {k}"
+            need(pad == 0, f"{where}: pad {pad}")
+            need(blk == 0 or code in (CLONE, SUB, UNSUB, LEAVE, REVIVE, LAZY), f"{where}: record code {code} with a block handle")
             s1, s2 = s(s1o, s1l, k), s(s2o, s2l, k)
             k += 1
             if code == TEMPLATE:
@@ -332,11 +339,11 @@ class Mirror:
                 self.tmpls[a] = {"protos": protos, "handlers": handlers}
             elif code == CLONE:
                 need(a in self.tmpls, f"{where}: CLONE of template {a} before its TEMPLATE")
-                need(d != NONE, f"{where}: CLONE with no block")
+                need(blk != NONE and d == 0, f"{where}: CLONE with no block")
                 for p, pr in enumerate(self.tmpls[a]["protos"]):
                     h = b + p
                     need(h not in self.nodes, f"{where}: node {h} is in use")
-                    self.nodes[h] = {"kind": pr["kind"], "name": pr["name"], "parent": NONE, "kids": [], "block": d, "tmpl": a, "base": b, "lazy": None,
+                    self.nodes[h] = {"kind": pr["kind"], "name": pr["name"], "parent": NONE, "kids": [], "block": blk, "tmpl": a, "base": b, "lazy": None,
                                      "attrs": [[x[1], x[2] if x[0] == STATIC else "", x[0] == STATIC, x[0]] for x in pr["defs"]]}
                     if pr["parent"] == NONE:
                         self.insert(h, c, where)
@@ -361,9 +368,9 @@ class Mirror:
                     n["attrs"][b][1], n["attrs"][b][2] = s2, True
             elif code == SUB:
                 self.node(a, where)
-                self.subs[(b, c)] = [s1, s2]
+                self.subs[(blk, c)] = [s1, s2]
             elif code == UNSUB:
-                self.subs.pop((b, c), None)
+                self.subs.pop((blk, c), None)
             elif code in (MOVE, REMOVE):
                 p = self.node(a, where)["parent"]
                 need(p != NONE, f"{where}: node {a} has no parent")
@@ -381,19 +388,19 @@ class Mirror:
                 self.node(a, where)
             elif code == LEAVE:
                 self.node(b, where)
-                self.leaving.append(a)
+                self.leaving.append(blk)
             elif code == REVIVE:
-                need(c in self.leaving, f"{where}: REVIVE of block {c}, which is not leaving")
-                self.leaving.remove(c)
+                need(blk in self.leaving, f"{where}: REVIVE of block {blk}, which is not leaving")
+                self.leaving.remove(blk)
             elif code == LAZY:
-                # a=block, b=slot, c=anchor (its parent is the list), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
+                # block=block, b=slot, c=anchor (its parent is the list), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
                 anchor = self.node(c, where)
                 need(anchor["parent"] != NONE, f"{where}: LAZY anchor {c} has no parent")
                 nums = s1.split(" ")
                 need(len(nums) == 8 and all(re.fullmatch(r"-?[0-9]+", w) for w in nums), f"{where}: LAZY numbers {s1!r}")
                 start, end, pin, shift, rng, initial, overscan, stripe = map(int, nums)
                 need(0 <= start <= end, f"{where}: LAZY range {start} {end}")
-                self.nodes[anchor["parent"]]["lazy"] = [a, b, d, start, end, pin, shift, rng, initial, overscan, stripe]
+                self.nodes[anchor["parent"]]["lazy"] = [blk, b, d, start, end, pin, shift, rng, initial, overscan, stripe]
             elif code == TIMER:
                 self.timers[a] = b | c << 32
             elif code == TIMER_CANCEL:
@@ -623,7 +630,7 @@ def run(case, exe, steps, transcript, header, wire_path, target, update):
 def rebuild(version, turns):
     out = b"BMOB" + struct.pack("<II", version, len(turns))
     for recs, arena in turns:
-        out += struct.pack("<II", len(recs), len(arena)) + b"".join(struct.pack("<9I", *r) for r in recs) + arena
+        out += struct.pack("<II", len(recs), len(arena)) + b"".join(RECORD.pack(*r) for r in recs) + arena
     return out
 
 

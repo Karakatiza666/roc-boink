@@ -18,8 +18,11 @@ class Batch(records: ByteArray, arena: ByteArray) {
 
     val count: Int get() = records.size / Wire.RECORD_SIZE
 
-    /** Field [f] (0 code, 1 a, 2 b, 3 c, 4 d, 5 s1_off, 6 s1_len, 7 s2_off, 8 s2_len) of record [k], as Int bits. */
+    /** Field [f] (0 code, 1 a, 2 b, 3 c, 4 d, 5 s1_off, 6 s1_len, 7 s2_off, 8 s2_len, 9 pad) of record [k], as Int bits. */
     fun word(k: Int, f: Int): Int = words.getInt(k * Wire.RECORD_SIZE + f * 4)
+
+    /** The 64-bit block handle of record [k] (byte 40): index in the low 32 bits, generation above. */
+    fun block(k: Int): Long = words.getLong(k * Wire.RECORD_SIZE + 40)
 
     /** The UTF-8 text of a string field pair of record [k] ([f] 5 for s1, 7 for s2). */
     fun str(k: Int, f: Int): String {

@@ -62,7 +62,7 @@ export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(
 /// A task start recorded by the phase-7 stub: its block, key and box (owned), and the act
 /// that started it with its write set (an await's task: its pending block; the event
 /// owned).
-pub const Start = struct { block: u32, key: []u8, task: abi.RocErasedCallable, act: ?tasks.RecordedAct };
+pub const Start = struct { block: u64, key: []u8, task: abi.RocErasedCallable, act: ?tasks.RecordedAct };
 pub var started: std.ArrayList(Start) = .empty;
 pub var canceled: u32 = 0;
 
@@ -77,7 +77,7 @@ pub fn dropStarted() void {
     started = .empty;
 }
 
-export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
+export fn roc_cancel_key(block: u64, key: abi.RocStr) callconv(.c) void {
     enter();
     defer guard.leaveHost();
     defer key.decref(&roc.host);
@@ -95,7 +95,7 @@ export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
     defer nums.decref(&roc.host);
     E.addEdit(op.asSlice(), nums.asSlice());
 }
-export fn roc_env(block: u32) callconv(.c) abi.RocListWith(u64, false) {
+export fn roc_env(block: u64) callconv(.c) abi.RocListWith(u64, false) {
     enter();
     defer guard.leaveHost();
     return tasks.env(block);
@@ -117,7 +117,7 @@ export fn roc_join(id: u64) callconv(.c) u16 {
     defer guard.leaveHost();
     return tasks.joinChild(id);
 }
-export fn roc_model(block: u32) callconv(.c) abi.RocBox {
+export fn roc_model(block: u64) callconv(.c) abi.RocBox {
     enter();
     defer guard.leaveHost();
     return tasks.model(block);
@@ -137,7 +137,7 @@ export fn roc_spawn(body: abi.RocErasedCallable) callconv(.c) u64 {
     defer guard.leaveHost();
     return tasks.spawnChild(body);
 }
-export fn roc_start(block: u32, key: abi.RocStr, task: abi.RocErasedCallable) callconv(.c) void {
+export fn roc_start(block: u64, key: abi.RocStr, task: abi.RocErasedCallable) callconv(.c) void {
     enter();
     defer guard.leaveHost();
     if (tasks.mode != .record) {
@@ -149,7 +149,7 @@ export fn roc_start(block: u32, key: abi.RocStr, task: abi.RocErasedCallable) ca
     started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = if (tasks.takeRoot()) null else tasks.recordAct() }) catch guard.fatal("out of memory");
 }
 /// `Host.settle!`: the end of an await's task, with the table of its settled part (owned).
-export fn roc_settle(block: u32, table: @typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].?) callconv(.c) void {
+export fn roc_settle(block: u64, table: @typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].?) callconv(.c) void {
     enter();
     defer guard.leaveHost();
     if (tasks.mode == .record) guard.fatal("Host.settle! with no scheduler running (a script needs `sim`)");
@@ -160,7 +160,7 @@ export fn roc_take(id: u64) callconv(.c) abi.RocErasedCallable {
     defer guard.leaveHost();
     return tasks.takeChild(id);
 }
-export fn roc_write(block: u32, mode: u32, write: abi.RocErasedCallable) callconv(.c) void {
+export fn roc_write(block: u64, mode: u32, write: abi.RocErasedCallable) callconv(.c) void {
     enter();
     defer guard.leaveHost();
     tasks.write(block, mode, write);

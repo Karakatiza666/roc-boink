@@ -120,7 +120,7 @@ pub const State = struct {
     flow_w: std.AutoHashMapUnmanaged(u32, Slot(f32)) = .empty,
     /// Host-owned table column widths (0: as sized), by table node.
     colw: std.AutoHashMapUnmanaged(u32, Slot(std.ArrayList(f32))) = .empty,
-    sent: std.AutoHashMapUnmanaged(u64, Sent) = .empty,
+    sent: std.AutoHashMapUnmanaged(tree_mod.SubKey, Sent) = .empty,
     /// The OS input focus of each window node (set by the host; the main window
     /// counts as focused until the host says otherwise).
     focus: std.AutoHashMapUnmanaged(u32, bool) = .empty,
@@ -1075,10 +1075,10 @@ fn windowSubs(w: *Walker) void {
     }
 }
 
-fn queueSub(w: *Walker, node: u32, key: u64, name: []const u8, data: []const u8) void {
+fn queueSub(w: *Walker, node: u32, key: tree_mod.SubKey, name: []const u8, data: []const u8) void {
     const a = w.arena.allocator();
     const line = std.fmt.allocPrint(a, "{s} window {s}", .{ name, data }) catch oom();
-    w.queue.append(w.gpa, .{ .node = node, .block = @intCast(key >> 32), .handler = @truncate(key), .event = name, .data = a.dupe(u8, data) catch oom(), .line = line, .sub = true }) catch oom();
+    w.queue.append(w.gpa, .{ .node = node, .block = key.block, .handler = key.index, .event = name, .data = a.dupe(u8, data) catch oom(), .line = line, .sub = true }) catch oom();
 }
 
 /// The app is about to end (`reason`: `system` for an SDL quit, `window` for the main

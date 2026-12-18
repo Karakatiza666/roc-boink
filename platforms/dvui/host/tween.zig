@@ -249,7 +249,7 @@ pub const Play = struct {
     /// The progress at the first tick.
     p0: f32 = 0,
     /// The leaving block of an outro (given back when its last outro play ends); NONE for an intro.
-    block: u32 = NONE,
+    block: u64 = NONE,
     /// The FLIP delta (E8e), logical px: old place - new place.
     fx: f32 = 0,
     fy: f32 = 0,
@@ -270,7 +270,7 @@ pub const Player = struct {
     texts: std.StringHashMapUnmanaged(u32) = .empty,
     plays: std.ArrayList(Play) = .empty,
     /// Leaving blocks with no play to wait for: given back at the next tick.
-    due: std.ArrayList(u32) = .empty,
+    due: std.ArrayList(u64) = .empty,
     /// The clock at the last tick (ns; the caller's clock).
     now: i64 = 0,
     /// Reduced motion (set by the host before each tick).
@@ -376,7 +376,7 @@ pub const Player = struct {
 
     /// `node` of leaving block `block` goes with spec `si`; false when it does not play
     /// (reduced motion). A running intro goes on from where it is.
-    pub fn outro(p: *Player, node: u32, gen: u32, si: u32, block: u32) bool {
+    pub fn outro(p: *Player, node: u32, gen: u32, si: u32, block: u64) bool {
         if (p.reduced and !p.spec(si).always) {
             p.drop(node);
             return false;
@@ -391,7 +391,7 @@ pub const Player = struct {
 
     /// `node` of leaving block `block` comes back (revival): its outro becomes an intro with
     /// spec `si` from the current progress (`p0 = 1 - p`); with no intro spec (null) it ends now.
-    pub fn revive(p: *Player, node: u32, gen: u32, si: ?u32, block: u32) void {
+    pub fn revive(p: *Player, node: u32, gen: u32, si: ?u32, block: u64) void {
         const pl = p.playOf(node, gen) orelse return;
         if (pl.side != .out or pl.block != block) return;
         const s = si orelse return p.drop(node);
@@ -420,12 +420,12 @@ pub const Player = struct {
     }
 
     /// Leaving block `block` has no play to wait for: given back at the next tick.
-    pub fn leaveNow(p: *Player, block: u32) void {
+    pub fn leaveNow(p: *Player, block: u64) void {
         p.due.append(p.gpa, block) catch oom();
     }
 
     /// Revived block `block` is not given back.
-    pub fn keep(p: *Player, block: u32) void {
+    pub fn keep(p: *Player, block: u64) void {
         var k: usize = 0;
         while (k < p.due.items.len) {
             if (p.due.items[k] == block) _ = p.due.swapRemove(k) else k += 1;
@@ -443,7 +443,7 @@ pub const Player = struct {
     }
 
     /// The clock is `now`: plays begin and end. The leaving blocks to give back go to `left`.
-    pub fn tick(p: *Player, now: i64, left: *std.ArrayList(u32)) void {
+    pub fn tick(p: *Player, now: i64, left: *std.ArrayList(u64)) void {
         p.now = now;
         for (p.plays.items) |*pl| if (pl.t0 == null) {
             const s = p.spec(pl.spec);
@@ -451,7 +451,7 @@ pub const Player = struct {
             const done: i64 = @intFromFloat(@as(f64, pl.p0) * @as(f64, @floatFromInt(s.duration_ns)));
             pl.t0 = if (pl.p0 > 0) now - s.delay_ns - done else now;
         };
-        var ended: std.ArrayList(u32) = .empty;
+        var ended: std.ArrayList(u64) = .empty;
         defer ended.deinit(p.gpa);
         var k: usize = 0;
         while (k < p.plays.items.len) {
@@ -467,10 +467,10 @@ pub const Player = struct {
             const waits = for (p.plays.items) |pl| {
                 if (pl.side == .out and pl.block == b) break true;
             } else false;
-            const twice = std.mem.indexOfScalar(u32, left.items, b) != null;
+            const twice = std.mem.indexOfScalar(u64, left.items, b) != null;
             if (!waits and !twice) left.append(p.gpa, b) catch oom();
         }
-        for (p.due.items) |b| if (std.mem.indexOfScalar(u32, left.items, b) == null) left.append(p.gpa, b) catch oom();
+        for (p.due.items) |b| if (std.mem.indexOfScalar(u64, left.items, b) == null) left.append(p.gpa, b) catch oom();
         p.due.clearRetainingCapacity();
     }
 };
@@ -507,7 +507,7 @@ test "values: intro, mirrored outro, easing, keyframes, extrapolation" {
     const fly = pl.specOf("tween duration=200 delay=0 easing=outCubic frames=0%25{alpha:0;dy:20}", &bad).?;
     const keys = pl.specOf("tween duration=100 delay=0 easing=linear frames=0%25{dx:10}50%25{dx:20}100%25{}", &bad).?;
     try tt.expectEqual(fade, pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{alpha:0}", &bad).?);
-    var left: std.ArrayList(u32) = .empty;
+    var left: std.ArrayList(u64) = .empty;
     defer left.deinit(tt.allocator);
     pl.intro(1, 0, fade);
     pl.intro(2, 0, fly);
@@ -529,7 +529,7 @@ test "values: intro, mirrored outro, easing, keyframes, extrapolation" {
     try near(0.75, pl.values(1, 0).?.alpha);
     try tt.expectEqual(@as(usize, 0), left.items.len);
     pl.tick(200 * std.time.ns_per_ms, &left);
-    try tt.expectEqualSlices(u32, &.{7}, left.items);
+    try tt.expectEqualSlices(u64, &.{7}, left.items);
     // Keyframes, and an easing past 1 extrapolates the last segment.
     const fr = [_]Frame{ .{ .t = 0, .v = .{ null, 10, null, null, null, null, null } }, .{ .t = 0.5, .v = .{ null, 20, null, null, null, null, null } } };
     try near(15, sample(&fr, 1, 0.25));
@@ -544,7 +544,7 @@ test "flip: from the old place to the new one; a move in flight; one play per no
     var bad: ?[]const u8 = null;
     const flip = pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{mx:1;my:1}", &bad).?;
     const fade = pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{alpha:0}", &bad).?;
-    var left: std.ArrayList(u32) = .empty;
+    var left: std.ArrayList(u64) = .empty;
     defer left.deinit(tt.allocator);
     const ms = std.time.ns_per_ms;
     // Moved down by 20: drawn 20 above its new place first.
@@ -581,7 +581,7 @@ test "revival from the current progress; reduced motion; always; due blocks" {
     const always = pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{alpha:0} always", &bad).?;
     try tt.expect(pl.specOf("tween frames=0%25{blur:1}", &bad) == null and bad != null);
     try tt.expect(pl.specOf("tween frames=0%25{blur:1}", &bad) == null and bad == null);
-    var left: std.ArrayList(u32) = .empty;
+    var left: std.ArrayList(u64) = .empty;
     defer left.deinit(tt.allocator);
     _ = pl.outro(4, 1, fade, 9);
     pl.tick(0, &left);
@@ -608,5 +608,5 @@ test "revival from the current progress; reduced motion; always; due blocks" {
     pl.leaveNow(12);
     pl.keep(12);
     pl.tick(500 * std.time.ns_per_ms, &left);
-    try tt.expectEqualSlices(u32, &.{11}, left.items);
+    try tt.expectEqualSlices(u64, &.{11}, left.items);
 }

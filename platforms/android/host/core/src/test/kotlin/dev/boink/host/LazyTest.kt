@@ -14,7 +14,7 @@ class LazyTest {
     private fun lazyHost(lazy: String = "0 3 $none 0 $none 3 2 2", rows: Int = 3): Pair<Host, ScriptEngine> {
         val e = ScriptEngine()
         var ops = Fixture.mount()
-        for (i in 0 until rows) ops = Fixture.row(ops, 7 + 2 * i, 1 + i)
+        for (i in 0 until rows) ops = Fixture.row(ops, 7 + 2 * i, 1L + i)
         e.batches.add(ops.rec(Wire.LAZY, 0, 0, Fixture.ANCHOR, 10, s1 = lazy))
         val h = Host(e, { 1000L })
         h.start()
@@ -93,12 +93,12 @@ class LazyTest {
         h.focused(field, true)
         assertEquals(listOf("start"), e.calls)
         // A control in the row of block 2.
-        val row = list(h).kids.first { it.block == 2 }
+        val row = list(h).kids.first { it.block == 2L }
         val text = row.kids.first()
         h.focused(text, true)
         assertEquals("pin 0 0 2", e.calls.last())
         h.focused(text, false)
-        assertEquals("pin 0 0 -1", e.calls.last())
+        assertEquals("pin 0 0 4294967295", e.calls.last()) // Wire.NO_BLOCK
     }
 
     @Test fun aScrollAskFindsTheListAndTheKeyAndLeavesTheRequest() {

@@ -78,7 +78,7 @@ extension Host {
         if !chorded, let editor = window.firstResponder as? NSText, editor.isEditable { return false }
         let name = Host.elementName("shortcut")
         var taken = false
-        var events: [(UInt32, UInt32, [UInt8])] = []
+        var events: [(UInt64, UInt32, [UInt8])] = []
         root.walk { n in
             guard n.name == name, let keys = n.attrs["keys"] else { return }
             guard keys.split(separator: " ").contains(where: { String($0) == word }) else { return }

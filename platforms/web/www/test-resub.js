@@ -8,7 +8,7 @@
 // only this reaches the `mounted` check of runtime.js for an entry replaced under the same
 // id (tests/parity/specs/media_renew.scm). The exports the runtime gets are a copy, so `run`
 // can give it an op list of its own; the copy keeps the last fire of the scheme subscription
-// as [block, index].
+// as [block low word, block high word, index].
 (() => {
   const inst = WebAssembly.instantiate;
   WebAssembly.instantiate = async (...a) => {
@@ -16,10 +16,10 @@
     if (!(r instanceof WebAssembly.Instance)) return r;
     const real = r.exports, x = { ...real }, R = { fire: null, ops: null };
     const dec = new TextDecoder('utf-8', { ignoreBOM: true });
-    x.fire = (b, i, p, l) => {
+    x.fire = (lo, hi, i, p, l) => {
       const data = dec.decode(new Uint8Array(real.memory.buffer, p, l));
-      if (data === 'light' || data === 'dark') R.fire = [b, i];
-      return real.fire(b, i, p, l);
+      if (data === 'light' || data === 'dark') R.fire = [lo, hi, i];
+      return real.fire(lo, hi, i, p, l);
     };
     x.cmd_ptr = () => (R.ops ? R.ops[0] : real.cmd_ptr());
     x.cmd_len = () => { if (!R.ops) return real.cmd_len(); const n = R.ops[1]; R.ops = null; return n; };
@@ -32,9 +32,9 @@
         new Uint8Array(real.memory.buffer, k, 5).set(new TextEncoder().encode('media'));
         const padded = new Uint8Array(Math.ceil(arg.length / 4) * 4);
         padded.set(arg);
-        // SUB block index, kind (a string at k), arg (inline: its length, then its words).
-        const sub = [10, f[0], f[1], 0, k, 5, arg.length, ...new Uint32Array(padded.buffer)];
-        const w = [11, f[0], f[1], ...sub, 11, f[0], f[1], ...sub];
+        // SUB block (two words), index, kind (a string at k), arg (inline: its length, then its words).
+        const sub = [10, f[0], f[1], f[2], 0, k, 5, arg.length, ...new Uint32Array(padded.buffer)];
+        const w = [11, f[0], f[1], f[2], ...sub, 11, f[0], f[1], f[2], ...sub];
         new Uint32Array(real.memory.buffer, ptr, w.length).set(w);
         app.devApply(() => { R.ops = [ptr, w.length]; return true; });
         return 'ok';

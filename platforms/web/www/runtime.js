@@ -5,13 +5,15 @@
 // Ops (u32 words, see platforms/web/host/ops.zig):
 //   TEMPLATE(1) id html_ptr html_len n_refs (path_len path...)*
 //   CLONE(2) tmpl base before | TEXT(3) h value | ATTR(4) h name value
-//   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
+//   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block block handler
 //   (handler: the index, then bit 27 `|lock`, 28 a samples reader, 29 `|capture`, 30
 //   `|prevent` and 31 `|stop`; JF4, EV2)
 //   MOVE(8) first last before | REMOVE(9) first last
-//   SUB(10) block index kind arg | UNSUB(11) block index
-//   INTRO(12) first last | LEAVE(13) block first last | REVIVE(14) first last | FLIP(15) anchor
-//   LAZY(16) n block slot anchor len start end pin shift range initial overscan stripe (first node)*(n-12)
+//   SUB(10) block block index kind arg | UNSUB(11) block block index
+//   INTRO(12) first last | LEAVE(13) block block first last | REVIVE(14) first last | FLIP(15) anchor
+//   LAZY(16) n block block slot anchor len start end pin shift range initial overscan stripe (first node)*(n-13)
+// A block handle is two words, low then high (the high word is below 2^21): JS keeps it as one
+// exact Number, `lo + hi * 2^32`, and gives it to the host as two words again (`two`).
 // A name is an sref (interned, as in the Joy runtime). A value is inline:
 // its byte length, then the bytes in little-endian words.
 //
@@ -699,7 +701,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     // ---- a pass ----
 
     function ask(s, start, end, a) {
-      if (guarded(() => x.lazy_range(s.bh, s.si, start, end, a))) apply();
+      if (guarded(() => x.lazy_range(...two(s.bh), s.si, start, end, a))) apply();
     }
 
     function settle(s, scrolled) {
@@ -762,7 +764,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       const k = kidOf(s);
       const place = k === NONE ? NONE : placeOfKid(s, k);
       if (place === s.pin) return;
-      if (guarded(() => x.lazy_pin(s.bh, s.si, k))) apply();
+      if (guarded(() => x.lazy_pin(...two(s.bh), s.si, k))) apply();
     }
 
     // ---- slots ----
@@ -813,27 +815,28 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       slots.delete(`${s.bh}:${s.si}`);
     }
 
-    // A LAZY op (after its length): block handle, slot, anchor, len, start, end, pin, shift, range sub,
-    // initial, overscan, stripe, the first node of each kid.
+    // A LAZY op (after its length): block handle (two words), slot, anchor, len, start, end, pin,
+    // shift, range sub, initial, overscan, stripe, the first node of each kid.
     function op(r) {
       for (const s of slots.values()) if (!isIn(s.anchor)) drop(s);
-      const key = `${r[0]}:${r[1]}`;
-      const anchor = nodes[r[2]];
+      const bh = r[0] + r[1] * 4294967296;
+      const key = `${bh}:${r[2]}`;
+      const anchor = nodes[r[3]];
       let s = slots.get(key);
       if (s && s.anchor !== anchor) {
         drop(s);
         s = null;
       }
-      s ??= create(key, r[0], r[1], anchor);
-      s.len = r[3];
-      s.at = r[4];
-      s.to = r[5];
-      s.pin = r[6];
-      s.shift += r[7] | 0;
-      s.range = r[8];
-      s.overscan = r[10];
-      s.stripe = r[11];
-      s.kn = Array.from(r.subarray(12), (h) => nodes[h]);
+      s ??= create(key, bh, r[2], anchor);
+      s.len = r[4];
+      s.at = r[5];
+      s.to = r[6];
+      s.pin = r[7];
+      s.shift += r[8] | 0;
+      s.range = r[9];
+      s.overscan = r[11];
+      s.stripe = r[12];
+      s.kn = Array.from(r.subarray(13), (h) => nodes[h]);
       if (!s.busy) later(s);
     }
 
@@ -880,7 +883,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       const sp = b.lastIndexOf(' ');
       if (!s) return;
       const arg = b.slice(2, sp);
-      let p = b[0] === 'i' ? Number(arg) : x.lazy_find(s.bh, s.si, ...writeStr(arg)) >>> 0;
+      let p = b[0] === 'i' ? Number(arg) : x.lazy_find(...two(s.bh), s.si, ...writeStr(arg)) >>> 0;
       if (p !== NONE) goto(s, p, b.slice(sp + 1));
     }
 
@@ -1248,7 +1251,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       });
     for (const [block, , list, leave] of outs)
       settle(list, () => {
-        if (!leave.off && guarded(() => x.boink_left(block))) apply();
+        if (!leave.off && guarded(() => x.boink_left(...two(block)))) apply();
       });
   }
 
@@ -1392,7 +1395,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           // [block, handler index, flags]: flags (bits 27 to 31) 1 `|lock`, 2 a samples reader, 4
           // `|capture`, 8 `|prevent`, 16 `|stop`. A pointer event, a menu or a pointer flag loads
           // the pointer add-on, which marks the node.
-          const block = w[i++];
+          const block = w[i++] + w[i++] * 4294967296;
           const h = w[i++];
           const f = h >>> 27;
           (n[HANDLERS] ??= {})[ev] = [block, h & 0x7ffffff, f];
@@ -1420,7 +1423,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           break;
         }
         case SUB: {
-          const block = w[i++];
+          const block = w[i++] + w[i++] * 4294967296;
           const index = w[i++];
           let kind, arg;
           [kind, i] = sref(w, i);
@@ -1429,7 +1432,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           break;
         }
         case UNSUB: {
-          const id = `${w[i++]}:${w[i++]}`;
+          const id = `${w[i++] + w[i++] * 4294967296}:${w[i++]}`;
           subs.get(id)?.();
           subs.delete(id);
           break;
@@ -1449,7 +1452,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
           break;
         }
         case LEAVE: {
-          const block = w[i++];
+          const block = w[i++] + w[i++] * 4294967296;
           const first = w[i++];
           const last = w[i++];
           // Not the elements of a block that already leaves in the range (an item that left
@@ -1571,7 +1574,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       case ON:
         i++;
         skipName();
-        return i + 2;
+        return i + 3;
       case MOVE:
         return i + 3;
       case FLIP:
@@ -1579,14 +1582,15 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       case LAZY:
         return i + 1 + w[i];
       case REMOVE:
-      case UNSUB:
       case INTRO:
       case REVIVE:
         return i + 2;
-      case LEAVE:
+      case UNSUB:
         return i + 3;
+      case LEAVE:
+        return i + 4;
       case SUB:
-        i += 2;
+        i += 3;
         skipName();
         skipInline();
         return i;
@@ -1892,7 +1896,12 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
 
   function fire(block, index, data) {
     if (painting) return;
-    if (guarded(() => x.fire(block, index, ...writeStr(data)))) apply();
+    if (guarded(() => x.fire(...two(block), index, ...writeStr(data)))) apply();
+  }
+
+  // Block handle `b` as the two words of an export's arguments: low, high.
+  function two(b) {
+    return [b >>> 0, (b / 4294967296) | 0];
   }
 
   // ---- key events (KE1) ----
@@ -2067,7 +2076,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
         Object.assign(e, { kind: w[i++], num: u64(), text: text() });
         [e.data, i] = inlineBytes(w, i);
       } else if (code === 12) Object.assign(e, { name: text(), value: text() });
-      else if (code === 4) Object.assign(e, { text: text(), scope: w[i++] });
+      else if (code === 4) Object.assign(e, { text: text(), scope: u64() });
       else if (code >= 15 && code <= 17) e.task = w[i++];
       else if (code !== 18) e.text = text();
       out.push(e);
@@ -2881,7 +2890,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     try {
       for (const [block, handler, , , data] of h.found) {
         const t0 = performance.now();
-        if (guarded(() => x.dispatch(block, handler, ...writeStr(data)))) apply(t0);
+        if (guarded(() => x.dispatch(...two(block), handler, ...writeStr(data)))) apply(t0);
       }
     } finally {
       answering = null;
@@ -2941,7 +2950,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     try {
       for (const [block, handler, , , d] of found) {
         const t0 = performance.now();
-        if (guarded(() => x.dispatch(block, handler, ...writeStr(d)))) apply(t0);
+        if (guarded(() => x.dispatch(...two(block), handler, ...writeStr(d)))) apply(t0);
       }
     } finally {
       answering = null;

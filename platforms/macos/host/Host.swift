@@ -177,8 +177,8 @@ final class Node {
     let kind: Kind
     /// The node handle (boink_engine.h: block base + proto index; 0 the root).
     var id: UInt32?
-    /// The handle of the block whose CLONE made the node: its events go to that block.
-    var block: UInt32?
+    /// The handle of the block whose CLONE made the node (64 bits): its events go to that block.
+    var block: UInt64?
     var text = ""
     var attrs: [String: String] = [:]
     /// The attributes of the node's proto (its ATTRDEF records), in order: their names
@@ -277,7 +277,7 @@ final class Host: NSObject, NSTextFieldDelegate {
     var dirty: [Node] = []
     /// Set while a batch is applied: an event that comes then is queued (`send`).
     var applying = false
-    var queued: [(UInt32, UInt32, [UInt8])] = []
+    var queued: [(UInt64, UInt32, [UInt8])] = []
     /// The nodes under the pointer that listen for `hover`, outermost first (Hover.swift).
     var hovered: [Node] = []
     /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
@@ -317,14 +317,14 @@ final class Host: NSObject, NSTextFieldDelegate {
     var fresh: [Node] = []
     /// One-shot timers by TIMER id, and subscription sources by SUB block and index.
     var timers: [UInt32: Timer] = [:]
-    var sources: [UInt64: Timer] = [:]
+    var sources: [SourceKey: Timer] = [:]
     /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
     /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
-    var media: [UInt64: String] = [:]
+    var media: [SourceKey: String] = [:]
     /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). Another
     /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
     /// process's own writes fire none.
-    var storageSubs: [UInt64: String] = [:]
+    var storageSubs: [SourceKey: String] = [:]
     /// The observer of the defaults (`UserDefaults.didChangeNotification`: another process's
     /// write to the suite as well as this one's), and whether a change came while a batch was
     /// applied (`drain` reports it then).
@@ -334,7 +334,7 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// last one is the window's title, and `titleBase` is the title before the first.
     /// A stopped title stays in its place until the batch ends: the title that starts next in the batch
     /// (the same node remounted by a change of its text) takes that place (`titleGone`).
-    var titles: [(key: UInt64, text: String, alive: Bool)] = []
+    var titles: [(key: SourceKey, text: String, alive: Bool)] = []
     var titleGone: Int?
     var titleBase = ""
     var appearanceObserver: NSKeyValueObservation?
@@ -435,7 +435,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         let now = Host.scheme()
         for key in media.keys.sorted() where !halted && media[key] != nil && media[key] != now {
             media[key] = now
-            let block = UInt32(key >> 32), index = UInt32(key & 0xFFFF_FFFF)
+            let block = key.block, index = key.index
             let data = Array(now.utf8)
             let ran = turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(block, index, $0.baseAddress, $0.count) } }
             if ran == 0 { media.removeValue(forKey: key) }
@@ -506,7 +506,7 @@ final class Host: NSObject, NSTextFieldDelegate {
 
     /// Run handler `handler` of block `block` with `payload`, one turn; queued while a
     /// batch is applied.
-    func send(_ block: UInt32, _ handler: UInt32, _ payload: [UInt8], as kind: Bench.Kind = .event) {
+    func send(_ block: UInt64, _ handler: UInt32, _ payload: [UInt8], as kind: Bench.Kind = .event) {
         if halted { return }
         if applying { queued.append((block, handler, payload)); return }
         turn(kind) { Host.dispatchEntry(block, handler, payload) }
@@ -515,7 +515,7 @@ final class Host: NSObject, NSTextFieldDelegate {
 
     /// Several events, one turn each and in order, with one layout pass after the last:
     /// a pointer move that leaves one element and enters another lays the window out once.
-    func send(_ events: [(UInt32, UInt32, [UInt8])], as kind: Bench.Kind) {
+    func send(_ events: [(UInt64, UInt32, [UInt8])], as kind: Bench.Kind) {
         if halted || events.isEmpty { return }
         if applying { queued.append(contentsOf: events); return }
         for (i, (block, handler, payload)) in events.enumerated() {
@@ -542,7 +542,7 @@ final class Host: NSObject, NSTextFieldDelegate {
     }
 
     /// `boink_engine_dispatch`: 1 when the handler ran, 0 when its block is gone.
-    private static func dispatchEntry(_ block: UInt32, _ handler: UInt32, _ payload: [UInt8]) -> UInt32 {
+    private static func dispatchEntry(_ block: UInt64, _ handler: UInt32, _ payload: [UInt8]) -> UInt32 {
         payload.withUnsafeBufferPointer { boink_engine_dispatch(block, handler, $0.baseAddress, $0.count) }
     }
 
@@ -564,7 +564,7 @@ final class Host: NSObject, NSTextFieldDelegate {
 
     /// The block an event at `node` goes to: the block of the nearest node at or above
     /// it that a CLONE made.
-    func route(_ node: Node) -> UInt32? {
+    func route(_ node: Node) -> UInt64? {
         var cursor: Node? = node
         while let c = cursor, c.block == nil { cursor = c.parent }
         return cursor?.block

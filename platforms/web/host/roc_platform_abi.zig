@@ -1089,12 +1089,12 @@ comptime {
     }
 }
 
-/// Element type for __AnonStruct_68bb6c7b15edbf44
-pub const __AnonStruct_68bb6c7b15edbf44 = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_67bc5834d04a4014
+pub const __AnonStruct_67bc5834d04a4014 = if (@sizeOf(usize) == 4) extern struct {
+    @"block": u64,
     @"env": RocListWith(u64, false),
     @"ev": RocStr,
     @"model": RocBox,
-    @"block": u32,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -1107,10 +1107,10 @@ pub const __AnonStruct_68bb6c7b15edbf44 = if (@sizeOf(usize) == 4) extern struct
         increfBox(@ptrCast(value.@"model"), amount);
     }
 } else extern struct {
+    @"block": u64,
     @"env": RocListWith(u64, false),
     @"ev": RocStr,
     @"model": RocBox,
-    @"block": u32,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -1126,12 +1126,12 @@ pub const __AnonStruct_68bb6c7b15edbf44 = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_68bb6c7b15edbf44) != 64) @compileError("__AnonStruct_68bb6c7b15edbf44 size mismatch");
-        if (@alignOf(__AnonStruct_68bb6c7b15edbf44) != 8) @compileError("__AnonStruct_68bb6c7b15edbf44 alignment mismatch");
+        if (@sizeOf(__AnonStruct_67bc5834d04a4014) != 64) @compileError("__AnonStruct_67bc5834d04a4014 size mismatch");
+        if (@alignOf(__AnonStruct_67bc5834d04a4014) != 8) @compileError("__AnonStruct_67bc5834d04a4014 alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_68bb6c7b15edbf44) != 32) @compileError("__AnonStruct_68bb6c7b15edbf44 size mismatch");
-        if (@alignOf(__AnonStruct_68bb6c7b15edbf44) != 4) @compileError("__AnonStruct_68bb6c7b15edbf44 alignment mismatch");
+        if (@sizeOf(__AnonStruct_67bc5834d04a4014) != 40) @compileError("__AnonStruct_67bc5834d04a4014 size mismatch");
+        if (@alignOf(__AnonStruct_67bc5834d04a4014) != 8) @compileError("__AnonStruct_67bc5834d04a4014 alignment mismatch");
     }
 }
 
@@ -1316,10 +1316,10 @@ pub const HostAccessArgs = extern struct {
 };
 
 /// Arguments for Host.call!
-/// Roc signature: U32, U32, U64, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
+/// Roc signature: U64, U32, U64, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostCallArgs = extern struct {
-    arg0: u32,
+    arg0: u64,
     arg1: u32,
     arg2: u64,
     arg3: RocStr,
@@ -1365,10 +1365,10 @@ pub const HostPortArgs = extern struct {
 };
 
 /// Arguments for Host.settle!
-/// Roc signature: U32, Box(Template(rigid)) => {}
+/// Roc signature: U64, Box(Template(rigid)) => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostSettleArgs = extern struct {
-    arg0: u32,
+    arg0: u64,
     arg1: *Template,
 };
 
@@ -1394,18 +1394,18 @@ pub const HostTakeArgs = extern struct {
 };
 
 /// Arguments for Host.task!
-/// Roc signature: U32, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
+/// Roc signature: U64, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostTaskArgs = extern struct {
-    arg0: u32,
+    arg0: u64,
     arg1: RocErasedCallable,
 };
 
 /// Arguments for Host.timer!
-/// Roc signature: U32, Str, U64, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
+/// Roc signature: U64, Str, U64, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostTimerArgs = extern struct {
-    arg0: u32,
+    arg0: u64,
     arg1: RocStr,
     arg2: u64,
     arg3: RocErasedCallable,
@@ -1582,13 +1582,13 @@ pub extern fn roc_crashed(bytes: [*]const u8, len: usize) callconv(.c) void;
 pub extern fn roc_access(arg0: u32, arg1: RocErasedCallable) callconv(.c) __AnonStruct_64f74e7884c6c089;
 
 /// Hosted symbol for Host.call!
-/// Roc signature: U32, U32, U64, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
+/// Roc signature: U64, U32, U64, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg3.decref(roc_host);
 ///     arg4.decref(roc_host);
 ///     decrefErasedCallable(arg5, roc_host);
-pub extern fn roc_call(arg0: u32, arg1: u32, arg2: u64, arg3: RocStr, arg4: RocListWith(u8, false), arg5: RocErasedCallable) callconv(.c) void;
+pub extern fn roc_call(arg0: u64, arg1: u32, arg2: u64, arg3: RocStr, arg4: RocListWith(u8, false), arg5: RocErasedCallable) callconv(.c) void;
 
 /// Hosted symbol for Host.cancel!
 /// Roc signature: Str => {}
@@ -1628,11 +1628,11 @@ pub extern fn roc_log(arg0: RocStr) callconv(.c) void;
 pub extern fn roc_port(arg0: RocStr, arg1: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.settle!
-/// Roc signature: U32, Box(Template(rigid)) => {}
+/// Roc signature: U64, Box(Template(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType48, roc_host);
-pub extern fn roc_settle(arg0: u32, arg1: *Template) callconv(.c) void;
+pub extern fn roc_settle(arg0: u64, arg1: *Template) callconv(.c) void;
 
 /// Hosted symbol for Host.show_modal!
 /// Roc signature: Str => {}
@@ -1654,19 +1654,19 @@ pub extern fn roc_spawn(arg0: RocErasedCallable) callconv(.c) u64;
 pub extern fn roc_take(arg0: u64) callconv(.c) RocErasedCallable;
 
 /// Hosted symbol for Host.task!
-/// Roc signature: U32, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
+/// Roc signature: U64, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     decrefErasedCallable(arg1, roc_host);
-pub extern fn roc_task(arg0: u32, arg1: RocErasedCallable) callconv(.c) void;
+pub extern fn roc_task(arg0: u64, arg1: RocErasedCallable) callconv(.c) void;
 
 /// Hosted symbol for Host.timer!
-/// Roc signature: U32, Str, U64, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
+/// Roc signature: U64, Str, U64, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg1.decref(roc_host);
 ///     decrefErasedCallable(arg3, roc_host);
-pub extern fn roc_timer(arg0: u32, arg1: RocStr, arg2: u64, arg3: RocErasedCallable) callconv(.c) void;
+pub extern fn roc_timer(arg0: u64, arg1: RocStr, arg2: u64, arg3: RocErasedCallable) callconv(.c) void;
 
 /// Hosted symbol for Host.wait!
 /// Roc signature: U32, U64, Str, Str, List(U8) => { body : List(U8), status : U16 }

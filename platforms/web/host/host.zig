@@ -49,7 +49,7 @@ const RocTemplate = @typeInfo(@TypeOf(abi.roc_view)).@"fn".return_type.?;
 const Op = mem.ListElem(@FieldType(RocTemplate, "ops"));
 const KeyList = @typeInfo(@TypeOf(abi.roc_drop_keys)).@"fn".param_types[0].?;
 // The one argument of a boxed hole, handler or subscription (Template.Call), and of all replies.
-const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+const CallArg = abi.__AnonStruct_67bc5834d04a4014;
 // The argument of a gate (Template.Pair). The web platform has no gates since C3 (`GATES`),
 // so the glue has no such record: this layout is for the engine's type only.
 const PairArg = extern struct { env: EnvList, map: EnvList, new: abi.RocBox, old: abi.RocBox };
@@ -71,7 +71,7 @@ comptime {
     _ = mem.fieldOff(CallArg, "model", abi.RocBox);
     _ = mem.fieldOff(CallArg, "env", EnvList);
     _ = mem.fieldOff(CallArg, "ev", RocStr);
-    _ = mem.fieldOff(CallArg, "block", u32);
+    _ = mem.fieldOff(CallArg, "block", u64);
     _ = mem.fieldOff(ReplyArg, "status", u16);
     _ = mem.fieldOff(ReplyArg, "headers", HeaderList);
     _ = mem.fieldOff(ReplyArg, "body", abi.RocListWith(u8, false));
@@ -227,20 +227,20 @@ const Web = struct {
         ops.push(blk(i).base + hd.ref);
         // The event alone: write labels may follow it in the op (W2).
         ops.pushNameBytes(hd.name);
-        ops.push(handleOf(i));
+        pushHandle(i);
         // The index, with the modifiers in its top five bits (JF4, EV2, `Handler.wire`).
         ops.push(hd.wire(k));
     }
     pub inline fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
         ops.op(ops.SUB);
-        ops.push(handleOf(i));
+        pushHandle(i);
         ops.push(k);
         ops.pushName(sb.kind);
         ops.pushInline(host_.slice(sb.arg));
     }
     pub inline fn unsub(i: u32, k: u32) void {
         ops.op(ops.UNSUB);
-        ops.push(handleOf(i));
+        pushHandle(i);
         ops.push(k);
     }
     pub inline fn move(id: u32, before: u32) void {
@@ -262,7 +262,7 @@ const Web = struct {
     }
     pub inline fn leave(i: u32) void {
         ops.op(ops.LEAVE);
-        ops.push(handleOf(i));
+        pushHandle(i);
         pushRange(i);
     }
     /// Revival (4.4): leaving block `i` came back; JS cancels its leave and reverses it to the enter phase.
@@ -283,8 +283,8 @@ const Web = struct {
     /// options, then the first node of each row of the slot.
     pub fn lazy(r: *const E.LazyOp) void {
         ops.op(ops.LAZY);
-        ops.push(12 + @as(u32, @intCast(blk(liveBlock(r.block).?).slots[r.slot].kids.items.len)));
-        for ([_]u32{ r.block, r.slot, r.anchor, r.len, r.start, r.end, r.pin, @bitCast(r.shift), r.range, r.initial, r.overscan, r.stripe }) |w| ops.push(w);
+        ops.push(13 + @as(u32, @intCast(blk(liveBlock(r.block).?).slots[r.slot].kids.items.len)));
+        for ([_]u32{ @truncate(r.block), @intCast(r.block >> 32), r.slot, r.anchor, r.len, r.start, r.end, r.pin, @bitCast(r.shift), r.range, r.initial, r.overscan, r.stripe }) |w| ops.push(w);
         const kids = blk(liveBlock(r.block).?).slots[r.slot].kids.items;
         for (kids) |k| ops.push(E.firstNode(k));
     }
@@ -305,7 +305,7 @@ const Web = struct {
     pub const delayTimer = host_.delayTimer;
     /// A handler's block owns the tasks it starts (5.1). A reply or a task write
     /// starts none, so their blocks do no harm here.
-    pub inline fn onWriteFrom(bh: u32) void {
+    pub inline fn onWriteFrom(bh: E.Handle) void {
         CUR_OWNER = bh;
     }
     pub inline fn gateReady() bool {
@@ -319,7 +319,7 @@ const Web = struct {
     }
     /// Before the acts of a handler: its scope gets the replies of the Ctx; a full
     /// write keeps the model before it for the gates.
-    pub inline fn actStart(scope: u32, mode: u8) usize {
+    pub inline fn actStart(scope: E.Handle, mode: u8) usize {
         CUR_SCOPE = scope;
         keepBefore(mode & (compile.MODE_QUIET | compile.MODE_SHAPE) == 0);
         return lib.alloc.ROC_BYTES;
@@ -338,6 +338,13 @@ const Web = struct {
         if (DEBUG and E.CHECK) dbgCapture();
     }
 };
+
+/// The handle of block `i`: two words, low then high (the high word is below 2^21).
+noinline fn pushHandle(i: u32) void {
+    const h = handleOf(i);
+    ops.push(@truncate(h));
+    ops.push(@intCast(h >> 32));
+}
 
 /// The node range of block `i`: its first and last node.
 noinline fn pushRange(i: u32) void {
@@ -363,7 +370,7 @@ const sayQ = E.sayQ;
 // model when it keeps it. The model is an opaque Box(Model).
 // ---------------------------------------------------------------------------
 
-fn startAwait(bh: u32, f: Callable, arg: *CallArg) void {
+fn startAwait(bh: E.Handle, f: Callable, arg: *CallArg) void {
     const owner = CUR_OWNER;
     const task = CUR_TASK;
     CUR_OWNER = bh;
@@ -453,52 +460,58 @@ export fn start(flags_ptr: usize, flags_len: usize, hydrate: u32) void {
     if (DEBUG and E.CHECK) dbgCapture();
 }
 
-/// Run handler `hi` of block handle `bh` with the event data JS wrote via js_alloc.
+/// A block handle from JS: its low and high words (runtime.js `two`).
+inline fn handle(lo: u32, hi: u32) E.Handle {
+    return @as(E.Handle, hi) << 32 | lo;
+}
+
+/// Run handler `n` of block handle `lo`, `hi` with the event data JS wrote via js_alloc.
 /// Returns 1 when there are ops to apply.
-export fn dispatch(bh: u32, hi: u32, ptr: usize, len: usize) u32 {
-    return runAct(bh, hi, ptr, len, false);
+export fn dispatch(lo: u32, hi: u32, n: u32, ptr: usize, len: usize) u32 {
+    return runAct(handle(lo, hi), n, ptr, len, false);
 }
 
-/// Run subscription `si` of block handle `bh`, as `dispatch` runs a handler.
-export fn fire(bh: u32, si: u32, ptr: usize, len: usize) u32 {
-    return runAct(bh, si, ptr, len, true);
+/// Run subscription `si` of block handle `lo`, `hi`, as `dispatch` runs a handler.
+export fn fire(lo: u32, hi: u32, si: u32, ptr: usize, len: usize) u32 {
+    return runAct(handle(lo, hi), si, ptr, len, true);
 }
 
-/// The outro of leaving block handle `bh` ended (JS, after a LEAVE op; docs/ANIMATION_DESIGN.md
-/// 4.2): its nodes go and the engine frees it. Returns 1 when there are ops to apply (0: the
-/// block is gone already, with a block around it).
-export fn boink_left(bh: u32) u32 {
-    if (!E.left(bh)) return 0;
+/// The outro of leaving block handle `lo`, `hi` ended (JS, after a LEAVE op;
+/// docs/ANIMATION_DESIGN.md 4.2): its nodes go and the engine frees it. Returns 1 when there
+/// are ops to apply (0: the block is gone already, with a block around it).
+export fn boink_left(lo: u32, hi: u32) u32 {
+    if (!E.left(handle(lo, hi))) return 0;
     E.STAT_CALLS = 0;
     STAT_OPS = ops.count();
     return 1;
 }
 
-/// The add-on moves lazy slot `si` of block handle `bh` to places `[first, end)` (a scroll, a
-/// resize, its first measure; `view` is the place of the first row in view): the engine mounts
-/// and unmounts rows as a window move and writes a LAZY record. Returns 1 (ops to apply).
-fn lazy_range(bh: u32, si: u32, first: u32, end: u32, view: u32) callconv(.c) u32 {
+/// The add-on moves lazy slot `si` of block handle `lo`, `hi` to places `[first, end)` (a
+/// scroll, a resize, its first measure; `view` is the place of the first row in view): the
+/// engine mounts and unmounts rows as a window move and writes a LAZY record. Returns 1 (ops to apply).
+fn lazy_range(lo: u32, hi: u32, si: u32, first: u32, end: u32, view: u32) callconv(.c) u32 {
     if (DEBUG) updateStart();
-    E.lazyRange(bh, si, first, end, view);
+    E.lazyRange(handle(lo, hi), si, first, end, view);
     return 1;
 }
 
-/// The row of lazy slot `si` of block `bh` that holds the focus is its kid number `kid` (NONE:
-/// none): it stays mounted out of the places.
-fn lazy_pin(bh: u32, si: u32, kid: u32) callconv(.c) u32 {
+/// The row of lazy slot `si` of block handle `lo`, `hi` that holds the focus is its kid number
+/// `kid` (NONE: none): it stays mounted out of the places.
+fn lazy_pin(lo: u32, hi: u32, si: u32, kid: u32) callconv(.c) u32 {
+    const bh = handle(lo, hi);
     const i = liveBlock(bh) orelse return 0;
     const kids = blk(i).slots[si].kids.items;
     if (DEBUG) updateStart();
-    E.lazyPin(bh, si, if (kid < kids.len) handleOf(kids[kid]) else NONE);
+    E.lazyPin(bh, si, if (kid < kids.len) handleOf(kids[kid]) else E.NO_HANDLE);
     return 1;
 }
 
 /// The place of the row with key `key` (JS wrote it via js_alloc) in the list that lazy slot
-/// `si` of block `bh` shows, or NONE (`Ctx.scroll_to!` with `Key`).
-fn lazy_find(bh: u32, si: u32, ptr: usize, len: usize) callconv(.c) u32 {
+/// `si` of block handle `lo`, `hi` shows, or NONE (`Ctx.scroll_to!` with `Key`).
+fn lazy_find(lo: u32, hi: u32, si: u32, ptr: usize, len: usize) callconv(.c) u32 {
     const k = StrOps.fromParts(ptr, len);
     defer abi.roc_drop_str(k);
-    return E.lazyFind(bh, si, slice(&k)) orelse NONE;
+    return E.lazyFind(handle(lo, hi), si, slice(&k)) orelse NONE;
 }
 
 comptime {
@@ -507,7 +520,7 @@ comptime {
     @export(&lazy_find, .{ .name = "lazy_find" });
 }
 
-fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
+fn runAct(bh: E.Handle, n: u32, ptr: usize, len: usize, sub: bool) u32 {
     const ev = StrOps.fromParts(ptr, len);
     const i = liveBlock(bh) orelse {
         abi.roc_drop_str(ev);
@@ -554,7 +567,7 @@ const E_WROTE: u32 = 18;
 /// `deferred`: an `io.defer!` write, applied when its scope ends (R8).
 /// `delay`: the timer of a delayed await (RT14), whose reply is the engine's (`delayTimer`).
 const ReplyKind = enum(u8) { time, call, task_fn, task, deferred, delay };
-/// A task also has an owner (its block, or NONE once canceled: then its waits
+/// A task also has an owner (its block, or NO_HANDLE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
 /// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
 /// writer list, `Compiler.writerSet`), made a mask when the reply is applied (a host with
@@ -564,7 +577,7 @@ const ReplyKind = enum(u8) { time, call, task_fn, task, deferred, delay };
 /// are root tasks too.
 const Deps = if (SETS) u64 else void;
 const ALL_DEPS: Deps = if (SETS) std.math.maxInt(u64) else {};
-const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false, root: bool = false, deps: Deps = ALL_DEPS };
+const Reply = struct { block: E.Handle, f: Callable, kind: ReplyKind, owner: E.Handle = E.NO_HANDLE, io: bool = false, root: bool = false, deps: Deps = ALL_DEPS };
 var REPLIES: std.ArrayList(Reply) = .empty;
 var FREE_REPLIES: std.ArrayList(u32) = .empty;
 var EFFECTS = lib.wordbuf.WordBuf{};
@@ -592,7 +605,7 @@ fn eU64(v: u64) void {
 }
 
 /// Keep a reply and push the head of its entry: code, reply id. Returns the id.
-fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) u32 {
+fn eReply(code: u32, block: E.Handle, f: Callable, kind: ReplyKind) u32 {
     // A reply or task started while a task runs (a child) keeps the task's set: the writers
     // it captures name the task's writer list (docs/BOINK_TASK_WRITES.md R5).
     const r = Reply{ .block = block, .f = f, .kind = kind, .deps = if (SETS) (if (CUR_TASK != NONE) REPLIES.items[CUR_TASK].deps else E.ACT_DEPS) else {} };
@@ -609,7 +622,7 @@ fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) u32 {
     return id;
 }
 
-export fn roc_timer(block: u32, key: RocStr, ms: u64, f: Callable) callconv(.c) void {
+export fn roc_timer(block: u64, key: RocStr, ms: u64, f: Callable) callconv(.c) void {
     _ = eReply(E_TIMER, block, f, .time);
     eStr(key);
     eU64(ms);
@@ -618,11 +631,11 @@ export fn roc_timer(block: u32, key: RocStr, ms: u64, f: Callable) callconv(.c) 
 export fn roc_cancel(key: RocStr) callconv(.c) void {
     epush(E_CANCEL);
     eStr(key);
-    epush(CUR_SCOPE);
+    eU64(CUR_SCOPE);
 }
 
 /// A `Ctx.Effect` `Call` (docs/gpu/DESIGN.md 5.3): JS answers it by kind with `reply_call`.
-export fn roc_call(block: u32, kind: u32, num: u64, text: RocStr, bytes: abi.RocListWith(u8, false), f: Callable) callconv(.c) void {
+export fn roc_call(block: u64, kind: u32, num: u64, text: RocStr, bytes: abi.RocListWith(u8, false), f: Callable) callconv(.c) void {
     _ = eReply(E_CALL, block, f, .call);
     epush(kind);
     eU64(num);
@@ -773,9 +786,9 @@ var CUR_TASK: u32 = NONE;
 /// The block of the last write (`writeFrom`): in `runAct`, the block whose handler
 /// or task node runs; the root (handle 0) for `init!`. Outside a task only handlers
 /// and `init!` start tasks.
-var CUR_OWNER: u32 = 0;
+var CUR_OWNER: E.Handle = 0;
 /// The scope of the handler that runs now (`runAct`): the key table of `ctx.cancel!`.
-var CUR_SCOPE: u32 = 0;
+var CUR_SCOPE: E.Handle = 0;
 /// `Io` tasks that read or wrote the model and did not end (check host). They can hold
 /// model parts on their saved stacks, so the capture check waits until there are none.
 var IO_TASKS: u32 = 0;
@@ -783,7 +796,7 @@ var IO_TASKS: u32 = 0;
 /// `Ctx.root` (F4, `Io` kind 65): the next task started is a root task.
 var ROOT_NEXT: bool = false;
 
-export fn roc_task(block: u32, f: Callable) callconv(.c) void {
+export fn roc_task(block: u64, f: Callable) callconv(.c) void {
     var owner = CUR_OWNER;
     var root = ROOT_NEXT;
     ROOT_NEXT = false;
@@ -835,22 +848,22 @@ export fn roc_take(id: u64) callconv(.c) Callable {
 /// True while task `id` is not canceled: its owner is mounted.
 noinline fn taskLive(id: u32) bool {
     const o = REPLIES.items[id].owner;
-    return o != NONE and liveBlock(o) != null;
+    return o != E.NO_HANDLE and liveBlock(o) != null;
 }
 
 /// JS asks or tells about task `id` (one export, so an app pays one entry). op 0:
 /// 1 while it is not canceled (JS aborts the wait of one that is); 1: cancel it (a
 /// key; its next wait gives status 2); 2: its anchor, the block of its key table (0, the
-/// root's, for a root task and outside a task).
-export fn task_ctl(id: u32, op: u32) u32 {
+/// root's, for a root task and outside a task). A number, so op 2 gives the whole handle.
+export fn task_ctl(id: u32, op: u32) f64 {
     if (id >= REPLIES.items.len or REPLIES.items[id].f == null) return 0;
     const r = &REPLIES.items[id];
     switch (op) {
-        1 => r.owner = NONE,
-        2 => return if (r.root) 0 else r.block,
+        1 => r.owner = E.NO_HANDLE,
+        2 => return @floatFromInt(if (r.root) 0 else r.block),
         else => {},
     }
-    return @intFromBool(taskLive(id));
+    return @floatFromInt(@intFromBool(taskLive(id)));
 }
 
 /// Task `id` ended.
@@ -880,7 +893,7 @@ export fn roc_access(tagged: u32, f: Callable) callconv(.c) TaskArg {
     // A root task (`Ctx.root`) that reads or writes its part after the part went: the write
     // is dropped and the task is canceled here, so the stale read of an `each` item that
     // may follow ends it quietly (R9 on the web), as it ends a canceled task.
-    if (REPLIES.items[id].root and liveBlock(REPLIES.items[id].block) == null) REPLIES.items[id].owner = NONE;
+    if (REPLIES.items[id].root and liveBlock(REPLIES.items[id].block) == null) REPLIES.items[id].owner = E.NO_HANDLE;
     if (mode == 0 and taskLive(id)) {
         if (liveBlock(REPLIES.items[id].block)) |i| {
             writeFrom(i);
@@ -997,7 +1010,8 @@ fn runTask(id: u32) u32 {
         STAT_DROPPED += 1;
         return 0;
     }
-    var arg: u32 = r.block;
+    // The task's U32 argument (unused by main.roc).
+    var arg: u32 = E.indexOf(r.block);
     var reply: Callable = null;
     CUR_TASK = id;
     // Other calls can run while the task waits. Read REPLIES again after it.
@@ -1046,7 +1060,7 @@ export fn task_saved() usize {
 /// result (R6, TC3): its table is dropped here. Else the engine swaps it in for the pending
 /// part of block `block`, or drops it when that is not a live pending block (the check host
 /// reports it). JS applies the ops when the task's run returns (`endTask`, `flush`).
-export fn roc_settle(block: u32, table: SettleBox) callconv(.c) void {
+export fn roc_settle(block: u64, table: SettleBox) callconv(.c) void {
     // Move the table out of its box: the engine keeps it with the compiled part.
     const t = table.*;
     if (!abi.isUniqueBox(table)) {
@@ -1159,7 +1173,7 @@ export fn reply_call(id: u32, status: u32, lo: u32, hi: u32, tp: usize, tl: usiz
 
 /// The timer of a delayed await (RT14): a TIMER effect with no key, as `Host.timer!` writes
 /// it (runtime.js needs no code of its own), whose reply (kind `delay`) calls the engine, not Roc.
-fn delayTimer(bh: u32, ms: u32) void {
+fn delayTimer(bh: E.Handle, ms: u32) void {
     _ = eReply(E_TIMER, bh, DELAY_F, .delay);
     eBytes("");
     eU64(ms);

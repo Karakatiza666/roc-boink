@@ -3,8 +3,14 @@ package dev.boink.host
 
 object Wire {
     const val VERSION = 1
-    const val RECORD_SIZE = 36
+    const val RECORD_SIZE = 48
     const val NONE = -1 // BOINK_NONE as an Int bit pattern
+
+    /** No block: BOINK_NONE as a 64-bit block handle (index BOINK_NONE, generation 0). */
+    const val NO_BLOCK = 0xFFFFFFFFL
+
+    /** The records that name a block (in the 64-bit field `block`). */
+    val BLOCK_CODES = setOf(CLONE, SUB, UNSUB, LEAVE, REVIVE, LAZY)
     const val TASK_TIMER = 0xFFFFF
 
     // BOINK_OP_*
@@ -27,7 +33,7 @@ object Wire {
     const val LEAVE = 17
     const val REVIVE = 18
     const val FLIP = 19
-    const val LAZY = 20 // the wire v1 extension of WN8: a lazy each was refreshed
+    const val LAZY = 20 // the extension of WN8: a lazy each was refreshed
     const val TIMER = 32
     const val TIMER_CANCEL = 33
 
