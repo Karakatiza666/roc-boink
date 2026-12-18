@@ -2443,9 +2443,9 @@ test "lsp_analyze: `lazy` and `onrange=` of a lazy each (WN2): the schema's doc,
     // Outside them (the handler) the names of the model.
     const body = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "onrange={|r| sh") });
     try testing.expect(hasLabel(body, "shown") and !hasLabel(body, "initial"));
-    // A target with no lazy entry says so.
-    const bl = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "(row.id) la"), .schema = &schemam.blitz })).?;
-    try testing.expect(std.mem.indexOf(u8, bl.contents.value, "the blitz schema has no lazy list yet") != null);
+    // A target with no lazy entry says so (iOS has none).
+    const none = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Lazy.boink", .text = src, .position = pointAfter(src, "(row.id) la"), .schema = &schemam.ios })).?;
+    try testing.expect(std.mem.indexOf(u8, none.contents.value, "the ios schema has no lazy list yet") != null);
 }
 
 test "lsp_analyze: `delay=` and `key=` of an `{#await}` (RT14): the hover and the completion" {
