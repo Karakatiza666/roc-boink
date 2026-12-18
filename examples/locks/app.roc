@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -52,7 +52,7 @@ repeat! : Io(Model), U64 => Try({}, [Canceled, Failed(Str)])
 repeat! = |io, times| {
 	var $result = Ok({})
 	for _ in List.repeat({}, times) {
-		if ($result.is_ok()) {
+		if $result.is_ok() {
 			$result = bump!(io)
 		}
 	}

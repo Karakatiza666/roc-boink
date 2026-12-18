@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -42,11 +42,11 @@ dot =
 	el(
 		"circle",
 		[
-			class_of(|p| if p.r > 5 "pt big" else "pt"),
+			class_of(|p| if (p.r > 5) "pt big" else "pt"),
 			attr_of("cx", |p| p.x.to_str()),
 			attr_of("cy", |p| p.y.to_str()),
 			attr_of("r", |p| p.r.to_str()),
-			style_of("fill", |p| if p.r > 5 "red" else "steelblue"),
+			style_of("fill", |p| if (p.r > 5) "red" else "steelblue"),
 			on_click(|p| { ..p, r: p.r + 2 }),
 		],
 		[],
@@ -57,10 +57,10 @@ label : View(Point)
 label = el("g", [class("label"), attr_of("transform", |p| "translate(${p.x.to_str()},${(p.y - 8).to_str()})")], [el("text", [attr("font-size", "8")], [text_of(|p| p.id)])])
 
 path_of : List(Point) -> Str
-path_of = |ps| ps.fold("", |acc, p| "${acc}${if acc == "" "M" else " L"}${p.x.to_str()} ${p.y.to_str()}")
+path_of = |ps| ps.fold("", |acc, p| "${acc}${if (acc == "") "M" else " L"}${p.x.to_str()} ${p.y.to_str()}")
 
 next_shape : Model -> Model
-next_shape = |m| { ..m, shape: if m.shape == "circle" "rect" else if m.shape == "rect" "ellipse" else "circle" }
+next_shape = |m| { ..m, shape: if (m.shape == "circle") "rect" else if (m.shape == "rect") "ellipse" else "circle" }
 
 # A rect with a property hole: `width` of an SVG element is read-only as a property.
 shape : Str -> View(Model)

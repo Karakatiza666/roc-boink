@@ -60,6 +60,7 @@ Host :: [].{
 	## children and connections that still run, and wait until they have ended.
 	scope_open! : {} => U64
 	scope_close! : U64 => {}
+
 	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
 	## its settled part (op 0 its render closure, then the part), for the await whose
 	## pending part is block `block`, the task's owner. The host swaps it in for the

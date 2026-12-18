@@ -117,10 +117,13 @@ press_with = |name, f!| View.el("button", [On("click", 0, With(|s, _, _, _, ctx|
 
 # A button that starts or cancels a task.
 act : Str, (Ctx(Model) => {}) -> View(Model)
-act = |name, f!| press_with(name, |m, ctx| {
-	f!(ctx)
-	m
-})
+act = |name, f!| press_with(
+	name,
+	|m, ctx| {
+		f!(ctx)
+		m
+	},
+)
 
 view : View(Model)
 view =
@@ -138,7 +141,7 @@ view =
 			text_line("taps", |m| m.taps.to_str()),
 			text_line("log", |m| Str.join_with(m.log, ",")),
 			text_line("user", state),
-			text_line("load", |m| if m.users.loading(key_of(m)) "loading" else "idle"),
+			text_line("load", |m| if (m.users.loading(key_of(m))) "loading" else "idle"),
 			View.el(
 				"hstack",
 				[],

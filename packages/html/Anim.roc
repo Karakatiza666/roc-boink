@@ -26,7 +26,7 @@ Anim :: { spec : Str }.{
 
 	between : Between -> Anim
 	between = |o| {
-		open = if o.open.trim() == "" [] else [(1, o.open)]
+		open = if (o.open.trim() == "") [] else [(1, o.open)]
 		keyframes({ duration: o.duration, delay: o.delay, easing: o.easing, frames: [(0, o.closed)].concat(open) })
 	}
 
@@ -128,7 +128,7 @@ Anim :: { spec : Str }.{
 	## Also plays under reduced motion (decision 4 of docs/ANIMATION_DESIGN.md 8.1). The token
 	## `always` comes before `global`. No effect on `css`: its CSS decides.
 	always : Anim -> Anim
-	always = |a| if a.spec.starts_with("css") a else { spec: AnimSpec.always(a.spec) }
+	always = |a| if (a.spec.starts_with("css")) a else { spec: AnimSpec.always(a.spec) }
 
 	## Also plays when a parent block mounts or goes, not only the element's own block.
 	global : Anim -> Anim

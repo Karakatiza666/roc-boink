@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -33,7 +33,7 @@ row_view : View(Row)
 row_view =
 	el(
 		"tr",
-		[class_of(|r| if r.n > 0 "pos" else "zero")],
+		[class_of(|r| if (r.n > 0) "pos" else "zero")],
 		[
 			el("td", [], [text_of(|r| r.id)]),
 			el("td", [], [text_of(|r| r.n.to_str()), el("button", [class("inc"), on_click(|r| { ..r, n: r.n + 1 })], [text("+")])]),

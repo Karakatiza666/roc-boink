@@ -66,9 +66,11 @@ Step := [
 	ExpectFocused(Loc),
 	ExpectLocation(Str),
 	ExpectTitle(Str),
+
 	## RT11: the user closes the window (a browser tab: `beforeunload`); the outcome is
 	## `expect-held`'s.
 	CloseWindow,
+
 	## RT11: the outcome of the last `close-window`: `close` (a leave guard held it; the
 	## dialog's answer was Cancel) or `none` (the window would close).
 	ExpectHeld(Str),

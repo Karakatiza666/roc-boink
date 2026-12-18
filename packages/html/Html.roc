@@ -98,8 +98,8 @@ Html :: [].{
 	## edge) and `samples` (the event has its `samples` and `predicted`).
 	on_pointer_down : { capture : Bool, lock : Bool, samples : Bool }, (Html.PointerEvent, s -> s) -> Attr(s)
 	on_pointer_down = |o, k| {
-		mode = (if o.capture 128.U16 else 0).bitwise_or(if o.samples 256 else 0).bitwise_or(if o.lock 512 else 0)
-		On("pointerdown", mode, Pure(|s, _, _, ev| k(if o.samples Input.pointer_samples(ev) else Input.pointer(ev), s)))
+		mode = (if (o.capture) 128.U16 else 0).bitwise_or(if (o.samples) 256 else 0).bitwise_or(if (o.lock) 512 else 0)
+		On("pointerdown", mode, Pure(|s, _, _, ev| k(if (o.samples) Input.pointer_samples(ev) else Input.pointer(ev), s)))
 	}
 
 	## A `pointermove` handler that gets the samples since the last call (`e.samples`, oldest
@@ -167,47 +167,56 @@ Html :: [].{
 	## `=` in its labels, and the other places it writes: `.writes("=rows next_id")`.
 	## Without a `=` label, or on a host without sets, the list refreshes as for any write.
 	on_edit : Lens(s, List(a)), Str, (Str, s -> Html.Edit(s, a)) -> Attr(s)
-	on_edit = |lens, event, f| On(event, 0, With(|s, _, _, ev, ctx| {
-		nums = |xs| Str.join_with(xs.map(|x| x.to_str()), " ")
-		match f(ev, s) {
-			Keep(s1) => s1
-			Append(s1, xs) => {
-				ctx.edit!("append", xs.len().to_str())
-				lens.modify(s1, |l| l.concat(xs))
-			}
-			Prepend(s1, xs) => {
-				ctx.edit!("prepend", xs.len().to_str())
-				lens.modify(s1, |l| xs.concat(l))
-			}
-			Insert(s1, at, xs) => {
-				ctx.edit!("insert", "${at.to_str()} ${xs.len().to_str()}")
-				lens.modify(s1, |l| l.sublist({ start: 0, len: at }).concat(xs).concat(l.drop_first(at)))
-			}
-			Remove(s1, ix) => {
-				ctx.edit!("remove", nums(ix))
-				lens.modify(s1, |l| remove_at(l, ix))
-			}
-			Swap(s1, x, y) => {
-				ctx.edit!("swap", "${x.to_str()} ${y.to_str()}")
-				lens.modify(s1, |l| if x < l.len() and y < l.len() unique(l.swap(x, y)) else l)
-			}
-			Move(s1, from, to) => {
-				ctx.edit!("move", "${from.to_str()} ${to.to_str()}")
-				lens.modify(s1, |l| match l.get(from) {
-					Ok(x) if to < l.len() => unique(l.drop_at(from).insert(to, x))
-					_ => l
-				})
-			}
-			Update(s1, ix, g) => {
-				ctx.edit!("update", nums(ix))
-				lens.modify(s1, |l| ix.fold(l, |acc, x| if x < acc.len() unique(acc.update(x, g)) else acc))
-			}
-			Clear(s1) => {
-				ctx.edit!("clear", "")
-				lens.modify(s1, |_| [])
-			}
-		}
-	}))
+	on_edit = |lens, event, f| On(
+		event,
+		0,
+		With(
+			|s, _, _, ev, ctx| {
+				nums = |xs| Str.join_with(xs.map(|x| x.to_str()), " ")
+				match f(ev, s) {
+					Keep(s1) => s1
+					Append(s1, xs) => {
+						ctx.edit!("append", xs.len().to_str())
+						lens.modify(s1, |l| l.concat(xs))
+					}
+					Prepend(s1, xs) => {
+						ctx.edit!("prepend", xs.len().to_str())
+						lens.modify(s1, |l| xs.concat(l))
+					}
+					Insert(s1, at, xs) => {
+						ctx.edit!("insert", "${at.to_str()} ${xs.len().to_str()}")
+						lens.modify(s1, |l| l.sublist({ start: 0, len: at }).concat(xs).concat(l.drop_first(at)))
+					}
+					Remove(s1, ix) => {
+						ctx.edit!("remove", nums(ix))
+						lens.modify(s1, |l| remove_at(l, ix))
+					}
+					Swap(s1, x, y) => {
+						ctx.edit!("swap", "${x.to_str()} ${y.to_str()}")
+						lens.modify(s1, |l| if (x < l.len() and y < l.len()) unique(l.swap(x, y)) else l)
+					}
+					Move(s1, from, to) => {
+						ctx.edit!("move", "${from.to_str()} ${to.to_str()}")
+						lens.modify(
+							s1,
+							|l| match l.get(from) {
+								Ok(x) if to < l.len() => unique(l.drop_at(from).insert(to, x))
+								_ => l
+							},
+						)
+					}
+					Update(s1, ix, g) => {
+						ctx.edit!("update", nums(ix))
+						lens.modify(s1, |l| ix.fold(l, |acc, x| if (x < acc.len()) unique(acc.update(x, g)) else acc))
+					}
+					Clear(s1) => {
+						ctx.edit!("clear", "")
+						lens.modify(s1, |_| [])
+					}
+				}
+			},
+		),
+	)
 
 	on_click_with : (s, Ctx(s) => s) -> Attr(s)
 	on_click_with = |h!| On("click", 0, With(|s, _, _, _, ctx| h!(s, ctx)))
@@ -544,7 +553,7 @@ Html :: [].{
 	## `keys` list matches all keys. With `prevent`, the browser default of a matched key does not run.
 	keyboard : Str, List(Str), Bool, (Html.KeyEvent, s -> s) -> View(s)
 	keyboard = |event, keys, prevent, k| {
-		arg = Str.join_with([event, if prevent "1" else "0"].concat(keys), "\n")
+		arg = Str.join_with([event, if (prevent) "1" else "0"].concat(keys), "\n")
 		Sub("key", arg, On(event, 0, Pure(|s, _, _, ev| k(Html.key_data(ev), s))))
 	}
 
@@ -564,7 +573,7 @@ Html :: [].{
 	## this node mounts, then on every change. `Light` when the system says nothing.
 	## For looks prefer CSS (`@media (prefers-color-scheme: dark)`); this is for logic.
 	on_scheme : ([Light, Dark], s -> s) -> View(s)
-	on_scheme = |k| media("prefers-color-scheme\ndark\nlight", |v, s| k(if v == "dark" Dark else Light, s))
+	on_scheme = |k| media("prefers-color-scheme\ndark\nlight", |v, s| k(if (v == "dark") Dark else Light, s))
 
 	## The user asks for less motion (`prefers-reduced-motion: reduce`): once when
 	## this node mounts, then on every change.
@@ -628,7 +637,7 @@ key_wire = |ev| {
 		$last = b
 		$i = $i + 1
 	}
-	flags = if $prev == 9 and $last >= 64 and $last < 96 ($last - 64).to_u64() else 0
+	flags = if ($prev == 9 and $last >= 64 and $last < 96) ($last - 64).to_u64() else 0
 	{ len, key_end: $key_end, code_end: $code_end, flags }
 }
 
@@ -718,8 +727,8 @@ expect {
 		[
 			Html.on_scheme(|scheme, m| { ..m, scheme }),
 			Html.on_reduced_motion(|motion, m| { ..m, motion }),
-			View.text_of(|m| if m.scheme == Dark "dark" else "light"),
-			View.text_of(|m| if m.motion "reduce" else "full"),
+			View.text_of(|m| if (m.scheme == Dark) "dark" else "light"),
+			View.text_of(|m| if (m.motion) "reduce" else "full"),
 		],
 	)
 	h0 = TestHost.start(view, { scheme: Light, motion: Bool.False })
@@ -730,7 +739,7 @@ expect {
 	full = TestHost.fire_on(reduce, "media", 1, "media", "no-preference")
 	other = TestHost.fire_on(reduce, "media", 1, "media", "no-such")
 	[dark, light, unknown, reduce, full, other].map(|h| TestHost.html(h))
-	== ["<p>darkfull</p>", "<p>lightfull</p>", "<p>lightfull</p>", "<p>lightreduce</p>", "<p>lightfull</p>", "<p>lightfull</p>"]
+		== ["<p>darkfull</p>", "<p>lightfull</p>", "<p>lightfull</p>", "<p>lightreduce</p>", "<p>lightfull</p>", "<p>lightfull</p>"]
 }
 
 # The wire of the media kind (docs/COLOR_SCHEME_DESIGN.md 4).
@@ -741,7 +750,7 @@ expect {
 			_ => "other"
 		}
 	[arg(Html.on_scheme(|_, m| m)), arg(Html.on_reduced_motion(|_, m| m))]
-	== ["media|prefers-color-scheme\ndark\nlight|media", "media|prefers-reduced-motion\nreduce\nno-preference|media"]
+		== ["media|prefers-color-scheme\ndark\nlight|media", "media|prefers-reduced-motion\nreduce\nno-preference|media"]
 }
 
 # The wire of the frame kind (docs/ANIMATION_DESIGN.md 8.7): no argument, the event is the kind.
@@ -772,7 +781,7 @@ expect {
 	h3 = TestHost.fire_on(h2, "frame", 0, "frame", "1100.0")
 	h4 = TestHost.fire_on(h3, "frame", 0, "frame", "1250")
 	[h0, h1, h2, h3, h4].map(|h| TestHost.html(h)) == ["<p>0</p>", "<p>0</p>", "<p>0.25</p>", "<p>0.5</p>", "<p>1</p>"]
-	and [h0, h3, h4].map(|h| TestHost.count(h, "frame")) == [1, 1, 0]
+		and [h0, h3, h4].map(|h| TestHost.count(h, "frame")) == [1, 1, 0]
 }
 
 expect file_info("3\t79\ttext/plain\tnotes.txt") == { id: 3, size: 79, mime: "text/plain", name: "notes.txt" }
@@ -793,7 +802,7 @@ expect {
 		shape(Html.on_input_latest("k", |_, m| m, ok2)),
 		shape(Html.on_submit_run(|_, m| m, ok2)),
 	]
-	== ["click:0:with", "click:0:with", "input:0:with", "submit:0:with"]
+		== ["click:0:with", "click:0:with", "input:0:with", "submit:0:with"]
 }
 
 # A submit is a pure handler with the form's text; task handlers render as nothing.
@@ -901,7 +910,7 @@ expect {
 			Html.on_hover(|on, m| { ..m, hover: on }),
 			Html.on_wheel(|w, m| { ..m, at: m.at + w.dy }),
 		],
-		[Html.text_of(|m| "${m.at.to_str()} ${m.n.to_str()} ${if m.hover "in" else "out"}")],
+		[Html.text_of(|m| "${m.at.to_str()} ${m.n.to_str()} ${if (m.hover) "in" else "out"}")],
 	)
 	h = TestHost.start(view, { at: 0.0, n: 0, hover: Bool.False })
 		.fire_on("#d", 0, "pointerdown", "1250 0")

@@ -145,7 +145,7 @@ columns = [
 ]
 
 cmp_u64 : U64, U64 -> [Before, Same, After]
-cmp_u64 = |a, b| if a < b Before else if a > b After else Same
+cmp_u64 = |a, b| if (a < b) Before else if (a > b) After else Same
 
 cmp_str : Str, Str -> [Before, Same, After]
 cmp_str = |a, b| {

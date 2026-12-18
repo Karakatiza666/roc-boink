@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -21,7 +21,7 @@ init! = |_flags, _ctx| { last_key: "", keys_seen: 0, escapes: 0, input_key: "", 
 
 describe : Html.KeyEvent -> Str
 describe = |e| {
-	flag = |on, name| if on " ${name}" else ""
+	flag = |on, name| if (on) " ${name}" else ""
 	"${e.key} (${e.code})${flag(e.mods.primary, "primary")}${flag(e.mods.shift, "shift")}${flag(e.mods.alt, "alt")}${flag(e.mods.secondary, "secondary")}${flag(e.repeat, "repeat")}"
 }
 
@@ -40,8 +40,8 @@ view =
 			el("p", [attr("id", "input-key")], [text_of(|m| "Input key: ${m.input_key}")]),
 			el("p", [attr("id", "submits")], [text_of(|m| "Submits: ${m.submits.to_str()}")]),
 			el("input", [attr("id", "typing"), attr("placeholder", "Type here"), on_key(|e, m| { ..m, input_key: e.key })], []),
-			el("input", [attr("id", "submitting"), attr("placeholder", "Enter submits"), on_key(|e, m| if e.key == "Enter" { ..m, submits: m.submits + 1 } else m)], []),
-			el("button", [attr("id", "listen"), on_click(|m| { ..m, listening: !m.listening })], [text_of(|m| if m.listening "Stop listening" else "Listen")]),
+			el("input", [attr("id", "submitting"), attr("placeholder", "Enter submits"), on_key(|e, m| if (e.key == "Enter") { ..m, submits: m.submits + 1 } else m)], []),
+			el("button", [attr("id", "listen"), on_click(|m| { ..m, listening: !m.listening })], [text_of(|m| if (m.listening) "Stop listening" else "Listen")]),
 			listening(on_key_down(|e, m| { ..m, last_key: describe(e) })),
 			listening(on_key_down(|_, m| { ..m, keys_seen: m.keys_seen + 1 })),
 			listening(keyboard("keydown", ["Escape"], True, |_, m| { ..m, escapes: m.escapes + 1 })),

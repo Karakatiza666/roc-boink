@@ -1,11 +1,11 @@
 app [Model, main] {
-	pf: platform "../../platforms/blitz/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/blitz/main.roc",
 }
 
 import core.App
-import html.Html exposing [attr, el, each, on_click, text, text_of]
+import html.Html exposing [attr, each, el, on_click, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx

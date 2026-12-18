@@ -1,11 +1,11 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
-import html.Html exposing [attr, el, text, text_of, on_click]
+import html.Html exposing [attr, el, on_click, text, text_of]
 import core.Ctx
 import core.Io
 import core.Http
@@ -39,7 +39,7 @@ main_task! = |k, io| {
 			},
 		)
 	}
-	ms = if k == "a" or k == "b" "2000" else "300"
+	ms = if (k == "a" or k == "b") "2000" else "300"
 	body = Http.get("/after/${ms}").send!(io, Http.as_text)?
 	Ok("${k}:${body}")
 }

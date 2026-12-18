@@ -16,7 +16,7 @@ AnimSpec :: [].{
 		s.split_on(" ").keep_if(|w| w != "").fold(
 			"",
 			|acc, w|
-				if acc == "" or acc.ends_with(",") or acc.ends_with("(") or w.starts_with(",") or w.starts_with(")") "${acc}${w}"
+				if (acc == "" or acc.ends_with(",") or acc.ends_with("(") or w.starts_with(",") or w.starts_with(")")) "${acc}${w}"
 				else "${acc} ${w}",
 		)
 
@@ -69,7 +69,7 @@ AnimSpec :: [].{
 			s.to_utf8().fold(
 				[],
 				|acc, b|
-					if b >= 128 or keep(b) acc.append(b)
+					if (b >= 128 or keep(b)) acc.append(b)
 					else acc.concat(['%', hex(b // 16), hex(b % 16)]),
 			),
 		)
@@ -78,7 +78,7 @@ AnimSpec :: [].{
 	keep = |b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or "-_.,()#/:;!{}*+".to_utf8().contains(b)
 
 	hex : U8 -> U8
-	hex = |d| if d < 10 '0' + d else 'A' + d - 10
+	hex = |d| if (d < 10) '0' + d else 'A' + d - 10
 
 	## The inverse of `encode` (for tests; the hosts decode).
 	decode : Str -> Str
@@ -100,20 +100,20 @@ AnimSpec :: [].{
 	}
 
 	unhex : U8 -> U8
-	unhex = |c| if c >= 'a' c - 'a' + 10 else if c >= 'A' c - 'A' + 10 else c - '0'
+	unhex = |c| if (c >= 'a') c - 'a' + 10 else if (c >= 'A') c - 'A' + 10 else c - '0'
 
 	## The spec with the token `always` (plays under reduced motion too), once. It comes before
 	## `global`, which stays the last token (the engine reads `global` there).
 	always : Str -> Str
 	always = |spec|
-		if spec.contains(" always") spec
-		else if spec.ends_with(" global") "${spec.drop_suffix(" global")} always global"
+		if (spec.contains(" always")) spec
+		else if (spec.ends_with(" global")) "${spec.drop_suffix(" global")} always global"
 		else "${spec} always"
 
 	## The spec with the token `global` (also plays when a parent block mounts or goes), once,
 	## as the last token.
 	global : Str -> Str
-	global = |spec| if spec.ends_with(" global") spec else "${spec} global"
+	global = |spec| if (spec.ends_with(" global")) spec else "${spec} global"
 }
 
 # The encoding: special characters, the round trip, bytes over 127.

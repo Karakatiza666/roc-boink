@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../../platforms/dvui/main.roc",
 	core: "../../../packages/core/main.roc",
 	dvui: "../../../packages/dvui/main.roc",
+	pf: platform "../../../platforms/dvui/main.roc",
 }
 
 import core.App

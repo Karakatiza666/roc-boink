@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -71,23 +71,74 @@ echo! = |io| {
 	conn = opened.conn
 	step!(io, "open")
 	r1 = send_receive!(conn, Text("hi"))
-	step!(io, match r1 { Ok((_, Text(t))) => "text ${t}", Ok((_, Binary(_))) => "binary?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r1 {
+			Ok((_, Text(t))) => "text ${t}"
+			Ok((_, Binary(_))) => "binary?"
+			Err(e) => show_err(e)
+		},
+	)
 	r2 = send_receive!(conn, Binary([1, 2, 3]))
-	step!(io, match r2 { Ok((_, Binary(b))) => "binary ${Str.inspect(b)}", Ok((_, Text(_))) => "text?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r2 {
+			Ok((_, Binary(b))) => "binary ${Str.inspect(b)}"
+			Ok((_, Text(_))) => "text?"
+			Err(e) => show_err(e)
+		},
+	)
 	r3 = conn.buffered_amount!()
-	step!(io, match r3 { Ok(n) => "buffered ${n.to_str()}", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r3 {
+			Ok(n) => "buffered ${n.to_str()}"
+			Err(e) => show_err(e)
+		},
+	)
 	r4 = conn.receive_within!(100)
-	step!(io, match r4 { Ok((_, TimedOut)) => "timed out", Ok((_, Message(_))) => "message?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r4 {
+			Ok((_, TimedOut)) => "timed out"
+			Ok((_, Message(_))) => "message?"
+			Err(e) => show_err(e)
+		},
+	)
 	r5 = conn.ping!([1])
-	step!(io, match r5 { Ok(_) => "pinged", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r5 {
+			Ok(_) => "pinged"
+			Err(e) => show_err(e)
+		},
+	)
 	r6 = conn.close!(1001, "")
-	step!(io, match r6 { Ok(_) => "closed 1001?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r6 {
+			Ok(_) => "closed 1001?"
+			Err(e) => show_err(e)
+		},
+	)
 	# The server closes: the next receive gives the closure.
 	_ = conn.send!(Text("close 4001 bye"))
 	r7 = conn.receive!()
-	step!(io, match r7 { Ok(_) => "message?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r7 {
+			Ok(_) => "message?"
+			Err(e) => show_err(e)
+		},
+	)
 	r8 = conn.send!(Text("after"))
-	step!(io, match r8 { Ok(_) => "sent?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r8 {
+			Ok(_) => "sent?"
+			Err(e) => show_err(e)
+		},
+	)
 	# A message over the limit fails the connection (1009, by us).
 	small = WebSocket.connect!(io, { url: "/ws/echo?who=small", max_message: 10 })
 	r9 =
@@ -95,14 +146,33 @@ echo! = |io| {
 			Ok(o) => send_receive!(o.conn, Text("big 100"))
 			Err(e) => Err(e)
 		}
-	step!(io, match r9 { Ok(_) => "message?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r9 {
+			Ok(_) => "message?"
+			Err(e) => show_err(e)
+		},
+	)
 	# No such route: the connect fails.
 	r10 = WebSocket.connect!(io, { url: "/ws/nope" })
-	step!(io, match r10 { Ok(_) => "opened?", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r10 {
+			Ok(_) => "opened?"
+			Err(e) => show_err(e)
+		},
+	)
 	# A narrowed `Io` without `net` cannot connect.
 	no_net = io.restrict({ net: Bool.False, stdio: Bool.True, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False })
 	r11 = WebSocket.connect!(no_net, { url: "/ws/echo?who=denied" })
-	step!(io, match r11 { Ok(_) => "opened?", Err(Refused(_)) => "denied", Err(e) => show_err(e) })
+	step!(
+		io,
+		match r11 {
+			Ok(_) => "opened?"
+			Err(Refused(_)) => "denied"
+			Err(e) => show_err(e)
+		},
+	)
 	step!(io, "done")
 	Ok({})
 }
@@ -165,8 +235,8 @@ scoped! = |io| {
 						_ => "?"
 					}
 				}
-				Err(e) => show_err(e),
-		},
+				Err(e) => show_err(e)
+			},
 	)
 	io.write!(|m| { ..m, scoped: got })
 	Ok({})
@@ -189,7 +259,18 @@ view =
 			el("p", [attr("id", "panel-status")], [text_of(|m| m.panel)]),
 			button("send", "Send", on_click_with(send_ping!)),
 			el("p", [attr("id", "echoes")], [text_of(|m| Str.join_with(m.echoes, ","))]),
-			el("p", [attr("id", "link")], [text_of(|m| match m.link { Online(_) => "online", Offline => "offline" })]),
+			el(
+				"p",
+				[attr("id", "link")],
+				[
+					text_of(
+						|m| match m.link {
+							Online(_) => "online"
+							Offline => "offline"
+						},
+					),
+				],
+			),
 			button("scoped", "Scoped", on_click_run(|m| m, scoped!)),
 			el("p", [attr("id", "scoped-out")], [text_of(|m| m.scoped)]),
 		],

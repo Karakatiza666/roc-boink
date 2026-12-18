@@ -67,12 +67,12 @@ view =
 			button("prepend", on_edit(rows, "click", adding(1, |m, xs| Prepend(m, xs))).writes("=rows next")),
 			button("insert", on_edit(rows, "click", adding(2, |m, xs| Insert(m, 1, xs))).writes("=rows next")),
 			button("remove", on_edit(rows, "click", plain(|m| Remove(m, [2, 0]))).writes("=rows")),
-			button("swap", on_edit(rows, "click", |_, m| if m.rows.is_empty() Keep(m) else Swap(m, 0, m.rows.len() - 1)).writes("=rows")),
+			button("swap", on_edit(rows, "click", |_, m| if (m.rows.is_empty()) Keep(m) else Swap(m, 0, m.rows.len() - 1)).writes("=rows")),
 			button("move", on_edit(rows, "click", plain(|m| Move(m, 0, 2))).writes("=rows")),
 			button("update", on_edit(rows, "click", plain(|m| Update(m, [1, 2], |r| { ..r, label: "${r.label}!" }))).writes("=rows")),
 			button("clear", on_edit(rows, "click", plain(|m| Clear(m))).writes("=rows")),
 			# A report under an `if` that does not run: the click count changes, the rows do not.
-			button("noop", on_edit(rows, "click", |_, m| if m.clicks > 1000 Clear(m) else Keep({ ..m, clicks: m.clicks + 1 })).writes("=rows clicks")),
+			button("noop", on_edit(rows, "click", |_, m| if (m.clicks > 1000) Clear(m) else Keep({ ..m, clicks: m.clicks + 1 })).writes("=rows clicks")),
 			# An index past the end: the rows refresh in full (one row appended).
 			button("past", on_edit(rows, "click", adding(1, |m, xs| Insert(m, 99, xs))).writes("=rows next")),
 			# Two reports, the second does not fit: the first is applied, then a full refresh.

@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -121,7 +121,7 @@ pick : View(Html.Sel(Group))
 pick =
 	el(
 		"li",
-		[class_of(|w| if w.selected() "on" else "")],
+		[class_of(|w| if (w.selected()) "on" else "")],
 		[
 			el("button", [class("inc"), on_click(|w| w.map(|g| { ..g, xs: bump(g.xs) }))], [text("+")]),
 			el(

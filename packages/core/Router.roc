@@ -158,10 +158,15 @@ Router := [Router].{
 	## sends it from `Build.roc`'s `Web`); a host that keeps no URLs ignores it.
 	start! : Ctx(s), { base : Str, transitions : Bool, urls : [Path, Hash] } => {}
 	start! = |ctx, { base, transitions, urls }|
-		Router.send!(ctx, "start\n${base}\n${if (transitions) "true" else "false"}\n${match urls {
-				Path => "Path"
-				Hash => "Hash"
-			}}")
+		Router.send!(
+			ctx,
+			"start\n${base}\n${if (transitions) "true" else "false"}\n${
+				match urls {
+					Path => "Path"
+					Hash => "Hash"
+				}
+			}",
+		)
 
 	## A new history entry. `href` of another origin is a full load.
 	push! : Ctx(s), Str => {}

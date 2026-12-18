@@ -233,10 +233,12 @@ Emit := [].{
 			ExpectRequest({ url, method, headers, body, count }) =>
 				[":url", q(url), ":method", q(method)]
 					.concat(headers.join_map(|h| [":header", q(h.name), q(h.value)]))
-					.concat(match body {
-						Any => []
-						Is(b) => [":body", q(b)]
-					})
+					.concat(
+						match body {
+							Any => []
+							Is(b) => [":body", q(b)]
+						},
+					)
 					.concat(if (count == 1) [] else [":count", count.to_str()])
 			StubHttpReject({ label, kind, detail }) => [q(label), if (kind == Network) "network" else "timeout", q(detail)]
 			RunEffect(k) | ExpectPendingEffects(k) | TickInterval(k) | ExpectCalls(k) | ExpectWrites(k) | ExpectBlocks(k) | ExpectSubs(k) | ExpectLeaving(k) | Advance(k) | Wait(k) => [k.to_str()]

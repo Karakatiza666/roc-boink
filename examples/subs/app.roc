@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -55,7 +55,7 @@ view =
 		[],
 		[
 			button("toggle", |m| { ..m, on: !m.on }),
-			button("mode", |m| { ..m, mode: if m.mode == "a" "b" else "a" }),
+			button("mode", |m| { ..m, mode: if (m.mode == "a") "b" else "a" }),
 			button("reverse", |m| { ..m, items: m.items.rev() }),
 			el("ul", [], [each(items_lens, |i| i.id, item_view)]),
 			show(|m| m.on, el("p", [attr("id", "shown")], [text("shown"), every(50, |_, m| { ..m, shown: m.shown + 1 })])),

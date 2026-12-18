@@ -49,7 +49,7 @@ view =
 					[],
 					[
 						el("button", [attr("id", "go"), on_click_with(go!)], [text("go")]),
-						switch(|m| if m.x.on "on" else "off", branch),
+						switch(|m| if (m.x.on) "on" else "off", branch),
 					],
 				),
 			),

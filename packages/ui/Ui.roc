@@ -268,7 +268,7 @@ Ui :: [].{
 						"focus",
 						|v, m, ctx| {
 							if v != "false" {
-								if to_last ctx.focus_last!(focusables(id)) else ctx.focus!(focusables(id))
+								if (to_last) ctx.focus_last!(focusables(id)) else ctx.focus!(focusables(id))
 							}
 							m
 						},
@@ -377,7 +377,7 @@ Ui :: [].{
 						Html.attr_of("aria-valuenow", |m| lens.read(m).value.to_str()),
 						Html.style_of("--ui-p", |m| "${percent(lens.read(m).value - r.min, r.max - r.min)}%"),
 						Html.on_key(|e, m| lens.modify(m, |s| { ..s, value: range_key(r, e.key, s.value) })),
-					].concat(drag_on(lens, |e, s| { ..s, value: at(e), drag: Bool.True }, |e, s| if s.drag { ..s, value: at(e) } else s, |s| { ..s, drag: Bool.False })),
+					].concat(drag_on(lens, |e, s| { ..s, value: at(e), drag: Bool.True }, |e, s| if (s.drag) { ..s, value: at(e) } else s, |s| { ..s, drag: Bool.False })),
 					[],
 				),
 			],
@@ -434,7 +434,7 @@ Ui :: [].{
 						Html.style_of("--ui-x", |m| "${st(m).s.to_str()}%"),
 						Html.style_of("--ui-y", |m| "${(100 - st(m).v).to_str()}%"),
 						Html.on_key(|e, m| lens.modify(m, |c| area_key(c, e.key))),
-					].concat(drag_on(lens, |e, c| set_sv({ ..c, drag: Bool.True }, e), |e, c| if c.drag set_sv(c, e) else c, stop)),
+					].concat(drag_on(lens, |e, c| set_sv({ ..c, drag: Bool.True }, e), |e, c| if (c.drag) set_sv(c, e) else c, stop)),
 					[],
 				),
 				el(
@@ -450,7 +450,7 @@ Ui :: [].{
 						Html.attr_of("aria-valuenow", |m| st(m).h.to_str()),
 						Html.style_of("--ui-p", |m| "${percent(st(m).h, 359)}%"),
 						Html.on_key(|e, m| lens.modify(m, |c| with_text({ ..c, h: clamp(step_key(e.key, c.h, 1, 10, 0, 359), 0, 359) }))),
-					].concat(drag_on(lens, |e, c| set_h({ ..c, drag: Bool.True }, e), |e, c| if c.drag set_h(c, e) else c, stop)),
+					].concat(drag_on(lens, |e, c| set_h({ ..c, drag: Bool.True }, e), |e, c| if (c.drag) set_h(c, e) else c, stop)),
 					[],
 				),
 				el(
@@ -574,7 +574,7 @@ Ui :: [].{
 			t = st(m)
 			desc = t.sort == i + 1 and !t.desc
 			m2 = match cols.get(i) {
-				Ok(c) => rows.modify(m, |xs| if desc xs.sort_with(c.order).rev() else xs.sort_with(c.order))
+				Ok(c) => rows.modify(m, |xs| if (desc) xs.sort_with(c.order).rev() else xs.sort_with(c.order))
 				Err(_) => m
 			}
 			lens.modify(m2, |s| { ..s, sort: i + 1, desc })
@@ -603,7 +603,7 @@ Ui :: [].{
 						[attr("type", "button"), attr("id", "${id}-sort-${i.to_str()}"), class("ui-th-button"), Html.on_click(|m| sort_by(m, i))],
 						[
 							text(c.title),
-							el("span", [Html.class_of(|m| if st(m).sort != i + 1 "ui-sort" else if st(m).desc "ui-sort ui-desc" else "ui-sort ui-asc"), attr("aria-hidden", "true")], []),
+							el("span", [Html.class_of(|m| if (st(m).sort != i + 1) "ui-sort" else if (st(m).desc) "ui-sort ui-desc" else "ui-sort ui-asc"), attr("aria-hidden", "true")], []),
 						],
 					),
 					el(
@@ -665,15 +665,15 @@ Ui :: [].{
 # ---------------------------------------------------------------- shared
 
 bool_str : Bool -> Str
-bool_str = |b| if b "true" else "false"
+bool_str = |b| if (b) "true" else "false"
 
 # The ids of the focusable elements of dialog `id`, in document order, as one selector.
 # `:disabled`, not `[disabled]`: a control in a disabled fieldset is disabled too.
 focusables : Str -> Str
 focusables = |id|
 	["button:not(:disabled)", "input:not(:disabled)", "textarea:not(:disabled)", "[tabindex=\"0\"]:not(.ui-focus-guard)", "a[href]"]
-	.map(|q| "#${id} ${q}")
-	|> Str.join_with(", ")
+		.map(|q| "#${id} ${q}")
+		|> Str.join_with(", ")
 
 dialog_close! : Lens(s, Ui.Dialog), s, Ctx(s) => s
 dialog_close! = |lens, m, ctx| {
@@ -711,11 +711,11 @@ whole : F64 -> I64
 whole = |v| v.round_to_i64_try() ?? 0
 
 clamp : I64, I64, I64 -> I64
-clamp = |x, lo, hi| if x < lo lo else if x > hi hi else x
+clamp = |x, lo, hi| if (x < lo) lo else if (x > hi) hi else x
 
 # `x` of `w` px as 0 to `top`, rounded and clamped.
 frac : I64, I64, I64 -> I64
-frac = |x, w, top| if w <= 0 0 else clamp((clamp(x, 0, w) * top + w // 2) // w, 0, top)
+frac = |x, w, top| if (w <= 0) 0 else clamp((clamp(x, 0, w) * top + w // 2) // w, 0, top)
 
 # `x` of `total` as a percentage with one decimal ("40.5").
 percent : I64, I64 -> Str
@@ -942,7 +942,7 @@ tree_rows = |items, open| {
 			}
 			expanded = kids and open.contains(it.id)
 			row = { id: it.id, label: it.label, depth: it.depth, kids, expanded, parent }
-			{ out: if shown acc.out.append(row) else acc.out, path: path.append({ depth: it.depth, id: it.id, expanded }) }
+			{ out: if (shown) acc.out.append(row) else acc.out, path: path.append({ depth: it.depth, id: it.id, expanded }) }
 		},
 	).out
 }
@@ -959,7 +959,7 @@ tree_key = |lens, items, k, m| {
 			Ok(r) => lens.modify(m, |t| { ..t, active: r.id })
 			Err(_) => m
 		}
-	open_set = |id, on| lens.modify(m, |t| { ..t, open: if on t.open.append(id) else t.open.keep_if(|o| o != id) })
+	open_set = |id, on| lens.modify(m, |t| { ..t, open: if (on) t.open.append(id) else t.open.keep_if(|o| o != id) })
 	match (k, found) {
 		("ArrowDown", Err(_)) | ("ArrowUp", Err(_)) | ("Home", _) => go(0)
 		("ArrowDown", Ok(_)) => go(U64.min(idx + 1, last))
@@ -990,7 +990,7 @@ tree_row = |id|
 			Html.attr_of("id", |p| "${id}-node-${p.local.id}"),
 			attr("role", "treeitem"),
 			Html.attr_of("aria-level", |p| (p.local.depth + 1).to_str()),
-			Html.attr_of("aria-expanded", |p| if p.local.kids bool_str(p.local.expanded) else ""),
+			Html.attr_of("aria-expanded", |p| if (p.local.kids) bool_str(p.local.expanded) else ""),
 			Html.attr_of("aria-selected", |p| bool_str(p.local.id == p.shared.selected)),
 			Html.class_of(
 				|p| {
@@ -1006,14 +1006,14 @@ tree_row = |id|
 			el(
 				"span",
 				[
-					Html.class_of(|p| if !p.local.kids "ui-tree-twisty" else if p.local.expanded "ui-tree-twisty ui-open" else "ui-tree-twisty ui-closed"),
+					Html.class_of(|p| if (!p.local.kids) "ui-tree-twisty" else if (p.local.expanded) "ui-tree-twisty ui-open" else "ui-tree-twisty ui-closed"),
 					attr("aria-hidden", "true"),
 					Html.on_click(
 						|p| {
 							id2 = p.local.id
 							t = p.shared
 							if p.local.kids {
-								{ ..p, shared: { ..t, open: if p.local.expanded t.open.keep_if(|o| o != id2) else t.open.append(id2) } }
+								{ ..p, shared: { ..t, open: if (p.local.expanded) t.open.keep_if(|o| o != id2) else t.open.append(id2) } }
 							} else {
 								p
 							}
@@ -1040,7 +1040,7 @@ expect {
 	items = [{ id: "a", label: "a", depth: 0 }, { id: "b", label: "b", depth: 1 }, { id: "c", label: "c", depth: 2 }, { id: "d", label: "d", depth: 0 }]
 	ids = |open| tree_rows(items, open).map(|r| r.id)
 	ids([]) == ["a", "d"] and ids(["a"]) == ["a", "b", "d"] and ids(["a", "b"]) == ["a", "b", "c", "d"] and ids(["b"]) == ["a", "d"]
-	and tree_rows(items, ["a"]).map(|r| r.parent) == ["", "a", ""]
+		and tree_rows(items, ["a"]).map(|r| r.parent) == ["", "a", ""]
 }
 
 # Select: the keyboard of the combobox, through a TestHost (the render law holds after each step).
@@ -1057,8 +1057,8 @@ expect {
 	h3 = key(h2, "Enter")
 	h4 = key(key(key(h3, "ArrowUp"), "a"), "Escape")
 	h1.model().s.open and h1.model().s.active == "b" and h2.model().s.active == "c" and h3.model().s == { value: "c", open: Bool.False, active: "c" }
-	and h4.model().s.value == "c" and !h4.model().s.open
-	and [h0, h1, h2, h3, h4].all(|h| h.lawful())
+		and h4.model().s.value == "c" and !h4.model().s.open
+		and [h0, h1, h2, h3, h4].all(|h| h.lawful())
 }
 
 # Toasts (step A10): a new toast comes after the others; its close button removes it, and
@@ -1070,9 +1070,9 @@ expect {
 	h0 = TestHost.start(Ui.toasts("n", lens), { t: Ui.toast(Ui.toast(Ui.toasts_state, "a"), "b") })
 	h1 = TestHost.fire_on(h0, "#n-0 .ui-toast-close", 0, "click", "")
 	h0.count(".ui-toast") == 2 and h1.count(".ui-toast") == 1 and h1.model().t.items == [{ id: 1, text: "b" }]
-	and Ui.toast_drop(h0.model().t).items == [{ id: 1, text: "b" }] and h0.model().t.next == 2
-	and h0.html().split_on("data-boink-t=\"css\"").len() == 3
-	and h0.lawful() and h1.lawful()
+		and Ui.toast_drop(h0.model().t).items == [{ id: 1, text: "b" }] and h0.model().t.next == 2
+		and h0.html().split_on("data-boink-t=\"css\"").len() == 3
+		and h0.lawful() and h1.lawful()
 }
 
 # The popups and the dialog (step A10): the select's list, the menu's list, the dialog and its

@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -23,7 +23,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { file: NoFile, hash: "", upload: "", text_hash: "", saved: "" }
 
 hex_or : List(U8), Str -> Str
-hex_or = |h, failed| if h.is_empty() failed else Ctx.to_hex(h)
+hex_or = |h, failed| if (h.is_empty()) failed else Ctx.to_hex(h)
 
 saved_text : Try([Saved(Str), Dismissed], Ctx.FileErr) -> Str
 saved_text = |r|

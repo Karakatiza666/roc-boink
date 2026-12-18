@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -46,7 +46,7 @@ item_view : View(Item)
 item_view =
 	el(
 		"li",
-		[class_of(|i| if i.n > 0 "pos" else "zero")],
+		[class_of(|i| if (i.n > 0) "pos" else "zero")],
 		[
 			text_of(|i| "${i.id}:${i.n.to_str()}"),
 			el("button", [class("inc"), on_click(|i| { ..i, n: i.n + 1 })], [text("+")]),
@@ -100,8 +100,8 @@ view =
 			button("add", |m| { ..m, items: m.items.append(new_item(m.next)), next: m.next + 1 }),
 			button("drop", |m| { ..m, items: m.items.drop_first(1) }),
 			button("toggle", |m| { ..m, on: !m.on }),
-			button("mode", |m| { ..m, mode: if m.mode == "a" "b" else if m.mode == "b" "c" else "a" }),
-			button("paint", |m| { ..m, color: if m.color == "red" "blue" else "red" }),
+			button("mode", |m| { ..m, mode: if (m.mode == "a") "b" else if (m.mode == "b") "c" else "a" }),
+			button("paint", |m| { ..m, color: if (m.color == "red") "blue" else "red" }),
 			el("ul", [], [scope("items", each(items_lens, |i| i.id, item_view))]),
 			show(|m| m.on, el("p", [attr("id", "shown")], [text_of(|m| "count ${m.items.len().to_str()}")])),
 			switch(|m| m.mode, branch),

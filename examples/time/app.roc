@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -38,7 +38,7 @@ view =
 				[attr("id", "remember"), on_click(|m| { ..m, moments: m.moments.append({ id: m.moments.len().to_str(), level: m.level, at: m.now }) })],
 				[text("Remember this moment")],
 			),
-			el("button", [attr("id", "pause"), on_click(|m| { ..m, paused: !m.paused })], [text_of(|m| if m.paused "Get excited!" else "Calm down")]),
+			el("button", [attr("id", "pause"), on_click(|m| { ..m, paused: !m.paused })], [text_of(|m| if (m.paused) "Get excited!" else "Calm down")]),
 			el("div", [attr("id", "moments")], [each(moments_lens, |x| x.id, el("p", [], [text_of(|x| "Level ${x.level.to_str()}, reached at ${x.at.to_str()}")]))]),
 			show(|m| !m.paused, every(1000, |t, m| { ..m, level: m.level + 1, now: t })),
 		],

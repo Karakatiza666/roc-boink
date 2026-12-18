@@ -159,16 +159,14 @@ Dom :: { elems : List(Dom.Elem), at : Dict(U64, Dom.Elem), subs : List(Dom.Sub) 
 		} else if !label.is_empty() {
 			label
 		} else {
-			first_of(
-				[
-					|_| if (is_labelable(e)) labels_of(d, e) else "",
-					|_| if (e.tag == "input" and ["button", "submit", "reset"].contains(Dom.input_type(e))) Dom.attr(e, "value") ?? default_button(Dom.input_type(e)) else "",
-					|_| if (e.tag == "img" or (e.tag == "input" and Dom.input_type(e) == "image")) Dom.attr(e, "alt") ?? "" else "",
-					|_| if (from_content(Dom.role_of(d, e))) content_name(d, e) else "",
-					|_| Dom.attr(e, "title") ?? "",
-					|_| if (is_labelable(e)) Dom.attr(e, "placeholder") ?? "" else "",
-				],
-			)
+			first_of([
+				|_| if (is_labelable(e)) labels_of(d, e) else "",
+				|_| if (e.tag == "input" and ["button", "submit", "reset"].contains(Dom.input_type(e))) Dom.attr(e, "value") ?? default_button(Dom.input_type(e)) else "",
+				|_| if (e.tag == "img" or (e.tag == "input" and Dom.input_type(e) == "image")) Dom.attr(e, "alt") ?? "" else "",
+				|_| if (from_content(Dom.role_of(d, e))) content_name(d, e) else "",
+				|_| Dom.attr(e, "title") ?? "",
+				|_| if (is_labelable(e)) Dom.attr(e, "placeholder") ?? "" else "",
+			])
 		}
 	}
 
@@ -400,7 +398,7 @@ content_of = |d, nodes|
 								_ => if (x.tag == "img") "${acc} ${Dom.attr(x, "alt") ?? ""} " else Str.concat(acc, content_of(d, c.children))
 							}
 						Err(_) => acc
-					},
+					}
 			},
 	)
 

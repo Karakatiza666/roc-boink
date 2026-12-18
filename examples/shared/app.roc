@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -134,16 +134,16 @@ bump! = |io| {
 buy : Html.Shared(Product, Shared) -> Html.Shared(Product, Shared)
 buy = |p| {
 	n = p.local.qty
-	if n == 0 p else Cart.add(n, p.local.cents, { ..p, local: { ..p.local, qty: 0 } })
+	if (n == 0) p else Cart.add(n, p.local.cents, { ..p, local: { ..p.local, qty: 0 } })
 }
 
 # Members pay 10 % less. A euro is 90 cents here.
 price : U64, Str, Bool -> Str
 price = |cents, cur, member| {
-	c1 = if member cents * 9 // 10 else cents
-	c2 = if cur == "EUR" c1 * 9 // 10 else c1
+	c1 = if (member) cents * 9 // 10 else cents
+	c2 = if (cur == "EUR") c1 * 9 // 10 else c1
 	cs = c2 % 100
-	"${if cur == "EUR" "€" else "$"}${(c2 // 100).to_str()}.${if cs < 10 "0" else ""}${cs.to_str()}"
+	"${if (cur == "EUR") "€" else "$"}${(c2 // 100).to_str()}.${if (cs < 10) "0" else ""}${cs.to_str()}"
 }
 
 profile_card : View(Html.Shared({ note : Str }, Shared))

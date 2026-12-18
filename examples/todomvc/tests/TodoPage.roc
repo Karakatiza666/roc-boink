@@ -115,7 +115,7 @@ TodoPage :: [].{
 		match found {
 			Ok(l) => {
 				(ln, lb) = numbers(l.drop_prefix("${key} "))
-				if n > ln or b > lb Err(AllocsOverLimit(line, "limit ${ln.to_str()} ${lb.to_str()}")) else Ok({})
+				if (n > ln or b > lb) Err(AllocsOverLimit(line, "limit ${ln.to_str()} ${lb.to_str()}")) else Ok({})
 			}
 			Err(_) => Err(AllocLimitMissing(line))
 		}

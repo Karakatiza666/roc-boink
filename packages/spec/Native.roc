@@ -1587,12 +1587,12 @@ run_effect = |st, n|
 request_matches : { url : Str, method : Str, headers : List({ name : Str, value : Str }), body : [Any, Is(Str)], count : U64 }, SentReq -> Bool
 request_matches = |want, r|
 	r.url == want.url
-	and r.method == want.method
-	and want.headers.all(|h| r.headers.any(|g| g.name.with_ascii_lowercased() == h.name.with_ascii_lowercased() and g.value == h.value))
-	and match want.body {
-		Any => Bool.True
-		Is(b) => r.body == b
-	}
+		and r.method == want.method
+		and want.headers.all(|h| r.headers.any(|g| g.name.with_ascii_lowercased() == h.name.with_ascii_lowercased() and g.value == h.value))
+		and match want.body {
+			Any => Bool.True
+			Is(b) => r.body == b
+		}
 
 # Run `f` (one step) until it ends: each handler with a Ctx it reaches runs once
 # with a recording Ctx, and the step runs again from `st` with that handler's

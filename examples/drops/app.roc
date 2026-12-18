@@ -51,7 +51,7 @@ row =
 		[],
 		[
 			el("i", [], [text_of(|r| r.id.to_str())]),
-			el("button", [class("lock"), on_click(|r| { ..r, locked: !r.locked })], [text_of(|r| if r.locked "locked" else "open")]),
+			el("button", [class("lock"), on_click(|r| { ..r, locked: !r.locked })], [text_of(|r| if (r.locked) "locked" else "open")]),
 			el("button", [class("del"), remove_if("click", |_, r| !r.locked)], [text("x")]),
 			el("span", [], [each(tags, |t| t, el("b", [class("tag"), remove_if("click", |_, t| t != "keep")], [text_of(|t| t)]))]),
 		],

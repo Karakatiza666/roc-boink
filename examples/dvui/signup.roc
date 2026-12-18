@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
+	pf: platform "../../platforms/dvui/main.roc",
 }
 
 import core.App
@@ -87,13 +87,13 @@ primary : Style.Status -> Style
 primary = |st|
 	Style.new
 		.radius(6)
-		.fg(if st.disabled Token(TextMuted) else Token(PrimaryText))
+		.fg(if (st.disabled) Token(TextMuted) else Token(PrimaryText))
 		.bg(
-			if st.disabled
+			if (st.disabled)
 				Token(Control)
-			else if st.pressed
+			else if (st.pressed)
 				Token(PrimaryStrong)
-			else if st.hovered
+			else if (st.hovered)
 				Token(PrimaryWeak)
 			else
 				Token(Primary),

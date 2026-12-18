@@ -201,7 +201,7 @@ type_repr_to_rust = |type_table, duplicate_names, preferred_names, type_id, type
 					} else {
 						"RocListWith<${type_id_to_rust(type_table, duplicate_names, preferred_names, elem_id)}, false>"
 					}
-				}
+			}
 		RocRecord(rec) =>
 			if rec.name == "" {
 				"*mut c_void"
@@ -231,7 +231,7 @@ resolve_tag_union_type_rust = |type_table, duplicate_names, preferred_names, typ
 			} else {
 				"*mut c_void"
 			}
-		}
+	}
 
 ## Determine whether a type is refcounted (heap-allocated).
 ## Refcounted types need 2*ptr_width header space in list allocations.
@@ -1038,7 +1038,7 @@ generate_platform_type_aliases_rust = |hosted_functions, provides_list, type_tab
 					RocTagUnion(_) => add_tag_union_aliases_rust($state, plan.alias, target, type_table.layout(plan.type_id))
 					_ => add_type_alias_rust($state, plan.alias, target)
 				}
-			}
+		}
 	}
 
 	if $state.content == "" {
@@ -3062,7 +3062,7 @@ release_policy_for_type_id_rust = |type_table, duplicate_names, preferred_names,
 					} else {
 						"${tag_union_struct_name(type_table, preferred_names, duplicate_names, type_id, tu)}Release"
 					}
-				}
+			}
 		RocErasedCallable(_) => "RocErasedCallableRelease"
 		_ => ""
 	}
@@ -3101,7 +3101,7 @@ type_ident_rust = |type_table, duplicate_names, preferred_names, type_id|
 					} else {
 						"type${U64.to_str(type_id)}"
 					}
-				}
+			}
 		RocErasedCallable(_) => "erased_callable"
 		_ => "type${U64.to_str(type_id)}"
 	}
@@ -3174,7 +3174,7 @@ decref_stmt_for_repr_rust = |type_table, duplicate_names, preferred_names, type_
 					} else {
 						""
 					}
-				}
+			}
 		RocErasedCallable(_) => "    unsafe { decref_erased_callable(${expr}, roc_host); }\n"
 		_ => ""
 	}
@@ -3216,7 +3216,7 @@ incref_stmt_for_repr_rust = |type_table, duplicate_names, preferred_names, type_
 					} else {
 						""
 					}
-				}
+			}
 		RocErasedCallable(_) => "    unsafe { incref_erased_callable(${expr}, amount); }\n"
 		_ => ""
 	}

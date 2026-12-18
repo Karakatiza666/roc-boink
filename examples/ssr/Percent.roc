@@ -2,6 +2,7 @@
 ## and the browser decode with these same pure functions, so both build the same model.
 ## `encode` is the other way, for a value the page puts in a URL (the greet task).
 Percent :: [].{
+
 	## `%XX` (two hex digits, either case) becomes that byte; a `%` not followed by two
 	## hex digits stays as it is. Bytes that are not UTF-8 after decoding become U+FFFD.
 	decode : Str -> Str
@@ -73,7 +74,7 @@ unreserved : U8 -> Bool
 unreserved = |b| (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 46 or b == 95 or b == 126
 
 digit : U8 -> U8
-digit = |v| if v < 10 v + 48 else v + 55
+digit = |v| if (v < 10) v + 48 else v + 55
 
 hex : U8 -> Try(U8, [NotHex])
 hex = |c|

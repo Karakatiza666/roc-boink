@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -91,7 +91,7 @@ derive = |old|
 					ops: [
 						{ ..op(16, 1, "", ""), branch: derive(Ok(v)) },
 						{ ..op(3, 0, "", ""), text: Box.box(|_| "half ${v.to_str()}") },
-						{ ..op(3, 0, "", ""), text: Box.box(|_| if v > 1 "y" else "") },
+						{ ..op(3, 0, "", ""), text: Box.box(|_| if (v > 1) "y" else "") },
 					],
 					gates: [],
 				}

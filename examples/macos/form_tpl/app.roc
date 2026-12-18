@@ -1,8 +1,8 @@
 app [Model, main] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
-	valid: "../../../packages/valid/main.roc",
 	pf: platform "../../../platforms/macos/main.roc",
+	valid: "../../../packages/valid/main.roc",
 }
 
 import core.App

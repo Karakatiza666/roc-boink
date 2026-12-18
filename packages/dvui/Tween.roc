@@ -65,7 +65,7 @@ Tween :: { spec : Str }.{
 	between : Between -> Tween
 	between = |o| {
 		open = frame_wire(o.open)
-		body = [(0, frame_wire(o.closed))].concat(if open == "" [] else [(1, open)])
+		body = [(0, frame_wire(o.closed))].concat(if (open == "") [] else [(1, open)])
 		{ spec: wire(o.duration, o.delay, o.easing, body) }
 	}
 

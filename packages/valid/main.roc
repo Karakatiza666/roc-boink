@@ -6,6 +6,8 @@
 ## the types that `<input type="date">` and `type="time"` give. The package depends on
 ## nothing, not even on core, so a Roc server shares a schema with the client. Release name
 ## `roc-boink-valid`; apps import it as `valid`.
-package [Checked, Date, Num, Schema, Text, Time, Value] {
-	roc: "nightly-2026-12-16-0107675",
-}
+package
+	[Checked, Date, Num, Schema, Text, Time, Value]
+	{
+		roc: "nightly-2026-12-16-0107675",
+	}

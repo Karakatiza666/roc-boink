@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -97,7 +97,7 @@ bin! = |_k, io| {
 		}
 	durable =
 		match io.durable_storage!() {
-			Ok(d) => if d "durable" else "refused"
+			Ok(d) => if (d) "durable" else "refused"
 			Err(Canceled) => return Err(Canceled)
 			Err(_) => "failed"
 		}

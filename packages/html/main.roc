@@ -3,7 +3,9 @@
 ## engine (docs/ANIMATION_ENGINES.md 2, 3). Apps use the same `core` URL as
 ## this package and the platform.
 ## Release name `roc-boink-html`; apps import it as `html`.
-package [Anim, Html] {
-	core: "../core/main.roc",
-	roc: "nightly-2026-12-16-0107675",
-}
+package
+	[Anim, Html]
+	{
+		core: "../core/main.roc",
+		roc: "nightly-2026-12-16-0107675",
+	}

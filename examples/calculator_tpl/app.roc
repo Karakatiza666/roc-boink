@@ -1,11 +1,11 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
-import html.Html exposing [el, text, text_of, prop_of, attr, on, on_input, on_click_run, focus]
+import html.Html exposing [attr, el, focus, on, on_click_run, on_input, prop_of, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -15,6 +15,7 @@ import core.Http
 # knows its own state. `focus` (liftC) connects it to the Model through a
 # lens, one time, when the view is built.
 Op : [Add, Sub, Mul]
+
 Model : { op : Op, left : I64, right : I64, fetched : Str }
 
 num : View(I64)
@@ -24,7 +25,17 @@ op_select : View(Op)
 op_select =
 	el(
 		"select",
-		[on("change", |s, o| match s { "Add" => Add, "Sub" => Sub, "Mul" => Mul, _ => o })],
+		[
+			on(
+				"change",
+				|s, o| match s {
+					"Add" => Add
+					"Sub" => Sub
+					"Mul" => Mul
+					_ => o
+				},
+			),
+		],
 		[el("option", [attr("value", "Add")], [text("+")]), el("option", [attr("value", "Sub")], [text("-")]), el("option", [attr("value", "Mul")], [text("*")])],
 	)
 

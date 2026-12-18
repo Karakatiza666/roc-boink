@@ -7,6 +7,6 @@
 package
 	[Dom, Emit, Native, React, Scm, Step]
 	{
-		roc: "nightly-2026-12-16-0107675",
 		core: "../core/main.roc",
+		roc: "nightly-2026-12-16-0107675",
 	}

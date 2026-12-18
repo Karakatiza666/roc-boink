@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
+	pf: platform "../../platforms/dvui/main.roc",
 }
 
 import core.App
@@ -72,7 +72,7 @@ page = Style.new.pad(16).gap(8).bg(Token(Surface))
 
 ## A row's look per status: the host shows the hover color (no handler runs).
 row_style : Style.Status -> Style
-row_style = |st| Style.new.gap(8).align(Center).pad_xy(8, 4).radius(4).bg(if st.hovered Token(PrimaryWeak) else Default)
+row_style = |st| Style.new.gap(8).align(Center).pad_xy(8, 4).radius(4).bg(if (st.hovered) Token(PrimaryWeak) else Default)
 
 item : View(Todo)
 item =

@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -64,13 +64,13 @@ pick_lens : Lens(Html.Sel(Group), Str)
 pick_lens = Html.Sel.lens({}).compose(Lens.new(|g| g.pick, |g, f| { ..g, pick: f(g.pick) }))
 
 entry_view : View(Html.Sel(Entry))
-entry_view = el("i", [class_of(|w| if w.selected() "on" else "off"), on_click_select({})], [text_of(|w| w.item().id)])
+entry_view = el("i", [class_of(|w| if (w.selected()) "on" else "off"), on_click_select({})], [text_of(|w| w.item().id)])
 
 group_view : View(Html.Sel(Group))
 group_view =
 	el(
 		"li",
-		[attr("id", "x"), class_of(|w| if w.selected() "on" else "off")],
+		[attr("id", "x"), class_of(|w| if (w.selected()) "on" else "off")],
 		[
 			el("button", [class("pick"), on_click_select({})], [text_of(|w| w.item().id)]),
 			show(|w| w.selected(), el("span", [], [each_sel(entries_lens, |e| e.id, pick_lens, entry_view)])),
@@ -88,7 +88,7 @@ first_byte : Str -> U8
 first_byte = |t| t.to_utf8().first() ?? 0
 
 order : U8, U8 -> [Before, Same, After]
-order = |a, b| if a < b Before else if a > b After else Same
+order = |a, b| if (a < b) Before else if (a > b) After else Same
 
 name_view : View(Name)
 name_view =

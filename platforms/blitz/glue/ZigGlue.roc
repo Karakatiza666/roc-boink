@@ -897,7 +897,7 @@ type_repr_to_zig = |type_table, duplicate_names, preferred_names, type_id, type_
 					} else {
 						"RocListWith(${type_id_to_zig(type_table, duplicate_names, preferred_names, elem_id)}, false)"
 					}
-				}
+			}
 		RocRecord(rec) =>
 			if rec.name == "" {
 				"*anyopaque"
@@ -961,7 +961,7 @@ resolve_tag_union_type = |type_table, duplicate_names, preferred_names, type_id,
 			} else {
 				"*anyopaque"
 			}
-		}
+	}
 
 ## Generate the RocList(T) generic type function (static Zig code)
 generate_roc_list_generic : Str
@@ -1753,7 +1753,7 @@ release_policy_for_type_id = |type_table, duplicate_names, preferred_names, type
 					} else {
 						"${tag_union_struct_name(type_table, preferred_names, duplicate_names, type_id, tu)}Release"
 					}
-				}
+			}
 		RocErasedCallable(_) => "RocErasedCallableRelease"
 		_ => ""
 	}
@@ -1792,7 +1792,7 @@ type_ident_zig = |type_table, duplicate_names, preferred_names, type_id|
 					} else {
 						"Type${U64.to_str(type_id)}"
 					}
-				}
+			}
 		RocErasedCallable(_) => "ErasedCallable"
 		_ => "Type${U64.to_str(type_id)}"
 	}
@@ -1910,7 +1910,7 @@ incref_stmt_for_repr = |type_table, duplicate_names, preferred_names, type_id, t
 					} else {
 						""
 					}
-				}
+			}
 		RocErasedCallable(_) => "    increfErasedCallable(${expr}, amount);\n"
 		_ => ""
 	}
@@ -2330,7 +2330,7 @@ generate_platform_type_aliases_zig = |hosted_functions, provides_list, type_tabl
 					RocTagUnion(_) => add_tag_union_aliases_zig($state, plan.alias, target, type_table.layout(plan.type_id))
 					_ => add_type_alias_zig($state, plan.alias, target)
 				}
-			}
+		}
 	}
 
 	if $state.content == "" {

@@ -28,15 +28,15 @@ Auth :: [].{
 
 	## "ann" or "guest".
 	badge : {} -> View(Auth.In(q, r))
-	badge = |{}| el("span", [attr("class", "badge")], [text_of(|m| if Auth.logged_in(m) Auth.user(m) else "guest")])
+	badge = |{}| el("span", [attr("class", "badge")], [text_of(|m| if (Auth.logged_in(m)) Auth.user(m) else "guest")])
 
 	## Log in as "ann", or log out.
 	toggle : {} -> View(Auth.In(q, r))
 	toggle = |{}|
 		el(
 			"button",
-			[attr("class", "auth-toggle"), on_click(|m| if Auth.logged_in(m) Auth.log_out(m) else Auth.log_in("ann", m))],
-			[text_of(|m| if Auth.logged_in(m) "log out" else "log in")],
+			[attr("class", "auth-toggle"), on_click(|m| if (Auth.logged_in(m)) Auth.log_out(m) else Auth.log_in("ann", m))],
+			[text_of(|m| if (Auth.logged_in(m)) "log out" else "log in")],
 		)
 }
 
@@ -48,4 +48,3 @@ expect {
 expect Html.render(Auth.badge({}), { shared: { auth: { user: "ann" } } }) == "<span class=\"badge\">ann</span>"
 
 expect Html.render(Auth.toggle({}), { shared: { auth: Auth.init } }) == "<button class=\"auth-toggle\">log in</button>"
-

@@ -1,8 +1,8 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
-	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
+	random: "https://github.com/niclas-ahden/roc-prng/releases/download/0.4.0/C3JpBYoPwC9SN5aweoh1Dux2K3iy4vfMTdAsWooE1HF5.tar.zst",
 }
 
 import core.App
@@ -58,7 +58,7 @@ update_10th = |_, model| {
 }
 
 swap : Str, Model -> Html.Edit(Model, Row)
-swap = |_, model| if model.rows.len() > 998 Swap(model, 1, 998) else Keep(model)
+swap = |_, model| if (model.rows.len() > 998) Swap(model, 1, 998) else Keep(model)
 
 clear : Model -> Model
 clear = |model| { ..model, rows: [], selected: "" }
@@ -96,7 +96,6 @@ colours = ["red", "yellow", "blue", "green", "pink", "brown", "purple", "brown",
 
 nouns : List(Str)
 nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "sandwich", "burger", "pizza", "mouse", "keyboard"]
-
 
 view : View(Model)
 view =
@@ -158,7 +157,7 @@ row : View(Html.Sel(Row))
 row =
 	el(
 		"tr",
-		[class_of(|r| if r.selected() "danger" else "")],
+		[class_of(|r| if (r.selected()) "danger" else "")],
 		[
 			el("td", [class("col-md-1")], [text_of(|r| r.item().id.to_str())]),
 			el("td", [class("col-md-4")], [el("a", [class("lbl"), on_click_select({})], [text_of(|r| r.item().label)])]),

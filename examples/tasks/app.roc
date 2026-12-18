@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -81,7 +81,7 @@ deep! = |aw, fr, half, wait!| {
 		aw.sleep!(30)
 	}
 	ok = fr.tag.starts_with("task") and fr.sum + fr.n * (fr.n + 1) // 2 == fr.total
-	(if ok good + 1 else good, all + 1)
+	(if (ok) good + 1 else good, all + 1)
 }
 
 result : (U64, U64) -> Str
@@ -101,7 +101,7 @@ deep_io! = |io, fr, half, wait!| {
 		_ = io.sleep!(30)
 	}
 	ok = fr.tag.starts_with("task") and fr.sum + fr.n * (fr.n + 1) // 2 == fr.total
-	(if ok good + 1 else good, all + 1)
+	(if (ok) good + 1 else good, all + 1)
 }
 
 deep_b! : Io(Model) => Try({}, [Canceled])
@@ -126,7 +126,7 @@ boom! = |aw, fr| {
 		aw.sleep!(10)
 	}
 	xs = [fr.n, fr.sum, fr.total]
-	r = if fr.n > 1_000_000_000 0 else boom!(aw, { ..fr, n: fr.n + 1 })
+	r = if (fr.n > 1_000_000_000) 0 else boom!(aw, { ..fr, n: fr.n + 1 })
 	r + xs.len()
 }
 
@@ -159,7 +159,7 @@ many! = |ctx| {
 				ms = 40 + (k * 37) % 400
 				(good, all) = deep!(aw, frame("task-many", depth), depth / 2, |a| a.sleep!(ms))
 				ok = good == depth + 1 and all == depth + 1
-				|m| { ..m, done: m.done + 1, bad: if ok m.bad else m.bad + 1 }
+				|m| { ..m, done: m.done + 1, bad: if (ok) m.bad else m.bad + 1 }
 			},
 		)
 	}
@@ -234,7 +234,7 @@ view =
 						ctx.spawn!(
 							|aw| {
 								h = aw.digest_file!(Sha256, file)
-								|s| { ..s, file_hash: if h.is_empty() "failed" else Ctx.to_hex(h) }
+								|s| { ..s, file_hash: if (h.is_empty()) "failed" else Ctx.to_hex(h) }
 							},
 						)
 						m

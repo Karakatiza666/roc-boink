@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -33,8 +33,8 @@ subs = |_|
 		"span",
 		[],
 		[
-			Html.on_scheme(|scheme, m| { ..m, scheme, log: m.log.append(if scheme == Dark "scheme dark" else "scheme light") }),
-			Html.on_reduced_motion(|reduce, m| { ..m, reduce, log: m.log.append(if reduce "motion reduce" else "motion no-preference") }),
+			Html.on_scheme(|scheme, m| { ..m, scheme, log: m.log.append(if (scheme == Dark) "scheme dark" else "scheme light") }),
+			Html.on_reduced_motion(|reduce, m| { ..m, reduce, log: m.log.append(if (reduce) "motion reduce" else "motion no-preference") }),
 		],
 	)
 
@@ -45,10 +45,10 @@ view =
 		[],
 		[
 			el("style", [], [text(css)]),
-			el("p", [attr("id", "scheme")], [text_of(|m| if m.scheme == Dark "dark" else "light")]),
-			el("p", [attr("id", "motion")], [text_of(|m| if m.reduce "reduce" else "no-preference")]),
+			el("p", [attr("id", "scheme")], [text_of(|m| if (m.scheme == Dark) "dark" else "light")]),
+			el("p", [attr("id", "motion")], [text_of(|m| if (m.reduce) "reduce" else "no-preference")]),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, ", "))]),
-			el("button", [attr("id", "hide"), on_click(|m| { ..m, shown: !m.shown })], [text_of(|m| if m.shown "hide" else "show")]),
+			el("button", [attr("id", "hide"), on_click(|m| { ..m, shown: !m.shown })], [text_of(|m| if (m.shown) "hide" else "show")]),
 			el("button", [attr("id", "renew"), on_click(|m| { ..m, gen: m.gen + 1 })], [text("renew")]),
 			show(|m| m.shown, View.switch_on(|m| m.gen % 2, [0, 1], subs)),
 		],

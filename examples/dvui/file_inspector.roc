@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
+	pf: platform "../../platforms/dvui/main.roc",
 }
 
 import core.App
@@ -30,10 +30,10 @@ row_of : Ctx.FileInfo -> Row
 row_of = |info| { info, inspected: Bool.False, sha: "", starts: "", url: "", saved: "" }
 
 count : List(Row) -> Str
-count = |rows| if rows.len() == 1 "1 file" else "${rows.len().to_str()} files"
+count = |rows| if (rows.len() == 1) "1 file" else "${rows.len().to_str()} files"
 
 detail : Ctx.FileInfo -> Str
-detail = |f| "${f.size.to_str()} bytes · ${if f.mime == "" "unknown type" else f.mime}"
+detail = |f| "${f.size.to_str()} bytes · ${if (f.mime == "") "unknown type" else f.mime}"
 
 why : Ctx.FileErr -> Str
 why = |e|
@@ -64,7 +64,7 @@ saved_text = |r|
 inspect! : Row, Ctx(Row) => Row
 inspect! = |r, ctx| {
 	id = r.info.id
-	ctx.digest_file!(Sha256, id, |h| |x| { ..x, sha: if h.is_empty() "digest failed" else Ctx.to_hex(h) })
+	ctx.digest_file!(Sha256, id, |h| |x| { ..x, sha: if (h.is_empty()) "digest failed" else Ctx.to_hex(h) })
 	ctx.read_file_range!(id, 0, 64, |got| |x| { ..x, starts: or_why(got.map_ok(|b| Str.from_utf8_lossy(b).split_on("\n").first() ?? "")) })
 	ctx.file_url!(id, |got| |x| { ..x, url: or_why(got) })
 	{ ..r, inspected: Bool.True, saved: "" }

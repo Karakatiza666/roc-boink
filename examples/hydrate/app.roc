@@ -48,7 +48,7 @@ item_view : View(Item)
 item_view =
 	el(
 		"li",
-		[class_of(|i| if i.n > 0 "pos" else "zero")],
+		[class_of(|i| if (i.n > 0) "pos" else "zero")],
 		[
 			text_of(|i| i.id),
 			text(": "),
@@ -77,7 +77,7 @@ view =
 			el("input", [attr("id", "name"), prop_of("value", |m| m.name), on_input(|v, m| { ..m, name: v }).writes("name")], []),
 			el("button", [attr("id", "add"), on_click(|m| { ..m, items: m.items.append(new_item(m.next)), next: m.next + 1 })], [text("add")]),
 			el("button", [attr("id", "toggle"), on_click(|m| { ..m, on: !m.on })], [text("toggle")]),
-			el("button", [attr("id", "mode"), on_click(|m| { ..m, mode: if m.mode == "a" "b" else "a" })], [text("mode")]),
+			el("button", [attr("id", "mode"), on_click(|m| { ..m, mode: if (m.mode == "a") "b" else "a" })], [text("mode")]),
 			el("button", [attr("id", "reverse"), on_click(|m| { ..m, items: m.items.rev() })], [text("reverse")]),
 			# The anchor of this `show` comes before the items. The static render has no anchor, so hydration adds it.
 			el("ul", [], [text("items:"), show(|m| !m.on, el("li", [attr("id", "none")], [text("off")])), scope("items", each(items_lens, |i| i.id, item_view))]),

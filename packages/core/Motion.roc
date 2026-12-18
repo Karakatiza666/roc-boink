@@ -155,7 +155,7 @@ Motion :: {
 			Linear => p
 			QuadIn => p * p
 			QuadOut => -p * (p - 2.0)
-			QuadInOut => if p < 0.5 2.0 * p * p else -1.0 + (4.0 - 2.0 * p) * p
+			QuadInOut => if (p < 0.5) 2.0 * p * p else -1.0 + (4.0 - 2.0 * p) * p
 			CubicIn => p * p * p
 			CubicOut => {
 				f = p - 1.0
@@ -179,7 +179,7 @@ expect {
 	a = Motion.tween({ duration: 200 }).to(1.0)
 	b = a.step(1000.0)
 	[a.value(), b.value(), b.step(1050.0).value(), b.step(1100.0).value(), b.step(1150.0).value(), b.step(1200.0).value()]
-	== [0.0, 0.0, 0.25, 0.5, 0.75, 1.0]
+		== [0.0, 0.0, 0.25, 0.5, 0.75, 1.0]
 }
 
 # Deterministic in t: the frames before do not change the value.
@@ -194,9 +194,9 @@ expect {
 	b = a.to(4.0)
 	c = b.step(0.0)
 	[a.moving(), b.moving(), c.moving(), c.step(99.0).moving(), c.step(100.0).moving(), c.step(500.0).moving()]
-	== [Bool.False, Bool.True, Bool.True, Bool.True, Bool.False, Bool.False]
-	and c.step(100.0).value() == 4.0
-	and c.step(500.0).step(600.0).value() == 4.0
+		== [Bool.False, Bool.True, Bool.True, Bool.True, Bool.False, Bool.False]
+		and c.step(100.0).value() == 4.0
+		and c.step(500.0).step(600.0).value() == 4.0
 }
 
 # A step of a settled motion and the same target change nothing.
@@ -214,8 +214,8 @@ expect {
 	b = a.to(0.0)
 	c = b.step(120.0)
 	[a.value(), b.value(), c.value(), c.step(220.0).value(), c.step(320.0).value()]
-	== [0.5, 0.5, 0.5, 0.25, 0.0]
-	and !c.step(320.0).moving()
+		== [0.5, 0.5, 0.5, 0.25, 0.0]
+		and !c.step(320.0).moving()
 }
 
 # `set` jumps and settles.
@@ -229,13 +229,13 @@ expect {
 	all = [Linear, QuadIn, QuadOut, QuadInOut, CubicIn, CubicOut, CubicInOut, SineIn, SineOut, SineInOut]
 	ends = all.all(|e| F64.abs(Motion.ease(e, 0.0)) < 0.000000001 and F64.abs(Motion.ease(e, 1.0) - 1.0) < 0.000000001)
 	ends
-	and Motion.ease(QuadIn, 0.5) == 0.25
-	and Motion.ease(QuadOut, 0.5) == 0.75
-	and Motion.ease(CubicIn, 0.5) == 0.125
-	and Motion.ease(CubicOut, 0.5) == 0.875
-	and Motion.ease(CubicInOut, 0.25) == 0.0625
-	and Motion.ease(QuadInOut, 0.75) == 0.875
-	and F64.abs(Motion.ease(SineInOut, 0.5) - 0.5) < 0.000000001
+		and Motion.ease(QuadIn, 0.5) == 0.25
+		and Motion.ease(QuadOut, 0.5) == 0.75
+		and Motion.ease(CubicIn, 0.5) == 0.125
+		and Motion.ease(CubicOut, 0.5) == 0.875
+		and Motion.ease(CubicInOut, 0.25) == 0.0625
+		and Motion.ease(QuadInOut, 0.75) == 0.875
+		and F64.abs(Motion.ease(SineInOut, 0.5) - 0.5) < 0.000000001
 }
 
 # An eased tween: CubicOut at half time is 0.875 of the way.

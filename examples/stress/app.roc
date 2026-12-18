@@ -5,7 +5,7 @@ app [Model, main] {
 }
 
 import core.App
-import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_click, on_edit, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_input, on_port, scope, show, switch, text, text_of]
+import html.Html exposing [attr, class, class_of, each, each_sel, el, focus, on_click, on_click_await, on_click_list, on_click_remove, on_click_select, on_click_with, on_edit, on_input, on_port, scope, show, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -173,10 +173,10 @@ add_front = |m| Prepend({ ..m, next: m.next + 1 }, [new_row(m.next)])
 
 # The last row to the front.
 rotate : Model -> Html.Edit(Model, Row)
-rotate = |m| if m.rows.len() > 1 Move(m, m.rows.len() - 1, 0) else Keep(m)
+rotate = |m| if (m.rows.len() > 1) Move(m, m.rows.len() - 1, 0) else Keep(m)
 
 drop : Model -> Html.Edit(Model, Row)
-drop = |m| if m.rows.is_empty() Keep(m) else Remove(m, [0])
+drop = |m| if (m.rows.is_empty()) Keep(m) else Remove(m, [0])
 
 # Select the next row with a root write of the selection.
 sel_next : Str, List(Row) -> Str

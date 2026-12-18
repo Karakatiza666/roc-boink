@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -305,10 +305,14 @@ view =
 		[],
 		[
 			el("h1", [], [text("Users")]),
-			button("refresh", "Refresh", |m, ctx| {
-				ctx.latest!("refresh", refresh)
-				{ ..m, list: "loading..." }
-			}),
+			button(
+				"refresh",
+				"Refresh",
+				|m, ctx| {
+					ctx.latest!("refresh", refresh)
+					{ ..m, list: "loading..." }
+				},
+			),
 			out("list", |m| m.list),
 			el("ul", [attr("id", "users")], [each(users_lens, |u| u.id.to_str(), el("li", [], [text_of(|u| "${u.name} <${u.email}>")]))]),
 			el(
@@ -317,10 +321,14 @@ view =
 				[
 					field("name", "Name", |m| m.name, |v, m| { ..m, name: v }, |m| m.name_error),
 					field("email", "Email", |m| m.email, |v, m| { ..m, email: v }, |m| m.email_error),
-					button("create", "Create", |m, ctx| {
-						ctx.first!("create", create_task(m.name, m.email, m.creates))
-						{ ..m, created: "saving...", name_error: "", email_error: "", creates: m.creates + 1 }
-					}),
+					button(
+						"create",
+						"Create",
+						|m, ctx| {
+							ctx.first!("create", create_task(m.name, m.email, m.creates))
+							{ ..m, created: "saving...", name_error: "", email_error: "", creates: m.creates + 1 }
+						},
+					),
 				],
 			),
 			out("created", |m| m.created),
@@ -329,59 +337,102 @@ view =
 			out("hits", |m| m.hits),
 			out("searches", |m| m.searches.to_str()),
 			el("h2", [], [text("Report")]),
-			button("report", "Build report", |m, ctx| {
-				ctx.first!("report", build_report)
-				{ ..m, report: "building..." }
-			}),
-			button("cancel", "Cancel", |m, ctx| {
-				ctx.cancel!("report")
-				{ ..m, report: "canceled" }
-			}),
+			button(
+				"report",
+				"Build report",
+				|m, ctx| {
+					ctx.first!("report", build_report)
+					{ ..m, report: "building..." }
+				},
+			),
+			button(
+				"cancel",
+				"Cancel",
+				|m, ctx| {
+					ctx.cancel!("report")
+					{ ..m, report: "canceled" }
+				},
+			),
 			out("report-out", |m| m.report),
 			el("h2", [], [text("Flaky")]),
-			button("flaky-get", "Get flaky", |m, ctx| {
-				ctx.latest!("flaky", flaky_task(Get, m.flakies))
-				{ ..m, flaky: "trying...", flakies: m.flakies + 1 }
-			}),
-			button("flaky-post", "Post flaky", |m, ctx| {
-				ctx.latest!("flaky", flaky_task(Post, m.flakies))
-				{ ..m, flaky: "trying...", flakies: m.flakies + 1 }
-			}),
+			button(
+				"flaky-get",
+				"Get flaky",
+				|m, ctx| {
+					ctx.latest!("flaky", flaky_task(Get, m.flakies))
+					{ ..m, flaky: "trying...", flakies: m.flakies + 1 }
+				},
+			),
+			button(
+				"flaky-post",
+				"Post flaky",
+				|m, ctx| {
+					ctx.latest!("flaky", flaky_task(Post, m.flakies))
+					{ ..m, flaky: "trying...", flakies: m.flakies + 1 }
+				},
+			),
 			out("flaky-out", |m| m.flaky),
 			el("h2", [], [text("Stream")]),
-			button("stream", "Stream", |m, ctx| {
-				ctx.first!("stream", stream!)
-				{ ..m, lines: [], stream: "streaming..." }
-			}),
-			button("stop", "Stop", |m, ctx| {
-				ctx.cancel!("stream")
-				{ ..m, stream: "stopped" }
-			}),
+			button(
+				"stream",
+				"Stream",
+				|m, ctx| {
+					ctx.first!("stream", stream!)
+					{ ..m, lines: [], stream: "streaming..." }
+				},
+			),
+			button(
+				"stop",
+				"Stop",
+				|m, ctx| {
+					ctx.cancel!("stream")
+					{ ..m, stream: "stopped" }
+				},
+			),
 			el("pre", [attr("id", "lines")], [text_of(|m| Str.join_with(m.lines, "|"))]),
 			out("stream-out", |m| m.stream),
 			el("h2", [], [text("Upload")]),
-			button("upload", "Upload 256 KiB", |m, ctx| {
-				ctx.first!("upload", upload!)
-				{ ..m, upload: "starting...", sent: 0 }
-			}),
+			button(
+				"upload",
+				"Upload 256 KiB",
+				|m, ctx| {
+					ctx.first!("upload", upload!)
+					{ ..m, upload: "starting...", sent: 0 }
+				},
+			),
 			out("upload-out", |m| m.upload),
 			el("h2", [], [text("Login")]),
 			el(
 				"button",
-				[attr("id", "login"), attr("type", "button"), bool_of("disabled", |m| m.jar == Missing), on_click_with(|m, ctx| {
-					ctx.first!("login", login!)
-					{ ..m, me: "signing in..." }
-				})],
+				[
+					attr("id", "login"),
+					attr("type", "button"),
+					bool_of("disabled", |m| m.jar == Missing),
+					on_click_with(
+						|m, ctx| {
+							ctx.first!("login", login!)
+							{ ..m, me: "signing in..." }
+						},
+					),
+				],
 				[text("Log in")],
 			),
-			button("whoami", "Who am I", |m, ctx| {
-				ctx.latest!("whoami", |io| whoami!(SameOrigin, Bool.False, io))
-				m
-			}),
-			button("whoami-omit", "Who am I (no cookies)", |m, ctx| {
-				ctx.latest!("whoami", |io| whoami!(Omit, Bool.False, io))
-				m
-			}),
+			button(
+				"whoami",
+				"Who am I",
+				|m, ctx| {
+					ctx.latest!("whoami", |io| whoami!(SameOrigin, Bool.False, io))
+					m
+				},
+			),
+			button(
+				"whoami-omit",
+				"Who am I (no cookies)",
+				|m, ctx| {
+					ctx.latest!("whoami", |io| whoami!(Omit, Bool.False, io))
+					m
+				},
+			),
 			out("me", |m| m.me),
 			out("jar-note", |m| if (m.jar == Missing) "This host keeps no cookies; native cookie jars come in 0.0.5." else ""),
 		],

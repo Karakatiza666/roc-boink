@@ -1,7 +1,7 @@
 app [Model, main] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
 import core.App
@@ -100,7 +100,7 @@ view =
 			# adds an item.
 			el("button", [attr("id", "items"), on_click(|m| { ..m, items: m.items.append("q${m.items.len().to_str()}") }).writes("items[]")], [text("items")]),
 			# Wrong: a shape handler that changes item "k1", which stays in the list.
-			el("button", [attr("id", "shape"), on_click_shape(|m| { ..m, items: m.items.map(|k| if k == "k1" "k1 changed" else k) })], [text("shape")]),
+			el("button", [attr("id", "shape"), on_click_shape(|m| { ..m, items: m.items.map(|k| if (k == "k1") "k1 changed" else k) })], [text("shape")]),
 			# Fix the list again with a root handler.
 			el("button", [attr("id", "reset"), on_click(|m| { ..m, items: ["k0", "k1"] })], [text("reset")]),
 			el("ul", [], [scope("items", each(items_lens, item_key, el("li", [], [text_of(|k| k)])))]),

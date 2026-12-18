@@ -239,9 +239,9 @@ Io(s) :: {
 	exclusive! : Io(s), Str, (Io(s) => Try(a, [Canceled, Failed(Str), ..e])) => Try(a, [Canceled, Failed(Str), ..e])
 	exclusive! = |io, name, body!| {
 		r = (io.call!)(78, 0, name, [])
-		if (r.status == 2) {
+		if r.status == 2 {
 			Err(Canceled)
-		} else if (r.status == 200) {
+		} else if r.status == 200 {
 			result = body!(io)
 			_ = (io.call!)(79, r.num, "", [])
 			value = result?
