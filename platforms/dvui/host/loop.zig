@@ -675,7 +675,9 @@ pub fn run(args_in: []const []const u8) u8 {
     while (st.open and tasks.exitCode() == null) {
         // Dev mode (`boink dev`, dev.zig): new markup is a frame now; SIGTERM saves the state
         // and ends the app through the shutdown below.
-        if (devmod.on()) switch (devmod.poll(&E.devSwap, &E.Core.devBigEach)) {
+        // The dev warning of an each that is not lazy: the spec hosts only (`COUNTERS`), so the release host has no scan.
+        if (E.Core.COUNTERS and devmod.on()) E.Core.devBigEach();
+        if (devmod.on()) switch (devmod.poll(&E.devSwap)) {
             1 => dvui_at = 0,
             2 => {
                 devmod.save(E.Core.MODEL);

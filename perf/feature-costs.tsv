@@ -36,3 +36,4 @@ window each removal	WN7	Blitz stripped	-4096 to -8192	WN7 commit	blitz-release-s
 64-bit block handles	BL1	DVUI headless libhost.a	1272	ae4d62e3	scripts/perf-record.sh sizes --hosts (zig build dvui-release), base 55091cab and BL1 in one session: 4114296 B to 4115568 B
 64-bit block handles	BL1	Blitz libhost.a (release profile)	4540	ae4d62e3	scripts/perf-record.sh sizes --hosts, base 55091cab and BL1 in one session: 195461232 B to 195465772 B
 64-bit block handles	BL1	Blitz stripped	4096 to 8192	ae4d62e3	blitz-release-smoke against tests/blitz/release-sizes.txt: counter +4096, todos +4096, todomvc_tpl +8192 (whole 4 KB pages)
+headless range event	WG	DVUI headless libhost.a	6440	38fe5419	zig build dvui-release, base 38fe5419 and WG in one session: 4115568 B to 4122008 B (the script runner reports onrange to each lazy each after the mount and when the places change)

@@ -172,7 +172,8 @@ fn keptModel(fresh: abi.RocBox) abi.RocBox {
 /// app is asked to end (SIGTERM): save (`boink_engine_dev_save`), then quit.
 fn poll() u32 {
     if (TERM.load(.acquire)) return 2;
-    A.devBigEach();
+    // The dev warning of an each that is not lazy: the test hosts only, so the release archive has no scan.
+    if (@hasDecl(@import("root"), "boink_test_entries")) A.devBigEach();
     var buf: [64]u8 = undefined;
     const key = firstLine(&buf) orelse return 0;
     if (std.mem.eql(u8, key, LAST_KEY)) return 0;

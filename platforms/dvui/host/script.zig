@@ -649,7 +649,8 @@ pub const Run = struct {
         flush();
         var t: u64 = 0;
         while (t < ms) : (t += 25) {
-            switch (devmod.poll(&E.devSwap, &E.Core.devBigEach)) {
+            if (E.Core.COUNTERS) E.Core.devBigEach();
+            switch (devmod.poll(&E.devSwap)) {
                 1 => {
                     var dump: std.ArrayList(u8) = .empty;
                     defer dump.deinit(gpa);
@@ -805,7 +806,7 @@ pub const Run = struct {
             defer list.deinit(gpa);
             return r.expectNum("count", w[2], list.items.len);
         }
-        if (eq(u8, what, "big_each") and w.len == 2) {
+        if (E.Core.COUNTERS and eq(u8, what, "big_each") and w.len == 2) {
             // WG: the dev poll's scan (`devBigEach`), then the eaches that were heard.
             E.Core.devBigEach();
             return r.expectNum("eaches heard as too big", w[1], E.Core.BIG_SEEN.items.len);

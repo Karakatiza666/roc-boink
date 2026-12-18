@@ -31,7 +31,7 @@ const gpa = std.heap.c_allocator;
 
 pub const Table = struct {
     kept: *const fn (abi.RocBox) abi.RocBox,
-    poll: *const fn (*const fn ([]const u8) bool, *const fn () void) u32,
+    poll: *const fn (*const fn ([]const u8) bool) u32,
     save: *const fn (abi.RocBox) void,
 };
 
@@ -69,9 +69,9 @@ pub fn kept(fresh: abi.RocBox) abi.RocBox {
 }
 
 /// 0 nothing; 1 new markup swapped in through `swap`; 2 SIGTERM: `save`, then end.
-pub fn poll(swap: *const fn ([]const u8) bool, scan: *const fn () void) u32 {
+pub fn poll(swap: *const fn ([]const u8) bool) u32 {
     const t = boink_dev_table orelse return 0;
-    return t.poll(swap, scan);
+    return t.poll(swap);
 }
 
 /// Save the state for the next build: the model (borrowed).
@@ -179,9 +179,8 @@ fn keptModel(fresh: abi.RocBox) abi.RocBox {
     return fresh;
 }
 
-fn pollImpl(swap: *const fn ([]const u8) bool, scan: *const fn () void) u32 {
+fn pollImpl(swap: *const fn ([]const u8) bool) u32 {
     if (TERM.load(.acquire)) return 2;
-    scan();
     var buf: [64]u8 = undefined;
     const key = firstLine(&buf) orelse return 0;
     if (std.mem.eql(u8, key, LAST_KEY)) return 0;
