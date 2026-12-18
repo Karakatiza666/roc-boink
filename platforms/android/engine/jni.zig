@@ -13,6 +13,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("jni_c");
+const jar = @import("jar");
 
 const android = builtin.abi.isAndroid();
 
@@ -373,6 +374,120 @@ fn jDeinit(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
     leave(env);
 }
 
+/// The storage put of one entry (boink_engine_storage_put): before `start`, on the main thread.
+fn jStoragePut(env: [*c]c.JNIEnv, _: c.jclass, area: c.jint, key: c.jbyteArray, value: c.jbyteArray) callconv(.c) void {
+    if (area < 0 or area > 1) {
+        _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: a storage area is 0 or 1");
+        return;
+    }
+    const k = bytesIn(env, key);
+    defer release(k);
+    const v = bytesIn(env, value);
+    defer release(v);
+    enter();
+    c.boink_engine_storage_put(@intCast(area), k.ptr, k.len, v.ptr, v.len);
+    leave(env);
+}
+
+// ---------------------------------------------------------------- the cookie jar (F12)
+
+/// malloc as an allocator: this library links no libc of its own, so `std.heap.c_allocator` is not there.
+const malloc_vtable: std.mem.Allocator.VTable = .{ .alloc = mallocAlloc, .resize = std.mem.Allocator.noResize, .remap = std.mem.Allocator.noRemap, .free = mallocFree };
+const malloc_allocator: std.mem.Allocator = .{ .ptr = undefined, .vtable = &malloc_vtable };
+
+fn mallocAlloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
+    if (alignment.toByteUnits() > 16) return null;
+    return malloc(@max(len, 1));
+}
+
+fn mallocFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
+    free(memory.ptr);
+}
+
+/// A futex mutex (the one of the DVUI host, `completion.zig`): the jar natives run on any thread.
+const Lock = struct {
+    state: std.atomic.Value(u32) = .init(0),
+
+    fn lock(m: *Lock) void {
+        if (m.state.cmpxchgStrong(0, 1, .acquire, .monotonic) == null) return;
+        while (m.state.swap(2, .acquire) != 0) {
+            _ = std.os.linux.futex_4arg(&m.state.raw, .{ .cmd = .WAIT, .private = true }, 2, null);
+        }
+    }
+
+    fn unlock(m: *Lock) void {
+        if (m.state.swap(0, .release) == 2) {
+            _ = std.os.linux.futex_3arg(&m.state.raw, .{ .cmd = .WAKE, .private = true }, 1);
+        }
+    }
+};
+
+var jar_lock: Lock = .{};
+/// The run's jar, under `jar_lock`.
+var the_jar: jar.Jar = .init(malloc_allocator);
+
+/// A copy of a Java array in malloc memory; null with an exception pending when it cannot be made (no abort).
+fn bytesInTry(env: [*c]c.JNIEnv, arr: c.jbyteArray) ?[]u8 {
+    if (arr == null) return &.{};
+    const n: usize = @intCast(env.*.*.GetArrayLength.?(env, arr));
+    if (n == 0) return &.{};
+    const m = malloc(n) orelse {
+        throwOom(env);
+        return null;
+    };
+    env.*.*.GetByteArrayRegion.?(env, arr, 0, @intCast(n), @ptrCast(m));
+    if (env.*.*.ExceptionCheck.?(env) != 0) {
+        free(m);
+        return null;
+    }
+    return m[0..n];
+}
+
+fn throwOom(env: [*c]c.JNIEnv) void {
+    if (env.*.*.ExceptionCheck.?(env) != 0) return;
+    const k = env.*.*.FindClass.?(env, "java/lang/OutOfMemoryError");
+    if (k != null) _ = env.*.*.ThrowNew.?(env, k, "boink: no memory for the cookie jar");
+}
+
+/// The `Cookie` header for `url` at Unix time `now` (seconds), or null when no cookie applies.
+fn jCookieHeader(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray, now: c.jlong) callconv(.c) c.jbyteArray {
+    if (env.*.*.ExceptionCheck.?(env) != 0) return null;
+    const u = bytesInTry(env, url) orelse return null;
+    defer release(u);
+    jar_lock.lock();
+    const got = the_jar.header(malloc_allocator, u, now) catch {
+        jar_lock.unlock();
+        throwOom(env);
+        return null;
+    };
+    jar_lock.unlock();
+    const h = got orelse return null;
+    defer malloc_allocator.free(h);
+    return bytesOut(env, h);
+}
+
+/// Keeps (or refuses) the cookie of one `Set-Cookie` value that `url` sent.
+fn jCookieStore(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray, set_cookie: c.jbyteArray, now: c.jlong) callconv(.c) void {
+    if (env.*.*.ExceptionCheck.?(env) != 0) return;
+    const u = bytesInTry(env, url) orelse return;
+    defer release(u);
+    const sc = bytesInTry(env, set_cookie) orelse return;
+    defer release(sc);
+    jar_lock.lock();
+    the_jar.set(u, sc, now) catch {
+        jar_lock.unlock();
+        throwOom(env);
+        return;
+    };
+    jar_lock.unlock();
+}
+
+fn jCookieClear(_: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
+    jar_lock.lock();
+    defer jar_lock.unlock();
+    the_jar.clear();
+}
+
 fn jClock(_: [*c]c.JNIEnv, _: c.jclass, ms: c.jlong) callconv(.c) void {
     fixed_now = ms;
 }
@@ -401,6 +516,10 @@ const methods = [_]c.JNINativeMethod{
     native("checkReport", "()[B", &jCheckReport),
     native("deinit", "()V", &jDeinit),
     native("clock", "(J)V", &jClock),
+    native("storagePut", "(I[B[B)V", &jStoragePut),
+    native("cookieHeader", "([BJ)[B", &jCookieHeader),
+    native("cookieStore", "([B[BJ)V", &jCookieStore),
+    native("cookieClear", "()V", &jCookieClear),
 };
 
 pub export fn JNI_OnLoad(jvm: [*c]c.JavaVM, _: ?*anyopaque) c.jint {

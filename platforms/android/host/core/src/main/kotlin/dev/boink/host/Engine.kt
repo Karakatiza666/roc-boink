@@ -11,6 +11,9 @@ interface Engine {
     fun saveDone(id: Int, status: Int, where: ByteArray) {}
     fun workDone() {}
 
+    /** An entry of the app's store ([area] 0 local, 1 session): put every entry before [start]. */
+    fun storagePut(area: Int, key: ByteArray, value: ByteArray) {}
+
     /** A lazy each (WN8): mount the places [start, end) of slot [slot] of [block] (a window move); [view] is the first place in view. */
     fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int) {}
 
@@ -42,6 +45,7 @@ class JniEngine : Engine {
     override fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray) = BoinkEngine.httpDone(id, status, head, body)
     override fun saveDone(id: Int, status: Int, where: ByteArray) = BoinkEngine.saveDone(id, status, where)
     override fun workDone() = BoinkEngine.workDone()
+    override fun storagePut(area: Int, key: ByteArray, value: ByteArray) = BoinkEngine.storagePut(area, key, value)
     override fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int) = BoinkEngine.lazyRange(block, slot, start, end, view)
     override fun lazyPin(block: Long, slot: Int, row: Long) = BoinkEngine.lazyPin(block, slot, row)
     override fun lazyFind(block: Long, slot: Int, key: ByteArray) = BoinkEngine.lazyFind(block, slot, key)

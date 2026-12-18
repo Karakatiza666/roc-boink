@@ -1,5 +1,5 @@
 # The cookie jar's case table (F12): run by the Blitz jar (platforms/blitz/host/src/hostio/jar.rs,
-# a cargo unit test) and the DVUI jar (platforms/dvui/host/jar.zig, in dvui-test-net), so that
+# a cargo unit test) and the DVUI jar (hostlib/jar.zig, in test-native and dvui-test-net), so that
 # both apply the same rules. Lines:
 #   reset                        empty the jar
 #   time SECONDS                 the clock (Unix seconds)

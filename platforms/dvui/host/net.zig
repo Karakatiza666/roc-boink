@@ -2,7 +2,7 @@
 //! that the tests (and later the host) import a single copy of each file.
 pub const completion = @import("completion.zig");
 pub const http = @import("http.zig");
-pub const jar = @import("jar.zig");
+pub const jar = @import("jar");
 pub const transport = @import("transport.zig");
 pub const ws = @import("ws.zig");
 pub const stdio = @import("stdio.zig");

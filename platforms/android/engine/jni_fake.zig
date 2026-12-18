@@ -102,6 +102,14 @@ export fn boink_engine_lazy_find(block: u64, slot: u32, key: [*c]const u8, len: 
     return 0xFFFF_FFFF;
 }
 
+// The storage puts of the host, before start: logged as `storage-put AREA KEY VALUE` in hex, so any byte shows.
+export fn boink_engine_storage_put(area: u32, key: [*c]const u8, key_len: usize, value: [*c]const u8, value_len: usize) void {
+    var buf: [512]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    w.print("storage-put {d} {x} {x}", .{ area, key[0..key_len], value[0..value_len] }) catch unreachable;
+    c.boink_host_log(0, w.buffered().ptr, w.buffered().len);
+}
+
 export fn boink_engine_ask(_: [*c]u32, _: [*c]u32, _: [*c][*c]const u8, len: [*c]usize) u32 {
     len.* = 0;
     return 0;

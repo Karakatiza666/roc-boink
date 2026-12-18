@@ -4,6 +4,7 @@ package dev.boink.host
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -96,5 +97,64 @@ class JniBridgeTest {
             logs.drop(before).map { it.substringBefore(" now=") },
         )
         BoinkEngine.deinit()
+    }
+
+    @Test fun storageAndCookiesThroughTheBridge() {
+        assumeTrue("no -PjniLib", lib != null)
+        BoinkEngine.load(File(lib!!).absolutePath)
+        val logs = ArrayList<String>()
+        BoinkEngine.callbacks = object : NativeCallbacks {
+            override fun log(level: Int, bytes: ByteArray) { logs.add(bytes.decodeToString()) }
+            override fun effect(kind: Int, id: Long, a: ByteArray, b: ByteArray) {}
+            override fun workWake() {}
+        }
+        // storagePut: the fake engine gets the exact bytes (U+0000, a byte that is not UTF-8, an empty key and value).
+        val key = byteArrayOf(0x6b, 0x00, 0x6b)
+        val value = byteArrayOf(0x00, 0xff.toByte(), 0xfe.toByte(), 0x80.toByte(), 0x61)
+        val jni = JniEngine()
+        jni.storagePut(0, key, value)
+        jni.storagePut(1, ByteArray(0), ByteArray(0))
+        assertEquals(listOf("storage-put 0 6b006b 00fffe8061", "storage-put 1  "), logs)
+        try {
+            jni.storagePut(2, key, value)
+            throw AssertionError("area 2 was accepted")
+        } catch (_: IllegalArgumentException) {}
+        assertEquals(2, logs.size)
+
+        // The jar: a stored cookie comes back; a cookie for a public suffix is refused.
+        val now = 1000L
+        BoinkEngine.cookieClear()
+        fun header(url: String): String? = BoinkEngine.cookieHeader(url.encodeToByteArray(), now)?.decodeToString()
+        fun store(url: String, setCookie: String) = BoinkEngine.cookieStore(url.encodeToByteArray(), setCookie.encodeToByteArray(), now)
+        assertNull(header("https://www.example.com/a"))
+        store("https://www.example.com/a", "sid=abc; Path=/")
+        assertEquals("sid=abc", header("https://www.example.com/a/b"))
+        assertNull(header("https://other.example.org/"))
+        store("https://foo.co.uk/", "bad=1; Domain=co.uk; Path=/")
+        assertNull(header("https://foo.co.uk/"))
+        assertNull(header("https://bar.co.uk/"))
+        store("https://www.example.com/", "wide=2; Domain=example.com; Path=/")
+        assertEquals("wide=2", header("https://sub.example.com/a"))
+
+        // Four threads read the jar at once, while one of them also writes a cookie of its own.
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val threads = (0 until 4).map { n ->
+            Thread {
+                try {
+                    repeat(500) {
+                        val got = header("https://www.example.com/a/b")
+                        if (got == null || !got.startsWith("sid=abc")) errors.add("thread $n: $got")
+                        if (n == 0 && it % 50 == 0) store("https://x$it.example.net/", "t=$it; Path=/")
+                    }
+                } catch (e: Throwable) {
+                    errors.add("thread $n: $e")
+                }
+            }.also { it.start() }
+        }
+        threads.forEach { it.join() }
+        assertEquals(emptyList<String>(), errors.toList())
+        assertEquals("t=450", header("https://x450.example.net/"))
+        BoinkEngine.cookieClear()
+        assertNull(header("https://www.example.com/a"))
     }
 }

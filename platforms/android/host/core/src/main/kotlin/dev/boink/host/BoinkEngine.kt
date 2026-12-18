@@ -35,6 +35,17 @@ object BoinkEngine {
     @JvmStatic external fun saveDone(id: Int, status: Int, where: ByteArray)
     @JvmStatic external fun workDone()
 
+    /** An entry of the store ([area] 0 local, 1 session), before [start]; keys and values are exact bytes. */
+    @JvmStatic external fun storagePut(area: Int, key: ByteArray, value: ByteArray)
+
+    // The run's cookie jar (hostlib/jar.zig, F12): callable from any thread, never touches the engine. [now] is Unix seconds.
+    /** The `Cookie` header for [url], or null when no cookie applies. */
+    @JvmStatic external fun cookieHeader(url: ByteArray, now: Long): ByteArray?
+
+    /** Keeps (or refuses) the cookie of one `Set-Cookie` value that [url] sent. */
+    @JvmStatic external fun cookieStore(url: ByteArray, setCookie: ByteArray, now: Long)
+    @JvmStatic external fun cookieClear()
+
     // A lazy each (WN8): the places to mount, the row that holds the focus, the place of a key, and the next ask of the turn.
     @JvmStatic external fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int)
     @JvmStatic external fun lazyPin(block: Long, slot: Int, row: Long)

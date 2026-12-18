@@ -17,10 +17,10 @@
 //! followed here (at most 20, http(s) only, as fetch: 303 and a POST's 301 or 302 become a GET
 //! without a body or its `content-*` headers, `authorization` is dropped when the origin
 //! changes). `boink-credentials` `include` makes a request send and keep cookies: the run's
-//! jar (`jar.zig`), on every hop of a redirect.
+//! jar (`hostlib/jar.zig`), on every hop of a redirect.
 const std = @import("std");
 const completion = @import("completion.zig");
-const jar = @import("jar.zig");
+const jar = @import("jar");
 const Io = std.Io;
 const Waiter = completion.Waiter;
 const st = completion.status;

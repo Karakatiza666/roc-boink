@@ -54,6 +54,7 @@
 //! start`, `sleep`, `write (calls N)`, `cancel`, `end`), read by `boink_engine_test_trace`.
 //! The release library has none of it.
 const std = @import("std");
+const builtin = @import("builtin");
 const abi = @import("roc_platform_abi.zig");
 const sched_mod = @import("sched");
 const engine = @import("root.zig");
@@ -552,9 +553,9 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         5 => return answer(200, @bitCast(nowMs()), ""),
         // The current URL: none on macOS.
         6 => return answer(200, 0, ""),
-        // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): macOS has no HTTP
+        // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): macOS and Android have no HTTP
         // transfers yet (0.0.5), so each answers a network error that says so (on or off a task).
-        105...109 => return answer(3, 0, "HTTP transfers (Http.open!): not on macOS yet"),
+        105...109 => return answer(3, 0, if (builtin.abi.isAndroid()) "HTTP transfers (Http.open!): not on Android yet" else "HTTP transfers (Http.open!): not on macOS yet"),
         16 => return digest(text, body),
         70 => return if (store.get(num, text)) |v| answer(200, 0, v) else answer(7, 0, ""),
         // A canceled task writes nothing (status 2), as on the web.
@@ -670,7 +671,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
-            return answer(0, 0, "not on the macOS host yet");
+            return answer(0, 0, if (builtin.abi.isAndroid()) "not on the Android host yet" else "not on the macOS host yet");
         },
     }
 }
@@ -678,8 +679,8 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
 // Kind 78 (`io.exclusive!` takes a lock, ST10): the file `<dir>/<name>.lock` under `flock`, tried
 // every `Locks.POLL_MS` on the task's scheduler, so a canceled task stops waiting at once and
 // the main thread never blocks. `<dir>` (made with its missing parents) is `$BOINK_LOCK_DIR`, else
-// `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>/boink-locks`; a test run
-// (and a process with neither) holds names only. The hold belongs to the task: `onEnd` ends it.
+// on macOS `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>/boink-locks`; a test
+// run (and a process with neither, and every Android process without the variable) holds names only. The hold belongs to the task: `onEnd` ends it.
 // 200 and the hold's number; 6 when this task holds the name already or the file fails; 2
 // when canceled.
 fn lockTake(i: *Info, name: []const u8) Answer {
@@ -688,7 +689,7 @@ fn lockTake(i: *Info, name: []const u8) Answer {
         return waitStatus(false);
     }
     var buf: [1024]u8 = undefined;
-    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (getenv("HOME")) |h| blk: {
+    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (builtin.os.tag != .macos) null else if (getenv("HOME")) |h| blk: {
         const app = if (getenv("BOINK_APP_NAME")) |n| std.mem.span(n) else "boink-app";
         break :blk std.fmt.bufPrint(&buf, "{s}/Library/Application Support/{s}/boink-locks", .{ std.mem.span(h), app }) catch null;
     } else null;

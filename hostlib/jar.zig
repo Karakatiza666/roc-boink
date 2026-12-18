@@ -16,7 +16,7 @@
 //! - At most `max_cookies`; the oldest go first. Cookies are sent longest path first, then
 //!   oldest first.
 //!
-//! A `Jar` is not thread-safe; `http.zig` guards its jar with a lock.
+//! A `Jar` is not thread-safe; `http.zig` and the Android JNI bridge guard their jar with a lock.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const psl = @import("psl");

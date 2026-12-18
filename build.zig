@@ -430,6 +430,14 @@ pub fn build(b: *std.Build) void {
     const psl_test = b.addTest(.{ .name = "hostlib-psl", .root_module = pslModule(b, native, .Debug) });
     const psl_run = b.addRunArtifact(psl_test);
     test_native.dependOn(&psl_run.step);
+    // The cookie jar of the native hosts (hostlib/jar.zig, F12) on the case table that Blitz runs too.
+    const jar_test = b.addTest(.{ .name = "hostlib-jar", .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/dvui/net/jar_test.zig"),
+        .target = native,
+        .optimize = .Debug,
+        .imports = &.{.{ .name = "jar", .module = jarModule(b, native, .Debug) }},
+    }) });
+    test_native.dependOn(&b.addRunArtifact(jar_test).step);
     b.step("test-psl", "The official public-suffix test vectors against hostlib/psl.zig (part of test-native)").dependOn(&psl_run.step);
     // The allocator through its wasm test driver, with and without block headers.
     {
@@ -1076,7 +1084,7 @@ fn addAndroidBatchReplay(b: *std.Build, dir: std.Build.LazyPath) void {
         .target = b.graph.host,
         .optimize = .Debug,
         .link_libc = true,
-        .imports = &.{.{ .name = "jni_c", .module = host_c }},
+        .imports = &.{ .{ .name = "jni_c", .module = host_c }, .{ .name = "jar", .module = jarModule(b, b.graph.host, .Debug) } },
     }) });
     const run = b.addSystemCommand(&.{ "scripts/android-host.sh", "test" });
     run.addFileArg(lib.getEmittedBin());
@@ -1102,7 +1110,10 @@ fn androidJniLib(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.Resol
         .optimize = .ReleaseSafe,
         .pic = true,
         .stack_check = false,
-        .imports = &.{.{ .name = "jni_c", .module = jniC(b, dir, target, &.{ b.fmt("{s}/usr/include", .{sysroot}), b.fmt("{s}/usr/include/{s}", .{ sysroot, triple }) }) }},
+        .imports = &.{
+            .{ .name = "jni_c", .module = jniC(b, dir, target, &.{ b.fmt("{s}/usr/include", .{sysroot}), b.fmt("{s}/usr/include/{s}", .{ sysroot, triple }) }) },
+            .{ .name = "jar", .module = jarModule(b, target, .ReleaseSafe) },
+        },
     }) });
     // A8: one section a function, so the final link (--gc-sections) drops what JNI_OnLoad does not reach.
     jni.link_function_sections = true;
@@ -1652,7 +1663,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         .optimize = dvui_optimize,
         .link_libc = true,
         .sanitize_thread = dvui_tsan,
-        .imports = &.{ .{ .name = "tls_records", .module = tls_records }, .{ .name = "psl", .module = pslModule(b, null, null) } },
+        .imports = &.{ .{ .name = "tls_records", .module = tls_records }, .{ .name = "jar", .module = jarModule(b, null, null) } },
     });
     const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
     net_unit.has_side_effects = true;
@@ -1895,8 +1906,15 @@ fn pslModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.bu
     return m;
 }
 
+/// The cookie jar (hostlib/jar.zig, F12) with its public-suffix lookup: one module for DVUI, the Android JNI library and the JNI test library.
+fn jarModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    const m = b.createModule(.{ .root_source_file = b.path("hostlib/jar.zig"), .target = target, .optimize = optimize });
+    m.addImport("psl", pslModule(b, target, optimize));
+    return m;
+}
+
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
-    m.addImport("psl", pslModule(b, null, null));
+    m.addImport("jar", jarModule(b, null, null));
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // ST1b: storage and picked files (hostlib/store.zig, the macOS adapter's store).
