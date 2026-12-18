@@ -6,3 +6,5 @@ var exact: CGFloat?
 let size = NSSize(width: 10, height: 20)
 func box(of n: Int) -> NSRect { NSRect(x: 0, y: 0, width: 1, height: 1) }
 let names: [String: Int] = [:]
+var anchored: (place: Int, offset: Double)?
+var handler: ((CGFloat) -> Void)?

@@ -5,3 +5,4 @@ let frames: [NSRect] = []
 var widths = Array<CGFloat>()
 var seen: [CGFloat: Int] = [:]
 let pairs: [(x: CGFloat, y: CGFloat)] = []
+var anchor: (place: Int, offset: CGFloat)?

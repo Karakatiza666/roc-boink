@@ -137,6 +137,7 @@ RULES = [
     re.compile(r"\[\s*" + GEO + r"\s*[\]:]"),                      # [NSRect], [CGFloat: x]
     re.compile(r"\[[^\[\]\n]*:\s*" + GEO + r"\s*\]"),               # [Int: NSPoint]
     re.compile(r"\[\s*\([^()\n]*\b" + GEO + r"\b[^()\n]*\)\s*[\]:]"),  # [(x: CGFloat, y: CGFloat)]
+    re.compile(r"\(\s*\w+\s*:[^()\n]*\b" + GEO + r"\b[^()\n]*\)\s*\?"),  # (place: Int, offset: CGFloat)?
     re.compile(r"\b(?:Array|ContiguousArray|Set|Dictionary)\s*<[^<>\n]*\b" + GEO + r"\b"),
 ]
 bad = []
@@ -167,8 +168,8 @@ case "${1:-}" in
 		echo "macos-overlay-check: self-test FAIL: ok.swift (Doubles, a CGFloat outside a collection) failed the source lint"
 		exit 1
 	fi
-	if source_lint "$fx/cgfloat.swift" | grep -c '^  ' | grep -qx 5; then :; else
-		echo "macos-overlay-check: self-test FAIL: the source lint did not flag each of the 5 lines of cgfloat.swift"
+	if source_lint "$fx/cgfloat.swift" | grep -c '^  ' | grep -qx 6; then :; else
+		echo "macos-overlay-check: self-test FAIL: the source lint did not flag each of the 6 lines of cgfloat.swift"
 		exit 1
 	fi
 	if ! check "$fx/ok.undefined" "$fx/defined" "$fx"/*.tbd; then

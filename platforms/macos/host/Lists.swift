@@ -99,7 +99,10 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private var estimate = 0.0
     /// A lazy list: the first row in sight and where its top is in the clip view, as of the last
     /// report (scroll anchoring).
-    private var anchor: (place: Int, offset: CGFloat)?
+    private var anchorPlace: Int?
+    /// The distance of that row from the top of the view, as Double: a CGFloat inside a tuple or
+    /// an Optional needs the CoreGraphics overlay's metadata, which is no link input.
+    private var anchorOffset = 0.0
     /// A lazy list: the range event last sent.
     private var sentRange: RangeSeen?
     /// The row that holds the focus (`focusin` sent, no `focusout` yet).
@@ -233,7 +236,8 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         guard let lz = owner.lazyEach else { return false }
         let first = visible.location
         let end = visible.location + visible.length
-        anchor = (first, table.rect(ofRow: first).minY - table.visibleRect.minY)
+        anchorPlace = first
+        anchorOffset = Double(table.rect(ofRow: first).minY - table.visibleRect.minY)
         var moved = false
         let start = max(first - lz.overscan, 0)
         let stop = min(end + lz.overscan, lz.len)
@@ -640,11 +644,11 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func keepAnchor(_ owner: Node) {
         guard let lz = owner.lazyEach, lz.shift != 0 else { return }
         owner.lazyEach?.shift = 0
-        guard let a = anchor else { return }
-        let place = a.place + lz.shift
+        guard let was = anchorPlace else { return }
+        let place = was + lz.shift
         guard place >= 0, place < shownTotal else { return }
-        scrollOffset(to: table.rect(ofRow: place).minY - a.offset)
-        anchor = (place, a.offset)
+        scrollOffset(to: table.rect(ofRow: place).minY - CGFloat(anchorOffset))
+        anchorPlace = place
     }
 
     /// Select table row `at` as the user would.
