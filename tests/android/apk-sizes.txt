@@ -7,8 +7,9 @@
 # WN8 re-measure (counter_tpl, Roc nightly-2026-12-16-0107675, Zig 0.17.0, NDK 27.2.12479018, Pixel 8 Pro host check): the Roc nightly bump alone
 #   gave so-arm64-v8a 999136, so-x86_64 1130232, apk 28771828, release-apk 4194413 at 02dd9d45; the lazy list (4 JNI natives, LazyRows) adds
 #   so +5216 / +4976 B, apk +70512 B, release-apk +37744 B. The limits are the measured sizes.
+# BL1: 64-bit block handles: so-arm64-v8a +288 B, so-x86_64 +168 B, apk +168 B, release-apk +168 B
 # Notices: assets/licenses/ (bionic BSD-2-Clause, Apache-2.0) added: apk +5658 B, release-apk +5170 B.
-so-arm64-v8a 1004352
-so-x86_64 1135208
-apk 28842340
-release-apk 4232157
+so-arm64-v8a 1004640
+so-x86_64 1135376
+apk 28842508
+release-apk 4232325
