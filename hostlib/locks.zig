@@ -92,6 +92,19 @@ pub fn path(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) std.mem.A
     return out.toOwnedSliceSentinel(gpa, 0);
 }
 
+/// Make `dir` and each missing parent (0755). A level that exists, or that cannot be made, is
+/// passed over: the `open` of the lock file then gives the failure.
+fn makeDirs(dir: [:0]u8) void {
+    var k: usize = 1;
+    while (k < dir.len) : (k += 1) {
+        if (dir[k] != '/') continue;
+        dir[k] = 0;
+        _ = mkdir(dir.ptr, 0o755);
+        dir[k] = '/';
+    }
+    _ = mkdir(dir.ptr, 0o755);
+}
+
 /// Take `name` for `task` if it is free. `dir` is the lock directory (a real host) or null.
 pub fn tryTake(l: *Locks, dir: ?[]const u8, task: u64, name: []const u8) Take {
     for (l.holds.items) |h| {
@@ -101,10 +114,12 @@ pub fn tryTake(l: *Locks, dir: ?[]const u8, task: u64, name: []const u8) Take {
     if (dir) |d| {
         const p = path(l.gpa, d, name) catch return .{ .failed = "out of memory" };
         defer l.gpa.free(p);
-        // The directory may be new: one level is made here, the data directory is the host's.
+        // The directory and its parents may be new (the macOS host's
+        // `Application Support/<app>` exists only once something wrote there): each missing level
+        // is made, as `mkdir -p` does.
         const dz = l.gpa.dupeSentinel(u8, d, 0) catch return .{ .failed = "out of memory" };
         defer l.gpa.free(dz);
-        _ = mkdir(dz.ptr, 0o755);
+        makeDirs(dz);
         fd = open(p.ptr, O_RDWR | O_CREAT | O_CLOEXEC, @as(c_uint, 0o644));
         if (fd < 0) return .{ .failed = "cannot open the lock file" };
         if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
@@ -182,6 +197,16 @@ test "two opens of one lock file exclude each other, and a released hold frees i
     // The dropped hold closed its file: any task takes it now.
     const b = other.tryTake(dir, 9, "n").held;
     try std.testing.expect(other.release(b));
+}
+
+test "a lock directory whose parents are missing is made (MS9: the macOS Application Support/<app>)" {
+    const root = std.mem.span(std.c.getenv("TMPDIR") orelse "/home/george/dev/.tmp-unused");
+    var dirbuf: [512]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dirbuf, "{s}/boink-locks-deep-{d}/app/boink-locks", .{ root, std.c.getpid() });
+    var l = init(std.testing.allocator);
+    defer l.deinit();
+    const a = l.tryTake(dir, 1, "k").held;
+    try std.testing.expect(l.release(a));
 }
 
 test "a table with no directory holds names only" {

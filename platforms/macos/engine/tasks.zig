@@ -677,7 +677,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
 
 // Kind 78 (`io.exclusive!` takes a lock, ST10): the file `<dir>/<name>.lock` under `flock`, tried
 // every `Locks.POLL_MS` on the task's scheduler, so a canceled task stops waiting at once and
-// the main thread never blocks. `<dir>` is `$BOINK_LOCK_DIR`, else
+// the main thread never blocks. `<dir>` (made with its missing parents) is `$BOINK_LOCK_DIR`, else
 // `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>/boink-locks`; a test run
 // (and a process with neither) holds names only. The hold belongs to the task: `onEnd` ends it.
 // 200 and the hold's number; 6 when this task holds the name already or the file fails; 2
