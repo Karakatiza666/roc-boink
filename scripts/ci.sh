@@ -11,12 +11,11 @@
 #   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
 #                      ROC_NIGHTLY and `roc version` equal .roc-version
 #   fmt                `zig fmt --check zig/boink build.zig` (gated: a file not formatted fails
-#                      the step, JF5), `roc fmt --check` of packages/macos (gated, FM1), then of
-#                      the .roc files of packages/, platforms/, examples/, plugins/ (advisory: a failure is
-#                      reported as "warn" and does not fail the run; the rest of the tree is not
-#                      formatted yet). Both take the tracked files only (git ls-files), so build
-#                      output (.boink directories, the generated platform flavors) does not
-#                      count (FM1b)
+#                      the step, JF5), `roc fmt --check` of packages/macos and packages/mobile (gated,
+#                      FM1), then of every .roc file of packages/, platforms/, examples/, plugins/
+#                      (gated too: a file not formatted fails the step). All take the tracked files
+#                      only (git ls-files), so build output (.boink directories, the generated
+#                      platform flavors) does not count (FM1b)
 #   boink-build        tests/ci/boink_build_test.sh (BK1, about a second) and tests/ci/gate_fixes_test.sh
 #                      (GF1: the heavy steps and the exit 77 of e2e-deploy's skip): boink's one module
 #                      list is addModules in zig/boink/build.zig; no script or workflow builds
@@ -790,7 +789,7 @@ if [ $prefetch_plain -eq 1 ] && [ -z "${CI_NO_PREFETCH:-}" ]; then
 	fi
 fi
 
-# ---------------------------------------------------------------- fmt (zig/boink, build.zig, packages/macos and packages/mobile gated, the rest advisory)
+# ---------------------------------------------------------------- fmt (zig/boink, build.zig, packages/macos, packages/mobile, packages, platforms, examples and plugins all gated)
 FMT_GATED=(packages/macos packages/mobile)
 if wanted fmt; then
 	t0=$(now)
@@ -805,10 +804,10 @@ if wanted fmt; then
 		record fmt fail $(($(now) - t0)) "zig/boink or build.zig is not formatted: $(grep -o '[^ ]*\.zig' "$OUT/fmt-zig.log" | tr '\n' ' ')(zig fmt FILE); log .tmp/ci/fmt-zig.log"
 	elif [ $gated -ne 0 ]; then
 		record fmt fail $(($(now) - t0)) "${FMT_GATED[*]} is not formatted: $(grep -o '[^ ]*\.roc' "$OUT/fmt-gated.log" | tr '\n' ' ')(roc fmt FILE); log .tmp/ci/fmt-gated.log"
-	elif [ $code -eq 0 ]; then
-		record fmt pass $(($(now) - t0)) ""
+	elif [ $code -ne 0 ]; then
+		record fmt fail $(($(now) - t0)) "$(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) of packages, platforms, examples or plugins not formatted: $(grep '^    .*\.roc$' "$OUT/fmt.log" | tr -d ' ' | tr '\n' ' ')(roc fmt FILE); log .tmp/ci/fmt.log"
 	else
-		record fmt warn $(($(now) - t0)) "${FMT_GATED[*]} formatted; $(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) elsewhere not formatted (advisory); log .tmp/ci/fmt.log"
+		record fmt pass $(($(now) - t0)) ""
 	fi
 fi
 
