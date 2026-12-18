@@ -7,33 +7,33 @@
 # note: web/size/form.wasm (examples/form_tpl) measures about 266 KB (265999 B): a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
 # note: web/size/routes_tpl.wasm (examples/routes_tpl, RT7) measures 280463 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
 # note: RT14 (the delayed await in every web host, the user's one-host layout of 2026-12-17): every app carries the engine's delay timer and the dormant pending block, about 4 to 5 KB of wasm (counter +5020 B, perf/feature-costs.tsv). The budgets of counter, jsbench, stress, storage, outer_tpl, jsbench_tpl, routes_tpl and web/speed/jsbench_tpl are the measurement + 1 %, rounded up to 64 B.
-# commit: 003078e4
-# date: 2026-12-17T18:52:03Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-44-generic, governor powersave, load 7.86 6.23 9.21
+# commit: ae4d62e3
+# date: 2026-12-18T08:40:04Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 1.79 2.18 2.41
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.7.0, boink 0.0.4
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	91718	92672
-web/size/jsbench.wasm	115924	117120
-web/size/todomvc.wasm	135597	136960
-web/size/stress.wasm	179965	181824
-web/size/api.wasm	517492	522688
-web/size/form.wasm	265999	268672
-web/size/storage.wasm	163748	165440
-web/size/shared.wasm	115519	116736
-web/size/outer_tpl.wasm	90687	91648
-web/size/widgets.wasm	256991	259584
-web/size/jsbench_tpl.wasm	108009	109120
-web/size/todomvc_tpl.wasm	114788	115968
-web/size/contacts_tpl.wasm	108510	109632
-web/size/routes_tpl.wasm	312541	315712
-web/speed/jsbench_tpl.wasm	125192	126464
-web/size/parts_tpl.wasm	119911	-
-web/size/slots_nested_tpl.wasm	120642	-
-web/runtime.js.raw	95500	96512
-web/runtime.js.br	24707	24960
+web/size/counter.wasm	91875	92672
+web/size/jsbench.wasm	116083	117120
+web/size/todomvc.wasm	135759	136960
+web/size/stress.wasm	180131	181824
+web/size/api.wasm	517638	522688
+web/size/form.wasm	266114	268672
+web/size/storage.wasm	163927	165440
+web/size/shared.wasm	115686	116736
+web/size/outer_tpl.wasm	90848	91648
+web/size/widgets.wasm	257042	259584
+web/size/jsbench_tpl.wasm	108214	109120
+web/size/todomvc_tpl.wasm	114981	115968
+web/size/contacts_tpl.wasm	108650	109632
+web/size/routes_tpl.wasm	313085	315712
+web/speed/jsbench_tpl.wasm	125414	126464
+web/size/parts_tpl.wasm	120144	-
+web/size/slots_nested_tpl.wasm	120890	-
+web/runtime.js.raw	95773	96512
+web/runtime.js.br	24752	24960
 web/router.js.raw	7672	7796
 web/router.js.br	2466	2550
 web/stream.js.raw	4731	4800
@@ -42,6 +42,6 @@ web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 web/locks.js.raw	901	960
 web/locks.js.br	414	448
-dvui/headless/libhost.a	3645828	-
-blitz/libhost-release.a	211893312	-
-blitz/libhost-dist.a	54674904	-
+dvui/headless/libhost.a	4115568	-
+blitz/libhost-release.a	195465772	-
+blitz/libhost-dist.a	51918794	-
