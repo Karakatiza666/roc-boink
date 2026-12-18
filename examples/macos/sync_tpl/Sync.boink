@@ -17,9 +17,6 @@ Model : { a : Str, b : Str, problem : Str, log : List(Str), home : Bool, id : St
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { a: "", b: "", problem: "", log: [], home: Bool.False, id: "1", users: Query.empty(10), inner: Bool.True, taps: 0 }
 
-a_key : Stored(Str)
-a_key = Stored.local("a", Codec.text)
-
 load_user! : Str, Io(Model) => Try(Str, Err)
 load_user! = |k, io|
 	Http.get("/${k}").send!(io, Http.as_text).map_err(
@@ -32,7 +29,7 @@ load_user! = |k, io|
 </script>
 
 <vstack>
-	<boink:persist stored={a_key} bind:value={a} onproblem={|p| problem = Stored.describe(p)} />
+	<boink:persist stored={Stored.local("a", Codec.text)} bind:value={a} onproblem={|p| problem = Stored.describe(p)} />
 	{#if home}
 		<vstack>
 			<boink:query key={"u/${id}"} bind:value={users} max_age={60_000} load={load_user!} />
