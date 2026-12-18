@@ -181,7 +181,7 @@ When a reconcile of a slot whose item template has `animate` will insert, remove
 | Op | Words | Host action |
 |---|---|---|
 | `INTRO` | first, last | enter phase on the marked elements of the range |
-| `LEAVE` | block handle, first, last | leave phase; when no animation runs there, call `boink_left(handle)` |
+| `LEAVE` | block handle (two words on the web: low, high), first, last | leave phase; when no animation runs there, call `boink_left(handle)` |
 | `REVIVE` | first, last | reverse to the enter phase |
 | `FLIP` | anchor | record the rects of the marked items before the anchor; after this batch's layout, invert and play |
 

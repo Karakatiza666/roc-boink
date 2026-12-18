@@ -880,7 +880,7 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 | Debounce keys are global, as in Joy | Use a key with the item id in an `each` |
 | `app.sendPort` in an `onPort` handler runs the host again inside `runEffects` | The effect list is read before the loop. Do not depend on the order |
 | A property hole is not written when the model value stays the same and the user typed another value | Same as the Joy virtual DOM |
-| Block handles: 20-bit index, 12-bit generation | A wrapped slot is not reused; after about 4 billion frees the 2^20 slots run out (trap) |
+| Block handles: 32-bit index, 21-bit generation (a `U64` below 2^53) | A slot whose generation wrapped is not reused; at most 2^32 - 1 blocks live at once (one more stops the app). Memory binds first. See docs/GUIDE.md, "Limits of the engine" |
 | A failed `assert!` in roc-playwright 0.11.1 waits until the runner timeout (120 s) | A failed browser test shows as TIMEOUT. Read the test name |
 | Not ported: pointer events, `stopPropagation`, stack canary check, random, local storage, focus effects | Joy has them |
 | Open measurement: hydrated mount against cloned mount on a large page | |

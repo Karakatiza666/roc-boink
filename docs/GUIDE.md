@@ -20,6 +20,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Variants: `{#match}`](#variants-match)
 - [Components: bindable props](#components-bindable-props)
 - [Component children: slots](#component-children-slots)
+- [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
 - [Plugins](#plugins)
   - [The markdown plugin](#the-markdown-plugin)
 
@@ -868,6 +869,43 @@ A slot can take arguments. The component gives them in the render, and the snipp
 | Errors (`SLOT`) | At a use: a `{#snippet}` or content for a slot that the component does not have, a slot given two times, a snippet whose number of parameters is not the number of arguments, and more than one root where the slot is the whole body of a block. In content: a write of a slot argument (also `bind:`), and `select=` on an `{#each}` over a slot argument. In the component: a different number of arguments in two renders of one slot, a slot render that is not a call (`{@render name}`), and a slot in a part of an `{#await}` |
 
 The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots_tpl`, `examples/slots_nested_tpl` (forwarding and nested uses), `examples/slots_args_tpl` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.6.
+
+## Limits of the engine: rows and block handles
+
+The number of rows that an app shows is bound by memory. The handle spaces of the engine are far larger than any memory.
+
+| Limit | Value |
+|---|---|
+| Live blocks (the root, each row and each part that has its own block) | 2^32 - 1 (4,294,967,295). One more stops the app with "engine: too many blocks" |
+| Rows on the web (wasm32, 4 GiB of address space, about 470 B a row) | about 8 million with the model and the op buffer |
+| Rows on a native host (64-bit) | the memory of the machine; about 0.7 to 0.9 KB a row, so a machine with 64 GB holds tens of millions |
+| Node handles (u32, one for each DOM node or view that a template makes) | 2^32 divided by the nodes of a row. A row of 3 nodes allows about 1.4 billion rows. A mount that needs more fails with "engine: too many nodes" |
+| Uses of one block slot | 2^21 (2,097,152). A slot that freed that often is retired and is never used again |
+
+Use `{#each ... lazy}` (see "Lazy lists") when a list has more rows than a screen shows: only the rows in view are mounted.
+
+### The block handle
+
+A block handle is a `Template.Block`, a `U64`. The engine checks it on each use, so an event, timer, task or reply for a block that is gone does nothing, also when a new block took its slot.
+
+| Bits | Content |
+|---|---|
+| 0 to 31 | the index of the block (`NONE`, 2^32 - 1, is never a block) |
+| 32 to 52 | the generation of the slot (21 bits) |
+| 53 to 63 | 0: every handle is below 2^53, so JavaScript holds it as one exact `Number` |
+
+### Handles on each wire
+
+| Surface | Form of a block handle |
+|---|---|
+| Web op buffer (ON, SUB, UNSUB, LEAVE, LAZY) and the exports `dispatch`, `fire`, `boink_left`, `lazy_*` | two `u32` words: the low word, then the high word (the generation) |
+| runtime.js | one `Number`, `low + high * 4294967296`; no `BigInt` |
+| macOS, Android and the Linux test hosts | the field `uint64_t block` of the record `boink_op`, and `uint64_t block` in the entries `boink_engine_dispatch`, `fire`, `left` and `lazy_*`; Kotlin `Long`, Swift `UInt64` |
+| Blitz and DVUI | `u64` |
+
+The record `boink_op` is 48 bytes, align 8: ten `uint32_t` (`code`, `a`, `b`, `c`, `d`, `s1_off`, `s1_len`, `s2_off`, `s2_len`, `pad`) and `uint64_t block` at byte 40. A record that names a block (CLONE, SUB, UNSUB, LEAVE, REVIVE, LAZY) has it in `block`; every other record has `block` = 0.
+
+The mobile wire (`packages/mobile/boink_mobile.h`, `tests/mobile/wire-v1.json`) is version 1. It has the same record: `BOINK_MOBILE_RECORD_SIZE` 48, `BOINK_MOBILE_RECORD_ALIGN` 8. A host keeps the block whole: the low word alone is a stale handle. Node handles are `uint32_t`; handle 0 is the root and `BOINK_NONE` is no handle.
 
 ## Plugins
 

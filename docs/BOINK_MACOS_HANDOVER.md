@@ -214,7 +214,7 @@ A reply is a boxed function, as on the web platform: the host calls it with `{ m
 | Library | `root.zig` | `Adapter` over the glue; the Roc runtime symbols (`roc_alloc` and the others, over libSystem `malloc`); the hosted functions of `Host.roc`; the C entries |
 | Tasks, workers | `tasks.zig`, `workers.zig` | the task layer on the DVUI scheduler (M9, HTTP wait tokens M12); the worker pool and its stop and crash containment (M18) |
 | Test host | `linux_host.zig`, `scene_eval.zig`, `anim_eval.zig`, `test_root.zig` | the Linux test target (M0): a recording sink, the step and spec modes, scene and keyframe evaluators; test entries are in `boink_engine_test.h` and cost the release library 0 B |
-| Records | `ops.zig`, `boink_engine.h` | the 48-byte `boink_op` and its codes |
+| Records | `ops.zig`, `boink_engine.h` | the 48-byte `boink_op` (ten `uint32_t`, then `uint64_t block` at byte 40) and its codes |
 | Glue | `roc_platform_abi.zig` | `roc glue platforms/blitz/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
 | Tests | `adapter_test.zig`, `nm_check.zig` | the T4 replay on the adapter with a fake Roc; the symbol check of the aarch64-macos library |
 
@@ -223,7 +223,7 @@ Engine options: sets on, gates off, the convention check a start flag (`BOINK_ST
 | Entry | Use |
 |---|---|
 | `boink_engine_start(flags, len, start_flags)` | once: `roc_init`, `roc_view`, compile, mount the root |
-| `boink_engine_dispatch(block, handler, data, len)` | an event: the block handle of the node's CLONE, the index of its HANDLER record |
+| `boink_engine_dispatch(block, handler, data, len)` | an event: the block handle (`uint64_t`, the `block` of the node's CLONE), the index of its HANDLER record |
 | `boink_engine_fire(block, sub, data, len)` | a subscription (a SUB record) |
 | `boink_engine_timer(id, now_ms)` | a TIMER record is due |
 | `boink_engine_ops`, `boink_engine_arena`, `boink_engine_ops_clear` | the batch of the last entry |
@@ -237,7 +237,7 @@ Engine options: sets on, gates off, the convention check a start flag (`BOINK_ST
 |---|---|
 | C1 | a CLONE makes nodes from the template's PROTO and ATTRDEF records; the mount writes follow; the applier makes views at the batch end (M2) |
 | C2 | a SLOT with d=1 names a list's child template; a row is a CLONE of it, the handle range base .. base + n protos - 1; MOVE and REMOVE of a row stay in its range |
-| C5 | no ON record: CLONE d is the block handle, the template's HANDLER records name the handlers |
+| C5 | no ON record: the `block` field of CLONE is the block handle (64 bits: the index in the low 32 bits, a 21-bit generation above; keep it whole), the template's HANDLER records name the handlers |
 | SLOT kinds | `boink_engine.h:136-146` names kinds 0, 1, 2, 4, 5, 6, 16 (`BOINK_SLOT_DERIVE`) and 17 (`BOINK_SLOT_AWAIT`, named 2026-11-28; a test pins the values to the engine's). The engine's slot kinds 16 (a derived value, K1 and K2) and 17 (an await block) reach the SLOT records too [source: hostlib/engine/compile.zig:1284-1285]. The applier must accept them as anchors with no view (1.8); use the names, not the numbers |
 | C3 | a lazy list (`Mac.each_lazy`, T13b): the `list` children are the `row` elements that are mounted; the LAZY record gives the table's row count (`len`), the range and the pinned place. The table has one row for each place, and a row that is not mounted is a placeholder. The host asks the engine for the rows in sight (`boink_engine_lazy_range`); no value is in points (`boink_engine.h`) |
 
