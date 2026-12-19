@@ -84,7 +84,11 @@ export function router(sendPort, root) {
     try {
       target = document.getElementById(decodeURIComponent(url.split('#')[1] ?? ''));
     } catch {}
-    if (kind === 'pop' && restore()) requestAnimationFrame(restore);
+    // The second restore, one frame later, serves content that lays out late; it keeps a scroll made since the first.
+    if (kind === 'pop' && restore()) {
+      const y = [scrollX, scrollY] + '', els = spots().map((el) => [el, el.scrollLeft, el.scrollTop]);
+      requestAnimationFrame(() => y === [scrollX, scrollY] + '' && els.every(([el, l, t]) => !el.isConnected || (el.scrollLeft === l && el.scrollTop === t)) && restore());
+    }
     else if (target) target.scrollIntoView({ behavior: 'instant' });
     else if (changed) jump(window, [0, 0]);
     if (!changed) return;
@@ -111,7 +115,8 @@ export function router(sendPort, root) {
       sendPort('boink.nav', `${kind}\n${at}\n${url}`);
       arrive(kind, from);
     };
-    if (transitions && document.startViewTransition && pathOf(from) !== pathOf(url)) document.startViewTransition(run);
+    // A newer transition skips this one: its `ready` rejects with an AbortError, which is no failure. A failure of `run` still rejects `updateCallbackDone` and `finished`.
+    if (transitions && document.startViewTransition && pathOf(from) !== pathOf(url)) document.startViewTransition(run).ready.catch(() => {});
     else run();
   };
 
@@ -196,8 +201,15 @@ export function router(sendPort, root) {
     if (undo) return void (undo = 0);
     if (i !== undefined && i !== at && holds('pop', i, here(), () => history.go(i - at))) return void ((undo = 1), history.go(at - i));
     free = 0;
-    mark();
     const from = url;
+    // A move of the browser's own to a fragment (a link left to it, an address typed) has no index: it is a new entry after this one.
+    if (i === undefined && !hash) {
+      for (const k in saved) if (k > at) delete saved[k];
+      history.replaceState({ i: ++at }, '');
+      url = here();
+      return deliver('push', from);
+    }
+    mark();
     at = i ?? at;
     url = here();
     deliver('pop', from);
@@ -219,7 +231,7 @@ export function router(sendPort, root) {
     let to;
     if (hash && h.startsWith('#')) to = h.startsWith('#/') ? h.slice(1) : url.replace(/#[^]*/, '') + h;
     else if (hash && !(file && h.startsWith('/'))) return;
-    else if (!hash && a.hash && a.pathname === location.pathname && a.search === location.search && !leaves[2]) return;
+    else if (!hash && a.hash && a.pathname === location.pathname && a.search === location.search && !leaves[2]) return mark();
     else to = hash ? h : a.pathname + a.search + a.hash;
     e.preventDefault();
     move('push', to);

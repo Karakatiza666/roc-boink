@@ -1074,6 +1074,46 @@ step! = |page, st, s|
 			why = on_loc!(page, { by: Css(css), nth }, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, deltaY: ${n}, deltaMode: 1 })); return '' }")?
 			if (why.is_empty()) Ok(st) else Err(why)
 		}
+		# F1, the router specs (tests/spec/specs/router.scm, router_transitions.scm).
+		Host({ words: ["watch-rejections"], .. }) => {
+			_ = page.evaluate!("(() => { window.testRejections = []; addEventListener('unhandledrejection', (e) => window.testRejections.push(String(e.reason))); return '' })()").map_err(Str.inspect)?
+			Ok(st)
+		}
+		Host({ words: ["expect-rejections", want], .. }) => {
+			# An unhandled rejection is reported in a task after the one that rejected: wait for it.
+			got = page.evaluate!("new Promise((ok) => (window.testClock?.realTimeout ?? setTimeout)(ok, 500)).then(() => window.testRejections ? window.testRejections.length + '|' + window.testRejections.join(' ; ') : 'none')").map_err(Str.inspect)?
+			if got == "none" {
+				Err("no rejection watch (host watch-rejections first)")
+			} else {
+				count = U64.from_str(got.split_on("|").first() ?? "") ?? 0
+				ok = if (want == "some") count > 0 else count == (U64.from_str(want) ?? 0)
+				if ok Ok(st) else Err("unhandled rejections: ${got}, expected ${want}")
+			}
+		}
+		Host({ words: ["back-fast", n], .. }) => {
+			_ = page.evaluate!("new Promise((ok) => { for (let i = 0; i < ${n}; i++) history.back(); (window.testClock?.realTimeout ?? setTimeout)(() => ok('x'), 300) })").map_err(Str.inspect)?
+			Ok({ ..st, forward: st.forward + (U64.from_str(n) ?? 0) })
+		}
+		Host({ words: ["scroll-to", css, x, y], .. }) => {
+			why = on_loc!(page, { by: Css(css), nth: Unique }, "(el) => { el.scrollTo({ left: ${x}, top: ${y}, behavior: 'instant' }); return '' }")?
+			if (why.is_empty()) Ok(st) else Err(why)
+		}
+		Host({ words: ["hide", css], .. }) => {
+			why = on_loc!(page, { by: Css(css), nth: Unique }, "(el) => { el.style.display = 'none'; return '' }")?
+			if (why.is_empty()) Ok(st) else Err(why)
+		}
+		Host({ words: ["show", css], .. }) => {
+			why = on_loc!(page, { by: Css(css), nth: Unique }, "(el) => { el.style.display = ''; return '' }")?
+			if (why.is_empty()) Ok(st) else Err(why)
+		}
+		Host({ words: ["break-scroll"], .. }) => {
+			_ = page.evaluate!("(() => { window.scrollTo = () => { throw new Error('boink test: scrollTo') }; return '' })()").map_err(Str.inspect)?
+			Ok(st)
+		}
+		Host({ words: ["set-hash", fragment], .. }) => {
+			_ = page.evaluate!("(() => { location.hash = ${js_str(fragment)}; return '' })()").map_err(Str.inspect)?
+			Ok(st)
+		}
 		Host({ words: ["clipboard", text], .. }) => {
 			got = page.evaluate!("navigator.clipboard ? navigator.clipboard.writeText(${js_str(text)}).then(() => 'ok', (e) => String(e)) : 'the page has no clipboard (not a secure context)'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else Err("clipboard: ${got}")

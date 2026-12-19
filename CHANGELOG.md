@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.6 (unreleased)
+
+- B1 (web router): a click on a same-page `#fragment` link scrolls to the target and stays there. The entry that the browser makes has an index of its own (`history.state.i`, set by the router), so the app hears `push`, Back restores the scroll of the entry it left, Forward the scroll of the fragment entry, and `<boink:leave>` guards see the same moves as before. A fragment with no element changes the URL and the index, not the scroll. An address typed after `#` is an entry too (the scroll that the entry had when it was last left comes back). Hash URLs are unchanged. `router.js` grows by about 480 bytes (perf/sizes.tsv).
+- B2 (web router): two quick route changes with `transitions: Bool.True` give no unhandled `AbortError` any more. The router handles the `ready` promise of its view transition; a failure inside the transition's own callback still gives an unhandled rejection.
+- B8 (web router): the restore of a Back, one frame later, does not undo a scroll made after the first restore. It still runs when nothing was scrolled since the first, so content that lays out late is placed.
+- E6: docs/RECIPES.md, "CSP": the hash of the router root's `style="display: contents"` for a strict `style-src-attr`. A test of `zig/boink` compares the hash with the attribute that the route scan writes. The attribute stays: a `slot` element or a script that sets the style would change the server render, the goldens and the Blitz layout, which has no check here.
+- Spec runner: the web host lines `watch-rejections`, `expect-rejections`, `back-fast`, `scroll-to`, `hide`, `show`, `break-scroll` and `set-hash`; the specs `router_fragment.scm`, `router_transitions.scm`, `router_restore.scm` and `leave_fragment.scm`, and nine mutants of router.js.
+
 ## 0.0.5 (2026-12-19)
 
 - Android release bundles: `roc-boink-android` (the platform with the APK kit in `android/`: `apk.sh`, the engine and JNI archives of arm64-v8a and x86_64, the Gradle host, `template/`) and `roc-boink-mobile` (the `Mobile` package) are release assets with rows in `manifest.json` and `urls.txt`, and `header-android.roc` names them. `boink new my-app --platform=android` makes an Android app; `boink build --target=arm64glibc` and `--target=x64glibc` make the app archives, and `android/apk.sh` of the bundle links them into an APK (it needs the NDK 27.2.12479018, the SDK, a JDK and Gradle). `scripts/release-android.sh` makes the bundles (with `self-test`), `scripts/release-platforms.sh` calls it, and docs/RELEASING.md describes it.

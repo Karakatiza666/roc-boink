@@ -1,0 +1,19 @@
+test "leave: a fragment link under a Path guard"
+ok 1 click test-id "home"
+ok 2 expect-current-location "/"
+ok 3 fill test-id "draft" "x"
+ok 4 click test-id "notes-link"
+ok 5 expect-current-location "/#notes"
+ok 6 expect-text test-id "held" "none"
+ok 7 click test-id "about"
+ok 8 expect-text test-id "held" "push /about"
+ok 9 click test-id "stay"
+ok 10 expect-text test-id "held" "none"
+ok 11 back
+ok 12 expect-current-location "/"
+ok 13 expect-text test-id "held" "none"
+ok 14 forward
+ok 15 expect-current-location "/#notes"
+ok 16 expect-text test-id "held" "none"
+ok 17 expect-law
+passed 17 of 17

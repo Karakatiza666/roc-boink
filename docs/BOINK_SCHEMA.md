@@ -1532,7 +1532,7 @@ DVUI and macOS do not set these fields: their key events do not change.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `group` | `{ tag, attrs }` | none | an element that holds siblings with no box of its own, with its literal attributes as markup: the root of the router template that the route scan writes (`Routes.boink`, docs/TEMPLATES_DESIGN.md 4.6), which holds the port `boink.nav`, the guard's effect and the root layout. html: `div` with `style="display: contents"`, so the app's CSS sees the root layout's element; macOS: `vstack`; DVUI: `column` |
+| `group` | `{ tag, attrs }` | none | an element that holds siblings with no box of its own, with its literal attributes as markup: the root of the router template that the route scan writes (`Routes.boink`, docs/TEMPLATES_DESIGN.md 4.6), which holds the port `boink.nav`, the guard's effect and the root layout. html: `div` with `style="display: contents"`, so the app's CSS sees the root layout's element (a strict CSP needs the hash of that attribute: docs/RECIPES.md "CSP", which a boink test keeps equal to the real text); macOS: `vstack`; DVUI: `column` |
 
 It is the frontend's own: an included schema cannot set it, and in a closed vocabulary `tag` is one of its elements (compile errors in `resolve`).
 

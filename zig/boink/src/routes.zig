@@ -1709,6 +1709,38 @@ test "routes: modules, tags, parameters and the layouts above a page" {
     try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, "<div style=\"display: contents\">") != null);
 }
 
+test "routes: the CSP hash of the router root's style attribute is in docs/RECIPES.md" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const t = try testScan(a, &.{ "routes/Layout.boink", "routes/Page.boink" }, .{});
+    // The attribute value that the browser hashes: the text between the quotes of the root's `style`.
+    const open = "<div style=\"";
+    const at = (std.mem.indexOf(u8, t.routes_boink, open) orelse return error.NoStyleRoot) + open.len;
+    const value = t.routes_boink[at..][0 .. std.mem.indexOfScalar(u8, t.routes_boink[at..], '"') orelse return error.NoStyleRoot];
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(value, &digest, .{});
+    var b64: [std.base64.standard.Encoder.calcSize(digest.len)]u8 = undefined;
+    const want = try std.fmt.allocPrint(a, "'sha256-{s}'", .{std.base64.standard.Encoder.encode(&b64, &digest)});
+    // `zig build test` runs in the repo root, `cd zig/boink && zig build test` two levels down.
+    const doc = for ([_][]const u8{ "docs/RECIPES.md", "../../docs/RECIPES.md" }) |p| {
+        if (std.Io.Dir.cwd().readFileAlloc(io, p, a, .limited(4 << 20))) |text| break text else |_| {}
+    } else return error.NoRecipes;
+    // Each line of the recipe that has `style-src-attr` names the hash of the value.
+    var lines = std.mem.splitScalar(u8, doc, '\n');
+    var found: usize = 0;
+    while (lines.next()) |line| {
+        if (std.mem.indexOf(u8, line, "style-src-attr") == null) continue;
+        found += 1;
+        if (std.mem.indexOf(u8, line, want) == null) {
+            std.debug.print("RECIPES.md: the line with style-src-attr lacks {s} (the hash of `{s}`):\n{s}\n", .{ want, value, line });
+            return error.StaleStyleHash;
+        }
+    }
+    try std.testing.expect(found > 0);
+}
+
 test "routes: priority, static before typed before Str before rest" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

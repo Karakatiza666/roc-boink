@@ -1,0 +1,34 @@
+test "router: fragment links, Back and Forward"
+ok 1 size 800 600 1
+ok 2 expect-text css "#where" "/router?early=1 at 0"
+ok 3 click css "#about"
+ok 4 click css "#slash"
+ok 5 expect-text css "#where" "/router/slash at 2"
+ok 6 click css "#jump"
+ok 7 expect-current-location "/router/slash#frag"
+ok 8 expect-text css "#where" "/router/slash#frag at 3"
+ok 9 expect-scroll 0 1500
+ok 10 advance 16
+ok 11 expect-scroll 0 1500
+ok 12 back
+ok 13 expect-text css "#where" "/router/slash at 2"
+ok 14 expect-scroll 0 0
+ok 15 forward
+ok 16 expect-text css "#where" "/router/slash#frag at 3"
+ok 17 expect-scroll 0 1500
+ok 18 back
+ok 19 expect-text css "#where" "/router/slash at 2"
+ok 20 click css "#nomatch"
+ok 21 expect-current-location "/router/slash#nothing"
+ok 22 expect-text css "#where" "/router/slash#nothing at 3"
+ok 23 expect-scroll 0 0
+ok 24 host "set-hash" "frag"
+ok 25 expect-text css "#where" "/router/slash#frag at 4"
+ok 26 expect-scroll 0 1500
+ok 27 back
+ok 28 expect-text css "#where" "/router/slash#nothing at 3"
+ok 29 back
+ok 30 expect-text css "#where" "/router/slash at 2"
+ok 31 expect-scroll 0 0
+ok 32 expect-law
+passed 32 of 32

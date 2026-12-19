@@ -1091,6 +1091,13 @@ Step := [
 			# EV2: a real finger, clicks in one task with the text at once, a wheel of lines.
 			["touch-drag", _, _] | ["click-now", _, _, _] => Bool.True
 			["wheel-lines", _, n] => I64.from_str(n).is_ok()
+			# The router (F1): `watch-rejections` counts the page's unhandled promise rejections, `expect-rejections N`
+			# (`some`: at least one) reads the count, `back-fast N` is N `history.back()` in one task, `scroll-to SEL X Y` (an element's own scroll), `hide SEL` and `show SEL`
+			# take an element out of the page and put it back (a late layout), `break-scroll` makes `window.scrollTo` throw, `set-hash FRAGMENT` is a typed address.
+			["watch-rejections"] | ["break-scroll"] | ["set-hash", _] | ["hide", _] | ["show", _] => Bool.True
+			["scroll-to", _, x, y] => U64.from_str(x).is_ok() and U64.from_str(y).is_ok()
+			["expect-rejections", n] => n == "some" or U64.from_str(n).is_ok()
+			["back-fast", n] => U64.from_str(n).is_ok()
 			_ => Bool.False
 		}
 
