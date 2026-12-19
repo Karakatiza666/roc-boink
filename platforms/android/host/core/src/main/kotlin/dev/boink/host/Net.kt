@@ -43,6 +43,9 @@ interface CookieJar {
     fun store(url: String, setCookie: String, nowSec: Long)
 }
 
+/** True for a header that Android's HttpURLConnection adds itself (X-Android-Sent-Millis and others). */
+fun isPlatformField(name: String?): Boolean = name != null && name.startsWith("x-android-", ignoreCase = true)
+
 private fun daemonFactory(prefix: String) = object : ThreadFactory {
     private val n = AtomicInteger()
     override fun newThread(r: Runnable) = Thread(r, "$prefix-${n.incrementAndGet()}").apply { isDaemon = true }
@@ -260,7 +263,12 @@ class HttpNet(
             }
             val code = conn.responseCode
             flight.check()
-            val fields = conn.headerFields.entries.filter { it.key != null }
+            // A reply that is no valid HTTP gives code -1: it is an error answer with a text, not a status.
+            if (code < 0) {
+                try { conn.disconnect() } catch (_: Throwable) {}
+                return failure("the server did not answer with valid HTTP")
+            }
+            val fields = conn.headerFields.entries.filter { it.key != null && !isPlatformField(it.key) }
             if (r.creds) {
                 for (e in fields) if (e.key.equals("set-cookie", true)) for (v in e.value) jar.store(url.toString(), textIn(v), now())
             }

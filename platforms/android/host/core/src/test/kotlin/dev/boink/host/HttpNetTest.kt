@@ -623,6 +623,32 @@ class HttpNetTest {
         }
     }
 
+    @Test fun aReplyThatIsNoHttpAnswersStatusZeroWithAText() {
+        val raw = Raw { s, _, _, _ -> s.getOutputStream().apply { write("not http at all\r\n\r\n".toByteArray()); flush() }; s.close() }
+        raw.use {
+            Rig().use { rig ->
+                val a = rig.get(raw.url("/"))
+                assertEquals(a.headText, 0, a.status)
+                assertTrue(a.headText.isNotEmpty())
+            }
+        }
+    }
+
+    @Test fun platformXAndroidHeadersAreDropped() {
+        val raw = Raw { s, _, _, _ -> reply(s, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Android-Sent-Millis: 1\r\nx-android-Response-Source: NETWORK 200\r\nX-Keep: yes") }
+        raw.use {
+            Rig().use { rig ->
+                val a = rig.get(raw.url("/"))
+                assertEquals(200, a.status)
+                assertEquals("yes", a.header("x-keep"))
+                assertTrue(a.headText, !a.headText.contains("x-android"))
+            }
+        }
+        assertTrue(isPlatformField("X-Android-Selected-Protocol"))
+        assertTrue(!isPlatformField("x-androidish"))
+        assertTrue(!isPlatformField(null))
+    }
+
     @Test fun aWorkerNeverBlocksTheMainThread() {
         // The answer of a request reaches the main thread as a Runnable; the main thread itself never waits for I/O.
         val mainThreads = CopyOnWriteArrayList<String>()
