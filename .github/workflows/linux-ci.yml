@@ -1,0 +1,437 @@
+# TEMPORARY, not for master: the steps of scripts/ci.sh that the Android machine cannot run (it has no
+# systemd-run, Rust, bubblewrap or weston), and the Linux half of the release (docs/RELEASING.md 2 and 3).
+#
+# This file is always exactly one commit on top of the release commit. The job `base` takes the
+# release commit as HEAD^ of the pushed tip, checks that rule, and every other job checks out that
+# commit and not the tip. So the tests and manifest.json name the release commit, and the tree is clean.
+#
+#   suite     the 42 steps in groups, through scripts/ci.sh --only. A step that another step needs and that
+#             is not in its group (blitz-host, apps-1 to -3, spec-web-build) runs first: ci.sh adds it.
+#   release   dist/VERSION of the release commit, checked, as the artifact release-linux (14 days).
+#
+# A skip is not a pass: RELEASE_GATE=1 makes ci.sh fail a skipped step and a skipped part of a step, and
+# the verdict step reads results.tsv again and fails for a missing row, a skip, or "skipped (not passed)".
+#
+# Time limit: ci.sh gives one job 600 s at most and takes no larger value, and a runner is about 2 times
+# slower than the development machine. Three things help, and none changes a test:
+#   1. each group has a runner of its own, so no other build runs beside a step;
+#   2. the warm-up step does the downloads and the cold builds of the hosts and boink with no cap;
+#   3. a step that timed out, and only such a step, runs a second time on the warm caches. The
+#      table of the summary names it. A step that timed out two times is a failure.
+# At risk: apps-1, spec-web-build, spec-web-mutants-*, spec-blitz-*, blitz-test-*.
+name: linux-ci
+on:
+  push:
+    branches: ['linux-ci-*']
+permissions:
+  contents: read
+concurrency:
+  group: linux-ci-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash # bash -eo pipefail
+jobs:
+  base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+      - name: The release commit is HEAD^
+        id: sha
+        run: |
+          file=.github/workflows/linux-ci.yml
+          sha=$(git rev-parse 'HEAD^')
+          if git rev-parse -q --verify 'HEAD^2' > /dev/null; then echo "::error::the tip is a merge"; exit 1; fi
+          changed=$(git diff --name-only "$sha" HEAD)
+          [ "$changed" = "$file" ] || { echo "::error::the tip must change only $file, it changes: $changed"; exit 1; }
+          if git cat-file -e "$sha:$file" 2> /dev/null; then echo "::error::$sha has $file too: squash the workflow into one commit"; exit 1; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          git log -1 --format='release commit %H%ntree %T%n%s' "$sha" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  suite:
+    needs: [base]
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: web
+            steps: spec-web,spec-web-apps
+          - group: web-mutants-a
+            steps: spec-web-mutants-1,spec-web-mutants-2,spec-web-mutants-3,spec-web-mutants-4
+          - group: web-mutants-b
+            steps: spec-web-mutants-5,spec-web-mutants-6,spec-web-mutants-7
+          # sizes: the wasm bytes come from the pinned roc and zig, so a runner must give the bytes of
+          # perf/sizes.tsv. The .br rows use the Brotli of the runner's Node and can differ by some bytes.
+          # ci.sh fails only a size over its budget (about 1 %), and prints each difference.
+          # jfb: the tables are compared with the committed run file, and the smoke run records no time.
+          - group: misc
+            steps: macos-artifacts,macos-linux,grammar,sizes,jfb
+          - group: release-steps
+            steps: release,release-tools,release-boink-tool
+          # dvui-release-smoke does its window checks only with a DISPLAY, and prints no skip line without
+          # one. So this group runs under Xvfb. Its Wayland part (WAYLAND_DISPLAY) does not run.
+          - group: dvui
+            steps: release-dvui,dvui-release-smoke
+            xvfb: true
+          - group: blitz-tests
+            steps: tutorial-desktop,blitz-host,blitz-test-1,blitz-test-2,blitz-test-3
+          # The allocation limits and the pixel goldens are of the development machine: CPU painting, the bundled font.
+          - group: blitz-specs
+            steps: spec-blitz-1,spec-blitz-2,spec-blitz-3,spec-blitz-mutants-1,spec-blitz-mutants-2
+          # Real time limits (first frame, idle CPU, the end of an animation) on lavapipe with 4 cores: a
+          # failure in one of these can be the runner. Read the log before you call it a defect.
+          - group: blitz-windows
+            steps: blitz-window,blitz-windows,blitz-dev-window,blitz-a11y,blitz-wayland,blitz-window-wayland,blitz-windows-wayland,blitz-dev-window-wayland
+          - group: blitz-cross
+            steps: blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
+          # The limits of tests/blitz/release-sizes.txt have no headroom, and the host is linked by the
+          # runner's rustc: another rustc, or one 4 KB page of layout, can go over a limit.
+          - group: blitz-release-smoke
+            steps: blitz-release-smoke
+    env:
+      STEPS: ${{ matrix.steps }}
+      RELEASE_GATE: '1'
+      # The runner has 16 GB: below the default 16G, so that the cap ends a job and not the runner.
+      CI_MEM: 14G
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.base.outputs.sha }}
+          fetch-depth: 0
+      - &tree_start
+        name: The tree at the start
+        env:
+          BASE_SHA: ${{ needs.base.outputs.sha }}
+        run: |
+          git log -1 --format='HEAD %H%nTREE %T%n%s'
+          echo "PORCELAIN $(git status --porcelain | wc -l)"
+          [ "$(git rev-parse HEAD)" = "$BASE_SHA" ]
+          [ -z "$(git status --porcelain)" ]
+          echo "version $(scripts/zon-version.sh)"
+          nproc; free -g; df -h /
+      - &packages
+        # One list for every job: docs/DEVELOPING.md (the window steps), PyYAML (macos-artifacts), zstd
+        # (the release tests), and the libraries that winit, wgpu and SDL load at run time.
+        name: Packages and disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            bubblewrap weston xvfb xauth mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libgl1 libegl1 libgles2 \
+            dbus dbus-daemon dbus-user-session at-spi2-core gir1.2-atspi-2.0 python3-gi python3-yaml zstd binutils \
+            libx11-6 libxcursor1 libxi6 libxrandr2 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 \
+            libwayland-cursor0 libwayland-egl1 libfontconfig1 fontconfig fonts-liberation fonts-dejavu-core
+          python3 -I -c 'import gi, yaml; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi'
+          # hidden-display.sh wants lvp_icd.json; some Mesa packages have the architecture in the name.
+          icd=/usr/share/vulkan/icd.d
+          [ -f $icd/lvp_icd.json ] || sudo ln -s $icd/lvp_icd.x86_64.json $icd/lvp_icd.json
+          df -h /
+      - &userns
+        # bwrap (the window steps) and Chromium's own sandbox (jfb) need unprivileged user namespaces.
+        name: Unprivileged user namespaces
+        run: |
+          key=kernel.apparmor_restrict_unprivileged_userns
+          if sysctl -n $key 2> /dev/null; then sudo sysctl -w $key=0; fi
+          p=/etc/apparmor.d/bwrap-userns-restrict
+          if [ -f $p ]; then sudo apparmor_parser -R $p || echo "the profile $p was not loaded"; fi
+          bwrap --unshare-net --unshare-ipc --unshare-pid --bind / / --dev /dev --proc /proc true
+      - &user_systemd
+        # systemd-run --user --scope, as on the development machine: the caps of ci.sh, job.sh and
+        # mutant-cap.sh are real. It is tested with a small cap that the scope must show.
+        name: User systemd
+        id: systemd
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          rt=/run/user/$(id -u)
+          timeout 60 bash -c 'until [ -S "$1/bus" ]; do sleep 1; done' _ "$rt" || echo "no $rt/bus after 60 s"
+          export XDG_RUNTIME_DIR=$rt DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus
+          { echo "XDG_RUNTIME_DIR=$rt"; echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus"; } >> "$GITHUB_ENV"
+          max=$(systemd-run --user --scope --quiet --expand-environment=no -p MemoryMax=64M -p MemorySwapMax=0 -p OOMPolicy=continue \
+            bash -c 'cat "/sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup)/memory.max"') || max="failed ($?)"
+          echo "memory.max in a scope of 64M: $max"
+          if [ "$max" = 67108864 ]; then echo "real=yes" >> "$GITHUB_OUTPUT"; else echo "real=no" >> "$GITHUB_OUTPUT"; fi
+      # No shim here: the mutant, size and window steps need the real cap.
+      - name: The suite needs real scopes
+        if: ${{ steps.systemd.outputs.real != 'yes' }}
+        run: |
+          echo "::error::systemd-run --user --scope does not work on this runner (see the step User systemd)"
+          exit 1
+      - &tools
+        # The runner's Node: the repository pins no Node (22 or later, docs/DEVELOPING.md).
+        name: Fetch tools (zig, roc, Playwright)
+        run: |
+          node --version
+          # Again after a failed download: the script keeps what is there.
+          scripts/fetch-tools.sh || { sleep 15; scripts/fetch-tools.sh; } || { sleep 60; scripts/fetch-tools.sh; }
+      - &rust
+        # The repository pins no toolchain, only rust-version in platforms/blitz/host/Cargo.toml. So this is the
+        # runner's stable, as in blitz-targets.yml; no `rustup update`, and the versions are in the log.
+        name: Rust (minimum version, targets, llvm-tools)
+        run: |
+          want=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' platforms/blitz/host/Cargo.toml)
+          rustc -vV; cargo -V
+          have=$(rustc -V | cut -d' ' -f2)
+          [ "$(printf '%s\n%s\n' "$want" "$have" | sort -V | head -1)" = "$want" ] || { echo "::error::rustc $have is older than $want"; exit 1; }
+          rustup target add x86_64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu
+          rustup component add llvm-tools
+          ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-strip
+      - &tln
+        # tln of the Talon release that scripts/talon-pins.txt pins, checked by the repository's talon_verify.
+        name: tln (release-boink-tool)
+        run: |
+          asset=tln-x64musl
+          version=$(awk -v a=$asset '$1 !~ /^#/ && $2 == a { v = $1 } END { print v }' scripts/talon-pins.txt)
+          url=https://github.com/roc-talon/talon/releases/download/$version
+          mkdir -p .tmp/talon
+          curl -sSfL --retry 3 -o .tmp/talon/tln "$url/$asset"
+          curl -sSfL --retry 3 -o .tmp/talon/sha256sums.txt "$url/sha256sums.txt"
+          . scripts/talon-lib.sh
+          talon_verify .tmp/talon/tln $asset "$version" .tmp/talon/sha256sums.txt
+          chmod +x .tmp/talon/tln
+          .tmp/talon/tln --version
+          echo "$PWD/.tmp/talon" >> "$GITHUB_PATH"
+      # The command of editors/tree-sitter-boink/test/run.sh. It names 0.26 or later and no exact version;
+      # 0.27.3 was the newest on the day src/ was last generated. Another version can make another src/.
+      - name: tree-sitter CLI (grammar)
+        if: ${{ contains(matrix.steps, 'grammar') }}
+        run: |
+          cargo install tree-sitter-cli --version 0.27.3 --locked --root .tmp/tools
+          .tmp/tools/bin/tree-sitter --version
+      - name: The browser starts with its sandbox
+        if: ${{ contains(matrix.steps, 'spec-web') || contains(matrix.steps, 'jfb') || contains(matrix.steps, 'release-tools') }}
+        run: |
+          tools/playwright/node_modules/.bin/playwright install-deps chromium || echo "::warning::playwright install-deps failed"
+          shell=$(find tools/ms-playwright -type f -name chrome-headless-shell -print -quit)
+          dom=$("$shell" --headless --dump-dom 'data:text/html,<p>ok</p>')
+          echo "$dom"
+          [[ $dom == *'<p>ok</p>'* ]]
+      - name: The hidden displays start
+        if: ${{ contains(matrix.steps, 'blitz-window') || contains(matrix.steps, 'blitz-release-smoke') }}
+        run: |
+          scripts/hidden-display.sh --timeout 60 -- true
+          scripts/hidden-display.sh --timeout 60 --wayland -- true
+      # Downloads and cold builds, with no cap. ci.sh then runs the same commands on warm caches.
+      - name: Warm-up (dependencies, web hosts, boink, Blitz sources)
+        timeout-minutes: 45
+        run: |
+          . scripts/roc-env.sh
+          export TMPDIR=$PWD/.tmp/tmp
+          mkdir -p "$TMPDIR"
+          . scripts/release-lib.sh
+          zig_prefetch
+          case $STEPS in *dvui*) zig_prefetch -Ddvui ;; esac
+          tools/zig/zig build -Droc=tools/roc/roc host boink
+          case $STEPS in
+          *blitz* | *tutorial-desktop*)
+            # The sandbox of the window steps has no network: the crates and the Roc package that
+            # platforms/blitz/main.roc names (roc-websocket) must be here before.
+            scripts/blitz.sh sources
+            (cd platforms/blitz/host && cargo fetch)
+            # shellcheck disable=SC2086
+            tools/roc/roc check $ROC_LOWER examples/blitz/counter.roc || [ $? -eq 2 ] # 2: warnings only
+            ls "$XDG_CACHE_HOME/roc/packages"
+            [ -n "$(ls -A "$XDG_CACHE_HOME/roc/packages")" ]
+            ;;
+          esac
+          # tutorial-desktop is before blitz-host in ci.sh and builds the Blitz host in its one job.
+          case $STEPS in *tutorial-desktop*) scripts/blitz.sh host-deps ;; esac
+          df -h /
+      - name: scripts/ci.sh
+        env:
+          XVFB: ${{ matrix.xvfb }}
+        run: |
+          out=.tmp/linux-ci
+          mkdir -p $out
+          run=(scripts/ci.sh)
+          [ "$XVFB" != true ] || run=(xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' scripts/ci.sh)
+          ci() { # STEPS RUN: one run of ci.sh; its rows and a copy of its logs. The verdict step reads the rows.
+            local rc=0
+            "${run[@]}" --only "$1" --results "$PWD/$out/results-$2.tsv" 2>&1 | tee "$out/ci-$2.log" || rc=$?
+            mkdir -p "$out/logs-$2"
+            cp .tmp/ci/*.log "$out/logs-$2/" || true
+            echo "ci.sh run $2: exit $rc"
+          }
+          ci "$STEPS" 1
+          # The second run: only after a timeout, only the steps that timed out or did not run because of one.
+          if awk -F'\t' '$2 == "fail" && $4 ~ /timed out after/ { f = 1 } END { exit !f }' $out/results-1.tsv; then
+            again=$(awk -F'\t' '$1 != "prefetch" && $2 == "fail" && $4 ~ /timed out after|^not run:/ { print $1 }' $out/results-1.tsv | paste -sd,)
+            echo "::warning::second run after a timeout: $again"
+            ci "$again" 2
+          fi
+      - name: Verdict
+        if: ${{ !cancelled() }}
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          python3 -I - <<'PY'
+          import glob, os, sys
+          steps = os.environ["STEPS"].split(",")
+          rows = {}  # step -> list of (run, status, seconds, note)
+          for path in sorted(glob.glob(".tmp/linux-ci/results-*.tsv")):
+              run = path.rsplit("-", 1)[1][:-4]
+              for line in open(path, encoding="utf-8", errors="replace"):
+                  cells = (line.rstrip("\n").split("\t") + [""] * 4)[:4]
+                  rows.setdefault(cells[0], []).append([run] + cells[1:])
+          bad, table = [], []
+          for step in steps + [s for s in rows if s not in steps]:
+              got = rows.get(step)
+              if not got:
+                  bad.append(step)
+                  table.append((step, "MISSING", "", "no row in results.tsv"))
+                  continue
+              run, status, seconds, note = got[-1]
+              log = f".tmp/linux-ci/logs-{run}/{step}.log"
+              text = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
+              if status == "pass" and "skipped (not passed)" in note + text:
+                  status = "fail"
+                  note += " [a part was skipped (not passed)]"
+              if len(got) > 1:
+                  note += f" [run {run}; run 1: {got[0][1]}, {got[0][2]} s, {got[0][3]}]"
+              if status != "pass":
+                  bad.append(step)
+              table.append((step if step in steps else step + " (needed)", status, seconds, note))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(f"### {os.environ['GROUP']}\n\n| Step | Result | Seconds | Note |\n|---|---|---|---|\n")
+              for row in table:
+                  f.write("| " + " | ".join(c.replace("|", "\\|") for c in row) + " |\n")
+                  print("\t".join(row))
+          if bad:
+              sys.exit("::error::not passed: " + ", ".join(bad))
+          PY
+      - &tree_end
+        name: The tree at the end
+        if: ${{ !cancelled() }}
+        env:
+          BASE_SHA: ${{ needs.base.outputs.sha }}
+        run: |
+          git log -1 --format='HEAD %H%nTREE %T'
+          echo "PORCELAIN $(git status --porcelain | wc -l)"
+          git status --porcelain
+          df -h /
+          [ "$(git rev-parse HEAD)" = "$BASE_SHA" ] && [ -z "$(git status --porcelain)" ] || { echo "::error::HEAD or the tree changed during the run"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: suite-${{ matrix.group }}
+          include-hidden-files: true
+          path: |
+            .tmp/linux-ci/
+            .tmp/ci/*.log
+            .tmp/ci/*.txt
+            .tmp/hidden-display/run.*/*.log
+          retention-days: 14
+
+  # docs/RELEASING.md 2 and 3, Linux. The checkout is at the runner's default path,
+  # /home/runner/work/roc-boink/roc-boink: the bytes of the Blitz hosts depend on it ("Reproducible assets").
+  # So there is no `path` at the checkout.
+  release:
+    needs: [base]
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      RELEASE_GATE: '1'
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.tmp/zig-global-cache # as blitz-targets.yml
+    steps:
+      - *checkout
+      - *tree_start
+      - *packages
+      - *userns
+      - *user_systemd
+      # The shim of blitz-targets.yml: it drops the options of systemd-run and runs the rest (the `timeout` stays).
+      - name: systemd-run shim when there are no real scopes
+        if: ${{ steps.systemd.outputs.real != 'yes' }}
+        run: |
+          mkdir -p "$HOME/shim"
+          printf '%s\n' '#!/bin/sh' 'while [ $# -gt 0 ]; do case $1 in -p) shift 2 ;; -*) shift ;; *) break ;; esac; done' 'exec "$@"' > "$HOME/shim/systemd-run"
+          chmod +x "$HOME/shim/systemd-run"
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+          echo "::warning::no user systemd: the shim runs the release builds with no memory cap"
+      - *tools
+      - *rust
+      - *tln
+      # The versions of platforms/android/host/app/build.gradle.kts and core/build.gradle.kts. The runner's
+      # own NDK is another one, and its ANDROID_NDK* variables name it, so they are set again.
+      - name: Android SDK, NDK and JDK 21
+        run: |
+          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' platforms/android/host/app/build.gradle.kts)
+          sdk=$(sed -n 's/^ *compileSdk = \([0-9]*\)$/\1/p' platforms/android/host/app/build.gradle.kts)
+          jdk=$(sed -n 's/.*jvmToolchain(\([0-9]*\)).*/\1/p' platforms/android/host/core/build.gradle.kts)
+          [ "$ndk" = 27.2.12479018 ] && [ "$sdk" = 36 ] && [ "$jdk" = 21 ] || { echo "::error::other versions in the Gradle files: $ndk, $sdk, $jdk"; exit 1; }
+          export JAVA_HOME=$JAVA_HOME_21_X64
+          mkdir -p .tmp
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" "platforms;android-$sdk" "build-tools;$sdk.0.0" > .tmp/sdk.log 2>&1 || { tail -30 .tmp/sdk.log; exit 1; }
+          ndk_dir=$ANDROID_HOME/ndk/$ndk
+          cat "$ndk_dir/source.properties"
+          "$JAVA_HOME/bin/java" -version
+          {
+            echo "JAVA_HOME=$JAVA_HOME"
+            echo "ANDROID_NDK=$ndk_dir"
+            echo "ANDROID_NDK_HOME=$ndk_dir"
+            echo "ANDROID_NDK_ROOT=$ndk_dir"
+          } >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+      - name: Version and dependencies
+        run: |
+          mkdir -p .tmp/ci-logs
+          echo "VERSION=$(scripts/zon-version.sh)" >> "$GITHUB_ENV"
+          scripts/release-dvui.sh prefetch 2>&1 | tee .tmp/ci-logs/prefetch.log
+      - name: The web release (zig build release)
+        run: tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee .tmp/ci-logs/release.log
+      - name: The host builds (release-platforms.sh build)
+        run: scripts/release-platforms.sh build 2>&1 | tee .tmp/ci-logs/platforms-build.log
+      - name: The platform bundles (release-platforms.sh VERSION)
+        id: bundles
+        run: scripts/release-platforms.sh "$VERSION" 2>&1 | tee .tmp/ci-logs/platforms.log
+      - name: The manifest names the release commit, and the sums are right
+        env:
+          BASE_SHA: ${{ needs.base.outputs.sha }}
+        run: |
+          jq -r '.version, .commit' "dist/$VERSION/manifest.json"
+          [ "$(jq -r .version "dist/$VERSION/manifest.json")" = "$VERSION" ]
+          [ "$(jq -r .commit "dist/$VERSION/manifest.json")" = "$BASE_SHA" ]
+          (cd "dist/$VERSION" && sha256sum -c SHA256SUMS)
+          { echo "### release-linux $VERSION ($BASE_SHA)"; echo '```'; cat "dist/$VERSION/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Path scan
+        run: python3 -I scripts/release-path-scan.py "dist/$VERSION" "$PWD" 2>&1 | tee .tmp/ci-logs/path-scan.log
+      - name: The boink tool bundles (release-boink-tool.sh check)
+        run: scripts/release-boink-tool.sh check "dist/$VERSION" "$VERSION" 2>&1 | tee .tmp/ci-logs/boink-tool-check.log
+      # The size limits of tests/blitz/release-sizes.txt have no headroom: see the group blitz-release-smoke.
+      - name: The whole check (release-platforms.sh check)
+        id: check
+        run: scripts/release-platforms.sh check "dist/$VERSION" 2>&1 | tee .tmp/ci-logs/platforms-check.log
+      - *tree_end
+      - uses: actions/upload-artifact@v7
+        if: ${{ success() }}
+        with:
+          name: release-linux
+          path: dist/${{ env.VERSION }}/
+          if-no-files-found: error
+          retention-days: 14
+      # Bundles that did not pass a check, to study them. The name says it: never publish these.
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && steps.bundles.outcome == 'success' }}
+        with:
+          name: release-linux-NOT-CHECKED
+          path: dist/${{ env.VERSION }}/
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: log-release
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            .tmp/release-platforms/check/**/*.log
+            .tmp/release-platforms/check/**/*.build
+            .tmp/release-platforms/check/**/*.err
+            .tmp/boink-tool-check/*.log
+          retention-days: 14
