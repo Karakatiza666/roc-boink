@@ -31,6 +31,10 @@ object Props {
                     mapOf(p to number(w.substring(p.length + 1)))
                 }
             }
+            "pose" -> {
+                need(w.isEmpty() || w.startsWith("pose ")) { "not a pose" }
+                w
+            }
             "spacing" -> number(w)
             "padding" -> {
                 val parts = w.split(" ")
