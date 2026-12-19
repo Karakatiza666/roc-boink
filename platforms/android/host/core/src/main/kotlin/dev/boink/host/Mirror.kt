@@ -174,7 +174,8 @@ class Mirror {
                         need(batch.word(k, 2) in Wire.SLOT_KINDS) { "$where: SLOT kind ${batch.word(k, 2)}" }
                         k += 1
                     }
-                    need(a !in tmpls) { "$where: TEMPLATE ${u(a)} twice" }
+                    // The engine gives a freed template's index to a new template: it may be defined again once no node of the old one is left.
+                    need(nodes.values.none { it.tmpl == a }) { "$where: TEMPLATE ${u(a)} again while its nodes live" }
                     tmpls[a] = Template(a, protos, handlers)
                 }
                 Wire.CLONE -> {

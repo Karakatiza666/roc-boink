@@ -2747,7 +2747,39 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         try focusFirst(s);
         return;
     }
+    if (eq(u8, verb, "local-storage") or eq(u8, verb, "session-storage")) {
+        // `local-storage "KEY" "VALUE"`: a value in the store before `start` (a host loads its file first).
+        if (STARTED or w.len != 3 or !isQuoted(w[1]) or !isQuoted(w[2])) return error.BadStep;
+        const k = w[1][1..];
+        const v = w[2][1..];
+        boink_engine_storage_put(@intFromBool(eq(u8, verb, "session-storage")), k.ptr, k.len, v.ptr, v.len);
+        return;
+    }
     if (!STARTED) return error.BadStep;
+    if (eq(u8, verb, "expect-storage") or eq(u8, verb, "expect-no-storage")) {
+        // The engine's store after the step (what the host would write): `expect-storage "KEY" "VALUE"`.
+        const want_value = eq(u8, verb, "expect-storage");
+        if (w.len != @as(usize, if (want_value) 3 else 2) or !isQuoted(w[1]) or (want_value and !isQuoted(w[2]))) return error.BadStep;
+        const k = w[1][1..];
+        var n: usize = 0;
+        const got = boink_engine_test_storage_get(k.ptr, k.len, &n);
+        if (!want_value) {
+            if (got) |g| {
+                print("FAIL: \"{s}\" is \"{s}\"\n", .{ k, g[0..n] });
+                return error.Failed;
+            }
+            return;
+        }
+        const g = got orelse {
+            print("FAIL: no \"{s}\" in storage\n", .{k});
+            return error.Failed;
+        };
+        if (!std.mem.eql(u8, g[0..n], w[2][1..])) {
+            print("FAIL: \"{s}\" is \"{s}\"\n", .{ k, g[0..n] });
+            return error.Failed;
+        }
+        return;
+    }
     if (eq(u8, verb, "dump")) {
         if (w.len != 1) return error.BadStep;
         s.dump();
@@ -2893,7 +2925,7 @@ fn devLoop(s: *Sink, ms: i64) void {
 
 /// The steps that change nothing and have no `=` line.
 fn quietStep(verb: []const u8) bool {
-    for ([_][]const u8{ "dump", "render", "select", "caret", "dev" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    for ([_][]const u8{ "dump", "render", "select", "caret", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
     return false;
 }
 

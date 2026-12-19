@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 import Persist
 
-# The persist on the Android platform (experiments/skip-cross-compile PLAN.md A3). `boink build`
+# The persist app on the Android platform (AD5). `boink build`
 # compiles Persist.boink to Persist.roc in a staged copy (.boink/), then builds the app.
 Model : Persist.Model
 

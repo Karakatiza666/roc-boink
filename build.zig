@@ -964,6 +964,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "tasks", .dir = "examples/android/tasks_tpl", .module = "Tasks" },
         .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
+        .{ .name = "persist", .dir = "examples/android/persist_tpl", .module = "Persist" },
+        .{ .name = "net", .dir = "examples/android/net_tpl", .module = "Net" },
     };
     var last: ?*std.Build.Step = null;
     for (apps) |app| {
@@ -1210,7 +1212,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
             .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
         },
     }) });
-    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
+    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch,persist,net}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
     const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
@@ -1225,6 +1227,9 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "fetch", .module = "Fetch" },
         // WN8: the app of the device items lazy-*: `ctx.scroll_to!` and `onrange`.
         .{ .name = "lazy", .module = "Notes", .in = "tests" },
+        // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (`<boink:query>`, replies, a timeout).
+        .{ .name = "persist", .module = "Persist" },
+        .{ .name = "net", .module = "Net" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1317,6 +1322,8 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "rows", .module = "Rows", .ios = false },
         .{ .name = "fade", .module = "Fade" },
         .{ .name = "tasks", .module = "Tasks" },
+        // AD5: the first corpus with a `storage` subscription.
+        .{ .name = "persist", .module = "Persist" },
     };
     const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "mutants" });
     mutants.addFileArg(wire);

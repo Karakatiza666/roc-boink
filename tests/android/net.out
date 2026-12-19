@@ -1,0 +1,244 @@
+> start
+= TEMPLATE 2 PROTO 35 ATTRDEF 6 HANDLER 11 SLOT 2 CLONE 3 TEXT 3 ATTR 6 REMOVE 1 TIMER 1 | views 18 calls 8 blocks 2 tasks 1
+  @0 t1 start root
+  @0 t1 write (calls 2)
+  @0 t1 http 1 GET http://127.0.0.1:8765/q/a
+  @0 t2 start root
+  @0 t2 key query:a held
+  @0 t2 write (calls 2)
+  @0 t2 end
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Loading a")
+    (text "out " "")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> reply 1 200 "alpha"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 4 blocks 2
+  @0 t1 http 1 answered 200
+  @0 t1 write (calls 2)
+  @0 t1 write (calls 2)
+  @0 t1 end
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Got alpha")
+    (text "out " "")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> click button "Key b"
+= CLONE 2 TEXT 2 REMOVE 2 TIMER 1 | views 0 calls 8 blocks 2 tasks 1
+  @0 t3 start root
+  @0 t3 write (calls 2)
+  @0 t3 http 2 GET http://127.0.0.1:8765/q/b
+  @0 t4 start root
+  @0 t4 key query:b held
+  @0 t4 write (calls 2)
+  @0 t4 end
+> reply 2 200 "beta"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 4 blocks 2
+  @0 t3 http 2 answered 200
+  @0 t3 write (calls 2)
+  @0 t3 write (calls 2)
+  @0 t3 end
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Got beta")
+    (text "out " "")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> click button "Key a"
+= CLONE 1 TEXT 1 REMOVE 1 | views 0 calls 4 blocks 2
+  @0 t5 start root
+  @0 t5 write (calls 2)
+  @0 t5 end
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Got alpha")
+    (text "out " "")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> click button "Invalidate"
+= CLONE 2 TEXT 1 REMOVE 2 TIMER 1 | views 0 calls 8 blocks 2 tasks 1
+  @0 t6 start root
+  @0 t6 write (calls 2)
+  @0 t6 http 3 GET http://127.0.0.1:8765/q/a
+  @0 t7 start root
+  @0 t7 key query:a held
+  @0 t7 write (calls 2)
+  @0 t7 end
+> reply 3 404 "missing"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 4 blocks 2
+  @0 t6 http 3 answered 404
+  @0 t6 write (calls 2)
+  @0 t6 write (calls 2)
+  @0 t6 end
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Failed a")
+    (text "out " "")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> click button "slow"
+= TEMPLATE 2 PROTO 3 SLOT 1 CLONE 2 TIMER 1 | views 1 calls 2 blocks 4 tasks 1
+  @0 t8 start
+  @0 t8 http 4 GET http://127.0.0.1:8765/slow?ms=5000
+> click button "stop"
+= REMOVE 1 TIMER_CANCEL 1 | views 0 calls 1 blocks 2
+  @0 t8 cancel (block gone)
+  @0 t8 http 4 canceled
+  @0 t8 write dropped (canceled)
+  @0 t8 end (canceled)
+> reply 4 200 "late"
+= | views 0 calls 0 blocks 2
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Failed a")
+    (text "out " "")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> click button "timeout"
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+  @0 t9 start
+  @0 t9 http 5 GET http://127.0.0.1:8765/slow?ms=5000
+> advance 600
+= TEXT 1 | views 0 calls 1 blocks 2
+  @500 t9 http 5 timed out
+  @500 t9 write (calls 1)
+  @500 t9 write (calls 0)
+  @500 t9 end
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Failed a")
+    (text "out " "failed Timeout")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> click button "hops"
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+  @600 t10 start
+  @600 t10 http 6 GET http://127.0.0.1:8765/hops?n=3
+> reply 6 200 "hops done"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 1 blocks 2
+  @600 t10 http 6 answered 200
+  @600 t10 write (calls 1)
+  @600 t10 write (calls 0)
+  @600 t10 end
+> dump
+(window
+  (column :spacing "8" :padding "16 16 16 16"
+    (text "Failed a")
+    (text "out " "hops done ")
+    (row :spacing "8"
+      (button "Key a")
+      (button "Key b")
+      (button "Invalidate"))
+    (row :spacing "8"
+      (button "slow")
+      (button "stop")
+      (button "timeout"))
+    (row :spacing "8"
+      (button "login")
+      (button "whoami")
+      (button "anon"))
+    (row :spacing "8"
+      (button "hops")
+      (button "patch"))))
+> render
+<column spacing="8" padding="16 16 16 16"><text>Failed a</text><text>out hops done </text><row spacing="8"><button>Key a</button><button>Key b</button><button>Invalidate</button></row><row spacing="8"><button>slow</button><button>stop</button><button>timeout</button></row><row spacing="8"><button>login</button><button>whoami</button><button>anon</button></row><row spacing="8"><button>hops</button><button>patch</button></row></column>

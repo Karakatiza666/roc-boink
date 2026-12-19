@@ -335,7 +335,8 @@ class Mirror:
                     need(k < len(recs) and recs[k][0] == SLOT, f"{where}: SLOT {i} expected")
                     need(recs[k][1] < len(protos) and protos[recs[k][1]]["kind"] == ANCHOR, f"{where}: SLOT on proto {recs[k][1]}, not an anchor")
                     k += 1
-                need(a not in self.tmpls, f"{where}: TEMPLATE {a} twice")
+                # The engine gives a freed template's index to a new template (a persist or switch branch that went): the index may be defined again once no node of the old one is left.
+                need(not any(n["tmpl"] == a for n in self.nodes.values()), f"{where}: TEMPLATE {a} again while its nodes live")
                 self.tmpls[a] = {"protos": protos, "handlers": handlers}
             elif code == CLONE:
                 need(a in self.tmpls, f"{where}: CLONE of template {a} before its TEMPLATE")

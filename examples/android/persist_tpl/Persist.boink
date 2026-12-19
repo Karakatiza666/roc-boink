@@ -1,22 +1,56 @@
 <script lang="roc">
 import core.Ctx
+import core.Io
 import core.Stored
 import core.Codec
 
-# The smallest `<boink:persist>` app on Android: the text of the local key "saved", kept across starts.
-Model : { saved : Str }
+# The `<boink:persist>` app on Android (AD5). "saved" is a text key of the local area. "count" is a
+# number of the local area: the buttons change it, "clear" removes its key and keeps the shown value.
+# "session" is a text key of the session area (process memory: gone with a new process). "bump" takes
+# the lock "boink-bump" with `io.exclusive!` and counts one when the lock answers.
+Model : { saved : Str, count : U64, session : Str, bumps : U64, lock : Str, note : Str }
 
 saved_key : Stored(Str)
 saved_key = Stored.local("saved", Codec.text)
+
+count_key : Stored(U64)
+count_key = Stored.local("count", Codec.json({}))
+
+session_key : Stored(Str)
+session_key = Stored.session("session", Codec.text)
+
+bump! : Io(Model) => Try({}, [Canceled])
+bump! = |io| {
+	got = io.exclusive!("boink-bump", |_| Ok({}))
+	match got {
+		Ok(_) => io.write!(|m| { ..m, bumps: m.bumps + 1 })
+		Err(Failed(why)) => io.write!(|m| { ..m, lock: why })
+		Err(Canceled) => return Err(Canceled)
+	}
+	Ok({})
+}
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { saved: "none" }
+init! = |_args, _ctx| { saved: "none", count: 0, session: "-", bumps: 0, lock: "", note: "" }
 </script>
 
 <column spacing={12} padding={All(20)}>
-	<boink:persist stored={saved_key} bind:value={saved} onproblem={|_| saved = "problem"} />
+	<boink:persist stored={saved_key} bind:value={saved} onproblem={|_| note = "saved problem"} />
+	<boink:persist stored={count_key} bind:value={count} onproblem={|_| note = "count problem"} />
+	<boink:persist stored={session_key} bind:value={session} onproblem={|_| note = "session problem"} />
 	<text>{saved}</text>
-	<button onclick={|_| saved = "clicked"}>Set</button>
+	<text>count {count}</text>
+	<text>session {session}</text>
+	<text>bumped {bumps}</text>
+	<text>lock {lock}</text>
+	<text>note {note}</text>
+	<row spacing={8}>
+		<button variant={Filled} onclick={|_| count = count + 1}>+</button>
+		<button onclick={|_, ctx| ctx.forget!(count_key, |_| |m| m)}>clear</button>
+		<button onclick={|_| saved = "clicked"}>Set</button>
+		<button onclick={|_| session = "set"}>Session</button>
+		<button onclick={|_, ctx| ctx.run!(bump!)}>bump</button>
+	</row>
 </column>

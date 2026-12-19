@@ -1,0 +1,17 @@
+{
+  "case": "persist",
+  "steps": "tests/android/persist.steps",
+  "steps_sha256": "efda6d8b59ad5ae7621f604d0f4ad106f77ca28506c033b3bdac5ae2ed88996f",
+  "transcript": "tests/android/persist.out",
+  "wire_version": 1,
+  "turns": 7,
+  "turns_sha256": "05dd8b6523768f4b7322e10f014f2fc557b8d326079920480ca33677995e3c76",
+  "intents_sha256": "1095e3b93da29e5b3368ef914145fb081fd78c0f1a7608434ba34a8d6345c7bf",
+  "state_sha256": "0e9994436bad2b2b6d4a0499977d0b2cf5cdeed2ee1fdee2c368d492be8aea18",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

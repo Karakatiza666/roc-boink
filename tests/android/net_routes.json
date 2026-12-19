@@ -1,0 +1,4 @@
+{
+  "GET /q/a": {"status": 200, "body": "alpha", "delay_ms": 1500},
+  "GET /q/b": {"status": 200, "body": "beta", "delay_ms": 1500}
+}

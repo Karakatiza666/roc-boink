@@ -1,0 +1,122 @@
+> local-storage "saved" "from disk"
+> local-storage "count" "2"
+> start
+= TEMPLATE 21 PROTO 52 ATTRDEF 4 HANDLER 5 SLOT 13 CLONE 26 TEXT 8 ATTR 4 SUB 5 UNSUB 2 REMOVE 2 | views 13 calls 100 blocks 16
+  @0 t1 start
+  @0 t2 start
+  @0 t3 start
+  @0 t1 cancel (block gone)
+  @0 t1 write (calls 15)
+  @0 t1 end (canceled)
+  @0 t2 cancel (block gone)
+  @0 t2 write (calls 15)
+  @0 t2 end (canceled)
+  @0 t3 write (calls 14)
+  @0 t3 end
+  @0 t4 start
+  @0 t5 start
+  @0 t4 write (calls 14)
+  @0 t4 end
+  @0 t5 write (calls 14)
+  @0 t5 end
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20"
+    (text "from disk")
+    (text "count " "2")
+    (text "session " "-")
+    (text "bumped " "0")
+    (text "lock " "")
+    (text "note " "")
+    (row :spacing "8"
+      (button :variant "filled" "+")
+      (button "clear")
+      (button "Set")
+      (button "Session")
+      (button "bump"))))
+> expect-storage "count" "2"
+> click button "+"
+= TEMPLATE 4 PROTO 4 SLOT 2 CLONE 5 TEXT 1 SUB 1 UNSUB 1 REMOVE 1 | views 0 calls 28 blocks 16
+  @0 t6 start
+  @0 t6 write (calls 14)
+  @0 t6 end
+> expect-storage "count" "3"
+> click button "Set"
+= TEMPLATE 4 PROTO 4 SLOT 2 CLONE 5 TEXT 1 SUB 1 UNSUB 1 REMOVE 1 | views 0 calls 28 blocks 16
+  @0 t7 start
+  @0 t7 write (calls 14)
+  @0 t7 end
+> expect-storage "saved" "clicked"
+> click button "Session"
+= TEMPLATE 4 PROTO 4 SLOT 2 CLONE 5 TEXT 1 SUB 1 UNSUB 1 REMOVE 1 | views 0 calls 28 blocks 16
+  @0 t8 start
+  @0 t8 write (calls 14)
+  @0 t8 end
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20"
+    (text "clicked")
+    (text "count " "3")
+    (text "session " "set")
+    (text "bumped " "0")
+    (text "lock " "")
+    (text "note " "")
+    (row :spacing "8"
+      (button :variant "filled" "+")
+      (button "clear")
+      (button "Set")
+      (button "Session")
+      (button "bump"))))
+> click button "clear"
+= | views 0 calls 15 blocks 16
+  @0 t9 start
+  @0 t9 write (calls 15)
+  @0 t9 end
+> expect-no-storage "count"
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20"
+    (text "clicked")
+    (text "count " "3")
+    (text "session " "set")
+    (text "bumped " "0")
+    (text "lock " "")
+    (text "note " "")
+    (row :spacing "8"
+      (button :variant "filled" "+")
+      (button "clear")
+      (button "Set")
+      (button "Session")
+      (button "bump"))))
+> click button "+"
+= TEMPLATE 4 PROTO 4 SLOT 2 CLONE 5 TEXT 1 SUB 1 UNSUB 1 REMOVE 1 | views 0 calls 28 blocks 16
+  @0 t10 start
+  @0 t10 write (calls 14)
+  @0 t10 end
+> expect-storage "count" "4"
+> click button "bump"
+= TEXT 1 | views 0 calls 30 blocks 16
+  @0 t11 start
+  @0 t11 lock l1 boink-bump
+  @0 t11 write (calls 15)
+  @0 t11 write (calls 15)
+  @0 t11 end
+> advance 50
+= | views 0 calls 0 blocks 16
+> dump
+(window
+  (column :spacing "12" :padding "20 20 20 20"
+    (text "clicked")
+    (text "count " "4")
+    (text "session " "set")
+    (text "bumped " "1")
+    (text "lock " "")
+    (text "note " "")
+    (row :spacing "8"
+      (button :variant "filled" "+")
+      (button "clear")
+      (button "Set")
+      (button "Session")
+      (button "bump"))))
+> render
+<column spacing="12" padding="20 20 20 20"><text>clicked</text><text>count 4</text><text>session set</text><text>bumped 1</text><text>lock </text><text>note </text><row spacing="8"><button variant="filled">+</button><button>clear</button><button>Set</button><button>Session</button><button>bump</button></row></column>

@@ -1,0 +1,135 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Query
+import core.Writer
+
+# The HTTP app on Android (AD5), for the server of tests/android/device.py (`adb reverse tcp:8765`). The
+# `<boink:query>` node loads "http://127.0.0.1:8765/q/KEY" for the key `key` and keeps it for 60 s. "slow"
+# shows a `{#await}` over `/slow?ms=5000` and "stop" hides it, so the request is canceled. The other
+# buttons are tasks that write the text `out`: "timeout" (500 ms), "login", "whoami" and "anon" (cookies),
+# "hops" (the final URL) and "patch" (the method the server saw).
+Err : [Canceled, Failed(Str)]
+
+Model : { key : Str, users : Query(Str, Err), slow : Bool, out : Str }
+
+base : Str
+base = "http://127.0.0.1:8765"
+
+load! : Str, Io(Model) => Try(Str, Err)
+load! = |k, io|
+	Http.get("${base}/q/${k}").send!(io, Http.as_text).map_err(
+		|e|
+			match e {
+				Canceled => Canceled
+				HttpErr(p) => Failed(Http.message(HttpErr(p)))
+			},
+	)
+
+shown : Query(Str, Err), Str -> Str
+shown = |users, key|
+	match users.get(key) {
+		Idle => "Idle ${key}"
+		Loading => "Loading ${key}"
+		Ready(v) => if (users.loading(key)) "Got ${v} again" else "Got ${v}"
+		Failed(_) => "Failed ${key}"
+	}
+
+slow! : Io({}) => Try(Str, Http.Error)
+slow! = |io| Http.get("${base}/slow?ms=5000").send!(io, Http.as_text)
+
+# The text of an answer, or why there is none; a cancel ends the task.
+text_of! : Io({}), Http => Try(Str, [Canceled])
+text_of! = |io, req|
+	match req.send!(io, Http.as_text) {
+		Ok(t) => Ok(t)
+		Err(Canceled) => Err(Canceled)
+		Err(HttpErr(p)) => Ok("failed ${Str.inspect(p)}")
+	}
+
+timeout! : Io({}), Writer(Str) => Try({}, [Canceled])
+timeout! = |io, w| {
+	t = text_of!(io, Http.get("${base}/slow?ms=5000").timeout_ms(500))?
+	w.write!(|_| t)
+	Ok({})
+}
+
+login! : Io({}), Writer(Str) => Try({}, [Canceled])
+login! = |io, w| {
+	t = text_of!(io, Http.get("${base}/setcookie").query("c", "sid=abc; Path=/").credentials(Include))?
+	w.write!(|_| "login ${t}")
+	Ok({})
+}
+
+whoami! : Io({}), Writer(Str) => Try({}, [Canceled])
+whoami! = |io, w| {
+	t = text_of!(io, Http.get("${base}/cookies").credentials(Include))?
+	w.write!(|_| t)
+	Ok({})
+}
+
+anon! : Io({}), Writer(Str) => Try({}, [Canceled])
+anon! = |io, w| {
+	t = text_of!(io, Http.get("${base}/cookies").credentials(Omit))?
+	w.write!(|_| t)
+	Ok({})
+}
+
+hops! : Io({}), Writer(Str) => Try({}, [Canceled])
+hops! = |io, w| {
+	match Http.get("${base}/hops?n=3").send!(io, Http.response) {
+		Ok(r) => w.write!(|_| "${Str.from_utf8_lossy(r.body)} ${r.url}")
+		Err(Canceled) => return Err(Canceled)
+		Err(HttpErr(p)) => w.write!(|_| "failed ${Str.inspect(p)}")
+	}
+	Ok({})
+}
+
+# The first line of the echo is the method the server saw.
+patch! : Io({}), Writer(Str) => Try({}, [Canceled])
+patch! = |io, w| {
+	t = text_of!(io, Http.patch("${base}/echo"))?
+	w.write!(|_| t.split_on("\n").first() ?? "")
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { key: "a", users: Query.empty(10), slow: Bool.False, out: "" }
+</script>
+
+<column spacing={8} padding={All(16)}>
+	<boink:query key={key} bind:value={users} max_age={60_000} load={load!} />
+	<text>{shown(users, key)}</text>
+	<text>out {out}</text>
+	<row spacing={8}>
+		<button onclick={|_| key = "a"}>Key a</button>
+		<button onclick={|_| key = "b"}>Key b</button>
+		<button onclick={|_| users = users.invalidate(key)}>Invalidate</button>
+	</row>
+	<row spacing={8}>
+		<button onclick={|_| slow = Bool.True}>slow</button>
+		<button onclick={|_| slow = Bool.False}>stop</button>
+		<button onclick={|_, ctx| ctx.at(out).run!(timeout!)}>timeout</button>
+	</row>
+	<row spacing={8}>
+		<button onclick={|_, ctx| ctx.at(out).run!(login!)}>login</button>
+		<button onclick={|_, ctx| ctx.at(out).run!(whoami!)}>whoami</button>
+		<button onclick={|_, ctx| ctx.at(out).run!(anon!)}>anon</button>
+	</row>
+	<row spacing={8}>
+		<button onclick={|_, ctx| ctx.at(out).run!(hops!)}>hops</button>
+		<button onclick={|_, ctx| ctx.at(out).run!(patch!)}>patch</button>
+	</row>
+	{#if slow}
+		{#await |io| slow!(io)}
+			<text>Waiting</text>
+		{:then body}
+			<text>Slow {body}</text>
+		{:catch err}
+			<text>Slow failed {Str.inspect(err)}</text>
+		{/await}
+	{/if}
+</column>

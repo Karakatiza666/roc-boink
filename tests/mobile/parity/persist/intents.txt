@@ -1,0 +1,27 @@
+0 step "local-storage \"saved\" \"from disk\""
+0 step "local-storage \"count\" \"2\""
+0 step "start"
+0 start ""
+1 step "dump"
+1 step "expect-storage \"count\" \"2\""
+1 step "click button \"+\""
+1 dispatch 0 0 "" -> 1
+2 step "expect-storage \"count\" \"3\""
+2 step "click button \"Set\""
+2 dispatch 0 2 "" -> 1
+3 step "expect-storage \"saved\" \"clicked\""
+3 step "click button \"Session\""
+3 dispatch 0 3 "" -> 1
+4 step "dump"
+4 step "click button \"clear\""
+4 dispatch 0 1 "" -> 1
+5 step "expect-no-storage \"count\""
+5 step "dump"
+5 step "click button \"+\""
+5 dispatch 0 0 "" -> 1
+6 step "expect-storage \"count\" \"4\""
+6 step "click button \"bump\""
+6 dispatch 0 4 "" -> 1
+7 step "advance 50"
+7 step "dump"
+7 step "render"
