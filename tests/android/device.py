@@ -1272,7 +1272,7 @@ class Run:
         self.d.tap("anon", root=root)
         self.label_is("out cookie: ", "anon")
         self.d.tap("login", root=root)
-        self.label_is("out login ")
+        self.label_is("out login set", "login")
         self.d.tap("whoami", root=root)
         self.label_is("out cookie: sid=abc", "whoami")
         self.d.tap("anon", root=root)
