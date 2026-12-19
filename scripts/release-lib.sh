@@ -100,7 +100,8 @@ new_home() {
     hash=${url##*/}
     hash=${hash%.tar.zst}
     if [ -d "$from/$hash" ] && [ -f "$from/$hash.deps" ]; then
-      cp -r "$from/$hash" "$from/$hash.deps" "$to/"
+      # -L: in the keyed cache of roc-env.sh a package is a link.
+      cp -RL "$from/$hash" "$from/$hash.deps" "$to/"
     fi
   done
 }

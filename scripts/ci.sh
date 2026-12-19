@@ -21,6 +21,7 @@
 #                      list is addModules in zig/boink/build.zig; no script or workflow builds
 #                      zig/boink sources with its own `--dep`/`-M` list, and every module that
 #                      zig/boink/src imports by name is in that list
+#                      and tests/ci/roc_cache_test.sh: the keyed Roc cache of scripts/roc-env.sh can take new packages
 #   tutorial           scripts/tutorial-check.sh: boink check and boink build of every lesson app of
 #                      tutorial/basics and tutorial/web (the wasm files go to .tmp/tutorial/)
 #   tutorial-desktop   scripts/tutorial-check.sh desktop: the same for tutorial/desktop (Blitz)
@@ -815,7 +816,7 @@ fi
 Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
-capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh'
+capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh desktop
 capped glue env ROC="$ROC" scripts/glue.sh --check
