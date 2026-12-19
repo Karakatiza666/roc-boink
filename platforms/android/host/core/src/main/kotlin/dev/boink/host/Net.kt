@@ -151,6 +151,7 @@ class HttpNet(
     private fun deliver(id: Int, flight: Flight, ans: Ans) {
         if (flights[id] !== flight) return
         flights.remove(id)
+        log(0, "http: request $id answered with status ${ans.status}")
         answer(id, ans.status, ans.head, ans.body)
     }
 

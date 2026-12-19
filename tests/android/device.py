@@ -1218,12 +1218,20 @@ class Run:
             raise Fail(f"0.5 s later the texts are {got}")
         return f"Got alpha {t2 - t1:.2f} s after the tap (the probe is that long); nothing loaded again"
 
+    def answers(self):
+        """The number of answers that the host gave to the engine since the install (its `http: request N answered` log lines)."""
+        return len(re.findall(r"http: request \d+ answered", self.d.logcat("-s", "Boink")))
+
     def t_http_cancel(self):
-        """slow starts /slow?ms=5000, stop ends it: the server sees the client go (aborted +1) and the app goes on."""
+        """slow starts /slow?ms=5000, stop ends it: the server sees the client go (aborted +1), the host gives no answer for it, and the app goes on."""
         self.d.launch(cold=True)
         pid = self.d.pid()
         self.label_is("Got alpha", timeout=5)
         base = self.server.stats()
+        # The host logs each answer that it gives to the engine: a canceled request must give none.
+        answered = self.answers()
+        if answered != 1:
+            raise Fail(f"{answered} answers before slow, want 1 (alpha)")
         root = self.d.ui()
         self.d.tap("slow", root=root, settle=0.3)
         self.label_is("Waiting", timeout=3)
@@ -1238,6 +1246,8 @@ class Run:
         time.sleep(6)
         if self.server.stats() != base + 1:
             raise Fail(f"the aborted count is {self.server.stats()} after 6 s, not {base + 1}")
+        if self.answers() != answered:
+            raise Fail(f"the host answered the canceled request: {self.answers()} answers, not {answered}")
         got = labels(self.d.state()["tree"])
         if any(l.startswith("Slow") for l in got) or "Waiting" in got:
             raise Fail(f"the slow part is still there: {got}")
