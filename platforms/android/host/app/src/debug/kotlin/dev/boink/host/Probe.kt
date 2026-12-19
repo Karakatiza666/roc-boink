@@ -8,10 +8,11 @@
 //           (from the step before). The answer comes after the last wait.
 //   idle    counts the frame callbacks of the main thread for M ms (2000), after 500 ms: "frames"
 // A trace, in the order of the calls: [ms, "step", S], [ms, "turn", INDEX, LEAVING], [ms, "play", LINE of the play log],
-//   [ms, "create"] for a new Activity, [ms, "frame"] for each frame of the player, and [ms, "draw", ID, opacity, dx, dy, sx, sy, rotate]. ms and the six
-//   numbers are in thousandths; ms is from the first step. ID is the attribute `id`, or the node handle. A node has a
-//   draw for each change of its numbers; its ms is that of the last frame, because the numbers are those of that time
-//   (docs/MOBILE_ANIMATION_DESIGN.md 10.1). Before the first frame of the player a draw has an old ms.
+//   [ms, "create"] for a new Activity, [ms, "frame"] for each frame of the player, and
+//   [ms, "draw", ID, opacity, dx, dy, sx, sy, rotate] for each change of the numbers of a node. ms and the six numbers
+//   are in thousandths; ms is from the first step. ID is the attribute `id`, or the node handle. The ms of a draw is that
+//   of the last frame, because the numbers are those of that time (docs/MOBILE_ANIMATION_DESIGN.md 10.1); before the
+//   first frame of the player it is an old time.
 package dev.boink.host
 
 import android.content.Context

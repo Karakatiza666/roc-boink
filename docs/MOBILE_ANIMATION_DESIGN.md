@@ -28,7 +28,7 @@ Is this still "shared cleanly"? Yes, with these limits.
 | Values between keyframes | identical: linear between frames, in host code that has shared test vectors | none |
 | Start of a play | the first frame after its batch | up to 2 frames |
 | End of a curve exit | delay plus duration | the test limit is 250 ms late, never early |
-| End of a spring exit | the rest rule of each toolkit | between the time when the distance is below 0.01 and the time when it is below 0.001, plus 250 ms (0.9 s to 1.5 s for the default spring [measured]) |
+| End of a spring exit | Android: the settle time of the parser (4.1). iOS: the rest rule of SwiftUI | between the time when the distance is below 0.01 and the time when it is below 0.001, plus 250 ms (0.9 s to 1.5 s for the default spring [measured]) |
 | Main thread busy | iOS: two-state plays continue. Android: all plays stop | not a difference of values |
 | A moved item (`animate:flip`) | iOS also animates a change of the item's size | section 3.3 |
 | Android "animator duration scale" other than 0 and 1 | Android only: times are multiplied | as each native app of that OS |
@@ -50,6 +50,8 @@ Decisions that changed since the first version of this design:
 
 ### 1.1 Android host
 
+As it was in 0.0.5. AN5 and AN6 replaced it: enter, exit, revival, `pose`, `always`, `global` and reduced motion play as section 6 says. FLIP waits for AN8.
+
 | Word or record | Type-checks | Plays | Evidence |
 |---|---|---|---|
 | `out:` / `transition:` at LEAVE | yes | Always a linear fade to 0 of the block's top nodes. Frames, easing and the delay are ignored | `Views.kt` `common`, `Host.kt` `outro`, `Props.kt` `animMs` |
@@ -63,8 +65,8 @@ Defects of the first version. Each has a row in section 11.
 
 | # | Defect | Effect | Row |
 |---|---|---|---|
-| D1 | `MainActivity` calls `withFrameMillis` in an endless loop | A frame callback and a main-thread post on each frame of an idle app [source] | AN6 |
-| D2 | Only the top nodes of a leaving block are marked `leaving` | A button inside a leaving column looks enabled and is clickable for TalkBack | AN6 |
+| D1 | `MainActivity` calls `withFrameMillis` in an endless loop | A frame callback and a main-thread post on each frame of an idle app [source] | AN6 (done): 0 frame callbacks of the process in 2 s [measured] |
+| D2 | Only the top nodes of a leaving block are marked `leaving` | A button inside a leaving column looks enabled and is clickable for TalkBack | AN6 (done, 6.4) |
 | D3 | The macOS and DVUI players reverse at `p0 = 1 - p`. This is continuous only for a symmetric easing: `OutCubic` reversed at 25 % jumps from opacity 0.58 to 0.02 [measured] | A visible jump at a revival | AN13. The mobile players do not have the rule (6.1) |
 | D4 | The schema text says that a lazy list "moves its rows itself". The host does not call [`Modifier.animateItem`](https://developer.android.com/develop/ui/compose/lists#item-animations) | Wrong text. The message of `animate:flip` on the row of a `<list>` now says that a `<list>` does not animate the moves of its rows | AN4 (done) |
 
@@ -98,7 +100,7 @@ A node has four layers. Each layer is animated alone. The host composes them whe
 | pose | a new value of `pose` | 6 numbers: opacity, dx, dy, sx, sy, rotate |
 | move | FLIP | an offset from the old place to the new place |
 
-Composition: opacities and scales multiply, offsets and angles add. The host applies scale, then rotation, about the middle of the node, then the offset. Physical x: no mirror in right-to-left layouts. No layer changes the layout.
+Composition: opacities and scales multiply, offsets and angles add. The host applies scale, then rotation, about the middle of the node, then the offset. Physical x: no mirror in right-to-left layouts. No layer changes the layout. An enter or exit layer that is open and at rest is the own state, also when the frame at 100 % is not (as on the web, where an ended play is taken away): the frames hold only while a play runs, and in the closed state.
 
 ## 3. iOS: SwiftUI
 
@@ -155,7 +157,7 @@ Reduced motion: [`UIAccessibility.isReduceMotionEnabled`](https://developer.appl
 | Frames only while a play runs (D1) | by construction: a frame is asked only while a coroutine waits in `withFrameNanos` | a driver loop must do it |
 | System animator scale | Compose reads [`MotionDurationScale`](https://developer.android.com/reference/kotlin/androidx/compose/ui/MotionDurationScale): "When the duration scaleFactor is 0, the motion will end in the next frame callback" [docs] | own code |
 | End of an exit | `animateTo` returns when the play ended; an interruption throws `CancellationException` [docs: [Animatable](https://developer.android.com/reference/kotlin/androidx/compose/animation/core/Animatable)] | a clock rule in the core |
-| Bezier | [`CubicBezierEasing(a, b, c, d)`](https://developer.android.com/reference/kotlin/androidx/compose/animation/core/CubicBezierEasing): the CSS control points; the value can pass 1 [docs: [customize](https://developer.android.com/develop/ui/compose/animation/customize)] | own |
+| Bezier | Not used, see below. [`CubicBezierEasing(a, b, c, d)`](https://developer.android.com/reference/kotlin/androidx/compose/animation/core/CubicBezierEasing): the CSS control points; the value can pass 1 [docs: [customize](https://developer.android.com/develop/ui/compose/animation/customize)] | own |
 | Spring | `spring(dampingRatio, stiffness)`. Mass, stiffness and damping map exactly: `stiffness = k / m`, `dampingRatio = c / (2 * sqrt(k * m))` [inferred: one equation, two forms] | own |
 | Cost for each frame | Kotlin only, no JNI | one JNI call |
 | Test on Linux | Plan and registry on the JVM with a fake runner. Curve values only on the emulator | all on the JVM |
@@ -169,12 +171,18 @@ One thing is not the Compose default. `Animatable.animateTo` during a play start
 | Part | Android |
 |---|---|
 | Track | One number of a layer (a progress, or one field of `pose`, or one axis of a move). It has a `target` and a list of running parts |
-| Part | A change `delta` and its own `Animatable(0f)` that goes to 1 with `tween(duration, delay, CubicBezierEasing)` or `spring(dampingRatio, stiffness, visibilityThreshold = 0.001f)` |
+| Part | A change `delta` and its own `Animatable(0f)` that goes to 1 with `tween(duration, delay, easing)` or the solver of `spring` (`FloatSpringSpec(dampingRatio, stiffness)`) |
 | Drawn value | `target - sum(delta * (1 - part.value))`, read in the [`graphicsLayer` lambda](https://developer.android.com/develop/ui/compose/graphics/draw/modifiers): draw phase only |
-| A new play | sets the new `target`, adds a part with `delta = old target - new target`. No running part stops |
+| A new play | sets the new `target`, adds a part with `delta = new target - old target`. No running part stops. A `pose` is one part with a delta for each field: the fields of a play have one timing |
 | End | a part leaves the list when its `animateTo` returns |
+| Frame | One callback for each frame in which a play waits steps all parts (`BroadcastFrameClock`), then applies the snapshot, so the draw of the same frame has the new values. Without the apply the draw is one frame late [measured] |
 
-Each part is a plain Compose animation, so timing, easing, the spring solver and the duration scale are Compose's own.
+Each part is a plain Compose animation, so timing, the spring solver and the duration scale are Compose's own. Two pieces are ours [AN6]:
+
+| Piece | Reason |
+|---|---|
+| A spring spec that waits for its delay, then asks `FloatSpringSpec`, and ends at the settle time of the parser | A Compose spring has no delay. A coroutine `delay` is not on the frame clock and does not follow the duration scale. The settle time is the one number that both hosts have for the end; it is at most 10 s, also for a spring with damping 0, which never rests in Compose |
+| The Bezier easing, by bisection, in `Anim.kt` | The solver of `CubicBezierEasing` (1.9.4) fails where x1 - x2 is near -1/3: for `cubic-bezier(0.000001,-2,0.33333334,-2)` it throws "has no solution at" and the app ends; near it, values are wrong by more than 1 [measured, 10 million values]. A grid of all x1 and x2 with two decimals is safe, but the wire takes any number. The vectors test ours on Linux |
 
 ### 4.2 The Zig code of row AN2: keep, change, drop
 
@@ -199,7 +207,7 @@ Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in 
 | `pose` | One track for each field that changed |
 | Move | [`onPlaced`](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/package-summary) gives the new place in the parent. A change adds a part with `delta = old place - new place` to the x and y tracks; the offset is read in the placement block, so the first frame is correct [inferred, risk R1] |
 | `play:` (with KT1) | `repeatable(n, tween, RepeatMode.Reverse or Restart)`, `infiniteRepeatable` [docs: customize] |
-| Scope | One `CoroutineScope(AndroidUiDispatcher.Main)` for the session: [`Main`](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/AndroidUiDispatcher) has the frame clock of the main thread [docs]. It lives through a rotation. The host adds its own `MotionDurationScale` from [`ValueAnimator.areAnimatorsEnabled()`](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled()) and, from API 33, the duration scale |
+| Scope | One `CoroutineScope(AndroidUiDispatcher.Main)` for the session: [`Main`](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/AndroidUiDispatcher) has the frame clock of the main thread [docs]. It lives through a rotation. The host adds its own `MotionDurationScale` from [`ValueAnimator.areAnimatorsEnabled()`](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled()) and the setting `animator_duration_scale`, read at the start, when the app comes back (`onStart`) and, from API 33, at each change. The scale of a play is the one at its start. Done in AN6: `CoroutineScope(AndroidUiDispatcher.Main)` works for `Animatable` outside a composition |
 | Reduced motion | Scale 0 is reduced motion (Android has no other setting). A play with `always` runs with scale 1 |
 
 ## 5. What the author writes
@@ -371,12 +379,12 @@ A lost `left` keeps a block for ever. A second `left` can free a block that came
 
 | Case | Android | iOS |
 |---|---|---|
-| Rotation | The Activity is new; the session, the tracks and the scope live on. Moves end | The view is not created again |
+| Rotation | The Activity is new; the session, the tracks and the scope live on (`onStop` with `isChangingConfigurations` is not the background). Moves end | The view is not created again |
 | App in the background | `onStop`: 6.2, last row | The same at scene phase `.background` |
 | Layout during an exit | The node keeps its place until REMOVE (AN8b changes this for lists and switches) | Same |
-| Touch during an exit | None, for the whole subtree (D2) | `allowsHitTesting(false)` |
-| Accessibility during an exit | The subtree is hidden from TalkBack and stays visible to tests | `accessibilityHidden(true)` |
-| Focus during an exit | A focused field in the subtree loses focus at LEAVE | Same |
+| Touch during an exit | None, for the whole subtree (D2): the top node takes each pointer event before its children, and the host drops an event of a node in a leaving subtree. The look does not change: a button does not turn grey | `allowsHitTesting(false)` |
+| Accessibility during an exit | The subtree is not in the accessibility tree (`clearAndSetSemantics`). `hideFromAccessibility` hides one node, not its children. Tests read the mirror | `accessibilityHidden(true)` |
+| Focus during an exit | A focused field in the subtree loses focus at LEAVE, and the keyboard closes | Same |
 | Touch during an enter, a move or a pose play | Allowed [inferred: where the node is drawn; device check] | Same |
 | Animator duration scale not 0 or 1 | Times are multiplied | no such setting |
 
@@ -406,7 +414,7 @@ Grammar: `AnimSpec` as it is. The wire version stays 1. The lock is refreshed in
 | Duration, delay, stagger | 600 000 ms each | does not play |
 | `repeat=N` | 1 to 1 000 000, or `forever` | does not play |
 | A number | finite, size at most 1e9 | does not play |
-| Bezier x1, x2 | 0 to 1 | does not play (Compose throws for a curve that it cannot solve [docs]) |
+| Bezier x1, x2 | 0 to 1 | does not play. Inside the limit Compose can still throw (4.1) |
 | Spring | mass and stiffness at least 1e-9, damping 0 or more; settle time cut at 10 s | does not play |
 | Plays that one batch starts | 256 | 6.1 |
 
@@ -520,6 +528,7 @@ The two players are not compared with each other. Each is compared with the orac
 | What is read | Android: the six drawn numbers of the node, from the debug probe. iOS: the progress that SwiftUI gives to an `Animatable` probe in the same transaction, turned into the six numbers with `sample` |
 | When | At 25 %, 50 % and 75 % of each play, and 100 ms after its expected end. Each sample has its own time stamp from the frame |
 | Value limit | The value must be between the smallest and the largest oracle value in the window of 50 ms before to 50 ms after the stamp, widened by 0.02 for opacity and scale, and by 2 % of the travel (at least 1 unit or 1 degree) for offsets and angles |
+| Exact curve | More than the window, Android: with each play from its own first frame, each number is within 0.01 of the travel. The window alone does not kill "restart in place of add": at 50 % of the time an `OutCubic` has done 87 % of the way, and the two rules differ by 0.06 [measured, AN6] |
 | End of a curve exit | `left` not before the expected end less 17 ms, and not later than 250 ms after it |
 | End of a spring exit | `left` in the window of the table in section 0 |
 | Cases | 1: `OutCubic` enter. 2: three frames, linear. 3: spring enter, with its overshoot. 4: exit at 50 % of an enter. 5: revival at 50 % of an exit; no `left`. 6: a second `pose` at 50 % of the first. 7: reduced motion: no value between the ends, `left` in 100 ms; with `always`, case 1 |
@@ -530,6 +539,8 @@ The two players are not compared with each other. Each is compared with the orac
 | inert | A tap on a button in a leaving column sends nothing; `uiautomator dump` does not show it as clickable (D2) |
 | flip | The first frame after the batch draws the item at its old place (R1) |
 | rotation, background | During an exit: one `left`, no node stays |
+
+The tool for Android is `tests/android/anim.py SERIAL APK [ITEM...]` with the app `tests/android/anim_tpl` (AN6). The probe `play` of `Probe.kt` runs a script of clicks inside the app at exact times and gives a trace: turns, the play log, and the six numbers of each node for each frame.
 
 Not covered by a test: how the motion looks, 120 Hz, VoiceOver and TalkBack speech.
 
@@ -543,7 +554,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | AN3 (done) | `boink_anim_parse` and `boink_anim_reason` (7.3); `state` becomes `pose`; `repeat`, `alternate`; limits of 7.2 that are not built; track cases; the library for the Android ABIs and `aarch64-ios-simulator` (with `no_panic`); size record | `hostlib/anim/{c.zig,boink_anim.h}`, `tests/mobile/anim/vectors.{py,json}`, `build.zig` | `anim-test`, `macos-engine-test` | AN2 | Sonnet |
 | AN4 | Roc API, schema, wire: section 5.1 less `play:`; attribute `pose`; refusals (`slide`, the text for `<boink:frame>`); the correct text for D4 | `packages/mobile/{MobileAnim.roc,boink.zon,boink_mobile.h}`, `zig/boink/src/schema.zig`, `tests/mobile/{wire-v1.json,wire.lock,mutants.py}`, `tests/boink/target_mobile_anim` | `mobile-check`, `mobile-mutants`, `mobile-parity`, `boink-test` | the words of section 7; beside AN3 | Sonnet |
 | AN5 | Kotlin core: JNI parse, plan, registry, `sample`, play log, `registry.cases`. Remove `Play`, `outro`, `animMs`. Check the INTRO block rule (hole 7) | `platforms/android/engine/{jni,jni_test}.zig`, `host/core/.../{Anim,Plan,BoinkEngine,Host,Mirror,Props,Wire}.kt`, `AnimTest.kt`, `DisposalTest.kt`, `tests/mobile/anim/registry.cases` | `android-batch-replay`, `android-engine-test` | AN3, AN4 | Sonnet |
-| AN6 | Compose player: tracks, layers, session scope, duration scale, `always`; D1; D2 with focus | `host/app/.../{Player,Views,MainActivity,Probe}.kt` | `android-batch-replay` (compile), `android-apk` with new size limits | AN5 | Opus |
+| AN6 (done) | Compose player: tracks, layers, session scope, duration scale, `always`; D1; D2 with focus | `host/app/.../{Player,Views,MainActivity,Probe}.kt` | `android-batch-replay` (compile), `android-apk` with new size limits | AN5 | Opus |
 | AN7 | Example `motion_tpl`, recording `motion`, the cases of 10.1 on the emulator | `examples/android/motion_tpl/`, `tests/android/{motion.steps,motion.out,device.py}`, `tests/mobile/parity/motion/`, `build.zig` | `android-linux-test`, `mobile-parity`, `android-device` on the emulator | AN6 | Sonnet |
 | AN8 | a: moves (FLIP) in Compose. b: exits out of the flow in lists and switches | `host/app/.../{Player,Views}.kt` | as AN7, with the flip item | AN7 | Opus |
 | AN9 | Swift core on Linux (section 9), with the same `registry.cases` | `platforms/ios/host/Core/`, `build.zig` step `ios-core-test` | `ios-core-test` on Linux | AN3, AN4, and the cases file of AN5. The `fade` recording exists | Sonnet |
@@ -572,7 +583,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | R5 | The `.removed` completion of a SwiftUI spring is much later than the visible rest | AN10 measures it. Fallback: `.logicallyComplete(after:)` with the settle time from the parser |
 | R6 | The Zig library does not link into the simulator app | First step of AN10. Stop and report |
 | R7 | The app does not build with `swiftc` alone, without an Xcode project | Fallback: a minimal project file in the tree, built with `xcodebuild` |
-| R8 | Many parts on Android cost too much in the draw phase | Measure 100 plays in AN7. The sum is a few floats for each node |
+| R8 | Many parts on Android cost too much in the draw phase | Closed in AN6 [measured, emulator, `cost` of `anim.py`]: 100 `pose` plays at the same time take 1.2 to 1.4 ms of the UI thread for a frame in a release build (one play: 0.5 ms), and 6 to 8 ms in a debug build (one play: 1.2 ms). The time is in the animation phase (parts and layer updates); traversal and draw take below 0.1 ms. Not measured on a phone |
 | R9 | The block of an INTRO is not the block of its first node (hole 7) | Closed in AN5: it is not, and the base handle in `d` gives the block (6.1). No wire change |
 
 ## 12. Questions for the user
@@ -592,7 +603,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | The exact mapping of mass, stiffness and damping to the Compose and SwiftUI solvers, in numbers | AN7 and AN10, case 3 |
 | A hand-built `.app` with `swiftc` and `simctl`; a Zig static library in a simulator link | AN10 (R6, R7) |
 | `onPlaced` with an offset in the placement block gives a correct first frame | AN8a (R1) |
-| `CoroutineScope(AndroidUiDispatcher.Main)` outside a composition for `Animatable`; what a change of the duration scale does to a running play | AN6 |
+| `CoroutineScope(AndroidUiDispatcher.Main)` outside a composition for `Animatable`; what a change of the duration scale does to a running play | Done in AN6: it works; a running play keeps its scale |
 | The block of an INTRO record | Done in AN5 (R9): the node at `d` |
 | Hit testing follows the layer transform on both OSes | AN7, later on iOS |
 | That SwiftUI plays two-state layers off the main thread in this structure (the talk says it for built-in attributes) | not planned for 0.0.6: needs a device and a profiler |

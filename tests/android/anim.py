@@ -145,14 +145,17 @@ class Run:
         if cold:
             self.d.launch(cold=True)
             time.sleep(1)
-            # The first play of a process drops some frames (class loading in a debug build): not a part of a case.
             if warm:
-                self.script("click Always; wait 500; click Always; wait 500", cold=False)
+                self.warm()
         self.d.seq += 1
         seq = self.d.seq
         self.d.sh(f"am start -n {device.ACT} --es boink.probe play --ei boink.seq {seq} --es boink.script '{text}'")
         note = during() if during else None
         return Trace(self.answer(seq)), note
+
+    def warm(self):
+        """The first play of a process in a debug build stops for 100 to 200 ms (a release build: not more than one frame). Not a part of a case."""
+        self.script("click Always; wait 500; click Always; wait 500", cold=False)
 
     def answer(self, seq):
         end = time.time() + 30
@@ -267,7 +270,7 @@ class Run:
         time.sleep(1)
         self.set_scale(x)
         self.d.launch()
-        time.sleep(0.5)
+        self.warm()
 
     def t_reduced(self):
         """7: reduced motion (scale 0): no value between the ends, left in 100 ms; with `always`, case 1."""
@@ -295,6 +298,7 @@ class Run:
             self.d.launch(cold=True)
             self.set_scale(0.5)
             time.sleep(1)
+            self.warm()
             t, _ = self.script("click Curve; wait 400; click Late; wait 300; click Late; wait 1400", cold=False)
             note = self.compare("scale 0.5", t, "curve", [Play("enter", 0, frames=[(0, {"opacity": 0, "dx": 100, "dy": -50})])], 0.5)
             sink = Play("exit", 2, SPRING, delay=100, frames=[(0, {"opacity": 0, "dy": 40})], up=False)
