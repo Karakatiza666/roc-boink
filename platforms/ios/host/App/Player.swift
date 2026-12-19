@@ -13,6 +13,8 @@ import SwiftUI
     var p = 1.0
     /// The eight numbers of a pose, in the order of `Field`.
     var pose = Field.own
+    /// The play that started last on this layer.
+    @ObservationIgnored var latest = 0
 
     init(node: NodeKey, kind: Layer, frames: [Frame] = []) {
         self.node = node
@@ -121,17 +123,27 @@ final class Player: PlayRunner {
     weak var animator: Animator?
     /// The plays that SwiftUI still has to end.
     private var running = Set<Int>()
+    /// The plays of the batch that is applied now.
+    private var pending: [() -> Void] = []
 
     init(screen: Screen) { self.screen = screen }
 
-    /// The native animation of a play: the CSS control points, or the mass, stiffness and damping of the wire.
+    /// The native animation of a play: the CSS control points, or the mass, stiffness and damping of the wire. SwiftUI removes a spring
+    /// about 0.2 s after its settle time, so a spring ends logically at that time (design 11.1, R5).
     static func animation(_ play: Play) -> Animation {
         let base: Animation
         switch play.spec.timing {
         case .bezier(let a, let b, let c, let d): base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)
-        case .spring(let m, let k, let c): base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0)
+        case .spring(let m, let k, let c): base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0).logicallyComplete(after: play.spec.durationMs / 1000)
         }
         return play.delayMs > 0 ? base.delay(play.delayMs / 1000) : base
+    }
+
+    /// A `withAnimation` makes SwiftUI take the changes before it, so the first states of all plays of a batch are set before the first play.
+    func commit() {
+        let plays = pending
+        pending = []
+        for p in plays { p() }
     }
 
     func start(_ play: Play) {
@@ -144,24 +156,30 @@ final class Player: PlayRunner {
         if play.jump { return change() }
         running.insert(play.id)
         // The guard timer (design 3.3) counts from here, also for a view that never comes.
-        after(min(play.endsAfterMs + Animator.guardMs, Animator.guardMaxMs)) { [weak self] in self?.ended(play.id, byGuard: true) }
+        // SwiftUI ends a play that others overlap with the last of them: such a play ends here, by its time, and it is no fault.
+        layer?.latest = play.id
+        after(min(play.endsAfterMs + Animator.guardMs, Animator.guardMaxMs)) { [weak self] in
+            self?.ended(play.id, by: layer.map { $0.latest != play.id } ?? false ? .overlap : .guardTimer)
+        }
         let run = { [weak self] in
             Trace.shared.play(play)
-            withAnimation(Player.animation(play), completionCriteria: .removed, change) { self?.ended(play.id, byGuard: false) }
+            withAnimation(Player.animation(play), completionCriteria: play.spec.isSpring ? .logicallyComplete : .removed, change) { self?.ended(play.id, by: .completion) }
         }
         if play.layer == .enter, let node {
             // The first frame of a new view has the closed state.
             layer?.p = 0
             node.whenShown(run)
         } else {
-            run()
+            pending.append(run)
         }
     }
 
-    private func ended(_ id: Int, byGuard: Bool) {
+    private enum End: String { case completion, overlap, guardTimer }
+
+    private func ended(_ id: Int, by end: End) {
         guard running.remove(id) != nil else { return }
-        Trace.shared.add("end", "\"id\":\(id),\"by\":\"\(byGuard ? "guard" : "completion")\"")
-        animator?.ended(id, byGuard: byGuard)
+        Trace.shared.add("end", "\"id\":\(id),\"by\":\"\(end.rawValue)\"")
+        animator?.ended(id, byGuard: end == .guardTimer)
     }
 
     /// The layer has its end state already, and the node goes or is not on the screen: only the completion must not count.

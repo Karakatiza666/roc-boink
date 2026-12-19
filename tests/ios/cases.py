@@ -208,6 +208,22 @@ def revive_spring():
     return c
 
 
+def toggle():
+    """An exit and its revival again and again, faster than they play: one `left` at the end, and no guard line."""
+    c = Case()
+    n = c.show(c.text({"data-boink-out": fly(60, duration=500)}))
+    c.go()
+    for i in range(5):
+        c.leave(n)
+        c.go(200 if i else 600)
+        c.revive(n)
+        c.go(200)
+    c.leave(n)
+    c.go(200)
+    c.gone(n)
+    return c
+
+
 def posed(a, b, gap):
     c = Case()
     n = c.show(c.text({}, hole="pose"))
@@ -265,10 +281,10 @@ def stagger():
     return c
 
 
-def one_turn():
+def one_turn(gaps=()):
     """Risk R3: three plays of one batch with three timings: an enter, a pose and an exit of the same node, and a new text above
     that moves the node in the layout (the layout must not play)."""
-    c = Case(gaps=["pixels"])
+    c = Case(gaps)
     n = c.show(c.text({"data-boink-out": keyframes("0%25{opacity:0}", duration=900)}, hole="pose"))
     c.pose(n, 3, pose(""))
     m = c.show(c.text({"data-boink-in": fade(duration=200)}, color="#00ff00"))
@@ -280,6 +296,11 @@ def one_turn():
     c.gone(n)
     assert m
     return c
+
+
+def one_turn_drawn():
+    """The same with the pixel probe. It costs 25 to 100 ms of the main thread for each capture, so the times are not judged."""
+    return one_turn(["pixels"])
 
 
 def move():
@@ -315,7 +336,7 @@ def slow():
     return c
 
 
-CASES = [enter, frames, spring, exit_mid, revive_mid, revive_spring, pose_mid, pose_spring, reduced, stagger, one_turn, move, remount, slow]
+CASES = [enter, frames, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, reduced, stagger, one_turn, one_turn_drawn, move, remount, slow]
 
 if __name__ == "__main__":
     for f in CASES:

@@ -105,6 +105,7 @@ struct ReplayError: Error, CustomStringConvertible {
             if t != s.next { throw ReplayError(description: "\(line): the next turn is \(s.next)") }
             if gaps.remount == t {
                 // The page goes and comes again, as in a navigation stack, and it is a node under the root.
+                await pause(600)
                 gaps.remounted = true
                 let inner = page?.kids.first
                 page = nil
@@ -217,6 +218,7 @@ final class Gaps {
             for case .removed(let k) in events { Trace.shared.add("gone", "\"node\":\(k.id),\"gen\":\(k.generation)") }
             for case .revive(let block, _) in events { Trace.shared.add("revive", "\"turn\":\(next),\"block\":\(block)") }
             animator.applied(events, turn: next)
+            player.commit()
         } catch {
             failure = "turn \(next): \(error)"
             return
