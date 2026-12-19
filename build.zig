@@ -896,7 +896,7 @@ fn addAnim(b: *std.Build) void {
     const run = b.addRunArtifact(b.addTest(.{ .name = "anim", .root_module = mod }));
     run.has_side_effects = true;
     step.dependOn(&run.step);
-    for ([_][2][]const u8{ .{ "ios-arm64", "aarch64-ios" }, .{ "ios-simulator-arm64", "aarch64-ios-simulator" }, .{ "android-arm64-v8a", "aarch64-linux-android.28" }, .{ "android-x86_64", "x86_64-linux-android.28" } }) |x| {
+    for ([_][2][]const u8{ .{ "ios-arm64", "aarch64-ios.17.0" }, .{ "ios-simulator-arm64", "aarch64-ios.17.0-simulator" }, .{ "android-arm64-v8a", "aarch64-linux-android.28" }, .{ "android-x86_64", "x86_64-linux-android.28" } }) |x| {
         const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_anim", .root_module = b.createModule(.{
             .root_source_file = b.path("hostlib/anim/c.zig"),
             .target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x[1] }) catch unreachable),

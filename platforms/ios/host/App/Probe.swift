@@ -39,7 +39,8 @@ struct Eight: VectorArithmetic {
     var magnitudeSquared: Double { v.reduce(0) { $0 + $1 * $1 } }
 }
 
-/// Logs the progress of an enter or exit layer for each frame. It draws nothing.
+/// Logs the progress of an enter or exit layer for each frame. It draws nothing, but its body must use the progress:
+/// SwiftUI does not ask for the body of a modifier that gives its content as it is.
 struct ProgressProbe: ViewModifier, Animatable {
     var p: Double
     let layer: LayerModel
@@ -50,7 +51,7 @@ struct ProgressProbe: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         Trace.shared.add("frame", "\"node\":\(layer.node.id),\"gen\":\(layer.node.generation),\"layer\":\"\(layer.kind.rawValue)\",\"p\":\(Trace.num(p))")
-        return content
+        return content.opacity(p.isNaN ? 0 : 1)
     }
 }
 
@@ -65,7 +66,7 @@ struct PoseProbe: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         Trace.shared.add("frame", "\"node\":\(layer.node.id),\"gen\":\(layer.node.generation),\"layer\":\"pose\",\"v\":\(Trace.list(pose.v))")
-        return content
+        return content.opacity(pose.v[0].isNaN ? 0 : 1)
     }
 }
 

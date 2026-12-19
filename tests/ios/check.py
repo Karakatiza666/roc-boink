@@ -7,6 +7,7 @@ docs/MOBILE_ANIMATION_DESIGN.md 10.1.
 DIR has a folder for each mode (full, reduced, system) with CASE.jsonl and CASE.plays.jsonl. Exit 1 when a rule is broken."""
 import importlib.util
 import json
+import math
 import os
 import sys
 
@@ -108,8 +109,14 @@ def check(path, name):
     r.need(not [e for e in ev if e["ev"] == "guard"], "guard lines")
     plays = [e for e in ev if e["ev"] == "play"]
     ends = {e["id"]: e for e in ev if e["ev"] == "end"}
+    last = {}
+    for e in ev:
+        if e["ev"] == "gone":
+            last[(e["node"], e["gen"])] = e["t"]
     for p in plays:
         e = ends.get(p["id"])
+        if not e and last.get((p["node"], p["gen"]), p["t"] + 1e9) < p["t"] + p["delay"] + p["duration"] + LATE:
+            continue  # the node went before the end of the play
         r.need(e is not None and e["by"] == "completion", f"play {p['id']}: no end by the completion of SwiftUI")
         if e:
             r.ends.append(e["t"] - p["t"] - p["delay"] - p["duration"])
@@ -134,6 +141,8 @@ def check(path, name):
             b = p["t"] + p["delay"]
             for part in (0.25, 0.5, 0.75, None):
                 at = b + part * p["duration"] if part else b + p["duration"] + 100
+                if part and last.get(key[:2], at) < at:
+                    continue
                 if part:
                     if not got:
                         r.need(False, f"play {p['id']}: no frames")
@@ -141,12 +150,9 @@ def check(path, name):
                     t, v = min(got, key=lambda s: abs(s[0] - at))
                     r.need(abs(t - at) <= WINDOW, f"play {p['id']}: no frame within {WINDOW:.0f} ms of {part:.0%}")
                 else:
-                    # The last frame holds. A node that is gone has no frame to hold.
-                    gone = [e["t"] for e in ev if e["ev"] == "left" and key[2] == "exit" and e["t"] > p["t"]]
-                    t, v = at, [x for s, x in got if s <= at][-1]
-                    if gone and gone[0] < at:
-                        t = gone[0]
-                        v = [x for s, x in got if s <= t][-1]
+                    # The last frame holds, until the node goes.
+                    t = min(at, last.get(key[:2], at))
+                    v = [x for s, x in got if s <= t][-1]
                 over, field, by = tr.excess(t, tr.fields(v))
                 r.rows.append((p["id"], key[2], p["dir"], f"{part:.0%}" if part else "end+100", t - b, tr.fields(v), tr.fields(tr.state(t)), over))
                 r.worst = max(r.worst, over)
@@ -220,7 +226,55 @@ def at_top(r, ev, plays, reduced):
         r.moves = mid
 
 
-SPECIAL = {"spring": overshoot, "stagger": staggered, "move": at_top}
+def drawn(r, ev, color, at, layers, home, count):
+    """The pixels of a text against the values of the probe: they show that the drawing modifiers get what the probe gets. The window
+    is the time of the capture and two frames on each side. `home`: the place of the box with no offset. Limits: 0.05 for the opacity,
+    3 units for x."""
+    seen = 0
+    for e in ev:
+        if e["ev"] != "pixels" or not at[0] <= e["t"] <= at[1] or not e[color]:
+            continue
+        steps = [e["t"] - 34 + k * (e["took"] + 68) / 24 for k in range(25)]
+        want = [[f(t) for f in layers] for t in steps]
+        op, dx = [math.prod(w[0] for w in ws) for ws in want], [sum(w[1] for w in ws) for ws in want]
+        got = (e[color][0], e[color][1] - home)
+        seen += min(op) < 0.95 and max(op) > 0.05
+        r.need(min(op) - 0.05 <= got[0] <= max(op) + 0.05, f"pixels: opacity {got[0]:.3f}, the probe has {min(op):.3f} to {max(op):.3f}")
+        r.need(got[0] < 0.2 or min(dx) - 3 <= got[1] <= max(dx) + 3, f"pixels: x {got[1]:.0f}, the probe has {min(dx):.0f} to {max(dx):.0f}")
+    r.need(seen >= count, f"pixels: {seen} captures of {color} in the play")
+
+
+def probed(ev, play):
+    """The fields of the layer of `play` at a time: linear between the frames of the probe."""
+    got = [(e["t"], e["v"] if play["layer"] == "pose" else fields_at(play["frames"], e["p"])) for e in ev if e["ev"] == "frame" and (e["node"], e["gen"], e["layer"]) == (play["node"], play["gen"], play["layer"])]
+
+    def at(t):
+        before, after = [g for g in got if g[0] <= t], [g for g in got if g[0] > t]
+        if not before or not after:
+            return (before or after)[-1 if before else 0][1]
+        (a, x), (b, y) = before[-1], after[0]
+        return [p + (q - p) * (t - a) / (b - a) for p, q in zip(x, y)]
+
+    return at
+
+
+def one_turn(r, ev, plays, reduced):
+    """Three plays of one batch, each with its own timing, and a change of the layout that does not play."""
+    here = [p for p in plays if p["turn"] == 2]
+    start = min(p["t"] for p in here)
+    before = [e for e in ev if e["ev"] == "pixels" and e["t"] < start and e["red"]][-1]["red"]
+    drawn(r, ev, "red", (start, start + 850), [probed(ev, p) for p in here if p["layer"] != "enter"], before[1], 5)
+    drawn(r, ev, "blue", (start, start + 600), [probed(ev, p) for p in here if p["layer"] == "enter"], before[1], 1)
+    ys = {e["red"][2] for e in ev if e["ev"] == "pixels" and start + 20 < e["t"] < start + 800 and e["red"]}
+    r.need(len(ys) == 1 and min(ys) > before[2] + 50, f"the place in the layout plays: {sorted(ys)}")
+
+
+def slow(r, ev, plays, reduced):
+    home = [e for e in ev if e["ev"] == "pixels" and e["red"]][-1]["red"][1]
+    drawn(r, ev, "red", (plays[0]["t"], plays[0]["t"] + 2400), [probed(ev, plays[0])], home, 5)
+
+
+SPECIAL = {"one_turn": one_turn, "slow": slow, "spring": overshoot, "stagger": staggered, "move": at_top}
 
 
 def main():

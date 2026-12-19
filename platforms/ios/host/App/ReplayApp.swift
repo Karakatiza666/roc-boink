@@ -214,6 +214,7 @@ final class Gaps {
             Trace.shared.add("batch", "\"turn\":\(next)")
             onPage(screen.sync(mirror))
             for case .leave(let block, _) in events { Trace.shared.add("leave", "\"turn\":\(next),\"block\":\(block)") }
+            for case .removed(let k) in events { Trace.shared.add("gone", "\"node\":\(k.id),\"gen\":\(k.generation)") }
             for case .revive(let block, _) in events { Trace.shared.add("revive", "\"turn\":\(next),\"block\":\(block)") }
             animator.applied(events, turn: next)
         } catch {
