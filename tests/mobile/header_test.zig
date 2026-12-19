@@ -88,6 +88,12 @@ test "boink_mobile.h: version, record size, palette and motion defaults are wire
     const anim = v.get("anim").?.object;
     try tt.expectEqual(anim.get("duration_ms").?.integer, c.BOINK_MOBILE_ANIM_DURATION_MS);
     try tt.expectEqual(anim.get("delay_ms").?.integer, c.BOINK_MOBILE_ANIM_DELAY_MS);
+    try tt.expectEqual(anim.get("pose_duration_ms").?.integer, c.BOINK_MOBILE_ANIM_POSE_DURATION_MS);
+    try tt.expectEqual(anim.get("max_text").?.integer, c.BOINK_MOBILE_ANIM_MAX_TEXT);
+    try tt.expectEqual(anim.get("max_frames").?.integer, c.BOINK_MOBILE_ANIM_MAX_FRAMES);
+    try tt.expectEqual(anim.get("max_ms").?.integer, c.BOINK_MOBILE_ANIM_MAX_MS);
+    try tt.expectEqual(anim.get("max_plays").?.integer, c.BOINK_MOBILE_ANIM_MAX_PLAYS);
+    try tt.expectEqual(anim.get("max_stagger").?.integer, c.BOINK_MOBILE_ANIM_MAX_STAGGER);
     const pal = [_]struct { []const u8, u32, u32 }{
         .{ "primary", c.BOINK_MOBILE_PALETTE_PRIMARY_LIGHT, c.BOINK_MOBILE_PALETTE_PRIMARY_DARK },
         .{ "on-primary", c.BOINK_MOBILE_PALETTE_ON_PRIMARY_LIGHT, c.BOINK_MOBILE_PALETTE_ON_PRIMARY_DARK },

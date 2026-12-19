@@ -1047,7 +1047,7 @@ pub const blitz: Schema = blk: {
     }
     const subs = kept;
     s.subs = &subs;
-    s.refused_attrs = &.{
+    s.refused_attrs = html.refused_attrs ++ &[_]RefusedAttr{
         .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
         .{ .tag = "select", .attr = "size", .over = 1, .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, \"Desktop on Blitz\")." },
     };
@@ -1656,7 +1656,7 @@ test "schema: target selection from the platform line (D6)" {
     try std.testing.expect(named("core") == null and named("x64glibc") == null);
     // NV1b: Blitz is html less `port`; the web keeps it.
     try std.testing.expect(named("blitz") == &blitz and blitz.sub("every") != null);
-    try std.testing.expect(html.sub("port") != null and html.refused_attrs.len == 0);
+    try std.testing.expect(html.sub("port") != null and html.refused_attrs.len == 1 and eql(html.refused_attrs[0].attr, "pose"));
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
     try std.testing.expectEqual(html.subs.len, blitz.subs.len);

@@ -386,6 +386,10 @@
     },
     // The kinds of the web and Blitz that macOS refuses (MAA2b): a boink error that names the
     // AppKit alternative, not a `roc check` error on a missing `MacAnim` function.
+    // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
+    .refused_attrs = .{
+        .{ .tag = "*", .attr = "pose", .doc = "the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." },
+    },
     .refused = .{
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
         .{ .prefix = "out", .arg = "row_gap", .doc = "`.effectGap` opens a gap where a row comes, so it is an insert only (`in:row_gap`). For the removal use `out:row_fade` or `out:row_slide`." },

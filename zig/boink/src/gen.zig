@@ -149,7 +149,7 @@ fn refusedAttrsIn(sc: *const Schema, src: []const u8, nodes: []const parse.Node,
     for (nodes) |n| switch (n) {
         .element => |el| {
             const tag = el.tag.text(src);
-            for (sc.refused_attrs) |r| if (std.mem.eql(u8, r.tag, tag)) for (el.attrs) |at| {
+            for (sc.refused_attrs) |r| if (std.mem.eql(u8, r.tag, tag) or (r.tag.len == 1 and r.tag[0] == '*' and !scopem.isComponentTag(tag) and !std.mem.startsWith(u8, tag, "boink:"))) for (el.attrs) |at| {
                 if (kindOf(sc, at) != .plain or !std.mem.eql(u8, at.name.text(src), r.attr)) continue;
                 if (r.over) |over| {
                     const text = switch (at.value) {
@@ -158,10 +158,10 @@ fn refusedAttrsIn(sc: *const Schema, src: []const u8, nodes: []const parse.Node,
                     };
                     const num = std.fmt.parseInt(u32, std.mem.trim(u8, text, " \t\r\n"), 10) catch continue;
                     if (num <= over) continue;
-                } else switch (at.value) {
+                } else if (r.tag.len != 1) switch (at.value) {
                     .none, .text => {},
                     .expr, .mixed => continue,
-                }
+                };
                 switch (diag.report(at.name.start, "REFUSED ATTRIBUTE", "`<{s} {s}>`: {s}", .{ tag, r.attr, r.doc })) {
                     error.Reported => {},
                     else => |e| return e,
@@ -616,7 +616,7 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
         };
         if (sc.isAttr(tag, name)) continue;
         // A2: an attribute that the target took out (the other mobile host's extension) gives its reason, literal or hole.
-        for (sc.refused_attrs) |r| if (r.over == null and std.mem.eql(u8, r.tag, tag) and std.mem.eql(u8, r.attr, name))
+        for (sc.refused_attrs) |r| if (r.over == null and (std.mem.eql(u8, r.tag, tag) or std.mem.eql(u8, r.tag, "*")) and std.mem.eql(u8, r.attr, name))
             return diag.report(at.name.start, "REFUSED ATTRIBUTE", "`<{s} {s}>`: {s}", .{ tag, r.attr, r.doc });
         var names: std.ArrayList([]const u8) = .empty;
         try names.appendSlice(a, sc.attributes);

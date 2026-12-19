@@ -108,6 +108,9 @@ def decode(wire, tag, attr, w):
     if attr in ("enabled", "checked"):
         need(w in g["BOOL"], "not true or false")
         return w == "true"
+    if attr == "pose":
+        need(w == "" or w.startswith("pose "), "not a pose")
+        return w
     if attr == "submit":
         need(w == "", "submit has no value")
         return True

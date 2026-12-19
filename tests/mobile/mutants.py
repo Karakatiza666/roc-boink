@@ -41,6 +41,32 @@ t("A5 OutCubic y2 is 2", A, "OutCubic => bezier(0.33, 1, 0.68, 1)", "OutCubic =>
 t("A6 always without AnimSpec.always", A, "{ spec: AnimSpec.always(a.spec) }", "{ spec: a.spec }")
 t("A7 intro uses data-boink-t", A, 'Static("data-boink-in", a.spec)', 'Static("data-boink-t", a.spec)')
 
+# MobileAnim.roc, row AN4 (docs/MOBILE_ANIMATION_DESIGN.md 10, "Roc and boink")
+t("B1 Spring default mass 2", A, "Spring := { mass : Dec ?? 1,", "Spring := { mass : Dec ?? 2,")
+t("B2 Spring default stiffness 120", A, "stiffness : Dec ?? 100, damping", "stiffness : Dec ?? 120, damping")
+t("B3 Spring default damping 12", A, "damping : Dec ?? 10 }", "damping : Dec ?? 12 }")
+t("B4 stagger=0 is written", A, 'ms != 0 and t.starts_with("frames=")', 't.starts_with("frames=")')
+t("B5 stagger written after frames", A, '"stagger=${ms.to_str()} ${t}"', '"${t} stagger=${ms.to_str()}"')
+t("B6 a second stagger keeps the first", A, '.keep_if(|t| !t.starts_with("stagger="))', '.keep_if(|t| t != "")')
+t("B7 per_os swaps the OS", A, 'android=${AnimSpec.encode(o.android.spec)} ios=${AnimSpec.encode(o.ios.spec)}', 'android=${AnimSpec.encode(o.ios.spec)} ios=${AnimSpec.encode(o.android.spec)}')
+t("B8 per_os part is not encoded", A, "ios=${AnimSpec.encode(o.ios.spec)}", "ios=${o.ios.spec}")
+t("B9 stagger skips per_os", A, 'a.spec.starts_with("os ")', 'a.spec.starts_with("oss ")')
+t("B10 pose default duration 400", A, "duration : U64 ?? 300", "duration : U64 ?? 400")
+t("B11 pose is a keyframes spec", A, '"pose ${timing_wire(', '"keyframes ${timing_wire(')
+t("B12 pose frame at 0%", A, "AnimSpec.frames([(1, frame)])", "AnimSpec.frames([(0, frame)])")
+t("B13 spring writes a duration", A, 'Spring(sp) => "delay=${delay.to_str()}', 'Spring(sp) => "duration=${duration.to_str()} delay=${delay.to_str()}')
+t("B14 spring mass and damping swapped", A, "spring(${num(sp.mass)},${num(sp.stiffness)},${num(sp.damping)})", "spring(${num(sp.damping)},${num(sp.stiffness)},${num(sp.mass)})")
+t("B15 fly puts x in dy", A, "dx: o.x, dy: o.y", "dx: o.y, dy: o.x")
+t("B16 scale sets sx only", A, "sx: o.start, sy: o.start", "sx: o.start")
+t("B17 custom ignores its easing", A, "wire(o.duration, o.delay, Curve(o.easing), AnimSpec.sample", "wire(o.duration, o.delay, Curve(Linear), AnimSpec.sample")
+t("B18 pose drops rotate", A, "sy: p.sy, rotate: p.rotate })", "sy: p.sy })")
+t("B19 pose default easing is linear", A, "delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic) }", "delay : U64 ?? 0, timing : Timing ?? Curve(Linear) }")
+t("B20 pose delay is not written", A, "pose ${timing_wire(p.duration, p.delay, p.timing)}", "pose ${timing_wire(p.duration, 0, p.timing)}")
+t("B21 fly default timing is linear", A, "Fly := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic)", "Fly := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(Linear)")
+t("B22 Mobile.pose is the attribute motion", M, 'Mobile.Prop.static("pose", MobileAnim.pose_word(p))', 'Mobile.Prop.static("motion", MobileAnim.pose_word(p))')
+t("B23 pose_of is a live hole", M, 'Hole(11, "pose", View.str_fn(', 'Hole(12, "pose", View.str_fn(')
+t("B24 pose_of reads the wrong hole name", M, 'Hole(11, "pose", View.str_fn(', 'Hole(11, "motion", View.str_fn(')
+
 # Mobile.roc, E1 to E5
 t("E1 AtLeast emits at-least", M, 'AtLeast(n) => "min:', 'AtLeast(n) => "at-least:')
 t("E2 insets start and top swapped", M, "[edges.start, edges.top, edges.end", "[edges.top, edges.start, edges.end")
@@ -125,6 +151,9 @@ ty("N19 Text accepts palette", "bad_n19_palette_on_text", add_method("Text", "pa
 ty("N20 Palette gets a field", "bad_n20_unknown_palette_token", [(M, "\t\toutline : [Inherit, Set(Mobile.Swatch)] ?? Inherit,\n", "\t\toutline : [Inherit, Set(Mobile.Swatch)] ?? Inherit,\n\t\tlabel : [Inherit, Set(Mobile.Swatch)] ?? Inherit,\n")])
 ty("O1 ListBox drops accepts_padding", "ok_o1_props_on_allowed_markers", [(M, T + T + "accepts_padding : ListBox -> {}\n" + T + T + "accepts_padding = |_| {}\n", "")])
 ty("O2 intro renamed", "ok_o2_animation_and_hex", [(A, "intro : MobileAnim -> Attr(s)\n\tintro = |a|", "intro_x : MobileAnim -> Attr(s)\n\tintro_x = |a|")])
+ty("N21 Pose gets a field", "bad_n21_misspelled_pose_field", [(A, "Pose := { opacity", "Pose := { dyy : Dec ?? 0, opacity")])
+ty("N22 Spring gets a field", "bad_n22_spring_field_is_not_a_field", [(A, "Spring := { mass", "Spring := { stiff : Dec ?? 0, mass")])
+ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 
 
 def run_one(i, mut, root, roc):

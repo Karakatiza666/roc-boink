@@ -66,7 +66,7 @@ Defects of the first version. Each has a row in section 11.
 | D1 | `MainActivity` calls `withFrameMillis` in an endless loop | A frame callback and a main-thread post on each frame of an idle app [source] | AN6 |
 | D2 | Only the top nodes of a leaving block are marked `leaving` | A button inside a leaving column looks enabled and is clickable for TalkBack | AN6 |
 | D3 | The macOS and DVUI players reverse at `p0 = 1 - p`. This is continuous only for a symmetric easing: `OutCubic` reversed at 25 % jumps from opacity 0.58 to 0.02 [measured] | A visible jump at a revival | AN13. The mobile players do not have the rule (6.1) |
-| D4 | The schema text says that a lazy list "moves its rows itself". The host does not call [`Modifier.animateItem`](https://developer.android.com/develop/ui/compose/lists#item-animations) | Wrong text | AN4 |
+| D4 | The schema text says that a lazy list "moves its rows itself". The host does not call [`Modifier.animateItem`](https://developer.android.com/develop/ui/compose/lists#item-animations) | Wrong text. The message of `animate:flip` on the row of a `<list>` now says that a `<list>` does not animate the moves of its rows | AN4 (done) |
 
 ### 1.2 The other players
 
@@ -395,6 +395,7 @@ Grammar: `AnimSpec` as it is. The wire version stays 1. The lock is refreshed in
 | Attribute `pose` on every element | `pose duration=300 delay=0 easing=E frames=100%25{...}`; with a spring, no `duration=` | ATTR, or a static ATTRDEF. Empty is the own state |
 | `play:` (with KT1) | attribute `data-boink-play`; `repeat=N` or `repeat=forever`, `alternate=1` on a `keyframes` spec | `name=value` fields, so the grammar does not change. Other hosts ignore them |
 | `boink_mobile.h` | `BOINK_MOBILE_ATTR_POSE`, the limits, the words `stagger`, `os`, `pose`; "MacAnim spec text" becomes "MobileAnim" | Vectors in `wire-v1.json` |
+| Built in AN4 | `per_os` with `.stagger(ms)` puts the stagger on both parts. A `pose` is a hole value only: a literal `pose="..."` is the error TYPED ATTRIBUTE (the text is made by `MobileAnim.pose_word`). The refusal texts of `pose` on the other targets have no `pose:` lead: the error already names `<tag pose>`. The header has the group `SPEC` (`keyframes`, `pose`, `os`, `stagger`, `always`, `global`) | `tests/boink/target_mobile_anim`, `err_target_pose`, `err_target_mobile_anim` |
 
 ### 7.2 Limits and wrong input
 

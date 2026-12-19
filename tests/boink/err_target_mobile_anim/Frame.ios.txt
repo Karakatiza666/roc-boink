@@ -1,0 +1,7 @@
+── ● SUBSCRIPTION ── Frame.boink:7:2
+
+7 | 	<boink:frame on={|now| n = now} />
+    	^
+
+`<boink:frame>`: the mobile targets have no frame subscription. Use `pose` for a state and `play:` for keyframes. The subscriptions are `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:media>`, `<boink:title>`, `<boink:persist>` and `<boink:query>`.
+

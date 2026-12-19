@@ -1,0 +1,7 @@
+── ● REFUSED ATTRIBUTE ── Pose.boink:7:5
+
+7 | 	<p pose={{ dy: 10 }}>hello</p>
+    	   ^
+
+`<p pose>`: the html targets animate a state with CSS. Put the values in `class` or `style` and add a transition.
+

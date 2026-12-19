@@ -1,0 +1,8 @@
+<script lang="roc">
+# AN4: `slide` changes the layout; the mobile targets refuse it.
+Model : { open : Bool }
+</script>
+
+<column>
+	<text in:slide>hello</text>
+</column>

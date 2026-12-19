@@ -1,0 +1,7 @@
+── ● TYPED ATTRIBUTE ── Static.boink:6:9
+
+6 | <column pose="pose duration=300">
+            ^
+
+`<column pose>` takes a `MobileAnim.Pose: opacity (1), dx, dy (0), sx, sy (1), rotate (0), duration (300), delay (0), timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))` from a hole: write `pose={value}`, a literal is not allowed.
+

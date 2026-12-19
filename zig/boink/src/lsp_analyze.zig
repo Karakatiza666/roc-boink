@@ -2185,6 +2185,22 @@ test "lsp_analyze: static directives (E8): on the dvui target, the Tween kinds a
     try testing.expect(std.mem.indexOf(u8, h.contents.value, "**`in:`** the intro") != null);
 }
 
+test "lsp_analyze: the mobile animation words (AN4): the kinds after in:, the attribute pose, the refusal on html" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { open : Bool }\n</script>\n<column >{#if open}<text in:>x</text>{/if}</column>\n";
+    const kinds = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<text in:"), .schema = &schemam.android });
+    for ([_][]const u8{ "in:fade", "in:fly", "in:scale", "in:custom", "in:per_os" }) |l| try testing.expect(hasLabel(kinds, l));
+    try testing.expect(!hasLabel(kinds, "in:slide"));
+    const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<column "), .schema = &schemam.ios });
+    try testing.expect(hasLabel(attrs, "pose") and hasLabel(attrs, "spacing"));
+    // The other targets have no `pose`: boink's refusal is the diagnostic.
+    const bad = "<script lang=\"roc\">\nModel : { open : Bool }\n</script>\n<main><p pose={{ dy: 10 }}>x</p></main>\n";
+    const r = try diagnose(a, "/x/P.boink", bad);
+    try testing.expectEqualStrings("REFUSED ATTRIBUTE", r.diagnostics[0].code);
+}
+
 test "lsp_analyze: animate: (D5) only in the start tag of a keyed each item's root; its kind and modifier" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

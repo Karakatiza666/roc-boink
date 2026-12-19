@@ -703,6 +703,10 @@
     // module's own expects (markup.zig). `custom` has none: its spec is 26 samples of a Roc
     // function. `slide` has no `axis` hole: `axis: X` changes every frame (dev level 1).
     // The macOS table row kinds (MAA2), swap (MAA3) and disclose (MAA4a): a boink error here, with the kinds of this target.
+    // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
+    .refused_attrs = .{
+        .{ .tag = "*", .attr = "pose", .doc = "the html targets animate a state with CSS. Put the values in `class` or `style` and add a transition." },
+    },
     .refused = .{
         .{ .arg = "row_fade", .doc = "`row_fade` is a macOS table row animation (NSTableView); the web and Blitz targets have no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },
         .{ .arg = "row_slide", .doc = "`row_slide` is a macOS table row animation (NSTableView); the web and Blitz targets have no table rows that animate. Use `fade`, `slide` or `fly`, and `animate:flip` for the moves." },

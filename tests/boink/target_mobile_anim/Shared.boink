@@ -1,0 +1,40 @@
+<script lang="roc">
+import mobile.MobileAnim
+
+# Row AN4 (docs/MOBILE_ANIMATION_DESIGN.md 5.3, 5.4): one portable view of the animation words
+# for the android and ios targets. Your own animation is plain Roc that gives a MobileAnim.
+Item : { id : U64, title : Str }
+
+Model : { open : Bool, items : List(Item) }
+
+pop : {} -> MobileAnim
+pop = |{}| MobileAnim.between({ timing: Spring({ stiffness: 300, damping: 20 }), closed: { sx: 0.8, sy: 0.8, opacity: 0 } })
+
+# One spec for each OS (5.4): a short rise on Android, a push with a spring on iOS.
+enter : {} -> MobileAnim
+enter = |{}| MobileAnim.per_os({
+	android: MobileAnim.fly({ y: 24, duration: 200 }),
+	ios: MobileAnim.fly({ x: 390, opacity: 1, timing: Spring({ stiffness: 300, damping: 30 }) }),
+})
+
+# The same calls without a template: a stagger of the rows.
+row_anim : {} -> MobileAnim
+row_anim = |{}| MobileAnim.fly({ y: 20 }).stagger(40)
+</script>
+
+<column>
+	{#if open}
+		<text in:pop out:fade={{ duration: 150 }}>Saved</text>
+		<text in:enter>Welcome</text>
+		<text in:scale|always={{ start: 0.5, timing: Spring({}) }}>Scaled</text>
+		<text in:custom={{ frame: |t, _u| { opacity: t } }}>Custom</text>
+	{/if}
+
+	<column>
+		{#each items as it (it.id)}
+			<row animate:flip={{ duration: 250 }} transition:fly={{ x: -40 }}><text in:row_anim>{it.title}</text></row>
+		{/each}
+	</column>
+
+	<column pose={{ dy: if open 0 else 320, timing: Spring({}) }}><text>Sheet</text></column>
+</column>

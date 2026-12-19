@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── Slide.boink:7:11
+
+7 | 	<text in:slide>hello</text>
+    	         ^
+
+`in:slide`: the android target refuses `slide`: `slide` changes the layout on the web. The mobile hosts do not animate a size. Use `fly` or `scale`.
+

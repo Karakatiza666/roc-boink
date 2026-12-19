@@ -5,6 +5,7 @@ import core.Lift
 import core.Lens
 import core.Lazy
 import core.TestHost
+import MobileAnim
 
 ## The mobile frontend: the shared vocabulary of the Android and iOS hosts. A namespace, as `Mac` is.
 Mobile :: [].{
@@ -354,6 +355,15 @@ Mobile :: [].{
 	aria_label_of : (s -> Str) -> Mobile.Prop(s, w)
 	aria_label_of = |f| Mobile.Prop.one(Hole(11, "aria-label", View.str_fn(f)))
 
+	## The drawn state of an element, with the timing of its changes (`MobileAnim.Pose`). The host
+	## plays each change of a number from the drawn value to the new value; the first value applies at once.
+	pose : MobileAnim.Pose -> Mobile.Prop(s, w)
+	pose = |p| Mobile.Prop.static("pose", MobileAnim.pose_word(p))
+
+	## A pose that follows the model.
+	pose_of : (s -> MobileAnim.Pose) -> Mobile.Prop(s, w)
+	pose_of = |f| Mobile.Prop.one(Hole(11, "pose", View.str_fn(|s| MobileAnim.pose_word(f(s)))))
+
 	# --- Props: containers ---
 
 	spacing : U32 -> Mobile.Prop(s, w) where [w.accepts_spacing : w -> {}]
@@ -449,6 +459,18 @@ expect {
 	b = Mobile.Prop.static("width", "fill")
 	match flat([Mobile.Prop.all([a, b])]) {
 		[Static("id", "x"), Static("width", "fill")] => True
+		_ => False
+	}
+}
+
+## `pose` is the attribute `pose` with the pose text, static or as a hole of kind 11.
+expect {
+	a : Mobile.Prop({}, {})
+	a = Mobile.pose({ dy: 320 })
+	b : Mobile.Prop({}, {})
+	b = Mobile.pose_of(|_| { opacity: 0 })
+	match flat([a, b]) {
+		[Static("pose", "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{transform:translate(0,320)}"), Hole(11, "pose", _)] => True
 		_ => False
 	}
 }
