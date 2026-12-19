@@ -21,6 +21,7 @@ DRAWN = [0, 1, 2, 5, 6, 7]
 WINDOW = 50.0  # ms on each side of the stamp of a sample
 EARLY, LATE = 17.0, 250.0  # ms, the `left` of an exit
 EARLIEST, TWO_FRAMES = -17, 34  # ms, the start of a play after the call (section 0: the first frame after its batch, up to 2 frames)
+EXACT, STAMP = 0.01, 4  # of the travel, as tests/android/anim.py; ms, a stamp is the time when SwiftUI asks the probe, not the time of its frame
 AT_ONCE = 100.0  # ms, the `left` under reduced motion
 
 
@@ -102,6 +103,36 @@ class Track:
         return err(lags, samples), lags
 
 
+    def exact(self, samples):
+        """The largest distance from the exact curve, as a part of the travel, with each play from its own first frame. The window of
+        50 ms cannot see a play that starts again in place of going on; this limit can. When SwiftUI left out a frame (a gap over 25 ms),
+        the stamp of the next frame is late, so that frame is not judged, and the clock of the plays before the gap may have moved by up
+        to one frame. Gives the distance, that move, and the number of gaps."""
+        size = [max(abs(p["delta"][i]) for p in self.plays) for i in range(len(self.base))]
+        gaps = [(a[0], b[0]) for a, b in zip(samples, samples[1:]) if b[0] - a[0] > 25]
+        # A delay also gives a gap: there nothing plays.
+        gaps = [(a, b) for a, b in gaps if any(p["t"] + p["delay"] + 20 <= a and b <= p["t"] + p["delay"] + p["duration"] for p in self.plays)]
+        samples = [x for x in samples if x[0] not in [b for _, b in gaps]]
+        lags = self.fit(samples, "blend")[1]
+
+        def far(lags, part=samples):
+            return max((min(max(abs(a - b) / z for a, b, z in zip(self.state(t + j, "blend", lags), v, size) if z) for j in range(-STAMP, STAMP + 1, 2)) for t, v in part), default=0.0)
+
+        best, shift = far(lags), 0
+        if best > EXACT and len(gaps) == 1:
+            cut = gaps[0][1]
+            early, late = [x for x in samples if x[0] < cut], [x for x in samples if x[0] >= cut]
+            old = len([p for p in self.plays if p["t"] < gaps[0][0] - 5])
+            for s in range(-17, 18, 2):
+                moved = [x + s for x in lags[:old]]
+                for k in range(EARLIEST, TWO_FRAMES + 8, 3) if old < len(lags) else [None]:
+                    x = far(moved + ([] if k is None else [k]) + lags[old + 1 :], late)
+                    if x < best:
+                        best, shift = x, s
+            best = max(best, far(lags, early))
+        return best, shift, len(gaps)
+
+
 def rest(play, d):
     """The last ms after the delay at which the distance of a spring from its target is `d` or more."""
     return max([ms for ms in range(1, 10001) if abs(1 - play["f"](ms)) >= d] or [0])
@@ -110,7 +141,7 @@ def rest(play, d):
 class Result:
     def __init__(self, name):
         self.name, self.rows, self.bad, self.worst, self.add, self.fits = name, [], [], 0.0, 0.0, []
-        self.ends, self.lefts, self.starts = [], [], 0.0
+        self.ends, self.lefts, self.starts, self.exact = [], [], 0.0, []
 
     def need(self, ok, why):
         if not ok:
@@ -190,6 +221,10 @@ def check(path, name):
                 r.need(over <= 1, f"play {p['id']} {key[2]} at {part or 'end'}: {field} is {by:.3f} outside the window (limit part {over:.2f})")
         if moving:
             blend, lags = tr.fit(moving, "blend")
+            if not eyes:
+                r.exact.append(tr.exact(moving))
+                x = r.exact[-1][0]
+                r.need(x <= EXACT, f"node {key[0]} {key[2]}: {x:.4f} of the travel from the exact curve")
             r.fits.append((blend, lags, tr.fit(moving, "add")[0] if len(ps) > 1 else None, len(moving) * 1000 / (end - first)))
 
     # The end of each exit.
@@ -272,10 +307,13 @@ def drawn(r, ev, color, at, layers, home, count):
 
 
 def probed(ev, play):
-    """The fields of the layer of `play` at a time: linear between the frames of the probe."""
+    """The fields of the layer of `play` at a time: linear between the frames of the probe, and the own state while the layer rests open."""
+    rests = [(e["t"], e["on"]) for e in ev if e["ev"] == "rest" and (e["node"], e["gen"], e["layer"]) == (play["node"], play["gen"], play["layer"])]
     got = [(e["t"], e["v"] if play["layer"] == "pose" else fields_at(play["frames"], e["p"])) for e in ev if e["ev"] == "frame" and (e["node"], e["gen"], e["layer"]) == (play["node"], play["gen"], play["layer"])]
 
     def at(t):
+        if rests and ([True] + [on for s, on in rests if s <= t])[-1]:
+            return [1, 0, 0, 0, 0, 1, 1, 0]
         before, after = [g for g in got if g[0] <= t], [g for g in got if g[0] > t]
         if not before or not after:
             return (before or after)[-1 if before else 0][1]
@@ -296,19 +334,32 @@ def one_turn(r, ev, plays, reduced):
     r.need(len(ys) == 1 and min(ys) > before[2] + 50, f"the place in the layout plays: {sorted(ys)}")
 
 
+def own_rest(r, ev, plays, reduced):
+    """The open frame has the opacity 0.5 and x 60, but a layer that rests open draws 1 and 0."""
+    start, stop = plays[0]["t"], plays[-1]["t"] + 2600
+    for color, node in zip(("red", "blue"), sorted({p["node"] for p in plays})):
+        mine = {p["layer"]: p for p in plays if p["node"] == node}
+        seen = [e for e in ev if e["ev"] == "pixels" and e[color]]
+        home = seen[-1][color][1]
+        drawn(r, ev, color, (start, stop), [probed(ev, p) for p in mine.values()], home, 8)
+        for what, a, b in (("the enter", plays[0]["t"] + 1200, min(p["t"] for p in plays if p["dir"] == "down")), ("the revival", plays[-1]["t"] + 1200, stop)):
+            rest = [e[color][0] for e in seen if a < e["t"] and e["t"] + e["took"] < b]
+            r.need(rest and min(rest) > 0.95, f"{color}: the opacity after {what} is {rest}, 1 is wanted")
+
+
 def slow(r, ev, plays, reduced):
     home = [e for e in ev if e["ev"] == "pixels" and e["red"]][-1]["red"][1]
     for p in plays:
         drawn(r, ev, "red", (p["t"], p["t"] + 2400), [probed(ev, p)], home, 5)
 
 
-SPECIAL = {"one_turn_drawn": one_turn, "slow": slow, "spring": overshoot, "stagger": staggered, "move": at_top}
+SPECIAL = {"one_turn_drawn": one_turn, "slow": slow, "own_rest": own_rest, "spring": overshoot, "stagger": staggered, "move": at_top}
 
 
 def main():
     args = sys.argv[1:]
     only = args[args.index("--only") + 1].split(",") if "--only" in args else None
-    out = ["| mode/case | samples | worst, part of the limit | error of all frames, of the travel | start after the call, ms | frames/s | play end after its time, ms | `left` after LEAVE, ms (window) | result |", "|---|---|---|---|---|---|---|---|---|"]
+    out = ["| mode/case | samples | worst, part of the limit | exact curve, of the travel | error with no tolerance of the stamps | start after the call, ms | frames/s | play end after its time, ms | `left` after LEAVE, ms (window) | result |", "|---|---|---|---|---|---|---|---|---|---|"]
     bad = 0
     detail = []
     for mode in sorted(os.listdir(args[0])):
@@ -332,7 +383,8 @@ def main():
             lefts = ", ".join(f"{t:.0f} ({lo:.0f} to {hi:.0f})" for _, t, lo, hi in r.lefts)
             mark = f"; MARKED: {r.add:.2f} of the limit if plays add" if r.add > 1 else ""
             mark += f"; MARKED: {r.starts:.2f} with one start for both plays" if r.starts else ""
-            out.append(f"| {mode}/{name} | {len(r.rows)} | {r.worst:.2f}{mark} | {err} | {lag} | {fps} | {ends} | {lefts} | {'FAIL' if r.bad else 'pass'} |")
+            exact = ", ".join(f"{x:.4f}" + (f" (frames left out: {n}, clock {s:+d} ms)" if n else "") for x, s, n in r.exact)
+            out.append(f"| {mode}/{name} | {len(r.rows)} | {r.worst:.2f}{mark} | {exact} | {err} | {lag} | {fps} | {ends} | {lefts} | {'FAIL' if r.bad else 'pass'} |")
             bad += bool(r.bad)
             for b in r.bad:
                 detail.append(f"FAIL {mode}/{name}: {b}")

@@ -96,7 +96,7 @@ struct Parts: ViewModifier {
     let now: LayerValues
     let part: Part
     func body(content: Content) -> some View {
-        content.modifier(LayerPart(frames: node.enter?.frames, p: now.enter, part: part)).modifier(LayerPart(frames: node.exit?.frames, p: now.exit, part: part))
+        content.modifier(LayerPart(frames: node.enter?.frames, p: now.enter, rests: now.enterRests, part: part)).modifier(LayerPart(frames: node.exit?.frames, p: now.exit, rests: now.exitRests, part: part))
             .modifier(PosePart(there: node.pose != nil, pose: now.pose, part: part))
     }
 }
@@ -104,14 +104,15 @@ struct Parts: ViewModifier {
 struct LayerPart: ViewModifier {
     let frames: [Frame]?
     let p: Double
+    let rests: Bool
     let part: Part
     func body(content: Content) -> some View {
         if let frames {
             if frames.count > 2 {
-                content.modifier(FramesPart(p: p, frames: frames, part: part))
+                content.modifier(FramesPart(p: p, frames: frames, rests: rests, part: part))
             } else {
                 // Two states: SwiftUI animates its own modifier from one to the other, off the main thread.
-                part.draw(content, Anim.sampleAll(frames, pos: p))
+                part.draw(content, rests ? Field.own : Anim.sampleAll(frames, pos: p))
             }
         } else {
             content
@@ -132,6 +133,7 @@ struct PosePart: ViewModifier {
 struct FramesPart: ViewModifier, Animatable {
     var p: Double
     let frames: [Frame]
+    let rests: Bool
     let part: Part
     var animatableData: Double {
         get { p }
@@ -140,7 +142,7 @@ struct FramesPart: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         // The value of a frame is final: a play that starts now must not animate it a second time.
-        content.animation(nil) { part.draw($0, Anim.sampleAll(frames, pos: p)) }
+        content.animation(nil) { part.draw($0, rests ? Field.own : Anim.sampleAll(frames, pos: p)) }
     }
 }
 

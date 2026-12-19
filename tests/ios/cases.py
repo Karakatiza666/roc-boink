@@ -159,6 +159,23 @@ def frames():
     return c
 
 
+def own_rest():
+    """An open layer at rest is the own state, also when its frame at 100 % is another one: 2 and 3 frames, in, rest, out, back, rest."""
+    c = Case(gaps=["pixels"])
+    two = "0%25{opacity:0}100%25{opacity:0.5;transform:translate(60,0)}"
+    three = "0%25{opacity:0}50%25{opacity:0.2}100%25{opacity:0.5;transform:translate(60,0)}"
+    ns = [c.show(c.text({"data-boink-in": keyframes(f, duration=1000), "data-boink-out": keyframes(f, duration=1000)}, color=x)) for f, x in ((two, "#ff0000"), (three, "#0000ff"))]
+    c.go()
+    for n in ns:
+        c.leave(n)
+    c.go(1800)
+    for n in ns:
+        c.revive(n)
+    c.go(500)
+    c.late((0, 0), 2000)
+    return c
+
+
 def spring():
     """3: the default spring, in and out: it passes its target, and `left` comes when it rests."""
     c, n = in_out(fly(40, opacity=1, spring="1,100,10"))
@@ -342,7 +359,7 @@ def slow():
     return c
 
 
-CASES = [enter, frames, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, reduced, stagger, one_turn, one_turn_drawn, move, remount, slow]
+CASES = [enter, frames, own_rest, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, reduced, stagger, one_turn, one_turn_drawn, move, remount, slow]
 
 if __name__ == "__main__":
     for f in CASES:

@@ -6,6 +6,30 @@ import shutil
 import subprocess
 import sys
 
+RESTART = '''private struct From<V: VectorArithmetic>: AnimationStateKey {
+    static var defaultValue: (at: Double, v: V) { (0, .zero) }
+}
+
+private struct Restart: CustomAnimation {
+    let n: [Double]
+    let seconds: Double
+    func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
+        let (at, from) = context.state[From<V>.self]
+        guard time - at < seconds else { return nil }
+        let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: n[0], y: n[1]), endControlPoint: UnitPoint(x: n[2], y: n[3]))
+        var way = value - from
+        way.scale(by: curve.value(at: max(0, time - at) / seconds))
+        return from + way
+    }
+
+    func shouldMerge<V: VectorArithmetic>(previous: Animation, value: V, time: TimeInterval, context: inout AnimationContext<V>) -> Bool {
+        context.state[From<V>.self] = (time, previous.animate(value: value, time: time, context: &context) ?? value)
+        return true
+    }
+}
+
+'''
+
 # name, cases, (file, old text, new text)...
 MUTANTS = [
     ("easing dropped", "enter,exit_mid", ("App/Player.swift", "base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)", "_ = (a, b, c, d); base = .linear(duration: play.spec.durationMs / 1000)")),
@@ -13,7 +37,13 @@ MUTANTS = [
     ("the completion without the token: a revived block gives its left", "revive_mid",
      ("Core/Registry.swift", "guard tokens[block] != nil else { return false }\n        tokens[block] = nil\n        waits[block] = nil", "guard tokens[block] != nil else { return false }\n        if true { return true }\n        waits[block] = nil")),
     ("the guard timer always fires", "enter", ("Core/Animator.swift", "public static let guardMs = 1_000.0", "public static let guardMs = -100.0")),
-    ("a play replaces the one before", "revive_mid,pose_mid", ("App/Player.swift", "        let run = { [weak self] in\n", "        let run = { [weak self] in\n            var t = Transaction(animation: nil)\n            t.disablesAnimations = true\n            withTransaction(t) { if play.layer == .exit, play.dir == .up { node?.set { $0.exit = 0.001 } } else if play.layer == .pose { node?.set { $0.pose[2] += 0.001 } } }\n")),
+    # A new play that SwiftUI merges with the old one: it starts again from the drawn value. A curve needs its own animation for it.
+    ("a play replaces the one before", "revive_mid,pose_mid",
+     ("App/Player.swift", "base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)", "base = Animation(Restart(n: [a, b, c, d], seconds: play.spec.durationMs / 1000))"),
+     ("App/Player.swift", "extension Trace {\n    /// A play starts", RESTART + "extension Trace {\n    /// A play starts")),
+    ("a spring takes over the one before", "revive_spring,pose_spring",
+     ("App/Player.swift", "base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0)", "base = Animation.spring(Spring(mass: m, stiffness: k, damping: c))")),
+    ("an open layer at rest keeps its frame at 100 %", "own_rest", ("App/Player.swift", "let rests = layer.playing.isEmpty && ", "let rests = layer.playing.isEmpty && node.layers.enter == 2 && ")),
     ("the enter starts at each onAppear", "remount", ("App/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { set { $0.enter = 0 } }\n")),
 ]
 

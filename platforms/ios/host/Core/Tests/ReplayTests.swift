@@ -165,7 +165,7 @@ func playTests() {
     check(names.count >= 14, "the cases of tests/ios/cases.py: \(names)")
     for name in names {
         // With reduced motion an exit ends at once, so a recording of a revival is not possible.
-        for reduced in name.hasPrefix("revive") || name == "toggle" ? [false] : [false, true] {
+        for reduced in name.hasPrefix("revive") || ["toggle", "own_rest"].contains(name) ? [false] : [false, true] {
             test("ios case: \(name)\(reduced ? " with reduced motion" : "") plays to its end") {
                 let s = try Session(name, dir: made, reducedMotion: reduced)
                 s.run(gaps: gaps("\(made)/\(name)/gaps"))

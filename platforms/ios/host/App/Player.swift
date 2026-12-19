@@ -9,8 +9,9 @@ final class LayerModel {
     let kind: Layer
     /// The frames of an enter or exit spec (a pose has none).
     let frames: [Frame]
-    /// The play that started last on this layer.
+    /// The play that started last on this layer, and all that have not ended.
     var latest = 0
+    var playing = Set<Int>()
 
     init(node: NodeKey, kind: Layer, frames: [Frame] = []) {
         self.node = node
@@ -25,6 +26,8 @@ struct LayerValues: Equatable {
     var enter = 1.0, exit = 1.0
     /// The eight numbers of the pose, in the order of `Field`.
     var pose = Field.own
+    /// The enter and the exit are open and nothing plays on them: they draw the own state, also when the frame at 100 % is another one (design 2).
+    var enterRests = true, exitRests = true
 }
 
 /// What SwiftUI shows of one node of the mirror. It keeps its identity while the node token lives, also when its view goes and comes again.
@@ -169,17 +172,22 @@ final class Player: PlayRunner {
                 }
             }
         }
-        if play.jump { return change() }
+        if play.jump {
+            change()
+            return rest(node, layer)
+        }
         running.insert(play.id)
+        layer?.playing.insert(play.id)
+        rest(node, layer)
         // The guard timer (design 3.3) counts from here, also for a view that never comes.
         // SwiftUI ends a play that others overlap with the last of them: such a play ends here, by its time, and it is no fault.
         layer?.latest = play.id
         after(min(play.endsAfterMs + Animator.guardMs, Animator.guardMaxMs)) { [weak self] in
-            self?.ended(play.id, by: layer.map { $0.latest != play.id } ?? false ? .overlap : .guardTimer)
+            self?.ended(play.id, by: layer.map { $0.latest != play.id } ?? false ? .overlap : .guardTimer, of: node)
         }
         let run = { [weak self] in
             Trace.shared.play(play)
-            withAnimation(Player.animation(play), completionCriteria: play.spec.isSpring ? .logicallyComplete : .removed, change) { self?.ended(play.id, by: .completion) }
+            withAnimation(Player.animation(play), completionCriteria: play.spec.isSpring ? .logicallyComplete : .removed, change) { self?.ended(play.id, by: .completion, of: node) }
         }
         if play.layer == .enter, let node {
             // The first frame of a new view has the closed state.
@@ -192,14 +200,32 @@ final class Player: PlayRunner {
 
     private enum End: String { case completion, overlap, guardTimer }
 
-    private func ended(_ id: Int, by end: End) {
+    private func ended(_ id: Int, by end: End, of node: NodeModel?) {
         guard running.remove(id) != nil else { return }
         Trace.shared.add("end", "\"id\":\(id),\"by\":\"\(end.rawValue)\"")
+        node.map { settle($0, id) }
         animator?.ended(id, byGuard: end == .guardTimer)
     }
 
     /// The layer has its end state already, and the node goes or is not on the screen: only the completion must not count.
-    func stop(_ id: Int) { running.remove(id) }
+    func stop(_ id: Int) {
+        guard running.remove(id) != nil else { return }
+        for n in screen.nodes.values { settle(n, id) }
+    }
+
+    private func settle(_ node: NodeModel, _ id: Int) {
+        for layer in [node.enter, node.exit] where layer?.playing.remove(id) != nil { rest(node, layer) }
+    }
+
+    /// Writes whether the layer rests open. It is no part of a play, so it does not animate.
+    private func rest(_ node: NodeModel?, _ layer: LayerModel?) {
+        guard let node, let layer, layer.kind != .pose else { return }
+        let path: WritableKeyPath<LayerValues, Bool> = layer.kind == .enter ? \.enterRests : \.exitRests
+        let rests = layer.playing.isEmpty && (layer.kind == .enter ? node.layers.enter : node.layers.exit) == 1
+        guard node.layers[keyPath: path] != rests else { return }
+        Trace.shared.add("rest", "\"node\":\(node.key.id),\"gen\":\(node.key.generation),\"layer\":\"\(layer.kind.rawValue)\",\"on\":\(rests)")
+        node.set { $0[keyPath: path] = rests }
+    }
 
     func queue(_ turn: LeftTurn) { DispatchQueue.main.async { [weak self] in self?.animator?.runTurn(turn) } }
 
