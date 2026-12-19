@@ -25,7 +25,7 @@ boink_arg_0_0 = |_boink_step, boink_props| |boink_m, boink_env, boink_d| {
 }
 
 # ---- handlers ----
-boink_acts : _, _, { xs : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ } }, _, _, _, _ -> _
+boink_acts : _, _, { xs : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Ix.boink:8:77 click|shape
@@ -40,6 +40,7 @@ boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _b
 # ---- tree ----
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
+boink_view : _, { xs : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.node(
 		"column",

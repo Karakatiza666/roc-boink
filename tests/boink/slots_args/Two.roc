@@ -62,7 +62,7 @@ boink_texts = |boink_i, _boink_step, _boink_props, _boink_m, _boink_env, _boink_
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Two.boink"
 	}
 
-boink_keys : _, _, { head : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, groups : { get : _, List(U64), U64 -> List({ id : U64, cs : List(Str) }), over : _, List(U64), U64, (List({ id : U64, cs : List(Str) }) -> List({ id : U64, cs : List(Str) })) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { head : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, groups : { get : _, List(U64), U64 -> List({ id : U64, cs : List(Str) }), over : _, List(U64), U64, (List({ id : U64, cs : List(Str) }) -> List({ id : U64, cs : List(Str) })) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Two.boink:6:56 {#each groups as gr (gr.id)}
@@ -77,6 +77,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { head : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, groups : { get : _, List(U64), U64 -> List({ id : U64, cs : List(Str) }), over : _, List(U64), U64, (List({ id : U64, cs : List(Str) }) -> List({ id : U64, cs : List(Str) })) -> _, modes : _ }, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.el(
 		"div",
@@ -139,4 +140,5 @@ boink_sn = |boink_sl, boink_i|
 		_ => boink_sl.cell.n
 	}
 
+boink_template : _, { head : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, groups : { get : _, List(U64), U64 -> List({ id : U64, cs : List(Str) }), over : _, List(U64), U64, (List({ id : U64, cs : List(Str) }) -> List({ id : U64, cs : List(Str) })) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

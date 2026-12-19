@@ -42,6 +42,7 @@ boink_bind_0_rows = { get: |boink_m, _boink_env, _boink_d| boink_m.num.rows, ove
 boink_bind_0_p = { get: |boink_m, _boink_env, _boink_d| boink_m.num.p, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_num(boink_m, |num| { ..num, p: boink_f(num.p) }), modes: 7.U8 }
 
 # Page.boink:6:95 <Num> step
+boink_prop_0_step : Model, List(U64), U64 -> Num.Prop_step
 boink_prop_0_step = |boink_m, _boink_env, _boink_d| {
 	n = boink_m.n
 	n

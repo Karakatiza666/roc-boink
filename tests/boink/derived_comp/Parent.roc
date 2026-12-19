@@ -41,6 +41,7 @@ boink_over_a = |boink_m, boink_f| { ..boink_m, a: boink_f(boink_m.a) }
 boink_bind_0_c = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), modes: 7.U8 }
 
 # Parent.boink:19:19 <Card> label
+boink_prop_0_label : Model, List(U64), U64 -> Card.Prop_label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 	model = boink_m
 	heading(model)

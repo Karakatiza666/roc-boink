@@ -50,6 +50,7 @@ boink_bind_0_c = { get: |boink_m, _boink_env, _boink_d| boink_m.mid.c, over: |bo
 boink_bind_0_name = { get: |boink_m, _boink_env, _boink_d| boink_m.mid.name, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_mid(boink_m, |mid| { ..mid, name: boink_f(mid.name) }), modes: 7.U8 }
 
 # Parent.boink:15:76 <Middle> label
+boink_prop_0_label : Model, List(U64), U64 -> Middle.Prop_label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 	title = boink_m.title
 	title

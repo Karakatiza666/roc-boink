@@ -1,0 +1,13 @@
+<script lang="roc" component>
+import Dep
+
+Binds : { count : U64 }
+Props : { level : U64, title : Str, active : Bool, opt : Try(U64, [Missing]), state : [Off, Page(U64)], rec : { id : U64 }, xs : List(U64), fmt : U64 -> Str, dep : Dep, note : Str }
+</script>
+
+<script module lang="roc">
+none : {} -> Dep
+none = |_| Dep.make(0)
+</script>
+
+<p title={title}>{level} {count} {Str.inspect(active)} {Str.inspect(opt)} {Str.inspect(state)} {rec.id} {xs.len()} {fmt(1)} {dep.v}</p>

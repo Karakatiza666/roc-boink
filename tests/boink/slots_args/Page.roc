@@ -80,6 +80,7 @@ boink_bind_2_l = { get: |boink_m, _boink_env, _boink_d| boink_m.fw.l, over: |boi
 boink_bind_3_xs = { get: |boink_m, _boink_env, _boink_d| boink_m.ix.xs, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_ix(boink_m, |ix| { ..ix, xs: boink_f(ix.xs) }), modes: 7.U8 }
 
 # Page.boink:15:22 <Ix> pre
+boink_prop_3_pre : Model, List(U64), U64 -> Ix.Prop_pre
 boink_prop_3_pre = |boink_m, _boink_env, _boink_d| {
 	n = boink_m.n
 	n

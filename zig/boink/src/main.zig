@@ -2302,6 +2302,8 @@ fn wroteFor(gen_src: []const u8, n: u32, source: []const u8) ?struct { line: u32
             const col = std.fmt.parseInt(u32, nums.next() orelse continue, 10) catch continue;
             return .{ .line = line, .col = col, .what = std.mem.trim(u8, t[sp..], " \r") };
         }
+        // The annotation of the definition is between it and its comment (a prop of a use, B3).
+        if (std.mem.startsWith(u8, l, "boink_prop_") and std.mem.indexOf(u8, l, " = ") == null) continue;
         // A line at column 1 that is not a comment starts the definition.
         if (l.len > 0 and l[0] != ' ' and l[0] != '\t') return null;
     }

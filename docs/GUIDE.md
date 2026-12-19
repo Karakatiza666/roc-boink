@@ -74,6 +74,19 @@ In a handler with a `Ctx`, a start mode says what happens when a task already ru
 | `ctx.first!(key, task!)` | Nothing starts: the running one wins | A double submit, a second click on a button whose request is still out |
 | `ctx.cancel!(key)` | It is canceled | A cancel button |
 
+A write after a delay is a debounce: a new call with the same key starts the wait again, and `ctx.cancel!(key)` drops it.
+
+| Form | `f` | Where |
+|---|---|---|
+| `ctx.debounce!(key, ms, f)` | `Model -> Model` | `Html` views and app templates |
+| `ctx.at(path).debounce!(key, ms, f)` | `T -> T`, where `T` is the type of the path | Templates, and the only form in a page or a layout |
+
+```
+<input oninput={|e, ctx| ctx.at(filter).debounce!("filter", 200, |_| e)} />
+```
+
+`ctx.at` takes one path here, or one group (`ctx.at(both: (text, count)).debounce!(...)`, where `f` gets and gives the record). The write wakes only the holes that read the path. A layout above is a path too: `ctx.at(root.filter)`.
+
 `ctx.root()` is the same `Ctx` with the app's root block as the owner of the tasks it starts and the root's key table for its keys: `ctx.root().run!(save!)`, `ctx.root().first!("logout", logout!)`, `ctx.root().cancel!("logout")`. Such a task is not canceled when its page, `{#if}` branch or item goes (save on leave, log out, analytics); it ends with the app. It still writes the part of its handler while that part is there; its first read or write of the part after the part went cancels it there, and that write is dropped (on every platform). The task's HTTP and other host calls do not depend on the part, so a save started this way finishes. In a template, `ctx.at(paths).first!(key, |io, w| ...)` starts a task with writers under `first!`, as `.latest!` does.
 
 `pf.Task` (structured concurrency) and `pf.WebSocket` have the same API on the web, Blitz and DVUI platforms, so task code that uses them compiles for each:
@@ -211,7 +224,25 @@ view =
 	])
 ```
 
-In a `.boink` template the node is an element: `<boink:query key={"users/${user_id}"} bind:value={users} max_age={60_000} load={load_user!} />`. `key` reads the model. `max_age` (default 0) and `load` are built one time. The element goes where `<boink:persist>` goes. Any other use is the error QUERY.
+In a `.boink` template the node is an element: `<boink:query key={"users/${user_id}"} bind:value={users} max_age={60_000} load={load_user!} />`. `key` reads the model. `max_age` (default 0) and `load` are built one time. The element goes in the template of an app, in a page or in a layout, also in an `{#if}`. It does not go in an `{#each}`, in the content of a component use or in a part of an `{#await}`. In a component, pass the value as a prop. Any other use is the error QUERY.
+
+In a page or a layout (`routes/`), two things are different:
+
+| Part | In a page or a layout |
+|---|---|
+| `bind:value` | The cache is in a layout: a field of the layout's own `Model`, or of a layout above (`root.users`). A page names a layout's cache, not a field of its own `Model`: the state of a page goes with the page, and a load can end later |
+| `load` | `Str, Io({}) => Try(a, [Canceled, ..e])`: it gets the key and the effects. It cannot read the model, so what it needs goes in the key |
+
+```
+<boink:query key={"users/${params.id}"} bind:value={root.users} max_age={60_000} load={load_user!} />
+```
+
+| Event | What happens |
+|---|---|
+| The page mounts | The key loads when it is due |
+| A parameter changes the key | The new key loads when it is due. The load of the old key goes on and puts its value at the old key |
+| The page goes | The load goes on, and its value goes into the layout's cache |
+| The page comes back | A value younger than `max_age` shows with no load. A load that runs is joined |
 
 When the node loads:
 
@@ -833,6 +864,7 @@ A use binds each bindable prop to a path of its own state with `bind:name={path}
 | A bind | A path: a field of the model or of an item, with fields after it. The component reads and writes it by its name. Each bind can come from a different place |
 | A record bind | A component that works on a record as a whole takes one bind of the record type (`Binds : { c : Counted }`, `<Card bind:c={a} />`) |
 | Types | A parent that stores the bound fields together can use the type `Counter.Binds` for them |
+| The type of a value prop | The type in `Props` is the type of the value: `level={3}` for `level : U64` is the `U64` 3. A value of another type is a type error at the value in the template. The type can name what the component's `<script>` imports or defines; the parent imports nothing for it |
 | Writes | A write in the component calls only the holes that read the path of that bind, also in a component in a component and in slot content |
 | Errors (`COMPONENT PROP`) | A `bind:` that is not in `Binds`, a value prop given with `bind:`, a bindable prop given as a value, and a bindable prop that the use does not bind. A bind of the wrong type is roc's type error, at the tag of the use |
 

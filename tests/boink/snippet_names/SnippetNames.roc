@@ -128,6 +128,7 @@ boink_over_draft = |boink_m, boink_f| { ..boink_m, draft: boink_f(boink_m.draft)
 
 # ---- components ----
 # SnippetNames.boink:59:25 <Lab> label
+boink_prop_0_label : Model, List(U64), U64 -> Lab.Prop_label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 	boink_c1_sp = {
 		sq = boink_m.sub
@@ -139,6 +140,7 @@ boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 }
 
 # SnippetNames.boink:59:49 <Lab> note
+boink_prop_0_note : Model, List(U64), U64 -> Lab.Prop_note
 boink_prop_0_note = |boink_m, _boink_env, _boink_d| {
 	boink_c1_sp = {
 		sq = boink_m.sub

@@ -41,10 +41,11 @@ boink_item_0 = |boink_step, boink_props, boink_m, boink_env, boink_d| (boink_pro
 
 # ---- components ----
 # Wrap.boink:8:13 <Child> bind:xs
+boink_bind_0_xs : _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. } -> _
 boink_bind_0_xs = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.c.get)(boink_m, boink_env, boink_d).xs, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.c.over)(boink_m, boink_env, boink_d, |c| { ..c, xs: boink_f(c.xs) }), modes: boink_props.c.modes.bitwise_and(5) }
 
 # ---- holes ----
-boink_texts : _, _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ } }, _, _, _ -> _
+boink_texts : _, _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Wrap.boink:8:58 text
@@ -55,7 +56,7 @@ boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Wrap.boink"
 	}
 
-boink_keys : _, _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Wrap.boink:8:30 {#each c.xs as r (r.id)}
@@ -68,6 +69,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el(
 		"div",
@@ -124,4 +126,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st, _boink_settle
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st, boink_settle!|
 	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp(boink_step, boink_props, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st, boink_settle!)))
 
+boink_template : _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)

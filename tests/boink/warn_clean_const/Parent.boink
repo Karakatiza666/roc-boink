@@ -48,4 +48,6 @@ init! = |_flags, _ctx| { n: 0, flag: Bool.True }
 	{/await}
 	<Kid label="k" busy={Bool.True} />
 	<Kid label="k2" busy={Bool.False} />
+	{#each sorts as s (s)}<Kid label={s} busy />{/each}
+	{#each [1, 2] as k (k)}<Kid label={k.to_str()} busy={False} />{/each}
 </main>

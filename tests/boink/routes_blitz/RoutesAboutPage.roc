@@ -30,6 +30,7 @@ boink_texts = |boink_i, _boink_step, _boink_props, _boink_m, _boink_env, _boink_
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> _, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el("a", [Static("id", "home"), Hole(11, "href", boink_t(boink_step, boink_props, 0))], [View.text("Home")])
 
@@ -60,4 +61,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> _, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

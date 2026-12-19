@@ -28,6 +28,7 @@ Child :: [].{
 	Fail : Fail
 	Binds : Binds
 	Props : Props
+	Prop_label : Str
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
@@ -38,7 +39,7 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
-boink_texts : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _ }, _, _, _ -> _
+boink_texts : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:22:20 text
@@ -56,7 +57,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _ }, _, _, _, _ -> _
+boink_acts : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Child.boink:21:36 click, no list
@@ -109,7 +110,7 @@ boink_task_1 = |_boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d|
 
 # ---- {:then} Child.boink:25:2: the part's tables and view; `boink_v0` is its value ----
 
-boink_texts_p0 : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _ }, _, _, _, _ -> _
+boink_texts_p0 : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _, _ -> _
 boink_texts_p0 = |boink_i, _boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:27:24 text
@@ -125,7 +126,7 @@ boink_texts_p0 = |boink_i, _boink_step, boink_props, boink_v0, boink_m, boink_en
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
-boink_acts_p0 : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _ }, _, _, _, _, _ -> _
+boink_acts_p0 : _, _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _, _, Str -> _
 boink_acts_p0 = |boink_i, _boink_step, boink_props, _boink_v0, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Child.boink:29:39 click, no list
@@ -191,6 +192,7 @@ boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
+boink_view : _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.node(
 		"column",

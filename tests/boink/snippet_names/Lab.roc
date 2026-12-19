@@ -12,6 +12,8 @@ Props : { label : Str, note : Str }
 # ---- module ----
 Lab :: [].{
 	Props : Props
+	Prop_label : Str
+	Prop_note : Str
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
@@ -25,6 +27,7 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
+boink_texts : _, _, { label : _, List(U64), U64 -> Str, note : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Lab.boink:7:24 title
@@ -47,6 +50,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { label : _, List(U64), U64 -> Str, note : _, List(U64), U64 -> Str, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el("i", [], [View.el("b", [Static("class", "lab"), Hole(11, "title", boink_t(boink_step, boink_props, 0))], [TextOf(boink_t(boink_step, boink_props, 1))])])
 
@@ -78,4 +82,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { label : _, List(U64), U64 -> Str, note : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

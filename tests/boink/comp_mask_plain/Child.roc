@@ -36,7 +36,7 @@ boink_range = |boink_xs, boink_env, boink_at|
 boink_item_0 = |boink_step, boink_props, boink_m, boink_env, boink_d| (boink_props.xs.get)(boink_m, boink_env, boink_d).get(boink_env.get(boink_d + boink_step) ?? 0) ?? crash "boink: stale each index (Child.boink:5:5)"
 
 # ---- holes ----
-boink_texts : _, _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ } }, _, _, _ -> _
+boink_texts : _, _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:5:32 text
@@ -47,7 +47,7 @@ boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
-boink_keys : _, _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:5:5 {#each xs as x (x.id)}
@@ -60,6 +60,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el("ul", [], [Each(boink_k(boink_step, boink_props, 0), View.el("li", [], [TextOf(boink_t(boink_step, boink_props, 0))]))])
 
@@ -99,4 +100,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

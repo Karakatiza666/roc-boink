@@ -65,6 +65,7 @@ boink_bind_0_md = { get: |boink_m, _boink_env, _boink_d| boink_m.p.md, over: |bo
 boink_bind_0_t = { get: |boink_m, _boink_env, _boink_d| boink_m.p.t, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_p(boink_m, |p| { ..p, t: boink_f(p.t) }), modes: 7.U8 }
 
 # Page.boink:17:46 <P> label
+boink_prop_0_label : Model, List(U64), U64 -> P.Prop_label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 	name = boink_m.name
 	name
@@ -80,6 +81,7 @@ boink_bind_1_md = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boi
 boink_bind_1_t = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).p.t, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |row| { ..row, p: { ..row.p, t: boink_f(row.p.t) } }), modes: 1.U8 }
 
 # Page.boink:18:159 <P> label
+boink_prop_1_label : Model, List(U64), U64 -> P.Prop_label
 boink_prop_1_label = |boink_m, _boink_env, _boink_d| {
 	name = boink_m.name
 	name

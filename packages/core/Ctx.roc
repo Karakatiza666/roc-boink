@@ -101,6 +101,8 @@ Ctx(s) := {
 
 	## Run `reply` `ms` milliseconds after the last call with this `key`.
 	## A new call with the same key starts the wait again and drops the old reply.
+	## In a template, `ctx.at(path).debounce!(key, ms, f)` does this for one path, with `f` of
+	## the path's type (`Writer.late`): a page or a layout has no other form.
 	debounce! : Ctx(s), Str, U64, (s -> s) => {}
 	debounce! = |ctx, key, ms, reply| (ctx.send!)(Reply(Timer(key, ms), |_| to_fn(reply)))
 

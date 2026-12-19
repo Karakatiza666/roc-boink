@@ -1,0 +1,9 @@
+<script lang="roc" component>
+import Leaf
+
+# `note` is in no hole of `Leaf`, and this component only passes `level` on to it.
+Binds : { n : U64 }
+Props : { level : Str }
+</script>
+
+<Leaf bind:count={n} level={level} title="a" active opt={Ok(1)} state={Off} rec={{ id: 1 }} xs={[]} fmt={|k| k.to_str()} dep={Leaf.none({})} note={n} />

@@ -16,6 +16,7 @@ Props : { title : Str }
 Card :: [].{
 	Binds : Binds
 	Props : Props
+	Prop_title : Str
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
@@ -32,7 +33,7 @@ boink_flag : Bool -> Str
 boink_flag = |boink_b| if (boink_b) "1" else ""
 
 # ---- holes ----
-boink_texts : _, _, { open : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, title : _ }, _, _, _ -> _
+boink_texts : _, _, { open : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Card.boink:10:62 text
@@ -49,7 +50,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { open : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, title : _ }, _, _, _, _ -> _
+boink_acts : _, _, { open : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Card.boink:10:19 click, no list
@@ -66,6 +67,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
+boink_view : _, { open : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.el(
 		"section",
@@ -168,4 +170,5 @@ boink_sn = |boink_sl, boink_i|
 		_ => boink_sl.extra.n
 	}
 
+boink_template : _, { open : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

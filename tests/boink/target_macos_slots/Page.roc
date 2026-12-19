@@ -70,12 +70,14 @@ boink_over_it = |boink_m, boink_f| { ..boink_m, it: boink_f(boink_m.it) }
 boink_bind_0_open = { get: |boink_m, _boink_env, _boink_d| boink_m.a.open, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, |a| { ..a, open: boink_f(a.open) }), modes: 7.U8 }
 
 # Page.boink:16:27 <Card> title
+boink_prop_0_title : Model, List(U64), U64 -> Card.Prop_title
 boink_prop_0_title = |_, _, _| "A"
 
 # Page.boink:24:8 <Card> bind:open
 boink_bind_1_open = { get: |boink_m, _boink_env, _boink_d| boink_m.b.open, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_b(boink_m, |b| { ..b, open: boink_f(b.open) }), modes: 7.U8 }
 
 # Page.boink:24:27 <Card> title
+boink_prop_1_title : Model, List(U64), U64 -> Card.Prop_title
 boink_prop_1_title = |_, _, _| "B"
 
 # Page.boink:25:7 <Mid> bind:mv
@@ -85,6 +87,7 @@ boink_bind_2_mv = { get: |boink_m, _boink_env, _boink_d| boink_m.m.mv, over: |bo
 boink_bind_2_c = { get: |boink_m, _boink_env, _boink_d| boink_m.m.c, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_m(boink_m, |m| { ..m, c: boink_f(m.c) }), modes: 7.U8 }
 
 # Page.boink:25:35 <Mid> title
+boink_prop_2_title : Model, List(U64), U64 -> Mid.Prop_title
 boink_prop_2_title = |boink_m, _boink_env, _boink_d| {
 	name = boink_m.name
 	name

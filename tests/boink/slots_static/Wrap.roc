@@ -25,10 +25,11 @@ Wrap :: [].{
 
 # ---- components ----
 # Wrap.boink:8:13 <Child> bind:xs
+boink_bind_0_xs : _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. } -> _
 boink_bind_0_xs = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.c.get)(boink_m, boink_env, boink_d).xs, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.c.over)(boink_m, boink_env, boink_d, |c| { ..c, xs: boink_f(c.xs) }), modes: boink_props.c.modes }
 
 # ---- handlers ----
-boink_acts : _, _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ } }, _, _, _, _, _ -> _
+boink_acts : _, _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. }, _, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, _boink_cn, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Wrap.boink:8:77 click, no list
@@ -43,6 +44,7 @@ boink_acts = |boink_i, _boink_step, boink_props, _boink_cn, boink_m, boink_env, 
 # ---- tree ----
 boink_on = |boink_step, boink_props, boink_cn, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d, boink_ev)))
 
+boink_view : _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	{
 		boink_cd = boink_cn0({})
@@ -105,4 +107,5 @@ boink_list = |boink_step, boink_props, boink_cn, boink_spec, boink_cx, boink_st,
 
 boink_kl = |boink_step, boink_props, boink_cn, boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_cn, boink_o, boink_cx, boink_st, boink_settle!))
 
+boink_template : _, { c : { get : _, List(U64), U64 -> Child.Binds, over : _, List(U64), U64, (Child.Binds -> Child.Binds) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_cn0({}), boink_spec_0, boink_cx, boink_st, boink_settle!)

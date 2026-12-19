@@ -31,7 +31,7 @@ Card :: [].{
 }
 
 # ---- holes ----
-boink_texts : _, _, { b : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ } }, _, _, _ -> _
+boink_texts : _, _, { b : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Card.boink:15:10 {#await} key (the model names the task reads)
@@ -95,6 +95,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
+boink_view : _, { b : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el(
 		"div",
@@ -159,4 +160,5 @@ boink_op = |boink_step, boink_props, boink_o, boink_cx, boink_st, boink_settle!|
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st, boink_settle!))
 
+boink_template : _, { b : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)

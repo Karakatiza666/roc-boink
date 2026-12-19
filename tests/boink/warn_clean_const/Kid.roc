@@ -14,6 +14,8 @@ words = ["p", "q"]
 # ---- module ----
 Kid :: [].{
 	Props : Props
+	Prop_label : Str
+	Prop_busy : Bool
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
@@ -39,6 +41,7 @@ boink_item_0 = |boink_step, _boink_props, _boink_m, boink_env, boink_d| List.fro
 boink_item_1 = |boink_step, _boink_props, _boink_m, boink_env, boink_d| List.from_iter((words).iter()).get(boink_env.get(boink_d + boink_step) ?? 0) ?? crash "boink: stale each index (Kid.boink:11:2)"
 
 # ---- holes ----
+boink_texts : _, _, { label : _, List(U64), U64 -> Str, busy : _, List(U64), U64 -> Bool, .. }, _, _, _ -> _
 boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Kid.boink:8:21 aria-busy
@@ -93,6 +96,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { label : _, List(U64), U64 -> Str, busy : _, List(U64), U64 -> Bool, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el(
 		"section",
@@ -197,4 +201,5 @@ boink_op = |boink_step, boink_props, boink_o, boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { label : _, List(U64), U64 -> Str, busy : _, List(U64), U64 -> Bool, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

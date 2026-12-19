@@ -36,7 +36,7 @@ boink_range = |boink_xs, boink_env, boink_at|
 boink_drop_0 = |boink_step, boink_props, boink_m, boink_env, boink_d| (boink_props.tags.over)(boink_m, boink_env, boink_d, |boink_s| boink_s.drop_at(boink_env.get(boink_d + boink_step) ?? 0))
 
 # ---- holes ----
-boink_keys : _, _, { tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Tags.boink:9:2 {#each tags as t (t)}
@@ -45,7 +45,7 @@ boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ } }, _, _, _, _ -> _
+boink_acts : _, _, { tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Tags.boink:9:52 click, item, drop self
@@ -62,6 +62,7 @@ boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
+boink_view : _, { tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el("ul", [Static("class", "tags")], [Each(boink_k(boink_step, boink_props, 0), View.el("li", [Static("class", "tag"), boink_on(boink_step, boink_props, "click tags", U8.bitwise_and(8, boink_props.tags.modes).to_u16(), 0)], []))])
 
@@ -97,4 +98,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

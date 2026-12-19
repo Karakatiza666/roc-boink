@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# The component itself uses a prop with the wrong type.
+Props : { title : Str, level : U64 }
+</script>
+
+<p title={title}>{Str.concat(level, title)}</p>

@@ -1035,6 +1035,27 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
     };
 }
 
+/// `s` after its leading white space and `#` comments.
+fn skipComments(s: []const u8) []const u8 {
+    var r = std.mem.trimStart(u8, s, " \t\r\n");
+    while (r.len > 0 and r[0] == '#') r = std.mem.trimStart(u8, r[std.mem.indexOfScalar(u8, r, '\n') orelse r.len ..], " \t\r\n");
+    return r;
+}
+
+/// `ty` without its `#` comments. A type text with none is returned as it is (a part of the source).
+fn dropComments(gpa: std.mem.Allocator, ty: []const u8) ![]const u8 {
+    if (std.mem.indexOfScalar(u8, ty, '#') == null) return ty;
+    var out: std.ArrayList(u8) = .empty;
+    var it = std.mem.splitScalar(u8, ty, '\n');
+    while (it.next()) |l| {
+        const part = std.mem.trim(u8, l[0 .. std.mem.indexOfScalar(u8, l, '#') orelse l.len], " \t\r");
+        if (part.len == 0) continue;
+        if (out.items.len > 0) try out.append(gpa, ' ');
+        try out.appendSlice(gpa, part);
+    }
+    return out.toOwnedSlice(gpa);
+}
+
 /// The fields of a record type text `{ a : T, b : U }` (also open: `{ a : T, .. }`), or null.
 pub fn recordFields(gpa: std.mem.Allocator, ty: []const u8) !?[]Field {
     const t = std.mem.trim(u8, ty, " \t\r\n");
@@ -1047,17 +1068,17 @@ pub fn recordFields(gpa: std.mem.Allocator, ty: []const u8) !?[]Field {
     while (k <= inner.len) : (k += 1) {
         const c: u8 = if (k < inner.len) inner[k] else ',';
         switch (c) {
+            // A comment runs to the end of its line.
+            '#' => k = (std.mem.indexOfScalarPos(u8, inner, k, '\n') orelse inner.len) - 1,
             '(', '[', '{' => depth += 1,
             ')', ']', '}' => depth -|= 1,
-            // A comment runs to the end of its line.
-            '#' => k = std.mem.indexOfScalarPos(u8, inner, k, '\n') orelse inner.len - 1,
             ',' => if (depth == 0) {
-                const part = fieldNoComments(inner[start..k]);
+                const part = std.mem.trim(u8, skipComments(inner[start..@min(k, inner.len)]), " \t\r\n");
                 start = k + 1;
                 // `..`: an open record. `..rest` has no known fields.
                 if (part.len == 0 or std.mem.eql(u8, part, "..")) continue;
                 const colon = std.mem.indexOfScalar(u8, part, ':') orelse return null;
-                try out.append(gpa, .{ .name = std.mem.trim(u8, part[0..colon], " \t"), .ty = std.mem.trim(u8, part[colon + 1 ..], " \t\r\n") });
+                try out.append(gpa, .{ .name = std.mem.trim(u8, part[0..colon], " \t"), .ty = try dropComments(gpa, std.mem.trim(u8, part[colon + 1 ..], " \t\r\n")) });
             },
             else => {},
         }
@@ -1104,17 +1125,6 @@ test "alias body: a closing bracket at column 0 ends the alias, the next definit
     try std.testing.expectEqualStrings("{\n\tn : U64,", oi.aliases[0].body);
 }
 
-/// A field text without the comment lines before it and the comment after it.
-fn fieldNoComments(text: []const u8) []const u8 {
-    var t = std.mem.trim(u8, text, " \t\r\n");
-    while (t.len > 0 and t[0] == '#') {
-        const nl = std.mem.indexOfScalar(u8, t, '\n') orelse return "";
-        t = std.mem.trim(u8, t[nl + 1 ..], " \t\r\n");
-    }
-    if (std.mem.indexOfScalar(u8, t, '#')) |h| t = std.mem.trim(u8, t[0..h], " \t\r\n");
-    return t;
-}
-
 test "record fields" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1127,6 +1137,12 @@ test "record fields" {
     try std.testing.expectEqual(@as(usize, 1), open.len);
     try std.testing.expectEqualStrings("List(Todo)", open[0].ty);
     try std.testing.expectEqual(@as(?[]Field, null), try recordFields(arena.allocator(), "{ todos : List(Todo), ..rest }"));
+    const noted = (try recordFields(arena.allocator(), "{\n\t# the level, 1 : 6\n\tlevel : U64, # a, b\n\tr : {\n\t\ta : Str, # } x\n\t\tb : U8\n\t} # last\n}")).?;
+    try std.testing.expectEqual(@as(usize, 2), noted.len);
+    try std.testing.expectEqualStrings("level", noted[0].name);
+    try std.testing.expectEqualStrings("U64", noted[0].ty);
+    try std.testing.expectEqualStrings("r", noted[1].name);
+    try std.testing.expectEqualStrings("{ a : Str, b : U8 }", noted[1].ty);
 }
 
 test "attribute names: prefix, arg and modifiers by grammar only (docs/BOINK_SCHEMA.md 2.1)" {

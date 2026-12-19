@@ -69,12 +69,15 @@ boink_over_n = |boink_m, boink_f| { ..boink_m, n: boink_f(boink_m.n) }
 boink_bind_0_v = { get: |boink_m, _boink_env, _boink_d| boink_m.n, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_n(boink_m, boink_f), modes: 7.U8 }
 
 # Parent.boink:33:7 <Kid> label
+boink_prop_0_label : Model, List(U64), U64 -> Kid.Prop_label
 boink_prop_0_label = |_, _, _| "k"
 
 # Parent.boink:33:17 <Kid> pair
+boink_prop_0_pair : Model, List(U64), U64 -> Kid.Prop_pair
 boink_prop_0_pair = |_boink_m, _boink_env, _boink_d| (2, "q")
 
 # Parent.boink:33:33 <Kid> tags
+boink_prop_0_tags : Model, List(U64), U64 -> Kid.Prop_tags
 boink_prop_0_tags = |_boink_m, _boink_env, _boink_d| ["t"]
 
 # ---- holes ----
