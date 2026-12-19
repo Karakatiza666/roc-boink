@@ -1,0 +1,196 @@
+// The SwiftUI player (docs/MOBILE_ANIMATION_DESIGN.md 3.2, 3.3): it plays the plays of the Core with `withAnimation` and its completion.
+// A layer holds only its end state. SwiftUI animates to it, and adds the plays that overlap.
+import Observation
+import SwiftUI
+
+/// One layer of a node: enter, exit or pose. The modifiers of Views.swift read it.
+@Observable final class LayerModel {
+    @ObservationIgnored let node: NodeKey
+    @ObservationIgnored let kind: Layer
+    /// The frames of an enter or exit spec (a pose has none).
+    @ObservationIgnored let frames: [Frame]
+    /// The progress at the end of the last play: 1 is open, 0 is closed.
+    var p = 1.0
+    /// The eight numbers of a pose, in the order of `Field`.
+    var pose = Field.own
+
+    init(node: NodeKey, kind: Layer, frames: [Frame] = []) {
+        self.node = node
+        self.kind = kind
+        self.frames = frames
+    }
+
+    /// More than two frames: the progress is animated, not the fields.
+    var many: Bool { frames.count > 2 }
+    /// The fields of the end state.
+    var values: [Double] { kind == .pose ? pose : Anim.sampleAll(frames, pos: p) }
+}
+
+/// What SwiftUI shows of one node of the mirror. It keeps its identity while the node token lives, also when its view goes and comes again.
+@Observable final class NodeModel: Identifiable {
+    @ObservationIgnored let key: NodeKey
+    @ObservationIgnored let kind: Int
+    @ObservationIgnored let tag: String
+    /// The layers come from the directives of the template, so they never change: a view modifier that comes or goes would reset the view.
+    @ObservationIgnored let enter: LayerModel?
+    @ObservationIgnored let exit: LayerModel?
+    @ObservationIgnored let pose: LayerModel?
+    @ObservationIgnored let moves: Bool
+    var text = ""
+    var attrs: [String: String] = [:]
+    var kids: [NodeModel] = []
+    var leaving = false
+    /// A move (FLIP): the epoch changes in the same update as the new order.
+    var epoch = 0
+    var moveTiming: Animation?
+    /// The place among the siblings, from the last batch.
+    @ObservationIgnored var index = -1
+    @ObservationIgnored var shown = false
+    /// The plays that wait for the first frame of the view. They start one time for the node token.
+    @ObservationIgnored private var first: [() -> Void] = []
+
+    var id: NodeKey { key }
+
+    init(_ n: Node, cache: SpecCache) {
+        key = n.key
+        kind = n.kind
+        tag = n.tag
+        func frames(_ side: String) -> LayerModel? {
+            guard let t = n.attr("data-boink-\(side)") ?? n.attr("data-boink-t"), t != Plan.screenWord, case .play(let spec) = cache.directive(t) else { return nil }
+            return LayerModel(node: n.key, kind: side == "in" ? .enter : .exit, frames: spec.frames)
+        }
+        let element = n.kind == Wire.element
+        enter = element ? frames("in") : nil
+        exit = element ? frames("out") : nil
+        pose = element && n.defs.contains { $0.name == "pose" } ? LayerModel(node: n.key, kind: .pose) : nil
+        moves = element && n.attr("data-boink-animate") != nil
+    }
+
+    var layered: Bool { enter != nil || exit != nil || pose != nil }
+
+    /// Runs `play` when the view is there (SwiftUI needs the state before the play on the screen).
+    func whenShown(_ play: @escaping () -> Void) {
+        if shown { DispatchQueue.main.async(execute: play) } else { first.append(play) }
+    }
+
+    /// `onAppear` of the node's view. It comes again after a pop of a page: then nothing is left to start.
+    func appear() {
+        shown = true
+        let plays = first
+        first = []
+        for p in plays { p() }
+    }
+}
+
+/// The models of one mounted tree.
+final class Screen {
+    let cache: SpecCache
+    private(set) var nodes: [NodeKey: NodeModel] = [:]
+    /// The nodes that were there and have another place among their siblings after the last batch.
+    private(set) var moved = Set<NodeKey>()
+
+    init(cache: SpecCache) { self.cache = cache }
+
+    /// Takes the state of the mirror, with no animation. It writes only what changed.
+    @discardableResult
+    func sync(_ mirror: Mirror) -> NodeModel {
+        moved = []
+        var live: [NodeKey: NodeModel] = [:]
+        func walk(_ n: Node, _ index: Int) -> NodeModel {
+            let m = nodes[n.key] ?? NodeModel(n, cache: cache)
+            live[n.key] = m
+            if m.index >= 0, m.index != index { moved.insert(n.key) }
+            m.index = index
+            if n.kind != Wire.element, m.text != n.name { m.text = n.name }
+            var attrs: [String: String] = [:]
+            for (i, d) in n.defs.enumerated() { if let v = n.values[i] { attrs[d.name] = v } }
+            if m.attrs != attrs { m.attrs = attrs }
+            if m.leaving != n.leaving { m.leaving = n.leaving }
+            let kids = mirror.kids(n).filter { $0.kind != Wire.anchor && $0.kind != Wire.subNode }.enumerated().map { walk($1, $0) }
+            if !kids.elementsEqual(m.kids, by: ===) { m.kids = kids }
+            return m
+        }
+        let root = walk(mirror.root, 0)
+        nodes = live
+        return root
+    }
+}
+
+final class Player: PlayRunner {
+    let screen: Screen
+    weak var animator: Animator?
+    /// The plays that SwiftUI still has to end.
+    private var running = Set<Int>()
+
+    init(screen: Screen) { self.screen = screen }
+
+    /// The native animation of a play: the CSS control points, or the mass, stiffness and damping of the wire.
+    static func animation(_ play: Play) -> Animation {
+        let base: Animation
+        switch play.spec.timing {
+        case .bezier(let a, let b, let c, let d): base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)
+        case .spring(let m, let k, let c): base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0)
+        }
+        return play.delayMs > 0 ? base.delay(play.delayMs / 1000) : base
+    }
+
+    func start(_ play: Play) {
+        let node = screen.nodes[play.node]
+        let layer = play.layer == .enter ? node?.enter : (play.layer == .exit ? node?.exit : node?.pose)
+        let change = {
+            guard let layer else { return }
+            if play.layer == .pose { layer.pose = play.pose } else { layer.p = play.dir == .down ? 0 : 1 }
+        }
+        if play.jump { return change() }
+        running.insert(play.id)
+        // The guard timer (design 3.3) counts from here, also for a view that never comes.
+        after(min(play.endsAfterMs + Animator.guardMs, Animator.guardMaxMs)) { [weak self] in self?.ended(play.id, byGuard: true) }
+        let run = { [weak self] in
+            Trace.shared.play(play)
+            withAnimation(Player.animation(play), completionCriteria: .removed, change) { self?.ended(play.id, byGuard: false) }
+        }
+        if play.layer == .enter, let node {
+            // The first frame of a new view has the closed state.
+            layer?.p = 0
+            node.whenShown(run)
+        } else {
+            run()
+        }
+    }
+
+    private func ended(_ id: Int, byGuard: Bool) {
+        guard running.remove(id) != nil else { return }
+        Trace.shared.add("end", "\"id\":\(id),\"by\":\"\(byGuard ? "guard" : "completion")\"")
+        animator?.ended(id, byGuard: byGuard)
+    }
+
+    /// The layer has its end state already, and the node goes or is not on the screen: only the completion must not count.
+    func stop(_ id: Int) { running.remove(id) }
+
+    func queue(_ turn: LeftTurn) { DispatchQueue.main.async { [weak self] in self?.animator?.runTurn(turn) } }
+
+    func after(_ ms: Double, _ fire: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000, execute: fire) }
+
+    func flip(_ items: [Play]) {
+        for p in items where !p.jump {
+            guard let node = screen.nodes[p.node], screen.moved.contains(p.node), let animator, animator.plan.claimMove() else { continue }
+            node.moveTiming = Player.animation(p)
+            node.epoch += 1
+            Trace.shared.add("move", "\"node\":\(p.node.id)")
+        }
+    }
+}
+
+extension Trace {
+    /// A play starts: what the checker needs to ask the oracle.
+    func play(_ p: Play) {
+        let timing: String
+        switch p.spec.timing {
+        case .bezier(let a, let b, let c, let d): timing = "[\"bezier\",\(a),\(b),\(c),\(d)]"
+        case .spring(let m, let k, let c): timing = "[\"spring\",\(m),\(k),\(c)]"
+        }
+        let frames = p.spec.frames.map { "[\($0.t)," + Trace.list($0.v) + "]" }.joined(separator: ",")
+        add("play", "\"id\":\(p.id),\"turn\":\(p.turn),\"node\":\(p.node.id),\"gen\":\(p.node.generation),\"layer\":\"\(p.layer.rawValue)\",\"dir\":\"\(p.dir.rawValue)\","
+            + "\"delay\":\(p.delayMs),\"duration\":\(p.spec.durationMs),\"timing\":\(timing),\"frames\":[\(frames)],\"pose\":\(Trace.list(p.pose))")
+    }
+}

@@ -11,8 +11,8 @@ final class Session {
     var events: [[Event]] = []
     var failure: String?
 
-    init(_ name: String, reducedMotion: Bool = false) throws {
-        rec = try Recording(name)
+    init(_ name: String, dir: String = "tests/mobile/parity", reducedMotion: Bool = false) throws {
+        rec = try Recording(name, dir: dir)
         animator = Animator(mirror: mirror, runner: runner)
         runner.animator = animator
         animator.reducedMotion = reducedMotion
@@ -39,7 +39,7 @@ final class Session {
 
     /// Runs the intents of the recording. `gaps` maps a turn to the time before its batch (default 600 ms).
     func run(gaps: [Int: Double] = [:]) {
-        for line in lines(readText("tests/mobile/parity/\(rec.name)/intents.txt")) {
+        for line in lines(readText("\(rec.dir)/\(rec.name)/intents.txt")) {
             let w = intentWords(line)
             guard let t = Int(w[0]), w[1] != "step" else { continue }
             if t != next { failure = "intents.txt: \(line): next turn is \(next)"; return }

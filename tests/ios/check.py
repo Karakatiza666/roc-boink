@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Compares what SwiftUI played (the traces of the replay app) with the oracle of tests/mobile/anim/vectors.py, with the rules of
+docs/MOBILE_ANIMATION_DESIGN.md 10.1.
+
+    python3 -I tests/ios/check.py DIR [--only CASE,...] [--md FILE]
+
+DIR has a folder for each mode (full, reduced, system) with CASE.jsonl and CASE.plays.jsonl. Exit 1 when a rule is broken."""
+import importlib.util
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec_ = importlib.util.spec_from_file_location("vectors", os.path.join(HERE, "../mobile/anim/vectors.py"))
+V = importlib.util.module_from_spec(spec_)
+spec_.loader.exec_module(V)
+
+FIELDS = ["opacity", "dx", "dy", "mx", "my", "sx", "sy", "rotate"]
+DRAWN = [0, 1, 2, 5, 6, 7]
+WINDOW = 50.0  # ms on each side of the stamp of a sample
+EARLY, LATE = 17.0, 250.0  # ms, the `left` of an exit
+AT_ONCE = 100.0  # ms, the `left` under reduced motion
+
+
+def fields_at(frames, p):
+    """The fields of a progress, by the interpolation of vectors.py on decoded frames. Past an end, the end segment goes on."""
+    i = 0
+    while i + 2 < len(frames) and frames[i + 1][0] <= p:
+        i += 1
+    (ta, a), (tb, b) = frames[i], frames[i + 1]
+    return [x + (y - x) * (p - ta) / (tb - ta) for x, y in zip(a, b)]
+
+
+def curve(play):
+    """f(ms after the delay), 0 to 1."""
+    kind, *n = play["timing"]
+    if kind == "spring":
+        f = V.spring(*n)
+        return lambda ms: f(ms / 1000) if ms > 0 else 0.0
+    f, d = V.bezier(*n), play["duration"]
+    return lambda ms: f(ms / d)
+
+
+class Track:
+    """One layer of one node: `base` plus delta times the progress of each play; a play never stops another play."""
+
+    def __init__(self, layer, plays, base):
+        self.layer, self.plays, self.base = layer, plays, base
+        last = base
+        for p in plays:
+            to = p["pose"] if layer == "pose" else ([0.0] if p["dir"] == "down" else [1.0])
+            p["delta"] = [x - y for x, y in zip(to, last)]
+            p["f"] = curve(p)
+            last = to
+
+    def state(self, t):
+        v = list(self.base)
+        for p in self.plays:
+            e = p["f"](t - p["t"] - p["delay"])
+            v = [x + d * e for x, d in zip(v, p["delta"])]
+        return v
+
+    def fields(self, state):
+        return state if self.layer == "pose" else fields_at(self.plays[0]["frames"], state[0])
+
+    def travel(self):
+        out = [0.0] * 8
+        for p in self.plays:
+            d = [abs(x) for x in p["delta"]] if self.layer == "pose" else [max(f[1][i] for f in p["frames"]) - min(f[1][i] for f in p["frames"]) for i in range(8)]
+            out = [max(a, b) for a, b in zip(out, d)]
+        return out
+
+    def excess(self, t, got, window=WINDOW):
+        """How far the fields `got` are outside the oracle's window, as a part of the limit (over 1: fails), and the field."""
+        want = [self.fields(self.state(t + k * window / 12)) for k in range(-12, 13)] if window else [self.fields(self.state(t))]
+        travel, worst = self.travel(), (0.0, "", 0.0)
+        for i in DRAWN:
+            lo, hi = min(w[i] for w in want), max(w[i] for w in want)
+            over = max(lo - got[i], got[i] - hi, 0.0)
+            limit = 0.02 if FIELDS[i] in ("opacity", "sx", "sy") else max(1.0, 0.02 * travel[i])
+            worst = max(worst, (over / limit, FIELDS[i], over))
+        return worst
+
+
+def rest(play, d):
+    """The last ms after the delay at which the distance of a spring from its target is `d` or more."""
+    return max([ms for ms in range(1, 10001) if abs(1 - play["f"](ms)) >= d] or [0])
+
+
+class Result:
+    def __init__(self, name):
+        self.name, self.rows, self.bad, self.worst, self.err, self.lags = name, [], [], 0.0, 0.0, []
+        self.ends, self.lefts = [], []
+
+    def need(self, ok, why):
+        if not ok:
+            self.bad.append(why)
+
+
+def check(path, name):
+    r = Result(name)
+    ev = [json.loads(line) for line in open(path, encoding="utf-8")]
+    done = [e for e in ev if e["ev"] == "done"][-1]
+    reduced = done["reduced"]
+    mode = os.path.basename(os.path.dirname(path))
+    r.need(reduced == (mode in ("reduced", "system")), f"reduced motion is {reduced} in the mode {mode}")
+    r.need(done["failure"] is None, f"replay: {done['failure']}")
+    r.need(not [e for e in ev if e["ev"] == "guard"], "guard lines")
+    plays = [e for e in ev if e["ev"] == "play"]
+    ends = {e["id"]: e for e in ev if e["ev"] == "end"}
+    for p in plays:
+        e = ends.get(p["id"])
+        r.need(e is not None and e["by"] == "completion", f"play {p['id']}: no end by the completion of SwiftUI")
+        if e:
+            r.ends.append(e["t"] - p["t"] - p["delay"] - p["duration"])
+    r.need(len({(p["node"], p["gen"]) for p in plays if p["layer"] == "enter"}) == len([p for p in plays if p["layer"] == "enter"]), "an enter starts two times for one node")
+
+    frames = {}
+    for e in ev:
+        if e["ev"] == "frame":
+            frames.setdefault((e["node"], e["gen"], e["layer"]), []).append((e["t"], e["v"] if e["layer"] == "pose" else [e["p"]]))
+    tracks = {}
+    for p in plays:
+        tracks.setdefault((p["node"], p["gen"], p["layer"]), []).append(p)
+    r.need(tracks or reduced or name == "move", "no play")
+    for key, ps in tracks.items():
+        got = frames.get(key, [])
+        before = [v for t, v in got if t <= ps[0]["t"] + 1]
+        base = before[-1] if before else ([0.0] if key[2] == "enter" else [1.0])
+        if key[2] == "enter":
+            r.need(before and before[0] == [0.0], "the first frame of an enter is not its closed state")
+        tr = Track(key[2], ps, base)
+        for p in ps:
+            b = p["t"] + p["delay"]
+            for part in (0.25, 0.5, 0.75, None):
+                at = b + part * p["duration"] if part else b + p["duration"] + 100
+                if part:
+                    if not got:
+                        r.need(False, f"play {p['id']}: no frames")
+                        continue
+                    t, v = min(got, key=lambda s: abs(s[0] - at))
+                    r.need(abs(t - at) <= WINDOW, f"play {p['id']}: no frame within {WINDOW:.0f} ms of {part:.0%}")
+                else:
+                    # The last frame holds. A node that is gone has no frame to hold.
+                    gone = [e["t"] for e in ev if e["ev"] == "left" and key[2] == "exit" and e["t"] > p["t"]]
+                    t, v = at, [x for s, x in got if s <= at][-1]
+                    if gone and gone[0] < at:
+                        t = gone[0]
+                        v = [x for s, x in got if s <= t][-1]
+                over, field, by = tr.excess(t, tr.fields(v))
+                r.rows.append((p["id"], key[2], p["dir"], f"{part:.0%}" if part else "end+100", t - b, tr.fields(v), tr.fields(tr.state(t)), over))
+                r.worst = max(r.worst, over)
+                r.need(over <= 1, f"play {p['id']} {key[2]} at {part or 'end'}: {field} is {by:.3f} outside the window (limit part {over:.2f})")
+        # The time shift with the smallest error over all frames, and that error (report only).
+        first, last = ps[0]["t"], max(p["t"] + p["delay"] + p["duration"] for p in ps)
+        moving = [s for s in got if first <= s[0] <= last]
+        if moving:
+            fit = min(((max(max(abs(a - b) for a, b in zip(tr.state(t - lag), v)) for t, v in moving), lag) for lag in range(-40, 81, 2)))
+            scale = max(max(abs(d) for d in p["delta"]) for p in ps) or 1.0
+            r.lags.append((fit[1], fit[0] / scale, len(moving), last - first))
+
+    # The end of each exit.
+    leaves = [(i, e) for i, e in enumerate(ev) if e["ev"] == "leave"]
+    for n, (i, lv) in enumerate(leaves):
+        later = [e for e in ev[i:] if e.get("block") == lv["block"] and e["ev"] in ("left", "revive", "leave")][1:]
+        lefts = 0
+        for e in later:
+            if e["ev"] != "left":
+                break
+            lefts += 1
+        revived = bool(later) and later[0]["ev"] == "revive"
+        r.need(lefts == (0 if revived else 1), f"block {lv['block']}: {lefts} left")
+        if revived or not later:
+            continue
+        t = later[0]["t"]
+        own = [p for p in plays if p["turn"] == lv["turn"] and p["layer"] == "exit" and p["dir"] == "down"]
+        if not own:
+            r.lefts.append(("at once", t - lv["t"], 0.0, AT_ONCE))
+            r.need(t - lv["t"] <= AT_ONCE, f"block {lv['block']}: left after {t - lv['t']:.0f} ms, at once is wanted")
+            continue
+        lo = max(p["t"] + p["delay"] + (rest(p, 0.01) if p["timing"][0] == "spring" else p["duration"] - EARLY) for p in own)
+        hi = max(p["t"] + p["delay"] + (rest(p, 0.001) if p["timing"][0] == "spring" else p["duration"]) + LATE for p in own)
+        r.lefts.append(("spring" if own[0]["timing"][0] == "spring" else "curve", t - lv["t"], lo - lv["t"], hi - lv["t"]))
+        r.need(lo <= t <= hi, f"block {lv['block']}: left at {t - lv['t']:.0f} ms, the window is {lo - lv['t']:.0f} to {hi - lv['t']:.0f}")
+    if reduced:
+        for key, got in frames.items():
+            if key not in tracks and key[2] != "pose":
+                r.need(all(v[0] in (0.0, 1.0) for _, v in got), f"node {key[0]}: a value between the ends under reduced motion")
+
+    golden = os.path.join(HERE, "../mobile/parity", name, "plays.jsonl")
+    if os.path.exists(golden) and not reduced:
+        with open(golden, "rb") as a, open(path[: -len(".jsonl")] + ".plays.jsonl", "rb") as b:
+            r.need(a.read() == b.read(), "plays.jsonl is not the file of the recording")
+    if name in SPECIAL:
+        SPECIAL[name](r, ev, plays, reduced)
+    r.pixels = [e for e in ev if e["ev"] == "pixels"]
+    r.os = done["os"]
+    return r
+
+
+def overshoot(r, ev, plays, reduced):
+    top = max((e["p"] for e in ev if e["ev"] == "frame" and e["layer"] == "enter"), default=0)
+    r.need(1.14 <= top <= 1.19 or reduced, f"the spring passes its target to {top:.3f}, 1.163 is wanted")
+
+
+def staggered(r, ev, plays, reduced):
+    r.need([p["delay"] for p in plays] == ([] if reduced else [0, 120, 240] * 2), f"delays {[p['delay'] for p in plays]}")
+
+
+def at_top(r, ev, plays, reduced):
+    """The third item starts below and ends at the top; with no reduced motion it is seen on the way."""
+    start = [e["t"] for e in ev if e["ev"] == "batch" and e["turn"] == 2]
+    ys = [(e["t"] - start[0], e["blue"][2]) for e in ev if e["ev"] == "pixels" and e["blue"] and start]
+    r.need(ys and ys[0][1] > ys[-1][1] + 100, f"the blue item does not go up: {ys[:1]} {ys[-1:]}")
+    if ys and not reduced:
+        a, b = [y for t, y in ys if t < 0][-1], ys[-1][1]
+        mid = [(t, (a - y) / (a - b)) for t, y in ys if 200 <= t <= 800]
+        r.need(len([e for e in ev if e["ev"] == "move"]) == 3, "three items start a move")
+        r.need(len([m for m in mid if 0.1 < m[1] < 0.9]) >= 2, f"the move has no place between its ends: {mid}")
+        r.moves = mid
+
+
+SPECIAL = {"spring": overshoot, "stagger": staggered, "move": at_top}
+
+
+def main():
+    args = sys.argv[1:]
+    only = args[args.index("--only") + 1].split(",") if "--only" in args else None
+    out = ["| mode/case | samples | worst, part of the limit | shift ms, curve error at the shift | frames/s | play end after its time, ms | `left` after LEAVE, ms (window) | result |", "|---|---|---|---|---|---|---|---|"]
+    bad = 0
+    detail = []
+    for mode in sorted(os.listdir(args[0])):
+        folder = os.path.join(args[0], mode)
+        if not os.path.isdir(folder):
+            continue
+        for f in sorted(os.listdir(folder)):
+            name = f[: -len(".jsonl")]
+            if not f.endswith(".jsonl") or f.endswith(".plays.jsonl") or (only and name not in only):
+                continue
+            try:
+                r = check(os.path.join(folder, f), name)
+            except (IndexError, KeyError, ValueError) as e:
+                r = Result(name)
+                r.bad = [f"the trace has no answer: {type(e).__name__} {e}"]
+                r.pixels, r.os = [], "?"
+            lag = ", ".join(f"{a}: {b:.4f}" for a, b, _, _ in r.lags)
+            fps = ", ".join(f"{n * 1000 / ms:.0f}" for _, _, n, ms in r.lags if ms)
+            ends = f"{min(r.ends):.0f} to {max(r.ends):.0f}" if r.ends else ""
+            lefts = ", ".join(f"{t:.0f} ({lo:.0f} to {hi:.0f})" for _, t, lo, hi in r.lefts)
+            out.append(f"| {mode}/{name} | {len(r.rows)} | {r.worst:.2f} | {lag} | {fps} | {ends} | {lefts} | {'FAIL' if r.bad else 'pass'} |")
+            bad += bool(r.bad)
+            for b in r.bad:
+                detail.append(f"FAIL {mode}/{name}: {b}")
+    if len(out) == 2:
+        detail.append("FAIL: no trace")
+        bad = 1
+    print("\n".join(out + [""] + detail))
+    if "--md" in args:
+        with open(args[args.index("--md") + 1], "w", encoding="utf-8") as h:
+            h.write("\n".join(out + [""] + detail) + "\n")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

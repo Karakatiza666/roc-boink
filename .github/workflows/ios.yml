@@ -1,0 +1,57 @@
+# The iOS replay app in Apple's simulator (docs/MOBILE_ANIMATION_DESIGN.md 9): scripts/ios.sh. Runs only on a push to a branch
+# ios-ci-* (not ios-ci-nav-probe, which has its own workflow), never on master, tags or pull requests. One macOS runner.
+# The oldest and the newest iOS runtime of the image, then the mutants of the player on the newest one.
+name: ios
+on:
+  push:
+    branches: ['ios-ci-*', '!ios-ci-nav-probe']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+jobs:
+  replay:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mac
+      - name: parser
+        shell: bash
+        run: scripts/ios.sh lib 2>&1 | tail -20
+      - name: app
+        shell: bash
+        run: |
+          xcodebuild -version
+          scripts/ios.sh app
+          otool -l .tmp/ios/BoinkReplay.app/BoinkReplay | grep -A4 LC_BUILD_VERSION
+      - name: oldest runtime
+        id: oldest
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: scripts/ios.sh test oldest out/oldest
+      - name: newest runtime
+        id: newest
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: scripts/ios.sh test newest out/newest
+      - name: mutants
+        if: ${{ !cancelled() && steps.newest.outcome == 'success' }}
+        shell: bash
+        run: scripts/ios.sh mutants out/mutants
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-replay
+          path: out
+          retention-days: 30

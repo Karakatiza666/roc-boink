@@ -1,0 +1,133 @@
+// The views of the replay app: `column`, `row`, `text` and `button` (docs/MOBILE_ANIMATION_DESIGN.md 9), and the layers of a node (2, 3.2).
+import SwiftUI
+
+/// A screen from any node of the tree, not only from its root: a navigation container shows one page with it.
+struct ScreenView: View {
+    let node: NodeModel
+    var body: some View {
+        NodeView(node: node).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+struct NodeView: View {
+    let node: NodeModel
+
+    var body: some View {
+        Group {
+            switch node.tag {
+            case "row": HStack(alignment: vertical, spacing: spacing) { kids }.padding(insets)
+            case "text": Text(label).font(font).foregroundStyle(ink)
+            case "button": Button(label) {}
+            case "": Text(node.text)
+            default: VStack(alignment: horizontal, spacing: spacing) { kids }.padding(insets)
+            }
+        }
+        .modifier(Layers(node: node))
+        .modifier(Moves(node: node))
+        // No input and no accessibility for the whole subtree of a leaving block (design 6.4).
+        .allowsHitTesting(!node.leaving)
+        .accessibilityHidden(node.leaving)
+        .onAppear { node.appear() }
+    }
+
+    private var kids: some View { ForEach(node.kids) { NodeView(node: $0) } }
+    private var label: String { node.kids.map { $0.text }.joined() }
+
+    private func prop(_ name: String) -> Prop? { node.attrs[name].flatMap { try? Props.decode(tag: node.tag, attr: name, $0) } }
+    private func word(_ name: String) -> String? { if case .word(let w)? = prop(name) { return w } else { return nil } }
+
+    private var spacing: CGFloat { if case .number(let n)? = prop("spacing") { return CGFloat(n) } else { return 0 } }
+    private var insets: EdgeInsets {
+        guard case .insets(let i)? = prop("padding") else { return EdgeInsets() }
+        return EdgeInsets(top: CGFloat(i.top), leading: CGFloat(i.start), bottom: CGFloat(i.bottom), trailing: CGFloat(i.end))
+    }
+    private var horizontal: HorizontalAlignment { word("align") == "center" ? .center : (word("align") == "end" ? .trailing : .leading) }
+    private var vertical: VerticalAlignment { word("align") == "top" ? .top : (word("align") == "bottom" ? .bottom : .center) }
+    private var font: Font { word("text-style") == "display-large" ? .system(size: 57, weight: .black) : .body }
+    private var ink: Color {
+        guard case .ink(.rgb(let v))? = prop("color") else { return .black }
+        return Color(.sRGB, red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255)
+    }
+}
+
+/// The drawn parts, in the order of the composition: scale, then rotation, about the middle of the node, then the offset.
+enum Part {
+    case scale, rotation, offset, opacity
+
+    @ViewBuilder func draw(_ content: some View, _ v: [Double]) -> some View {
+        switch self {
+        case .scale: content.scaleEffect(x: v[Field.sx.rawValue], y: v[Field.sy.rawValue])
+        case .rotation: content.rotationEffect(.degrees(v[Field.rotate.rawValue]))
+        case .offset: content.offset(x: v[Field.dx.rawValue], y: v[Field.dy.rawValue])
+        case .opacity: content.opacity(v[Field.opacity.rawValue])
+        }
+    }
+}
+
+/// The layers of a node. Each part of each layer is a modifier that reads only its own layer, so a play animates nothing else.
+/// Scales and opacities multiply, offsets and angles add, because equal parts are side by side.
+struct Layers: ViewModifier {
+    let node: NodeModel
+    func body(content: Content) -> some View {
+        if node.layered {
+            content.modifier(Parts(node: node, part: .scale)).modifier(Parts(node: node, part: .rotation)).modifier(Parts(node: node, part: .offset))
+                .modifier(Parts(node: node, part: .opacity))
+                .modifier(LayerProbe(layer: node.enter)).modifier(LayerProbe(layer: node.exit)).modifier(LayerProbe(layer: node.pose))
+        } else {
+            content
+        }
+    }
+}
+
+struct Parts: ViewModifier {
+    let node: NodeModel
+    let part: Part
+    func body(content: Content) -> some View {
+        content.modifier(LayerPart(layer: node.enter, part: part)).modifier(LayerPart(layer: node.exit, part: part)).modifier(LayerPart(layer: node.pose, part: part))
+    }
+}
+
+struct LayerPart: ViewModifier {
+    let layer: LayerModel?
+    let part: Part
+    func body(content: Content) -> some View {
+        if let layer {
+            if layer.many {
+                content.modifier(FramesPart(p: layer.p, frames: layer.frames, part: part))
+            } else {
+                // Two states: SwiftUI animates its own modifier from one to the other, off the main thread.
+                part.draw(content, layer.values)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// More than two frames: SwiftUI animates the progress, and each frame reads the table.
+struct FramesPart: ViewModifier, Animatable {
+    var p: Double
+    let frames: [Frame]
+    let part: Part
+    var animatableData: Double {
+        get { p }
+        set { p = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        // The value of a frame is final: a play that starts now must not animate it a second time.
+        content.animation(nil) { part.draw($0, Anim.sampleAll(frames, pos: p)) }
+    }
+}
+
+/// A move (FLIP): SwiftUI animates the item from its old frame to the new one when the epoch changes.
+struct Moves: ViewModifier {
+    let node: NodeModel
+    func body(content: Content) -> some View {
+        if node.moves {
+            content.animation(node.moveTiming, value: node.epoch)
+        } else {
+            content
+        }
+    }
+}
