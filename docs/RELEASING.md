@@ -83,6 +83,8 @@ Set the version in every file that holds it, and date the CHANGELOG.
 - `editors/zed/Cargo.toml` and `editors/zed/extension.toml`: `version`. Then run `cargo update -p zed-boink --offline` in `editors/zed`, which rewrites `editors/zed/Cargo.lock` (without it, `--locked` builds fail).
 - `perf/jfb/boink-keyed/package.json` and `perf/jfb/boink-keyed/package-lock.json`: `"version"` (top level, and `packages[""]` in the lock) and `frameworkVersion`; `scripts/jfb.sh` refuses an entry whose `frameworkVersion` differs from `build.zig.zon`.
 - `editors/vscode/CHANGELOG.md`: a new `## VERSION` heading.
+- The goldens in `tests/boink`: each has the version in its first line. Run `scripts/golden-version.sh` after the change of `build.zig.zon`; the step `boink-test` fails without it.
+- The version in the examples of `README.md`, `docs/GUIDE.md` and `editors/vscode/README.md`.
 - `CHANGELOG.md`: change the heading `## VERSION (DATE)` to the day of the tag, `## VERSION (YYYY-MM-DD)`.
 
 The tree-sitter grammar (`editors/tree-sitter-boink/tree-sitter.json`) keeps its own version: do not change it. Change nothing else. Commit it. This commit is the release commit: every later step builds from it, and the tag goes on it.
