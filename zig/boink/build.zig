@@ -25,7 +25,10 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{ .name = "boink", .root_module = mod });
     b.installArtifact(exe);
     const unit = b.addTest(.{ .root_module = mod });
-    b.step("test", "Run the unit tests").dependOn(&b.addRunArtifact(unit).step);
+    const unit_run = b.addRunArtifact(unit);
+    // The test of the CSP hash in docs/RECIPES.md reads that file.
+    unit_run.addFileInput(b.path("../../docs/RECIPES.md"));
+    b.step("test", "Run the unit tests").dependOn(&unit_run.step);
 
     // The dev-specs tool of the Blitz tests: it encodes markup with boink's markup.zig.
     const markup = b.createModule(.{ .root_source_file = src.path(b, "markup.zig"), .target = target, .optimize = optimize, .strip = strip });
