@@ -2,7 +2,6 @@
 package dev.boink.host
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -26,8 +25,17 @@ class Host(
     private val store: Store = MemoryStore(),
     /** The HTTP transport; none in a test session (every request then answers status 0). */
     private val net: Net? = null,
+    /** The player of the animation plans: the fake one in tests, Compose in the app (AN6). */
+    player: Player = InstantPlayer(),
+    /** The parser of the animation spec texts (boink_anim_parse through JNI, or a test double). */
+    parser: AnimParser = NativeParser,
+    /** The play log (tests/mobile/anim/registry.cases): one line for each play, snap, cut and left; null: none. */
+    playLog: ((String) -> Unit)? = null,
 ) {
     val mirror = Mirror()
+
+    /** The plays of the session: plan, registry and the end of each exit (docs/MOBILE_ANIMATION_DESIGN.md 6). */
+    val anim = Anim(player, parser, clock, { turns }, { block, token -> post(Turn.Left(block, token)) }, { onLog(1, it) }, playLog)
 
     init {
         net?.answer = { id, status, head, body -> call("http-done") { it.httpDone(id, status, head, body); 1 } }
@@ -63,8 +71,10 @@ class Host(
     var staleDrops = 0
         private set
 
-    /** Animations play no time: every outro ends at once (system setting). */
-    var reducedMotion = false
+    /** Reduced motion (the system setting): no play, the end state at once, unless a spec has `always`. */
+    var reducedMotion: Boolean
+        get() = anim.reduced
+        set(v) { anim.reduced = v }
 
     /** Called after each applied turn with its index and the engine's return value. */
     var onTurn: (turn: Int, result: Int) -> Unit = { _, _ -> }
@@ -101,11 +111,11 @@ class Host(
 
     val attached: Boolean get() = screen != null
 
-    /** onStop: sources pause, deadlines stay, outros that nobody sees end now. */
+    /** onStop: sources pause, deadlines stay, plays that nobody sees end now. */
     fun stop() {
         checkMain()
         stopped = true
-        finishOutros()
+        anim.setBackground(true)
         store.flush()
     }
 
@@ -113,6 +123,7 @@ class Host(
     fun resume() {
         checkMain()
         stopped = false
+        anim.setBackground(false)
         pump()
     }
 
@@ -126,8 +137,7 @@ class Host(
         net?.cancelAll()
         queue.clear()
         timerTable.clear()
-        plays.clear()
-        released.clear()
+        anim.clear()
         edits.clear()
         focus = null
         if (started) {
@@ -177,9 +187,8 @@ class Host(
                     engine.timer(t.id, t.now)
                 }
                 is Turn.Left -> {
-                    // A REVIVE after the outro ended takes the token back: no left.
-                    if (released[t.block] != t.token) return
-                    released.remove(t.block)
+                    // A REVIVE after the exit ended takes the token back, and a second LEAVE gives a new one: no left.
+                    if (!anim.takeLeft(t.block, t.token)) return
                     engine.left(t.block).also { if (it == 1) mirror.leaving.remove(t.block) }
                 }
                 is Turn.Call -> t.run(engine)
@@ -242,8 +251,8 @@ class Host(
     private val timerToken = HashMap<Int, Long>()
     private var tokens = 0L
 
-    /** The earliest timer due time, or null. */
-    fun nextDue(): Long? = timerTable.values.minOfOrNull { it.due }
+    /** The earliest timer due time (a timer, or the cut of an exit), or null. */
+    fun nextDue(): Long? = listOfNotNull(timerTable.values.minOfOrNull { it.due }, anim.nextDue()).minOrNull()
 
     /** Fires every due timer, earliest first, each as a turn with the clock's time. */
     fun pump() {
@@ -251,51 +260,13 @@ class Host(
         if (stopped || terminated) return
         while (halted == null) {
             val now = clock()
+            anim.tick(now)
             val e = timerTable.entries.filter { it.value.due <= now }.minByOrNull { it.value.due } ?: break
             timerTable.remove(e.key)
             timerToken[e.key] = e.value.token
             post(Turn.Timer(e.key, e.value.token, now))
         }
         onWake(nextDue())
-    }
-
-    // ---------------------------------------------------------------- outros (LEAVE)
-
-    private class Play(val token: Long, val nodes: List<NodeKey>, val start: Long, val ms: Long)
-
-    private val plays = LinkedHashMap<Long, Play>()
-    private val released = LinkedHashMap<Long, Long>()
-
-    /** The frame time of animations (ms, monotonic); Compose reads it to draw outros. */
-    var frameNow: Long by mutableLongStateOf(0L)
-        private set
-
-    /** A frame: outros that ended release their block (each a turn: left). */
-    fun frame(ms: Long) {
-        checkMain()
-        frameNow = ms
-        val done = plays.filter { (_, p) -> ms >= p.start + p.ms }.keys.toList()
-        for (b in done) release(b)
-    }
-
-    /** 0 to 1: how far the outro of [node] is, or null when it does not leave. */
-    fun outro(node: Node): Float? {
-        val p = plays[node.block] ?: return null
-        if (p.ms <= 0) return 1f
-        return ((frameNow - p.start).toFloat() / p.ms).coerceIn(0f, 1f)
-    }
-
-    /** True while an outro of [block] is in flight or its left is queued. */
-    fun leavingBlock(block: Long) = block in plays || block in released
-
-    private fun release(block: Long) {
-        val p = plays.remove(block) ?: return
-        released[block] = p.token
-        post(Turn.Left(block, p.token))
-    }
-
-    private fun finishOutros() {
-        for (b in plays.keys.toList()) release(b)
     }
 
     // ---------------------------------------------------------------- after a batch
@@ -305,8 +276,6 @@ class Host(
             edits.remove(key)
             if (focus == key) focus = null
         }
-        // A play whose nodes went with a parent still releases its block (the engine answers 0).
-        for ((b, p) in plays.toList()) if (p.nodes.any { it in a.removed }) release(b)
         for ((id, ms) in a.timers) {
             timerToken.remove(id)
             if (ms < 0) timerTable.remove(id) else {
@@ -315,22 +284,10 @@ class Host(
                 timerTable[id] = Due(clock() + ms, tokens)
             }
         }
-        for (b in a.revives) {
-            plays.remove(b)
-            released.remove(b)
-        }
-        for ((b, nodes) in a.leaves) {
-            tokens += 1
-            val ms = nodes.flatMap(::subtree).maxOfOrNull { n -> (n.attr("data-boink-out") ?: n.attr("data-boink-t"))?.let(Props::animMs) ?: 0L } ?: 0L
-            plays[b] = Play(tokens, nodes.flatMap(::subtree).map { it.key }, frameNow, if (reducedMotion) 0 else ms)
-            // Nothing to play, nobody sees it, or reduced motion: left after this batch.
-            if (ms <= 0 || stopped || reducedMotion) release(b)
-        }
+        anim.apply(a, turns - 1)
         for ((node, name) in a.props) if (name == "value") echo(node)
         onWake(nextDue())
     }
-
-    private fun subtree(n: Node): List<Node> = listOf(n) + n.kids.flatMap(::subtree)
 
     // ---------------------------------------------------------------- hoisted field state
 

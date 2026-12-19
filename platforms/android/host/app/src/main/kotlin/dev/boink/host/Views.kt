@@ -110,7 +110,7 @@ private fun ColumnScope.ColumnKids(host: Host, n: Node) {
     ForEachChild(n) { NodeView(host, it, if (fills(it, "height") && heightHasLimit(n)) Modifier.weight(1f) else Modifier) }
 }
 
-/** Size, accessibility name, then the outro's alpha (read in the layer only: no recomposition per frame). */
+/** Size, accessibility name, then the closed state of a leaving node (the player of AN6 draws the exit between). */
 private fun Modifier.common(host: Host, n: Node): Modifier {
     var m = this
     m = when (val w = Props.length(n.prop("width"))) {
@@ -128,7 +128,7 @@ private fun Modifier.common(host: Host, n: Node): Modifier {
         Props.Wrap -> m
     }
     n.attr("aria-label")?.takeIf { it.isNotEmpty() }?.let { label -> m = m.semantics { contentDescription = label } }
-    if (n.leaving) m = m.graphicsLayer { alpha = 1f - (host.outro(n) ?: 0f) }
+    if (n.leaving) m = m.graphicsLayer { alpha = 0f }
     return m
 }
 

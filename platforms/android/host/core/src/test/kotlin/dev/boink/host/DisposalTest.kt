@@ -90,36 +90,36 @@ class DisposalTest {
         }
     }
 
-    @Test fun anOutroEndsInOneLeftAfterItsTime() {
-        val (h, e) = fixtureHost()
+    @Test fun anExitEndsInOneLeftAfterItsPlay() {
+        val player = FakePlayer()
+        val (h, e) = fixtureHost(player = player)
         e.batches.add(Fixture.row(Ops(), 100, 7))
         click(h)
-        h.frame(1000)
         e.batches.add(Ops().leave(7, 100, 100, 100))
         click(h)
         assertTrue(h.mirror.node(100)!!.leaving)
         assertEquals(false, h.event(h.mirror.node(100)!!, "click", ByteArray(0)))
-        h.frame(1199)
+        // The play runs: no left yet, however long it takes.
+        assertEquals(1, player.running.size)
         assertTrue(e.calls.none { it.startsWith("left") })
         e.batches.add(Ops().remove(100, 100))
-        h.frame(1200)
-        h.frame(1300)
+        player.endAll()
+        player.endAll()
         assertEquals(listOf("left 7"), e.calls.filter { it.startsWith("left") })
         assertEquals(null, h.mirror.node(100))
     }
 
     @Test fun aReviveBeforeTheEndTakesTheLeftBack() {
-        val (h, e) = fixtureHost()
+        val player = FakePlayer()
+        val (h, e) = fixtureHost(player = player)
         e.batches.add(Fixture.row(Ops(), 100, 7))
         click(h)
-        h.frame(1000)
         e.batches.add(Ops().leave(7, 100, 100, 100))
         click(h)
-        h.frame(1100)
         e.batches.add(Ops().revive(100, 100, 7, 100))
         click(h)
         assertEquals(false, h.mirror.node(100)!!.leaving)
-        h.frame(5000)
+        player.endAll()
         assertTrue(e.calls.none { it.startsWith("left") })
     }
 
@@ -137,13 +137,14 @@ class DisposalTest {
         assertTrue(e.calls.none { it.startsWith("left") })
     }
 
-    @Test fun outrosEndWithoutFramesWhenStoppedOrDetached() {
-        val (h, e) = fixtureHost()
+    @Test fun exitsEndWithoutPlaysWhenStoppedOrRemoved() {
+        val player = FakePlayer()
+        val (h, e) = fixtureHost(player = player)
         e.batches.add(Fixture.row(Fixture.row(Ops(), 100, 7), 110, 8))
         click(h)
         e.batches.add(Ops().leave(7, 100, 100, 100))
         click(h)
-        // onStop: nobody sees the outro; it ends now, with no frame.
+        // onStop: nobody sees the exit; it ends now, with no play.
         h.stop()
         assertEquals(listOf("left 7"), e.calls.filter { it.startsWith("left") })
         h.resume()
@@ -153,5 +154,23 @@ class DisposalTest {
         e.batches.add(Ops().remove(110, 110))
         click(h)
         assertEquals(listOf("left 7", "left 8"), e.calls.filter { it.startsWith("left") })
+    }
+
+    @Test fun anExitThatDoesNotEndIsCutAfterTenSeconds() {
+        var now = 1000L
+        val player = FakePlayer()
+        val (h, e) = fixtureHost(player = player, clock = { now })
+        e.batches.add(Fixture.row(Ops(), 100, 7))
+        click(h)
+        e.batches.add(Ops().leave(7, 100, 100, 100))
+        click(h)
+        assertEquals(11_000L, h.nextDue())
+        now = 10_999L
+        h.pump()
+        assertTrue(e.calls.none { it.startsWith("left") })
+        now = 11_000L
+        h.pump()
+        assertEquals(listOf("left 7"), e.calls.filter { it.startsWith("left") })
+        assertEquals(null, h.nextDue())
     }
 }
