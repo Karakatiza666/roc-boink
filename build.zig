@@ -40,6 +40,7 @@
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
+//!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
 //!   zig build android-apk  counter_tpl linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
 //!   zig build android-device -Dandroid-serial=S  the A9 checklist on a device or emulator, one group with ANDROID_DEVICE_GROUP (scripts/android-device.sh; not in CI)
@@ -671,6 +672,7 @@ pub fn build(b: *std.Build) void {
     addTailwind(b);
     addMacosEngine(b);
     addAnim(b);
+    addIosCore(b);
     addMacosLinux(b, roc);
 }
 
@@ -905,6 +907,28 @@ fn addAnim(b: *std.Build) void {
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("anim/{s}/libboink_anim.a", .{x[0]})).step);
     }
     step.dependOn(&b.addInstallFile(b.path("hostlib/anim/boink_anim.h"), "anim/include/boink_anim.h").step);
+}
+
+// The Swift core of the iOS host (docs/MOBILE_ANIMATION_DESIGN.md 9, row AN9): batch decoder, mirror, props, plan,
+// registry and the spec cache, with no SwiftUI and no UIKit.
+//   zig build ios-core-test  scripts/ios-core.sh test: swiftc compiles platforms/ios/host/Core and its tests
+//                            against libboink_anim.a of the host (the one parser: hostlib/anim/c.zig), then runs
+//                            them: the recordings of tests/mobile/parity that name ios, the vectors of
+//                            tests/mobile/anim, the registry cases. No swiftc: skipped, IOS_CORE_REQUIRED=1 fails it
+fn addIosCore(b: *std.Build) void {
+    const step = b.step("ios-core-test", "The Swift core of the iOS host (no SwiftUI) on Linux: mirror replay of the ios recordings, the animation vectors, the plan and registry cases, against the shared Zig parser");
+    const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_anim", .root_module = b.createModule(.{
+        .root_source_file = b.path("hostlib/anim/c.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .pic = true,
+        .stack_check = false,
+    }) });
+    const run = b.addSystemCommand(&.{ "scripts/ios-core.sh", "test" });
+    run.addFileArg(lib.getEmittedBin());
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    step.dependOn(&run.step);
 }
 
 //   zig build android-engine       zig-out/android/<abi>/lib/libboink_engine.a (arm64-v8a, x86_64)

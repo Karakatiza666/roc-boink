@@ -1,0 +1,808 @@
+# tests/mobile/anim/registry.cases (version 2: adds `container`, the reserved word `screen`, the `wait` line and the cases for several LEAVE records)
+#
+# Scripted cases for the plan rules (docs/MOBILE_ANIMATION_DESIGN.md 6.1) and the registry rows (6.2).
+# The Kotlin host (AnimCasesTest) and the Swift host read this one file, run each case on a fake
+# player, and compare the play log with the lines of the case. Both logs must be byte-equal.
+#
+# FILE FORM
+#   One command for each line. Empty lines and lines that start with `#` are ignored. A line is
+#   split at single spaces into words; the first word is the command. The commands `spec`, `>`, `!`
+#   and `count` take the rest of the line as one text. UTF-8, LF line ends, no tabs.
+#
+# COMMANDS
+#   spec ALIAS TEXT          A wire spec text (the text is the rest of the line) under the name ALIAS.
+#                            An alias is global for the rest of the file. The player parses the text with
+#                            boink_anim_parse for the OS android (os 0).
+#   case NAME                Starts a case: a new registry, a new tree, the clock 0, the turn count 0,
+#                            the play ids from 1, reduced motion off, background off. The case ends at
+#                            the next `case` or at the end of the file.
+#   node ID block=B [parent=P] [in=ALIAS] [out=ALIAS] [t=ALIAS]
+#                            Makes the node with the handle ID (decimal) in the block B (decimal), the last
+#                            child of the node P (default 0, the root). `in`, `out` and `t` are the marks:
+#                            data-boink-in, data-boink-out and data-boink-t. A node that is made again after
+#                            `gone` is a new node (a new generation) with the same handle.
+#   nodes FIRST COUNT block=B [parent=P] [in=ALIAS] [out=ALIAS] [t=ALIAS]
+#                            COUNT nodes with the handles FIRST, FIRST + 1, ... as `node` makes them.
+#   batch                    Starts a batch (one applied batch, with the turn number T = the turn count).
+#   intro BLOCK FIRST LAST   A record INTRO: the siblings from the node FIRST to the node LAST (in the
+#                            order that `node` made them) and every node under them. BLOCK is the block of
+#                            the node at `d`, the base handle of the record, not the block of FIRST.
+#   leave BLOCK FIRST LAST   A record LEAVE of the block BLOCK, the same range.
+#   revive BLOCK FIRST LAST  A record REVIVE of the block BLOCK, the same range.
+#   pose NODE ALIAS          The attribute pose of NODE gets the text of ALIAS. ALIAS `-` is the empty text.
+#   gone NODE                A record REMOVE: NODE and every node under it are removed, the children first.
+#   commit                   Ends the batch. The turn count goes up by 1.
+#   end ID                   The player reports that the play ID ended. The id of a wait item that is not a
+#                            play (`wait` line) is the same: the container reports it as ended from outside.
+#   endall                   The player reports the end of each play that runs, in the order of the ids.
+#   time MS                  Sets the clock (ms) and gives the registry a tick at that time.
+#   turn                     Runs the oldest queued turn of `left` (the registry decides: `takeLeft`). When
+#                            it gives a left, the log gets the line `left` and the turn count goes up by 1
+#                            (the engine call makes a batch). With no queued turn it is an error.
+#   queued N                 Checks that N turns of `left` wait in the queue.
+#   reduced on|off           Reduced motion.
+#   background on|off        The app is in the background (`on` ends each play and each wait item, and queues each exit).
+#   container on|off         A container (a navigation stack) is there. `off` at the start of each case.
+#   count N TEXT             Checks that exactly N lines of the play log contain TEXT.
+#   > LINE                   One line of the expected play log, in order (the rest of the line after `> `).
+#   ! LINE                   One line of the expected reason log, in order (after `! `).
+#
+# CHECK AT THE END OF A CASE
+#   The play log must equal the `>` lines, and the reason log the `!` lines. A case with a `count`
+#   command and no `>` line does not compare the play log, only the counts. `queued` and `count`
+#   fail at once. A command that the registry cannot take (an unknown node, `turn` with an empty queue)
+#   fails the case.
+#
+# THE PLAY LOG (plays.jsonl)
+#   One JSON object for each event, one line each, the line end is the byte 0x0A (also the last line).
+#   No spaces. The keys are in the order below. A number is a decimal integer: no sign, no point, no
+#   exponent, no leading zero. `turn` is the number of the batch that the event belongs to (for `left`
+#   and `cut`: the number of the next batch). `id` is the id of the play. `node` is the handle of the
+#   node. `delay` is the delay of the play in ms: floor(spec delay + stagger * min(step, 20) + 0.5) in
+#   double arithmetic, with the step as the count of earlier marks with the same spec text in the same
+#   record. A string is the UTF-16 text between `"`, with `\"` and `\\`, and `\u` and four lower-case hex
+#   digits for each unit that is not in 0x20 to 0x7e. `spec` is the spec text as the wire has it.
+#     play    {"turn":T,"id":I,"node":N,"layer":L,"dir":D,"delay":Y,"spec":"TEXT"}
+#             L is enter, exit or pose. D is up (progress to 1: an enter, or a revive) or down (progress
+#             to 0: an exit); a pose has D to and, between delay and spec, the key mask (the bit i of the
+#             number is the field i of opacity, dx, dy, mx, my, sx, sy, rotate that changes):
+#             {"turn":T,"id":I,"node":N,"layer":"pose","dir":"to","delay":Y,"mask":M,"spec":"TEXT"}
+#     snap    {"turn":T,"node":N,"layer":L,"snap":S}   no play: the end state at once. S is open (an
+#             enter, or a revive), closed (an exit) or pose (a pose jumps to its value).
+#     wait    {"turn":T,"id":I,"node":N,"layer":"exit","wait":"outside"}   the exit waits for an item that is
+#             not a play: the node has `data-boink-out` with the whole text `screen` and a container is there.
+#             Without a container the exit of that node ends at once (a snap closed line), with no reason line.
+#             The word `screen` never goes to the parser. The ids of items and plays are one count.
+#     cut     {"turn":T,"cut":B}    the exit of the block B was cut 10 s after its LEAVE
+#     left    {"turn":T,"left":B}   the registry calls left for the block B
+#   The block B is the decimal of the 64-bit handle.
+#
+# THE REASON LOG
+#   One line for each spec text that does not play, at most 64 different texts (a later text gives no
+#   line): `anim: ` + the reason + `: ` + the first 80 bytes of the text, each byte that is not 0x20 to
+#   0x7e as `?`. The reason is boink_anim_reason(code), or, for a text that parses with repeat or
+#   alternate on a kind that plays once, `repeat and alternate are not played here`.
+#
+spec IN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}
+spec OUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}
+spec OUT2 keyframes duration=300 delay=50 easing=linear frames=100%25{opacity:0}
+spec STAG keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}
+spec GSTAG keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0} global
+spec SOUT keyframes duration=200 delay=10 easing=linear stagger=40 frames=100%25{opacity:0}
+spec GIN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} global
+spec GOUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} global
+spec AIN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} always
+spec AOUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} always
+spec BAD keyframes frames=0%25
+spec REP keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}
+spec SCREEN screen
+spec NONE os ios=tween
+spec P1 pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,320)}
+spec P1B pose duration=100 delay=20 easing=linear frames=100%25{opacity:0.5;transform:translate(0,320)}
+spec P2 pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,100)}
+
+# ---------------------------------------------------------------- plan: INTRO (6.1)
+
+case plan-intro-own-marks
+# Own marks and global marks of the range play. A mark of a nested block without `global` does not.
+# The text of `t` is the mark of an enter when `in` is not there. The nodes go in tree order.
+node 1 block=7 in=IN
+node 2 block=7 parent=1
+node 3 block=8 parent=1 in=IN
+node 4 block=8 parent=1 in=GIN
+node 5 block=7 t=IN
+batch
+intro 7 1 5
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+> {"turn":0,"id":2,"node":4,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} global"}
+> {"turn":0,"id":3,"node":5,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+
+case plan-intro-block-of-d
+# The block of an INTRO is the block of the node at d, not the block of the first node (hole 7): a block
+# that starts with a part has the first node of that part. The node 10 belongs to the part (block 6).
+node 10 block=6 in=IN
+node 11 block=5 in=IN
+batch
+intro 5 10 11
+commit
+> {"turn":0,"id":1,"node":11,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+
+case plan-intro-in-before-t
+# `in` is the mark of an enter, also when the node has `t`; `out` is not an enter mark.
+node 1 block=1 in=GIN t=IN out=OUT
+batch
+intro 1 1 1
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} global"}
+
+case plan-intro-no-spec-for-os
+# A spec with no part for this OS: no play and no log line.
+node 1 block=1 in=NONE
+batch
+intro 1 1 1
+commit
+
+case plan-intro-bad-spec
+# A text that does not play: no play, and one log line for each text, however often it comes.
+node 1 block=1 in=BAD
+node 2 block=1 in=BAD
+batch
+intro 1 1 2
+commit
+! anim: a frame without {: keyframes frames=0%25
+
+case plan-intro-repeat-plays-once
+# repeat and alternate are read, not played: the play is once, and the text is in the log one time.
+node 1 block=1 in=REP
+node 2 block=1 in=REP
+batch
+intro 1 1 2
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}"}
+! anim: repeat and alternate are not played here: keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}
+
+# ---------------------------------------------------------------- plan: stagger (6.1)
+
+case plan-stagger
+# The delay grows by the stagger for each earlier mark with the same text in the record. A mark with
+# an other text has its own count.
+nodes 1 4 block=1 in=STAG
+node 5 block=1 in=IN
+batch
+intro 1 1 5
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":10,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"enter","dir":"up","delay":50,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+> {"turn":0,"id":3,"node":3,"layer":"enter","dir":"up","delay":90,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+> {"turn":0,"id":4,"node":4,"layer":"enter","dir":"up","delay":130,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+> {"turn":0,"id":5,"node":5,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+
+case plan-stagger-cap
+# At most 20 steps: the marks 20 and 21 (from 0) have the delay of the step 20.
+nodes 1 22 block=1 in=STAG
+batch
+intro 1 1 22
+commit
+count 22 "dir":"up"
+count 1 "delay":770,
+count 2 "delay":810,
+count 0 "delay":850,
+
+case plan-stagger-record-count-from-zero
+# Each INTRO record and each LEAVE record counts from 0: the exits of a `t` text do not count its enters.
+nodes 1 2 block=1 t=STAG
+batch
+intro 1 1 2
+commit
+batch
+leave 1 1 2
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":10,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"enter","dir":"up","delay":50,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+> {"turn":1,"id":3,"node":1,"layer":"exit","dir":"down","delay":10,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+> {"turn":1,"id":4,"node":2,"layer":"exit","dir":"down","delay":50,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0}"}
+
+case plan-stagger-counts-global-marks
+# A global mark of a nested block counts with the own marks of the same text.
+node 1 block=1 in=GSTAG
+node 2 block=2 parent=1 in=GSTAG
+node 3 block=1 in=GSTAG
+batch
+intro 1 1 3
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":10,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0} global"}
+> {"turn":0,"id":2,"node":2,"layer":"enter","dir":"up","delay":50,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0} global"}
+> {"turn":0,"id":3,"node":3,"layer":"enter","dir":"up","delay":90,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=0%25{opacity:0} global"}
+
+# ---------------------------------------------------------------- plan: LEAVE and REVIVE (6.1)
+
+case plan-leave-marks
+# Own marks and global marks play; a nested mark without `global` does not. A block that has nothing
+# to wait for after the batch is given back; this one waits for the two plays.
+node 1 block=1 out=OUT
+node 2 block=2 parent=1 out=OUT
+node 3 block=2 parent=1 out=GOUT
+batch
+leave 1 1 1
+queued 0
+commit
+queued 0
+end 1
+queued 0
+end 2
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":2,"node":3,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} global"}
+> {"turn":1,"left":1}
+
+case plan-leave-uses-out-then-t
+# `out` is the mark of an exit, then `t`. An exit keeps its delay; the enter play that runs goes on.
+node 1 block=1 in=IN out=OUT2
+node 2 block=1 t=OUT2
+batch
+intro 1 1 2
+commit
+batch
+leave 1 1 2
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"enter","dir":"up","delay":50,"spec":"keyframes duration=300 delay=50 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"id":3,"node":1,"layer":"exit","dir":"down","delay":50,"spec":"keyframes duration=300 delay=50 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"id":4,"node":2,"layer":"exit","dir":"down","delay":50,"spec":"keyframes duration=300 delay=50 easing=linear frames=100%25{opacity:0}"}
+
+case plan-leave-nothing-to-wait-for
+# A LEAVE with nothing to wait for queues its turn after the batch, not in it.
+node 1 block=1
+batch
+leave 1 1 1
+queued 0
+commit
+queued 1
+turn
+> {"turn":1,"left":1}
+
+case plan-leave-bad-spec-is-given-back
+# A text that does not play: no play, one log line for each text, and the block is still given back.
+node 1 block=1 out=BAD
+node 2 block=2 out=BAD
+batch
+leave 1 1 1
+commit
+batch
+leave 2 2 2
+commit
+queued 2
+turn
+turn
+> {"turn":2,"left":1}
+> {"turn":3,"left":2}
+! anim: a frame without {: keyframes frames=0%25
+
+case plan-revive-has-no-delay-and-no-stagger
+# A revive plays back with the timing of the exit text, with no delay and no stagger.
+nodes 1 2 block=1 out=SOUT
+batch
+leave 1 1 2
+commit
+batch
+revive 1 1 2
+commit
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":10,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=100%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"exit","dir":"down","delay":50,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=100%25{opacity:0}"}
+> {"turn":1,"id":3,"node":1,"layer":"exit","dir":"up","delay":0,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=100%25{opacity:0}"}
+> {"turn":1,"id":4,"node":2,"layer":"exit","dir":"up","delay":0,"spec":"keyframes duration=200 delay=10 easing=linear stagger=40 frames=100%25{opacity:0}"}
+
+# ---------------------------------------------------------------- plan: reduced motion, background, limit
+
+case plan-reduced
+# No play and the end state at once, unless `always`. An exit that has a node with `always` still
+# waits for that node, and the other node has the closed state at once.
+reduced on
+node 1 block=1 in=IN out=OUT
+node 2 block=1 in=AIN out=AOUT
+batch
+intro 1 1 2
+commit
+batch
+leave 1 1 2
+commit
+queued 0
+end 2
+queued 1
+turn
+> {"turn":0,"node":1,"layer":"enter","snap":"open"}
+> {"turn":0,"id":1,"node":2,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} always"}
+> {"turn":1,"node":1,"layer":"exit","snap":"closed"}
+> {"turn":1,"id":2,"node":2,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} always"}
+> {"turn":2,"left":1}
+
+case plan-reduced-exit-with-no-always-ends-after-batch
+reduced on
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+queued 0
+commit
+queued 1
+turn
+> {"turn":0,"node":1,"layer":"exit","snap":"closed"}
+> {"turn":1,"left":1}
+
+case plan-reduced-revive
+# A revive under reduced motion: the open state at once. The turn of the first exit finds no token.
+reduced on
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+queued 1
+batch
+revive 1 1 1
+commit
+turn
+queued 0
+> {"turn":0,"node":1,"layer":"exit","snap":"closed"}
+> {"turn":1,"node":1,"layer":"exit","snap":"open"}
+
+case plan-background-plays-nothing
+# A batch that comes in the background plays nothing, also not a play with `always`.
+background on
+node 1 block=1 in=IN out=OUT
+node 2 block=1 in=AIN out=AOUT
+batch
+intro 1 1 2
+commit
+batch
+leave 1 1 2
+commit
+queued 1
+turn
+> {"turn":0,"node":1,"layer":"enter","snap":"open"}
+> {"turn":0,"node":2,"layer":"enter","snap":"open"}
+> {"turn":1,"node":1,"layer":"exit","snap":"closed"}
+> {"turn":1,"node":2,"layer":"exit","snap":"closed"}
+> {"turn":2,"left":1}
+
+case plan-limit-256-plays-in-one-batch
+# The 257th play of one batch has its end state at once. The next batch counts from 0.
+nodes 1 257 block=1 in=IN
+batch
+intro 1 1 257
+commit
+count 256 "dir":"up"
+count 1 "snap":"open"
+count 1 "id":256,
+nodes 300 2 block=2 in=IN
+batch
+intro 2 300 301
+commit
+count 258 "dir":"up"
+count 1 "snap":"open"
+
+# ---------------------------------------------------------------- plan: pose (5.3, 6.1)
+
+case plan-pose
+# The first value applies with no play. A new text with the same numbers starts nothing. A changed
+# field plays (the mask has its bit). A text that is taken away jumps to the own state, with no play.
+node 1 block=1
+batch
+pose 1 P1
+commit
+batch
+pose 1 P1B
+commit
+batch
+pose 1 P2
+commit
+batch
+pose 1 -
+commit
+batch
+pose 1 -
+commit
+batch
+pose 1 P1
+commit
+> {"turn":0,"node":1,"layer":"pose","snap":"pose"}
+> {"turn":2,"id":1,"node":1,"layer":"pose","dir":"to","delay":0,"mask":4,"spec":"pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,100)}"}
+> {"turn":3,"node":1,"layer":"pose","snap":"pose"}
+> {"turn":5,"id":2,"node":1,"layer":"pose","dir":"to","delay":0,"mask":5,"spec":"pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,320)}"}
+
+case plan-pose-empty-first-value
+# An empty first value is the own state: nothing to draw, nothing in the log. The next value plays.
+node 1 block=1
+batch
+pose 1 -
+commit
+batch
+pose 1 P1
+commit
+> {"turn":1,"id":1,"node":1,"layer":"pose","dir":"to","delay":0,"mask":5,"spec":"pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,320)}"}
+
+case plan-pose-bad-spec
+# A text that does not play: one log line, and the pose that was drawn stays.
+node 1 block=1
+batch
+pose 1 P1
+commit
+batch
+pose 1 BAD
+commit
+batch
+pose 1 P2
+commit
+> {"turn":0,"node":1,"layer":"pose","snap":"pose"}
+> {"turn":2,"id":1,"node":1,"layer":"pose","dir":"to","delay":0,"mask":4,"spec":"pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,100)}"}
+! anim: a frame without {: keyframes frames=0%25
+
+case plan-pose-reduced
+# Under reduced motion a pose jumps. The node of another case does not matter: the state is by node.
+reduced on
+node 1 block=1
+batch
+pose 1 P1
+commit
+batch
+pose 1 P2
+commit
+> {"turn":0,"node":1,"layer":"pose","snap":"pose"}
+> {"turn":1,"node":1,"layer":"pose","snap":"pose"}
+
+case plan-pose-state-goes-with-the-node
+# A removed node has no pose state: a new node with the same handle has a first value again.
+node 1 block=1
+batch
+pose 1 P1
+commit
+batch
+gone 1
+commit
+node 1 block=2
+batch
+pose 1 P2
+commit
+> {"turn":0,"node":1,"layer":"pose","snap":"pose"}
+> {"turn":2,"node":1,"layer":"pose","snap":"pose"}
+
+# ---------------------------------------------------------------- registry (6.2)
+
+case reg-new-token-for-each-leave
+# A LEAVE of a block that is not leaving gives a token: after a left, the same block leaves again
+# and gives one more left.
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+end 1
+turn
+batch
+gone 1
+commit
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+end 2
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"left":1}
+> {"turn":3,"id":2,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":4,"left":1}
+
+case reg-wait-for-the-exit-of-an-inner-block
+# The exit of the block 1 waits for its own play, and for the exit play that runs on the node 2 of the
+# range already: the block 2 left first. The node 2 has no second play.
+node 1 block=1 out=OUT
+node 2 block=2 parent=1 out=GOUT
+batch
+leave 2 2 2
+commit
+batch
+leave 1 1 1
+commit
+queued 0
+end 2
+queued 0
+end 1
+queued 2
+turn
+turn
+> {"turn":0,"id":1,"node":2,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} global"}
+> {"turn":1,"id":2,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":2,"left":2}
+> {"turn":3,"left":1}
+
+case reg-one-left-for-two-leaves-of-a-block
+# A LEAVE of a block that is leaving: no new play, the same token, one left.
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+batch
+leave 1 1 1
+commit
+end 1
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":2,"left":1}
+
+case reg-revive-before-the-turn
+# A REVIVE after the end of the plays and before the queued turn takes the token away: the turn gives no left.
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+end 1
+queued 1
+batch
+revive 1 1 1
+commit
+turn
+queued 0
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"id":2,"node":1,"layer":"exit","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+
+case reg-revive-then-leave-again
+# A REVIVE, then a LEAVE again: a new token. The turn of the first token does nothing; the new exit gives one left.
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+end 1
+batch
+revive 1 1 1
+commit
+batch
+leave 1 1 1
+commit
+turn
+queued 0
+end 3
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"id":2,"node":1,"layer":"exit","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":2,"id":3,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":3,"left":1}
+
+case reg-revive-of-the-outer-block-keeps-the-inner-exit
+# A REVIVE reverses only the plays that the LEAVE of its block started. The inner block (node 2) goes on
+# to leave, keeps its token and gives its own left; the outer block gives none.
+node 1 block=1 out=OUT
+node 2 block=2 parent=1 out=GOUT
+batch
+leave 2 2 2
+commit
+batch
+leave 1 1 1
+commit
+batch
+revive 1 1 1
+commit
+end 1
+queued 1
+end 2
+end 3
+turn
+queued 0
+> {"turn":0,"id":1,"node":2,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} global"}
+> {"turn":1,"id":2,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":2,"id":3,"node":1,"layer":"exit","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":3,"left":2}
+
+case reg-removed-node-leaves-the-wait-list
+# A node is removed: its play ends now and leaves each wait list. The block 1 is given back when the
+# last node goes. A new node with the handle 1 in the block 9 is not awaited by the exit of the block 1.
+nodes 1 2 block=1 out=OUT
+batch
+leave 1 1 2
+commit
+batch
+gone 1
+commit
+queued 0
+node 1 block=9 out=OUT
+batch
+leave 9 1 1
+commit
+end 2
+queued 1
+end 3
+queued 2
+turn
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":2,"id":3,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":3,"left":1}
+> {"turn":4,"left":9}
+
+case reg-removed-parent-takes-its-subtree
+# The REMOVE of a parent takes the plays of its nodes: the block has nothing to wait for after the batch.
+node 1 block=1
+node 2 block=2 parent=1 out=GOUT
+batch
+leave 2 2 2
+commit
+batch
+gone 1
+queued 0
+commit
+queued 1
+turn
+> {"turn":0,"id":1,"node":2,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} global"}
+> {"turn":2,"left":2}
+
+case reg-background-ends-each-play
+# Each play goes to its end and each exit queues its turn. A batch in the background plays nothing.
+node 3 block=2 in=IN
+node 1 block=1 out=OUT
+batch
+intro 2 3 3
+commit
+batch
+leave 1 1 1
+commit
+queued 0
+background on
+queued 1
+turn
+node 4 block=2 in=IN
+batch
+intro 2 4 4
+commit
+background off
+> {"turn":0,"id":1,"node":3,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+> {"turn":1,"id":2,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":2,"left":1}
+> {"turn":3,"node":4,"layer":"enter","snap":"open"}
+
+case reg-cut-after-10-seconds
+# An exit that does not end is cut 10 s after its LEAVE (real time): its plays end, and its turn is queued.
+time 1000
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+time 10999
+queued 0
+time 11000
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"cut":1}
+> {"turn":1,"left":1}
+
+case reg-an-ended-play-is-not-found-twice
+# The end of a play that is not known (ended before, or removed) does nothing.
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+end 1
+end 1
+end 9
+queued 1
+turn
+queued 0
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"left":1}
+
+# ---------------------------------------------------------------- the exit of a container (navigation, version 2)
+
+case reg-screen-word-ends-at-once-without-a-container
+# The whole text `screen` is reserved: it never goes to the parser, gives no reason line, and without a container the exit ends at once.
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+queued 0
+commit
+queued 1
+turn
+> {"turn":0,"node":1,"layer":"exit","snap":"closed"}
+> {"turn":1,"left":1}
+
+case reg-screen-waits-for-the-container
+container on
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+commit
+queued 0
+end 1
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":1}
+
+case reg-screen-and-a-play-in-one-wait-list
+container on
+node 1 block=1 out=OUT
+node 2 block=1 out=SCREEN
+batch
+leave 1 1 2
+commit
+end 1
+queued 0
+end 2
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":1}
+
+case reg-screen-item-ends-in-the-background
+container on
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+commit
+queued 0
+background on
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":1}
+
+case reg-screen-item-ends-with-the-cut
+container on
+time 1000
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+commit
+time 11000
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","wait":"outside"}
+> {"turn":1,"cut":1}
+> {"turn":1,"left":1}
+
+case reg-several-leaves-in-one-batch
+# Three LEAVE records of three blocks in one batch: each block has its own token and its own wait list.
+node 1 block=1 out=OUT
+node 2 block=2 out=OUT
+node 3 block=3 out=OUT
+batch
+leave 1 1 1
+leave 2 2 2
+leave 3 3 3
+commit
+end 3
+end 1
+end 2
+queued 3
+turn
+turn
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":3,"node":3,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"left":3}
+> {"turn":2,"left":1}
+> {"turn":3,"left":2}
+
+case reg-two-pages-mounted
+# Two pages are mounted. The exit of one does not touch the other; the other leaves later with its own token.
+node 1 block=1
+node 2 block=2
+node 3 block=1 parent=1 out=OUT
+node 4 block=2 parent=2 out=OUT
+batch
+leave 1 1 1
+commit
+end 1
+turn
+batch
+leave 2 2 2
+commit
+end 2
+turn
+> {"turn":0,"id":1,"node":3,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"left":1}
+> {"turn":2,"id":2,"node":4,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":3,"left":2}

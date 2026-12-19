@@ -1,0 +1,145 @@
+// The attribute words of the V1 vocabulary (boink_mobile.h "Words"): the same decoder as tests/mobile/parity.py.
+
+public enum Prop: Equatable {
+    case word(String)
+    case number(Int)
+    case flag(Bool)
+    case titles([String])
+    case length(Length)
+    case insets(Insets)
+    case ink(Ink)
+    case palette([PaletteEntry])
+
+    public enum Length: Equatable {
+        case wrap, fill
+        case fixed(Int), atLeast(Int), atMost(Int)
+    }
+
+    public struct Insets: Equatable {
+        public var start: Int, top: Int, end: Int, bottom: Int
+    }
+
+    /// A color: a palette token, or RGB.
+    public enum Ink: Equatable {
+        case token(String)
+        case rgb(Int)
+    }
+
+    public struct PaletteEntry: Equatable {
+        public let token: String
+        public let light: Int
+        public let dark: Int
+    }
+
+    /// The form that wire-v1.json shows for a value.
+    public var json: J {
+        switch self {
+        case .word(let w): return .str(w)
+        case .number(let n): return .int(Int64(n))
+        case .flag(let b): return .bool(b)
+        case .titles(let t): return .arr(t.map { .str($0) })
+        case .length(let l):
+            switch l {
+            case .wrap: return .str("wrap")
+            case .fill: return .str("fill")
+            case .fixed(let n): return .obj([("fixed", .int(Int64(n)))])
+            case .atLeast(let n): return .obj([("min", .int(Int64(n)))])
+            case .atMost(let n): return .obj([("max", .int(Int64(n)))])
+            }
+        case .insets(let i): return .obj([("start", .int(Int64(i.start))), ("top", .int(Int64(i.top))), ("end", .int(Int64(i.end))), ("bottom", .int(Int64(i.bottom)))])
+        case .ink(let k):
+            switch k {
+            case .token(let t): return .str(t)
+            case .rgb(let v): return .obj([("hex", .str("#" + hex6(v)))])
+            }
+        case .palette(let es):
+            return .obj(es.map { ($0.token, .obj([("light", .str("#" + hex6($0.light))), ("dark", .str("#" + hex6($0.dark)))])) })
+        }
+    }
+
+    private func hex6(_ v: Int) -> String {
+        let h = String(v, radix: 16)
+        return String(repeating: "0", count: 6 - h.count) + h
+    }
+}
+
+public enum Props {
+    private static func isDigits(_ w: String) -> Bool { !w.isEmpty && w.utf8.allSatisfy { $0 >= 48 && $0 <= 57 } }
+
+    public static func number(_ w: String) throws -> Int {
+        try need(isDigits(w), "not a number")
+        try need(w == "0" || w.utf8.first != 48, "leading zero")
+        try need(w.utf8.count <= 10 && Int(w)! <= 0xFFFF_FFFF, "number over 4294967295")
+        return Int(w)!
+    }
+
+    private static func hexColor(_ w: String) throws -> Int {
+        let b = Array(w.utf8)
+        try need(b.count == 7 && b[0] == UInt8(ascii: "#") && b[1...].allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }, "not a color")
+        return Int(String(w.dropFirst()), radix: 16)!
+    }
+
+    /// The value of attribute `attr` of `tag` with wire text `w`; a WireError when the word is not V1.
+    public static func decode(tag: String, attr: String, _ w: String) throws -> Prop {
+        guard let local = Wire.localAttrs(tag) else { throw WireError("not a tag") }
+        if Wire.animAttrs.contains(attr) { return .word(w) }
+        try need(local.contains(attr) || Wire.globals.contains(attr), "attribute not on tag")
+        switch attr {
+        case "width", "height":
+            if w == "wrap" { return .length(.wrap) }
+            if w == "fill" { return .length(.fill) }
+            for (p, make) in [("fixed", Prop.Length.fixed), ("min", Prop.Length.atLeast), ("max", Prop.Length.atMost)] where w.hasPrefix(p + ":") {
+                return .length(make(try number(String(w.dropFirst(p.count + 1)))))
+            }
+            throw WireError("not a length")
+        case "pose":
+            try need(w.isEmpty || w.hasPrefix("pose "), "not a pose")
+            return .word(w)
+        case "spacing": return .number(try number(w))
+        case "padding":
+            let parts = w.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            try need(parts.count == 4, "padding is four numbers")
+            let n = try parts.map(number)
+            return .insets(.init(start: n[0], top: n[1], end: n[2], bottom: n[3]))
+        case "align":
+            if tag == "row" { try need(Wire.valign.contains(w), "not a vertical alignment") } else { try need(Wire.halign.contains(w), "not a horizontal alignment") }
+            return .word(w)
+        case "color", "compose-ripple-color":
+            return .ink(Wire.color.contains(w) ? .token(w) : .rgb(try hexColor(w)))
+        case "palette":
+            var out: [Prop.PaletteEntry] = []
+            var last = -1
+            for entry in (w.isEmpty ? [] : w.split(separator: ";", omittingEmptySubsequences: false).map(String.init)) {
+                guard let eq = entry.firstIndex(of: "=") else { throw WireError("not a palette entry") }
+                let tok = String(entry[..<eq])
+                let v = String(entry[entry.index(after: eq)...])
+                guard let at = Wire.paletteOrder.firstIndex(of: tok) else { throw WireError("not a palette token") }
+                try need(at > last, "palette tokens out of order")
+                last = at
+                if let slash = v.firstIndex(of: "/") {
+                    out.append(.init(token: tok, light: try hexColor(String(v[..<slash])), dark: try hexColor(String(v[v.index(after: slash)...]))))
+                } else {
+                    let c = try hexColor(v)
+                    out.append(.init(token: tok, light: c, dark: c))
+                }
+            }
+            return .palette(out)
+        case "text-style":
+            try need(Wire.styleWords.contains(w), "not a text style")
+            return .word(w)
+        case "variant":
+            try need(Wire.variant.contains(w), "not a button variant")
+            return .word(w)
+        case "enabled", "checked":
+            try need(Wire.boolWords.contains(w), "not true or false")
+            return .flag(w == "true")
+        case "submit":
+            try need(w.isEmpty, "submit has no value")
+            return .flag(true)
+        case "choices":
+            try need(!w.utf8.contains(13), "a title has a CR")
+            return .titles(w.isEmpty ? [] : w.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
+        default: return .word(w)
+        }
+    }
+}
