@@ -1,4 +1,4 @@
-# tests/mobile/anim/registry.cases
+# tests/mobile/anim/registry.cases (version 2: adds `container`, the reserved word `screen`, the `wait` line and the cases for several LEAVE records)
 #
 # Scripted cases for the plan rules (docs/MOBILE_ANIMATION_DESIGN.md 6.1) and the registry rows (6.2).
 # The Kotlin host (AnimCasesTest) and the Swift host read this one file, run each case on a fake
@@ -32,7 +32,8 @@
 #   pose NODE ALIAS          The attribute pose of NODE gets the text of ALIAS. ALIAS `-` is the empty text.
 #   gone NODE                A record REMOVE: NODE and every node under it are removed, the children first.
 #   commit                   Ends the batch. The turn count goes up by 1.
-#   end ID                   The player reports that the play ID ended.
+#   end ID                   The player reports that the play ID ended. The id of a wait item that is not a
+#                            play (`wait` line) is the same: the container reports it as ended from outside.
 #   endall                   The player reports the end of each play that runs, in the order of the ids.
 #   time MS                  Sets the clock (ms) and gives the registry a tick at that time.
 #   turn                     Runs the oldest queued turn of `left` (the registry decides: `takeLeft`). When
@@ -40,7 +41,8 @@
 #                            (the engine call makes a batch). With no queued turn it is an error.
 #   queued N                 Checks that N turns of `left` wait in the queue.
 #   reduced on|off           Reduced motion.
-#   background on|off        The app is in the background (`on` ends each play and queues each exit).
+#   background on|off        The app is in the background (`on` ends each play and each wait item, and queues each exit).
+#   container on|off         A container (a navigation stack) is there. `off` at the start of each case.
 #   count N TEXT             Checks that exactly N lines of the play log contain TEXT.
 #   > LINE                   One line of the expected play log, in order (the rest of the line after `> `).
 #   ! LINE                   One line of the expected reason log, in order (after `! `).
@@ -67,6 +69,10 @@
 #             {"turn":T,"id":I,"node":N,"layer":"pose","dir":"to","delay":Y,"mask":M,"spec":"TEXT"}
 #     snap    {"turn":T,"node":N,"layer":L,"snap":S}   no play: the end state at once. S is open (an
 #             enter, or a revive), closed (an exit) or pose (a pose jumps to its value).
+#     wait    {"turn":T,"id":I,"node":N,"layer":"exit","wait":"outside"}   the exit waits for an item that is
+#             not a play: the node has `data-boink-out` with the whole text `screen` and a container is there.
+#             Without a container the exit of that node ends at once (a snap closed line), with no reason line.
+#             The word `screen` never goes to the parser. The ids of items and plays are one count.
 #     cut     {"turn":T,"cut":B}    the exit of the block B was cut 10 s after its LEAVE
 #     left    {"turn":T,"left":B}   the registry calls left for the block B
 #   The block B is the decimal of the 64-bit handle.
@@ -89,6 +95,7 @@ spec AIN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} alw
 spec AOUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} always
 spec BAD keyframes frames=0%25
 spec REP keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}
+spec SCREEN screen
 spec NONE os ios=tween
 spec P1 pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,320)}
 spec P1B pose duration=100 delay=20 easing=linear frames=100%25{opacity:0.5;transform:translate(0,320)}
@@ -684,3 +691,118 @@ turn
 queued 0
 > {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
 > {"turn":1,"left":1}
+
+# ---------------------------------------------------------------- the exit of a container (navigation, version 2)
+
+case reg-screen-word-ends-at-once-without-a-container
+# The whole text `screen` is reserved: it never goes to the parser, gives no reason line, and without a container the exit ends at once.
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+queued 0
+commit
+queued 1
+turn
+> {"turn":0,"node":1,"layer":"exit","snap":"closed"}
+> {"turn":1,"left":1}
+
+case reg-screen-waits-for-the-container
+container on
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+commit
+queued 0
+end 1
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":1}
+
+case reg-screen-and-a-play-in-one-wait-list
+container on
+node 1 block=1 out=OUT
+node 2 block=1 out=SCREEN
+batch
+leave 1 1 2
+commit
+end 1
+queued 0
+end 2
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":1}
+
+case reg-screen-item-ends-in-the-background
+container on
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+commit
+queued 0
+background on
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":1}
+
+case reg-screen-item-ends-with-the-cut
+container on
+time 1000
+node 1 block=1 out=SCREEN
+batch
+leave 1 1 1
+commit
+time 11000
+queued 1
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","wait":"outside"}
+> {"turn":1,"cut":1}
+> {"turn":1,"left":1}
+
+case reg-several-leaves-in-one-batch
+# Three LEAVE records of three blocks in one batch: each block has its own token and its own wait list.
+node 1 block=1 out=OUT
+node 2 block=2 out=OUT
+node 3 block=3 out=OUT
+batch
+leave 1 1 1
+leave 2 2 2
+leave 3 3 3
+commit
+end 3
+end 1
+end 2
+queued 3
+turn
+turn
+turn
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":2,"node":2,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":0,"id":3,"node":3,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"left":3}
+> {"turn":2,"left":1}
+> {"turn":3,"left":2}
+
+case reg-two-pages-mounted
+# Two pages are mounted. The exit of one does not touch the other; the other leaves later with its own token.
+node 1 block=1
+node 2 block=2
+node 3 block=1 parent=1 out=OUT
+node 4 block=2 parent=2 out=OUT
+batch
+leave 1 1 1
+commit
+end 1
+turn
+batch
+leave 2 2 2
+commit
+end 2
+turn
+> {"turn":0,"id":1,"node":3,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"left":1}
+> {"turn":2,"id":2,"node":4,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":3,"left":2}

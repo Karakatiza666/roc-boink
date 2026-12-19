@@ -37,6 +37,8 @@ public struct Play: Equatable {
     /// For a pose: the fields that change (the bit i is the field i of `Field`: opacity, dx, dy, mx, my, sx, sy, rotate), and the 8 numbers of the new value.
     public let mask: Int
     public let pose: [Double]
+    /// An item that is not a play: the exit waits for the container (`screen`) to end it. The player does not start it.
+    public let external: Bool
 
     /// The end state of a play that does not animate.
     public var snap: Snap { layer == .pose ? .pose : (layer == .exit && dir == .down ? .closed : .open) }
@@ -76,7 +78,7 @@ public final class Plan {
         return true
     }
 
-    private func make(_ turn: Int, _ node: NodeKey, _ layer: Layer, _ dir: Direction, _ text: String, _ spec: AnimSpec, delay: Double, forceJump: Bool = false, mask: Int = 0, pose: [Double] = []) -> Play {
+    private func make(_ turn: Int, _ node: NodeKey, _ layer: Layer, _ dir: Direction, _ text: String, _ spec: AnimSpec, delay: Double, forceJump: Bool = false, mask: Int = 0, pose: [Double] = [], external: Bool = false) -> Play {
         var jump = forceJump || background || (reducedMotion && !spec.always)
         if !jump {
             if count >= Plan.batchLimit { jump = true } else { count += 1 }
@@ -86,43 +88,42 @@ public final class Plan {
             id = nextID
             nextID += 1
         }
-        return Play(id: id, turn: turn, node: node, layer: layer, dir: dir, text: text, spec: spec, delayMs: delay, jump: jump, mask: mask, pose: pose)
+        return Play(id: id, turn: turn, node: node, layer: layer, dir: dir, text: text, spec: spec, delayMs: delay, jump: jump, mask: mask, pose: pose, external: external)
     }
 
     /// The spec text of a node for a side: `in` or `out`, else the `transition:` text.
     private func text(_ n: Node, side: String) -> String? { n.attr("data-boink-\(side)") ?? n.attr("data-boink-t") }
 
-    /// The marks of a record: the nodes of the range whose spec text plays, in tree order. A node of the block's own clone plays;
-    /// a node of another block plays only when its spec is `global`. `skip` says which nodes already leave with their own block.
-    private func marks(_ mirror: Mirror, _ range: [NodeKey], block: UInt64, side: String, skip: (Node) -> Bool) -> [(Node, String, AnimSpec)] {
-        marksAndScreens(mirror, range, block: block, side: side, skip: skip).marks
-    }
-
     /// The word `screen` as the whole `data-boink-out` text is reserved for the navigation container (NV1): it never goes to the
-    /// parser and has no log line. The nodes with it are the screens of a LEAVE: the exit waits for the container to end them.
+    /// parser and has no log line. A node with it is an item that the container ends ("ended from outside").
     public static let screenWord = "screen"
 
-    func marksAndScreens(_ mirror: Mirror, _ range: [NodeKey], block: UInt64, side: String, skip: (Node) -> Bool) -> (marks: [(Node, String, AnimSpec)], screens: [Node]) {
-        var screens: [Node] = []
-        var out: [(Node, String, AnimSpec)] = []
+    /// A container (a navigation stack) is there: a `screen` exit waits for it. With none, such an exit ends at once.
+    public var container = false
+
+    /// The marks of a record: the nodes of the range whose spec text plays, in tree order (a nil spec is a `screen` item). A node of the
+    /// block's own clone plays; a node of another block plays only when its spec is `global`. `skip` says which nodes already leave with their own block.
+    private func marks(_ mirror: Mirror, _ range: [NodeKey], block: UInt64, side: String, skip: (Node) -> Bool) -> [(Node, String, AnimSpec?)] {
+        var out: [(Node, String, AnimSpec?)] = []
         for key in range {
             guard let top = mirror.live(key) else { continue }
             for n in mirror.subtree(top) where n.kind == Wire.element && !skip(n) {
                 if side == "out", n.attr("data-boink-out") == Plan.screenWord {
-                    if n.block == block { screens.append(n) }
+                    if n.block == block { out.append((n, Plan.screenWord, nil)) }
                     continue
                 }
                 guard let t = text(n, side: side), case .play(let spec) = cache.directive(t) else { continue }
                 if n.block == block || spec.global { out.append((n, t, spec)) }
             }
         }
-        return (out, screens)
+        return out
     }
 
     /// The delay of each mark: the delay of its spec plus the stagger for each earlier mark with the same text in the record.
-    private func staggered(_ marks: [(Node, String, AnimSpec)]) -> [Double] {
+    private func staggered(_ marks: [(Node, String, AnimSpec?)]) -> [Double] {
         var seen: [[UInt8]: Int] = [:]
         return marks.map { (_, t, spec) in
+            guard let spec else { return 0 }
             let k = Array(t.utf8)
             let i = seen[k] ?? 0
             seen[k] = i + 1
@@ -136,10 +137,16 @@ public final class Plan {
         switch e {
         case .intro(let block, let range):
             let ms = marks(mirror, range, block: block, side: "in", skip: { _ in false })
-            return zip(ms, staggered(ms)).map { m, d in make(turn, m.0.key, .enter, .up, m.1, m.2, delay: d) }
+            return zip(ms, staggered(ms)).compactMap { m, d in m.2.map { make(turn, m.0.key, .enter, .up, m.1, $0, delay: d) } }
         case .leave(let block, let range):
             let ms = marks(mirror, range, block: block, side: "out", skip: { leaving($0.block) })
-            return zip(ms, staggered(ms)).map { m, d in make(turn, m.0.key, .exit, .down, m.1, m.2, delay: d) }
+            return zip(ms, staggered(ms)).map { m, d in
+                guard let spec = m.2 else {
+                    // A `screen` item: the container ends it. With no container (or in the background) the node is closed at once.
+                    return make(turn, m.0.key, .exit, .down, m.1, AnimSpec.instant, delay: 0, forceJump: !container, external: true)
+                }
+                return make(turn, m.0.key, .exit, .down, m.1, spec, delay: d)
+            }
         case .revive(let block, _):
             // The exit plays back with the timing of its `out:` spec: no delay, no stagger. Only the plays of this block's LEAVE.
             return leaveOf(block).filter { mirror.live($0.node) != nil }.map { p in make(turn, p.node, .exit, .up, p.text, p.spec, delay: 0) }
@@ -151,11 +158,6 @@ public final class Plan {
         }
     }
 
-    /// The `screen` nodes of a LEAVE of `block` (see `screenWord`).
-    public func screens(_ range: [NodeKey], _ mirror: Mirror, block: UInt64, leaving: (UInt64) -> Bool) -> [Node] {
-        marksAndScreens(mirror, range, block: block, side: "out", skip: { leaving($0.block) }).screens
-    }
-
     /// The marked items before the anchor of a FLIP: the player starts a move for each whose place changed (and claims it first).
     public func moves(_ anchor: NodeKey, _ mirror: Mirror, turn: Int) -> [Play] {
         guard let a = mirror.live(anchor), let parent = a.parent.flatMap({ mirror.node($0) }) else { return [] }
@@ -163,7 +165,7 @@ public final class Plan {
         for k in mirror.kids(parent) {
             if k.id == a.id { break }
             if k.kind == Wire.element, let t = k.attr("data-boink-animate"), case .play(let spec) = cache.directive(t) {
-                out.append(Play(id: 0, turn: turn, node: k.key, layer: .move, dir: .up, text: t, spec: spec, delayMs: spec.delayMs, jump: reducedMotion && !spec.always, mask: 0, pose: []))
+                out.append(Play(id: 0, turn: turn, node: k.key, layer: .move, dir: .up, text: t, spec: spec, delayMs: spec.delayMs, jump: reducedMotion && !spec.always, mask: 0, pose: [], external: false))
             }
         }
         return out

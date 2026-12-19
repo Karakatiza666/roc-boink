@@ -24,6 +24,8 @@ public enum LogEntry: Equatable {
     case play(Play)
     /// A play that does not animate: the end state at once.
     case snap(Play)
+    /// An exit waits for an item that is not a play: the container ends it.
+    case wait(Play)
     /// The exit of a block was cut.
     case cut(block: UInt64, turn: Int)
     /// The registry calls `left` for a block.
@@ -49,10 +51,11 @@ public final class Animator: RegistryHost {
     /// The number of the next batch.
     public private(set) var turn = 0
     private weak var runner: PlayRunner?
-    /// Items of `screen` exits that wait for a container. Until one exists they end at once, after the batch.
-    private var pendingScreens: [Int] = []
-    /// A navigation container takes the end of `screen` items (NV1); with none, they end at once.
-    public var hasContainer = false
+    /// A navigation container takes the end of `screen` items (NV1): `ended(id)` for each. With none, such an exit ends at once.
+    public var hasContainer: Bool {
+        get { plan.container }
+        set { plan.container = newValue }
+    }
 
     public init(mirror: Mirror, runner: PlayRunner, cache: SpecCache = SpecCache()) {
         self.mirror = mirror
@@ -90,8 +93,6 @@ public final class Animator: RegistryHost {
                 var under = Set<NodeKey>()
                 for k in range { if let top = mirror.live(k) { for n in mirror.subtree(top) { under.insert(n.key) } } }
                 registry.leave(block, plays: plays, subtree: under)
-                // The nodes with `data-boink-out="screen"`: the container ends them. With no container they end after the batch.
-                for _ in plan.screens(range, mirror, block: block, leaving: registry.isLeaving) { pendingScreens.append(registry.addExternal(block)) }
                 if let tok = registry.token(block), !registry.waiting(block).isEmpty {
                     runner?.after(Animator.cutMs) { [weak self] in self?.cut(LeftTurn(block: block, token: tok)) }
                 }
@@ -107,18 +108,15 @@ public final class Animator: RegistryHost {
             }
         }
         turn = t + 1
-        let screens = pendingScreens
-        pendingScreens = []
-        if !hasContainer { for id in screens { registry.endExternal(id) } }
         registry.flush()
     }
 
     @discardableResult
     private func start(_ plays: [Play]) -> [Play] {
         for p in plays {
-            entries.append(p.jump ? .snap(p) : .play(p))
+            entries.append(p.jump ? .snap(p) : (p.external ? .wait(p) : .play(p)))
             registry.begin(p)
-            runner?.start(p)
+            if !p.external { runner?.start(p) }
         }
         return plays
     }
@@ -172,6 +170,7 @@ extension Animator {
             return s + "\"spec\":\(quote(p.text))}"
         case .snap(let p):
             return "{\"turn\":\(p.turn),\"node\":\(p.node.id),\"layer\":\"\(p.layer.rawValue)\",\"snap\":\"\(p.snap.rawValue)\"}"
+        case .wait(let p): return "{\"turn\":\(p.turn),\"id\":\(p.id),\"node\":\(p.node.id),\"layer\":\"exit\",\"wait\":\"outside\"}"
         case .cut(let b, let t): return "{\"turn\":\(t),\"cut\":\(b)}"
         case .left(let b, let t): return "{\"turn\":\(t),\"left\":\(b)}"
         }

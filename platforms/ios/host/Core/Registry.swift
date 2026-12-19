@@ -38,24 +38,7 @@ public final class Registry {
     /// Inside a batch no turn is queued: the exits that have nothing to wait for queue their turn after it.
     private var holding = false
 
-    /// Items that are not plays: something outside ends them ("ended from outside": a navigation container, NV1). Ids are negative.
-    private var externalCounter = 0
-
     public init() {}
-
-    /// A new item for the wait list of `block` that the registry cannot end itself. Call it after `leave`.
-    public func addExternal(_ block: UInt64) -> Int {
-        externalCounter -= 1
-        waits[block, default: []].insert(externalCounter)
-        return externalCounter
-    }
-
-    /// The outside says that item `id` ended (an id that is not waited for is ignored).
-    public func endExternal(_ id: Int) {
-        var hit = false
-        for b in waits.keys where waits[b]!.remove(id) != nil { hit = true }
-        if hit { queueReady() }
-    }
 
     public func isLeaving(_ block: UInt64) -> Bool { tokens[block] != nil }
     public func token(_ block: UInt64) -> Int? { tokens[block] }
@@ -145,7 +128,7 @@ public final class Registry {
     @discardableResult
     public func cut(_ t: LeftTurn) -> Bool {
         guard tokens[t.block] == t.token else { return false }
-        for id in (waits[t.block] ?? []).sorted() where id > 0 {
+        for id in (waits[t.block] ?? []).sorted() {
             host?.stop(id)
             active[id] = nil
         }

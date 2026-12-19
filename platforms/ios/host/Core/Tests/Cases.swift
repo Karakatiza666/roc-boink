@@ -129,6 +129,7 @@ func runCases(_ path: String) -> [CaseResult] {
             if r.runner.turns.isEmpty { r.fail("\(at): turn with an empty queue") } else { r.animator.runTurn(r.runner.turns.removeFirst()) }
         case "queued":
             if r.runner.turns.count != Int(w[1])! { r.fail("\(at): queued \(r.runner.turns.count), want \(w[1])") }
+        case "container": r.animator.hasContainer = w[1] == "on"
         case "reduced": r.animator.reducedMotion = w[1] == "on"
         case "background": if w[1] == "on" { r.animator.enterBackground() } else { r.animator.enterForeground() }
         case "count":

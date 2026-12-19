@@ -57,6 +57,17 @@ func replayTests() {
         }
     }
 
+    test("replay: a recycled handle gets a new generation") {
+        let rec = try Recording("fade")
+        let mirror = Mirror()
+        var seen: [Int] = []
+        for t in rec.turns.indices {
+            _ = try mirror.apply(try rec.batch(t), turn: t)
+            if let n = mirror.node(17), !seen.contains(n.generation) { seen.append(n.generation) }
+        }
+        check(seen.count >= 2, "generations of node 17: \(seen)")
+    }
+
     test("replay: a wrong batch leaves the published tree as it was") {
         let rec = try Recording("counter")
         let mirror = Mirror()
@@ -138,6 +149,35 @@ func playTests() {
                 }
             }
         }
+    }
+
+    test("plays: no turn is queued inside a batch") {
+        let m = Mirror()
+        let r = FakeRunner()
+        let a = Animator(mirror: m, runner: r, cache: SpecCache(os: .ios))
+        r.animator = a
+        m.makeForTest(1, block: 5, parent: 0, attrs: [])
+        m.makeForTest(2, block: 6, parent: 0, attrs: [("data-boink-in", "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}")])
+        a.applied([.leave(block: 5, range: m.siblingRange(1, 1)), .intro(block: 6, range: m.siblingRange(2, 2))], turn: 0)
+        same(r.queuedAtStart, [0], "turns queued when the intro started")
+        same(r.turns.count, 1, "the turn of the exit that waits for nothing is queued after the batch")
+    }
+
+    test("plays: a batch with several LEAVE records and several pages gives each block its turn, the oldest first") {
+        let m = Mirror()
+        let r = FakeRunner()
+        let a = Animator(mirror: m, runner: r, cache: SpecCache(os: .ios))
+        r.animator = a
+        let out = "keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"
+        for b in 1...3 {
+            m.makeForTest(b * 10, block: UInt64(b), parent: 0, attrs: [("data-boink-out", b == 2 ? "screen" : out)])
+        }
+        a.applied((1...3).map { .leave(block: UInt64($0), range: m.siblingRange($0 * 10, $0 * 10)) }, turn: 0)
+        // The `screen` exit ends at once (no container), the other two wait for their plays.
+        same(r.turns.map { $0.block }, [2], "turns after the batch")
+        for id in r.running.keys.sorted() { r.running[id] = nil; a.ended(id) }
+        same(r.turns.map { $0.block }, [2, 1, 3], "turns after the plays")
+        same(a.cache.log.lines.count, 0, "`screen` is no log line")
     }
 
     test("plays: the guard timer ends a play whose completion is lost, once, with one line, and the exit is given back") {

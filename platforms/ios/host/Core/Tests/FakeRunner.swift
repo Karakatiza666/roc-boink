@@ -10,6 +10,8 @@ final class FakeRunner: PlayRunner {
     var now = 0.0
     var running: [Int: Running] = [:]
     var started: [Play] = []
+    /// How many turns were queued when each play started (a turn must not be queued inside a batch).
+    var queuedAtStart: [Int] = []
     var stopped: [Int] = []
     var turns: [LeftTurn] = []
     var flips: [[Play]] = []
@@ -25,6 +27,7 @@ final class FakeRunner: PlayRunner {
 
     func start(_ play: Play) {
         started.append(play)
+        queuedAtStart.append(turns.count)
         if play.jump { return }
         running[play.id] = Running(play: play, endsAt: now + play.endsAfterMs)
         if guards {
