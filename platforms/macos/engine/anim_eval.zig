@@ -18,18 +18,25 @@
 //! - **Values**: at eased time `e` an intro is at position `e` of the frames, an outro at
 //!   `1 - e` (the frames mirrored: the player's outro is the reversed keyframes); each field
 //!   is linear between the two frames around the position (`calculationMode` linear).
-//!   The same rule as the DVUI player (`platforms/dvui/host/tween.zig`), whose `sample` this
-//!   copies with the macOS fields.
+//!   The same rule as the DVUI player (`platforms/dvui/host/tween.zig`).
+//!
+//! The parser of `keyframes`, the Bezier, the spring and the sampling are shared with the
+//! mobile hosts (`hostlib/anim/spec.zig`, module `anim_spec`). This file keeps the macOS kinds `row`,
+//! `swap` and `disclose`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const core = @import("anim_spec");
 
 /// The fields of a frame, in `MacAnim.Frame` order.
-pub const Prop = enum(u3) { opacity, dx, dy, mx, my, sx, sy, rotate };
-pub const N = 8;
+pub const Prop = core.Prop;
+pub const N = core.N;
 /// The own state of a layer.
-pub const OWN = [N]f64{ 1, 0, 0, 0, 0, 1, 1, 0 };
-
-pub const Frame = struct { t: f64, v: [N]?f64 = @splat(null) };
+pub const OWN = core.OWN;
+pub const Frame = core.Frame;
+pub const springAt = core.curve.springAt;
+pub const settle = core.curve.settle;
+pub const bezier = core.curve.bezier;
+pub const sample = core.sample;
 
 pub const Spec = struct {
     duration_ms: f64,
@@ -52,41 +59,6 @@ pub const Spec = struct {
     /// `bezier` curve over `duration_ms`.
     spring: ?[3]f64 = null,
 };
-
-/// The displacement (0 at rest at the start, 1 at the target) of a spring from rest at time
-/// `t` seconds: `CASpringAnimation`'s damped harmonic oscillator with `initialVelocity` 0,
-/// under-, critically or overdamped.
-pub fn springAt(sp: [3]f64, t: f64) f64 {
-    if (t <= 0) return 0;
-    const m = sp[0];
-    const k = sp[1];
-    const c = sp[2];
-    const w0 = @sqrt(k / m);
-    const zeta = c / (2 * @sqrt(k * m));
-    if (zeta < 1 - 1e-9) {
-        const wd = w0 * @sqrt(1 - zeta * zeta);
-        return 1 - @exp(-zeta * w0 * t) * (@cos(wd * t) + zeta * w0 / wd * @sin(wd * t));
-    }
-    if (zeta <= 1 + 1e-9) return 1 - @exp(-w0 * t) * (1 + w0 * t);
-    const r = w0 * @sqrt(zeta * zeta - 1);
-    const r1 = -zeta * w0 + r;
-    const r2 = -zeta * w0 - r;
-    // x(t) = 1 + A e^{r1 t} + B e^{r2 t}, x(0) = 0, x'(0) = 0.
-    const a = r2 / (r1 - r2);
-    const b = -r1 / (r1 - r2);
-    return 1 + a * @exp(r1 * t) + b * @exp(r2 * t);
-}
-
-/// The settling time of a spring in milliseconds: the last millisecond (up to 10 s) at which
-/// the displacement is 0.001 or more from the target, plus one.
-pub fn settle(sp: [3]f64) f64 {
-    var last: u32 = 0;
-    var ms: u32 = 1;
-    while (ms <= 10_000) : (ms += 1) {
-        if (@abs(1 - springAt(sp, @as(f64, @floatFromInt(ms)) / 1000)) >= 0.001) last = ms;
-    }
-    return @floatFromInt(last + 1);
-}
 
 /// `disclose duration=D [always] [global]`.
 fn parseDisclose(text: []const u8) Parsed {
@@ -185,91 +157,6 @@ pub fn rowEffect(r: Row, insert: bool) RowEffect {
 
 pub const Parsed = union(enum) { ok: Spec, bad: []const u8 };
 
-fn decode(s: []const u8, gpa: Allocator) Allocator.Error![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var i: usize = 0;
-    while (i < s.len) {
-        if (s[i] == '%' and i + 2 < s.len) {
-            if (std.fmt.parseInt(u8, s[i + 1 .. i + 3], 16)) |b| {
-                try out.append(gpa, b);
-                i += 3;
-                continue;
-            } else |_| {}
-        }
-        try out.append(gpa, s[i]);
-        i += 1;
-    }
-    return out.toOwnedSlice(gpa);
-}
-
-fn num(s: []const u8) error{Bad}!f64 {
-    return std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch error.Bad;
-}
-
-/// `NAME(a,b)` or `NAME(a)`: the arguments.
-fn args2(f: []const u8, name: []const u8, out: []f64) error{Bad}!bool {
-    if (!std.mem.startsWith(u8, f, name) or f.len < name.len + 2 or f[name.len] != '(' or f[f.len - 1] != ')') return false;
-    var it = std.mem.splitScalar(u8, f[name.len + 1 .. f.len - 1], ',');
-    var k: usize = 0;
-    while (it.next()) |a| : (k += 1) {
-        if (k >= out.len) return error.Bad;
-        out[k] = try num(a);
-    }
-    if (k != out.len) return error.Bad;
-    return true;
-}
-
-fn parseFrames(body: []const u8, gpa: Allocator, why: *[]const u8) (Allocator.Error || error{Bad})![]Frame {
-    var list: std.ArrayList(Frame) = .empty;
-    errdefer list.deinit(gpa);
-    var i: usize = 0;
-    while (i < body.len) {
-        const pct = std.mem.indexOfScalarPos(u8, body, i, '%') orelse return fail(why, "a frame without %");
-        const t = num(body[i..pct]) catch return fail(why, "a bad frame time");
-        if (pct + 1 >= body.len or body[pct + 1] != '{') return fail(why, "a frame without {");
-        const close = std.mem.indexOfScalarPos(u8, body, pct + 2, '}') orelse return fail(why, "a frame without }");
-        var f = Frame{ .t = std.math.clamp(t / 100, 0, 1) };
-        var decls = std.mem.splitScalar(u8, body[pct + 2 .. close], ';');
-        while (decls.next()) |d| {
-            if (d.len == 0) continue;
-            const colon = std.mem.indexOfScalar(u8, d, ':') orelse return fail(why, "a declaration without :");
-            const name = d[0..colon];
-            const value = d[colon + 1 ..];
-            if (std.mem.eql(u8, name, "opacity")) {
-                f.v[@intFromEnum(Prop.opacity)] = num(value) catch return fail(why, "a bad number");
-            } else if (std.mem.eql(u8, name, "transform")) {
-                var fns = std.mem.tokenizeScalar(u8, value, ' ');
-                while (fns.next()) |fname| {
-                    var two: [2]f64 = undefined;
-                    var one: [1]f64 = undefined;
-                    if (args2(fname, "translate", &two) catch return fail(why, "a bad translate")) {
-                        f.v[@intFromEnum(Prop.dx)] = two[0];
-                        f.v[@intFromEnum(Prop.dy)] = two[1];
-                    } else if (args2(fname, "shift", &two) catch return fail(why, "a bad shift")) {
-                        f.v[@intFromEnum(Prop.mx)] = two[0];
-                        f.v[@intFromEnum(Prop.my)] = two[1];
-                    } else if (args2(fname, "scale", &two) catch return fail(why, "a bad scale")) {
-                        f.v[@intFromEnum(Prop.sx)] = two[0];
-                        f.v[@intFromEnum(Prop.sy)] = two[1];
-                    } else if (args2(fname, "rotate", &one) catch return fail(why, "a bad rotate")) {
-                        f.v[@intFromEnum(Prop.rotate)] = one[0];
-                    } else return fail(why, "an unknown transform function (translate, shift, scale, rotate play on macOS)");
-                }
-            } else return fail(why, "an unknown property (opacity and transform play on macOS)");
-        }
-        if (list.items.len > 0 and f.t < list.items[list.items.len - 1].t) return fail(why, "frames out of order");
-        try list.append(gpa, f);
-        i = close + 1;
-    }
-    if (list.items.len == 0) return fail(why, "no frames");
-    return try list.toOwnedSlice(gpa);
-}
-
-fn fail(why: *[]const u8, msg: []const u8) error{Bad} {
-    why.* = msg;
-    return error.Bad;
-}
-
 /// Parse a spec text. `ok` owns its frames (gpa).
 pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
     var it = std.mem.tokenizeScalar(u8, text, ' ');
@@ -277,122 +164,29 @@ pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
     if (std.mem.eql(u8, kind, "row")) return parseRow(text);
     if (std.mem.eql(u8, kind, "swap")) return parseSwap(text);
     if (std.mem.eql(u8, kind, "disclose")) return parseDisclose(text);
-    if (!std.mem.eql(u8, kind, "keyframes")) return .{ .bad = "only keyframes specs play on macOS (macos.MacAnim)" };
-    var spec = Spec{ .duration_ms = 400, .delay_ms = 0, .bezier = null, .frames = &.{}, .always = false, .global = false };
-    var frames: ?[]Frame = null;
-    errdefer if (frames) |f| gpa.free(f);
-    while (it.next()) |tok| {
-        if (std.mem.eql(u8, tok, "always")) {
-            spec.always = true;
-            continue;
-        }
-        if (std.mem.eql(u8, tok, "global")) {
-            spec.global = true;
-            continue;
-        }
-        const eq = std.mem.indexOfScalar(u8, tok, '=') orelse continue;
-        const name = tok[0..eq];
-        const v = try decode(tok[eq + 1 ..], gpa);
-        defer gpa.free(v);
-        if (std.mem.eql(u8, name, "duration") or std.mem.eql(u8, name, "delay")) {
-            const ms = std.fmt.parseInt(u32, v, 10) catch return .{ .bad = "a bad duration or delay" };
-            if (name[1] == 'u') spec.duration_ms = @floatFromInt(ms) else spec.delay_ms = @floatFromInt(ms);
-        } else if (std.mem.eql(u8, name, "easing")) {
-            var sp: [3]f64 = undefined;
-            if (args2(v, "spring", &sp) catch return .{ .bad = "a bad spring (spring(mass,stiffness,damping))" }) {
-                if (!(sp[0] > 0 and sp[1] > 0 and sp[2] >= 0)) return .{ .bad = "a spring takes a positive mass and stiffness and a damping of 0 or more" };
-                spec.spring = sp;
-            } else if (std.mem.eql(u8, v, "linear")) {
-                spec.bezier = null;
-            } else {
-                var b: [4]f64 = undefined;
-                const ok = args2(v, "cubic-bezier", &b) catch false;
-                if (!ok) return .{ .bad = "an unknown easing (linear or cubic-bezier(x1,y1,x2,y2))" };
-                spec.bezier = b;
-            }
-        } else if (std.mem.eql(u8, name, "frames")) {
-            if (frames) |f| gpa.free(f);
-            frames = null;
-            var why: []const u8 = "";
-            frames = parseFrames(v, gpa, &why) catch |e| switch (e) {
-                error.Bad => return .{ .bad = why },
-                error.OutOfMemory => return error.OutOfMemory,
-            };
-        }
-    }
-    spec.frames = frames orelse return .{ .bad = "no frames=" };
-    if (spec.spring) |sp| {
-        for (spec.frames) |f| if (f.t != 0 and f.t != 1) {
-            gpa.free(spec.frames);
-            return .{ .bad = "a spring plays between two states: frames 0% and 100% only" };
-        };
-        spec.duration_ms = settle(sp);
-    }
-    frames = null;
-    return .{ .ok = spec };
-}
-
-/// The cubic Bézier timing curve through (0,0), (x1,y1), (x2,y2), (1,1) at time `x` (0 to
-/// 1): `y(s)` where `x(s) = x`, Newton's method then bisection (as WebKit's UnitBezier).
-pub fn bezier(b: [4]f64, x: f64) f64 {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    const cx = 3 * b[0];
-    const bx = 3 * (b[2] - b[0]) - cx;
-    const ax = 1 - cx - bx;
-    const cy = 3 * b[1];
-    const by = 3 * (b[3] - b[1]) - cy;
-    const ay = 1 - cy - by;
-    const X = struct {
-        fn at(a: f64, bb: f64, c: f64, s: f64) f64 {
-            return ((a * s + bb) * s + c) * s;
-        }
+    const s = switch (try core.parse(text, .macos, gpa)) {
+        .ok => |s| s,
+        .none => unreachable, // only `os` gives it, and `.macos` has no `os`
+        .bad => |why| return .{ .bad = switch (why) {
+            .unknown_kind => "only keyframes specs play on macOS (macos.MacAnim)",
+            .unknown_function => "an unknown transform function (translate, shift, scale, rotate play on macOS)",
+            .unknown_property => "an unknown property (opacity and transform play on macOS)",
+            else => why.text(),
+        } },
     };
-    var s = x;
-    var k: usize = 0;
-    while (k < 8) : (k += 1) {
-        const err = X.at(ax, bx, cx, s) - x;
-        if (@abs(err) < 1e-9) return X.at(ay, by, cy, s);
-        const d = (3 * ax * s + 2 * bx) * s + cx;
-        if (@abs(d) < 1e-9) break;
-        s -= err / d;
-    }
-    var lo: f64 = 0;
-    var hi: f64 = 1;
-    s = x;
-    k = 0;
-    while (k < 60) : (k += 1) {
-        const v = X.at(ax, bx, cx, s);
-        if (@abs(v - x) < 1e-9) break;
-        if (v < x) lo = s else hi = s;
-        s = (lo + hi) / 2;
-    }
-    return X.at(ay, by, cy, s);
+    return .{ .ok = .{
+        .duration_ms = s.duration_ms,
+        .delay_ms = s.delay_ms,
+        .bezier = if (s.timing == .bezier) s.timing.bezier else null,
+        .spring = if (s.timing == .spring) s.timing.spring else null,
+        .frames = s.frames,
+        .always = s.always,
+        .global = s.global,
+    } };
 }
 
 pub fn ease(spec: *const Spec, p: f64) f64 {
     return if (spec.bezier) |b| bezier(b, p) else p;
-}
-
-/// The value of field `prop` at position `pos` of `frames` (the own state added at 0 and
-/// 1 where they have none; past an end, the end segment extrapolated).
-pub fn sample(frames: []const Frame, prop: usize, pos: f64) f64 {
-    const Pt = struct { t: f64, v: f64 };
-    const lead: usize = @intFromBool(frames[0].t > 0);
-    const n = frames.len + lead + @intFromBool(frames[frames.len - 1].t < 1);
-    const at = struct {
-        fn f(fr: []const Frame, ld: usize, k: usize, p: usize) Pt {
-            if (k < ld) return .{ .t = 0, .v = OWN[p] };
-            if (k - ld < fr.len) return .{ .t = fr[k - ld].t, .v = fr[k - ld].v[p] orelse OWN[p] };
-            return .{ .t = 1, .v = OWN[p] };
-        }
-    }.f;
-    var k: usize = 0;
-    while (k + 2 < n and at(frames, lead, k + 1, prop).t <= pos) k += 1;
-    const a = at(frames, lead, k, prop);
-    const b = at(frames, lead, k + 1, prop);
-    if (b.t <= a.t) return if (pos < a.t) a.v else b.v;
-    return a.v + (b.v - a.v) * (pos - a.t) / (b.t - a.t);
 }
 
 pub const Side = enum { in, out };

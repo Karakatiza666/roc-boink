@@ -269,6 +269,9 @@ Grammar: `AnimSpec` as it is. The wire version stays 1; refresh the lock in plac
 | Duration, delay | u32 ms | the spec does not play |
 | Exit time | 10 s | cut |
 | Frames in a spec | 64 | does not play |
+| A number in a spec | finite, at most 1e9 in size; mass and stiffness at least 1e-9 | does not play |
+| The x values of a Bezier | 0 to 1, as in CSS | does not play |
+| A spec text | 64 KB | does not play |
 | Plays that one batch starts | 256 | the rest go to their end at once |
 
 | Unknown | Core does | Reason |
