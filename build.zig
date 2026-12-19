@@ -41,7 +41,7 @@
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
 //!   zig build android-apk  counter_tpl linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
-//!   zig build android-device -Dandroid-serial=S  the A9 checklist on a device or emulator (scripts/android-device.sh; not in CI)
+//!   zig build android-device -Dandroid-serial=S  the A9 checklist on a device or emulator, one group with ANDROID_DEVICE_GROUP (scripts/android-device.sh; not in CI)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dprebuilt-apps (the e2e-web-N parts and spec-web-apps skip the apps build: ci.sh's step apps ran),
 //! -Dprebuilt-spec-web (spec-web and the spec-web-mutants parts skip spec-web-build: ci.sh's step ran),
@@ -777,6 +777,11 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     };
     // `-Dmacos-only=NAME`: that app alone (scripts/macos-misplaced-mutant.sh).
     const only = b.option([]const u8, "macos-only", "zig build macos-linux-test: run only this app of tests/macos") orelse "";
+    // AD5: every item of tests/android/device.py is in exactly one group (no device needed).
+    const groups = b.addSystemCommand(&.{ "python3", "-I", "tests/android/device.py", "--check-groups" });
+    groups.addFileInput(b.path("tests/android/device.py"));
+    groups.has_side_effects = true;
+    step.dependOn(&groups.step);
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
@@ -930,11 +935,11 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
 // The A9 checklist on a device (experiments/skip-cross-compile PLAN.md A9). Not in the default
 // build or CI: it needs a device.
 //   zig build android-device -Dandroid-serial=S [-Dandroid-device-mode=emulator|phone]
-//       scripts/android-device.sh test: counter, rows, fade, tasks (examples/android), lazy and crash
+//       scripts/android-device.sh test: counter, rows, fade, tasks (examples/android), lazy, crash, persist and net; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
 //       (tests/android/{lazy,crash}_tpl) linked for the mode's ABI, one debug APK each, then
 //       tests/android/device.py: PASS or FAIL per item
 fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
-    const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, the lazy list, ART signals, fatal) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
+    const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, the lazy list, ART signals, fatal, persist, net) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
     const serial = b.option([]const u8, "android-serial", "zig build android-device: the adb serial of the device");
     const Mode = enum { emulator, phone };
     const mode = b.option(Mode, "android-device-mode", "zig build android-device: emulator (x86_64) or phone (arm64-v8a, the default)") orelse .phone;

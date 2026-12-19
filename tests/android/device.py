@@ -1,12 +1,25 @@
 #!/usr/bin/env python3
 """The A9 checklist on one device (experiments/skip-cross-compile PLAN.md A9).
 
-  device.py MODE SERIAL APK_DIR [ITEM...]
+  device.py MODE SERIAL APK_DIR [--group GROUP | ITEM...]
+  device.py --check-groups
+  device.py --list-groups
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-tasks.apk, lazy.apk and crash.apk (scripts/android-device.sh). ITEM: one of ITEMS (default: all).
+tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
+ITEMS (default: all). The whole list takes more than 600 s on a phone, so a run that has a time
+limit uses one group at a time: `--group GROUP` (or ANDROID_DEVICE_GROUP=GROUP in
+scripts/android-device.sh) runs the items of GROUPS[GROUP], and each group fits in 600 s.
+Every item is in exactly one group, with the item it needs (NEEDS); `--check-groups` checks
+that and needs no device (android-linux-test runs it), `--list-groups` prints the groups.
 Each check prints PASS or FAIL; the exit code is 1 when one failed. The app is uninstalled at
 the end, the rotation settings are restored, and /data/local/tmp/boink-ui.xml is deleted.
+
+The net items need `adb reverse tcp:8765`: a run starts tests/dvui/net/servers.py
+on this machine with tests/android/net_routes.json, one server for each net item, forwards
+tcp:8765 to it, and stops the server by its PID. `adb reverse --remove tcp:8765` is the last
+step of a run, also after a failure. A run stops with an error when tcp:8765 is forwarded
+already.
 
 Input goes through `adb shell input` (taps, key events, text), node bounds come from
 `uiautomator dump`, the mirror state from the app's probe (Probe.kt: `am start --es boink.probe`,
@@ -18,7 +31,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
 import xml.etree.ElementTree as ET
 
 ADB = os.environ.get("ADB", "/opt/android-sdk/platform-tools/adb")
@@ -37,9 +52,37 @@ ITEMS = [
     ("tasks", "tasks"), ("art-signals", "tasks"),
     ("lazy-range", "lazy"), ("lazy-scroll", "lazy"), ("lazy-pin", "lazy"),
     ("fatal", "crash"),
+    ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
+    ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
+# Each group fits in 600 s (the time limit of a run). Every item is in exactly one group.
+GROUPS = {
+    "counter": ["load", "abi", "counter", "rotation", "back", "teardown"],
+    "rows": ["ime", "focus-scroll", "delete", "filter", "rotation-field", "gboard"],
+    "tasks-lazy": ["anims", "tasks", "art-signals", "lazy-range", "lazy-scroll", "lazy-pin", "fatal"],
+    "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
+    "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
+}
+NET_PORT = 8765
 # An item that goes on from the state another item left: that one runs first.
-NEEDS = {"focus-scroll": "ime", "delete": "focus-scroll", "filter": "delete", "art-signals": "tasks"}
+NEEDS = {"focus-scroll": "ime", "delete": "focus-scroll", "filter": "delete", "art-signals": "tasks",
+         "persist-kill": "persist-relaunch", "persist-remove": "persist-kill"}
+
+
+def check_groups():
+    """Every item is in exactly one group, a group has no unknown item, and an item is in the group of the item it needs."""
+    names = [i for i, _ in ITEMS]
+    bad = []
+    for g, items in GROUPS.items():
+        bad += [f"group {g}: no item {i}" for i in items if i not in names]
+    for i in names:
+        in_groups = [g for g, items in GROUPS.items() if i in items]
+        if len(in_groups) != 1:
+            bad.append(f"item {i} is in {len(in_groups)} groups ({' '.join(in_groups) or 'none'}), not 1")
+    for i, n in NEEDS.items():
+        if [g for g, items in GROUPS.items() if i in items] != [g for g, items in GROUPS.items() if n in items]:
+            bad.append(f"item {i} is not in the group of the item it needs, {n}")
+    return bad
 
 
 # The rows that `focus-scroll` adds after three: more than a screen and the overscan, so a part of the list is not mounted.
@@ -72,6 +115,17 @@ def texts(tree):
     return out
 
 
+def labels(tree):
+    """The text of each `text` element of a state tree, in order (its text children joined)."""
+    out = []
+    _, _, kind, name, _, kids = tree
+    if kind == 0 and name == "text":
+        out.append("".join(k[3] for k in kids if k[2] in (1, 2)))
+    for k in kids:
+        out += labels(k)
+    return out
+
+
 def attrs(tree, tag):
     """The attributes of each element `tag` of a state tree, in order."""
     out = []
@@ -92,6 +146,12 @@ class Device:
         r = subprocess.run([ADB, "-s", self.serial, *args], capture_output=True, text=True, timeout=timeout)
         if check and r.returncode != 0:
             raise Fail(f"adb {' '.join(args)}: exit {r.returncode}: {r.stderr.strip() or r.stdout.strip()}")
+        return r.stdout
+
+    def adb_bytes(self, *args, timeout=60):
+        r = subprocess.run([ADB, "-s", self.serial, *args], capture_output=True, timeout=timeout)
+        if r.returncode != 0:
+            raise Fail(f"adb {' '.join(args)}: exit {r.returncode}: {r.stderr.decode(errors='replace').strip()}")
         return r.stdout
 
     def sh(self, cmd, check=True, timeout=60):
@@ -211,12 +271,71 @@ class Device:
             raise Fail("a crash in the log: " + " | ".join(bad[:4]))
 
 
+class Server:
+    """tests/dvui/net/servers.py on this machine (its own process, stopped by its PID) and `adb reverse` to it."""
+
+    def __init__(self, d):
+        self.d = d
+        self.proc = None
+        self.port = 0
+        self.reversed = False
+
+    def start(self):
+        self.stop()
+        if f"tcp:{NET_PORT}" in self.d.adb("reverse", "--list") and not self.reversed:
+            raise Fail(f"tcp:{NET_PORT} is forwarded already: not touched")
+        tmp = os.path.join(ROOT, ".tmp", "android-device")
+        os.makedirs(tmp, exist_ok=True)
+        portfile = os.path.join(tmp, f"net-{os.getpid()}.port")
+        if os.path.exists(portfile):
+            os.remove(portfile)
+        # servers.py ends itself after 300 s, whatever happens here.
+        self.proc = subprocess.Popen(
+            ["python3", "-I", os.path.join(ROOT, "tests/dvui/net/servers.py"), "http", portfile, "--routes", os.path.join(ROOT, "tests/android/net_routes.json")],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.time() + 15
+        while time.time() < end:
+            if os.path.exists(portfile) and open(portfile).read().strip():
+                break
+            if self.proc.poll() is not None:
+                raise Fail("servers.py ended at the start")
+            time.sleep(0.05)
+        else:
+            raise Fail("servers.py gave no port in 15 s")
+        self.port = int(open(portfile).read().strip())
+        os.remove(portfile)
+        self.d.adb("reverse", f"tcp:{NET_PORT}", f"tcp:{self.port}")
+        self.reversed = True
+
+    def stats(self):
+        """The count of clients that went away (`/stats`: aborted=N)."""
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/stats", timeout=5) as r:
+            return int(r.read().decode().split("aborted=")[1].strip())
+
+    def stop(self):
+        if self.proc is not None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(5)
+            self.proc = None
+
+    def close(self):
+        self.stop()
+        if self.reversed:
+            self.d.adb("reverse", "--remove", f"tcp:{NET_PORT}", check=False)
+            self.reversed = False
+
+
 class Run:
     def __init__(self, mode, serial, apks, items):
         self.mode, self.abi = mode, ABI[mode]
         self.d = Device(serial)
         self.apks = apks
         self.items = items
+        self.server = Server(self.d)
         self.results = []
         self.rotation = None
         # The titles that `delete` leaves, for `filter`.
@@ -954,6 +1073,242 @@ class Run:
         self.d.wait_texts(lambda t: t[0] == "0", "relaunch after the crash")
         return "F Boink line, SIGABRT dump with abort message, tombstone, relaunch at 0"
 
+    # ------------------------------------------------------------ persist.apk
+
+    def label_is(self, want, what=None, timeout=8):
+        """Wait until a `text` element of the state reads `want`."""
+        end = time.time() + timeout
+        got = []
+        while True:
+            got = labels(self.d.state()["tree"])
+            if want in got:
+                return got
+            if time.time() > end:
+                raise Fail(f"{what or want!r}: the texts are {got}")
+            time.sleep(0.3)
+
+    def stored_files(self):
+        return self.d.sh(f"run-as {PKG} ls files/boink", check=False).split()
+
+    def stop_app(self):
+        self.d.sh(f"am force-stop {PKG}")
+        time.sleep(0.5)
+        if self.d.pid():
+            raise Fail("force-stop left the process")
+
+    def t_persist_relaunch(self):
+        """Three +, Home (the host flushes at onStop), force-stop, a cold launch: the count is back, and storage.bin is in files/boink."""
+        self.d.sh(f"pm clear {PKG}")
+        self.d.launch(cold=True)
+        self.label_is("count 0", "a clean start")
+        root = self.d.ui()
+        for _ in range(3):
+            self.d.tap("+", root=root)
+        self.label_is("count 3")
+        self.d.key("KEYCODE_HOME")
+        time.sleep(1)
+        self.stop_app()
+        self.d.launch(cold=True)
+        self.label_is("count 3", "the count after a kill")
+        files = self.stored_files()
+        if "storage.bin" not in files:
+            raise Fail(f"files/boink has {files}, not storage.bin")
+        return "count 3 back after Home and force-stop; storage.bin in files/boink"
+
+    def t_persist_kill(self):
+        """One more + and no Home: the write job of the host ran within 1 s, so a force-stop keeps it."""
+        self.d.launch(cold=True)
+        self.label_is("count 3")
+        self.d.tap("+")
+        self.label_is("count 4")
+        time.sleep(1)
+        self.stop_app()
+        self.d.launch(cold=True)
+        self.label_is("count 4", "the count after a kill with no Home")
+        return "count 4 back after a force-stop 1 s after the tap"
+
+    def t_persist_remove(self):
+        """clear removes the key: after Home and a force-stop the count starts at 0 again, and storage.bin has no key `count`."""
+        self.d.launch(cold=True)
+        self.label_is("count 4")
+        self.d.tap("clear")
+        self.d.key("KEYCODE_HOME")
+        time.sleep(1)
+        self.stop_app()
+        data = self.d.adb_bytes("exec-out", f"run-as {PKG} cat files/boink/storage.bin")
+        if b"count" in data:
+            raise Fail(f"storage.bin still has the key count ({len(data)} bytes)")
+        self.d.launch(cold=True)
+        self.label_is("count 0", "the count after a clear")
+        return f"count 0 after clear, Home, force-stop; storage.bin is {len(data)} bytes with no key count"
+
+    def t_session_gone(self):
+        """The session value is process memory: gone after a force-stop; the local value stays."""
+        self.d.launch(cold=True)
+        self.label_is("count 0")
+        root = self.d.ui()
+        self.d.tap("+", root=root)
+        self.d.tap("Session", root=root)
+        self.d.tap("Set", root=root)
+        self.label_is("session set")
+        self.label_is("count 1")
+        self.d.key("KEYCODE_HOME")
+        time.sleep(1)
+        self.stop_app()
+        self.d.launch(cold=True)
+        got = self.label_is("count 1", "the local count after a kill")
+        if "session -" not in got or "clicked" not in got:
+            raise Fail(f"after the kill the texts are {got}: want session - and clicked")
+        return "session back to its default, count 1 and the saved text kept"
+
+    def t_lock(self):
+        """io.exclusive! answers on bionic (the HOME fallback of the macOS lock directory would fail here)."""
+        self.d.launch(cold=True)
+        self.label_is("bumped 0")
+        self.d.tap("bump")
+        got = self.label_is("bumped 1", "bump")
+        if "lock " not in got:
+            raise Fail(f"the lock text is not empty: {got}")
+        return "bumped 1, no lock error"
+
+    # ------------------------------------------------------------ net.apk
+
+    def net_up(self):
+        self.server.start()
+
+    def net_down(self):
+        self.server.close()
+
+    def t_query_load(self):
+        """A cold start loads a: "Loading a", then "Got alpha" within 4 s (the server holds the answer 1.5 s)."""
+        self.d.launch(cold=True)
+        t0 = time.time()
+        seen = []
+        end = t0 + 4
+        while time.time() < end:
+            line = [l for l in labels(self.d.state()["tree"]) if l.split(" ")[0] in ("Idle", "Loading", "Got", "Failed")]
+            if line and (not seen or seen[-1] != line[0]):
+                seen.append(line[0])
+            if line and line[0] == "Got alpha":
+                break
+            time.sleep(0.1)
+        if "Got alpha" not in seen:
+            raise Fail(f"no Got alpha in 4 s: {seen}")
+        if "Loading a" not in seen:
+            raise Fail(f"Got alpha with no Loading a before it: {seen}")
+        return f"{' then '.join(seen)} after {time.time() - t0:.1f} s"
+
+    def t_query_cache(self):
+        """Key b loads beta; back to key a is the cached alpha at once: no Loading a, no refetch."""
+        self.d.launch(cold=True)
+        self.label_is("Got alpha", timeout=5)
+        root = self.d.ui()
+        self.d.tap("Key b", root=root, settle=0)
+        self.label_is("Got beta", timeout=5)
+        t0 = time.time()
+        self.d.tap("Key a", root=root, settle=0)
+        t1 = time.time()
+        got = labels(self.d.state()["tree"])
+        t2 = time.time()
+        if "Got alpha" not in got:
+            raise Fail(f"{t2 - t1:.2f} s after the tap the texts are {got}, not Got alpha")
+        time.sleep(0.5)
+        got = labels(self.d.state()["tree"])
+        if "Got alpha" not in got:
+            raise Fail(f"0.5 s later the texts are {got}")
+        return f"Got alpha {t2 - t1:.2f} s after the tap (the probe is that long); nothing loaded again"
+
+    def t_http_cancel(self):
+        """slow starts /slow?ms=5000, stop ends it: the server sees the client go (aborted +1) and the app goes on."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.label_is("Got alpha", timeout=5)
+        base = self.server.stats()
+        root = self.d.ui()
+        self.d.tap("slow", root=root, settle=0.3)
+        self.label_is("Waiting", timeout=3)
+        self.d.tap("stop", root=root, settle=0)
+        t0 = time.time()
+        end = t0 + 2
+        while self.server.stats() != base + 1:
+            if time.time() > end:
+                raise Fail(f"the server's aborted count is {self.server.stats()}, not {base + 1}, 2 s after stop")
+            time.sleep(0.05)
+        took = time.time() - t0
+        time.sleep(6)
+        if self.server.stats() != base + 1:
+            raise Fail(f"the aborted count is {self.server.stats()} after 6 s, not {base + 1}")
+        got = labels(self.d.state()["tree"])
+        if any(l.startswith("Slow") for l in got) or "Waiting" in got:
+            raise Fail(f"the slow part is still there: {got}")
+        log = self.d.logcat()
+        bad = [l for l in log.splitlines() if re.search(r"StrictMode|NetworkOnMainThread|policy=", l)]
+        if bad:
+            raise Fail("StrictMode or NetworkOnMainThread in logcat: " + " | ".join(bad[:3]))
+        self.d.no_crash(pid)
+        return f"aborted +1 in {took:.2f} s after stop, no late answer, no StrictMode line"
+
+    def t_http_timeout(self):
+        """timeout (500 ms) ends with Timeout, and the engine cancels the request: the server sees the client go."""
+        self.d.launch(cold=True)
+        self.label_is("Got alpha", timeout=5)
+        base = self.server.stats()
+        self.d.tap("timeout", settle=0)
+        t0 = time.time()
+        self.label_is("out failed Timeout", timeout=4)
+        shown = time.time() - t0
+        end = time.time() + 2
+        while self.server.stats() != base + 1:
+            if time.time() > end:
+                raise Fail(f"the aborted count is {self.server.stats()}, not {base + 1}")
+            time.sleep(0.05)
+        return f"Timeout shown {shown:.1f} s after the tap, aborted +1"
+
+    def t_cookies(self):
+        """anon sends none; login stores the cookie; whoami sends it; anon still sends none; a new process has an empty jar."""
+        self.d.launch(cold=True)
+        self.label_is("Got alpha", timeout=5)
+        root = self.d.ui()
+        self.d.tap("anon", root=root)
+        self.label_is("out cookie: ", "anon")
+        self.d.tap("login", root=root)
+        self.label_is("out login ")
+        self.d.tap("whoami", root=root)
+        self.label_is("out cookie: sid=abc", "whoami")
+        self.d.tap("anon", root=root)
+        self.label_is("out cookie: ", "anon after login")
+        self.stop_app()
+        self.d.launch(cold=True)
+        self.label_is("Got alpha", timeout=5)
+        self.d.tap("whoami")
+        self.label_is("out cookie: ", "whoami in a new process")
+        return "cookie: ; cookie: sid=abc; cookie: ; a new process: cookie: "
+
+    def t_redirect(self):
+        """hops follows three redirects and shows the body and the final URL."""
+        self.d.launch(cold=True)
+        self.label_is("Got alpha", timeout=5)
+        self.d.tap("hops")
+        end = time.time() + 6
+        while True:
+            got = [l for l in labels(self.d.state()["tree"]) if l.startswith("out hops done")]
+            if got:
+                break
+            if time.time() > end:
+                raise Fail("no hops done")
+            time.sleep(0.3)
+        if not got[0].endswith("/hops?n=0"):
+            raise Fail(f"the final URL is not .../hops?n=0: {got[0]!r}")
+        return got[0]
+
+    def t_patch(self):
+        """PATCH: the server saw that method."""
+        self.d.launch(cold=True)
+        self.label_is("Got alpha", timeout=5)
+        self.d.tap("patch")
+        self.label_is("out PATCH", "patch", timeout=6)
+        return "the server saw PATCH"
+
     # ------------------------------------------------------------ run
 
     def run(self):
@@ -965,16 +1320,25 @@ class Run:
             for item, app in ITEMS:
                 if want and item not in want:
                     continue
+                net = app == "net"
+                t0 = time.time()
                 try:
                     if installed != app:
                         self.install(app)
                         installed = app
+                    if net:
+                        self.net_up()
                     note = getattr(self, "t_" + item.replace("-", "_"))()
                     self.results.append((item, "PASS", note))
-                except (Fail, subprocess.TimeoutExpired) as e:
+                except (Fail, subprocess.TimeoutExpired, OSError) as e:
                     self.results.append((item, "FAIL", str(e)))
+                finally:
+                    if net:
+                        self.server.close()
+                self.results[-1] = self.results[-1][:2] + (f"{self.results[-1][2]}; {time.time() - t0:.0f} s",)
                 print(f"[android-device] {self.mode} {item}: {self.results[-1][1]} ({self.results[-1][2]})", flush=True)
         finally:
+            self.server.close()
             try:
                 self.restore_rotation()
             except Fail as e:
@@ -987,10 +1351,26 @@ class Run:
 
 
 def main():
+    bad = check_groups()
+    if bad:
+        print("device.py: the groups are wrong:\n  " + "\n  ".join(bad), file=sys.stderr)
+        return 1
+    if sys.argv[1:] == ["--check-groups"]:
+        print(f"device.py: {len(ITEMS)} items in {len(GROUPS)} groups, each item in one group")
+        return 0
+    if sys.argv[1:] == ["--list-groups"]:
+        for g, items in GROUPS.items():
+            print(g, " ".join(items))
+        return 0
     if len(sys.argv) < 4 or sys.argv[1] not in ABI:
         print(__doc__, file=sys.stderr)
         return 2
     items = sys.argv[4:]
+    if items[:1] == ["--group"]:
+        if len(items) != 2 or items[1] not in GROUPS:
+            print(f"device.py: --group takes one of {' '.join(GROUPS)}", file=sys.stderr)
+            return 2
+        items = GROUPS[items[1]]
     names = [i for i, _ in ITEMS]
     for i in items:
         if i not in names:

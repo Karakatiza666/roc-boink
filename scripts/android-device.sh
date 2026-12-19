@@ -3,11 +3,14 @@
 #   scripts/android-device.sh test MODE SERIAL ENGINE_A JNI_A NAME=APP_A...
 #       MODE emulator (x86_64) or phone (arm64-v8a). For each app: the link of platforms/android/apk.sh
 #       and one debug APK (OUT/<name>.apk); then tests/android/device.py runs the checklist on SERIAL.
-#   scripts/android-device.sh run MODE SERIAL [ITEM...]
+#   scripts/android-device.sh run MODE SERIAL [--group G | ITEM...]
 #       only the checklist, on the APKs of the last test run.
 # ANDROID_DEVICE_RELEASE=1: the APKs are release builds (R8, no Probe, debug key) and the run is the smoke
 # check tests/android/release_smoke.py (install, start, no JNI or class error in logcat) instead of device.py.
-# ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. Not in CI: it needs a device.
+# ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. ANDROID_DEVICE_GROUP (counter, rows,
+# tasks-lazy, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
+# fits in 600 s, the whole list does not. The net items start servers.py on this machine and use
+# `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
 # Files: .tmp/android-device/<mode>.
 set -eu
 cd "$(dirname "$0")/.."
@@ -22,8 +25,10 @@ check() { # MODE SERIAL ITEM...
 	mode=$1 serial=$2
 	shift 2
 	[ "$("$ADB" -s "$serial" get-state 2>/dev/null)" = device ] || { echo "android-device: no device $serial (adb devices)" >&2; exit 1; }
+	grp=
+	[ -z "${ANDROID_DEVICE_GROUP:-}" ] || grp="--group $ANDROID_DEVICE_GROUP"
 	# shellcheck disable=SC2086
-	python3 -I tests/android/device.py "$mode" "$serial" "$ROOT/.tmp/android-device/$mode" "$@" ${ANDROID_DEVICE_ONLY:-}
+	python3 -I tests/android/device.py "$mode" "$serial" "$ROOT/.tmp/android-device/$mode" $grp "$@" ${ANDROID_DEVICE_ONLY:-}
 }
 
 case ${1:-} in
@@ -56,7 +61,7 @@ test)
 	check "$mode" "$serial"
 	;;
 run)
-	[ $# -ge 3 ] || { echo "usage: $0 run MODE SERIAL [ITEM...]" >&2; exit 2; }
+	[ $# -ge 3 ] || { echo "usage: $0 run MODE SERIAL [--group G | ITEM...]" >&2; exit 2; }
 	abi "$2" > /dev/null
 	shift
 	check "$@"
