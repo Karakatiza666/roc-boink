@@ -881,7 +881,8 @@ fn addAndroidArchive(b: *std.Build, roc: []const u8) void {
 // parser, the Bezier, the spring and the sampling, in Zig.
 //   zig build anim-test  the vectors of tests/mobile/anim/vectors.json (vectors.py --check: the
 //                        file is its output), limits, random texts, no memory; then the code
-//                        compiled for iOS, its simulator and both Android ABIs into zig-out/anim/
+//                        the C entry (boink_anim.h) compiled for iOS, its simulator and both
+//                        Android ABIs into zig-out/anim/<target>/libboink_anim.a
 fn addAnim(b: *std.Build) void {
     const step = b.step("anim-test", "The animation specs of the mobile hosts (hostlib/anim): the vectors of tests/mobile/anim, limits, random texts, no memory; compiled for iOS, its simulator, arm64 and x86_64 Android");
     const check = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/anim/vectors.py", "--check" });
@@ -889,12 +890,13 @@ fn addAnim(b: *std.Build) void {
     step.dependOn(&check.step);
     const mod = b.createModule(.{ .root_source_file = b.path("hostlib/anim/anim_test.zig"), .target = b.graph.host, .optimize = .debug });
     mod.addAnonymousImport("vectors", .{ .root_source_file = b.path("tests/mobile/anim/vectors.json") });
+    mod.addAnonymousImport("header", .{ .root_source_file = b.path("hostlib/anim/boink_anim.h") });
     const run = b.addRunArtifact(b.addTest(.{ .name = "anim", .root_module = mod }));
     run.has_side_effects = true;
     step.dependOn(&run.step);
     for ([_][2][]const u8{ .{ "ios-arm64", "aarch64-ios" }, .{ "ios-simulator-arm64", "aarch64-ios-simulator" }, .{ "android-arm64-v8a", "aarch64-linux-android.28" }, .{ "android-x86_64", "x86_64-linux-android.28" } }) |x| {
         const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_anim", .root_module = b.createModule(.{
-            .root_source_file = b.path("hostlib/anim/cross.zig"),
+            .root_source_file = b.path("hostlib/anim/c.zig"),
             .target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x[1] }) catch unreachable),
             .optimize = .ReleaseSafe,
             .pic = true,
@@ -902,6 +904,7 @@ fn addAnim(b: *std.Build) void {
         }) });
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("anim/{s}/libboink_anim.a", .{x[0]})).step);
     }
+    step.dependOn(&b.addInstallFile(b.path("hostlib/anim/boink_anim.h"), "anim/include/boink_anim.h").step);
 }
 
 //   zig build android-engine       zig-out/android/<abi>/lib/libboink_engine.a (arm64-v8a, x86_64)

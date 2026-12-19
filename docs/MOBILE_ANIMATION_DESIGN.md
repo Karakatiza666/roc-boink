@@ -1,6 +1,6 @@
 # The mobile animation engine: design
 
-Status: design for 0.0.6, revised 2026-12-19, against 13ba617d (tag 0.0.5). Only the parser and the curves are built (branch `006-an2`, commit c1557709, not merged). The general model for all platforms is `docs/ANIMATION_DESIGN.md` 11. Read first: `docs/ANIMATION_DESIGN.md` 4 and 11, `docs/ANIMATION_ENGINES.md` 2.
+Status: design for 0.0.6, revised 2026-12-19, against 13ba617d (tag 0.0.5). The parser, the curves and the C entry (`boink_anim_parse`, `boink_anim_reason`) are built (rows AN2 and AN3). The general model for all platforms is `docs/ANIMATION_DESIGN.md` 11. Read first: `docs/ANIMATION_DESIGN.md` 4 and 11, `docs/ANIMATION_ENGINES.md` 2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design, or in row AN2. [docs] read in the linked vendor page on 2026-12-19. [inferred] reasoning, not checked.
 
@@ -180,15 +180,15 @@ Each part is a plain Compose animation, so timing, easing, the spring solver and
 
 | Piece | State | Verdict | User |
 |---|---|---|---|
-| `spec.zig` `parse`, limits, reasons, the words `os`, `stagger`, `state` | commit c1557709 | Keep. Change in AN3: the word `state` becomes `pose`; add `repeat` and `alternate` | Android host and iOS host through `boink_anim_parse`; `anim_eval.zig` (macOS test host) directly |
+| `spec.zig` `parse`, limits, reasons, the words `os`, `stagger`, `pose`, `repeat`, `alternate` | AN3 | Done in AN3: the word `state` is `pose`; `repeat` and `alternate` are read; the limits of 7.2 are built | Android host and iOS host through `boink_anim_parse`; `anim_eval.zig` (macOS test host) directly |
 | `spec.zig` `sample`, `sampleAll` | c1557709 | Keep | Oracle; `anim_eval.zig`. The hosts have their own `sample` (15 lines), checked with the same vectors: a JNI call for each frame is not wanted |
 | `spec.zig` `valuesAt`, `ease` | c1557709 | Keep | Oracle; `anim_eval.zig`. Not in the mobile `.so` |
 | `curve.zig` `bezier`, `springAt`, `settle` | c1557709 | Keep | Oracle; `anim_eval.zig`. `settle` also gives the parse result its spring time (guard timer) |
 | `anim_test.zig`, `tests/mobile/anim/vectors.{py,json}`, step `anim-test` | c1557709 | Keep. AN3 adds track cases to `vectors.py` (values from Python, not from the Zig code) | Zig, Kotlin and Swift tests |
-| `cross.zig` (compile proof for iOS and Android) | c1557709 | Keep until AN3 builds the real library, then drop | AN3 |
+| `c.zig`, `boink_anim.h` (the C entry; the library for both Android ABIs, `aarch64-ios` and `aarch64-ios-simulator`) | AN3 | Done; `cross.zig` is dropped | Android host, iOS host |
 | `play.zig`, `root.zig`, `boink_anim.h`, `play_test.zig`, 2 functions in `curve.zig` | WIP commit 28e9d177 | Drop the commit | Nothing |
 
-Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in a stripped arm64 `.so` [measured, AN2]. The hosts link only `parse` and `settle`. AN3 records the real size and AN5 sets the APK limits. A library root for iOS needs `pub const panic = std.debug.no_panic` [measured, AN2: the pinned Zig does not compile its panic handler for iOS in safe mode].
+Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in a stripped arm64 `.so` [measured, AN2]. The hosts link only `parse` and `settle`. AN3 recorded the real size: a stripped arm64 Android `.so` that links the library for `parse` gains 53.3 KB (ReleaseSafe) or 43.4 KB (ReleaseSmall); AN5 sets the APK limits. A library root for iOS needs `pub const panic = std.debug.no_panic` [measured, AN2: the pinned Zig does not compile its panic handler for iOS in safe mode].
 
 ### 4.3 What plays each kind
 
@@ -403,12 +403,13 @@ Grammar: `AnimSpec` as it is. The wire version stays 1. The lock is refreshed in
 | Text | 64 KiB | does not play |
 | Frames in a spec | 64 | does not play |
 | Duration, delay, stagger | 600 000 ms each | does not play |
+| `repeat=N` | 1 to 1 000 000, or `forever` | does not play |
 | A number | finite, size at most 1e9 | does not play |
 | Bezier x1, x2 | 0 to 1 | does not play (Compose throws for a curve that it cannot solve [docs]) |
 | Spring | mass and stiffness at least 1e-9, damping 0 or more; settle time cut at 10 s | does not play |
 | Plays that one batch starts | 256 | 6.1 |
 
-The limits of numbers, text and Bezier are built [AN2]. macOS keeps no limits.
+All limits above except the 256 plays are built [AN2, AN3]. macOS keeps no limits.
 
 | Input | Parser | Host |
 |---|---|---|
@@ -416,7 +417,8 @@ The limits of numbers, text and Bezier are built [AN2]. macOS keeps no limits.
 | Unknown kind, easing, property or transform function | no play; a reason code | one log line for each text; a LEAVE is given back |
 | `os` with no part for this OS | no play, no log | the author's choice |
 | `repeat`, `alternate` on `in:`, `out:`, `animate:`, `pose` | parsed | ignored, one log line |
-| Text that is not UTF-8, a `%` with no hex digits, a frame with no `}` | no play | as "unknown" |
+| Text that is not UTF-8 (also after the `%XX` are undone), a `%` with no two hex digits, a frame with no `}` | no play; reasons "text that is not UTF-8", "a % without two hex digits" | as "unknown" |
+| `repeat` that is 0, over the limit or not a number; `alternate` that is not 0 or 1 | no play; reason "a bad repeat" | as "unknown" |
 
 A wrong spec never halts the session. A wrong color or length still gives `WireError`, as today. No change: `boink_engine.h`, the record layout, the op codes, the L1 engine. An app with no animation has the same bytes.
 
@@ -425,11 +427,15 @@ A wrong spec never halts the session. A wrong color or length still gives `WireE
 `hostlib/anim/boink_anim.h`. Pure, no state, no heap, any thread.
 
 `int32_t boink_anim_parse(const uint8_t *text, size_t len, uint32_t os, float *out, uint32_t cap);`
+`const char *boink_anim_reason(int32_t code);`
 
 | Result | Meaning |
 |---|---|
 | above 0 | the count of floats in `out` |
-| 0 or below | does not play; `boink_anim_reason(code)` gives a fixed ASCII text for the log |
+| 0 | the spec has no part for this OS: the author's choice, no log |
+| below 0 | does not play; the result is -(1 + the reason number); `boink_anim_reason(result)` gives a fixed ASCII text for the log (a code that is not in the list: "an unknown reason"; 0: "") |
+
+`os` is 0 (Android) or 1 (iOS); another value gives the reason "an unknown OS". `out` is not written when the result is not above 0. A `cap` that is too small gives the reason "the output list is too small", and nothing is written. The header `boink_anim.h` lists every index and every reason code; a test checks that the list is the one of the code.
 
 | Index in `out` | Value |
 |---|---|
@@ -437,10 +443,10 @@ A wrong spec never halts the session. A wrong color or length still gives `WireE
 | 1, 2, 3 | duration (a spring: its settle time), delay, stagger, in ms |
 | 4 | repeat count; 0 is forever; 1 when there is no `repeat` |
 | 5 to 8 | x1, y1, x2, y2 (linear is 0, 0, 1, 1), or mass, stiffness, damping, 0 |
-| 9 | frame count n, 2 to 64. The frames at 0 and 1 are always there |
+| 9 | frame count n, 2 to 66. The frames at 0 and 1 are always there |
 | 10 and up | n times 9: t, opacity, dx, dy, mx, my, sx, sy, rotate; a missing field is the own state |
 
-Android calls it from `jni.zig` and gets a `FloatArray` or null. Swift imports the header. `cap` of 586 holds every spec.
+Android calls it from `jni.zig` and gets a `FloatArray` or null. Swift imports the header. `cap` of 604 (10 + 9 * 66) holds every spec. The first draft said 64 frames and `cap` 586: a text with 64 frames, none at 0 and none at 1, gets two own-state frames, so n is at most 66 [AN3 correction]. The parse needs 160 KiB of the caller's stack for a 64 KiB text (two decoded copies and the frames; tested with the largest shapes).
 
 ## 8. Host contract
 
@@ -533,7 +539,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | Row | Content | Files | Gate | After | Agent |
 |---|---|---|---|---|---|
 | AN2 (done, not merged) | Parser, curves, vectors; `anim_eval.zig` on the shared code. Merge commit c1557709 of `006-an2`; drop 28e9d177 | `hostlib/anim/{spec,curve,anim_test,cross}.zig`, `platforms/macos/engine/anim_eval.zig`, `tests/mobile/anim/vectors.{py,json}`, `build.zig` | passed: `anim-test`, `macos-engine-test`, the macOS and Android steps on Linux. Open: the Mac run | - | manager |
-| AN3 | `boink_anim_parse` and `boink_anim_reason` (7.3); `state` becomes `pose`; `repeat`, `alternate`; limits of 7.2 that are not built; track cases; the library for the Android ABIs and `aarch64-ios-simulator` (with `no_panic`); size record | `hostlib/anim/{c.zig,boink_anim.h}`, `tests/mobile/anim/vectors.{py,json}`, `build.zig` | `anim-test`, `macos-engine-test` | AN2 | Sonnet |
+| AN3 (done) | `boink_anim_parse` and `boink_anim_reason` (7.3); `state` becomes `pose`; `repeat`, `alternate`; limits of 7.2 that are not built; track cases; the library for the Android ABIs and `aarch64-ios-simulator` (with `no_panic`); size record | `hostlib/anim/{c.zig,boink_anim.h}`, `tests/mobile/anim/vectors.{py,json}`, `build.zig` | `anim-test`, `macos-engine-test` | AN2 | Sonnet |
 | AN4 | Roc API, schema, wire: section 5.1 less `play:`; attribute `pose`; refusals (`slide`, the text for `<boink:frame>`); the correct text for D4 | `packages/mobile/{MobileAnim.roc,boink.zon,boink_mobile.h}`, `zig/boink/src/schema.zig`, `tests/mobile/{wire-v1.json,wire.lock,mutants.py}`, `tests/boink/target_mobile_anim` | `mobile-check`, `mobile-mutants`, `mobile-parity`, `boink-test` | the words of section 7; beside AN3 | Sonnet |
 | AN5 | Kotlin core: JNI parse, plan, registry, `sample`, play log, `registry.cases`. Remove `Play`, `outro`, `animMs`. Check the INTRO block rule (hole 7) | `platforms/android/engine/{jni,jni_test}.zig`, `host/core/.../{Anim,Plan,BoinkEngine,Host,Mirror,Props,Wire}.kt`, `AnimTest.kt`, `DisposalTest.kt`, `tests/mobile/anim/registry.cases` | `android-batch-replay`, `android-engine-test` | AN3, AN4 | Sonnet |
 | AN6 | Compose player: tracks, layers, session scope, duration scale, `always`; D1; D2 with focus | `host/app/.../{Player,Views,MainActivity,Probe}.kt` | `android-batch-replay` (compile), `android-apk` with new size limits | AN5 | Opus |

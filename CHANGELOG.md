@@ -2,6 +2,7 @@
 
 ## 0.0.6 (unreleased)
 
+- AN3: the animation specs of the mobile hosts have a C entry, `boink_anim_parse` and `boink_anim_reason` (`hostlib/anim/boink_anim.h`), as a static library for both Android ABIs, `aarch64-ios` and `aarch64-ios-simulator`. The word `state` is now `pose`; `repeat` and `alternate` are read; a duration, a delay or a stagger over 600 000 ms, text that is not UTF-8 and a `%` without two hex digits give a reason, not a play.
 - B5: a `roc:` entry (a nightly tag or a release version) in the header of an app or of a local package is not a path. `boink build`, `check` and `dev` copy it as it is into the staged copy, and the plugin runner does not read it as a location. The compiler in use is not chosen by the pin: `roc` still warns when the two differ.
 - B6: `boink build` removes the files of the last build that it does not write again (a deleted `www/` file, old hashed `_boink/app.*.wasm`). The staging of the app copy deleted `.boink/<app>/site-manifest`, so the next build knew no file to remove. A file of yours in `dist/` stays, and a manifest line with `..` as a path part or an absolute path deletes nothing (a name such as `a..b.js` is now removed).
 - E7: a type error in a route file (`routes/Layout.boink`, `routes/packages/[owner]/[[shown]]/Page.boink`) names the file once: `site/routes/Layout.boink`, no longer `site/routes/routes/Layout.boink`.

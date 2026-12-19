@@ -1,8 +1,8 @@
 //! The spec text of an animation (docs/MOBILE_ANIMATION_DESIGN.md 6): the parser and the value of
 //! a field at a position of the frames. Wire:
 //!
-//!   keyframes duration=D delay=D easing=E [stagger=MS] frames=F [always] [global]
-//!   state duration=D delay=D easing=E frames=100%25{...} [always]
+//!   keyframes duration=D delay=D easing=E [stagger=MS] [repeat=N|forever] [alternate=1] frames=F [always] [global]
+//!   pose duration=D delay=D easing=E frames=100%25{...} [always]
 //!   os android=SPEC ios=SPEC [always] [global]
 //!
 //! A value is encoded as `AnimSpec.encode` does (`%XX`). `F` is `T%{DECLS}...`, `T` 0 to 100; a
@@ -35,12 +35,15 @@ pub const Timing = union(enum) {
 };
 
 pub const Spec = struct {
-    /// `state`: a `motion` value, one frame at 100 %.
-    kind: enum { keyframes, state } = .keyframes,
+    /// `pose`: a `pose` value, one frame at 100 %.
+    kind: enum { keyframes, pose } = .keyframes,
     /// For a spring: its settling time.
     duration_ms: f64,
     delay_ms: f64 = 0,
     stagger_ms: f64 = 0,
+    /// Plays of a `repeat=N`; 0 is `repeat=forever`.
+    repeat: u32 = 1,
+    alternate: bool = false,
     timing: Timing = .linear,
     frames: []Frame = &.{},
     always: bool = false,
@@ -52,8 +55,14 @@ pub const Os = enum { android, ios };
 /// What a host accepts.
 pub const Rules = struct {
     os: Os = .android,
-    /// The words `state`, `os` and `stagger`.
+    /// The words `pose`, `os`, `stagger`, `repeat` and `alternate`.
     words: bool = true,
+    /// A text must be UTF-8, and each `%` of a value needs two hex digits.
+    strict: bool = true,
+    /// Duration, delay and stagger in ms.
+    max_ms: u32 = 600_000,
+    /// `repeat=N`.
+    max_repeat: u32 = 1_000_000,
     max_frames: usize = 64,
     /// Bytes of a text.
     max_len: usize = 64 * 1024,
@@ -63,7 +72,7 @@ pub const Rules = struct {
     unit_x: bool = true,
 
     /// The macOS player: only `keyframes`, with no limits.
-    pub const macos = Rules{ .words = false, .max_frames = std.math.maxInt(usize), .max_len = std.math.maxInt(usize), .max_abs = std.math.inf(f64), .unit_x = false };
+    pub const macos = Rules{ .words = false, .strict = false, .max_ms = std.math.maxInt(u32), .max_frames = std.math.maxInt(usize), .max_len = std.math.maxInt(usize), .max_abs = std.math.inf(f64), .unit_x = false };
 };
 
 /// Why a spec does not play.
@@ -92,13 +101,19 @@ pub const Reason = enum {
     frame_order,
     too_many_frames,
     spring_frames,
-    bad_state,
+    bad_pose,
     too_long,
+    bad_repeat,
+    bad_utf8,
+    bad_escape,
+    no_room,
+    bad_os,
+    no_memory,
 
     pub fn text(r: Reason) []const u8 {
         return switch (r) {
             .empty => "an empty spec",
-            .unknown_kind => "an unknown kind (keyframes, state, os)",
+            .unknown_kind => "an unknown kind (keyframes, pose, os)",
             .bad_time => "a bad duration or delay",
             .bad_stagger => "a bad stagger",
             .bad_spring => "a bad spring (spring(mass,stiffness,damping))",
@@ -121,8 +136,14 @@ pub const Reason = enum {
             .frame_order => "frames out of order",
             .too_many_frames => "more than 64 frames",
             .spring_frames => "a spring plays between two states: frames 0% and 100% only",
-            .bad_state => "a state has one frame, 100%",
+            .bad_pose => "a pose has one frame, 100%",
             .too_long => "longer than 64 KB",
+            .bad_repeat => "a bad repeat (repeat=N or forever, alternate=1)",
+            .bad_utf8 => "text that is not UTF-8",
+            .bad_escape => "a % without two hex digits",
+            .no_room => "the output list is too small",
+            .bad_os => "an unknown OS",
+            .no_memory => "no memory for the parse",
         };
     }
 };
@@ -140,6 +161,7 @@ const Error = Allocator.Error || error{Bad};
 /// Parse a spec text. `ok` owns its frames (gpa).
 pub fn parse(text: []const u8, rules: Rules, gpa: Allocator) Allocator.Error!Parsed {
     if (text.len > rules.max_len) return .{ .bad = .too_long };
+    if (rules.strict and !std.unicode.utf8ValidateSlice(text)) return .{ .bad = .bad_utf8 };
     var p = Parser{ .gpa = gpa, .rules = rules };
     const got = p.spec(text, true) catch |e| switch (e) {
         error.Bad => return .{ .bad = p.why },
@@ -163,8 +185,8 @@ const Parser = struct {
         const kind = it.next() orelse return p.fail(.empty);
         if (p.rules.words and top and std.mem.eql(u8, kind, "os")) return p.perOs(&it);
         var s = Spec{ .duration_ms = 400 };
-        if (p.rules.words and std.mem.eql(u8, kind, "state")) {
-            s.kind = .state;
+        if (p.rules.words and std.mem.eql(u8, kind, "pose")) {
+            s.kind = .pose;
             s.duration_ms = 300;
         } else if (!std.mem.eql(u8, kind, "keyframes")) return p.fail(.unknown_kind);
         var frames: ?[]Frame = null;
@@ -173,7 +195,7 @@ const Parser = struct {
             if (flag(tok, &s)) continue;
             const eq = std.mem.indexOfScalar(u8, tok, '=') orelse continue;
             const name = tok[0..eq];
-            const v = try decode(tok[eq + 1 ..], p.gpa);
+            const v = try p.decoded(tok[eq + 1 ..]);
             defer p.gpa.free(v);
             if (std.mem.eql(u8, name, "duration")) {
                 s.duration_ms = try p.millis(v, .bad_time);
@@ -181,6 +203,10 @@ const Parser = struct {
                 s.delay_ms = try p.millis(v, .bad_time);
             } else if (p.rules.words and std.mem.eql(u8, name, "stagger")) {
                 s.stagger_ms = try p.millis(v, .bad_stagger);
+            } else if (p.rules.words and std.mem.eql(u8, name, "repeat")) {
+                s.repeat = try p.repeat(v);
+            } else if (p.rules.words and std.mem.eql(u8, name, "alternate")) {
+                s.alternate = try p.alternate(v);
             } else if (std.mem.eql(u8, name, "easing")) {
                 s.timing = try p.easing(v);
             } else if (std.mem.eql(u8, name, "frames")) {
@@ -190,7 +216,7 @@ const Parser = struct {
             }
         }
         s.frames = frames orelse return p.fail(.no_frames);
-        if (s.kind == .state and (s.frames.len != 1 or s.frames[0].t != 1)) return p.fail(.bad_state);
+        if (s.kind == .pose and (s.frames.len != 1 or s.frames[0].t != 1)) return p.fail(.bad_pose);
         switch (s.timing) {
             .spring => |sp| {
                 for (s.frames) |f| if (f.t != 0 and f.t != 1) return p.fail(.spring_frames);
@@ -210,7 +236,7 @@ const Parser = struct {
             const eq = std.mem.indexOfScalar(u8, tok, '=') orelse continue;
             if (std.mem.eql(u8, tok[0..eq], @tagName(p.rules.os))) mine = tok[eq + 1 ..];
         }
-        const text = try decode(mine orelse return null, p.gpa);
+        const text = try p.decoded(mine orelse return null);
         defer p.gpa.free(text);
         var s = (try p.spec(text, false)) orelse return null;
         s.always = s.always or outer.always;
@@ -224,7 +250,40 @@ const Parser = struct {
     }
 
     fn millis(p: *Parser, v: []const u8, why: Reason) error{Bad}!f64 {
-        return @floatFromInt(std.fmt.parseInt(u32, v, 10) catch return p.fail(why));
+        const ms = std.fmt.parseInt(u32, v, 10) catch return p.fail(why);
+        if (ms > p.rules.max_ms) return p.fail(why);
+        return @floatFromInt(ms);
+    }
+
+    /// `N` (1 or more) or `forever` (0).
+    fn repeat(p: *Parser, v: []const u8) error{Bad}!u32 {
+        if (std.mem.eql(u8, v, "forever")) return 0;
+        const n = std.fmt.parseInt(u32, v, 10) catch return p.fail(.bad_repeat);
+        if (n < 1 or n > p.rules.max_repeat) return p.fail(.bad_repeat);
+        return n;
+    }
+
+    fn alternate(p: *Parser, v: []const u8) error{Bad}!bool {
+        if (std.mem.eql(u8, v, "1")) return true;
+        if (std.mem.eql(u8, v, "0")) return false;
+        return p.fail(.bad_repeat);
+    }
+
+    /// The value of a field with its `%XX` undone. In a strict parse a `%` needs two hex digits.
+    fn decoded(p: *Parser, s: []const u8) Error![]u8 {
+        if (p.rules.strict) {
+            var i: usize = 0;
+            while (std.mem.indexOfScalarPos(u8, s, i, '%')) |at| {
+                if (at + 3 > s.len or !std.ascii.isHex(s[at + 1]) or !std.ascii.isHex(s[at + 2])) return p.fail(.bad_escape);
+                i = at + 3;
+            }
+        }
+        const out = try decode(s, p.gpa);
+        if (p.rules.strict and !std.unicode.utf8ValidateSlice(out)) {
+            p.gpa.free(out);
+            return p.fail(.bad_utf8);
+        }
+        return out;
     }
 
     fn easing(p: *Parser, v: []const u8) error{Bad}!Timing {
@@ -376,4 +435,24 @@ pub fn valuesAt(s: *const Spec, out: bool, ms: f64) Values {
         else => ease(s.timing, t / s.duration_ms),
     };
     return sampleAll(s.frames, if (out) 1 - e else e);
+}
+
+/// One play on a track (docs/MOBILE_ANIMATION_DESIGN.md 6.1): at `begin` the target moves by
+/// `delta`, and the drawn value follows with the timing after `delay`.
+pub const TrackPlay = struct { begin_ms: f64, delay_ms: f64 = 0, delta: f64, timing: Timing = .linear, duration_ms: f64 };
+
+/// The drawn value of a track at `ms`: `base` plus, for each play that has begun, its `delta` times
+/// the progress of the play (0 to 1; a spring can pass 1). No play stops another one.
+pub fn trackAt(base: f64, plays: []const TrackPlay, ms: f64) f64 {
+    var v = base;
+    for (plays) |q| {
+        if (ms < q.begin_ms) continue;
+        const t = ms - q.begin_ms - q.delay_ms;
+        const e = if (t >= q.duration_ms) 1 else if (!(t > 0)) 0 else switch (q.timing) {
+            .spring => |sp| curve.springAt(sp, t / 1000),
+            else => ease(q.timing, t / q.duration_ms),
+        };
+        v += q.delta * e;
+    }
+    return v;
 }
