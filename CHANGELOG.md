@@ -11,6 +11,8 @@
 - E4: a literal `Bool.True`, `Bool.False`, `True` or `False` in an attribute hole (`aria-busy={Bool.True}`, `disabled={Bool.False}`, `class:on={Bool.True}`) or in `{#if}` writes its constant text, so roc gives no "unconditional condition" warning. The rendered page is the same.
 - E2: the error CLASS (a hole in a quoted `class` next to `class:` directives) names the form that works, `class={"p-4 ${if cond "x" else "y"}"}`. docs/RECIPES.md has a Tailwind part: complete class names, why the scanner does not find `class:name`, and `@source "../routes/**/*.boink"`.
 - E8: "an boink bug" is "a boink bug" (the error text of generated code, and the language server).
+- F2b: an `{#each}` over a constant of the script (a list, a `Dict`, a `Set`) no longer stops the app: the item accessor has no `-> _` annotation when the list reads no model field. With the annotation the pinned Roc compiler made code that failed at run time with "pattern match failed" (a wasm trap in the browser, a crash in `TestHost`). Repro and issue text: `.tmp/release-0.0.6/F2/final/f2b-roc-repro/`.
+- F2b: a hole that reads nothing (a constant) does not join a hole with the same text that reads fields, so `boink explain` keeps "reads nothing" for it.
 
 ## 0.0.5 (2026-12-19)
 

@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { n : U64 }
+
+sorts = ["a", "b"]
+pairs = Dict.from_list([("k1", "v1"), ("k2", "v2")])
+seen = Set.from_list(["s1", "s2"])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0 }
+
+modwords = ["m1", "m2"]
+</script>
+
+<main>
+	<button onclick={|_| n = n + 1}>{n}</button>
+	<ul id="keyed">{#each sorts as s (s)}<li>{s}</li>{/each}</ul>
+	<ul id="indexed">{#each sorts as s, i (s)}<li>{s}{i}</li>{/each}</ul>
+	<ul id="lazy">{#each sorts as s (s) lazy}<li>{s}</li>{/each}</ul>
+	<ul id="dict">{#each pairs as (k, v) (k)}<li>{k}={v}</li>{/each}</ul>
+	<ul id="set">{#each seen as s (s)}<li>{s}</li>{/each}</ul>
+	<ul id="mod">{#each Page.modwords as s (s)}<li>{s}</li>{/each}</ul>
+</main>

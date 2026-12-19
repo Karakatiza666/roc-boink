@@ -48,7 +48,7 @@ SnippetNames.boink:147:25  hole  text  reads rows.name
 SnippetNames.boink:154:3  hole  {#each} select: pick  reads pick
 SnippetNames.boink:154:3  keys  {#each rows as it (it.id) select={pick}}  reads rows
 SnippetNames.boink:159:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-SnippetNames.boink:159:10  hole  {#each} outer fields: log  reads log
+SnippetNames.boink:159:10  hole  {#await} key (the model names the task reads)  reads nothing
 SnippetNames.boink:163:3  keys  {#each rows as o (o.id)}  reads rows
 SnippetNames.boink:163:31  hole  {#each} outer reads: rows  reads rows
 SnippetNames.boink:163:31  keys  {#each o.tags as it (it.id)}  reads rows rows.tags

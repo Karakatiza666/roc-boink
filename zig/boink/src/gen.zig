@@ -6931,7 +6931,8 @@ pub const Gen = struct {
         g.next_why = "";
         // A keys hole sits at its `{#each` with the item already bound: not a point of the template.
         if (g.opts.explain != .none and table != &g.keys) try g.checkScope(loc);
-        if (dedup) for (table.items, 0..) |*arm, k| if (std.meta.eql(arm.part, g.cur_part) and std.mem.eql(u8, arm.key, key.items)) {
+        // A hole that reads nothing joins only holes that read nothing: its read set stays empty.
+        if (dedup) for (table.items, 0..) |*arm, k| if (std.meta.eql(arm.part, g.cur_part) and std.mem.eql(u8, arm.key, key.items) and (arm.deps == 0) == (deps == 0)) {
             try arm.also.append(g.a, loc);
             if (arm.why.len == 0) arm.why = why;
             arm.deps |= deps;
@@ -11623,7 +11624,8 @@ pub const Gen = struct {
                 const tail = try g.print(".get({s}) ?? {s}", .{ idx, crash_ });
                 const body = try g.iterExpr(@intCast(id), tail);
                 // The model's type is known; the item's is the source's, which Roc finds.
-                if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> _", .{ id, g.model }));
+                // No annotation when the list reads no model field: roc crashes on `-> _` with a constant of the script.
+                if (!g.component and !ecn and usesWord(body.text.items, "boink_m")) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> _", .{ id, g.model }));
                 var hb: Buf = .{};
                 try hb.f(g.a, "boink_item_{d} = |{s}{s}, boink_env, boink_d| ", .{ id, try g.accHead(body.text.items, ecn), if (usesWord(body.text.items, "boink_m")) "boink_m" else "_boink_m" });
                 try hb.buf(g.a, body);
