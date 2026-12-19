@@ -497,7 +497,7 @@ const Server = struct {
                 .range = .{ .start = .{ .line = 0, .character = 0 }, .end = .{ .line = 0, .character = 0 } },
                 .severity = 1,
                 .code = "BOINK",
-                .message = "boink stopped on this text (a crash, or past its time limit): an boink bug. The server is still running; `boink emit` on the file shows the same.",
+                .message = "boink stopped on this text (a crash, or past its time limit): a boink bug. The server is still running; `boink emit` on the file shows the same.",
             }}, .{}) catch "[]";
         }
         s.gpa.free(d.typing);

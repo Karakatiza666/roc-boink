@@ -73,7 +73,7 @@ Signup.boink:95:32  hole  bind:value  reads signup.draft.name
 Signup.boink:95:32  handler  bind:value (input), full  writes signup signup.draft.name
 Signup.boink:95:32  handler  form touch (blur), full  writes signup
 Signup.boink:95:32  form  signup "name": edit, touch on blur, aria-invalid, name, minlength  writes signup
-Signup.boink:95:61  hole  required  reads nothing
+Signup.boink:95:61  hole  {#each} outer reads: signup  reads signup
 Signup.boink:97:31  hole  required  reads signup
 Signup.boink:97:31  hole  minlength  reads signup
 Signup.boink:97:31  hole  maxlength  reads signup

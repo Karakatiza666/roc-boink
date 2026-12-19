@@ -1076,3 +1076,84 @@ el("li", [Html.animate(glide({}))], [text(it.title)])
 ```
 
 `pop` is exact: 3 frames, the easing on the whole play. `glide` is sampled: 26 frames with `calc()` on the delta. The host binds `--boink-dx` and `--boink-dy` for each moved item. Tested forms of the same calls: `tests/boink/anim_user` (`spin`, `Spin.spin`, `twirl`, `wobble`) and `tests/parity/engines/engines_web.roc` (`swish`, `glide`).
+
+## 11. One model for every platform (2026-12-19)
+
+This section joins the keyframe timeline (row KT1 of `docs/BOINK_CONSOLIDATE.md`) and the mobile engine (`docs/MOBILE_ANIMATION_DESIGN.md`) with what is built. It is the design for 0.0.6. Where it differs from sections 2 to 10, this section is the newer one.
+
+### 11.1 The model
+
+An animation has a holder and a trigger. There are two holders and three triggers, and five of the six cells have one form each.
+
+| Trigger | Held by the host: no Roc call for a frame; only how the element is drawn | Held by the model: one Roc call for a frame; any value |
+|---|---|---|
+| The tree changes: a block comes, goes or moves | `in:`, `out:`, `transition:`, `animate:` | none: a leaving block is frozen (4.2) |
+| A value changes | html: a class or style hole with a CSS transition. Mobile: the attribute `pose` | `Motion.tween`, `Motion.spring` |
+| The element is there: keyframes on a time line | `play:` | `Motion.keys` |
+
+| Rule | Reason |
+|---|---|
+| Use the host column when the host can draw the change | No Roc call for a frame; it also plays when Roc is busy |
+| Use the model column when a hole or the logic must read the value (a text, an SVG path, a canvas), or when the code must seek | Only Roc can format or use the value |
+| One form for each cell and each frontend | No two ways to do one thing |
+| On the web the CSS way stays the main path: Tailwind classes with the phase attributes (3.2), `transition-*` for a state, `animate-*` and `@keyframes` for a time line | Section 0. The directives and `play:` are the second path there |
+
+### 11.2 Names
+
+| Name | Where | Meaning | State |
+|---|---|---|---|
+| `Motion` | core | A value in the model that moves: `tween`, `spring`; `to`, `set`, `step`, `moving`, `value` | built |
+| `Motion.keys` | core | A third kind of `Motion`: keys over a duration, with `repeat` and `alternate`. It uses the same `step`, `moving` and `value`, and adds `play`, `reverse`, `seek`, `stop` | KT1 |
+| `Html.motion` | html | Mounts the frame subscription of a `Motion` field only while it moves | KT1 |
+| `in:`, `out:`, `transition:`, `animate:` | every engine | Plays at a change of the tree | built |
+| `play:` | every engine | A `keyframes` spec that begins when its element mounts and ends with it. `repeat` (a count, or forever) and `alternate` | KT1 |
+| `pose` | mobile | The drawn state of an element (opacity, offset, scale, rotation) with a timing. The host plays each change | 0.0.6 |
+
+The word "motion" always means the model-held value. That is why the mobile attribute is `pose`. DVUI has an older attribute `motion` (`Style.Motion`: the kind of a dvui transition); it keeps its meaning.
+
+`repeat` and `alternate` are one vocabulary: the same two words in `Motion.keys`, in the options of `play:` and on the wire (`repeat=N`, `repeat=forever`, `alternate=1`, fields of a `keyframes` spec in the attribute `data-boink-play`). A pass counts one: `repeat=2` with `alternate` plays forward, then back. CSS, SwiftUI and Compose count the same way.
+
+### 11.3 Features by platform
+
+"Built" is the state of 0.0.5. "0.0.6" names the row. "KT1" means the rows KT1a to KT1h. "Refused" gives the text of the boink error.
+
+| Feature | Web | Blitz | DVUI | macOS | Android | iOS |
+|---|---|---|---|---|---|---|
+| `in:`, `out:`, `transition:` | built (`html.Anim`, WAAPI) | built (Stylo keyframes) | built (`dvui.Tween`) | built (`MacAnim`, Core Animation) | 0.0.6: AN5 to AN7. In 0.0.5 only a linear fade at LEAVE | 0.0.6: the replay app in a simulator (AN9, AN10). A live app: later |
+| `animate:flip` | built | built | built | built | 0.0.6: AN8 | started in the replay app; a live app: later |
+| Spring timing in a spec | later (a CSS `linear()` easing can carry it) | later | later | built (MAA4b) | 0.0.6 | 0.0.6, replay app |
+| A state: host-held | CSS transition, the main path. `pose` is refused: "`pose`: the html targets animate a state with CSS. Put the values in `class` or `style` and add a transition." | as the web | later. `pose` is refused: "`pose`: the dvui target has no state animation. Hold a `Motion.tween` in the model." | later. `pose` is refused: "`pose`: the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." | 0.0.6: `pose` | 0.0.6, replay app |
+| `play:` | KT1 (WAAPI iterations and direction) | KT1 | KT1 | KT1 (`CAKeyframeAnimation`, `CAAnimationGroup`) | AN12, after the KT1 row for the directive | AN12, in the Swift core and the replay app |
+| `Motion.tween`, `Motion.spring` with a frame subscription | built | built | later: no `frame` subscription | later | later. `<boink:frame>` is refused: "the mobile targets have no frame subscription. Use `pose` for a state and `play:` for keyframes." | as Android |
+| `Motion.keys`, `Html.motion` | KT1 | KT1 | later, with the subscription | later | later | later |
+| Kinds of one platform | `css`, `blur`, `draw`, `crossfade`, `slide` | as the web | `slide` by size | `row_fade`, `row_slide`, `row_gap`, `swap`, `disclose` | `per_os`; extension attributes | `per_os`; extension attributes |
+| Reduced motion | the app's CSS; built-ins instant unless `always` | as the web | no play unless `always` | no play, or a fade for a slide, unless `always` | animator scale 0: no play unless `always` | Reduce Motion: no play unless `always` |
+| Overlap of plays | the CSS engine | the CSS engine | reverse at `1 - p` (defect D3, AN13) | as DVUI (AN13) | plays add | plays add |
+
+A kind of another platform is refused with the texts that the schemas already have (`packages/*/boink.zon`, `.refused`). New in 0.0.6 on mobile: `slide` ("`slide` changes the layout on the web. The mobile hosts do not animate a size. Use `fly` or `scale`.").
+
+### 11.4 What the engines share
+
+| Part | Shared by | Where |
+|---|---|---|
+| Wire grammar `kind (name=value)* [always] [global]` | every engine | `core.AnimSpec` |
+| Ops INTRO, LEAVE, REVIVE, FLIP and `left` | every host | section 4 |
+| Spec parser, Bezier, spring | Android, iOS, the macOS test host | `hostlib/anim/` |
+| Player | web and Blitz: the CSS engine. Each other host: its own, on its toolkit | 5, 10.1 |
+
+Each engine keeps its own type (`Anim`, `Tween`, `MacAnim`, `MobileAnim`), as `docs/ANIMATION_ENGINES.md` 2.2 decided. `play:` adds one attach function to each (`Anim.play`, and so on) and two options to its `keyframes`. `pose` adds one type and one typed attribute to `MobileAnim` only.
+
+### 11.5 What was reconstructed for KT1
+
+The design file of KT1 (`.tmp/design/kt1-keyframe-timeline.md`) is not on the machine where this section was written. Only the row text was read.
+
+| Item | From the row | Assumed here |
+|---|---|---|
+| `Motion.keys` is pure in keys and time; `play`, `reverse`, `seek`, `stop` | yes | That it is a kind of the one type `Motion`, so `step`, `moving` and `value` are the existing ones |
+| `Html.motion` mounts the frame subscription only while it moves | yes | Its `.boink` form is not known |
+| `play:` is keyframes with `repeat` and `alternate`, and ends with its element | yes | The wire fields of 11.2 and the attribute name `data-boink-play` |
+| Reduced motion: the end state, or no play for forever, unless `always` | yes | - |
+| macOS: `CAKeyframeAnimation` and `CAAnimationGroup` | yes | - |
+| Rows KT1a to KT1h and the open questions | named, not read | Which row adds the directive to boink. AN12 depends on it |
+
+The owner of KT1 must check this table against the file before the KT1 rows start.

@@ -1,0 +1,9 @@
+<script lang="roc">
+import core.Ctx
+
+total = 3
+
+Model : List(U64)
+</script>
+
+<p>{total}</p>

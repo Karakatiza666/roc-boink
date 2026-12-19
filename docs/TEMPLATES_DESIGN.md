@@ -769,7 +769,7 @@ A plugin claims files by extension; one plugin owns an extension, and no plugin 
 |---|---|
 | Copied user text of a generated module (a map entry) | `Foo.boink:line:col`; roc's excerpt of the generated line and its carets are replaced by the template line and carets at the mapped column |
 | Code boink wrote (no map entry) under a `# Foo.boink:line:col what` comment of the same definition | `Foo.boink:line:col` of that comment with the template line and a caret, then `boink wrote the code below for this \`what\` (.boink/app/Foo.roc:l:c):` and roc's message with its excerpt of the generated code. Example: `bind:checked={job.title}` reports both the hole (`boink_flag` wants a `Bool`) and the field update boink wrote for the change event |
-| Code boink wrote with no such comment | stays at the staged file, with a sentence that it is code boink wrote (an boink bug, or an error the template caused there) |
+| Code boink wrote with no such comment | stays at the staged file, with a sentence that it is code boink wrote (a boink bug, or an error the template caused there) |
 | A copied `.roc` module of the app, and the summary line | the user's file, same line and column (the copy keeps the lines) |
 | Any other mention of the staged directory | the app directory |
 

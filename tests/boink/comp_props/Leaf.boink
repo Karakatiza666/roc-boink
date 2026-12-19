@@ -30,7 +30,7 @@ Props : {
 	tone : Tone,
 	# A prop that no hole reads: only the annotation of the view has its type.
 	unused : U64,
-	}
+}
 </script>
 
 <script module lang="roc">

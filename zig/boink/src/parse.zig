@@ -918,7 +918,43 @@ pub fn trimSpan(src: []const u8, start: usize, end: usize) Span {
 pub const Alias = struct {
     name: []const u8, // `Todo`, `Pair(a)`
     body: []const u8, // the type text after `:`
+    at: u32 = 0, // byte offset of the alias line in the file
 };
+
+fn lineIndented(s: []const u8, e: usize) bool {
+    return e + 1 < s.len and (s[e + 1] == ' ' or s[e + 1] == '\t');
+}
+
+/// The end of the alias body that starts at `from` (its first line ends at `nl`): a line that is
+/// indented, or that is inside an open `{`, `[` or `(`, goes on with the body.
+fn aliasEnd(src: []const u8, from: usize, nl: usize) usize {
+    var depth: usize = 0;
+    var e = nl;
+    var scan = from;
+    while (true) {
+        var k = scan;
+        while (k < e) : (k += 1) switch (src[k]) {
+            '#' => break,
+            '"' => {
+                k += 1;
+                while (k < e and src[k] != '"') k += if (src[k] == '\\') 2 else 1;
+            },
+            '(', '[', '{' => depth += 1,
+            ')', ']', '}' => depth -|= 1,
+            else => {},
+        };
+        if (e >= src.len) break;
+        if (depth == 0 and !lineIndented(src, e)) break;
+        scan = e + 1;
+        e = std.mem.indexOfScalarPos(u8, src, e + 1, '\n') orelse src.len;
+    }
+    if (depth > 0) {
+        // The brackets never close: the old rule, indented lines only.
+        e = nl;
+        while (e < src.len and lineIndented(src, e)) e = std.mem.indexOfScalarPos(u8, src, e + 1, '\n') orelse src.len;
+    }
+    return e;
+}
 
 pub const Field = struct { name: []const u8, ty: []const u8 };
 
@@ -945,6 +981,7 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
     while (p < body.end) {
         const nl = std.mem.indexOfScalarPos(u8, src[0..body.end], p, '\n') orelse body.end;
         const line = src[p..nl];
+        var skip_to = nl; // the end of the lines that this one takes (an alias body)
         const blank = std.mem.trim(u8, line, " \t\r").len == 0;
         if (copy_start == null and std.mem.startsWith(u8, line, "import ")) {
             try imports.append(gpa, std.mem.trimEnd(u8, line, " \t\r"));
@@ -967,14 +1004,12 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
                     const head = line[0..r];
                     const rest = std.mem.trimStart(u8, line[r..], " ");
                     if (rest.len > 0 and rest[0] == ':' and !(rest.len > 1 and (rest[1] == '=' or rest[1] == ':'))) {
-                        // The body runs to the next column-0 line.
-                        var e = nl;
-                        while (e < body.end) {
-                            const n2 = std.mem.indexOfScalarPos(u8, src[0..body.end], e + 1, '\n') orelse body.end;
-                            if (e + 1 < body.end and (src[e + 1] == ' ' or src[e + 1] == '\t')) e = n2 else break;
-                        }
+                        // The body runs to the next column-0 line, but an open bracket keeps it going.
                         const start_body = @intFromPtr(rest.ptr) - @intFromPtr(src.ptr) + 1;
-                        try aliases.append(gpa, .{ .name = head, .body = std.mem.trim(u8, src[start_body..@min(e, body.end)], " \t\r\n") });
+                        const e = @min(aliasEnd(src[0..body.end], start_body, nl), body.end);
+                        skip_to = e;
+                        last_nonblank_end = @max(last_nonblank_end, p + std.mem.trimEnd(u8, src[p..e], " \t\r\n").len);
+                        try aliases.append(gpa, .{ .name = head, .body = std.mem.trim(u8, src[start_body..@min(e, body.end)], " \t\r\n"), .at = @intCast(p) });
                     }
                 } else if (!std.mem.eql(u8, name, "expect") and !std.mem.eql(u8, name, "import")) {
                     const off = p;
@@ -982,7 +1017,7 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
                 }
             }
         }
-        p = nl + 1;
+        p = skip_to + 1;
     }
     const cs = copy_start orelse body.end;
     // Deduplicate names (`f :` and `f =`).
@@ -1049,6 +1084,45 @@ pub fn recordFields(gpa: std.mem.Allocator, ty: []const u8) !?[]Field {
         }
     }
     return try out.toOwnedSlice(gpa);
+}
+
+test "alias body: a closing bracket at column 0 ends the alias, the next definition does not join it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const forms = [_][]const u8{
+        "Model : {\n\tn : U64,\n\ts : Str,\n}\nnext = 1\n",
+        "Model : {\r\n\tn : U64,\r\n\ts : Str,\r\n}\r\nnext = 1\r\n",
+        "Model : {\n\n\t# a comment with a } and a ]\n\tn : U64,\n\n\ts : Str,\n}\nnext = 1\n",
+        "Model : {\nn : U64,\ns : Str,\n}\nnext = 1\n",
+        "Model : {\n\tn : U64,\n\ts : { a : Str, b : List(U64) },\n\tp : (U64,\n\t\tStr),\n}\nnext = 1\n",
+        "Model : { n : U64,\n\ts : Str }\nnext = 1\n",
+        "Model : { n : U64, s : Str }\nnext = 1\n",
+        "Model :\n\t{ n : U64, s : Str }\nnext = 1\n",
+    };
+    for (forms) |f| {
+        const src = try std.fmt.allocPrint(a, "{s}", .{f});
+        const info = try scanScript(a, src, .{ .start = 0, .end = @intCast(src.len) });
+        try std.testing.expectEqual(@as(usize, 1), info.aliases.len);
+        try std.testing.expectEqual(@as(u32, 0), info.aliases[0].at);
+        try std.testing.expect(std.mem.endsWith(u8, info.aliases[0].body, "}"));
+        try std.testing.expect(std.mem.indexOf(u8, info.aliases[0].body, "next") == null);
+        const fs = (try recordFields(a, info.aliases[0].body)).?;
+        try std.testing.expect(fs.len >= 2);
+        try std.testing.expectEqualStrings("n", fs[0].name);
+        try std.testing.expectEqual(@as(usize, 1), info.names.len);
+    }
+    // `]` and `)` at column 0 close a list and a tuple type; two aliases stay two.
+    const two = "Props : {\n\tp : (U64,\n\tStr\n),\n\tl : List(\nStr\n),\n}\nBinds : {\n\tv : U64,\n}\n";
+    const info = try scanScript(a, two, .{ .start = 0, .end = @intCast(two.len) });
+    try std.testing.expectEqual(@as(usize, 2), info.aliases.len);
+    try std.testing.expectEqual(@as(usize, 2), (try recordFields(a, info.aliases[0].body)).?.len);
+    try std.testing.expectEqual(@as(usize, 1), (try recordFields(a, info.aliases[1].body)).?.len);
+    try std.testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, two, "Binds").?)), info.aliases[1].at);
+    // An alias whose bracket never closes stops where it did before: at the next column-0 line.
+    const open = "Model : {\n\tn : U64,\nnext = 1\n";
+    const oi = try scanScript(a, open, .{ .start = 0, .end = @intCast(open.len) });
+    try std.testing.expectEqualStrings("{\n\tn : U64,", oi.aliases[0].body);
 }
 
 test "record fields" {

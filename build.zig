@@ -39,6 +39,7 @@
 //!   zig build android-engine, android-engine-test  the Android engine adapter (staged macOS adapter, A4) and its tests
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
+//!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
 //!   zig build android-apk  counter_tpl linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
 //!   zig build android-device -Dandroid-serial=S  the A9 checklist on a device or emulator, one group with ANDROID_DEVICE_GROUP (scripts/android-device.sh; not in CI)
@@ -669,6 +670,7 @@ pub fn build(b: *std.Build) void {
     addAndroidEngine(b, roc);
     addTailwind(b);
     addMacosEngine(b);
+    addAnim(b);
     addMacosLinux(b, roc);
 }
 
@@ -704,7 +706,10 @@ fn addMacosEngine(b: *std.Build) void {
             .root_source_file = b.path(f),
             .target = b.graph.host,
             .optimize = .debug,
-            .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
+            .imports = &.{
+                .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) },
+                .{ .name = "anim_spec", .module = animSpec(b) },
+            },
         });
         const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = mod }));
         t.has_side_effects = true;
@@ -749,6 +754,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
             .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) },
             .{ .name = "sched", .module = macosSched(b, linux, .ReleaseSafe) },
             .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
+            .{ .name = "anim_spec", .module = animSpec(b) },
         },
     }) });
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
@@ -871,6 +877,36 @@ fn addAndroidArchive(b: *std.Build, roc: []const u8) void {
 // ==================================================================== Android engine adapter (A4)
 // experiments/skip-cross-compile PLAN.md A4: the macOS engine adapter and its C header, staged
 // with the Android root (platforms/android/engine/root.zig) and the Android glue.
+// The animation specs of the mobile hosts (docs/MOBILE_ANIMATION_DESIGN.md 6, hostlib/anim/): the
+// parser, the Bezier, the spring and the sampling, in Zig.
+//   zig build anim-test  the vectors of tests/mobile/anim/vectors.json (vectors.py --check: the
+//                        file is its output), limits, random texts, no memory; then the code
+//                        the C entry (boink_anim.h) compiled for iOS, its simulator and both
+//                        Android ABIs into zig-out/anim/<target>/libboink_anim.a
+fn addAnim(b: *std.Build) void {
+    const step = b.step("anim-test", "The animation specs of the mobile hosts (hostlib/anim): the vectors of tests/mobile/anim, limits, random texts, no memory; compiled for iOS, its simulator, arm64 and x86_64 Android");
+    const check = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/anim/vectors.py", "--check" });
+    check.has_side_effects = true;
+    step.dependOn(&check.step);
+    const mod = b.createModule(.{ .root_source_file = b.path("hostlib/anim/anim_test.zig"), .target = b.graph.host, .optimize = .debug });
+    mod.addAnonymousImport("vectors", .{ .root_source_file = b.path("tests/mobile/anim/vectors.json") });
+    mod.addAnonymousImport("header", .{ .root_source_file = b.path("hostlib/anim/boink_anim.h") });
+    const run = b.addRunArtifact(b.addTest(.{ .name = "anim", .root_module = mod }));
+    run.has_side_effects = true;
+    step.dependOn(&run.step);
+    for ([_][2][]const u8{ .{ "ios-arm64", "aarch64-ios" }, .{ "ios-simulator-arm64", "aarch64-ios-simulator" }, .{ "android-arm64-v8a", "aarch64-linux-android.28" }, .{ "android-x86_64", "x86_64-linux-android.28" } }) |x| {
+        const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_anim", .root_module = b.createModule(.{
+            .root_source_file = b.path("hostlib/anim/c.zig"),
+            .target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x[1] }) catch unreachable),
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            .stack_check = false,
+        }) });
+        step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("anim/{s}/libboink_anim.a", .{x[0]})).step);
+    }
+    step.dependOn(&b.addInstallFile(b.path("hostlib/anim/boink_anim.h"), "anim/include/boink_anim.h").step);
+}
+
 //   zig build android-engine       zig-out/android/<abi>/lib/libboink_engine.a (arm64-v8a, x86_64)
 //                                  and zig-out/android/include/boink_engine.h
 //   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
@@ -1216,6 +1252,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
             .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) },
             .{ .name = "sched", .module = macosSched(b, linux, .ReleaseSafe) },
             .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
+            .{ .name = "anim_spec", .module = animSpec(b) },
         },
     }) });
     const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch,persist,net}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
@@ -1439,6 +1476,12 @@ fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 /// with the native hosts that keep theirs in Zig. hostlib/root.zig does not import it.
 fn hostStore(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = target, .optimize = optimize });
+}
+
+/// The animation specs of the mobile hosts (hostlib/anim/spec.zig), for the
+/// macOS test host (`anim_eval.zig`). The target is the importer's.
+fn animSpec(b: *std.Build) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/anim/spec.zig") });
 }
 
 // ==================================================================== Tailwind (CSS M2)

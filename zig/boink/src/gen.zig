@@ -6933,7 +6933,21 @@ pub const Gen = struct {
 
     /// `wrap(e)`: `boink_str(e)`, `boink_flag(e)`. In an `{#await}` part, `boink_str(e)` is
     /// the method call (`partStr`).
+    /// `Bool.True`, `Bool.False`, `True` or `False` as the whole code `c`: its value, else null.
+    fn litBool(c: Code) ?bool {
+        const t = std.mem.trim(u8, c.text(), " \t\r\n");
+        if (std.mem.eql(u8, t, "Bool.True") or std.mem.eql(u8, t, "True")) return true;
+        if (std.mem.eql(u8, t, "Bool.False") or std.mem.eql(u8, t, "False")) return false;
+        return null;
+    }
+
     fn wrapped(g: *Gen, w: []const u8, c: Code) !Buf {
+        // A literal `Bool` writes its constant text: roc warns about `if (Bool.True)`.
+        if (std.mem.eql(u8, w, "boink_flag")) if (litBool(c)) |v| {
+            var b: Buf = .{};
+            try b.s(g.a, if (v) "\"1\"" else "\"\"");
+            return b;
+        };
         if (g.cur_part != null and std.mem.eql(u8, w, "boink_str")) return g.partStr(c);
         if (std.mem.eql(u8, w, "boink_str")) g.used_str = true;
         if (std.mem.eql(u8, w, "boink_flag")) g.used_flag = true;
@@ -10074,6 +10088,12 @@ pub const Gen = struct {
         var parts: std.ArrayList(Piece) = .empty;
         try parts.appendSlice(g.a, &.{ .{ .key = "value", .code = c }, .{ .key = "arg", .text = arg } });
         try parts.appendSlice(g.a, more);
+        // A literal `Bool` in `if ({value}) A else B` picks its text: roc warns about `if (Bool.True)`.
+        const head = "if ({value}) ";
+        if (litBool(c)) |v| if (std.mem.startsWith(u8, pat, head)) if (std.mem.indexOf(u8, pat, " else ")) |at| {
+            const pick = if (v) pat[head.len..at] else pat[at + " else ".len ..];
+            if (std.mem.indexOf(u8, pick, "{value}") == null and pick.len > 0 and pick[0] == '"') return g.spliceBuf(pick, parts.items);
+        };
         return g.spliceBuf(pat, parts.items);
     }
 
@@ -10117,7 +10137,7 @@ pub const Gen = struct {
                     try codes.append(g.a, g.exprCode(e));
                     try r.buf(g.a, try g.wrapped("boink_str", g.exprCode(e)));
                 },
-                .mixed => return g.fail(at.name.start, try upper(g.a, name), "Use `{s}=\"a b\"` with the directives that join with it, not holes in the {s} text.", .{ name, name }),
+                .mixed => return g.fail(at.name.start, try upper(g.a, name), "Use `{s}=\"a b\"` with the directives that join with it, not holes in the {s} text. To put a value in the text, write one expression: `{s}={{\"p-4 ${{if cond \"x\" else \"y\"}}\"}}`.", .{ name, name, name }),
             }
             if (loc == null) {
                 loc = at_loc;
@@ -10239,15 +10259,24 @@ pub const Gen = struct {
                     // Switch on "0", "1", ...: one key hole.
                     var codes: std.ArrayList(Code) = .empty;
                     var r: Buf = .{};
+                    var tail: ?usize = null; // the arm that a literal `Bool.True` makes the last
+                    var first = true;
                     for (x.arms, 0..) |arm, i| {
                         const c = g.exprCode(arm.cond);
+                        // A literal `Bool` is no `if` condition: roc warns about it.
+                        if (litBool(c)) |v| {
+                            if (!v) continue;
+                            tail = i;
+                            break;
+                        }
                         try codes.append(g.a, c);
-                        if (i > 0) try r.s(g.a, " else ");
+                        if (!first) try r.s(g.a, " else ");
+                        first = false;
                         try r.s(g.a, "if (");
                         try r.buf(g.a, try g.codeBuf(c));
                         try r.f(g.a, ") \"{d}\"", .{i});
                     }
-                    try r.f(g.a, " else \"{d}\"", .{x.arms.len});
+                    if (first) try r.f(g.a, "\"{d}\"", .{tail orelse x.arms.len}) else try r.f(g.a, " else \"{d}\"", .{tail orelse x.arms.len});
                     const h = try g.textHole(x.arms[0].cond.span.start, "{#if}", codes.items, r);
                     var branches: std.ArrayList(VNode) = .empty;
                     for (x.arms) |arm| try branches.append(g.a, try g.single(try g.lower(arm.body, pre), x.open, "an `{#if}` branch with `{:else}`"));
@@ -11727,7 +11756,7 @@ pub const Gen = struct {
                 // The model's type is known; the item's is the source's, which Roc finds.
                 if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> _", .{ id, g.model }));
                 var hb: Buf = .{};
-                try hb.f(g.a, "boink_item_{d} = |{s}boink_m, boink_env, boink_d| ", .{ id, try g.accHead(body.text.items, ecn) });
+                try hb.f(g.a, "boink_item_{d} = |{s}{s}, boink_env, boink_d| ", .{ id, try g.accHead(body.text.items, ecn), if (usesWord(body.text.items, "boink_m")) "boink_m" else "_boink_m" });
                 try hb.buf(g.a, body);
                 try o.lines(a, 0, hb);
                 if (g.it_acc.len > 0 and !ecn) g.it_acc[id] = body;
@@ -13516,7 +13545,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     for (file.scripts, infos.items) |s, inf| if (s.module) try g.scanFns(inf.copy, file.scripts, true);
     for (pinfo.aliases) |al| {
         if (std.mem.eql(u8, al.name, g.model)) {
-            g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(pstart, "MODEL", "`{s}` is not a record type.", .{g.model});
+            g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(al.at, "MODEL", "`{s}` is not a record type.", .{g.model});
             break;
         }
     } else if (!g.component) return diag.report(pstart, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
@@ -13526,7 +13555,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     // A field is a local of the generated code (`count = boink_m.count`): it must not be one of its names.
     for (g.fields) |fl| if (g.isReserved(fl.name) or std.mem.startsWith(u8, fl.name, "boink_")) return diag.report(pstart, "NAME CLASH", "The field `{s}` of `{s}` is a name of the generated code: rename the field.", .{ fl.name, g.model });
     if (g.component) for (pinfo.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) {
-        g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(pstart, "PROPS", "`Props` is not a record type.", .{});
+        g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(al.at, "PROPS", "`Props` is not a record type.", .{});
         for (g.props) |p| if (g.isField(p.name)) return diag.report(pstart, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
         // A prop is a local of the generated code too (PM1: `model` is a name of it).
         for (g.props) |p| {

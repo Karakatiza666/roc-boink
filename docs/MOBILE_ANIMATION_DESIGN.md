@@ -1,0 +1,599 @@
+# The mobile animation engine: design
+
+Status: design for 0.0.6, revised 2026-12-19, against 13ba617d (tag 0.0.5). The parser, the curves and the C entry (`boink_anim_parse`, `boink_anim_reason`) are built (rows AN2 and AN3). The general model for all platforms is `docs/ANIMATION_DESIGN.md` 11. Read first: `docs/ANIMATION_DESIGN.md` 4 and 11, `docs/ANIMATION_ENGINES.md` 2.
+
+Labels: [source] read in the named file. [measured] run in a probe for this design, or in row AN2. [docs] read in the linked vendor page on 2026-12-19. [inferred] reasoning, not checked.
+
+## 0. Answer
+
+Is it one engine for Android and iOS? For the author: yes, fully. For the playback code: no. Each OS has its own small player on the animation API of its toolkit. This follows from the decision that iOS plays with SwiftUI.
+
+| Part | Shared | How |
+|---|---|---|
+| Author API | yes | `mobile.MobileAnim`, the `.boink` directives, the attribute `pose` |
+| Wire | yes | one spec text, one grammar, one lock file |
+| Parser | yes, one code | Zig, `hostlib/anim/spec.zig`, called by both hosts through one C function |
+| Semantics | yes, one table | which play starts, delay, stagger, the rule for plays that overlap, the end of an exit, reduced motion (section 6) |
+| Playback | no | Android: Compose `Animatable` with `tween` and `spring`. iOS: SwiftUI `withAnimation` with `timingCurve` and `interpolatingSpring` |
+| Test oracle | yes | `tests/mobile/anim/vectors.py` and `hostlib/anim/curve.zig`: the expected value of each play at each time. Each OS is compared with it |
+
+Is this still "shared cleanly"? Yes, with these limits.
+
+| Item | Android and iOS | Size of the difference |
+|---|---|---|
+| Which plays start, their order, delay and stagger | identical | none: both hosts write the same play log, compared byte by byte |
+| End state of each play, and state under reduced motion | identical | none |
+| Curve of a play that nothing overlaps | same formula (cubic Bezier, or damped spring) in two solvers | expected below 0.01 of the travel [inferred]; the test limit is 0.02 |
+| Curve when plays overlap (exit during enter, revival, a new `pose`) | same rule: plays add (section 6.1) | as the row above. Without this rule the two toolkits differ by up to 0.58 of the travel [measured] |
+| Values between keyframes | identical: linear between frames, in host code that has shared test vectors | none |
+| Start of a play | the first frame after its batch | up to 2 frames |
+| End of a curve exit | delay plus duration | the test limit is 250 ms late, never early |
+| End of a spring exit | the rest rule of each toolkit | between the time when the distance is below 0.01 and the time when it is below 0.001, plus 250 ms (0.9 s to 1.5 s for the default spring [measured]) |
+| Main thread busy | iOS: two-state plays continue. Android: all plays stop | not a difference of values |
+| A moved item (`animate:flip`) | iOS also animates a change of the item's size | section 3.3 |
+| Android "animator duration scale" other than 0 and 1 | Android only: times are multiplied | as each native app of that OS |
+
+Decisions that changed since the first version of this design:
+
+| Topic | First version | Now | Reason |
+|---|---|---|---|
+| iOS playback | A Zig core samples each frame, driven by `CADisplayLink` | SwiftUI animations | User decision: iOS uses the native animation API |
+| Android playback | The same Zig sampler through JNI | Compose animations | With iOS native, a sampler on Android shares nothing with iOS and costs a JNI call for each frame (section 4) |
+| Zig core | Parser, curves, play state, clock | Parser (both hosts) and curves (oracle, macOS test host). No play state, no clock | Section 4.2 |
+| Overlap | Reverse on the same curve, time scaled by the distance | Plays add | It is the only rule that SwiftUI has for curves [docs], and Compose can do it |
+| State attribute | `motion` | `pose` | `Motion` is the model-held value in core, and DVUI has an attribute `motion` (section 5.1) |
+| iOS minimum | 16 | 17 | User decision. The completion of `withAnimation` needs 17 [docs] |
+
+"Skip-based": the repository has no Skip code or library [source: `platforms/android/UPSTREAM.md`]. The hosts are our Kotlin on Compose and our Swift on SwiftUI.
+
+## 1. Today
+
+### 1.1 Android host
+
+| Word or record | Type-checks | Plays | Evidence |
+|---|---|---|---|
+| `out:` / `transition:` at LEAVE | yes | Always a linear fade to 0 of the block's top nodes. Frames, easing and the delay are ignored | `Views.kt` `common`, `Host.kt` `outro`, `Props.kt` `animMs` |
+| `in:` / `transition:` at INTRO | yes | Nothing. `Applied.intros` has no reader | `Mirror.kt`, `Host.kt` |
+| REVIVE | - | Opacity jumps to 1 | `Host.kt` |
+| `animate:flip` at FLIP | yes | Nothing. `Applied.flips` has no reader | same |
+| `\|always`, `\|global` | yes | Ignored | `Host.kt` |
+| Reduced motion | - | Never: no product code sets `Host.reducedMotion` | search of `platforms/android/host` |
+
+Defects of the first version. Each has a row in section 11.
+
+| # | Defect | Effect | Row |
+|---|---|---|---|
+| D1 | `MainActivity` calls `withFrameMillis` in an endless loop | A frame callback and a main-thread post on each frame of an idle app [source] | AN6 |
+| D2 | Only the top nodes of a leaving block are marked `leaving` | A button inside a leaving column looks enabled and is clickable for TalkBack | AN6 |
+| D3 | The macOS and DVUI players reverse at `p0 = 1 - p`. This is continuous only for a symmetric easing: `OutCubic` reversed at 25 % jumps from opacity 0.58 to 0.02 [measured] | A visible jump at a revival | AN13. The mobile players do not have the rule (6.1) |
+| D4 | The schema text says that a lazy list "moves its rows itself". The host does not call [`Modifier.animateItem`](https://developer.android.com/develop/ui/compose/lists#item-animations) | Wrong text | AN4 |
+
+### 1.2 The other players
+
+| Host | Player | Spec parser | Timing |
+|---|---|---|---|
+| macOS | `host/Anim.swift`, Core Animation | Swift | `CAKeyframeAnimation`, `CASpringAnimation` |
+| macOS test host | `engine/anim_eval.zig` | Zig, shared with `hostlib/anim/` since AN2 | Bezier and closed-form spring |
+| DVUI | `host/tween.zig` | Zig | samples for each frame |
+| Web, Blitz | `runtime.js`, `motion.rs` | JS, Rust | the CSS engine |
+
+## 2. What "one engine" means
+
+| Layer | One for both OSes | Where it is | Who checks that it is one |
+|---|---|---|---|
+| 1. API | yes | `packages/mobile/MobileAnim.roc`, `packages/mobile/boink.zon` | `roc check`, `boink-test` goldens for both targets |
+| 2. Wire | yes | spec text in `data-boink-in`, `-out`, `-t`, `-animate`, `pose` | `tests/mobile/wire-v1.json`, `wire.lock` |
+| 3. Parse | yes | `boink_anim_parse` (section 7.3) | `anim-test` on Linux; the same vectors on each host |
+| 4. Plan and registry: which play starts, which exit ended | same table, code in each host language (about 150 lines each) | `Plan.kt`, `Anim.kt`; `Plan.swift`, `Registry.swift` | Both write `plays.jsonl` for the same recorded sessions and the same scripted cases. The files must be byte-equal |
+| 5. Playback | no | `Player.kt` (Compose), `Player.swift` (SwiftUI), about 300 lines each [estimate] | Each is compared with the oracle at fixed times (section 10) |
+
+Layer 4 is not in the Zig core because it reads the host's own tree and holds the host's own play objects. A C interface for it needs more code than the table. The play log keeps the two copies equal.
+
+A node has four layers. Each layer is animated alone. The host composes them when it draws.
+
+| Layer | Driven by | Value |
+|---|---|---|
+| enter | INTRO | progress 0 to 1 along the frames of the `in:` spec (or `transition:`) |
+| exit | LEAVE, REVIVE | progress 1 to 0 along the frames of the `out:` spec; a REVIVE sends it back to 1 |
+| pose | a new value of `pose` | 6 numbers: opacity, dx, dy, sx, sy, rotate |
+| move | FLIP | an offset from the old place to the new place |
+
+Composition: opacities and scales multiply, offsets and angles add. The host applies scale, then rotation, about the middle of the node, then the offset. Physical x: no mirror in right-to-left layouts. No layer changes the layout.
+
+## 3. iOS: SwiftUI
+
+### 3.1 Mechanisms compared
+
+| Mechanism | Since | Fits | Evidence | Verdict |
+|---|---|---|---|---|
+| `withAnimation(_:completionCriteria:_:completion:)` with [`Animation.timingCurve`](https://developer.apple.com/documentation/swiftui/animation/timingcurve(_:_:_:_:duration:)), `.delay`, on built-in modifiers (`opacity`, `scaleEffect`, `rotationEffect`, `offset`) | iOS 17 for the completion; the curve since 13 | Two-state plays. The curve has the CSS control points. "The completion callback will always be fired exactly one time. If no animations are created by the changes in body, then the callback will be called immediately after body" | [docs: withAnimation](https://developer.apple.com/documentation/swiftui/withanimation(_:completioncriteria:_:completion:)) | Used: enter, exit, `pose` |
+| [`interpolatingSpring(mass:stiffness:damping:initialVelocity:)`](https://developer.apple.com/documentation/swiftui/animation) | iOS 13 | The wire has mass, stiffness and damping. "Preserves velocity across overlapping animations by adding the effects of each animation" | [docs: Animation] | Used: spring timing. `.spring` (replaces the play before, keeps the velocity) gives the same path for one spring [measured: the two rules differ by 2e-16] |
+| An `Animatable` modifier whose `animatableData` is the progress | iOS 13 | Any number of frames, also a frame that returns to its start. SwiftUI animates the progress with the same curve and the same completion | [docs: Animatable](https://developer.apple.com/documentation/swiftui/animatable) | Used: specs with more than two frames |
+| [`keyframeAnimator`](https://developer.apple.com/documentation/swiftui/view/keyframeanimator(initialvalue:trigger:content:keyframes:)), `phaseAnimator` | iOS 17 | Fixed timelines that repeat. No completion in the API [docs]. A curve for each segment, not for the whole play. "keyframe animations can't gracefully retarget the way that springs can" ([WWDC23 10157](https://developer.apple.com/videos/play/wwdc2023/10157/)). Its content closure also runs on every frame [docs] | [docs] | Not used. An exit needs a sure end and a revival |
+| [`Transition`](https://developer.apple.com/documentation/swiftui/transition) | iOS 17 (protocol) | SwiftUI plays it when a view leaves the tree. The engine keeps a leaving node until `left`, and a revival must give the same node back with its state. The page names no completion and no revival | [docs] | Not used. The node stays in the SwiftUI tree until REMOVE; only its layers change |
+| [`matchedGeometryEffect`](https://developer.apple.com/documentation/swiftui/view/matchedgeometryeffect(id:in:properties:anchor:issource:)) | iOS 14 | Links two views, one removed and one inserted in one transaction. A FLIP item is one view that stays | [docs] | Not used now. Later: shared elements |
+| [`visualEffect`](https://developer.apple.com/documentation/swiftui/view/visualeffect(_:)) | iOS 17 | Reads the geometry and gives an offset. A FLIP by hand would need the old place and one more update | [docs] | Not used. The layout animation of SwiftUI does the move (3.3) |
+| [`CustomAnimation`](https://developer.apple.com/documentation/swiftui/customanimation) | iOS 17 | A native animation with our curve: `animate(value:time:context:)` scales the change of each value. One function of time for all values, so a frame that returns to its start (change 0) cannot play. It could call the shared Zig curve | [docs] | Not used. The built-in curves are the same formulas. It stays the way to add a curve that SwiftUI does not have |
+
+### 3.2 What plays each kind
+
+| Kind | SwiftUI | Thread of the frames |
+|---|---|---|
+| Enter, exit with two frames (`fade`, `fly`, `scale`, `between`) | One Bool for each layer (`entered`, `present`). The modifiers read `flag ? open : closed`. `withAnimation(curve.delay(d), completionCriteria: .removed) { flag = ... } completion: { ... }` | Off the main thread: "For built-in animatable attributes like scaleEffect, SwiftUI is very efficient. It's able to do this work off the main thread and without calling into any of your view code" ([WWDC23 10156](https://developer.apple.com/videos/play/wwdc2023/10156/)) |
+| The same with a spring | The same, with `interpolatingSpring` | as above |
+| More than two frames (`keyframes`, `custom`) | The same flag and transaction. An `Animatable` modifier gets the progress and reads the frames table | Main thread: "a custom Animatable conformance can be much more expensive [...] because it'll run body for every frame" (same talk) |
+| `pose` | `withAnimation(timing) { node.pose = new }`, built-in modifiers | Off the main thread |
+| Move | 3.3 | Off the main thread [inferred: a layout animation] |
+| `play:` (with KT1) | The progress with `.repeatCount(n, autoreverses:)` or `.repeatForever(autoreverses:)`, started when the view appears. "Autoreverse counts towards the repeatCount" [docs], as a CSS iteration does | As the frame count decides |
+
+### 3.3 Overlap, revival, end
+
+| Case | What SwiftUI does | Evidence |
+|---|---|---|
+| A new curve play on a value that is in a play | "both animations run together and the system combines their results". This is the default of `shouldMerge` (false), "this is what timing curve animations do" | [docs: shouldMerge](https://developer.apple.com/documentation/swiftui/customanimation/shouldmerge(previous:value:time:context:)), WWDC23 10156 |
+| A new spring on a spring | `interpolatingSpring` adds. The path is the path of one spring that keeps its velocity | [docs: Animation], [measured] |
+| LEAVE during an enter | The exit layer starts. The enter layer continues. They are two values, so nothing merges | section 2 |
+| REVIVE during an exit | `withAnimation(out timing, no delay) { present = true }`. The two plays on the exit layer add | as row 1 |
+| End of an exit | The completion of the LEAVE transaction, with `.removed`: "The entire animation is finished and will now be removed". `.logicallyComplete` is too early for a spring: it "may still be in its long tail" | [docs: AnimationCompletionCriteria](https://developer.apple.com/documentation/swiftui/animationcompletioncriteria) |
+| The completion of an exit that a REVIVE cancelled | It still fires one time. Each LEAVE has a token; a completion with an old token does nothing | [docs: exactly one time] |
+| Nothing to animate (the frames are equal, or the view is not drawn) | The completion fires at once [docs], so `left` follows the batch | [docs] |
+| The completion does not come | A guard timer at the expected end plus 1 s (at most 10 s) gives `left` and writes one log line. The simulator test needs 0 guard lines | this design |
+| Move (FLIP) | Each marked item has `.animation(timing, value: epoch)`. A FLIP record adds 1 to the `epoch` of the items before its anchor, in the same update as the new order. SwiftUI animates the item from the old frame to the new frame | [inferred]; checked in AN10 only as "it started" |
+
+Known limits of the move on iOS: the size of the item animates too, and any other animatable change inside the item in that batch takes the same timing.
+
+Reduced motion: [`UIAccessibility.isReduceMotionEnabled`](https://developer.apple.com/documentation/uikit/uiaccessibility/isreducemotionenabled) and [`reduceMotionStatusDidChangeNotification`](https://developer.apple.com/documentation/uikit/uiaccessibility/reducemotionstatusdidchangenotification) [docs]. A play that is not `always` sets its flag with no animation.
+
+## 4. Android: Compose
+
+### 4.1 Compose animations or a shared sampler
+
+| Criterion | Compose `Animatable`, `tween`, `spring` | Zig sampler through JNI |
+|---|---|---|
+| Code shared with iOS | Parser and oracle | Parser and oracle. The sampler itself has no second user now |
+| Same structure as the iOS host | yes: plan, then native play objects | no: a clock and a value table that iOS does not have |
+| Frames only while a play runs (D1) | by construction: a frame is asked only while a coroutine waits in `withFrameNanos` | a driver loop must do it |
+| System animator scale | Compose reads [`MotionDurationScale`](https://developer.android.com/reference/kotlin/androidx/compose/ui/MotionDurationScale): "When the duration scaleFactor is 0, the motion will end in the next frame callback" [docs] | own code |
+| End of an exit | `animateTo` returns when the play ended; an interruption throws `CancellationException` [docs: [Animatable](https://developer.android.com/reference/kotlin/androidx/compose/animation/core/Animatable)] | a clock rule in the core |
+| Bezier | [`CubicBezierEasing(a, b, c, d)`](https://developer.android.com/reference/kotlin/androidx/compose/animation/core/CubicBezierEasing): the CSS control points; the value can pass 1 [docs: [customize](https://developer.android.com/develop/ui/compose/animation/customize)] | own |
+| Spring | `spring(dampingRatio, stiffness)`. Mass, stiffness and damping map exactly: `stiffness = k / m`, `dampingRatio = c / (2 * sqrt(k * m))` [inferred: one equation, two forms] | own |
+| Cost for each frame | Kotlin only, no JNI | one JNI call |
+| Test on Linux | Plan and registry on the JVM with a fake runner. Curve values only on the emulator | all on the JVM |
+| Main thread busy | Frames stop | Frames stop: the Compose frame clock runs on the UI thread |
+| Open design holes | The clock, the frame order, the thread of `at`, memory at LEAVE (holes 6, 14, 15 of section 6.3) do not exist | AN2 found 17 holes in the interface |
+
+Decision: Compose. The sampler had one strong reason, the same code on both OSes. That reason is gone. What is left in its favor is one row, tests of curve values on Linux. The oracle and the emulator check cover that.
+
+One thing is not the Compose default. `Animatable.animateTo` during a play starts "a new animation [...] from its current value" [docs]: a restart, not an addition. SwiftUI adds, and its rule cannot be changed, because SwiftUI gives no access to the drawn value. So the Android player adds too:
+
+| Part | Android |
+|---|---|
+| Track | One number of a layer (a progress, or one field of `pose`, or one axis of a move). It has a `target` and a list of running parts |
+| Part | A change `delta` and its own `Animatable(0f)` that goes to 1 with `tween(duration, delay, CubicBezierEasing)` or `spring(dampingRatio, stiffness, visibilityThreshold = 0.001f)` |
+| Drawn value | `target - sum(delta * (1 - part.value))`, read in the [`graphicsLayer` lambda](https://developer.android.com/develop/ui/compose/graphics/draw/modifiers): draw phase only |
+| A new play | sets the new `target`, adds a part with `delta = old target - new target`. No running part stops |
+| End | a part leaves the list when its `animateTo` returns |
+
+Each part is a plain Compose animation, so timing, easing, the spring solver and the duration scale are Compose's own.
+
+### 4.2 The Zig code of row AN2: keep, change, drop
+
+| Piece | State | Verdict | User |
+|---|---|---|---|
+| `spec.zig` `parse`, limits, reasons, the words `os`, `stagger`, `pose`, `repeat`, `alternate` | AN3 | Done in AN3: the word `state` is `pose`; `repeat` and `alternate` are read; the limits of 7.2 are built | Android host and iOS host through `boink_anim_parse`; `anim_eval.zig` (macOS test host) directly |
+| `spec.zig` `sample`, `sampleAll` | c1557709 | Keep | Oracle; `anim_eval.zig`. The hosts have their own `sample` (15 lines), checked with the same vectors: a JNI call for each frame is not wanted |
+| `spec.zig` `valuesAt`, `ease` | c1557709 | Keep | Oracle; `anim_eval.zig`. Not in the mobile `.so` |
+| `curve.zig` `bezier`, `springAt`, `settle` | c1557709 | Keep | Oracle; `anim_eval.zig`. `settle` also gives the parse result its spring time (guard timer) |
+| `anim_test.zig`, `tests/mobile/anim/vectors.{py,json}`, step `anim-test` | c1557709 | Keep. AN3 adds track cases to `vectors.py` (values from Python, not from the Zig code) | Zig, Kotlin and Swift tests |
+| `c.zig`, `boink_anim.h` (the C entry; the library for both Android ABIs, `aarch64-ios` and `aarch64-ios-simulator`) | AN3 | Done; `cross.zig` is dropped | Android host, iOS host |
+| `play.zig`, `root.zig`, `boink_anim.h`, `play_test.zig`, 2 functions in `curve.zig` | WIP commit 28e9d177 | Drop the commit | Nothing |
+
+Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in a stripped arm64 `.so` [measured, AN2]. The hosts link only `parse` and `settle`. AN3 recorded the real size: a stripped arm64 Android `.so` that links the library for `parse` gains 53.3 KB (ReleaseSafe) or 43.4 KB (ReleaseSmall); AN5 sets the APK limits. A library root for iOS needs `pub const panic = std.debug.no_panic` [measured, AN2: the pinned Zig does not compile its panic handler for iOS in safe mode].
+
+### 4.3 What plays each kind
+
+| Kind | Compose |
+|---|---|
+| Enter, exit, any number of frames | One track for the progress of the layer. The lambda reads the frames at the drawn progress (linear between frames) |
+| Spring | The same, with `spring` |
+| `pose` | One track for each field that changed |
+| Move | [`onPlaced`](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/package-summary) gives the new place in the parent. A change adds a part with `delta = old place - new place` to the x and y tracks; the offset is read in the placement block, so the first frame is correct [inferred, risk R1] |
+| `play:` (with KT1) | `repeatable(n, tween, RepeatMode.Reverse or Restart)`, `infiniteRepeatable` [docs: customize] |
+| Scope | One `CoroutineScope(AndroidUiDispatcher.Main)` for the session: [`Main`](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/AndroidUiDispatcher) has the frame clock of the main thread [docs]. It lives through a rotation. The host adds its own `MotionDurationScale` from [`ValueAnimator.areAnimatorsEnabled()`](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled()) and, from API 33, the duration scale |
+| Reduced motion | Scale 0 is reduced motion (Android has no other setting). A play with `always` runs with scale 1 |
+
+## 5. What the author writes
+
+### 5.1 Names
+
+| Name | Is | New |
+|---|---|---|
+| `in:`, `out:`, `transition:`, `animate:` | a play at a change of the tree | no |
+| `fade`, `flip`, `between`, `keyframes` | kinds of `MobileAnim` | no |
+| `fly`, `scale`, `custom` | kinds, as in `MacAnim` | yes |
+| `Spring`, `Timing : [Curve(Easing), Spring(Spring)]` | timing, as in `MacAnim` | yes |
+| `.stagger(ms)` | later marks of one record start later | yes |
+| `MobileAnim.per_os({ android, ios })` | one spec for each OS | yes |
+| `pose={{ ... }}` | the drawn state of an element; the host plays each change | yes |
+| `play:` | keyframes that begin with the element, with `repeat` and `alternate` | with KT1 (AN12) |
+
+Why `pose` and not `motion`: `core.Motion` is a value in the model that Roc steps on each frame; KT1 adds `Html.motion` for it; DVUI has an attribute `motion` (`Style.Motion`). A fourth meaning in the same word is a trap. A pose is held by the host and costs no Roc call.
+
+### 5.2 In 0.0.6 and later
+
+| Feature | Form | When |
+|---|---|---|
+| Enter, exit | `in:`, `out:`, `transition:` with `fade`, `fly`, `scale` or your own function | 0.0.6 |
+| Keyframes and samples | `keyframes`, `between`, `custom` (26 samples) | 0.0.6 |
+| Springs | `timing: Spring({ mass, stiffness, damping })` on `fly`, `scale`, `between`, `pose` | 0.0.6 |
+| State | `pose` | 0.0.6 |
+| Stagger, `per_os` | section 5.1 | 0.0.6 |
+| Moves in a keyed each | `animate:flip` in a `<column>`, `<row>` or `<form>`. Only the timing is yours, and it is a curve: the item goes the full way from its old place | 0.0.6, Android (AN8) |
+| Enter and exit of rows in `<list>` | `in:`, `out:` on the row | 0.0.6 |
+| Exit out of the flow (screens that overlap in a `{#match}`) | no new word | 0.0.6 if AN8b is in time, or later |
+| Repeating keyframes | `play:` | with KT1 |
+| iOS in a live app | - | later: no iOS host. 0.0.6 has the replay app (section 9) |
+| Moves of rows in `<list>`, router transitions, gesture velocity, size, color, shared elements | - | later |
+| `core.Motion` with a frame subscription | - | later: the mobile schema has no `frame` subscription |
+
+`slide` is refused: "`slide` changes the layout on the web. The mobile hosts do not animate a size. Use `fly` or `scale`."
+
+### 5.3 The same view for both OSes
+
+```html
+<script lang="roc">
+Model : { open : Bool, items : List(Item) }
+
+## Your own animation: plain Roc that gives a MobileAnim.
+pop : {} -> MobileAnim
+pop = |{}| MobileAnim.between({ timing: Spring({ stiffness: 300, damping: 20 }), closed: { sx: 0.8, sy: 0.8, opacity: 0 } })
+</script>
+
+{#if open}
+	<text in:pop out:fade={{ duration: 150 }}>Saved</text>
+{/if}
+
+<column>
+	{#each items as it (it.id)}
+		<row animate:flip={{ duration: 250 }} transition:fly={{ x: -40 }}><text>{it.title}</text></row>
+	{/each}
+</column>
+
+<column pose={{ dy: if open 0 else 320, timing: Spring({}) }}><text>Sheet</text></column>
+```
+
+```roc
+## The same calls without a template (L3), and a stagger.
+row_anim = MobileAnim.fly({ y: 20 }).stagger(40)
+Mobile.text([Mobile.Prop.one(MobileAnim.intro(row_anim))], [View.text("Row")])
+
+## New in MobileAnim.roc. Spring and Timing: names and defaults as in MacAnim.roc.
+Spring := { mass : Dec ?? 1, stiffness : Dec ?? 100, damping : Dec ?? 10 }
+Timing : [Curve(Easing), Spring(Spring)]
+Pose := { opacity : Dec ?? 1, dx : Dec ?? 0, dy : Dec ?? 0, sx : Dec ?? 1, sy : Dec ?? 1, rotate : Dec ?? 0, duration : U64 ?? 300, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic) }
+```
+
+| Rule of `pose` | Reason |
+|---|---|
+| Drawing only: the layout does not change | Same cost and same result on both OSes |
+| The first value applies with no play. A node with no `pose` has the own state from its creation | As `in:` at the first mount |
+| A field plays only when its number changes. A new text with the same numbers (another timing) starts nothing | No restart from a refresh |
+| A pose that is taken away (the empty text) has no timing: the node jumps to the own state | Write the own state with a timing if it must play |
+| It reads the model like any attribute: one ATTR op for each change, no Roc call for each frame | Cost |
+| A named state is a Roc value: `sheet_open : MobileAnim.Pose` | No second concept |
+
+The examples of the first version were type-checked with `roc test` in a scratch copy [measured, before the rename to `Pose`]. The template was not compiled.
+
+### 5.4 One animation for one OS
+
+| Way | For | In a shared view |
+|---|---|---|
+| `per_os` | A different choice from the shared kinds | Compiles for both. Each host plays its part. This is the normal way |
+| Extension attribute | A native effect that the shared fields cannot express | Boink error REFUSED ATTRIBUTE on the other OS, with the portable alternative |
+
+```roc
+## Android: a short rise with fade. iOS: a push from the right with a spring.
+enter : {} -> MobileAnim
+enter = |{}| MobileAnim.per_os({
+	android: MobileAnim.fly({ y: 24, duration: 200 }),
+	ios: MobileAnim.fly({ x: 390, opacity: 1, timing: Spring({ stiffness: 300, damping: 30 }) }),
+})
+```
+
+| OS | Extension | Native API | The other OS | When |
+|---|---|---|---|---|
+| Android | `<button compose-ripple-color="primary">` | Material ripple | refused: "Material ripple color requires Compose. Use the native button feedback." | built |
+| Android | `<list compose-animate-items={True}>` | [`Modifier.animateItem`](https://developer.android.com/develop/ui/compose/lists#item-animations) | refused on iOS | later |
+| iOS | `<image ios-symbol="heart.fill" ios-symbol-effect={Bounce(likes)}>` | [`symbolEffect(_:options:value:)`](https://developer.apple.com/documentation/swiftui/view/symboleffect(_:options:value:)), iOS 17 | refused on Android: use `pose` on the image | with the live iOS host |
+
+A second extension for one OS needs `mobileHost(name, refuse)` in `zig/boink/src/schema.zig` to take a list. 0.0.6 needs only `per_os`.
+
+## 6. Semantics
+
+### 6.1 Plays
+
+The rule for all overlap: a play never stops another play. The drawn value of a track is `target - sum(delta_i * (1 - f_i(t - begin_i - delay_i)))`, where `f` goes from 0 to 1 on the easing, or is the step response of the spring.
+
+| Case | Rule, the same on both OSes |
+|---|---|
+| INTRO | For each marked node of the block's own clone, and each `global` one in the range: the enter progress is 0 before the first frame and plays to 1. The record has no block handle: the block is the block of its first node, which each mirror node keeps from its CLONE [inferred; AN5 checks it against the engine source, and reports if the record needs a block word] |
+| LEAVE | The exit progress plays from 1 to 0 on the `out:` spec, with its own delay. An enter that still runs continues during that delay, so the node does not stand still. The easing runs forward in time on the way out, as in the other hosts |
+| REVIVE | The exit progress plays back to 1 with the timing of the `out:` spec, no delay, no stagger |
+| A new `pose` | Each changed field plays from its drawn value to the new value with the timing of the new pose |
+| FLIP during a move | The new change adds. No velocity is needed, because no play stops. A move takes a curve, not a spring |
+| Stagger | The delay grows by `stagger` for each earlier mark with the same spec text in the same record; at most 20 steps. Each INTRO and each LEAVE record counts from 0, so the enters of a `transition:` text never count its exits |
+| Reduced motion | No play, the end state at once, unless `always`. `pose` jumps. For an exit the end state is the closed state, also when the block stays for another node with `always` |
+| Spec that does not parse | No play, one log line for each text. A LEAVE is still given back. The session never halts |
+| More than 256 plays in one batch | The count starts at 0 when the host starts to apply a batch (one call of the engine that gives records). A play over the limit goes to its end state at once, as under reduced motion. A move counts only when the place changed |
+| Long exit | An exit is cut 10 s after its LEAVE, in real time, after the Android duration scale |
+
+### 6.2 The end of an exit
+
+A lost `left` keeps a block for ever. A second `left` can free a block that came back. The registry of each host has these rules, and the same scripted cases test both (section 10).
+
+| Case | Rule |
+|---|---|
+| Identity | A LEAVE of a block that is not leaving gives the block a new token (a counter). A play has an id; it is never found by its node handle |
+| Wait list | The exit of a block waits for each play that its LEAVE started (own and global marks) and for each exit play that already runs on a node in its range |
+| End | When the wait list is empty the host queues one turn with (block, token). A LEAVE with nothing to wait for queues it after the batch |
+| The queued turn | It calls `left` only if the block is still leaving and has the same token. If not, it does nothing |
+| REVIVE | It takes the token away and reverses only the plays that this block's LEAVE started. A node that left already with an inner block continues to leave, and the inner block keeps its own token and `left` |
+| REVIVE after the end, before the turn | The turn finds no token: no `left` |
+| REVIVE, then LEAVE again | A new token. The turn of the old token does nothing; the new exit gives one `left` |
+| LEAVE of a block that is leaving | Ignored: no new plays, the same token, one `left` |
+| A node is removed (REMOVE of a parent) | Its plays end now and leave each wait list. If the handle comes back in another block, no old exit waits for it, because lists hold play ids |
+| A late `left` | The engine gives 0; the host does nothing |
+| Background | Each play goes to its end, each exit queues its turn. A batch that comes in the background plays nothing |
+
+### 6.3 The holes that AN2 found in the first version
+
+| # | Hole | Answer now |
+|---|---|---|
+| 1 | No batch boundary for stagger and the 256 limit | 6.1: stagger counts in one record; the limit counts from the start of one applied batch |
+| 2 | A cache of spec texts grows with `pose` texts | 8: directive texts are cached, at most 256 entries, then the cache is emptied. A `pose` text is parsed at each change and not cached |
+| 3 | No log outlet; a text can have bytes that are not UTF-8 | 7.3: the parser gives a reason code with a fixed ASCII text. The host logs it with the first 80 bytes of the spec, each byte outside printable ASCII as `?`. One line for each text, from a set of at most 64 texts |
+| 4 | FLIP places, a finish for moves only, rows that do not move | The host has the places itself (Compose `onPlaced`, SwiftUI layout). Only a changed place starts a play. A size change of the container ends the moves on Android |
+| 5 | A FLIP over a FLIP cannot keep a spring's velocity | 6.1: plays add; a move takes no spring |
+| 6 | `at` on another thread | Dropped. `boink_anim_parse` is pure; all other state is on the main thread |
+| 7 | INTRO has no block handle | 6.1, row INTRO |
+| 8 | A global node that leaves already with an inner block | 6.2: wait list and REVIVE rows |
+| 9 | `drop`, then the handle in another block | 6.2: play ids, row "A node is removed" |
+| 10 | Revive between the end and `left`; LEAVE two times | 6.2: token rows |
+| 11 | The end state of a cut or reduced exit | 6.1: the closed state |
+| 12 | `pose`: an empty first value, the same target with a new text, the empty text | 5.3 |
+| 13 | Scale 0 against `always`; a scale change during a play; the 10 s cut | Scale 0 is reduced motion and `always` plays at scale 1 (4.3). The cut is in real time (6.1). A change of the scale during a play: the toolkit decides, not specified [not verified] |
+| 14 | A clock that goes back | No own clock. The guard timers use the monotonic clock of the OS |
+| 15 | No memory at LEAVE | The parser uses no heap. The host languages stop the process when memory ends, as for every other record |
+| 16 | Delay with different `in:` and `out:` specs; a spring over a play | 6.1: LEAVE keeps its delay while the enter continues; REVIVE has none |
+| 17 | Stagger of one `transition:` text counts enters and exits together | 6.1: each record counts from 0 |
+
+### 6.4 Host behavior
+
+| Case | Android | iOS |
+|---|---|---|
+| Rotation | The Activity is new; the session, the tracks and the scope live on. Moves end | The view is not created again |
+| App in the background | `onStop`: 6.2, last row | The same at scene phase `.background` |
+| Layout during an exit | The node keeps its place until REMOVE (AN8b changes this for lists and switches) | Same |
+| Touch during an exit | None, for the whole subtree (D2) | `allowsHitTesting(false)` |
+| Accessibility during an exit | The subtree is hidden from TalkBack and stays visible to tests | `accessibilityHidden(true)` |
+| Focus during an exit | A focused field in the subtree loses focus at LEAVE | Same |
+| Touch during an enter, a move or a pose play | Allowed [inferred: where the node is drawn; device check] | Same |
+| Animator duration scale not 0 or 1 | Times are multiplied | no such setting |
+
+## 7. The wire
+
+Grammar: `AnimSpec` as it is. The wire version stays 1. The lock is refreshed in place.
+
+### 7.1 Additions
+
+| Addition | Wire | Notes |
+|---|---|---|
+| Spring | `keyframes delay=0 easing=spring(1,100,10) frames=...` | Byte-equal to `MacAnim`. No `duration=`. Frames 0 % and 100 % only |
+| `fly`, `scale`, `custom` | `keyframes ...` | No new word |
+| Stagger | `stagger=40` after `easing=`, only when not 0 | |
+| `per_os` | `os android=SPEC ios=SPEC`, each part encoded with `AnimSpec.encode` | The parser takes the part of its OS. `always` and `global` may follow. No nesting |
+| Attribute `pose` on every element | `pose duration=300 delay=0 easing=E frames=100%25{...}`; with a spring, no `duration=` | ATTR, or a static ATTRDEF. Empty is the own state |
+| `play:` (with KT1) | attribute `data-boink-play`; `repeat=N` or `repeat=forever`, `alternate=1` on a `keyframes` spec | `name=value` fields, so the grammar does not change. Other hosts ignore them |
+| `boink_mobile.h` | `BOINK_MOBILE_ATTR_POSE`, the limits, the words `stagger`, `os`, `pose`; "MacAnim spec text" becomes "MobileAnim" | Vectors in `wire-v1.json` |
+
+### 7.2 Limits and wrong input
+
+| Limit | Value | Over it |
+|---|---|---|
+| Text | 64 KiB | does not play |
+| Frames in a spec | 64 | does not play |
+| Duration, delay, stagger | 600 000 ms each | does not play |
+| `repeat=N` | 1 to 1 000 000, or `forever` | does not play |
+| A number | finite, size at most 1e9 | does not play |
+| Bezier x1, x2 | 0 to 1 | does not play (Compose throws for a curve that it cannot solve [docs]) |
+| Spring | mass and stiffness at least 1e-9, damping 0 or more; settle time cut at 10 s | does not play |
+| Plays that one batch starts | 256 | 6.1 |
+
+All limits above except the 256 plays are built [AN2, AN3]. macOS keeps no limits.
+
+| Input | Parser | Host |
+|---|---|---|
+| Unknown `name=value` field | ignores it | - |
+| Unknown kind, easing, property or transform function | no play; a reason code | one log line for each text; a LEAVE is given back |
+| `os` with no part for this OS | no play, no log | the author's choice |
+| `repeat`, `alternate` on `in:`, `out:`, `animate:`, `pose` | parsed | ignored, one log line |
+| Text that is not UTF-8 (also after the `%XX` are undone), a `%` with no two hex digits, a frame with no `}` | no play; reasons "text that is not UTF-8", "a % without two hex digits" | as "unknown" |
+| `repeat` that is 0, over the limit or not a number; `alternate` that is not 0 or 1 | no play; reason "a bad repeat" | as "unknown" |
+
+A wrong spec never halts the session. A wrong color or length still gives `WireError`, as today. No change: `boink_engine.h`, the record layout, the op codes, the L1 engine. An app with no animation has the same bytes.
+
+### 7.3 The parse entry
+
+`hostlib/anim/boink_anim.h`. Pure, no state, no heap, any thread.
+
+`int32_t boink_anim_parse(const uint8_t *text, size_t len, uint32_t os, float *out, uint32_t cap);`
+`const char *boink_anim_reason(int32_t code);`
+
+| Result | Meaning |
+|---|---|
+| above 0 | the count of floats in `out` |
+| 0 | the spec has no part for this OS: the author's choice, no log |
+| below 0 | does not play; the result is -(1 + the reason number); `boink_anim_reason(result)` gives a fixed ASCII text for the log (a code that is not in the list: "an unknown reason"; 0: "") |
+
+`os` is 0 (Android) or 1 (iOS); another value gives the reason "an unknown OS". `out` is not written when the result is not above 0. A `cap` that is too small gives the reason "the output list is too small", and nothing is written. The header `boink_anim.h` lists every index and every reason code; a test checks that the list is the one of the code.
+
+| Index in `out` | Value |
+|---|---|
+| 0 | flags: 1 `always`, 2 `global`, 4 spring, 8 `pose`, 16 `alternate` |
+| 1, 2, 3 | duration (a spring: its settle time), delay, stagger, in ms |
+| 4 | repeat count; 0 is forever; 1 when there is no `repeat` |
+| 5 to 8 | x1, y1, x2, y2 (linear is 0, 0, 1, 1), or mass, stiffness, damping, 0 |
+| 9 | frame count n, 2 to 66. The frames at 0 and 1 are always there |
+| 10 and up | n times 9: t, opacity, dx, dy, mx, my, sx, sy, rotate; a missing field is the own state |
+
+Android calls it from `jni.zig` and gets a `FloatArray` or null. Swift imports the header. `cap` of 604 (10 + 9 * 66) holds every spec. The first draft said 64 frames and `cap` 586: a text with 64 frames, none at 0 and none at 1, gets two own-state frames, so n is at most 66 [AN3 correction]. The parse needs 160 KiB of the caller's stack for a 64 KiB text (two decoded copies and the frames; tested with the largest shapes).
+
+## 8. Host contract
+
+| Job | Android | iOS |
+|---|---|---|
+| Parse | `BoinkEngine.animParse(text)`. Directive texts cached (hole 2) | `boink_anim_parse`, the same cache rule |
+| Plan (6.1) | `Plan.kt` in `host/core`, no Compose | `Plan.swift` in `Core`, no SwiftUI |
+| Registry (6.2) | `Anim.kt` in `host/core` | `Registry.swift` in `Core` |
+| Play log for tests | `plays.jsonl`: turn, node, layer, spec text, direction, delay, and each `left` with its block | the same bytes |
+| Player | `Player.kt` in `host/app`: tracks and parts (4.1) | `Player.swift` in `App`: flags, `withAnimation`, completion (3.2) |
+| Frames at 3 or more | `sample` in Kotlin | `sample` in Swift, in the `Animatable` modifier |
+| A play ended | its `animateTo` returned, or its node was removed | the completion, or the guard timer, or its node was removed |
+| `left` | its own turn (6.2): `engine.left(block)`, then apply its batch | the same (the replay app: apply the recorded turn) |
+| Reduced motion | duration scale 0 | `isReduceMotionEnabled` |
+| Leaving subtree | no input, hidden from accessibility, focus dropped | the same |
+| Log of a spec that does not play | hole 3 | the same |
+| Idle | no frame callback when no part runs | SwiftUI's own |
+| Never | a Roc call for a frame; a layout change from a layer | the same |
+
+## 9. iOS in 0.0.6: the replay app
+
+Facts: the repository has no iOS host. The pinned `roc build` has no iOS target. The simulator is Apple's own, on a GitHub runner: image `macos-15` has Xcode 16.4 as default (and 26.x), with iOS simulator runtimes 18.5 to 26.2 [docs: [runner image](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md)]. `macos.yml` already builds Swift with `swiftc` and has the pinned Zig on that image [source]. The parser compiles for `aarch64-ios-simulator` as a `.a` file; nothing was linked or run [measured, AN2].
+
+The app plays the real Boink op stream from a recording. An existing example gives the views and the recording: `examples/android/fade_tpl`, recorded in `tests/mobile/parity/fade/` (`turns.bin`, `intents.txt`, `state.jsonl`; its manifest names the targets `android` and `ios`) [source]. It has an INTRO, a LEAVE, a REVIVE, a late `left`, a FLIP and a user kind with keyframes. The second recording is `motion` from AN7 (spring, `pose`, stagger), when it is there.
+
+| Part | Content | Size [estimate] |
+|---|---|---|
+| `platforms/ios/host/Core/` (AN9) | Batch decoder, mirror, props, plan, registry, `sample`. No SwiftUI; builds and tests on Linux with Swift 6.3.3 | 600 lines and tests |
+| `platforms/ios/host/App/` (AN10) | `ReplayApp.swift`, `Views.swift` (only `column`, `row`, `text`, `button`), `Player.swift`, `Probe.swift`, `Info.plist` | 450 lines |
+| `scripts/ios.sh`, `.github/workflows/ios.yml` | Zig builds `libboink_anim.a` for `aarch64-ios-simulator`; `swiftc` builds the app for the simulator SDK; `simctl` boots, installs and launches it with the console | 150 lines |
+
+How a recording plays in real time:
+
+| Line of `intents.txt` | The app |
+|---|---|
+| `dispatch` | applies the next recorded batch after a gap from `tests/ios/<case>.gaps` (600 ms; 80 ms where the test wants an overlap) |
+| `left B` | waits until its own registry gives the turn of block B, then applies the recorded batch. Another block, or no end in 3 s, is a failure |
+| `left late` | applies nothing; the registry must give no turn for the revived block |
+
+| It proves | It does not prove |
+|---|---|
+| The recorded op stream of a real Boink app builds SwiftUI views through a Swift mirror, with the same state dumps as the Android host | A live Roc app on iOS: there is no engine and no Roc in the app |
+| The shared parser links and runs in an iOS simulator process | The engine on iOS, turns, timers, storage, network |
+| SwiftUI plays enter, exit, revival, keyframes, spring and `pose` with its own animations, and the progress at fixed times is inside the limits of section 10 | The path of a move (only that it started) |
+| The end of an exit comes from the SwiftUI completion, one time, in the window; a revived block gives none | Touch, VoiceOver, the keyboard |
+| Reduced motion: no play, `left` at once, `always` plays (set by a launch argument) | That the app reads the system setting; frame rate and the off-main claim on a device |
+| Pixels change: one screenshot in the middle of a 2 s fade has a middle value | How the motion looks to a person |
+
+If the Zig library does not link for the simulator, AN10 stops and reports. It does not write a second parser.
+
+## 10. Tests
+
+| Layer | Test | Runs on | Mutants that it must kill |
+|---|---|---|---|
+| Parser | `vectors.json`: text, OS, the float list or the reason. Hostile texts (7.2). 15 mutants are killed today [AN2] | `anim-test`, Zig on Linux | AN2's list, and: `pose` read as `keyframes`; the limit of 64 frames removed |
+| Oracle | Track cases in `vectors.py`: a list of plays, and the value at fixed times; `curve.zig` must give the same | `anim-test` | spring damping times 2; the sum drops the older play; delay not counted |
+| `sample` twins | The frame cases of `vectors.json` | JVM, Swift on Linux | interpolation uses the wrong neighbour |
+| Plan | The recordings `fade` and `motion` give `plays.jsonl`, byte-equal to the file in the tree, on both hosts | `android-batch-replay`, `ios-core-test` | LEAVE marks not sent; a nested mark without `global` plays; stagger index not reset for a new record; enters count exits |
+| Registry | Scripted cases with a fake runner, one for each row of 6.2, in one file that both hosts read (`tests/mobile/anim/registry.cases`) | the same | `left` at the first end; an old token accepted; REVIVE turns the inner block; a removed node stays in a wait list; a second LEAVE gives a second `left` |
+| Roc and boink | Expects for each word; goldens for both targets; `per_os`; refusals | `mobile-check`, `boink-test` | default of a spring field; `stagger=0` written |
+| Player, Android | Section 10.1 | emulator (`android-device`), then the phone if the brief allows | easing dropped (linear); restart in place of add; frame loop does not stop; duration scale not read |
+| Player, iOS | Section 10.1 | simulator, `ios.yml` | easing dropped; completion without the token; spring damping times 2; guard timer always fires |
+
+### 10.1 Equal behavior on two native engines
+
+The two players are not compared with each other. Each is compared with the oracle, with the same cases and the same limits.
+
+| Item | Rule |
+|---|---|
+| What is read | Android: the six drawn numbers of the node, from the debug probe. iOS: the progress that SwiftUI gives to an `Animatable` probe in the same transaction, turned into the six numbers with `sample` |
+| When | At 25 %, 50 % and 75 % of each play, and 100 ms after its expected end. Each sample has its own time stamp from the frame |
+| Value limit | The value must be between the smallest and the largest oracle value in the window of 50 ms before to 50 ms after the stamp, widened by 0.02 for opacity and scale, and by 2 % of the travel (at least 1 unit or 1 degree) for offsets and angles |
+| End of a curve exit | `left` not before the expected end less 17 ms, and not later than 250 ms after it |
+| End of a spring exit | `left` in the window of the table in section 0 |
+| Cases | 1: `OutCubic` enter. 2: three frames, linear. 3: spring enter, with its overshoot. 4: exit at 50 % of an enter. 5: revival at 50 % of an exit; no `left`. 6: a second `pose` at 50 % of the first. 7: reduced motion: no value between the ends, `left` in 100 ms; with `always`, case 1 |
+
+| Device item, Android | Check |
+|---|---|
+| idle | No frame callback in 2 s after the last play (D1) |
+| inert | A tap on a button in a leaving column sends nothing; `uiautomator dump` does not show it as clickable (D2) |
+| flip | The first frame after the batch draws the item at its old place (R1) |
+| rotation, background | During an exit: one `left`, no node stays |
+
+Not covered by a test: how the motion looks, 120 Hz, VoiceOver and TalkBack speech.
+
+## 11. Plan
+
+All rows need the `fmt` gate. A Sonnet row has a complete contract in this document. An Opus row has a design risk left.
+
+| Row | Content | Files | Gate | After | Agent |
+|---|---|---|---|---|---|
+| AN2 (done, not merged) | Parser, curves, vectors; `anim_eval.zig` on the shared code. Merge commit c1557709 of `006-an2`; drop 28e9d177 | `hostlib/anim/{spec,curve,anim_test,cross}.zig`, `platforms/macos/engine/anim_eval.zig`, `tests/mobile/anim/vectors.{py,json}`, `build.zig` | passed: `anim-test`, `macos-engine-test`, the macOS and Android steps on Linux. Open: the Mac run | - | manager |
+| AN3 (done) | `boink_anim_parse` and `boink_anim_reason` (7.3); `state` becomes `pose`; `repeat`, `alternate`; limits of 7.2 that are not built; track cases; the library for the Android ABIs and `aarch64-ios-simulator` (with `no_panic`); size record | `hostlib/anim/{c.zig,boink_anim.h}`, `tests/mobile/anim/vectors.{py,json}`, `build.zig` | `anim-test`, `macos-engine-test` | AN2 | Sonnet |
+| AN4 | Roc API, schema, wire: section 5.1 less `play:`; attribute `pose`; refusals (`slide`, the text for `<boink:frame>`); the correct text for D4 | `packages/mobile/{MobileAnim.roc,boink.zon,boink_mobile.h}`, `zig/boink/src/schema.zig`, `tests/mobile/{wire-v1.json,wire.lock,mutants.py}`, `tests/boink/target_mobile_anim` | `mobile-check`, `mobile-mutants`, `mobile-parity`, `boink-test` | the words of section 7; beside AN3 | Sonnet |
+| AN5 | Kotlin core: JNI parse, plan, registry, `sample`, play log, `registry.cases`. Remove `Play`, `outro`, `animMs`. Check the INTRO block rule (hole 7) | `platforms/android/engine/{jni,jni_test}.zig`, `host/core/.../{Anim,Plan,BoinkEngine,Host,Mirror,Props,Wire}.kt`, `AnimTest.kt`, `DisposalTest.kt`, `tests/mobile/anim/registry.cases` | `android-batch-replay`, `android-engine-test` | AN3, AN4 | Sonnet |
+| AN6 | Compose player: tracks, layers, session scope, duration scale, `always`; D1; D2 with focus | `host/app/.../{Player,Views,MainActivity,Probe}.kt` | `android-batch-replay` (compile), `android-apk` with new size limits | AN5 | Opus |
+| AN7 | Example `motion_tpl`, recording `motion`, the cases of 10.1 on the emulator | `examples/android/motion_tpl/`, `tests/android/{motion.steps,motion.out,device.py}`, `tests/mobile/parity/motion/`, `build.zig` | `android-linux-test`, `mobile-parity`, `android-device` on the emulator | AN6 | Sonnet |
+| AN8 | a: moves (FLIP) in Compose. b: exits out of the flow in lists and switches | `host/app/.../{Player,Views}.kt` | as AN7, with the flip item | AN7 | Opus |
+| AN9 | Swift core on Linux (section 9), with the same `registry.cases` | `platforms/ios/host/Core/`, `build.zig` step `ios-core-test` | `ios-core-test` on Linux | AN3, AN4, and the cases file of AN5. The `fade` recording exists | Sonnet |
+| AN10 | SwiftUI replay app, script, workflow | `platforms/ios/host/App/`, `scripts/ios.sh`, `.github/workflows/ios.yml`, `tests/ios/` | the workflow run | AN9 | Opus |
+| AN11 | User docs, refusal texts, CHANGELOG | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md`, `CHANGELOG.md` | docs checks | AN7; AN10 when it is done | Sonnet |
+| AN12 | `play:` on the mobile hosts | `MobileAnim.roc`, `boink.zon`, `Plan.kt`, `Player.kt`, `Plan.swift`, `Player.swift` | as AN5 and AN7 | the KT1 row that adds the directive | Sonnet |
+| AN13 | D3: the macOS and DVUI players reverse from the drawn value | `platforms/macos/host/Anim.swift`, `engine/anim_eval.zig`, `platforms/dvui/host/tween.zig` | `macos-linux-spec`, the DVUI tests, the Mac run | AN2 | Sonnet |
+
+| Group | Rows | Rule |
+|---|---|---|
+| Android ships | AN2 to AN7, AN11 | Needed for 0.0.6. No iOS row is before them |
+| iOS proof | AN9, AN10 | In 0.0.6 by the user's decision. They run beside AN6 and AN7. If AN10 is late, the release note says that iOS has the Swift core and no simulator run |
+| Wanted | AN8a | Without it `animate:flip` type-checks and does not play, as in 0.0.5 |
+| First to drop | AN8b, AN12, AN13 | Each is alone; none blocks another row |
+
+Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platform files, `Host.swift`, all controls, tests), moves of rows in `<list>`, router transitions, gestures, size and color, shared elements, `pose` on the desktop hosts, a `frame` subscription on mobile.
+
+### 11.1 Risks
+
+| # | Risk | Answer |
+|---|---|---|
+| R1 | Compose draws one frame at the new place before the move offset applies | AN8a starts with a frame-by-frame capture of one move on the emulator. If it fails: a Boink `Layout` that knows both places |
+| R2 | A wrapper that takes a node out of the flow makes its children lose state | AN8b only. Wrap from the first composition; check with text in a field |
+| R3 | Two `withAnimation` calls in one main-thread turn (a `pose` and an INTRO of one node) do not keep their own timing | AN10 checks it first. Fallback with a documented API: [`animation(_:body:)`](https://developer.apple.com/documentation/swiftui/view/animation(_:body:)) scopes a timing to its modifiers [docs]; or start the second play in the next turn |
+| R4 | An INTRO flag set before the first frame of a new view gives no play | Start the play in `onAppear` of the node's view. AN10 checks case 1 |
+| R5 | The `.removed` completion of a SwiftUI spring is much later than the visible rest | AN10 measures it. Fallback: `.logicallyComplete(after:)` with the settle time from the parser |
+| R6 | The Zig library does not link into the simulator app | First step of AN10. Stop and report |
+| R7 | The app does not build with `swiftc` alone, without an Xcode project | Fallback: a minimal project file in the tree, built with `xcodebuild` |
+| R8 | Many parts on Android cost too much in the draw phase | Measure 100 plays in AN7. The sum is a few floats for each node |
+| R9 | The block of an INTRO is not the block of its first node (hole 7) | AN5 reads the engine first. A block word in INTRO is an engine and wire change: report, do not add it alone |
+
+## 12. Questions for the user
+
+| # | Question | Recommendation |
+|---|---|---|
+| Q1 | May the state attribute be named `pose`, not `motion`? | Yes. `Motion` is already the model-held value, KT1 adds `Html.motion`, and DVUI has an attribute `motion` |
+| Q2 | May the Android player add overlapping plays as SwiftUI does, in place of the Compose default (restart from the drawn value)? | Yes. It is the only way to the same path on both OSes. With the defaults, the two differ by up to 0.58 of the travel during one duration |
+| Q3 | `play:` on mobile (AN12) ships in 0.0.6 only if the KT1 row for the directive lands in time. Agreed? | Yes. It must not hold the Android release |
+
+## 13. Not verified
+
+| Item | Where it is checked |
+|---|---|
+| Two `withAnimation` calls in one turn; a play started in `onAppear`; `.animation(_, value:)` on an item for a move | AN10 (R3, R4) |
+| When the `.removed` completion of `interpolatingSpring` fires | AN10 (R5) |
+| The exact mapping of mass, stiffness and damping to the Compose and SwiftUI solvers, in numbers | AN7 and AN10, case 3 |
+| A hand-built `.app` with `swiftc` and `simctl`; a Zig static library in a simulator link | AN10 (R6, R7) |
+| `onPlaced` with an offset in the placement block gives a correct first frame | AN8a (R1) |
+| `CoroutineScope(AndroidUiDispatcher.Main)` outside a composition for `Animatable`; what a change of the duration scale does to a running play | AN6 |
+| The block of an INTRO record | AN5 (R9) |
+| Hit testing follows the layer transform on both OSes | AN7, later on iOS |
+| That SwiftUI plays two-state layers off the main thread in this structure (the talk says it for built-in attributes) | not planned for 0.0.6: needs a device and a profiler |
+| The Mac run of AN2 (the Swift player against the same specs) | the Mac CI |
+| The design file of KT1 (`.tmp/design/kt1-keyframe-timeline.md`) is not on this machine | `docs/ANIMATION_DESIGN.md` 11.5 says what was reconstructed |
