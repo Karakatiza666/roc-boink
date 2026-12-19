@@ -180,6 +180,14 @@ class HttpNetTest {
         }
     }
 
+    /** A hook that waits for [go] and keeps waiting through the interrupt that a cancel sends to the job. */
+    private fun holdUninterrupted(go: CountDownLatch) {
+        val end = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < end) {
+            try { if (go.await(50, TimeUnit.MILLISECONDS)) return } catch (_: InterruptedException) {}
+        }
+    }
+
     private fun u(path: String) = "http://127.0.0.1:$port$path"
 
     /** The server's count of clients that went away; its own transport, so a stopped or busy one cannot block it. */
@@ -394,7 +402,7 @@ class HttpNetTest {
         val atOpen = CountDownLatch(1)
         val go = CountDownLatch(1)
         raw.use {
-            Rig(hook = { if (it == "open") { atOpen.countDown(); go.await(5, TimeUnit.SECONDS) } }).use { rig ->
+            Rig(hook = { if (it == "open") { atOpen.countDown(); holdUninterrupted(go) } }).use { rig ->
                 rig.start(3, "GET", raw.url("/x"))
                 assertTrue(atOpen.await(5, TimeUnit.SECONDS))
                 // The job has a connection object that it did not publish yet.
@@ -413,7 +421,7 @@ class HttpNetTest {
         val atSecond = CountDownLatch(1)
         val go = CountDownLatch(1)
         raw.use {
-            Rig(hook = { if (it == "open" && opens.incrementAndGet() == 2) { atSecond.countDown(); go.await(5, TimeUnit.SECONDS) } }).use { rig ->
+            Rig(hook = { if (it == "open" && opens.incrementAndGet() == 2) { atSecond.countDown(); holdUninterrupted(go) } }).use { rig ->
                 rig.start(4, "GET", raw.url("/first"))
                 assertTrue(atSecond.await(5, TimeUnit.SECONDS))
                 rig.cancel(4)
@@ -450,7 +458,7 @@ class HttpNetTest {
     @Test fun anAnswerOfACanceledRequestThatIsAlreadyPostedIsDropped() {
         val atPost = CountDownLatch(1)
         val go = CountDownLatch(1)
-        Rig(hook = { if (it == "post") { atPost.countDown(); go.await(5, TimeUnit.SECONDS) } }).use { rig ->
+        Rig(hook = { if (it == "post") { atPost.countDown(); holdUninterrupted(go) } }).use { rig ->
             rig.start(6, "GET", u("/echo"))
             assertTrue(atPost.await(5, TimeUnit.SECONDS))
             // The job passed its last check and is about to post: the cancel comes first on the main thread.
