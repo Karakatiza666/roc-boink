@@ -98,4 +98,16 @@ class AnimTest {
         Specs({ Parsed.Bad(-1, "x") }, { lines.add(it) }).directive("a\u00e9" + "b".repeat(100))
         assertEquals("anim: x: a??" + "b".repeat(77), lines[0])
     }
+
+    @Test fun theBlockOfAnIntroIsTheBlockOfTheNodeAtD() {
+        // The range starts at the row of block 7 (100); the record names block 8 by its base handle 110 (d). The first node is not the rule.
+        val (h, e) = fixtureHost()
+        e.batches.add(Fixture.row(Ops(), 100, 7))
+        h.event(h.mirror.node(Fixture.BUTTON)!!, "click", ByteArray(0))
+        val ops = Fixture.row(Ops(), 110, 8).intro(100, 110, 110)
+        val a = h.mirror.apply(Batch(ops.records(), ops.arena()), 99)
+        val intro = a.events.filterIsInstance<Ev.Intro>().single()
+        assertEquals(8L, intro.block)
+        assertEquals(listOf(100, 110), intro.range.map { it.id })
+    }
 }

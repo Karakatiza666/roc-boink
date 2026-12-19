@@ -524,9 +524,11 @@ commit
 batch
 leave 1 1 1
 commit
+queued 0
 end 1
 queued 1
 turn
+queued 0
 > {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
 > {"turn":2,"left":1}
 
@@ -806,3 +808,28 @@ turn
 > {"turn":1,"left":1}
 > {"turn":2,"id":2,"node":4,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
 > {"turn":3,"left":2}
+
+case reg-old-turn-meets-a-new-token
+# The turn of the first token is queued before the new exit queues its own: it must give no left, and the new one gives one.
+node 1 block=1 out=OUT
+batch
+leave 1 1 1
+commit
+end 1
+batch
+revive 1 1 1
+commit
+batch
+leave 1 1 1
+commit
+end 3
+queued 2
+turn
+batch
+commit
+turn
+queued 0
+> {"turn":0,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":1,"id":2,"node":1,"layer":"exit","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":2,"id":3,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}"}
+> {"turn":4,"left":1}

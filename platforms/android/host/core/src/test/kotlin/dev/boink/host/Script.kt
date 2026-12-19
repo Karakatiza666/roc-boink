@@ -38,6 +38,7 @@ class Ops {
     fun prop(node: Int, index: Int, name: String, v: String) = rec(Wire.PROP, node, index, s1 = name, s2 = v)
     fun move(first: Int, last: Int, before: Int) = rec(Wire.MOVE, first, last, before)
     fun remove(first: Int, last: Int) = rec(Wire.REMOVE, first, last)
+    fun intro(first: Int, last: Int, base: Int) = rec(Wire.INTRO, first, last, 0, base)
     fun leave(block: Long, first: Int, last: Int, base: Int) = rec(Wire.LEAVE, 0, first, last, base, block = block)
     fun revive(first: Int, last: Int, block: Long, base: Int) = rec(Wire.REVIVE, first, last, 0, base, block = block)
     fun timer(id: Int, ms: Long) = rec(Wire.TIMER, id, ms.toInt(), (ms ushr 32).toInt())
