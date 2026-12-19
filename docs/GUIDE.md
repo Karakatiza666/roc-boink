@@ -264,7 +264,7 @@ laps = Stored.local("prefs.laps", Codec.msgpack({}))
 | Read | `ctx.load!(stored, reply)`, `io.load!(stored)` | `Err(Missing)`, `Err(Invalid(why))` or `Err(Failed(why))` |
 | Write | `ctx.store!(stored, value, reply)`, `io.store!(stored, value)` | `Err(Quota)` when the store is full, `Err(Unencodable(why))`, `Err(Failed(why))`. Every write has a reply, so a lost write is a choice in the code (`\|_\| \|m\| m`) |
 | Others | `ctx.forget!`, `ctx.stored_keys!(area, reply)`, `ctx.clear_stored!(area, reply)`, `ctx.durable_storage!(reply)` | The `io` twins return the `Try` |
-| Lock | `io.exclusive!(name, body!)` | Runs `body!` while no other task, tab or process of the app holds the lock `name`: a read-modify-write of a stored value across tabs and processes. It waits (a cancel ends the wait with `Canceled`), and the lock is free when `body!` returns or its task ends. A nested take of the same name in one task is `Err(Failed(why))` at once. On Android the lock works inside the process only.  [Recipe](RECIPES.md#exclusive-sections-a-counter-and-a-rename-across-tabs-and-processes) |
+| Lock | `io.exclusive!(name, body!)` | Runs `body!` while no other task, tab or process of the app holds the lock `name`: a read-modify-write of a stored value across tabs and processes. It waits (a cancel ends the wait with `Canceled`), and the lock is free when `body!` returns or its task ends. A nested take of the same name in one task is `Err(Failed(why))` at once. On Android the lock works inside the process only. [Recipe](RECIPES.md#exclusive-sections-a-counter-and-a-rename-across-tabs-and-processes) |
 | Words | `Stored.describe(problem)` | An English line for a banner or a log |
 
 ### Keep a model value: `View.persist`
