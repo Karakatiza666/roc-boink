@@ -20,20 +20,31 @@ class AnimTest {
             // The vectors of a side `out` read the frames the other way round.
             if (v["side"] == "out") continue
             val flags = floats[0].toInt()
-            // Only a linear easing has the position (ms - delay) / duration without a solver: the others have the ends.
-            val linear = flags and 4 == 0 && floats[5] == 0f && floats[6] == 0f && floats[7] == 1f && floats[8] == 1f
+            // A curve has the easing of Anim.kt. A spring is Compose's (tests/android/anim.py): here only its ends.
+            val curve = flags and 4 == 0
             val out = FloatArray(8)
             for (r in rows) {
                 r as List<*>
                 val ms = num(r[0])
                 val want = (r[1] as List<*>).map { num(it) }
-                val pos = if (linear) ((ms - floats[2]) / floats[1]).coerceIn(0.0, 1.0) else if (ms <= floats[2]) 0.0 else if (ms >= floats[1] + floats[2]) 1.0 else continue
+                val pos = if (curve) bezier(floats[5], floats[6], floats[7], floats[8], ((ms - floats[2]) / floats[1]).toFloat()).toDouble() else if (ms <= floats[2]) 0.0 else if (ms >= floats[1] + floats[2]) 1.0 else continue
                 sample(floats, pos.toFloat(), out)
                 for (k in 0 until 8) assertEquals("${v["name"]} at $ms field $k", want[k], out[k].toDouble(), 1e-4 * maxOf(1.0, Math.abs(want[k])))
                 checked += 1
             }
         }
         assertTrue("$checked rows", checked > 100)
+    }
+
+    @Test fun aBezierNearADegenerateCubicHasAValue() {
+        // The curve x = s (x1 = 1/3, x2 = 2/3), and the same curve moved: here the solver of Compose 1.9.4 throws or jumps.
+        for (i in 0..1000) {
+            val x = i / 1000f
+            assertEquals(x, bezier(1f / 3, 1f / 3, 2f / 3, 2f / 3, x), 1e-6f)
+            val y = bezier(1e-6f, -2f, 0.33333334f, -2f, x)
+            assertTrue("$y at $x", y in -2f..1f)
+            if (i == 998) assertEquals(0.991f, y, 1e-3f)
+        }
     }
 
     @Test fun parseThroughJni() {

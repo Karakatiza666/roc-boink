@@ -15,7 +15,7 @@ class FakePlayer : Player {
         running.add(play.id)
     }
 
-    override fun snapEnd(node: NodeKey, layer: Layer, open: Boolean) {}
+    override fun snapEnd(node: NodeKey, layer: Layer, open: Boolean, spec: Spec?) {}
     override fun snapPose(node: NodeKey, values: FloatArray) {}
     override fun finish(id: Long) {
         running.remove(id)

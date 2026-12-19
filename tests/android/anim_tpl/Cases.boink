@@ -1,0 +1,82 @@
+<script lang="roc">
+import core.Ctx
+
+# One button for each case of docs/MOBILE_ANIMATION_DESIGN.md 10.1. tests/android/anim.py clicks them and compares what
+# is drawn with the same plays there: a change of a number here is a change there too.
+Model : { curve : Bool, frames : Bool, spring : Bool, both : Bool, always : Bool, far : Bool, box : Bool, late : Bool, grid : Bool, wave : Bool, inside : U64, note : Str, ten : List(U64) }
+
+three : {} -> MobileAnim
+three = |{}| MobileAnim.keyframes({ duration: 400, easing: Linear, frames: [(0, { opacity: 0, rotate: 90 }), (0.5, { dy: -20, sx: 1.5, sy: 1.5 }), (1, {})] })
+
+pop : {} -> MobileAnim
+pop = |{}| MobileAnim.between({ timing: Spring({ stiffness: 100, damping: 10 }), closed: { dx: 100, sx: 0.5, sy: 0.5 } })
+
+sink : {} -> MobileAnim
+sink = |{}| MobileAnim.between({ delay: 100, timing: Spring({ stiffness: 100, damping: 10 }), closed: { opacity: 0, dy: 40 } })
+
+place : Bool -> MobileAnim.Pose
+place = |far| if far { dx: 100, opacity: 0.5, duration: 400 } else { duration: 400 }
+
+wave_at : Bool, U64 -> MobileAnim.Pose
+wave_at = |on, i| if on { dx: 4, dy: 8, rotate: 45, opacity: 0.5, delay: i, duration: 2000 } else { duration: 2000 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }
+</script>
+
+<column spacing={2} padding={All(8)} width={Fill}>
+	<row>
+		<button variant={Text} onclick={|_| curve = !curve}>Curve</button>
+		<button variant={Text} onclick={|_| frames = !frames}>Frames</button>
+		<button variant={Text} onclick={|_| spring = !spring}>Spring</button>
+		<button variant={Text} onclick={|_| both = !both}>Both</button>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| far = !far}>Pose</button>
+		<button variant={Text} onclick={|_| always = !always}>Always</button>
+		<button variant={Text} onclick={|_| box = !box}>Box</button>
+		<button variant={Text} onclick={|_| late = !late}>Late</button>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| grid = !grid}>Grid</button>
+		<button variant={Text} onclick={|_| wave = !wave}>Wave</button>
+		<text>inside {inside}</text>
+	</row>
+	<text id="pose" pose={place(far)}>pose</text>
+	{#if curve}
+		<text id="curve" in:fly={{ x: 100, y: -50 }}>curve</text>
+	{/if}
+	{#if frames}
+		<text id="frames" in:three>frames</text>
+	{/if}
+	{#if spring}
+		<text id="spring" in:pop>spring</text>
+	{/if}
+	{#if both}
+		<text id="both" in:fly={{ x: 100 }} out:scale={{ start: 0.5 }}>both</text>
+	{/if}
+	{#if always}
+		<text id="always" transition:fly|always={{ x: 100 }}>always</text>
+	{/if}
+	{#if late}
+		<text id="late" out:sink>late</text>
+	{/if}
+	{#if box}
+		<column id="box" out:fade={{ duration: 4000 }}>
+			<button onclick={|_| inside = inside + 1}>Press</button>
+			<text-field bind:value={note} placeholder="note" />
+			<checkbox title="Tick" />
+		</column>
+	{/if}
+	{#if grid}
+		{#each ten as r (r)}
+			<row spacing={8}>
+				{#each ten as c (c)}
+					<text id="cell" pose={wave_at(wave, r + c)}>cell</text>
+				{/each}
+			</row>
+		{/each}
+	{/if}
+</column>

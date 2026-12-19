@@ -1029,6 +1029,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "fade", .dir = "examples/android/fade_tpl", .module = "Fade" },
         .{ .name = "tasks", .dir = "examples/android/tasks_tpl", .module = "Tasks" },
         .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
+        // AN6: the cases of the player (tests/android/anim.py).
+        .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
         .{ .name = "persist", .dir = "examples/android/persist_tpl", .module = "Persist" },
         .{ .name = "net", .dir = "examples/android/net_tpl", .module = "Net" },

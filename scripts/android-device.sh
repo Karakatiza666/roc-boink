@@ -11,6 +11,7 @@
 # tasks-lazy, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
 # fits in 600 s, the whole list does not. The net items start servers.py on this machine and use
 # `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
+# anim.apk (tests/android/anim_tpl) is for tests/android/anim.py SERIAL .tmp/android-device/<mode>/anim.apk: the player against the oracle.
 # Files: .tmp/android-device/<mode>.
 set -eu
 cd "$(dirname "$0")/.."
