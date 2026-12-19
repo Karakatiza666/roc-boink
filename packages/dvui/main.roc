@@ -10,5 +10,5 @@ package
 	[Asset, Color, Dvui, Icon, Prop, Style, Theme, Tween]
 	{
 		core: "../core/main.roc",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-18-7727458",
 	}

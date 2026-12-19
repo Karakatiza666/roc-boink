@@ -14,6 +14,7 @@
 # AN5: the animation spec parser (hostlib/anim, 160 KiB of stack, no heap) and the Kotlin plan and registry: so-arm64-v8a +51072 B, so-x86_64 +54112 B, apk +136032 B, release-apk +103264 B.
 #   The limits are the measured size + 1 %, rounded up to 64 B.
 # AD4: HTTP on HttpURLConnection (Net.kt, the INTERNET permission, the debug network config): so +0 B, apk +33429 B, release-apk +16404 B.
+# E5 (Roc nightly-2026-12-18-7727458, measured 2026-12-19): so-arm64-v8a -4416 B, so-x86_64 -4528 B, apk -4528 B, release-apk -4528 B. The AN5 limits hold.
 so-arm64-v8a 1152576
 so-x86_64 1289024
 apk 29489024

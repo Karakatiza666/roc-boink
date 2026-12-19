@@ -6,5 +6,5 @@ package
 	[Mobile, MobileAnim]
 	{
 		core: "../core/main.roc",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-18-7727458",
 	}
