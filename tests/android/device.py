@@ -1224,6 +1224,8 @@ class Run:
 
     def t_http_cancel(self):
         """slow starts /slow?ms=5000, stop ends it: the server sees the client go (aborted +1), the host gives no answer for it, and the app goes on."""
+        # The answers of the items before are not counted.
+        self.d.adb("logcat", "-b", "all", "-c")
         self.d.launch(cold=True)
         pid = self.d.pid()
         self.label_is("Got alpha", timeout=5)
