@@ -45,9 +45,6 @@ GenNames :: [].{
 boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
-boink_flag : Bool -> Str
-boink_flag = |boink_b| if (boink_b) "1" else ""
-
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
@@ -121,7 +118,7 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			boink_str(m.n.to_str())
 		}
 		# GenNames.boink:49:7 {#if}
-		7 => boink_flag(True)
+		7 => "1"
 		# GenNames.boink:51:21 text
 		8 => {
 			d = boink_m.d

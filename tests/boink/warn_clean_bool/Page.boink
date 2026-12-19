@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { n : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0 }
+</script>
+
+<main aria-busy={Bool.True} hidden={Bool.False} class:on={Bool.True} class:off={Bool.False} style:color={"red"}>
+	<button disabled={Bool.True} aria-pressed={False} aria-expanded={True}>{n}</button>
+	{#if Bool.True}
+		<p>yes</p>
+	{:else}
+		<p>no</p>
+	{/if}
+	{#if Bool.False}
+		<p>a</p>
+	{:else if True}
+		<p>b</p>
+	{:else}
+		<p>c</p>
+	{/if}
+	{#if Bool.False}<p>hidden</p>{/if}
+	{#if Bool.True}<p>shown</p>{/if}
+</main>

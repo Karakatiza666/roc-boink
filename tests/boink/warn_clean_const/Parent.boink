@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import Kid
+
+Model : {
+	n : U64,
+	flag : Bool,
+}
+
+sorts = ["a", "b"]
+grid = [{ id: 1, cells: ["a", "b"] }, { id: 2, cells: ["c"] }]
+
+load! : Io({}) => Try(List(Str), [Canceled])
+load! = |io| {
+	io.sleep!(1)?
+	Ok(["z"])
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0, flag: Bool.True }
+</script>
+
+<main aria-busy={Bool.True} hidden={Bool.False} class:on={Bool.True} class:off={Bool.False} style:color={"red"}>
+	<button disabled={Bool.True} aria-pressed={False} aria-expanded={True}>{n}</button>
+	<ul>
+		{#each sorts as s (s)}
+			<li>{s}</li>
+		{/each}
+	</ul>
+	{#each sorts as s, i (s)}<li>{s}{i}</li>{/each}
+	{#each grid as row (row.id)}<ol>{#each row.cells as c (c)}<li>{c}</li>{/each}</ol>{/each}
+	{#each sorts as s (s) lazy={{ initial: 1 }}}<p>{s}</p>{/each}
+	{#if Bool.True}
+		<p>yes</p>
+	{:else}
+		<p>no</p>
+	{/if}
+	{#if Bool.False}<p>hidden</p>{/if}
+	{#key sorts.len()}<p>keyed</p>{/key}
+	{#key 1}<p>one</p>{/key}
+	{#await |io| load!(io)}
+		<p>wait</p>
+	{:then xs}
+		{#each xs as x (x)}<p>{x}</p>{/each}
+	{/await}
+	<Kid label="k" busy={Bool.True} />
+	<Kid label="k2" busy={Bool.False} />
+</main>

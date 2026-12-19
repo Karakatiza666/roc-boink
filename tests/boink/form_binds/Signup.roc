@@ -282,7 +282,7 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			signup = boink_m.signup
 			boink_flag(signup.hint("plan").map_ok(|boink_h| boink_h.required) ?? Bool.False)
 		}
-		# Signup.boink:90:3 {#each} outer reads: signup
+		# Signup.boink:90:3 {#each} outer reads: signup, also Signup.boink:95:61
 		26 => ""
 		# Signup.boink:91:40 bind:value
 		27 => {
@@ -353,30 +353,28 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			signup = boink_m.signup
 			boink_str(signup.draft.name)
 		}
-		# Signup.boink:95:61 required
-		40 => boink_flag(Bool.False)
 		# Signup.boink:97:75 aria-invalid
-		41 => {
+		40 => {
 			signup = boink_m.signup
 			if (signup.draft.name == "x") "true" else "false"
 		}
 		# Signup.boink:99:33 bind:value
-		42 => {
+		41 => {
 			plain = boink_m.plain
 			boink_str(plain)
 		}
 		# Signup.boink:100:35 bind:value
-		43 => {
+		42 => {
 			notform = boink_m.notform
 			boink_str(notform.draft.x)
 		}
 		# Signup.boink:105:35 disabled
-		44 => {
+		43 => {
 			signup = boink_m.signup
 			boink_flag(signup.state == Sending)
 		}
 		# Signup.boink:106:3 {#match}
-		45 => {
+		44 => {
 			signup = boink_m.signup
 			match signup.state {
 				Failed(_) => "0"
@@ -385,17 +383,17 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			}
 		}
 		# Signup.boink:70:2 <form> focus key, also Signup.boink:112:45
-		46 => {
+		45 => {
 			signup = boink_m.signup
 			boink_str(signup.focus)
 		}
 		# Signup.boink:112:15 text
-		47 => {
+		46 => {
 			left = boink_m.left
 			boink_str(left)
 		}
 		# Signup.boink:112:22 text
-		48 => {
+		47 => {
 			signup = boink_m.signup
 			boink_str(signup.touched.len())
 		}
@@ -638,15 +636,15 @@ boink_view =
 						),
 					),
 					View.el("input", [Static("id", "age"), Static("type", "number"), Hole(12, "value", boink_t(33)), boink_on("input", 0, 10), boink_on("blur", 0, 11), Hole(11, "aria-invalid", boink_t(34)), Static("name", "age"), Hole(13, "required", boink_t(35)), Hole(11, "min", boink_t(36)), Hole(11, "max", boink_t(37)), Hole(11, "step", boink_t(38))], []),
-					View.el("input", [Static("id", "mine"), Hole(12, "value", boink_t(39)), boink_on("input", 0, 12), boink_on("blur", 0, 13), Hole(11, "aria-invalid", boink_t(3)), Static("name", "name"), Hole(11, "minlength", boink_t(5)), Hole(13, "required", boink_t(40)), Static("maxlength", "5")], []),
-					View.el("input", [Static("id", "own"), Hole(12, "value", boink_t(39)), boink_on("input", 0, 14), boink_on("blur", 0, 15), Hole(13, "required", boink_t(4)), Hole(11, "minlength", boink_t(5)), Hole(11, "maxlength", boink_t(6)), Static("name", "who"), Hole(11, "aria-invalid", boink_t(41))], []),
-					View.el("input", [Static("id", "plain"), Hole(12, "value", boink_t(42)), boink_on("input", 0, 16)], []),
-					View.el("input", [Static("id", "notform"), Hole(12, "value", boink_t(43)), boink_on("input", 0, 17)], []),
+					View.el("input", [Static("id", "mine"), Hole(12, "value", boink_t(39)), boink_on("input", 0, 12), boink_on("blur", 0, 13), Hole(11, "aria-invalid", boink_t(3)), Static("name", "name"), Hole(11, "minlength", boink_t(5)), Hole(13, "required", boink_t(26)), Static("maxlength", "5")], []),
+					View.el("input", [Static("id", "own"), Hole(12, "value", boink_t(39)), boink_on("input", 0, 14), boink_on("blur", 0, 15), Hole(13, "required", boink_t(4)), Hole(11, "minlength", boink_t(5)), Hole(11, "maxlength", boink_t(6)), Static("name", "who"), Hole(11, "aria-invalid", boink_t(40))], []),
+					View.el("input", [Static("id", "plain"), Hole(12, "value", boink_t(41)), boink_on("input", 0, 16)], []),
+					View.el("input", [Static("id", "notform"), Hole(12, "value", boink_t(42)), boink_on("input", 0, 17)], []),
 					View.el("button", [Static("type", "button"), boink_on("click", 0, 18)], [View.text("Add a row")]),
-					View.el("button", [Static("type", "submit"), Hole(13, "disabled", boink_t(44))], [View.text("Save")]),
+					View.el("button", [Static("type", "submit"), Hole(13, "disabled", boink_t(43))], [View.text("Save")]),
 					Switch(
 						0,
-						boink_t(45),
+						boink_t(44),
 						|boink_key|
 							if boink_key == "0" {
 								View.el("p", [Static("role", "alert")], [View.text("Not saved")])
@@ -656,11 +654,11 @@ boink_view =
 								View.text("")
 							},
 					),
-					Switch(0, boink_t(46), |boink_key| Sub("task", " ${boink_key}", boink_on_with("task", 0, 2))),
+					Switch(0, boink_t(45), |boink_key| Sub("task", " ${boink_key}", boink_on_with("task", 0, 2))),
 					Sub("note", "", Hole(0, "", |boink_m, _boink_env, _boink_d| boink_orphans(boink_m.signup, "signup", ["name", "nick", "email", "agree", "plan", "rows.*.label", "age", "name", "name"]))),
 				],
 			),
-			View.el("p", [Static("id", "out")], [TextOf(boink_t(47)), View.text("|"), TextOf(boink_t(48)), View.text("|"), TextOf(boink_t(46))]),
+			View.el("p", [Static("id", "out")], [TextOf(boink_t(46)), View.text("|"), TextOf(boink_t(47)), View.text("|"), TextOf(boink_t(45))]),
 		],
 	)
 
@@ -782,7 +780,7 @@ boink_spec_0 = [
 	{ c: 11, n: 0, a: "aria-invalid", b: "1", i: 3, j: 0 },
 	{ c: 10, n: 0, a: "name", b: "name", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "minlength", b: "1", i: 5, j: 0 },
-	{ c: 13, n: 0, a: "required", b: "0", i: 40, j: 0 },
+	{ c: 13, n: 0, a: "required", b: "1", i: 26, j: 0 },
 	{ c: 10, n: 0, a: "maxlength", b: "5", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "own", i: 0, j: 0 },
@@ -793,14 +791,14 @@ boink_spec_0 = [
 	{ c: 11, n: 0, a: "minlength", b: "1", i: 5, j: 0 },
 	{ c: 11, n: 0, a: "maxlength", b: "1", i: 6, j: 0 },
 	{ c: 10, n: 0, a: "name", b: "who", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "aria-invalid", b: "2", i: 41, j: 0 },
+	{ c: 11, n: 0, a: "aria-invalid", b: "2", i: 40, j: 0 },
 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "plain", i: 0, j: 0 },
-	{ c: 12, n: 0, a: "value", b: "4096", i: 42, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "4096", i: 41, j: 0 },
 	{ c: 20, n: 0, a: "input", b: "4096", i: 16, j: 0 },
 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "notform", i: 0, j: 0 },
-	{ c: 12, n: 0, a: "value", b: "8192", i: 43, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "8192", i: 42, j: 0 },
 	{ c: 20, n: 0, a: "input", b: "8192", i: 17, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "type", b: "button", i: 0, j: 0 },
@@ -808,17 +806,17 @@ boink_spec_0 = [
 	{ c: 2, n: 0, a: "Add a row", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "type", b: "submit", i: 0, j: 0 },
-	{ c: 13, n: 0, a: "disabled", b: "32768", i: 44, j: 0 },
+	{ c: 13, n: 0, a: "disabled", b: "32768", i: 43, j: 0 },
 	{ c: 2, n: 0, a: "Save", b: "", i: 0, j: 0 },
-	{ c: 6, n: 0, a: "", b: "32768", i: 45, j: 0 },
-	{ c: 6, n: 0, a: "", b: "65536", i: 46, j: 1 },
+	{ c: 6, n: 0, a: "", b: "32768", i: 44, j: 0 },
+	{ c: 6, n: 0, a: "", b: "65536", i: 45, j: 1 },
 	{ c: 1, n: 5, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "out", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "16", i: 47, j: 0 },
+	{ c: 3, n: 0, a: "", b: "16", i: 46, j: 0 },
 	{ c: 2, n: 0, a: "|", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "131072", i: 48, j: 0 },
+	{ c: 3, n: 0, a: "", b: "131072", i: 47, j: 0 },
 	{ c: 2, n: 0, a: "|", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "65536", i: 46, j: 0 },
+	{ c: 3, n: 0, a: "", b: "65536", i: 45, j: 0 },
 ]
 
 boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })

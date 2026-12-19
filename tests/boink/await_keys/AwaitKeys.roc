@@ -47,9 +47,6 @@ AwaitKeys :: [].{
 boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
-boink_flag : Bool -> Str
-boink_flag = |boink_b| if (boink_b) "1" else ""
-
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
@@ -92,7 +89,7 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			Str.inspect(q)
 		}
 		# AwaitKeys.boink:49:22 {#if}
-		5 => boink_flag(True)
+		5 => "1"
 		# AwaitKeys.boink:49:65 {#await} key (the model names the task reads), also AwaitKeys.boink:30:10
 		6 => {
 			draft = boink_m.draft

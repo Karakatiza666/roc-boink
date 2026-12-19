@@ -2218,7 +2218,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const p = map.run(gl, h.col) orelse blk: {
             const c = wroteFor(gen_src, gl, map.source orelse std.fs.path.basename(boink)) orelse {
                 try o.appendSlice(ctx.a, line);
-                try o.print(ctx.a, "\n\nIn code that boink wrote for {s}, not text of the template: an boink bug, or an error the template caused there. The generated module is {s}.", .{ boink, try shown(ctx, st, abs, rel) });
+                try o.print(ctx.a, "\n\nIn code that boink wrote for {s}, not text of the template: a boink bug, or an error the template caused there. The generated module is {s}.", .{ boink, try shown(ctx, st, abs, rel) });
                 continue;
             };
             wrote = c.what;
@@ -2854,4 +2854,10 @@ test {
     _ = labelsm;
     _ = contentm;
     _ = ariam;
+}
+
+test "wording: the sources write `a boink`, never `an boink` (E8)" {
+    const bad = " an " ++ "boink";
+    for ([_][]const u8{ @embedFile("main.zig"), @embedFile("lsp.zig"), @embedFile("gen.zig"), @embedFile("diag.zig"), @embedFile("parse.zig") }) |text|
+        try std.testing.expect(std.mem.indexOf(u8, text, bad) == null);
 }
