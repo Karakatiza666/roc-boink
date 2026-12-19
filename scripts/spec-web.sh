@@ -872,7 +872,7 @@ EOF
 	# (the `start` and `replace` of init!) is lost.
 	served_mutant 'a link click is not intercepted' tests/spec/specs/router.scm expect-text platforms/web/www/router.js $'    e.preventDefault();\n    move(\'push\', to);' '    ;'
 	served_mutant 'a popstate ignores the index of its entry' tests/spec/specs/router.scm expect-text platforms/web/www/router.js 'at = i ?? at;' 'at = at;'
-	served_mutant 'a Back restores no scroll' tests/spec/specs/router.scm expect-scroll platforms/web/www/router.js "if (kind === 'pop' && restore()) requestAnimationFrame(restore);" 'if (false) requestAnimationFrame(restore);'
+	served_mutant 'a Back restores no scroll' tests/spec/specs/router.scm expect-scroll platforms/web/www/router.js "if (kind === 'pop' && restore()) {" 'if (false) {'
 	served_mutant 'a javascript: URL is followed' tests/spec/specs/router.scm click platforms/web/www/router.js 'if (/^https?:$/.test(t.protocol) || t.protocol === location.protocol) return t;' 'return t;'
 	served_mutant 'a command before the add-on is ready is dropped' tests/spec/specs/router.scm expect-current-location platforms/web/www/runtime.js 'const nav = (v) => (nav.f ??= addon('"'"'router'"'"').then((m) => m.router(sendPort, root))).then((f) => f(v));' 'const nav = (v) => ((nav.f ??= addon('"'"'router'"'"').then((m) => ((nav.ready = 1), m.router(sendPort, root)))), nav.ready ? nav.f.then((f) => f(v)) : 0);'
 	# F1, router.js. B1 (router_fragment.scm): a fragment move of the browser that is taken for the
@@ -887,10 +887,10 @@ EOF
 	served_mutant 'a fragment entry with no index of its own' tests/spec/specs/router_fragment.scm back platforms/web/www/router.js "history.replaceState({ i: ++at }, '');" '++at;'
 	served_mutant 'a skipped view transition that rejects unhandled' tests/spec/specs/router_transitions.scm host platforms/web/www/router.js 'document.startViewTransition(run).ready.catch(() => {});' 'document.startViewTransition(run);'
 	served_mutant 'every rejection of a view transition hidden' tests/spec/specs/router_transitions.scm host platforms/web/www/router.js 'document.startViewTransition(run).ready.catch(() => {});' '((t) => Promise.allSettled([t.ready, t.finished, t.updateCallbackDone]))(document.startViewTransition(run));'
-	served_mutant 'a second restore that ignores a scroll of the window' tests/spec/specs/router_restore.scm tests/spec/specs/leave_fragment.scm expect-scroll platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(" 'els.every('
-	served_mutant 'a second restore that ignores a scroll of a box' tests/spec/specs/router_restore.scm tests/spec/specs/leave_fragment.scm expect-rect platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(([el, l, t]) => !el.isConnected || (el.scrollLeft === l && el.scrollTop === t)) && restore()" "y === [scrollX, scrollY] + '' && restore()"
-	served_mutant 'a second restore that never runs' tests/spec/specs/router_restore.scm tests/spec/specs/leave_fragment.scm expect-scroll platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(([el, l, t]) => !el.isConnected || (el.scrollLeft === l && el.scrollTop === t)) && restore()" 'false'
-	served_mutant 'a second restore that always runs' tests/spec/specs/router_restore.scm tests/spec/specs/leave_fragment.scm expect-rect platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(([el, l, t]) => !el.isConnected || (el.scrollLeft === l && el.scrollTop === t)) && restore()" 'restore()'
+	served_mutant 'a second restore that ignores a scroll of the window' tests/spec/specs/router_restore.scm expect-scroll platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(" 'els.every('
+	served_mutant 'a second restore that ignores a scroll of a box' tests/spec/specs/router_restore.scm expect-rect platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(([el, l, t]) => !el.isConnected || (el.scrollLeft === l && el.scrollTop === t)) && restore()" "y === [scrollX, scrollY] + '' && restore()"
+	served_mutant 'a second restore that never runs' tests/spec/specs/router_restore.scm expect-scroll platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(([el, l, t]) => !el.isConnected || (el.scrollLeft === l && el.scrollTop === t)) && restore()" 'false'
+	served_mutant 'a second restore that always runs' tests/spec/specs/router_restore.scm expect-rect platforms/web/www/router.js "y === [scrollX, scrollY] + '' && els.every(([el, l, t]) => !el.isConnected || (el.scrollLeft === l && el.scrollTop === t)) && restore()" 'restore()'
 	# RT11: `<boink:leave>` (leave.scm): guards that hold every part of the URL (the counts not per
 	# level: a query push under a Path guard is held), a guard that holds only its own part (the
 	# Fragment guard alone lets a path push go), a page that never asks at its close (no
@@ -901,7 +901,7 @@ EOF
 	served_mutant 'a page that never asks at its close' tests/spec/specs/leave.scm expect-held platforms/web/www/router.js "addEventListener('beforeunload', unload);" 'void unload;'
 	served_mutant 'a proceed that the guard holds again' tests/spec/specs/leave.scm expect-text platforms/web/www/router.js $'      free = held;\n      held = 0;\n      free?.();' $'      const run = held;\n      held = 0;\n      run?.();'
 	served_mutant 'a fragment-only Back that is not held' tests/spec/specs/leave.scm expect-text platforms/web/www/router.js "i !== at && holds('pop'," "i !== at && part(here()) < 2 && holds('pop',"
-	served_mutant 'a fragment link left to the browser under a Fragment guard' tests/spec/specs/leave.scm expect-text platforms/web/www/router.js 'a.search === location.search && !leaves[2]) return;' 'a.search === location.search) return;'
+	served_mutant 'a fragment link left to the browser under a Fragment guard' tests/spec/specs/leave.scm expect-text platforms/web/www/router.js 'a.search === location.search && !leaves[2]) return mark();' 'a.search === location.search) return mark();'
 	# EV2: the pointer events of runtime.js and pointer.js (pointer.scm, pointer_values.scm,
 	# pointer_web.scm; ev-events.md 9): a finger that has hover, `local` of the target, Control not
 	# primary off Apple, a wheel of lines not in px, a wheel listener that never holds the scroll,
