@@ -1,0 +1,7 @@
+── ● MODEL ── Bad.boink:6:1
+
+6 | Model : List(U64)
+    ^
+
+`Model` is not a record type.
+

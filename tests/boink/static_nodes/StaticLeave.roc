@@ -21,15 +21,11 @@ StaticLeave :: [].{
 	ops = boink_template
 }
 
-# ---- helpers (later: core.Gen) ----
-boink_flag : Bool -> Str
-boink_flag = |boink_b| if (boink_b) "1" else ""
-
 # ---- holes ----
 boink_texts = |boink_i, _boink_step, _boink_props, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# StaticLeave.boink:8:21 <boink:leave> when
-		0 => boink_flag(Bool.True)
+		0 => "1"
 		_ => crash "boink: no text hole ${boink_i.to_str()} in StaticLeave.boink"
 	}
 

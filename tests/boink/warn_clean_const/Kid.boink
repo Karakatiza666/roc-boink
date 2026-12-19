@@ -1,0 +1,20 @@
+<script lang="roc" component>
+Props : { label : Str, busy : Bool }
+
+rows = [{ id: 1, tag: "x" }, { id: 2, tag: "y" }]
+words = ["p", "q"]
+</script>
+
+<section aria-busy={busy} title={label}>
+	<i aria-busy={Bool.False} class:hot={Bool.True}>{label}</i>
+	{#each rows as r (r.id)}<b>{r.tag}</b>{:else}<u>none</u>{/each}
+	{#each words as w, i (w)}<em>{w}{i}</em>{/each}
+	{#if Bool.False}
+		<p>a</p>
+	{:else if Bool.True}
+		<p>b</p>
+	{:else}
+		<p>c</p>
+	{/if}
+	{#key "k"}<span>{label}</span>{/key}
+</section>

@@ -1,0 +1,12 @@
+<script lang="roc" component>
+import core.Ctx
+
+total = 3
+
+Props : Str
+Binds : {
+	v : U64,
+}
+</script>
+
+<p>{total}</p>

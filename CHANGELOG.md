@@ -6,6 +6,11 @@
 - B6: `boink build` removes the files of the last build that it does not write again (a deleted `www/` file, old hashed `_boink/app.*.wasm`). The staging of the app copy deleted `.boink/<app>/site-manifest`, so the next build knew no file to remove. A file of yours in `dist/` stays, and a manifest line with `..` as a path part or an absolute path deletes nothing (a name such as `a..b.js` is now removed).
 - E7: a type error in a route file (`routes/Layout.boink`, `routes/packages/[owner]/[[shown]]/Page.boink`) names the file once: `site/routes/Layout.boink`, no longer `site/routes/routes/Layout.boink`.
 - `scripts/release-notes.py` names `android` in the `boink new` line and has an Android requirements line.
+- B4: a type alias body (`Model`, `Props`, `Binds`, any alias of a script) ends at the next column-0 line only when no `{`, `[` or `(` of it is open, so `Model : {` with its `}` at column 0 is a record; comments and blank lines in the record are fine (a `#` comment in a record was part of the next field name before). The next definition does not join the alias. The MODEL and PROPS errors "is not a record type" point at the alias, not at the `<script>`. `boink lsp` reads the same form.
+- B7: `{#each}` over a constant of the script (`{#each sorts as s (s)}`) names the model parameter of its item accessor `_boink_m`, so roc gives no unused variable warning.
+- E4: a literal `Bool.True`, `Bool.False`, `True` or `False` in an attribute hole (`aria-busy={Bool.True}`, `disabled={Bool.False}`, `class:on={Bool.True}`) or in `{#if}` writes its constant text, so roc gives no "unconditional condition" warning. The rendered page is the same.
+- E2: the error CLASS (a hole in a quoted `class` next to `class:` directives) names the form that works, `class={"p-4 ${if cond "x" else "y"}"}`. docs/RECIPES.md has a Tailwind part: complete class names, why the scanner does not find `class:name`, and `@source "../routes/**/*.boink"`.
+- E8: "an boink bug" is "a boink bug" (the error text of generated code, and the language server).
 
 ## 0.0.5 (2026-12-19)
 

@@ -1,0 +1,7 @@
+── ● PROPS ── Bad.boink:6:1
+
+6 | Props : Str
+    ^
+
+`Props` is not a record type.
+

@@ -51,7 +51,7 @@ boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 			boink_flag(anchors)
 		}
 		# Leaves.boink:16:22 <boink:leave> when
-		3 => boink_flag(Bool.True)
+		3 => "1"
 		# Leaves.boink:18:24 bind:value
 		4 => {
 			draft = boink_m.draft

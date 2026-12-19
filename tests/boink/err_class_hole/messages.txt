@@ -1,0 +1,7 @@
+── ● CLASS ── Bad.boink:5:4
+
+5 | <p class="p-4 {if a "x" else "y"}" class:z={a}>x</p>
+       ^
+
+Use `class="a b"` with the directives that join with it, not holes in the class text. To put a value in the text, write one expression: `class={"p-4 ${if cond "x" else "y"}"}`.
+

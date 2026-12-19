@@ -2270,6 +2270,27 @@ test "lsp_analyze: definitions of an item, a field, a script function" {
     try testing.expectEqual(@as(u32, 5), func[0].range.start.line);
 }
 
+test "lsp_analyze: a Model with its closing brace at column 0: no diagnostic, its fields complete and define" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : {\n\tn : U64,\n\n\t# a note\n\tpet : { name : Str },\n}\n\ntotal = 3\n</script>\n\n<p>{n}{total}{pet.name}</p>\n";
+    const good = try diagnose(a, "/x/Col0.boink", src);
+    try testing.expect(good.parsed);
+    try testing.expectEqual(@as(usize, 0), good.diagnostics.len);
+    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Col0.boink", .text = src, .position = pointAfter(src, "{pet.") });
+    try testing.expect(hasLabel(fields, "name"));
+    const names = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Col0.boink", .text = src, .position = pointAfter(src, "<p>{") });
+    for ([_][]const u8{ "n", "pet", "total" }) |n| try testing.expect(hasLabel(names, n));
+    const def = try define(a, testing.io, .{ .op = "define", .path = "/x/Col0.boink", .text = src, .position = pointAfter(src, "{pe") });
+    try testing.expectEqual(@as(u32, 5), def[0].range.start.line);
+    // A `Model` that is no record: the error is at the alias (line 1), not at the `<script>`.
+    const bad = "<script lang=\"roc\">\ntotal = 3\n\nModel : List(U64)\n</script>\n\n<p>{total}</p>\n";
+    const r = try diagnose(a, "/x/Bad.boink", bad);
+    try testing.expectEqualStrings("MODEL", r.diagnostics[0].code);
+    try testing.expectEqual(@as(u32, 3), r.diagnostics[0].range.start.line);
+}
+
 test "lsp_analyze: `selected` in the body of an {#each ... select=}, from scope.zig" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

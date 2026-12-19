@@ -100,6 +100,32 @@ A template listens to the events of a custom element (a web component, such as S
 
 Blitz runs no JavaScript, so a custom element there has no script that sends its events. DVUI and macOS have no custom elements.
 
+### Tailwind classes
+
+Tailwind finds a class by scanning the text of the source files. It does not run the template. The class names must be whole words in the text of the `.boink` files, and the scan must include those files:
+
+```css
+@import "tailwindcss";
+@source "../routes/**/*.boink";
+```
+
+The path is relative to the CSS file. List each folder that holds `.boink` files.
+
+| Form | Tailwind finds it | Why |
+|---|---|---|
+| `class="p-4 text-sm"` | yes | Whole class names in the text |
+| `class={"p-4 ${if open "bg-sky-500" else "bg-sky-100"}"}` | yes | Each class name is whole, and the value is one expression |
+| `class="p-4 {if open "bg-sky-500" else "bg-sky-100"}"` | yes | Whole names. With a `class:` directive on the same element it is the error CLASS: write the form above |
+| `class:bg-sky-500={open}` | no | The scanner reads `class:bg-sky-500` as one word, not as `bg-sky-500` |
+| `class={"bg-${color}-500"}` | no | The class name is built at run time, so no whole name is in the text |
+| `class:md:hover:bg-sky-500/10={open}` | n/a | The error ATTRIBUTE NAME: an attribute name has no `/` |
+
+Rules:
+
+- Write complete class names, also in a `{if ...}`: `"bg-sky-500"`, not `"bg-" ++ color`.
+- For a condition, use the one expression form `class={"p-4 ${if cond "x" else "y"}"}`. It can sit next to `class:name={cond}` directives for classes that Tailwind does not need to find (your own CSS).
+- A class with a `/`, a variant (`md:hover:`) or an arbitrary value (`w-[10px]`) goes in the expression form, as it cannot be a directive name.
+
 ### Traps and restarts
 
 A trap (a Roc `crash`, an overflow, a stack overflow) outside a task ends the app's wasm instance: in an update, a handler, the view, a subscription, a timer, a reply or the first mount. The runtime then starts a fresh instance of the same module on the same page:

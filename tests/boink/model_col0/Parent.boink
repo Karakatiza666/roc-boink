@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Ctx
+import Kid
+
+Item : {
+	id : U64,
+	name : Str,
+}
+
+# The model, with the brace at column 0 and a nested record.
+Model : {
+	n : U64,
+
+	# a comment with } and ] in it
+	item : { id : U64, deep : { x : Str } },
+	items : List(Item),
+	pair : (U64,
+		Str
+	),
+}
+
+total = 3
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0, item: { id: 1, deep: { x: "d" } }, items: [{ id: 1, name: "a" }], pair: (1, "p") }
+</script>
+
+<main>
+	<p>{n}{item.deep.x}{total}</p>
+	{#each items as it (it.id)}<b>{it.name}</b>{/each}
+	<Kid label="k" pair={(2, "q")} tags={["t"]} bind:v={n} />
+</main>

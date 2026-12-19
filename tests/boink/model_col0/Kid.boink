@@ -1,0 +1,20 @@
+<script lang="roc" component>
+# Props and Binds with the closing brace at column 0.
+Props : {
+	label : Str,
+
+	# a comment with } and ] in it
+	pair : (U64, Str),
+	tags : List(
+		Str
+	),
+}
+
+Binds : {
+	v : U64,
+}
+
+greeting = "hi"
+</script>
+
+<span class="v">{label}{v}{tags.len()}{greeting}</span>
