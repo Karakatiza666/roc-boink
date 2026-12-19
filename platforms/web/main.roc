@@ -13,7 +13,7 @@ platform ""
 		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
 		law: "./law/check/main.roc",
 		# The Roc nightly that this release is built and tested with.
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-18-7727458",
 		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
 		# and the rest). Apps that name `Ws.*` types add the same URL.
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.9/6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH62.tar.zst",
