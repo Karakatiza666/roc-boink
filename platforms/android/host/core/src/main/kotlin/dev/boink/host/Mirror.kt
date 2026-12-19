@@ -58,8 +58,11 @@ class Node internal constructor(
             return false
         }
 
-    /** The node has an animation mark or a `pose`: it draws through a layer of the player. Fixed by its template. */
-    val animated = defs.any { it.name in Wire.ANIM_ATTRS || it.name == "pose" }
+    /** The node has an enter, an exit or a `pose`: it draws through a layer of the player. Fixed by its template. */
+    val animated = defs.any { it.name == "pose" || (it.name in Wire.ANIM_ATTRS && it.name != Anim.ANIMATE) }
+
+    /** The node has `animate:`: a FLIP moves it from its old place. Fixed by its template. */
+    val moves = defs.any { it.name == Anim.ANIMATE }
 
     val tag: String get() = if (kind == Wire.ELEMENT) name else ""
 
@@ -84,6 +87,9 @@ sealed interface Ev {
     /** The attribute `pose` of [node] has the wire text [text] (empty: none). */
     class Pose(val node: Node, val text: String) : Ev
 
+    /** FLIP: the marked siblings before [anchor], as they are after the batch, move from their old places. */
+    class Flip(val anchor: Node) : Ev
+
     /** A node went with a REMOVE. */
     class Gone(val key: NodeKey) : Ev
 }
@@ -92,7 +98,6 @@ sealed interface Ev {
 class Applied {
     val timers = ArrayList<Pair<Int, Long>>() // id, delay ms; a negative delay cancels
     val events = ArrayList<Ev>()
-    val flips = ArrayList<Int>()
     val props = ArrayList<Pair<Node, String>>() // a live value (PROP) the engine wrote
     val removed = ArrayList<NodeKey>()
 }
@@ -258,10 +263,7 @@ class Mirror {
                     // The record has no block word: the node at d (the base handle of the block) is the block's own.
                     out.events.add(Ev.Intro((nodes[d] ?: first).block, siblings(first, node(b, where))))
                 }
-                Wire.FLIP -> {
-                    node(a, where)
-                    out.flips.add(a)
-                }
+                Wire.FLIP -> out.events.add(Ev.Flip(node(a, where)))
                 Wire.LEAVE -> {
                     val first = node(b, where)
                     val range = siblings(first, node(c, where))

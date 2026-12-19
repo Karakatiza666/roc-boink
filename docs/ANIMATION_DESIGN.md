@@ -1120,7 +1120,7 @@ The word "motion" always means the model-held value. That is why the mobile attr
 | Feature | Web | Blitz | DVUI | macOS | Android | iOS |
 |---|---|---|---|---|---|---|
 | `in:`, `out:`, `transition:` | built (`html.Anim`, WAAPI) | built (Stylo keyframes) | built (`dvui.Tween`) | built (`MacAnim`, Core Animation) | 0.0.6: AN5 to AN7. In 0.0.5 only a linear fade at LEAVE | 0.0.6: the replay app in a simulator (AN9, AN10). A live app: later |
-| `animate:flip` | built | built | built | built | 0.0.6: AN8 | started in the replay app; a live app: later |
+| `animate:flip` | built | built | built | built | 0.0.6 | started in the replay app; a live app: later |
 | Spring timing in a spec | later (a CSS `linear()` easing can carry it) | later | later | built (MAA4b) | 0.0.6 | 0.0.6, replay app |
 | A state: host-held | CSS transition, the main path. `pose` is refused (REFUSED ATTRIBUTE, `<tag pose>`: ...): "the html targets a state with CSS. Put the values in `class` or `style` and add a transition." | as the web | later. `pose` is refused: "the dvui target has no state animation. Hold a `Motion.tween` in the model." | later. `pose` is refused: "the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." | 0.0.6: `pose` | 0.0.6, replay app |
 | `play:` | KT1 (WAAPI iterations and direction) | KT1 | KT1 | KT1 (`CAKeyframeAnimation`, `CAAnimationGroup`) | AN12, after the KT1 row for the directive | AN12, in the Swift core and the replay app |

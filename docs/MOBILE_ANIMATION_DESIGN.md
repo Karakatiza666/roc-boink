@@ -50,7 +50,7 @@ Decisions that changed since the first version of this design:
 
 ### 1.1 Android host
 
-As it was in 0.0.5. AN5 and AN6 replaced it: enter, exit, revival, `pose`, `always`, `global` and reduced motion play as section 6 says. FLIP waits for AN8.
+As it was in 0.0.5. AN5 and AN6 replaced it: enter, exit, revival, `pose`, `always`, `global` and reduced motion play as section 6 says. AN8 added the moves (FLIP).
 
 | Word or record | Type-checks | Plays | Evidence |
 |---|---|---|---|
@@ -205,7 +205,8 @@ Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in 
 | Enter, exit, any number of frames | One track for the progress of the layer. The lambda reads the frames at the drawn progress (linear between frames) |
 | Spring | The same, with `spring` |
 | `pose` | One track for each field that changed |
-| Move | [`onPlaced`](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/package-summary) gives the new place in the parent. A change adds a part with `delta = old place - new place` to the x and y tracks; the offset is read in the placement block, so the first frame is correct [inferred, risk R1] |
+| Move | One track with the x and the y offset, in a layer of its own, outside the other layers of the item. At the FLIP record the player keeps the place of each marked item: the batch is applied and not laid out, so it is the old one. The placement block of the item reads its new place in the layout of that batch. A changed place adds a part with `delta = new place - old place` there, and `placeWithLayer` gets a new lambda, so the layer of the same frame has the offset (R1) [measured, AN8]. The time 0 is the frame of that layout, as for the enters of the batch: the part is an `AnimationState` that gets its start time |
+| Why not [`onPlaced`](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/package-summary), or the coordinates at each placement | After a read of the coordinates in a placement, Compose lays the item out again for each change of its layer. With 100 moved items this takes 2 to 3.5 ms more for a frame in a debug build [measured, AN8]. So they are read for a FLIP and for a new view only |
 | `play:` (with KT1) | `repeatable(n, tween, RepeatMode.Reverse or Restart)`, `infiniteRepeatable` [docs: customize] |
 | Scope | One `CoroutineScope(AndroidUiDispatcher.Main)` for the session: [`Main`](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/AndroidUiDispatcher) has the frame clock of the main thread [docs]. It lives through a rotation. The host adds its own `MotionDurationScale` from [`ValueAnimator.areAnimatorsEnabled()`](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled()) and the setting `animator_duration_scale`, read at the start, when the app comes back (`onStart`) and, from API 33, at each change. The scale of a play is the one at its start. Done in AN6: `CoroutineScope(AndroidUiDispatcher.Main)` works for `Animatable` outside a composition |
 | Reduced motion | Scale 0 is reduced motion (Android has no other setting). A play with `always` runs with scale 1 |
@@ -236,7 +237,7 @@ Why `pose` and not `motion`: `core.Motion` is a value in the model that Roc step
 | Springs | `timing: Spring({ mass, stiffness, damping })` on `fly`, `scale`, `between`, `pose` | 0.0.6 |
 | State | `pose` | 0.0.6 |
 | Stagger, `per_os` | section 5.1 | 0.0.6 |
-| Moves in a keyed each | `animate:flip` in a `<column>`, `<row>` or `<form>`. Only the timing is yours, and it is a curve: the item goes the full way from its old place | 0.0.6, Android (AN8) |
+| Moves in a keyed each | `animate:flip` in a `<column>`, `<row>` or `<form>`. Only the timing is yours, and it is a curve: the item goes the full way from its old place | 0.0.6, Android |
 | Enter and exit of rows in `<list>` | `in:`, `out:` on the row | 0.0.6 |
 | Exit out of the flow (screens that overlap in a `{#match}`) | no new word | 0.0.6 if AN8b is in time, or later |
 | Repeating keyframes | `play:` | with KT1 |
@@ -328,6 +329,7 @@ The rule for all overlap: a play never stops another play. The drawn value of a 
 | LEAVE | The exit progress plays from 1 to 0 on the `out:` spec, with its own delay. An enter that still runs continues during that delay, so the node does not stand still. The easing runs forward in time on the way out, as in the other hosts |
 | REVIVE | The exit progress plays back to 1 with the timing of the `out:` spec, no delay, no stagger |
 | A new `pose` | Each changed field plays from its drawn value to the new value with the timing of the new pose |
+| FLIP | Each marked item before the anchor of the record, in the tree after the batch, plays from its old place to its new one, with the delay of its spec and no stagger. An item that the batch made has no old place: it only plays its enter. The new place is that of the layout of this batch. A place that changes later, or for another reason (a sibling that grows, a new screen), starts no move, and a move that runs goes on from the new place |
 | FLIP during a move | The new change adds. No velocity is needed, because no play stops. A move takes a curve, not a spring |
 | Stagger | The delay grows by `stagger` for each earlier mark with the same spec text in the same record; at most 20 steps. Each INTRO and each LEAVE record counts from 0, so the enters of a `transition:` text never count its exits |
 | Reduced motion | No play, the end state at once, unless `always`. `pose` jumps. For an exit the end state is the closed state, also when the block stays for another node with `always` |
@@ -360,7 +362,7 @@ A lost `left` keeps a block for ever. A second `left` can free a block that came
 | 1 | No batch boundary for stagger and the 256 limit | 6.1: stagger counts in one record; the limit counts from the start of one applied batch |
 | 2 | A cache of spec texts grows with `pose` texts | 8: directive texts are cached, at most 256 entries, then the cache is emptied. A `pose` text is parsed at each change and not cached |
 | 3 | No log outlet; a text can have bytes that are not UTF-8 | 7.3: the parser gives a reason code with a fixed ASCII text. The host logs it with the first 80 bytes of the spec, each byte outside printable ASCII as `?`. One line for each text, from a set of at most 64 texts |
-| 4 | FLIP places, a finish for moves only, rows that do not move | The host has the places itself (Compose `onPlaced`, SwiftUI layout). Only a changed place starts a play. A size change of the container ends the moves on Android |
+| 4 | FLIP places, a finish for moves only, rows that do not move | The host has the places itself (Compose `onPlaced`, SwiftUI layout). Only a changed place starts a play. A place that changes with no FLIP starts no move and ends none (6.1) |
 | 5 | A FLIP over a FLIP cannot keep a spring's velocity | 6.1: plays add; a move takes no spring |
 | 6 | `at` on another thread | Dropped. `boink_anim_parse` is pure; all other state is on the main thread |
 | 7 | INTRO has no block handle | 6.1, row INTRO |
@@ -537,7 +539,8 @@ The two players are not compared with each other. Each is compared with the orac
 |---|---|
 | idle | No frame callback in 2 s after the last play (D1) |
 | inert | A tap on a button in a leaving column sends nothing; `uiautomator dump` does not show it as clickable (D2) |
-| flip | The first frame after the batch draws the item at its old place (R1) |
+| flip, flipenter, flipquiet, flipreduced, flipends | Each drawing of the window: the first one after the batch has the item at its old place, and the offset is the sum of the moves within 0.01 of the travel. Beside an enter; with a place that changes for another reason; reduced motion; background and rotation |
+| pixels | R1 on the screen: raw frames of `screenrecord` while two buttons change places 10 times. No frame shows a jump |
 | rotation, background | During an exit: one `left`, no node stays |
 
 The tool for Android is `tests/android/anim.py SERIAL APK [ITEM...]` with the app `tests/android/anim_tpl` (AN6). The probe `play` of `Probe.kt` runs a script of clicks inside the app at exact times and gives a trace: turns, the play log, and the six numbers of each node for each frame.
@@ -556,7 +559,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | AN5 | Kotlin core: JNI parse, plan, registry, `sample`, play log, `registry.cases`. Remove `Play`, `outro`, `animMs`. Check the INTRO block rule (hole 7) | `platforms/android/engine/{jni,jni_test}.zig`, `host/core/.../{Anim,Plan,BoinkEngine,Host,Mirror,Props,Wire}.kt`, `AnimTest.kt`, `DisposalTest.kt`, `tests/mobile/anim/registry.cases` | `android-batch-replay`, `android-engine-test` | AN3, AN4 | Sonnet |
 | AN6 (done) | Compose player: tracks, layers, session scope, duration scale, `always`; D1; D2 with focus | `host/app/.../{Player,Views,MainActivity,Probe}.kt` | `android-batch-replay` (compile), `android-apk` with new size limits | AN5 | Opus |
 | AN7 | Example `motion_tpl`, recording `motion`, the cases of 10.1 on the emulator | `examples/android/motion_tpl/`, `tests/android/{motion.steps,motion.out,device.py}`, `tests/mobile/parity/motion/`, `build.zig` | `android-linux-test`, `mobile-parity`, `android-device` on the emulator | AN6 | Sonnet |
-| AN8 | a: moves (FLIP) in Compose. b: exits out of the flow in lists and switches | `host/app/.../{Player,Views}.kt` | as AN7, with the flip item | AN7 | Opus |
+| AN8 | a (done): moves (FLIP) in Compose. b: exits out of the flow in lists and switches | `host/app/.../{Player,Views}.kt` | as AN7, with the flip item | AN7 | Opus |
 | AN9 | Swift core on Linux (section 9), with the same `registry.cases` | `platforms/ios/host/Core/`, `build.zig` step `ios-core-test` | `ios-core-test` on Linux | AN3, AN4, and the cases file of AN5. The `fade` recording exists | Sonnet |
 | AN10 | SwiftUI replay app, script, workflow | `platforms/ios/host/App/`, `scripts/ios.sh`, `.github/workflows/ios.yml`, `tests/ios/` | the workflow run | AN9 | Opus |
 | AN11 | User docs, refusal texts, CHANGELOG | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md`, `CHANGELOG.md` | docs checks | AN7; AN10 when it is done | Sonnet |
@@ -567,7 +570,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 |---|---|---|
 | Android ships | AN2 to AN7, AN11 | Needed for 0.0.6. No iOS row is before them |
 | iOS proof | AN9, AN10 | In 0.0.6 by the user's decision. They run beside AN6 and AN7. If AN10 is late, the release note says that iOS has the Swift core and no simulator run |
-| Wanted | AN8a | Without it `animate:flip` type-checks and does not play, as in 0.0.5 |
+| Wanted | AN8a (done) | Without it `animate:flip` type-checks and does not play, as in 0.0.5 |
 | First to drop | AN8b, AN12, AN13 | Each is alone; none blocks another row |
 
 Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platform files, `Host.swift`, all controls, tests), moves of rows in `<list>`, router transitions, gestures, size and color, shared elements, `pose` on the desktop hosts, a `frame` subscription on mobile.
@@ -576,14 +579,14 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 
 | # | Risk | Answer |
 |---|---|---|
-| R1 | Compose draws one frame at the new place before the move offset applies | AN8a starts with a frame-by-frame capture of one move on the emulator. If it fails: a Boink `Layout` that knows both places |
+| R1 | Compose draws one frame at the new place before the move offset applies | Closed in AN8 [measured, emulator]: 540 raw frames of the screen (54 for each move of 1 s), the largest step is 1 px of 23 px; the trace gives the offset of each drawing exactly. With an offset that comes one frame late, the same check sees the jump of 23 px in each move. No Boink `Layout` is needed |
 | R2 | A wrapper that takes a node out of the flow makes its children lose state | AN8b only. Wrap from the first composition; check with text in a field |
 | R3 | Two `withAnimation` calls in one main-thread turn (a `pose` and an INTRO of one node) do not keep their own timing | AN10 checks it first. Fallback with a documented API: [`animation(_:body:)`](https://developer.apple.com/documentation/swiftui/view/animation(_:body:)) scopes a timing to its modifiers [docs]; or start the second play in the next turn |
 | R4 | An INTRO flag set before the first frame of a new view gives no play | Start the play in `onAppear` of the node's view. AN10 checks case 1 |
 | R5 | The `.removed` completion of a SwiftUI spring is much later than the visible rest | AN10 measures it. Fallback: `.logicallyComplete(after:)` with the settle time from the parser |
 | R6 | The Zig library does not link into the simulator app | First step of AN10. Stop and report |
 | R7 | The app does not build with `swiftc` alone, without an Xcode project | Fallback: a minimal project file in the tree, built with `xcodebuild` |
-| R8 | Many parts on Android cost too much in the draw phase | Closed in AN6 [measured, emulator, `cost` of `anim.py`]: 100 `pose` plays at the same time take 1.2 to 1.4 ms of the UI thread for a frame in a release build (one play: 0.5 ms), and 6 to 8 ms in a debug build (one play: 1.2 ms). The time is in the animation phase (parts and layer updates); traversal and draw take below 0.1 ms. Not measured on a phone |
+| R8 | Many parts on Android cost too much in the draw phase | Closed in AN6 [measured, emulator, `cost` of `anim.py`]: 100 `pose` plays at the same time take 1.2 to 1.4 ms of the UI thread for a frame in a release build (one play: 0.5 ms), and 6 to 8 ms in a debug build (one play: 1.2 ms). The time is in the animation phase (parts and layer updates); traversal and draw take below 0.1 ms. 100 moved items take 5.6 ms in a debug build, less than 100 `pose` plays in the same run (8.6 ms) [AN8]. Not measured on a phone |
 | R9 | The block of an INTRO is not the block of its first node (hole 7) | Closed in AN5: it is not, and the base handle in `d` gives the block (6.1). No wire change |
 
 ## 12. Questions for the user
@@ -602,7 +605,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | When the `.removed` completion of `interpolatingSpring` fires | AN10 (R5) |
 | The exact mapping of mass, stiffness and damping to the Compose and SwiftUI solvers, in numbers | AN7 and AN10, case 3 |
 | A hand-built `.app` with `swiftc` and `simctl`; a Zig static library in a simulator link | AN10 (R6, R7) |
-| `onPlaced` with an offset in the placement block gives a correct first frame | AN8a (R1) |
+| An offset that starts in the placement block gives a correct first frame | Done in AN8 (R1): it does |
 | `CoroutineScope(AndroidUiDispatcher.Main)` outside a composition for `Animatable`; what a change of the duration scale does to a running play | Done in AN6: it works; a running play keeps its scale |
 | The block of an INTRO record | Done in AN5 (R9): the node at `d` |
 | Hit testing follows the layer transform on both OSes | AN7, later on iOS |

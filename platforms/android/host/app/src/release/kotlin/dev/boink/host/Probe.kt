@@ -16,4 +16,7 @@ object Probe {
 
     @Suppress("NOTHING_TO_INLINE")
     inline fun drawn(n: Node, v: FloatArray) {}
+
+    @Suppress("NOTHING_TO_INLINE")
+    inline fun moved(n: Node, dx: Float, dy: Float) {}
 }

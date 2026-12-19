@@ -3,7 +3,7 @@ import core.Ctx
 
 # One button for each case of docs/MOBILE_ANIMATION_DESIGN.md 10.1. tests/android/anim.py clicks them and compares what
 # is drawn with the same plays there: a change of a number here is a change there too.
-Model : { curve : Bool, frames : Bool, spring : Bool, both : Bool, always : Bool, far : Bool, box : Bool, late : Bool, grid : Bool, wave : Bool, inside : U64, note : Str, ten : List(U64) }
+Model : { curve : Bool, frames : Bool, spring : Bool, both : Bool, always : Bool, far : Bool, box : Bool, late : Bool, grid : Bool, wave : Bool, inside : U64, note : Str, ten : List(U64), moves : Bool, items : List(U64), pair : List(U64), many : Bool, hundred : List(U64) }
 
 three : {} -> MobileAnim
 three = |{}| MobileAnim.keyframes({ duration: 400, easing: Linear, frames: [(0, { opacity: 0, rotate: 90 }), (0.5, { dy: -20, sx: 1.5, sy: 1.5 }), (1, {})] })
@@ -19,11 +19,19 @@ place = |far| if far { dx: 100, opacity: 0.5, duration: 400 } else { duration: 4
 
 wave_at : Bool, U64 -> MobileAnim.Pose
 wave_at = |on, i| if on { dx: 4, dy: 8, rotate: 45, opacity: 0.5, delay: i, duration: 2000 } else { duration: 2000 }
+
+# The last item first.
+turn : List(U64) -> List(U64)
+turn = |xs|
+	match xs.last() {
+		Ok(z) => [z].concat(xs.drop_last(1))
+		Err(_) => xs
+	}
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }
+init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], moves: Bool.False, items: [1, 2, 3, 4], pair: [1, 1000000000000], many: Bool.False, hundred: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }
 </script>
 
 <column spacing={2} padding={All(8)} width={Fill}>
@@ -43,6 +51,17 @@ init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.Fals
 		<button variant={Text} onclick={|_| grid = !grid}>Grid</button>
 		<button variant={Text} onclick={|_| wave = !wave}>Wave</button>
 		<text>inside {inside}</text>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| moves = !moves}>Moves</button>
+		<button variant={Text} onclick={|_| items = turn(items)}>Turn</button>
+		<button variant={Text} onclick={|_| items = [9].concat(items)}>Add</button>
+		<button variant={Text} onclick={|_| items = items.keep_if(|x| x != 2)}>Drop</button>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| pair = turn(pair)}>Swap</button>
+		<button variant={Text} onclick={|_| many = !many}>Many</button>
+		<button variant={Text} onclick={|_| hundred = turn(hundred)}>Shift</button>
 	</row>
 	<text id="pose" pose={place(far)}>pose</text>
 	{#if curve}
@@ -69,6 +88,33 @@ init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.Fals
 			<text-field bind:value={note} placeholder="note" />
 			<checkbox title="Tick" />
 		</column>
+	{/if}
+	{#if moves}
+		<column spacing={4}>
+			{#each items as i (i)}
+				<text id={"item${i.to_str()}"} animate:flip transition:fly={{ x: 60 }}>item {i}</text>
+			{/each}
+		</column>
+		<row spacing={4}>
+			<text>{if far "a wide text" else "-"}</text>
+			{#each items as i (i)}
+				<text id={"side${i.to_str()}"} animate:flip|always={{ easing: Linear, delay: 100 }}>side</text>
+			{/each}
+		</row>
+		<form spacing={40}>
+			{#each pair as i (i)}
+				<button id={"pair${i.to_str()}"} animate:flip={{ duration: 1000, easing: Linear }}>pair {i}</button>
+			{/each}
+		</form>
+	{/if}
+	{#if many}
+		{#each ten as r (r)}
+			<row spacing={4}>
+				{#each hundred as c (c)}
+					<text id={"many${c.to_str()}"} animate:flip={{ duration: 3000 }}>c{c}</text>
+				{/each}
+			</row>
+		{/each}
 	{/if}
 	{#if grid}
 		{#each ten as r (r)}

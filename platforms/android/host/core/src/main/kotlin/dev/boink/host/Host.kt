@@ -104,6 +104,8 @@ class Host(
         checkMain()
         check(!terminated) { "boink: the session ended; a new session needs a new process" }
         screen = owner
+        // The places of the old screen are not those of this one.
+        player.endMoves()
     }
 
     fun detach(owner: Any) {

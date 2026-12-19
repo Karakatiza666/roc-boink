@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Android player on a device against the oracle (docs/MOBILE_ANIMATION_DESIGN.md 10.1): row AN6.
+"""The Android player on a device against the oracle (docs/MOBILE_ANIMATION_DESIGN.md 10.1): rows AN6 and AN8.
 
   anim.py SERIAL APK [ITEM...]
 
@@ -11,15 +11,17 @@ A case is a script for the probe `play` (Probe.kt): the app clicks its own butto
 each turn, each line of the play log and the six numbers that each node drew in each frame. `Oracle` gives the numbers
 of the same plays from tests/mobile/anim/vectors.py: a Bezier by bisection and a spring by its two roots, with no code
 of the app. Every drawn frame must be in the limits of 10.1, not only the frames at 25 %, 50 % and 75 %, and near the exact
-curve (EXACT).
+curve (EXACT). A move (FLIP) has the same limit for the offset that each drawing of the window had: the first one after the
+batch must have the item at its old place (risk R1). The item `pixels` looks at the screen itself for that.
 
 To add a case: a node with an `id` and a button in the app, and an item here that calls `case` with the plays.
 """
 import importlib.util
 import json
 import os
-import re
+import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,6 +127,11 @@ class Trace:
         """The time of the first frame of the player after the batch of the click `step`: the time 0 of its plays."""
         return next(r[0] for r in self.rows[self.turns[step] :] if r[1] == "frame")
 
+    def paints(self, node, since=0):
+        """What each drawing of the window showed of an item with `animate:` from the row `since` on: [ms, x, y, dx, dy] in px."""
+        shown = [(r[0], next((i for i in r[2] if i[0] == node), None)) for r in self.rows[since:] if r[1] == "paint"]
+        return [[at, *i[1:3], i[3] / 1000, i[4] / 1000] for at, i in shown if i]
+
     def draws(self, node):
         return [(r[0], [x / 1000 for x in r[3:]]) for r in self.rows if r[1] == "draw" and r[2] == node]
 
@@ -206,6 +213,50 @@ class Run:
         lag = max(f - b for f, b in zip(firsts, begins))
         self.table.append((name, len(draws), err, lag))
         return f"{len(draws)} frames in the limits, first frame {lag:.0f} ms after the batch, largest error {err:.4f} of the travel"
+
+    def moves(self, name, t, node, steps, easing=OUT_CUBIC, duration=400, delay=0, scale=1):
+        """Each drawing of the item `node` against the oracle: the click of each of `steps` moves it, and the moves add."""
+        f = vectors.progress(easing)
+        parts = []
+        for s in steps:
+            before, after = [p for p in t.paints(node) if p[0] < t.first(s)], t.paints(node, t.turns[s])
+            if not before or not after:
+                raise NoFrame(f"{node} is not drawn around the click {s}")
+            delta = [before[-1][k] - after[0][k] for k in (1, 2)]
+            if delta == [0, 0]:
+                raise Fail(f"{node} has no new place after the click {s}")
+            parts.append((t.first(s), delta))
+        travel = max(abs(x) for _, d in parts for x in d)
+        paints = t.paints(node, t.turns[steps[0]])
+        err = 0
+        for at, _, _, *drawn in paints:
+            for k in (0, 1):
+                want = 0
+                for begin, delta in parts:
+                    ms = (at - begin) / scale - delay
+                    if at >= begin:
+                        want += delta[k] * (1 - (0 if ms <= 0 else 1 if ms >= duration else f(ms, duration)))
+                err = max(err, abs(drawn[k] - want) / travel)
+                if err > EXACT:
+                    raise Fail(f"{node} is {drawn[k]} px from its place at {at - parts[0][0]:.0f} ms on the axis {'xy'[k]}, not {want:.1f}")
+        for q in (0.25, 0.5, 0.75):
+            if not any(abs(at - parts[-1][0] - (delay + q * duration) * scale) <= WINDOW for at, *_ in paints):
+                raise NoFrame(f"{node}: no frame at {q:.0%} of the move")
+        if paints[-1][3:] != [0, 0]:
+            raise Fail(f"{node} ends {paints[-1][3:]} px from its place")
+        self.table.append((name, len(paints), err, parts[0][0] - t.begins[steps[0]]))
+        return f"{node}: {len(paints)} frames, the first at the old place, largest error {err:.4f} of {travel} px"
+
+    @staticmethod
+    def rest(t, nodes, since=0):
+        """No drawing from the row `since` on has one of the items away from its place."""
+        for n in nodes:
+            paints = t.paints(n, since)
+            if not paints:
+                raise NoFrame(f"{n} is not drawn")
+            for p in paints:
+                if p[3:] != [0, 0]:
+                    raise Fail(f"{n} is {p[3:]} px from its place at {p[0]:.0f} ms")
 
     @staticmethod
     def left_after(t, step, ms, early=EARLY, late=LATE):
@@ -316,6 +367,113 @@ class Run:
         near = max(ms for ms in range(1, 5000) if abs(1 - f(ms / 1000)) >= 0.01)
         return note + "; " + self.left_after(t, 1, 100 + sink.duration, sink.duration - near)
 
+    # ------------------------------------------------------------ moves (AN8)
+
+    ITEMS4 = ["item1", "item2", "item3", "item4"]
+
+    def t_flip(self):
+        """A keyed each in a column, a row and a form: the items move from their old places; a second move at 50 % adds to the first."""
+        t, _ = self.script("click Moves; wait 700; click Turn; wait 200; click Turn; wait 900; click Swap; wait 1300")
+        notes = [self.moves("move in a move", t, "item4", [1, 2])]
+        for n in self.ITEMS4:
+            self.moves("move in a move", t, n, [1, 2])
+            notes.append(self.moves("move, x axis, delay", t, n.replace("item", "side"), [1, 2], LINEAR, delay=100))
+        notes.append(self.moves("move, form", t, "pair1", [3], LINEAR, 1000))
+        order = sorted(self.ITEMS4, key=lambda n: t.paints(n)[-1][2])
+        if order != ["item3", "item4", "item1", "item2"]:
+            raise Fail(f"the order after two turns is {order}")
+        return "; ".join([notes[0], notes[1], notes[-1]])
+
+    def t_flipenter(self):
+        """An item that enters while the others move: one time 0, and the new item plays its enter at its own place."""
+        t, _ = self.script("click Moves; wait 700; click Add; wait 700")
+        notes = [self.compare("enter beside moves", t, "item9", [Play("enter", 1, frames=[(0, {"opacity": 0, "dx": 60})])])]
+        self.rest(t, ["item9"])
+        notes += [self.moves("move beside an enter", t, n, [1]) for n in self.ITEMS4]
+        return "; ".join(notes[:2])
+
+    def t_flipquiet(self):
+        """A place that changes for another reason starts no move; a move that runs goes on."""
+        t, _ = self.script("click Moves; wait 700; click Pose; wait 500; click Turn; wait 100; click Pose; wait 800")
+        sides = [n.replace("item", "side") for n in self.ITEMS4]
+        a, b = [[p for p in t.paints("side1") if p[0] < t.begins[k]][-1][1] for k in (1, 2)]
+        if a == b:
+            raise Fail("the place did not change: no proof")
+        head = Trace.__new__(Trace)
+        head.rows = t.rows[: t.turns[2]]
+        self.rest(head, sides)
+        return "a wider sibling starts no move; beside a move: " + self.moves("place change in a move", t, "side1", [2], LINEAR, delay=100)
+
+    def t_flipreduced(self):
+        """Reduced motion: an item is at its new place in the first frame; with `always` it moves at scale 1."""
+        try:
+            self.away(0)
+            t, _ = self.script("click Moves; wait 700; click Turn; wait 900", cold=False)
+            self.rest(t, self.ITEMS4)
+            return "no offset; always: " + self.moves("move, always, scale 0", t, "side4", [1], LINEAR, delay=100)
+        finally:
+            self.set_scale(self.scale)
+
+    def t_flipends(self):
+        """The background and a rotation end the moves; after the rotation the next FLIP moves from the new places."""
+        def home():
+            time.sleep(1.6)
+            self.d.sh("input keyevent KEYCODE_HOME")
+        t, _ = self.script("click Many; wait 1000; click Shift; wait 4000", during=home)
+        begin, last = t.first(1), [r[0] for r in t.rows if r[1] == "frame"][-1]
+        if not 100 < last - begin < 2500:
+            raise Fail(f"the last frame of the player is {last - begin:.0f} ms after the start of a move of 3000 ms")
+        note = f"background: no frame after {last - begin:.0f} of 3000 ms"
+        self.d.launch()
+        time.sleep(1)
+        t, _ = self.script("wait 300; click Pose; wait 300", cold=False)
+        self.rest(t, ["many1"])
+        try:
+            t, _ = self.script("click Many; wait 1000; click Shift; wait 6000; click Shift; wait 3300", during=lambda: (time.sleep(1.8), self.rotator.rotate(1)))
+        finally:
+            self.rotator.restore_rotation()
+        made = [i for i, r in enumerate(t.rows) if r[1] == "create"]
+        if not made or not 0 < t.rows[made[0]][0] - t.first(1) < 2700:
+            raise Fail("no new Activity in the middle of the move: no proof")
+        rest = Trace.__new__(Trace)
+        rest.rows = t.rows[made[0] : t.turns[2]]
+        self.rest(rest, ["many1", "many9"])
+        return note + f"; rotation {t.rows[made[0]][0] - t.first(1):.0f} ms after the start: no offset; then " + self.moves("move after a rotation", t, "many9", [2], duration=3000)
+
+    def t_pixels(self):
+        """R1 on the screen: a wide and a narrow button change places 10 times. The top of the wide one, in raw frames of the screen, never jumps."""
+        w, h, x, dev = 108, 240, 40, "/data/local/tmp/boink-anim.raw"
+        self.d.launch(cold=True)
+        time.sleep(1)
+        self.warm()
+        rec = subprocess.Popen([device.ADB, "-s", self.d.serial, "shell", f"screenrecord --output-format=raw-frames --size {w}x{h} {dev} & echo $!; wait"], stdout=subprocess.PIPE, text=True)
+        try:
+            pid = rec.stdout.readline().strip()
+            time.sleep(0.5)
+            self.script("click Moves; wait 800" + "; click Swap; wait 1100" * 10, cold=False)
+            self.d.sh(f"kill {pid}", check=False)
+            rec.wait(20)
+            with tempfile.TemporaryDirectory() as tmp:
+                self.d.adb("pull", dev, tmp + "/raw", timeout=60)
+                with open(tmp + "/raw", "rb") as f:
+                    raw = f.read()
+        finally:
+            rec.kill()
+            self.d.sh(f"rm -f {dev}", check=False)
+        tops, size = [], w * h * 3
+        for o in range(0, len(raw) - size + 1, size):
+            # The lower half of the screen: there only the wide button is dark at x.
+            dark = [y for y in range(h // 2 - 10, h) if sum(raw[o + (y * w + x) * 3 :][:3]) < 480]
+            tops.append(dark[0] if dark else None)
+        # From the last frame without the list: the buttons that were there before are not the two.
+        tops = [y for y in tops if y is not None and y < h * 0.8]
+        way, jump = max(tops) - min(tops), max(abs(a - b) for a, b in zip(tops, tops[1:]))
+        if len(tops) < 300 or way < 15:
+            raise NoFrame(f"{len(tops)} frames, {way} px: no proof")
+        if jump > 4:
+            raise Fail(f"the button jumps by {jump} of {way} px")
+        return f"{len(tops)} frames of 10 moves of {way} px, the largest step is {jump} px"
+
     def t_rotation(self):
         """The screen turns in the middle of an exit: the play goes on, one left, and nothing plays again."""
         try:
@@ -351,7 +509,7 @@ class Run:
 
     def t_idle(self):
         """No frame callback of the process in the 2 s after the last play."""
-        self.script("click Curve; click Spring; click Pose; wait 1700")
+        self.script("click Curve; click Spring; click Pose; click Moves; wait 500; click Turn; wait 1400")
         self.d.seq += 1
         self.d.sh(f"am start -n {device.ACT} --es boink.probe idle --ei boink.seq {self.d.seq} --ei boink.ms 2000")
         n = self.answer(self.d.seq)["frames"]
@@ -408,14 +566,14 @@ class Run:
         return "tap and key sent nothing, no focus, no keyboard, not in the accessibility data; " + self.left_after(t, 0, 4000)
 
     def t_cost(self):
-        """R8: the frame cost of 100 poses that play together (gfxinfo framestats), beside 1."""
+        """R8: the frame cost of 100 poses that play together, and of 100 moved items (gfxinfo framestats), beside 1."""
         self.d.launch(cold=True)
         out = []
-        for label, what, secs in (("1 play", "Box", 1.5), ("100 plays", "Wave", 1.5)):
-            if what == "Wave":
-                self.d.tap("Box", settle=4.5)
-                self.d.tap("Grid", settle=1)
-                self.d.tap("Wave", settle=3)
+        for label, what, mount, secs in (("1 play", "Box", None, 1.5), ("100 plays", "Wave", "Grid", 1.5), ("100 moves", "Shift", "Many", 1.5)):
+            if mount:
+                self.d.tap(out[-1][1], settle=4.5)
+                self.d.tap(mount, settle=1)
+                self.d.tap(what, settle=3.5)
             else:
                 self.d.tap("Box", settle=1)
             at = self.d.center(self.d.nodes(what)[0])
@@ -423,12 +581,12 @@ class Run:
             time.sleep(0.5)
             self.d.sh(f"dumpsys gfxinfo {device.PKG} reset")
             time.sleep(secs - 0.5)
-            out.append((label, self.stats()))
+            out.append((label, mount or what, self.stats()))
             time.sleep(3)
-        text = "; ".join(f"{label}: {n} frames, UI thread median {ui[0]:.2f} ms, 90 % {ui[1]:.2f} ms (animation {an:.2f}, traversal and draw {dr:.2f}), render thread median {rt:.2f} ms" for label, (n, ui, an, dr, rt) in out)
+        text = "; ".join(f"{label}: {n} frames, UI thread median {ui[0]:.2f} ms, 90 % {ui[1]:.2f} ms (animation {an:.2f}, traversal and draw {dr:.2f}), render thread median {rt:.2f} ms" for label, _, (n, ui, an, dr, rt) in out)
         # One frame of a 60 Hz screen, for the UI thread alone.
-        if out[1][1][1][1] > 16.7:
-            raise Fail("100 plays take more than a frame of the UI thread: " + text)
+        if max(o[2][1][1] for o in out) > 16.7:
+            raise Fail("the plays take more than a frame of the UI thread: " + text)
         return text
 
     def stats(self):
@@ -489,7 +647,7 @@ class Run:
         return 1 if fails else 0
 
 
-ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "rotation", "background", "idle", "inert", "cost"]
+ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "flip", "flipenter", "flipquiet", "flipreduced", "flipends", "pixels", "rotation", "background", "idle", "inert", "cost"]
 
 
 def main():

@@ -184,6 +184,9 @@ class Play(
     val to: FloatArray? = null,
 )
 
+/** An item of a FLIP: it plays from its old place to its new one with the timing of [spec]. */
+class Move(val node: NodeKey, val spec: Spec)
+
 /** The playback of the plays of a [Anim]: ComposePlayer in the app, a fake in tests. All calls are on the main thread. */
 interface Player {
     /** Set by [Anim]: the player calls it with the id of a play when the play ended. */
@@ -200,6 +203,15 @@ interface Player {
 
     /** Ends the running play [id] now at its end state. The player does not call onEnd for it. */
     fun finish(id: Long)
+
+    /**
+     * A FLIP: each of [items] whose place in its parent changes in the layout of this batch moves there from its old place.
+     * The player calls [claim] for each of them: false, and it goes there at once. A move has no id, and no exit waits for it.
+     */
+    fun flip(items: List<Move>, claim: () -> Boolean) {}
+
+    /** Each move ends now at the place of its item. */
+    fun endMoves() {}
 
     /** The node went (REMOVE), and its plays ended before: the player drops what it keeps for it. */
     fun gone(node: NodeKey) {}
@@ -285,6 +297,7 @@ class Anim(
             is Ev.Leave -> leave(e.block, e.range)
             is Ev.Revive -> revive(e.block)
             is Ev.Pose -> pose(e.node, e.text)
+            is Ev.Flip -> e.anchor.parent?.let { p -> flip(p.kids.takeWhile { it !== e.anchor }) }
             is Ev.Gone -> gone(e.key)
         }
         end()
@@ -399,6 +412,20 @@ class Anim(
         if (blocked(spec)) snapPose(n, to) else start(n.id, n.key, Layer.POSE, true, delay(spec, 0), spec, text, null, mask, to)
     }
 
+    /** FLIP: [items] are the siblings before the anchor. Those with the mark `animate` move, with no stagger. */
+    fun flip(items: List<PlanNode>) {
+        if (background) return
+        val moves = items.mapNotNull { n -> n.attr(ANIMATE)?.let(specs::directive)?.takeUnless { reduced && !it.always }?.let { Move(n.key, it) } }
+        if (moves.isNotEmpty()) player.flip(moves, ::claimMove)
+    }
+
+    /** An item of a FLIP has a new place: it takes one of the plays of the batch, or false when there is none left. */
+    fun claimMove(): Boolean {
+        if (budget >= LIMIT) return false
+        budget += 1
+        return true
+    }
+
     /** A node went (REMOVE): its plays end now and leave each wait list; its marks and its pose go. */
     fun gone(key: NodeKey) {
         for (p in running.values.filter { it.node == key }) {
@@ -478,6 +505,7 @@ class Anim(
     fun setBackground(on: Boolean) {
         background = on
         if (!on) return
+        player.endMoves()
         for (id in running.keys.toList()) {
             player.finish(id)
             ended(id)
@@ -516,6 +544,7 @@ class Anim(
         const val IN = "data-boink-in"
         const val OUT = "data-boink-out"
         const val T = "data-boink-t"
+        const val ANIMATE = "data-boink-animate"
 
         /** The whole text of `data-boink-out` that the container of a navigation stack ends. */
         const val SCREEN = "screen"

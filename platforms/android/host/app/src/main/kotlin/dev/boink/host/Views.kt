@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.KeyEvent
@@ -140,9 +141,36 @@ private fun Modifier.played(host: Host, n: Node): Modifier {
     }
 }
 
-/** The input of a leaving node, size, accessibility name, then the layers of the player. */
+/**
+ * An item with `animate:` (FLIP): its place in the parent goes to the player, which gives the offset that is left of its
+ * moves. The outermost modifier: here the place is the one that the parent gave, with no layer of the item in it.
+ */
+private fun Modifier.moved(host: Host, n: Node): Modifier {
+    val player = host.player as? ComposePlayer ?: return this
+    if (!n.moves) return this
+    val layers = player.layers(n.key)
+    var first = true
+    return layout { m, limits ->
+        val p = m.measure(limits)
+        layout(p.width, p.height) {
+            // The coordinates are read only when a new view needs them and for a FLIP: after a read, Compose lays the item
+            // out again for each change of its layer.
+            if (layers.flip != null || first) coordinates?.let { player.placed(layers, it) }
+            first = false
+            // A new lambda for each placement, so it runs now: no frame has the new place with the old offset.
+            p.placeWithLayer(0, 0) {
+                translationX = player.offset(layers, 0)
+                translationY = player.offset(layers, 1)
+                Probe.moved(n, translationX, translationY)
+            }
+        }
+    }
+}
+
+/** The move of an item, the input of a leaving node, size, accessibility name, then the layers of the player. */
 private fun Modifier.common(host: Host, n: Node): Modifier {
-    var m = if (n.leaving) leaving() else this
+    var m = moved(host, n)
+    if (n.leaving) m = m.leaving()
     m = when (val w = Props.length(n.prop("width"))) {
         Props.Fill -> m.fillMaxWidth()
         is Props.Fixed -> m.width(w.dp.toInt().dp)
