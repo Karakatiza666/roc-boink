@@ -85,7 +85,8 @@ def suite(script):
         "- `header-blitz.roc`: platform `fake-blitz`, packages `fake-core`.",
         "- `header-dvui.roc`: platform `fake-dvui-platform`, packages `fake-core` and `fake-dvui`.",
         "- Install boink: `tln tool install example/repo/boink@9.9.9` (tln 0.0.5 or later)",
-        "- New app: `boink new my-app --platform web|blitz|dvui|macos`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
+        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
+        "- Android: an app needs the Android SDK, the NDK 27.2.12479018 and a JDK 21 to become an APK ([the steps](https://github.com/example/repo/blob/9.9.9/docs/DEVELOPING.md#an-android-app)).",
         "`fake-core`, `fake-web`",
         "`roc-boink-runtime.js`",
         "`roc-boink-macos`",
@@ -96,7 +97,7 @@ def suite(script):
     ]
     for w in want:
         check(f"the notes hold {w[:50]!r}", w in text, "missing")
-    check("no SDK archive in the notes", "sdk" not in text.lower() and "roc-boink-blitz-9.9.9" not in text, "an SDK is named")
+    check("no SDK archive in the notes", "-sdk" not in text.lower() and "roc-boink-blitz-9.9.9" not in text, "an SDK is named")
     check("one web header (one web URL)", "header-templates" not in text, "header-templates.roc is named")
     heads = [l.split("`")[1] for l in text.splitlines() if l.startswith("- `header")]
     check("the headers are listed in order", heads == ["header.roc", "header-blitz.roc", "header-dvui.roc"], str(heads))

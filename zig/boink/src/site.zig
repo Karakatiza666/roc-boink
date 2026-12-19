@@ -715,9 +715,19 @@ pub fn singleSummary(a: Allocator, path: []const u8, bytes: usize) ![]const u8 {
 
 // ---- the files on disk ----
 
+/// The file name of the manifest in `.boink/<name>/`.
+pub const manifest_name = "site-manifest";
+
 /// The manifest of the last build: `.boink/<name>/site-manifest`.
 pub fn manifestPath(a: Allocator, app_dir: []const u8, name: []const u8) ![]const u8 {
-    return std.fs.path.join(a, &.{ app_dir, ".boink", name, "site-manifest" });
+    return std.fs.path.join(a, &.{ app_dir, ".boink", name, manifest_name });
+}
+
+/// A manifest line with a `..` part: it could leave the output directory.
+fn hasDotDot(line: []const u8) bool {
+    var it = std.mem.tokenizeAny(u8, line, "/\\");
+    while (it.next()) |part| if (std.mem.eql(u8, part, "..")) return true;
+    return false;
 }
 
 /// Writes the site into `out_dir`: the files of the last manifest are removed first (and their
@@ -728,7 +738,7 @@ pub fn write(a: Allocator, io: Io, out_dir: []const u8, manifest: []const u8, fi
         var lines = std.mem.splitScalar(u8, old, '\n');
         var dirs: std.ArrayList([]const u8) = .empty;
         while (lines.next()) |l| {
-            if (l.len == 0 or std.mem.indexOf(u8, l, "..") != null or l[0] == '/') continue;
+            if (l.len == 0 or l[0] == '/' or l[0] == '\\' or hasDotDot(l)) continue;
             const p = try std.fs.path.join(a, &.{ out_dir, l });
             cwd.deleteFile(io, p) catch {};
             var up = std.fs.path.dirname(l);
@@ -1021,4 +1031,26 @@ test "single: url() and href name files of www/, which become data URLs" {
     try std.testing.expect(std.mem.indexOf(u8, t, "stylesheet") == null);
     try std.testing.expect(std.mem.indexOf(u8, t, "href=\"/abs\"") != null);
     try std.testing.expect(used[1]);
+}
+
+test "site write: the manifest removes what boink wrote, never a user's file or a file outside the output (B6)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    try tmp.dir.createDirPath(io, "dist/_boink");
+    try tmp.dir.createDirPath(io, ".boink/app");
+    for ([_][]const u8{ "dist/old.css", "dist/a..b.js", "dist/mine.txt", "dist/_boink/app.1.wasm", "outside.txt" }) |f|
+        try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "x" });
+    const out_dir = try std.fs.path.join(a, &.{ root, "dist" });
+    const manifest = try std.fs.path.join(a, &.{ root, ".boink/app/site-manifest" });
+    const lines = try std.fmt.allocPrint(a, "old.css\na..b.js\n_boink/app.1.wasm\n../outside.txt\n_boink/../../outside.txt\n{s}/outside.txt\n", .{root});
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/site-manifest", .data = lines });
+    try write(a, io, out_dir, manifest, &.{.{ .path = "index.html", .data = "i" }});
+    for ([_][]const u8{ "dist/old.css", "dist/a..b.js", "dist/_boink/app.1.wasm", "dist/_boink" }) |f|
+        try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, f, .{}));
+    for ([_][]const u8{ "dist/mine.txt", "outside.txt", "dist/index.html" }) |f| _ = try tmp.dir.statFile(io, f, .{});
 }

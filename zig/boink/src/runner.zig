@@ -53,7 +53,9 @@ pub fn headerLocations(a: std.mem.Allocator, src: []const u8) ![]const []const u
         }
         if (src[p] != '"') continue;
         const end = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse return out.items;
-        try out.append(a, src[p + 1 .. end]);
+        const before = std.mem.trimEnd(u8, src[open + 1 .. p], " \t\r\n");
+        const is_pin = std.mem.endsWith(u8, before, "roc:") and (before.len == 4 or !(std.ascii.isAlphanumeric(before[before.len - 5]) or before[before.len - 5] == '_'));
+        if (!is_pin) try out.append(a, src[p + 1 .. end]);
         p = end;
     }
     return out.items;
@@ -689,6 +691,8 @@ test "headerLocations: the platform and the packages of an app header" {
     try std.testing.expectEqualStrings("plugins/up/main.roc", got[1]);
     try std.testing.expect(isUrl(got[2]));
     try std.testing.expectEqual(@as(usize, 0), (try headerLocations(a, "x = 1\n")).len);
+    // A compiler pin is no location (B5).
+    try std.testing.expectEqual(@as(usize, 1), (try headerLocations(a, "app [main] { roc: \"nightly-2026-12-16-0107675\", pf: platform \"p.roc\" }\n")).len);
 }
 
 test "pinSites: the path and the sha256 place of each Exe entry" {

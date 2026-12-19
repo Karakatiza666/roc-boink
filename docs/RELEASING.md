@@ -417,6 +417,12 @@ boink --version
 
 The output must be `boink VERSION`. Do this check on each of those systems.
 
+The registry index of Talon can take about one hour to show a new release. `tln tool install` of the new version can fail until then. `--registry direct` skips the index and works at once:
+
+```
+tln tool install Karakatiza666/roc-boink/boink@VERSION --registry direct --yes
+```
+
 For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, section 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
 
 `scripts/release.sh` checks the release only against a local server, even when `base_url` is the real one. To check the real URLs as an app does, take `dist/VERSION/header.roc`, add the lines of an app (`main = App.{ init!, view }`, `init!` and `view`), and run `roc deps` and `roc check` on it with an empty home and Roc cache (`HOME` and `XDG_CACHE_HOME` set to a new directory). The header names the platform, `core` and `html` by their release URLs, so Roc downloads them from the release. Then run `boink check` on the same app: it downloads nothing more and checks against `check/` of the bundle.

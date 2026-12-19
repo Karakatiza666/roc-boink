@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.6 (unreleased)
+
+- B5: a `roc:` entry (a nightly tag or a release version) in the header of an app or of a local package is not a path. `boink build`, `check` and `dev` copy it as it is into the staged copy, and the plugin runner does not read it as a location. The compiler in use is not chosen by the pin: `roc` still warns when the two differ.
+- B6: `boink build` removes the files of the last build that it does not write again (a deleted `www/` file, old hashed `_boink/app.*.wasm`). The staging of the app copy deleted `.boink/<app>/site-manifest`, so the next build knew no file to remove. A file of yours in `dist/` stays, and a manifest line with `..` as a path part or an absolute path deletes nothing (a name such as `a..b.js` is now removed).
+- E7: a type error in a route file (`routes/Layout.boink`, `routes/packages/[owner]/[[shown]]/Page.boink`) names the file once: `site/routes/Layout.boink`, no longer `site/routes/routes/Layout.boink`.
+- `scripts/release-notes.py` names `android` in the `boink new` line and has an Android requirements line.
+
 ## 0.0.5 (2026-12-19)
 
 - Android release bundles: `roc-boink-android` (the platform with the APK kit in `android/`: `apk.sh`, the engine and JNI archives of arm64-v8a and x86_64, the Gradle host, `template/`) and `roc-boink-mobile` (the `Mobile` package) are release assets with rows in `manifest.json` and `urls.txt`, and `header-android.roc` names them. `boink new my-app --platform=android` makes an Android app; `boink build --target=arm64glibc` and `--target=x64glibc` make the app archives, and `android/apk.sh` of the bundle links them into an APK (it needs the NDK 27.2.12479018, the SDK, a JDK and Gradle). `scripts/release-android.sh` makes the bundles (with `self-test`), `scripts/release-platforms.sh` calls it, and docs/RELEASING.md describes it.
