@@ -1,0 +1,466 @@
+# Shared navigation for Android and iOS: design
+
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. No product code. Implementation is not decided (section 8). Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+
+Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
+
+## 0. Answer
+
+Can navigation be shared cleanly? Yes for routes, state, guards, the stack rules and the wire. No for the container code: each OS has one thin file on its own container. The limit is the list in the second table.
+
+| Part | Shared | Where |
+|---|---|---|
+| Routes, `Route`, page state, guards, titles | yes | `routes/`, `core.Router` |
+| The stack: what is on it, what a pop drops, what a guard holds | yes, one code | Generated Roc (the model) and `engine/nav.zig` (the history) |
+| Wire: which screens exist, which one leaves | yes | Elements `<stack>`, `<screen>`, `<bar>`; the present op codes |
+| Container, gesture, transition, bar look | no | Android: Navigation 3 `NavDisplay`. iOS: SwiftUI `NavigationStack`. About 200 to 300 lines each [estimate] |
+
+| Limit: what cannot be shared | What we do |
+|---|---|
+| The look and the physics of the transition and of the back gesture | Each OS keeps its own. Not a defect: it is what "native" means |
+| An author's own push transition | Not offered. SwiftUI has only built-in ones ([`NavigationTransition`](https://developer.apple.com/documentation/swiftui/navigationtransition): `automatic`, `crossFade`, `zoom`; iOS 18) [docs]. Section 4.4 |
+| A guard during a gesture | Android asks the question at the end of the gesture. iOS does not start the gesture; the Back button asks |
+| Back with no on-screen button (Android) | iOS has no system Back, so tabs and the root differ (section 6.4) |
+
+### Dead-end risks
+
+| # | Risk | What shows it early | Way out |
+|---|---|---|---|
+| D1 | iOS: SwiftUI has no documented way to refuse a swipe back. `navigationBarBackButtonHidden` stops the swipe [reported], its page does not say so [docs]. It does not stop it with the zoom transition, also on an iOS 27 beta ([FB22226720](https://developer.apple.com/forums/thread/818848)) [reported] | Row NV2: a probe app in the simulator, before any iOS code. Run it again for each new iOS version | One file on `UINavigationController` (section 3.3). More code, same contract. React Native Screens ships this way [source] |
+| D2 | The stack exists three times: model, `nav.zig`, native container. They can disagree | A check after each turn in debug builds and in each test: live screens = history entries = container entries. A mutant must trip it | The tree is the truth for the container. The host never edits it |
+| D3 | Shared words for bars, sheets and tabs grow until they are the smallest common part of both OSes | More than three attributes for one OS on `<bar>`, or a sample app that needs `per_os` for most screens | Stop adding words. A screen for one OS is a file: `Page.ios.boink` (section 4.5) |
+| D4 | Covered screens stay mounted: memory, and hole calls on each write | Probe: a stack of 20 screens, size and time of one write (NV7). Measured now: a write in a page calls 6 holes at depth 2 and at depth 3; a push calls 10, then 15 | Freeze covered blocks in the engine (not needed for the first version) |
+| D5 | Navigation 3 changes fast: 1.0.1 to 1.3.0-alpha07 in this cache and on Google Maven; stable is 1.2.2 [docs: [releases](https://developer.android.com/jetpack/androidx/releases/navigation3)] | The same probe script on each update. 1.0.1 and 1.2.2 give the same event order [measured] | The public API we need is small. The same thing can be built on `SeekableTransitionState`; it saves 33 KB [measured] |
+| D6 | The end of a gesture needs the new tree in the same main-thread turn. A pop 150 ms late moves the screen back, then out again [measured] | Any plan that moves engine turns off the main thread | Keep turns on the main thread, as now. This is a rule, not a wish |
+
+I see no dead end in the shared part. D1 is the one that can still hurt, and only on iOS.
+
+## 1. Today
+
+| Fact | Evidence |
+|---|---|
+| A routed app compiles for `android` and runs on the recording sink: `Router.push!` and `go!` work | [measured] |
+| It mounts one page. Back makes the page again: its state is lost (likes 1, next, back: likes 0), and the old page is removed at once | [measured] |
+| The Android host does not handle Back. At any depth Back leaves the app | [source: `MainActivity.kt`] |
+| The history lives in `platforms/macos/engine/nav.zig`, staged for Android too. The C entries `boink_engine_nav_go`, `_push`, `_state` exist; JNI has none of them | [source] |
+| `Host.kt` reads asks of kind 6 only. Route changes (kinds 1 to 3), `load` (4) and `focus!` (5) are dropped | [source] |
+| `<boink:leave>` is refused on mobile: "Mobile back has no leave guard yet" | [source: `packages/mobile/boink.zon`] |
+| `nav.zig` ignores `proceed` and `stay`: macOS has no guards either | [source] |
+| Web and Blitz hold a push, replace or pop in the host and send `held` | [source: `router.js`, `nav.rs`] |
+| `<boink:title>` reaches the host as a SUB; nothing shows it | [source] |
+
+## 2. Who owns what
+
+### 2.1 The three choices
+
+| Criterion | (a) The router owns the stack; the native container is driven and reports | (b) The native container owns it; the router follows | (c) Boink draws all screens and takes only the gesture |
+|---|---|---|---|
+| Native feel | Yes, the OS draws the transition and the bar | Yes | Copied by hand. Each OS version changes it (iOS 26 added a swipe from anywhere [reported]) |
+| Interactive back | Native | Native | Android: possible with `PredictiveBackHandler` [docs]. iOS: own pan gesture and own physics |
+| State of covered screens | The mirror keeps text, caret, `pose`. The container keeps the scroll | The same, but Roc can unmount a page that the container still shows | The host must keep all of it |
+| Guard | Known before the gesture (2.2) | Too late: the container has popped | Full control |
+| Deep link, restore | Set the list; the container follows | Two lists to set in the right order | Set the list |
+| `left` of an exit | Navigation 3 tells the end: `onPop`, once for each popped screen [measured] | The container ends it without the engine | Own clock |
+| Memory | Covered screens in the mirror; Android composes only what is seen [measured] | The same | The same, and all are composed unless we write that too |
+| Tests | Stack rules on Linux; the container on an emulator | Only on devices | All on an emulator |
+| Same view code, specs and web | Yes: `Nav` means the same on every host | No: the order of events depends on the OS | Yes |
+
+Choice: (a). Both vendors support it. Android: "you own the back stack" ([Navigation 3](https://developer.android.com/guide/navigation/navigation-3/basics)) [docs]. iOS: the path is "a binding to a collection of data values that you create" ([NavigationStack](https://developer.apple.com/documentation/swiftui/navigationstack)) [docs]. (b) breaks the rule that the model is the truth. (c) is the maintenance dead end.
+
+| Not used | Reason |
+|---|---|
+| Navigation 2 (`NavHost`) | It owns the stack |
+| Skip's copy of `NavigationStack` on Compose | Same reason as for animation: the hosts are ours, and there is no Skip code in the tree |
+
+### 2.2 The owner's rules
+
+| # | Rule | Reason |
+|---|---|---|
+| O1 | The container shows the `<screen>` children of `<stack>` that do not leave, in order. Nothing else is its input | One truth (D2) |
+| O2 | The host knows before a gesture if Back is free, held or at the root: `boink_engine_nav_back()` after each turn. No question to Roc during a gesture | Android needs the state ahead ([custom back](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)) [docs]; iOS has no other way |
+| O3 | Start, progress and cancel of a gesture do not reach Roc. Only a completed one does, as one `nav_go` | No model change that must be undone |
+| O4 | The completed gesture runs its turn at once, in the same call | D6 |
+| O5 | A gesture belongs to the screen that was on top when it started. If another screen is on top at the end, the host ignores the gesture | Without it a screen pushed during a gesture is popped in its place [measured] |
+| O6 | A `<screen>` that leaves stays in the mirror until the container says that its transition ended. Then `left` | The exit rule of the engine |
+| O7 | Events from a control in a covered or leaving screen are dropped by the host | A second tap in the 300 ms of a push |
+
+### 2.3 One gesture, step by step
+
+| Step | Android (`NavDisplay`) | iOS (`NavigationStack(path:)`) | Roc, engine |
+|---|---|---|---|
+| Start | Composes the covered screen again from the mirror [measured] | The covered view is still there [inferred] | nothing |
+| Move | Seeks the pop transition | Interactive pop | nothing |
+| Cancel | Runs back; disposes the covered screen [measured] | Runs back. The path must not change [not verified, NV2] | nothing |
+| Complete | `onBack` | The path setter gets a shorter list: the host ignores the list and sends the difference | `nav_go(-n)`: event `pop`, the model drops n entries, LEAVE for each |
+| End | `onPop(contentKey)` | `onDisappear` of a screen that leaves [not verified, NV2]; guard timer as in animation | `left(block)`, REMOVE |
+
+## 3. What stays mounted
+
+### 3.1 The smallest change
+
+The generated router holds a list of entries in place of one page, for the mobile schema only. A keyed `{#each}` mounts them. The engine needs no change.
+
+```roc
+Entry : { id : U64, url : Str, route : Route, page : Page }
+Model : { nav : Router.Nav, stack : List(Entry), made : U64, layouts : Layouts }
+```
+
+```html
+<stack>
+	{#each stack as e, i (e.id)}
+		<screen data-boink-out="screen">
+			{#if is_shown(e, layouts)}{#match e.page} ... {/match}{/if}
+		</screen>
+	{/each}
+</stack>
+```
+
+Measured with a patched generator on the recording sink (root layout, three pages, bound page state, `ctx.at`, `{#await}`, a page guard; the patch is not in the tree):
+
+| Case | Result |
+|---|---|
+| Push | Only CLONE records of the new screen. Covered screens get no record |
+| Covered page | Keeps its state. Its task writes into the right entry while it is covered. Its `{#await}` settles |
+| Pop | One LEAVE. Its title SUB goes at once. `left` gives REMOVE |
+| Pop of two | Two LEAVE records in one batch |
+| Title | The last mounted title is the one of the top screen |
+
+| Part | Change | Size [estimate] |
+|---|---|---|
+| Route scan (`routes.zig`) | A second form of `Routes.boink`, chosen by a field `.stack` of the schema. `route` and `nav` of a page are those of its own entry: a covered page must not see the URL of the top one, or its `{#await}` restarts | 150 lines, goldens |
+| Generated Roc | `next`: Push adds an entry with a new `id`; Pop cuts the list; Replace keeps the entry when the route is equal, else gives a new `id`. The guard effect reads the top entry | in the row above |
+| `core.Router` | None for the stack. Later `Router.reset!` (6.2) | 0 |
+| Engine (`hostlib/engine`) | None. It gives a LEAVE for any static `data-boink-out`, it does not read the text [source: `compile.zig` `animBits`] | 0 |
+| `nav.zig` | Mobile mode: a pop drops the entries after it (there is no Forward); guards, `proceed`, `stay`; a push of the URL that is already on top is dropped | 150 lines |
+| Adapter | Which screen a guard is in: walk from its block to the block of its `<screen>` | 40 lines |
+| Web, Blitz, macOS | Same generated text, same bytes. `nav.zig` is in macOS too: the mobile mode is off there. Later, macOS can use the guard code for `<boink:leave>` | 0 for web and Blitz |
+
+### 3.2 What changes for the author on mobile
+
+| Topic | Web | Mobile |
+|---|---|---|
+| Back to a page | The page is made again by `init` | The page is still there |
+| Root layout | Mounted once, around the page | Mounted once, around the container. Keep it thin: a palette, not a header |
+| Layouts below the root | Mounted once while the URL is in them | In each screen. Their state is still one record, shared; their `{#await}` runs once for each screen |
+| `<boink:every>`, tasks of a covered page | gone | still run |
+
+### 3.3 The containers
+
+| Job | Android, `Navigation.kt` | iOS, `Navigation.swift` |
+|---|---|---|
+| Stack | `NavDisplay(backStack, onBack, entryDecorators, entryProvider)`; the key is the node key of the screen | `NavigationStack(path: Binding(get: mirror, set: send))` and `navigationDestination(for:)` |
+| Covered scroll | `rememberSaveableStateHolderNavEntryDecorator`: the first row in view is kept, plain `remember` is lost [measured] | The covered view lives [inferred] |
+| Free or held | Innermost `BackHandler(enabled = held)`: the container shows no preview [measured] | `navigationBarBackButtonHidden(held)` with our own Back button |
+| No transition (replace, reduced motion) | `transitionSpec` in the entry metadata | `Transaction` with `disablesAnimations` [not verified, NV2] |
+| Size | Navigation 3 adds 82 KB to a release APK; our own transition code would add 49 KB [measured, small test app] | none |
+| If NV2 fails | - | `UINavigationController` in a `UIViewControllerRepresentable`, one hosting controller for each screen. The delegate of the gesture recognizer refuses; [`notifyWhenInteractionChanges`](https://developer.apple.com/documentation/uikit/uiviewcontrollertransitioncoordinator/notifywheninteractionchanges(_:)) tells cancel [docs]. It is still the native container |
+
+Warning from others: React Native Screens owns its stack outside the main thread and has code for screens that iOS removed before the owner knew ([RNSScreenStack.mm](https://github.com/software-mansion/react-native-screens/blob/0afde8df193168306078a3b186f9feb18cfb3476/ios/legacy/RNSScreenStack.mm), lines 875 to 900) [source]. O4 takes that class of defect away.
+
+## 4. What the author writes
+
+### 4.1 New words
+
+| Word | Where | Meaning | When |
+|---|---|---|---|
+| (none) | `routes/` on a mobile target | The pages are a native stack. No declaration | NV4 |
+| `<bar>` | anywhere in a page | The bar of this screen: its `<button>` children are the bar buttons; `size={Large}`, `hidden` | NV4 |
+| `<boink:title>` | as today | The title in the bar of its own screen | NV4 |
+| `<boink:leave>` | as today | 6.3 | NV3 |
+| `screen : Mobile.Screen` | `<script module>` of a page, beside `init` and `guard` | `present`: `Push` (default), `Sheet`, `Cover`; `transition`: `Native` (default), `None` | later |
+| `tabs : List(Mobile.Tab(Route))` | `<script module>` of the root layout | Native tabs, each with its own stack | later |
+| `Page.mobile.boink`, `.ios`, `.android`, `.web` | `routes/` | The page for that frontend or OS; `Page.boink` is the fallback | later |
+
+`<stack>`, `<screen>` and `<tabs>` are made by the route scan. An author who writes a router by hand uses them too.
+
+### 4.2 One app on the web and on both mobile OSes
+
+Today the web has HTML elements and mobile has its own elements, so one `Page.boink` cannot serve both. Shared are the URLs, `Route`, the Roc code and the guards. Markup is one file for each frontend, not one for each OS.
+
+```
+app_web.roc  app_android.roc  app_ios.roc     only the header differs
+Posts.roc                                     Roc logic, shared by all
+routes/
+  Layout.web.boink       Layout.mobile.boink
+  Page.web.boink         Page.mobile.boink         /          (a tab)
+  posts/[id=U64]/
+    Page.web.boink       Page.mobile.boink         /posts/7   (pushed)
+  compose/
+    Page.web.boink       Page.mobile.boink         /compose   (a sheet on mobile)
+  profile/
+    Page.web.boink       Page.mobile.boink         /profile   (a tab)
+```
+
+Without the file variants (before row NV9): two app directories that import the same Roc modules.
+
+```html
+<!-- routes/posts/[id=U64]/Page.mobile.boink: the same for Android and iOS -->
+<script lang="roc">
+import core.Router
+import Posts
+import Route
+Model : { likes : U64 }
+</script>
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_| { likes: 0 }
+</script>
+
+<column spacing={12} padding={All(16)}>
+	<boink:title>Post {params.id}</boink:title>
+	<bar>
+		<button onclick={|_| likes = likes + 1}>Like</button>
+	</bar>
+	{#await |io| Posts.load!(params.id, io)}
+		<text>Loading</text>
+	{:then p}
+		<text in:fade={{ duration: 150 }}>{p.body}</text>
+	{:catch e}
+		<text>{Posts.message(e)}</text>
+	{/await}
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(PostsId({ id: params.id + 1 })))}>Next</button>
+</column>
+```
+
+```html
+<!-- routes/Layout.mobile.boink -->
+<script module lang="roc">
+tabs : List(Mobile.Tab(Route))
+tabs = [
+	{ route: Index, title: "Home", icon: { android: "home", ios: "house" } },
+	{ route: Profile, title: "Profile", icon: { android: "person", ios: "person" } },
+]
+</script>
+{@render children()}
+```
+
+```html
+<!-- routes/compose/Page.mobile.boink -->
+<script module lang="roc">
+screen : Mobile.Screen
+screen = { present: Sheet }
+</script>
+<form onsubmit={|_, ctx| Router.go!(ctx, -1)}>
+	<boink:title>New post</boink:title>
+	<boink:leave when={draft != ""} />
+	<text-field bind:value={draft} />
+	<button submit>Send</button>
+	{#if nav.held != None}
+		<text>Discard the draft?</text>
+		<button onclick={|_, ctx| Router.proceed!(ctx, nav)}>Discard</button>
+		<button onclick={|_, ctx| Router.stay!(ctx, nav)}>Keep</button>
+	{/if}
+</form>
+```
+
+### 4.3 Modals and tabs
+
+| Topic | Rule |
+|---|---|
+| Sheet, cover | An entry of the stack with a URL. Back, a drag down and `Router.go!(-1)` are the same pop. Entries pushed while it is open go into the sheet's own stack: the host cuts the flat list at each modal entry |
+| Native parts | Android: an overlay scene of Navigation 3 with `ModalBottomSheet`; iOS: [`sheet(item:)`](https://developer.apple.com/documentation/swiftui/view/sheet(item:ondismiss:content:)), and [`interactiveDismissDisabled`](https://developer.apple.com/documentation/swiftui/view/interactivedismissdisabled(_:)) for a guard, which is documented [docs] |
+| Dialog | Not a route. It is state of a page (`{#if}`). A native `<dialog>` element is a row of its own |
+| Tabs | `nav.zig` keeps one list for each tab. A tab mounts at its first selection and then stays. `Nav` is the one of the active tab |
+| A push of a route that another tab owns | Selects that tab and pushes there. A route belongs to the tab with the longest static prefix; `/` owns only itself |
+| Web | `tabs` does not exist there: the web layout draws its own links |
+| Dependency | Tab icons need the `image` element (V2 of the vocabulary) |
+
+### 4.4 With `in:` and `out:`
+
+| Case | Rule |
+|---|---|
+| Push and pop | The container plays. `in:` and `out:` inside the page do not play: they are local to their own block, as today |
+| `in:...\|global` in a page | Plays with the push, inside the moving screen |
+| A page element that comes later (`{#if}`, `{:then}`) | Plays as always |
+| A covered screen shown again | No `in:` plays again. It was not mounted again |
+| An author's own transition between two views | Not a route change: a `{#match}` in one page with `in:` and `out:` |
+| `out:` at the root of a page | Does not replace the pop. Boink warns |
+
+### 4.5 For one OS
+
+| Offer | Android | iOS | In a shared view |
+|---|---|---|---|
+| `<bar size={Large}>` | `LargeTopAppBar` | [`toolbarTitleDisplayMode`](https://developer.apple.com/documentation/swiftui/view/toolbartitledisplaymode(_:)), iOS 17 [docs] | shared word, own look |
+| Back button | Arrow, no text | Chevron, with the long-press menu | none needed |
+| Swipe from any place in the content | no | iOS 26 [reported] | none needed |
+| Zoom transition | later, shared elements | iOS 18; not under a guard (D1) | later: `transition: Zoom("id")`; iOS 17 and Android use `Native` |
+| `compose-bar-scroll={...}` | collapse while scrolling | refused: "the iOS bar collapses itself" | extension attribute, later |
+| A screen of its own | `Page.android.boink` | `Page.ios.boink` | the way out for all else |
+
+Tablets (list and detail side by side): later. Both OSes can do it from the same flat list (Navigation 3 scenes, [`NavigationSplitView`](https://developer.apple.com/documentation/swiftui/navigationsplitview) [docs]), but a split shows two screens as "current". That changes `nav`, the title, the focus and O7, and no device or test here covers it. The flat list does not block it.
+
+## 5. Layers
+
+```
+routes/ -> Routes.boink (Model.stack)            Roc: what is open, page state, guards of routes
+     |  commands                ^ events
+     v                          |
+engine/nav.zig                  |                Zig: history, index, holds (one code, both OSes)
+     |  <stack><screen/>...     | nav_go, nav_push
+     v                          |
+mirror (Kotlin, Swift)  ------- +                live screens = history entries
+     v                          ^
+NavDisplay | NavigationStack ---+                native: gesture, transition, bar
+```
+
+## 6. The contract
+
+### 6.1 Port `boink.nav`
+
+| Text | Mobile |
+|---|---|
+| `start\nBASE\nTRANSITIONS\nURLS` | ignored, as on Blitz |
+| `push`, `replace`, `go\nN`, `proceed`, `stay`, `load` | as today. `go` with N above 0 does nothing. `load` opens the system browser |
+| Events `push`, `replace`, `pop`, `held`, `stay` | as today, same texts |
+| `reset\nURL0\nURL1...` and event `reset\nINDEX\nURL0...` (later) | Sets the whole stack: deep link, log-out. Entries with the same URL at the same place stay. Web: a `replace` with the last URL |
+| event `tab\nK\nINDEX\nURL` (later) | The active tab changed |
+
+### 6.2 C entries and wire
+
+| Addition | For | When |
+|---|---|---|
+| `uint32_t boink_engine_nav_back(void)`: 0 root, 1 free, 2 held. Read only | O2 | NV3 |
+| JNI: `nav_go`, `nav_push`, `nav_state`, `nav_url`, `nav_back` | Android | NV3 |
+| Tags `stack`, `screen`, `bar`; attributes `size`, `hidden` | section 4 | NV4 |
+| `data-boink-out="screen"`: the exit that the container ends | O6 | word reserved now (section 8.1) |
+| `present`, `transition` on `screen`; tags `tabs`, `tab`; `boink_engine_nav_tab(k)`, `_nav_reset(urls)` | modals, tabs | later |
+
+No new op code, no new field in a record. The wire version stays 1; the lock is refreshed in place. `boink_engine.h` grows, so macOS compiles the new declarations.
+
+### 6.3 What a guard holds on a stack
+
+A guard protects a draft. On a stack a push does not destroy the page below, so it is not held.
+
+| Move | Held by `<boink:leave>` when |
+|---|---|
+| Push | never by a guard in a screen |
+| Pop | a dropped screen has a guard |
+| Pop of several | the stack goes back to the topmost guarded screen first, then the rest is held. The user sees the question on the screen that asks it |
+| Replace, same path | `holds` is `Query` or `Fragment` and that part changes |
+| Replace, other path; `reset` | a dropped screen has a guard |
+| Any | a guard in the root layout holds as on the web |
+| App closed by the user or the OS | never: neither OS lets an app refuse. Use `<boink:persist>` for the draft |
+
+### 6.4 Semantics
+
+| Case | Android | iOS |
+|---|---|---|
+| System Back at the root | The container is off; the OS shows its home preview and leaves. The process lives [measured] | no such event |
+| Back at the root of a tab that is not the first | Selects the first tab ([fixed start destination](https://developer.android.com/guide/navigation/principles) [docs]) | no such event |
+| Cancelled gesture | O3. No Roc call | same |
+| Pop of several (`go!(-3)`, the long press of the iOS Back button) | One transition from the top to the target. `left` for each; a screen that was never shown ends at once [measured] | One path change |
+| Push during a pop | Allowed. The transition turns to the new screen [measured] | Allowed [not verified, NV2] |
+| Push or pop by Roc during a gesture | The container follows the tree; the end of the gesture does nothing (O5) | same |
+| Double tap on a button that pushes | The second tap is dropped (O7). A task that pushes the URL on top is dropped in `nav.zig` | same |
+| A guard turns on during a gesture | The completed gesture gives `held`. The screen runs back by itself [measured] | The same end: the tree did not change. If the view does not run back, D1 |
+| Replace | No transition | same |
+| Link from outside, app not running | One entry: the link. Later with `reset`: the pages above it in `routes/` first | same |
+| Link while the app runs | Modal entries close first (a guard there holds), then a push. Later with `reset`: the new stack replaces the old one, as the Android principles say [docs] | same |
+| Rotation | The session and the mirror live on; the container is built again; the scroll comes from the saved state; a running gesture counts as cancelled | no rebuild |
+| Background | Leaving screens end now: `left` for each. A late report of the container finds no token | same |
+| Process death | The host saves the URLs of the stack (`onSaveInstanceState`) and, at the next start, pushes them before the first frame. Page state is made by `init`; what must live is `<boink:persist>` | the same, with scene storage |
+| Keyboard, focus | A push, or the start of a gesture, takes the focus and closes the keyboard. Back does not open it again; text and caret are kept. The host asks for no focus in a screen that is only a preview | same |
+| Accessibility | The covered screen is not in the tree. The host gives the new screen a pane title from `<boink:title>` | SwiftUI moves the focus itself [inferred] |
+| Reduced motion | Duration scale 0: Compose ends at once. No code | The OS uses its cross-fade or none [inferred] |
+| Reserve | No report of the end after 1 s more than the transition: `left`, one log line | same |
+
+## 7. Tests
+
+### 7.1 Probes run for this design
+
+| Probe | Where | Answer |
+|---|---|---|
+| Routed app for `android`, as it is | Linux sink | Works; one page mounted; state lost on Back |
+| Stack as a keyed each, hand-written and from a patched generator | Linux sink | Section 3.1. No engine change |
+| `NavDisplay` 1.0.1 and 1.2.2 with an outside owner; gestures from `DirectNavigationEventInput` | emulator, Android 16 | Pop in the same call: no jump, then one `onPop`. Refused pop: runs back, stays correct. Pop after 150 ms: jumps |
+| Guard as an inner `BackHandler`; push and pop during a gesture; pop of two; push during a pop (these only with 1.0.1) | the same | Sections 2.2, 3.3, 6.4 |
+| Real edge swipe with `input motionevent`: hold and cancel, complete, at the root (1.0.1) | the same | Same order of events; at the root the launcher comes up |
+| APK size with R8 | Gradle | 1 992 672 B without; 2 041 824 B own transition; 2 074 989 B Navigation 3 |
+
+The phone was not used. The probes stay in `.tmp/nav` of the worktree.
+
+### 7.2 What can be tested without an iPhone
+
+| Layer | Test | Runs on | Mutants that it must kill |
+|---|---|---|---|
+| Stack rules, guards, `nav_back` | Unit tests of `nav.zig` with a table of cases, one for each row of 6.3 | Linux | a push is held; a multi-pop skips the guard; a pop keeps the entries after it; a double push is kept |
+| Generated Roc | Goldens, `TestHost` expects | Linux | a covered page reads the URL of the top; a replace keeps the `id`; the guard effect reads the first entry |
+| Op stream | Recording `stack` in `tests/mobile/parity`, for `android` and `ios` | Linux | no LEAVE at a pop |
+| Host rules O1, O5, O6, O7 | Scripted cases with a fake container, one file that both hosts read | JVM; Swift on Linux | a gesture pops another screen; `left` before the end; two `left`; a tap in a covered screen is sent |
+| Agreement (D2) | Screens = entries after each turn | all of them | the host edits its own list |
+| Container, Android | Emulator: swipe, cancel, guard, scroll after Back, rotation in a transition, `kill` in the background and restart | emulator | pop in a later turn; no state holder; the innermost handler is missing |
+| Container, iOS | NV2, later the replay app | simulator on a GitHub runner | - |
+| Not covered | Feel, VoiceOver and TalkBack speech, tablets | - | - |
+
+### 7.3 The iOS probe (NV2)
+
+A real swipe needs XCUITest, so this probe needs a small Xcode project with a UI test target; `swiftc` alone (AN10) is not enough. Runtimes: the oldest on the image (18.5) and the newest. iOS 17 is the minimum and is not on the image [docs of the image, `docs/MOBILE_ANIMATION_DESIGN.md` 9].
+
+| # | Question | If no |
+|---|---|---|
+| P1 | Is the path setter called only at the end of a completed swipe, and never for a cancelled one? | UIKit file |
+| P2 | If the setter changes nothing, does the popped view come back? | Allowed only if P3 is yes |
+| P3 | Does `navigationBarBackButtonHidden(true)`, switched on while the screen shows, stop the edge swipe and the content swipe of iOS 26? | UIKit file |
+| P4 | Does `onDisappear` of the popped view come once, after the transition? | Guard timer, or UIKit file |
+| P5 | Do scroll, focus and `@State` of the covered view live? | Keep the scroll in the mirror |
+| P6 | What does a path change during a swipe do? Can a push start during a pop? | Queue it until the end |
+| P7 | Does a transaction without animation work for a path change? | Accept the transition |
+
+## 8. Plan
+
+### 8.1 What the running rows must respect now
+
+| Row | Respect | Why | Cost now |
+|---|---|---|---|
+| AN5 (Kotlin core) | 1. The wait list of an exit takes an item that is not a play: "ended from outside". 2. The word `screen` as the whole `data-boink-out` text is reserved: it never goes to the parser and is not "unknown". Until a container exists, the exit ends at once, with no log line. 3. "Background" and "the 10 s cut" end such an item too | O6 | one enum case, three lines in `registry.cases` |
+| AN5 | No code may take "a LEAVE has one block" or "one page is mounted" as given | Pop of several | a test |
+| AN6 (Compose player) | 1. Play state lives in the session, not in `remember`. A node that is composed again starts no `in:` again: one start for each node key. 2. `onPlaced` after a new composition sets the place and starts no move. 3. `left` never depends on a node being composed. 4. Safe-area padding stays in one place at the root, so a bar can take it over | Android disposes covered screens and composes them again [measured] | nearly none: AN6 plans a session scope |
+| AN9 (Swift core) | The same registry rule and the same `registry.cases` | parity | as AN5 |
+| AN10 (SwiftUI replay) | 1. A play that starts in `onAppear` (risk R4) starts once for each node token: `onAppear` comes again after a pop. 2. `ScreenView(node)` can be built from any node, not only from the root. 3. The script and the workflow can take a second app | NV2 and the container | small |
+| AN4 | Nothing. The schema may grow by tags | - | 0 |
+
+### 8.2 Rows
+
+| Row | Content | Files | Gate | After | Agent | Size |
+|---|---|---|---|---|---|---|
+| NV2 | iOS probe (7.3), answers into this file | `experiments/ios-nav-probe/`, a workflow | the workflow run | AN10's script; needs a push to GitHub | Opus | M |
+| NV3 | Back works in a routed Android app, one page mounted: mobile mode of `nav.zig`, guards, `nav_back`, JNI, start flags `/`, a `BackHandler`, `<boink:leave>` allowed on `android` and `ios`; `load` and `focus!` asks. One page is mounted, so a push is still held by a guard, as on the web; NV4 turns on the stack rules of 6.3 | `platforms/macos/engine/{nav,adapter,root}.zig`, `boink_engine.h`, `platforms/android/engine/{jni,jni_test}.zig`, `BoinkEngine.kt`, `Engine.kt`, `Host.kt`, `MainActivity.kt`, `boink.zon`, `wire.lock` | `macos-engine-test`, `android-engine-test`, `android-batch-replay`, `android-linux-test`, `mobile-parity`, `boink-test`, one emulator item | AN6 (same files) | Sonnet | M |
+| NV4 | The stack form of the route scan; `stack`, `screen`, `bar`; recording `stack` | `zig/boink/src/{routes,schema}.zig`, `packages/mobile/*`, `tests/mobile/*`, goldens | `boink-test`, `mobile-check`, `mobile-mutants`, `mobile-parity` | NV3 | Opus | L |
+| NV5 | Host rules without a container: live screens, O5 to O7, restore; the shared case file | `host/core/.../{Nav,Host,Anim}.kt`, `tests/mobile/nav/stack.cases` | `android-batch-replay` | NV4 | Sonnet | M |
+| NV6 | `Navigation.kt`: `NavDisplay`, bar, guard, focus, pane title; APK limits | `host/app/.../{Navigation,Views,MainActivity,Probe}.kt`, `build.gradle.kts`, `THIRD_PARTY_LICENSES.md` | `android-apk`, `android-batch-replay` | NV5 | Opus | M |
+| NV7 | Example `routes_tpl` for Android, emulator items, depth 20 (D4), user docs | `examples/android/routes_tpl/`, `tests/android/*`, `docs/GUIDE.md`, `CHANGELOG.md` | `android-linux-test`, `android-device` on the emulator | NV6 | Sonnet | M |
+| NV8 | Sheets and covers on Android | as NV4 to NV7 | as they | NV7 | Opus | M |
+| NV9 | File variants `Page.<name>.boink` | `routes.zig`, `lsp_analyze.zig`, goldens | `boink-test`, `boink-lsp-test` | NV4 | Sonnet | S |
+| NV10 | `Router.reset!`, URL schemes on Android, the parent pages of a link | `Router.roc`, `nav.zig`, `router.js`, `nav.rs`, `routes.zig`, `apk.sh` | the router specs of each host, sizes | NV7 | Sonnet | M |
+| NV11 | Tabs | as NV4 to NV7 | as they | NV8, `image` | Opus | L |
+| NV12 | `Navigation.swift` | `platforms/ios/host/App/` | `ios.yml` | the live iOS host, NV2, NV5 | Opus | M |
+
+### 8.3 In 0.0.6 or not
+
+| Part | Recommendation | Reason |
+|---|---|---|
+| This design, section 8.1 | 0.0.6 | Free now, expensive later |
+| NV2 | 0.0.6 | It is the only test of D1, and it can change section 3.3 before code depends on it |
+| NV3 | 0.0.6, as the first slice | Today Back leaves a routed Android app at any depth. It needs no new word and stays useful under the stack |
+| NV4 to NV7 | 0.0.7 | They change the files that AN5 to AN8 change now, and new public words should wait for the answer of NV2 |
+| NV12 | with the live iOS host | It has nothing to run in |
+
+## 9. Questions for the user
+
+| # | Question | Recommendation |
+|---|---|---|
+| Q1 | Do NV2 (iOS probe) and NV3 (Back works on Android) go into 0.0.6, and the native stack (NV4 to NV7) into 0.0.7? | Yes |
+| Q2 | On mobile a push over a page with a draft is not held, because the page stays. On the web it is held. Is the difference wanted? | Yes. It is what users of both OSes expect; a pop is still held |
+| Q3 | No author-defined push transition, only `Native`, `None` and later `Zoom`. Agreed? | Yes. SwiftUI cannot do it, and a Compose-only one would split the views |
+
+## 10. Not verified
+
+| Item | Where it is checked |
+|---|---|
+| All of P1 to P7 (SwiftUI) | NV2 |
+| iOS 17 itself: the runner image has no iOS 17 runtime | nowhere now |
+| `ModalBottomSheet` and Navigation 3 overlays with an outside owner and a guard | NV8 |
+| Scroll and gesture after a rotation; TalkBack with pane titles | NV7 |
+| Memory and time of 20 screens | NV7 |
+| A `<boink:leave>` in a stack: the word is refused on mobile today, so the probes have none | NV3, NV4 |
+| Size of Navigation 3 in the real APK (the number is from a small test app) | NV6 |
