@@ -59,7 +59,7 @@ examples=(
 
 # The basic-webserver release the servers use, and the nightlies it runs on.
 # basic-webserver 0.22.0 is built for nightly-2026-11-15-f25da45 (upstream's .roc-version at
-# its tag; .tmp/design/ssr.md F1); it also checks and runs on nightly-2026-12-16-0107675 (this
+# its tag; .tmp/design/ssr.md F1); it also checks and runs on nightly-2026-12-16-0107675 and nightly-2026-12-18-7727458 (this
 # script and RELEASE_GATE=1 scripts/release-apps.sh). A new release changes both lines.
 # scripts/release-apps.sh reads both from here.
 webserver=https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst
