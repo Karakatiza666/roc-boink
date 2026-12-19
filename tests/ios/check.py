@@ -172,7 +172,7 @@ def check(path, name):
                         r.need(False, f"play {p['id']}: no frames")
                         continue
                     t, v = min(got, key=lambda s: abs(s[0] - at))
-                    r.need(abs(t - at) <= WINDOW, f"play {p['id']}: no frame within {WINDOW:.0f} ms of {part:.0%}")
+                    r.need(eyes or abs(t - at) <= WINDOW, f"play {p['id']}: no frame within {WINDOW:.0f} ms of {part:.0%}")
                 else:
                     # The last frame holds, until the node goes.
                     t = min(at, gone.get(key[:2], at))

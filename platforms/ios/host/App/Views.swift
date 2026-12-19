@@ -27,7 +27,6 @@ struct NodeView: View {
         // No input and no accessibility for the whole subtree of a leaving block (design 6.4).
         .allowsHitTesting(!node.leaving)
         .accessibilityHidden(node.leaving)
-        .onAppear { node.appear() }
     }
 
     private var kids: some View { ForEach(node.kids) { NodeView(node: $0) } }
@@ -64,43 +63,68 @@ enum Part {
     }
 }
 
-/// The layers of a node. Each part of each layer is a modifier that reads only its own layer, so a play animates nothing else.
+/// The layers of a node. A play changes one value of `now` in its own transaction, so it animates nothing else.
 /// Scales and opacities multiply, offsets and angles add, because equal parts are side by side.
 struct Layers: ViewModifier {
     let node: NodeModel
+    @State private var now: LayerValues
+
+    init(node: NodeModel) {
+        self.node = node
+        _now = State(initialValue: node.layers)
+    }
+
     func body(content: Content) -> some View {
         if node.layered {
-            content.modifier(Parts(node: node, part: .scale)).modifier(Parts(node: node, part: .rotation)).modifier(Parts(node: node, part: .offset))
-                .modifier(Parts(node: node, part: .opacity))
-                .modifier(LayerProbe(layer: node.enter)).modifier(LayerProbe(layer: node.exit)).modifier(LayerProbe(layer: node.pose))
+            content.modifier(parts(.scale)).modifier(parts(.rotation)).modifier(parts(.offset)).modifier(parts(.opacity))
+                .modifier(LayerProbe(layer: node.enter, p: now.enter)).modifier(LayerProbe(layer: node.exit, p: now.exit))
+                .modifier(LayerProbe(layer: node.pose, pose: now.pose))
+                .onAppear {
+                    if now != node.layers { now = node.layers }
+                    node.appear { now = $0 }
+                }
         } else {
             content
         }
     }
+
+    private func parts(_ part: Part) -> Parts { Parts(node: node, now: now, part: part) }
 }
 
 struct Parts: ViewModifier {
     let node: NodeModel
+    let now: LayerValues
     let part: Part
     func body(content: Content) -> some View {
-        content.modifier(LayerPart(layer: node.enter, part: part)).modifier(LayerPart(layer: node.exit, part: part)).modifier(LayerPart(layer: node.pose, part: part))
+        content.modifier(LayerPart(frames: node.enter?.frames, p: now.enter, part: part)).modifier(LayerPart(frames: node.exit?.frames, p: now.exit, part: part))
+            .modifier(PosePart(there: node.pose != nil, pose: now.pose, part: part))
     }
 }
 
 struct LayerPart: ViewModifier {
-    let layer: LayerModel?
+    let frames: [Frame]?
+    let p: Double
     let part: Part
     func body(content: Content) -> some View {
-        if let layer {
-            if layer.many {
-                content.modifier(FramesPart(p: layer.p, frames: layer.frames, part: part))
+        if let frames {
+            if frames.count > 2 {
+                content.modifier(FramesPart(p: p, frames: frames, part: part))
             } else {
                 // Two states: SwiftUI animates its own modifier from one to the other, off the main thread.
-                part.draw(content, layer.values)
+                part.draw(content, Anim.sampleAll(frames, pos: p))
             }
         } else {
             content
         }
+    }
+}
+
+struct PosePart: ViewModifier {
+    let there: Bool
+    let pose: [Double]
+    let part: Part
+    func body(content: Content) -> some View {
+        if there { part.draw(content, pose) } else { content }
     }
 }
 

@@ -63,7 +63,7 @@ system_motion() {
 }
 
 run() {
-	local out=$2 fail=0 pid i=0
+	local out=$2 fail=0 pid i
 	mkdir -p "$out/shots"
 	echo "== $1, $SECONDS s"
 	boot "$1"
@@ -73,6 +73,9 @@ run() {
 	play "$out" warm enter --motion full
 	rm -rf "$out/traces/warm"
 	play "$out" full "$(names)" --motion full
+	# Three plays of one batch, in new processes: an order that changes from run to run must not matter.
+	for i in 1 2 3 4; do play "$out" "again$i" one_turn --motion full; done
+	i=0
 	play "$out" reduced enter,reduced,stagger --motion reduced
 	system_motion true
 	play "$out" system enter,reduced

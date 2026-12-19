@@ -70,15 +70,17 @@ struct PoseProbe: ViewModifier, Animatable {
     }
 }
 
-/// The probe of one layer reads the layer's value in its own body, as the drawing modifiers do.
+/// The probe of one layer. It gets the value that the drawing modifiers get.
 struct LayerProbe: ViewModifier {
     let layer: LayerModel?
+    var p = 1.0
+    var pose = Field.own
     func body(content: Content) -> some View {
         if let layer {
             if layer.kind == .pose {
-                content.modifier(PoseProbe(pose: Eight(v: layer.pose), layer: layer))
+                content.modifier(PoseProbe(pose: Eight(v: pose), layer: layer))
             } else {
-                content.modifier(ProgressProbe(p: layer.p, layer: layer))
+                content.modifier(ProgressProbe(p: p, layer: layer))
             }
         } else {
             content

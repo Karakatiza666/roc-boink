@@ -1,31 +1,30 @@
 // The SwiftUI player (docs/MOBILE_ANIMATION_DESIGN.md 3.2, 3.3): it plays the plays of the Core with `withAnimation` and its completion.
-// A layer holds only its end state. SwiftUI animates to it, and adds the plays that overlap.
+// A layer holds only its end state. SwiftUI animates to it, also when plays overlap.
 import Observation
 import SwiftUI
 
-/// One layer of a node: enter, exit or pose. The modifiers of Views.swift read it.
-@Observable final class LayerModel {
-    @ObservationIgnored let node: NodeKey
-    @ObservationIgnored let kind: Layer
+/// What the template says of one layer of a node: enter, exit or pose.
+final class LayerModel {
+    let node: NodeKey
+    let kind: Layer
     /// The frames of an enter or exit spec (a pose has none).
-    @ObservationIgnored let frames: [Frame]
-    /// The progress at the end of the last play: 1 is open, 0 is closed.
-    var p = 1.0
-    /// The eight numbers of a pose, in the order of `Field`.
-    var pose = Field.own
+    let frames: [Frame]
     /// The play that started last on this layer.
-    @ObservationIgnored var latest = 0
+    var latest = 0
 
     init(node: NodeKey, kind: Layer, frames: [Frame] = []) {
         self.node = node
         self.kind = kind
         self.frames = frames
     }
+}
 
-    /// More than two frames: the progress is animated, not the fields.
-    var many: Bool { frames.count > 2 }
-    /// The fields of the end state.
-    var values: [Double] { kind == .pose ? pose : Anim.sampleAll(frames, pos: p) }
+/// The end states of the layers of a node.
+struct LayerValues: Equatable {
+    /// The progress of the enter and the exit: 1 is open, 0 is closed.
+    var enter = 1.0, exit = 1.0
+    /// The eight numbers of the pose, in the order of `Field`.
+    var pose = Field.own
 }
 
 /// What SwiftUI shows of one node of the mirror. It keeps its identity while the node token lives, also when its view goes and comes again.
@@ -70,13 +69,24 @@ import SwiftUI
 
     var layered: Bool { enter != nil || exit != nil || pose != nil }
 
+    /// The end states now, also while the view is away. The view has a copy in its own `@State`, so that SwiftUI takes each change in the
+    /// transaction of its play. (Modifiers that read one observable value missed changes when plays of one batch followed each other.)
+    @ObservationIgnored private(set) var layers = LayerValues()
+    @ObservationIgnored private var show: ((LayerValues) -> Void)?
+
+    func set(_ change: (inout LayerValues) -> Void) {
+        change(&layers)
+        show?(layers)
+    }
+
     /// Runs `play` when the view is there (SwiftUI needs the state before the play on the screen).
     func whenShown(_ play: @escaping () -> Void) {
         if shown { DispatchQueue.main.async(execute: play) } else { first.append(play) }
     }
 
     /// `onAppear` of the node's view. It comes again after a pop of a page: then nothing is left to start.
-    func appear() {
+    func appear(_ show: @escaping (LayerValues) -> Void) {
+        self.show = show
         shown = true
         let plays = first
         first = []
@@ -150,8 +160,14 @@ final class Player: PlayRunner {
         let node = screen.nodes[play.node]
         let layer = play.layer == .enter ? node?.enter : (play.layer == .exit ? node?.exit : node?.pose)
         let change = {
-            guard let layer else { return }
-            if play.layer == .pose { layer.pose = play.pose } else { layer.p = play.dir == .down ? 0 : 1 }
+            guard let node else { return }
+            node.set {
+                switch play.layer {
+                case .enter: $0.enter = 1
+                case .exit: $0.exit = play.dir == .down ? 0 : 1
+                default: $0.pose = play.pose
+                }
+            }
         }
         if play.jump { return change() }
         running.insert(play.id)
@@ -167,7 +183,7 @@ final class Player: PlayRunner {
         }
         if play.layer == .enter, let node {
             // The first frame of a new view has the closed state.
-            layer?.p = 0
+            node.set { $0.enter = 0 }
             node.whenShown(run)
         } else {
             pending.append(run)

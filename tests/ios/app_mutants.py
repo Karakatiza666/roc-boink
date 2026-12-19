@@ -13,8 +13,8 @@ MUTANTS = [
     ("the completion without the token: a revived block gives its left", "revive_mid",
      ("Core/Registry.swift", "guard tokens[block] != nil else { return false }\n        tokens[block] = nil\n        waits[block] = nil", "guard tokens[block] != nil else { return false }\n        if true { return true }\n        waits[block] = nil")),
     ("the guard timer always fires", "enter", ("Core/Animator.swift", "public static let guardMs = 1_000.0", "public static let guardMs = -100.0")),
-    ("a play replaces the one before", "revive_mid,pose_mid", ("App/Player.swift", "        let run = { [weak self] in\n", "        let run = { [weak self] in\n            var t = Transaction(animation: nil)\n            t.disablesAnimations = true\n            withTransaction(t) { if play.layer == .exit, play.dir == .up { layer?.p = 0.001 } else if play.layer == .pose { layer?.pose[2] += 0.001 } }\n            withAnimation(.linear(duration: 0.001)) { layer?.p += 0.0001 }\n")),
-    ("the enter starts at each onAppear", "remount", ("App/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { enter?.p = 0 }\n")),
+    ("a play replaces the one before", "revive_mid,pose_mid", ("App/Player.swift", "        let run = { [weak self] in\n", "        let run = { [weak self] in\n            var t = Transaction(animation: nil)\n            t.disablesAnimations = true\n            withTransaction(t) { if play.layer == .exit, play.dir == .up { node?.set { $0.exit = 0.001 } } else if play.layer == .pose { node?.set { $0.pose[2] += 0.001 } } }\n")),
+    ("the enter starts at each onAppear", "remount", ("App/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { set { $0.enter = 0 } }\n")),
 ]
 
 
