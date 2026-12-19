@@ -327,12 +327,18 @@ def remount():
 
 
 def slow():
-    """The fade of 2 s for the screenshot of the simulator."""
+    """The fade of 2 s for the screenshot of the simulator, four times, because a screenshot can take longer than a fade."""
     c = Case(gaps=["pixels"])
-    n = c.show(c.text({"data-boink-in": fade(duration=2000)}))
-    c.go()
-    c.late((0, 0), 6000)
-    assert n
+    text = c.text({"data-boink-in": fade(duration=2000)})
+    n = None
+    for _ in range(4):
+        if n:
+            c.leave(n)
+            c.go(2800)
+            c.gone(n)
+        n = c.show(text)
+        c.go()
+    c.late((0, 0), 2800)
     return c
 
 

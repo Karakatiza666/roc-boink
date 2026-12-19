@@ -298,7 +298,8 @@ def one_turn(r, ev, plays, reduced):
 
 def slow(r, ev, plays, reduced):
     home = [e for e in ev if e["ev"] == "pixels" and e["red"]][-1]["red"][1]
-    drawn(r, ev, "red", (plays[0]["t"], plays[0]["t"] + 2400), [probed(ev, plays[0])], home, 5)
+    for p in plays:
+        drawn(r, ev, "red", (p["t"], p["t"] + 2400), [probed(ev, p)], home, 5)
 
 
 SPECIAL = {"one_turn_drawn": one_turn, "slow": slow, "spring": overshoot, "stagger": staggered, "move": at_top}

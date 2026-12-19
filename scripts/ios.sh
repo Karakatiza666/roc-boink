@@ -81,6 +81,8 @@ run() {
 	play "$out" system enter,reduced
 	system_motion false
 	echo "== played, $SECONDS s"
+	# The first screenshot of a simulator takes seconds.
+	xcrun simctl io booted screenshot --type=bmp "$WORK/first.bmp" >/dev/null 2>&1 || true
 	play "$out" shot slow --motion full &
 	pid=$!
 	while kill -0 $pid 2>/dev/null && [ $i -lt 40 ]; do
