@@ -210,6 +210,12 @@ interface Player {
      */
     fun flip(items: List<Move>, claim: () -> Boolean) {}
 
+    /** [node] leaves the flow: it keeps the place and the size that it has, and its parent lays the others out without it. */
+    fun takeOut(node: NodeKey) {}
+
+    /** [node] came back (REVIVE) and is in the flow again. */
+    fun putBack(node: NodeKey) {}
+
     /** Each move ends now at the place of its item. */
     fun endMoves() {}
 
@@ -294,8 +300,14 @@ class Anim(
         begin(turn)
         for (e in a.events) when (e) {
             is Ev.Intro -> intro(e.block, e.range)
-            is Ev.Leave -> leave(e.block, e.range)
-            is Ev.Revive -> revive(e.block)
+            is Ev.Leave -> {
+                if (e.out) e.range.forEach { player.takeOut(it.key) }
+                leave(e.block, e.range)
+            }
+            is Ev.Revive -> {
+                e.range.forEach { player.putBack(it.key) }
+                revive(e.block)
+            }
             is Ev.Pose -> pose(e.node, e.text)
             is Ev.Flip -> e.anchor.parent?.let { p -> flip(p.kids.takeWhile { it !== e.anchor }) }
             is Ev.Gone -> gone(e.key)

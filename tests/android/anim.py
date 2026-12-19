@@ -128,7 +128,7 @@ class Trace:
         return next(r[0] for r in self.rows[self.turns[step] :] if r[1] == "frame")
 
     def paints(self, node, since=0):
-        """What each drawing of the window showed of an item with `animate:` from the row `since` on: [ms, x, y, dx, dy] in px."""
+        """What each drawing of the window showed of a child of a column or a row, from the row `since` on: [ms, x, y, dx, dy] in px."""
         shown = [(r[0], next((i for i in r[2] if i[0] == node), None)) for r in self.rows[since:] if r[1] == "paint"]
         return [[at, *i[1:3], i[3] / 1000, i[4] / 1000] for at, i in shown if i]
 
@@ -392,6 +392,87 @@ class Run:
         notes += [self.moves("move beside an enter", t, n, [1]) for n in self.ITEMS4]
         return "; ".join(notes[:2])
 
+    @staticmethod
+    def stays(t, node, since, until=None):
+        """The node has one place and one size in each drawing from the click `since` (and the one before it) to the click `until`."""
+        rows = t.rows[: t.turns[until]] if until else t.rows
+        shown = [(r[0], i[1:3] + i[5:7]) for r in rows if r[1] == "paint" for i in r[2] if i[0] == node]
+        old = [x for at, x in shown if at < t.first(since)][-1:]
+        now = [x for at, x in shown if at >= t.first(since)]
+        if not old or len(now) < 5:
+            raise NoFrame(f"{node}: {len(now)} drawings after the click {since}")
+        bad = [x for x in now if x != old[0]]
+        if bad:
+            raise Fail(f"{node} goes from {old[0]} to {bad[0]} (x, y, w, h)")
+
+    def t_flipleave(self):
+        """An item that leaves gives its room up at once: it plays its exit at its old place and the others move; REMOVE moves nothing."""
+        t, _ = self.script("click Moves; wait 700; click Drop; wait 900")
+        away = [(0, {"opacity": 0, "dx": 60})]
+        notes = [self.compare("exit beside moves", t, "item2", [Play("exit", 1, frames=away, up=False)]), self.left_after(t, 1, 400)]
+        self.stays(t, "item2", 1)
+        self.rest(t, ["item1", "item2"])
+        notes += [self.moves("move beside an exit", t, n, [1]) for n in ("item3", "item4")]
+        ends = {tuple(p[1:3]) for p in t.paints("item3", t.turns[1])}
+        if len(ends) != 1:
+            raise Fail(f"item3 has the places {ends}: the end of the exit moved it")
+        # It comes back at 50 %: its exit turns, and the others move back.
+        t, _ = self.script("click Moves; wait 700; click Drop; wait 200; click All; wait 900")
+        self.compare("revival beside moves", t, "item2", [Play("exit", 1, frames=away, up=False), Play("exit", 2, frames=away)])
+        self.stays(t, "item2", 1)
+        self.rest(t, ["item1", "item2"])
+        notes.append("back: " + self.moves("move beside a revival", t, "item3", [1, 2]))
+        if t.lefts:
+            raise Fail(f"a revived item has a left: {t.lefts}")
+        return "; ".join(notes)
+
+    def t_switch(self):
+        """R2: a branch that leaves is out of the flow at its old place, and it and the nodes beside it keep their state."""
+        self.d.launch(cold=True)
+        self.warm()
+        self.d.tap("Screens", settle=1)
+        x, y = self.d.center(self.d.nodes("row 1")[0])
+        self.d.sh(f"input swipe {x} {y + 60} {x} {y - 400} 600")
+        self.d.tap(cls="android.widget.EditText", settle=1)
+        self.d.sh("input text ab")
+        time.sleep(0.5)
+
+        def look(root):
+            rows = [(n.get("text"), n.get("bounds")) for n in root.iter("node") if (n.get("text") or "").startswith("row ")]
+            field = next(n for n in root.iter("node") if n.get("class") == "android.widget.EditText")
+            return {n.get("text"): n.get("bounds") for n in root.iter("node") if "title" in (n.get("text") or "")}, rows, field
+
+        def acts():
+            time.sleep(1)
+            self.d.sh("input text c")
+            return look(self.d.ui()), self.d.ime_shown()
+
+        titles, rows, field = look(self.d.ui())
+        if not rows or rows[0][0] == "row 0":
+            raise Fail(f"the list did not scroll: {rows[:1]}")
+        t, ((titles2, rows2, field2), ime) = self.script("click Go; wait 4500; click Go; wait 7000", cold=False, during=acts)
+        top = lambda b: int(b.split(",")[1].split("]")[0])
+        if list(titles2) != ["second title"] or rows2:
+            raise Fail(f"in the exit the accessibility data has {titles2} and {rows2[:2]}")
+        if top(titles2["second title"]) != top(titles["first title"]):
+            raise Fail(f"the new branch is at {titles2}, the old one was at {titles}")
+        if not top(field2.get("bounds")) < top(field.get("bounds")):
+            raise Fail("the old branch still has room")
+        if field2.get("focused") != "true" or not ime or field2.get("text") != "abc":
+            raise Fail(f"the field beside the branch: focused {field2.get('focused')}, keyboard {ime}, text {field2.get('text')!r}")
+        # Out of the flow and back: each drawing has the old branch at its place, with its size.
+        self.stays(t, "first", 0)
+        self.stays(t, "wide", 0)
+        wide, other = ([i for r in t.rows if r[1] == "paint" for i in r[2] if i[0] == n] for n in ("wide", "other"))
+        if [other[-1][k] for k in (1, 2, 5)] != [wide[0][k] for k in (1, 2, 5)]:
+            raise Fail(f"the new part that fills the row is {other[-1]}, the old one {wide[0]}")
+        titles3, rows3, field3 = look(self.d.ui())
+        if (titles3, rows3) != (titles, rows) or field3.get("bounds") != field.get("bounds"):
+            raise Fail(f"after the revival: {titles3} {rows3[:1]} {field3.get('bounds')}, before {titles} {rows[:1]} {field.get('bounds')}")
+        if field3.get("focused") != "true":
+            raise Fail("the field lost the focus at the revival")
+        return f"the new branch begins at the old one's place, the old one stays there; the list keeps its scroll ({rows[0][0]}), the field beside keeps focus, keyboard and text"
+
     def t_flipquiet(self):
         """A place that changes for another reason starts no move; a move that runs goes on."""
         t, _ = self.script("click Moves; wait 700; click Pose; wait 500; click Turn; wait 100; click Pose; wait 800")
@@ -647,7 +728,7 @@ class Run:
         return 1 if fails else 0
 
 
-ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "flip", "flipenter", "flipquiet", "flipreduced", "flipends", "pixels", "rotation", "background", "idle", "inert", "cost"]
+ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "rotation", "background", "idle", "inert", "cost"]
 
 
 def main():

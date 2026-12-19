@@ -81,7 +81,11 @@ class Node internal constructor(
 sealed interface Ev {
     /** INTRO: [block] (the block of the node at `d`, not of the first node) mounted [range], the top nodes. */
     class Intro(val block: Long, val range: List<Node>) : Ev
-    class Leave(val block: Long, val range: List<Node>) : Ev
+    class Leave(val block: Long, val range: List<Node>) : Ev {
+        /** The range gives its room up now and leaves at the place that it had (Mirror.outOfFlow). */
+        var out = false
+            internal set
+    }
     class Revive(val block: Long, val range: List<Node>) : Ev
 
     /** The attribute `pose` of [node] has the wire text [text] (empty: none). */
@@ -146,6 +150,7 @@ class Mirror {
     }
 
     private fun records(batch: Batch, t: Int, out: Applied) {
+        val before = generations
         var k = 0
         val n = batch.count
         while (k < n) {
@@ -300,6 +305,25 @@ class Mirror {
                 }
                 else -> throw WireError("$where: record code $code" + if (code in Wire.PROTO..Wire.SLOT) " outside a TEMPLATE" else " is not a record")
             }
+        }
+        outOfFlow(out, before)
+    }
+
+    /**
+     * The exits out of the flow (docs/MOBILE_ANIMATION_DESIGN.md 6.5): an item with `animate:`, and what this batch replaces:
+     * the next node beside the range that does not leave is new or came back. The anchor of each slot is between the nodes
+     * of two slots, so a node of another `{#if}` is never the next one.
+     */
+    private fun outOfFlow(out: Applied, before: Long) {
+        val back = out.events.filterIsInstance<Ev.Revive>().flatMap { it.range }
+        for (e in out.events) if (e is Ev.Leave) {
+            val kids = e.range.first().parent?.kids ?: continue
+            fun came(from: Node, step: Int): Boolean {
+                var i = kids.indexOf(from)
+                while (kids.getOrNull(i)?.leaving == true) i += step
+                return kids.getOrNull(i)?.let { it.generation > before || it in back } == true
+            }
+            e.out = e.range.any { it.moves } || came(e.range.last(), 1) || came(e.range.first(), -1)
         }
     }
 

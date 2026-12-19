@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.round
 import java.lang.ref.WeakReference
 import kotlin.math.sqrt
@@ -59,6 +60,27 @@ internal class Track(val target: FloatArray) {
 /** An item of a FLIP that waits for its new place. */
 internal class Flip(val spec: Spec, val old: IntOffset)
 
+/** A child of a column or a row: where the layout put it. */
+class Spot internal constructor() {
+    // The screen owns the layout: the session must not keep an old one.
+    private var at: WeakReference<LayoutCoordinates>? = null
+
+    /** The place in the parent and the size, px, of a node that left the flow. */
+    internal var pin: IntRect? by mutableStateOf(null)
+
+    fun placed(here: LayoutCoordinates) {
+        if (at?.get() !== here) at = WeakReference(here)
+    }
+
+    internal fun here(): LayoutCoordinates? = at?.get()?.takeIf { it.isAttached }
+
+    /** The place and the size in the last layout, px, with no move offset; null before the first one. */
+    internal fun box(): IntRect? = pin ?: here()?.let { IntRect(placeOf(it), it.size) }
+}
+
+/** The place that the parent gave to a node of the layout, with no layer of the node in it. */
+internal fun placeOf(a: LayoutCoordinates): IntOffset = a.parentCoordinates?.localPositionOf(a, Offset.Zero)?.round() ?: IntOffset.Zero
+
 /** The layers of one node (section 2). [spec] of a layer: the frames that its progress reads. */
 class Layers internal constructor() {
     internal val enter = Track(floatArrayOf(1f))
@@ -73,14 +95,8 @@ class Layers internal constructor() {
     /** The node had its INTRO: a second one does not go back to the closed state. */
     internal var entered = false
 
-    /** A node with `animate:` in the layout of its screen, which owns it: the session must not keep an old screen. */
-    internal var at: WeakReference<LayoutCoordinates>? = null
-
     /** Set from the FLIP to the layout of its batch. The placement reads it, so a FLIP lays the item out again. */
     internal var flip: Flip? by mutableStateOf(null)
-
-    /** The place in the parent, px, with no move offset. */
-    internal fun place(): IntOffset? = at?.get()?.takeIf { it.isAttached }?.let { a -> a.parentCoordinates?.localPositionOf(a, Offset.Zero)?.round() }
 
     /** Targets, specs and part lists are plain: a draw reads this state, and each change of them writes it. */
     internal var version by mutableIntStateOf(0)
@@ -110,6 +126,7 @@ class ComposePlayer : Player {
     private class Scale(override val scaleFactor: Float) : MotionDurationScale
 
     private val nodes = HashMap<NodeKey, Layers>()
+    private val spots = HashMap<NodeKey, Spot>()
     private val running = HashMap<Long, Part>()
     private val ui = AndroidUiDispatcher.Main
 
@@ -130,6 +147,9 @@ class ComposePlayer : Player {
 
     /** The layers of a node, made at its first play or its first composition; they go with the node. */
     fun layers(node: NodeKey): Layers = nodes.getOrPut(node) { Layers() }
+
+    /** The spot of a child of a column or a row, made at its first composition; it goes with the node. */
+    fun spot(node: NodeKey): Spot = spots.getOrPut(node) { Spot() }
 
     override fun start(play: Play) {
         val l = layers(play.node)
@@ -215,6 +235,7 @@ class ComposePlayer : Player {
     }
 
     override fun gone(node: NodeKey) {
+        spots.remove(node)
         val l = nodes.remove(node) ?: return
         for (p in l.move.parts) p.job?.cancel()
     }
@@ -230,7 +251,7 @@ class ComposePlayer : Player {
     override fun flip(items: List<Move>, claim: () -> Boolean) {
         for (m in items) {
             val l = nodes[m.node] ?: continue
-            l.flip = Flip(m.spec, l.place() ?: continue)
+            l.flip = Flip(m.spec, spots[m.node]?.box()?.topLeft ?: continue)
             flipping.add(l)
         }
         this.claim = claim
@@ -249,16 +270,25 @@ class ComposePlayer : Player {
         flipping.clear()
     }
 
-    /** The layout placed the item of [l]. A new place starts its move now, so the draw of this frame has the old place. */
-    fun placed(l: Layers, here: LayoutCoordinates) {
-        l.at = WeakReference(here)
+    /** The layout placed the item [node] of a FLIP. A new place starts its move now, so the draw of this frame has the old place. */
+    fun placed(node: NodeKey, l: Layers) {
         val f = l.flip ?: return
-        val at = l.place() ?: return
+        val at = spots[node]?.box()?.topLeft ?: return
         if (f.old == at) return
         l.flip = Flip(f.spec, at)
         if (!claim()) return
         val delta = floatArrayOf((at.x - f.old.x).toFloat(), (at.y - f.old.y).toFloat())
         Snapshot.withoutReadObservation { run(Part(MOVE, l, l.move, delta, flipFrame), timing(f.spec, f.spec.delay.toDouble())) {} }
+    }
+
+    // Not laid out yet: the box is the one that the last frame showed.
+    override fun takeOut(node: NodeKey) {
+        val s = spots[node] ?: return
+        s.pin = s.box()
+    }
+
+    override fun putBack(node: NodeKey) {
+        spots[node]?.pin = null
     }
 
     override fun endMoves() {
@@ -274,6 +304,7 @@ class ComposePlayer : Player {
         scope.coroutineContext.cancelChildren()
         running.clear()
         nodes.clear()
+        spots.clear()
     }
 
     // ------------------------------------------------ the draw

@@ -109,6 +109,43 @@ class DisposalTest {
         assertEquals(null, h.mirror.node(100))
     }
 
+    @Test fun aReplacedBlockAndAMarkedItemLeaveOutOfTheFlow() {
+        val player = FakePlayer()
+        val (h, e) = fixtureHost(player = player)
+        fun turn(o: Ops) = e.batches.add(o).also { click(h) }
+        // A column with two slots: its anchors are 201 and 202.
+        turn(Fixture.row(Fixture.row(Ops().template(4, 3).proto(Wire.ELEMENT, Wire.NONE, name = "column").proto(Wire.ANCHOR, 0).proto(Wire.ANCHOR, 0)
+            .clone(4, 200, Fixture.ANCHOR, 20), 100, 7, 201), 110, 8, 201))
+        // Nothing comes in its place: it stays in the flow. The same with a new node in the next slot.
+        turn(Ops().leave(8, 110, 110, 110))
+        turn(Ops().revive(110, 110, 8, 110))
+        turn(Fixture.row(Ops().leave(8, 110, 110, 110), 120, 9, 202))
+        assertEquals(emptySet<Int>(), player.out)
+        // A new block beside it in its slot, also when another leaving one is between.
+        turn(Fixture.row(Ops().leave(7, 100, 100, 100), 130, 10, 201))
+        assertEquals(setOf(100), player.out)
+        // The old one comes back: it is in the flow, and the one that it replaces is out.
+        turn(Ops().leave(10, 130, 130, 130).revive(100, 100, 7, 100))
+        assertEquals(setOf(130), player.out)
+        // An item with `animate:` leaves the flow with nothing in its place.
+        turn(Ops().template(5, 1).proto(Wire.ELEMENT, Wire.NONE, 1, "row").attrdef(Wire.STATIC, 0, Anim.ANIMATE, Fixture.FADE).clone(5, 140, Fixture.ANCHOR, 11))
+        turn(Ops().leave(11, 140, 140, 140))
+        assertEquals(setOf(130, 140), player.out)
+    }
+
+    @Test fun aFlipMovesTheMarkedItemsBeforeItsAnchor() {
+        val player = FakePlayer()
+        val (h, e) = fixtureHost(player = player)
+        e.batches.add(Ops().template(4, 3).proto(Wire.ELEMENT, Wire.NONE, name = "column").proto(Wire.ANCHOR, 0).proto(Wire.ANCHOR, 0)
+            .template(5, 1).proto(Wire.ELEMENT, Wire.NONE, 1, "row").attrdef(Wire.STATIC, 0, Anim.ANIMATE, Fixture.FADE)
+            .clone(4, 200, Fixture.ANCHOR, 20).clone(5, 140, 201, 7).clone(5, 150, 201, 8).clone(5, 160, 202, 9))
+        click(h)
+        // The order is the one after the batch, and an item of the next slot is not one of them.
+        e.batches.add(Ops().rec(Wire.FLIP, 201).move(150, 150, 140))
+        click(h)
+        assertEquals(listOf(150, 140), player.moves)
+    }
+
     @Test fun aReviveBeforeTheEndTakesTheLeftBack() {
         val player = FakePlayer()
         val (h, e) = fixtureHost(player = player)

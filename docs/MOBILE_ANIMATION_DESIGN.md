@@ -239,7 +239,7 @@ Why `pose` and not `motion`: `core.Motion` is a value in the model that Roc step
 | Stagger, `per_os` | section 5.1 | 0.0.6 |
 | Moves in a keyed each | `animate:flip` in a `<column>`, `<row>` or `<form>`. Only the timing is yours, and it is a curve: the item goes the full way from its old place | 0.0.6, Android |
 | Enter and exit of rows in `<list>` | `in:`, `out:` on the row | 0.0.6 |
-| Exit out of the flow (screens that overlap in a `{#match}`) | no new word | 0.0.6 if AN8b is in time, or later |
+| Exit out of the flow (a moved item, screens that replace each other in a `{#match}` or an `{:else}`) | no new word: section 6.5 | 0.0.6, Android |
 | Repeating keyframes | `play:` | with KT1 |
 | iOS in a live app | - | later: no iOS host. 0.0.6 has the replay app (section 9) |
 | Moves of rows in `<list>`, router transitions, gesture velocity, size, color, shared elements | - | later |
@@ -383,12 +383,31 @@ A lost `left` keeps a block for ever. A second `left` can free a block that came
 |---|---|---|
 | Rotation | The Activity is new; the session, the tracks and the scope live on (`onStop` with `isChangingConfigurations` is not the background). Moves end | The view is not created again |
 | App in the background | `onStop`: 6.2, last row | The same at scene phase `.background` |
-| Layout during an exit | The node keeps its place until REMOVE (AN8b changes this for lists and switches) | Same |
+| Layout during an exit | The node keeps its place. What section 6.5 names leaves the flow | The node keeps its place until REMOVE |
 | Touch during an exit | None, for the whole subtree (D2): the top node takes each pointer event before its children, and the host drops an event of a node in a leaving subtree. The look does not change: a button does not turn grey | `allowsHitTesting(false)` |
 | Accessibility during an exit | The subtree is not in the accessibility tree (`clearAndSetSemantics`). `hideFromAccessibility` hides one node, not its children. Tests read the mirror | `accessibilityHidden(true)` |
 | Focus during an exit | A focused field in the subtree loses focus at LEAVE, and the keyboard closes | Same |
 | Touch during an enter, a move or a pose play | Allowed [inferred: where the node is drawn; device check] | Same |
 | Animator duration scale not 0 or 1 | Times are multiplied | no such setting |
+
+### 6.5 Exits out of the flow
+
+A node that leaves the flow gives its room in the column or row up at LEAVE, and plays its exit at the place and with the size that it had. The others take their new places in the same layout (with `animate:`, they move there). REMOVE then moves nothing.
+
+| Exit | Out of the flow | Reason |
+|---|---|---|
+| An item with `animate:` | yes | The FLIP comes with the LEAVE. With the item in the flow nothing would move then, and all would jump at REMOVE. The web and Blitz hosts do the same (`docs/ANIMATION_DESIGN.md` 8.6) |
+| A block that the same batch replaces: the branch of a `{#match}` or an `{:else}`, a new `{#key}` | yes | Two screens must overlap, not stand one under the other |
+| An `{#if}` that only closes | no | As in 0.0.5, and as on the web: what is below does not slide under a text that fades |
+| A row of a `<list>` | no | The lazy column places its rows itself |
+
+| Rule | Text |
+|---|---|
+| "Replaced" | The nearest sibling on either side that does not leave is new in the batch, or came back in it. The anchor of each slot is a sibling too, so a node of the next `{#if}` does not count. The host finds it in the tree after the batch (`Mirror.outOfFlow`); the wire has no new word |
+| REVIVE | The node is in the flow again. An item with `animate:` moves from where it was drawn |
+| A screen that turns during the exit | The node keeps its old place from the top left of its parent |
+| How (Compose) | The child stays the same child of the same `Column` or `Row`. A modifier measures it with its old size, reports size 0 and places it at its old place. The space between the children becomes spacers while a child is out, because the arrangement gives space to a child of size 0 too. Its content is never composed at another place, so it keeps `remember`, scroll and text (R2) |
+| iOS | Not in 0.0.6: the replay app keeps the place until REMOVE. SwiftUI can do the same with its [`Layout`](https://developer.apple.com/documentation/swiftui/layout) protocol [inferred] |
 
 ## 7. The wire
 
@@ -540,6 +559,7 @@ The two players are not compared with each other. Each is compared with the orac
 | idle | No frame callback in 2 s after the last play (D1) |
 | inert | A tap on a button in a leaving column sends nothing; `uiautomator dump` does not show it as clickable (D2) |
 | flip, flipenter, flipquiet, flipreduced, flipends | Each drawing of the window: the first one after the batch has the item at its old place, and the offset is the sum of the moves within 0.01 of the travel. Beside an enter; with a place that changes for another reason; reduced motion; background and rotation |
+| flipleave, switch | The exit of an item plays at its old place while the others move, also with a revival; nothing moves at REMOVE. A branch and the one that replaces it begin at the same place; state is kept (R2) |
 | pixels | R1 on the screen: raw frames of `screenrecord` while two buttons change places 10 times. No frame shows a jump |
 | rotation, background | During an exit: one `left`, no node stays |
 
@@ -559,7 +579,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | AN5 | Kotlin core: JNI parse, plan, registry, `sample`, play log, `registry.cases`. Remove `Play`, `outro`, `animMs`. Check the INTRO block rule (hole 7) | `platforms/android/engine/{jni,jni_test}.zig`, `host/core/.../{Anim,Plan,BoinkEngine,Host,Mirror,Props,Wire}.kt`, `AnimTest.kt`, `DisposalTest.kt`, `tests/mobile/anim/registry.cases` | `android-batch-replay`, `android-engine-test` | AN3, AN4 | Sonnet |
 | AN6 (done) | Compose player: tracks, layers, session scope, duration scale, `always`; D1; D2 with focus | `host/app/.../{Player,Views,MainActivity,Probe}.kt` | `android-batch-replay` (compile), `android-apk` with new size limits | AN5 | Opus |
 | AN7 | Example `motion_tpl`, recording `motion`, the cases of 10.1 on the emulator | `examples/android/motion_tpl/`, `tests/android/{motion.steps,motion.out,device.py}`, `tests/mobile/parity/motion/`, `build.zig` | `android-linux-test`, `mobile-parity`, `android-device` on the emulator | AN6 | Sonnet |
-| AN8 | a (done): moves (FLIP) in Compose. b: exits out of the flow in lists and switches | `host/app/.../{Player,Views}.kt` | as AN7, with the flip item | AN7 | Opus |
+| AN8 | (done) a: moves (FLIP) in Compose. b: exits out of the flow in lists and switches | `host/app/.../{Player,Views}.kt` | as AN7, with the flip item | AN7 | Opus |
 | AN9 | Swift core on Linux (section 9), with the same `registry.cases` | `platforms/ios/host/Core/`, `build.zig` step `ios-core-test` | `ios-core-test` on Linux | AN3, AN4, and the cases file of AN5. The `fade` recording exists | Sonnet |
 | AN10 | SwiftUI replay app, script, workflow | `platforms/ios/host/App/`, `scripts/ios.sh`, `.github/workflows/ios.yml`, `tests/ios/` | the workflow run | AN9 | Opus |
 | AN11 | User docs, refusal texts, CHANGELOG | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md`, `CHANGELOG.md` | docs checks | AN7; AN10 when it is done | Sonnet |
@@ -571,7 +591,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | Android ships | AN2 to AN7, AN11 | Needed for 0.0.6. No iOS row is before them |
 | iOS proof | AN9, AN10 | In 0.0.6 by the user's decision. They run beside AN6 and AN7. If AN10 is late, the release note says that iOS has the Swift core and no simulator run |
 | Wanted | AN8a (done) | Without it `animate:flip` type-checks and does not play, as in 0.0.5 |
-| First to drop | AN8b, AN12, AN13 | Each is alone; none blocks another row |
+| First to drop | AN12, AN13 | Each is alone; none blocks another row |
 
 Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platform files, `Host.swift`, all controls, tests), moves of rows in `<list>`, router transitions, gestures, size and color, shared elements, `pose` on the desktop hosts, a `frame` subscription on mobile.
 
@@ -580,7 +600,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | # | Risk | Answer |
 |---|---|---|
 | R1 | Compose draws one frame at the new place before the move offset applies | Closed in AN8 [measured, emulator]: 540 raw frames of the screen (54 for each move of 1 s), the largest step is 1 px of 23 px; the trace gives the offset of each drawing exactly. With an offset that comes one frame late, the same check sees the jump of 23 px in each move. No Boink `Layout` is needed |
-| R2 | A wrapper that takes a node out of the flow makes its children lose state | AN8b only. Wrap from the first composition; check with text in a field |
+| R2 | A wrapper that takes a node out of the flow makes its children lose state | Closed in AN8 [measured, emulator]: there is no wrapper, see 6.5. A scrolled list in a branch that leaves and comes back keeps its scroll; a field beside the branch keeps focus, keyboard and text while the branch leaves and when it comes back (`switch` of `anim.py`) |
 | R3 | Two `withAnimation` calls in one main-thread turn (a `pose` and an INTRO of one node) do not keep their own timing | AN10 checks it first. Fallback with a documented API: [`animation(_:body:)`](https://developer.apple.com/documentation/swiftui/view/animation(_:body:)) scopes a timing to its modifiers [docs]; or start the second play in the next turn |
 | R4 | An INTRO flag set before the first frame of a new view gives no play | Start the play in `onAppear` of the node's view. AN10 checks case 1 |
 | R5 | The `.removed` completion of a SwiftUI spring is much later than the visible rest | AN10 measures it. Fallback: `.logicallyComplete(after:)` with the settle time from the parser |

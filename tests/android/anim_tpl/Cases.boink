@@ -3,7 +3,7 @@ import core.Ctx
 
 # One button for each case of docs/MOBILE_ANIMATION_DESIGN.md 10.1. tests/android/anim.py clicks them and compares what
 # is drawn with the same plays there: a change of a number here is a change there too.
-Model : { curve : Bool, frames : Bool, spring : Bool, both : Bool, always : Bool, far : Bool, box : Bool, late : Bool, grid : Bool, wave : Bool, inside : U64, note : Str, ten : List(U64), moves : Bool, items : List(U64), pair : List(U64), many : Bool, hundred : List(U64) }
+Model : { curve : Bool, frames : Bool, spring : Bool, both : Bool, always : Bool, far : Bool, box : Bool, late : Bool, grid : Bool, wave : Bool, inside : U64, note : Str, ten : List(U64), moves : Bool, items : List(U64), pair : List(U64), many : Bool, hundred : List(U64), screens : Bool, here : Bool }
 
 three : {} -> MobileAnim
 three = |{}| MobileAnim.keyframes({ duration: 400, easing: Linear, frames: [(0, { opacity: 0, rotate: 90 }), (0.5, { dy: -20, sx: 1.5, sy: 1.5 }), (1, {})] })
@@ -20,6 +20,9 @@ place = |far| if far { dx: 100, opacity: 0.5, duration: 400 } else { duration: 4
 wave_at : Bool, U64 -> MobileAnim.Pose
 wave_at = |on, i| if on { dx: 4, dy: 8, rotate: 45, opacity: 0.5, delay: i, duration: 2000 } else { duration: 2000 }
 
+long : List(U64)
+long = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+
 # The last item first.
 turn : List(U64) -> List(U64)
 turn = |xs|
@@ -31,7 +34,7 @@ turn = |xs|
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], moves: Bool.False, items: [1, 2, 3, 4], pair: [1, 1000000000000], many: Bool.False, hundred: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }
+init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], moves: Bool.False, items: [1, 2, 3, 4], pair: [1, 1000000000000], many: Bool.False, hundred: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], screens: Bool.False, here: Bool.True }
 </script>
 
 <column spacing={2} padding={All(8)} width={Fill}>
@@ -57,11 +60,14 @@ init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.Fals
 		<button variant={Text} onclick={|_| items = turn(items)}>Turn</button>
 		<button variant={Text} onclick={|_| items = [9].concat(items)}>Add</button>
 		<button variant={Text} onclick={|_| items = items.keep_if(|x| x != 2)}>Drop</button>
+		<button variant={Text} onclick={|_| items = [1, 2, 3, 4]}>All</button>
 	</row>
 	<row>
 		<button variant={Text} onclick={|_| pair = turn(pair)}>Swap</button>
 		<button variant={Text} onclick={|_| many = !many}>Many</button>
 		<button variant={Text} onclick={|_| hundred = turn(hundred)}>Shift</button>
+		<button variant={Text} onclick={|_| screens = !screens}>Screens</button>
+		<button variant={Text} onclick={|_| here = !here}>Go</button>
 	</row>
 	<text id="pose" pose={place(far)}>pose</text>
 	{#if curve}
@@ -87,6 +93,30 @@ init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.Fals
 			<button onclick={|_| inside = inside + 1}>Press</button>
 			<text-field bind:value={note} placeholder="note" />
 			<checkbox title="Tick" />
+		</column>
+	{/if}
+	{#if screens}
+		<column align={Center} spacing={8} width={Fill}>
+			<row spacing={8} width={Fill}>
+				<text>left</text>
+				{#if here}
+					<text id="wide" width={Fill} transition:fade={{ duration: 6000 }}>a wide part</text>
+				{:else}
+					<text id="other" width={Fill} transition:fade={{ duration: 6000 }}>another part</text>
+				{/if}
+				<text>right</text>
+			</row>
+			{#if here}
+				<column id="first" transition:fly={{ x: 100, duration: 6000 }}>
+					<text>first title</text>
+					<list height={Fixed(120)} width={Fill}>
+						{#each long as r (r)}<text>row {r}</text>{/each}
+					</list>
+				</column>
+			{:else}
+				<text id="next" transition:fade={{ duration: 6000 }}>second title</text>
+			{/if}
+			<text-field bind:value={note} placeholder="kept" />
 		</column>
 	{/if}
 	{#if moves}

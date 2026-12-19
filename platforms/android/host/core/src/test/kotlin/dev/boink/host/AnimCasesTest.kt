@@ -17,6 +17,16 @@ class FakePlayer : Player {
         this.claim = claim
     }
 
+    /** The handles of the nodes that are out of the flow. */
+    val out = LinkedHashSet<Int>()
+    override fun takeOut(node: NodeKey) {
+        out.add(node.id)
+    }
+
+    override fun putBack(node: NodeKey) {
+        out.remove(node.id)
+    }
+
     val running = LinkedHashSet<Long>()
     override fun start(play: Play) {
         running.add(play.id)
