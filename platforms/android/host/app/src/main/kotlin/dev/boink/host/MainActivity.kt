@@ -24,7 +24,8 @@ object Session {
         BoinkEngine.load("boink_app")
         // The local storage area: one file in the app's files directory (ad.md 1).
         val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
-        val h = Host(JniEngine(), clock = System::currentTimeMillis, isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store)
+        val h = Host(JniEngine(), clock = System::currentTimeMillis, isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store,
+            net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }))
         // Native callbacks arrive after the entry returned; effects become turns of their own.
         BoinkEngine.callbacks = object : NativeCallbacks {
             override fun log(level: Int, bytes: ByteArray) {

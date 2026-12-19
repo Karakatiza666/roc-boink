@@ -24,8 +24,14 @@ class Host(
     private val isMain: () -> Boolean = { true },
     /** The local storage area: loaded before the engine starts, written on each engine write. */
     private val store: Store = MemoryStore(),
+    /** The HTTP transport; none in a test session (every request then answers status 0). */
+    private val net: Net? = null,
 ) {
     val mirror = Mirror()
+
+    init {
+        net?.answer = { id, status, head, body -> call("http-done") { it.httpDone(id, status, head, body); 1 } }
+    }
 
     private sealed class Turn {
         class Start(val flags: ByteArray, val options: Int) : Turn()
@@ -117,6 +123,7 @@ class Host(
         if (terminated) return
         store.flush()
         terminated = true
+        net?.cancelAll()
         queue.clear()
         timerTable.clear()
         plays.clear()
@@ -540,8 +547,10 @@ class Host(
     fun effect(kind: Int, id: Long, a: ByteArray, b: ByteArray) {
         checkMain()
         when (kind) {
-            BoinkEngine.EFFECT_HTTP_START -> call("http-done") { it.httpDone(id.toInt(), 0, "boink: no network in the V1 host".toByteArray(), ByteArray(0)); 1 }
-            BoinkEngine.EFFECT_HTTP_CANCEL -> {}
+            BoinkEngine.EFFECT_HTTP_START ->
+                if (net != null) net.start(id.toInt(), a, b)
+                else call("http-done") { it.httpDone(id.toInt(), 0, "boink: no HTTP transport in this session".toByteArray(), ByteArray(0)); 1 }
+            BoinkEngine.EFFECT_HTTP_CANCEL -> net?.cancel(id.toInt())
             BoinkEngine.EFFECT_STORAGE_WRITE -> store.write(a, b)
             BoinkEngine.EFFECT_STORAGE_REMOVE -> store.write(a, null)
             BoinkEngine.EFFECT_SAVE -> call("save-done") { it.saveDone(id.toInt(), 6, "boink: no save panel in the V1 host".toByteArray()); 1 }

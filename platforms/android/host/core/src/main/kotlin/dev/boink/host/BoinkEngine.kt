@@ -77,3 +77,10 @@ object BoinkEngine {
         callbacks?.workWake()
     }
 }
+
+/** The cookie jar of the engine library (hostlib/jar.zig), for HttpNet. */
+class JniCookieJar : CookieJar {
+    override fun header(url: String, nowSec: Long): String? = BoinkEngine.cookieHeader(url.toByteArray(Charsets.UTF_8), nowSec)?.toString(Charsets.UTF_8)
+    override fun store(url: String, setCookie: String, nowSec: Long) =
+        BoinkEngine.cookieStore(url.toByteArray(Charsets.UTF_8), setCookie.toByteArray(Charsets.UTF_8), nowSec)
+}

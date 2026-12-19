@@ -17,6 +17,8 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
      the JNI names of jni.zig kept: the class BoinkEngine, its natives, log, effect and workWake;
   5c. assets/licenses/bionic-crt-BSD-2-Clause.txt (the BSD-2-Clause duty of the bionic crt objects in
      libboink_app.so) and assets/licenses/apache-2.0-androidx.txt are in the APK (debug and release);
+  5d. HTTP (AD4): the manifest has the INTERNET permission; only the debug APK has a networkSecurityConfig, and
+     its XML permits cleartext for 127.0.0.1 and localhost only; no APK sets usesCleartextTraffic;
   6. the device profiles of A9 can install it: the Pixel 8 Pro (SDK 36, arm64-v8a) and the
      emulator skip-api36 (SDK 36, x86_64), each for an ABI of ABIS.
 Exit 1 with a message for each problem."""
@@ -116,6 +118,45 @@ def release_checks(bad, apk, tools, dex, badging):
             bad.append(f"release: class {c} is in the dex files")
 
 
+def network_checks(bad, apk, tools, badging, tree, release):
+    """The permission and the cleartext rules of HTTP (AD4)."""
+    if "uses-permission: name='android.permission.INTERNET'" not in badging:
+        bad.append("the manifest has no INTERNET permission (every HTTP request would answer status 0)")
+    if re.search(r"usesCleartextTraffic\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", tree):
+        bad.append("the manifest sets usesCleartextTraffic=true")
+    has_config = "networkSecurityConfig" in tree
+    if release:
+        if has_config:
+            bad.append("release: the manifest has a networkSecurityConfig (release permits no cleartext)")
+        code, out = run(os.path.join(tools, "aapt2"), "dump", "resources", apk)
+        if "boink_debug_network" in out:
+            bad.append("release: the APK holds the debug network config (xml/boink_debug_network)")
+        return
+    if not has_config:
+        bad.append("debug: the manifest has no networkSecurityConfig (tests reach 127.0.0.1 over cleartext)")
+        return
+    code, out = run(os.path.join(tools, "aapt2"), "dump", "resources", apk)
+    m = re.search(r"xml/boink_debug_network.*?\(file\) (\S+\.xml)", out, re.S)
+    if not m:
+        bad.append("debug: the networkSecurityConfig is not xml/boink_debug_network")
+        return
+    code, xml = run(os.path.join(tools, "aapt2"), "dump", "xmltree", "--file", m.group(1), apk)
+    if code != 0:
+        bad.append("debug: aapt2 dump xmltree of the network config: " + xml[:300])
+        return
+    # Only these elements; cleartext is permitted for the listed domains and for no other.
+    elements = re.findall(r"E: ([\w-]+)", xml)
+    if sorted(set(elements)) != ["domain", "domain-config", "network-security-config"]:
+        bad.append(f"debug: the network config has the elements {sorted(set(elements))}, not only domain-config and domain")
+    if len(re.findall(r"E: domain-config", xml)) != 1 or not re.search(r"cleartextTrafficPermitted\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", xml):
+        bad.append("debug: the network config must have one domain-config with cleartextTrafficPermitted=true")
+    domains = re.findall(r"E: domain \(.*?\n(?:\s+A: .*\n)*?\s+T: \"?'?([^\n\"']+)", xml)
+    if not domains:
+        domains = re.findall(r"T: '([^']*)'", xml) or re.findall(r"T: \"([^\"]*)\"", xml)
+    if sorted(d.strip() for d in domains) != ["127.0.0.1", "localhost"]:
+        bad.append(f"debug: the network config names {domains}, not 127.0.0.1 and localhost only")
+
+
 def main():
     if len(sys.argv) not in (5, 6) or (len(sys.argv) == 6 and sys.argv[5] != "release"):
         sys.exit(__doc__)
@@ -190,6 +231,7 @@ def main():
             bad.append(f"no {n} (the BSD-2-Clause notice of the bionic objects in libboink_app.so must be in the APK)")
     if "assets/licenses/bionic-crt-BSD-2-Clause.txt" in names and b"Redistribution and use" not in z.read("assets/licenses/bionic-crt-BSD-2-Clause.txt"):
         bad.append("assets/licenses/bionic-crt-BSD-2-Clause.txt has no licence text")
+    network_checks(bad, apk, tools, badging, tree, release)
     if release:
         release_checks(bad, apk, tools, dex, badging)
     for dev, sdk, abi in PROFILES:
