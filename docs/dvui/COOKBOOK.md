@@ -1257,9 +1257,9 @@ There are two levels. Pure `expect`s with `TestHost` check which tasks the model
 
 ```roc
 app [Model, main] {
-	pf: platform "../../platforms/dvui/main.roc",
 	core: "../../packages/core/main.roc",
 	dvui: "../../packages/dvui/main.roc",
+	pf: platform "../../platforms/dvui/main.roc",
 }
 
 import core.App
