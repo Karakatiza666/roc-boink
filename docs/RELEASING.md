@@ -10,7 +10,7 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 
 Every file goes into `dist/VERSION/`, and from there to the release page. A release page has no directories.
 
-**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are fourteen: seven packages, six platforms and one app.
+**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are sixteen: eight packages, seven platforms and one app.
 
 | Bundle | Kind in `manifest.json` | Made by | Row in `urls.txt` |
 |---|---|---|---|
@@ -25,6 +25,8 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `roc-boink-plugin` | platform | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-dvui` | package | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-dvui-platform` | platform | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
+| `roc-boink-mobile` | package | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
+| `roc-boink-android` | platform | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-tool` | platform | `scripts/release-boink-tool.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `boink` (`boink-HASH.tar.zst`, the app that Talon builds) | app | `scripts/release-boink-tool.sh`, called by `scripts/release-platforms.sh VERSION` | no: no app header names it |
 | `roc-boink-macos` | platform | `scripts/release-macos.sh bundle VERSION` on the Mac | no: it is in `manifest-macos.json` |
@@ -59,6 +61,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `header.roc`: the header of a web app, hand-written or with templates | `scripts/release.sh` |
 | `header-blitz.roc`: the header of a Blitz app | `scripts/release-platforms.sh VERSION` |
 | `header-dvui.roc`: the header of a DVUI app | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` |
+| `header-android.roc`: the header of an Android app (platform `roc-boink-android`, with core and `roc-boink-mobile`) | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE`, `licenses-joy-README.md` | `scripts/release.sh` |
 
 The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`), and `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
@@ -134,11 +137,11 @@ scripts/release-platforms.sh VERSION
 scripts/release-platforms.sh check dist/VERSION
 ```
 
-`build` runs each host build as its own capped job (`scripts/job.sh heavy`) for the parts `blitz`, `plugin`, `tools`, `dvui`, `vscode` and `boink-tool`. Name some of them to build only those: `scripts/release-platforms.sh build plugin tools`. `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand.
+`build` runs each host build as its own capped job (`scripts/job.sh heavy`) for the parts `blitz`, `plugin`, `tools`, `dvui`, `vscode`, `boink-tool` and `android` (`tools/zig/zig build android-release`: the engine and JNI archives of arm64-v8a and x86_64, and a build of `examples/android/counter_tpl` for each ABI with `zig-out/bin/boink`). Name some of them to build only those: `scripts/release-platforms.sh build plugin tools`. `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand.
 
-`VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package and for the DVUI platform and its package, and it makes the four `boink` archives the VS Code extension and the Talon tool bundles, and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
+`VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package, for the DVUI platform and its package and for the Android platform and its package (`header-android.roc`), and it makes the four `boink` archives the VS Code extension and the Talon tool bundles, and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
 
-`check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). It also runs `boink new` for web, blitz and dvui with the x86_64-linux boink of the release, which downloads `urls.txt` from a local server (`BOINK_RELEASE_BASE`). Each app must be its template with only the placeholders replaced, and `boink check` and `boink build` of it must pass. Each platform bundle's `template/` must be equal to `templates/new/PLATFORM/`. Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
+`check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). It also runs `boink new` for web, blitz, dvui and android with the x86_64-linux boink of the release, which downloads `urls.txt` from a local server (`BOINK_RELEASE_BASE`). Each app must be its template with only the placeholders replaced, and `boink check` and `boink build` of it must pass. Each platform bundle's `template/` must be equal to `templates/new/PLATFORM/`. When `urls.txt` has no row `roc-boink-android`, `check` prints `KNOWN FAIL android` and leaves the Android template out: it counts that as a known failure, and it does not stop the run. A complete release never prints it: if it does, the `android` part was not built or bundled, so do that and run `check` again. Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
 
 ### template/ in a platform bundle
 
@@ -179,6 +182,22 @@ An app names its platform by the URL of the bundle, in its header, and Roc downl
 The DVUI platform is one bundle, `roc-boink-dvui-platform`, with the vocabulary package `roc-boink-dvui` (`packages/dvui`). The window platform is at the root of the bundle, so `roc build app.roc` makes the window app. `headless/` holds the headless platform as a whole directory, with its own `main.roc`, its modules and the headless `libhost.a` (no window, no SDL). Both name core by the release URL. `boink build --headless app.roc` makes a command-line tool on `headless/`: boink passes `roc --replace-dep <URL> <roc cache>/<hash>/headless/main.roc`. Both bundles have rows in `manifest.json` (`"kind": "platform"` and `"package"`) and in `urls.txt`, and `header-dvui.roc` names them with core.
 
 The two hosts are built by `scripts/release-dvui.sh build`, which `scripts/release-platforms.sh build` runs too. Before `roc bundle`, the stage is checked: one core, the target files of both `main.roc` files, and the license files (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/`, each target file covered). `check` builds from an empty Roc cache: the window apps with plain `roc`, the headless apps on `headless/`, and a `.boink` app with `boink build`, and runs them headless. `scripts/release-dvui.sh VERSION` and `scripts/release-dvui.sh check dist/VERSION` run DVUI alone.
+
+### Android
+
+`roc-boink-android-HASH.tar.zst` is the Android platform and `roc-boink-mobile-HASH.tar.zst` is its vocabulary package (`packages/mobile`). `scripts/release-android.sh` makes both, and `scripts/release-platforms.sh VERSION` calls it. Both have rows in `manifest.json` (`"kind": "platform"` and `"package"`) and in `urls.txt`, and `header-android.roc` names the platform with core and `mobile`. The platform's `main.roc` names core by the release URL, and has the targets x64glibc and arm64glibc: the app is an archive of each ABI, not an executable. The bundle also holds `Host.roc`, `Worker.roc`, `template/` and the license files (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `LICENSE-APACHE`, `THIRD_PARTY_LICENSES.md`, `UPSTREAM.md`, `licenses/`), and in `android/` the APK kit:
+
+| Path in `android/` | Contents |
+|---|---|
+| `apk.sh` | The link and the APK of an app |
+| `engine/libboink_app.map` | The version script of the link |
+| `lib/ABI/libboink_engine.a`, `libboink_jni.a` | The engine and JNI archives of arm64-v8a and x86_64, with no debug info |
+| `include/boink_engine.h`, `boink_mobile.h` | The headers of the engine and of the mobile wire |
+| `settings.gradle.kts`, `gradle.properties`, `host/app/`, `host/core/src/main/` | The Gradle host |
+
+The build needs the Android NDK 27.2.12479018 (`ANDROID_NDK_HOME`, or `ANDROID_HOME`/ndk/27.2.12479018, and `/opt/android-sdk` when `ANDROID_HOME` is not set). `tools/zig/zig build android-release` stops with a message when the NDK sysroot is missing. `scripts/release-android.sh VERSION` uses the NDK's `llvm-ar` tools to normalize the archives (`scripts/release-normalize.py`) and `llvm-readelf` to check that each arm64-v8a archive has the BTI property. The Android SDK (`ANDROID_HOME`) and a JDK are not needed to make the bundles. They are needed to make an APK: by a user with `apk.sh` and by `scripts/release-android.sh self-test`.
+
+The checks of a stage before `roc bundle`: one core (no `.roc` file names a package by a path, and `main.roc` names core by the release URL), the four archives, the files of `apk.sh`, the Gradle host, the template and the license files. A user makes an app with `boink new my-app --platform=android`, builds one archive for each ABI (`boink build --target=arm64glibc --output=app-arm64.a app.roc` and `--target=x64glibc`), then makes the APK with `android/apk.sh` in the bundle: `sh <roc cache>/<hash>/android/apk.sh apk OUT arm64-v8a=app-arm64.a x86_64=app-x64.a` writes `OUT/app-debug.apk`. `check` runs `boink new --platform=android`, `boink check` and `boink build` on the release URLs (section 2), and does not build an APK. The APK is checked by `scripts/release-android.sh self-test`, which makes a scratch release, then as a user from a new Roc cache runs `boink new`, `check` and `build` for both ABIs and the bundle's `apk.sh`, and the checks `tests/android/elf_gate.py` and `tests/android/apk_check.py`. It also applies three mutants of the stage (a path core, a missing archive, a missing license file), and each must fail the stage check. It needs the NDK, the SDK, a JDK and Gradle, and `zig-out/bin/boink`.
 
 ### The boink archives
 
@@ -372,12 +391,12 @@ done
 
 ```
 mkdir -p .tmp/live/new
-for p in web blitz dvui; do
+for p in web blitz dvui android; do
   boink new .tmp/live/new/$p --platform $p && (cd .tmp/live/new/$p && boink build app.roc) && echo "ok   boink new --platform $p"
 done
 ```
 
-On the Mac, do the same with `--platform macos`. Each `app.roc` must name the URLs of `urls.txt` (`manifest-macos.json` for macOS).
+On the Mac, do the same with `--platform macos`. `boink build app.roc` of the Android app makes the archive of the host target and no APK: for the APK, build the two archives with `--target=arm64glibc` and `--target=x64glibc` and run `apk.sh` of the bundle (section 3, Android; it needs the NDK, the SDK, a JDK and Gradle). Each `app.roc` must name the URLs of `urls.txt` (`manifest-macos.json` for macOS).
 
 For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (or with `boink.download.enabled` on and `boink.path` empty):
 

@@ -84,7 +84,7 @@ boink test app.roc                                     # roc test: your expects,
 boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
-The last line is the production build of a web app with a hand-written `www/index.html`, which loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Without `--output`, `boink build app.roc` writes a deployable site into `dist/`: the shell, the boot, the hashed runtime and wasm, and `www/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos`).
+The last line is the production build of a web app with a hand-written `www/index.html`, which loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Without `--output`, `boink build app.roc` writes a deployable site into `dist/`: the shell, the boot, the hashed runtime and wasm, and `www/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos|android`); `--platform=android` makes an Android app ([the APK](docs/DEVELOPING.md#boink-new)).
 
 ## Platforms
 
@@ -96,6 +96,7 @@ One model, one set of handlers, several targets. Each has a recipe with the comm
 | Blitz | Native desktop windows from the same HTML and CSS (Linux, Windows). The recommended desktop target | [docs/RECIPES.md](docs/RECIPES.md#5-desktop-on-blitz) |
 | DVUI | A native GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) | [docs/RECIPES.md](docs/RECIPES.md#6-desktop-on-dvui) |
 | macOS | Native AppKit views on Apple silicon (macOS 15 or later) | [docs/RECIPES.md](docs/RECIPES.md#7-macos) |
+| Android | Native Android views (Jetpack Compose) in an APK; `boink new my-app --platform=android` | [docs/DEVELOPING.md](docs/DEVELOPING.md#boink-new) |
 
 > DVUI gets bug fixes only, no new features. For a new desktop app, use Blitz.
 
@@ -114,7 +115,7 @@ One model, one set of handlers, several targets. Each has a recipe with the comm
 
 | Command | What it does |
 |---|---|
-| `boink new DIR [--platform=web\|blitz\|dvui\|macos] [--routes] [--urls=FILE]` | A new counter app from a template; `--routes` a routed app (web or Blitz) |
+| `boink new DIR [--platform=web\|blitz\|dvui\|macos\|android] [--routes] [--urls=FILE]` | A new counter app from a template; `--routes` a routed app (web or Blitz) |
 | `boink dev [--host=web\|blitz\|macos\|dvui] [--port=N] [--no-host-build] [build options] app.roc [-- app args]` | Build, serve or run, watch, and reload; a markup change needs no build and the model is kept. `--port` is the web server's (default 8788) |
 | `boink check [options] [app.roc]` | Type-check with the templates compiled |
 | `boink build [options] [app.roc]` | Build the app. Takes the options of `roc build`; a web app with no `--output` gets a site in `dist/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)); `--check` makes the check build (render law on, for the browser tests), `--headless` builds a DVUI app on its headless platform |
