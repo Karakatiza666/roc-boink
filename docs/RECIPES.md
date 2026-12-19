@@ -450,6 +450,14 @@ Request data reaches the page only through `Html.render` and the flags element.
 
 The example sends `Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'` with every page. `'wasm-unsafe-eval'` lets the browser compile `app.wasm`. The page has no inline script: the boot is the file `_boink/boot.js` that `boink build` writes (the test hook is a file too, in the check flavor only), and the flags element is a JSON data block, which the browser does not run. `Shell.csp` has the policy; a CSP header should match the meta tag that the shell has (a meta tag cannot carry `frame-ancestors` or `sandbox`).
 
+A routed app has one inline style attribute: its router root is `<div style="display: contents">`, so that the root layout's element is a child of `#app` for the app's CSS. A policy with no `style-src`, or with `style-src 'unsafe-inline'`, needs nothing. A policy with a strict `style-src` (or `default-src 'self'`) blocks an inline style attribute: add the hash of its value to the directive of the table:
+
+| Directive | Value |
+|---|---|
+| `style-src-attr` | `'unsafe-hashes' 'sha256-tcbDxjMo+xKqM21aCGYbs/QAJqB7yUXC06oPWDapBgc='` |
+
+The hash is the SHA-256 of the text `display: contents` (the value of the attribute, with no quotes), in base64. A test of boink (`zig/boink`, `zig build test`) compares this hash with the attribute that the route scan writes, so a change of the attribute fails the test until this line has the new hash.
+
 ### `{#await}` in a hydrated page
 
 `examples/ssr/routes/Layout.boink` has an `{#await}` on `/greet` whose task GETs `/api/greet` on the same server.

@@ -524,6 +524,8 @@ search_href = |s| Router.with_search(Route.href(Posts), Codec.form({}), s) ?? Ro
 
 `<boink:title>text with {holes}</boink:title>` is in any template and any block. The last one mounted in document order shows; when it unmounts the one before shows again; with none, the host keeps its own title. Web: `document.title` (and an `aria-live` announcement). Blitz and macOS: the window title. A server render writes it into the shell's `<title>`.
 
+A link to a `#fragment` of the page that is open scrolls to the element with that `id`, as in any page: the browser does the move, and the router gives the new entry an index and tells the app (`push`). Back goes to the entry before it with its scroll, Forward comes back to the fragment. A fragment with no element changes the URL only. Under a `<boink:leave holds={Fragment}>` guard the router takes the link itself, so that it can be held. In Hash mode, `#/route` links are routes and any other `#name` keeps the route and adds the fragment. A Back restores the scroll of its entry, and once more one frame later for content that lays out late; a scroll that the visitor makes in between stays.
+
 A deep link is the URL at the start. Web: the page URL, with the base removed. Blitz: `--route=URL` in the arguments, and a link of the app's URL scheme (`boink build --url-scheme=NAME`, RECIPES "Deep links"). The Back and Forward keys (Alt+Left, Alt+Right) work on Blitz. On Blitz, a spec's staged answers come with the first step, so a page that loads data at mount shows it after that step.
 
 ### A router without files

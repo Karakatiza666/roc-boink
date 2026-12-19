@@ -539,6 +539,19 @@ Hydration repairs what differs, checks the attributes of adopted elements and ke
 | Mutants | Runner: `release-boot` that releases nothing, `page-script` that runs nothing, `expect-repairs` that ignores its count, `expect-log` that ignores its text, the open that waits for the mount of a held page. Served runtime.js mutants: one per rule (M2, M3, M5, M7, M9 four times, A1, A2, J0, J1, J2 twice, J5, J6, J7), RD1c's (a missing element rebuilt from the next one, killed by `examples/hydrate/specs/hydrate_mangle.scm`), and HT1's (a template's content: the adopted and the rebuilt template in runtime.js, the repair line's path in check-repairs.js), each killed at the failing step of its spec (scripts/spec-web.sh lists them) |
 | Release | `scripts/hold-check.sh` (run by `spec-web`): the files the release flavor is made of (runtime.js and the sources of the release wasm) are byte-identical without the hold's lines (`boinkHold`, `testHold`), so the release runtime.js and wasm are the same with and without it; a mutant that puts `await window.boinkHold` in runtime.js's `mount` fails it (`spec-web-mutants`) |
 
+#### Router host lines (F1)
+
+The web host lines of `router_fragment.scm` and `router_transitions.scm` (`platforms/web/www/router.js`, the app `tests/spec/router/app.roc`). The page's `requestAnimationFrame` is the test clock's, so the second restore of a Back runs at the next `advance`.
+
+| Line | What it does |
+|---|---|
+| `(host watch-rejections)`, `(host expect-rejections N)` | The page counts its `unhandledrejection` events from the first line on; the second waits 500 ms, then compares the count with N (`some`: at least one) |
+| `(host back-fast N)` | N calls of `history.back()` in one task |
+| `(host hide SEL)`, `(host show SEL)` | `display: none` on an element, and back: the page that lays out late |
+| `(host break-scroll)` | `window.scrollTo` throws: a failure inside the router's view transition callback |
+| `(host smooth)`, `(host click-smooth SEL Y)` | `scroll-behavior: smooth` on the page; a click that fails when the page is already at Y or below when the click returns (the move is the browser's smooth scroll) |
+| `(host set-hash FRAGMENT)` | `location.hash = FRAGMENT`: an address typed |
+
 ### 6.19 Raw text (RX1)
 
 The HTML parser reads the content of a raw text element (`style`, `script`, by the ASCII-lowercased name, in HTML) as one text node. Every reader holds to one rule, which the specs `tests/spec/specs/raw_text.scm` (the texts; native, Blitz) and `raw_text_web.scm` (what the stylesheets do, as the web runner reads no text of a `style` or `script`; web, Blitz) keep equal:

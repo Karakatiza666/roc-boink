@@ -34,8 +34,8 @@ web/size/parts_tpl.wasm	120144	-
 web/size/slots_nested_tpl.wasm	120890	-
 web/runtime.js.raw	95773	96512
 web/runtime.js.br	24752	24960
-web/router.js.raw	7672	7796
-web/router.js.br	2466	2550
+web/router.js.raw	8270	8384
+web/router.js.br	2623	2688
 web/stream.js.raw	4731	4800
 web/stream.js.br	1660	1664
 web/pointer.js.raw	3436	3500

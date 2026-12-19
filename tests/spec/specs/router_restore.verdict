@@ -1,0 +1,38 @@
+test "router: the second restore keeps a later scroll and serves a late layout"
+ok 1 size 800 600 1
+ok 2 click css "#about"
+ok 3 expect-text css "#where" "/router/about at 1"
+ok 4 press css "#box" "End"
+ok 5 press css "#where" "End"
+ok 6 expect-scroll 0 2400
+ok 7 click css "#deep"
+ok 8 expect-text css "#where" "/router/deep at 2"
+ok 9 back
+ok 10 expect-text css "#where" "/router/about at 1"
+ok 11 expect-scroll 0 2400
+ok 12 expect-rect css "#mark" 0 -2300 20 20
+ok 13 host "scroll-to" "#box" "0" "0"
+ok 14 expect-rect css "#mark" 0 -1400 20 20
+ok 15 advance 16
+ok 16 expect-rect css "#mark" 0 -1400 20 20
+ok 17 expect-scroll 0 2400
+ok 18 click css "#deep"
+ok 19 expect-text css "#where" "/router/deep at 2"
+ok 20 back
+ok 21 expect-text css "#where" "/router/about at 1"
+ok 22 expect-scroll 0 2400
+ok 23 press css "#where" "Home"
+ok 24 expect-scroll 0 0
+ok 25 advance 16
+ok 26 expect-scroll 0 0
+ok 27 press css "#where" "End"
+ok 28 expect-scroll 0 2400
+ok 29 click css "#deep"
+ok 30 expect-text css "#where" "/router/deep at 2"
+ok 31 host "hide" "#page"
+ok 32 back
+ok 33 expect-text css "#where" "/router/about at 1"
+ok 34 host "show" "#page"
+ok 35 advance 16
+ok 36 expect-scroll 0 2400
+passed 36 of 36

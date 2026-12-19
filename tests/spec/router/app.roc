@@ -15,7 +15,7 @@ import core.Router
 # sends a command in `init!` (it waits for the add-on), shows where the router says the app is,
 # and has a link, a link with a trailing slash, a button for a `javascript:` URL, a button for a
 # push, a tall page (`#deep` is near its end) for the scroll rules, a scroll box (`#box`, with the
-# marker `#mark` at its end) for the element scroll, and a button that switches to Hash URLs with
+# marker `#mark` at its end) for the element scroll, same-page fragment links (`#jump` to `#frag` in the middle of the page, `#nomatch` to no element), a button that turns view transitions on (`#tr`), and a button that switches to Hash URLs with
 # two links to try them (`#h1`, `#intro`).
 Model : { nav : Router.Nav }
 
@@ -39,11 +39,27 @@ view : View(Model)
 view =
 	el(
 		"div",
-		[attr("style", "position:absolute;top:0;left:0;height:3000px")],
+		[attr("id", "page"), attr("style", "position:absolute;top:0;left:0;height:3000px")],
 		[
 			el("p", [attr("id", "where")], [text_of(|m| "${m.nav.url} at ${m.nav.at.to_str()}")]),
 			el("a", [attr("id", "about"), attr("href", "/router/about")], [text("About")]),
 			el("a", [attr("id", "slash"), attr("href", "/router/slash/")], [text("Slash")]),
+			el("a", [attr("id", "jump"), attr("href", "#frag")], [text("Jump")]),
+			el("a", [attr("id", "nomatch"), attr("href", "#nothing")], [text("No target")]),
+			el("i", [attr("id", "frag"), attr("style", "position:absolute;top:1500px;left:0")], [text("Fragment target")]),
+			el(
+				"button",
+				[
+					attr("id", "tr"),
+					on_click_with(
+						|m, ctx| {
+							Router.start!(ctx, { base: "/router", transitions: Bool.True, urls: Path })
+							m
+						},
+					),
+				],
+				[text("Transitions")],
+			),
 			el(
 				"button",
 				[

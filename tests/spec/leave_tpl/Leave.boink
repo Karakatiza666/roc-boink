@@ -52,5 +52,6 @@ init! = |_flags, _ctx| { nav: Router.start("/", 0), draft: "", tabs: Bool.False,
 	<button data-testid="proceed" onclick={|_, ctx| Router.proceed!(ctx, nav)}>proceed</button>
 	<button data-testid="stay" onclick={|_, ctx| Router.stay!(ctx, nav)}>stay</button>
 	<Note bind:text={note} />
+	<a data-testid="notes-link" href="#notes">notes</a>
 	<h2 id="notes">Notes</h2>
 </main>
