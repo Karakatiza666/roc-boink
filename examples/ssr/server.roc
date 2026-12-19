@@ -52,7 +52,7 @@ init! = || {
 	dir = Env.var_str!("BOINK_WWW") ?? "dist"
 	shell =
 		match Path.read_utf8!(Path.utf8("${dir}/index.html")) {
-			Ok(text) if Shell.fits(text) => text
+			Ok(html) if Shell.fits(html) => html
 			_ => {
 				Stderr.line!("${dir}/index.html (BOINK_WWW) is not a page that boink build wrote: it needs a <title> and an empty <div id=\"app\"></div>") ?? {}
 				return Err(Exit(2))

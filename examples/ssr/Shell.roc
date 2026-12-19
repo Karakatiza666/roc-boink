@@ -30,23 +30,23 @@ Shell :: [].{
 	slot : Str
 	slot = "<div id=\"app\"></div>"
 
-	## Whether `shell` has the `<title>` and the `slot` that `page` fills.
+	## Whether `html` has the `<title>` and the `slot` that `page` fills.
 	fits : Str -> Bool
-	fits = |shell| shell.contains("<title>") and shell.contains("</title>") and shell.contains(slot)
+	fits = |html| html.contains("<title>") and html.contains("</title>") and html.contains(slot)
 
-	## `shell` with the text of its first `<title>` element replaced by `title` (escaped).
+	## `html` with the text of its first `<title>` element replaced by `title` (escaped).
 	with_title : Str, Str -> Str
-	with_title = |shell, title|
-		match shell.split_first("<title>") {
+	with_title = |html, title|
+		match html.split_first("<title>") {
 			Ok({ before, after }) =>
 				match after.split_first("</title>") {
 					Ok({ after: rest, .. }) => "${before}<title>${escape_text(title)}</title>${rest}"
-					Err(_) => shell
+					Err(_) => html
 				}
-			Err(_) => shell
+			Err(_) => html
 		}
 
-	## The page: `shell` is `dist/index.html` of `boink build` (read once at start: the head with
+	## The page: `html` is `dist/index.html` of `boink build` (read once at start: the head with
 	## the CSP meta, the preloads and the boot script, and an empty `#app`), `title` is
 	## `Html.title_of` of the model (the shell's `<title>`), `body` is `Html.render` of the model
 	## of `flags`: the page a server sends, with hydration markers (`View.render` is the plain
@@ -58,8 +58,8 @@ Shell :: [].{
 	## reads the flags element and mounts with `hydrate: true`, so the page runs under the strict
 	## `csp` below. The server never knows the hashed names of `_boink/`: they are in the shell.
 	page : Str, Str, Str, Str -> Str
-	page = |shell, body, title, flags|
-		with_title(shell, title).replace_first(slot, "<script type=\"application/json\" id=\"boink-flags\">${script_json(flags)}</script>\n<div id=\"app\">${body}</div>")
+	page = |html, body, title, flags|
+		with_title(html, title).replace_first(slot, "<script type=\"application/json\" id=\"boink-flags\">${script_json(flags)}</script>\n<div id=\"app\">${body}</div>")
 
 	## The Content-Security-Policy of every page: scripts from this origin only, and
 	## `wasm-unsafe-eval` for `WebAssembly.compile` of app.wasm.
