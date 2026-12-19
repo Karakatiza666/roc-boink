@@ -827,11 +827,11 @@ A change of the stored type:
 | A rename, a new tag payload, a new meaning | `Codec.msgpack({}).or_older(old_codec, upgrade)`: when the new codec cannot read the bytes, the older one does and `upgrade` maps its value. The next store writes the new form |
 | Bytes that decode as nothing | `load!` gives `Err(Invalid(reason))`; `persist` reports `Invalid` and keeps the model's value. The bytes stay until the next store |
 
-A value has no version byte: a version is a new key name or an `or_older` chain. The prefix of the keys is per app (the mount option `storagePrefix`; `boink build` fixes it to `<base>:`), and one store per app on a desktop host, so two apps on one origin do not meet. Blitz and DVUI keep the values in one file; macOS keeps them in the app's defaults. A `Stored` with `Codec.msgpack` works on every host.
+A value has no version byte: a version is a new key name or an `or_older` chain. The prefix of the keys is per app (the mount option `storagePrefix`; `boink build` fixes it to `<base>:`), and one store per app on a desktop host, so two apps on one origin do not meet. Blitz and DVUI keep the values in one file; macOS keeps them in the app's defaults; Android keeps them in the file `storage.bin` under the app's files directory. On Android the `session` area is lost when Android ends a background process, and there is no storage sync between processes. A `Stored` with `Codec.msgpack` works on every host.
 
 ### Exclusive sections: a counter and a rename across tabs and processes
 
-`io.exclusive!(name, body!)` runs `body!` while no other task, tab or process of the app holds the lock `name` (Web Locks on the web, a lock file under the data directory on a desktop host). It waits for the lock, runs `body!` with the same `Io`, and releases the lock when `body!` returns, with any result. A task canceled while it waits ends `Err(Canceled)`; a task that ends or is canceled while it holds gives the lock up. Taking the lock a task holds already is `Err(Failed("exclusive: already held by this task"))`: it would wait for itself. The body ends in `Try(a, [Canceled, Failed(Str), ..e])`: `?` on a call of the task, or `Ok`.
+`io.exclusive!(name, body!)` runs `body!` while no other task, tab or process of the app holds the lock `name` (Web Locks on the web, a lock file under the data directory on a desktop host, the name inside the process on Android). It waits for the lock, runs `body!` with the same `Io`, and releases the lock when `body!` returns, with any result. A task canceled while it waits ends `Err(Canceled)`; a task that ends or is canceled while it holds gives the lock up. Taking the lock a task holds already is `Err(Failed("exclusive: already held by this task"))`: it would wait for itself. The body ends in `Try(a, [Canceled, Failed(Str), ..e])`: `?` on a call of the task, or `Ok`.
 
 A counter that two tabs add to (a read and a write that no other tab comes between):
 
@@ -1055,18 +1055,28 @@ node platforms/web/www/serve.mjs 8788 speed       # http://localhost:8788/api/
 
 A request that has options that only one host knows still runs on the others: the directives (`boink-*` header lines) are never sent to a server, and a host that has no use for one drops it.
 
-| Request option | Web | Blitz | macOS | DVUI |
-|---|---|---|---|---|
-| A request, a response by `want`, `timeout_ms`, `max_bytes`, `retry`, a cancel (`ctx.cancel!`, `latest!`) | yes (`fetch`) | yes | yes | yes |
-| `.redirect(Follow \| Error \| Manual)` | `fetch`'s own `redirect`; `Manual` is an opaque response (`Response.status` 0, answer status 4) | follows at most 20 redirects, http(s) only, with fetch's rules (303 and a POST's 301 or 302 become a GET, `authorization` is dropped when the origin changes); `Error` is `Network("redirect")`; `Manual` gives the 3xx with its `location` | the same as Blitz | follows at most 20 redirects, with the same rules; no modes |
-| `Response.url` (the final URL, after the redirects) | yes | yes | yes | none |
-| `.credentials(Include)` | `fetch`'s `credentials: "include"` (needs CORS): the browser keeps and sends the cookies | the run's own cookie jar (`hostio/jar.rs`): `Include` keeps the `Set-Cookie` and sends it back by the RFC 6265 rules (`Domain` only for the host's own domain, not single-label, not an IP, not a public suffix from the Public Suffix List; `Path`, `Secure`, `Expires`, `Max-Age`) | a cookie storage of the app's own on a second session, in memory | the same rules in `jar.zig` |
-| `.web({...})` (fetch's own options: `cache`, `mode`, `referrer`, `keepalive`, ...) | spread into fetch's options before the request's own, so they never replace the method, the headers or the abort signal | ignored, with one line on standard error per run | the same | the same |
-| `.file_body(id)` (a picked file as the body, read from disk by the host) | yes | `Network("files: not on blitz")` (Blitz has no picked files) | yes (an upload from the file) | a hard error: the request fails with `FileBodyNotOnDvui` |
-| Relative URL (`/api/users`) | resolved against the page | a full URL is needed: an app has no page | the same | the same |
-| `Http.open!`, `Transfer.next!`, `collect!` (progress), `body_stream` | yes, with the add-on `stream.js` | yes | `Network("HTTP transfers (Http.open!): not on macOS yet")` | `Network("HTTP transfers (Http.open!): not on DVUI yet")` |
+| Request option | Web | Blitz | macOS | DVUI | Android |
+|---|---|---|---|---|---|
+| A request, a response by `want`, `timeout_ms`, `max_bytes`, `retry`, a cancel (`ctx.cancel!`, `latest!`) | yes (`fetch`) | yes | yes | yes | yes |
+| `.redirect(Follow \| Error \| Manual)` | `fetch`'s own `redirect`; `Manual` is an opaque response (`Response.status` 0, answer status 4) | follows at most 20 redirects, http(s) only, with fetch's rules (303 and a POST's 301 or 302 become a GET, `authorization` is dropped when the origin changes); `Error` is `Network("redirect")`; `Manual` gives the 3xx with its `location` | the same as Blitz | follows at most 20 redirects, with the same rules; no modes | the same as Blitz (a 301, 302, 303, 307 or 308 with a `location`) |
+| `Response.url` (the final URL, after the redirects) | yes | yes | yes | none | yes |
+| `.credentials(Include)` | `fetch`'s `credentials: "include"` (needs CORS): the browser keeps and sends the cookies | the run's own cookie jar (`hostio/jar.rs`): `Include` keeps the `Set-Cookie` and sends it back by the RFC 6265 rules (`Domain` only for the host's own domain, not single-label, not an IP, not a public suffix from the Public Suffix List; `Path`, `Secure`, `Expires`, `Max-Age`) | a cookie storage of the app's own on a second session, in memory | the same rules in `hostlib/jar.zig` | the same jar as DVUI (`hostlib/jar.zig`), in memory for the run |
+| `.web({...})` (fetch's own options: `cache`, `mode`, `referrer`, `keepalive`, ...) | spread into fetch's options before the request's own, so they never replace the method, the headers or the abort signal | ignored, with one line on standard error per run | the same | the same | ignored, with one line in the log per run |
+| `.file_body(id)` (a picked file as the body, read from disk by the host) | yes | `Network("files: not on blitz")` (Blitz has no picked files) | yes (an upload from the file) | a hard error: the request fails with `FileBodyNotOnDvui` | `Network("files: not on android")` |
+| Relative URL (`/api/users`) | resolved against the page | a full URL is needed: an app has no page | the same | the same | a full URL is needed: an app has no page |
+| `Http.open!`, `Transfer.next!`, `collect!` (progress), `body_stream` | yes, with the add-on `stream.js` | yes | `Network("HTTP transfers (Http.open!): not on macOS yet")` | `Network("HTTP transfers (Http.open!): not on DVUI yet")` | `Network("HTTP transfers (Http.open!): not on Android yet")` |
 
-Cookies: a host never gives the app a cookie to read or write (a session cookie is `HttpOnly`, so a script cannot read it on the web either). The server sets and clears them: a logout is a `Set-Cookie` that ends the cookie. On a desktop host only a request that says `.credentials(Include)` sends and keeps cookies, in memory for the run: a restart is a new session, so an app that must stay logged in across runs sends a token in a header (`.header("authorization", ...)`) it keeps in `Stored`.
+On Android, `Http` uses `HttpURLConnection`:
+
+| Rule | Android |
+|---|---|
+| Methods | GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE and PATCH. Any other method, for example `Http.Other("PROPFIND")`, gives `Network("method PROPFIND: not on android")` |
+| Cleartext | A release APK allows HTTPS only. A debug APK also allows `http://127.0.0.1` and `http://localhost` (for a test with `adb reverse`). Another `http://` URL gives a `Network` error with the platform's text |
+| Permission | The APK has `android.permission.INTERNET` |
+| Body without a type | A POST with a body and no `content-type` gets one from the platform. Set the header in the request |
+| Headers | The response headers do not have the `x-android-*` fields that the platform adds |
+
+Cookies: a host never gives the app a cookie to read or write (a session cookie is `HttpOnly`, so a script cannot read it on the web either). The server sets and clears them: a logout is a `Set-Cookie` that ends the cookie. On a desktop host and on Android only a request that says `.credentials(Include)` sends and keeps cookies, in memory for the run: a restart is a new session, so an app that must stay logged in across runs sends a token in a header (`.header("authorization", ...)`) it keeps in `Stored`.
 
 ### Query cache triggers
 

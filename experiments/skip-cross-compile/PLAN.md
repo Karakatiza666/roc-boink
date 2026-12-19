@@ -192,6 +192,9 @@ Required notice layout (mirror `platforms/macos/` convention):
 | NDK license | CLOSED. `crtbegin_so.o` and `crtend_so.o` (NDK bionic) are BSD-2-Clause, and their code is in `libboink_app.so`. Every APK carries `assets/licenses/bionic-crt-BSD-2-Clause.txt` and `assets/licenses/apache-2.0-androidx.txt` (`platforms/android/apk.sh` `notices()`, checked by `tests/android/apk_check.py`) |
 | Release build | CLOSED. R8 is on (`app/build.gradle.kts`, `app/proguard-rules.pro`, 3 keep rules). `Probe.kt` is in the `debug` source set, with a no-op in `release`. Release APK 4154405 B, debug APK 28731820 B. `apk_check.py release` checks that no Probe is present and that the JNI names are kept. `tests/android/release_smoke.py` runs with `ANDROID_DEVICE_RELEASE=1` |
 | Gboard path | CLOSED for soft keys. The `gboard` device check drives real Gboard keys with `uiautomator dump --windows` |
+| INTERNET | CLOSED. The manifest has `android.permission.INTERNET`; `apk_check.py` checks it, and that a release APK has no network security config. A debug APK allows cleartext only to 127.0.0.1 and localhost (`app/src/debug/res/xml/boink_debug_network.xml`) |
+| Network | CLOSED. `Net.kt` runs `Http` on `HttpURLConnection` (redirects, gzip, `boink-max-bytes`, cancel); cookies use the shared Zig jar (`hostlib/jar.zig`) through JNI. `HttpNetTest` (37 tests) and the `net` device group (7 items on the Pixel 8 Pro) cover it. `Http.open!` stays "not on Android yet" |
+| Storage | CLOSED. `Store.kt` keeps the local area in `filesDir/boink/storage.bin` (`BOINKST1`, atomic write on a background thread); the session area is process memory. `<boink:persist>` and `<boink:query>` work. `StoreTest` (16 tests) and the `persist` device group (5 items) cover it |
 
 ### Open items
 
@@ -205,7 +208,6 @@ Required notice layout (mirror `platforms/macos/` convention):
 | Release smoke | `release_smoke.py` does not tap or type |
 | 16 KiB pages | Checked offline only. Both devices use 4 KiB pages |
 | CI | The CI runner needs an NDK for `android-release` |
-| INTERNET | No INTERNET permission until the host has HTTP |
 | `every` | `every` subscriptions are not driven yet |
 | `boink-test` | `dev_crash` and `dev_keep` cannot run here (no node) |
 

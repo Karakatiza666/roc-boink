@@ -99,7 +99,7 @@ Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsb
 
 ## HTTP
 
-`Http` (`import core.Http`) builds a request as a value and sends it from a task. There is one HTTP API for every platform: web (`fetch`), Blitz, DVUI and macOS. A request is plain data until `send!` runs it, so a test runs it with `Io.scripted` or with a spec stub. Tasks need JSPI in a browser (see Tasks above and the README, "Install").
+`Http` (`import core.Http`) builds a request as a value and sends it from a task. There is one HTTP API for every platform: web (`fetch`), Blitz, DVUI, macOS and Android. A request is plain data until `send!` runs it, so a test runs it with `Io.scripted` or with a spec stub. Tasks need JSPI in a browser (see Tasks above and the README, "Install").
 
 ```roc
 import core.Http
@@ -151,15 +151,26 @@ A request belongs to the task that sends it, and the task belongs to a block, a 
 
 ### Cookies, redirects and platform options
 
-| Option | Web | Blitz, macOS, DVUI |
+| Option | Web | Blitz, macOS, DVUI, Android |
 |---|---|---|
 | `credentials(Omit \| SameOrigin \| Include)` | fetch's `credentials` (default `SameOrigin`) | `Include`: the run's cookie jar (in memory, per run): a response's `Set-Cookie` is kept and sent back by the RFC 6265 domain, path, `Secure` and expiry rules. `Omit` and `SameOrigin` send and keep none |
-| `redirect(Follow \| Error \| Manual)` | fetch's `redirect`; `Manual` gives an opaque response (status 0) | Blitz and macOS: `Follow` (at most 20, http(s) only), `Error` (a redirect is `Network("redirect")`), `Manual` (the 3xx response with its `location`). DVUI follows at most 20 redirects as Blitz does and has no modes |
+| `redirect(Follow \| Error \| Manual)` | fetch's `redirect`; `Manual` gives an opaque response (status 0) | Blitz, macOS and Android: `Follow` (at most 20, http(s) only), `Error` (a redirect is `Network("redirect")`), `Manual` (the 3xx response with its `location`). DVUI follows at most 20 redirects as Blitz does and has no modes |
 | `web({ mode, cache, keepalive, priority, integrity, referrer, referrer_policy })` | passed to `fetch` | Ignored. A native host prints one line to stderr per run when an app sets it |
-| `file_body(id)` (a picked file) | yes | macOS: yes. DVUI: refused. Blitz: `Network("files: not on blitz")` |
-| `res.url` | the final URL after redirects | the same (macOS and Blitz) |
+| `file_body(id)` (a picked file) | yes | macOS: yes. DVUI: refused. Blitz: `Network("files: not on blitz")`. Android: `Network("files: not on android")` |
+| `res.url` | the final URL after redirects | the same (macOS, Blitz and Android) |
 
-Every host follows only http and https redirects. Blitz and macOS drop the `authorization` header when a redirect changes the origin. The `boink-*` directives that `credentials`, `redirect`, `web`, `file_body` and `max_bytes` write are never sent to the server. A response with status 0 is an opaque no-cors response: only `Http.empty` and `Http.response` accept it, and it has no body or headers to read. Status text is not kept (HTTP/2 and 3 have none).
+Every host follows only http and https redirects. Blitz, macOS and Android drop the `authorization` header when a redirect changes the origin. The `boink-*` directives that `credentials`, `redirect`, `web`, `file_body` and `max_bytes` write are never sent to the server. A response with status 0 is an opaque no-cors response: only `Http.empty` and `Http.response` accept it, and it has no body or headers to read. Status text is not kept (HTTP/2 and 3 have none).
+
+On Android the same `Http` runs on `HttpURLConnection`, and these rules apply:
+
+| Rule | Android |
+|---|---|
+| Methods | GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE and PATCH. Any other method (`Http.Other("PROPFIND")`) gives `Network("method PROPFIND: not on android")` |
+| Cleartext | A release APK allows HTTPS only. A debug APK also allows `http://127.0.0.1` and `http://localhost`. Any other `http://` URL gives `Network` with the platform's text |
+| Permission | The APK asks for `android.permission.INTERNET` |
+| Cookies | `Include` uses the run's cookie jar (the rules and the public suffix list of DVUI), in memory for the run. The jar is not in the storage file, so a restart is a new session |
+| Body without a type | A POST with a body and no `content-type` gets one from the platform. Set `content-type` in the request |
+| Transfers | `Http.open!` is `Network("HTTP transfers (Http.open!): not on Android yet")` |
 
 ### Streams and progress
 
@@ -253,7 +264,7 @@ laps = Stored.local("prefs.laps", Codec.msgpack({}))
 | Read | `ctx.load!(stored, reply)`, `io.load!(stored)` | `Err(Missing)`, `Err(Invalid(why))` or `Err(Failed(why))` |
 | Write | `ctx.store!(stored, value, reply)`, `io.store!(stored, value)` | `Err(Quota)` when the store is full, `Err(Unencodable(why))`, `Err(Failed(why))`. Every write has a reply, so a lost write is a choice in the code (`\|_\| \|m\| m`) |
 | Others | `ctx.forget!`, `ctx.stored_keys!(area, reply)`, `ctx.clear_stored!(area, reply)`, `ctx.durable_storage!(reply)` | The `io` twins return the `Try` |
-| Lock | `io.exclusive!(name, body!)` | Runs `body!` while no other task, tab or process of the app holds the lock `name`: a read-modify-write of a stored value across tabs and processes. It waits (a cancel ends the wait with `Canceled`), and the lock is free when `body!` returns or its task ends. A nested take of the same name in one task is `Err(Failed(why))` at once. [Recipe](RECIPES.md#exclusive-sections-a-counter-and-a-rename-across-tabs-and-processes) |
+| Lock | `io.exclusive!(name, body!)` | Runs `body!` while no other task, tab or process of the app holds the lock `name`: a read-modify-write of a stored value across tabs and processes. It waits (a cancel ends the wait with `Canceled`), and the lock is free when `body!` returns or its task ends. A nested take of the same name in one task is `Err(Failed(why))` at once. On Android the lock works inside the process only.  [Recipe](RECIPES.md#exclusive-sections-a-counter-and-a-rename-across-tabs-and-processes) |
 | Words | `Stored.describe(problem)` | An English line for a banner or a log |
 
 ### Keep a model value: `View.persist`
@@ -302,6 +313,9 @@ The element has no children and takes `stored` (a `Stored` key built once, readi
 | Web | `localStorage` under the prefix `storagePrefix` (the mount option; a site from `boink build` sets `<base>:`), so two apps on one origin do not meet | `sessionStorage` | The `storage` event reaches `persist` |
 | Blitz, DVUI | One file, `boink-storage.json`, in the data directory (`$XDG_DATA_HOME/<app name>`). A store replies when the atomic write is done. The two hosts of one app read the same file | Memory until the app quits | The host looks at the file every 200 ms. When another window or process wrote it, the keys whose value differs reach `persist`; the app's own writes do not |
 | macOS | UserDefaults: the dictionary `boinkStorage` of the app's defaults, or of the suite that `BOINK_STORAGE_SUITE` names | Memory until the app quits | The host observes the key `boinkStorage` (KVO). A key that another process changed, for example with `defaults write`, reaches `persist`; the app's own writes do not |
+| Android | One file, `storage.bin`, in the `boink` directory of the app's files directory (`filesDir/boink/storage.bin`). The host reads it before the app starts, and writes the whole file again, atomically, on a background thread after each change. When the app stops, the host waits for the last write (at most 2 s) | Process memory. Android can end a background process: the app then starts with an empty session area | None. The host has one process for each app and does not look at the file again, so a change of the file from outside is not seen |
+
+Android has no quota: a store never answers `Quota`. A cookie is not in the store (see [HTTP on each platform](RECIPES.md#http-on-each-platform)).
 
 ## Forms
 
