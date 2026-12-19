@@ -1,0 +1,24 @@
+<script lang="roc">
+import Leaf
+import Pass
+import Own
+
+Model : { n : U64, s : Str }
+</script>
+
+<main>
+	<Leaf bind:count={n}
+		level="three"
+		title={4}
+		active="yes"
+		opt={5}
+		state={Pgae(1)}
+		rec={{ id: "x" }}
+		xs={["a"]}
+		fmt={|k| k + 1}
+		dep={n}
+		note />
+	<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+	<Pass bind:n={n} level={s} />
+	<Own title={s} level={s} />
+</main>

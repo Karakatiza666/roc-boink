@@ -17,7 +17,7 @@ RoutesAuthLoginPage :: [].{
 }
 
 # ---- handlers ----
-boink_acts : _, _, { root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, auth : { get : _, List(U64), U64 -> RoutesAuthLayout.Model, over : _, List(U64), U64, (RoutesAuthLayout.Model -> RoutesAuthLayout.Model) -> _, modes : _ }, route : _, nav : _ }, _, _, _, _ -> _
+boink_acts : _, _, { root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, auth : { get : _, List(U64), U64 -> RoutesAuthLayout.Model, over : _, List(U64), U64, (RoutesAuthLayout.Model -> RoutesAuthLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# routes/(auth)/login/Page.boink:1:33 click, no list
@@ -35,6 +35,7 @@ boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _b
 # ---- tree ----
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
+boink_view : _, { root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, auth : { get : _, List(U64), U64 -> RoutesAuthLayout.Model, over : _, List(U64), U64, (RoutesAuthLayout.Model -> RoutesAuthLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el("button", [Static("id", "login"), boink_on(boink_step, boink_props, "click root.user auth.tries", 0, 0)], [View.text("Log in")])
 
@@ -65,4 +66,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, auth : { get : _, List(U64), U64 -> RoutesAuthLayout.Model, over : _, List(U64), U64, (RoutesAuthLayout.Model -> RoutesAuthLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

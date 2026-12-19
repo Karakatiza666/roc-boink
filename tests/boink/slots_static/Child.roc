@@ -41,7 +41,7 @@ boink_texts = |boink_i, _boink_step, _boink_props, _boink_m, _boink_env, _boink_
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
-boink_keys : _, _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:6:5 {#each xs as x (x.id)}
@@ -54,6 +54,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ }, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.el("ul", [], [EachBy(1, boink_k(boink_step, boink_props, 0), boink_t(boink_step, boink_props, 0), View.el("li", [], (boink_sl.children)({}, boink_step + 1)))])
 
@@ -95,4 +96,5 @@ boink_dslot = |boink_step, _boink_props, boink_sl, _boink_o, _boink_cx, _boink_s
 boink_sn = |boink_sl, _boink_i|
 	boink_sl.children.n
 
+boink_template : _, { xs : { get : _, List(U64), U64 -> List({ id : U64, name : Str }), over : _, List(U64), U64, (List({ id : U64, name : Str }) -> List({ id : U64, name : Str })) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

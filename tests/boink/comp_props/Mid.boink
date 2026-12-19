@@ -1,0 +1,11 @@
+<script lang="roc" component>
+import Leaf
+
+# It passes `level` on, reads it in no hole, and gives a literal of its own.
+Binds : { n : U64 }
+Props : { level : U64, title : Str }
+</script>
+
+<div>
+	<Leaf level={level} small={-3} ratio={1.5} title={title} active opt={Err(Missing)} state={Page(n + 1)} rec={{ id: 5, tags: ["a", "b"] }} xs={[1, 2]} fmt={|k| "f${k.to_str()}"} dep={Leaf.nine({})} pair={{ a: 1, b: 2 }} tone={Calm} unused={7} />
+</div>

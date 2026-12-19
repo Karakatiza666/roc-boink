@@ -31,7 +31,7 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
-boink_texts : _, _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, route : _, nav : _ }, _, _, _ -> _
+boink_texts : _, _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> _, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# routes/Layout.boink:13:20 text
@@ -45,6 +45,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> _, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.el(
 		"div",
@@ -92,4 +93,5 @@ boink_slot = |boink_sl, _boink_o|
 boink_sn = |boink_sl, _boink_i|
 	boink_sl.children.n
 
+boink_template : _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> _, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

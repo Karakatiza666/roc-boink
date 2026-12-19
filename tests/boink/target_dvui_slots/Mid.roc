@@ -18,6 +18,7 @@ Props : { title : Str }
 Mid :: [].{
 	Binds : Binds
 	Props : Props
+	Prop_title : Str
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
@@ -29,16 +30,18 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- components ----
 # Mid.boink:14:8 <Card> bind:open
+boink_bind_0_open : _, { mv : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, c : { get : _, List(U64), U64 -> Card.Binds, over : _, List(U64), U64, (Card.Binds -> Card.Binds) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. } -> _
 boink_bind_0_open = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.c.get)(boink_m, boink_env, boink_d).open, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.c.over)(boink_m, boink_env, boink_d, |c| { ..c, open: boink_f(c.open) }), modes: boink_props.c.modes }
 
 # Mid.boink:14:27 <Card> title
+boink_prop_0_title : _, { mv : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, c : { get : _, List(U64), U64 -> Card.Binds, over : _, List(U64), U64, (Card.Binds -> Card.Binds) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. } -> (_, List(U64), U64 -> Card.Prop_title)
 boink_prop_0_title = |_boink_step, boink_props| |boink_m, boink_env, boink_d| {
 	title = (boink_props.title)(boink_m, boink_env, boink_d)
 	title
 }
 
 # ---- holes ----
-boink_texts : _, _, { mv : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, c : { get : _, List(U64), U64 -> Card.Binds, over : _, List(U64), U64, (Card.Binds -> Card.Binds) -> _, modes : _ }, title : _ }, _, _, _ -> _
+boink_texts : _, _, { mv : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, c : { get : _, List(U64), U64 -> Card.Binds, over : _, List(U64), U64, (Card.Binds -> Card.Binds) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Mid.boink:13:23 text, also Mid.boink:16:25
@@ -50,7 +53,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { mv : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, c : { get : _, List(U64), U64 -> Card.Binds, over : _, List(U64), U64, (Card.Binds -> Card.Binds) -> _, modes : _ }, title : _ }, _, _, _, _ -> _
+boink_acts : _, _, { mv : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, c : { get : _, List(U64), U64 -> Card.Binds, over : _, List(U64), U64, (Card.Binds -> Card.Binds) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Mid.boink:17:36 click, no list
@@ -71,6 +74,7 @@ boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
+boink_view : _, { mv : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, c : { get : _, List(U64), U64 -> Card.Binds, over : _, List(U64), U64, (Card.Binds -> Card.Binds) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.node(
 		"column",

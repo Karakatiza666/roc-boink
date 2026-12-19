@@ -38,7 +38,7 @@ boink_join : List(Str) -> Str
 boink_join = |boink_parts| Str.join_with(boink_parts.keep_if(|boink_p| !boink_p.is_empty()), " ")
 
 # ---- holes ----
-boink_texts : _, _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, count : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, route : _, nav : _ }, _, _, _ -> _
+boink_texts : _, _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, count : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# routes/Layout.boink:14:22 href
@@ -69,7 +69,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, count : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, route : _, nav : _ }, _, _, _, _ -> _
+boink_acts : _, _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, count : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# routes/Layout.boink:17:36 click, no list
@@ -106,6 +106,7 @@ boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_
 
 boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
+boink_view : _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, count : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.el(
 		"div",
@@ -195,4 +196,5 @@ boink_slot = |boink_sl, _boink_o|
 boink_sn = |boink_sl, _boink_i|
 	boink_sl.children.n
 
+boink_template : _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, count : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

@@ -38,7 +38,7 @@ boink_range = |boink_xs, boink_env, boink_at|
 boink_item_0 = |boink_step, boink_props, boink_m, boink_env, boink_d| (boink_props.items.get)(boink_m, boink_env, boink_d).get(boink_env.get(boink_d + boink_step) ?? 0) ?? crash "boink: stale each index (Rows.boink:7:18)"
 
 # ---- holes ----
-boink_texts : _, _, { items : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ } }, _, _, _ -> _
+boink_texts : _, _, { items : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Rows.boink:7:18 {#each} outer reads: all
@@ -51,7 +51,7 @@ boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Rows.boink"
 	}
 
-boink_keys : _, _, { items : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { items : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Rows.boink:7:18 {#each items as it (it)}
@@ -64,6 +64,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { items : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.el("ul", [Static("class", "rows")], [EachBy(1, boink_k(boink_step, boink_props, 0), boink_t(boink_step, boink_props, 0), View.el("li", [Static("class", "r")], [TextOf(boink_t(boink_step, boink_props, 1)), View.text(":")].concat((boink_sl.children)({}, boink_step + 1))))])
 
@@ -114,4 +115,5 @@ boink_dslot = |boink_step, _boink_props, boink_sl, _boink_o, _boink_cx, _boink_s
 boink_sn = |boink_sl, _boink_i|
 	boink_sl.children.n
 
+boink_template : _, { items : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

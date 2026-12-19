@@ -26,7 +26,7 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
-boink_texts : _, _, { n : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ } }, _, _, _ -> _
+boink_texts : _, _, { n : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Panel.boink:8:27 value
@@ -40,6 +40,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { n : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el("div", [Static("class", "panel")], [View.el("input", [Static("id", "inner"), Hole(12, "value", boink_t(boink_step, boink_props, 0))], [])])
 
@@ -76,4 +77,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { n : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

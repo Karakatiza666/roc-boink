@@ -83,7 +83,7 @@ boink_at_1 = |boink_props, boink_env, boink_d, boink_t!| |boink_io|
 	)
 
 # ---- holes ----
-boink_texts : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, route : _, nav : _ }, _, _, _ -> _
+boink_texts : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# RoutesPostsIdPage.boink:36:23 text
@@ -120,7 +120,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, route : _, nav : _ }, _, _, _, _ -> _
+boink_acts : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# RoutesPostsIdPage.boink:37:33 click, no list
@@ -153,7 +153,7 @@ boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, bo
 	}
 
 # ---- handlers with a Ctx ----
-boink_acts_with! : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, route : _, nav : _ }, _, _, _, _, _ => _
+boink_acts_with! : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _, Str, Ctx(_) => _
 boink_acts_with! = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# RoutesPostsIdPage.boink:39:38 click, no list
@@ -229,7 +229,7 @@ boink_texts_p0 = |boink_i, _boink_step, _boink_props, boink_v0, _boink_m, _boink
 		_ => crash "boink: no text hole ${boink_i.to_str()} in RoutesPostsIdPage.boink"
 	}
 
-boink_acts_with_p0! : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, route : _, nav : _ }, _, _, _, _, _, _ => _
+boink_acts_with_p0! : _, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _, _, Str, Ctx(_) => _
 boink_acts_with_p0! = |boink_i, _boink_step, boink_props, boink_v0, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# RoutesPostsIdPage.boink:45:39 click, no list
@@ -258,6 +258,7 @@ boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(b
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
+boink_view : _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el(
 		"article",
@@ -380,4 +381,5 @@ boink_op = |boink_step, boink_props, boink_o, boink_cx, boink_st, boink_settle!|
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st, boink_settle!))
 
+boink_template : _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)

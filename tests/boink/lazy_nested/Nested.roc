@@ -67,12 +67,14 @@ boink_over_b = |boink_m, boink_f| { ..boink_m, b: boink_f(boink_m.b) }
 boink_bind_0_rows = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), modes: 7.U8 }
 
 # Nested.boink:30:23 <Items> title
+boink_prop_0_title : Model, List(U64), U64 -> Items.Prop_title
 boink_prop_0_title = |_, _, _| "A"
 
 # Nested.boink:31:9 <Items> bind:rows
 boink_bind_1_rows = { get: |boink_m, _boink_env, _boink_d| boink_m.b, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_b(boink_m, boink_f), modes: 7.U8 }
 
 # Nested.boink:31:23 <Items> title
+boink_prop_1_title : Model, List(U64), U64 -> Items.Prop_title
 boink_prop_1_title = |_, _, _| "B"
 
 # ---- holes ----

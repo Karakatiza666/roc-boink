@@ -42,7 +42,7 @@ boink_range = |boink_xs, boink_env, boink_at|
 boink_item_0 = |boink_step, boink_props, boink_m, boink_env, boink_d| (boink_props.items.get)(boink_m, boink_env, boink_d).get(boink_env.get(boink_d + boink_step) ?? 0) ?? crash "boink: stale each index (Panel.boink:18:3)"
 
 # ---- holes ----
-boink_texts : _, _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ } }, _, _, _ -> _
+boink_texts : _, _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Panel.boink:11:2 {#match}
@@ -82,7 +82,7 @@ boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Panel.boink"
 	}
 
-boink_keys : _, _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Panel.boink:18:3 {#each items as it (it.id)}
@@ -91,7 +91,7 @@ boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ } }, _, _, _, _ -> _
+boink_acts : _, _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ }, .. }, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Panel.boink:10:23 click, no list
@@ -110,6 +110,7 @@ boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
+boink_view : _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el(
 		"section",
@@ -235,6 +236,7 @@ boink_op = |boink_step, boink_props, boink_o, boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { status : { get : _, List(U64), U64 -> Status, over : _, List(U64), U64, (Status -> Status) -> _, modes : _ }, items : { get : _, List(U64), U64 -> List(Item), over : _, List(U64), U64, (List(Item) -> List(Item)) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)
 
 boink_pay_0_0_word = |boink_c, boink_s|

@@ -1,0 +1,42 @@
+<script lang="roc">
+import core.Query
+import core.Io
+import core.Http
+
+# The root layout holds the cache of the users, which its pages load through `<boink:query>` (E1).
+# It also keeps the team loaded itself, under a key that it waits for before it changes (E3).
+Model : { users : Query(Str, Http.Error), team : Query(Str, Http.Error), typed : Str, filter : Str }
+
+load_team! : Str, Io({}) => Try(Str, Http.Error)
+load_team! = |key, io| Http.get("/t/${key}").send!(io, Http.as_text)
+
+shown : Query(Str, Http.Error), Str -> Str
+shown = |q, key|
+	match q.get(key) {
+		Idle => "idle"
+		Loading => "loading"
+		Ready(v) => v
+		Failed(_) => "failed"
+	}
+</script>
+
+<script module lang="roc">
+init : Str -> Model
+init = |_| { users: Query.empty(4), team: Query.empty(4), typed: "", filter: "a" }
+</script>
+
+<div>
+	<boink:query key={filter} bind:value={team} max_age={60_000} load={load_team!} />
+	<a id="home" href={Route.href(Index)}>Home</a>
+	<a id="one" href={Route.href(UsersId({ id: "1" }))}>User 1</a>
+	<a id="two" href={Route.href(UsersId({ id: "2" }))}>User 2</a>
+	<input id="type" aria-label="Filter" value={typed} oninput={|e, ctx| {
+		typed = e
+		ctx.at(filter).debounce!("filter", 200, |_| e)
+	}} />
+	<button id="stop" onclick={|_, ctx| ctx.cancel!("filter")}>Stop</button>
+	<p id="filter">{filter}</p>
+	<p id="team">{shown(team, filter)}</p>
+	<p id="cached">{shown(users, "u/1")}</p>
+	{@render children()}
+</div>

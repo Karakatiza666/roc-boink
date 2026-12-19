@@ -16,6 +16,7 @@ Props : { title : Str }
 Items :: [].{
 	Binds : Binds
 	Props : Props
+	Prop_title : Str
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
@@ -32,7 +33,7 @@ boink_str = |boink_v| boink_v.to_str()
 boink_item_0 = |boink_step, boink_props, boink_m, boink_env, boink_d| (boink_props.rows.get)(boink_m, boink_env, boink_d).get(boink_env.get(boink_d + boink_step) ?? 0) ?? crash "boink: stale each index (Items.boink:10:2)"
 
 # ---- holes ----
-boink_texts : _, _, { rows : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, title : _ }, _, _, _ -> _
+boink_texts : _, _, { rows : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Items.boink:9:7 text
@@ -50,7 +51,7 @@ boink_texts = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Items.boink"
 	}
 
-boink_keys : _, _, { rows : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, title : _ }, _, _, _ -> _
+boink_keys : _, _, { rows : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Items.boink:10:2 {#each rows as r (r) lazy={{ initial: 3 }}}
@@ -63,6 +64,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { rows : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el(
 		"section",
@@ -114,4 +116,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { rows : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

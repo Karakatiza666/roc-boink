@@ -75,6 +75,7 @@ boink_bind_0_count = { get: |boink_m, _boink_env, _boink_d| boink_m.total.count,
 boink_bind_0_step = { get: |boink_m, _boink_env, _boink_d| boink_m.total.step, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_total(boink_m, |total| { ..total, step: boink_f(total.step) }), modes: 7.U8 }
 
 # Shop.boink:37:59 <Counter> label
+boink_prop_0_label : Model, List(U64), U64 -> Counter.Prop_label
 boink_prop_0_label = |_, _, _| "Total"
 
 # Shop.boink:46:14 <Counter> bind:count
@@ -84,6 +85,7 @@ boink_bind_1_count = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, 
 boink_bind_1_step = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally.step, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: { ..item.tally, step: boink_f(item.tally.step) } }), modes: 1.U8 }
 
 # Shop.boink:46:72 <Counter> label
+boink_prop_1_label : Model, List(U64), U64 -> Counter.Prop_label
 boink_prop_1_label = |boink_m, boink_env, boink_d| {
 	item = boink_item_0(boink_m, boink_env, boink_d)
 	item.name

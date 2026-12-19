@@ -176,6 +176,8 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
 | `<boink:effect name="n" on={\|_, ctx\| ctx.at(p).run!(...)} />`, `<boink:effect key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template). Before step X2: `<boink:task>` | 3 (done) |
 | `ctx.at(hits, busy, start: (busy, error)).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | a task with writers (4.8): `boink_ctx.run!(boink_at_N(\|io, w\| t))`, writer tokens in the op | X2 (done) |
+| `ctx.at(p).debounce!(k, ms, f)` | a write of one path or one group after a delay (4.8): `boink_ctx.latest!(k, boink_at_N(Writer.late(ms, f)))` | done |
+| `<boink:query key={k} bind:value={p} max_age={ms} load={f} />` in a page or a layout | `Switch(2, p.marker(k), \|_\| Sub("task", ">p query", ...))`, whose handler is `ctx.root().first!("query:${k}", boink_at_N(Writer.load_due(k, ms, f)))`. In an app template: `View.query` | done |
 | `{#await t}...{:then v}...{:catch e}...{/await}` | an await block (rules after this table): the view node `Await(key, pending, start)` (the L3 node of `View.await`, docs/BOINK_TASK_WRITES.md 4.4) and op 17 (`AWAIT`) in the op list: `i` is the key hole, `j` the await number, `b` the key read set, then the specs of the pending part. `t` is a task `\|io\| ...` of type `Io({}) => Try(v, [Canceled, ..e])`. The text before `{:then}` is the pending part. Each part may be empty or left out (then nothing shows). `{:catch}` without a name binds nothing | AW3 (done) |
 | `{#await t then v}...{/await}` | the short form: no pending part, the body is the `{:then}` part. A `{:then}` in it is an error | AW3 (done) |
 | `{#await t}` with no `key=` (the default key) | the key hole is `Str.inspect` of the field and `model` names that `t` reads (`Str.inspect((a, b))` for two names, `""` for none). Its read set is those names, so a write of one of them starts a new task, and a write of another field calls no key hole. A task that reads an item's index (`at!(i, io)`) has `i` in its key, whose read set is the index path (`rows#`, IX1): when its row shifts (a drop self before it, an edit report, a reorder) the key changes and the task starts again, with the new index (`examples/index_tpl`). A name the task reads through a snippet argument that is a path is that path (`{#snippet s(q)}{#await \|io\| f(q, io)}` with `{@render s(draft)}` reads `draft`), also when another snippet passes it on, and in a component (a state field); a `{@const}` or an argument that is not a path is the names its code reads (AK1) | AW3 (done) |
@@ -401,7 +403,19 @@ boink_view = |boink_step, boink_props| View.el(...)
 | `modes` of a bind | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since boink 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1. A handler's mode is masked by the `modes` of the binds it writes only (`U8.bitwise_and(5, boink_props.count.modes)`) |
 | the write base | one named path for each bind (`\u(2)count:/... step:/...`): the engine joins a relative label to the path of the bind of its first segment (docs/BOINK_WRITES.md 3.1) |
 
-A bind is one path. A component that works on a record as a whole has one bind of the record type (`Binds : { c : Counted }`, `<Card bind:c={a} />`); a component that reads separate fields has one bind for each field. A parent that stores the part writes the type `Child.Binds` (`total : Counter.Binds`) and binds each field. A component with no binds has no `Binds`. The records are structural, so the component's functions have no annotations on the binds' functions; `roc check` of the use site types them. A component has no `Ctx` handlers (a page or a layout has, below). Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
+A bind is one path. A component that works on a record as a whole has one bind of the record type (`Binds : { c : Counted }`, `<Card bind:c={a} />`); a component that reads separate fields has one bind for each field. A parent that stores the part writes the type `Child.Binds` (`total : Counter.Binds`) and binds each field. A component with no binds has no `Binds`. The records are structural, so the component's functions say only what `Binds` and `Props` declare (`Gen.scopeSig`): the model type and the rest of the record stay open. A component has no `Ctx` handlers (a page or a layout has, below). Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
+
+The type of a value prop holds at both sides. The component's module exports each one under the name `Prop_<name>`, in the scope where `Props` is written, so a type of the component's script or imports needs no import at the use:
+
+| Place | What boink writes |
+|---|---|
+| The component | `Prop_level : U64` in the module block; its functions have the parameter type `{ level : _, List(U64), U64 -> U64, .. }` |
+| The use, in an app | `boink_prop_0_level : Model, List(U64), U64 -> Lvl.Prop_level` |
+| The use, in a component | `boink_prop_0_level : ... -> (_, List(U64), U64 -> Lvl.Prop_level)` |
+| A slot argument | no declared type: roc infers it from the `{@render}` |
+| `route` and `nav` of a route file | `_` when the file does not name `Route` or `Router` |
+
+An alias costs no code. An optional field (`level ?: U64`) is the error PROPS, and a type `Prop_<name>` in the component's script for a prop of that name is NAME CLASH.
 
 Errors of a use: a `bind:` that is not a field of `Binds`, a value prop given as a bind, a field of `Binds` with no `bind:` (COMPONENT PROP, errors, from the scope check); a `bind:` value that is not a path or not a place, such as a derived value (BIND). A type mismatch of a bind is roc's, at the props record of the use: `boink check` maps it to the tag of the use (golden err_bind_type); roc's text names the field.
 
@@ -537,7 +551,8 @@ A task that writes the model gets its writers from the place where it starts, ne
 | name clash | two writers have one name, or a writer is named `io`; the message gives the `name: path` form |
 | not a path, not a place | an argument is not a path, or its root is not a model field, an item or `model` |
 | not a path of the item | in an `{#each}`, a path that is not under the innermost item |
-| no task | `ctx.at(...)` with no `.run!(t)`, `.latest!(k, t)` or `.first!(k, t)`, or with no task in it; `ctx.at(...)` in a write |
+| no task | `ctx.at(...)` with no `.run!(t)`, `.latest!(k, t)`, `.first!(k, t)` or `.debounce!(k, ms, f)`, or with no task in it; `ctx.at(...)` in a write |
+| `debounce!` | `ctx.at(...).debounce!` with more than one path or group, or without its three arguments; `ctx.debounce!` in a route file, where `f` would be of the root model, which the file cannot name |
 | another `Ctx` task | a handler with `ctx.at` that also uses its `Ctx` parameter for another task or a reply (`ctx.run!`, `ctx.after!`, or `ctx` as a value): with the empty own set it would write nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `focus!`, ...) are allowed |
 | two handlers of one event | two handlers of one event on one element, and one has writers: the host reads the writer list of the first act only (X2b.2 choice 2) |
 

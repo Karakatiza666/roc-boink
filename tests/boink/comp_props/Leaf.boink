@@ -1,0 +1,48 @@
+<script lang="roc" component>
+import Dep
+
+# B3: each prop has its declared type at a use. `Dep` is an import of this file only, and
+# `Tone` is a nominal type of its `<script>`: a use names neither.
+Tone := [Calm, Loud].{
+	word : Tone -> Str
+	word = |t|
+		match t {
+			Calm => "calm"
+			Loud => "loud"
+		}
+}
+
+Pair(a) : { a : a, b : a }
+
+Props : {
+	level : U64, # a comment, with : and }
+	small : I8,
+	ratio : F32,
+	title : Str,
+	active : Bool,
+	opt : Try(U16, [Missing]),
+	state : [Off, Page(U64)],
+	rec : { id : U64, tags : List(Str) },
+	xs : List(U8),
+	fmt : U64 -> Str,
+	dep : Dep,
+	pair : Pair(U64),
+	tone : Tone,
+	# A prop that no hole reads: only the annotation of the view has its type.
+	unused : U64,
+	}
+</script>
+
+<script module lang="roc">
+# A use that does not import `Dep` gets one here.
+nine : {} -> Dep
+nine = |_| Dep.make(9)
+</script>
+
+<p aria-level={level.to_str()} title={title}>
+	<i>{small.to_str()}</i> <i>{ratio.to_str()}</i> <i>{if active "on" else "off"}</i> <i>{opt.map_ok(|n| n.to_str()) ?? "none"}</i>
+	{#match state}{:case Off}<b>off</b>{:case Page(n)}<b>page {n.to_str()}</b>{/match}
+	<u>{rec.id.to_str()} {Str.join_with(rec.tags, "+")}</u>
+	{#each xs as x (x)}<s>{x.to_str()}</s>{/each}
+	<em>{fmt(level)} {dep.v.to_str()} {(pair.a + pair.b).to_str()} {tone.word()}</em>
+</p>

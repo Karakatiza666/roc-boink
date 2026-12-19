@@ -1,0 +1,369 @@
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:11:10
+
+This string literal is being used where a non-string type is needed.
+
+level="three"
+       ^^^^^
+
+Other code expects this to have the type:
+
+    U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:12:10
+
+This number is being used where a non-number type is needed.
+
+title={4}
+       ^
+
+It gets that type from here:
+
+boink_prop_0_title : Model, List(U64), U64 -> Leaf.Prop_title
+                                              ^^^^^^^^^^^^^^^
+
+Other code expects this to have the type:
+
+    Str
+
+Hint: Write the number in quotes to make it a Str, or convert it with .to_str().
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:13:11
+
+This string literal is being used where a non-string type is needed.
+
+active="yes"
+        ^^^
+
+Other code expects this to have the type:
+
+    Bool
+
+String literals can only have the type Str, or another type with a from_quote
+method.
+
+── ✗ type mismatch ───────────────────────────────────────────── Page.boink:14:8
+
+This number is being used where a non-number type is needed.
+
+opt={5}
+     ^
+
+It gets that type from here:
+
+boink_prop_0_opt : Model, List(U64), U64 -> Leaf.Prop_opt
+                                            ^^^^^^^^^^^^^
+
+Other code expects this to have the type:
+
+    Try(U64, [Missing])
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:15:10
+
+This expression produces the tag Pgae but the annotated tag union does not list
+it.
+
+state={Pgae(1)}
+       ^^^^^^^
+
+It has the type:
+
+    [Pgae(d)] where [d.from_numeral : Numeral -> Try(d, [InvalidNumeral(Str)])]
+
+But the annotation says it should be:
+
+    Leaf.Prop_state
+
+A tag union in an output position is open for the callers of this definition,
+which may use the result at a wider union, but the annotation still bounds the
+definition itself: it may only produce the tags the annotation lists.
+Hint: Maybe Pgae should be Page?
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:16:14
+
+This string literal is being used where a non-string type is needed.
+
+rec={{ id: "x" }}
+           ^^^
+
+Other code expects this to have the type:
+
+    U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
+
+── ✗ type mismatch ───────────────────────────────────────────── Page.boink:17:8
+
+This string literal is being used where a non-string type is needed.
+
+xs={["a"]}
+     ^^^
+
+Other code expects this to have the type:
+
+    U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
+
+── ✗ type mismatch ───────────────────────────────────────────── Page.boink:18:8
+
+This expression is used in an unexpected way.
+
+fmt={|k| k + 1}
+     ^^^
+
+It has the type:
+
+    U64 -> U64
+
+But the annotation says it should be:
+
+    Leaf.Prop_fmt
+
+── ✗ type mismatch ───────────────────────────────────────────── Page.boink:19:8
+
+This expression is used in an unexpected way.
+
+dep={n}
+     ^
+
+It has the type:
+
+    U64
+
+But the annotation says it should be:
+
+    Leaf.Prop_dep
+
+── ✗ type mismatch ───────────────────────────────────────────── Page.boink:20:3
+
+This expression is used in an unexpected way.
+
+note />
+^^^^
+
+It has the type:
+
+    Bool
+
+But the annotation says it should be:
+
+    Leaf.Prop_note
+
+── ✗ invalid number ─────────────────────────────────────────── Page.boink:21:30
+
+This number literal does not fit in the inferred type.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                            ^^^
+
+The inferred type is:
+
+    U64
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:21:53
+
+This expression is used in an unexpected way.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                   ^
+
+It has the type:
+
+    Str
+
+But the annotation says it should be:
+
+    Leaf.Prop_active
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:21:61
+
+This expression produces the tag Gone but the annotated tag union does not list
+it.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                           ^^^^^^^^^
+
+It has the type:
+
+    [Err([Gone]), Ok(U64)]
+
+But the annotation says it should be:
+
+    Leaf.Prop_opt
+
+A tag union in an output position is open for the callers of this definition,
+which may use the result at a wider union, but the annotation still bounds the
+definition itself: it may only produce the tags the annotation lists.
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:21:79
+
+This expression is used in an unexpected way.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                                             ^^^^^^^
+
+It has the type:
+
+    [Off, Page(Str)]
+
+But the annotation says it should be:
+
+    Leaf.Prop_state
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:21:93
+
+This expression is used in an unexpected way.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                                                           ^^^^^^^^^
+
+It has the type:
+
+    { no: d } where [d.from_numeral : Numeral -> Try(d, [InvalidNumeral(Str)])]
+
+But the annotation says it should be:
+
+    Leaf.Prop_rec
+
+Hint: This record is missing the field: id
+
+── ✗ type mismatch ─────────────────────────────────────────── Page.boink:21:108
+
+This expression is used in an unexpected way.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                                                                          ^
+
+It has the type:
+
+    U64
+
+But the annotation says it should be:
+
+    Leaf.Prop_xs
+
+── ✗ type mismatch ─────────────────────────────────────────── Page.boink:21:116
+
+This expression is used in an unexpected way.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                                                                                  ^
+
+It has the type:
+
+    Str
+
+But the annotation says it should be:
+
+    Leaf.Prop_fmt
+
+── ✗ type mismatch ─────────────────────────────────────────── Page.boink:21:124
+
+This expression is used in an unexpected way.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                                                                                          ^
+
+It has the type:
+
+    Str
+
+But the annotation says it should be:
+
+    Leaf.Prop_dep
+
+── ✗ type mismatch ─────────────────────────────────────────── Page.boink:21:133
+
+This expression is used in an unexpected way.
+
+<Leaf bind:count={n} level={1.5} title={s} active={s} opt={Err(Gone)} state={Page(s)} rec={{ no: 1 }} xs={n} fmt={s} dep={s} note={n} />
+                                                                                                                                   ^
+
+It has the type:
+
+    U64
+
+But the annotation says it should be:
+
+    Leaf.Prop_note
+
+Hint: Convert it to a Str with .to_str().
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:23:24
+
+This expression is used in an unexpected way.
+
+<Own title={s} level={s} />
+                      ^
+
+It has the type:
+
+    Str
+
+But the annotation says it should be:
+
+    Own.Prop_level
+
+── ✗ type mismatch ────────────────────────────────────────────── Own.boink:6:30
+
+The first argument being passed to this function has the wrong type.
+
+<p title={title}>{Str.concat(level, title)}</p>
+                             ^^^^^
+
+This argument has the type:
+
+    U64
+
+But the function needs the first argument to be:
+
+    Str
+
+Hint: Convert it to a Str with .to_str().
+
+── ✗ type mismatch ───────────────────────────────────────────── Pass.boink:9:22
+
+<Leaf bind:count={n} level={level} title="a" active opt={Ok(1)} state={Off} rec={{ id: 1 }} xs={[]} fmt={|k| k.to_str()} dep={Leaf.none({})} note={n} />
+                     ^
+
+boink wrote the code below for this `<Leaf> level` (.boink/app/Pass.roc:34:49):
+
+This expression is used in an unexpected way.
+
+boink_prop_0_level = |_boink_step, boink_props| |boink_m, boink_env, boink_d| {
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+It has the type:
+
+    _arg, List(U64), U64 -> Str
+
+But the annotation says it should be:
+
+    _arg, List(U64), U64 -> Leaf.Prop_level
+
+── ✗ type mismatch ──────────────────────────────────────────── Pass.boink:9:142
+
+<Leaf bind:count={n} level={level} title="a" active opt={Ok(1)} state={Off} rec={{ id: 1 }} xs={[]} fmt={|k| k.to_str()} dep={Leaf.none({})} note={n} />
+                                                                                                                                             ^
+
+boink wrote the code below for this `<Leaf> note` (.boink/app/Pass.roc:73:48):
+
+This expression is used in an unexpected way.
+
+boink_prop_0_note = |_boink_step, boink_props| |boink_m, boink_env, boink_d| {
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+It has the type:
+
+    _arg, List(U64), U64 -> U64
+
+But the annotation says it should be:
+
+    _arg, List(U64), U64 -> Leaf.Prop_note
+
+── 23 errors and 0 warnings ──────────────────────────────────────────── app.roc

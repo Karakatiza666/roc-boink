@@ -65,6 +65,7 @@ boink_bind_0_n = { get: |boink_m, _boink_env, _boink_d| boink_m.top, over: |boin
 boink_bind_0_note = { get: |boink_m, _boink_env, _boink_d| boink_m.memo, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_memo(boink_m, boink_f), modes: 7.U8 }
 
 # Page.boink:9:38 <Pair> label
+boink_prop_0_label : Model, List(U64), U64 -> Pair.Prop_label
 boink_prop_0_label = |_, _, _| "top"
 
 # Page.boink:10:35 <Pair> bind:n
@@ -74,6 +75,7 @@ boink_bind_1_n = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boin
 boink_bind_1_note = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).note, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |it| { ..it, note: boink_f(it.note) }), modes: 1.U8 }
 
 # Page.boink:10:69 <Pair> label
+boink_prop_1_label : Model, List(U64), U64 -> Pair.Prop_label
 boink_prop_1_label = |boink_m, boink_env, boink_d| {
 	it = boink_item_0(boink_m, boink_env, boink_d)
 	it.note

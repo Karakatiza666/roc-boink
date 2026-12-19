@@ -332,7 +332,7 @@ pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes
     return out.items;
 }
 
-fn hasField(fields: []const parse.Field, name: []const u8) bool {
+pub fn hasField(fields: []const parse.Field, name: []const u8) bool {
     for (fields) |f| if (std.mem.eql(u8, f.name, name)) return true;
     return false;
 }

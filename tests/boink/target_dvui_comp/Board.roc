@@ -60,6 +60,7 @@ boink_bind_0_n = { get: |boink_m, _boink_env, _boink_d| boink_m.a.n, over: |boin
 boink_bind_0_k = { get: |boink_m, _boink_env, _boink_d| boink_m.a.k, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, |a| { ..a, k: boink_f(a.k) }), modes: 7.U8 }
 
 # Board.boink:18:36 <Tally> label
+boink_prop_0_label : Model, List(U64), U64 -> Tally.Prop_label
 boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
 	title = boink_m.title
 	title
@@ -72,6 +73,7 @@ boink_bind_1_n = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boin
 boink_bind_1_k = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).c.k, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |r| { ..r, c: { ..r.c, k: boink_f(r.c.k) } }), modes: 1.U8 }
 
 # Board.boink:22:42 <Tally> label
+boink_prop_1_label : Model, List(U64), U64 -> Tally.Prop_label
 boink_prop_1_label = |boink_m, _boink_env, _boink_d| {
 	title = boink_m.title
 	title

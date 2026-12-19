@@ -1,0 +1,54 @@
+test "query in a page and a layout: parameter, unmount, max age, debounce"
+ok 1 expect-text css "#page" "home"
+ok 2 expect-request :url "/t/a" :method "GET"
+ok 3 stub-http "ann" "/u/1" 200 "ann" :after 100
+ok 4 stub-http "bob" "/u/2" 200 "bob" :after 50
+ok 5 click css "#one"
+ok 6 expect-text css "#page" "user 1"
+ok 7 expect-text css "#user" "loading"
+ok 8 expect-request :url "/u/1" :method "GET"
+ok 9 click css "#two"
+ok 10 expect-text css "#page" "user 2"
+ok 11 expect-request :url "/u/2" :method "GET"
+ok 12 advance 50
+ok 13 expect-text css "#user" "bob"
+ok 14 expect-text css "#cached" "loading"
+ok 15 advance 50
+ok 16 expect-text css "#user" "bob"
+ok 17 expect-text css "#cached" "ann"
+ok 18 click css "#one"
+ok 19 expect-text css "#user" "ann"
+ok 20 expect-request :url "/u/1" :method "GET"
+ok 21 stub-http "ann2" "/u/1" 200 "ann 2" :after 100
+ok 22 click css "#reload"
+ok 23 expect-text css "#user" "ann"
+ok 24 expect-request :url "/u/1" :method "GET" :count 2
+ok 25 click css "#home"
+ok 26 advance 100
+ok 27 expect-text css "#page" "home"
+ok 28 expect-text css "#cached" "ann 2"
+ok 29 click css "#one"
+ok 30 click css "#off"
+ok 31 click css "#reload"
+ok 32 expect-request :url "/u/1" :method "GET" :count 2
+ok 33 stub-http "ann3" "/u/1" 200 "ann 3"
+ok 34 click css "#off"
+ok 35 expect-text css "#user" "ann 3"
+ok 36 expect-request :url "/u/1" :method "GET" :count 3
+ok 37 stub-http "bc" "/t/bc" 200 "team bc"
+ok 38 fill css "#type" "b"
+ok 39 advance 150
+ok 40 fill css "#type" "bc"
+ok 41 advance 150
+ok 42 expect-text css "#filter" "a"
+ok 43 advance 50
+ok 44 expect-text css "#filter" "bc"
+ok 45 expect-text css "#team" "team bc"
+ok 46 expect-request :url "/t/b" :method "GET" :count 0
+ok 47 expect-request :url "/t/bc" :method "GET"
+ok 48 fill css "#type" "x"
+ok 49 click css "#stop"
+ok 50 advance 300
+ok 51 expect-text css "#filter" "bc"
+ok 52 expect-law
+passed 52 of 52

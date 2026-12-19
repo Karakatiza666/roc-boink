@@ -19,6 +19,7 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
+boink_texts : _, _, { params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. }, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# routes/[id=U64]/Page.boink:1:20 text
@@ -32,6 +33,7 @@ boink_texts = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink_d|
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.el("p", [Static("id", "item")], [View.text("Item "), TextOf(boink_t(boink_step, boink_props, 0))])
 
@@ -62,4 +64,5 @@ boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

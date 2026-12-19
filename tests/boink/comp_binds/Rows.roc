@@ -58,7 +58,7 @@ boink_texts = |boink_i, _boink_step, _boink_props, _boink_m, _boink_env, _boink_
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Rows.boink"
 	}
 
-boink_keys : _, _, { rows : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ } }, _, _, _ -> _
+boink_keys : _, _, { rows : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_keys = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Rows.boink:7:18 {#each rows as r, i (r.id)}
@@ -71,6 +71,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
+boink_view : _, { rows : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	View.el("ul", [Static("class", "rows")], [EachBy(1, boink_k(boink_step, boink_props, 0), boink_t(boink_step, boink_props, 0), View.el("li", [Static("class", "row")], (boink_sl.row)({ p0: boink_arg_0_0(boink_step, boink_props), p1: boink_arg_0_1(boink_step, boink_props) }, boink_step + 1)))])
 
@@ -114,4 +115,5 @@ boink_dslot = |boink_step, boink_props, boink_sl, _boink_o, _boink_cx, _boink_st
 boink_sn = |boink_sl, _boink_i|
 	boink_sl.row.n
 
+boink_template : _, { rows : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

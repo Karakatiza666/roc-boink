@@ -69,6 +69,7 @@ boink_bind_0_n = { get: |boink_m, _boink_env, _boink_d| boink_m.a.n, over: |boin
 boink_bind_0_tags = { get: |boink_m, _boink_env, _boink_d| boink_m.a.tags, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, |a| { ..a, tags: boink_f(a.tags) }), modes: 7.U8 }
 
 # Parent.boink:19:54 <Child> label
+boink_prop_0_label : Model, List(U64), U64 -> Child.Prop_label
 boink_prop_0_label = |_, _, _| "one"
 
 # Parent.boink:23:15 <Child> bind:q
@@ -81,6 +82,7 @@ boink_bind_1_n = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boin
 boink_bind_1_tags = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).c.tags, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |r| { ..r, c: { ..r.c, tags: boink_f(r.c.tags) } }), modes: 1.U8 }
 
 # Parent.boink:23:66 <Child> label
+boink_prop_1_label : Model, List(U64), U64 -> Child.Prop_label
 boink_prop_1_label = |boink_m, _boink_env, _boink_d| {
 	title = boink_m.title
 	title

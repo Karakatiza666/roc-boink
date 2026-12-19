@@ -1,0 +1,14 @@
+<script lang="roc">
+import Mid
+import Leaf
+import Dep
+
+Row : { id : U64, n : U64 }
+Model : { n : U64, rows : List(Row) }
+</script>
+
+<main>
+	<Mid bind:n={n} level={3} title="T" />
+	{#each rows as r (r.id)}<Mid bind:n={r.n} level={r.id * 2} title={"row ${r.id.to_str()}"} />{/each}
+	<Leaf level={4} small={1} ratio={2} title="" active={n > 1} opt={Ok(8)} state={Off} rec={{ id: n, tags: [] }} xs={[]} fmt={|k| k.to_str()} dep={Dep.make(n)} pair={{ a: n, b: 1 }} tone={Loud} unused={0} />
+</main>

@@ -19,6 +19,7 @@ Props : { label : Str }
 P :: [].{
 	Binds : Binds
 	Props : Props
+	Prop_label : Str
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
@@ -33,28 +34,33 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- components ----
 # P.boink:12:7 <Mid> bind:mv
+boink_bind_0_mv : _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. } -> _
 boink_bind_0_mv = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.md.get)(boink_m, boink_env, boink_d).mv, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.md.over)(boink_m, boink_env, boink_d, |md| { ..md, mv: boink_f(md.mv) }), modes: boink_props.md.modes }
 
 # P.boink:12:23 <Mid> bind:c
+boink_bind_0_c : _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. } -> _
 boink_bind_0_c = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.md.get)(boink_m, boink_env, boink_d).c, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.md.over)(boink_m, boink_env, boink_d, |md| { ..md, c: boink_f(md.c) }), modes: boink_props.md.modes }
 
 # P.boink:12:37 <Mid> title
+boink_prop_0_title : _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. } -> (_, List(U64), U64 -> Mid.Prop_title)
 boink_prop_0_title = |_boink_step, boink_props| |boink_m, boink_env, boink_d| {
 	label = (boink_props.label)(boink_m, boink_env, boink_d)
 	label
 }
 
 # P.boink:15:8 <Tag> bind:on
+boink_bind_1_on : _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. } -> _
 boink_bind_1_on = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.t.get)(boink_m, boink_env, boink_d).on, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.t.over)(boink_m, boink_env, boink_d, |t| { ..t, on: boink_f(t.on) }), modes: boink_props.t.modes }
 
 # P.boink:15:23 <Tag> name
+boink_prop_1_name : _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. } -> (_, List(U64), U64 -> Tag.Prop_name)
 boink_prop_1_name = |_boink_step, boink_props| |boink_m, boink_env, boink_d| {
 	label = (boink_props.label)(boink_m, boink_env, boink_d)
 	label
 }
 
 # ---- holes ----
-boink_texts : _, _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _ }, _, _, _, _ -> _
+boink_texts : _, _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, _boink_cn, boink_m, boink_env, boink_d|
 	match boink_i {
 		# P.boink:11:6 text, also P.boink:13:18
@@ -71,7 +77,7 @@ boink_texts = |boink_i, _boink_step, boink_props, _boink_cn, boink_m, boink_env,
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _ }, _, _, _, _, _ -> _
+boink_acts : _, _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, _boink_cn, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# P.boink:14:35 click, no list
@@ -88,6 +94,7 @@ boink_t = |boink_step, boink_props, boink_cn, boink_i| |boink_m, boink_env, boin
 
 boink_on = |boink_step, boink_props, boink_cn, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d, boink_ev)))
 
+boink_view : _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	{
 		boink_cd = boink_cn0({})
@@ -181,4 +188,5 @@ boink_kc = |boink_step, boink_props, _boink_cn, _boink_sl, boink_n, boink_cx, bo
 		_ => []
 	}
 
+boink_template : _, { k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, md : { get : _, List(U64), U64 -> Mid.Binds, over : _, List(U64), U64, (Mid.Binds -> Mid.Binds) -> _, modes : _ }, t : { get : _, List(U64), U64 -> Tag.Binds, over : _, List(U64), U64, (Tag.Binds -> Tag.Binds) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_cn0({}), boink_sl, boink_spec_0, boink_cx, boink_st, boink_settle!)

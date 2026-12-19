@@ -1277,7 +1277,9 @@ const Helper = struct { comment: []const u8, text: Buf };
 /// `arms`: the V tokens after the static set in the op's `b` (`#b0 #7`), "" for none.
 /// A `ctx.at(...).run!(t)`, `.latest!(k, t)` or `.first!(k, t)` call in a handler body, by token: `ctx`, the
 /// `)` of `at`, the first token of `t`, the `)` of the call; `helper`: its `boink_at_N`.
-const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32 };
+/// `late`: `.debounce!(k, ms, f)`, written as `.latest!(k, boink_at_N(Writer.late(ms, f)))`.
+/// `root`: the task is the root's, `ctx.root().first!(...)` (`<boink:query>` in a route file).
+const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32, late: bool = false, root: bool = false };
 
 /// `writers`: the writer tokens of its `ctx.at` tasks (`>/hits >/busy+/error`, X2b), "" for none.
 /// `prevent`, `stop`: the handler modifiers `|prevent` and `|stop` (JF4): mode bits 32 and
@@ -1331,7 +1333,8 @@ const VNode = union(enum) {
     /// `site`: a render of a dynamic slot (C4), its number in `Gen.slot_sites`.
     slot: struct { idx: u32, root: bool, fallback: ?[]VNode, site: ?u32 = null },
     /// A subscription; with `key`, a task node under a `Switch` on the key hole.
-    sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32 },
+    /// `one`: one template for every key (`Switch` of kind 2, as `View.effect`), so `arg` has no key.
+    sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32, one: bool = false },
     /// An `{#await}` (AW3): its id in `Gen.awaits`, the pending part (op 17's child).
     await_: struct { id: u32, pending: *VNode },
     /// FM14: the check note of a form (`View.note(...)`), in the view only: no op, no hole.
@@ -1714,6 +1717,8 @@ pub const Gen = struct {
     at_helpers: std.ArrayList(Helper) = .empty,
     /// The `ctx.at` calls of the handler being rendered (`splice`).
     cur_at: []const AtSite = &.{},
+    /// The `ctx.at` call that boink makes for `<boink:query>` starts a task of the root.
+    at_root: bool = false,
     texts: std.ArrayList(Arm) = .empty,
     keys: std.ArrayList(Arm) = .empty,
     acts: std.ArrayList(Arm) = .empty,
@@ -5464,6 +5469,8 @@ pub const Gen = struct {
             } else try t.f(g.a, "{d}.U8", .{modes});
             try t.s(g.a, " }");
             var bt: Buf = .{};
+            // B3: the declared types of this component, so a bind of the wrong type is reported at the use.
+            if (usesWord(t.text.items, "boink_props")) if (try g.sigParams("boink_step, boink_props")) |ps| try bt.f(g.a, "boink_bind_{d}_{s} : {s} -> _\n", .{ n, b.name, ps });
             try bt.f(g.a, "boink_bind_{d}_{s} = ", .{ n, b.name });
             if (g.component) try bt.f(g.a, "|{s}boink_step, {s}boink_props| ", .{ if (usesWord(t.text.items, "boink_step")) "" else "_", if (usesWord(t.text.items, "boink_props")) "" else "_" });
             try bt.buf(g.a, t);
@@ -5476,13 +5483,22 @@ pub const Gen = struct {
             reads |= try g.placeBits(b.place);
         }
         var prop_bs: std.ArrayList([]const Bound) = .empty;
+        const declared = try g.declaredProps(tag);
         for (el.attrs) |at| {
             if (g.attrKind(at) != .plain) continue;
             const name = at.name.text(g.src);
             var pv: Buf = .{};
             switch (at.value) {
-                .none => try pv.s(g.a, "|_, _, _| Bool.True"),
-                .text => |tx| try pv.f(g.a, "|_, _, _| {s}", .{try g.strLit(try decode(g.a, tx.text(g.src)))}),
+                .none => {
+                    try pv.s(g.a, "|_, _, _| ");
+                    try pv.runs.append(g.a, .{ .at = @intCast(pv.text.items.len), .src = at.name.start, .len = at.name.end - at.name.start });
+                    try pv.s(g.a, "Bool.True");
+                },
+                .text => |tx| {
+                    try pv.s(g.a, "|_, _, _| ");
+                    try pv.runs.append(g.a, .{ .at = @intCast(pv.text.items.len), .src = tx.start, .len = @max(1, tx.end - tx.start) });
+                    try pv.s(g.a, try g.strLit(try decode(g.a, tx.text(g.src))));
+                },
                 .expr => |e| {
                     g.table = .helper;
                     g.resetHelper();
@@ -5502,9 +5518,18 @@ pub const Gen = struct {
                 .mixed => unreachable,
             }
             var pt: Buf = .{};
-            try pt.f(g.a, "boink_prop_{d}_{s} = ", .{ n, name });
             const is_expr = at.value == .expr;
-            if (g.component) try pt.f(g.a, "|{s}boink_step, {s}boink_props| ", .{ if (is_expr and usesWord(pv.text.items, "boink_step")) "" else "_", if (is_expr and usesWord(pv.text.items, "boink_props")) "" else "_" });
+            const reads_props = is_expr and usesWord(pv.text.items, "boink_props");
+            // B3: the declared type of the prop, so a literal gets it and a wrong value is
+            // reported here, at the value.
+            if (scopem.hasField(declared, name)) {
+                if (g.component) {
+                    const ps = if (reads_props) try g.sigParams("boink_step, boink_props") else null;
+                    try pt.f(g.a, "boink_prop_{d}_{s} : {s} -> (_, List(U64), U64 -> {s}.Prop_{s})\n", .{ n, name, ps orelse "_, _", tag, name });
+                } else try pt.f(g.a, "boink_prop_{d}_{s} : {s}, List(U64), U64 -> {s}.Prop_{s}\n", .{ n, name, g.model, tag, name });
+            }
+            try pt.f(g.a, "boink_prop_{d}_{s} = ", .{ n, name });
+            if (g.component) try pt.f(g.a, "|{s}boink_step, {s}boink_props| ", .{ if (is_expr and usesWord(pv.text.items, "boink_step")) "" else "_", if (reads_props) "" else "_" });
             try pt.buf(g.a, pv);
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> {s}", .{ try g.locStr(at.name.start), tag, name }), .text = pt });
             try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, args });
@@ -5594,6 +5619,16 @@ pub const Gen = struct {
         try b.appendSlice(g.a, if (st.args.len > 0) " }, " else "}, ");
         if (st.cn_top) |t| try b.print(g.a, "{s}.k + {d}", .{ cn, st.depth - t }) else try b.print(g.a, "boink_step + {d}", .{st.depth});
         return b.items;
+    }
+
+    /// The value props that the component `tag` declares, whose types its module exports as
+    /// `Prop_<name>`: none when its source is not known, or for a route file (the router
+    /// gives its props).
+    fn declaredProps(g: *Gen, tag: []const u8) E![]const parse.Field {
+        const cs = g.opts.comps orelse return &.{};
+        if (cs.routeOf(tag) != null) return &.{};
+        const decl = try scopem.componentDecl(g.a, cs.read(cs.ctx, tag) orelse return &.{}) orelse return &.{};
+        return decl.props;
     }
 
     /// The slot table of component `tag` (JF7), null without its source.
@@ -5931,8 +5966,10 @@ pub const Gen = struct {
     fn lowerQuery(g: *Gen, el: *const parse.Element, tag: []const u8) E!VNode {
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "QUERY", "`<{s}>` has no children: write `<{s} key={{...}} bind:value={{...}} load={{...}} />`.", .{ tag, tag });
-        if (g.component or g.each_stack.items.len > 0 or g.content_depth > 0 or g.cur_part != null)
-            return g.fail(el.open, "QUERY", "`<{s}>` goes in the template of an app, outside an `{{#each}}`, the content of a component use and the parts of an `{{#await}}`: it keeps one cache entry loaded for as long as it is mounted.", .{tag});
+        if (g.component and g.opts.route == null)
+            return g.fail(el.open, "QUERY", "`<{s}>` in a component: it goes in the template of an app, in a page or in a layout. Put it there, and give the component the value as a prop (`user={{users.get(key)}}`).", .{tag});
+        if (g.each_stack.items.len > 0 or g.content_depth > 0 or g.cur_part != null)
+            return g.fail(el.open, "QUERY", "`<{s}>` goes in the template of an app, in a page or in a layout, outside an `{{#each}}`, the content of a component use and the parts of an `{{#await}}`: it keeps one cache entry loaded for as long as it is mounted.", .{tag});
         var key: ?parse.Expr = null;
         var age: ?parse.Expr = null;
         var load: ?parse.Expr = null;
@@ -5949,7 +5986,7 @@ pub const Gen = struct {
             } else if (kind == .plain and std.mem.eql(u8, name, "max_age")) {
                 age = val orelse return g.fail(at.name.start, "QUERY", "`max_age` of `<{s}>` is a number of milliseconds: `max_age={{60_000}}`.", .{tag});
             } else if (kind == .plain and std.mem.eql(u8, name, "load")) {
-                load = val orelse return g.fail(at.name.start, "QUERY", "`load` of `<{s}>` is a function `Str, Io(Model) => Try(a, [Canceled, ..e])`: `load={{load_user!}}`.", .{tag});
+                load = val orelse return g.fail(at.name.start, "QUERY", "`load` of `<{s}>` is a function `Str, Io({s}) => Try(a, [Canceled, ..e])`: `load={{load_user!}}`.", .{ tag, if (g.opts.route != null) "{}" else "Model" });
             } else if (kind == .bind and std.mem.eql(u8, at.arg.text(g.src), "value") and at.value == .expr) {
                 bind = at;
             } else return g.fail(at.name.start, "QUERY", "`{s}` on `<{s}>`: it takes `key={{...}}`, `bind:value={{path}}`, `max_age={{ms}}` and `load={{...}}`.", .{ name, tag });
@@ -5960,7 +5997,7 @@ pub const Gen = struct {
         // `max_age` and `load` are built one time: they cannot read the model.
         const lc = g.exprCode(le);
         for (try g.uses(lc)) |u| if ((try g.place(u.name, &.{})) != null)
-            return g.fail(u.start, "QUERY", "`load` of `<{s}>` is a function built one time: it cannot read `{s}`; it gets the key and an `Io` that reads the model.", .{ tag, u.name });
+            return g.fail(u.start, "QUERY", "`load` of `<{s}>` is a function built one time: it cannot read `{s}`; it gets the key and {s}.", .{ tag, u.name, if (g.opts.route != null) "an `Io({})`, so put what it needs in the key" else "an `Io` that reads the model" });
         var ac: ?Code = null;
         if (age) |e| {
             const c = g.exprCode(e);
@@ -5975,6 +6012,7 @@ pub const Gen = struct {
         const p = try g.place(pp.root, pp.path) orelse
             return g.fail(be.span.start, "QUERY", "`{s}` is not a model field.", .{pp.root});
         if (p.root != .field) return g.fail(be.span.start, "QUERY", "`bind:value` of `<{s}>` is a path of the model, not of `{s}`.", .{ tag, pp.root });
+        if (g.opts.route) |r| return g.routeQuery(el, tag, r, p.root.field, ke, be, age, le);
         // The key: a text hole of the model.
         const kc = g.exprCode(ke);
         const kdeps = try g.readSet(try g.bindings(&.{kc}, null));
@@ -5999,6 +6037,29 @@ pub const Gen = struct {
         return .{ .raw = .{ .buf = b, .labels = try g.labelsOf(deps) } };
     }
 
+    /// `<boink:query>` in a page or a layout (E1): the task node that `View.query` is, on the binds
+    /// of the route file. Its key is the marker of the cache, and its handler starts the load as a
+    /// task of the root (`ctx.root().first!("query:<key>", ...)`) with one writer, the cache. So the
+    /// load lands also when the page goes first, and it wakes only the readers of the cache.
+    /// A page's own `Model` goes with the page, so the cache is in the state of a layout.
+    fn routeQuery(g: *Gen, el: *const parse.Element, tag: []const u8, r: Route, root: []const u8, key: parse.Expr, path: parse.Expr, age: ?parse.Expr, load: parse.Expr) E!VNode {
+        if (r.role == .page) {
+            for (r.layouts) |l| {
+                if (std.mem.eql(u8, l.name, root)) break;
+            } else return g.fail(path.span.start, "QUERY", "`bind:value` of `<{s}>` in a page is the `Query` cache of a layout above it, {s}. `{s}` is in the page's own `Model`, which goes with the page, and the cache must stay: a load can end after the page is gone.", .{ tag, if (r.layouts.len > 0) try g.print("for example `bind:value={{{s}.{s}}}`", .{ r.layouts[0].name, root }) else "and this page has none (add a `Layout.boink`)", root });
+        }
+        const k = key.span.text(g.src);
+        const p = path.span.text(g.src);
+        const kc = try g.synth(try g.print("{s}.marker({s})", .{ p, k }));
+        const kh = try g.textHole(key.span.start, "<boink:query> key", &.{kc}, try g.wrapped("boink_str", kc));
+        const code = try g.synth(try g.print(syn_ctx ++ ".at({s}).first!(\"query:${{{s}}}\", Writer.load_due({s}, {s}, {s}))", .{ p, k, k, if (age) |e| e.span.text(g.src) else "0", load.span.text(g.src) }));
+        const body = try g.classify(code.buf, code.toks, false, 0, code.end);
+        g.at_root = true;
+        defer g.at_root = false;
+        const h = try g.handler(null, el, "task", "", null, .{ .body = body, .pos = load.span.start, .what = "<boink:query> load", .ctx = true });
+        return .{ .sub = .{ .kind = "task", .arg = try g.strLit(try g.print("{s} query", .{h.writers})), .on = h, .key = kh, .one = true } };
+    }
+
     /// `Sub("port", "ping", boink_on(...))`, or the task node under its key.
     fn subText(g: *Gen, x: @FieldType(VNode, "sub")) ![]const u8 {
         if (std.mem.eql(u8, x.kind, "title")) {
@@ -6007,6 +6068,7 @@ pub const Gen = struct {
         }
         if (std.mem.eql(u8, x.kind, "leave")) return g.print("Sub(\"leave\", {s}, On(\"leave\", 0, Pure(|boink_m, _, _, _| boink_m)))", .{x.arg});
         const h = try g.hrefText(x.on);
+        if (x.key != null and x.one) return g.print("Switch(2, {s}, |_| Sub(\"{s}\", {s}, {s}))", .{ try g.tRef(x.key.?), x.kind, x.arg, h });
         if (x.key) |kh| {
             // `"name ${boink_key}"`: the literal of the name, then the key.
             const name_lit = x.arg[0 .. x.arg.len - 1];
@@ -8300,8 +8362,21 @@ pub const Gen = struct {
                     g.markD();
                     try s.line.s(g.a, try g.print("boink_at_{d}(boink_props, boink_env, boink_d, ", .{site.helper}));
                 } else try s.line.s(g.a, if (site.arg == i) try g.print("boink_at_{d}(", .{site.helper}) else ")");
+                if (site.late) try s.line.s(g.a, if (site.arg == i) "Writer.late(" else ")");
                 s.span = t.start;
             };
+            const late = for (g.cur_at) |site| {
+                if (site.late and site.close + 2 == i) break true;
+            } else false;
+            if (late) {
+                if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
+                try s.line.s(g.a, "latest!");
+                s.prev_end = t.end;
+                s.span = t.end;
+                force = false;
+                i += 1;
+                continue;
+            }
             if (use_at[i]) |u| if (g.resolve(body.uses[u].name)) |k| {
                 if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
                 // A `{@const}` (or a payload) outside the leaves was read before its statement,
@@ -8318,6 +8393,7 @@ pub const Gen = struct {
                 if (site.ctx == i) break site;
             } else null;
             if (at_site) |site| {
+                if (site.root) try s.line.s(g.a, ".root()");
                 s.prev_end = tk[site.close].end;
                 s.span = s.prev_end;
                 force = false;
@@ -8573,6 +8649,9 @@ pub const Gen = struct {
             if (k != .ctx) continue;
             const pos = if (body.mapped) t.start else body.start;
             const method: []const u8 = if (i + 2 < tk.len and tk[i + 1].kind == .dot and tk[i + 2].kind == .lower) buf[tk[i + 2].start..tk[i + 2].end] else "";
+            // E3: the root's `Ctx` changes the root model, whose type a route file cannot name.
+            if (g.opts.route) |r| if (std.mem.eql(u8, method, "debounce!"))
+                return g.fail(pos, "PLACE", "`{s}.debounce!` changes the model of the whole app, which a {s} cannot name. Name the field: `{s}.at(field).debounce!(key, ms, |old| new)`.", .{ body.uses[u].name, r.word(), body.uses[u].name });
             if (!std.mem.eql(u8, method, "at")) {
                 if (other == null and !inList(&ctx_quiet, method)) {
                     other = pos;
@@ -8586,14 +8665,23 @@ pub const Gen = struct {
             const close = lex.matching(tk, i + 3) orelse return g.fail(pos, "PLACE", "`ctx.at(` has no `)`.", .{});
             const meth: []const u8 = if (close + 3 < tk.len and tk[close + 1].kind == .dot and tk[close + 2].kind == .lower and tk[close + 3].kind == .lparen) buf[tk[close + 2].start..tk[close + 2].end] else "";
             // The start modes with a key (`latest!`, F4's `first!`) take it before the task.
-            const keyed = std.mem.eql(u8, meth, "latest!") or std.mem.eql(u8, meth, "first!");
+            const late = std.mem.eql(u8, meth, "debounce!");
+            const keyed = late or std.mem.eql(u8, meth, "latest!") or std.mem.eql(u8, meth, "first!");
             if (!keyed and !std.mem.eql(u8, meth, "run!"))
-                return g.fail(pos, "PLACE", "`ctx.at(...)` starts a task: `ctx.at(...).run!(|io, w| ...)`, or with a key `ctx.at(...).latest!(key, |io, w| ...)` or `ctx.at(...).first!(key, |io, w| ...)`.", .{});
+                return g.fail(pos, "PLACE", "`ctx.at(...)` starts a task: `ctx.at(...).run!(|io, w| ...)`, or with a key `ctx.at(...).latest!(key, |io, w| ...)` or `ctx.at(...).first!(key, |io, w| ...)`. A write after a delay is `ctx.at(path).debounce!(key, ms, |old| new)`.", .{});
             const end = lex.matching(tk, close + 3) orelse return g.fail(pos, "PLACE", "`.{s}(` has no `)`.", .{meth});
             var arg = close + 4;
             if (keyed) arg = (lex.findTop(tk[0..end], close + 4, .comma) orelse end) + 1;
+            // E3: the delay and the update.
+            if (late and (arg >= end or (lex.findTop(tk[0..end], arg, .comma) orelse end) + 1 >= end))
+                return g.fail(pos, "PLACE", "`ctx.at(path).debounce!` takes a key, a delay in ms and the update of the path: `ctx.at(text).debounce!(\"typing\", 200, |old| new)`.", .{});
             if (arg >= end) return g.fail(pos, "PLACE", "`ctx.at(...).{s}` needs the task: {s}`|io, w| ...`.", .{ meth, if (keyed) "a key, then " else "" });
             const ws = try g.atWriters(body, i + 4, close, pos);
+            if (late) {
+                if (ws.len != 1) return g.fail(pos, "PLACE", "`ctx.at(...).debounce!` writes one path or one group: `ctx.at(text).debounce!(...)`, `ctx.at(both: (text, count)).debounce!(...)`. Its update gets the old value and gives the new one.", .{});
+                // The update is of the path itself, so the helper gives its writer, not a record.
+                ws[0].named = false;
+            }
             const what = try g.shortText(buf[t.start..tk[close].end]);
             const helper = try g.atHelper(ws, base, pos, what);
             for (ws) |w| {
@@ -8616,7 +8704,7 @@ pub const Gen = struct {
                 try g.ex_leaves.append(g.a, .{ .pos = w.pos, .len = @intCast(w.text.len), .kind = "writer", .what = w.text, .deps = m });
             }
             base += @intCast(ws.len);
-            try sites.append(g.a, .{ .ctx = i, .close = close, .arg = arg, .end = end, .helper = helper });
+            try sites.append(g.a, .{ .ctx = i, .close = close, .arg = arg, .end = end, .helper = helper, .late = late, .root = g.at_root });
         }
         if (sites.items.len > 0) if (other) |p|
             return g.fail(p, "PLACE", "`{s}` in a handler that starts a task with `ctx.at`: the handler's other tasks and replies would write nothing (its writer list gives them the empty own set). Start this task with `ctx.at(...)` too; `ctx.at(model)` writes all.", .{other_name});
@@ -11262,13 +11350,42 @@ pub const Gen = struct {
         return g.print("boink_i, {s}, {s}, {s}boink_m, {s}", .{ if (g.uses_scope[k]) "boink_step" else "_boink_step", if (g.uses_props[k]) "boink_props" else "_boink_props", cn, env });
     }
 
-    /// The annotation of table `name` of a component, with parameters `ps`, when it reads
-    /// its props (F4, CB1): the props record, each bindable prop a `Scope` of its field's type
-    /// in `Binds`, each value prop `_`. Without it Roc gives a number literal of a write the
-    /// type `Dec` (`n = n + 1`, `n = 0`), and `roc check` fails at the use, where the place
-    /// has its type.
+    /// A type text on one line, in parentheses when it is a function (it follows a `->`).
+    fn typeText(g: *Gen, ty: []const u8) ![]const u8 {
+        var o: std.ArrayList(u8) = .empty;
+        var it = std.mem.tokenizeAny(u8, ty, " \t\r\n");
+        while (it.next()) |w| try o.print(g.a, "{s}{s}", .{ if (o.items.len == 0) "" else " ", w });
+        var depth: usize = 0;
+        for (o.items, 0..) |c, i| switch (c) {
+            '(', '[', '{' => depth += 1,
+            ')', ']', '}' => depth -|= 1,
+            '>' => if (depth == 0 and i > 0 and (o.items[i - 1] == '-' or o.items[i - 1] == '=')) return g.print("({s})", .{o.items}),
+            else => {},
+        };
+        return o.items;
+    }
+
+    /// The type of the value prop `pr` in an annotation. A route file imports `Route` and
+    /// `core.Router` only when its text names them, so `route` and `nav` can be `_`.
+    fn propType(g: *Gen, pr: parse.Field) ![]const u8 {
+        const need: []const u8 = if (g.opts.route == null) "" else if (std.mem.eql(u8, pr.ty, "Route")) "Route" else if (std.mem.eql(u8, pr.ty, "Router.Nav")) "Router" else "";
+        if (need.len > 0 and !namesWord(g.src, need)) return "_";
+        return g.typeText(pr.ty);
+    }
+
+    /// The annotation of `name` (a table, the view or the op list) of a component, with
+    /// parameters `ps`, when it has the props (F4, CB1): the props record, each bindable prop a
+    /// `Scope` of its field's type in `Binds`, each value prop a function that gives its type
+    /// in `Props` (B3). Without it Roc gives a number literal the type `Dec` (`n = n + 1`,
+    /// `level={3}`). The record is open: a use may give a prop that is not declared (a warning).
     fn scopeSig(g: *Gen, name: []const u8, ps: []const u8) !?[]const u8 {
-        if (!g.component or g.fields.len == 0) return null;
+        const types = try g.sigParams(ps) orelse return null;
+        return try g.print("{s} {s} _", .{ types, if (name[name.len - 1] == '!') "=>" else "->" });
+    }
+
+    /// The parameter types of `scopeSig`; null when no parameter is the props.
+    fn sigParams(g: *Gen, ps: []const u8) !?[]const u8 {
+        if (!g.component or g.fields.len + g.props.len == 0) return null;
         var o: std.ArrayList(u8) = .empty;
         var read = false;
         var it = std.mem.splitSequence(u8, ps, ", ");
@@ -11277,14 +11394,18 @@ pub const Gen = struct {
             if (std.mem.eql(u8, p, "boink_props")) {
                 read = true;
                 try o.appendSlice(g.a, "{ ");
-                for (g.fields, 0..) |fl, i| try o.print(g.a, "{s}{s} : {{ get : _, List(U64), U64 -> {s}, over : _, List(U64), U64, ({s} -> {s}) -> _, modes : _ }}", .{ if (i == 0) "" else ", ", fl.name, fl.ty, fl.ty, fl.ty });
-                for (g.props) |pr| try o.print(g.a, ", {s} : _", .{pr.name});
-                try o.appendSlice(g.a, " }");
-            } else try o.append(g.a, '_');
+                for (g.fields) |fl| {
+                    const ty = try g.typeText(fl.ty);
+                    try o.print(g.a, "{s} : {{ get : _, List(U64), U64 -> {s}, over : _, List(U64), U64, ({s} -> {s}) -> _, modes : _ }}, ", .{ fl.name, ty, ty, ty });
+                }
+                for (g.props) |pr| try o.print(g.a, "{s} : _, List(U64), U64 -> {s}, ", .{ pr.name, try g.propType(pr) });
+                try o.appendSlice(g.a, ".. }");
+            } else if (std.mem.endsWith(u8, p, "boink_ev")) {
+                // With no type, a wrong use of the event or of `ctx` in a handler is reported in the op list.
+                try o.appendSlice(g.a, "Str");
+            } else try o.appendSlice(g.a, if (!g.viewLowering() and std.mem.endsWith(u8, p, "boink_ctx")) "Ctx(_)" else "_");
         }
-        if (!read) return null;
-        try o.print(g.a, " {s} _", .{if (name[name.len - 1] == '!') "=>" else "->"});
-        return o.items;
+        return if (read) o.items else null;
     }
 
     fn table_(g: *Gen, o: *Out, name: []const u8, sig: ?[]const u8, ps: []const u8, arms: []const Arm, what: []const u8) !void {
@@ -11445,6 +11566,16 @@ pub const Gen = struct {
         try o.ln(a, 0, try g.print("{s} :: [].{{", .{g.opts.module}));
         if (private) |k| {
             for (infos[k].aliases) |al| try o.ln(a, 1, try g.print("{s} : {s}", .{ al.name, al.name }));
+            // B3: the type of each value prop, which a use names (`Card.Prop_title`).
+            if (g.component and g.opts.route == null) for (g.props) |pr| {
+                var pb: Buf = .{};
+                try pb.f(a, "Prop_{s} : ", .{pr.name});
+                const ty = try g.typeText(pr.ty);
+                const at = @intFromPtr(pr.ty.ptr) -% @intFromPtr(g.src.ptr);
+                if (at < g.src.len and std.mem.eql(u8, ty, pr.ty)) try pb.runs.append(a, .{ .at = @intCast(pb.text.items.len), .src = @intCast(at), .len = @intCast(ty.len) });
+                try pb.s(a, ty);
+                try o.lines(a, 1, pb);
+            };
             if (infos[k].aliases.len > 0) try o.ln(a, 0, "");
         }
         if (module) |k| {
@@ -11797,7 +11928,10 @@ pub const Gen = struct {
             // `_` names keep roc from warning about unused variables.
             const step_p: []const u8 = if (usesWord(tb.text.items, "boink_step")) "boink_step" else "_boink_step";
             const props_p: []const u8 = if (usesWord(tb.text.items, "boink_props")) "boink_props" else "_boink_props";
-            try o.ln(a, 0, try g.print("boink_view = |{s}, {s}{s}|", .{ step_p, props_p, if (g.own_slots.len > 0) ", boink_sl" else "" }));
+            const slp: []const u8 = if (g.own_slots.len > 0) ", boink_sl" else "";
+            // B3: the declared types, also for a prop that no table reads (it is passed on).
+            if (try g.scopeSig("boink_view", try g.print("boink_step, boink_props{s}", .{slp}))) |sg| try o.ln(a, 0, try g.print("boink_view : {s}", .{sg}));
+            try o.ln(a, 0, try g.print("boink_view = |{s}, {s}{s}|", .{ step_p, props_p, slp }));
         } else {
             if (mainArms(g.texts.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_t : {s}U64 -> ({s}, List(U64), U64 -> Str)", .{ cs, g.model }));
@@ -11864,7 +11998,7 @@ pub const Gen = struct {
     const BranchT = union(enum) {
         keyed: u32, // spec list id, for any key (`{#key}`)
         arms: []const u32, // spec list ids for keys "0", "1", ...
-        task: struct { name_lit: []const u8, act: u32, n: u64, title: bool = false }, // `<boink:effect key>`, `<boink:title>`
+        task: struct { name_lit: []const u8, act: u32, n: u64, title: bool = false, one: bool = false }, // `<boink:effect key>`, `<boink:title>`
     };
 
     /// A new spec list; its id is taken before its branches', so the root list is 0.
@@ -12118,9 +12252,9 @@ pub const Gen = struct {
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
-                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on), .title = std.mem.eql(u8, x.kind, "title") } });
+                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on), .title = std.mem.eql(u8, x.kind, "title"), .one = x.one } });
                 // The key hole's read set (X2): a write that misses it does not call it.
-                try out.append(g.a, try g.spec(6, try g.itMark(.text, kh), e, try g.holeSets(kh), kh, g.branch_tables.items.len - 1));
+                try out.append(g.a, try g.spec(6, @as(u64, if (x.one) 2 else 0) | try g.itMark(.text, kh), e, try g.holeSets(kh), kh, g.branch_tables.items.len - 1));
             } else {
                 if (x.on.with) g.op_cx = true;
                 // A write set past bit 27 does not fit in `n`: a label scope of its paths
@@ -12455,7 +12589,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "# The op list of a switch branch: table, key.");
             if (!C) try o.ln(a, 0, try g.print("boink_branch : U64, Str -> {s}", .{ty}));
             var uses_key = false;
-            for (g.branch_tables.items) |bt| if (bt != .keyed) {
+            for (g.branch_tables.items) |bt| if (bt != .keyed and !(bt == .task and bt.task.one)) {
                 uses_key = true;
             };
             try o.ln(a, 0, try g.print("boink_branch = |boink_bt, {s}|", .{if (uses_key) "boink_key" else "_boink_key"}));
@@ -12470,7 +12604,7 @@ pub const Gen = struct {
                     }
                     try o.ln(a, 2, line.items);
                 },
-                .task => |t| if (t.title) try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"title\", b: boink_key, i: 0, j: 0 }}]", .{k})) else try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s} ${{boink_key}}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], t.act })),
+                .task => |t| if (t.title) try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"title\", b: boink_key, i: 0, j: 0 }}]", .{k})) else try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s}{s}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], if (t.one) "" else " ${boink_key}", t.act })),
             };
             try o.ln(a, 2, "_ => []");
             try o.ln(a, 1, "}");
@@ -12720,6 +12854,7 @@ pub const Gen = struct {
         if (C) {
             // A component's `ops` takes the settle of its parent's `ops` (AW6.3a, D1), `_` when
             // nothing in it settles.
+            if (try g.scopeSig("boink_template", try g.print("boink_step, boink_props, {s}boink_cx, boink_st, {s}", .{ sl_p, st }))) |sg| try o.ln(a, 0, try g.print("boink_template : {s}", .{sg}));
             try o.ln(a, 0, try g.print("boink_template = |boink_step, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_step, boink_props, {s}{s}boink_spec_0, boink_cx, boink_st{s})", .{ sl_p, st, if (g.cn) "boink_cn0({}), " else "", sl_p, sx }));
         } else {
             try o.ln(a, 0, try g.print("boink_template : (Template.Block -> Ctx({s})), (Template.Block, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
@@ -13395,6 +13530,9 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         for (g.props) |p| if (g.isField(p.name)) return diag.report(pstart, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
         // A prop is a local of the generated code too (PM1: `model` is a name of it).
         for (g.props) |p| {
+            if (std.mem.endsWith(u8, p.name, "?")) return diag.report(g.fieldPos(p.name), "PROPS", "`{s}: {s}`: a prop is never optional, every use gives it. For a value that can be missing, declare `{s} : Try({s}, [Missing])`.", .{ p.name, p.ty, std.mem.trimEnd(u8, p.name, " ?"), p.ty });
+            for (pinfo.aliases) |x| if (std.mem.startsWith(u8, x.name, "Prop_") and std.mem.eql(u8, x.name["Prop_".len..], p.name))
+                return diag.report(g.fieldPos(p.name), "NAME CLASH", "The type `{s}` of the `<script>` has the name that boink gives the type of the prop `{s}`: rename the type.", .{ x.name, p.name });
             if (g.isReserved(p.name)) return diag.report(g.fieldPos(p.name), "NAME CLASH", "The prop `{s}` is a name of the generated code ({s}): rename the prop, for example `{s}_value`.", .{ p.name, Gen.reservedRole(p.name), p.name });
             if (std.mem.startsWith(u8, p.name, "boink_")) return diag.report(g.fieldPos(p.name), "NAME CLASH", "Names starting with `boink_` are for the generated code: rename the prop.", .{});
         }
@@ -15599,6 +15737,14 @@ test "route files (RT2): a page or layout is a component with the router's names
         // `ctx.at` in a route file names its fields and the layouts' names.
         .{ .src = model ++ "<button onclick={|_, ctx| ctx.at(params).run!(|_io, _w| Ok({}))}>x</button>", .title = "PLACE", .text = "`params` is not a field of this page's `Model` or the name of a layout above it: in a page, `ctx` is the root's, so `ctx.at` names `likes`, `tags`, `root` and `posts`.", .at = "params)" },
         .{ .src = model ++ "<ul>{#each tags as t (t)}<li onclick={|_, ctx| ctx.at(t).run!(|_io, _w| Ok({}))}>{t}</li>{/each}</ul>", .title = "PLACE", .text = "`t` is not a field of this page's `Model` or the name of a layout above it: in a page, `ctx` is the root's, so `ctx.at` names `likes`, `tags`, `root` and `posts`.", .at = "t).run" },
+        // E1: `<boink:query>` in a page is on the cache of a layout.
+        .{ .src = model ++ "<boink:query key={\"u\"} bind:value={tags} load={|k, _| Ok(k)} />", .title = "QUERY", .text = "`bind:value` of `<boink:query>` in a page is the `Query` cache of a layout above it, for example `bind:value={root.tags}`. `tags` is in the page's own `Model`, which goes with the page, and the cache must stay: a load can end after the page is gone.", .at = "tags} load" },
+        .{ .src = model ++ "<ul>{#each tags as t (t)}<li><boink:query key={t} bind:value={root.users} load={|k, _| Ok(k)} /></li>{/each}</ul>", .title = "QUERY", .text = "`<boink:query>` goes in the template of an app, in a page or in a layout, outside an `{#each}`, the content of a component use and the parts of an `{#await}`: it keeps one cache entry loaded for as long as it is mounted.", .at = "<boink:query" },
+        .{ .src = model ++ "<boink:query key={\"u\"} bind:value={root.users} load={|k, _| Ok(k.repeat(likes))} />", .title = "QUERY", .text = "`load` of `<boink:query>` is a function built one time: it cannot read `likes`; it gets the key and an `Io({})`, so put what it needs in the key.", .at = "likes)" },
+        // E3: a debounce in a route file writes a path.
+        .{ .src = model ++ "<b onclick={|_, ctx| ctx.debounce!(\"k\", 9, |r| r)}>x</b>", .title = "PLACE", .text = "`ctx.debounce!` changes the model of the whole app, which a page cannot name. Name the field: `ctx.at(field).debounce!(key, ms, |old| new)`.", .at = "ctx.debounce!" },
+        .{ .src = model ++ "<b onclick={|_, ctx| ctx.at(likes, tags).debounce!(\"k\", 9, |r| r)}>x</b>", .title = "PLACE", .text = "`ctx.at(...).debounce!` writes one path or one group: `ctx.at(text).debounce!(...)`, `ctx.at(both: (text, count)).debounce!(...)`. Its update gets the old value and gives the new one.", .at = "ctx.at" },
+        .{ .src = model ++ "<b onclick={|_, ctx| ctx.at(likes).debounce!(\"k\", |n| n)}>x</b>", .title = "PLACE", .text = "`ctx.at(path).debounce!` takes a key, a delay in ms and the update of the path: `ctx.at(text).debounce!(\"typing\", 200, |old| new)`.", .at = "ctx.at" },
     }) |c| {
         var d: Diag = .{ .gpa = a, .file = "P.boink", .src = c.src };
         if (compile(a, c.src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = c.r }, &d)) |_| {} else |e| switch (e) {
@@ -15649,6 +15795,51 @@ test "route files (RT2): a page or layout is a component with the router's names
     var d2: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
     try std.testing.expectError(error.Reported, compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &d2));
     try std.testing.expectEqualStrings("COMPONENT", d2.items.items[0].title);
+}
+
+test "component prop types (B3): the module exports `Prop_x`, a use is annotated with it, an unknown component is not; the errors PROPS and NAME CLASH" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lvl = "<script lang=\"roc\" component>\nProps : {\n\t# the level\n\tlevel : U64,\n\tfmt : U64 -> Str,\n\t}\n</script>\n<p>{fmt(level)}</p>";
+    const Sib = struct {
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            return if (std.mem.eql(u8, name, "Lvl")) lvl else null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read };
+    var d: Diag = .{ .gpa = a, .file = "C.boink", .src = "" };
+    const Want = struct { src: []const u8, has: []const []const u8, not: []const u8 = "Other.Prop_" };
+    const uses = "<main><Lvl level={3} fmt={f} /><Other level={3} /></main>";
+    for ([_]Want{
+        .{ .src = lvl, .has = &.{ "\tProp_level : U64\n\tProp_fmt : (U64 -> Str)\n", "boink_view : _, { level : _, List(U64), U64 -> U64, fmt : _, List(U64), U64 -> (U64 -> Str), .. } -> _\n" } },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\nf = |n| n.to_str()\n</script>\n" ++ uses, .has = &.{"boink_prop_0_level : Model, List(U64), U64 -> Lvl.Prop_level\nboink_prop_0_level ="} },
+        .{ .src = "<script lang=\"roc\" component>\nBinds : { n : U64 }\nf = |n| n.to_str()\n</script>\n" ++ uses, .has = &.{"boink_prop_0_level : _, _ -> (_, List(U64), U64 -> Lvl.Prop_level)\nboink_prop_0_level ="} },
+    }) |w| {
+        d.src = w.src;
+        const out = try compile(a, w.src, .{ .file = "C.boink", .module = "C", .schema = &schemam.html, .comps = comps }, &d);
+        for (w.has) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+        try std.testing.expect(std.mem.indexOf(u8, out.roc, w.not) == null);
+    }
+    const Bad = struct { script: []const u8, title: []const u8, at: []const u8 };
+    for ([_]Bad{
+        .{ .script = "Props : { n ?: U64 }", .title = "PROPS", .at = "n ?:" },
+        .{ .script = "Prop_n : U64\nProps : { n : U64 }", .title = "NAME CLASH", .at = "n : U64 }" },
+    }) |c| {
+        const src = try std.fmt.allocPrint(a, "<script lang=\"roc\" component>\n{s}\n</script>\n<p>{{n}}</p>", .{c.script});
+        var db: Diag = .{ .gpa = a, .file = "C.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &db));
+        try std.testing.expectEqualStrings(c.title, db.items.items[0].title);
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, db.items.items[0].pos);
+    }
+    const q = "<script lang=\"roc\" component>\nBinds : { q : U64 }\n</script>\n<boink:query key={\"u\"} bind:value={q} load={|k, _| Ok(k)} />";
+    var dq: Diag = .{ .gpa = a, .file = "C.boink", .src = q };
+    try std.testing.expectError(error.Reported, compile(a, q, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &dq));
+    try std.testing.expectEqualStrings("`<boink:query>` in a component: it goes in the template of an app, in a page or in a layout. Put it there, and give the component the value as a prop (`user={users.get(key)}`).", dq.items.items[0].body);
 }
 
 test "component binds (CB1): `model` and `model=` are refused in a component; a handler's labels and write modes come from the binds it writes" {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.6 (unreleased)
+
+- B3: the types in a component's `Props` hold. `<Lvl level={3} />` with `Props : { level : U64 }` shows `3` (before: `3.0`), and a value of another type is a type error at the value in the template. The same for a prop that a component passes on, and for a bind of the wrong type in a component. `#` comments in a record of `Props`, `Binds` or `Model` are skipped. An optional field (`level ?: U64`) is the error PROPS, and a script type `Prop_level` next to a prop `level` is NAME CLASH. A wrong use of the event or of `ctx` in a handler of a component, a page or a layout is reported at that place.
+- E1: `<boink:query>` goes in a page and in a layout. `bind:value` is the cache of a layout (`root.users`), and `load` is `Str, Io({}) => Try(a, [Canceled, ..e])`. A new parameter loads the new key, and a load that runs when the page goes still lands in the cache. Core: `Writer.load_due`.
+- E3: `ctx.at(path).debounce!(key, ms, f)` in a template writes one path, or one group, after a delay, with `f` of the path's type. In a page or a layout it replaces `ctx.debounce!`, which is now the error PLACE there. Core: `Writer.late`.
+
 ## 0.0.5 (2026-12-19)
 
 - Android release bundles: `roc-boink-android` (the platform with the APK kit in `android/`: `apk.sh`, the engine and JNI archives of arm64-v8a and x86_64, the Gradle host, `template/`) and `roc-boink-mobile` (the `Mobile` package) are release assets with rows in `manifest.json` and `urls.txt`, and `header-android.roc` names them. `boink new my-app --platform=android` makes an Android app; `boink build --target=arm64glibc` and `--target=x64glibc` make the app archives, and `android/apk.sh` of the bundle links them into an APK (it needs the NDK 27.2.12479018, the SDK, a JDK and Gradle). `scripts/release-android.sh` makes the bundles (with `self-test`), `scripts/release-platforms.sh` calls it, and docs/RELEASING.md describes it.

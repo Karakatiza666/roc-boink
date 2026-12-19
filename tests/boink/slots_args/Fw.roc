@@ -48,10 +48,11 @@ boink_over_2 = |_boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d,
 
 # ---- components ----
 # Fw.boink:10:8 <Items> bind:items
+boink_bind_0_items : _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. } -> _
 boink_bind_0_items = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.l.get)(boink_m, boink_env, boink_d).items, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.l.over)(boink_m, boink_env, boink_d, |l| { ..l, items: boink_f(l.items) }), modes: boink_props.l.modes.bitwise_and(5) }
 
 # ---- holes ----
-boink_texts : _, _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ } }, _, _, _, _ -> _
+boink_texts : _, _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_texts = |boink_i, boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Fw.boink:10:65 text
@@ -79,7 +80,7 @@ boink_texts = |boink_i, boink_step, boink_props, boink_cn, boink_m, boink_env, b
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Fw.boink"
 	}
 
-boink_keys : _, _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ } }, _, _, _, _ -> _
+boink_keys : _, _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_keys = |boink_i, _boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Fw.boink:10:80 {#each item.tags as t, i (t)}
@@ -92,7 +93,7 @@ boink_keys = |boink_i, _boink_step, boink_props, boink_cn, boink_m, boink_env, b
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ } }, _, _, _, _, _ -> _
+boink_acts : _, _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. }, _, _, _, _, Str -> _
 boink_acts = |boink_i, boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Fw.boink:10:254 click, item
@@ -115,6 +116,7 @@ boink_on = |boink_step, boink_props, boink_cn, boink_event, boink_mode, boink_i|
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
+boink_view : _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|
 	{
 		boink_cd = boink_cn0({})
@@ -204,4 +206,5 @@ boink_dslot = |_boink_step, _boink_props, boink_cn, boink_sl, _boink_o, _boink_c
 boink_kl = |boink_step, boink_props, boink_cn, boink_sl, boink_spec, boink_cx, boink_st, boink_settle!|
 	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 104) boink_a.concat(boink_dslot(boink_step, boink_props, boink_cn, boink_sl, boink_o, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_step, boink_props, boink_cn, boink_o, boink_cx, boink_st, boink_settle!)))
 
+boink_template : _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_cn0({}), boink_sl, boink_spec_0, boink_cx, boink_st, boink_settle!)

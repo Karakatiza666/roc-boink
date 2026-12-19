@@ -71,6 +71,7 @@ R1 to R7 do not depend on where the task's code lives. boink reads the start sit
 | `ctx.at(..., start: (busy, error))` | A group writer `start : Writer({ busy : Bool, error : Str })` |
 | `ctx.at(..., model)` | The root writer `model : Writer(Model)` (3.6). `model` is already the template name of the whole model (`model = ...`, `docs/TEMPLATES_DESIGN.md` 4.5) |
 | `ctx.at(...).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)`, `.first!(k, \|io, w\| t)` | Start a task with these writers |
+| `ctx.at(p).debounce!(k, ms, f)` | Write `f` of the path (or of one group) `ms` ms after the last call with the key `k`: `.latest!(k, Writer.late(ms, f))` |
 | `<boink:effect key={e} on={\|_, ctx\| ctx.at(...).run!(...)} />` | A keyed task node; with no `key`, it runs while mounted. It replaces `<boink:task>` |
 | A path the task only reads (`ctx.at(presses, reached)`) | A writer that is never written costs no wake (revision 1 Q3 default, now free) |
 

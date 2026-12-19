@@ -47,12 +47,14 @@ boink_over_name = |boink_m, boink_f| { ..boink_m, name: boink_f(boink_m.name) }
 boink_bind_0_open = { get: |boink_m, _boink_env, _boink_d| boink_m.a.open, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, |a| { ..a, open: boink_f(a.open) }), modes: 7.U8 }
 
 # Page.boink:14:27 <Card> title
+boink_prop_0_title : Model, List(U64), U64 -> Card.Prop_title
 boink_prop_0_title = |_, _, _| "A"
 
 # Page.boink:19:8 <Card> bind:open
 boink_bind_1_open = { get: |boink_m, _boink_env, _boink_d| boink_m.b.open, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_b(boink_m, |b| { ..b, open: boink_f(b.open) }), modes: 7.U8 }
 
 # Page.boink:19:27 <Card> title
+boink_prop_1_title : Model, List(U64), U64 -> Card.Prop_title
 boink_prop_1_title = |_, _, _| "B"
 
 # ---- holes ----

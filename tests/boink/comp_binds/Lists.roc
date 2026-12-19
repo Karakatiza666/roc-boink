@@ -42,10 +42,11 @@ boink_item_0 = |boink_cn, boink_m, boink_env, boink_d| (boink_cn.a0.p0)(boink_m,
 
 # ---- components ----
 # Lists.boink:9:7 <Rows> bind:rows
+boink_bind_0_rows : _, { list : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, hits : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, .. } -> _
 boink_bind_0_rows = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.list.get)(boink_m, boink_env, boink_d), over: |boink_m, boink_env, boink_d, boink_f| (boink_props.list.over)(boink_m, boink_env, boink_d, boink_f), modes: boink_props.list.modes }
 
 # ---- holes ----
-boink_texts : _, _, { list : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, hits : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ } }, _, _, _, _ -> _
+boink_texts : _, _, { list : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, hits : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, .. }, _, _, _, _ -> _
 boink_texts = |boink_i, _boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Lists.boink:9:60 text
@@ -86,7 +87,7 @@ boink_keys = |boink_i, _boink_step, _boink_props, boink_cn, boink_m, boink_env, 
 	}
 
 # ---- handlers ----
-boink_acts : _, _, { list : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, hits : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ } }, _, _, _, _, _ -> _
+boink_acts : _, _, { list : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, hits : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, .. }, _, _, _, _, Str -> _
 boink_acts = |boink_i, _boink_step, boink_props, _boink_cn, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Lists.boink:9:212 click, no list
@@ -109,6 +110,7 @@ boink_on = |boink_step, boink_props, boink_cn, boink_event, boink_mode, boink_i|
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
+boink_view : _, { list : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, hits : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, .. } -> _
 boink_view = |boink_step, boink_props|
 	{
 		boink_cd = boink_cn0({})
@@ -197,4 +199,5 @@ boink_list = |boink_step, boink_props, boink_cn, boink_spec, boink_cx, boink_st,
 
 boink_kl = |boink_step, boink_props, boink_cn, boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_cn, boink_o, boink_cx, boink_st, boink_settle!))
 
+boink_template : _, { list : { get : _, List(U64), U64 -> List({ id : U64, name : Str, tags : List(Str) }), over : _, List(U64), U64, (List({ id : U64, name : Str, tags : List(Str) }) -> List({ id : U64, name : Str, tags : List(Str) })) -> _, modes : _ }, hits : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_cn0({}), boink_spec_0, boink_cx, boink_st, boink_settle!)

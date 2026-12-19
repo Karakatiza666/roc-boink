@@ -16,6 +16,7 @@ RoutesNewPage :: [].{
 }
 
 # ---- tree ----
+boink_view : _, { root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. } -> _
 boink_view = |_boink_step, _boink_props|
 	View.el("p", [Static("id", "new")], [View.text("New")])
 
@@ -42,4 +43,5 @@ boink_op = |_boink_step, _boink_props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
 
+boink_template : _, { root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. }, _, _, _ -> _
 boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)
