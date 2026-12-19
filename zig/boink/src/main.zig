@@ -1990,7 +1990,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     var it2 = out_dir.iterate();
     while (try it2.next(io)) |e| {
         // `dev-*`: the Blitz dev host's files (dev-state, dev-error, dev-specs), not the copy's.
-        if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-")) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
+        // The site manifest lists what the last build wrote to the output directory (B6).
+        if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-") and !std.mem.eql(u8, e.name, sitem.manifest_name)) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
     st.pkgs = pkg_stages.items;
@@ -2070,6 +2071,12 @@ pub fn deepenBy(a: std.mem.Allocator, src: []const u8, prefix: []const u8) ![]u8
         }
         line_start = c == '\n';
         if (c == '"' and p > h0 and p < h1) {
+            if (isRocPin(src, p)) {
+                const e = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse src.len - 1;
+                try o.appendSlice(a, src[p .. e + 1]);
+                p = e + 1;
+                continue;
+            }
             p = try copyPath(a, &o, src, p, prefix);
             continue;
         }
@@ -2083,6 +2090,15 @@ pub fn deepenBy(a: std.mem.Allocator, src: []const u8, prefix: []const u8) ![]u8
         p += 1;
     }
     return o.toOwnedSlice(a);
+}
+
+/// The string at `p` is the value of the header key `roc:` (a compiler pin, not a path).
+fn isRocPin(src: []const u8, p: usize) bool {
+    const before = std.mem.trimEnd(u8, src[0..p], " \t\r\n");
+    if (!std.mem.endsWith(u8, before, ":")) return false;
+    const key = std.mem.trimEnd(u8, before[0 .. before.len - 1], " \t");
+    if (!std.mem.endsWith(u8, key, "roc")) return false;
+    return key.len == 3 or !isIdent(key[key.len - 4]);
 }
 
 fn isIdent(c: u8) bool {
@@ -2210,7 +2226,9 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const map = try loadMap(ctx, try std.fmt.allocPrint(ctx.a, "{s}.map", .{abs})) orelse srcmap.Map{};
         // The source file: the map's `# source` name in the directory of the template (a
         // version 1 map has none: the template).
-        const src_path = if (map.source) |n| try std.fs.path.join(ctx.a, &.{ std.fs.path.dirname(boink) orelse ".", n }) else boink;
+        // A route file's source is its path from the app directory (`routes/a/Page.boink`), which
+        // `boink` already ends with: joining it to the directory again repeats `routes/` (E7).
+        const src_path = if (map.source) |n| (if (std.mem.endsWith(u8, boink, n) and (boink.len == n.len or boink[boink.len - n.len - 1] == '/')) boink else try std.fs.path.join(ctx.a, &.{ std.fs.path.dirname(boink) orelse ".", n })) else boink;
         const gen_src = Io.Dir.cwd().readFileAlloc(ctx.io, abs, ctx.a, .limited(64 << 20)) catch "";
         // Text of the template: the map. Code boink wrote: the `# Foo.boink:L:C what`
         // comment above it names the template part it was written for.
@@ -2426,6 +2444,16 @@ test "deepen: a package header's paths get ../../ too (GM1, a local package's co
     const out = try deepen(a, "## doc\npackage [Page] {\n    core: \"../../packages/core/main.roc\",\n}\n");
     defer a.free(out);
     try std.testing.expectEqualStrings("## doc\npackage [Page] {\n    core: \"../../../../packages/core/main.roc\",\n}\n", out);
+}
+
+test "deepen: a roc pin stays as it is, in an app header and in a package header (B5)" {
+    const a = std.testing.allocator;
+    const app = try deepen(a, "app [main!] {\n\tpf: platform \"../p/main.roc\",\n\troc: \"nightly-2026-12-16-0107675\",\n\trc: \"0.1.0\",\n}\n");
+    defer a.free(app);
+    try std.testing.expectEqualStrings("app [main!] {\n\tpf: platform \"../../../p/main.roc\",\n\troc: \"nightly-2026-12-16-0107675\",\n\trc: \"../../0.1.0\",\n}\n", app);
+    const pkg = try deepenBy(a, "package [A] { core: \"../c/main.roc\", roc:\"0.1.0\" }\n", "../../");
+    defer a.free(pkg);
+    try std.testing.expectEqualStrings("package [A] { core: \"../../../c/main.roc\", roc:\"0.1.0\" }\n", pkg);
 }
 
 test "deepen: header paths and file imports get ../../, URLs and other strings stay" {

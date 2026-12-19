@@ -5,7 +5,7 @@
   python3 -I scripts/release-notes.py --check FILE               check a notes file
 
 The notes are short: the release in one line, a link to CHANGELOG.md at the tag, the install lines
-(tln and `boink new`), the app headers (one line for each header*.roc of the release directory, made
+(tln, `boink new` for each platform, and the Android requirements), the app headers (one line for each header*.roc of the release directory, made
 from the file: its platform and packages by the bundle names of the manifests), and
 the downloads: the two things a user takes (a platform URL for the app header, and the boink archive
 of their system), the bundle names of dist/VERSION/manifest.json, the runtime and its license files,
@@ -19,6 +19,8 @@ import re
 import sys
 
 CAP = 125000
+# The NDK that the Android build uses (scripts/release-android.sh, build.zig).
+ANDROID_NDK = "27.2.12479018"
 
 
 def check(text, where):
@@ -91,7 +93,8 @@ def notes(version, dist):
         "## Install",
         "",
         f"- Install boink: `tln tool install {owner_repo}/boink@{version}` (tln 0.0.5 or later), or take the `boink` archive of your system (below).",
-        "- New app: `boink new my-app --platform web|blitz|dvui|macos`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
+        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
+        f"- Android: an app needs the Android SDK, the NDK {ANDROID_NDK} and a JDK 21 to become an APK ([the steps]({repo}/blob/{version}/docs/DEVELOPING.md#an-android-app)).",
         "",
         "## App headers",
         "",
