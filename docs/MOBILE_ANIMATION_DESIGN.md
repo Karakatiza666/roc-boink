@@ -316,7 +316,7 @@ The rule for all overlap: a play never stops another play. The drawn value of a 
 
 | Case | Rule, the same on both OSes |
 |---|---|
-| INTRO | For each marked node of the block's own clone, and each `global` one in the range: the enter progress is 0 before the first frame and plays to 1. The record has no block handle: the block is the block of its first node, which each mirror node keeps from its CLONE [inferred; AN5 checks it against the engine source, and reports if the record needs a block word] |
+| INTRO | For each marked node of the block's own clone, and each `global` one in the range: the enter progress is 0 before the first frame and plays to 1. The record has no block handle: the block is the block of the node at `d`, the base handle of the block, which each mirror node keeps from its CLONE [source: `adapter.zig` `intro` writes `E.blk(i).base` in `d`; AN5]. The block of the first node is not the rule: `firstNode` of a block that starts with a slot goes into the first part, whose nodes belong to the part's block. No wire word is needed |
 | LEAVE | The exit progress plays from 1 to 0 on the `out:` spec, with its own delay. An enter that still runs continues during that delay, so the node does not stand still. The easing runs forward in time on the way out, as in the other hosts |
 | REVIVE | The exit progress plays back to 1 with the timing of the `out:` spec, no delay, no stagger |
 | A new `pose` | Each changed field plays from its drawn value to the new value with the timing of the new pose |
@@ -573,7 +573,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | R6 | The Zig library does not link into the simulator app | First step of AN10. Stop and report |
 | R7 | The app does not build with `swiftc` alone, without an Xcode project | Fallback: a minimal project file in the tree, built with `xcodebuild` |
 | R8 | Many parts on Android cost too much in the draw phase | Measure 100 plays in AN7. The sum is a few floats for each node |
-| R9 | The block of an INTRO is not the block of its first node (hole 7) | AN5 reads the engine first. A block word in INTRO is an engine and wire change: report, do not add it alone |
+| R9 | The block of an INTRO is not the block of its first node (hole 7) | Closed in AN5: it is not, and the base handle in `d` gives the block (6.1). No wire change |
 
 ## 12. Questions for the user
 
@@ -593,7 +593,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | A hand-built `.app` with `swiftc` and `simctl`; a Zig static library in a simulator link | AN10 (R6, R7) |
 | `onPlaced` with an offset in the placement block gives a correct first frame | AN8a (R1) |
 | `CoroutineScope(AndroidUiDispatcher.Main)` outside a composition for `Animatable`; what a change of the duration scale does to a running play | AN6 |
-| The block of an INTRO record | AN5 (R9) |
+| The block of an INTRO record | Done in AN5 (R9): the node at `d` |
 | Hit testing follows the layer transform on both OSes | AN7, later on iOS |
 | That SwiftUI plays two-state layers off the main thread in this structure (the talk says it for built-in attributes) | not planned for 0.0.6: needs a device and a profiler |
 | The Mac run of AN2 (the Swift player against the same specs) | the Mac CI |
