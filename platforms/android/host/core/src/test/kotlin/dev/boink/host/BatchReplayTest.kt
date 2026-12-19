@@ -15,4 +15,5 @@ class BatchReplayTest {
     @Test fun rows() = replay("rows")
     @Test fun fade() = replay("fade")
     @Test fun tasks() = replay("tasks")
+    @Test fun persist() = replay("persist")
 }

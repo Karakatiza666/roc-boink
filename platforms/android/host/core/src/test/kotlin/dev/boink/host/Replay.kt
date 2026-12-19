@@ -153,6 +153,8 @@ class Replayer(val case: Case, engine: Engine) {
             "start" -> host.start(if (w.size > 1) w[1].substring(1).toByteArray() else ByteArray(0))
             "dump" -> assertEquals("${case.name}: dump after turn ${host.turns - 1}", output.joinToString("\n"), m.dump())
             "render" -> {} // a diagnostic of the engine, no turn (DESIGN-android-host.md 1)
+            // The sink's store steps: the scripted engine has no store (RealEngineTest runs the real one with a stored value).
+            "local-storage", "session-storage", "expect-storage", "expect-no-storage" -> {}
             "advance" -> {
                 val end = now + w[1].toLong()
                 while (true) {
