@@ -1094,6 +1094,14 @@ step! = |page, st, s|
 			_ = page.evaluate!("new Promise((ok) => { for (let i = 0; i < ${n}; i++) history.back(); (window.testClock?.realTimeout ?? setTimeout)(() => ok('x'), 300) })").map_err(Str.inspect)?
 			Ok({ ..st, forward: st.forward + (U64.from_str(n) ?? 0) })
 		}
+		Host({ words: ["smooth"], .. }) => {
+			_ = page.evaluate!("(() => { document.documentElement.style.scrollBehavior = 'smooth'; return '' })()").map_err(Str.inspect)?
+			Ok(st)
+		}
+		Host({ words: ["click-smooth", css, y], .. }) => {
+			got = on_loc!(page, { by: Css(css), nth: Unique }, "(el) => { el.click(); return scrollY >= ${y} ? 'the page is at ' + scrollY + ' at once' : '' }")?
+			if (got.is_empty()) Ok(st) else Err(got)
+		}
 		Host({ words: ["scroll-to", css, x, y], .. }) => {
 			why = on_loc!(page, { by: Css(css), nth: Unique }, "(el) => { el.scrollTo({ left: ${x}, top: ${y}, behavior: 'instant' }); return '' }")?
 			if (why.is_empty()) Ok(st) else Err(why)

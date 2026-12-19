@@ -1,0 +1,27 @@
+test "leave: the same fragment link twice keeps the index"
+ok 1 click test-id "home"
+ok 2 click test-id "about"
+ok 3 expect-current-location "/about"
+ok 4 click test-id "notes-link"
+ok 5 expect-current-location "/about#notes"
+ok 6 click test-id "notes-link"
+ok 7 host "set-hash" "notes"
+ok 8 expect-current-location "/about#notes"
+ok 9 click test-id "anchors"
+ok 10 back
+ok 11 expect-text test-id "held" "pop /about"
+ok 12 expect-current-location "/about#notes"
+ok 13 click test-id "stay"
+ok 14 expect-text test-id "held" "none"
+ok 15 expect-current-location "/about#notes"
+ok 16 back
+ok 17 expect-text test-id "held" "pop /about"
+ok 18 click test-id "proceed"
+ok 19 expect-current-location "/about"
+ok 20 expect-text test-id "held" "none"
+ok 21 back
+ok 22 expect-text test-id "held" "pop /"
+ok 23 click test-id "proceed"
+ok 24 expect-current-location "/"
+ok 25 expect-law
+passed 25 of 25

@@ -18,17 +18,23 @@ ok 16 expect-text css "#where" "/router/slash#frag at 3"
 ok 17 expect-scroll 0 1500
 ok 18 back
 ok 19 expect-text css "#where" "/router/slash at 2"
-ok 20 click css "#nomatch"
-ok 21 expect-current-location "/router/slash#nothing"
-ok 22 expect-text css "#where" "/router/slash#nothing at 3"
-ok 23 expect-scroll 0 0
-ok 24 host "set-hash" "frag"
-ok 25 expect-text css "#where" "/router/slash#frag at 4"
-ok 26 expect-scroll 0 1500
-ok 27 back
+ok 20 host "smooth"
+ok 21 host "click-smooth" "#jump" "1500"
+ok 22 expect-scroll 0 1500
+ok 23 back
+ok 24 expect-text css "#where" "/router/slash at 2"
+ok 25 expect-scroll 0 0
+ok 26 click css "#nomatch"
+ok 27 expect-current-location "/router/slash#nothing"
 ok 28 expect-text css "#where" "/router/slash#nothing at 3"
-ok 29 back
-ok 30 expect-text css "#where" "/router/slash at 2"
-ok 31 expect-scroll 0 0
-ok 32 expect-law
-passed 32 of 32
+ok 29 expect-scroll 0 0
+ok 30 host "set-hash" "frag"
+ok 31 expect-text css "#where" "/router/slash#frag at 4"
+ok 32 expect-scroll 0 1500
+ok 33 back
+ok 34 expect-text css "#where" "/router/slash#nothing at 3"
+ok 35 back
+ok 36 expect-text css "#where" "/router/slash at 2"
+ok 37 expect-scroll 0 0
+ok 38 expect-law
+passed 38 of 38

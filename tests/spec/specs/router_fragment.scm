@@ -26,9 +26,16 @@
     (forward)
     (expect-text (css "#where") "/router/slash#frag at 3")
     (expect-scroll 0 1500)
-    ; A fragment with no element: the URL and the index change, the scroll does not.
+    ; The browser owns the move: with a smooth page it is not at the target at once, and gets there.
     (back)
     (expect-text (css "#where") "/router/slash at 2")
+    (only web (host smooth))
+    (only web (host click-smooth "#jump" 1500))
+    (expect-scroll 0 1500)
+    (back)
+    (expect-text (css "#where") "/router/slash at 2")
+    (expect-scroll 0 0)
+    ; A fragment with no element: the URL and the index change, the scroll does not.
     (click (css "#nomatch"))
     (expect-current-location "/router/slash#nothing")
     (expect-text (css "#where") "/router/slash#nothing at 3")

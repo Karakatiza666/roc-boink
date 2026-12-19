@@ -549,6 +549,7 @@ The web host lines of `router_fragment.scm` and `router_transitions.scm` (`platf
 | `(host back-fast N)` | N calls of `history.back()` in one task |
 | `(host hide SEL)`, `(host show SEL)` | `display: none` on an element, and back: the page that lays out late |
 | `(host break-scroll)` | `window.scrollTo` throws: a failure inside the router's view transition callback |
+| `(host smooth)`, `(host click-smooth SEL Y)` | `scroll-behavior: smooth` on the page; a click that fails when the page is already at Y or below when the click returns (the move is the browser's smooth scroll) |
 | `(host set-hash FRAGMENT)` | `location.hash = FRAGMENT`: an address typed |
 
 ### 6.19 Raw text (RX1)
