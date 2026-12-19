@@ -111,6 +111,6 @@ ok 109 expect-text css "#people-body .ui-tr:nth-child(3)" "Fay 95769Pune"
 ok 110 expect-attr css "#people [role=columnheader]" @1 "aria-sort" "descending"
 ok 111 drag css "#people-resize-0" 0.5 0.5 -10 0.5
 ok 112 expect-attr css "#people-resize-0" "aria-valuenow" "117"
-ok 113 expect-count css "#people-body [role=row]" 11
+ok 113 expect-count css "#people-body [role=row]" 12
 ok 114 expect-law
 passed 114 of 114

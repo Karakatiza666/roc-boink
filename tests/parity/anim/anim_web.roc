@@ -66,6 +66,7 @@ css =
 	\\#m3::before { content: ""; display: block; height: 0; opacity: 1; transition: opacity 300ms linear; }
 	\\#m3.run::before { animation: fadein 1000ms linear; }
 	\\#all, #by-element { position: fixed; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; }
+	\\#log { height: 48px; overflow: hidden; }
 	\\#rm { color: rgb(0, 0, 0); }
 	\\@media (prefers-reduced-motion: reduce) { #rm { color: rgb(255, 0, 0); } }
 	\\@media (prefers-reduced-motion: no-preference) { #rm { color: rgb(0, 128, 0); } }

@@ -128,7 +128,7 @@
     (press "ArrowLeft")
     (expect-count (css "#files-node-util") 0)
     ; Table: sort by age, then descending; resize the name column by a drag (63 px to the
-    ; left); the body culls.
+    ; left); the lazy body mounts the 8 rows in view and 4 rows of overscan.
     (expect-attr (css "#people") "aria-rowcount" "1001")
     (click (css "#people-sort-1"))
     (expect-text (css "#people-body .ui-tr:nth-child(4)") "Chen 5020Oslo")
@@ -137,5 +137,5 @@
     (expect-attr (css "#people [role=columnheader]" :nth 1) "aria-sort" "descending")
     (only web (drag (css "#people-resize-0") 0.5 0.5 -10 0.5))
     (expect-attr (css "#people-resize-0") "aria-valuenow" "117")
-    (expect-count (css "#people-body [role=row]") 11)
+    (expect-count (css "#people-body [role=row]") 12)
     (expect-law)))

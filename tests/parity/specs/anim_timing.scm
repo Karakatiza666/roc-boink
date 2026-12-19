@@ -21,7 +21,7 @@
     (expect-animating false)
     (click (css "#jump"))
     (expect-animating false)
-    ; 948: the end of the document (`#end` is under 948 + 300).
+    ; 948: the end of the document (`#end` is under 948 + 300); `#log` is two lines high, so no font changes it.
     (expect-scroll 0 948)
     (wheel (css "#spacer") -100)
     (expect-animating false)
