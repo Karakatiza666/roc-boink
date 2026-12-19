@@ -11,7 +11,8 @@
 # Notices: assets/licenses/ (bionic BSD-2-Clause, Apache-2.0) added: apk +5658 B, release-apk +5170 B.
 # AD2: the F12 cookie jar and the public suffix list in libboink_app.so (so +85392 / +86720 B, apk +185024 B, release-apk +168640 B).
 # AD3: the storage file (Store.kt, FileStore); the measured sizes did not change (the dex growth fits the zip alignment).
+# AD4: HTTP on HttpURLConnection (Net.kt, the INTERNET permission, the debug network config): so +0 B, apk +33429 B, release-apk +16404 B.
 so-arm64-v8a 1090032
 so-x86_64 1222096
-apk 29027532
-release-apk 4400965
+apk 29060961
+release-apk 4417369
