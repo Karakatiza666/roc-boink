@@ -8,7 +8,7 @@
 //           (from the step before). The answer comes after the last wait.
 //   idle    counts the frame callbacks of the main thread for M ms (2000), after 500 ms: "frames"
 // A trace, in the order of the calls: [ms, "step", S], [ms, "turn", INDEX, LEAVING], [ms, "play", LINE of the play log],
-//   [ms, "frame"] for each frame of the player, and [ms, "draw", ID, opacity, dx, dy, sx, sy, rotate]. ms and the six
+//   [ms, "create"] for a new Activity, [ms, "frame"] for each frame of the player, and [ms, "draw", ID, opacity, dx, dy, sx, sy, rotate]. ms and the six
 //   numbers are in thousandths; ms is from the first step. ID is the attribute `id`, or the node handle. A node has a
 //   draw for each change of its numbers; its ms is that of the last frame, because the numbers are those of that time
 //   (docs/MOBILE_ANIMATION_DESIGN.md 10.1). Before the first frame of the player a draw has an old ms.
@@ -31,6 +31,7 @@ object Probe {
     /** Each applied turn as a log line: the runner times outros with it. */
     fun watch(ctx: Context, host: Host) {
         if (!on(ctx)) return
+        note(SystemClock.uptimeMillis(), "create")
         host.onTurn = { t, r ->
             Log.i(TAG, "turn $t $r leaving=${host.mirror.leaving.size}")
             note(SystemClock.uptimeMillis(), "turn", t.toLong(), host.mirror.leaving.size.toLong())
@@ -42,25 +43,27 @@ object Probe {
     private val main = Handler(Looper.getMainLooper())
     private var trace: ArrayList<Any?>? = null
     private var began = 0L
-    private var frameMs = 0L
+    private var frameUs = 0L
     private var handled = -1
 
-    private fun note(at: Long, vararg what: Any?) {
-        trace?.add(listOf<Any?>((at - began) * 1000, *what))
+    private fun noteUs(us: Long, vararg what: Any?) {
+        trace?.add(listOf<Any?>(us - began * 1000, *what))
     }
+
+    private fun note(ms: Long, vararg what: Any?) = noteUs(ms * 1000, *what)
 
     fun playLog(ctx: Context): ((String) -> Unit)? = if (on(ctx)) { line -> note(SystemClock.uptimeMillis(), "play", line) } else null
 
     /** The player steps its plays to the time of a frame. */
     fun frame(nanos: Long) {
-        frameMs = nanos / 1_000_000
-        note(frameMs, "frame")
+        frameUs = nanos / 1000
+        noteUs(frameUs, "frame")
     }
 
     /** The numbers that the layer of [n] draws: those of the last frame of the player. */
     fun drawn(n: Node, v: FloatArray) {
         if (trace == null) return
-        note(frameMs, "draw", n.attr("id") ?: n.id.toString(), *Array(6) { Math.round(v[it] * 1000.0) })
+        noteUs(frameUs, "draw", n.attr("id") ?: n.id.toString(), *Array(6) { Math.round(v[it] * 1000.0) })
     }
 
     private fun button(n: Node, text: String): Node? {

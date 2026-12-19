@@ -10,7 +10,8 @@ and the rotation are put back at the end, and the app is uninstalled.
 A case is a script for the probe `play` (Probe.kt): the app clicks its own buttons at exact times and gives a trace of
 each turn, each line of the play log and the six numbers that each node drew in each frame. `Oracle` gives the numbers
 of the same plays from tests/mobile/anim/vectors.py: a Bezier by bisection and a spring by its two roots, with no code
-of the app. Every drawn frame must be in the limits of 10.1, not only the frames at 25 %, 50 % and 75 %.
+of the app. Every drawn frame must be in the limits of 10.1, not only the frames at 25 %, 50 % and 75 %, and near the exact
+curve (EXACT).
 
 To add a case: a node with an `id` and a button in the app, and an item here that calls `case` with the plays.
 """
@@ -45,6 +46,9 @@ SPRING = ["spring", 1, 100, 10]
 WINDOW = 50
 # `left` after the expected end of an exit: at most 17 ms early, 250 ms late.
 EARLY, LATE = 17, 250
+# More than 10.1 asks: with each play from its own first frame there is no window, and a number may be off by this part of
+# its travel. The window of 50 ms alone takes a play that restarts for one that adds (0.06 of the travel in case 6).
+EXACT = 0.01
 
 
 def six(v):
@@ -169,7 +173,7 @@ class Run:
             raise NoFrame(f"{node} drew nothing")
         begins = [t.begins[p.step] for p in plays]
         wide = Oracle(plays, begins, scale)
-        lo, hi = int(begins[0]), int(wide.end) + 1
+        lo, hi = round(begins[0]), int(wide.end) + 1
         travel = [max(wide.at(ms)[k] for ms in range(lo, hi)) - min(wide.at(ms)[k] for ms in range(lo, hi)) for k in range(6)]
         limit = [max(1.0, 0.02 * travel[k]) if NUMBERS[k] in ("dx", "dy", "rotate") else 0.02 for k in range(6)]
         for at, v in draws:
@@ -194,6 +198,8 @@ class Run:
         err = 0
         for at, v in draws:
             err = max([err] + [abs(v[k] - exact.at(at)[k]) / max(travel[k], 1e-9) for k in range(6) if travel[k] > 0])
+        if err > EXACT:
+            raise Fail(f"{node} is {err:.4f} of the travel off the curve, the limit is {EXACT}")
         lag = max(f - b for f, b in zip(firsts, begins))
         self.table.append((name, len(draws), err, lag))
         return f"{len(draws)} frames in the limits, first frame {lag:.0f} ms after the batch, largest error {err:.4f} of the travel"
@@ -309,11 +315,13 @@ class Run:
     def t_rotation(self):
         """The screen turns in the middle of an exit: the play goes on, one left, and nothing plays again."""
         try:
-            t, _ = self.script("click Curve; click Box; wait 600; click Box; wait 5500", during=lambda: (time.sleep(1), self.rotator.rotate(1)))
+            t, _ = self.script("click Curve; click Box; wait 600; click Box; wait 5500", during=lambda: (time.sleep(2), self.rotator.rotate(1)))
         finally:
             self.rotator.restore_rotation()
         note = self.compare("exit, rotation", t, "box", [Play("exit", 2, LINEAR, 4000, frames=[(0, {"opacity": 0})], up=False)])
         note += "; " + self.left_after(t, 2, 4000)
+        if not [1 for r in t.rows if r[1] == "create" and t.begins[2] + 100 < r[0] < t.lefts[0][0] - 100]:
+            raise Fail("no new Activity in the middle of the exit: no proof")
         if len(t.plays) != 3:
             raise Fail(f"the play log has more than the enter, the exit and the left: {t.plays}")
         if any(v != OWN for at, v in t.draws("curve") if at > t.begins[0] + 500):
