@@ -31,6 +31,9 @@ class Spec(val floats: FloatArray) {
     /** The 8 fields of the frame at [pos] (0 to 1, linear between frames): opacity, dx, dy, mx, my, sx, sy, rotate. */
     fun sample(pos: Float, out: FloatArray) = sample(floats, pos, out)
 
+    /** A frame has a shift (`mx`, `my`): the FLIP delta of `animate:flip`. No other layer draws it. */
+    val shifted get() = (0 until frames).any { floats[HEAD + FRAME * it + 4] != 0f || floats[HEAD + FRAME * it + 5] != 0f }
+
     /** The fields of the last frame: the value that a pose gives. */
     fun last(): FloatArray = FloatArray(FIELDS) { floats[HEAD + FRAME * (frames - 1) + 1 + it] }
 
@@ -118,13 +121,24 @@ class Specs(private val parser: AnimParser, private val log: (String) -> Unit) {
     private val cache = HashMap<String, Spec?>()
     private val seen = HashSet<String>()
 
-    fun directive(text: String): Spec? {
-        if (cache.containsKey(text)) return cache[text]
-        if (cache.size >= CACHE) cache.clear()
-        return parse(text).also { cache[text] = it }
+    /** [moves]: the text is for `animate:`, where a shift is the move (row AN8). */
+    fun directive(text: String, moves: Boolean = false): Spec? {
+        val spec = if (cache.containsKey(text)) {
+            cache[text]
+        } else {
+            if (cache.size >= CACHE) cache.clear()
+            parse(text).also { cache[text] = it }
+        }
+        return shift(text, spec, moves)
     }
 
-    fun pose(text: String): Spec? = parse(text)
+    fun pose(text: String): Spec? = shift(text, parse(text), false)
+
+    /** A shift is the move of `animate:`: no other layer draws it, and the author gets one log line (also for a cached text). */
+    private fun shift(text: String, spec: Spec?, moves: Boolean): Spec? {
+        if (!moves && spec != null && spec.shifted) note(text, "a shift (mx, my) is only for animate:flip and is not played here")
+        return spec
+    }
 
     private fun parse(text: String): Spec? = when (val r = parser.parse(text)) {
         Parsed.None -> null

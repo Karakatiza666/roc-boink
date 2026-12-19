@@ -937,7 +937,7 @@ fn addIosCore(b: *std.Build) void {
 //   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
 //                                  header layout (header_test.zig), the ELF symbol check of both
 //                                  archives (elf_check.zig)
-//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl and
+//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch}_tpl and
 //                                  tests/android/lazy_tpl on the recording sink against tests/android/<app>.out
 //                                  (-Dandroid-update writes them, -Dandroid-only=NAME), then
 //                                  tests/android/parity.py against the macOS twin's transcript
@@ -996,7 +996,7 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
 // The A9 checklist on a device (experiments/skip-cross-compile PLAN.md A9). Not in the default
 // build or CI: it needs a device.
 //   zig build android-device -Dandroid-serial=S [-Dandroid-device-mode=emulator|phone]
-//       scripts/android-device.sh test: counter, rows, fade, tasks (examples/android), lazy, crash, persist and net; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
+//       scripts/android-device.sh test: counter, rows, fade, motion, tasks (examples/android), lazy, crash, persist and net; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
 //       (tests/android/{lazy,crash}_tpl) linked for the mode's ABI, one debug APK each, then
 //       tests/android/device.py: PASS or FAIL per item
 fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
@@ -1027,6 +1027,7 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "counter", .dir = "examples/android/counter_tpl", .module = "Counter" },
         .{ .name = "rows", .dir = "examples/android/rows_tpl", .module = "Rows" },
         .{ .name = "fade", .dir = "examples/android/fade_tpl", .module = "Fade" },
+        .{ .name = "motion", .dir = "examples/android/motion_tpl", .module = "Motion" },
         .{ .name = "tasks", .dir = "examples/android/tasks_tpl", .module = "Tasks" },
         .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
         // AN6: the cases of the player (tests/android/anim.py).
@@ -1285,7 +1286,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
             .{ .name = "anim_spec", .module = animSpec(b) },
         },
     }) });
-    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch,persist,net}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
+    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
     const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
@@ -1293,6 +1294,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         // WN8: the rows list is lazy (initial 2, `scroll` steps): its op stream is not that of the macOS todos app, a plain keyed each.
         .{ .name = "rows", .module = "Rows" },
         .{ .name = "fade", .module = "Fade", .twin = "fade" },
+        // AN7: the tour of the animation words (`motion`, `pose`, `per_os`, stagger, `animate:flip`).
+        .{ .name = "motion", .module = "Motion" },
         // A6: tasks (cancel, owner, abandon) and await (pending, settle, superseded) on the real scheduler.
         .{ .name = "tasks", .module = "Tasks", .twin = "tasks" },
         .{ .name = "search", .module = "Search", .twin = "search" },
@@ -1394,6 +1397,7 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "controls", .module = "Controls" },
         .{ .name = "rows", .module = "Rows", .ios = false },
         .{ .name = "fade", .module = "Fade" },
+        .{ .name = "motion", .module = "Motion" },
         .{ .name = "tasks", .module = "Tasks" },
         // AD5: the first corpus with a `storage` subscription.
         .{ .name = "persist", .module = "Persist" },
