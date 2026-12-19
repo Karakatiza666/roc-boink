@@ -56,22 +56,18 @@ boink_range = |boink_xs, boink_env, boink_at|
 	}
 
 # ---- {#each sorts as s (s)}, Parent.boink:29:3, depth 0 ----
-boink_item_0 : Model, List(U64), U64 -> _
 boink_item_0 = |_boink_m, boink_env, boink_d| List.from_iter((sorts).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Parent.boink:29:3)"
 
 # ---- {#each sorts as s, i (s)}, Parent.boink:33:2, depth 0 ----
-boink_item_1 : Model, List(U64), U64 -> _
 boink_item_1 = |_boink_m, boink_env, boink_d| List.from_iter((sorts).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Parent.boink:33:2)"
 
 # ---- {#each grid as row (row.id)}, Parent.boink:34:2, depth 0 ----
-boink_item_2 : Model, List(U64), U64 -> _
 boink_item_2 = |_boink_m, boink_env, boink_d| List.from_iter((grid).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Parent.boink:34:2)"
 
 # ---- {#each row.cells as c (c)}, Parent.boink:34:34, depth 1 ----
 boink_item_3 = |boink_m, boink_env, boink_d| boink_item_2(boink_m, boink_env, boink_d).cells.get(boink_env.get(boink_d + 1) ?? 0) ?? crash "boink: stale each index (Parent.boink:34:34)"
 
 # ---- {#each sorts as s (s) lazy={{ initial: 1 }}}, Parent.boink:35:2, depth 0 ----
-boink_item_4 : Model, List(U64), U64 -> _
 boink_item_4 = |_boink_m, boink_env, boink_d| List.from_iter((sorts).iter()).get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Parent.boink:35:2)"
 
 # ---- {#each xs as x (x)}, Parent.boink:47:3, depth 0 ----

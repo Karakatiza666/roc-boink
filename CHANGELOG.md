@@ -18,6 +18,8 @@
 - B8 (web router): the restore of a Back, one frame later, does not undo a scroll made after the first restore. It still runs when nothing was scrolled since the first, so content that lays out late is placed.
 - E6: docs/RECIPES.md, "CSP": the hash of the router root's `style="display: contents"` for a strict `style-src-attr`. A test of `zig/boink` compares the hash with the attribute that the route scan writes. The attribute stays: a `slot` element or a script that sets the style would change the server render, the goldens and the Blitz layout, which has no check here.
 - Spec runner: the web host lines `watch-rejections`, `expect-rejections`, `back-fast`, `smooth`, `click-smooth`, `scroll-to`, `hide`, `show`, `break-scroll` and `set-hash`; the specs `router_fragment.scm`, `router_transitions.scm`, `router_restore.scm`, `leave_fragment.scm` and `leave_fragment_twice.scm`, and eleven mutants of router.js.
+- F2b: an `{#each}` over a constant of the script (a list, a `Dict`, a `Set`) no longer stops the app: the item accessor has no `-> _` annotation when the list reads no model field. With the annotation the pinned Roc compiler made code that failed at run time with "pattern match failed" (a wasm trap in the browser, a crash in `TestHost`). Repro and issue text: `.tmp/release-0.0.6/F2/final/f2b-roc-repro/`.
+- F2b: a hole that reads nothing (a constant) does not join a hole with the same text that reads fields, so `boink explain` keeps "reads nothing" for it.
 
 ## 0.0.5 (2026-12-19)
 

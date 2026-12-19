@@ -287,7 +287,7 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			env = boink_c1_env
 			boink_str(env)
 		}
-		# SnippetNames.boink:145:3 {#each} outer fields: log, also SnippetNames.boink:159:10
+		# SnippetNames.boink:145:3 {#each} outer fields: log
 		15 => ""
 		# SnippetNames.boink:147:25 text
 		16 => {
@@ -340,20 +340,22 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 			it = boink_item_3(boink_m, boink_env, boink_d)
 			boink_str(it.id)
 		}
+		# SnippetNames.boink:159:10 {#await} key (the model names the task reads)
+		26 => ""
 		# SnippetNames.boink:163:31 {#each} outer reads: rows
-		29 => ""
+		30 => ""
 		# SnippetNames.boink:165:15 text
-		30 => {
+		31 => {
 			log = boink_m.log
 			boink_str(log)
 		}
 		# SnippetNames.boink:166:15 text
-		31 => {
+		32 => {
 			alt = boink_m.alt
 			boink_str(alt.b)
 		}
 		# SnippetNames.boink:167:15 text
-		32 => {
+		33 => {
 			sub = boink_m.sub
 			boink_str(sub.b)
 		}
@@ -593,7 +595,7 @@ boink_part_1 = |boink_v1|
 boink_texts_p2 = |boink_i, _boink_v2, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# SnippetNames.boink:122:10 {#await} key (the model names the task reads)
-		26 => ""
+		27 => ""
 		_ => crash "boink: no text hole ${boink_i.to_str()} in SnippetNames.boink"
 	}
 
@@ -605,7 +607,7 @@ boink_part_2 = |boink_v2|
 			[],
 			[
 				Await(
-					|boink_m, boink_env, boink_d| boink_texts_p2(26, boink_v2, boink_m, boink_env, boink_d),
+					|boink_m, boink_env, boink_d| boink_texts_p2(27, boink_v2, boink_m, boink_env, boink_d),
 					View.text(""),
 					boink_start(|boink_m, boink_env, boink_d| boink_task_3(boink_v2, boink_m, boink_env, boink_d), |boink_r| boink_part_3(boink_v2, boink_r), |_| View.text("")),
 				),
@@ -618,12 +620,12 @@ boink_part_2 = |boink_v2|
 boink_texts_p3 = |boink_i, boink_v2, boink_v3, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# SnippetNames.boink:122:55 text
-		27 => {
+		28 => {
 			v = boink_v3
 			v.to_str()
 		}
 		# SnippetNames.boink:122:59 text
-		28 => {
+		29 => {
 			boink_c1_p = {
 				v = boink_v2
 				v.concat("!")
@@ -637,7 +639,7 @@ boink_texts_p3 = |boink_i, boink_v2, boink_v3, _boink_m, _boink_env, _boink_d|
 boink_part_3 = |boink_v2, boink_v3|
 	boink_scope(
 		"/@part",
-		View.el("p", [Static("class", "part")], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p3(27, boink_v2, boink_v3, boink_m, boink_env, boink_d)), View.text(" "), TextOf(|boink_m, boink_env, boink_d| boink_texts_p3(28, boink_v2, boink_v3, boink_m, boink_env, boink_d))]),
+		View.el("p", [Static("class", "part")], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p3(28, boink_v2, boink_v3, boink_m, boink_env, boink_d)), View.text(" "), TextOf(|boink_m, boink_env, boink_d| boink_texts_p3(29, boink_v2, boink_v3, boink_m, boink_env, boink_d))]),
 	)
 
 # ---- tree ----
@@ -741,14 +743,14 @@ boink_view =
 				],
 			),
 			Await(
-				boink_t(15),
+				boink_t(26),
 				View.text(""),
 				boink_await_2,
 			),
-			View.el("ul", [], [Each(boink_k(4), View.el("li", [], [EachBy(1, boink_k(5), boink_t(29), View.el("s", [], [View.el("button", [Static("class", "drop"), boink_on("click", 0, 6)], [View.text("d")])]))]))]),
-			View.el("p", [Static("id", "log")], [TextOf(boink_t(30))]),
-			View.el("p", [Static("id", "alt")], [TextOf(boink_t(31))]),
-			View.el("p", [Static("id", "sub")], [TextOf(boink_t(32))]),
+			View.el("ul", [], [Each(boink_k(4), View.el("li", [], [EachBy(1, boink_k(5), boink_t(30), View.el("s", [], [View.el("button", [Static("class", "drop"), boink_on("click", 0, 6)], [View.text("d")])]))]))]),
+			View.el("p", [Static("id", "log")], [TextOf(boink_t(31))]),
+			View.el("p", [Static("id", "alt")], [TextOf(boink_t(32))]),
+			View.el("p", [Static("id", "sub")], [TextOf(boink_t(33))]),
 			View.el("button", [Static("id", "subw"), boink_on("click", 0, 7)], [View.text("s")]),
 			View.el("button", [Static("id", "draftw"), boink_on("click", 0, 8)], [View.text("d")]),
 			View.el("button", [Static("id", "altw"), boink_on("click", 0, 9)], [View.text("a")]),
@@ -853,13 +855,13 @@ boink_spec_0 = [
 	{ c: 11, n: 0, a: "title", b: "2560", i: 24, j: 0 },
 	{ c: 23, n: 0, a: "click", b: "512", i: 5, j: 0 },
 	{ c: 3, n: 0, a: "", b: "4096", i: 25, j: 0 },
-	{ c: 17, n: 0, a: "", b: "4", i: 15, j: 2 },
+	{ c: 17, n: 0, a: "", b: "0", i: 26, j: 2 },
 	{ c: 2, n: 0, a: "", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "256", i: 4, j: 0 },
 	{ c: 1, n: 1, a: "li", b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "2304 256", i: 5, j: 29 },
+	{ c: 9, n: 1, a: "", b: "2304 256", i: 5, j: 30 },
 	{ c: 1, n: 1, a: "s", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "drop", i: 0, j: 0 },
@@ -867,13 +869,13 @@ boink_spec_0 = [
 	{ c: 2, n: 0, a: "d", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "log", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "4", i: 30, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4", i: 31, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "alt", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "2", i: 31, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 32, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "sub", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "1", i: 32, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 33, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "subw", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click", b: "1", i: 7, j: 0 },
