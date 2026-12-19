@@ -1052,6 +1052,9 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
         }
         return;
     };
+    // A closed vocabulary (the native targets): the attributes of the element, then those of every element.
+    if (sc.closed) if (sc.element(tag)) |e| for ([_][]const []const u8{ e.attrs, sc.attributes }) |names| for (names) |n|
+        try out.append(a, .{ .label = n, .kind = K.property, .detail = if (sc.typedOf(tag, n)) |t| t.doc else "" });
     // The directives of the schema: a `bind` entry gives one item per bound name. A directive
     // with `place = each_item_root` (D5) only in the start tag of a keyed each item's root.
     const root = itemRootAt(a, an.req, off);
