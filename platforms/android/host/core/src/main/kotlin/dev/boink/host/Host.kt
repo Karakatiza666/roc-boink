@@ -22,6 +22,8 @@ class Host(
     private val clock: () -> Long,
     /** True on the main thread (Android: Looper.myLooper() == Looper.getMainLooper()). */
     private val isMain: () -> Boolean = { true },
+    /** The local storage area: loaded before the engine starts, written on each engine write. */
+    private val store: Store = MemoryStore(),
 ) {
     val mirror = Mirror()
 
@@ -98,6 +100,7 @@ class Host(
         checkMain()
         stopped = true
         finishOutros()
+        store.flush()
     }
 
     /** onStart after onStop: overdue one-shot timers fire once. */
@@ -112,6 +115,7 @@ class Host(
         checkMain()
         check(!busy) { "boink: shutdown inside a turn" }
         if (terminated) return
+        store.flush()
         terminated = true
         queue.clear()
         timerTable.clear()
@@ -144,6 +148,8 @@ class Host(
         try {
             val r = when (t) {
                 is Turn.Start -> {
+                    // Every stored entry goes in before start, in file order.
+                    for ((k, v) in store.load()) engine.storagePut(0, k, v)
                     engine.start(t.flags, t.options)
                     1
                 }
@@ -530,21 +536,19 @@ class Host(
 
     // ---------------------------------------------------------------- native callbacks
 
-    private val storage = LinkedHashMap<String, ByteArray>()
-
     /** An effect that jni.zig queued during the last entry, after it returned (main thread). */
     fun effect(kind: Int, id: Long, a: ByteArray, b: ByteArray) {
         checkMain()
         when (kind) {
             BoinkEngine.EFFECT_HTTP_START -> call("http-done") { it.httpDone(id.toInt(), 0, "boink: no network in the V1 host".toByteArray(), ByteArray(0)); 1 }
             BoinkEngine.EFFECT_HTTP_CANCEL -> {}
-            BoinkEngine.EFFECT_STORAGE_WRITE -> storage[a.decodeToString()] = b
-            BoinkEngine.EFFECT_STORAGE_REMOVE -> storage.remove(a.decodeToString())
+            BoinkEngine.EFFECT_STORAGE_WRITE -> store.write(a, b)
+            BoinkEngine.EFFECT_STORAGE_REMOVE -> store.write(a, null)
             BoinkEngine.EFFECT_SAVE -> call("save-done") { it.saveDone(id.toInt(), 6, "boink: no save panel in the V1 host".toByteArray()); 1 }
             BoinkEngine.EFFECT_POINTER -> {}
             else -> onLog(2, "boink: effect kind $kind is not known")
         }
     }
 
-    fun stored(key: String): ByteArray? = storage[key]
+    fun stored(key: String): ByteArray? = store.get(key.toByteArray())
 }

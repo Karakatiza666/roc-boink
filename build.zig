@@ -1039,6 +1039,15 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         release.dependOn(&b.addInstallFileWithDir(engine_a, lib_dir, "libboink_engine.a").step);
         release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
     }
+    // The persist app (x64glibc) for the second real library of RealEngineTest: a stored value in the first tree.
+    const persist_build = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+    const persist_a = persist_build.addPrefixedOutputFileArg("--output=", "apk-persist-x64glibc.a");
+    persist_build.addFileArg(b.path("examples/android/persist_tpl/app.roc"));
+    persist_build.addFileInput(b.path("examples/android/persist_tpl/Persist.boink"));
+    for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| persist_build.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
+    persist_build.has_side_effects = true;
+    if (boink_step) |s| persist_build.step.dependOn(s);
+    if (last) |l| persist_build.step.dependOn(l);
     // The real engine and the counter app (x64glibc) behind jni.zig, for the JVM (RealEngineTest).
     const linux = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
     const jdk = env.get("JAVA_HOME") orelse "/usr/lib/jvm/default-java";
@@ -1068,6 +1077,21 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     real.root_module.addObjectFile(x64_app.?);
     real.setVersionScript(b.path("platforms/android/engine/libboink_app.map"));
     run.addFileArg(real.getEmittedBin());
+    // The same engine and glue with the persist app: a second library, as a JVM can run one app at a time.
+    const real_persist = b.addLibrary(.{ .linkage = .dynamic, .name = "boink_jni_real_persist", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/android/engine/jni.zig"),
+        .target = linux,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) },
+            .{ .name = "jar", .module = jarModule(b, linux, .ReleaseSafe) },
+        },
+    }) });
+    real_persist.root_module.linkLibrary(engine);
+    real_persist.root_module.addObjectFile(persist_a);
+    real_persist.setVersionScript(b.path("platforms/android/engine/libboink_app.map"));
+    run.addFileArg(real_persist.getEmittedBin());
     for ([_][]const u8{ "platforms/android/apk.sh", "platforms/android/LICENSE-APACHE", "licenses/android-ndk/bionic-crt-BSD-2-Clause.txt", "platforms/android/engine/libboink_app.map", "tests/android/elf_gate.py", "tests/android/apk_check.py", "tests/android/apk-sizes.txt" }) |f| run.addFileInput(b.path(f));
 }
 

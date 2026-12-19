@@ -20,6 +20,7 @@ tasks.test {
     providers.gradleProperty("jniLib").orNull?.let { systemProperty("boink.jni", it) }
     // A8: jni.zig on the real engine and app (zig build android-apk).
     val real = providers.gradleProperty("jniReal").orNull
+    providers.gradleProperty("jniRealPersist").orNull?.let { systemProperty("boink.jniRealPersist", it) }
     if (real != null) systemProperty("boink.jniReal", real) else filter.excludeTestsMatching("dev.boink.host.RealEngineTest")
     inputs.dir(repo.resolve("tests/mobile/parity"))
     inputs.dir(repo.resolve("tests/android"))

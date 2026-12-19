@@ -1,6 +1,6 @@
 #!/bin/sh
 # The APK of the Android host (experiments/skip-cross-compile PLAN.md A8), for zig build android-apk.
-#   scripts/android-apk.sh test ABI ENGINE_A JNI_A APP_A ABI ENGINE_A JNI_A APP_A REAL_JNI_LIB
+#   scripts/android-apk.sh test ABI ENGINE_A JNI_A APP_A ABI ENGINE_A JNI_A APP_A REAL_JNI_LIB REAL_PERSIST_LIB
 #       for each ABI (arm64-v8a, x86_64): NDK clang links the Zig engine, jni.zig and the Roc app
 #       archive into libboink_app.so; tests/android/elf_gate.py checks it; the stripped copy goes
 #       to the APK. Then Gradle assembleDebug (platforms/android :app), tests/android/apk_check.py,
@@ -83,11 +83,11 @@ test)
 		echo "[android-apk] SKIP: no NDK at $NDK or no build-tools at $TOOLS"
 		exit 0
 	fi
-	[ $# = 10 ] || { echo "usage: $0 test ABI ENGINE_A JNI_A APP_A ABI ENGINE_A JNI_A APP_A REAL_JNI_LIB" >&2; exit 2; }
+	[ $# = 11 ] || { echo "usage: $0 test ABI ENGINE_A JNI_A APP_A ABI ENGINE_A JNI_A APP_A REAL_JNI_LIB REAL_PERSIST_LIB" >&2; exit 2; }
 	shift
 	rm -rf "$OUT"
 	abis="" measured=""
-	while [ $# -gt 1 ]; do
+	while [ $# -gt 2 ]; do
 		abi=$1
 		echo "[android-apk] link $abi"
 		link "$abi" "$2" "$3" "$4" "$OUT/$abi"
@@ -103,19 +103,19 @@ test)
 	measured="$measured release-apk=$(stat -c %s "$RAPK")"
 	# shellcheck disable=SC2086
 	sizes $measured
-	echo "[android-apk] RealEngineTest: jni.zig on the real engine and counter_tpl in a JVM"
+	echo "[android-apk] RealEngineTest: jni.zig on the real engine with counter_tpl and persist_tpl in a JVM"
 	xml=$ROOT/.tmp/android-host/core/test-results/test/TEST-dev.boink.host.RealEngineTest.xml
 	rm -f "$xml"
 	"$GRADLE" --no-daemon -q -p platforms/android/host/core --project-cache-dir "$ROOT/.tmp/android-host/gradle" \
-		test --rerun --tests dev.boink.host.RealEngineTest -PjniReal="$(realpath "$1")"
-	grep -q 'tests="1" skipped="0" failures="0" errors="0"' "$xml" || {
+		test --rerun --tests dev.boink.host.RealEngineTest -PjniReal="$(realpath "$1")" -PjniRealPersist="$(realpath "$2")"
+	grep -q 'tests="2" skipped="0" failures="0" errors="0"' "$xml" || {
 		echo "android-apk: RealEngineTest did not run and pass" >&2
 		exit 1
 	}
 	echo "[android-apk] pass: $APK"
 	;;
 *)
-	echo "usage: $0 test ABI ENGINE_A JNI_A APP_A ABI ENGINE_A JNI_A APP_A REAL_JNI_LIB | test none | link ABI ENGINE_A JNI_A APP_A OUT_DIR" >&2
+	echo "usage: $0 test ABI ENGINE_A JNI_A APP_A ABI ENGINE_A JNI_A APP_A REAL_JNI_LIB REAL_PERSIST_LIB | test none | link ABI ENGINE_A JNI_A APP_A OUT_DIR" >&2
 	exit 2
 	;;
 esac

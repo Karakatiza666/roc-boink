@@ -1,6 +1,7 @@
 // The Activity and the process session: one Host per process, reattached on rotation (DESIGN-android-host.md 1).
 package dev.boink.host
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -11,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameMillis
+import java.io.File
 
 /** The process-wide session: the engine starts once; Activities attach and detach. */
 object Session {
@@ -18,9 +20,11 @@ object Session {
     private var host: Host? = null
     private val pump = Runnable { host?.pump() }
 
-    fun get(): Host = host ?: run {
+    fun get(context: Context): Host = host ?: run {
         BoinkEngine.load("boink_app")
-        val h = Host(JniEngine(), clock = System::currentTimeMillis, isMain = { Looper.myLooper() == Looper.getMainLooper() })
+        // The local storage area: one file in the app's files directory (ad.md 1).
+        val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
+        val h = Host(JniEngine(), clock = System::currentTimeMillis, isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store)
         // Native callbacks arrive after the entry returned; effects become turns of their own.
         BoinkEngine.callbacks = object : NativeCallbacks {
             override fun log(level: Int, bytes: ByteArray) {
@@ -52,7 +56,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        host = Session.get()
+        host = Session.get(this)
         host.attach(this)
         Probe.watch(this, host)
         Probe.handle(this, host, intent)

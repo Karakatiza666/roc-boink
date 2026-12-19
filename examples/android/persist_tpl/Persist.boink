@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+import core.Stored
+import core.Codec
+
+# The smallest `<boink:persist>` app on Android: the text of the local key "saved", kept across starts.
+Model : { saved : Str }
+
+saved_key : Stored(Str)
+saved_key = Stored.local("saved", Codec.text)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { saved: "none" }
+</script>
+
+<column spacing={12} padding={All(20)}>
+	<boink:persist stored={saved_key} bind:value={saved} onproblem={|_| saved = "problem"} />
+	<text>{saved}</text>
+	<button onclick={|_| saved = "clicked"}>Set</button>
+</column>

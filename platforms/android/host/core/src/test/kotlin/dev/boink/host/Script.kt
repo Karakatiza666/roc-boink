@@ -111,6 +111,7 @@ class ScriptEngine : Engine {
         }
     }
 
+    override fun storagePut(area: Int, key: ByteArray, value: ByteArray) { calls.add("put $area ${key.toString(Charsets.ISO_8859_1)} ${value.toString(Charsets.ISO_8859_1)}") }
     override fun start(flags: ByteArray, options: Int) { entry("start") }
     override fun dispatch(block: Long, handler: Int, data: ByteArray) = entry("dispatch $block $handler ${data.decodeToString()}")
     override fun fire(block: Long, sub: Int, data: ByteArray) = entry("fire $block $sub")
