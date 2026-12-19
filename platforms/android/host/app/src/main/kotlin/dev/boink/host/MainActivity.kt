@@ -10,8 +10,6 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameMillis
 import java.io.File
 
 /** The process-wide session: the engine starts once; Activities attach and detach. */
@@ -63,10 +61,6 @@ class MainActivity : ComponentActivity() {
         Probe.handle(this, host, intent)
         setContent {
             BoinkRoot(host)
-            // Frames drive outros; the host's turn runs after the frame, never inside it.
-            LaunchedEffect(host) {
-                while (true) withFrameMillis { ms -> Session.post { host.frame(ms) } }
-            }
         }
     }
 

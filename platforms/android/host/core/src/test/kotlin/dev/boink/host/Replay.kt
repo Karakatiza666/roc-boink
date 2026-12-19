@@ -116,10 +116,11 @@ class Replayer(val case: Case, engine: Engine) {
     lateinit var host: Host
     val checking = CheckingEngine(engine, calls) { host.turns }
     val got = ArrayList<String>()
-    var frame = 0L
+    val player = FakePlayer()
+    val plays = ArrayList<String>()
 
     init {
-        host = Host(checking, clock = { now })
+        host = Host(checking, clock = { now }, player = player, playLog = { plays.add(it) })
         host.onTurn = { t, _ -> got.add(host.mirror.state(t)) }
         host.onLog = { _, msg -> fail("${case.name}: $msg") }
     }
@@ -137,6 +138,9 @@ class Replayer(val case: Case, engine: Engine) {
         assertEquals("${case.name}: calls not made", emptyList<Call>(), calls.toList())
         assertEquals("${case.name}: turns", case.turns.size, host.turns)
         checkStates()
+        // The plays of the recording, when the case has a play log (the Swift host must give the same bytes).
+        val log = File(case.dir, "plays.jsonl")
+        if (log.exists()) assertEquals("${case.name}: plays.jsonl", log.readText(), plays.joinToString("") { it + "\n" })
         return this
     }
 
@@ -167,14 +171,12 @@ class Replayer(val case: Case, engine: Engine) {
                 host.pump()
             }
             "left" -> if (w.size == 1) {
-                // The outros end: the host itself calls left for each leaving block.
-                frame += 100_000
-                host.frame(frame)
+                // The exits end: the host itself calls left for each leaving block.
+                player.endAll()
             } else {
-                // `left late`: the outro of a revived block must not end in a left of the host...
+                // `left late`: the exit of a revived block must not end in a left of the host...
                 val before = checking.made.size
-                frame += 100_000
-                host.frame(frame)
+                player.endAll()
                 assertEquals("${case.name}: a left after a REVIVE", before, checking.made.size)
                 // ...and the sink's late left (an engine probe) gets 0 and an empty turn.
                 val c = calls.first()

@@ -165,8 +165,9 @@ class MiniJson(private val s: String) {
             'n' -> { i += 4; null }
             else -> {
                 val j = i
-                while (i < s.length && (s[i].isDigit() || s[i] == '-')) i++
-                s.substring(j, i).toLong()
+                while (i < s.length && (s[i].isDigit() || s[i] in "-+.eE")) i++
+                val t = s.substring(j, i)
+                if (t.any { it in ".eE" }) t.toDouble() else t.toLong()
             }
         }
     }

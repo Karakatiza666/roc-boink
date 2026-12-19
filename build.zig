@@ -892,6 +892,7 @@ fn addAnim(b: *std.Build) void {
     step.dependOn(&check.step);
     const mod = b.createModule(.{ .root_source_file = b.path("hostlib/anim/anim_test.zig"), .target = b.graph.host, .optimize = .debug });
     mod.addAnonymousImport("vectors", .{ .root_source_file = b.path("tests/mobile/anim/vectors.json") });
+    mod.addAnonymousImport("wire", .{ .root_source_file = b.path("tests/mobile/wire-v1.json") });
     mod.addAnonymousImport("header", .{ .root_source_file = b.path("hostlib/anim/boink_anim.h") });
     const run = b.addRunArtifact(b.addTest(.{ .name = "anim", .root_module = mod }));
     run.has_side_effects = true;
@@ -1127,6 +1128,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         .imports = &.{
             .{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) },
             .{ .name = "jar", .module = jarModule(b, linux, .ReleaseSafe) },
+            .{ .name = "anim", .module = animModule(b, linux, .ReleaseSafe) },
         },
     }) });
     const engine = b.addLibrary(.{ .linkage = .static, .name = "boink_engine_linux", .root_module = b.createModule(.{
@@ -1154,6 +1156,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         .imports = &.{
             .{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) },
             .{ .name = "jar", .module = jarModule(b, linux, .ReleaseSafe) },
+            .{ .name = "anim", .module = animModule(b, linux, .ReleaseSafe) },
         },
     }) });
     real_persist.root_module.linkLibrary(engine);
@@ -1179,7 +1182,7 @@ fn addAndroidBatchReplay(b: *std.Build, dir: std.Build.LazyPath) void {
         .target = b.graph.host,
         .optimize = .Debug,
         .link_libc = true,
-        .imports = &.{ .{ .name = "jni_c", .module = host_c }, .{ .name = "jar", .module = jarModule(b, b.graph.host, .Debug) } },
+        .imports = &.{ .{ .name = "jni_c", .module = host_c }, .{ .name = "jar", .module = jarModule(b, b.graph.host, .Debug) }, .{ .name = "anim", .module = animModule(b, b.graph.host, .Debug) } },
     }) });
     const run = b.addSystemCommand(&.{ "scripts/android-host.sh", "test" });
     run.addFileArg(lib.getEmittedBin());
@@ -1208,6 +1211,7 @@ fn androidJniLib(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.Resol
         .imports = &.{
             .{ .name = "jni_c", .module = jniC(b, dir, target, &.{ b.fmt("{s}/usr/include", .{sysroot}), b.fmt("{s}/usr/include/{s}", .{ sysroot, triple }) }) },
             .{ .name = "jar", .module = jarModule(b, target, .ReleaseSafe) },
+            .{ .name = "anim", .module = animModule(b, target, .ReleaseSafe) },
         },
     }) });
     // A8: one section a function, so the final link (--gc-sections) drops what JNI_OnLoad does not reach.
@@ -2014,6 +2018,11 @@ fn pslModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.bu
 }
 
 /// The cookie jar (hostlib/jar.zig, F12) with its public-suffix lookup: one module for DVUI, the Android JNI library and the JNI test library.
+/// The animation spec parser of the mobile hosts (hostlib/anim/c.zig), for jni.zig.
+fn animModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/anim/c.zig"), .target = target, .optimize = optimize });
+}
+
 fn jarModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
     const m = b.createModule(.{ .root_source_file = b.path("hostlib/jar.zig"), .target = target, .optimize = optimize });
     m.addImport("psl", pslModule(b, target, optimize));

@@ -300,6 +300,102 @@ test "random texts and random lists: the C entry, with a seed" {
     }
 }
 
+// ---------------------------------------------------------------- the texts of the Roc encoders (tests/mobile/wire-v1.json)
+
+/// The number after `name=` in `text` (up to a space), or null. It does not look at the parser.
+fn named(text: []const u8, name: []const u8) ?f64 {
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, text, at, name)) |i| {
+        at = i + name.len;
+        if (i != 0 and text[i - 1] != ' ') continue;
+        const end = std.mem.indexOfScalarPos(u8, text, at, ' ') orelse text.len;
+        return std.fmt.parseFloat(f64, text[at..end]) catch null;
+    }
+    return null;
+}
+
+fn hasWord(text: []const u8, word: []const u8) bool {
+    var it = std.mem.splitScalar(u8, text, ' ');
+    while (it.next()) |w| if (std.mem.eql(u8, w, word)) return true;
+    return false;
+}
+
+/// The text of the part of `os android=A ios=I`, with its `%XX` undone, in `buf`.
+fn osPart(text: []const u8, name: []const u8, buf: []u8) []const u8 {
+    const i = std.mem.indexOf(u8, text, name).? + name.len;
+    const end = std.mem.indexOfScalarPos(u8, text, i, ' ') orelse text.len;
+    var n: usize = 0;
+    var k = i;
+    while (k < end) : (k += 1) {
+        if (text[k] == '%') {
+            buf[n] = std.fmt.parseInt(u8, text[k + 1 .. k + 3], 16) catch unreachable;
+            k += 2;
+        } else buf[n] = text[k];
+        n += 1;
+    }
+    return buf[0..n];
+}
+
+/// Why the floats of `text` are not what the text names, or null: the flags, the duration, the delay and the stagger.
+/// `outer` is the text with the words of an `os` spec (`always`, `global`).
+fn checkNamed(text: []const u8, outer: []const u8, floats: []const f32) ?[]const u8 {
+    const always = hasWord(outer, "always") or hasWord(text, "always");
+    const global = hasWord(outer, "global") or hasWord(text, "global");
+    const spring = std.mem.indexOf(u8, text, "easing=spring(") != null;
+    const pose = std.mem.startsWith(u8, text, "pose ");
+    const want_flags: f32 = @floatFromInt(@as(u32, @intFromBool(always)) | @as(u32, @intFromBool(global)) << 1 | @as(u32, @intFromBool(spring)) << 2 | @as(u32, @intFromBool(pose)) << 3);
+    if (floats[0] != want_flags) return "the flags";
+    if (std.mem.indexOf(u8, text, "easing=spring(") == null) {
+        // No `duration=` is 400 for a keyframes text and 300 for a pose.
+        const d = named(text, "duration=") orelse if (std.mem.startsWith(u8, text, "pose ")) @as(f64, 300) else 400;
+        if (floats[1] != @as(f32, @floatCast(d))) return "the duration";
+    } else if (floats[1] <= 0) return "the settle time of a spring";
+    if (floats[2] != @as(f32, @floatCast(named(text, "delay=") orelse 0))) return "the delay";
+    if (floats[3] != @as(f32, @floatCast(named(text, "stagger=") orelse 0))) return "the stagger";
+    return null;
+}
+
+test "wire-v1.json: each spec text of the Roc encoders parses with the values that it names, each wrong one is refused" {
+    const wire = try std.json.parseFromSlice(std.json.Value, tt.allocator, @embedFile("wire"), .{});
+    defer wire.deinit();
+    var checked: usize = 0;
+    var refused: usize = 0;
+    for (wire.value.object.get("vectors").?.array.items) |v| {
+        const o = v.object;
+        const attr = o.get("attr").?.string;
+        const pose = std.mem.eql(u8, attr, "pose");
+        if (!pose and !std.mem.startsWith(u8, attr, "data-boink-")) continue;
+        const text = o.get("wire").?.string;
+        if (o.get("error")) |_| {
+            // A text that the host refuses for the attribute: the parser either refuses it, or it is not a pose.
+            var out: [c.MAX_FLOATS]f32 = undefined;
+            const n = c.parse(text, 0, &out);
+            try tt.expect(n <= 0 or (pose and @as(u32, @intFromFloat(out[0])) & 8 == 0));
+            refused += 1;
+            continue;
+        }
+        if (text.len == 0) continue;
+        for ([_]u32{ 0, 1 }) |os| {
+            var out: [c.MAX_FLOATS]f32 = undefined;
+            const n = c.parse(text, os, &out);
+            if (n <= 0) {
+                std.debug.print("the text of {s} does not parse for os {d} ({d}): {s}\n", .{ attr, os, n, text });
+                return error.TestUnexpectedResult;
+            }
+            // An `os` text: the part of this OS, and the words that follow the parts.
+            var buf: [4096]u8 = undefined;
+            const part = if (std.mem.startsWith(u8, text, "os ")) osPart(text, if (os == 0) "android=" else "ios=", &buf) else text;
+            if (checkNamed(part, text, out[0..@intCast(n)])) |why| {
+                std.debug.print("{s} for os {d}: {s}\n", .{ why, os, text });
+                return error.TestUnexpectedResult;
+            }
+            checked += 1;
+        }
+    }
+    try tt.expect(checked >= 12);
+    try tt.expect(refused >= 1);
+}
+
 test {
     _ = spec.curve;
 }
