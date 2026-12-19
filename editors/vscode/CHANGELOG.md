@@ -2,6 +2,10 @@
 
 The extension has the version of the Boink release it ships with; the repository's CHANGELOG.md has the changes of each release.
 
+## 0.0.5
+
+- Part of Boink 0.0.5 (`boink-vscode-0.0.5.vsix`). The TextMate grammar highlights the lazy `{#each}` (`lazy`, `lazy={{...}}`, `onrange={...}`) and tuple and record patterns in `{#each}`; the `window` option is gone.
+
 ## 0.0.4
 
 - Part of Boink 0.0.4 (`boink-vscode-0.0.4.vsix`); no changes to the extension since 0.0.3.
