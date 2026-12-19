@@ -56,8 +56,10 @@ for d in "$lz" "$pl"; do
   find "$d" -maxdepth 1 -type f -delete
   cp examples/lazy_tpl/app.roc examples/lazy_tpl/Rows.boink "$d/"
 done
+# The copies have no component (`Items`): a markup edit of a file with one runs a build.
+sed -i -e '/^import Items$/d' -e '/<Items /d' "$lz/Rows.boink" "$pl/Rows.boink"
 sed -i 's#?? 100000#?? 2000#' "$lz/Rows.boink"
-sed -i -e 's#?? 100000#?? 1500#' -e 's# lazy={{ initial: 15 }} onrange={|r| shown = r}##' "$pl/Rows.boink"
+sed -i -e 's#?? 100000#?? 1500#' -e 's# lazy={{ initial: 15 }} onrange={|r| shown = r}##' -e 's# lazy={{ initial: 3, overscan: 1 }}##' "$pl/Rows.boink"
 grep -q '?? 2000' "$lz/Rows.boink" && grep -q '?? 1500' "$pl/Rows.boink" && ! grep -q 'lazy=' "$pl/Rows.boink" || { echo "the lazy copies of examples/lazy_tpl did not take their edits" >&2; exit 1; }
 
 pids=()
