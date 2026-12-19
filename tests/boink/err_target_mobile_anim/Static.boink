@@ -1,0 +1,8 @@
+<script lang="roc">
+# AN4: the pose text is made by `MobileAnim.pose_word`; a literal text is refused.
+Model : { n : I64 }
+</script>
+
+<column pose="pose duration=300">
+	<text>hello</text>
+</column>

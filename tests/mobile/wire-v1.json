@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "about": "The mobile wire v1 conformance vectors (experiments/skip-cross-compile PLAN.md P1). A record is 48 bytes with the 64-bit block handle in its field `block`. groups: the word groups of packages/mobile/boink_mobile.h (BOINK_MOBILE_<GROUP>_<NAME>). elements: the V1 tags. compile_only: attributes of boink.zon that boink reads and never sends. palette: the default palette (D4). vectors: a tag, an attribute, the wire bytes as a JSON string, and the decoded value or an error. Value forms: length \"wrap\", \"fill\", {\"fixed\": N}, {\"min\": N}, {\"max\": N}; number N; padding {\"start\", \"top\", \"end\", \"bottom\"}; color a token or {\"hex\": \"#rrggbb\"}; palette {token: {\"light\", \"dark\"}}; choices a list of titles; bool true or false; submit true; text and anim the string itself. Text field caret and selection offsets are UTF-8 byte counts. Frozen with tests/mobile/wire.lock.",
+  "about": "The mobile wire v1 conformance vectors (experiments/skip-cross-compile PLAN.md P1). A record is 48 bytes with the 64-bit block handle in its field `block`. groups: the word groups of packages/mobile/boink_mobile.h (BOINK_MOBILE_<GROUP>_<NAME>). elements: the V1 tags. compile_only: attributes of boink.zon that boink reads and never sends. palette: the default palette (D4). vectors: a tag, an attribute, the wire bytes as a JSON string, and the decoded value or an error. Value forms: length \"wrap\", \"fill\", {\"fixed\": N}, {\"min\": N}, {\"max\": N}; number N; padding {\"start\", \"top\", \"end\", \"bottom\"}; color a token or {\"hex\": \"#rrggbb\"}; palette {token: {\"light\", \"dark\"}}; choices a list of titles; bool true or false; submit true; text, pose and anim the string itself (a pose is empty or starts with `pose `). Text field caret and selection offsets are UTF-8 byte counts. Frozen with tests/mobile/wire.lock.",
   "groups": {
     "TAG": ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image"],
-    "ATTR": ["id", "width", "height", "aria-label", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol"],
+    "ATTR": ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol"],
     "EVENT": ["click", "input", "change", "submit"],
     "LENGTH": ["wrap", "fill", "fixed:", "min:", "max:"],
     "HALIGN": ["start", "center", "end"],
@@ -12,10 +12,11 @@
     "STYLE": ["display-large", "headline-medium", "title-large", "body-large", "body-medium", "label-large", "label-small"],
     "VARIANT": ["filled", "tonal", "outlined", "text", "elevated"],
     "BOOL": ["true", "false"],
+    "SPEC": ["keyframes", "pose", "os", "stagger", "always", "global"],
     "SEP": ["\n", ";"],
     "CORPUS": ["BMOB"]
   },
-  "globals": ["id", "width", "height", "aria-label"],
+  "globals": ["id", "width", "height", "aria-label", "pose"],
   "compile_only": ["values"],
   "elements": [
     {"tag": "column", "attrs": ["spacing", "padding", "align", "palette"], "events": []},
@@ -29,7 +30,7 @@
     {"tag": "picker", "attrs": ["choices", "value", "enabled"], "events": ["change"]},
     {"tag": "image", "attrs": ["asset", "ios-symbol"], "events": [], "owner": {"ios-symbol": "ios"}}
   ],
-  "anim": {"duration_ms": 400, "delay_ms": 0, "attrs": ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate"]},
+  "anim": {"duration_ms": 400, "delay_ms": 0, "pose_duration_ms": 300, "max_text": 65536, "max_frames": 64, "max_ms": 600000, "max_plays": 256, "max_stagger": 20, "attrs": ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate"]},
   "palette": [
     {"token": "primary", "light": "#6750a4", "dark": "#d0bcff"},
     {"token": "on-primary", "light": "#ffffff", "dark": "#381e72"},
@@ -121,6 +122,14 @@
     {"tag": "image", "attr": "asset", "wire": "logo", "value": "logo"},
     {"tag": "image", "attr": "ios-symbol", "wire": "star.fill", "value": "star.fill"},
     {"tag": "text", "attr": "data-boink-in", "wire": "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}", "value": "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}"},
+    {"tag": "column", "attr": "pose", "wire": "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{transform:translate(0,320)}", "value": "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{transform:translate(0,320)}"},
+    {"tag": "text", "attr": "pose", "wire": "pose delay=0 easing=spring(1,100,10) frames=100%25{opacity:0.5}", "value": "pose delay=0 easing=spring(1,100,10) frames=100%25{opacity:0.5}"},
+    {"tag": "image", "attr": "pose", "wire": "pose duration=120 delay=10 easing=linear frames=100%25{opacity:0.5;transform:translate(4,3)%20scale(0.5,2)%20rotate(90)}", "value": "pose duration=120 delay=10 easing=linear frames=100%25{opacity:0.5;transform:translate(4,3)%20scale(0.5,2)%20rotate(90)}"},
+    {"tag": "list", "attr": "pose", "wire": "", "value": ""},
+    {"tag": "button", "attr": "pose", "wire": "keyframes duration=300 delay=0 easing=linear frames=100%25{}", "error": "not a pose"},
+    {"tag": "text", "attr": "data-boink-in", "wire": "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}", "value": "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}"},
+    {"tag": "text", "attr": "data-boink-out", "wire": "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) stagger=40 frames=0%25{opacity:0;transform:translate(0,20)}", "value": "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) stagger=40 frames=0%25{opacity:0;transform:translate(0,20)}"},
+    {"tag": "row", "attr": "data-boink-t", "wire": "os android=keyframes%20duration%3D200%20delay%3D0%20easing%3Dlinear%20frames%3D0%2525{opacity:0} ios=keyframes%20delay%3D0%20easing%3Dspring(1,300,30)%20frames%3D0%2525{transform:translate(390,0)} always", "value": "os android=keyframes%20duration%3D200%20delay%3D0%20easing%3Dlinear%20frames%3D0%2525{opacity:0} ios=keyframes%20delay%3D0%20easing%3Dspring(1,300,30)%20frames%3D0%2525{transform:translate(390,0)} always"},
     {"tag": "text", "attr": "design", "wire": "monospaced-digits", "error": "attribute not on tag"},
     {"tag": "vstack", "attr": "spacing", "wire": "8", "error": "not a tag"}
   ]

@@ -1,0 +1,12 @@
+<script lang="roc">
+# AN4 (defect D4): a `<list>` does not animate the moves of its rows.
+Item : { id : U64 }
+
+Model : { items : List(Item) }
+</script>
+
+<list>
+	{#each items as it (it.id)}
+		<row animate:flip><text>x</text></row>
+	{/each}
+</list>

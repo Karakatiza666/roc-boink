@@ -1,0 +1,7 @@
+── ● REFUSED ATTRIBUTE ── PoseDvui.boink:7:9
+
+7 | 	<label pose="x">hello</label>
+    	       ^
+
+`<label pose>`: the dvui target has no state animation. Hold a `Motion.tween` in the model.
+

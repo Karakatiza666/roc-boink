@@ -39,7 +39,8 @@
         // `ios-symbol`: iOS only (the `android` target refuses it).
         .{ .name = "image", .attrs = .{ "asset", "ios-symbol" }, .doc = "an image of the app's assets" },
     },
-    .attributes = .{ "id", "width", "height", "aria-label" },
+    // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
+    .attributes = .{ "id", "width", "height", "aria-label", "pose" },
     .void_elements = .{ "text-field", "picker", "image" },
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
     .live_value = .{
@@ -118,17 +119,23 @@
             .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
         },
     },
-    // V1 kinds (A1-SPEC.md 2.3); `fly`, `slide`, `scale` and `custom` come in V6.
+    // The kinds of `MobileAnim` (docs/MOBILE_ANIMATION_DESIGN.md 5): the same on both hosts. `slide`
+    // changes the layout and is refused below. A kind of your own is a function in `<script>`.
     .arg_sets = .{
         .{ .name = "anim", .args = .{
             .{ .name = "fade", .doc = "MobileAnim.fade: opacity from 0; options duration (400), delay (0), easing (Linear)" },
+            .{ .name = "fly", .doc = "MobileAnim.fly: from the offset x, y (logical units, 0) and opacity (0); options duration (400), delay, timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))" },
+            .{ .name = "scale", .doc = "MobileAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))" },
+            .{ .name = "custom", .doc = "MobileAnim.custom: your own frames; options frame (t, u -> a MobileAnim.Frame, required), duration (400), delay, easing (Linear)" },
+            .{ .name = "per_os", .doc = "MobileAnim.per_os: one spec for each OS; options android and ios (each a MobileAnim, required); `.stagger(ms)` goes on both" },
         } },
         .{ .name = "animate", .args = .{
-            .{ .name = "flip", .no_row = "a lazy list moves its rows itself, by their stable keys. Put `animate:flip` on the root element of an `{#each}` item in a `<column>` or `<row>`, or take the row off.", .doc = "MobileAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic); not on the row of a `<list>`" },
+            .{ .name = "flip", .no_row = "a `<list>` does not animate the moves of its rows. Put `animate:flip` on the root element of an `{#each}` item in a `<column>` or `<row>`, or take the row off.", .doc = "MobileAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic); not on the row of a `<list>`" },
         } },
     },
     // The kinds of other targets: a boink error that names the mobile alternative.
     .refused = .{
+        .{ .arg = "slide", .doc = "`slide` changes the layout on the web. The mobile hosts do not animate a size. Use `fly` or `scale`." },
         .{ .arg = "css", .doc = "the mobile hosts have no CSS phase attributes. Use `fade`." },
         .{ .arg = "draw", .doc = "the mobile hosts have no SVG stroke to draw. Use `fade`." },
         .{ .arg = "blur", .doc = "the mobile hosts have no blur transition. Use `fade`." },
@@ -145,6 +152,8 @@
     .typed = .{
         .{ .name = "width", .value = "Mobile.length_word({value})", .module = "mobile.Mobile", .words = .{ "wrap", "fill" }, .doc = "Mobile.Length: Wrap, Fill, Fixed(n), AtLeast(n), AtMost(n)" },
         .{ .name = "height", .value = "Mobile.length_word({value})", .module = "mobile.Mobile", .words = .{ "wrap", "fill" }, .doc = "Mobile.Length: Wrap, Fill, Fixed(n), AtLeast(n), AtMost(n)" },
+        // A static value is refused: the wire text of a pose is made by `MobileAnim.pose_word`.
+        .{ .name = "pose", .value = "MobileAnim.pose_word({value})", .module = "mobile.MobileAnim", .static = false, .doc = "MobileAnim.Pose: opacity (1), dx, dy (0), sx, sy (1), rotate (0), duration (300), delay (0), timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))" },
         .{ .name = "spacing", .value = "U32.to_str({value})", .doc = "U32, logical units" },
         .{ .name = "padding", .value = "Mobile.insets_word({value})", .module = "mobile.Mobile", .doc = "Mobile.Insets: Zero, All(n), Axes({ horizontal, vertical }), Each({ start, top, end, bottom })" },
         .{ .name = "align", .tag = "column", .value = "Mobile.horizontal_align_word({value})", .module = "mobile.Mobile", .words = .{ "start", "center", "end" }, .doc = "Mobile.HorizontalAlign: Start, Center, End" },
@@ -172,6 +181,7 @@
     // A leave guard needs the system Back hook of A7.
     .refused_subs = .{
         .{ .kind = "leave", .doc = "Mobile back has no leave guard yet." },
+        .{ .kind = "frame", .doc = "the mobile targets have no frame subscription. Use `pose` for a state." },
     },
     // Core's entries (packages/core/boink.zon) with the task node (A6), `persist` and `query`. Keep the
     // entries equal to core's: a test in zig/boink/src/schema.zig compares them. The targets narrow

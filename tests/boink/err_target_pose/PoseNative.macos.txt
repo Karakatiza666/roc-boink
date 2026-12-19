@@ -1,0 +1,7 @@
+── ● REFUSED ATTRIBUTE ── PoseNative.boink:7:8
+
+7 | 	<text pose={{ dy: 10 }}>hello</text>
+    	      ^
+
+`<text pose>`: the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`.
+

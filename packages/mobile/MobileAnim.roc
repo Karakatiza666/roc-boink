@@ -24,14 +24,23 @@ MobileAnim :: { spec : Str }.{
 			Bezier({ x1, y1, x2, y2 }) => bezier(x1, y1, x2, y2)
 		}
 
-	## The timing of a two-state play. V1 has only a curve (no spring).
-	Timing : [Curve(Easing)]
+	## The physics of a spring: the `mass` on the spring, its `stiffness` and its `damping`, from
+	## rest. The defaults are those of `MacAnim.Spring`: an underdamped spring that overshoots
+	## once and settles in about 1.5 s.
+	Spring := { mass : Dec ?? 1, stiffness : Dec ?? 100, damping : Dec ?? 10 }
 
-	## The wire words of a timing: `duration=D delay=D easing=E`.
+	## The timing of a two-state play: `Curve(easing)`, the play's duration along a cubic curve,
+	## or `Spring(spring)`, a spring from the closed state to the open one (or back), which lasts
+	## its own settling time (the play's `duration` is not used). `flip` takes no spring.
+	Timing : [Curve(Easing), Spring(Spring)]
+
+	## The wire words of a timing: `duration=D delay=D easing=E`, or for a spring
+	## `delay=D easing=spring(mass,stiffness,damping)` (the host takes the duration from the spring).
 	timing_wire : U64, U64, Timing -> Str
 	timing_wire = |duration, delay, timing|
 		match timing {
 			Curve(e) => AnimSpec.timing(duration, delay, easing_wire(e))
+			Spring(sp) => "delay=${delay.to_str()} easing=spring(${num(sp.mass)},${num(sp.stiffness)},${num(sp.damping)})"
 		}
 
 	## A state of the layer. Each field defaults to the own value, so `{}` is the own state.
@@ -67,6 +76,13 @@ MobileAnim :: { spec : Str }.{
 		{ spec: wire(o.duration, o.delay, o.timing, body) }
 	}
 
+	## The options of `custom`: `frame(t, u)`, `t` 0 to 1 and `u` is `1 - t`.
+	Custom := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear, frame : (Dec, Dec -> Frame) }
+
+	## A play of 26 samples of `frame(t, u)` (`AnimSpec.sample`), for a curve that is not affine in `t`.
+	custom : Custom -> MobileAnim
+	custom = |o| { spec: wire(o.duration, o.delay, Curve(o.easing), AnimSpec.sample(|t, u| frame_wire((o.frame)(t, u)))) }
+
 	## The options of `fade`.
 	Fade := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear }
 
@@ -74,12 +90,55 @@ MobileAnim :: { spec : Str }.{
 	fade : Fade -> MobileAnim
 	fade = |o| between({ duration: o.duration, delay: o.delay, timing: Curve(o.easing), closed: { opacity: 0 } })
 
+	## The options of `fly`: the offset `x`, `y` in logical units and the `opacity` of the closed state.
+	Fly := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic), x : Dec ?? 0, y : Dec ?? 0, opacity : Dec ?? 0 }
+
+	## An offset and opacity from the closed state.
+	fly : Fly -> MobileAnim
+	fly = |o| between({ duration: o.duration, delay: o.delay, timing: o.timing, closed: { opacity: o.opacity, dx: o.x, dy: o.y } })
+
+	## The options of `scale`: `start` is the scale of the closed state, `opacity` its opacity.
+	Scale := { duration : U64 ?? 400, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic), start : Dec ?? 0, opacity : Dec ?? 0 }
+
+	## From `scale(start)` and `opacity`. A layer play: the layout does not change.
+	scale : Scale -> MobileAnim
+	scale = |o| between({ duration: o.duration, delay: o.delay, timing: o.timing, closed: { sx: o.start, sy: o.start, opacity: o.opacity } })
+
 	## The options of `flip`.
 	Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic }
 
 	## From the old place to the new one, by the FLIP delta (`mx: 1, my: 1`). For `MobileAnim.animate`.
 	flip : Flip -> MobileAnim
 	flip = |o| between({ duration: o.duration, delay: o.delay, timing: Curve(o.easing), closed: { mx: 1, my: 1 } })
+
+	## A state of an element with a timing, for the attribute `pose`: the drawn opacity, offset,
+	## scale and rotation. A field that is not given is the own state. The host plays each change
+	## of a field from the drawn value to the new value; the first value applies with no play.
+	## A pose never changes the layout. `timing`: a curve (default `OutCubic`, `duration` ms) or a spring.
+	Pose := { opacity : Dec ?? 1, dx : Dec ?? 0, dy : Dec ?? 0, sx : Dec ?? 1, sy : Dec ?? 1, rotate : Dec ?? 0, duration : U64 ?? 300, delay : U64 ?? 0, timing : Timing ?? Curve(OutCubic) }
+
+	## The wire text of a pose: `pose duration=D delay=D easing=E frames=100%25{...}`; with a
+	## spring there is no `duration`.
+	pose_word : Pose -> Str
+	pose_word = |p| {
+		frame = frame_wire({ opacity: p.opacity, dx: p.dx, dy: p.dy, sx: p.sx, sy: p.sy, rotate: p.rotate })
+		"pose ${timing_wire(p.duration, p.delay, p.timing)} frames=${AnimSpec.encode(AnimSpec.frames([(1, frame)]))}"
+	}
+
+	## One spec for each OS: `os android=SPEC ios=SPEC`, each part encoded. The host plays the
+	## part of its OS. Do not nest a `per_os`; a part is a kind of this module. Put `always` and
+	## `global` on the result.
+	per_os : { android : MobileAnim, ios : MobileAnim } -> MobileAnim
+	per_os = |o| { spec: "os android=${AnimSpec.encode(o.android.spec)} ios=${AnimSpec.encode(o.ios.spec)}" }
+
+	## The delay that grows by `ms` for each earlier mark with the same spec in the same record
+	## (at most 20 steps). It replaces an earlier stagger; 0 takes it away. On a `per_os` it goes
+	## on both parts.
+	stagger : MobileAnim, U64 -> MobileAnim
+	stagger = |a, ms| {
+		spec = if (a.spec.starts_with("os ")) Str.join_with(a.spec.split_on(" ").map(|tok| stagger_part(tok, ms)), " ") else with_stagger(a.spec, ms)
+		{ spec }
+	}
 
 	## The spec also plays under reduced motion. Once; before `global`.
 	always : MobileAnim -> MobileAnim
@@ -108,6 +167,22 @@ MobileAnim :: { spec : Str }.{
 	## The play when a keyed item moves (`animate:`, FLIP): `data-boink-animate`.
 	animate : MobileAnim -> Attr(s)
 	animate = |a| Static("data-boink-animate", a.spec)
+
+	stagger_part : Str, U64 -> Str
+	stagger_part = |tok, ms|
+		match tok.split_first("=") {
+			Ok({ before, after }) => if (before == "android" or before == "ios") "${before}=${AnimSpec.encode(with_stagger(AnimSpec.decode(after), ms))}" else tok
+			Err(_) => tok
+		}
+
+	with_stagger : Str, U64 -> Str
+	with_stagger = |spec, ms| {
+		toks = spec.split_on(" ").keep_if(|t| !t.starts_with("stagger="))
+		Str.join_with(
+			toks.map(|t| if (ms != 0 and t.starts_with("frames=")) "stagger=${ms.to_str()} ${t}" else t),
+			" ",
+		)
+	}
 
 	wire : U64, U64, Timing, List((Dec, Str)) -> Str
 	wire = |duration, delay, timing, frames| "keyframes ${timing_wire(duration, delay, timing)} frames=${AnimSpec.encode(AnimSpec.frames(frames))}"
@@ -157,3 +232,40 @@ expect {
 	got = [MobileAnim.transition(MobileAnim.fade({})), MobileAnim.intro(MobileAnim.fade({})), MobileAnim.outro(MobileAnim.fade({})), MobileAnim.animate(MobileAnim.fade({}))].map(static_of)
 	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec))]
 }
+
+# B1: fly, scale, custom: the defaults and the options, as in MacAnim.
+expect MobileAnim.fly({ y: 20 }).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0;transform:translate(0,20)}"
+expect MobileAnim.fly({ x: -12.5, y: 20, opacity: 0.5, timing: Curve(Linear) }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0.5;transform:translate(-12.5,20)}"
+expect MobileAnim.fly({ opacity: 1 }).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{}"
+expect MobileAnim.scale({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0;transform:scale(0,0)}"
+expect MobileAnim.scale({ start: 0.5, opacity: 0.25, duration: 100 }).text() == "keyframes duration=100 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0.25;transform:scale(0.5,0.5)}"
+expect MobileAnim.custom({ frame: |t, _u| { opacity: t } }).text().ends_with("96%25{opacity:0.96}100%25{}")
+expect MobileAnim.custom({ duration: 200, delay: 10, easing: EaseIn, frame: |_t, u| { dx: u * 8 } }).text().starts_with("keyframes duration=200 delay=10 easing=cubic-bezier(0.42,0,1,1) frames=0%25{transform:translate(8,0)}4%25{transform:translate(7.68,0)}8%25{")
+expect MobileAnim.custom({ frame: |_t, _u| {} }).text().split_on("}").len() == 27
+
+# B2: a spring has no duration and Core Animation's defaults; the bytes are those of MacAnim.
+expect MobileAnim.fly({ y: 20, opacity: 1, timing: Spring({}) }).text() == "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}"
+expect MobileAnim.scale({ start: 0.5, delay: 30, duration: 900, timing: Spring({ mass: 2, stiffness: 300, damping: 25.5 }) }).text() == "keyframes delay=30 easing=spring(2,300,25.5) frames=0%25{opacity:0;transform:scale(0.5,0.5)}"
+expect MobileAnim.between({ closed: { dx: 8 }, open: { opacity: 0.5 }, timing: Spring({ stiffness: 200 }) }).text() == "keyframes delay=0 easing=spring(1,200,10) frames=0%25{transform:translate(8,0)}100%25{opacity:0.5}"
+expect MobileAnim.fly({ x: 8, timing: Spring({ damping: 20 }) }).always().text() == "keyframes delay=0 easing=spring(1,100,20) frames=0%25{opacity:0;transform:translate(8,0)} always"
+
+# B3: stagger goes before `frames=`, only when it is not 0, and a second call replaces the first.
+expect MobileAnim.fly({ y: 20 }).stagger(40).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) stagger=40 frames=0%25{opacity:0;transform:translate(0,20)}"
+expect MobileAnim.fade({}).stagger(0).text() == MobileAnim.fade({}).text()
+expect MobileAnim.fade({}).stagger(40).stagger(70).text() == "keyframes duration=400 delay=0 easing=linear stagger=70 frames=0%25{opacity:0}"
+expect MobileAnim.fade({}).stagger(40).stagger(0).text() == MobileAnim.fade({}).text()
+expect MobileAnim.fade({}).stagger(40).always().global().text() == "keyframes duration=400 delay=0 easing=linear stagger=40 frames=0%25{opacity:0} always global"
+expect MobileAnim.fly({ timing: Spring({}) }).stagger(25).text() == "keyframes delay=0 easing=spring(1,100,10) stagger=25 frames=0%25{opacity:0}"
+
+# B4: per_os: each part encoded; `always` and `global` after both; stagger on both parts.
+expect MobileAnim.per_os({ android: MobileAnim.fade({ duration: 200 }), ios: MobileAnim.fly({ x: 390, opacity: 1, timing: Spring({ stiffness: 300, damping: 30 }) }) }).text() == "os android=keyframes%20duration%3D200%20delay%3D0%20easing%3Dlinear%20frames%3D0%2525{opacity:0} ios=keyframes%20delay%3D0%20easing%3Dspring(1,300,30)%20frames%3D0%2525{transform:translate(390,0)}"
+expect MobileAnim.per_os({ android: MobileAnim.fade({}), ios: MobileAnim.fade({}) }).always().global().text().ends_with(" always global")
+expect MobileAnim.per_os({ android: MobileAnim.fade({}), ios: MobileAnim.fly({}) }).stagger(30).text() == MobileAnim.per_os({ android: MobileAnim.fade({}).stagger(30), ios: MobileAnim.fly({}).stagger(30) }).text()
+expect MobileAnim.per_os({ android: MobileAnim.fade({}), ios: MobileAnim.fade({}) }).stagger(30).stagger(0).text() == MobileAnim.per_os({ android: MobileAnim.fade({}), ios: MobileAnim.fade({}) }).text()
+
+# B5: pose: duration 300, OutCubic by default; only the fields that differ; a spring has no duration.
+expect MobileAnim.pose_word({}) == "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{}"
+expect MobileAnim.pose_word({ dy: 320 }) == "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{transform:translate(0,320)}"
+expect MobileAnim.pose_word({ opacity: 0.5, dx: 4, dy: 3, sx: 0.5, sy: 2, rotate: 90, duration: 120, delay: 10, timing: Curve(Linear) }) == "pose duration=120 delay=10 easing=linear frames=100%25{opacity:0.5;transform:translate(4,3)%20scale(0.5,2)%20rotate(90)}"
+expect MobileAnim.pose_word({ dy: 0, timing: Spring({}) }) == "pose delay=0 easing=spring(1,100,10) frames=100%25{}"
+expect MobileAnim.pose_word({ opacity: 0, timing: Spring({ mass: 2, stiffness: 300, damping: 25.5 }), delay: 30 }) == "pose delay=30 easing=spring(2,300,25.5) frames=100%25{opacity:0}"

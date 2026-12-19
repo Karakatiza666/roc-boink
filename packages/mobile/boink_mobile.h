@@ -117,7 +117,8 @@
  * picker       choices value(PROP) enabled                              change
  * image        asset [ios-symbol: iOS]                                  -
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
- * Each element also takes data-boink-t, -in, -out and -animate (the MacAnim spec text).
+ * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out and
+ * -animate (the MobileAnim spec text, below).
  */
 #define BOINK_MOBILE_TAG_COLUMN "column"
 #define BOINK_MOBILE_TAG_ROW "row"
@@ -134,6 +135,7 @@
 #define BOINK_MOBILE_ATTR_WIDTH "width"
 #define BOINK_MOBILE_ATTR_HEIGHT "height"
 #define BOINK_MOBILE_ATTR_ARIA_LABEL "aria-label"
+#define BOINK_MOBILE_ATTR_POSE "pose"
 #define BOINK_MOBILE_ATTR_SPACING "spacing"
 #define BOINK_MOBILE_ATTR_PADDING "padding"
 #define BOINK_MOBILE_ATTR_ALIGN "align"
@@ -272,8 +274,45 @@
 #define BOINK_MOBILE_SEP_CHOICES "\n"
 #define BOINK_MOBILE_SEP_PALETTE ";"
 
-/* Motion: MobileAnim defaults (A1-SPEC.md 1.4); dx and dy in logical units. */
+/*
+ * Animation spec text (docs/MOBILE_ANIMATION_DESIGN.md 7): the value of data-boink-t, -in,
+ * -out and -animate, and of pose. `name=value` fields; a value is encoded as AnimSpec.encode
+ * does (`%XX`); an unknown field is ignored. The parser is one C function for both hosts
+ * (hostlib/anim/boink_anim.h).
+ *
+ *   keyframes duration=D delay=D easing=E [stagger=MS] frames=F [always] [global]
+ *   keyframes delay=D easing=spring(MASS,STIFFNESS,DAMPING) [stagger=MS] frames=F ...
+ *   os android=SPEC ios=SPEC [always] [global]
+ *   pose duration=D delay=D easing=E frames=100%25{...}
+ *
+ * E is linear, cubic-bezier(x1,y1,x2,y2) or spring(mass,stiffness,damping); a spring has no
+ * duration (the play lasts its settling time) and only the frames 0% and 100%. F is
+ * `T%25{DECLS}` for each frame, T 0 to 100; a declaration is opacity:N or transform:FN FN with
+ * translate(dx,dy), shift(mx,my), scale(sx,sy), rotate(degrees), in this order. A pose has one
+ * frame, 100%, with opacity, translate, scale and rotate. stagger is written only when it is
+ * not 0. os: each part is a spec of its own, encoded; the host plays the part of its OS; no
+ * nesting. The empty text of pose is no pose: the node goes back to its own state at once.
+ */
+#define BOINK_MOBILE_SPEC_KEYFRAMES "keyframes"
+#define BOINK_MOBILE_SPEC_POSE "pose"
+#define BOINK_MOBILE_SPEC_OS "os"
+#define BOINK_MOBILE_SPEC_STAGGER "stagger"
+#define BOINK_MOBILE_SPEC_ALWAYS "always"
+#define BOINK_MOBILE_SPEC_GLOBAL "global"
+
+/* The limits of a spec text: over one, the spec does not play. */
+#define BOINK_MOBILE_ANIM_MAX_TEXT 65536u
+#define BOINK_MOBILE_ANIM_MAX_FRAMES 64u
+#define BOINK_MOBILE_ANIM_MAX_MS 600000u
+/* The plays that one batch starts; a play over the limit goes to its end state at once. */
+#define BOINK_MOBILE_ANIM_MAX_PLAYS 256u
+/* The steps of a stagger in one record. */
+#define BOINK_MOBILE_ANIM_MAX_STAGGER 20u
+
+/* Motion: MobileAnim defaults; dx and dy in logical units. */
 #define BOINK_MOBILE_ANIM_DURATION_MS 400u
 #define BOINK_MOBILE_ANIM_DELAY_MS 0u
+/* A pose: the default duration, in milliseconds. */
+#define BOINK_MOBILE_ANIM_POSE_DURATION_MS 300u
 
 #endif /* BOINK_MOBILE_H */

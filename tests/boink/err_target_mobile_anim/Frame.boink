@@ -1,0 +1,8 @@
+<script lang="roc">
+# AN4: the mobile targets have no frame subscription.
+Model : { n : F64 }
+</script>
+
+<column>
+	<boink:frame on={|now| n = now} />
+</column>

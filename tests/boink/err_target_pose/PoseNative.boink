@@ -1,0 +1,8 @@
+<script lang="roc">
+# AN4: `pose` is a mobile attribute.
+Model : { open : Bool }
+</script>
+
+<vstack>
+	<text pose={{ dy: 10 }}>hello</text>
+</vstack>
