@@ -60,6 +60,23 @@ fun sample(floats: FloatArray, pos: Float, out: FloatArray) {
     for (j in 0 until Spec.FIELDS) out[j] = floats[a + 1 + j] + (floats[b + 1 + j] - floats[a + 1 + j]) * k
 }
 
+/**
+ * The CSS cubic Bezier easing at [x], by bisection. Not Compose's CubicBezierEasing: in 1.9.4 its solver throws ("has no
+ * solution at"), or is wrong by more than 1, where x1 - x2 is near -1/3, for example `cubic-bezier(0,0,0.33333334,1)`.
+ */
+fun bezier(x1: Float, y1: Float, x2: Float, y2: Float, x: Float): Float {
+    if (x <= 0f) return 0f
+    if (x >= 1f) return 1f
+    fun at(a: Float, b: Float, s: Double) = 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+    var lo = 0.0
+    var hi = 1.0
+    repeat(32) {
+        val s = (lo + hi) / 2
+        if (at(x1, x2, s) < x) lo = s else hi = s
+    }
+    return at(y1, y2, lo).toFloat()
+}
+
 /** The answer of the parser for one text. */
 sealed interface Parsed {
     /** The spec has no part for this OS: the author's choice, no play, no log. */
@@ -167,7 +184,7 @@ class Play(
     val to: FloatArray? = null,
 )
 
-/** The playback of the plays of a [Anim]: Compose in the app (AN6), a fake in tests. All calls are on the main thread. */
+/** The playback of the plays of a [Anim]: ComposePlayer in the app, a fake in tests. All calls are on the main thread. */
 interface Player {
     /** Set by [Anim]: the player calls it with the id of a play when the play ended. */
     var onEnd: (Long) -> Unit
@@ -175,21 +192,27 @@ interface Player {
     /** Starts [play]. The player may end it at once. */
     fun start(play: Play)
 
-    /** The enter or exit layer of [node] goes to its end state now: [open] is progress 1. */
-    fun snapEnd(node: NodeKey, layer: Layer, open: Boolean)
+    /** The enter or exit layer of [node] goes to its end state now: [open] is progress 1 of the frames of [spec] (null: `screen`). */
+    fun snapEnd(node: NodeKey, layer: Layer, open: Boolean, spec: Spec?)
 
     /** The pose of [node] goes to [values] now. */
     fun snapPose(node: NodeKey, values: FloatArray)
 
     /** Ends the running play [id] now at its end state. The player does not call onEnd for it. */
     fun finish(id: Long)
+
+    /** The node went (REMOVE), and its plays ended before: the player drops what it keeps for it. */
+    fun gone(node: NodeKey) {}
+
+    /** The session ends: no play runs on. */
+    fun clear() {}
 }
 
-/** The player of the first version (before AN6): every play ends at once. */
+/** A player with no screen (tests): every play ends at once. */
 class InstantPlayer : Player {
     override var onEnd: (Long) -> Unit = {}
     override fun start(play: Play) = onEnd(play.id)
-    override fun snapEnd(node: NodeKey, layer: Layer, open: Boolean) {}
+    override fun snapEnd(node: NodeKey, layer: Layer, open: Boolean, spec: Spec?) {}
     override fun snapPose(node: NodeKey, values: FloatArray) {}
     override fun finish(id: Long) {}
 }
@@ -205,7 +228,8 @@ class InstantPlayer : Player {
 class Anim(
     private val player: Player,
     parser: AnimParser,
-    private val clock: () -> Long,
+    /** Monotonic ms: the cut of an exit is in real time, and a change of the wall clock does not move it. */
+    private val uptime: () -> Long,
     private val turns: () -> Int,
     private val queue: (block: Long, token: Long) -> Unit,
     log: (String) -> Unit,
@@ -310,14 +334,14 @@ class Anim(
         walk(range) { n ->
             val (text, spec) = mark(n, block, IN, T) ?: return@walk
             val step = steps.merge(text, 1, Int::plus)!! - 1
-            if (blocked(spec)) snapEnd(n, Layer.ENTER, true) else start(n.id, n.key, Layer.ENTER, true, delay(spec, step), spec, text, null)
+            if (blocked(spec)) snapEnd(n, Layer.ENTER, true, spec) else start(n.id, n.key, Layer.ENTER, true, delay(spec, step), spec, text, null)
         }
     }
 
     /** LEAVE: the exit progress plays to 0; the block waits for each play of it, and for the exits that run in its range. */
     fun leave(block: Long, range: List<PlanNode>) {
         if (block in exits) return
-        val ex = Exit(++tokens, clock() + CUT_MS)
+        val ex = Exit(++tokens, uptime() + CUT_MS)
         exits[block] = ex
         val inRange = HashSet<NodeKey>()
         walk(range) { inRange.add(it.key) }
@@ -331,14 +355,14 @@ class Anim(
                 if (n.block != block) return@walk
                 ex.marks.add(Mark(n.id, n.key, SCREEN, null))
                 marked[n.key] = block
-                if (container && !background) wait(n, ex.waits) else snapEnd(n, Layer.EXIT, false)
+                if (container && !background) wait(n, ex.waits) else snapEnd(n, Layer.EXIT, false, null)
                 return@walk
             }
             val (text, spec) = mark(n, block, OUT, T) ?: return@walk
             val step = steps.merge(text, 1, Int::plus)!! - 1
             ex.marks.add(Mark(n.id, n.key, text, spec))
             marked[n.key] = block
-            if (blocked(spec)) snapEnd(n, Layer.EXIT, false) else start(n.id, n.key, Layer.EXIT, false, delay(spec, step), spec, text, ex.waits)
+            if (blocked(spec)) snapEnd(n, Layer.EXIT, false, spec) else start(n.id, n.key, Layer.EXIT, false, delay(spec, step), spec, text, ex.waits)
         }
         check(block)
     }
@@ -350,7 +374,7 @@ class Anim(
             if (marked[m.key] == block) marked.remove(m.key)
             val spec = m.spec ?: continue
             if (blocked(spec)) {
-                player.snapEnd(m.key, Layer.EXIT, true)
+                player.snapEnd(m.key, Layer.EXIT, true, spec)
                 playLog?.invoke("{\"turn\":$turn,\"node\":${m.id.toUInt()},\"layer\":\"exit\",\"snap\":\"open\"}")
             } else start(m.id, m.key, Layer.EXIT, true, 0.0, spec, m.text, null)
         }
@@ -382,6 +406,7 @@ class Anim(
             player.finish(p.id)
             dropWait(p.id)
         }
+        player.gone(key)
         poses.remove(key)
         marked.remove(key)
         for (ex in exits.values) ex.marks.removeAll { it.key == key }
@@ -413,8 +438,8 @@ class Anim(
         playLog?.invoke("{\"turn\":$turn,\"id\":$id,\"node\":${n.id.toUInt()},\"layer\":\"exit\",\"wait\":\"outside\"}")
     }
 
-    private fun snapEnd(n: PlanNode, layer: Layer, open: Boolean) {
-        player.snapEnd(n.key, layer, open)
+    private fun snapEnd(n: PlanNode, layer: Layer, open: Boolean, spec: Spec?) {
+        player.snapEnd(n.key, layer, open, spec)
         playLog?.invoke("{\"turn\":$turn,\"node\":${n.id.toUInt()},\"layer\":\"${layer.word}\",\"snap\":\"${if (open) "open" else "closed"}\"}")
     }
 
@@ -460,7 +485,7 @@ class Anim(
         for (id in outside.toList()) ended(id)
     }
 
-    /** The time of the next cut of an exit, or null. */
+    /** The time of the next cut of an exit (on the monotonic clock), or null. */
     fun nextDue(): Long? = exits.values.filter { !it.queued }.minOfOrNull { it.cutAt }
 
     /** An exit that did not end 10 s after its LEAVE is cut: its plays end, and it queues its turn. */
@@ -479,6 +504,7 @@ class Anim(
 
     /** The session ends. */
     fun clear() {
+        player.clear()
         running.clear()
         exits.clear()
         marked.clear()

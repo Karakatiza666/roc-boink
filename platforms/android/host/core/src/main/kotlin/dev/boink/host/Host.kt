@@ -25,17 +25,19 @@ class Host(
     private val store: Store = MemoryStore(),
     /** The HTTP transport; none in a test session (every request then answers status 0). */
     private val net: Net? = null,
-    /** The player of the animation plans: the fake one in tests, Compose in the app (AN6). */
-    player: Player = InstantPlayer(),
+    /** The player of the animation plans: ComposePlayer in the app. It keeps the play state of the session, not a composition. */
+    val player: Player = InstantPlayer(),
     /** The parser of the animation spec texts (boink_anim_parse through JNI, or a test double). */
     parser: AnimParser = NativeParser,
     /** The play log (tests/mobile/anim/registry.cases): one line for each play, snap, cut and left; null: none. */
     playLog: ((String) -> Unit)? = null,
+    /** Monotonic ms for the cut of an exit (Android: SystemClock.uptimeMillis); tests with one clock give none. */
+    private val uptime: () -> Long = clock,
 ) {
     val mirror = Mirror()
 
     /** The plays of the session: plan, registry and the end of each exit (docs/MOBILE_ANIMATION_DESIGN.md 6). */
-    val anim = Anim(player, parser, clock, { turns }, { block, token -> post(Turn.Left(block, token)) }, { onLog(1, it) }, playLog)
+    val anim = Anim(player, parser, uptime, { turns }, { block, token -> post(Turn.Left(block, token)) }, { onLog(1, it) }, playLog)
 
     init {
         net?.answer = { id, status, head, body -> call("http-done") { it.httpDone(id, status, head, body); 1 } }
@@ -110,6 +112,9 @@ class Host(
     }
 
     val attached: Boolean get() = screen != null
+
+    /** True when [owner] is the screen that has the tree. */
+    fun owns(owner: Any) = screen === owner
 
     /** onStop: sources pause, deadlines stay, plays that nobody sees end now. */
     fun stop() {
@@ -214,11 +219,12 @@ class Host(
 
     /**
      * A user event on [node]: the nearest node with a handler of [event] (itself first) gets it.
-     * Its block and handler are taken now and its generation is checked again at delivery.
+     * Its block and handler are taken now and its generation is checked again at delivery. A node in a leaving
+     * subtree sends nothing (docs/MOBILE_ANIMATION_DESIGN.md 6.4).
      */
     fun event(node: Node, event: String, payload: ByteArray): Boolean {
         checkMain()
-        if (terminated || halted != null || mirror.live(node.key) == null || node.leaving) return false
+        if (terminated || halted != null || mirror.live(node.key) == null || node.inert) return false
         var n: Node? = node
         while (n != null) {
             val h = mirror.handler(n, event)
@@ -251,8 +257,8 @@ class Host(
     private val timerToken = HashMap<Int, Long>()
     private var tokens = 0L
 
-    /** The earliest timer due time (a timer, or the cut of an exit), or null. */
-    fun nextDue(): Long? = listOfNotNull(timerTable.values.minOfOrNull { it.due }, anim.nextDue()).minOrNull()
+    /** The earliest due time on the wall clock (a timer, or the cut of an exit, which has its own clock), or null. */
+    fun nextDue(): Long? = listOfNotNull(timerTable.values.minOfOrNull { it.due }, anim.nextDue()?.let { clock() + it - uptime() }).minOrNull()
 
     /** Fires every due timer, earliest first, each as a turn with the clock's time. */
     fun pump() {
@@ -260,7 +266,7 @@ class Host(
         if (stopped || terminated) return
         while (halted == null) {
             val now = clock()
-            anim.tick(now)
+            anim.tick(uptime())
             val e = timerTable.entries.filter { it.value.due <= now }.minByOrNull { it.value.due } ?: break
             timerTable.remove(e.key)
             timerToken[e.key] = e.value.token
@@ -312,6 +318,8 @@ class Host(
 
     /** The user changed the text: the edit state takes it at once and the engine gets `input`. */
     fun userEdit(node: Node, text: String, selStart: Int, selEnd: Int): Boolean {
+        // A leaving field takes no text, also not a late commit of the keyboard.
+        if (node.inert) return false
         val e = edit(node)
         e.text = text
         e.selStart = selStart

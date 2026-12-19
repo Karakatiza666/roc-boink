@@ -1,9 +1,26 @@
-// The probes of the device runner (PLAN.md A9, tests/android/device.py); debuggable builds only.
+// The probes of the device runner (PLAN.md A9, tests/android/device.py and anim.py); debuggable builds only.
+//   am start -n dev.boink.host/.MainActivity --es boink.probe WHAT --ei boink.seq N [--es boink.script S] [--ei boink.ms M]
+// The answer goes to files/probe.json with the key "seq": N. WHAT:
+//   state   the mirror state
+//   npe     implicit null checks of ART
+//   play    runs the script S and answers "trace": what was clicked, applied, played and drawn. A script is steps with
+//           `;` between: `click TEXT` (the button with that text, through the host, not the screen) and `wait MS`
+//           (from the step before). The answer comes after the last wait.
+//   idle    counts the frame callbacks of the main thread for M ms (2000), after 500 ms: "frames"
+// A trace, in the order of the calls: [ms, "step", S], [ms, "turn", INDEX, LEAVING], [ms, "play", LINE of the play log],
+//   [ms, "create"] for a new Activity, [ms, "frame"] for each frame of the player, and
+//   [ms, "draw", ID, opacity, dx, dy, sx, sy, rotate] for each change of the numbers of a node. ms and the six numbers
+//   are in thousandths; ms is from the first step. ID is the attribute `id`, or the node handle. The ms of a draw is that
+//   of the last frame, because the numbers are those of that time (docs/MOBILE_ANIMATION_DESIGN.md 10.1); before the
+//   first frame of the player it is an old time.
 package dev.boink.host
 
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 
@@ -15,14 +32,90 @@ object Probe {
     /** Each applied turn as a log line: the runner times outros with it. */
     fun watch(ctx: Context, host: Host) {
         if (!on(ctx)) return
-        host.onTurn = { t, r -> Log.i(TAG, "turn $t $r leaving=${host.mirror.leaving.size}") }
+        note(SystemClock.uptimeMillis(), "create")
+        host.onTurn = { t, r ->
+            Log.i(TAG, "turn $t $r leaving=${host.mirror.leaving.size}")
+            note(SystemClock.uptimeMillis(), "turn", t.toLong(), host.mirror.leaving.size.toLong())
+        }
     }
 
-    /** `am start ... --es boink.probe state|npe --ei boink.seq N`: the answer goes to files/probe.json. */
+    // ------------------------------------------------ the trace of a script
+
+    private val main = Handler(Looper.getMainLooper())
+    private var trace: ArrayList<Any?>? = null
+    private var began = 0L
+    private var frameUs = 0L
+    private var handled = -1
+
+    private fun noteUs(us: Long, vararg what: Any?) {
+        trace?.add(listOf<Any?>(us - began * 1000, *what))
+    }
+
+    private fun note(ms: Long, vararg what: Any?) = noteUs(ms * 1000, *what)
+
+    fun playLog(ctx: Context): ((String) -> Unit)? = if (on(ctx)) { line -> note(SystemClock.uptimeMillis(), "play", line) } else null
+
+    /** The player steps its plays to the time of a frame. */
+    fun frame(nanos: Long) {
+        frameUs = nanos / 1000
+        noteUs(frameUs, "frame")
+    }
+
+    /** The numbers that the layer of [n] draws: those of the last frame of the player. */
+    fun drawn(n: Node, v: FloatArray) {
+        if (trace == null) return
+        noteUs(frameUs, "draw", n.attr("id") ?: n.id.toString(), *Array(6) { Math.round(v[it] * 1000.0) })
+    }
+
+    private fun button(n: Node, text: String): Node? {
+        if (n.tag == "button" && n.kids.joinToString("") { it.name } == text) return n
+        for (k in n.kids) button(k, text)?.let { return it }
+        return null
+    }
+
+    private fun play(host: Host, script: String, done: (Map<String, Any?>) -> Unit) {
+        val out = ArrayList<Any?>()
+        trace = out
+        // After the pause and the resume that the intent of the probe gives the Activity.
+        began = SystemClock.uptimeMillis() + 600
+        var at = began
+        for (step in script.split(";")) {
+            val (verb, arg) = step.trim().split(" ", limit = 2)
+            if (verb == "wait") {
+                at += arg.toLong()
+                continue
+            }
+            main.postAtTime({
+                note(SystemClock.uptimeMillis(), "step", step.trim())
+                val b = button(host.mirror.root, arg)
+                if (verb != "click" || b == null) note(SystemClock.uptimeMillis(), "error", "no $step") else host.event(b, "click", ByteArray(0))
+            }, at)
+        }
+        main.postAtTime({
+            trace = null
+            done(mapOf("trace" to out, "reduced" to host.reducedMotion, "scale" to Math.round((host.player as ComposePlayer).scale * 1000.0)))
+        }, at)
+    }
+
+    /** Each frame callback of the process is a message to the FrameHandler of the Choreographer: no frame loop can hide. */
+    private fun idle(ms: Long, done: (Map<String, Any?>) -> Unit) {
+        var frames = 0L
+        main.postDelayed({
+            Looper.getMainLooper().setMessageLogging { if (it.startsWith(">") && "Choreographer\$FrameHandler" in it) frames += 1 }
+            main.postDelayed({
+                Looper.getMainLooper().setMessageLogging(null)
+                done(mapOf("frames" to frames))
+            }, ms)
+        }, 500)
+    }
+
+    /** The probe of [intent], once: a new Activity (rotation) has the old intent again. */
     fun handle(ctx: Context, host: Host, intent: Intent?) {
         val what = intent?.getStringExtra("boink.probe") ?: return
         if (!on(ctx)) return
         val seq = intent.getIntExtra("boink.seq", 0)
+        if (seq == handled) return
+        handled = seq
         val m = LinkedHashMap<String, Any?>()
         m["seq"] = seq.toLong()
         when (what) {
@@ -32,8 +125,14 @@ object Probe {
                 m["state"] = host.mirror.state(host.turns - 1)
             }
             "npe" -> m["npe"] = npe(100_000)
+            "play" -> return play(host, intent.getStringExtra("boink.script") ?: "") { answer(ctx, seq, what, m + it) }
+            "idle" -> return idle(intent.getIntExtra("boink.ms", 2000).toLong()) { answer(ctx, seq, what, m + it) }
             else -> m["error"] = "no probe $what"
         }
+        answer(ctx, seq, what, m)
+    }
+
+    private fun answer(ctx: Context, seq: Int, what: String, m: Map<String, Any?>) {
         // Write, then rename: the runner never reads half a file.
         val tmp = File(ctx.filesDir, "probe.tmp")
         tmp.writeText(Json.write(m))

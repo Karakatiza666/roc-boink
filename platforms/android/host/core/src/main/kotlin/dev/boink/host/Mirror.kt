@@ -43,9 +43,23 @@ class Node internal constructor(
     var lazy: LazyList? by mutableStateOf(null)
         internal set
 
-    /** A leaving block's node: it stays on screen for its outro and takes no input. */
+    /** A top node of a leaving block: it stays on screen for its outro. */
     var leaving: Boolean by mutableStateOf(false)
         internal set
+
+    /** The node or a node around it leaves: no input, no accessibility, no focus. */
+    val inert: Boolean
+        get() {
+            var n: Node? = this
+            while (n != null) {
+                if (n.leaving) return true
+                n = n.parent
+            }
+            return false
+        }
+
+    /** The node has an animation mark or a `pose`: it draws through a layer of the player. Fixed by its template. */
+    val animated = defs.any { it.name in Wire.ANIM_ATTRS || it.name == "pose" }
 
     val tag: String get() = if (kind == Wire.ELEMENT) name else ""
 

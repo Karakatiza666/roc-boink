@@ -156,6 +156,44 @@ class DisposalTest {
         assertEquals(listOf("left 7", "left 8"), e.calls.filter { it.startsWith("left") })
     }
 
+    @Test fun aChangeOfTheWallClockDoesNotMoveTheCut() {
+        var wall = 1_000_000L
+        var up = 0L
+        val e = ScriptEngine()
+        e.batches.add(Fixture.mount())
+        val h = Host(e, { wall }, parser = FakeParser, player = FakePlayer(), uptime = { up })
+        h.start()
+        e.batches.add(Fixture.row(Ops(), 100, 7))
+        click(h)
+        e.batches.add(Ops().leave(7, 100, 100, 100))
+        click(h)
+        assertEquals(1_010_000L, h.nextDue())
+        // The clock of the phone goes an hour on: the exit still has 9 s.
+        wall += 3_600_000L
+        up = 1000L
+        h.pump()
+        assertTrue(e.calls.none { it.startsWith("left") })
+        assertEquals(wall + 9000L, h.nextDue())
+        up = 10_000L
+        h.pump()
+        assertEquals(listOf("left 7"), e.calls.filter { it.startsWith("left") })
+    }
+
+    @Test fun aNodeUnderALeavingOneIsInert() {
+        val (h, e) = fixtureHost(player = FakePlayer())
+        val field = h.mirror.node(Fixture.FIELD)!!
+        val top = generateSequence(field) { it.parent }.last { it.parent != null }
+        assertTrue(top !== field)
+        e.batches.add(Ops().leave(top.block, top.id, top.id, top.id))
+        click(h)
+        assertEquals(true, field.inert)
+        val calls = e.calls.size
+        assertEquals(false, h.event(h.mirror.node(Fixture.BUTTON)!!, "click", ByteArray(0)))
+        assertEquals(false, h.userEdit(field, "late", 4, 4))
+        assertEquals("", h.edit(field).text)
+        assertEquals(calls, e.calls.size)
+    }
+
     @Test fun anExitThatDoesNotEndIsCutAfterTenSeconds() {
         var now = 1000L
         val player = FakePlayer()
