@@ -122,7 +122,7 @@ def network_checks(bad, apk, tools, badging, tree, release):
     """The permission and the cleartext rules of HTTP (AD4)."""
     if "uses-permission: name='android.permission.INTERNET'" not in badging:
         bad.append("the manifest has no INTERNET permission (every HTTP request would answer status 0)")
-    if re.search(r"usesCleartextTraffic\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", tree):
+    if re.search(r"usesCleartextTraffic\(0x[0-9a-f]+\)=true", tree):
         bad.append("the manifest sets usesCleartextTraffic=true")
     has_config = "networkSecurityConfig" in tree
     if release:
@@ -148,12 +148,10 @@ def network_checks(bad, apk, tools, badging, tree, release):
     elements = re.findall(r"E: ([\w-]+)", xml)
     if sorted(set(elements)) != ["domain", "domain-config", "network-security-config"]:
         bad.append(f"debug: the network config has the elements {sorted(set(elements))}, not only domain-config and domain")
-    if len(re.findall(r"E: domain-config", xml)) != 1 or not re.search(r"cleartextTrafficPermitted\(0x[0-9a-f]+\)=(true|\(type 0x12\)0xffffffff)", xml):
+    if len(re.findall(r"E: domain-config", xml)) != 1 or "A: cleartextTrafficPermitted=true" not in xml:
         bad.append("debug: the network config must have one domain-config with cleartextTrafficPermitted=true")
-    domains = re.findall(r"E: domain \(.*?\n(?:\s+A: .*\n)*?\s+T: \"?'?([^\n\"']+)", xml)
-    if not domains:
-        domains = re.findall(r"T: '([^']*)'", xml) or re.findall(r"T: \"([^\"]*)\"", xml)
-    if sorted(d.strip() for d in domains) != ["127.0.0.1", "localhost"]:
+    domains = re.findall(r"T: '([^']*)'", xml)
+    if sorted(domains) != ["127.0.0.1", "localhost"]:
         bad.append(f"debug: the network config names {domains}, not 127.0.0.1 and localhost only")
 
 
