@@ -1,0 +1,155 @@
+// The scripted cases of tests/mobile/anim/registry.cases: the plan rules (design 6.1) and the registry rows (6.2) on a fake player.
+// The Kotlin host reads the same file; the play logs of both must be byte-equal to the lines of the case.
+import Foundation
+
+extension Mirror {
+    /// A node for a case: a bare element in block `block`, the last child of `parent`, with static attributes.
+    func makeForTest(_ id: Int, block: UInt64, parent: Int, attrs: [(String, String)]) {
+        t.generations += 1
+        let defs = attrs.map { AttrDef(code: Wire.staticAttr, name: $0.0, value: $0.1) }
+        var n = Node(id: id, generation: t.generations, block: block, tmpl: Wire.none, base: id, kind: Wire.element, name: "column", defs: defs)
+        n.parent = parent
+        t.nodes[id] = n
+        t.nodes[parent]!.kids.append(id)
+    }
+
+    /// REMOVE of a node and everything under it: the events, children first.
+    func removeForTest(_ id: Int) -> [Event] {
+        var out: [Event] = []
+        if let p = t.nodes[id]?.parent { t.nodes[p]!.kids.removeAll { $0 == id } }
+        Mirror.drop(&t, id, &out)
+        return out
+    }
+
+    func siblingRange(_ first: Int, _ last: Int) -> [NodeKey] {
+        let p = t.nodes[first]!.parent!
+        let kids = t.nodes[p]!.kids
+        return kids[kids.firstIndex(of: first)!...kids.firstIndex(of: last)!].map { t.nodes[$0]!.key }
+    }
+}
+
+struct CaseResult {
+    var name: String
+    var errors: [String] = []
+}
+
+final class CaseRun {
+    let mirror = Mirror()
+    let runner = FakeRunner()
+    let animator: Animator
+    let log: ReasonLog
+    var events: [Event] = []
+    var expectPlays: [String] = []
+    var expectReasons: [String] = []
+    var counted = false
+    var errors: [String] = []
+
+    init() {
+        log = ReasonLog()
+        runner.autoEnd = false
+        runner.guards = false
+        animator = Animator(mirror: mirror, runner: runner, cache: SpecCache(os: .android, log: log))
+        runner.animator = animator
+        animator.onLeft = { [unowned self] _ in self.animator.applied([], turn: self.animator.turn) }
+    }
+
+    func fail(_ s: String) { errors.append(s) }
+
+    func finish() {
+        if !expectPlays.isEmpty || !counted {
+            let got = lines(animator.playsJSONL)
+            if got != expectPlays { fail("play log differs\n    got:  \(got.joined(separator: "\n          "))\n    want: \(expectPlays.joined(separator: "\n          "))") }
+        }
+        if log.lines != expectReasons { fail("reason log differs: got \(log.lines), want \(expectReasons)") }
+    }
+}
+
+func runCases(_ path: String) -> [CaseResult] {
+    var aliases: [String: String] = [:]
+    var results: [CaseResult] = []
+    var run: CaseRun?
+    var name = ""
+    func close() {
+        if let r = run {
+            r.finish()
+            results.append(CaseResult(name: name, errors: r.errors))
+        }
+    }
+    for (ln, raw) in readText(path).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        let line = String(raw)
+        if line.isEmpty || line.hasPrefix("#") { continue }
+        let w = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        let rest = { (n: Int) in w.dropFirst(n).joined(separator: " ") }
+        let at = "\(path):\(ln + 1)"
+        switch w[0] {
+        case "spec": aliases[w[1]] = rest(2); continue
+        case "case":
+            close()
+            name = w[1]
+            run = CaseRun()
+            continue
+        default: break
+        }
+        guard let r = run else { continue }
+        if !r.errors.isEmpty { continue }
+        func attrs(_ ws: ArraySlice<String>) -> (block: UInt64, parent: Int, attrs: [(String, String)]) {
+            var block: UInt64 = 0, parent = 0
+            var a: [(String, String)] = []
+            for x in ws {
+                let kv = x.split(separator: "=", maxSplits: 1).map(String.init)
+                switch kv[0] {
+                case "block": block = UInt64(kv[1])!
+                case "parent": parent = Int(kv[1])!
+                case "in", "out", "t": a.append(("data-boink-\(kv[0])", aliases[kv[1]] ?? ""))
+                default: r.fail("\(at): unknown field \(kv[0])")
+                }
+            }
+            return (block, parent, a)
+        }
+        switch w[0] {
+        case "node":
+            let a = attrs(w[2...])
+            r.mirror.makeForTest(Int(w[1])!, block: a.block, parent: a.parent, attrs: a.attrs)
+        case "nodes":
+            let a = attrs(w[3...])
+            for k in 0..<Int(w[2])! { r.mirror.makeForTest(Int(w[1])! + k, block: a.block, parent: a.parent, attrs: a.attrs) }
+        case "batch": r.events = []
+        case "intro": r.events.append(.intro(block: UInt64(w[1])!, range: r.mirror.siblingRange(Int(w[2])!, Int(w[3])!)))
+        case "leave": r.events.append(.leave(block: UInt64(w[1])!, range: r.mirror.siblingRange(Int(w[2])!, Int(w[3])!)))
+        case "revive": r.events.append(.revive(block: UInt64(w[1])!, range: r.mirror.siblingRange(Int(w[2])!, Int(w[3])!)))
+        case "pose":
+            let key = r.mirror.node(Int(w[1])!)!.key
+            r.events.append(.pose(key, new: w[2] == "-" ? "" : aliases[w[2]] ?? ""))
+        case "gone": r.events += r.mirror.removeForTest(Int(w[1])!)
+        case "commit": r.animator.applied(r.events, turn: r.animator.turn)
+        case "end": r.animator.ended(Int(w[1])!)
+        case "endall": for id in r.runner.running.keys.sorted() { r.runner.running[id] = nil; r.animator.ended(id) }
+        case "time": r.runner.advance(Double(w[1])! - r.runner.now)
+        case "turn":
+            if r.runner.turns.isEmpty { r.fail("\(at): turn with an empty queue") } else { r.animator.runTurn(r.runner.turns.removeFirst()) }
+        case "queued":
+            if r.runner.turns.count != Int(w[1])! { r.fail("\(at): queued \(r.runner.turns.count), want \(w[1])") }
+        case "reduced": r.animator.reducedMotion = w[1] == "on"
+        case "background": if w[1] == "on" { r.animator.enterBackground() } else { r.animator.enterForeground() }
+        case "count":
+            r.counted = true
+            let want = Int(w[1])!
+            let text = rest(2)
+            let got = lines(r.animator.playsJSONL).filter { $0.contains(text) }.count
+            if got != want { r.fail("\(at): count \(text): \(got), want \(want)") }
+        case ">": r.expectPlays.append(rest(1))
+        case "!": r.expectReasons.append(rest(1))
+        default: r.fail("\(at): unknown command \(w[0])")
+        }
+    }
+    close()
+    return results
+}
+
+func caseTests() {
+    let results = runCases("tests/mobile/anim/registry.cases")
+    check(results.count >= 30, "cases: \(results.count)")
+    for r in results {
+        test("case \(r.name)") { for e in r.errors { check(false, "\(r.name): \(e)") } }
+    }
+}
