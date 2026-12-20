@@ -221,9 +221,13 @@ clean() {
 
 # bundle NAME: bundle the staged directory NAME (main.roc first, then every other file in it)
 # as NAME-<hash>.tar.zst and print that name. A file joins a bundle when it is copied there.
+# The package.toml of NAME (Talon's metadata) is copied in and checked by scripts/package-toml.py;
+# a bundle with no package.toml source, or a bad one, fails (docs/RELEASING.md "package.toml").
 # Bash 3.2 and BSD find are enough (the macOS release job, scripts/release-macos.sh).
 bundle() {
   local dir="$stage/$1" tmp="$stage/bundle" files=() f list log got
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/package-toml.py" stage "$1" "$dir" || die "the package.toml of $1"
+  [ -f "$dir/package.toml" ] || die "the stage of $1 has no package.toml"
   rm -rf "$tmp"
   mkdir -p "$tmp"
   list=$(cd "$dir" && find . -type f ! -path ./main.roc | sed 's#^\./##' | LC_ALL=C sort) && [ -n "$list" ] || die "no file list of $1"

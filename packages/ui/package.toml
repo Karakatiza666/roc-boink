@@ -1,0 +1,36 @@
+description = "Boink UI controls in Roc and plain CSS: select, menu, dialog, toasts, slider, colour picker, tree view and table, with keyboard access and ARIA roles. The same on the web and on Blitz"
+tags = ["boink", "ui", "widgets", "components", "accessibility", "css"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/examples/widgets/Widgets.roc"
+examples = '''
+Each control keeps its state in a field of the model and gets it through a lens. `Ui.css` is the style sheet; the custom properties `--ui-*` restyle it.
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-web URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+	ui: "<roc-boink-html-widgets URL>",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Lens
+import html.Html exposing [el, text]
+import ui.Ui
+
+Model : { volume : Ui.Slider }
+
+main = App.{ init!, view }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { volume: Ui.slider_state(40) }
+
+volume_lens : Lens(Model, Ui.Slider)
+volume_lens = Lens.new(|m| m.volume, |m, f| { ..m, volume: f(m.volume) })
+
+view : View(Model)
+view = el("div", [], [el("style", [], [text(Ui.css)]), Ui.slider("volume", "Volume", volume_lens, { min: 0, max: 100, step: 5 })])
+```
+'''

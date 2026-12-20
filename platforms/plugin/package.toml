@@ -1,0 +1,26 @@
+description = "The platform that runs an app's Build.roc and its Roc plugins for boink. Its host has no C library, so roc links the plugin runner as one static x86_64 Linux executable"
+tags = ["boink", "plugins", "build", "linux", "static"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#plugins"
+examples = '''
+`Build.roc`, next to `app.roc`, names this platform and the plugin API by their release URLs. boink builds it into the plugin runner before it compiles the templates:
+
+```roc
+app [build] {
+	pf: platform "<roc-boink-plugin URL>",
+	plugin: "<roc-boink-plugin-api URL>",
+	upper: "plugins/upper/main.roc",
+}
+
+import plugin.BoinkPlugin
+import plugin.Build
+import upper.Upper
+
+build : Build
+build = Build.{
+	plugins: [
+		BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
+	],
+}
+```
+'''

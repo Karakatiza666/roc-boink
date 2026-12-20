@@ -1,0 +1,34 @@
+description = "Validation rules that give a typed output, a path for each issue and a hint for each field. It depends on nothing, not even on core, so a Roc server and a Boink client can share one schema"
+tags = ["boink", "validation", "forms", "schema", "parsing"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#rules-valid"
+examples = '''
+`Text`, `Num` and `Value` build the rules of one field, and `Schema` joins fields into a record. An issue has the path of its field (from examples/form_tpl):
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-web URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+	valid: "<roc-boink-valid URL>",
+}
+
+import valid.Checked
+import valid.Schema
+import valid.Text
+import valid.Value
+
+Draft : { name : Str, email : Str, agree : Bool }
+
+user : Schema(Draft, Draft, [])
+user = Schema.object(
+	|d| {
+		name: Text.new({}).trim().min_len(2).at("name", d.name),
+		email: Text.new({}).trim().email().at("email", d.email),
+		agree: Value.new({}).accepted().at("agree", d.agree),
+	}.Checked,
+)
+
+expect Schema.parse(user, { name: "Ada", email: "ada@example.com", agree: Bool.True }).is_ok()
+```
+'''

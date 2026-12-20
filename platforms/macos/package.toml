@@ -1,0 +1,34 @@
+description = "The Boink platform for native macOS apps on Apple silicon: a Swift host shows AppKit views from .boink templates. Apps build on macOS 15 or later with no Xcode and no SDK"
+tags = ["boink", "macos", "appkit", "swift", "native", "desktop", "gui"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#7-macos"
+examples = '''
+`boink new my-app --platform macos` writes this `app.roc` and `Counter.boink`, whose tags are AppKit views (`<vstack>`, `<text>`, `<button>`):
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-macos URL>",
+	core: "<roc-boink-core URL>",
+	macos: "<roc-boink-appkit URL>",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Template
+import Counter
+
+Model : Counter.Model
+
+main = App.{ init!, view, ops }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Counter.init!(args, ctx)
+
+view : View(Model)
+view = Counter.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Counter.ops
+```
+'''

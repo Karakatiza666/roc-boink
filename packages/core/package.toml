@@ -1,0 +1,40 @@
+description = "The shared core of Boink: the View type, Ctx effects, Io tasks, lenses, routing, forms, the template ops of the hosts and TestHost. Every Boink platform and package uses the same core URL"
+tags = ["boink", "ui", "view", "tasks", "lenses", "testing"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md"
+examples = '''
+An app names core by the same URL as its platform and the other Boink packages, so all of them see one View type. The URLs are in urls.txt of each release.
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-web URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+}
+
+import core.App
+import core.View
+import core.Ctx
+
+Model : { count : I64 }
+
+main = App.{ init!, view }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { count: 0 }
+
+view : View(Model)
+view = View.text_of(|m| m.count.to_str())
+```
+
+TestHost runs a view on a model in pure Roc, with no platform and no browser:
+
+```roc
+expect {
+	lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+	view = Html.el("div", [Html.on_click(|m| { ..m, xs: m.xs.rev() })], [Html.each(lens, |x| x, Html.el("p", [], [Html.text_of(|x| x)]))])
+	h = TestHost.start(view, { xs: ["a", "b", "c", "d"] }).fire_on("div", 0, "click", "")
+	h.writes() == 3 and h.lawful() and h.html() == "<div><p>d</p><p>c</p><p>b</p><p>a</p></div>"
+}
+```
+'''

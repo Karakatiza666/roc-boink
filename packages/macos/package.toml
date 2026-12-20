@@ -1,0 +1,28 @@
+description = "The macOS view vocabulary of Boink: typed builders of AppKit views (stacks, text, buttons, fields, lists), shortcut keys and animation specs, for the macOS platform and its .boink templates"
+tags = ["boink", "macos", "appkit", "native", "ui", "desktop"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#7-macos"
+examples = '''
+A macOS app names this package as `macos`, next to the macOS platform. Its templates use the AppKit tags, such as `<vstack>`, `<text>` and `<button role={Default}>`. A view can also use the `Mac` builders (from examples/macos/counter):
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-macos URL>",
+	core: "<roc-boink-core URL>",
+	macos: "<roc-boink-appkit URL>",
+}
+
+import core.View
+import macos.Mac
+
+view : View(Model)
+view =
+	Mac.vstack(
+		[Mac.spacing(12), Mac.padding(All(20)), Mac.align_x(Center)],
+		[
+			Mac.text([Mac.text_style(LargeTitle), Mac.design(MonospacedDigits)], [View.text_of(|m| m.count.to_str())]),
+			Mac.button([Mac.role(Default), Mac.on_click(|m| { count: m.count + 1 })], [View.text("+")]),
+		],
+	)
+```
+'''

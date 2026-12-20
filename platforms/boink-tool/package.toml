@@ -1,0 +1,19 @@
+description = "The platform whose host is the boink command, so that Talon can build boink: roc build of an empty app gives the boink executable. Hosts for Linux x64 and arm64, macOS x64 and arm64, and Windows x64"
+tags = ["boink", "cli", "talon", "tooling", "compiler"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/README.md#install"
+examples = '''
+The boink app bundle of the same release is this app. It adds nothing to the host:
+
+```roc
+app [main!] {
+	pf: platform "<roc-boink-tool URL>",
+	roc: "<Roc nightly of the release>",
+}
+
+main! : {} => {}
+main! = |{}| {}
+```
+
+Install it with `tln tool install Karakatiza666/roc-boink/boink@VERSION`.
+'''

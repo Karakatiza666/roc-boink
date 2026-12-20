@@ -1,0 +1,38 @@
+description = "The API of Boink build plugins: the BoinkPlugin hook record and the Build value of an app's Build.roc. A plugin turns another source format, such as markdown, into .boink markup"
+tags = ["boink", "plugins", "build", "codegen", "markdown"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#plugins"
+examples = '''
+An app declares its plugins in `Build.roc`, next to `app.roc`. It is a small Roc app on the plugin platform (from examples/plugin_tpl):
+
+```roc
+app [build] {
+	pf: platform "<roc-boink-plugin URL>",
+	plugin: "<roc-boink-plugin-api URL>",
+	upper: "plugins/upper/main.roc",
+}
+
+import plugin.BoinkPlugin
+import plugin.Build
+import upper.Upper
+
+build : Build
+build = Build.{
+	plugins: [
+		BoinkPlugin.use(Upper.plugin, { prefix: "made by upper", strict: Bool.True }),
+	],
+}
+```
+
+A Roc plugin exports a `Plugin(opts, st)` record. Its hooks are pure:
+
+```roc
+plugin : Plugin(Options, Options)
+plugin = {
+	name: "upper",
+	version: "0.1.0",
+	configure: configure,
+	transform: transform,
+}
+```
+'''

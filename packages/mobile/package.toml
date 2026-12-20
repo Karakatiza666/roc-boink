@@ -1,0 +1,28 @@
+description = "The mobile view vocabulary of Boink for the Android Compose host: typed builders (column, row, text, button, text field, checkbox, picker), the look types and animation specs"
+tags = ["boink", "mobile", "android", "compose", "ui"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/packages/mobile/Mobile.roc"
+examples = '''
+An Android app names this package as `mobile`, next to the Android platform. Its templates use the mobile tags, such as `<column>`, `<row>` and `<button variant={Filled}>`. A view can also use the `Mobile` builders, whose props are checked by type:
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-android URL>",
+	core: "<roc-boink-core URL>",
+	mobile: "<roc-boink-mobile URL>",
+}
+
+import core.View
+import mobile.Mobile
+
+view : View({ n : I64, s : Str })
+view = Mobile.column(
+	[Mobile.spacing(8), Mobile.align_x(Center)],
+	[
+		Mobile.text([Mobile.text_style(TitleLarge), Mobile.color(Secondary)], []),
+		Mobile.text_field([Mobile.placeholder("x"), Mobile.value_of(|m| m.s), Mobile.on_input(|t, m| { ..m, s: t })]),
+		Mobile.button([Mobile.variant(Tonal), Mobile.on_click(|m| m)], []),
+	],
+)
+```
+'''

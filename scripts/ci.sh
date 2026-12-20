@@ -22,6 +22,9 @@
 #                      zig/boink sources with its own `--dep`/`-M` list, and every module that
 #                      zig/boink/src imports by name is in that list
 #                      and tests/ci/roc_cache_test.sh: the keyed Roc cache of scripts/roc-env.sh can take new packages
+#   package-toml       scripts/package-toml.py --self-test (its mutants), then scripts/package-toml.py: the
+#                      package.toml of every release bundle is good TOML with the keys of Talon
+#                      (docs/RELEASING.md "package.toml"), a second of time
 #   tutorial           scripts/tutorial-check.sh: boink check and boink build of every lesson app of
 #                      tutorial/basics and tutorial/web (the wasm files go to .tmp/tutorial/)
 #   tutorial-desktop   scripts/tutorial-check.sh desktop: the same for tutorial/desktop (Blitz)
@@ -422,7 +425,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build tutorial tutorial-desktop glue roc-repros plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test ios-core-test mobile-mutants android-archive android-engine-test android-linux-test android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop glue roc-repros plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test ios-core-test mobile-mutants android-archive android-engine-test android-linux-test android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -770,11 +773,11 @@ if wanted pins; then pins; fi
 # steps, and with -Ddvui when a step with dvui in its name is wanted (only what those builds need:
 # not --fetch=all, which would add dvui's pugl -> cairo_zig -> freetype-2.14.3 chain). On a warm
 # tree each is a few seconds. Not a listed step; a failure is a failed row `prefetch`. Skipped
-# when only `pins` is wanted, and with CI_NO_PREFETCH=1.
+# when only `pins` and `package-toml` (no zig build) are wanted, and with CI_NO_PREFETCH=1.
 prefetch_plain=0
 prefetch_dvui=0
 for s in $STEPS; do
-	[ "$s" = pins ] || ! wanted "$s" || prefetch_plain=1
+	[ "$s" = pins ] || [ "$s" = package-toml ] || ! wanted "$s" || prefetch_plain=1
 	case $s in *dvui*) ! wanted "$s" || prefetch_dvui=1 ;; esac
 done
 if [ $prefetch_plain -eq 1 ] && [ -z "${CI_NO_PREFETCH:-}" ]; then
@@ -822,6 +825,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh desktop
 capped glue env ROC="$ROC" scripts/glue.sh --check

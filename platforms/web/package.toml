@@ -1,0 +1,36 @@
+description = "The Boink platform for the browser: an app builds to WebAssembly and runs with a small JavaScript runtime. One bundle holds the release, check and dev platforms and the starter app"
+tags = ["boink", "web", "wasm", "browser", "spa", "ssr", "ui"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#1-spa-on-the-web-platform"
+examples = '''
+`boink new my-app` writes this `app.roc` with the URLs of the release, and `Counter.boink`, the component. boink compiles the template to the module `Counter`:
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-web URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Template
+import Counter
+
+Model : Counter.Model
+
+main = App.{ init!, view, ops }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Counter.init!(args, ctx)
+
+view : View(Model)
+view = Counter.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Counter.ops
+```
+
+`boink dev app.roc` builds, serves and watches the app. `boink build app.roc` writes a deployable site into `dist/`.
+'''

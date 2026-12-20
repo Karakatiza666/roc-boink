@@ -1,0 +1,36 @@
+description = "The Boink platform for native desktop windows: it renders the same HTML and CSS views as the web with Blitz (Vello on wgpu). Hosts for Linux x64, Linux arm64 and Windows x64"
+tags = ["boink", "desktop", "native", "gui", "html", "css", "linux", "windows"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#5-desktop-on-blitz"
+examples = '''
+`boink new my-app --platform blitz` writes this `app.roc` and `Counter.boink`. The views come from the html package, as on the web:
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-blitz URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Template
+import Counter
+
+Model : Counter.Model
+
+main = App.{ init!, view, ops }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Counter.init!(args, ctx)
+
+view : View(Model)
+view = Counter.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Counter.ops
+```
+
+`boink build app.roc` makes the executable.
+'''

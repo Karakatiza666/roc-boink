@@ -1,0 +1,17 @@
+description = "The boink command as an app for Talon: tln tool install Karakatiza666/roc-boink/boink. boink compiles .boink templates and runs builds, dev servers, tests and the language server"
+tags = ["boink", "cli", "compiler", "templates", "dev-server", "lsp"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/README.md#the-boink-command"
+examples = '''
+Install boink with Talon 0.0.5 or later, on Linux (x64, arm64), macOS on Apple silicon and Windows (x64): `tln tool install Karakatiza666/roc-boink/boink@VERSION`. Always write `/boink` after the repository name. Then make and run a web app with `boink new my-app` and `boink dev app.roc`. The app of this bundle is:
+
+```roc
+app [main!] {
+	pf: platform "<roc-boink-tool URL>",
+	roc: "<Roc nightly of the release>",
+}
+
+main! : {} => {}
+main! = |{}| {}
+```
+'''

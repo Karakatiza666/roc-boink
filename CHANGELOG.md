@@ -1,3 +1,7 @@
+## Unreleased
+
+- PT1: each release bundle has a `package.toml` at its root, the description, tags, licence, docs link and usage examples that the Talon registry shows. The sources are next to each source `main.roc` (`packages/*/package.toml`, `platforms/*/package.toml`, `platforms/boink-tool/app/package.toml`); `bundle` of `scripts/release-lib.sh` copies the file in and stops when it is missing or bad. `scripts/package-toml.py` checks the files, and the ci step `package-toml` runs it and its mutants (docs/RELEASING.md "package.toml in a bundle").
+
 ## 0.0.6 (2026-12-20)
 
 ### Breaking

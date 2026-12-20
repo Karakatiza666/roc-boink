@@ -163,6 +163,41 @@ The app is the template with each placeholder replaced, and nothing else.
 
 `boink new` is the reference consumer. It embeds `templates/new/` at build time, downloads `urls.txt` (or `manifest-macos.json`) of its own version from the release, and fills the placeholders.
 
+### package.toml in a bundle
+
+Each bundle has `package.toml` at its root, next to `main.roc`. The Talon registry reads it when it indexes a new release, and shows its text on the page of the package. The source of each file is in the folder of the source `main.roc` of its bundle:
+
+| Bundle | Source |
+|---|---|
+| `roc-boink-core` | `packages/core/package.toml` |
+| `roc-boink-html` | `packages/html/package.toml` |
+| `roc-boink-html-widgets` | `packages/ui/package.toml` |
+| `roc-boink-valid` | `packages/valid/package.toml` |
+| `roc-boink-appkit` | `packages/macos/package.toml` |
+| `roc-boink-plugin-api` | `packages/plugin/package.toml` |
+| `roc-boink-dvui` | `packages/dvui/package.toml` |
+| `roc-boink-mobile` | `packages/mobile/package.toml` |
+| `roc-boink-web` | `platforms/web/package.toml` |
+| `roc-boink-blitz` | `platforms/blitz/package.toml` |
+| `roc-boink-macos` | `platforms/macos/package.toml` |
+| `roc-boink-plugin` | `platforms/plugin/package.toml` |
+| `roc-boink-dvui-platform` | `platforms/dvui/package.toml` |
+| `roc-boink-android` | `platforms/android/package.toml` |
+| `roc-boink-tool` | `platforms/boink-tool/package.toml` |
+| `boink` (the app) | `platforms/boink-tool/app/package.toml` |
+
+`SOURCES` in `scripts/package-toml.py` is this table. `bundle` of `scripts/release-lib.sh` copies the source file into the stage and checks it, so it is the same file in each job that makes the bundle (`roc-boink-core` on Linux and on the Mac has one hash). A bundle name with no row, a missing source file or a bad file stops the release.
+
+| Key | Rule (`scripts/package-toml.py`) |
+|---|---|
+| `description` | One line of plain text, 1 to 200 characters, with no backtick and no star. It says what is different about this bundle |
+| `tags` | At most 8, each 1 to 30 of `a-z`, `0-9` and `-`, no tag two times. Not `roc`, `roc-lang`, `package`, `library` or `platform` (Talon drops them) |
+| `license` | An SPDX id: `UPL-1.0` |
+| `docs` | A URL that starts with `https://`. A URL of this repository (`blob/master/PATH` or `tree/master/PATH`) must name a file or folder of the tree, and its `#anchor` a heading of the Markdown file |
+| `examples` | Text with at least one fenced `roc` block, each block closed. Name each bundle by `"<NAME URL>"`, as in the headers of this file |
+
+No other key is allowed, and the file is valid TOML of at most 16 KiB. The ci step `package-toml` runs `python3 -I scripts/package-toml.py --self-test` (each mutant of a good file must fail) and `python3 -I scripts/package-toml.py` (every source file passes, and every tracked `package.toml` has a row). A release that is already published keeps its text, because its archives cannot change: a change of a `package.toml` comes with the next release.
+
 ## 3. The platforms and the tools
 
 An app names its platform by the URL of the bundle, in its header, and Roc downloads it. Nothing is copied into a project. The user also needs `boink` for templates, `boink check` and `boink dev`: the archive of their system, which reads the platform from the bundle URL in the app header.

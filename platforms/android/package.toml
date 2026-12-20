@@ -1,0 +1,36 @@
+description = "The Boink platform for native Android apps: a Kotlin and Compose host draws the views of .boink templates. It holds the engine libraries for arm64-v8a and x86_64 and apk.sh, which makes the APK"
+tags = ["boink", "android", "mobile", "compose", "kotlin", "native", "apk"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/tree/master/templates/new/android"
+examples = '''
+The starter app is `app.roc` and `Counter.boink` (templates/new/android):
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-android URL>",
+	core: "<roc-boink-core URL>",
+	mobile: "<roc-boink-mobile URL>",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Template
+import Counter
+
+Model : Counter.Model
+
+main = App.{ init!, view, ops }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Counter.init!(args, ctx)
+
+view : View(Model)
+view = Counter.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Counter.ops
+```
+
+`boink build --target=arm64glibc` and `--target=x64glibc` make the app archives. `android/apk.sh apk` of the bundle links them and makes the APK.
+'''

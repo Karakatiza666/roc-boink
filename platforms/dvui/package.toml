@@ -1,0 +1,32 @@
+description = "The Boink desktop platform drawn with DVUI on x86_64 Linux, with a headless platform for command-line tools in headless/. Bug fixes only; for a new desktop app use Blitz"
+tags = ["boink", "dvui", "desktop", "gui", "linux", "headless", "cli"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#6-desktop-on-dvui"
+examples = '''
+`boink new my-app --platform dvui` writes this `app.roc` and `Counter.boink`:
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-dvui-platform URL>",
+	core: "<roc-boink-core URL>",
+	dvui: "<roc-boink-dvui URL>",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import Counter
+
+Model : Counter.Model
+
+main = App.{ init!, view }
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Counter.init!(args, ctx)
+
+view : View(Model)
+view = Counter.view
+```
+
+`boink build app.roc` makes the window app. `boink build --headless app.roc` makes a command-line tool on the headless platform.
+'''

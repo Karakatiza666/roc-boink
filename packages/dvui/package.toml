@@ -1,0 +1,43 @@
+description = "The view vocabulary of the Boink DVUI desktop platform: windows, layout, widgets, typed events, themes, icons and assets. Bug fixes only; for a new desktop app use Blitz"
+tags = ["boink", "dvui", "desktop", "gui", "widgets", "linux"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/dvui/README.md"
+examples = '''
+A counter written by hand with the `Dvui` builders (from examples/dvui/counter.roc):
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-dvui-platform URL>",
+	core: "<roc-boink-core URL>",
+	dvui: "<roc-boink-dvui URL>",
+}
+
+import core.App
+import dvui.Dvui exposing [button, label, on_click, row, text, text_of, window]
+import core.View
+import core.Ctx
+
+Model : { count : I64 }
+
+main = App.{ init!, view }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+
+view : View(Model)
+view =
+	window(
+		[Dvui.title("Counter"), Dvui.size(320, 200)],
+		[
+			row(
+				[Dvui.pad(16), Dvui.gap(8), Dvui.align(Center)],
+				[
+					button([Dvui.id("dec"), on_click(|m| { count: m.count - 1 })], [text("-")]),
+					label([Dvui.font_size(24), Dvui.weight(Bold)], [text_of(|m| m.count.to_str())]),
+					button([Dvui.id("inc"), on_click(|m| { count: m.count + 1 })], [text("+")]),
+				],
+			),
+		],
+	)
+```
+'''
