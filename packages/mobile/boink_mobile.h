@@ -289,7 +289,8 @@
  * E is linear, cubic-bezier(x1,y1,x2,y2) or spring(mass,stiffness,damping); a spring has no
  * duration (the play lasts its settling time) and only the frames 0% and 100%. F is
  * `T%25{DECLS}` for each frame, T 0 to 100; a declaration is opacity:N or transform:FN FN with
- * translate(dx,dy), shift(mx,my), scale(sx,sy), rotate(degrees), in this order. A pose has one
+ * translate(dx,dy), shift(mx,my), scale(sx,sy), rotate(degrees), in this order. Only MobileAnim.flip
+ * writes a shift; the hosts drop it outside animate: and log a line. A pose has one
  * frame, 100%, with opacity, translate, scale and rotate. stagger is written only when it is
  * not 0. os: each part is a spec of its own, encoded; the host plays the part of its OS; no
  * nesting. The empty text of pose is no pose: the node goes back to its own state at once.

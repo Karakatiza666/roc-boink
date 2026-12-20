@@ -126,11 +126,11 @@
             .{ .name = "fade", .doc = "MobileAnim.fade: opacity from 0; options duration (400), delay (0), easing (Linear)" },
             .{ .name = "fly", .doc = "MobileAnim.fly: from the offset x, y (logical units, 0) and opacity (0); options duration (400), delay, timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))" },
             .{ .name = "scale", .doc = "MobileAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))" },
-            .{ .name = "custom", .doc = "MobileAnim.custom: your own frames; options frame (t, u -> a MobileAnim.Frame, required), duration (400), delay, easing (Linear)" },
+            .{ .name = "custom", .doc = "MobileAnim.custom: your own frames; options frame (t, u -> a MobileAnim.Frame, required; a frame has opacity, dx, dy, sx, sy, rotate and no shift), duration (400), delay, easing (Linear)" },
             .{ .name = "per_os", .doc = "MobileAnim.per_os: one spec for each OS; options android and ios (each a MobileAnim, required); `.stagger(ms)` goes on both" },
         } },
         .{ .name = "animate", .args = .{
-            .{ .name = "flip", .no_row = "a `<list>` does not animate the moves of its rows. Put `animate:flip` on the root element of an `{#each}` item in a `<column>` or `<row>`, or take the row off.", .doc = "MobileAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic); not on the row of a `<list>`" },
+            .{ .name = "flip", .no_row = "a `<list>` does not animate the moves of its rows. Put `animate:flip` on the root element of an `{#each}` item in a `<column>` or `<row>`, or take the row off.", .doc = "MobileAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic); the only kind of animate:, an own kind calls MobileAnim.flip; not on the row of a `<list>`" },
         } },
     },
     // The kinds of other targets: a boink error that names the mobile alternative.
