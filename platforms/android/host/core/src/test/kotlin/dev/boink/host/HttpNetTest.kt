@@ -52,11 +52,12 @@ class HttpNetTest {
         val jar: FakeJar = FakeJar(),
         pool: java.util.concurrent.ExecutorService = boinkHttpPool(),
         hook: (String) -> Unit = {},
+        closer: java.util.concurrent.ExecutorService = Executors.newCachedThreadPool { Thread(it, "test-close").apply { isDaemon = true } },
         val logs: MutableList<String> = CopyOnWriteArrayList(),
     ) : AutoCloseable {
         val main = Executors.newSingleThreadExecutor { Thread(it, "test-main").apply { isDaemon = true } }
         val answers = LinkedBlockingQueue<Answer>()
-        val net = HttpNet({ main.execute(it) }, jar, { l, t -> logs.add("$l $t") }, pool, hook = hook)
+        val net = HttpNet({ main.execute(it) }, jar, { l, t -> logs.add("$l $t") }, pool, hook = hook, closer = closer)
 
         init {
             net.answer = { id, s, h, b -> answers.add(Answer(id, s, h, b)) }
@@ -408,6 +409,27 @@ class HttpNetTest {
                 // The job has a connection object that it did not publish yet.
                 rig.cancel(3)
                 Thread.sleep(200)
+                go.countDown()
+                assertNull(rig.answers.poll(700, TimeUnit.MILLISECONDS))
+                assertEquals("the request was sent after the cancel", 0, raw.requests.get())
+            }
+        }
+    }
+
+    @Test fun cancelAfterTheConnectionIsSetButBeforeItConnectsSendsNothing() {
+        val raw = Raw { s, _, _, _ -> reply(s, "HTTP/1.1 200 OK\r\nContent-Length: 2", "ok".toByteArray()) }
+        val atConnect = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        // One thread: a task that it ran after the cancel shows that the disconnect ended.
+        val closer = Executors.newSingleThreadExecutor { Thread(it, "test-close").apply { isDaemon = true } }
+        raw.use {
+            Rig(hook = { if (it == "connect") { atConnect.countDown(); holdUninterrupted(go) } }, closer = closer).use { rig ->
+                rig.start(4, "GET", raw.url("/x"))
+                assertTrue(atConnect.await(5, TimeUnit.SECONDS))
+                // The job passed the flag check of attach(): the cancel comes after it, and the disconnect before the connect.
+                rig.cancel(4)
+                rig.main.submit {}.get(5, TimeUnit.SECONDS)
+                closer.submit {}.get(5, TimeUnit.SECONDS)
                 go.countDown()
                 assertNull(rig.answers.poll(700, TimeUnit.MILLISECONDS))
                 assertEquals("the request was sent after the cancel", 0, raw.requests.get())
