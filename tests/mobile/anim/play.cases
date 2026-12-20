@@ -1,0 +1,307 @@
+# tests/mobile/anim/play.cases (version 1)
+#
+# Scripted cases of `play:` (docs/KEYFRAMES_DESIGN.md 2). The form, the commands and the check of a case are those of
+# registry.cases. The Kotlin host runs this file (AnimCasesTest); a host that plays `play:` runs both files.
+#
+# MORE COMMANDS
+#   node ... [play=ALIAS]    The mark data-boink-play.
+#   made FIRST LAST          A record CLONE made the nodes with the handles FIRST to LAST. The stagger counts in one CLONE.
+#   running N                Checks that N plays run in the player (all layers).
+#   endall                   Ends each play that is no `play:`. The id of a `play:` is its own count: -1, -2, ...
+#
+# MORE LINES OF THE PLAY LOG
+#   play    {"turn":T,"node":N,"layer":"play","delay":Y,"spec":"TEXT"}   a `play:` starts at its first pass. No id, so the ids
+#           of the other plays are the same with and without it. Outside a batch T is the number of the next batch.
+#   A `play:` that stops gives no line.
+#
+# MORE LINES OF THE REASON LOG
+#   `a play of 0 ms is not played`, `a spring with repeat or alternate is not played`
+
+spec pulse keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}
+spec keep keyframes duration=800 delay=0 easing=linear repeat=forever frames=0%25{opacity:0.4} always
+spec thrice keyframes duration=100 delay=30 easing=linear repeat=3 frames=0%25{opacity:0}
+spec step keyframes duration=100 delay=10 easing=linear stagger=40 repeat=forever frames=0%25{opacity:0}
+spec zero keyframes duration=0 delay=0 easing=linear repeat=forever frames=0%25{opacity:0}
+spec bounce keyframes delay=0 easing=spring(1,100,10) frames=0%25{opacity:0}
+spec spring2 keyframes delay=0 easing=spring(1,100,10) repeat=2 frames=0%25{opacity:0}
+spec springalt keyframes delay=0 easing=spring(1,100,10) alternate=1 frames=0%25{opacity:0}
+spec never keyframes duration=100 delay=0 easing=linear repeat=0 frames=0%25{opacity:0}
+spec shift keyframes duration=100 delay=0 easing=linear repeat=2 frames=0%25{transform:shift(1,1)}
+spec out keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}
+
+# No INTRO: the play starts with the node, with no more than its CLONE.
+case first_mount
+node 1 block=1 play=pulse
+batch
+made 1 1
+commit
+running 1
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+
+# A play with an end ends once, and nothing starts it again.
+case finite_ends
+node 1 block=1 play=thrice
+batch
+made 1 1
+commit
+running 1
+end -1
+running 0
+background on
+background off
+reduced on
+reduced off
+running 0
+> {"turn":0,"node":1,"layer":"play","delay":30,"spec":"keyframes duration=100 delay=30 easing=linear repeat=3 frames=0%25{opacity:0}"}
+
+# The exit of a node with a forever play waits for the `out:` only. The play runs until the node is removed.
+case exit_does_not_wait
+node 1 block=1 play=pulse out=out
+batch
+made 1 1
+commit
+batch
+leave 1 1 1
+commit
+queued 0
+running 2
+endall
+queued 1
+running 1
+turn
+batch
+gone 1
+commit
+running 0
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":1,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+> {"turn":2,"left":1}
+
+# A leaving node with a play and no `out:`: the block has nothing to wait for.
+case exit_without_out
+node 1 block=1 play=pulse
+batch
+made 1 1
+commit
+batch
+leave 1 1 1
+commit
+queued 1
+turn
+running 1
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":2,"left":1}
+
+# A REVIVE does not start the play again.
+case revive
+node 1 block=1 play=pulse out=out
+batch
+made 1 1
+commit
+batch
+leave 1 1 1
+commit
+batch
+revive 1 1 1
+commit
+endall
+running 1
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":1,"id":1,"node":1,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+> {"turn":2,"id":2,"node":1,"layer":"exit","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"}
+
+# A node that is made and removed in one batch: no play is left.
+case remove_in_batch
+node 1 block=1 play=pulse
+batch
+made 1 1
+gone 1
+commit
+running 0
+background on
+background off
+running 0
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+
+# A node that goes in the background does not start its play later.
+case remove_in_back
+node 1 block=1 play=pulse
+batch
+made 1 1
+commit
+background on
+batch
+gone 1
+commit
+background off
+running 0
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+
+# In the background all plays stop, also with `always`. In front a forever play starts at pass 1.
+case background
+node 1 block=1 play=pulse
+node 2 block=1 play=keep
+node 3 block=1 play=thrice
+batch
+made 1 3
+commit
+running 3
+background on
+running 0
+background off
+running 2
+background off
+running 2
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":0,"node":2,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever frames=0%25{opacity:0.4} always"}
+> {"turn":0,"node":3,"layer":"play","delay":30,"spec":"keyframes duration=100 delay=30 easing=linear repeat=3 frames=0%25{opacity:0}"}
+> {"turn":1,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":1,"node":2,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever frames=0%25{opacity:0.4} always"}
+
+# A node that is made in the background starts in front.
+case made_in_back
+background on
+node 1 block=1 play=pulse
+batch
+made 1 1
+commit
+running 0
+background off
+running 1
+> {"turn":1,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+
+# Reduced motion stops the plays without `always`, and a forever play starts at pass 1 when it goes off.
+case reduced
+node 1 block=1 play=pulse
+node 2 block=1 play=keep
+node 3 block=1 play=thrice
+batch
+made 1 3
+commit
+reduced on
+running 1
+reduced on
+running 1
+reduced off
+running 2
+reduced off
+running 2
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":0,"node":2,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever frames=0%25{opacity:0.4} always"}
+> {"turn":0,"node":3,"layer":"play","delay":30,"spec":"keyframes duration=100 delay=30 easing=linear repeat=3 frames=0%25{opacity:0}"}
+> {"turn":1,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+
+# Under reduced motion only `always` starts. A forever play starts later, one with an end does not.
+case made_reduced
+reduced on
+node 1 block=1 play=pulse
+node 2 block=1 play=keep
+node 3 block=1 play=thrice
+batch
+made 1 3
+commit
+running 1
+reduced off
+running 2
+> {"turn":0,"node":2,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever frames=0%25{opacity:0.4} always"}
+> {"turn":1,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+
+# In the background and under reduced motion: the last one that goes off starts the play.
+case both
+node 1 block=1 play=pulse
+batch
+made 1 1
+commit
+background on
+reduced on
+background off
+running 0
+background on
+reduced off
+running 0
+background off
+running 1
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":1,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+
+# The delay grows with each mark of the same text in one CLONE, and starts again in the next. A new start has the same delay.
+case stagger
+node 1 block=1 play=step
+node 2 block=1 play=pulse
+node 3 block=1 play=step
+node 4 block=2 play=step
+batch
+made 1 3
+made 4 4
+commit
+background on
+background off
+> {"turn":0,"node":1,"layer":"play","delay":10,"spec":"keyframes duration=100 delay=10 easing=linear stagger=40 repeat=forever frames=0%25{opacity:0}"}
+> {"turn":0,"node":2,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":0,"node":3,"layer":"play","delay":50,"spec":"keyframes duration=100 delay=10 easing=linear stagger=40 repeat=forever frames=0%25{opacity:0}"}
+> {"turn":0,"node":4,"layer":"play","delay":10,"spec":"keyframes duration=100 delay=10 easing=linear stagger=40 repeat=forever frames=0%25{opacity:0}"}
+> {"turn":1,"node":1,"layer":"play","delay":10,"spec":"keyframes duration=100 delay=10 easing=linear stagger=40 repeat=forever frames=0%25{opacity:0}"}
+> {"turn":1,"node":2,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":1,"node":3,"layer":"play","delay":50,"spec":"keyframes duration=100 delay=10 easing=linear stagger=40 repeat=forever frames=0%25{opacity:0}"}
+> {"turn":1,"node":4,"layer":"play","delay":10,"spec":"keyframes duration=100 delay=10 easing=linear stagger=40 repeat=forever frames=0%25{opacity:0}"}
+
+# What does not play gives one line for each text, and the node keeps its own state.
+case no_play
+node 1 block=1 play=zero
+node 2 block=1 play=zero
+node 3 block=1 play=spring2
+node 4 block=1 play=springalt
+node 5 block=1 play=never
+batch
+made 1 5
+commit
+running 0
+background on
+background off
+running 0
+! anim: a play of 0 ms is not played: keyframes duration=0 delay=0 easing=linear repeat=forever frames=0%25{opacity:0}
+! anim: a spring with repeat or alternate is not played: keyframes delay=0 easing=spring(1,100,10) repeat=2 frames=0%25{opacity:0}
+! anim: a spring with repeat or alternate is not played: keyframes delay=0 easing=spring(1,100,10) alternate=1 frames=0%25{opacity:0}
+! anim: a bad repeat (repeat=N or forever, alternate=1): keyframes duration=100 delay=0 easing=linear repeat=0 frames=0%25{opacity:0}
+
+# A spring plays once.
+case spring
+node 1 block=1 play=bounce
+batch
+made 1 1
+commit
+running 1
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes delay=0 easing=spring(1,100,10) frames=0%25{opacity:0}"}
+
+# Passes are for `play:` only, and a shift is for `animate:` only. Each gives one line.
+case wrong_place
+node 1 block=1 in=pulse play=pulse
+node 2 block=1 play=shift
+batch
+made 1 2
+intro 1 1 2
+commit
+running 3
+> {"turn":0,"node":1,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+> {"turn":0,"node":2,"layer":"play","delay":0,"spec":"keyframes duration=100 delay=0 easing=linear repeat=2 frames=0%25{transform:shift(1,1)}"}
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0.4}"}
+! anim: a shift (mx, my) is only for animate:flip and is not played here: keyframes duration=100 delay=0 easing=linear repeat=2 frames=0%25{transform:shif
+! anim: repeat and alternate are not played here: keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0
+
+# Each play counts in the 256 of the batch. One over the limit does not play, also not after the background. All that played come back.
+case limit
+nodes 1 300 block=1 play=pulse
+batch
+made 1 300
+commit
+running 256
+nodes 301 10 block=2 play=pulse
+batch
+made 301 310
+commit
+running 266
+background on
+running 0
+background off
+running 266
+count 532 "layer":"play"

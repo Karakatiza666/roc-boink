@@ -80,7 +80,7 @@ public enum Wire {
     public static let animDurationMs = 400
 
     public static let globals = ["id", "width", "height", "aria-label", "pose"]
-    public static let animAttrs = ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate"]
+    public static let animAttrs = ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play"]
 
     /// The local attributes and events of each tag.
     public static let elements: [(tag: String, attrs: [String], events: [String])] = [

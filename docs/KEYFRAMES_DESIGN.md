@@ -1,6 +1,6 @@
 # Keyframes on a time line: design (row KT1)
 
-Status: accepted by the user on 2026-12-20 (Q1 to Q4 as recommended). In 0.0.6: native `<progress>` on mobile, then K1 (built: the refusals) and K2. K3 to K6 and `core.Timeline` come later. Designed against 6e5dc8d5; only K1 is built. The general model is `docs/ANIMATION_DESIGN.md` 11. The first design file of KT1 is lost, so this is a new design; section 6 lists what was decided anew.
+Status: accepted by the user on 2026-12-20 (Q1 to Q4 as recommended). In 0.0.6: native `<progress>` on mobile, then K1 (built: the refusals) and K2 (built: `play:` on Android). K3 to K6 and `core.Timeline` come later. Designed against 6e5dc8d5; K1 and K2 are built. The general model is `docs/ANIMATION_DESIGN.md` 11. The first design file of KT1 is lost, so this is a new design; section 6 lists what was decided anew.
 
 Labels: [measured] built or run in a prototype for this design. [source] read in this repository. [docs] read in vendor pages for `docs/MOBILE_ANIMATION_DESIGN.md`. [inferred] not checked.
 
@@ -57,7 +57,7 @@ These are calls on the value, as `.stagger(ms)` is, not new options of `keyframe
 
 ### 1.4 Uses
 
-All examples below were emitted by boink and passed `roc check`; the `play:` one with a prototype of the words, 1.4.3 and 1.4.4 with a prototype of `Timeline`, and those two also as release wasm builds [measured]. No prototype of a player was made, so no `play:` was seen on a screen. Where `init!` is not shown, it gives the first values and nothing else.
+All examples below were emitted by boink and passed `roc check`; the `play:` one with a prototype of the words, 1.4.3 and 1.4.4 with a prototype of `Timeline`, and those two also as release wasm builds [measured]. Where `init!` is not shown, it gives the first values and nothing else.
 
 1.4.1 Loading text on the web. Right tool: CSS alone. `pulse` is Tailwind's.
 
@@ -185,8 +185,10 @@ shake = |{}| MobileAnim.keyframes({ duration: 300, frames: [(0.2, { dx: -6 }), (
 | Reduced motion changes while it plays | On: the plays without `always` stop. Off: a forever play starts at pass 1; a finite one does not come back | The media query | As above |
 | The element leaves while it plays | It goes on until the element is removed. An exit never waits for it. It ends with REMOVE | An infinite animation does not hold an exit. A finite one does, for at most 10 s [source: `settle`, `blitzview.rs`] | A leaving block is frozen: its holes keep their values |
 | REVIVE | The play does not start again | The same | - |
-| With `in:`, `out:`, `pose` | A layer of its own. Opacities and scales multiply, offsets and angles add. No play stops another, so "add or blend" (Q4 of the mobile design) does not touch it | Web: a play of `in:` covers a CSS animation of the same property. Blitz: `in:` writes the inline `animation`, so the loop of the class stops and starts again [source: `write_anim`]. Put the loop on an inner element, as in 1.4.1 | - |
+| With `in:`, `out:`, `pose` | A layer of its own. Opacities and scales multiply, offsets and angles add. No play stops another, so the blend of the plays that overlap on one layer (Q4 of the mobile design) does not touch it | Web: a play of `in:` covers a CSS animation of the same property. Blitz: `in:` writes the inline `animation`, so the loop of the class stops and starts again [source: `write_anim`]. Put the loop on an inner element, as in 1.4.1 | - |
 | A `play:` value that changes | It cannot: the value is a constant, and boink refuses one that reads the model (DIRECTIVE) [measured]. Make the element again with `{#if}` or `{#key}`, or use `pose` | A class hole: CSS starts and stops it | The model |
+| Made in the background, or under reduced motion | A forever play starts when the app is in front, or when the setting goes off. A finite one does not play | - | - |
+| Duration scale that changes while it plays | It holds from the next frame on, with no jump | - | - |
 | Hidden tab, background | At `onStop` and `.background` all plays stop. Back in front, a forever play starts at pass 1; a finite one does not come back | The browser's: time goes on, nothing is drawn | No frames come. At the next frame the head is where the clock says, so a finite one is at its end |
 | Rotation of the phone | Goes on: the state is of the session | - | - |
 | Server render, hydration | None on mobile | Starts with the HTML, before any script. Hydration keeps the nodes, so it does not start again | `init!` can call `play()`: the server draws the play head at 0, and it starts at the first frame after hydration [inferred] |
@@ -203,7 +205,7 @@ A `Forever` time line costs one Roc call for each frame as long as it is mounted
 | Blitz | refused | as the web | as the web | 0. Stylo plays infinite and alternating keyframes; `anim_mix.scm` has an infinite one [source] |
 | DVUI | refused | "the dvui target has no repeated keyframes. Use `in:` for a play that happens once." | later: no frame subscription | If built: about 120 lines in `tween.zig` and `tree.zig`. The player has one play for each node, so it needs a second list. A forever play redraws the window at each frame |
 | macOS | refused | "the macOS target has no repeated keyframes. Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once." | later, as DVUI | If built: about 100 lines in `Anim.swift` and `anim_eval.zig`. The render server draws it, so the app has no frame work. Trap: with `autoreverses`, a `repeatCount` of Core Animation is a pass and its pass back, so it is n / 2 |
-| Android | Compose: a fourth layer `play` in `Player.kt`. `repeatable` or `infiniteRepeatable` over `tween`, `RepeatMode.Restart` or `Reverse` [docs] | a spring with `repeat`, a duration 0: one log line | later; `<boink:frame>` is refused with the text that is there | About 120 lines of Kotlin. The `.so` does not change. The APK: some KB of dex in every app, inside the limits that are set (AN8, of the same size: +32,768 B debug, 0 B release) [inferred]. Trap: the delay of a `tween` in a `repeatable` comes back in each pass; use `initialStartOffset` |
+| Android | Compose: a fourth layer `play` in `Player.kt`. Its own clock on the frame clock of the player, and no `repeatable` of Compose: there the delay of a `tween` comes back in each pass, and a new duration scale does not reach a play that runs. One job steps all loops [built] | a spring with `repeat`, a duration 0: one log line | later; `<boink:frame>` is refused with the text that is there | About 160 lines of Kotlin. The `.so` does not change. Frame cost: in a release build on the emulator 1 loop takes 0.4 to 0.6 ms of the UI thread for a frame and 100 loops 1.4 to 1.6 ms; in a debug build 1.3 and 13 to 15 ms [measured, `cost` of `play.py`] |
 | iOS | SwiftUI: an own view modifier for the layer, `repeatCount(n, autoreverses:)` or `repeatForever(autoreverses:)` on its progress [docs] | as Android | later | About 120 lines of Swift in the core and the replay app. Trap: `.delay` goes after the repeat, or it comes back in each pass. A forever animation has no call that ends it: take the modifier away [inferred] |
 
 "0 bytes for an app that does not use it" holds on the web and on Blitz for both parts, and in the Roc part of a mobile app. It does not hold for the Kotlin of the Android host: each app has the whole host.
@@ -225,7 +227,7 @@ Each row needs the `fmt` gate. Size: S is below 150 lines with tests, M below 50
 | Row | Content | Files | Gates | Mutants | Agent, size | Lost if it is cut |
 |---|---|---|---|---|---|---|
 | K1 | The word `play:` is refused with the texts of section 3 on html, Blitz, DVUI and macOS. A schema list `refused_directives`. Guide: "A loop on the web is CSS" (1.1, 1.4.1, 1.4.5, the rules of section 2 for exits and Blitz) | `zig/boink/src/{schema,gen}.zig`, `packages/{html,dvui,macos}/boink.zon`, `tests/boink/err_target_play`, `docs/GUIDE.md`, `docs/BOINK_SCHEMA.md`, `CHANGELOG.md` | `boink-test`, `boink-lsp-test-1` to `-3` | the refusal is not read; the html text for DVUI | Sonnet, S | An author who writes `play:` gets "there is no directive `play:`", with no hint. Nothing else |
-| K2 | `play:` on Android (with AN12): the calls and the directive of 1.2, the words in the wire header, an event for a new node with `data-boink-play`, the plan, the Compose layer, example, guide | `packages/mobile/{MobileAnim.roc,boink.zon,boink_mobile.h}`, `tests/mobile/{wire-v1.json,wire.lock}`, `host/core/.../{Anim,Mirror,Host}.kt`, `host/app/.../{Player,Views}.kt`, `tests/mobile/anim/play.cases`, `tests/android/anim.py`, `examples/android/motion_tpl`, `docs/GUIDE.md` | `mobile-check`, `mobile-mutants`, `mobile-parity`, `boink-test`, `android-batch-replay`, `android-apk`, `android-linux-test`, `android-device` on the emulator with the probe `idle` | an exit waits for a play; no stop at REMOVE; reduced motion ignored; a delay in each pass; a pass back not counted; a start again at REVIVE; no start after the background | Opus, M (the life of a play that never ends is new) | No loop on a phone other than the timer of 1.4.2. `repeat` and `alternate` stay parsed and not played |
+| K2 (done) | `play:` on Android (with AN12): the calls and the directive of 1.2, the words in the wire header, an event for a new node with `data-boink-play`, the plan, the Compose layer, example, guide | `packages/mobile/{MobileAnim.roc,boink.zon,boink_mobile.h}`, `tests/mobile/{wire-v1.json,wire.lock}`, `host/core/.../{Anim,Mirror,Host}.kt`, `host/app/.../{Player,Views}.kt`, `tests/mobile/anim/play.cases`, `tests/android/{play.py,play_tpl}` (the device group `play`), `examples/android/motion_tpl`, `docs/GUIDE.md` | `mobile-check`, `mobile-mutants`, `mobile-parity`, `boink-test`, `android-batch-replay`, `android-apk`, `android-linux-test`, `android-device` on the emulator with the probe `idle` | an exit waits for a play; no stop at REMOVE; reduced motion ignored; a delay in each pass; a pass back not counted; a start again at REVIVE; no start after the background | Opus, M (the life of a play that never ends is new) | No loop on a phone other than the timer of 1.4.2. `repeat` and `alternate` stay parsed and not played |
 | CUT LINE | This design recommends to stop here for 0.0.6 | | | | | |
 | K3 | `play:` in the Swift core and the replay app, with the same `play.cases` | `platforms/ios/host/{Core,App}`, `tests/ios/` | `ios-core-test`, the workflow `ios.yml` | as K2 | Opus, M, after AN10 is merged | Nothing that a user sees: there is no released iOS host. The text type-checks and the core writes one log line |
 | K4 | `core.Timeline`, a recipe, one spec | `packages/core/{Timeline,main}.roc`, `tests/parity/timeline/`, `tests/parity/specs/timeline.scm`, `docs/RECIPES.md` | `test-roc`, `spec-web`, `spec-blitz-*`, `sizes` (no change) | `reverse` starts at the end and not at the head; `alternate` ignored; the last pass ends at 0; it moves on after the end | Sonnet, S (the prototype is about 120 lines of Roc) | Seek, reverse and repeat in the model. One pass forward works today: a linear `Motion.tween` and your own function of its value |
@@ -237,6 +239,7 @@ Each row needs the `fmt` gate. Size: S is below 150 lines with tests, M below 50
 | K1 before K2 | K1 is the smallest slice that stands alone. It names the decision, and no later row changes it on the web |
 | K2 needs K1? | No. Without K1 the other targets say UNKNOWN DIRECTIVE, which is true |
 | `play.cases` and not more lines in `registry.cases` | The Kotlin and the Swift core both run `registry.cases`. New lines there would make K3 a part of K2 |
+| The two cores until K3 | The recording `tests/mobile/parity/motion` has a `play:`. Its `plays.jsonl` has no line of the layer `play`, so it is one file for both cores. The Kotlin check leaves these lines out; the Swift check counts the one log line. K3 takes both exceptions away |
 | K3 to K6 | Each is alone. If there is time in 0.0.6, take K4 first: no host changes |
 
 ## 5. Questions for the user (decided 2026-12-20)
@@ -269,7 +272,7 @@ Each row needs the `fmt` gate. Size: S is below 150 lines with tests, M below 50
 
 | Item | Where |
 |---|---|
-| `initialStartOffset`, the end of `infiniteRepeatable` at a cancel, the APK size | K2 |
+| `play:` on a phone: the measurements are from the emulator | K2 |
 | The end of `repeatForever` in SwiftUI, and the order of `.delay` | K3, in the simulator |
 | `Timeline` in a browser and in Blitz: only the pure part ran (4 expects) and the builds passed | K4 |
 | Blitz in a minimized window with a frame subscription | K4 |

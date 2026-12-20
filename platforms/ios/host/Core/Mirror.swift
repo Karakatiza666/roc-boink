@@ -91,6 +91,8 @@ public struct Node {
 public enum Event: Equatable {
     /// INTRO: the nodes of the range, and the block (the block of the node at `d`, design 6.1).
     case intro(block: UInt64, range: [NodeKey])
+    /// CLONE made a node with a `play:`.
+    case made(NodeKey)
     case leave(block: UInt64, range: [NodeKey])
     case revive(block: UInt64, range: [NodeKey])
     case flip(NodeKey)
@@ -232,6 +234,7 @@ public final class Mirror {
                     try need(h != Wire.none && s.nodes[h] == nil, "\(at): node \(h) is in use")
                     s.generations += 1
                     s.nodes[h] = Node(id: h, generation: s.generations, block: blk, tmpl: a, base: b, kind: pr.kind, name: pr.name, defs: pr.defs)
+                    if s.nodes[h]!.attr("data-boink-play") != nil { out.append(.made(s.nodes[h]!.key)) }
                     if pr.parent == Wire.none {
                         try insert(&s, h, c, at)
                     } else {

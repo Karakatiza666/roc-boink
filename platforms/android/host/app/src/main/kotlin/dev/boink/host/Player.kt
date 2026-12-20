@@ -15,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -80,6 +81,11 @@ class Layers internal constructor() {
     internal var enterSpec: Spec? = null
     internal var exitSpec: Spec? = null
 
+    internal var loopSpec: Spec? = null
+
+    /** The place of a `play:` in the frames of [loopSpec]; NaN is the own state. */
+    internal var loop by mutableFloatStateOf(Float.NaN)
+
     /** The node had its INTRO: a second one does not go back to the closed state. */
     internal var entered = false
 
@@ -142,7 +148,50 @@ class ComposePlayer : Player {
     /** The spot of a child of a column or a row, made at its first composition; it goes with the node. */
     fun spot(node: NodeKey): Spot = spots.getOrPut(node) { Spot() }
 
+    /**
+     * A running `play:` with its own clock: the delay of a `tween` in Compose's `repeatable` comes back in each pass, and a new
+     * duration scale does not reach it. One job steps all of them, so a frame with many loops costs little.
+     */
+    private inner class Loop(val play: Play, val layers: Layers) {
+        private val spring = if (play.spec.spring) springOf(play.spec) else null
+        private val end = play.delay + play.spec.length
+        private var last = AnimationConstants.UnspecifiedTime
+        private var ms = 0.0
+
+        /** The frame at [t]: the first one is the time 0. False after the last pass. */
+        fun step(t: Long): Boolean {
+            if (last != AnimationConstants.UnspecifiedTime) ms += (t - last) / 1e6 / (if (scale == 0f) 1f else scale)
+            last = t
+            val x = play.spec.pass(ms, play.delay)
+            val at = if (x.isNaN()) x else spring?.getValueFromNanos((x * play.spec.duration * 1e6).toLong(), 0f, 1f, 0f) ?: ease(play.spec, x)
+            // NaN is not equal to NaN: a write in the delay would draw each frame.
+            if (!at.isNaN() || !layers.loop.isNaN()) layers.loop = at
+            return ms < end
+        }
+    }
+
+    private val loops = LinkedHashMap<Long, Loop>()
+    private var looping = false
+
+    private fun loop(play: Play) {
+        val l = layers(play.node)
+        l.loopSpec = play.spec
+        loops[play.id] = Loop(play, l)
+        if (looping) return
+        looping = true
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            while (loops.isNotEmpty()) withFrameNanos { t ->
+                for (x in loops.values.toList()) if (!x.step(t)) {
+                    loops.remove(x.play.id)
+                    onEnd(x.play.id)
+                }
+            }
+            looping = false
+        }
+    }
+
     override fun start(play: Play) {
+        if (play.layer == Layer.PLAY) return loop(play)
         val l = layers(play.node)
         val track: Track
         val to: FloatArray
@@ -162,7 +211,7 @@ class ComposePlayer : Player {
                 l.exitSpec = play.spec
                 to = floatArrayOf(if (play.up) 1f else 0f)
             }
-            Layer.POSE -> {
+            else -> {
                 track = l.pose
                 to = FloatArray(Spec.FIELDS) { if (play.mask and (1 shl it) != 0) play.to!![it] else track.target[it] }
             }
@@ -185,13 +234,13 @@ class ComposePlayer : Player {
     }
 
     private fun timing(s: Spec, delay: Double): AnimationSpec<Float> {
-        if (s.spring) {
-            val m = s.timing(0)
-            val k = s.timing(1)
-            return LateSpring(FloatSpringSpec(s.timing(2) / (2 * sqrt(k * m)), k / m), delay, s.duration)
-        }
-        return tween(s.duration.toInt(), delay.toInt()) { x -> bezier(s.timing(0), s.timing(1), s.timing(2), s.timing(3), x) }
+        if (s.spring) return LateSpring(springOf(s), delay, s.duration)
+        return tween(s.duration.toInt(), delay.toInt()) { x -> ease(s, x) }
     }
+
+    private fun springOf(s: Spec) = FloatSpringSpec(s.timing(2) / (2 * sqrt(s.timing(1) * s.timing(0))), s.timing(1) / s.timing(0))
+
+    private fun ease(s: Spec, x: Float) = bezier(s.timing(0), s.timing(1), s.timing(2), s.timing(3), x)
 
     private fun drop(part: Part) {
         running.remove(part.id)
@@ -225,6 +274,7 @@ class ComposePlayer : Player {
     override fun snapPose(node: NodeKey, values: FloatArray) = layers(node).let { snap(it, it.pose, values) }
 
     override fun finish(id: Long) {
+        loops.remove(id)?.let { it.layers.loop = Float.NaN }
         val p = running[id] ?: return
         p.job?.cancel()
         drop(p)
@@ -306,6 +356,8 @@ class ComposePlayer : Player {
         flipping.clear()
         scope.coroutineContext.cancelChildren()
         running.clear()
+        loops.clear()
+        looping = false
         live.clear()
         nodes.clear()
         spots.clear()
@@ -333,6 +385,7 @@ class ComposePlayer : Player {
         out[5] = frame[7]
         add(l.enter, l.enterSpec, out)
         add(l.exit, l.exitSpec, out)
+        if (!l.loop.isNaN()) l.loopSpec?.let { mix(it, l.loop, out) }
     }
 
     private fun add(t: Track, spec: Spec?, out: FloatArray) {
@@ -342,7 +395,12 @@ class ComposePlayer : Player {
             out[0] = 0f
             return
         }
-        spec.sample(t.value(0), frame)
+        mix(spec, t.value(0), out)
+    }
+
+    /** The frame of [spec] at [pos] on top of what the layers below draw. */
+    private fun mix(spec: Spec, pos: Float, out: FloatArray) {
+        spec.sample(pos, frame)
         out[0] *= frame[0]
         out[1] += frame[1]
         out[2] += frame[2]

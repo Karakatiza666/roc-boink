@@ -58,7 +58,7 @@ class Node internal constructor(
             return false
         }
 
-    /** The node has an enter, an exit or a `pose`: it draws through a layer of the player. Fixed by its template. */
+    /** The node has an enter, an exit, a `play:` or a `pose`: it draws through a layer of the player. Fixed by its template. */
     val animated = defs.any { it.name == "pose" || (it.name in Wire.ANIM_ATTRS && it.name != Anim.ANIMATE) }
 
     /** The node has `animate:`: a FLIP moves it from its old place. Fixed by its template. */
@@ -81,6 +81,9 @@ class Node internal constructor(
 sealed interface Ev {
     /** INTRO: [block] (the block of the node at `d`, not of the first node) mounted [range], the top nodes. */
     class Intro(val block: Long, val range: List<Node>) : Ev
+
+    /** A CLONE made [nodes], which have a `play:`. */
+    class Made(val nodes: List<Node>) : Ev
     class Leave(val block: Long, val range: List<Node>) : Ev {
         /** The range gives its room up now and leaves at the place that it had (Mirror.outOfFlow). */
         var out = false
@@ -217,14 +220,17 @@ class Mirror {
                 Wire.CLONE -> {
                     val tm = tmpls[a] ?: throw WireError("$where: CLONE of template ${u(a)} before its TEMPLATE")
                     need(blk != Wire.NO_BLOCK && d == 0) { "$where: CLONE with no block" }
+                    val made = ArrayList<Node>()
                     for ((p, pr) in tm.protos.withIndex()) {
                         val h = b + p
                         need(h != Wire.NONE && h !in nodes) { "$where: node ${u(h)} is in use" }
                         generations += 1
                         val node = Node(h, generations, blk, a, b, pr.kind, pr.name, pr.defs)
                         nodes[h] = node
+                        if (node.animated && node.attr(Anim.PLAY) != null) made.add(node)
                         if (pr.parent == Wire.NONE) insert(node, c, where) else nodes.getValue(b + pr.parent).also { node.parent = it; it.kids.add(node) }
                     }
+                    if (made.isNotEmpty()) out.events.add(Ev.Made(made))
                 }
                 Wire.TEXT -> {
                     val node = node(a, where)

@@ -3,7 +3,7 @@ import core.Ctx
 
 # A tour of the animation words of the mobile hosts. Each button shows or changes one part.
 # Every play is a layer of drawing: the layout does not change.
-Model : { note : Bool, pop : Bool, tag : Bool, steps : Bool, sheet : Bool, wide : Bool, items : List(Str) }
+Model : { note : Bool, pop : Bool, tag : Bool, steps : Bool, sheet : Bool, wide : Bool, rec : Bool, items : List(Str) }
 
 # One spec for each OS (`per_os`): a short rise on Android, a push from the right with a spring on iOS.
 rise : {} -> MobileAnim
@@ -25,6 +25,10 @@ wobble = |{}| MobileAnim.custom({ duration: 500, frame: |_t, u| { dx: u * u * 40
 step_in : {} -> MobileAnim
 step_in = |{}| MobileAnim.fly({ y: 20 }).stagger(60)
 
+# A loop (`play:`): from the own state to 40 % opacity and back, as long as the mark is there.
+pulse : {} -> MobileAnim
+pulse = |{}| MobileAnim.between({ duration: 800, timing: Curve(EaseInOut), closed: {}, open: { opacity: 0.4 } }).forever().alternate()
+
 # A pose is a state that the host plays to. A spring and a curve.
 sheet_at : Bool -> MobileAnim.Pose
 sheet_at = |open| if open { timing: Spring({}) } else { dy: 120, opacity: 0.4, timing: Spring({}) }
@@ -43,7 +47,7 @@ rotate = |xs|
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { note: Bool.False, pop: Bool.False, tag: Bool.False, steps: Bool.False, sheet: Bool.False, wide: Bool.False, items: ["a", "b", "c"] }
+init! = |_args, _ctx| { note: Bool.False, pop: Bool.False, tag: Bool.False, steps: Bool.False, sheet: Bool.False, wide: Bool.False, rec: Bool.False, items: ["a", "b", "c"] }
 </script>
 
 <column spacing={8} padding={All(16)}>
@@ -57,6 +61,7 @@ init! = |_args, _ctx| { note: Bool.False, pop: Bool.False, tag: Bool.False, step
 		<button variant={Text} onclick={|_| sheet = !sheet}>Sheet</button>
 		<button variant={Text} onclick={|_| wide = !wide}>Wide</button>
 		<button variant={Text} onclick={|_| items = rotate(items)}>Shuffle</button>
+		<button variant={Text} onclick={|_| rec = !rec}>Record</button>
 	</row>
 	{#if note}
 		<text in:rise out:scale={{ start: 0.5, duration: 300 }}>Saved</text>
@@ -76,6 +81,12 @@ init! = |_args, _ctx| { note: Bool.False, pop: Bool.False, tag: Bool.False, step
 				<text transition:step_in>Four</text>
 			{/if}
 		</column>
+	{/if}
+	{#if rec}
+		<row spacing={8} out:fade>
+			<text play:pulse aria-label="Recording">●</text>
+			<text>On air</text>
+		</row>
 	{/if}
 	<text pose={sheet_at(sheet)}>Sheet</text>
 	<text pose={card_at(wide)}>Card</text>

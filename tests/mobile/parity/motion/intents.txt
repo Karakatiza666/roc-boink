@@ -56,3 +56,11 @@
 23 step "click button \"Shuffle\""
 23 dispatch 0 6 "" -> 1
 24 step "dump"
+24 step "click button \"Record\""
+24 dispatch 0 7 "" -> 1
+25 step "dump"
+25 step "click button \"Record\""
+25 dispatch 0 7 "" -> 1
+26 step "left"
+26 left 21474836484 -> 1
+27 step "dump"

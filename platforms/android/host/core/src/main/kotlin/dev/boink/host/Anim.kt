@@ -31,6 +31,21 @@ class Spec(val floats: FloatArray) {
     /** The 8 fields of the frame at [pos] (0 to 1, linear between frames): opacity, dx, dy, mx, my, sx, sy, rotate. */
     fun sample(pos: Float, out: FloatArray) = sample(floats, pos, out)
 
+    /** Ms of all passes of a `play:`, without the delay. */
+    val length get() = if (repeat == 0) Double.POSITIVE_INFINITY else duration.toDouble() * repeat
+
+    /**
+     * The place in the frames, 0 to 1 before the easing, [ms] after the start of a `play:`. NaN is the own state: in the [delay],
+     * which is once before the first pass, and after the last pass. With `alternate` each second pass goes back; it counts as a pass.
+     */
+    fun pass(ms: Double, delay: Double): Float {
+        val t = ms - delay
+        if (t < 0 || t >= length) return Float.NaN
+        val n = floor(t / duration)
+        val x = (t / duration - n).toFloat()
+        return if (alternate && n % 2 == 1.0) 1 - x else x
+    }
+
     /** A frame has a shift (`mx`, `my`): the FLIP delta of `animate:flip`. No other layer draws it. */
     val shifted get() = (0 until frames).any { floats[HEAD + FRAME * it + 4] != 0f || floats[HEAD + FRAME * it + 5] != 0f }
 
@@ -70,6 +85,8 @@ fun sample(floats: FloatArray, pos: Float, out: FloatArray) {
 fun bezier(x1: Float, y1: Float, x2: Float, y2: Float, x: Float): Float {
     if (x <= 0f) return 0f
     if (x >= 1f) return 1f
+    // Linear: a loop asks for it in each frame.
+    if (x1 == y1 && x2 == y2) return x
     fun at(a: Float, b: Float, s: Double) = 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
     var lo = 0.0
     var hi = 1.0
@@ -121,21 +138,30 @@ class Specs(private val parser: AnimParser, private val log: (String) -> Unit) {
     private val cache = HashMap<String, Spec?>()
     private val seen = HashSet<String>()
 
-    /** [moves]: the text is for `animate:`, where a shift is the move (row AN8). */
-    fun directive(text: String, moves: Boolean = false): Spec? {
+    /** [moves]: the text is for `animate:`, where a shift is the move (row AN8). [loops]: it is for `play:`, which has passes. */
+    fun directive(text: String, moves: Boolean = false, loops: Boolean = false): Spec? {
         val spec = if (cache.containsKey(text)) {
             cache[text]
         } else {
             if (cache.size >= CACHE) cache.clear()
             parse(text).also { cache[text] = it }
         }
-        return shift(text, spec, moves)
+        return check(text, spec, moves, loops)
     }
 
-    fun pose(text: String): Spec? = shift(text, parse(text), false)
+    fun pose(text: String): Spec? = check(text, parse(text), moves = false, loops = false)
 
-    /** A shift is the move of `animate:`: no other layer draws it, and the author gets one log line (also for a cached text). */
-    private fun shift(text: String, spec: Spec?, moves: Boolean): Spec? {
+    /** The spec of a `play:`, or null with one log line when it has no passes. */
+    fun play(text: String): Spec? {
+        val spec = directive(text, loops = true) ?: return null
+        val why = if (spec.duration <= 0f) "a play of 0 ms is not played" else if (spec.spring && (spec.repeat != 1 || spec.alternate)) "a spring with repeat or alternate is not played" else return spec
+        note(text, why)
+        return null
+    }
+
+    /** What the layer of the text does not play gives one log line (also for a cached text): passes are for `play:`, a shift is for `animate:`. */
+    private fun check(text: String, spec: Spec?, moves: Boolean, loops: Boolean): Spec? {
+        if (!loops && spec != null && (spec.alternate || spec.repeat != 1)) note(text, "repeat and alternate are not played here")
         if (!moves && spec != null && spec.shifted) note(text, "a shift (mx, my) is only for animate:flip and is not played here")
         return spec
     }
@@ -143,10 +169,7 @@ class Specs(private val parser: AnimParser, private val log: (String) -> Unit) {
     private fun parse(text: String): Spec? = when (val r = parser.parse(text)) {
         Parsed.None -> null
         is Parsed.Bad -> note(text, r.why).let { null }
-        is Parsed.Ok -> {
-            if (r.spec.alternate || r.spec.repeat != 1) note(text, "repeat and alternate are not played here")
-            r.spec
-        }
+        is Parsed.Ok -> r.spec
     }
 
     private fun note(text: String, why: String) {
@@ -179,11 +202,11 @@ interface PlanNode {
     fun attr(attr: String): String?
 }
 
-enum class Layer(val word: String) { ENTER("enter"), EXIT("exit"), POSE("pose") }
+enum class Layer(val word: String) { ENTER("enter"), EXIT("exit"), POSE("pose"), PLAY("play") }
 
 /**
  * One play: a part on the track of a layer of a node (section 4.1). An enter or an exit goes in progress to 1 ([up]) or
- * 0; a pose goes to the values [to] on the fields of [mask]. [delay] is in ms with the stagger. A play ends when the
+ * 0; a pose goes to the values [to] on the fields of [mask]; a `play:` runs the passes of its spec, and its [id] is below 0. [delay] is in ms with the stagger. A play ends when the
  * player calls Player.onEnd with its [id].
  */
 class Play(
@@ -271,6 +294,15 @@ class Anim(
 
     /** Reduced motion: no play, the end state at once, unless the spec has `always`. */
     var reduced = false
+        set(on) {
+            if (field == on) return
+            field = on
+            if (!on) return again()
+            for (p in running.values.filter { it.layer == Layer.PLAY && !it.spec.always }) {
+                running.remove(p.id)
+                player.finish(p.id)
+            }
+        }
 
     /** The app is in the background: nothing plays, also not a spec with `always`. */
     var background = false
@@ -278,6 +310,11 @@ class Anim(
 
     /** [spec] is null for a node whose exit the container ends (`screen`): a revive has nothing to play for it. */
     private class Mark(val id: Int, val key: NodeKey, val text: String, val spec: Spec?)
+
+    /** A `play:` of the node with the handle [id]; [play] is its last start. */
+    private class Loop(val id: Int, val delay: Double, val spec: Spec, val text: String) {
+        var play = 0L
+    }
 
     private class Exit(val token: Long, val cutAt: Long) {
         val waits = LinkedHashSet<Long>()
@@ -297,6 +334,10 @@ class Anim(
     private val marked = HashMap<NodeKey, Long>()
     private val poses = HashMap<NodeKey, FloatArray>()
 
+    /** Each `play:` without an end whose node is there, running or not. */
+    private val loops = LinkedHashMap<NodeKey, Loop>()
+    private var loopIds = 0L
+
     /** Wait items that are not plays: "ended from outside" (the container reports them with [ended]). */
     private val outside = LinkedHashSet<Long>()
 
@@ -314,6 +355,7 @@ class Anim(
         begin(turn)
         for (e in a.events) when (e) {
             is Ev.Intro -> intro(e.block, e.range)
+            is Ev.Made -> plays(e.nodes)
             is Ev.Leave -> {
                 if (e.out) e.range.forEach { player.takeOut(it.key) }
                 leave(e.block, e.range)
@@ -351,7 +393,9 @@ class Anim(
 
     // ------------------------------------------------ records
 
-    private fun blocked(spec: Spec) = background || (reduced && !spec.always) || budget >= LIMIT
+    private fun still(spec: Spec) = background || (reduced && !spec.always)
+
+    private fun blocked(spec: Spec) = still(spec) || budget >= LIMIT
 
     private fun walk(range: List<PlanNode>, f: (PlanNode) -> Unit) {
         for (n in range) {
@@ -419,6 +463,35 @@ class Anim(
         }
     }
 
+    /** CLONE made the nodes [made]: each `play:` starts, also at the first mount of the app. The stagger counts in one CLONE. */
+    fun plays(made: List<PlanNode>) {
+        val steps = HashMap<String, Int>()
+        for (n in made) {
+            val text = n.attr(PLAY) ?: continue
+            val spec = specs.play(text) ?: continue
+            val step = steps.merge(text, 1, Int::plus)!! - 1
+            if (budget >= LIMIT) continue
+            budget += 1
+            val l = Loop(n.id, delay(spec, step), spec, text)
+            if (spec.repeat == 0) loops[n.key] = l
+            if (!still(spec)) loop(n.key, l)
+        }
+    }
+
+    private fun loop(key: NodeKey, l: Loop) {
+        // Own ids: the ids of the other plays are the same with and without a `play:`.
+        l.play = --loopIds
+        val p = Play(l.play, key, Layer.PLAY, true, l.delay, l.spec, l.text)
+        running[p.id] = p
+        playLog?.invoke("{\"turn\":${if (inBatch) turn else turns()},\"node\":${l.id.toUInt()},\"layer\":\"play\",\"delay\":${floor(l.delay + 0.5).toLong()},\"spec\":${json(l.text)}}")
+        player.start(p)
+    }
+
+    /** The app is in front again, or reduced motion is off: each `play:` without an end starts at its first pass. One with an end does not come back. */
+    private fun again() {
+        for ((key, l) in loops) if (l.play !in running && !still(l.spec)) loop(key, l)
+    }
+
     /** A new value of the attribute `pose` of [n]: [text] is the wire text, empty for none. */
     fun pose(n: PlanNode, text: String) {
         val old = poses[n.key]
@@ -461,6 +534,7 @@ class Anim(
         }
         player.gone(key)
         poses.remove(key)
+        loops.remove(key)
         marked.remove(key)
         for (ex in exits.values) ex.marks.removeAll { it.key == key }
     }
@@ -527,10 +601,10 @@ class Anim(
         return true
     }
 
-    /** The app goes to the background (each play goes to its end, each exit queues its turn) or comes back. */
+    /** The app goes to the background (each play goes to its end, each exit queues its turn) or comes back (each `play:` without an end starts). */
     fun setBackground(on: Boolean) {
         background = on
-        if (!on) return
+        if (!on) return again()
         player.endMoves()
         for (id in running.keys.toList()) {
             player.finish(id)
@@ -563,6 +637,7 @@ class Anim(
         exits.clear()
         marked.clear()
         poses.clear()
+        loops.clear()
         outside.clear()
     }
 
@@ -571,6 +646,7 @@ class Anim(
         const val OUT = "data-boink-out"
         const val T = "data-boink-t"
         const val ANIMATE = "data-boink-animate"
+        const val PLAY = "data-boink-play"
 
         /** The whole text of `data-boink-out` that the container of a navigation stack ends. */
         const val SCREEN = "screen"

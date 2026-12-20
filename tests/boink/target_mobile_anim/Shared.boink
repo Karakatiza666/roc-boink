@@ -17,6 +17,10 @@ enter = |{}| MobileAnim.per_os({
 	ios: MobileAnim.fly({ x: 390, opacity: 1, timing: Spring({ stiffness: 300, damping: 30 }) }),
 })
 
+# Passes of `play:`: a value has `.repeat(n)`, `.forever()` and `.alternate()`, on both parts of a `per_os`.
+pulse : {} -> MobileAnim
+pulse = |{}| MobileAnim.per_os({ android: MobileAnim.fade({}), ios: MobileAnim.scale({}) }).repeat(3).alternate()
+
 # The same calls without a template: a stagger of the rows.
 row_anim : {} -> MobileAnim
 row_anim = |{}| MobileAnim.fly({ y: 20 }).stagger(40)
@@ -35,6 +39,9 @@ row_anim = |{}| MobileAnim.fly({ y: 20 }).stagger(40)
 			<row animate:flip={{ duration: 250 }} transition:fly={{ x: -40 }}><text in:row_anim>{it.title}</text></row>
 		{/each}
 	</column>
+
+	<text play:pulse|always>Live</text>
+	<text play:fade|forever|alternate={{ duration: 800 }}>Loading</text>
 
 	<column pose={{ dy: if open 0 else 320, timing: Spring({}) }}><text>Sheet</text></column>
 </column>

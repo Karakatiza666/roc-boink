@@ -219,7 +219,7 @@ Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in 
 | `pose` | One track for each field that changed |
 | Move | One track with the x and the y offset, in a layer of its own, outside the other layers of the item. At the FLIP record the player keeps the place of each marked item: the batch is applied and not laid out, so it is the old one. The placement block of the item reads its new place in the layout of that batch. A changed place moves the numbers of the track by `old place - new place` and adds a part to the offset 0 there (6.1), and `placeWithLayer` gets a new lambda, so the layer of the same frame has the offset (R1) [measured, AN8]. The time 0 is the frame of that layout, as for the enters of the batch: the part is an `AnimationState` that gets its start time |
 | Why not [`onPlaced`](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/package-summary), or the coordinates at each placement | After a read of the coordinates in a placement, Compose lays the item out again for each change of its layer. With 100 moved items this takes 2 to 3.5 ms more for a frame in a debug build [measured, AN8]. So they are read for a FLIP and for a new view only |
-| `play:` (row K2) | `repeatable(n, tween, RepeatMode.Reverse or Restart)`, `infiniteRepeatable` [docs: customize] |
+| `play:` (row K2) | Its own clock on the same frame clock, not `repeatable`: `docs/KEYFRAMES_DESIGN.md` 3. One job steps all loops, and a `play:` is a layer on top of the others |
 | Scope | One `CoroutineScope(AndroidUiDispatcher.Main)` for the session: [`Main`](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/AndroidUiDispatcher) has the frame clock of the main thread [docs]. It lives through a rotation. The host adds its own `MotionDurationScale` from [`ValueAnimator.areAnimatorsEnabled()`](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled()) and the setting `animator_duration_scale`, read at the start, when the app comes back (`onStart`) and, from API 33, at each change. The scale of a play is the one at its start. Done in AN6: `CoroutineScope(AndroidUiDispatcher.Main)` works for `Animatable` outside a composition |
 | Reduced motion | Scale 0 is reduced motion (Android has no other setting). A play with `always` runs with scale 1 |
 
@@ -252,7 +252,7 @@ Why `pose` and not `motion`: `core.Motion` is a value in the model that Roc step
 | Moves in a keyed each | `animate:flip` in a `<column>`, `<row>` or `<form>`. Only the timing is yours, and it is a curve: the item goes the full way from its old place | 0.0.6, Android |
 | Enter and exit of rows in `<list>` | `in:`, `out:` on the row | 0.0.6 |
 | Exit out of the flow (a moved item, screens that replace each other in a `{#match}` or an `{:else}`) | no new word: section 6.5 | 0.0.6, Android |
-| Repeating keyframes | `play:` | row K2 (Android), K3 (iOS) |
+| Repeating keyframes | `play:` | 0.0.6, Android (row K2); K3 (iOS) |
 | iOS in a live app | - | later: no iOS host. 0.0.6 has the replay app (section 9) |
 | Moves of rows in `<list>`, router transitions, gesture velocity, size, color, shared elements | - | later |
 | `core.Motion` with a frame subscription | - | later: the mobile schema has no `frame` subscription |
@@ -383,7 +383,7 @@ A lost `left` keeps a block for ever. A second `left` can free a block that came
 | 10 | Revive between the end and `left`; LEAVE two times | 6.2: token rows |
 | 11 | The end state of a cut or reduced exit | 6.1: the closed state |
 | 12 | `pose`: an empty first value, the same target with a new text, the empty text | 5.3 |
-| 13 | Scale 0 against `always`; a scale change during a play; the 10 s cut | Scale 0 is reduced motion and `always` plays at scale 1 (4.3). The cut is in real time (6.1). A change of the scale during a play: the toolkit decides, not specified [not verified] |
+| 13 | Scale 0 against `always`; a scale change during a play; the 10 s cut | Scale 0 is reduced motion and `always` plays at scale 1 (4.3). The cut is in real time (6.1). A change of the scale during a play: the toolkit decides, not specified [not verified]. A `play:` takes the new scale from the next frame on [measured, K2] |
 | 14 | A clock that goes back | No own clock. The guard timers use the monotonic clock of the OS |
 | 15 | No memory at LEAVE | The parser uses no heap. The host languages stop the process when memory ends, as for every other record |
 | 16 | Delay with different `in:` and `out:` specs; a spring over a play | 6.1: LEAVE keeps its delay while the enter continues; REVIVE has none |
@@ -601,7 +601,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | AN9 | Swift core on Linux (section 9), with the same `registry.cases` | `platforms/ios/host/Core/`, `build.zig` step `ios-core-test` | `ios-core-test` on Linux | AN3, AN4, and the cases file of AN5. The `fade` recording exists | Sonnet |
 | AN10 (done; Q4 is open) | SwiftUI replay app, script, workflow | `platforms/ios/host/App/`, `scripts/ios.sh`, `.github/workflows/ios.yml`, `tests/ios/` | the workflow run | AN9 | Opus |
 | AN11 | User docs, refusal texts, CHANGELOG | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md`, `CHANGELOG.md` | docs checks | AN7; AN10 when it is done | Sonnet |
-| AN12 | Taken in by row K2 of `docs/KEYFRAMES_DESIGN.md` 4 (Android; iOS is K3). Row K1 refuses `play:` on the other targets and leaves it unknown on mobile until K2 adds it to the mobile schema | `MobileAnim.roc`, `boink.zon`, `Plan.kt`, `Player.kt`, `Plan.swift`, `Player.swift` | as AN5 and AN7 | K1 (done) | Opus |
+| AN12 | Taken in by row K2 of `docs/KEYFRAMES_DESIGN.md` 4 (Android; iOS is K3). Row K1 refuses `play:` on the other targets | `MobileAnim.roc`, `boink.zon`, `Plan.kt`, `Player.kt`, `Plan.swift`, `Player.swift` | as AN5 and AN7 | K1 (done), K2 (done) | Opus |
 | AN13 (done) | D3: the macOS and DVUI players reverse from the drawn value | `platforms/macos/host/Anim.swift`, `engine/anim_eval.zig`, `platforms/dvui/host/tween.zig` | `macos-linux-spec`, the DVUI tests, the Mac run | AN2 | Sonnet |
 
 | Group | Rows | Rule |

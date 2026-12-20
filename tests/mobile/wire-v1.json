@@ -12,7 +12,7 @@
     "STYLE": ["display-large", "headline-medium", "title-large", "body-large", "body-medium", "label-large", "label-small"],
     "VARIANT": ["filled", "tonal", "outlined", "text", "elevated"],
     "BOOL": ["true", "false"],
-    "SPEC": ["keyframes", "pose", "os", "stagger", "always", "global"],
+    "SPEC": ["keyframes", "pose", "os", "stagger", "repeat", "forever", "alternate", "always", "global"],
     "SEP": ["\n", ";"],
     "CORPUS": ["BMOB"]
   },
@@ -31,7 +31,7 @@
     {"tag": "image", "attrs": ["asset", "ios-symbol"], "events": [], "owner": {"ios-symbol": "ios"}},
     {"tag": "progress", "attrs": ["value", "max", "indeterminate"], "events": []}
   ],
-  "anim": {"duration_ms": 400, "delay_ms": 0, "pose_duration_ms": 300, "max_text": 65536, "max_frames": 64, "max_ms": 600000, "max_plays": 256, "max_stagger": 20, "attrs": ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate"]},
+  "anim": {"duration_ms": 400, "delay_ms": 0, "pose_duration_ms": 300, "max_text": 65536, "max_frames": 64, "max_ms": 600000, "max_plays": 256, "max_stagger": 20, "attrs": ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play"]},
   "palette": [
     {"token": "primary", "light": "#6750a4", "dark": "#d0bcff"},
     {"token": "on-primary", "light": "#ffffff", "dark": "#381e72"},
@@ -163,6 +163,8 @@
     {"tag": "text", "attr": "data-boink-in", "wire": "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}", "value": "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}"},
     {"tag": "text", "attr": "data-boink-out", "wire": "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) stagger=40 frames=0%25{opacity:0;transform:translate(0,20)}", "value": "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) stagger=40 frames=0%25{opacity:0;transform:translate(0,20)}"},
     {"tag": "row", "attr": "data-boink-t", "wire": "os android=keyframes%20duration%3D200%20delay%3D0%20easing%3Dlinear%20frames%3D0%2525{opacity:0} ios=keyframes%20delay%3D0%20easing%3Dspring(1,300,30)%20frames%3D0%2525{transform:translate(390,0)} always", "value": "os android=keyframes%20duration%3D200%20delay%3D0%20easing%3Dlinear%20frames%3D0%2525{opacity:0} ios=keyframes%20delay%3D0%20easing%3Dspring(1,300,30)%20frames%3D0%2525{transform:translate(390,0)} always"},
+    {"tag": "text", "attr": "data-boink-play", "wire": "keyframes duration=800 delay=0 easing=cubic-bezier(0.42,0,0.58,1) repeat=forever alternate=1 frames=0%25{}100%25{opacity:0.4}", "value": "keyframes duration=800 delay=0 easing=cubic-bezier(0.42,0,0.58,1) repeat=forever alternate=1 frames=0%25{}100%25{opacity:0.4}"},
+    {"tag": "image", "attr": "data-boink-play", "wire": "keyframes duration=900 delay=100 easing=linear stagger=40 repeat=3 frames=0%25{}100%25{transform:rotate(360)} always", "value": "keyframes duration=900 delay=100 easing=linear stagger=40 repeat=3 frames=0%25{}100%25{transform:rotate(360)} always"},
     {"tag": "progress", "attr": "value", "wire": "30", "value": "30"},
     {"tag": "progress", "attr": "value", "wire": "nan", "value": "nan"},
     {"tag": "progress", "attr": "max", "wire": "1e300", "value": "1e300"},

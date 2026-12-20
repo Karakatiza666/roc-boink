@@ -670,6 +670,7 @@ An animation runs in the host. The app only marks an element, and Boink makes no
 | `transition:kind` | both, and the play can turn back |
 | `animate:flip` | plays when an item of a keyed `{#each}` moves |
 | `pose={...}` | gives the drawn state of an element; the host plays each change (mobile) |
+| `play:kind` | plays while the element is there, as a loop if you want one (Android) |
 | `\|always`, `\|global` | after a word: also play under reduced motion; also play when a parent block comes or goes |
 
 A play only draws. It never changes the size of an element.
@@ -899,7 +900,7 @@ glide = |{}| MobileAnim.flip({ duration: 300, easing: EaseInOut })
 | Duration, delay, stagger | 600 000 ms each |
 | `x1`, `x2` of a `Bezier` | 0 to 1 |
 
-A spec that does not parse does not play. The host writes one line to its log for it, and the app goes on. A leaving element is still removed. `repeat` and `alternate` do not play on `in:`, `out:`, `animate:` or `pose`.
+A spec that does not parse does not play. The host writes one line to its log for it, and the app goes on. A leaving element is still removed. `repeat`, `forever` and `alternate` are for `play:` only. They do not play on `in:`, `out:`, `animate:` or `pose`, and the host writes one line to its log.
 
 The frame of your own kind has no shift. The move of `animate:flip` is made by `MobileAnim.flip` only, so `closed: { mx: 1 }` is a type error.
 
@@ -950,6 +951,50 @@ shake = |{}| Anim.keyframes({ duration: 300, frames: [(0.2, "transform: translat
 | DVUI | The target has no repeated keyframes. Use `in:` for a play that happens once |
 | macOS | Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once |
 
+### A loop on a phone is `play:`
+
+A phone has no CSS. On Android `play:kind` plays from the moment the element is made until it is removed. The kinds and the options are those of `in:`.
+
+```html
+<script lang="roc">
+Model : { recording : Bool }
+
+pulse : {} -> MobileAnim
+pulse = |{}| MobileAnim.between({ duration: 800, timing: Curve(EaseInOut), closed: {}, open: { opacity: 0.4 } }).forever().alternate()
+</script>
+
+<column spacing={8}>
+	<button onclick={|_| recording = !recording}>Record</button>
+	{#if recording}
+		<row out:fade><text play:pulse aria-label="Recording">●</text><text>On air</text></row>
+	{/if}
+	<text play:fade|forever|alternate={{ duration: 800 }}>Loading</text>
+</column>
+```
+
+| In the markup | On a `MobileAnim` value | Meaning |
+|---|---|---|
+| `\|forever` | `.forever()` | The passes go on until the element goes |
+| | `.repeat(n)` | `n` passes, at least 1 |
+| `\|alternate` | `.alternate()` | Each second pass plays back. A pass back counts as one pass |
+| `\|always` | `.always()` | Also plays under reduced motion |
+
+| Case | What happens |
+|---|---|
+| Start | With the first frame of the element, also at the start of the app, where `in:` does not play |
+| Delay | Once, before the first pass. In the delay and after the last pass the element has its own look |
+| Exit | An `out:` play does not wait for the loop. The loop runs until the element is removed |
+| With `in:`, `out:` and `pose` | The loop is a layer on top: opacities and scales multiply, offsets and angles add |
+| Reduced motion | The element has its own look, unless `always`. When the setting goes off, an endless loop starts at its first pass |
+| The app goes to the background | All plays stop. When the app is in front again, an endless loop starts at its first pass. A play with an end does not come back |
+| A row of a `<list>` | The loop ends when the row leaves the mounted range, and starts again when the row is back |
+| A value from the model | An error: the value is a constant. Put the element in an `{#if}` or a `{#key}`, or use `pose` |
+| A duration of 0, or a spring with more than one pass | Does not play. The host writes one line to its log |
+
+A busy mark is [`<progress indeterminate>`](#busy-and-progress-progress-on-a-phone), not a turning image: it has the look of the system, and a screen reader knows it. Use `play:` for a pulse or a skeleton. While a loop is mounted the phone draws each frame, so take the element away when the work is done.
+
+The iOS target accepts the same markup and does not play it: the element keeps its own look.
+
 ### Which word works on which target
 
 | Word | Web | Blitz | DVUI | macOS | Android | iOS |
@@ -966,10 +1011,10 @@ shake = |{}| Anim.keyframes({ duration: 300, frames: [(0.2, "transform: translat
 | `stagger` | no | no | no | no | yes | yes |
 | `per_os` | no | no | no | no | yes | yes |
 | `pose` | error | error | error | error | yes | yes |
-| `play:` (a loop) | error: use CSS | error: use CSS | error | error | no | no |
+| `play:` (a loop) | error: use CSS | error: use CSS | error | error | yes | accepted, not played |
 | Own kind (`between`, `keyframes`, `custom`) | yes | yes | yes | yes | yes | yes |
 
-A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
+A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. On Android it is `play:`. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
 
 The word `error` is a compile error that names a word to use instead. The web and Blitz kinds are in `html.Anim`, the DVUI kinds in `dvui.Tween`, the macOS kinds in `MacAnim` and the mobile kinds in `MobileAnim`. A value of one engine in a view of another target is a type error. macOS has more kinds for its table rows and stacks (`row_fade`, `row_slide`, `row_gap`, `swap`, `disclose`).
 

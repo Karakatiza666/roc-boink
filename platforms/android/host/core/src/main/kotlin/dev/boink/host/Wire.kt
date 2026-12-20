@@ -82,7 +82,7 @@ object Wire {
     const val ANIM_DELAY_MS = 0L
 
     val GLOBALS = listOf("id", "width", "height", "aria-label", "pose")
-    val ANIM_ATTRS = listOf("data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate")
+    val ANIM_ATTRS = listOf("data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play")
 
     // The local attributes and events of each tag (A1-SPEC.md 2.2).
     val ELEMENTS: Map<String, Pair<List<String>, List<String>>> = linkedMapOf(
