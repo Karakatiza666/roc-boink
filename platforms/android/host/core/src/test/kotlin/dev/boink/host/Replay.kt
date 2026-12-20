@@ -71,6 +71,8 @@ class CheckingEngine(private val inner: Engine, private val calls: ArrayDeque<Ca
     override fun lazyPin(block: Long, slot: Int, row: Long) {
         expect("pin", block.toString(), Mirror.u(slot).toString(), row.toString()) { inner.lazyPin(block, slot, row); 1 }
     }
+    /** The answer of an HTTP request: a turn of the engine, not an entry of [Engine] (the HTTP client has its own). */
+    fun reply(id: String, status: String, body: ByteArray) = expect("reply", id, status, q(body)) { inner.timer(0, 0) }
     override fun ops() = inner.ops()
     override fun arena() = inner.arena()
     override fun clear() = inner.clear()
@@ -201,6 +203,7 @@ class Replayer(val case: Case, engine: Engine) {
             }
             "choose" -> host.event(locate(w.subList(1, w.size - 1)), "change", w.last().substring(1).toByteArray())
             "click" -> host.event(locate(w.drop(1)), "click", ByteArray(0))
+            "reply" -> host.call("reply") { checking.reply(w[1], w[2], w[3].substring(1).toByteArray()) }
             "submit" -> host.event(locate(w.drop(1)), "submit", ByteArray(0))
             "toggle" -> {
                 val n = locate(w.drop(1))

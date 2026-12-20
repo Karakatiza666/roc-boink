@@ -1,12 +1,16 @@
 """The items progress-* of tests/android/device.py: the element `progress` on progress.apk (tests/android/progress_tpl). The rules are in
 experiments/skip-cross-compile/DESIGN-mobile-vocabulary.md, "`progress`". The probes are `a11y` (what Android gives to a screen
 reader), `idle` (the frame callbacks of the process) and `play` (what is drawn)."""
+import struct
+import subprocess
 import sys
 import time
 
 device = sys.modules["device"]
 Fail = device.Fail
 BAR = "android.widget.ProgressBar"
+# The palette around the bar in Bars.boink.
+PRIMARY = (0x00, 0x6A, 0x6A)
 
 
 class Run:
@@ -58,6 +62,13 @@ class Run:
             raise Fail(f"{what}: {n} frame callbacks in 2 s, so the spinner stands still")
         return n
 
+    def pixel(self):
+        """The screen now, as a function that gives the (red, green, blue) at x, y."""
+        raw = subprocess.run([device.ADB, "-s", self.d.serial, "exec-out", "screencap"], stdout=subprocess.PIPE, timeout=30, check=True).stdout
+        w, h = struct.unpack_from("<2I", raw)
+        start = len(raw) - w * h * 4
+        return lambda x, y: tuple(raw[start + (y * w + x) * 4 :][:3])
+
     # ------------------------------------------------------------ items
 
     def t_node(self):
@@ -71,24 +82,28 @@ class Run:
         seen = [(n.get("class"), n.get("content-desc")) for n in self.d.ui().iter("node") if n.get("class") == BAR]
         if seen != [(BAR, "Upload")]:
             raise Fail(f"uiautomator sees {seen}")
+        # The color is the `primary` of the palette around it: the done part, and the rest at 24 % on the color of the screen.
+        x1, y1, x2, y2 = self.d.box(next(n for n in self.d.ui().iter("node") if n.get("class") == BAR))
+        at, y = self.pixel(), (y1 + y2) // 2
+        done, rest, back = (at(x, yy) for x, yy in ((x1 + (x2 - x1) // 10, y), (x1 + (x2 - x1) * 6 // 10, y), (x1 + (x2 - x1) // 2, y2 + 200)))
+        for what, got, want in (("done part", done, PRIMARY), ("rest", rest, [p * 0.24 + b * 0.76 for p, b in zip(PRIMARY, back)])):
+            if any(abs(a - b) > 4 for a, b in zip(got, want)):
+                raise Fail(f"the color of the {what} is {got}, {tuple(want)} is wanted")
         self.click("Name", "Wait")
         self.want("busy in place", ["Copy", None])
         self.click("Wait", "Busy")
         self.want("with a spinner", ["Loading", None], bar(300, "Copy"))
-        # A busy element as wide as the window has the height of any spinner.
+        # A busy element as wide as the window has the size of any spinner and is in the center of its width.
         self.click("Wait")
-        high = {}
-        for n in self.d.ui().iter("node"):
-            if n.get("class") == BAR:
-                x1, y1, x2, y2 = self.d.box(n)
-                high[n.get("content-desc")] = (x2 - x1, y2 - y1)
-        if high["Copy"][1] != high["Loading"][1] or high["Copy"][0] <= high["Loading"][0]:
-            raise Fail(f"the sizes of the spinners are {high}")
+        box = {n.get("content-desc"): self.d.box(n) for n in self.d.ui().iter("node") if n.get("class") == BAR}
+        size = lambda b: (b[2] - b[0], b[3] - b[1])
+        if size(box["Copy"]) != size(box["Loading"]) or abs(box["Copy"][0] + box["Copy"][2] - x1 - x2) > 4:
+            raise Fail(f"the places of the spinners are {box}, the bar was from {x1} to {x2}")
         self.click("Wait")
         # The exit of the spinner takes 600 ms; a leaving node is not in the accessibility data.
         self.click("Busy", settle=0)
         self.want("the spinner leaves", bar(300, "Copy"))
-        return "class ProgressBar, names, range 0 to 1, 8 values; a spinner has no range"
+        return "class ProgressBar, names, range 0 to 1, 8 values, the palette; a spinner has no range and its own size"
 
     def t_idle(self):
         """Frames only while a spinner is on the screen: none with a bar, after a spinner has gone, and in the background."""
