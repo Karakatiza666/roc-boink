@@ -19,6 +19,7 @@ To add a case: a node with an `id` and a button in the app, and an item here tha
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
