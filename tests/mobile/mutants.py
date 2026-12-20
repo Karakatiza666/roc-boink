@@ -101,6 +101,12 @@ t("E13c palette_of hole is theme", M, 'Hole(11, "palette"', 'Hole(11, "theme"')
 t("P1 on-primary written on_primary", M, 'entry("on-primary"', 'entry("on_primary"')
 t("P2 OnPrimary is onprimary", M, 'OnPrimary => "on-primary"', 'OnPrimary => "onprimary"')
 
+# progress and busy
+t("G1 amount_word writes a whole number", M, "n.to_f64().to_str()", "n.to_f64().to_i64_wrap().to_str()")
+t("G2 progress drops its max", M, '[Static("max", Mobile.amount_word(max))].concat(flat(props))', "flat(props)")
+t("G3 busy is a bar", M, '[Static("indeterminate", "")].concat(flat(props))', "flat(props)")
+t("G4 progress_of is a live hole", M, 'progress_of = |f| Mobile.Prop.one(Hole(11,', 'progress_of = |f| Mobile.Prop.one(Hole(12,')
+
 # each_lazy and each_lazy_kept (WN8)
 t("L1 each_lazy is a column", M, 'View.node("list", flat(props), [Lift.each_lazy(lens, key, opts, item)])', 'View.node("column", flat(props), [Lift.each_lazy(lens, key, opts, item)])')
 t("L2 each_lazy drops the options", M, "[Lift.each_lazy(lens, key, opts, item)]", "[Lift.each_lazy(lens, key, Lazy.{}, item)]")
@@ -153,6 +159,11 @@ ty("O1 ListBox drops accepts_padding", "ok_o1_props_on_allowed_markers", [(M, T 
 ty("O2 intro renamed", "ok_o2_animation_and_hex", [(A, "intro : MobileAnim -> Attr(s)\n\tintro = |a|", "intro_x : MobileAnim -> Attr(s)\n\tintro_x = |a|")])
 ty("N21 Pose gets a field", "bad_n21_misspelled_pose_field", [(A, "Pose := { opacity", "Pose := { dyy : Dec ?? 0, opacity")])
 ty("N22 Spring gets a field", "bad_n22_spring_field_is_not_a_field", [(A, "Spring := { mass", "Spring := { stiff : Dec ?? 0, mass")])
+ty("N25 the value is a Str", "bad_n25_progress_value_is_text", [
+    (M, "progress_of : (s -> n) -> Mobile.Prop(s, w) where [w.accepts_meter : w -> {}, n.to_f64 : n -> F64]", "progress_of : (s -> Str) -> Mobile.Prop(s, w) where [w.accepts_meter : w -> {}]"),
+    (M, "View.str_fn(|s| Mobile.amount_word(f(s)))", "View.str_fn(f)"),
+])
+ty("N26 Text accepts meter", "bad_n26_progress_of_on_text", add_method("Text", "meter", "text"))
 ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 
 

@@ -1037,6 +1037,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
         // AN6: the cases of the player (tests/android/anim.py).
         .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
+        // The element `progress`: the items progress-*.
+        .{ .name = "progress", .dir = "tests/android/progress_tpl", .module = "Bars" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
         // NV3: the system Back of a routed app (tests/android/nav.py).
         .{ .name = "routes", .dir = "examples/android/routes_tpl", .module = "" },
@@ -1312,6 +1314,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "fetch", .module = "Fetch" },
         // WN8: the app of the device items lazy-*: `ctx.scroll_to!` and `onrange`.
         .{ .name = "lazy", .module = "Notes", .in = "tests" },
+        // The element `progress` with each kind of value; the app of the device items progress-*.
+        .{ .name = "progress", .module = "Bars", .in = "tests" },
         // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (`<boink:query>`, replies, a timeout).
         .{ .name = "persist", .module = "Persist" },
         .{ .name = "net", .module = "Net" },
@@ -1412,6 +1416,8 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "tasks", .module = "Tasks" },
         // AD5: the first corpus with a `storage` subscription.
         .{ .name = "persist", .module = "Persist" },
+        // The first corpus with a `progress`: the pending part of an await.
+        .{ .name = "fetch", .module = "Fetch" },
     };
     const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "mutants" });
     mutants.addFileArg(wire);

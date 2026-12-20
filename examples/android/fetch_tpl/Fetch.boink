@@ -22,7 +22,10 @@ init! = |_args, _ctx| { page: "a" }
 <column spacing={8} padding={All(16)}>
 	<text-field bind:value={page} placeholder="Page" />
 	{#await |io| load!(page, io)}
-		<text>Loading {page}</text>
+		<row spacing={8} align={Center}>
+			<progress indeterminate aria-label="Loading" />
+			<text>Loading {page}</text>
+		</row>
 	{:then body}
 		<text>Got {body}</text>
 	{:catch err}

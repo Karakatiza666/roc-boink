@@ -38,10 +38,13 @@
         .{ .name = "picker", .attrs = .{ "choices", "values", "value", "enabled" }, .doc = "a drop-down menu of titles; sends change with the selected title; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
         // `ios-symbol`: iOS only (the `android` target refuses it).
         .{ .name = "image", .attrs = .{ "asset", "ios-symbol" }, .doc = "an image of the app's assets" },
+        .{ .name = "progress", .attrs = .{ "value", "max", "indeterminate" }, .doc = "a bar of `value` out of `max` (100): LinearProgressIndicator, ProgressView(value:); with `indeterminate` a busy spinner: CircularProgressIndicator, ProgressView()" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
     .attributes = .{ "id", "width", "height", "aria-label", "pose" },
-    .void_elements = .{ "text-field", "picker", "image" },
+    .void_elements = .{ "text-field", "picker", "image", "progress" },
+    // Presence: `indeterminate`, or `indeterminate={bool}` for a length that is not known yet.
+    .flag_attrs = .{"indeterminate"},
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
     .live_value = .{
         .{ .tag = "text-field", .attr = "value" },
@@ -169,6 +172,10 @@
         .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "submit", .words = .{""}, .doc = "no value: the button submits its form" },
+        // Out of range, a NaN and a `max` of 0 have a drawn result (boink_mobile.h "progress"): no error at run time.
+        .{ .name = "value", .tag = "progress", .value = "Mobile.amount_word({value})", .module = "mobile.Mobile", .static = false, .doc = "number of any type" },
+        .{ .name = "max", .tag = "progress", .value = "Mobile.amount_word({value})", .module = "mobile.Mobile", .static = false, .doc = "number of any type" },
+        .{ .name = "indeterminate", .words = .{""}, .doc = "no value, or a Bool in braces: a busy spinner; `value` and `max` are ignored" },
     },
     // The lazy list (`{#each xs as x (x.id) lazy}`, WN8): the LazyColumn of its `list` has one item for
     // each place, the host asks for the rows in view. The each is the only child of a `list`. Android

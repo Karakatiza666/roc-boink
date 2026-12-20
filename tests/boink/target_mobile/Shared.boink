@@ -34,6 +34,8 @@ Model : { count : I64, draft : Str, filter : Str, level : U8, todos : List(Todo)
 	<checkbox title="Open" checked="false" onchange={|v| open = v == "true"} />
 	<text color="secondary" text-style="label-small">{todos.len()} left</text>
 	<image asset="logo" width={Fixed(48)} />
+	<progress indeterminate aria-label="Loading" in:fade />
+	<progress value={count} max={todos.len()} indeterminate={open} aria-label={draft} width={Fill} />
 	{#if open}<text in:fade={{ duration: 200 }} out:fade|global={{ duration: 200 }}>hello</text>{/if}
 	{#each todos as t (t.id)}<text animate:flip={{ duration: 200, easing: Linear }}>{t.title}</text>{/each}
 	<boink:title>{count} items</boink:title>

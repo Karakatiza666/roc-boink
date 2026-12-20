@@ -1,0 +1,8 @@
+<script lang="roc">
+# The same for the whole.
+Model : { n : I64 }
+</script>
+
+<column>
+	<progress max="10" value={n} />
+</column>

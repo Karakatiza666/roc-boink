@@ -20,6 +20,8 @@ Case :: [].{
 			Mobile.submit_button([Mobile.variant(Filled)], []),
 			Mobile.text_field([Mobile.placeholder("x"), Mobile.value_of(|m| m.s), Mobile.enabled_of(|_| Bool.True), Mobile.on_input(|t, m| { ..m, s: t })]),
 			Mobile.checkbox([Mobile.title("t"), Mobile.title_of(|m| m.s), Mobile.checked_of(|_| Bool.True), Mobile.enabled_of(|_| Bool.True), Mobile.on_toggle(|_, m| m)]),
+			Mobile.progress(10, [Mobile.progress_of(|m| m.n), Mobile.width(Fill), Mobile.pose({ opacity: 0.5 })]),
+			Mobile.busy([Mobile.aria_label("busy"), Mobile.id("b")]),
 			Mobile.picker(["A", "B"], [Mobile.selected_of(|m| m.s), Mobile.enabled_of(|_| Bool.True), Mobile.on_change(|t, m| { ..m, s: t })]),
 		],
 	)

@@ -1,0 +1,7 @@
+── ● UNKNOWN ATTRIBUTE ── Size.boink:7:26
+
+7 | 	<progress indeterminate size="small" />
+    	                        ^
+
+`size` is not an attribute of `<progress>` in the ios target.
+

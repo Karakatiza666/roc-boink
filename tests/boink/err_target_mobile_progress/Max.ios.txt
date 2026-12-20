@@ -1,0 +1,7 @@
+── ● TYPED ATTRIBUTE ── Max.boink:7:12
+
+7 | 	<progress max="10" value={n} />
+    	          ^
+
+`<progress max>` takes a `number of any type` from a hole: write `max={value}`, a literal is not allowed.
+

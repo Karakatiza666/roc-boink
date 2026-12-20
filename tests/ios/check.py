@@ -12,9 +12,11 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 spec_ = importlib.util.spec_from_file_location("vectors", os.path.join(HERE, "../mobile/anim/vectors.py"))
 V = importlib.util.module_from_spec(spec_)
 spec_.loader.exec_module(V)
+from cases import BAR  # noqa: E402
 
 FIELDS = ["opacity", "dx", "dy", "mx", "my", "sx", "sy", "rotate"]
 DRAWN = [0, 1, 2, 5, 6, 7]
@@ -432,7 +434,26 @@ def slow(r, ev, plays, reduced):
         drawn(r, ev, "red", (p["t"], p["t"] + 2400), [probed(ev, p)], home, 5)
 
 
-SPECIAL = {"one_turn_drawn": one_turn, "slow": slow, "own_rest": own_rest, "still": still, "spring": overshoot, "stagger": staggered, "move": at_top}
+def progress(r, ev, plays, reduced):
+    """The UIKit views at the end of each turn: a spinner that turns until its exit ends, then one bar with each value of cases.py, then none."""
+    seen, now = {}, []
+    turn = None
+    for e in ev:
+        if e["ev"] == "batch":
+            seen[turn], turn = now, e["turn"]
+        elif e["ev"] == "native":
+            now = e["views"]
+    seen[turn] = now
+    want = [[], [["spin", 1]], None, []] + [[["bar", v]] for _, v in BAR] + [[]]
+    for t, w in enumerate(want):
+        got = seen.get(t, [])
+        if w is None:
+            continue
+        same = [g[0] for g in got] == [x[0] for x in w] and all(abs(g[1] - x[1]) < 0.001 for g, x in zip(got, w))
+        r.need(same, f"turn {t}: the views are {got}, {w} is wanted")
+
+
+SPECIAL = {"progress": progress, "one_turn_drawn": one_turn, "slow": slow, "own_rest": own_rest, "still": still, "spring": overshoot, "stagger": staggered, "move": at_top}
 
 
 def main():

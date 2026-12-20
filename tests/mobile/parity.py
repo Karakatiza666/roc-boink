@@ -18,6 +18,7 @@ must make the same state.jsonl and the same dispatches. Formats: packages/mobile
 """
 import hashlib
 import json
+import math
 import os
 import re
 import struct
@@ -111,13 +112,26 @@ def decode(wire, tag, attr, w):
     if attr == "pose":
         need(w == "" or w.startswith("pose "), "not a pose")
         return w
-    if attr == "submit":
-        need(w == "", "submit has no value")
+    if attr in ("submit", "indeterminate"):
+        need(w == "", f"{attr} has no value")
         return True
     if attr == "choices":
         need("\r" not in w, "a title has a CR")
         return w.split("\n") if w else []
     return w
+
+
+def finite(w):
+    """The number of a `value` or a `max` of a progress, or None."""
+    if re.fullmatch(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?", w) is None or math.isinf(float(w)):
+        return None
+    return float(w)
+
+
+def fraction(value, most):
+    """The part of a progress bar that is drawn, 0 to 1 (None: the attribute is not given)."""
+    v, m = finite("0" if value is None else value), finite("100" if most is None else most)
+    return min(v / m, 1.0) if v is not None and m is not None and v > 0 and m > 0 else 0.0
 
 
 def luminance(h):
@@ -183,6 +197,9 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
         except Bad as e:
             if str(e) != v.get("error"):
                 errors.append(f"vector {k} ({v['tag']} {v['attr']} {v['wire']!r}): error {e}, the vector has {v.get('error', v.get('value'))!r}")
+    for k, v in enumerate(wire["progress"]):
+        if round(fraction(v["value"], v["max"]) * 1000) != v["permille"]:
+            errors.append(f"progress {k} ({v['value']!r} of {v['max']!r}): {fraction(v['value'], v['max'])}, the table has {v['permille']} / 1000")
     # Each word group has a valid and an invalid vector of each attribute.
     seen = {(v["attr"], "error" in v) for v in wire["vectors"]}
     for e in wire["elements"]:

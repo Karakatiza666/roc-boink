@@ -1,0 +1,8 @@
+<script lang="roc">
+# `indeterminate` has no value: `indeterminate="false"` would turn.
+Model : { n : I64 }
+</script>
+
+<column>
+	<progress indeterminate="false" />
+</column>

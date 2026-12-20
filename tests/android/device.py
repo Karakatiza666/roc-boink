@@ -6,7 +6,7 @@
   device.py --list-groups
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-motion.apk, anim.apk, routes.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
+motion.apk, anim.apk, routes.apk, progress.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
 ITEMS (default: all). The whole list takes more than 600 s on a phone, so a run that has a time
 limit uses one group at a time: `--group GROUP` (or ANDROID_DEVICE_GROUP=GROUP in
 scripts/android-device.sh) runs the items of GROUPS[GROUP], and each group fits in 600 s.
@@ -49,6 +49,8 @@ ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "lat
 MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "blendshort", "blendmask", "blendmove"]
 # The items of tests/android/nav.py.
 NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore"]
+# The items of tests/android/progress.py.
+PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # item: the APK it runs on, in run order.
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
@@ -62,6 +64,8 @@ ITEMS = [
     *[("anim-" + i, "anim") for i in ANIM_ITEMS + MOVE_ITEMS],
     # NV3: the system Back of a routed app (tests/android/nav.py, on routes.apk).
     *[("nav-" + i, "routes") for i in NAV_ITEMS],
+    # The element `progress` (tests/android/progress.py, on progress.apk).
+    *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
@@ -75,6 +79,7 @@ GROUPS = {
     "anim-system": ["anim-" + i for i in ANIM_ITEMS[8:]],
     "anim-moves": ["anim-" + i for i in MOVE_ITEMS],
     "nav": ["nav-" + i for i in NAV_ITEMS],
+    "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
 }
@@ -355,6 +360,7 @@ class Run:
         self.rotation = None
         self.player = None
         self.router = None
+        self.bars = None
         # The titles that `delete` leaves, for `filter`.
         self.titles = None
 
@@ -909,8 +915,8 @@ class Run:
 
     # ------------------------------------------------------------ anim.apk
 
-    def anim_item(self, name):
-        """One item of tests/android/anim.py (the player against the oracle) on anim.apk."""
+    def the_player(self):
+        """The runner of tests/android/anim.py."""
         if self.player is None:
             sys.modules.setdefault("device", sys.modules[__name__])
             import importlib.util
@@ -919,7 +925,24 @@ class Run:
             spec.loader.exec_module(anim)
             self.player = anim.Run(self.d)
             self.player.begin()
-        return self.player.item(name)
+        return self.player
+
+    def anim_item(self, name):
+        """One item of tests/android/anim.py (the player against the oracle) on anim.apk."""
+        return self.the_player().item(name)
+
+    # ------------------------------------------------------------ progress.apk
+
+    def progress_item(self, name):
+        """One item of tests/android/progress.py (the element `progress`) on progress.apk."""
+        if self.bars is None:
+            player = self.the_player()
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("progress", os.path.join(ROOT, "tests/android/progress.py"))
+            progress = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(progress)
+            self.bars = progress.Run(self.d, player)
+        return self.bars.item(name)
 
     # ------------------------------------------------------------ routes.apk
 
@@ -1462,6 +1485,8 @@ for _name in ANIM_ITEMS + MOVE_ITEMS:
     setattr(Run, "t_anim_" + _name, (lambda n: lambda self: self.anim_item(n))(_name))
 for _name in NAV_ITEMS:
     setattr(Run, "t_nav_" + _name, (lambda n: lambda self: self.nav_item(n))(_name))
+for _name in PROGRESS_ITEMS:
+    setattr(Run, "t_progress_" + _name, (lambda n: lambda self: self.progress_item(n))(_name))
 
 
 def main():

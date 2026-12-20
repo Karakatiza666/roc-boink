@@ -17,16 +17,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -321,6 +324,16 @@ private fun Element(host: Host, n: Node, place: Modifier) {
                 }
             }
         }
+        // The views of Material give the role, the range and the value. The spinner asks for frames only while it is composed and the
+        // Activity is started; the bar asks for none. The default color of the track is not in a palette.
+        "progress" ->
+            if (n.prop("indeterminate") != null) {
+                // A room that is larger than the spinner does not stretch it: it is in the center, as in SwiftUI.
+                CircularProgressIndicator(mod.wrapContentSize())
+            } else {
+                val part = Props.fraction(n.attr("value"), n.attr("max")).toFloat()
+                LinearProgressIndicator({ part }, mod, trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f))
+            }
         // image is V2 (A1-SPEC.md 2.4): the schema refuses it for V1 apps.
         else -> {}
     }

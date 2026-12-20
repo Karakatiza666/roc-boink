@@ -17,6 +17,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Writing lists: edit statements](#writing-lists-edit-statements)
 - [Lazy lists](#lazy-lists)
 - [Promises: `{#await}`](#promises-await)
+- [Busy and progress: `<progress>` on a phone](#busy-and-progress-progress-on-a-phone)
 - [Lists of any value: `{#each}` over `iter`](#lists-of-any-value-each-over-iter)
 - [Variants: `{#match}`](#variants-match)
 - [Components: bindable props](#components-bindable-props)
@@ -1110,6 +1111,43 @@ An await block shows a pending part while a task runs, then the part for its res
 | A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), and with a delay `View.await_delayed(ms, key, task!, pending, then, catch)` (`ms : s -> U64`). Examples: `examples/search_tpl` (template), `examples/settles/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
+
+## Busy and progress: `<progress>` on a phone
+
+`<progress>` is the native busy indicator and the native bar of Android and iOS. The same words are in the macOS target. On the web, use the HTML element `<progress>` or CSS.
+
+```html
+{#await |io| load!(page, io)}
+	<progress indeterminate aria-label="Loading" />
+{:then text}
+	<text>{text}</text>
+{:catch _}
+	<text>Try again</text>
+{/await}
+
+<progress value={sent} max={total} indeterminate={total == 0} aria-label="Upload" width={Fill} />
+```
+
+| Word | Value | Meaning |
+|---|---|---|
+| `indeterminate` | none, or a `Bool` in braces | A spinner. `value` and `max` are ignored |
+| `value` | any number type, in braces | A bar with the done part of `max`. Not given: 0 |
+| `max` | any number type, in braces | The whole. Not given: 100 |
+
+| Case | Result |
+|---|---|
+| `value` is under 0 or not a number | An empty bar |
+| `value` is over `max` | A full bar |
+| `max` is 0, under 0 or not a number | An empty bar: a download of unknown length does not look done. Use `indeterminate={total == 0}` for a spinner |
+| `value="3"` | The error TYPED ATTRIBUTE: a number goes in braces |
+| Screen readers | The role and the value are those of the native view. Give the name in `aria-label` |
+| Size | Give a bar `width={Fill}` to have the same width on both systems. A spinner keeps its size and is in the center of a larger `width` |
+| Color | `primary` of the nearest `palette` |
+| Animation | `in:`, `out:`, `pose` and `animate:flip` work as on each element. A new `value` is drawn at once |
+| Battery | A bar asks for no frames. A spinner on Android asks for frames only while it is on the screen |
+| Reduced motion | What the system does: with no animations in the Android settings the spinner stands still |
+
+`examples/android/fetch_tpl` shows a spinner while a page loads.
 
 ## Lists of any value: `{#each}` over `iter`
 

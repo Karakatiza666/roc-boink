@@ -69,9 +69,51 @@ The portable surface includes controls built by composition where there is no di
 | `slider` | Slider | Slider with step 1 |
 | `picker` | ExposedDropdownMenuBox + DropdownMenuItem | Picker with menu style and title tags |
 | `image` | Image + painterResource | Image from asset catalog |
-| `progress` | Linear/CircularProgressIndicator | ProgressView, custom ring style for determinate circle |
+| `progress` | LinearProgressIndicator (a value), CircularProgressIndicator (busy) | ProgressView(value:), ProgressView(); see "`progress`" below |
 | `divider` | HorizontalDivider | Rectangle of specified thickness |
 | `spacer` | Spacer | Color.clear with explicit frame, zero intrinsic size |
+
+### `progress`
+
+A native busy indicator and a native bar with a value (0.0.6, Q4 of `docs/KEYFRAMES_DESIGN.md`).
+
+```html
+<progress indeterminate aria-label="Loading" />
+<progress value={sent} max={total} aria-label="Upload" width={Fill} />
+```
+
+| Word | Type | Meaning | macOS |
+|---|---|---|---|
+| `indeterminate` | no value, or a `Bool` in braces | Busy: the length of the work is not known. `value` and `max` are ignored. `indeterminate={total == 0}` changes a spinner to a bar when the length is known | The same word, with no value. There `value={1}` also starts it |
+| `value` | any number type, in braces | The done part of `max`. Not given: 0 | The same word |
+| `max` | any number type, in braces | The whole. Not given: 100 | The same word and default; there only `I64` |
+
+| State | Android | iOS | Why this shape |
+|---|---|---|---|
+| Busy | `CircularProgressIndicator` | `ProgressView()` | The spinner is the one busy indicator that both have. SwiftUI has no busy bar on iOS |
+| A value | `LinearProgressIndicator` | `ProgressView(value:)` | The bar is the one indicator of a value that both have. SwiftUI has no ring on iOS |
+
+The part that is drawn, the same in both hosts (`Props.fraction`, the table `progress` of `tests/mobile/wire-v1.json`):
+
+| Input | Drawn |
+|---|---|
+| `value` from 0 to `max` | `value / max` |
+| `value` under 0, or not a number | 0: an empty bar |
+| `value` over `max` | 1: a full bar |
+| `max` is 0, under 0, or not a number (an infinity is not a number here) | 0: an empty bar. A download of unknown length has a total of 0, and its bar must not look done |
+| A literal: `value="3"`, `indeterminate="true"` | The errors TYPED ATTRIBUTE (a number goes in braces) and UNKNOWN VALUE |
+
+| Subject | Rule |
+|---|---|
+| Wire | Tag `progress`; `value` and `max` are ATTR (kind 11) with the text of an F64; `indeterminate` is the static value "" or BOOL (kind 13), both a presence. A text that is no number is no wire error, because a running app can make a NaN |
+| Accessibility | Role, range and value are those of the native view. The name is `aria-label`; the host gives no name of its own |
+| Reduced motion | What the OS does. Android with an animator scale of 0 draws a spinner that stands still and asks for no frames. iOS keeps its spinner, as Apple's apps do. The host has no rule of its own |
+| Frames | The host has no loop. The spinner of Compose runs while it is composed and the Activity is started, so it ends when its block is gone, when its row leaves a lazy list, and in the background. The bar asks for no frame: a new `value` is drawn at once, with no play |
+| Other words | `in:`, `out:`, `transition:`, `animate:`, `pose`, `id`, `width`, `height` as on each element. A leaving spinner turns until its exit ends |
+| Color | `primary` of the nearest `palette`. On Android the rest of the bar is the same color at 24 %, because the Material color for it is not in a palette |
+| Size | The native size: 40 dp and 240 dp on Android; on iOS about 20 pt, and a bar as wide as the room. A bar has the same width on both with `width`. A spinner keeps its size in a larger `width` or `height` and is in the center, so a busy bar with `width={Fill}` is a small spinner in the middle. A `width` and `height` under 40 dp make it smaller on Android only |
+
+Not in it: a busy bar and a ring with a value (one OS has each of them not), `color` and `size`, a second value (buffered), a play between two values, and a text beside the bar (put a `<text>` there). The builder `Mobile.progress` takes a fixed `max`, and `Mobile.busy` is always busy: in a template both can follow the model.
 
 ### Platform-only escape hatches
 
@@ -112,7 +154,7 @@ Each row gives `.name`, builder/marker, `.attrs` **in addition to globals**, and
 | `slider` → Slider | `slider` / `Slider` | `min`, `max`, `value`, `enabled`, `invalid` | `input` → rounded base-10 whole number |
 | `picker` → ExposedDropdownMenuBox | `picker` / `Choice` | `choices`, `values`, `value`, `label`, `enabled`, `invalid` | `change` → selected title |
 | `image` → Image, packaged drawable | `image` / `Image` | `asset`, `scaling`, `ios-symbol` (iOS only) | — |
-| `progress` → Linear/CircularProgressIndicator | `progress` / `Progress` | `kind`, `value`, `max`, `indeterminate`, `color` | — |
+| `progress` → Linear/CircularProgressIndicator | `progress`, `busy` / `Progress` | `value`, `max`, `indeterminate` (built in 0.0.6; see "`progress`" below) | — |
 | `divider` → HorizontalDivider | `divider` / `Divider` | `thickness`, `color` | — |
 | `spacer` → Spacer | `spacer` / `Spacer` | — | — |
 
@@ -145,12 +187,13 @@ For `foo_word` below emit `.value = "Mobile.foo_word({value})", .module = "mobil
 | `variant` | `ButtonVariant` → `button_variant_word` | `filled`, `tonal`, `outlined`, `text`, `elevated` |
 | `field-style` | `FieldStyle` → `field_style_word` | `filled`, `outlined` |
 | `keyboard` | `Keyboard` → `keyboard_word` | `text`, `number`, `email`, `phone`, `password` (also obscure display) |
-| `enabled`, `checked`, `invalid`, `indeterminate` | `Bool` → `bool_word` | `true`, `false`; `invalid` expression-only to match form wiring |
+| `enabled`, `checked`, `invalid` | `Bool` → `bool_word` | `true`, `false`; `invalid` expression-only to match form wiring |
 | `submit` | presence only, `.words = .{""}` | bare `submit` |
-| `min`, `max`, `value` on `slider` and `max`, `value` on `progress` | `I64` → `number_word` | signed decimal; progress is kind 11; slider kind 12. Require min < max, progress max > 0; clamp display fraction to 0…1 |
+| `indeterminate` | presence, or a `Bool` hole (`flag_attrs`, kind 13) | bare `indeterminate` |
+| `min`, `max`, `value` on `slider` | `I64` → `number_word` | signed decimal; kind 12. Require min < max |
+| `max`, `value` on `progress` | any number type → `amount_word` | the text of an F64; kind 11; expression only. The rules of the drawn part are in "`progress`" below |
 | `choices` | `List(Str)` → `choices_word` | newline-joined unique nonempty titles without CR/LF; empty string = empty list |
 | `scaling` | `ImageScaling` → `image_scaling_word` | `fit`, `crop`, `fill-bounds`, `inside` |
-| `kind` | `ProgressKind` → `progress_kind_word` | `linear`, `circular` |
 
 Example expansion: `.{ .name = "align", .tag = "row", .module = "mobile.Mobile", .value = "Mobile.vertical_align_word({value})", .words = .{"top", "center", "bottom"}, .doc = "Mobile.VerticalAlign" }`. `<row align={Top}>` calls that encoder; `<row align="start">` is an unknown value. Validate semantic ranges and cross-attribute constraints after the batch, not halfway through a sequence of `ATTR`s. Report malformed input in debug, use safe defaults in release. Keep slider bounds within exactly representable Float integers for v1.
 

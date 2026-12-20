@@ -93,8 +93,10 @@ struct ReplayError: Error, CustomStringConvertible {
         s.animator.reducedMotion = Replay.reducedMotion
         s.onPage = { [weak self] root in if self?.page !== root, !gaps.remounted { self?.page = root } }
         let eyes = Task { [gaps] in
-            while gaps.pixels, !Task.isCancelled {
-                Pixels.log()
+            let natives = Natives()
+            while gaps.pixels || gaps.natives, !Task.isCancelled {
+                if gaps.pixels { Pixels.log() }
+                if gaps.natives { natives.log() }
                 try? await Task.sleep(nanoseconds: 30_000_000)
             }
         }
@@ -147,17 +149,20 @@ struct ReplayError: Error, CustomStringConvertible {
 }
 
 /// The file `gaps` of a case: `TURN MS` is the time before the batch of a turn (default 600 ms); `TURN remount` takes the view of the
-/// screen away and gives it back before the turn; `pixels` logs what is drawn.
+/// screen away and gives it back before the turn; `pixels` logs what is drawn;
+/// `natives` logs the UIKit views of `progress`.
 final class Gaps {
     var ms: [Int: Double] = [:]
     var remount: Int?
     var remounted = false
     var pixels = false
+    var natives = false
 
     init(_ text: String) {
         for line in text.split(separator: "\n") {
             let w = line.split(separator: " ")
             if w.first == "pixels" { pixels = true }
+            if w.first == "natives" { natives = true }
             guard w.count == 2, let t = Int(w[0]) else { continue }
             if w[1] == "remount" { remount = t } else if let m = Double(w[1]) { ms[t] = m }
         }

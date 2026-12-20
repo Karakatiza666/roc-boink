@@ -356,6 +356,27 @@ def remount():
     return c
 
 
+# The value of the bar, and the part that UIKit must have. `nan` and a value over the max are wrong input.
+BAR = [("3", 0.3), ("7", 0.7), ("nan", 0.0), ("12", 1.0), ("-1", 0.0)]
+
+
+def progress():
+    """The element `progress`: a spinner that fades in and out, then a bar whose value changes. tests/ios/check.py reads the UIKit views."""
+    c = Case(gaps=["natives"])
+    n = c.show(c.template([(ELEMENT, NONE, "progress", {"indeterminate": "", "aria-label": "Loading", "data-boink-t": fade(duration=300)}, None)]))
+    c.go()
+    c.leave(n)
+    c.go(1000)
+    c.gone(n)
+    n = c.clone(c.template([(ELEMENT, NONE, "progress", {"max": "10", "aria-label": "Upload"}, "value")]), c.anchor)
+    for v, _ in BAR:
+        c.rec(ATTR, n[0], 2, 0, 0, "value", v)
+        c.go()
+    c.rec(REMOVE, n[0], n[0])
+    c.go()
+    return c
+
+
 def slow():
     """The fade of 2 s for the screenshot of the simulator, four times, because a screenshot can take longer than a fade."""
     c = Case(gaps=["pixels"])
@@ -372,7 +393,7 @@ def slow():
     return c
 
 
-CASES = [enter, frames, own_rest, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, still, reduced, stagger, one_turn, one_turn_drawn, move, remount, slow]
+CASES = [enter, frames, own_rest, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, still, reduced, stagger, one_turn, one_turn_drawn, move, remount, progress, slow]
 
 if __name__ == "__main__":
     for f in CASES:

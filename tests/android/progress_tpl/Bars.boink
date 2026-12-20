@@ -1,0 +1,77 @@
+<script lang="roc">
+import core.Ctx
+
+# The element `progress` (experiments/skip-cross-compile/DESIGN-mobile-vocabulary.md, "`progress`"): a spinner, a bar with
+# right and wrong values that can change to a spinner, plays on both, a palette, and a spinner in a row of a lazy list.
+Model : { busy : Bool, bar : Bool, done : F64, total : U64, name : Str, wait : Bool, far : Bool, items : List(U64), rows : Bool }
+
+zero : F64
+zero = 0
+
+all : List(U64)
+all = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+
+place : Bool -> MobileAnim.Pose
+place = |far| if far { dx: 40, opacity: 0.5 } else {}
+
+# The last item first.
+turn : List(U64) -> List(U64)
+turn = |xs|
+	match xs.last() {
+		Ok(z) => [z].concat(xs.drop_last(1))
+		Err(_) => xs
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { busy: Bool.False, bar: Bool.True, done: 3, total: 10, name: "Upload", wait: Bool.False, far: Bool.False, items: [], rows: Bool.False }
+</script>
+
+<column spacing={4} padding={All(8)} width={Fill}>
+	<row>
+		<button variant={Text} onclick={|_| busy = !busy}>Busy</button>
+		<button variant={Text} onclick={|_| bar = !bar}>Bar</button>
+		<button variant={Text} onclick={|_| done = done + 4}>Step</button>
+		<button variant={Text} onclick={|_| done = zero / zero}>Nan</button>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| done = -5}>Minus</button>
+		<button variant={Text} onclick={|_| done = 3}>Three</button>
+		<button variant={Text} onclick={|_| total = if total == 0 10 else 0}>Total</button>
+		<button variant={Text} onclick={|_| name = "Copy"}>Name</button>
+		<button variant={Text} onclick={|_| wait = !wait}>Wait</button>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| far = !far}>Pose</button>
+		<button variant={Text} onclick={|_| items = if items.is_empty() [1, 2, 3] else []}>Items</button>
+		<button variant={Text} onclick={|_| items = turn(items)}>Turn</button>
+		<button variant={Text} onclick={|_| rows = !rows}>Rows</button>
+	</row>
+	{#if busy}
+		<progress indeterminate id="spin" aria-label="Loading" in:fade out:fade={{ duration: 600 }} />
+	{/if}
+	{#if bar}
+		<column palette={{ primary: Set(Same(0x006a6a)) }} width={Fill}>
+			<progress id="bar" value={done} max={total} indeterminate={wait} aria-label={name} width={Fill} pose={place(far)} />
+		</column>
+	{/if}
+	<column spacing={8} width={Fill}>
+		{#each items as i (i)}
+			<progress id={i.to_str()} value={i} max={4} animate:flip />
+		{/each}
+	</column>
+	{#if rows}
+		<list width={Fill} height={Fixed(200)}>
+			{#each all as r (r) lazy={{ initial: 3 }}}
+				<row height={Fixed(50)}>
+					{#if r == 0}
+						<progress indeterminate aria-label="Row" />
+					{:else}
+						<text>row {r}</text>
+					{/if}
+				</row>
+			{/each}
+		</list>
+	{/if}
+</column>

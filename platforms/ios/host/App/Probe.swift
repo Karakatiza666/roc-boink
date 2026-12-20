@@ -88,10 +88,31 @@ struct LayerProbe: ViewModifier {
     }
 }
 
+@MainActor func screenWindow() -> UIWindow? { UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.windows.first }).first }
+
+/// The UIKit views that SwiftUI makes for `progress`, one line for each change: ["spin", 1 when it turns] and ["bar", its value].
+@MainActor final class Natives {
+    private var last = ""
+
+    func log() {
+        guard let window = screenWindow() else { return }
+        var seen: [String] = []
+        func walk(_ v: UIView) {
+            if let s = v as? UIActivityIndicatorView { seen.append("[\"spin\",\(s.isAnimating ? 1 : 0)]") }
+            if let b = v as? UIProgressView { seen.append("[\"bar\",\(Trace.num(Double(b.progress)))]") }
+            for k in v.subviews { walk(k) }
+        }
+        walk(window)
+        let now = "[" + seen.joined(separator: ",") + "]"
+        if now != last { Trace.shared.add("native", "\"views\":\(now)") }
+        last = now
+    }
+}
+
 /// What is drawn now: for each of red, green and blue text on white, the strongest pixel (its opacity) and the box of the text.
 @MainActor enum Pixels {
     static func log() {
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.windows.first }).first else { return }
+        guard let window = screenWindow() else { return }
         let t = Trace.now()
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
