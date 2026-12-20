@@ -549,7 +549,7 @@ The two players are not compared with each other. Each is compared with the orac
 
 On iOS `tests/ios/check.py` reads the traces of the app, and the shift of the start is judged for each play: plays that overlap start 0 to 34 ms after their calls (two frames, section 0), each with its own delay. The checker judges the overlap with "blend" and marks each case that fails with "add".
 
-iOS also has the exact curve limit of Android: each frame is within 0.01 of the travel, with each play from its own first frame. A sample carries the time when SwiftUI asks the probe, not the time of its frame, so a stamp may be 4 ms off. When SwiftUI leaves out a frame (a gap over 25 ms), the next stamp is late and is not judged. At such a gap, and when a second play starts, the clock of SwiftUI may move against the stamps by at most one frame; a play with no overlap may have one such move at any frame [measured once, with no gap]. With these tolerances a play that restarts is still at 0.011 or more (0.023 in case 6) in each recorded trace [computed], SwiftUI at 0.009 or less. The pixels of four cases (`Pixels` in `Probe.swift`) show that the built-in modifiers draw what the probe gets, within 0.05 of the opacity and 3 units. The case `still` gives the scale of the reading: it is 1.09 times the resting opacity, and 1 from 0.92 on [measured, both runtimes].
+iOS also has the exact curve limit of Android: each frame is within 0.01 of the travel, with each play from its own first frame. A sample carries the time when SwiftUI asks the probe, not the time of its frame, so a stamp may be 4 ms off. When SwiftUI leaves out a frame (a gap over 25 ms), the next stamp is late and is not judged. At such a gap, and when a second play starts, the clock of SwiftUI may move against the stamps by at most one frame; a play with no overlap may have one such move at any frame [measured once, with no gap]. With these tolerances a play that restarts is at 0.023 or more in case 6, and at 0.076 or more with springs, in each recorded trace [computed]; SwiftUI is below 0.01. Case 5 with a curve cannot tell the two (0.0095). The pixels of four cases (`Pixels` in `Probe.swift`) show that the built-in modifiers draw what the probe gets, within 0.05 of the opacity and 3 units. The case `still` gives the scale of the reading: it is 1.09 times the resting opacity, and 1 from 0.92 on [measured, both runtimes].
 
 | Device item, Android | Check |
 |---|---|
@@ -607,7 +607,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 
 ### 11.2 Measured in the simulator
 
-One run of `ios.yml`: iPhone 16 with iOS 18.5 and iPhone 17 with iOS 26.2 (the oldest and the newest runtime of the runner image `macos-15`). "Exact" is the largest distance of a frame from the oracle, as a part of the travel (limit 0.01). "If plays add" is the same for the rule of 6.1, with no tolerance of the stamps. All samples of 10.1 are inside their window on both. No guard line.
+One run of `ios.yml` ([50557334933](https://github.com/Karakatiza666/roc-boink/actions/runs/50557334933)): iPhone 16 with iOS 18.5 and iPhone 17 with iOS 26.2 (the oldest and the newest runtime of the runner image `macos-15`). "Exact" is the largest distance of a frame from the oracle, as a part of the travel (limit 0.01). "If plays add" is the same for the rule of 6.1, with no tolerance of the stamps. All samples of 10.1 are inside their window on both. No guard line.
 
 | Case | Exact, 18.5 / 26.2 | If plays add | `left` after LEAVE, ms (window) |
 |---|---|---|---|

@@ -147,30 +147,30 @@ class Track:
         def far(part, lags, move=0):
             return max((min(max(abs(a - b) / z for a, b, z in zip(self.state(t - move + j, "blend", lags), v, size) if z) for j in range(-STAMP, STAMP + 1, 2)) for t, v in part), default=0.0)
 
+        def moved(cuts, best):
+            """The distance when the clock moves at `cuts`: the first play is fitted before the first cut, the second play has any start."""
+            edges, found = [-math.inf] + cuts + [math.inf], None
+            parts = [[x for x in samples if a < x[0] <= b] for a, b in zip(edges, edges[1:])]
+            first = self.fit(parts[0], "blend")[1][0] if parts[0] else lags[0]
+            for k in range(EARLIEST - 17, TWO_FRAMES + 18, 3) if len(lags) > 1 else [0]:
+                mine = [first, k] + lags[2:] if len(lags) > 1 else [first]
+                worst, at, way = far(parts[0], mine), 0, []
+                for part in parts[1:]:
+                    if worst >= best:
+                        break
+                    x, _, at = min((far(part, mine, m), abs(m - at), m) for m in range(at - 17, at + 18, 2))
+                    worst, way = max(worst, x), way + [at]
+                if worst < best:
+                    best, found = worst, way
+            return best, found
+
         best, moves = far(samples, lags), []
         cuts = sorted({b for _, b in gaps} | {p["t"] for p in self.plays[1:2]})
-        if best > EXACT and len(lags) == 1 and not cuts:
-            for i in range(1, len(samples)):
-                early = far(samples[:i], lags)
-                if early >= best:
-                    break
-                x, m = min((far(samples[i:], lags, m), m) for m in range(-17, 18, 2))
-                if max(early, x) < best:
-                    best, moves = max(early, x), [m]
-        if best <= EXACT or not cuts:
-            return best, len(gaps), moves
-        edges = [-math.inf] + cuts + [math.inf]
-        parts = [[x for x in samples if a < x[0] <= b] for a, b in zip(edges, edges[1:])]
-        for k in range(EARLIEST - 17, TWO_FRAMES + 18, 3) if len(lags) > 1 else [0]:
-            mine = lags[:1] + [k] + lags[2:] if len(lags) > 1 else lags
-            worst, at, way = far(parts[0], mine), 0, []
-            for part in parts[1:]:
-                x, _, at = min((far(part, mine, m), abs(m - at), m) for m in range(at - 17, at + 18, 2))
-                worst, way = max(worst, x), way + [at]
-                if worst >= best:
-                    break
-            if worst < best:
-                best, moves = worst, way
+        # A play with no overlap may have its move at any frame.
+        tries = [cuts] if cuts else [[t] for t, _ in samples[1:-1]]
+        for c in tries if best > EXACT else []:
+            best, way = moved(c, best)
+            moves = way or moves
         return best, len(gaps), moves
 
 
