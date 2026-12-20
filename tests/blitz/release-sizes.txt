@@ -45,11 +45,6 @@
 # BL1 (64-bit block handles: the engine's handles, the op record and the Rust host's maps of blocks are u64;
 # blitz-release-smoke on the BL1 commit, the Blitz host had no other change): counter 20316776 -> 20320872 (+4096),
 # todos 22053784 -> 22057880 (+4096), todomvc_tpl 22012824 -> 22021016 (+8192); libhost.a stripped 51918794.
-# Roc nightly-2026-12-18 (0.0.6; blitz-release-smoke on GitHub, the Blitz host and its libhost.a unchanged: 51870038 B stripped, as in the 0.0.5 bundle):
-# the new compiler's linker writes a .eh_frame_hdr (+191868 B in counter, +206868 B in todos; nightly-2026-12-16 wrote none and no
-# PT_GNU_EH_FRAME), and its code is 6 to 13 KB smaller. The same libhost.a, C runtime files and sources link to counter 20275816
-# (12-16) or 20460216 (12-18) when built here: the compiler is the whole growth. The limits are the CI sizes with 12-18, no headroom:
-# counter 20320872 -> 20460216 (+139344), todos 22057880 -> 22205416 (+147536), todomvc_tpl 22021016 -> 22172648 (+151632).
-counter 20460216
-todos 22205416
-todomvc_tpl 22172648
+counter 20320872
+todos 22057880
+todomvc_tpl 22021016

@@ -12,6 +12,7 @@
 # Usage: run.sh <roc> <zig> <out-dir> [<boink>]; run from the repo root. BLESS=1 writes the
 # goldens. boink: the 4th argument, else BOINK, else zig-out/bin/boink.
 # SPECS="A.scm ...": only these specs, no mutant.
+# SPEC_OPT=speed (default dev): the --opt of the app builds (the ci step roc-repros uses it).
 # Then the counts of the `expect-react` checkpoints: scripts/react.sh check over this run's
 # outputs, against the records DIR/NAME.react (docs/BOINK_SPECS.md 17.5). Its mutants are
 # changed records of tests/spec/specs/react.scm, checked against its native output: an exact
@@ -67,7 +68,7 @@ for spec in "${specs[@]}"; do
     rm -f "$exe.a" "$exe"
     cmd=("$roc" build $ROC_LOWER)
     compgen -G "$(dirname "$app")/*.boink" >/dev/null && cmd=("$boink" build --roc="$roc")
-    log=$("${cmd[@]}" --opt=dev --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$exe.a" "$app" 2>&1)
+    log=$("${cmd[@]}" --opt=${SPEC_OPT:-dev} --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$exe.a" "$app" 2>&1)
     if [ ! -f "$exe.a" ]; then
       printf '%s\n' "$log" >&2
       echo "spec-native: $app did not build on the spec platform" >&2

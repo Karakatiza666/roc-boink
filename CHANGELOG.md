@@ -47,7 +47,6 @@ Templates and tools
 - A `roc:` entry (a nightly tag or a release version) in the header of an app or of a local package is not a path. `boink build`, `check` and `dev` copy it as it is into the staged copy, and the plugin runner does not read it as a location. The compiler in use is not chosen by the pin: `roc` still warns when the two differ.
 - `boink build` removes the files of the last build that it does not write again (a deleted `www/` file, old hashed `_boink/app.*.wasm`). A file of yours in `dist/` stays, and a manifest line with `..` as a path part or an absolute path deletes nothing (a name such as `a..b.js` is now removed).
 - `scripts/release-notes.py` names `android` in the `boink new` line and has an Android requirements line.
-- Roc pin: nightly-2026-12-18-7727458 (was nightly-2026-12-16-0107675).
 
 ### Changed
 
