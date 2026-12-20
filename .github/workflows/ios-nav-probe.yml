@@ -1,0 +1,40 @@
+# The iOS navigation probe (experiments/ios-nav-probe/README.md). Only for the branch ios-ci-nav-probe.
+name: ios-nav-probe
+on:
+  push:
+    branches: [ios-ci-nav-probe]
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+concurrency:
+  group: ios-nav-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [uikit, swiftui, mutants]
+        sim:
+          - { image: xcode-27, runtime: newest, xcode: Xcode_27.2.app }
+          - { image: macos-15, runtime: newest, xcode: Xcode_26.3.app }
+          - { image: macos-15, runtime: oldest, xcode: Xcode_26.3.app }
+    runs-on: ${{ matrix.sim.image }}
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/${{ matrix.sim.xcode }}/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: experiments/ios-nav-probe
+      - name: probe
+        shell: bash
+        run: experiments/ios-nav-probe/run.sh ${{ matrix.sim.runtime }} ${{ matrix.part }} out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: nav-${{ matrix.sim.image }}-${{ matrix.sim.runtime }}-${{ matrix.part }}
+          path: out
+          retention-days: 30
