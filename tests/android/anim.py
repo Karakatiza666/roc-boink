@@ -409,24 +409,26 @@ class Run:
         return "tap and key sent nothing, no focus, no keyboard, not in the accessibility data; " + self.left_after(t, 0, 4000)
 
     def t_hit(self):
-        """A pose moves a button: a tap where it is drawn clicks it, a tap where it was does not (design 13)."""
+        """A pose moves a button by 100 dp: a tap where it is drawn clicks it, a tap where it was does not (design 13). The new place is computed, not read."""
         self.d.launch(cold=True)
         time.sleep(0.5)
         was = self.d.center(self.d.nodes("Mover")[0])
+        px = round(100 * int(re.search(r"\d+", self.d.sh("wm density")).group()) / 160)
         self.d.tap("Pose", settle=1.5)
-        now = self.d.center(self.d.nodes("Mover")[0])
-        if now[0] - was[0] < 100:
-            raise Fail(f"the button did not move: {was} then {now}")
+        count = lambda: " ".join(device.labels(self.d.state()["tree"]))
         self.d.sh(f"input tap {was[0]} {was[1]}")
         time.sleep(0.5)
-        count = lambda: " ".join(device.labels(self.d.state()["tree"]))
         if "inside 0" not in count():
             raise Fail("a tap where the button was clicked it")
-        self.d.sh(f"input tap {now[0]} {now[1]}")
+        self.d.sh(f"input tap {was[0] + px} {was[1]}")
         time.sleep(0.5)
         if "inside 1" not in count():
-            raise Fail("a tap where the button is drawn did not click it")
-        return f"the button moved {now[0] - was[0]} px; a tap at the old place sends nothing, at the new place one click"
+            raise Fail(f"a tap {px} px right of the old place, where the button is drawn, did not click it")
+        # The accessibility data has the new place too.
+        now = self.d.center(self.d.nodes("Mover")[0])
+        if abs(now[0] - was[0] - px) > 2:
+            raise Fail(f"the accessibility bounds of the button moved {now[0] - was[0]} px, not {px}")
+        return f"the button moved {px} px; a tap at the old place sends nothing, at the new place one click, the bounds follow"
 
     def t_cost(self):
         """R8: the frame cost of 100 poses that play together (gfxinfo framestats), beside 1."""
