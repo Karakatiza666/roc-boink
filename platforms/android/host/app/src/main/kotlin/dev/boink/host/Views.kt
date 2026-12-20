@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -58,6 +59,9 @@ import androidx.compose.ui.input.key.onInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.type
 import android.view.KeyCharacterMap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -110,9 +114,35 @@ private fun ColumnScope.ColumnKids(host: Host, n: Node) {
     ForEachChild(n) { NodeView(host, it, if (fills(it, "height") && heightHasLimit(n)) Modifier.weight(1f) else Modifier) }
 }
 
-/** Size, accessibility name, then the outro's alpha (read in the layer only: no recomposition per frame). */
+/** No touch and no accessibility for the whole subtree of a leaving node (6.4). Its look does not change. */
+private fun Modifier.leaving(): Modifier = clearAndSetSemantics {}.pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+}
+
+/** A control in a leaving subtree takes no focus, and one that has the focus loses it. */
+private fun Modifier.focus(n: Node): Modifier = if (n.inert) focusProperties { canFocus = false } else this
+
+/** The layers of the player, read when the node is drawn: no composition and no layout for a frame. */
+private fun Modifier.played(host: Host, n: Node): Modifier {
+    val player = host.player as? ComposePlayer ?: return this
+    if (!n.animated) return this
+    val layers = player.layers(n.key)
+    val v = FloatArray(6)
+    return graphicsLayer {
+        player.draw(layers, v)
+        Probe.drawn(n, v)
+        alpha = v[0].coerceIn(0f, 1f)
+        translationX = v[1] * density
+        translationY = v[2] * density
+        scaleX = v[3]
+        scaleY = v[4]
+        rotationZ = v[5]
+    }
+}
+
+/** The input of a leaving node, size, accessibility name, then the layers of the player. */
 private fun Modifier.common(host: Host, n: Node): Modifier {
-    var m = this
+    var m = if (n.leaving) leaving() else this
     m = when (val w = Props.length(n.prop("width"))) {
         Props.Fill -> m.fillMaxWidth()
         is Props.Fixed -> m.width(w.dp.toInt().dp)
@@ -128,8 +158,7 @@ private fun Modifier.common(host: Host, n: Node): Modifier {
         Props.Wrap -> m
     }
     n.attr("aria-label")?.takeIf { it.isNotEmpty() }?.let { label -> m = m.semantics { contentDescription = label } }
-    if (n.leaving) m = m.graphicsLayer { alpha = 1f - (host.outro(n) ?: 0f) }
-    return m
+    return m.played(host, n)
 }
 
 private fun Modifier.insets(n: Node): Modifier = Props.insets(n.prop("padding")).let { padding(it.start.toInt().dp, it.top.toInt().dp, it.end.toInt().dp, it.bottom.toInt().dp) }
@@ -139,7 +168,7 @@ private fun spacing(n: Node) = ((n.prop("spacing") as Long?) ?: 0L).toInt().dp
 /** The joined text of a node's text children. */
 private fun textOf(n: Node): String = n.kids.filter { it.kind == Wire.TEXT_NODE || it.kind == Wire.HOLE_TEXT }.joinToString("") { it.name }
 
-private fun enabled(n: Node) = n.prop("enabled") != false && !n.leaving
+private fun enabled(n: Node) = n.prop("enabled") != false
 
 @Composable
 private fun Element(host: Host, n: Node, place: Modifier) {
@@ -177,6 +206,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         "text" -> Text(textOf(n), mod, color = ink(Props.ink(n.prop("color"))) ?: androidx.compose.ui.graphics.Color.Unspecified, style = textStyle(n.prop("text-style")))
         "button" -> {
             val click = { press(host, n) }
+            val mod = mod.focus(n)
             val label: @Composable () -> Unit = { Text(textOf(n)) }
             when (n.prop("variant")) {
                 "tonal" -> FilledTonalButton(click, mod, enabled(n)) { label() }
@@ -193,7 +223,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
                 onValueChange = { v ->
                     if (v.text != edit.text) host.userEdit(n, v.text, v.selection.start, v.selection.end) else host.selection(n, v.selection.start, v.selection.end)
                 },
-                modifier = mod.onFocusChanged {
+                modifier = mod.focus(n).onFocusChanged {
                     host.focused(n, it.isFocused)
                     if (!it.isFocused) deadKeys.focusLeft(n.key)
                     // Before the IME: Gboard drops a key it takes while its input restarts after our edit.
@@ -206,7 +236,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         "checkbox" -> {
             val checked = n.prop("checked") == true
             Row(
-                mod.toggleable(checked, enabled(n), Role.Checkbox) { host.event(n, "change", it.toString().toByteArray()) },
+                mod.focus(n).toggleable(checked, enabled(n), Role.Checkbox) { host.event(n, "change", it.toString().toByteArray()) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Checkbox(checked, null, enabled = enabled(n))
@@ -219,8 +249,8 @@ private fun Element(host: Host, n: Node, place: Modifier) {
             val choices = (n.prop("choices") as List<String>?) ?: emptyList()
             var open by remember { mutableStateOf(false) }
             Box(mod) {
-                OutlinedButton({ open = true }, Modifier.semantics { role = Role.DropdownList }, enabled(n)) { Text(n.attr("value") ?: "") }
-                DropdownMenu(open, { open = false }) {
+                OutlinedButton({ open = true }, Modifier.focus(n).semantics { role = Role.DropdownList }, enabled(n)) { Text(n.attr("value") ?: "") }
+                DropdownMenu(open && !n.inert, { open = false }) {
                     for (c in choices) DropdownMenuItem({ Text(c) }, {
                         open = false
                         host.event(n, "change", c.toByteArray())

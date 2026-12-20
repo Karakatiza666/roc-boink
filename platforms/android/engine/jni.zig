@@ -14,6 +14,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("jni_c");
 const jar = @import("jar");
+const anim = @import("anim");
 
 const android = builtin.abi.isAndroid();
 
@@ -488,6 +489,31 @@ fn jCookieClear(_: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
     the_jar.clear();
 }
 
+// ---------------------------------------------------------------- the animation specs (AN5)
+
+/// `boink_anim_parse` for the OS `os`: null when the spec has no part for it, else the floats of
+/// hostlib/anim/boink_anim.h; a spec that does not play gives one float, the negative reason code
+/// (a valid list has at least 28 floats). The parse needs 160 KiB of this thread's stack: the
+/// caller is the main thread of Android (8 MiB) or a JVM thread (at least 512 KiB).
+fn jAnimParse(env: [*c]c.JNIEnv, _: c.jclass, text: c.jbyteArray, os: c.jint) callconv(.c) c.jfloatArray {
+    const t = bytesInTry(env, text) orelse return null;
+    defer release(t);
+    var out: [anim.MAX_FLOATS]f32 = undefined;
+    const got = anim.parse(t, if (os < 0) 2 else @intCast(os), &out);
+    if (got == 0) return null;
+    var one = [1]f32{@floatFromInt(got)};
+    const list: []const f32 = if (got < 0) &one else out[0..@intCast(got)];
+    const arr = env.*.*.NewFloatArray.?(env, @intCast(list.len));
+    if (arr == null) return null;
+    env.*.*.SetFloatArrayRegion.?(env, arr, 0, @intCast(list.len), list.ptr);
+    return arr;
+}
+
+/// The fixed ASCII text of a reason code of `jAnimParse` (`boink_anim_reason`).
+fn jAnimReason(env: [*c]c.JNIEnv, _: c.jclass, code: c.jint) callconv(.c) c.jbyteArray {
+    return bytesOut(env, std.mem.span(anim.boink_anim_reason(code)));
+}
+
 fn jClock(_: [*c]c.JNIEnv, _: c.jclass, ms: c.jlong) callconv(.c) void {
     fixed_now = ms;
 }
@@ -520,6 +546,8 @@ const methods = [_]c.JNINativeMethod{
     native("cookieHeader", "([BJ)[B", &jCookieHeader),
     native("cookieStore", "([B[BJ)V", &jCookieStore),
     native("cookieClear", "()V", &jCookieClear),
+    native("animParse", "([BI)[F", &jAnimParse),
+    native("animReason", "(I)[B", &jAnimReason),
 };
 
 pub export fn JNI_OnLoad(jvm: [*c]c.JavaVM, _: ?*anyopaque) c.jint {

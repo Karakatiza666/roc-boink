@@ -149,7 +149,7 @@ func playTests() {
             if FileManager.default.fileExists(atPath: path) {
                 let want = readText(path)
                 check(Array(s.animator.playsJSONL.utf8) == Array(want.utf8), "\(name): plays.jsonl differs\n  swift:\n\(s.animator.playsJSONL)  file:\n\(want)")
-            } else if name == "fade" {
+            } else if name == "fade" || name == "motion" {
                 if ProcessInfo.processInfo.environment["IOS_CORE_UPDATE"] != nil {
                     try s.animator.playsJSONL.write(toFile: path, atomically: true, encoding: .utf8)
                 } else {

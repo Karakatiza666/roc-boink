@@ -892,6 +892,7 @@ fn addAnim(b: *std.Build) void {
     step.dependOn(&check.step);
     const mod = b.createModule(.{ .root_source_file = b.path("hostlib/anim/anim_test.zig"), .target = b.graph.host, .optimize = .debug });
     mod.addAnonymousImport("vectors", .{ .root_source_file = b.path("tests/mobile/anim/vectors.json") });
+    mod.addAnonymousImport("wire", .{ .root_source_file = b.path("tests/mobile/wire-v1.json") });
     mod.addAnonymousImport("header", .{ .root_source_file = b.path("hostlib/anim/boink_anim.h") });
     const run = b.addRunArtifact(b.addTest(.{ .name = "anim", .root_module = mod }));
     run.has_side_effects = true;
@@ -936,7 +937,7 @@ fn addIosCore(b: *std.Build) void {
 //   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
 //                                  header layout (header_test.zig), the ELF symbol check of both
 //                                  archives (elf_check.zig)
-//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,tasks,search,fetch}_tpl and
+//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch}_tpl and
 //                                  tests/android/lazy_tpl on the recording sink against tests/android/<app>.out
 //                                  (-Dandroid-update writes them, -Dandroid-only=NAME), then
 //                                  tests/android/parity.py against the macOS twin's transcript
@@ -995,7 +996,7 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
 // The A9 checklist on a device (experiments/skip-cross-compile PLAN.md A9). Not in the default
 // build or CI: it needs a device.
 //   zig build android-device -Dandroid-serial=S [-Dandroid-device-mode=emulator|phone]
-//       scripts/android-device.sh test: counter, rows, fade, tasks (examples/android), lazy, crash, persist and net; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
+//       scripts/android-device.sh test: counter, rows, fade, motion, tasks (examples/android), lazy, crash, persist and net; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
 //       (tests/android/{lazy,crash}_tpl) linked for the mode's ABI, one debug APK each, then
 //       tests/android/device.py: PASS or FAIL per item
 fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
@@ -1026,8 +1027,11 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "counter", .dir = "examples/android/counter_tpl", .module = "Counter" },
         .{ .name = "rows", .dir = "examples/android/rows_tpl", .module = "Rows" },
         .{ .name = "fade", .dir = "examples/android/fade_tpl", .module = "Fade" },
+        .{ .name = "motion", .dir = "examples/android/motion_tpl", .module = "Motion" },
         .{ .name = "tasks", .dir = "examples/android/tasks_tpl", .module = "Tasks" },
         .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
+        // AN6: the cases of the player (tests/android/anim.py).
+        .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
         .{ .name = "persist", .dir = "examples/android/persist_tpl", .module = "Persist" },
         .{ .name = "net", .dir = "examples/android/net_tpl", .module = "Net" },
@@ -1127,6 +1131,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         .imports = &.{
             .{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) },
             .{ .name = "jar", .module = jarModule(b, linux, .ReleaseSafe) },
+            .{ .name = "anim", .module = animModule(b, linux, .ReleaseSafe) },
         },
     }) });
     const engine = b.addLibrary(.{ .linkage = .static, .name = "boink_engine_linux", .root_module = b.createModule(.{
@@ -1154,6 +1159,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         .imports = &.{
             .{ .name = "jni_c", .module = jniC(b, dir, linux, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) },
             .{ .name = "jar", .module = jarModule(b, linux, .ReleaseSafe) },
+            .{ .name = "anim", .module = animModule(b, linux, .ReleaseSafe) },
         },
     }) });
     real_persist.root_module.linkLibrary(engine);
@@ -1179,7 +1185,7 @@ fn addAndroidBatchReplay(b: *std.Build, dir: std.Build.LazyPath) void {
         .target = b.graph.host,
         .optimize = .Debug,
         .link_libc = true,
-        .imports = &.{ .{ .name = "jni_c", .module = host_c }, .{ .name = "jar", .module = jarModule(b, b.graph.host, .Debug) } },
+        .imports = &.{ .{ .name = "jni_c", .module = host_c }, .{ .name = "jar", .module = jarModule(b, b.graph.host, .Debug) }, .{ .name = "anim", .module = animModule(b, b.graph.host, .Debug) } },
     }) });
     const run = b.addSystemCommand(&.{ "scripts/android-host.sh", "test" });
     run.addFileArg(lib.getEmittedBin());
@@ -1208,6 +1214,7 @@ fn androidJniLib(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.Resol
         .imports = &.{
             .{ .name = "jni_c", .module = jniC(b, dir, target, &.{ b.fmt("{s}/usr/include", .{sysroot}), b.fmt("{s}/usr/include/{s}", .{ sysroot, triple }) }) },
             .{ .name = "jar", .module = jarModule(b, target, .ReleaseSafe) },
+            .{ .name = "anim", .module = animModule(b, target, .ReleaseSafe) },
         },
     }) });
     // A8: one section a function, so the final link (--gc-sections) drops what JNI_OnLoad does not reach.
@@ -1279,7 +1286,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
             .{ .name = "anim_spec", .module = animSpec(b) },
         },
     }) });
-    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,tasks,search,fetch,persist,net}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
+    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
     const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
@@ -1287,6 +1294,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         // WN8: the rows list is lazy (initial 2, `scroll` steps): its op stream is not that of the macOS todos app, a plain keyed each.
         .{ .name = "rows", .module = "Rows" },
         .{ .name = "fade", .module = "Fade", .twin = "fade" },
+        // AN7: the tour of the animation words (`motion`, `pose`, `per_os`, stagger, `animate:flip`).
+        .{ .name = "motion", .module = "Motion" },
         // A6: tasks (cancel, owner, abandon) and await (pending, settle, superseded) on the real scheduler.
         .{ .name = "tasks", .module = "Tasks", .twin = "tasks" },
         .{ .name = "search", .module = "Search", .twin = "search" },
@@ -1388,6 +1397,7 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "controls", .module = "Controls" },
         .{ .name = "rows", .module = "Rows", .ios = false },
         .{ .name = "fade", .module = "Fade" },
+        .{ .name = "motion", .module = "Motion" },
         .{ .name = "tasks", .module = "Tasks" },
         // AD5: the first corpus with a `storage` subscription.
         .{ .name = "persist", .module = "Persist" },
@@ -2014,6 +2024,11 @@ fn pslModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.bu
 }
 
 /// The cookie jar (hostlib/jar.zig, F12) with its public-suffix lookup: one module for DVUI, the Android JNI library and the JNI test library.
+/// The animation spec parser of the mobile hosts (hostlib/anim/c.zig), for jni.zig.
+fn animModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/anim/c.zig"), .target = target, .optimize = optimize });
+}
+
 fn jarModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
     const m = b.createModule(.{ .root_source_file = b.path("hostlib/jar.zig"), .target = target, .optimize = optimize });
     m.addImport("psl", pslModule(b, target, optimize));

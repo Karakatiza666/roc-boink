@@ -1,0 +1,85 @@
+<script lang="roc">
+import core.Ctx
+
+# A tour of the animation words of the mobile hosts. Each button shows or changes one part.
+# Every play is a layer of drawing: the layout does not change.
+Model : { note : Bool, pop : Bool, tag : Bool, steps : Bool, sheet : Bool, wide : Bool, items : List(Str) }
+
+# One spec for each OS (`per_os`): a short rise on Android, a push from the right with a spring on iOS.
+rise : {} -> MobileAnim
+rise = |{}| MobileAnim.per_os({
+	android: MobileAnim.fly({ y: 24, duration: 200 }),
+	ios: MobileAnim.fly({ x: 390, opacity: 1, timing: Spring({ stiffness: 300, damping: 30 }) }),
+})
+
+# A spring: it has no duration, it ends when it has settled.
+bounce : {} -> MobileAnim
+bounce = |{}| MobileAnim.between({ timing: Spring({ stiffness: 300, damping: 20 }), closed: { sx: 0.8, sy: 0.8, opacity: 0 } })
+
+# Your own kind: 26 samples of a function of the progress `t` (0 to 1) and `u = 1 - t`.
+wobble : {} -> MobileAnim
+wobble = |{}| MobileAnim.custom({ duration: 500, frame: |_t, u| { dx: u * u * 40, rotate: u * 30, opacity: 1 - u } })
+
+# Each mark in one record starts 60 ms after the one before it; enters and exits count apart.
+# A mark in an inner block (`{#if wide}` below) plays with its column only when it has `global`.
+step_in : {} -> MobileAnim
+step_in = |{}| MobileAnim.fly({ y: 20 }).stagger(60)
+
+# A pose is a state that the host plays to. A spring and a curve.
+sheet_at : Bool -> MobileAnim.Pose
+sheet_at = |open| if open { timing: Spring({}) } else { dy: 120, opacity: 0.4, timing: Spring({}) }
+
+card_at : Bool -> MobileAnim.Pose
+card_at = |wide| if wide { sx: 1.3, sy: 1.3, rotate: 5, duration: 400, timing: Curve(EaseInOut) } else { duration: 400, timing: Curve(EaseInOut) }
+
+# The last item first.
+rotate : List(Str) -> List(Str)
+rotate = |xs|
+	match xs.last() {
+		Ok(z) => [z].concat(xs.drop_last(1))
+		Err(_) => xs
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { note: Bool.False, pop: Bool.False, tag: Bool.False, steps: Bool.False, sheet: Bool.False, wide: Bool.False, items: ["a", "b", "c"] }
+</script>
+
+<column spacing={8} padding={All(16)}>
+	<row spacing={4}>
+		<button variant={Text} onclick={|_| note = !note}>Note</button>
+		<button variant={Text} onclick={|_| pop = !pop}>Pop</button>
+		<button variant={Text} onclick={|_| tag = !tag}>Tag</button>
+		<button variant={Text} onclick={|_| steps = !steps}>Steps</button>
+	</row>
+	<row spacing={4}>
+		<button variant={Text} onclick={|_| sheet = !sheet}>Sheet</button>
+		<button variant={Text} onclick={|_| wide = !wide}>Wide</button>
+		<button variant={Text} onclick={|_| items = rotate(items)}>Shuffle</button>
+	</row>
+	{#if note}
+		<text in:rise out:scale={{ start: 0.5, duration: 300 }}>Saved</text>
+	{/if}
+	{#if pop}
+		<text transition:bounce>Popped</text>
+	{/if}
+	{#if tag}
+		<text in:wobble|always out:fade={{ duration: 200 }}>New</text>
+	{/if}
+	{#if steps}
+		<column>
+			<text transition:step_in>One</text>
+			<text transition:step_in>Two</text>
+			<text transition:step_in>Three</text>
+			{#if wide}
+				<text transition:step_in>Four</text>
+			{/if}
+		</column>
+	{/if}
+	<text pose={sheet_at(sheet)}>Sheet</text>
+	<text pose={card_at(wide)}>Card</text>
+	{#each items as it (it)}
+		<text animate:flip={{ duration: 200, easing: Linear }}>{it}</text>
+	{/each}
+</column>

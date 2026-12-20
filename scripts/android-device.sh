@@ -8,9 +8,10 @@
 # ANDROID_DEVICE_RELEASE=1: the APKs are release builds (R8, no Probe, debug key) and the run is the smoke
 # check tests/android/release_smoke.py (install, start, no JNI or class error in logcat) instead of device.py.
 # ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. ANDROID_DEVICE_GROUP (counter, rows,
-# tasks-lazy, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
+# tasks-lazy, motion, anim-play, anim-system, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
 # fits in 600 s, the whole list does not. The net items start servers.py on this machine and use
 # `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
+# anim.apk (tests/android/anim_tpl) is for the groups anim-play and anim-system (tests/android/anim.py, also alone: anim.py SERIAL anim.apk): the player against the oracle.
 # Files: .tmp/android-device/<mode>.
 set -eu
 cd "$(dirname "$0")/.."

@@ -38,6 +38,7 @@ class Ops {
     fun prop(node: Int, index: Int, name: String, v: String) = rec(Wire.PROP, node, index, s1 = name, s2 = v)
     fun move(first: Int, last: Int, before: Int) = rec(Wire.MOVE, first, last, before)
     fun remove(first: Int, last: Int) = rec(Wire.REMOVE, first, last)
+    fun intro(first: Int, last: Int, base: Int) = rec(Wire.INTRO, first, last, 0, base)
     fun leave(block: Long, first: Int, last: Int, base: Int) = rec(Wire.LEAVE, 0, first, last, base, block = block)
     fun revive(first: Int, last: Int, block: Long, base: Int) = rec(Wire.REVIVE, first, last, 0, base, block = block)
     fun timer(id: Int, ms: Long) = rec(Wire.TIMER, id, ms.toInt(), (ms ushr 32).toInt())
@@ -52,6 +53,9 @@ class Ops {
  * data-boink-out, "click" handler 0 on the row). Root block 0 at base 1.
  */
 object Fixture {
+    /** The out spec of the row (a name for the test parser, FakeParser). */
+    const val FADE = "fade"
+
     const val BUTTON = 2
     const val LABEL = 3
     const val FIELD = 4
@@ -71,7 +75,7 @@ object Fixture {
         .slot(5, 0, 2, 1)
         .template(2, 2, 1)
         .proto(Wire.ELEMENT, Wire.NONE, name = "row")
-        .proto(Wire.ELEMENT, 0, 1, "text").attrdef(Wire.STATIC, 0, "data-boink-out", "fade duration=200 delay=0")
+        .proto(Wire.ELEMENT, 0, 1, "text").attrdef(Wire.STATIC, 0, "data-boink-out", FADE)
         .handler(0, 0, "click")
         .clone(1, 1, Wire.NONE, 0)
         .text(LABEL, "0")
@@ -134,10 +138,16 @@ class ScriptEngine : Engine {
 }
 
 /** A started host on a ScriptEngine with the Fixture mounted. */
-fun fixtureHost(clock: () -> Long = { 1000L }): Pair<Host, ScriptEngine> {
+fun fixtureHost(player: Player = InstantPlayer(), playLog: ((String) -> Unit)? = null, clock: () -> Long = { 1000L }): Pair<Host, ScriptEngine> {
     val e = ScriptEngine()
     e.batches.add(Fixture.mount())
-    val h = Host(e, clock)
+    val h = Host(e, clock, parser = FakeParser, player = player, playLog = playLog)
     h.start()
     return h to e
+}
+
+/** A parser with no native library: the text of Fixture.FADE is a fade out of 200 ms, any other text is not a spec. */
+object FakeParser : AnimParser {
+    private val fade = floatArrayOf(0f, 200f, 0f, 0f, 1f, 0f, 0f, 1f, 1f, 2f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 0f)
+    override fun parse(text: String): Parsed = if (text == Fixture.FADE) Parsed.Ok(Spec(fade)) else Parsed.Bad(-1, "an empty spec")
 }

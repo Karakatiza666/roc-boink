@@ -8,4 +8,12 @@ object Probe {
     fun watch(ctx: Context, host: Host) {}
 
     fun handle(ctx: Context, host: Host, intent: Intent?) {}
+
+    fun playLog(ctx: Context): ((String) -> Unit)? = null
+
+    @Suppress("NOTHING_TO_INLINE")
+    inline fun frame(nanos: Long) {}
+
+    @Suppress("NOTHING_TO_INLINE")
+    inline fun drawn(n: Node, v: FloatArray) {}
 }

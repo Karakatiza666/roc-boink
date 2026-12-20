@@ -123,15 +123,4 @@ object Props {
     fun palette(v: Any?): Map<String, Pair<Int, Int>> = (v as? Map<String, Map<String, String>>)?.mapValues { (_, m) ->
         m.getValue("light").substring(1).toInt(16) to m.getValue("dark").substring(1).toInt(16)
     } ?: emptyMap()
-
-    /** The duration plus delay of a MobileAnim spec text, in ms (defaults 400 and 0). */
-    fun animMs(spec: String): Long {
-        var duration = Wire.ANIM_DURATION_MS
-        var delay = Wire.ANIM_DELAY_MS
-        for (w in spec.split(' ')) {
-            if (w.startsWith("duration=")) w.substring(9).toLongOrNull()?.let { duration = it }
-            if (w.startsWith("delay=")) w.substring(6).toLongOrNull()?.let { delay = it }
-        }
-        return duration + delay
-    }
 }

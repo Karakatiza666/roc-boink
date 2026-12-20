@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 val REPO = File(System.getProperty("boink.repo") ?: "../../../..").canonicalFile
-val CASES = listOf("counter", "controls", "rows", "fade", "tasks")
+val CASES = listOf("counter", "controls", "rows", "fade", "motion", "tasks")
 
 fun caseDir(name: String) = File(REPO, "tests/mobile/parity/$name")
 
@@ -165,8 +165,9 @@ class MiniJson(private val s: String) {
             'n' -> { i += 4; null }
             else -> {
                 val j = i
-                while (i < s.length && (s[i].isDigit() || s[i] == '-')) i++
-                s.substring(j, i).toLong()
+                while (i < s.length && (s[i].isDigit() || s[i] in "-+.eE")) i++
+                val t = s.substring(j, i)
+                if (t.any { it in ".eE" }) t.toDouble() else t.toLong()
             }
         }
     }

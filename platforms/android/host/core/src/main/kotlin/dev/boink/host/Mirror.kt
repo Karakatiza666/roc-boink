@@ -17,20 +17,20 @@ class HandlerDef(val proto: Int, val index: Int, val mode: Int, val event: Strin
 class Template(val id: Int, val protos: List<Proto>, val handlers: List<HandlerDef>)
 
 class Node internal constructor(
-    val id: Int,
+    override val id: Int,
     val generation: Long,
     /** The 64-bit block handle of the node's CLONE (Wire.NO_BLOCK for the root). */
-    val block: Long,
+    override val block: Long,
     val tmpl: Int,
     val base: Int,
     val kind: Int,
     name: String,
     val defs: List<AttrDef>,
-) {
-    val key = NodeKey(id, generation)
+) : PlanNode {
+    override val key = NodeKey(id, generation)
     var parent: Node? = null
         internal set
-    val kids: SnapshotStateList<Node> = mutableStateListOf()
+    override val kids: SnapshotStateList<Node> = mutableStateListOf()
 
     /** The tag of an element, the text of a text node, the kind of a subscription. */
     var name: String by mutableStateOf(name)
@@ -43,14 +43,28 @@ class Node internal constructor(
     var lazy: LazyList? by mutableStateOf(null)
         internal set
 
-    /** A leaving block's node: it stays on screen for its outro and takes no input. */
+    /** A top node of a leaving block: it stays on screen for its outro. */
     var leaving: Boolean by mutableStateOf(false)
         internal set
+
+    /** The node or a node around it leaves: no input, no accessibility, no focus. */
+    val inert: Boolean
+        get() {
+            var n: Node? = this
+            while (n != null) {
+                if (n.leaving) return true
+                n = n.parent
+            }
+            return false
+        }
+
+    /** The node has an animation mark or a `pose`: it draws through a layer of the player. Fixed by its template. */
+    val animated = defs.any { it.name in Wire.ANIM_ATTRS || it.name == "pose" }
 
     val tag: String get() = if (kind == Wire.ELEMENT) name else ""
 
     /** The value of attribute [attr] (the last set definition of that name), or null. */
-    fun attr(attr: String): String? {
+    override fun attr(attr: String): String? {
         var out: String? = null
         for (i in defs.indices) if (defs[i].name == attr && values[i] != null) out = values[i]
         return out
@@ -60,12 +74,24 @@ class Node internal constructor(
     fun prop(attr: String): Any? = attr(attr)?.let { Props.decode(tag, attr, it) }
 }
 
+/** The records of a batch that the animation plan reads, in record order. */
+sealed interface Ev {
+    /** INTRO: [block] (the block of the node at `d`, not of the first node) mounted [range], the top nodes. */
+    class Intro(val block: Long, val range: List<Node>) : Ev
+    class Leave(val block: Long, val range: List<Node>) : Ev
+    class Revive(val block: Long, val range: List<Node>) : Ev
+
+    /** The attribute `pose` of [node] has the wire text [text] (empty: none). */
+    class Pose(val node: Node, val text: String) : Ev
+
+    /** A node went with a REMOVE. */
+    class Gone(val key: NodeKey) : Ev
+}
+
 /** What a batch asks of the host after it is published (DESIGN-android-host.md: staged effects). */
 class Applied {
     val timers = ArrayList<Pair<Int, Long>>() // id, delay ms; a negative delay cancels
-    val intros = ArrayList<List<Node>>()
-    val leaves = ArrayList<Pair<Long, List<Node>>>() // block, its top-level nodes
-    val revives = ArrayList<Long>()
+    val events = ArrayList<Ev>()
     val flips = ArrayList<Int>()
     val props = ArrayList<Pair<Node, String>>() // a live value (PROP) the engine wrote
     val removed = ArrayList<NodeKey>()
@@ -205,7 +231,10 @@ class Mirror {
                         valid(node.tag, s1, s2, where)
                         s2
                     }
-                    if (node.values[b] != v) node.values[b] = v
+                    if (node.values[b] != v) {
+                        node.values[b] = v
+                        if (s1 == "pose") out.events.add(Ev.Pose(node, v ?: ""))
+                    }
                     if (code == Wire.PROP) out.props.add(node to s1)
                 }
                 Wire.STYLE -> throw WireError("$where: STYLE, and the V1 schema has no style groups")
@@ -226,7 +255,8 @@ class Mirror {
                 }
                 Wire.INTRO -> {
                     val first = node(a, where)
-                    out.intros.add(siblings(first, node(b, where)))
+                    // The record has no block word: the node at d (the base handle of the block) is the block's own.
+                    out.events.add(Ev.Intro((nodes[d] ?: first).block, siblings(first, node(b, where))))
                 }
                 Wire.FLIP -> {
                     node(a, where)
@@ -237,13 +267,14 @@ class Mirror {
                     val range = siblings(first, node(c, where))
                     range.forEach { it.leaving = true }
                     leaving.add(blk)
-                    out.leaves.add(blk to range)
+                    out.events.add(Ev.Leave(blk, range))
                 }
                 Wire.REVIVE -> {
                     need(blk in leaving) { "$where: REVIVE of block $blk, which is not leaving" }
                     leaving.remove(blk)
-                    siblings(node(a, where), node(b, where)).forEach { it.leaving = false }
-                    out.revives.add(blk)
+                    val range = siblings(node(a, where), node(b, where))
+                    range.forEach { it.leaving = false }
+                    out.events.add(Ev.Revive(blk, range))
                 }
                 Wire.LAZY -> {
                     // block=block, b=slot, c=anchor (its parent is the list), d=len; s1="START END PIN SHIFT RANGE INITIAL OVERSCAN STRIPE".
@@ -305,6 +336,7 @@ class Mirror {
         nodes.remove(h.id)
         h.parent = null
         out.removed.add(h.key)
+        out.events.add(Ev.Gone(h.key))
     }
 
     // ---------------------------------------------------------------- routing (C5)

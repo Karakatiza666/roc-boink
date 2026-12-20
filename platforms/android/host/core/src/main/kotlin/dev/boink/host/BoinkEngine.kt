@@ -51,6 +51,16 @@ object BoinkEngine {
     @JvmStatic external fun lazyPin(block: Long, slot: Int, row: Long)
     @JvmStatic external fun lazyFind(block: Long, slot: Int, key: ByteArray): Int
 
+    /**
+     * boink_anim_parse (hostlib/anim/boink_anim.h) for the OS [os] (0 Android): null when the spec has no part for it; else
+     * its floats, or, when the text does not play, one float that is the negative reason code. It needs 160 KiB of the
+     * stack of the calling thread.
+     */
+    @JvmStatic external fun animParse(text: ByteArray, os: Int): FloatArray?
+
+    /** The fixed ASCII text of a reason code of [animParse]. */
+    @JvmStatic external fun animReason(code: Int): ByteArray
+
     /** The kind of the next ask in the first byte, then its text; empty when there is none. */
     @JvmStatic external fun ask(): ByteArray
     @JvmStatic external fun ops(): ByteArray
