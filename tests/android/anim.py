@@ -51,7 +51,7 @@ WINDOW = 50
 # `left` after the expected end of an exit: at most 17 ms early, 250 ms late.
 EARLY, LATE = 17, 250
 # More than 10.1 asks: with each play from its own first frame there is no window, and a number may be off by this part of
-# its travel. The window of 50 ms alone takes a play that restarts for one that adds (0.06 of the travel in case 6).
+# its travel. The window of 50 ms alone takes a play that restarts for one that blends (0.06 of the travel in case 6).
 EXACT = 0.01
 
 
@@ -63,8 +63,10 @@ def six(v):
 class Play:
     """A play that the test expects: its layer, the click that starts it, its timing, its frames (enter, exit) or its pose."""
 
-    def __init__(self, layer, step, easing=OUT_CUBIC, duration=400, delay=0, frames=None, up=True, pose=None):
+    def __init__(self, layer, step, easing=OUT_CUBIC, duration=400, delay=0, frames=None, up=True, pose=None, covered=False):
         self.layer, self.step, self.easing, self.delay, self.frames, self.up, self.pose = layer, step, easing, delay, frames, up, pose
+        # A newer play ended before this one: nothing shows of it any more, so no frame is drawn for the rest of it.
+        self.covered = covered
         self.duration = vectors.settle(vectors.spring(*easing[1:])) if easing[0] == "spring" else duration
 
 
@@ -89,11 +91,12 @@ class Oracle:
             ps = [x for x in self.plays if x[0].layer == layer and ms >= x[1]]
             if not ps:
                 continue
+            # From the oldest play to the newest: v = v + (target - v) * progress.
             pos = 0 if layer == "enter" else 1
             for p, b, f in ps:
-                pos += (1 if p.up else -1) * self.part(p, b, f, ms)
-            # At rest and open the layer is the own state.
-            if ps[-1][0].up and all(self.part(p, b, f, ms) == 1 for p, b, f in ps):
+                pos += ((1 if p.up else 0) - pos) * self.part(p, b, f, ms)
+            # At rest and open the layer is the own state: when the newest play is done, what runs below does not show.
+            if ps[-1][0].up and self.part(*ps[-1], ms) == 1:
                 continue
             v = six(vectors.at_pos(ps[-1][0].frames, pos))
             out = [out[0] * v[0], out[1] + v[1], out[2] + v[2], out[3] * v[3], out[4] * v[4], out[5] + v[5]]
@@ -101,7 +104,8 @@ class Oracle:
         for p, b, f in self.plays:
             if p.layer == "pose" and ms >= b:
                 new = six(vectors.state(p.pose))
-                pose = [x + (n - o) * self.part(p, b, f, ms) for x, n, o in zip(pose, new, old)]
+                # Only the fields that this play changes are its own: the others go on with the plays below.
+                pose = [x + (n - x) * self.part(p, b, f, ms) if n != o else x for x, n, o in zip(pose, new, old)]
                 old = new
         out = [out[0] * pose[0], out[1] + pose[1], out[2] + pose[2], out[3] * pose[3], out[4] * pose[4], out[5] + pose[5]]
         self.memo[ms] = out
@@ -196,7 +200,7 @@ class Run:
                     raise Fail(f"{node} {NUMBERS[k]} is {v[k]} at {at - begins[0]:.0f} ms, not in {a:.3f} to {b:.3f}")
         # The frames at 25 %, 50 % and 75 % of each play: one must be near each.
         for p, b in zip(plays, begins):
-            for q in (0.25, 0.5, 0.75):
+            for q in (() if p.covered else (0.25, 0.5, 0.75)):
                 ms = b + (p.delay + q * p.duration) * scale
                 if not any(abs(at - ms) <= WINDOW for at, _ in draws):
                     raise NoFrame(f"{node}: no frame at {q:.0%} of the {p.layer} play")
@@ -217,8 +221,10 @@ class Run:
         return f"{len(draws)} frames in the limits, first frame {lag:.0f} ms after the batch, largest error {err:.4f} of the travel"
 
     def moves(self, name, t, node, steps, easing=OUT_CUBIC, duration=400, delay=0, scale=1):
-        """Each drawing of the item `node` against the oracle: the click of each of `steps` moves it, and the moves add."""
+        """Each drawing of the item `node` against the oracle: the click of each of `steps` moves it, and the moves blend.
+        `duration` is one number, or one for each step."""
         f = vectors.progress(easing)
+        durations = duration if isinstance(duration, list) else [duration] * len(steps)
         parts = []
         for s in steps:
             before, after = [p for p in t.paints(node) if p[0] < t.first(s)], t.paints(node, t.turns[s])
@@ -230,19 +236,25 @@ class Run:
             parts.append((t.first(s), delta))
         travel = max(abs(x) for _, d in parts for x in d)
         paints = t.paints(node, t.turns[steps[0]])
+        # On the screen, from the oldest play to the newest: v = v + (place - v) * progress. The place after each click is the sum of what the clicks moved it.
+        places = [[0, 0]]
+        for _, d in parts:
+            places.append([places[-1][k] - d[k] for k in (0, 1)])
         err = 0
         for at, _, _, *drawn in paints:
             for k in (0, 1):
-                want = 0
-                for begin, delta in parts:
+                v, here = 0, 0
+                for (begin, _), place, dur in zip(parts, places[1:], durations):
                     ms = (at - begin) / scale - delay
                     if at >= begin:
-                        want += delta[k] * (1 - (0 if ms <= 0 else 1 if ms >= duration else f(ms, duration)))
+                        v += (place[k] - v) * (0 if ms <= 0 else 1 if ms >= dur else f(ms, dur))
+                        here = place[k]
+                want = v - here
                 err = max(err, abs(drawn[k] - want) / travel)
                 if err > EXACT:
                     raise Fail(f"{node} is {drawn[k]} px from its place at {at - parts[0][0]:.0f} ms on the axis {'xy'[k]}, not {want:.1f}")
         for q in (0.25, 0.5, 0.75):
-            if not any(abs(at - parts[-1][0] - (delay + q * duration) * scale) <= WINDOW for at, *_ in paints):
+            if not any(abs(at - parts[-1][0] - (delay + q * durations[-1]) * scale) <= WINDOW for at, *_ in paints):
                 raise NoFrame(f"{node}: no frame at {q:.0%} of the move")
         if paints[-1][3:] != [0, 0]:
             raise Fail(f"{node} ends {paints[-1][3:]} px from its place")
@@ -312,6 +324,16 @@ class Run:
         """6: a second pose at 50 % of the first."""
         t, _ = self.script("click Pose; wait 200; click Pose; wait 700")
         return self.compare("6 pose", t, "pose", [Play("pose", 0, pose={"dx": 100, "opacity": 0.5}), Play("pose", 1, pose={})])
+
+    def t_blendshort(self):
+        """A short pose ends under a long one: the value is its target from the end on, with no jump, and the long play goes on below."""
+        t, _ = self.script("click Tune; wait 300; click Tune; wait 1900")
+        return self.compare("short over long", t, "blend", [Play("pose", 0, duration=1600, pose={"dx": 100}, covered=True), Play("pose", 1, duration=150, pose={"dx": 40})])
+
+    def t_blendmask(self):
+        """A pose that changes the opacity only does not touch dx: the long play of dx goes on at its own pace."""
+        t, _ = self.script("click Tune; wait 400; click Mask; wait 1900")
+        return self.compare("mask", t, "blend", [Play("pose", 0, duration=1600, pose={"dx": 100}), Play("pose", 1, pose={"dx": 100, "opacity": 0.2})])
 
     def set_scale(self, x):
         self.d.sh(f"settings put global {SCALE} {x}" if x is not None else f"settings delete global {SCALE}")
@@ -385,6 +407,20 @@ class Run:
         if order != ["item3", "item4", "item1", "item2"]:
             raise Fail(f"the order after two turns is {order}")
         return "; ".join([notes[0], notes[1], notes[-1]])
+
+    def t_blendmove(self):
+        """A short move ends over a long one (the base of the offsets changes at each layout): no jump, and the blend of the oracle.
+        The duration scale falls to 1/8 between the two moves, and a play has the scale of its start."""
+        def faster():
+            time.sleep(1.5)
+            self.set_scale(0.125)
+
+        try:
+            t, _ = self.script("click Moves; wait 700; click Turn; wait 1400; click Turn; wait 2200", during=faster)
+        finally:
+            self.set_scale(self.scale)
+        notes = [self.moves("short move over a long one", t, n, [1, 2], LINEAR, [1600, 200]) for n in ("tide1", "tide4")]
+        return "; ".join(notes)
 
     def t_flipenter(self):
         """An item that enters while the others move: one time 0, and the new item plays its enter at its own place."""
@@ -763,7 +799,7 @@ class Run:
         return 1 if fails else 0
 
 
-ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "rotation", "background", "idle", "inert", "hit", "cost"]
+ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "blendshort", "blendmask", "blendmove", "rotation", "background", "idle", "inert", "hit", "cost"]
 
 
 def main():

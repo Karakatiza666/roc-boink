@@ -36,25 +36,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 
-/** One running play: its progress goes from 0 to 1, and it takes [delta] with it. [begin]: the frame of its time 0, if not the next one. */
-internal class Part(val id: Long, val layers: Layers, val track: Track, val delta: FloatArray, private val begin: Long = AnimationConstants.UnspecifiedTime) {
+/** One running play: its progress goes from 0 to 1, and it takes the fields of [mask] to [to]. [begin]: the frame of its time 0, if not the next one. */
+internal class Part(val id: Long, val layers: Layers, val track: Track, to: FloatArray, mask: Int, private val begin: Long = AnimationConstants.UnspecifiedTime) : Piece(to, mask) {
     private val state = AnimationState(0f, lastFrameTimeNanos = begin)
-    val progress get() = state.value
+    override val progress get() = state.value
     var job: Job? = null
 
     suspend fun run(timing: AnimationSpec<Float>) = state.animateTo(1f, timing, sequentialAnimation = begin != AnimationConstants.UnspecifiedTime)
-}
-
-/** Numbers that play together: the progress of an enter or an exit, the 8 fields of a pose, or the x and y of a move. No play stops another. */
-internal class Track(val target: FloatArray) {
-    val parts = ArrayList<Part>(1)
-
-    /** The drawn number [i]: the target less what each running part has still to go. */
-    fun value(i: Int): Float {
-        var v = target[i]
-        for (k in parts.indices) v -= parts[k].delta[i] * (1f - parts[k].progress)
-        return v
-    }
 }
 
 /** An item of a FLIP that waits for its new place. */
@@ -128,6 +116,9 @@ class ComposePlayer : Player {
     private val nodes = HashMap<NodeKey, Layers>()
     private val spots = HashMap<NodeKey, Spot>()
     private val running = HashMap<Long, Part>()
+
+    // Each part that has not ended, also one that its track does not draw any more: its end is still to come.
+    private val live = LinkedHashSet<Part>()
     private val ui = AndroidUiDispatcher.Main
 
     // One callback for each frame in which a play waits, none when nothing plays. All parts step in it, and the draw of
@@ -158,7 +149,10 @@ class ComposePlayer : Player {
         when (play.layer) {
             Layer.ENTER -> {
                 track = l.enter
-                if (!l.entered) track.target[0] = 0f
+                if (!l.entered) {
+                    track.base[0] = 0f
+                    track.target[0] = 0f
+                }
                 l.entered = true
                 l.enterSpec = play.spec
                 to = floatArrayOf(1f)
@@ -173,14 +167,14 @@ class ComposePlayer : Player {
                 to = FloatArray(Spec.FIELDS) { if (play.mask and (1 shl it) != 0) play.to!![it] else track.target[it] }
             }
         }
-        val part = Part(play.id, l, track, FloatArray(to.size) { to[it] - track.target[it] })
-        to.copyInto(track.target)
+        val part = Part(play.id, l, track, to, if (play.layer == Layer.POSE) play.mask else 1)
         running[part.id] = part
         run(part, timing(play.spec, play.delay)) { onEnd(part.id) }
     }
 
     private fun run(part: Part, timing: AnimationSpec<Float>, end: () -> Unit) {
-        part.track.parts.add(part)
+        part.track.add(part)
+        live.add(part)
         part.layers.version += 1
         // Undispatched: the play asks for the next frame now, and that frame is its time 0.
         part.job = scope.launch(Scale(if (scale == 0f) 1f else scale), CoroutineStart.UNDISPATCHED) {
@@ -201,17 +195,19 @@ class ComposePlayer : Player {
 
     private fun drop(part: Part) {
         running.remove(part.id)
-        part.track.parts.remove(part)
+        live.remove(part)
+        part.track.done(part)
         part.layers.version += 1
     }
 
     /** The track goes to its target [to] now; the plays on it end. */
     private fun snap(l: Layers, track: Track, to: FloatArray) {
-        val old = track.parts.toList()
-        to.copyInto(track.target)
+        val old = live.filter { it.track === track }
+        track.snap(to)
         for (p in old) {
             p.job?.cancel()
-            drop(p)
+            live.remove(p)
+            running.remove(p.id)
         }
         l.version += 1
         for (p in old) onEnd(p.id)
@@ -237,7 +233,10 @@ class ComposePlayer : Player {
     override fun gone(node: NodeKey) {
         spots.remove(node)
         val l = nodes.remove(node) ?: return
-        for (p in l.move.parts) p.job?.cancel()
+        for (p in live.filter { it.track === l.move }) {
+            p.job?.cancel()
+            live.remove(p)
+        }
     }
 
     // ------------------------------------------------ moves
@@ -277,8 +276,12 @@ class ComposePlayer : Player {
         if (f.old == at) return
         l.flip = Flip(f.spec, at)
         if (!claim()) return
-        val delta = floatArrayOf((at.x - f.old.x).toFloat(), (at.y - f.old.y).toFloat())
-        Snapshot.withoutReadObservation { run(Part(MOVE, l, l.move, delta, flipFrame), timing(f.spec, f.spec.delay.toDouble())) {} }
+        // The zero of the offsets moves with the place: what is drawn and what the plays go to keep their place on the screen.
+        val d = floatArrayOf((f.old.x - at.x).toFloat(), (f.old.y - at.y).toFloat())
+        Snapshot.withoutReadObservation {
+            l.move.shift(d)
+            run(Part(MOVE, l, l.move, floatArrayOf(0f, 0f), 3, flipFrame), timing(f.spec, f.spec.delay.toDouble())) {}
+        }
     }
 
     // Not laid out yet: the box is the one that the last frame showed.
@@ -293,7 +296,7 @@ class ComposePlayer : Player {
 
     override fun endMoves() {
         endFlip()
-        for (l in nodes.values) for (p in l.move.parts.toList()) {
+        for (p in live.filter { it.track === it.layers.move }) {
             p.job?.cancel()
             drop(p)
         }
@@ -303,6 +306,7 @@ class ComposePlayer : Player {
         flipping.clear()
         scope.coroutineContext.cancelChildren()
         running.clear()
+        live.clear()
         nodes.clear()
         spots.clear()
     }
@@ -333,7 +337,7 @@ class ComposePlayer : Player {
 
     private fun add(t: Track, spec: Spec?, out: FloatArray) {
         // Open and at rest, a layer is the own state (6.1): the frames hold only while something plays, or closed.
-        if (t.parts.isEmpty() && t.target[0] == 1f) return
+        if (t.pieces.isEmpty() && t.target[0] == 1f) return
         if (spec == null) {
             out[0] = 0f
             return

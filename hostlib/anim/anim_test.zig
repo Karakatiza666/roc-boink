@@ -30,7 +30,7 @@ fn checkTrack(gpa: std.mem.Allocator, o: std.json.ObjectMap, t: std.json.ObjectM
     defer plays.deinit(gpa);
     for (t.get("plays").?.array.items) |p| {
         const q = p.object;
-        try plays.append(gpa, .{ .begin_ms = number(q.get("begin").?), .delay_ms = number(q.get("delay").?), .delta = number(q.get("delta").?), .timing = easing(q.get("easing").?.array.items), .duration_ms = number(q.get("duration").?) });
+        try plays.append(gpa, .{ .begin_ms = number(q.get("begin").?), .delay_ms = number(q.get("delay").?), .to = number(q.get("to").?), .timing = easing(q.get("easing").?.array.items), .duration_ms = number(q.get("duration").?) });
     }
     for (o.get("at").?.array.items) |row| {
         const ms = number(row.array.items[0]);

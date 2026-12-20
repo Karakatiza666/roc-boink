@@ -437,12 +437,12 @@ pub fn valuesAt(s: *const Spec, out: bool, ms: f64) Values {
     return sampleAll(s.frames, if (out) 1 - e else e);
 }
 
-/// One play on a track (docs/MOBILE_ANIMATION_DESIGN.md 6.1): at `begin` the target moves by
-/// `delta`, and the drawn value follows with the timing after `delay`.
-pub const TrackPlay = struct { begin_ms: f64, delay_ms: f64 = 0, delta: f64, timing: Timing = .linear, duration_ms: f64 };
+/// One play on a track (docs/MOBILE_ANIMATION_DESIGN.md 6.1): at `begin` the target becomes `to`,
+/// and the drawn value follows with the timing after `delay`.
+pub const TrackPlay = struct { begin_ms: f64, delay_ms: f64 = 0, to: f64, timing: Timing = .linear, duration_ms: f64 };
 
-/// The drawn value of a track at `ms`: `base` plus, for each play that has begun, its `delta` times
-/// the progress of the play (0 to 1; a spring can pass 1). No play stops another one.
+/// The drawn value of a track at `ms`: it starts at `base`, and from the oldest play that has begun to
+/// the newest `v = v + (to - v) * progress` (0 to 1; a spring can pass 1). No play stops another one.
 pub fn trackAt(base: f64, plays: []const TrackPlay, ms: f64) f64 {
     var v = base;
     for (plays) |q| {
@@ -452,7 +452,7 @@ pub fn trackAt(base: f64, plays: []const TrackPlay, ms: f64) f64 {
             .spring => |sp| curve.springAt(sp, t / 1000),
             else => ease(q.timing, t / q.duration_ms),
         };
-        v += q.delta * e;
+        v += (q.to - v) * e;
     }
     return v;
 }

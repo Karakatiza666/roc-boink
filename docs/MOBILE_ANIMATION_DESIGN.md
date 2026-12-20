@@ -24,7 +24,7 @@ Is this still "shared cleanly"? Yes, with these limits.
 | Which plays start, their order, delay and stagger | identical | none: both hosts write the same play log, compared byte by byte |
 | End state of each play, and state under reduced motion | identical | none |
 | Curve of a play that nothing overlaps | same formula (cubic Bezier, or damped spring) in two solvers | expected below 0.01 of the travel [inferred]; the test limit is 0.02 |
-| Curve when plays overlap (revival, a new `pose`) | the rule of section 6.1 is "plays add". SwiftUI does not add: it blends [AN10, section 3.3] | with "add" on Android: up to 0.07 of the travel for the recorded fade, 0.16 for springs. With "blend" on Android: as the row above (Q4). With neither rule the two toolkits differ by up to 0.58 [measured] |
+| Curve when plays overlap (revival, a new `pose`) | the rule of section 6.1: the plays blend, as SwiftUI does [AN10, section 3.3]; Q4 is closed with "blend" | as the row above. With "add" on Android the two would differ by up to 0.07 of the travel for the recorded fade and 0.16 for springs; with neither rule by up to 0.58 [measured] |
 | Values between keyframes | identical: linear between frames, in host code that has shared test vectors | none |
 | Start of a play | the first frame after its batch | up to 2 frames |
 | End of a curve exit | delay plus duration | the test limit is 250 ms late, never early |
@@ -40,7 +40,7 @@ Decisions that changed since the first version of this design:
 | iOS playback | A Zig core samples each frame, driven by `CADisplayLink` | SwiftUI animations | User decision: iOS uses the native animation API |
 | Android playback | The same Zig sampler through JNI | Compose animations | With iOS native, a sampler on Android shares nothing with iOS and costs a JNI call for each frame (section 4) |
 | Zig core | Parser, curves, play state, clock | Parser (both hosts) and curves (oracle, macOS test host). No play state, no clock | Section 4.2 |
-| Overlap | Reverse on the same curve, time scaled by the distance | Plays add | The docs of SwiftUI read so. The simulator shows "blend" [AN10]; Compose can do both (Q4) |
+| Overlap | Reverse on the same curve, time scaled by the distance | Plays blend | The docs of SwiftUI read "add". The simulator shows "blend" [AN10], and SwiftUI cannot be changed; Compose does the same (Q4, closed) |
 | State attribute | `motion` | `pose` | `Motion` is the model-held value in core, and DVUI has an attribute `motion` (section 5.1) |
 | iOS minimum | 16 | 17 | User decision. The completion of `withAnimation` needs 17 [docs] |
 
@@ -67,7 +67,7 @@ Defects of the first version. Each has a row in section 11.
 |---|---|---|---|
 | D1 | `MainActivity` calls `withFrameMillis` in an endless loop | A frame callback and a main-thread post on each frame of an idle app [source] | AN6 (done): 0 frame callbacks of the process in 2 s [measured] |
 | D2 | Only the top nodes of a leaving block are marked `leaving` | A button inside a leaving column looks enabled and is clickable for TalkBack | AN6 (done, 6.4) |
-| D3 | The macOS and DVUI players reversed at `p0 = 1 - p`. This is continuous only for a symmetric easing: `OutCubic` reversed at 25 % jumped from opacity 0.58 to 0.02 [measured] | A visible jump at a revival | AN13 (done): both players go on from the drawn value, the first progress `p0` where the new easing gives `1 - e` of the old one (`1 - p` for a symmetric easing). They do not add plays: the old play stops at the turn. The mobile players do not have the rule (6.1) |
+| D3 | The macOS and DVUI players reversed at `p0 = 1 - p`. This is continuous only for a symmetric easing: `OutCubic` reversed at 25 % jumped from opacity 0.58 to 0.02 [measured] | A visible jump at a revival | AN13 (done): both players go on from the drawn value, the first progress `p0` where the new easing gives `1 - e` of the old one (`1 - p` for a symmetric easing). The old play stops at the turn. The mobile players blend the plays and keep the old one below (6.1) |
 | D4 | The schema text says that a lazy list "moves its rows itself". The host does not call [`Modifier.animateItem`](https://developer.android.com/develop/ui/compose/lists#item-animations) | Wrong text. The message of `animate:flip` on the row of a `<list>` now says that a `<list>` does not animate the moves of its rows | AN4 (done) |
 
 ### 1.2 The other players
@@ -177,15 +177,16 @@ Reduced motion: [`UIAccessibility.isReduceMotionEnabled`](https://developer.appl
 
 Decision: Compose. The sampler had one strong reason, the same code on both OSes. That reason is gone. What is left in its favor is one row, tests of curve values on Linux. The oracle and the emulator check cover that.
 
-One thing is not the Compose default. `Animatable.animateTo` during a play starts "a new animation [...] from its current value" [docs]: a restart, not an addition. The rule of SwiftUI cannot be changed, because SwiftUI gives no access to the drawn value. This part was written for "SwiftUI adds"; AN10 measured "blend" (3.3), and Q4 asks for it here too:
+One thing is not the Compose default. `Animatable.animateTo` during a play starts "a new animation [...] from its current value" [docs]: a restart, not an addition. The rule of SwiftUI cannot be changed, because SwiftUI gives no access to the drawn value. The player blends as SwiftUI does (3.3, Q4):
 
 | Part | Android |
 |---|---|
-| Track | One number of a layer (a progress, or one field of `pose`, or one axis of a move). It has a `target` and a list of running parts |
-| Part | A change `delta` and its own `Animatable(0f)` that goes to 1 with `tween(duration, delay, easing)` or the solver of `spring` (`FloatSpringSpec(dampingRatio, stiffness)`) |
-| Drawn value | `target - sum(delta * (1 - part.value))`, read in the [`graphicsLayer` lambda](https://developer.android.com/develop/ui/compose/graphics/draw/modifiers): draw phase only |
-| A new play | sets the new `target`, adds a part with `delta = new target - old target`. No running part stops. A `pose` is one part with a delta for each field: the fields of a play have one timing |
-| End | a part leaves the list when its `animateTo` returns |
+| Track | The numbers of a layer (a progress, the 8 fields of `pose`, or the x and y of a move). It has a `base` (the value under the oldest part), a `target` (where it goes when nothing stops) and a list of running parts, the oldest first (`Track.kt`, core module: JVM tests) |
+| Part | A target `to` for the fields of its `mask`, and its own `AnimationState` that goes from 0 to 1 with `tween(duration, delay, easing)` or the solver of `spring` (`FloatSpringSpec(dampingRatio, stiffness)`) |
+| Drawn value | `v = base`, then for each part from the oldest to the newest `v = v + (to - v) * progress` on the fields of its mask. Read in the [`graphicsLayer` lambda](https://developer.android.com/develop/ui/compose/graphics/draw/modifiers): draw phase only |
+| A new play | adds a part with its own target and mask. No running part stops. A `pose` is one part: its mask is the fields that it changes. A field that it does not change is not its field: the older plays of that field go on at their own pace |
+| End | the job of a part ends when its `animateTo` returns, and the end is reported then. The track takes the part out: its target is the value of its fields whatever runs below, so `base` is its target, and the older parts lose these fields. An older part that has no field left leaves the drawing, but its job goes on to its end (an exit waits for it, and a short play over a long one costs no jump) |
+| Move | the zero of the offsets is the place of the item, and it changes at each layout. At a layout with a new place, `base`, all targets and the targets of the parts move by `old place - new place` (nothing jumps on the screen), then a part goes to the offset 0 |
 | Frame | One callback for each frame in which a play waits steps all parts (`BroadcastFrameClock`), then applies the snapshot, so the draw of the same frame has the new values. Without the apply the draw is one frame late [measured] |
 
 Each part is a plain Compose animation, so timing, the spring solver and the duration scale are Compose's own. Two pieces are ours [AN6]:
@@ -216,7 +217,7 @@ Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in 
 | Enter, exit, any number of frames | One track for the progress of the layer. The lambda reads the frames at the drawn progress (linear between frames) |
 | Spring | The same, with `spring` |
 | `pose` | One track for each field that changed |
-| Move | One track with the x and the y offset, in a layer of its own, outside the other layers of the item. At the FLIP record the player keeps the place of each marked item: the batch is applied and not laid out, so it is the old one. The placement block of the item reads its new place in the layout of that batch. A changed place adds a part with `delta = new place - old place` there, and `placeWithLayer` gets a new lambda, so the layer of the same frame has the offset (R1) [measured, AN8]. The time 0 is the frame of that layout, as for the enters of the batch: the part is an `AnimationState` that gets its start time |
+| Move | One track with the x and the y offset, in a layer of its own, outside the other layers of the item. At the FLIP record the player keeps the place of each marked item: the batch is applied and not laid out, so it is the old one. The placement block of the item reads its new place in the layout of that batch. A changed place moves the numbers of the track by `old place - new place` and adds a part to the offset 0 there (6.1), and `placeWithLayer` gets a new lambda, so the layer of the same frame has the offset (R1) [measured, AN8]. The time 0 is the frame of that layout, as for the enters of the batch: the part is an `AnimationState` that gets its start time |
 | Why not [`onPlaced`](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/package-summary), or the coordinates at each placement | After a read of the coordinates in a placement, Compose lays the item out again for each change of its layer. With 100 moved items this takes 2 to 3.5 ms more for a frame in a debug build [measured, AN8]. So they are read for a FLIP and for a new view only |
 | `play:` (with KT1) | `repeatable(n, tween, RepeatMode.Reverse or Restart)`, `infiniteRepeatable` [docs: customize] |
 | Scope | One `CoroutineScope(AndroidUiDispatcher.Main)` for the session: [`Main`](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/AndroidUiDispatcher) has the frame clock of the main thread [docs]. It lives through a rotation. The host adds its own `MotionDurationScale` from [`ValueAnimator.areAnimatorsEnabled()`](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled()) and the setting `animator_duration_scale`, read at the start, when the app comes back (`onStart`) and, from API 33, at each change. The scale of a play is the one at its start. Done in AN6: `CoroutineScope(AndroidUiDispatcher.Main)` works for `Animatable` outside a composition |
@@ -332,9 +333,7 @@ A second extension for one OS needs `mobileHost(name, refuse)` in `zig/boink/src
 
 ### 6.1 Plays
 
-The rule for all overlap: a play never stops another play. The drawn value of a track is `target - sum(delta_i * (1 - f_i(t - begin_i - delay_i)))`, where `f` goes from 0 to 1 on the easing, or is the step response of the spring.
-
-SwiftUI does not follow the second sentence [AN10, 3.3]. It blends: from the oldest play to the newest, `v = v + (target_i - v) * f_i(t - begin_i - delay_i)`. Q4 (section 12) proposes this formula as the shared rule. The two are equal when no two plays of one layer overlap.
+The rule for all overlap: a play never stops another play. The drawn value of a track is blended [AN10, 3.3; Q4 of section 12]: from the oldest play to the newest, `v = v + (target_i - v) * f_i(t - begin_i - delay_i)`, where `f` goes from 0 to 1 on the easing, or is the step response of the spring. It is the rule of SwiftUI, and both OSes use it. A new play starts where the drawn value is, with no jump. When the newest play is at f = 1 the value is its target, whatever runs below. A play that changes some fields of a pose has only these fields: the others go on with the older plays.
 
 | Case | Rule, the same on both OSes |
 |---|---|
@@ -343,7 +342,7 @@ SwiftUI does not follow the second sentence [AN10, 3.3]. It blends: from the old
 | REVIVE | The exit progress plays back to 1 with the timing of the `out:` spec, no delay, no stagger |
 | A new `pose` | Each changed field plays from its drawn value to the new value with the timing of the new pose |
 | FLIP | Each marked item before the anchor of the record, in the tree after the batch, plays from its old place to its new one, with the delay of its spec and no stagger. An item that the batch made has no old place: it only plays its enter. The new place is that of the layout of this batch. A place that changes later, or for another reason (a sibling that grows, a new screen), starts no move, and a move that runs goes on from the new place |
-| FLIP during a move | The new change adds. No velocity is needed, because no play stops. A move takes a curve, not a spring |
+| FLIP during a move | The new move blends with the one that runs, on the screen: the old move goes on to the old new place, and the new move goes to the new one. No velocity is needed, because no play stops. A move takes a curve, not a spring |
 | Stagger | The delay grows by `stagger` for each earlier mark with the same spec text in the same record; at most 20 steps. Each INTRO and each LEAVE record counts from 0, so the enters of a `transition:` text never count its exits |
 | Reduced motion | No play, the end state at once, unless `always`. `pose` jumps. For an exit the end state is the closed state, also when the block stays for another node with `always` |
 | Spec that does not parse | No play, one log line for each text. A LEAVE is still given back. The session never halts |
@@ -376,7 +375,7 @@ A lost `left` keeps a block for ever. A second `left` can free a block that came
 | 2 | A cache of spec texts grows with `pose` texts | 8: directive texts are cached, at most 256 entries, then the cache is emptied. A `pose` text is parsed at each change and not cached |
 | 3 | No log outlet; a text can have bytes that are not UTF-8 | 7.3: the parser gives a reason code with a fixed ASCII text. The host logs it with the first 80 bytes of the spec, each byte outside printable ASCII as `?`. One line for each text, from a set of at most 64 texts |
 | 4 | FLIP places, a finish for moves only, rows that do not move | The host has the places itself (Compose `onPlaced`, SwiftUI layout). Only a changed place starts a play. A place that changes with no FLIP starts no move and ends none (6.1) |
-| 5 | A FLIP over a FLIP cannot keep a spring's velocity | 6.1: plays add; a move takes no spring |
+| 5 | A FLIP over a FLIP cannot keep a spring's velocity | 6.1: plays blend; a move takes no spring |
 | 6 | `at` on another thread | Dropped. `boink_anim_parse` is pure; all other state is on the main thread |
 | 7 | INTRO has no block handle | 6.1, row INTRO |
 | 8 | A global node that leaves already with an inner block | 6.2: wait list and REVIVE rows |
@@ -546,12 +545,12 @@ If the Zig library does not link for the simulator, AN10 stops and reports. It d
 | Layer | Test | Runs on | Mutants that it must kill |
 |---|---|---|---|
 | Parser | `vectors.json`: text, OS, the float list or the reason. Hostile texts (7.2). 15 mutants are killed today [AN2] | `anim-test`, Zig on Linux | AN2's list, and: `pose` read as `keyframes`; the limit of 64 frames removed |
-| Oracle | Track cases in `vectors.py`: a list of plays, and the value at fixed times; `curve.zig` must give the same | `anim-test` | spring damping times 2; the sum drops the older play; delay not counted |
+| Oracle | Track cases in `vectors.py`: a list of plays, and the value at fixed times; `curve.zig` must give the same | `anim-test` | spring damping times 2; the blend drops the older play or adds in place of blending; delay not counted |
 | `sample` twins | The frame cases of `vectors.json` | JVM, Swift on Linux | interpolation uses the wrong neighbour |
 | Plan | The recordings `fade` and `motion` give `plays.jsonl`, byte-equal to the file in the tree, on both hosts | `android-batch-replay`, `ios-core-test` | LEAVE marks not sent; a nested mark without `global` plays; stagger index not reset for a new record; enters count exits |
 | Registry | Scripted cases with a fake runner, one for each row of 6.2, in one file that both hosts read (`tests/mobile/anim/registry.cases`) | the same | `left` at the first end; an old token accepted; REVIVE turns the inner block; a removed node stays in a wait list; a second LEAVE gives a second `left` |
 | Roc and boink | Expects for each word; goldens for both targets; `per_os`; refusals | `mobile-check`, `boink-test` | default of a spring field; `stagger=0` written |
-| Player, Android | Section 10.1 | emulator (`android-device`), then the phone if the brief allows | easing dropped (linear); restart in place of add; frame loop does not stop; duration scale not read |
+| Player, Android | Section 10.1 | emulator (`android-device`), then the phone if the brief allows | easing dropped (linear); restart in place of blend; "add" in place of blend; a play dropped too early (a short one over a long one); a target that ignores the mask; frame loop does not stop; duration scale not read |
 | Player, iOS | Section 10.1 | simulator, `ios.yml` | easing dropped; completion without the token; spring damping times 2; guard timer always fires; a play replaces the one before (curve, spring); an open layer at rest keeps its frame; the enter starts at each `onAppear` |
 
 ### 10.1 Equal behavior on two native engines
@@ -563,12 +562,12 @@ The two players are not compared with each other. Each is compared with the orac
 | What is read | Android: the six drawn numbers of the node, from the debug probe. iOS: the progress that SwiftUI gives to an `Animatable` probe in the same transaction, turned into the six numbers with `sample` |
 | When | At 25 %, 50 % and 75 % of each play, and 100 ms after its expected end. Each sample has its own time stamp from the frame |
 | Value limit | The value must be between the smallest and the largest oracle value in the window of 50 ms before to 50 ms after the stamp, widened by 0.02 for opacity and scale, and by 2 % of the travel (at least 1 unit or 1 degree) for offsets and angles |
-| Exact curve | More than the window, Android: with each play from its own first frame, each number is within 0.01 of the travel. The window alone does not kill "restart in place of add": at 50 % of the time an `OutCubic` has done 87 % of the way, and the two rules differ by 0.06 [measured, AN6] |
+| Exact curve | More than the window, Android: with each play from its own first frame, each number is within 0.01 of the travel. The window alone does not kill "restart in place of blend": at 50 % of the time an `OutCubic` has done 87 % of the way, and the two rules differ by 0.06 [measured, AN6] |
 | End of a curve exit | `left` not before the expected end less 17 ms, and not later than 250 ms after it |
 | End of a spring exit | `left` in the window of the table in section 0 |
 | Cases | 1: `OutCubic` enter. 2: three frames, linear. 3: spring enter, with its overshoot. 4: exit at 50 % of an enter. 5: revival at 50 % of an exit; no `left`. 6: a second `pose` at 50 % of the first. 7: reduced motion: no value between the ends, `left` in 100 ms; with `always`, case 1 |
 
-On iOS `tests/ios/check.py` reads the traces of the app, and the shift of the start is judged for each play: plays that overlap start 0 to 34 ms after their calls (two frames, section 0), each with its own delay. The checker judges the overlap with "blend" and marks each case that fails with "add".
+On iOS `tests/ios/check.py` reads the traces of the app, and the shift of the start is judged for each play: plays that overlap start 0 to 34 ms after their calls (two frames, section 0), each with its own delay. The checker judges the overlap with "blend", the one rule of both OSes.
 
 iOS also has the exact curve limit of Android: each frame is within 0.01 of the travel, with each play from its own first frame. A sample carries the time when SwiftUI asks the probe, not the time of its frame, so a stamp may be 4 ms off. When SwiftUI leaves out a frame (a gap over 25 ms), the next stamp is late and is not judged. At such a gap, and when a second play starts, the clock of SwiftUI may move against the stamps by at most one frame; a play with no overlap may have one such move at any frame [measured once, with no gap]. With these tolerances a play that restarts is at 0.023 or more in case 6, and at 0.076 or more with springs, in each recorded trace [computed]; SwiftUI is below 0.01. Case 5 with a curve cannot tell the two (0.0095). The pixels of four cases (`Pixels` in `Probe.swift`) show that the built-in modifiers draw what the probe gets, within 0.05 of the opacity and 3 units. The case `still` gives the scale of the reading: it is 1.09 times the resting opacity, and 1 from 0.92 on [measured, both runtimes].
 
@@ -576,7 +575,8 @@ iOS also has the exact curve limit of Android: each frame is within 0.01 of the 
 |---|---|
 | idle | No frame callback in 2 s after the last play (D1) |
 | inert | A tap on a button in a leaving column sends nothing; `uiautomator dump` does not show it as clickable (D2) |
-| flip, flipenter, flipquiet, flipreduced, flipends | Each drawing of the window: the first one after the batch has the item at its old place, and the offset is the sum of the moves within 0.01 of the travel. Beside an enter; with a place that changes for another reason; reduced motion; background and rotation |
+| flip, flipenter, flipquiet, flipreduced, flipends | Each drawing of the window: the first one after the batch has the item at its old place, and the offset is the blend of the moves within 0.01 of the travel. Beside an enter; with a place that changes for another reason; reduced motion; background and rotation |
+| blendshort, blendmask, blendmove | A short play ends over a long one (a `pose`, and a move after the duration scale fell): the value is its target from its end, with no jump, and the long play shows nothing. A `pose` that changes only the opacity does not touch the `dx` of the play below. Each frame within 0.01 of the travel of the blend |
 | flipleave, switch | The exit of an item plays at its old place while the others move, also with a revival; nothing moves at REMOVE. A branch and the one that replaces it begin at the same place; state is kept (R2) |
 | pixels | R1 on the screen: raw frames of `screenrecord` while two buttons change places 10 times. No frame shows a jump |
 | rotation, background | During an exit: one `left`, no node stays |
@@ -626,11 +626,11 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | R7 | The app does not build with `swiftc` alone, without an Xcode project | It builds in 36 s with `xcrun --sdk iphonesimulator swiftc`, an `Info.plist` and an ad hoc signature [AN10]. No project file |
 | R8 | Many parts on Android cost too much in the draw phase | Closed in AN6 [measured, emulator, `cost` of `anim.py`]: 100 `pose` plays at the same time take 1.2 to 1.4 ms of the UI thread for a frame in a release build (one play: 0.5 ms), and 6 to 8 ms in a debug build (one play: 1.2 ms). The time is in the animation phase (parts and layer updates); traversal and draw take below 0.1 ms. 100 moved items take 5.6 ms in a debug build, less than 100 `pose` plays in the same run (8.6 ms) [AN8]. Not measured on a phone |
 | R9 | The block of an INTRO is not the block of its first node (hole 7) | Closed in AN5: it is not, and the base handle in `d` gives the block (6.1). No wire change |
-| R10 | "Plays add" is not the rule of SwiftUI | Found by AN10 (3.3). Q4. If the answer is no, the two OSes differ by up to 0.16 of the travel during an overlap; or each play on iOS gets its own progress value and a custom `Animatable` modifier adds them, which takes all plays from the built-in modifiers to the main thread |
+| R10 | "Plays add" is not the rule of SwiftUI | Closed (BLEND): found by AN10 (3.3); Q4 is decided for "blend", and the Android player blends (4.1). Nothing on iOS changes |
 
 ### 11.2 Measured in the simulator
 
-One run of `ios.yml` ([50557334933](https://github.com/Karakatiza666/roc-boink/actions/runs/50557334933)): iPhone 16 with iOS 18.5 and iPhone 17 with iOS 26.2 (the oldest and the newest runtime of the runner image `macos-15`). "Exact" is the largest distance of a frame from the oracle, as a part of the travel (limit 0.01). "If plays add" is the same for the rule of 6.1, with no tolerance of the stamps. All samples of 10.1 are inside their window on both. No guard line.
+One run of `ios.yml` ([50557334933](https://github.com/Karakatiza666/roc-boink/actions/runs/50557334933)): iPhone 16 with iOS 18.5 and iPhone 17 with iOS 26.2 (the oldest and the newest runtime of the runner image `macos-15`). "Exact" is the largest distance of a frame from the oracle, as a part of the travel (limit 0.01). "If plays add" is the same for the rule "add", which is not used any more, with no tolerance of the stamps. All samples of 10.1 are inside their window on both. No guard line.
 
 | Case | Exact, 18.5 / 26.2 | If plays add | `left` after LEAVE, ms (window) |
 |---|---|---|---|
@@ -652,9 +652,9 @@ One run of `ios.yml` ([50557334933](https://github.com/Karakatiza666/roc-boink/a
 | # | Question | Recommendation |
 |---|---|---|
 | Q1 | May the state attribute be named `pose`, not `motion`? | Yes. `Motion` is already the model-held value, KT1 adds `Html.motion`, and DVUI has an attribute `motion` |
-| Q2 | (The premise was wrong: SwiftUI does not add, see Q4.) May the Android player add overlapping plays as SwiftUI does, in place of the Compose default (restart from the drawn value)? | Yes. It is the only way to the same path on both OSes. With the defaults, the two differ by up to 0.58 of the travel during one duration |
+| Q2 | (The premise was wrong: SwiftUI does not add, see Q4.) May the Android player overlap plays as SwiftUI does, in place of the Compose default (restart from the drawn value)? | Yes. It is the only way to the same path on both OSes. With the defaults, the two differ by up to 0.58 of the travel during one duration |
 | Q3 | `play:` on mobile (AN12) ships in 0.0.6 only if the KT1 row for the directive lands in time. Agreed? | Yes. It must not hold the Android release |
-| Q4 | May the shared overlap rule change from "plays add" to "blend", `v = v + (target_i - v) * f_i` from the oldest play to the newest? It is what SwiftUI does, and SwiftUI cannot be changed | Yes. AN6 is written with "add": `Track.value` of `Player.kt` and `Oracle.at` of `tests/android/anim.py` change, a few lines each. On Android a part then has a target in place of a delta, and the drawn value is a short loop; the cost is the same. Also to change: the track cases of `vectors.py` and their test in `anim_test.zig`. The path has no jump, also for springs. Nothing on iOS changes |
+| Q4 | May the shared overlap rule change from "plays add" to "blend", `v = v + (target_i - v) * f_i` from the oldest play to the newest? It is what SwiftUI does, and SwiftUI cannot be changed | Decided: yes. The Android player, `tests/android/anim.py`, the track vectors and the checks of iOS use it (4.1, 6.1). The path has no jump, also for springs. Nothing on iOS changes |
 
 ## 13. Not verified
 

@@ -46,7 +46,7 @@ ABI = {"emulator": "x86_64", "phone": "arm64-v8a"}
 # The items of tests/android/anim.py. The cases and the limits are its own.
 ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "late", "reduced", "scale", "rotation", "background", "idle", "inert", "cost"]
 # The items of anim.py for moves and for exits out of the flow (AN8).
-MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels"]
+MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "blendshort", "blendmask", "blendmove"]
 # The items of tests/android/nav.py.
 NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill"]
 # item: the APK it runs on, in run order.
