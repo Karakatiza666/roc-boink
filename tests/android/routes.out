@@ -177,15 +177,42 @@ back: the app leaves
 = | views 0 calls 0 blocks 5 leaving 1
 > expect-back 0
 = | views 0 calls 0 blocks 5 leaving 1
+> navigate "/posts/3"
+= TEMPLATE 1 PROTO 1 CLONE 2 TEXT 2 PROP 1 SUB 3 UNSUB 2 REMOVE 1 LEAVE 1 REVIVE 1 | views 0 calls 12 blocks 6 leaving 1
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 6 leaving 1
+> navigate "/posts/4"
+= TEMPLATE 1 PROTO 1 CLONE 1 TEXT 2 PROP 1 SUB 1 UNSUB 2 REMOVE 2 | views 0 calls 12 blocks 5 leaving 1
+> expect-current-location "/posts/4"
+= | views 0 calls 0 blocks 5 leaving 1
+> expect-back 1
+= | views 0 calls 0 blocks 5 leaving 1
+> back
+= CLONE 2 TEXT 2 PROP 1 SUB 2 UNSUB 1 REMOVE 1 | views 0 calls 12 blocks 6 leaving 1
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 6 leaving 1
+> expect-back 2
+= | views 0 calls 0 blocks 6 leaving 1
+> back
+= CLONE 3 TEXT 1 | views 3 calls 13 blocks 9 leaving 1
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 9 leaving 1
+> click button "stay"
+= REMOVE 3 | views 0 calls 12 blocks 6 leaving 1
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 6 leaving 1
 > left
-= REMOVE 1 | views 0 calls 0 blocks 5
+= REMOVE 1 | views 0 calls 0 blocks 6
 > dump
 (window
   (column
     (column
       (text "user " "ann")
       (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "0" " url " "/")
-        (button "open")))))
+        (text "post " "3" " likes " "0" " url " "/posts/3")
+        (text-field :value "saved" :aria-label "draft")
+        (button "like")
+        (button "next")
+        (button "up")))))
 > render
-<column><column><text>user ann</text><column data-boink-out="keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"><text>home opened 0 url /</text><button>open</button></column></column></column>
+<column><column><text>user ann</text><column data-boink-out="keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"><text>post 3 likes 0 url /posts/3</text><text-field value="saved" aria-label="draft"></text-field><button>like</button><button>next</button><button>up</button></column></column></column>

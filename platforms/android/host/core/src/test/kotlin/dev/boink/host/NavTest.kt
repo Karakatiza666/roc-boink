@@ -133,6 +133,20 @@ class NavTest {
         assertEquals(0, h2.back)
     }
 
+    @Test fun aReplacedFirstEntryIsSavedButNotRestored() {
+        // The app replaced the URL of its first entry: the host knows it and saves it.
+        val (h, e) = host()
+        e.asks.add(byteArrayOf(2) + "0\n/home?tab=2".toByteArray())
+        h.call("probe") { 1 }
+        h.restore(listOf("/", "/a"))
+        assertEquals(listOf("/home?tab=2", "/a"), h.stack)
+        // A new process starts at its own first URL and pushes the rest: the replaced URL is lost (design 8.4, "The first entry after a restore").
+        val (h2, e2) = host()
+        h2.restore(h.stack)
+        assertEquals(listOf("start", "push /a"), e2.calls)
+        assertEquals(listOf("/", "/a"), e2.entries)
+    }
+
     @Test fun aLoadAskOpensTheUrl() {
         val (h, e) = host()
         val opened = ArrayList<String>()

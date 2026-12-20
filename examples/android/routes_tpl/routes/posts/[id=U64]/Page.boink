@@ -15,7 +15,8 @@ held_text = |n|
 </script>
 <script module lang="roc">
 init : { id : U64 } -> Model
-init = |_| { likes: 0, draft: "" }
+# Post 3 opens with a draft (as a page does that reads it from Stored): its guard is up when the page mounts.
+init = |p| { likes: 0, draft: if p.id == 3 "saved" else "" }
 </script>
 <column out:fade={{ duration: 200 }}>
 	<boink:title>Post {params.id}</boink:title>

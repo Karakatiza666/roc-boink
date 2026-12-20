@@ -251,9 +251,10 @@ fn run(text: []const u8, free_of_guard: bool) void {
     }
 }
 
-/// The host's own push (a deep link while the app runs, the spec step `navigate`).
+/// The host's own push (a deep link while the app runs, the spec step `navigate`). On mobile it is a restored
+/// entry (the new process pushes the saved stack): no leave guard of a page that mounted on the way holds it.
 pub fn hostPush(url: []const u8) void {
-    push(url, false);
+    push(url, mobile);
 }
 
 /// The next event for the port, or null. The caller frees it with `free`.
@@ -491,4 +492,26 @@ test "mobile history: a pop drops the entries after it, no forward, and back tel
     try std.testing.expectEqual(@as(usize, 2), held_events);
     command("proceed");
     try std.testing.expectEqual([2]u32{ 0, 1 }, state());
+}
+
+test "mobile restore: the host's own pushes pass a leave guard, and the guard holds again after it" {
+    mobile = true;
+    defer mobile = false;
+    reset("/");
+    // A page with a draft at its mount holds the next push of a restore (a guard of the Path level).
+    command("push\n/a");
+    leaveChanged("0", true);
+    hostPush("/b");
+    try std.testing.expectEqualStrings("/b", current());
+    try std.testing.expectEqual([2]u32{ 2, 3 }, state());
+    try std.testing.expect(held == null);
+    // An entry of the app (a push from a button) is still held by the guard.
+    command("push\n/c");
+    try std.testing.expectEqualStrings("/b", current());
+    try std.testing.expect(held != null);
+    command("stay");
+    // The guard of the page that is now on top works as before: a Back to the page below is held.
+    try std.testing.expectEqual(@as(u32, 2), back());
+    leaveChanged("0", false);
+    while (take()) |e| free(e);
 }

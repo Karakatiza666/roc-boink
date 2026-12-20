@@ -48,7 +48,7 @@ ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "lat
 # The items of anim.py for moves and for exits out of the flow (AN8).
 MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels"]
 # The items of tests/android/nav.py.
-NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill"]
+NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore"]
 # item: the APK it runs on, in run order.
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
