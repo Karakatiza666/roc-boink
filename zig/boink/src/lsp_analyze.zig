@@ -2204,6 +2204,19 @@ test "lsp_analyze: the mobile animation words (AN4): the kinds after in:, the at
     try testing.expectEqualStrings("REFUSED ATTRIBUTE", r.diagnostics[0].code);
 }
 
+test "lsp_analyze: play: (K1) is refused on html with its own text, and is not offered in completion" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bad = "<script lang=\"roc\">\nModel : { open : Bool }\n</script>\n<main><p play:fade>x</p></main>\n";
+    const r = try diagnose(a, "/x/P.boink", bad);
+    try testing.expectEqualStrings("REFUSED DIRECTIVE", r.diagnostics[0].code);
+    try testing.expect(std.mem.indexOf(u8, r.diagnostics[0].message, "CSS") != null);
+    const src = "<script lang=\"roc\">\nModel : { open : Bool }\n</script>\n<main><p >x</p></main>\n";
+    const items = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
+    try testing.expect(hasLabel(items, "in:") and !hasLabel(items, "play:"));
+}
+
 test "lsp_analyze: animate: (D5) only in the start tag of a keyed each item's root; its kind and modifier" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

@@ -1,0 +1,7 @@
+── ● REFUSED DIRECTIVE ── Play.boink:10:5
+
+10 | 	<p play:pulse>hello</p>
+     	   ^
+
+`play:pulse`: the html targets play keyframes with CSS. Use `animate-*` in `class`, or `@keyframes` in your stylesheet.
+

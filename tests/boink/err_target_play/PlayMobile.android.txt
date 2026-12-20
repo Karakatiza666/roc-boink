@@ -1,0 +1,7 @@
+── ● UNKNOWN DIRECTIVE ── PlayMobile.boink:10:8
+
+10 | 	<text play:pulse>hello</text>
+     	      ^
+
+`play:pulse`: there is no directive `play:`. The directives are `bind:`, `transition:`, `in:`, `out:` and `animate:`.
+

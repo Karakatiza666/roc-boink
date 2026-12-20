@@ -126,7 +126,7 @@ Composition: opacities and scales multiply, offsets and angles add. The host app
 | More than two frames (`keyframes`, `custom`) | The same flag and transaction. An `Animatable` modifier gets the progress and reads the frames table | Main thread: "a custom Animatable conformance can be much more expensive [...] because it'll run body for every frame" (same talk) |
 | `pose` | `withAnimation(timing) { pose = new }`, built-in modifiers | Off the main thread |
 | Move | 3.3 | Off the main thread [inferred: a layout animation] |
-| `play:` (with KT1) | The progress with `.repeatCount(n, autoreverses:)` or `.repeatForever(autoreverses:)`, started when the view appears. "Autoreverse counts towards the repeatCount" [docs], as a CSS iteration does | As the frame count decides |
+| `play:` (row K3) | The progress with `.repeatCount(n, autoreverses:)` or `.repeatForever(autoreverses:)`, started when the view appears. "Autoreverse counts towards the repeatCount" [docs], as a CSS iteration does | As the frame count decides |
 
 Rules of the player that the simulator showed [AN10]:
 
@@ -219,7 +219,7 @@ Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in 
 | `pose` | One track for each field that changed |
 | Move | One track with the x and the y offset, in a layer of its own, outside the other layers of the item. At the FLIP record the player keeps the place of each marked item: the batch is applied and not laid out, so it is the old one. The placement block of the item reads its new place in the layout of that batch. A changed place moves the numbers of the track by `old place - new place` and adds a part to the offset 0 there (6.1), and `placeWithLayer` gets a new lambda, so the layer of the same frame has the offset (R1) [measured, AN8]. The time 0 is the frame of that layout, as for the enters of the batch: the part is an `AnimationState` that gets its start time |
 | Why not [`onPlaced`](https://developer.android.com/reference/kotlin/androidx/compose/ui/layout/package-summary), or the coordinates at each placement | After a read of the coordinates in a placement, Compose lays the item out again for each change of its layer. With 100 moved items this takes 2 to 3.5 ms more for a frame in a debug build [measured, AN8]. So they are read for a FLIP and for a new view only |
-| `play:` (with KT1) | `repeatable(n, tween, RepeatMode.Reverse or Restart)`, `infiniteRepeatable` [docs: customize] |
+| `play:` (row K2) | `repeatable(n, tween, RepeatMode.Reverse or Restart)`, `infiniteRepeatable` [docs: customize] |
 | Scope | One `CoroutineScope(AndroidUiDispatcher.Main)` for the session: [`Main`](https://developer.android.com/reference/kotlin/androidx/compose/ui/platform/AndroidUiDispatcher) has the frame clock of the main thread [docs]. It lives through a rotation. The host adds its own `MotionDurationScale` from [`ValueAnimator.areAnimatorsEnabled()`](https://developer.android.com/reference/android/animation/ValueAnimator#areAnimatorsEnabled()) and the setting `animator_duration_scale`, read at the start, when the app comes back (`onStart`) and, from API 33, at each change. The scale of a play is the one at its start. Done in AN6: `CoroutineScope(AndroidUiDispatcher.Main)` works for `Animatable` outside a composition |
 | Reduced motion | Scale 0 is reduced motion (Android has no other setting). A play with `always` runs with scale 1 |
 
@@ -236,9 +236,9 @@ Cost: parser and sampler are 45.4 KB (ReleaseSmall) or 54.7 KB (ReleaseSafe) in 
 | `.stagger(ms)` | later marks of one record start later | yes |
 | `MobileAnim.per_os({ android, ios })` | one spec for each OS | yes |
 | `pose={{ ... }}` | the drawn state of an element; the host plays each change | yes |
-| `play:` | keyframes that begin with the element, with `repeat` and `alternate` | with KT1 (AN12) |
+| `play:` | keyframes that begin with the element, with `repeat` and `alternate` | row K2 (was AN12; `docs/KEYFRAMES_DESIGN.md`) |
 
-Why `pose` and not `motion`: `core.Motion` is a value in the model that Roc steps on each frame; KT1 adds `Html.motion` for it; DVUI has an attribute `motion` (`Style.Motion`). A fourth meaning in the same word is a trap. A pose is held by the host and costs no Roc call.
+Why `pose` and not `motion`: `core.Motion` is a value in the model that Roc steps on each frame; `Html.motion` was dropped (`docs/KEYFRAMES_DESIGN.md` 6); DVUI has an attribute `motion` (`Style.Motion`). A fourth meaning in the same word is a trap. A pose is held by the host and costs no Roc call.
 
 ### 5.2 In 0.0.6 and later
 
@@ -252,7 +252,7 @@ Why `pose` and not `motion`: `core.Motion` is a value in the model that Roc step
 | Moves in a keyed each | `animate:flip` in a `<column>`, `<row>` or `<form>`. Only the timing is yours, and it is a curve: the item goes the full way from its old place | 0.0.6, Android |
 | Enter and exit of rows in `<list>` | `in:`, `out:` on the row | 0.0.6 |
 | Exit out of the flow (a moved item, screens that replace each other in a `{#match}` or an `{:else}`) | no new word: section 6.5 | 0.0.6, Android |
-| Repeating keyframes | `play:` | with KT1 |
+| Repeating keyframes | `play:` | row K2 (Android), K3 (iOS) |
 | iOS in a live app | - | later: no iOS host. 0.0.6 has the replay app (section 9) |
 | Moves of rows in `<list>`, router transitions, gesture velocity, size, color, shared elements | - | later |
 | `core.Motion` with a frame subscription | - | later: the mobile schema has no `frame` subscription |
@@ -434,7 +434,7 @@ Grammar: `AnimSpec` as it is. The wire version stays 1. The lock is refreshed in
 | Stagger | `stagger=40` after `easing=`, only when not 0 | |
 | `per_os` | `os android=SPEC ios=SPEC`, each part encoded with `AnimSpec.encode` | The parser takes the part of its OS. `always` and `global` may follow. No nesting |
 | Attribute `pose` on every element | `pose duration=300 delay=0 easing=E frames=100%25{...}`; with a spring, no `duration=` | ATTR, or a static ATTRDEF. Empty is the own state |
-| `play:` (with KT1) | attribute `data-boink-play`; `repeat=N` or `repeat=forever`, `alternate=1` on a `keyframes` spec | `name=value` fields, so the grammar does not change. Other hosts ignore them |
+| `play:` (row K2) | attribute `data-boink-play`; `repeat=N` or `repeat=forever`, `alternate=1` on a `keyframes` spec | `name=value` fields, so the grammar does not change. Other hosts ignore them |
 | `boink_mobile.h` | `BOINK_MOBILE_ATTR_POSE`, the limits, the words `stagger`, `os`, `pose`; "MacAnim spec text" becomes "MobileAnim" | Vectors in `wire-v1.json` |
 | Built in AN4 | `per_os` with `.stagger(ms)` puts the stagger on both parts. A `pose` is a hole value only: a literal `pose="..."` is the error TYPED ATTRIBUTE (the text is made by `MobileAnim.pose_word`). The refusal texts of `pose` on the other targets have no `pose:` lead: the error already names `<tag pose>`. The header has the group `SPEC` (`keyframes`, `pose`, `os`, `stagger`, `always`, `global`) | `tests/boink/target_mobile_anim`, `err_target_pose`, `err_target_mobile_anim` |
 
@@ -601,7 +601,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | AN9 | Swift core on Linux (section 9), with the same `registry.cases` | `platforms/ios/host/Core/`, `build.zig` step `ios-core-test` | `ios-core-test` on Linux | AN3, AN4, and the cases file of AN5. The `fade` recording exists | Sonnet |
 | AN10 (done; Q4 is open) | SwiftUI replay app, script, workflow | `platforms/ios/host/App/`, `scripts/ios.sh`, `.github/workflows/ios.yml`, `tests/ios/` | the workflow run | AN9 | Opus |
 | AN11 | User docs, refusal texts, CHANGELOG | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md`, `CHANGELOG.md` | docs checks | AN7; AN10 when it is done | Sonnet |
-| AN12 | `play:` on the mobile hosts | `MobileAnim.roc`, `boink.zon`, `Plan.kt`, `Player.kt`, `Plan.swift`, `Player.swift` | as AN5 and AN7 | the KT1 row that adds the directive | Sonnet |
+| AN12 | Taken in by row K2 of `docs/KEYFRAMES_DESIGN.md` 4 (Android; iOS is K3). Row K1 refuses `play:` on the other targets and leaves it unknown on mobile until K2 adds it to the mobile schema | `MobileAnim.roc`, `boink.zon`, `Plan.kt`, `Player.kt`, `Plan.swift`, `Player.swift` | as AN5 and AN7 | K1 (done) | Opus |
 | AN13 (done) | D3: the macOS and DVUI players reverse from the drawn value | `platforms/macos/host/Anim.swift`, `engine/anim_eval.zig`, `platforms/dvui/host/tween.zig` | `macos-linux-spec`, the DVUI tests, the Mac run | AN2 | Sonnet |
 
 | Group | Rows | Rule |
@@ -653,7 +653,7 @@ One run of `ios.yml` ([50557334933](https://github.com/Karakatiza666/roc-boink/a
 |---|---|---|
 | Q1 | May the state attribute be named `pose`, not `motion`? | Yes. `Motion` is already the model-held value, KT1 adds `Html.motion`, and DVUI has an attribute `motion` |
 | Q2 | (The premise was wrong: SwiftUI does not add, see Q4.) May the Android player overlap plays as SwiftUI does, in place of the Compose default (restart from the drawn value)? | Yes. It is the only way to the same path on both OSes. With the defaults, the two differ by up to 0.58 of the travel during one duration |
-| Q3 | `play:` on mobile (AN12) ships in 0.0.6 only if the KT1 row for the directive lands in time. Agreed? | Yes. It must not hold the Android release |
+| Q3 | `play:` on mobile (AN12) is row K2 of `docs/KEYFRAMES_DESIGN.md`. Decided 2026-12-20: Android in 0.0.6 after K1; iOS (K3) later | Yes. It must not hold the Android release |
 | Q4 | May the shared overlap rule change from "plays add" to "blend", `v = v + (target_i - v) * f_i` from the oldest play to the newest? It is what SwiftUI does, and SwiftUI cannot be changed | Decided: yes. The Android player, `tests/android/anim.py`, the track vectors and the checks of iOS use it (4.1, 6.1). The path has no jump, also for springs. Nothing on iOS changes |
 
 ## 13. Not verified

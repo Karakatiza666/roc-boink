@@ -387,6 +387,10 @@
     // The kinds of the web and Blitz that macOS refuses (MAA2b): a boink error that names the
     // AppKit alternative, not a `roc check` error on a missing `MacAnim` function.
     // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
+    // `play:` plays keyframes in a loop on a phone (docs/KEYFRAMES_DESIGN.md): this target refuses it.
+    .refused_directives = .{
+        .{ .prefix = "play", .doc = "the macOS target has no repeated keyframes. Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once." },
+    },
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." },
     },

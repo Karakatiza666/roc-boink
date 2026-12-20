@@ -1,0 +1,10 @@
+<script lang="roc">
+# The loop of the guide ("A loop on the web is CSS"): `pulse` is Tailwind's class.
+Model : { busy : Bool }
+</script>
+
+{#if busy}
+	<p out:fade><span class="animate-pulse motion-reduce:animate-none">Loading</span></p>
+{:else}
+	<p in:fade>Ready</p>
+{/if}

@@ -1,0 +1,7 @@
+── ● REFUSED DIRECTIVE ── PlayDvui.boink:10:9
+
+10 | 	<label play:pulse>hello</label>
+     	       ^
+
+`play:pulse`: the dvui target has no repeated keyframes. Use `in:` for a play that happens once.
+

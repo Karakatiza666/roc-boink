@@ -1,6 +1,6 @@
 # Keyframes on a time line: design (row KT1)
 
-Status: design for 0.0.6, 2026-12-20, against 6e5dc8d5. Nothing here is built. The general model is `docs/ANIMATION_DESIGN.md` 11. The first design file of KT1 is lost, so this is a new design; section 6 lists what was decided anew.
+Status: accepted by the user on 2026-12-20 (Q1 to Q4 as recommended). In 0.0.6: native `<progress>` on mobile, then K1 (built: the refusals) and K2. K3 to K6 and `core.Timeline` come later. Designed against 6e5dc8d5; only K1 is built. The general model is `docs/ANIMATION_DESIGN.md` 11. The first design file of KT1 is lost, so this is a new design; section 6 lists what was decided anew.
 
 Labels: [measured] built or run in a prototype for this design. [source] read in this repository. [docs] read in vendor pages for `docs/MOBILE_ANIMATION_DESIGN.md`. [inferred] not checked.
 
@@ -239,14 +239,14 @@ Each row needs the `fmt` gate. Size: S is below 150 lines with tests, M below 50
 | `play.cases` and not more lines in `registry.cases` | The Kotlin and the Swift core both run `registry.cases`. New lines there would make K3 a part of K2 |
 | K3 to K6 | Each is alone. If there is time in 0.0.6, take K4 first: no host changes |
 
-## 5. Questions for the user
+## 5. Questions for the user (decided 2026-12-20)
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | May the web and Blitz refuse `play:` and point to CSS, as they do for `pose`? | Yes. It saves 641 B of JS in every app, and the CSS way also starts before the script and follows the browser's rules |
-| Q2 | May keys in the model be a type of their own, `core.Timeline`, in place of `Motion.keys`, and come after 0.0.6? | Yes to both. As a kind of `Motion` they cost 1.9 KB in each app with a tween. No example in the repository needs them now |
-| Q3 | Do macOS and DVUI get `play:` at all? | Not before an app asks. They refuse it with a text |
-| Q4 | Phones have no busy indicator. Is a native `<progress>` element wanted, and is it before K2? | Yes, as its own row. If only one of the two fits in 0.0.6, take `<progress>`: a busy state is the most frequent loop, and the native one is better than a turning image |
+| # | Question | Recommendation | Decision |
+|---|---|---|---|
+| Q1 | May the web and Blitz refuse `play:` and point to CSS, as they do for `pose`? | Yes. It saves 641 B of JS in every app, and the CSS way also starts before the script and follows the browser's rules | Decided 2026-12-20: as recommended |
+| Q2 | May keys in the model be a type of their own, `core.Timeline`, in place of `Motion.keys`, and come after 0.0.6? | Yes to both. As a kind of `Motion` they cost 1.9 KB in each app with a tween. No example in the repository needs them now | Decided 2026-12-20: as recommended |
+| Q3 | Do macOS and DVUI get `play:` at all? | Not before an app asks. They refuse it with a text | Decided 2026-12-20: as recommended |
+| Q4 | Phones have no busy indicator. Is a native `<progress>` element wanted, and is it before K2? | Yes, as its own row. If only one of the two fits in 0.0.6, take `<progress>`: a busy state is the most frequent loop, and the native one is better than a turning image | Decided 2026-12-20: as recommended |
 
 ## 6. What was decided anew, and dead ends
 

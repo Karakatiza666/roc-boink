@@ -1,0 +1,7 @@
+── ● REFUSED DIRECTIVE ── PlayNative.boink:10:8
+
+10 | 	<text play:pulse>hello</text>
+     	      ^
+
+`play:pulse`: the macOS target has no repeated keyframes. Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once.
+

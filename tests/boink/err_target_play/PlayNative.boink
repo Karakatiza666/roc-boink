@@ -1,0 +1,11 @@
+<script lang="roc">
+# K1: `play:` is a mobile directive.
+Model : { busy : Bool }
+
+pulse : {} -> Str
+pulse = |{}| "x"
+</script>
+
+<vstack>
+	<text play:pulse>hello</text>
+</vstack>

@@ -1144,7 +1144,7 @@ Each engine keeps its own type (`Anim`, `Tween`, `MacAnim`, `MobileAnim`), as `d
 
 ### 11.5 The design of KT1
 
-The first design file of KT1 is lost. The new design is `docs/KEYFRAMES_DESIGN.md` (2026-12-20). Its section 6 lists each point where it differs from the first text of this section, and its section 5 has the questions that are open for the user. The tables above follow its recommendations.
+The first design file of KT1 is lost. The new design is `docs/KEYFRAMES_DESIGN.md` (2026-12-20). Its section 6 lists each point where it differs from the first text of this section, and its section 5 has the questions. The user decided them on 2026-12-20 as recommended (Q1 to Q4), so the tables above are decided. The row K1 is built: `play:` is refused on the web, Blitz, DVUI and macOS with the texts of 11.3 (`refused_directives` of each schema). Android and iOS know no `play:` until K2 adds it to the mobile schema.
 
 | Item of the row KT1 | Now |
 |---|---|

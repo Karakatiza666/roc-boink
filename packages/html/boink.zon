@@ -704,6 +704,10 @@
     // function. `slide` has no `axis` hole: `axis: X` changes every frame (dev level 1).
     // The macOS table row kinds (MAA2), swap (MAA3) and disclose (MAA4a): a boink error here, with the kinds of this target.
     // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
+    // `play:` plays keyframes in a loop on a phone (docs/KEYFRAMES_DESIGN.md): this target refuses it.
+    .refused_directives = .{
+        .{ .prefix = "play", .doc = "the html targets play keyframes with CSS. Use `animate-*` in `class`, or `@keyframes` in your stylesheet." },
+    },
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the html targets animate a state with CSS. Put the values in `class` or `style` and add a transition." },
     },
