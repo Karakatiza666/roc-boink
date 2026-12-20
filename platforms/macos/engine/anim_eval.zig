@@ -191,11 +191,52 @@ pub fn ease(spec: *const Spec, p: f64) f64 {
 
 pub const Side = enum { in, out };
 
+/// The eased progress of `spec` at linear progress `p`: the Bezier, or the spring's displacement.
+pub fn easeAt(spec: *const Spec, p: f64) f64 {
+    return if (spec.spring) |sp| springAt(sp, p * spec.duration_ms / 1000) else ease(spec, p);
+}
+
+/// The linear progress of the play `to` from which it goes on at the value that the play `from`
+/// (at its linear progress `p`) draws now. An intro is at position `e` of the frames and an
+/// outro at `1 - e`, so a turn from one side to the other keeps the position when
+/// `easeAt(to, p0) = 1 - easeAt(from, p)`. For a symmetric easing this is `p0 = 1 - p`.
+pub fn turn(from: *const Spec, p: f64, to: *const Spec) f64 {
+    const want = 1 - easeAt(from, p);
+    if (to.spring == null and to.bezier == null) return std.math.clamp(want, 0, 1);
+    // The first progress where the curve of `to` reaches `want`: a scan, then a bisection. A
+    // curve that never reaches it (a spring that has not settled) gives its nearest sample.
+    const n: f64 = 128;
+    var best: f64 = 0;
+    var best_err: f64 = std.math.inf(f64);
+    var prev_e = easeAt(to, 0);
+    if (@abs(prev_e - want) < 1e-9) return 0;
+    for (1..129) |i| {
+        const q = @as(f64, @floatFromInt(i)) / n;
+        const e = easeAt(to, q);
+        if ((prev_e - want) * (e - want) <= 0) {
+            var lo = q - 1.0 / n;
+            var hi = q;
+            for (0..50) |_| {
+                const mid = (lo + hi) / 2;
+                if ((easeAt(to, lo) - want) * (easeAt(to, mid) - want) <= 0) hi = mid else lo = mid;
+            }
+            const r = (lo + hi) / 2;
+            return if (r > 1 - 1e-7) 1 else r;
+        }
+        if (@abs(e - want) < best_err) {
+            best_err = @abs(e - want);
+            best = q;
+        }
+        prev_e = e;
+    }
+    return best;
+}
+
 /// The fields at linear progress `p` (0 to 1) of a play on side `side`.
 pub fn values(spec: *const Spec, side: Side, p: f64) [N]f64 {
     // A play with no frames (a disclosure) leaves the layer in its own state.
     if (spec.frames.len == 0) return OWN;
-    const e = if (spec.spring) |sp| springAt(sp, p * spec.duration_ms / 1000) else ease(spec, p);
+    const e = easeAt(spec, p);
     const pos = if (side == .in) e else 1 - e;
     var v: [N]f64 = undefined;
     for (&v, 0..) |*x, k| x.* = sample(spec.frames, k, pos);
@@ -303,4 +344,48 @@ test "spring: the displacement, the settling time, the wire" {
     try tt.expect((try parse("keyframes easing=spring(1,100) frames=0%25{}", tt.allocator)) == .bad);
     try tt.expect((try parse("keyframes easing=spring(0,100,10) frames=0%25{}", tt.allocator)) == .bad);
     try tt.expect((try parse("keyframes easing=spring(1,100,10) frames=0%25{opacity:0}50%25{}", tt.allocator)) == .bad);
+}
+
+/// The drawn position of a play: its first field's value, as `expect-anim` reads it.
+fn drawn(spec: *const Spec, side: Side, p: f64) f64 {
+    return values(spec, side, p)[0];
+}
+
+test "turn: the drawn value goes on at the turn, for OutCubic, a spring and three frames" {
+    const cubic = (try parse("keyframes duration=200 easing=cubic-bezier(0.215,0.61,0.355,1) frames=0%25{opacity:0}", tt.allocator)).ok;
+    defer tt.allocator.free(cubic.frames);
+    const keys = (try parse("keyframes duration=200 easing=cubic-bezier(0.215,0.61,0.355,1) frames=0%25{opacity:0}50%25{opacity:0.8}100%25{}", tt.allocator)).ok;
+    defer tt.allocator.free(keys.frames);
+    const spring = (try parse("keyframes easing=spring(1,100,15) frames=0%25{opacity:0}", tt.allocator)).ok;
+    defer tt.allocator.free(spring.frames);
+    const lin = (try parse("keyframes duration=200 easing=linear frames=0%25{opacity:0}", tt.allocator)).ok;
+    defer tt.allocator.free(lin.frames);
+    // OutCubic: the old rule `1 - p` jumped at 25 % (the bezier is not symmetric).
+    try tt.expect(@abs(drawn(&cubic, .in, 0.25) - drawn(&cubic, .out, 0.75)) > 0.3);
+    for ([_]*const Spec{ &cubic, &keys, &spring }) |sp| {
+        for ([_]f64{ 0.05, 0.25, 0.5, 0.8 }) |p| {
+            // An intro turned into an outro, and an outro into an intro.
+            // A spring past its target (an overshoot) has no match on the way back: the nearest.
+            const tol: f64 = if (easeAt(sp, p) > 1) 0.05 else 1e-6;
+            try tt.expectApproxEqAbs(drawn(sp, .in, p), drawn(sp, .out, turn(sp, p, sp)), tol);
+            try tt.expectApproxEqAbs(drawn(sp, .out, p), drawn(sp, .in, turn(sp, p, sp)), tol);
+        }
+    }
+    // Different specs for in: and out: the new play takes its own easing.
+    try tt.expectApproxEqAbs(drawn(&cubic, .in, 0.25), drawn(&lin, .out, turn(&cubic, 0.25, &lin)), 1e-6);
+    try tt.expectApproxEqAbs(drawn(&lin, .out, 0.25), drawn(&spring, .in, turn(&lin, 0.25, &spring)), 1e-3);
+    // A second and a third turn in a row never jump.
+    var p: f64 = 0.25;
+    var side: Side = .in;
+    for (0..3) |_| {
+        const q = turn(&cubic, p, &cubic);
+        const now: Side = if (side == .in) .out else .in;
+        try tt.expectApproxEqAbs(drawn(&cubic, side, p), drawn(&cubic, now, q), 1e-6);
+        p = @min(q + 0.1, 1);
+        side = now;
+    }
+    // A symmetric easing keeps the old rule; the ends stay the ends (no delay skipped at 0).
+    try tt.expectApproxEqAbs(@as(f64, 0.75), turn(&lin, 0.25, &lin), 1e-12);
+    try tt.expectEqual(@as(f64, 0), turn(&cubic, 1, &cubic));
+    try tt.expectEqual(@as(f64, 1), turn(&cubic, 0, &cubic));
 }

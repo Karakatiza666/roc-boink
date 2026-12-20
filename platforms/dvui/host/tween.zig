@@ -33,7 +33,8 @@
 //!   engine removes its nodes. A leaving block with no play (no spec, reduced motion) is
 //!   given back at the next tick.
 //! - **Reversal**: an outro over a running intro, or a revival over a running outro, goes on
-//!   from the current progress: `p0 = 1 - p` (the rule of `ANIMATION_ENGINES.md` 3.5).
+//!   from the drawn position (`turn`, D3): the progress `p0` where the new spec's easing gives
+//!   `1 - e` of the old one's. It is `1 - p` for a symmetric easing only.
 //! - **Reduced motion** (`reduced`): a spec without `always` does not play: an intro shows
 //!   the own state at once, a leave gives its block back at the next tick, and a running
 //!   play ends at the next tick.
@@ -239,6 +240,41 @@ fn sample(frames: []const Frame, p: usize, pos: f32) f32 {
 
 pub const Side = enum { in, out };
 
+/// The progress of `to` from which it goes on at the position that `from` draws at progress `p`
+/// (D3). An intro is at position `e` of the frames and an outro at `1 - e`, so a turn keeps the
+/// position when `to.ease(p0) = 1 - from.ease(p)`; for a symmetric easing this is `1 - p`. It is the
+/// first progress that reaches the value (a scan, then a bisection); an easing that never reaches
+/// it (`outBack` past its end) gives the nearest sample.
+pub fn turn(from: *const Spec, p: f32, to: *const Spec) f32 {
+    const want: f32 = 1 - from.ease(p);
+    if (to.ease == &easing.linear) return std.math.clamp(want, 0, 1);
+    const n = 128;
+    var prev = to.ease(0);
+    if (@abs(prev - want) < 1e-6) return 0;
+    var best: f32 = 0;
+    var best_err: f32 = std.math.inf(f32);
+    for (1..n + 1) |i| {
+        const q = @as(f32, @floatFromInt(i)) / n;
+        const e = to.ease(q);
+        if ((prev - want) * (e - want) <= 0) {
+            var lo = q - 1.0 / @as(f32, n);
+            var hi = q;
+            for (0..24) |_| {
+                const mid = (lo + hi) / 2;
+                if ((to.ease(lo) - want) * (to.ease(mid) - want) <= 0) hi = mid else lo = mid;
+            }
+            const r = (lo + hi) / 2;
+            return if (r > 1 - 1e-6) 1 else r;
+        }
+        if (@abs(e - want) < best_err) {
+            best_err = @abs(e - want);
+            best = q;
+        }
+        prev = e;
+    }
+    return best;
+}
+
 pub const Play = struct {
     node: u32,
     gen: u32,
@@ -383,20 +419,20 @@ pub const Player = struct {
         }
         var p0: f32 = 0;
         if (p.playOf(node, gen)) |pl| if (pl.side == .in) {
-            p0 = 1 - p.progress(pl);
+            p0 = turn(p.spec(pl.spec), p.progress(pl), p.spec(si));
         };
         p.put(.{ .node = node, .gen = gen, .spec = si, .side = .out, .p0 = p0, .block = block });
         return true;
     }
 
     /// `node` of leaving block `block` comes back (revival): its outro becomes an intro with
-    /// spec `si` from the current progress (`p0 = 1 - p`); with no intro spec (null) it ends now.
+    /// spec `si` from the drawn position (`turn`); with no intro spec (null) it ends now.
     pub fn revive(p: *Player, node: u32, gen: u32, si: ?u32, block: u64) void {
         const pl = p.playOf(node, gen) orelse return;
         if (pl.side != .out or pl.block != block) return;
         const s = si orelse return p.drop(node);
         if (p.reduced and !p.spec(s).always) return p.drop(node);
-        const p0 = 1 - p.progress(pl);
+        const p0 = turn(p.spec(pl.spec), p.progress(pl), p.spec(s));
         p.put(.{ .node = node, .gen = gen, .spec = s, .side = .in, .p0 = p0 });
     }
 
@@ -609,4 +645,51 @@ test "revival from the current progress; reduced motion; always; due blocks" {
     pl.keep(12);
     pl.tick(500 * std.time.ns_per_ms, &left);
     try tt.expectEqualSlices(u64, &.{11}, left.items);
+}
+
+test "turn: the drawn value goes on at an interrupt, for OutCubic and three frames" {
+    var pl = Player.init(tt.allocator);
+    defer pl.deinit();
+    var bad: ?[]const u8 = null;
+    const ms = std.time.ns_per_ms;
+    const cubic = pl.specOf("tween duration=200 delay=0 easing=outCubic frames=0%25{alpha:0}", &bad).?;
+    const keys = pl.specOf("tween duration=200 delay=0 easing=outCubic frames=0%25{alpha:0}50%25{alpha:0.8}100%25{}", &bad).?;
+    const lin = pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{alpha:0}", &bad).?;
+    var left: std.ArrayList(u64) = .empty;
+    defer left.deinit(tt.allocator);
+    for ([_]u32{ cubic, keys }) |sp| {
+        // An intro turned into an outro at 25 %: 0.578 before, the same after, then it goes on.
+        pl.intro(1, 0, sp);
+        pl.tick(0, &left);
+        pl.tick(50 * ms, &left);
+        const before = pl.values(1, 0).?.alpha;
+        _ = pl.outro(1, 0, sp, 7);
+        try near(before, pl.values(1, 0).?.alpha);
+        pl.tick(50 * ms, &left);
+        try near(before, pl.values(1, 0).?.alpha);
+        pl.tick(60 * ms, &left);
+        try tt.expect(pl.values(1, 0).?.alpha < before);
+        // A second turn (a revival), and a third (an outro again), each from the drawn value.
+        const mid = pl.values(1, 0).?.alpha;
+        pl.revive(1, 0, sp, 7);
+        try near(mid, pl.values(1, 0).?.alpha);
+        pl.tick(70 * ms, &left);
+        try near(mid, pl.values(1, 0).?.alpha);
+        pl.tick(80 * ms, &left);
+        const mid2 = pl.values(1, 0).?.alpha;
+        _ = pl.outro(1, 0, sp, 7);
+        try near(mid2, pl.values(1, 0).?.alpha);
+        pl.drop(1);
+    }
+    // The spec of the outro differs from the intro's: the new play takes its own easing.
+    pl.intro(2, 0, cubic);
+    pl.tick(0, &left);
+    pl.tick(50 * ms, &left);
+    const b2 = pl.values(2, 0).?.alpha;
+    _ = pl.outro(2, 0, lin, 8);
+    try near(b2, pl.values(2, 0).?.alpha);
+    pl.tick(50 * ms, &left);
+    try near(b2, pl.values(2, 0).?.alpha);
+    // A symmetric (linear) turn keeps the old rule, 1 - p.
+    try near(0.75, turn(pl.spec(lin), 0.25, pl.spec(lin)));
 }

@@ -7,6 +7,9 @@
 ; and the Linux test host from the same spring's displacement.
 ; - Toggle: the card flies in, one spring play.
 ; - Toggle: it flies back out; the node stays until the spring settles.
+;   A turn goes on from the drawn value (AN13, defect D3): the card flies in, a toggle at 200 ms
+;   (6 points left) sends it out from 6, a toggle at 100 ms into that outro (14.03) brings it back
+;   from 14. The old rule `p0 = 1 - p` is right for a symmetric curve only; a spring is not one.
 ; - Under Reduce Motion (`motion reduce`): no play, the card comes and goes at once.
 (test "spring"
   (setup
@@ -32,6 +35,27 @@
       (expect-anim (text "Card") "dy=5.96")
       (advance 1900)
       (expect-leaving 0))
+    (expect-absent (text "Card"))
+    (click (role button :name "Toggle"))
+    (only macos
+      (advance 200)
+      (expect-anim (text "Card") "dy=6"))
+    (click (role button :name "Toggle"))
+    (only macos
+      (expect-leaving 1)
+      (expect-anim (text "Card") "dy=6")
+      (advance 100)
+      (expect-anim (text "Card") "dy=14.03"))
+    (click (role button :name "Toggle"))
+    (only macos
+      (expect-leaving 0)
+      (expect-anim (text "Card") "dy=14.03")
+      (advance 100)
+      (expect-anim (text "Card") "dy=5.99")
+      (advance 2000)
+      (expect-anim (text "Card") "dy=0"))
+    (click (role button :name "Toggle"))
+    (only macos (advance 2000) (expect-leaving 0))
     (expect-absent (text "Card"))
     (only macos (motion reduce))
     (click (role button :name "Toggle"))

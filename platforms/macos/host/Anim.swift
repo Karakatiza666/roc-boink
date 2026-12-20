@@ -22,9 +22,10 @@
 //   batch's end, after its layout, when the views exist (C1). A LEAVE whose range plays
 //   nothing is given back at once (`boink_engine_left` after the batch); one whose plays
 //   end is given back when its last outro ends (the animation's completion). REVIVE turns
-//   the outros into the intros from where they are: progress `p0 = 1 - p` (the rule of
-//   docs/ANIMATION_DESIGN.md 3.5, as the DVUI player), so the layer goes on from its
-//   `presentation()` value. A play over a running one starts at once (no delay).
+//   the outros into the intros from where they are, and a LEAVE over an intro turns it the same
+//   way: the new play starts at the progress `p0` where its easing gives the value that the old
+//   play draws now (`AnimTurn.turn`; `1 - p` only for a symmetric easing; AN13, defect D3), so the
+//   layer goes on from its `presentation()` value. A play over a running one starts at once (no delay).
 // - FLIP (plain stacks of views only; the rows of a windowed list are NSTableView rows,
 //   which AppKit moves itself): the record keeps the places of the marked items before the anchor (their frames,
 //   with the offset of a running FLIP), before the batch moves anything; after the batch's
@@ -95,6 +96,9 @@ struct AnimSpec {
     /// A spring timing (`easing=spring(m,k,c)`, MAA4b): mass, stiffness, damping; `duration` is
     /// its `settlingDuration`. nil: the `bezier` curve.
     var spring: [Double]?
+
+    /// The timing as `AnimTurn` takes it.
+    var curve: AnimCurve { AnimCurve(bezier: bezier?.map { Double($0) }, spring: spring, duration: duration) }
 
     /// `disclose duration=D [always] [global]`.
     static func parseDisclose(_ words: [String]) -> Result<AnimSpec, Bad> {
@@ -618,14 +622,14 @@ final class AnimPlayer {
         guard n.name != nil, let s = specFor(n, .outro), s.row == nil, s.swap == nil, own || s.global else { return false }
         if !playsNow(s) { stop(n); return false }
         var p0 = 0.0
-        if let p = plays[ObjectIdentifier(n)], p.side == .intro, p.flip == nil { p0 = 1 - progress(p) }
+        if let p = plays[ObjectIdentifier(n)], p.side == .intro, p.flip == nil { p0 = AnimTurn.turn(p.spec.curve, progress(p), s.curve) }
         return start(n, s, .outro, p0: p0, block: block, flip: nil)
     }
 
     private func reviveNode(_ n: Node, _ block: UInt64, own: Bool) {
         guard let p = plays[ObjectIdentifier(n)], p.side == .outro, p.block == block else { return }
         guard let s = specFor(n, .intro), own || s.global, playsNow(s) else { stop(n); return }
-        start(n, s, .intro, p0: 1 - progress(p), block: noBlock, flip: nil)
+        start(n, s, .intro, p0: AnimTurn.turn(p.spec.curve, progress(p), s.curve), block: noBlock, flip: nil)
     }
 
     // MARK: Plays

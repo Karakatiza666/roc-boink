@@ -18,13 +18,32 @@ ok 16 expect-anim text "Card" "dy=5.96"
 ok 17 advance 1900
 ok 18 expect-leaving 0
 ok 19 expect-absent text "Card"
-ok 20 motion reduce
-ok 21 click role button "Toggle"
-ok 22 expect-visible text "Card"
-ok 23 expect-appkit springPlay 0 0
-ok 24 expect-anim text "Card" "dy=0"
-ok 25 click role button "Toggle"
-ok 26 expect-leaving 0
-ok 27 expect-absent text "Card"
-ok 28 expect-law
-passed 28 of 28
+ok 20 click role button "Toggle"
+ok 21 advance 200
+ok 22 expect-anim text "Card" "dy=6"
+ok 23 click role button "Toggle"
+ok 24 expect-leaving 1
+ok 25 expect-anim text "Card" "dy=6"
+ok 26 advance 100
+ok 27 expect-anim text "Card" "dy=14.03"
+ok 28 click role button "Toggle"
+ok 29 expect-leaving 0
+ok 30 expect-anim text "Card" "dy=14.03"
+ok 31 advance 100
+ok 32 expect-anim text "Card" "dy=5.99"
+ok 33 advance 2000
+ok 34 expect-anim text "Card" "dy=0"
+ok 35 click role button "Toggle"
+ok 36 advance 2000
+ok 37 expect-leaving 0
+ok 38 expect-absent text "Card"
+ok 39 motion reduce
+ok 40 click role button "Toggle"
+ok 41 expect-visible text "Card"
+ok 42 expect-appkit springPlay 0 0
+ok 43 expect-anim text "Card" "dy=0"
+ok 44 click role button "Toggle"
+ok 45 expect-leaving 0
+ok 46 expect-absent text "Card"
+ok 47 expect-law
+passed 47 of 47

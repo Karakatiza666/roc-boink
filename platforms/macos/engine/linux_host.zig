@@ -1495,10 +1495,10 @@ const Sink = struct {
                     if (!s.playsNow(sp) or !s.discloses(h, sp, false)) {
                         s.dropPlay(h);
                     } else {
-                        // Over a running intro: on from where it is (p0 = 1 - p), at once.
+                        // Over a running intro: on from the drawn value (`anim.turn`), at once.
                         var t0 = now;
                         if (s.playOf(h)) |pl| if (pl.side == .in and !pl.flip) {
-                            t0 = now - sp.delay_ms - (1 - s.progress(pl)) * sp.duration_ms;
+                            t0 = now - sp.delay_ms - anim.turn(pl.spec, s.progress(pl), sp) * sp.duration_ms;
                         };
                         s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .out, .t0 = t0, .block = block });
                         started.* = true;
@@ -1507,7 +1507,7 @@ const Sink = struct {
                 .revive => if (s.playOf(h)) |pl| if (pl.side == .out and pl.block == block) {
                     const si = s.specFor(h, .in);
                     if (si != null and (own or si.?.global) and s.playsNow(si.?) and s.discloses(h, si.?, true)) {
-                        const p0 = 1 - s.progress(pl);
+                        const p0 = anim.turn(pl.spec, s.progress(pl), si.?);
                         s.putPlay(.{ .node = h, .gen = n.gen, .spec = si.?, .side = .in, .t0 = now - si.?.delay_ms - p0 * si.?.duration_ms });
                     } else s.dropPlay(h);
                 },
