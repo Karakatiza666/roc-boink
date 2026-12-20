@@ -132,7 +132,8 @@ class Track:
         """The largest distance from the exact curve, as a part of the travel, with each play from its own first frame. The window of
         50 ms cannot see a play that starts again in place of going on; this limit can. Two faults of the stamps are known (the main
         thread is busy, the clock of SwiftUI is not): after a gap of more than 25 ms the stamp of the first frame is late, so it is not
-        judged; and at a gap, or at the start of the second play, the clock may move against the stamps by at most one frame.
+        judged; and at a gap, or at the start of the second play, the clock may move against the stamps by at most one frame. A play with
+        no overlap may have one such move at any frame: it has no rule of overlap that the move could hide.
         Gives the distance, the number of gaps, and those moves in ms."""
         size = [max(abs(p["delta"][i]) for p in self.plays) for i in range(len(self.base))]
         if not any(size):  # a play to the value that the layer has: nothing may move
@@ -148,6 +149,14 @@ class Track:
 
         best, moves = far(samples, lags), []
         cuts = sorted({b for _, b in gaps} | {p["t"] for p in self.plays[1:2]})
+        if best > EXACT and len(lags) == 1 and not cuts:
+            for i in range(1, len(samples)):
+                early = far(samples[:i], lags)
+                if early >= best:
+                    break
+                x, m = min((far(samples[i:], lags, m), m) for m in range(-17, 18, 2))
+                if max(early, x) < best:
+                    best, moves = max(early, x), [m]
         if best <= EXACT or not cuts:
             return best, len(gaps), moves
         edges = [-math.inf] + cuts + [math.inf]

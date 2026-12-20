@@ -69,8 +69,8 @@ run() {
 	boot "$1"
 	echo "== booted, $SECONDS s"
 	xcrun simctl install booted "$WORK/BoinkReplay.app"
-	# The first launch on a new simulator is slow: it is not measured.
-	play "$out" warm enter --motion full
+	# The first launch on a new simulator is slow and can hang: it is not measured, and it may fail.
+	play "$out" warm enter --motion full || true
 	rm -rf "$out/traces/warm"
 	play "$out" full "$(names)" --motion full
 	# Three plays of one batch, in new processes: an order that changes from run to run must not matter.
