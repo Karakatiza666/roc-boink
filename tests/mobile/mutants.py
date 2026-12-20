@@ -34,9 +34,9 @@ def ty(name, case, edits):
 
 # MobileAnim.roc (A1 to A7)
 t("A1 Fade default duration 300", A, "Fade := { duration : U64 ?? 400", "Fade := { duration : U64 ?? 300")
-t("A2 flip closed frame has mx only", A, "closed: { mx: 1, my: 1 } })", "closed: { mx: 1 } })")
+t("A2 flip delta is shift(1,0)", A, '[(0, "transform:shift(1,1)")]', '[(0, "transform:shift(1,0)")]')
 t("A3 frame_wire drops rotate", A, "concat(scaled).concat(rotate)", "concat(scaled)")
-t("A4 frame_wire swaps scale and shift", A, ".concat(shift).concat(scaled)", ".concat(scaled).concat(shift)")
+t("A4 frame_wire swaps translate and scale", A, "translate.concat(scaled).concat(rotate)", "scaled.concat(translate).concat(rotate)")
 t("A5 OutCubic y2 is 2", A, "OutCubic => bezier(0.33, 1, 0.68, 1)", "OutCubic => bezier(0.33, 1, 0.68, 2)")
 t("A6 always without AnimSpec.always", A, "{ spec: AnimSpec.always(a.spec) }", "{ spec: a.spec }")
 t("A7 intro uses data-boink-t", A, 'Static("data-boink-in", a.spec)', 'Static("data-boink-t", a.spec)')

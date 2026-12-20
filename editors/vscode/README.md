@@ -6,7 +6,7 @@ Language support for [Boink](https://github.com/Karakatiza666/roc-boink) `.boink
 
 - **Syntax highlighting** of HTML, Roc holes and scripts, blocks, directives and `<style>` CSS.
 - **Diagnostics** as you type, and a `roc check` of the app when you save.
-- **Completion** (triggered by `{ . < # : / @`), **hover** and **go to definition**, from the boink language server (`boink lsp`).
+- **Completion** (triggered by `{ . < # : / @`; in a start tag on a native target it offers the attributes of the element), **hover** and **go to definition**, from the boink language server (`boink lsp`).
 - **Outline, breadcrumbs and Go to Symbol in Editor** (`Ctrl+Shift+O`): the top-level definitions and types of each `<script lang="roc">` block, `{#snippet}`s, and `{#each}`/`{#if}`/... blocks with their nesting.
 - **Folding** of elements, `<script>`/`<style>`, comments and `{#block}`...`{:else}`...`{/block}`.
 - **A managed boink**: the extension downloads the boink CLI for your machine from the Boink GitHub releases, checks it and keeps it up to date.

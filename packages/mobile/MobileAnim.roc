@@ -44,16 +44,16 @@ MobileAnim :: { spec : Str }.{
 		}
 
 	## A state of the layer. Each field defaults to the own value, so `{}` is the own state.
-	Frame := { opacity : Dec ?? 1, dx : Dec ?? 0, dy : Dec ?? 0, mx : Dec ?? 0, my : Dec ?? 0, sx : Dec ?? 1, sy : Dec ?? 1, rotate : Dec ?? 0 }
+	## A frame has no shift: the move of `animate:` is made by `flip` only.
+	Frame := { opacity : Dec ?? 1, dx : Dec ?? 0, dy : Dec ?? 0, sx : Dec ?? 1, sy : Dec ?? 1, rotate : Dec ?? 0 }
 
 	## The declarations of a frame: only the parts that differ from the own state. The own state is "".
 	frame_wire : Frame -> Str
 	frame_wire = |f| {
 		translate = if (f.dx == 0 and f.dy == 0) [] else ["translate(${num(f.dx)},${num(f.dy)})"]
-		shift = if (f.mx == 0 and f.my == 0) [] else ["shift(${num(f.mx)},${num(f.my)})"]
 		scaled = if (f.sx == 1 and f.sy == 1) [] else ["scale(${num(f.sx)},${num(f.sy)})"]
 		rotate = if (f.rotate == 0) [] else ["rotate(${num(f.rotate)})"]
-		transform = translate.concat(shift).concat(scaled).concat(rotate)
+		transform = translate.concat(scaled).concat(rotate)
 		opacity = if (f.opacity == 1) [] else ["opacity:${num(f.opacity)}"]
 		Str.join_with(opacity.concat(if (transform.len() == 0) [] else ["transform:${Str.join_with(transform, " ")}"]), ";")
 	}
@@ -107,9 +107,10 @@ MobileAnim :: { spec : Str }.{
 	## The options of `flip`.
 	Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic }
 
-	## From the old place to the new one, by the FLIP delta (`mx: 1, my: 1`). For `MobileAnim.animate`.
+	## From the old place to the new one, by the FLIP delta (the wire word `shift(1,1)`). The only kind
+	## for `MobileAnim.animate`. An own kind of `animate:` calls it and sets the timing.
 	flip : Flip -> MobileAnim
-	flip = |o| between({ duration: o.duration, delay: o.delay, timing: Curve(o.easing), closed: { mx: 1, my: 1 } })
+	flip = |o| { spec: wire(o.duration, o.delay, Curve(o.easing), [(0, "transform:shift(1,1)")]) }
 
 	## A state of an element with a timing, for the attribute `pose`: the drawn opacity, offset,
 	## scale and rotation. A field that is not given is the own state. The host plays each change
@@ -197,7 +198,7 @@ MobileAnim :: { spec : Str }.{
 # A1: the defaults of fade.
 expect MobileAnim.fade({}).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}"
 
-# A2: options of fade and flip; the FLIP delta is shift(1,1).
+# A2: options of fade and flip; the FLIP delta is shift(1,1) (it has no field in a frame).
 expect MobileAnim.fade({ duration: 200 }).text() == "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
 expect MobileAnim.flip({ duration: 200, easing: Linear }).text() == "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}"
 expect MobileAnim.flip({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:shift(1,1)}"
@@ -205,8 +206,8 @@ expect MobileAnim.flip({}).text() == "keyframes duration=400 delay=0 easing=cubi
 # A3: the spin kind of the fade example.
 expect MobileAnim.keyframes({ duration: 200, easing: Linear, frames: [(0, { rotate: 90 }), (1, {})] }).text() == "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:rotate(90)}100%25{}"
 
-# A4: between with all frame fields; transform order is translate, shift, scale, rotate.
-expect MobileAnim.between({ closed: { rotate: 90, sy: 2, sx: 0.5, my: 2, mx: -1, dy: 3, dx: 4, opacity: 0.25 } }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0.25;transform:translate(4,3)%20shift(-1,2)%20scale(0.5,2)%20rotate(90)}"
+# A4: between with all frame fields; transform order is translate, scale, rotate.
+expect MobileAnim.between({ closed: { rotate: 90, sy: 2, sx: 0.5, dy: 3, dx: 4, opacity: 0.25 } }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0.25;transform:translate(4,3)%20scale(0.5,2)%20rotate(90)}"
 
 # A5: every easing word.
 expect {

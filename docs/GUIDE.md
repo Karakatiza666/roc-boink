@@ -1,6 +1,6 @@
 # The Boink guide
 
-The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, edit statements for lists, lazy lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
+The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, animation, edit statements for lists, lazy lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
 
 ## Contents
 
@@ -13,6 +13,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Forms](#forms)
 - [Routing](#routing)
 - [Events](#events)
+- [Animation](#animation)
 - [Writing lists: edit statements](#writing-lists-edit-statements)
 - [Lazy lists](#lazy-lists)
 - [Promises: `{#await}`](#promises-await)
@@ -26,7 +27,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 
 ## Editors
 
-`boink lsp` is the language server of `.boink` files: diagnostics as you type, a `roc check` on save mapped to the `.boink` lines, completion, hover and go to definition ([docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.2). Each release has editor plugins of its own version:
+`boink lsp` is the language server of `.boink` files: diagnostics as you type, a `roc check` on save mapped to the `.boink` lines, completion, hover and go to definition ([docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 12.2). On a target with native elements (macOS, DVUI, Android, iOS), completion in a start tag offers the attributes of that element (`<column ` offers `spacing`, `padding` and `pose`), then the attributes of every element. Each release has editor plugins of its own version:
 
 - **VS Code**: `boink-vscode-VERSION.vsix` from the release (`code --install-extension boink-vscode-0.0.5.vsix`). Highlighting of HTML, Roc holes and scripts, blocks, directives and CSS; the language server; outline and folding. It runs `boink.path` when set, else the boink of its own release, downloaded once from the release and checked against its SHA-256 (`boink.version`: `"latest"` or a tag picks another), else `boink` on `PATH`. Source and settings: [editors/vscode](../editors/vscode/README.md).
 - **Zed**: `editors/zed` (`zed: install dev extension`), with the tree-sitter grammar `editors/tree-sitter-boink`. It runs `lsp.boink.binary` when set, else `boink` on `PATH`, else the boink of its own release, downloaded once.
@@ -656,6 +657,272 @@ On a value element, the compile error VALUE EVENT names the handler to use in pl
 | Multi-touch gestures | `Input.Pointers` | yes | yes | yes | yes |
 
 Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input.Pointers` for rotation), phases of a wheel gesture (momentum has no web API), `pointerType` strings other than mouse, pen and touch, and drag and drop. A list of recipes: [docs/RECIPES.md](RECIPES.md).
+
+## Animation
+
+An animation runs in the host. The app only marks an element, and Boink makes no Roc call for each frame. The examples below are `.boink` files for an Android app. They compile, and `examples/android/motion_tpl` shows each word in one app. The last table says which word works on which target.
+
+| Word | What it does |
+|---|---|
+| `in:kind` | plays when the element comes |
+| `out:kind` | plays when the element goes |
+| `transition:kind` | both, and the play can turn back |
+| `animate:flip` | plays when an item of a keyed `{#each}` moves |
+| `pose={...}` | gives the drawn state of an element; the host plays each change (mobile) |
+| `\|always`, `\|global` | after a word: also play under reduced motion; also play when a parent block comes or goes |
+
+A play only draws. It never changes the size of an element.
+
+### Enter and exit
+
+```html
+{#if note}
+	<text in:rise out:scale={{ start: 0.5, duration: 300 }}>Saved</text>
+{/if}
+```
+
+| Case | What happens |
+|---|---|
+| The block comes | The `in:` play runs on the elements that have it |
+| The block goes | The element stays on screen while the `out:` play runs, then Boink removes it |
+| `transition:` | The same kind is the enter and the exit. A second change turns the play back from where it is drawn |
+| Plain word | Plays only when the element's own block comes or goes. `\|global` adds the blocks of its parents |
+
+### Kinds
+
+The options of a kind are a record. Each option has a default, so `in:fade` and `in:fade={{ duration: 200 }}` both work. A length is in logical units (dp on Android). A time is in milliseconds.
+
+| Kind | Options (default) |
+|---|---|
+| `fade` | `duration` (400), `delay` (0), `easing` (`Linear`) |
+| `fly` | `x`, `y` (0), `opacity` (0), `duration` (400), `delay` (0), `timing` (`Curve(OutCubic)`) |
+| `scale` | `start` (0), `opacity` (0), `duration` (400), `delay` (0), `timing` (`Curve(OutCubic)`) |
+| `custom` | `frame` (required: `|t, u| frame`, with `u = 1 - t`), `duration` (400), `delay` (0), `easing` (`Linear`) |
+| `per_os` | `android` and `ios`, each a `MobileAnim` (required) |
+
+An easing is `Linear`, `EaseIn`, `EaseOut`, `EaseInOut`, `OutCubic`, `InOutCubic`, `OutBack` or `Bezier({ x1, y1, x2, y2 })` (`x1` and `x2` from 0 to 1). A frame has `opacity` (1), `dx`, `dy` (0), `sx`, `sy` (1) and `rotate` (0, degrees). A field that you leave out is the own state of the element.
+
+`slide` is an error on the mobile targets: it changes the layout, and the mobile hosts do not animate a size. Use `fly` or `scale`.
+
+Your own kind is a Roc function in the `<script>` that gives a `MobileAnim`. It runs once, when the view is built.
+
+```html
+<script lang="roc">
+# 26 samples of a function of the progress t (0 to 1) and u = 1 - t.
+wobble : {} -> MobileAnim
+wobble = |{}| MobileAnim.custom({ duration: 500, frame: |_t, u| { dx: u * u * 40, rotate: u * 30, opacity: 1 - u } })
+</script>
+
+<text in:wobble|always out:fade={{ duration: 200 }}>New</text>
+```
+
+For two frames, `MobileAnim.between({ closed, open })` is shorter: `closed` is the state before the enter, `open` is the state when shown. `MobileAnim.keyframes({ frames })` takes any list of `(t, frame)`.
+
+### Springs
+
+`fly`, `scale`, `between` and `pose` take `timing: Spring({ mass, stiffness, damping })` in place of a curve. The defaults are 1, 100 and 10: the element overshoots once and settles in about 1.5 s.
+
+```html
+<script lang="roc">
+# A spring has no duration: it ends when it has settled.
+bounce : {} -> MobileAnim
+bounce = |{}| MobileAnim.between({ timing: Spring({ stiffness: 300, damping: 20 }), closed: { sx: 0.8, sy: 0.8, opacity: 0 } })
+</script>
+
+<text transition:bounce>Popped</text>
+```
+
+| Rule | Value |
+|---|---|
+| `duration` | not used with a spring |
+| Longest play | a spring is cut at 10 s |
+| `mass`, `stiffness` | at least 1e-9 |
+| `damping` | 0 or more |
+| `fade`, `custom`, `animate:flip` | a curve only |
+
+### Stagger
+
+`.stagger(ms)` delays each mark by `ms` more than the mark before it. Marks count when they have the same spec in the same change. The delay grows for at most 20 steps. `.stagger(0)` takes it away.
+
+```html
+<script lang="roc">
+step_in : {} -> MobileAnim
+step_in = |{}| MobileAnim.fly({ y: 20 }).stagger(60)
+</script>
+
+<column>
+	<text transition:step_in>One</text>
+	<text transition:step_in>Two</text>
+	<text transition:step_in>Three</text>
+</column>
+```
+
+The enters and the exits of one `transition:` count apart. An element in an inner block plays with its parent only when it has `|global`.
+
+### The state of an element: `pose`
+
+`pose` is on every element. It is the state that the element is drawn in. When a field changes, the host plays from the drawn value to the new one.
+
+```html
+<script lang="roc">
+sheet_at : Bool -> MobileAnim.Pose
+sheet_at = |open| if open { timing: Spring({}) } else { dy: 120, opacity: 0.4, timing: Spring({}) }
+</script>
+
+<text pose={sheet_at(sheet)}>Sheet</text>
+<text pose={{ dy: 8, rotate: 5, duration: 400, timing: Curve(EaseInOut) }}>Card</text>
+```
+
+| Field | Default |
+|---|---|
+| `opacity` | 1 |
+| `dx`, `dy` | 0 |
+| `sx`, `sy` | 1 |
+| `rotate` | 0 |
+| `duration`, `delay` | 300, 0 |
+| `timing` | `Curve(OutCubic)` |
+
+| Rule | Reason |
+|---|---|
+| The first value applies at once, with no play | The element has the state from its start |
+| A field plays only when its number changes | A new text with the same numbers starts nothing |
+| The timing of a change is the timing of the new `pose` | Each change has its own timing |
+| A tap goes to the place where the element is drawn | A moved element takes touch where you see it |
+| A `pose` that is taken away (the empty text) puts the element in its own state at once | Write the own state with a timing if it must play |
+| It cannot be a literal text: `pose="..."` is the error TYPED ATTRIBUTE | Give a record or a function that gives a `MobileAnim.Pose` |
+
+### One animation for one OS: `per_os`
+
+`MobileAnim.per_os({ android, ios })` holds one spec for each OS. The host plays the part of its OS. A part is a kind of `MobileAnim`, not another `per_os`. `.stagger(ms)`, `.always()` and `.global()` go on the result.
+
+```html
+<script lang="roc">
+# Android: a short rise. iOS: a push from the right, with a spring.
+rise : {} -> MobileAnim
+rise = |{}| MobileAnim.per_os({
+	android: MobileAnim.fly({ y: 24, duration: 200 }),
+	ios: MobileAnim.fly({ x: 390, opacity: 1, timing: Spring({ stiffness: 300, damping: 30 }) }),
+})
+</script>
+
+<text in:rise>Saved</text>
+```
+
+Boink has no released iOS app host. The words are the same for iOS, so a view that uses `per_os` is already shared.
+
+### Reduced motion: `always`
+
+When the user asks for reduced motion, no play runs. An enter shows its end state at once, an exit ends at once, and a `pose` jumps. On Android, an animator duration scale of 0 is the request. Another scale multiplies the times of every play.
+
+A play that has `|always` runs anyway. Use it only for a play that carries meaning, such as a loader.
+
+```html
+<text in:wobble|always>New</text>
+```
+
+### When a play is interrupted
+
+A play never stops another play. The drawn value is the sum of the plays that run, so a change in the middle of a play goes on from where the element is drawn.
+
+| Case | What happens |
+|---|---|
+| An exit starts while an enter runs | The enter goes on during the delay of the exit |
+| A block comes back while its exit runs | The exit turns back to the open state with the timing of `out:`, with no delay and no stagger |
+| A second `pose` | Each changed field plays from the drawn value |
+| An item moves again while it moves | The new move adds to the old one |
+
+### A leaving view
+
+While an `out:` or `transition:` play runs, the element is still on screen, but it is out of the app.
+
+| For the whole subtree | Result |
+|---|---|
+| Taps and other touch | none; the element does not change its look (a button does not turn grey) |
+| Focus | a focused field loses focus and the keyboard closes |
+| Screen readers | the subtree is hidden |
+| Place | the element keeps its place until it is removed, with two exceptions on Android (the next table) |
+| Time | an exit is cut 10 s after it starts |
+
+| On Android | Where it leaves |
+|---|---|
+| An item with `animate:flip` | It gives its room up at once. It plays its exit at its old place while the others close the gap |
+| A branch of `{:else}`, `{#match}` or `{#key}` that another one replaces | At its old place, under the new branch. Both are visible during the exit, so let the old one fade |
+| An `{#if}` that only closes, and a row of a `<list>` | It keeps its place until it is removed |
+
+### Moves in a list: `animate:flip`
+
+`animate:flip` goes on the root element of an item of a keyed `{#each}`. When the places of the items change, each item whose place changed slides from its old place to its new place. It works in a `<column>`, a `<row>` and a `<form>`.
+
+```html
+<column>
+	{#each items as it (it)}
+		<text animate:flip={{ duration: 200, easing: Linear }}>{it}</text>
+	{/each}
+</column>
+
+<row>
+	{#each items as it (it)}
+		<text animate:flip|always={{ duration: 250 }}>{it}</text>
+	{/each}
+</row>
+```
+
+| Rule | Result |
+|---|---|
+| Options | `duration` (400), `delay` (0) and `easing` (`OutCubic`). A move takes a curve, not a spring |
+| Starts | only when the place changed |
+| Other kinds | `flip` is the only kind of `animate:`. Your own kind calls `MobileAnim.flip` and sets the timing |
+| `<list>` | not on the root of a row of a `<list>`: this is an error. Put the word on an item of a `<column>` or a `<row>`, or take it off |
+| Reduced motion | the items jump, unless the word has `\|always` |
+
+```html
+<script lang="roc">
+glide : {} -> MobileAnim
+glide = |{}| MobileAnim.flip({ duration: 300, easing: EaseInOut })
+</script>
+
+<form>
+	{#each rows as r (r.id)}
+		<text animate:glide>{r.title}</text>
+	{/each}
+</form>
+```
+
+### Limits and wrong input
+
+| Limit | Value |
+|---|---|
+| Plays that one batch of changes starts | 256. A play over the limit goes to its end state at once |
+| Text of one spec | 64 KiB |
+| Frames in a spec | 64 |
+| Duration, delay, stagger | 600 000 ms each |
+| `x1`, `x2` of a `Bezier` | 0 to 1 |
+
+A spec that does not parse does not play. The host writes one line to its log for it, and the app goes on. A leaving element is still removed. `repeat` and `alternate` do not play on `in:`, `out:`, `animate:` or `pose`.
+
+The frame of your own kind has no shift. The move of `animate:flip` is made by `MobileAnim.flip` only, so `closed: { mx: 1 }` is a type error.
+
+### Which word works on which target
+
+| Word | Web | Blitz | DVUI | macOS | Android | iOS |
+|---|---|---|---|---|---|---|
+| `in:`, `out:`, `transition:` | yes | yes | yes | yes | yes | yes |
+| `animate:flip` | yes | yes | yes | in a `<vstack>` or `<hstack>` | in a `<column>`, `<row>` or `<form>` | yes |
+| `\|always`, `\|global` | yes | yes | yes | yes | yes | yes |
+| Reduced motion (the OS setting) | yes | yes | yes | yes | yes | yes |
+| `fade`, `fly`, `custom` | yes | yes | yes | yes | yes | yes |
+| `scale` | yes | yes | no | yes | yes | yes |
+| `slide` | yes | yes | yes | yes | error | error |
+| `blur`, `css` | yes | yes | no | no | no | no |
+| `Spring` | no | no | no | yes | yes | yes |
+| `stagger` | no | no | no | no | yes | yes |
+| `per_os` | no | no | no | no | yes | yes |
+| `pose` | error | error | error | error | yes | yes |
+| Own kind (`between`, `keyframes`, `custom`) | yes | yes | yes | yes | yes | yes |
+
+Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
+
+The word `error` is a compile error that names a word to use instead. The web and Blitz kinds are in `html.Anim`, the DVUI kinds in `dvui.Tween`, the macOS kinds in `MacAnim` and the mobile kinds in `MobileAnim`. A value of one engine in a view of another target is a type error. macOS has more kinds for its table rows and stacks (`row_fade`, `row_slide`, `row_gap`, `swap`, `disclose`).
 
 ## Writing lists: edit statements
 
