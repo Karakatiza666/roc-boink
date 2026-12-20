@@ -45,6 +45,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ABI = {"emulator": "x86_64", "phone": "arm64-v8a"}
 # The items of tests/android/anim.py. The cases and the limits are its own.
 ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "late", "reduced", "scale", "rotation", "background", "idle", "inert", "cost"]
+# The items of anim.py for moves and for exits out of the flow (AN8).
+MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels"]
 # The items of tests/android/nav.py.
 NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill"]
 # item: the APK it runs on, in run order.
@@ -57,7 +59,7 @@ ITEMS = [
     ("lazy-range", "lazy"), ("lazy-scroll", "lazy"), ("lazy-pin", "lazy"),
     ("fatal", "crash"),
     # AN6, AN7: the Android player against the oracle (tests/android/anim.py, on anim.apk).
-    *[("anim-" + i, "anim") for i in ANIM_ITEMS],
+    *[("anim-" + i, "anim") for i in ANIM_ITEMS + MOVE_ITEMS],
     # NV3: the system Back of a routed app (tests/android/nav.py, on routes.apk).
     *[("nav-" + i, "routes") for i in NAV_ITEMS],
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
@@ -71,6 +73,7 @@ GROUPS = {
     "motion": ["motion"],
     "anim-play": ["anim-" + i for i in ANIM_ITEMS[:8]],
     "anim-system": ["anim-" + i for i in ANIM_ITEMS[8:]],
+    "anim-moves": ["anim-" + i for i in MOVE_ITEMS],
     "nav": ["nav-" + i for i in NAV_ITEMS],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
@@ -1455,7 +1458,7 @@ class Run:
         return 1 if fails else 0
 
 
-for _name in ANIM_ITEMS:
+for _name in ANIM_ITEMS + MOVE_ITEMS:
     setattr(Run, "t_anim_" + _name, (lambda n: lambda self: self.anim_item(n))(_name))
 for _name in NAV_ITEMS:
     setattr(Run, "t_nav_" + _name, (lambda n: lambda self: self.nav_item(n))(_name))

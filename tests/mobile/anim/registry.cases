@@ -1,4 +1,4 @@
-# tests/mobile/anim/registry.cases (version 2: adds `container`, the reserved word `screen`, the `wait` line and the cases for several LEAVE records)
+# tests/mobile/anim/registry.cases (version 3: adds the mark `animate` and the commands `flip`, `moves` and `claim`)
 #
 # Scripted cases for the plan rules (docs/MOBILE_ANIMATION_DESIGN.md 6.1) and the registry rows (6.2).
 # The Kotlin host (AnimCasesTest) and the Swift host read this one file, run each case on a fake
@@ -16,12 +16,12 @@
 #   case NAME                Starts a case: a new registry, a new tree, the clock 0, the turn count 0,
 #                            the play ids from 1, reduced motion off, background off. The case ends at
 #                            the next `case` or at the end of the file.
-#   node ID block=B [parent=P] [in=ALIAS] [out=ALIAS] [t=ALIAS]
+#   node ID block=B [parent=P] [in=ALIAS] [out=ALIAS] [t=ALIAS] [animate=ALIAS]
 #                            Makes the node with the handle ID (decimal) in the block B (decimal), the last
-#                            child of the node P (default 0, the root). `in`, `out` and `t` are the marks:
-#                            data-boink-in, data-boink-out and data-boink-t. A node that is made again after
+#                            child of the node P (default 0, the root). `in`, `out`, `t` and `animate` are the marks:
+#                            data-boink-in, -out, -t and -animate. A node that is made again after
 #                            `gone` is a new node (a new generation) with the same handle.
-#   nodes FIRST COUNT block=B [parent=P] [in=ALIAS] [out=ALIAS] [t=ALIAS]
+#   nodes FIRST COUNT block=B [parent=P] [in=ALIAS] [out=ALIAS] [t=ALIAS] [animate=ALIAS]
 #                            COUNT nodes with the handles FIRST, FIRST + 1, ... as `node` makes them.
 #   batch                    Starts a batch (one applied batch, with the turn number T = the turn count).
 #   intro BLOCK FIRST LAST   A record INTRO: the siblings from the node FIRST to the node LAST (in the
@@ -30,8 +30,12 @@
 #   leave BLOCK FIRST LAST   A record LEAVE of the block BLOCK, the same range.
 #   revive BLOCK FIRST LAST  A record REVIVE of the block BLOCK, the same range.
 #   pose NODE ALIAS          The attribute pose of NODE gets the text of ALIAS. ALIAS `-` is the empty text.
+#   flip ANCHOR              A record FLIP with the anchor node ANCHOR: the siblings before it may have new places.
 #   gone NODE                A record REMOVE: NODE and every node under it are removed, the children first.
 #   commit                   Ends the batch. The turn count goes up by 1.
+#   moves [NODE...]          Checks that the FLIP records of the last batch gave the player these items, in this order, and
+#                            no other one. The player starts a move for each of them whose place changed.
+#   claim N K                The player asks N times for a move: K times it may start one (the plays of the batch).
 #   end ID                   The player reports that the play ID ended. The id of a wait item that is not a
 #                            play (`wait` line) is the same: the container reports it as ended from outside.
 #   endall                   The player reports the end of each play that runs, in the order of the ids.
@@ -94,6 +98,8 @@ spec GIN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} glo
 spec GOUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} global
 spec AIN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} always
 spec AOUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} always
+spec MOVE keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}
+spec AMOVE keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)} always
 spec BAD keyframes frames=0%25
 spec REP keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}
 spec SHIFT keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0;transform:shift(1,2)}
@@ -479,6 +485,88 @@ pose 1 P2
 commit
 > {"turn":0,"node":1,"layer":"pose","snap":"pose"}
 > {"turn":2,"node":1,"layer":"pose","snap":"pose"}
+
+case plan-flip-marked-siblings-before-the-anchor
+# The marked siblings before the anchor move, in order, whatever their block: not a node without the mark, not a
+# node under an item, not a node after the anchor. Moves are not in the play log.
+node 1 block=1
+node 2 block=2 parent=1 animate=MOVE
+node 3 block=3 parent=1
+node 4 block=4 parent=1 animate=AMOVE
+node 5 block=4 parent=4 animate=MOVE
+node 6 block=1 parent=1
+node 7 block=7 parent=1 animate=MOVE
+batch
+flip 6
+commit
+moves 2 4
+
+case plan-flip-reads-the-tree-after-the-batch
+# The items are those of the applied batch: a removed one is not there.
+node 1 block=1 animate=MOVE
+node 2 block=2 animate=MOVE
+node 3 block=3
+batch
+flip 3
+gone 1
+commit
+moves 2
+
+case plan-flip-reduced
+# Under reduced motion only an item with `always` moves.
+reduced on
+node 1 block=1 animate=MOVE
+node 2 block=2 animate=AMOVE
+node 3 block=3
+batch
+flip 3
+commit
+moves 2
+
+case plan-flip-background-moves-nothing
+background on
+node 1 block=1 animate=AMOVE
+node 2 block=2
+batch
+flip 2
+commit
+moves
+
+case plan-flip-shift-is-the-move
+# A shift in `animate:` is the move itself: no reason line.
+node 1 block=1 animate=SHIFT
+node 2 block=2
+batch
+flip 2
+commit
+moves 1
+
+case plan-flip-bad-spec
+# An item whose spec does not play takes its new place at once, with one reason line.
+node 1 block=1 animate=BAD
+node 2 block=2
+batch
+flip 2
+commit
+moves
+! anim: a frame without {: keyframes frames=0%25
+
+case plan-flip-counts-a-move-that-starts
+# A move takes one of the 256 plays of the batch when the place of its item changed, not before.
+nodes 1 250 block=1 in=IN
+node 300 block=2 animate=MOVE
+node 301 block=3
+batch
+intro 1 1 250
+flip 301
+commit
+moves 300
+claim 10 6
+count 250 "layer":"enter"
+batch
+flip 301
+commit
+claim 10 10
 
 # ---------------------------------------------------------------- registry (6.2)
 

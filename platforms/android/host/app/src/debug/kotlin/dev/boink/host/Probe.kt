@@ -13,8 +13,12 @@
 //   are in thousandths; ms is from the first step. ID is the attribute `id`, or the node handle. The ms of a draw is that
 //   of the last frame, because the numbers are those of that time (docs/MOBILE_ANIMATION_DESIGN.md 10.1); before the
 //   first frame of the player it is an old time.
+//   [ms, "paint", [[ID, x, y, dx, dy, w, h], ...]] after each drawing of the window, with the ms of a draw: each node with
+//   an `id` that is laid out in a column or a row, its place in it (px), the offset of its moves that the layer drew
+//   (px / 1000), and its size (px).
 package dev.boink.host
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -22,6 +26,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.round
 import java.io.File
 
 object Probe {
@@ -33,6 +39,7 @@ object Probe {
     fun watch(ctx: Context, host: Host) {
         if (!on(ctx)) return
         note(SystemClock.uptimeMillis(), "create")
+        (ctx as Activity).window.decorView.viewTreeObserver.addOnDrawListener { main.postAtFrontOfQueue { painted(host) } }
         host.onTurn = { t, r ->
             Log.i(TAG, "turn $t $r leaving=${host.mirror.leaving.size}")
             note(SystemClock.uptimeMillis(), "turn", t.toLong(), host.mirror.leaving.size.toLong())
@@ -65,6 +72,29 @@ object Probe {
     fun drawn(n: Node, v: FloatArray) {
         if (trace == null) return
         noteUs(frameUs, "draw", n.attr("id") ?: n.id.toString(), *Array(6) { Math.round(v[it] * 1000.0) })
+    }
+
+    private val offsets = HashMap<NodeKey, Pair<Float, Float>>()
+
+    /** The offset that the layer of the item [n] got for its moves. */
+    fun moved(n: Node, dx: Float, dy: Float) {
+        offsets[n.key] = dx to dy
+    }
+
+    private fun painted(host: Host) {
+        val t = trace ?: return
+        val items = ArrayList<Any?>()
+        fun walk(n: Node) {
+            val here = n.attr("id")?.let { (host.player as ComposePlayer).spot(n.key).here() }
+            val at = here?.let { it.parentLayoutCoordinates?.localPositionOf(it, Offset.Zero)?.round() }
+            if (at != null) {
+                val (dx, dy) = offsets[n.key] ?: (0f to 0f)
+                items.add(listOf(n.attr("id"), at.x.toLong(), at.y.toLong(), Math.round(dx * 1000.0), Math.round(dy * 1000.0), here.size.width.toLong(), here.size.height.toLong()))
+            }
+            n.kids.forEach(::walk)
+        }
+        walk(host.mirror.root)
+        t.add(listOf(frameUs - began * 1000, "paint", items))
     }
 
     private fun button(n: Node, text: String): Node? {

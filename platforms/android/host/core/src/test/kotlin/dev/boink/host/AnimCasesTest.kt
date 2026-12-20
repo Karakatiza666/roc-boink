@@ -10,6 +10,23 @@ import org.junit.Test
 /** A player that only keeps the ids of the plays that run: the case says when a play ends. */
 class FakePlayer : Player {
     override var onEnd: (Long) -> Unit = {}
+    val moves = ArrayList<Int>()
+    var claim: () -> Boolean = { false }
+    override fun flip(items: List<Move>, claim: () -> Boolean) {
+        items.mapTo(moves) { it.node.id }
+        this.claim = claim
+    }
+
+    /** The handles of the nodes that are out of the flow. */
+    val out = LinkedHashSet<Int>()
+    override fun takeOut(node: NodeKey) {
+        out.add(node.id)
+    }
+
+    override fun putBack(node: NodeKey) {
+        out.remove(node.id)
+    }
+
     val running = LinkedHashSet<Long>()
     override fun start(play: Play) {
         running.add(play.id)
@@ -55,6 +72,7 @@ private class CaseRun(val name: String, val specs: Map<String, String>) {
     val queue = ArrayDeque<Pair<Long, Long>>()
     var turns = 0
     var now = 0L
+    private val flips = ArrayList<CaseNode>()
     val anim = Anim(player, NativeParser, { now }, { turns }, { b, t -> queue.addLast(b to t) }, { reasons.add(it) }, { plays.add(it) })
     val expectPlays = ArrayList<String>()
     val expectReasons = ArrayList<String>()
@@ -77,6 +95,7 @@ private class CaseRun(val name: String, val specs: Map<String, String>) {
                 "in" -> marks[Anim.IN] = specs.getValue(v)
                 "out" -> marks[Anim.OUT] = specs.getValue(v)
                 "t" -> marks[Anim.T] = specs.getValue(v)
+                "animate" -> marks[Anim.ANIMATE] = specs.getValue(v)
                 else -> throw IllegalArgumentException("node: $w")
             }
         }
@@ -106,13 +125,22 @@ private class CaseRun(val name: String, val specs: Map<String, String>) {
                 "spec", "case" -> {}
                 "node" -> node(w[1].toInt(), w.drop(2))
                 "nodes" -> for (i in 0 until w[2].toInt()) node(w[1].toInt() + i, w.drop(3))
-                "batch" -> anim.begin(turns)
+                "batch" -> {
+                    player.moves.clear()
+                    flips.clear()
+                    anim.begin(turns)
+                }
                 "intro" -> anim.intro(w[1].toLong(), range(w[2].toInt(), w[3].toInt()))
                 "leave" -> anim.leave(w[1].toLong(), range(w[2].toInt(), w[3].toInt()))
                 "revive" -> anim.revive(w[1].toLong())
                 "pose" -> anim.pose(nodes.getValue(w[1].toInt()), if (w[2] == "-") "" else specs.getValue(w[2]))
+                // As Anim.apply: the items are those of the tree after the batch.
+                "flip" -> flips.add(nodes.getValue(w[1].toInt()))
+                "moves" -> if (player.moves != w.drop(1).map { it.toInt() }) fail(l, "the player got ${player.moves}")
+                "claim" -> (1..w[1].toInt()).count { player.claim() }.let { if (it != w[2].toInt()) fail(l, "$it moves") }
                 "gone" -> gone(nodes.getValue(w[1].toInt()))
                 "commit" -> {
+                    for (a in flips) anim.flip((a.parent ?: root).list.takeWhile { it !== a })
                     anim.end()
                     turns += 1
                 }

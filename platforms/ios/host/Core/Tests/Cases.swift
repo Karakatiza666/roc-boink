@@ -100,7 +100,7 @@ func runCases(_ path: String) -> [CaseResult] {
                 switch kv[0] {
                 case "block": block = UInt64(kv[1])!
                 case "parent": parent = Int(kv[1])!
-                case "in", "out", "t": a.append(("data-boink-\(kv[0])", aliases[kv[1]] ?? ""))
+                case "in", "out", "t", "animate": a.append(("data-boink-\(kv[0])", aliases[kv[1]] ?? ""))
                 default: r.fail("\(at): unknown field \(kv[0])")
                 }
             }
@@ -113,13 +113,20 @@ func runCases(_ path: String) -> [CaseResult] {
         case "nodes":
             let a = attrs(w[3...])
             for k in 0..<Int(w[2])! { r.mirror.makeForTest(Int(w[1])! + k, block: a.block, parent: a.parent, attrs: a.attrs) }
-        case "batch": r.events = []
+        case "batch": r.events = []; r.runner.flips = []
         case "intro": r.events.append(.intro(block: UInt64(w[1])!, range: r.mirror.siblingRange(Int(w[2])!, Int(w[3])!)))
         case "leave": r.events.append(.leave(block: UInt64(w[1])!, range: r.mirror.siblingRange(Int(w[2])!, Int(w[3])!)))
         case "revive": r.events.append(.revive(block: UInt64(w[1])!, range: r.mirror.siblingRange(Int(w[2])!, Int(w[3])!)))
         case "pose":
             let key = r.mirror.node(Int(w[1])!)!.key
             r.events.append(.pose(key, new: w[2] == "-" ? "" : aliases[w[2]] ?? ""))
+        case "flip": r.events.append(.flip(r.mirror.node(Int(w[1])!)!.key))
+        case "moves":
+            let got = r.runner.flips.joined().filter { !$0.jump }.map(\.node.id)
+            if got != w.dropFirst().map({ Int($0)! }) { r.fail("\(at): the player got \(got)") }
+        case "claim":
+            let got = (0..<Int(w[1])!).filter { _ in r.animator.plan.claimMove() }.count
+            if got != Int(w[2])! { r.fail("\(at): \(got) moves, want \(w[2])") }
         case "gone": r.events += r.mirror.removeForTest(Int(w[1])!)
         case "commit": r.animator.applied(r.events, turn: r.animator.turn)
         case "end": r.animator.ended(Int(w[1])!)

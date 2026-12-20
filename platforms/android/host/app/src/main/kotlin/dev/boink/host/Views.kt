@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.KeyEvent
@@ -68,6 +70,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 
@@ -90,10 +95,13 @@ fun BoinkRoot(host: Host) {
 fun NodeView(host: Host, n: Node, place: Modifier = Modifier) {
     when (n.kind) {
         Wire.ELEMENT -> Element(host, n, place)
-        Wire.TEXT_NODE, Wire.HOLE_TEXT -> Text(n.name)
+        Wire.TEXT_NODE, Wire.HOLE_TEXT -> Text(n.name, place)
         else -> {} // anchors and subscriptions have no view
     }
 }
+
+/** The node has a view; an anchor has none. */
+private val Node.seen get() = kind == Wire.ELEMENT || kind == Wire.TEXT_NODE || kind == Wire.HOLE_TEXT
 
 private fun fills(n: Node, axis: String) = n.kind == Wire.ELEMENT && Props.length(n.prop(axis)) == Props.Fill
 
@@ -108,11 +116,40 @@ private fun heightHasLimit(n: Node): Boolean {
     return p == null
 }
 
+private fun spotOf(host: Host, n: Node): Spot? = (host.player as? ComposePlayer)?.spot(n.key)
+
+/** A child of a column or a row: its place goes to the player, for a FLIP and for an exit out of the flow. */
+private fun Modifier.spot(host: Host, n: Node): Modifier = spotOf(host, n)?.let { s -> onPlaced(s::placed) } ?: this
+
+/** A child that left the flow: no room in the parent, and the place and the size that it had. Its content is the same node of the same parent, so it keeps its state. */
+private fun Modifier.pinned(pin: IntRect): Modifier = layout { m, _ ->
+    val p = m.measure(Constraints.fixed(pin.width, pin.height))
+    layout(0, 0) { coordinates?.let { p.place(pin.topLeft - placeOf(it)) } }
+}
+
+/**
+ * The children of a column or a row. [fill] gives the modifier of a child that shares the room, [gap] the space between two
+ * children while one of them is out of the flow: the arrangement of Compose would give the space to that one too.
+ */
+@Composable
+private fun Kids(host: Host, n: Node, gap: Dp, spacer: (Dp) -> Modifier, fill: (Node) -> Modifier) {
+    val room = if (gap > 0.dp) n.kids.filter { it.seen && spotOf(host, it)?.pin == null }.toSet() else emptySet()
+    val first = room.firstOrNull()
+    ForEachChild(n) { k ->
+        if (!k.seen) return@ForEachChild
+        val pin = spotOf(host, k)?.pin
+        if (k in room && k !== first) Spacer(spacer(gap))
+        NodeView(host, k, (if (pin != null) Modifier.pinned(pin) else fill(k)).spot(host, k))
+    }
+}
+
+/** A child of [n] left the flow. */
+private fun loose(host: Host, n: Node) = n.kids.any { it.seen && spotOf(host, it)?.pin != null }
+
 /** The children of a column: those with `height={Fill}` share the room that the others leave. */
 @Composable
-private fun ColumnScope.ColumnKids(host: Host, n: Node) {
-    ForEachChild(n) { NodeView(host, it, if (fills(it, "height") && heightHasLimit(n)) Modifier.weight(1f) else Modifier) }
-}
+private fun ColumnScope.ColumnKids(host: Host, n: Node, gap: Dp = 0.dp) =
+    Kids(host, n, gap, { Modifier.height(it) }) { if (fills(it, "height") && heightHasLimit(n)) Modifier.weight(1f) else Modifier }
 
 /** No touch and no accessibility for the whole subtree of a leaving node (6.4). Its look does not change. */
 private fun Modifier.leaving(): Modifier = clearAndSetSemantics {}.pointerInput(Unit) {
@@ -140,9 +177,33 @@ private fun Modifier.played(host: Host, n: Node): Modifier {
     }
 }
 
-/** The input of a leaving node, size, accessibility name, then the layers of the player. */
+/**
+ * An item with `animate:` (FLIP): its place in the parent goes to the player, which gives the offset that is left of its
+ * moves. The outermost modifier: here the place is the one that the parent gave, with no layer of the item in it.
+ */
+private fun Modifier.moved(host: Host, n: Node): Modifier {
+    val player = host.player as? ComposePlayer ?: return this
+    if (!n.moves) return this
+    val layers = player.layers(n.key)
+    return layout { m, limits ->
+        val p = m.measure(limits)
+        layout(p.width, p.height) {
+            // Only for a FLIP: after a read of the coordinates, Compose lays the item out again for each change of its layer.
+            player.placed(n.key, layers)
+            // A new lambda for each placement, so it runs now: no frame has the new place with the old offset.
+            p.placeWithLayer(0, 0) {
+                translationX = player.offset(layers, 0)
+                translationY = player.offset(layers, 1)
+                Probe.moved(n, translationX, translationY)
+            }
+        }
+    }
+}
+
+/** The move of an item, the input of a leaving node, size, accessibility name, then the layers of the player. */
 private fun Modifier.common(host: Host, n: Node): Modifier {
-    var m = if (n.leaving) leaving() else this
+    var m = moved(host, n)
+    if (n.leaving) m = m.leaving()
     m = when (val w = Props.length(n.prop("width"))) {
         Props.Fill -> m.fillMaxWidth()
         is Props.Fixed -> m.width(w.dp.toInt().dp)
@@ -175,32 +236,34 @@ private fun Element(host: Host, n: Node, place: Modifier) {
     val mod = place.common(host, n)
     when (n.tag) {
         "column", "form" -> PaletteScope(n) {
+            val loose = loose(host, n)
             Column(
                 mod.insets(n),
-                verticalArrangement = Arrangement.spacedBy(spacing(n)),
+                verticalArrangement = if (loose) Arrangement.Top else Arrangement.spacedBy(spacing(n)),
                 horizontalAlignment = when (n.prop("align")) {
                     "center" -> Alignment.CenterHorizontally
                     "end" -> Alignment.End
                     else -> Alignment.Start
                 },
-            ) { ColumnKids(host, n) }
+            ) { ColumnKids(host, n, if (loose) spacing(n) else 0.dp) }
         }
         "row" -> PaletteScope(n) {
+            val loose = loose(host, n)
             Row(
                 mod.insets(n),
-                horizontalArrangement = Arrangement.spacedBy(spacing(n)),
+                horizontalArrangement = if (loose) Arrangement.Start else Arrangement.spacedBy(spacing(n)),
                 verticalAlignment = when (n.prop("align")) {
                     "center" -> Alignment.CenterVertically
                     "bottom" -> Alignment.Bottom
                     else -> Alignment.Top
                 },
                 // Those with `width={Fill}` share the room that the others leave.
-            ) { ForEachChild(n) { NodeView(host, it, if (fills(it, "width")) Modifier.weight(1f) else Modifier) } }
+            ) { Kids(host, n, if (loose) spacing(n) else 0.dp, { Modifier.width(it) }) { if (fills(it, "width")) Modifier.weight(1f) else Modifier } }
         }
         // Rows are lazy items keyed by identity; offscreen writes stay in the mirror.
         "list" -> PaletteScope(n) {
             if (n.lazy != null) LazyRows(host, n, mod) else LazyColumn(mod.insets(n), verticalArrangement = Arrangement.spacedBy(spacing(n))) {
-                items(n.kids.filter { it.kind == Wire.ELEMENT || it.kind == Wire.TEXT_NODE || it.kind == Wire.HOLE_TEXT }, key = { "${it.id}:${it.generation}" }) { NodeView(host, it) }
+                items(n.kids.filter { it.seen }, key = { "${it.id}:${it.generation}" }) { NodeView(host, it) }
             }
         }
         "text" -> Text(textOf(n), mod, color = ink(Props.ink(n.prop("color"))) ?: androidx.compose.ui.graphics.Color.Unspecified, style = textStyle(n.prop("text-style")))

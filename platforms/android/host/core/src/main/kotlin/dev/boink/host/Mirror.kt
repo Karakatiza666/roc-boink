@@ -58,8 +58,11 @@ class Node internal constructor(
             return false
         }
 
-    /** The node has an animation mark or a `pose`: it draws through a layer of the player. Fixed by its template. */
-    val animated = defs.any { it.name in Wire.ANIM_ATTRS || it.name == "pose" }
+    /** The node has an enter, an exit or a `pose`: it draws through a layer of the player. Fixed by its template. */
+    val animated = defs.any { it.name == "pose" || (it.name in Wire.ANIM_ATTRS && it.name != Anim.ANIMATE) }
+
+    /** The node has `animate:`: a FLIP moves it from its old place. Fixed by its template. */
+    val moves = defs.any { it.name == Anim.ANIMATE }
 
     val tag: String get() = if (kind == Wire.ELEMENT) name else ""
 
@@ -78,11 +81,18 @@ class Node internal constructor(
 sealed interface Ev {
     /** INTRO: [block] (the block of the node at `d`, not of the first node) mounted [range], the top nodes. */
     class Intro(val block: Long, val range: List<Node>) : Ev
-    class Leave(val block: Long, val range: List<Node>) : Ev
+    class Leave(val block: Long, val range: List<Node>) : Ev {
+        /** The range gives its room up now and leaves at the place that it had (Mirror.outOfFlow). */
+        var out = false
+            internal set
+    }
     class Revive(val block: Long, val range: List<Node>) : Ev
 
     /** The attribute `pose` of [node] has the wire text [text] (empty: none). */
     class Pose(val node: Node, val text: String) : Ev
+
+    /** FLIP: the marked siblings before [anchor], as they are after the batch, move from their old places. */
+    class Flip(val anchor: Node) : Ev
 
     /** A node went with a REMOVE. */
     class Gone(val key: NodeKey) : Ev
@@ -92,7 +102,6 @@ sealed interface Ev {
 class Applied {
     val timers = ArrayList<Pair<Int, Long>>() // id, delay ms; a negative delay cancels
     val events = ArrayList<Ev>()
-    val flips = ArrayList<Int>()
     val props = ArrayList<Pair<Node, String>>() // a live value (PROP) the engine wrote
     val removed = ArrayList<NodeKey>()
 }
@@ -141,6 +150,7 @@ class Mirror {
     }
 
     private fun records(batch: Batch, t: Int, out: Applied) {
+        val before = generations
         var k = 0
         val n = batch.count
         while (k < n) {
@@ -258,10 +268,7 @@ class Mirror {
                     // The record has no block word: the node at d (the base handle of the block) is the block's own.
                     out.events.add(Ev.Intro((nodes[d] ?: first).block, siblings(first, node(b, where))))
                 }
-                Wire.FLIP -> {
-                    node(a, where)
-                    out.flips.add(a)
-                }
+                Wire.FLIP -> out.events.add(Ev.Flip(node(a, where)))
                 Wire.LEAVE -> {
                     val first = node(b, where)
                     val range = siblings(first, node(c, where))
@@ -298,6 +305,25 @@ class Mirror {
                 }
                 else -> throw WireError("$where: record code $code" + if (code in Wire.PROTO..Wire.SLOT) " outside a TEMPLATE" else " is not a record")
             }
+        }
+        outOfFlow(out, before)
+    }
+
+    /**
+     * The exits out of the flow (docs/MOBILE_ANIMATION_DESIGN.md 6.5): an item with `animate:`, and what this batch replaces:
+     * the next node beside the range that does not leave is new or came back. The anchor of each slot is between the nodes
+     * of two slots, so a node of another `{#if}` is never the next one.
+     */
+    private fun outOfFlow(out: Applied, before: Long) {
+        val back = out.events.filterIsInstance<Ev.Revive>().flatMap { it.range }
+        for (e in out.events) if (e is Ev.Leave) {
+            val kids = e.range.first().parent?.kids ?: continue
+            fun came(from: Node, step: Int): Boolean {
+                var i = kids.indexOf(from)
+                while (kids.getOrNull(i)?.leaving == true) i += step
+                return kids.getOrNull(i)?.let { it.generation > before || it in back } == true
+            }
+            e.out = e.range.any { it.moves } || came(e.range.last(), 1) || came(e.range.first(), -1)
         }
     }
 

@@ -1,23 +1,33 @@
-// The playback of the plays of Anim.kt on Compose (docs/MOBILE_ANIMATION_DESIGN.md 4, 6.1): each play is an Animatable
+// The playback of the plays of Anim.kt on Compose (docs/MOBILE_ANIMATION_DESIGN.md 4, 6.1): each play is an AnimationState
 // with Compose's tween or spring. The state is of the session: no composition starts, ends or forgets a play.
 package dev.boink.host
 
 import android.animation.ValueAnimator
 import android.content.Context
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationConstants
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.FloatAnimationSpec
 import androidx.compose.animation.core.FloatSpringSpec
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.round
+import java.lang.ref.WeakReference
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -26,34 +36,67 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 
-/** One running play: its progress goes from 0 to 1, and it takes [delta] with it. */
-internal class Part(val id: Long, val layers: Layers, val track: Track, val delta: FloatArray) {
-    val progress = Animatable(0f)
+/** One running play: its progress goes from 0 to 1, and it takes [delta] with it. [begin]: the frame of its time 0, if not the next one. */
+internal class Part(val id: Long, val layers: Layers, val track: Track, val delta: FloatArray, private val begin: Long = AnimationConstants.UnspecifiedTime) {
+    private val state = AnimationState(0f, lastFrameTimeNanos = begin)
+    val progress get() = state.value
     var job: Job? = null
+
+    suspend fun run(timing: AnimationSpec<Float>) = state.animateTo(1f, timing, sequentialAnimation = begin != AnimationConstants.UnspecifiedTime)
 }
 
-/** Numbers that play together: the progress of an enter or an exit, or the 8 fields of a pose. No play stops another. */
+/** Numbers that play together: the progress of an enter or an exit, the 8 fields of a pose, or the x and y of a move. No play stops another. */
 internal class Track(val target: FloatArray) {
     val parts = ArrayList<Part>(1)
 
     /** The drawn number [i]: the target less what each running part has still to go. */
     fun value(i: Int): Float {
         var v = target[i]
-        for (k in parts.indices) v -= parts[k].delta[i] * (1f - parts[k].progress.value)
+        for (k in parts.indices) v -= parts[k].delta[i] * (1f - parts[k].progress)
         return v
     }
 }
+
+/** An item of a FLIP that waits for its new place. */
+internal class Flip(val spec: Spec, val old: IntOffset)
+
+/** A child of a column or a row: where the layout put it. */
+class Spot internal constructor() {
+    // The screen owns the layout: the session must not keep an old one.
+    private var at: WeakReference<LayoutCoordinates>? = null
+
+    /** The place in the parent and the size, px, of a node that left the flow. */
+    internal var pin: IntRect? by mutableStateOf(null)
+
+    fun placed(here: LayoutCoordinates) {
+        if (at?.get() !== here) at = WeakReference(here)
+    }
+
+    internal fun here(): LayoutCoordinates? = at?.get()?.takeIf { it.isAttached }
+
+    /** The place and the size in the last layout, px, with no move offset; null before the first one. */
+    internal fun box(): IntRect? = pin ?: here()?.let { IntRect(placeOf(it), it.size) }
+}
+
+/** The place that the parent gave to a node of the layout, with no layer of the node in it. */
+internal fun placeOf(a: LayoutCoordinates): IntOffset = a.parentCoordinates?.localPositionOf(a, Offset.Zero)?.round() ?: IntOffset.Zero
 
 /** The layers of one node (section 2). [spec] of a layer: the frames that its progress reads. */
 class Layers internal constructor() {
     internal val enter = Track(floatArrayOf(1f))
     internal val exit = Track(floatArrayOf(1f))
     internal val pose = Track(Spec.OWN.copyOf())
+
+    /** The offset of the node from its place, px. */
+    internal val move = Track(floatArrayOf(0f, 0f))
     internal var enterSpec: Spec? = null
     internal var exitSpec: Spec? = null
 
     /** The node had its INTRO: a second one does not go back to the closed state. */
     internal var entered = false
+
+    /** Set from the FLIP to the layout of its batch. The placement reads it, so a FLIP lays the item out again. */
+    internal var flip: Flip? by mutableStateOf(null)
 
     /** Targets, specs and part lists are plain: a draw reads this state, and each change of them writes it. */
     internal var version by mutableIntStateOf(0)
@@ -83,6 +126,7 @@ class ComposePlayer : Player {
     private class Scale(override val scaleFactor: Float) : MotionDurationScale
 
     private val nodes = HashMap<NodeKey, Layers>()
+    private val spots = HashMap<NodeKey, Spot>()
     private val running = HashMap<Long, Part>()
     private val ui = AndroidUiDispatcher.Main
 
@@ -103,6 +147,9 @@ class ComposePlayer : Player {
 
     /** The layers of a node, made at its first play or its first composition; they go with the node. */
     fun layers(node: NodeKey): Layers = nodes.getOrPut(node) { Layers() }
+
+    /** The spot of a child of a column or a row, made at its first composition; it goes with the node. */
+    fun spot(node: NodeKey): Spot = spots.getOrPut(node) { Spot() }
 
     override fun start(play: Play) {
         val l = layers(play.node)
@@ -128,25 +175,28 @@ class ComposePlayer : Player {
         }
         val part = Part(play.id, l, track, FloatArray(to.size) { to[it] - track.target[it] })
         to.copyInto(track.target)
-        track.parts.add(part)
         running[part.id] = part
-        l.version += 1
+        run(part, timing(play.spec, play.delay)) { onEnd(part.id) }
+    }
+
+    private fun run(part: Part, timing: AnimationSpec<Float>, end: () -> Unit) {
+        part.track.parts.add(part)
+        part.layers.version += 1
         // Undispatched: the play asks for the next frame now, and that frame is its time 0.
         part.job = scope.launch(Scale(if (scale == 0f) 1f else scale), CoroutineStart.UNDISPATCHED) {
-            part.progress.animateTo(1f, timing(play))
+            part.run(timing)
             drop(part)
-            onEnd(part.id)
+            end()
         }
     }
 
-    private fun timing(p: Play): AnimationSpec<Float> {
-        val s = p.spec
+    private fun timing(s: Spec, delay: Double): AnimationSpec<Float> {
         if (s.spring) {
             val m = s.timing(0)
             val k = s.timing(1)
-            return LateSpring(FloatSpringSpec(s.timing(2) / (2 * sqrt(k * m)), k / m), p.delay, s.duration)
+            return LateSpring(FloatSpringSpec(s.timing(2) / (2 * sqrt(k * m)), k / m), delay, s.duration)
         }
-        return tween(s.duration.toInt(), p.delay.toInt()) { x -> bezier(s.timing(0), s.timing(1), s.timing(2), s.timing(3), x) }
+        return tween(s.duration.toInt(), delay.toInt()) { x -> bezier(s.timing(0), s.timing(1), s.timing(2), s.timing(3), x) }
     }
 
     private fun drop(part: Part) {
@@ -185,18 +235,87 @@ class ComposePlayer : Player {
     }
 
     override fun gone(node: NodeKey) {
-        nodes.remove(node)
+        spots.remove(node)
+        val l = nodes.remove(node) ?: return
+        for (p in l.move.parts) p.job?.cancel()
+    }
+
+    // ------------------------------------------------ moves
+
+    private val flipping = ArrayList<Layers>()
+    private var claim: () -> Boolean = { false }
+    private var flipFrame = AnimationConstants.UnspecifiedTime
+    private var flipJob: Job? = null
+
+    /** The batch is applied and not laid out: each place here is still the old one. An item that was not laid out has none. */
+    override fun flip(items: List<Move>, claim: () -> Boolean) {
+        for (m in items) {
+            val l = nodes[m.node] ?: continue
+            l.flip = Flip(m.spec, spots[m.node]?.box()?.topLeft ?: continue)
+            flipping.add(l)
+        }
+        this.claim = claim
+        flipFrame = AnimationConstants.UnspecifiedTime
+        flipJob?.cancel()
+        flipJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // The frame that lays the batch out: the moves have the same time 0 as the enters of the batch.
+            withFrameNanos { flipFrame = it }
+            // A place that changes after that layout, for another reason, starts no move.
+            withFrameNanos { endFlip() }
+        }
+    }
+
+    private fun endFlip() {
+        for (l in flipping) l.flip = null
+        flipping.clear()
+    }
+
+    /** The layout placed the item [node] of a FLIP. A new place starts its move now, so the draw of this frame has the old place. */
+    fun placed(node: NodeKey, l: Layers) {
+        val f = l.flip ?: return
+        val at = spots[node]?.box()?.topLeft ?: return
+        if (f.old == at) return
+        l.flip = Flip(f.spec, at)
+        if (!claim()) return
+        val delta = floatArrayOf((at.x - f.old.x).toFloat(), (at.y - f.old.y).toFloat())
+        Snapshot.withoutReadObservation { run(Part(MOVE, l, l.move, delta, flipFrame), timing(f.spec, f.spec.delay.toDouble())) {} }
+    }
+
+    // Not laid out yet: the box is the one that the last frame showed.
+    override fun takeOut(node: NodeKey) {
+        val s = spots[node] ?: return
+        s.pin = s.box()
+    }
+
+    override fun putBack(node: NodeKey) {
+        spots[node]?.pin = null
+    }
+
+    override fun endMoves() {
+        endFlip()
+        for (l in nodes.values) for (p in l.move.parts.toList()) {
+            p.job?.cancel()
+            drop(p)
+        }
     }
 
     override fun clear() {
+        flipping.clear()
         scope.coroutineContext.cancelChildren()
         running.clear()
         nodes.clear()
+        spots.clear()
     }
 
     // ------------------------------------------------ the draw
 
     private val frame = FloatArray(Spec.FIELDS)
+
+    /** The offset of a node from its place now, px, on the axis [i]. */
+    fun offset(l: Layers, i: Int): Float {
+        l.version
+        return l.move.value(i)
+    }
 
     /** The six drawn numbers of [l] in [out]: opacity, dx, dy, sx, sy, rotate. Opacities and scales multiply, offsets and angles add. */
     fun draw(l: Layers, out: FloatArray) {
@@ -229,6 +348,9 @@ class ComposePlayer : Player {
     }
 
     companion object {
+        /** The id of each move in its part: no exit waits for a move, and no play of the plan has it. */
+        private const val MOVE = 0L
+
         /** The duration scale of the system now; 0 is reduced motion (also battery saver, where the system turns animators off). */
         fun systemScale(context: Context): Float =
             if (!ValueAnimator.areAnimatorsEnabled()) 0f else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)

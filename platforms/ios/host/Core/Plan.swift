@@ -165,7 +165,7 @@ public final class Plan {
         for k in mirror.kids(parent) {
             if k.id == a.id { break }
             if k.kind == Wire.element, let t = k.attr("data-boink-animate"), case .play(let spec) = cache.directive(t, moves: true) {
-                out.append(Play(id: 0, turn: turn, node: k.key, layer: .move, dir: .up, text: t, spec: spec, delayMs: spec.delayMs, jump: reducedMotion && !spec.always, mask: 0, pose: [], external: false))
+                out.append(Play(id: 0, turn: turn, node: k.key, layer: .move, dir: .up, text: t, spec: spec, delayMs: spec.delayMs, jump: background || (reducedMotion && !spec.always), mask: 0, pose: [], external: false))
             }
         }
         return out
