@@ -31,7 +31,7 @@ def load(name, path):
 device = sys.modules.get("device") or load("device", "device.py")
 Fail = device.Fail
 PKG = device.PKG
-ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill"]
+ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore"]
 SCALE = "animator_duration_scale"
 
 
@@ -262,12 +262,8 @@ class Run:
         self.d.no_crash(pid)
         return "Back after a turn: one entry back; a held Back asks after each turn"
 
-    def t_kill(self):
-        """The system ended the process in the background: the stack comes back, and Back goes through it to the first entry."""
-        self.start()
-        self.d.tap("open")
-        self.d.tap("next")
-        self.at("/posts/2", "next")
+    def kill_and_start(self):
+        """The system ends the process in the background; the launcher starts the same task again. Gives the new pid."""
         self.d.key("KEYCODE_HOME")
         time.sleep(1.5)
         pid = self.d.pid()
@@ -279,6 +275,15 @@ class Run:
             raise Fail("am kill did not end the process")
         # The task is still there: the launcher's icon, or the recents, start the same Activity with its saved state.
         self.d.sh(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
+        return pid
+
+    def t_kill(self):
+        """The system ended the process in the background: the stack comes back, and Back goes through it to the first entry."""
+        self.start()
+        self.d.tap("open")
+        self.d.tap("next")
+        self.at("/posts/2", "next")
+        pid = self.kill_and_start()
         self.at("/posts/2", "after the kill", timeout=15)
         new = self.d.pid()
         if new == pid:
@@ -291,6 +296,34 @@ class Run:
         self.left("Back at the first entry after the kill")
         self.d.no_crash(new)
         return "/posts/2 restored in a new process; Back goes 1, 0, then out"
+
+    def t_restore(self):
+        """A page that mounts with a draft (post 3) is in the stack: its guard does not hold the next push of the restore, and holds again after it."""
+        self.start()
+        self.d.tap("open")
+        self.d.tap("next")
+        self.d.tap("next")
+        self.at("/posts/3", "next, next")
+        # Post 3 opens with a draft: its guard holds the push to post 4 until the user leaves.
+        self.d.tap("next")
+        self.wait_labels(self.question, "the question of post 3")
+        self.d.tap("leave")
+        self.at("/posts/4", "leave post 3")
+        pid = self.kill_and_start()
+        self.at("/posts/4", "the whole stack after the kill: post 4 on top", timeout=15)
+        new = self.d.pid()
+        if new == pid:
+            raise Fail("the process was not new")
+        self.d.key("KEYCODE_BACK")
+        self.at("/posts/3", "Back from 4 after the restore")
+        # The draft of post 3 is there again: its guard holds the Back to post 2, and Stay keeps the page.
+        self.d.key("KEYCODE_BACK")
+        self.wait_labels(self.question, "the guard after the restore")
+        self.at("/posts/3", "held Back after the restore")
+        self.d.tap("stay")
+        self.at("/posts/3", "Stay")
+        self.d.no_crash(new)
+        return "/posts/4 restored in a new process under the guard of post 3; the guard holds the next Back"
 
     # ------------------------------------------------------------ run
 

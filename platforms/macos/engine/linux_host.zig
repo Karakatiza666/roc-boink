@@ -39,6 +39,7 @@
 //!     advance MS                 the fake clock moves MS; due timers fire in time order
 //!     back                       the system Back of a mobile host: `boink_engine_nav_back` is 0 at the first
 //!                                entry (prints `back: the app leaves`), else one entry back (`boink_engine_nav_go(-1)`)
+//!     navigate "URL"             a push of the host's own (`boink_engine_nav_push`), as a restored entry: no leave guard holds it
 //!     expect-back N              `boink_engine_nav_back` is N (0 the app leaves, 1 free, 2 held by a leave guard)
 //!     expect-current-location "URL"  the router's current entry
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
@@ -2849,6 +2850,14 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             return;
         }
         _ = boink_engine_nav_go(-1);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        return afterTurn(s);
+    } else if (eq(u8, verb, "navigate")) {
+        // A push of the host's own, as the restore of a new process does it (NV3, row DEV).
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        s.resetCounts();
+        boink_engine_nav_push(w[1][1..].ptr, w[1][1..].len);
         s.calls += boink_engine_test_calls();
         s.sync();
         return afterTurn(s);

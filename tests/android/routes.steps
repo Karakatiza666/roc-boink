@@ -53,6 +53,20 @@ back
 back
 expect-current-location "/"
 expect-back 0
+# A restore pushes the saved URLs: post 3 opens with a draft, and its guard does not hold the push to post 4.
+navigate "/posts/3"
+expect-current-location "/posts/3"
+navigate "/posts/4"
+expect-current-location "/posts/4"
+expect-back 1
+back
+expect-current-location "/posts/3"
+# The guard works again after the restore: the Back to the page below is held, and Stay keeps the page.
+expect-back 2
+back
+expect-current-location "/posts/3"
+click button "stay"
+expect-current-location "/posts/3"
 left
 dump
 render

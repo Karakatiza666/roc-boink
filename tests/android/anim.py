@@ -611,8 +611,11 @@ class Run:
 
     def t_inert(self):
         """A leaving column: a tap sends nothing, the field loses the focus, and no node of it is in the accessibility data."""
+        # The exit of this column lasts 9 s (the host cuts an exit at 10 s), and the script ends 3 s after it, so the answer comes after the acts. The acts are slow adb calls, also on a loaded
+        # machine. The proof is the order of the events: the state says `leaving` before the first act and after the last
+        # one, and the answer of the script comes after all of them.
         self.d.launch(cold=True)
-        self.d.tap("Box", settle=0.8)
+        self.d.tap("Slow", settle=0.8)
         root = self.d.ui()
         self.d.tap("Press", root=root)
         if "inside 1" not in " ".join(device.labels(self.d.state()["tree"])):
@@ -623,17 +626,21 @@ class Run:
         press = self.d.center(self.d.nodes("Press", root=root)[0])
 
         def act():
-            # The first step of a script comes 600 ms after its intent.
-            time.sleep(1)
+            # The exit begins at the first step of the script, 600 ms after its intent: wait for it, by the state.
+            end = time.time() + 20
+            while not self.d.state()["leaving"]:
+                if time.time() > end:
+                    raise Fail("the column did not begin to leave: no proof")
+                time.sleep(0.3)
             self.d.sh(f"input tap {press[0]} {press[1]}")
             self.d.sh("input text x")
             shown = self.d.ui()
             return shown, self.d.ime_shown(), self.d.state()
 
-        t, (shown, ime, state) = self.script("click Box; wait 4500", cold=False, during=act)
-        if not [1 for at, _ in t.draws("box") if at > t.begins[0] + 3000]:
-            raise Fail("the box did not play to its end")
-        # The probe of the state came while the box still left.
+        t, (shown, ime, state) = self.script("click Slow; wait 12000", cold=False, during=act)
+        if not [1 for at, _ in t.draws("slow") if at > t.begins[0] + 3000]:
+            raise Fail("the column did not play to its end")
+        # The last probe of the state came while the column still left: all acts were inside the exit.
         if not state["leaving"]:
             raise Fail("the acts came after the exit: no proof")
         if "inside 1" not in " ".join(device.labels(state["tree"])):
@@ -646,7 +653,7 @@ class Run:
             raise Fail(f"the leaving column is in the accessibility data: {x}")
         if ime:
             raise Fail("the keyboard stays for a leaving field")
-        return "tap and key sent nothing, no focus, no keyboard, not in the accessibility data; " + self.left_after(t, 0, 4000)
+        return "tap and key sent nothing, no focus, no keyboard, not in the accessibility data; " + self.left_after(t, 0, 9000)
 
     def t_hit(self):
         """A pose moves a button by 100 dp: a tap where it is drawn clicks it, a tap where it was does not (design 13). The new place is computed, not read."""
