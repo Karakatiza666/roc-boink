@@ -87,9 +87,11 @@ class Run(progress.Run):
                                  ("both", 3, Loop([(0, {"dx": 50, "opacity": 0})], 250, anim.OUT_CUBIC)),
                                  ("bounce", 4, Loop([(0, {"dx": 100})], 0, anim.SPRING))):
             draws = self.follow(t, node, loop.at, t.first(step), least=8, off=0.6 if node == "bounce" else None)
-            if draws[-1][1] != OWN or not 0 <= draws[-1][0] - loop.length < 60:
-                raise Fail(f"{node} ends at {draws[-1]}, its passes are {loop.length:.0f} ms")
-            ends.append(f"{node} {draws[-1][0]:.0f} of {loop.length:.0f} ms")
+            # The end is the first frame of the own state after the last one of the loop: the next tap can draw the node again.
+            last = max(i for i, (_, v) in enumerate(draws) if v != OWN)
+            if last + 1 == len(draws) or not 0 <= draws[last + 1][0] - loop.length < 60:
+                raise Fail(f"{node} ends at {draws[min(last + 1, len(draws) - 1)]}, its passes are {loop.length:.0f} ms")
+            ends.append(f"{node} {draws[last + 1][0]:.0f} of {loop.length:.0f} ms")
         return f"{n} frames of a loop on the curve; ends: {', '.join(ends)}"
 
     def t_mix(self):
