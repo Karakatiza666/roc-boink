@@ -366,6 +366,10 @@
     // attributes. No `scale` and no `blur`: `in:scale` is a `roc check` error at the arg.
     // The macOS table row kinds (MAA2), swap (MAA3) and disclose (MAA4a): a boink error here, with the kinds of this target.
     // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
+    // `play:` plays keyframes in a loop on a phone (docs/KEYFRAMES_DESIGN.md): this target refuses it.
+    .refused_directives = .{
+        .{ .prefix = "play", .doc = "the dvui target has no repeated keyframes. Use `in:` for a play that happens once." },
+    },
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the dvui target has no state animation. Hold a `Motion.tween` in the model." },
     },

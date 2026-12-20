@@ -1,0 +1,14 @@
+<script lang="roc">
+# The shake of the guide: keyframes that play once at each event, with `{#key}` and `in:`.
+Model : { tries : U64 }
+
+shake : {} -> Anim
+shake = |{}| Anim.keyframes({ duration: 300, frames: [(0.2, "transform: translateX(-6px)"), (0.4, "transform: translateX(6px)"), (0.6, "transform: translateX(-6px)"), (0.8, "transform: translateX(6px)")] })
+</script>
+
+<main>
+	<button onclick={|_| tries = tries + 1}>Try</button>
+	{#key tries}
+		{#if tries > 0}<p in:shake|global>Wrong code</p>{/if}
+	{/key}
+</main>

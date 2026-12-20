@@ -902,6 +902,53 @@ A spec that does not parse does not play. The host writes one line to its log fo
 
 The frame of your own kind has no shift. The move of `animate:flip` is made by `MobileAnim.flip` only, so `closed: { mx: 1 }` is a type error.
 
+### A loop on the web is CSS
+
+A loop (a pulse, a skeleton, a spinner) is a CSS animation on the web and on Blitz. These targets have no `play:` word. `play:` on them is the error REFUSED DIRECTIVE, with the CSS way in its text. The same error is in the language server, and `play:` is not in the completion list there.
+
+```html
+<script lang="roc">
+Model : { busy : Bool }
+</script>
+
+{#if busy}
+	<p out:fade><span class="animate-pulse motion-reduce:animate-none">Loading</span></p>
+{:else}
+	<p in:fade>Ready</p>
+{/if}
+```
+
+| Rule | Result |
+|---|---|
+| Start | The loop starts with the first style of the element, also in the server render, before any script |
+| Reduced motion | `motion-reduce:animate-none` stops it. Put it on the element, as above |
+| Exit | A loop that never ends does not hold an `out:` play. A finite one holds it for at most 10 s |
+| `in:` on the same element | On Blitz, `in:` writes the inline `animation`, so the loop of the class stops and starts again. Put the loop on an inner element, as above |
+
+Keyframes that play once at each event are `in:` with `keyframes` inside a `{#key}`. A new key makes a new element, and the play starts again.
+
+```html
+<script lang="roc">
+Model : { tries : U64 }
+
+shake : {} -> Anim
+shake = |{}| Anim.keyframes({ duration: 300, frames: [(0.2, "transform: translateX(-6px)"), (0.4, "transform: translateX(6px)"), (0.6, "transform: translateX(-6px)"), (0.8, "transform: translateX(6px)")] })
+</script>
+
+<main>
+	<button onclick={|_| tries = tries + 1}>Try</button>
+	{#key tries}
+		{#if tries > 0}<p in:shake|global>Wrong code</p>{/if}
+	{/key}
+</main>
+```
+
+| Target | Text of the error |
+|---|---|
+| Web, Blitz | Use `animate-*` in `class`, or `@keyframes` in your stylesheet |
+| DVUI | The target has no repeated keyframes. Use `in:` for a play that happens once |
+| macOS | Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once |
+
 ### Which word works on which target
 
 | Word | Web | Blitz | DVUI | macOS | Android | iOS |
@@ -918,9 +965,10 @@ The frame of your own kind has no shift. The move of `animate:flip` is made by `
 | `stagger` | no | no | no | no | yes | yes |
 | `per_os` | no | no | no | no | yes | yes |
 | `pose` | error | error | error | error | yes | yes |
+| `play:` (a loop) | error: use CSS | error: use CSS | error | error | no | no |
 | Own kind (`between`, `keyframes`, `custom`) | yes | yes | yes | yes | yes | yes |
 
-Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
+A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
 
 The word `error` is a compile error that names a word to use instead. The web and Blitz kinds are in `html.Anim`, the DVUI kinds in `dvui.Tween`, the macOS kinds in `MacAnim` and the mobile kinds in `MobileAnim`. A value of one engine in a view of another target is a type error. macOS has more kinds for its table rows and stacks (`row_fade`, `row_slide`, `row_gap`, `swap`, `disclose`).
 

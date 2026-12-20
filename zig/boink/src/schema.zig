@@ -301,6 +301,10 @@ pub const RefusedSub = struct { kind: []const u8, doc: []const u8 };
 /// (`size` over 1). A hole value is the runtime's, not checked. `doc` is the reason.
 pub const RefusedAttr = struct { tag: []const u8, attr: []const u8, over: ?u32 = null, doc: []const u8 };
 
+/// A directive prefix that another target has and this one refuses on purpose: the error
+/// REFUSED DIRECTIVE at the attribute's name, with `doc` as its reason. Not offered in completion.
+pub const RefusedDirective = struct { prefix: []const u8, doc: []const u8 };
+
 /// KE1: the typed event of an element handler (docs/BOINK_SCHEMA.md 25): the parameter of
 /// `on<event>` for each of `events` is `value_type`, decoded from the event text `{ev}` by
 /// `value`. The `fields` are for the checks and the language server.
@@ -691,6 +695,8 @@ pub const Schema = struct {
     /// NV1b: the literal attributes that the target refuses: the error REFUSED ATTRIBUTE at
     /// the attribute's name. The frontend's own.
     refused_attrs: []const RefusedAttr = &.{},
+    /// The directives that the target refuses with a reason (`play:`), in place of UNKNOWN DIRECTIVE.
+    refused_directives: []const RefusedDirective = &.{},
     /// MW1: the content model of the HTML parser; null: no content warnings. The frontend's own.
     content: ?Content = null,
     /// KT5: the WAI-ARIA tables; null: no ARIA warnings. The frontend's own.
@@ -843,6 +849,10 @@ pub const Schema = struct {
     }
     pub fn isPass(s: *const Schema, prefix: []const u8) bool {
         return has(s.pass_prefixes, prefix);
+    }
+    pub fn refusedDirective(s: *const Schema, prefix: []const u8) ?[]const u8 {
+        for (s.refused_directives) |d| if (eql(d.prefix, prefix)) return d.doc;
+        return null;
     }
     pub fn directive(s: *const Schema, prefix: []const u8) ?*const Directive {
         for (s.directives) |*d| if (eql(d.prefix, prefix)) return d;
@@ -1657,6 +1667,9 @@ test "schema: target selection from the platform line (D6)" {
     // NV1b: Blitz is html less `port`; the web keeps it.
     try std.testing.expect(named("blitz") == &blitz and blitz.sub("every") != null);
     try std.testing.expect(html.sub("port") != null and html.refused_attrs.len == 1 and eql(html.refused_attrs[0].attr, "pose"));
+    // K1: `play:` is refused on html, Blitz, DVUI and macOS, known to none of them, and unknown on mobile.
+    for ([_]*const Schema{ &html, &blitz, &dvui, &macos }) |t| try std.testing.expect(t.refusedDirective("play") != null and t.directive("play") == null);
+    for ([_]*const Schema{ &mobile, &android, &ios }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") == null);
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
     try std.testing.expectEqual(html.subs.len, blitz.subs.len);

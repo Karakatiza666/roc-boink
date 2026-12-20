@@ -93,6 +93,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                 try checkMod(sc, a, src, el.tag.text(src), at, diag);
                 try checkWord(sc, a, src, &el, at, diag);
                 if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
+                    if (sc.refusedDirective(at.prefix)) |why| return diag.report(at.name.start, "REFUSED DIRECTIVE", "`{s}`: {s}", .{ at.name.text(src), why });
                     var names: std.ArrayList([]const u8) = .empty;
                     for (sc.directives) |d| try names.append(a, d.prefix);
                     return diag.report(at.name.start, "UNKNOWN DIRECTIVE", "`{s}`: there is no directive `{s}:`. The directives are {s}.{s}", .{ at.name.text(src), at.prefix, try schemam.listText(a, names.items, "", ":"), try noEngineHint(sc, a, at.prefix) });
