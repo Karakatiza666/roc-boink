@@ -336,14 +336,14 @@ fn osPart(text: []const u8, name: []const u8, buf: []u8) []const u8 {
     return buf[0..n];
 }
 
-/// Why the floats of `text` are not what the text names, or null: the flags, the duration, the delay and the stagger.
+/// Why the floats of `text` are not what the text names, or null: the flags, the duration, the delay, the stagger and the repeat count.
 /// `outer` is the text with the words of an `os` spec (`always`, `global`).
 fn checkNamed(text: []const u8, outer: []const u8, floats: []const f32) ?[]const u8 {
     const always = hasWord(outer, "always") or hasWord(text, "always");
     const global = hasWord(outer, "global") or hasWord(text, "global");
     const spring = std.mem.indexOf(u8, text, "easing=spring(") != null;
     const pose = std.mem.startsWith(u8, text, "pose ");
-    const want_flags: f32 = @floatFromInt(@as(u32, @intFromBool(always)) | @as(u32, @intFromBool(global)) << 1 | @as(u32, @intFromBool(spring)) << 2 | @as(u32, @intFromBool(pose)) << 3);
+    const want_flags: f32 = @floatFromInt(@as(u32, @intFromBool(always)) | @as(u32, @intFromBool(global)) << 1 | @as(u32, @intFromBool(spring)) << 2 | @as(u32, @intFromBool(pose)) << 3 | @as(u32, @intFromBool(hasWord(text, "alternate=1"))) << 4);
     if (floats[0] != want_flags) return "the flags";
     if (std.mem.indexOf(u8, text, "easing=spring(") == null) {
         // No `duration=` is 400 for a keyframes text and 300 for a pose.
@@ -352,6 +352,8 @@ fn checkNamed(text: []const u8, outer: []const u8, floats: []const f32) ?[]const
     } else if (floats[1] <= 0) return "the settle time of a spring";
     if (floats[2] != @as(f32, @floatCast(named(text, "delay=") orelse 0))) return "the delay";
     if (floats[3] != @as(f32, @floatCast(named(text, "stagger=") orelse 0))) return "the stagger";
+    const repeat = if (hasWord(text, "repeat=forever")) 0 else named(text, "repeat=") orelse 1;
+    if (floats[4] != @as(f32, @floatCast(repeat))) return "the repeat count";
     return null;
 }
 
