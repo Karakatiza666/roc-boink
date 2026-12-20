@@ -40,7 +40,7 @@ const guard = tasks.guard;
 comptime {
     // The layouts the engine reads, from the entry point types: a change in
     // Template.roc or Host.roc fails here.
-    const Op = abi.TemplateOps;
+    const Op = std.meta.Child(std.meta.Child(@FieldType(@FieldType(abi.Template, "ops"), "elements_ptr")));
     if (@typeInfo(@TypeOf(abi.roc_view)).@"fn".return_type.? != abi.Template) @compileError("roc_view does not give a Template");
     if (@FieldType(abi.Template, "ops") != abi.RocList(Op)) @compileError("Template.ops is not a list of ops");
     for (.{ "a", "b" }) |f| if (@FieldType(Op, f) != abi.RocStr) @compileError("op field " ++ f);
@@ -216,7 +216,7 @@ const Real = struct {
     pub const CallArg = abi.__AnonStruct_67bc5834d04a4014;
     pub const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
     pub const RocTemplate = abi.Template;
-    pub const Op = abi.TemplateOps;
+    pub const Op = std.meta.Child(std.meta.Child(@FieldType(@FieldType(abi.Template, "ops"), "elements_ptr")));
     pub const Model = abi.RocBox;
     pub const no_model: abi.RocBox = null;
     pub const no_ev = abi.RocStr.empty();

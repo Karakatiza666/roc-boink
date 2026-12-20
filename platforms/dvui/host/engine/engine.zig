@@ -49,7 +49,7 @@ const EnvList = abi.RocListWith(u64, false);
 const KeyList = abi.RocList(RocStr);
 // Op layout, derived from the entry point types, so a change in Template.roc fails here.
 const RocTemplate = abi.Template;
-const Op = abi.TemplateOps;
+const Op = std.meta.Child(std.meta.Child(@FieldType(@FieldType(abi.Template, "ops"), "elements_ptr")));
 // The one argument of a boxed hole, handler or subscription (Template.Call).
 const CallArg = abi.__AnonStruct_67bc5834d04a4014;
 // The argument of a gate (Template.Pair) and its result.
@@ -112,7 +112,7 @@ pub fn Engine(comptime Sink: type) type {
             pub const CallArg = abi.__AnonStruct_67bc5834d04a4014;
             pub const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
             pub const RocTemplate = abi.Template;
-            pub const Op = abi.TemplateOps;
+            pub const Op = std.meta.Child(std.meta.Child(@FieldType(@FieldType(abi.Template, "ops"), "elements_ptr")));
             pub const Model = abi.RocBox;
             pub const no_model: abi.RocBox = null;
             pub const no_ev = abi.RocStr.empty();
