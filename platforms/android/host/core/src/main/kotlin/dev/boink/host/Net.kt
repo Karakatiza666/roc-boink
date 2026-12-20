@@ -95,6 +95,11 @@ class HttpNet(
         /** Publishes the connection, then looks at the flag again: a cancel that came first stops the job here. */
         fun attach(c: HttpURLConnection) {
             conn = c
+            stopIfCanceled(c)
+        }
+
+        /** After connect(): a cancel that came since attach() did its disconnect too early, so close here. */
+        fun stopIfCanceled(c: HttpURLConnection) {
             if (canceled) {
                 try { c.disconnect() } catch (_: Throwable) {}
                 throw Canceled()
@@ -261,6 +266,9 @@ class HttpNet(
                 conn.setFixedLengthStreamingMode(body.size)
             }
             hook("connect")
+            // A disconnect before the connect does not stop it (JDK): connect here, look at the flag again, and write after it.
+            conn.connect()
+            flight.stopIfCanceled(conn)
             if (send) conn.outputStream.use { it.write(body) }
             val code = conn.responseCode
             flight.check()
