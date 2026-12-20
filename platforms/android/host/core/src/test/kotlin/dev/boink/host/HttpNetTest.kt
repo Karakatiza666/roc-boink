@@ -10,6 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.AfterClass
@@ -52,11 +53,12 @@ class HttpNetTest {
         val jar: FakeJar = FakeJar(),
         pool: java.util.concurrent.ExecutorService = boinkHttpPool(),
         hook: (String) -> Unit = {},
+        closer: java.util.concurrent.ExecutorService = Executors.newCachedThreadPool { Thread(it, "test-close").apply { isDaemon = true } },
         val logs: MutableList<String> = CopyOnWriteArrayList(),
     ) : AutoCloseable {
         val main = Executors.newSingleThreadExecutor { Thread(it, "test-main").apply { isDaemon = true } }
         val answers = LinkedBlockingQueue<Answer>()
-        val net = HttpNet({ main.execute(it) }, jar, { l, t -> logs.add("$l $t") }, pool, hook = hook)
+        val net = HttpNet({ main.execute(it) }, jar, { l, t -> logs.add("$l $t") }, pool, hook = hook, closer = closer)
 
         init {
             net.answer = { id, s, h, b -> answers.add(Answer(id, s, h, b)) }
@@ -190,25 +192,16 @@ class HttpNetTest {
 
     private fun u(path: String) = "http://127.0.0.1:$port$path"
 
-    /** The server's count of clients that went away; its own transport, so a stopped or busy one cannot block it. */
-    private fun aborted(@Suppress("UNUSED_PARAMETER") rig: Rig): Int =
-        Rig().use { it.get(u("/stats")).bodyText.substringAfter("aborted=").trim().toInt() }
-
-    /** Earlier tests' canceled requests reach /stats a moment later: wait until the count rests. */
-    private fun settle(rig: Rig) {
-        var last = -1
-        var rested = 0
-        while (rested < 8) {
-            val n = aborted(rig)
-            if (n == last) rested++ else { rested = 0; last = n }
-            Thread.sleep(50)
-        }
+    /** A handler that holds the request open until the client goes away, and counts that in [closed]. */
+    private fun holdUntilClosed(closed: AtomicInteger): (Socket, String, ByteArray, Int) -> Unit = { s, _, _, _ ->
+        try { while (s.getInputStream().read() >= 0) {} } catch (_: Exception) {} finally { closed.incrementAndGet() }
     }
 
-    private fun awaitAborted(rig: Rig, want: Int, ms: Long = 4000) {
-        val end = System.currentTimeMillis() + ms
-        while (aborted(rig) < want && System.currentTimeMillis() < end) Thread.sleep(50)
-        assertEquals(want, aborted(rig))
+    /** Waits for a state, not for a time: [ms] only ends a test that would hang. */
+    private fun await(what: String, ms: Long = 10_000, cond: () -> Boolean) {
+        val end = System.nanoTime() + ms * 1_000_000
+        while (!cond() && System.nanoTime() < end) Thread.sleep(5)
+        assertTrue("not reached: $what", cond())
     }
 
     // ------------------------------------------------------------------ the answer
@@ -368,32 +361,57 @@ class HttpNetTest {
 
     // ------------------------------------------------------------------ cancel
 
-    @Test fun cancelStopsTheRequestAndAnswersNothing() = Rig().use { rig ->
-        settle(rig)
-        val before = aborted(rig)
-        rig.start(7, "GET", u("/slow?ms=5000"))
-        Thread.sleep(100)
-        rig.cancel(7)
-        assertNull(rig.answers.poll(1, TimeUnit.SECONDS))
-        awaitAborted(rig, before + 1)
-        assertNull(rig.answers.poll(300, TimeUnit.MILLISECONDS))
+    @Test fun cancelStopsTheRequestAndAnswersNothing() {
+        val closed = AtomicInteger()
+        Raw(holdUntilClosed(closed)).use { raw ->
+            Rig().use { rig ->
+                rig.start(7, "GET", raw.url("/slow"))
+                await("the request at the server") { raw.requests.get() == 1 }
+                rig.cancel(7)
+                await("the client gone") { closed.get() == 1 }
+                assertNull(rig.answers.poll(300, TimeUnit.MILLISECONDS))
+            }
+        }
     }
 
     @Test fun cancelIsNotBlockedByBusyJobs() {
-        val pool = boinkHttpPool()
-        Rig(pool = pool).use { rig ->
-            settle(rig)
-            val before = aborted(rig)
-            // Eight jobs fill the pool, a ninth waits in the queue.
-            for (i in 1..9) rig.start(100 + i, "GET", u("/slow?ms=20000"))
-            Thread.sleep(300)
-            for (i in 1..9) rig.cancel(100 + i)
-            assertNull(rig.answers.poll(500, TimeUnit.MILLISECONDS))
-            awaitAborted(rig, before + 8)
-            // The queued job never runs.
-            val after = rig.get(u("/echo"))
-            assertEquals(200, after.status)
-            assertTrue(rig.answers.isEmpty())
+        val closed = AtomicInteger()
+        val pool = boinkHttpPool() as ThreadPoolExecutor
+        Raw(holdUntilClosed(closed)).use { raw ->
+            Rig(pool = pool).use { rig ->
+                // Eight jobs fill the pool, a ninth waits in the queue.
+                for (i in 1..9) rig.start(100 + i, "GET", raw.url("/slow"))
+                await("eight requests at the server") { raw.requests.get() == 8 }
+                await("the ninth in the queue") { pool.queue.size == 1 }
+                // The queued job is canceled first, so that no thread that a cancel frees can take it.
+                rig.onMain { for (i in listOf(9, 1, 2, 3, 4, 5, 6, 7, 8)) rig.net.cancel(100 + i) }
+                await("eight clients gone") { closed.get() == 8 }
+                await("the pool idle") { pool.activeCount == 0 && pool.queue.isEmpty() }
+                assertEquals("the queued job opened a connection", 8, raw.requests.get())
+                assertNull(rig.answers.poll(500, TimeUnit.MILLISECONDS))
+                val after = rig.get(u("/echo"))
+                assertEquals(200, after.status)
+                assertTrue(rig.answers.isEmpty())
+            }
+        }
+    }
+
+    /** The test above cancels the queued job first. In the other order, a thread that the first cancel frees takes the job, and its request is a started one. */
+    @Test fun aQueuedJobThatStartedBeforeItsCancelReachesTheServer() {
+        val closed = AtomicInteger()
+        val pool = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "test-pool").apply { isDaemon = true } }
+        Raw(holdUntilClosed(closed)).use { raw ->
+            Rig(pool = pool).use { rig ->
+                rig.start(1, "GET", raw.url("/slow"))
+                rig.start(2, "GET", raw.url("/slow"))
+                await("the first at the server") { raw.requests.get() == 1 }
+                rig.cancel(1)
+                // The main thread is slow to cancel the second: the freed thread has taken it.
+                await("the second at the server") { raw.requests.get() == 2 }
+                rig.cancel(2)
+                await("both clients gone") { closed.get() == 2 }
+                assertNull(rig.answers.poll(300, TimeUnit.MILLISECONDS))
+            }
         }
     }
 
@@ -408,6 +426,27 @@ class HttpNetTest {
                 // The job has a connection object that it did not publish yet.
                 rig.cancel(3)
                 Thread.sleep(200)
+                go.countDown()
+                assertNull(rig.answers.poll(700, TimeUnit.MILLISECONDS))
+                assertEquals("the request was sent after the cancel", 0, raw.requests.get())
+            }
+        }
+    }
+
+    @Test fun cancelAfterTheConnectionIsSetButBeforeItConnectsSendsNothing() {
+        val raw = Raw { s, _, _, _ -> reply(s, "HTTP/1.1 200 OK\r\nContent-Length: 2", "ok".toByteArray()) }
+        val atConnect = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        // One thread: a task that it ran after the cancel shows that the disconnect ended.
+        val closer = Executors.newSingleThreadExecutor { Thread(it, "test-close").apply { isDaemon = true } }
+        raw.use {
+            Rig(hook = { if (it == "connect") { atConnect.countDown(); holdUninterrupted(go) } }, closer = closer).use { rig ->
+                rig.start(4, "GET", raw.url("/x"))
+                assertTrue(atConnect.await(5, TimeUnit.SECONDS))
+                // The job passed the flag check of attach(): the cancel comes after it, and the disconnect before the connect.
+                rig.cancel(4)
+                rig.main.submit {}.get(5, TimeUnit.SECONDS)
+                closer.submit {}.get(5, TimeUnit.SECONDS)
                 go.countDown()
                 assertNull(rig.answers.poll(700, TimeUnit.MILLISECONDS))
                 assertEquals("the request was sent after the cancel", 0, raw.requests.get())
@@ -470,20 +509,23 @@ class HttpNetTest {
         }
     }
 
-    @Test fun cancelAllAnswersNothingAndLaterStartsFail() = Rig().use { rig ->
-        settle(rig)
-        val before = aborted(rig)
-        rig.start(1, "GET", u("/slow?ms=5000"))
-        rig.start(2, "GET", u("/slow?ms=5000"))
-        Thread.sleep(100)
-        rig.onMain { rig.net.cancelAll() }
-        assertNull(rig.answers.poll(700, TimeUnit.MILLISECONDS))
-        awaitAborted(rig, before + 2)
-        rig.start(3, "GET", u("/echo"))
-        val a = rig.next()
-        assertEquals(0, a.status)
-        assertEquals(3, a.id)
-        assertEquals("the HTTP transport is stopped", a.headText)
+    @Test fun cancelAllAnswersNothingAndLaterStartsFail() {
+        val closed = AtomicInteger()
+        Raw(holdUntilClosed(closed)).use { raw ->
+            Rig().use { rig ->
+                rig.start(1, "GET", raw.url("/slow"))
+                rig.start(2, "GET", raw.url("/slow"))
+                await("two requests at the server") { raw.requests.get() == 2 }
+                rig.onMain { rig.net.cancelAll() }
+                await("two clients gone") { closed.get() == 2 }
+                assertNull(rig.answers.poll(700, TimeUnit.MILLISECONDS))
+                rig.start(3, "GET", u("/echo"))
+                val a = rig.next()
+                assertEquals(0, a.status)
+                assertEquals(3, a.id)
+                assertEquals("the HTTP transport is stopped", a.headText)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ errors

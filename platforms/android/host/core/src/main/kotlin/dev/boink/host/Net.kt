@@ -78,6 +78,8 @@ class HttpNet(
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     private val latin1Wire: Boolean = !onAndroidVm,
     private val hook: (String) -> Unit = {},
+    /** disconnect() can do network I/O (a TLS close), so it runs here, not on the main thread or a busy pool thread; a test gives one thread to see when it ended. */
+    private val closer: ExecutorService = Executors.newCachedThreadPool(daemonFactory("boink-http-close")),
 ) : Net {
     override var answer: (Int, Int, ByteArray, ByteArray) -> Unit = { _, _, _, _ -> }
 
@@ -93,6 +95,11 @@ class HttpNet(
         /** Publishes the connection, then looks at the flag again: a cancel that came first stops the job here. */
         fun attach(c: HttpURLConnection) {
             conn = c
+            stopIfCanceled(c)
+        }
+
+        /** After connect(): a cancel that came since attach() did its disconnect too early, so close here. */
+        fun stopIfCanceled(c: HttpURLConnection) {
             if (canceled) {
                 try { c.disconnect() } catch (_: Throwable) {}
                 throw Canceled()
@@ -112,9 +119,6 @@ class HttpNet(
     private val flights = HashMap<Int, Flight>()
     private var stopped = false
     private val initLogged = AtomicBoolean()
-
-    /** disconnect() can do network I/O (a TLS close): never on the main thread, never on a busy pool thread. */
-    private val closer: ExecutorService = Executors.newCachedThreadPool(daemonFactory("boink-http-close"))
 
     override fun start(id: Int, req: ByteArray, body: ByteArray) {
         val flight = Flight()
@@ -260,8 +264,12 @@ class HttpNet(
             if (send) {
                 conn.doOutput = true
                 conn.setFixedLengthStreamingMode(body.size)
-                conn.outputStream.use { it.write(body) }
             }
+            hook("connect")
+            // A disconnect before the connect does not stop it (JDK): connect here, look at the flag again, and write after it.
+            conn.connect()
+            flight.stopIfCanceled(conn)
+            if (send) conn.outputStream.use { it.write(body) }
             val code = conn.responseCode
             flight.check()
             // A reply that is no valid HTTP gives code -1: it is an error answer with a text, not a status.
