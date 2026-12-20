@@ -336,7 +336,7 @@ def at_top(r, ev, plays, reduced):
 
 
 def readings(path):
-    """The case `still`: [opacity, what the pixel probe reads there]. A resting opacity of 0.5 reads about 0.54, so the readings are a scale."""
+    """The case `still`: [opacity, what the pixel probe reads there]. A resting opacity of 0.5 reads 0.545, so the readings are a scale."""
     if not os.path.exists(path):
         return [[0.0, 0.0], [1.0, 1.0]]
     ev = [json.loads(line) for line in open(path, encoding="utf-8")]
@@ -350,7 +350,8 @@ def readings(path):
 def still(r, ev, plays, reduced):
     scale = r.scale
     r.need(len(scale) == 8 and all(a[1] < b[1] for a, b in zip(scale, scale[1:-1])), f"the readings do not rise: {scale}")
-    r.need(all(abs(got - o) <= 0.08 for o, got in scale), f"a resting opacity is more than 0.08 off: {scale}")
+    # Measured on 18.5 and 26.2: the reading is 1.09 times the opacity, and 1 from 0.92 on (wide color, read as sRGB).
+    r.need(all(abs(got - min(1, 1.09 * o)) <= 0.02 for o, got in scale), f"the scale of the pixel probe is not the known one: {scale}")
 
 
 def read_as(scale, o):
