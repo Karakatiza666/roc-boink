@@ -15,10 +15,13 @@ struct Recording {
     let name: String
     let turns: [CorpusTurn]
     let states: [String]
-    init(_ name: String) throws {
+    let dir: String
+    init(_ name: String, dir: String = "tests/mobile/parity") throws {
         self.name = name
-        turns = try readTurns(readBytes("tests/mobile/parity/\(name)/turns.bin"))
-        states = lines(readText("tests/mobile/parity/\(name)/state.jsonl"))
+        self.dir = dir
+        turns = try readTurns(readBytes("\(dir)/\(name)/turns.bin"))
+        let path = "\(dir)/\(name)/state.jsonl"
+        states = FileManager.default.fileExists(atPath: path) ? lines(readText(path)) : []
     }
 
     func batch(_ t: Int) throws -> Batch { try Batch(records: turns[t].records, arena: turns[t].arena) }
@@ -124,14 +127,19 @@ func intentWords(_ line: String) -> [String] {
 }
 
 
-/// Gaps (ms) before a recorded batch where the recording wants plays to overlap; every other gap is 600 ms (design 9).
-let overlapGaps: [String: [Int: Double]] = ["fade": [6: 80], "motion": [3: 80]]
+/// The lines `TURN MS` of a gaps file: the time before a recorded batch where the recording wants plays to overlap. Every other gap is 600 ms (design 9).
+func gaps(_ path: String) -> [Int: Double] {
+    guard FileManager.default.fileExists(atPath: path) else { return [:] }
+    var out: [Int: Double] = [:]
+    for w in lines(readText(path)).map(intentWords) where w.count == 2 { if let t = Int(w[0]), let ms = Double(w[1]) { out[t] = ms } }
+    return out
+}
 
 func playTests() {
     for name in iosCases() {
         test("plays: \(name) gives plays.jsonl") {
             let s = try Session(name)
-            s.run(gaps: overlapGaps[name] ?? [:])
+            s.run(gaps: gaps("tests/ios/\(name).gaps"))
             same(s.failure, nil, "\(name) session")
             same(s.next, s.rec.turns.count, "\(name): turns applied")
             same(s.runner.running.count, 0, "\(name): plays still running at the end")
@@ -147,6 +155,27 @@ func playTests() {
                 } else {
                     check(false, "no \(path)")
                 }
+            }
+        }
+    }
+
+    // The synthetic recordings of the simulator (tests/ios/cases.py), here on the fake clock.
+    let made = ".tmp/ios-core/cases"
+    let names = ((try? FileManager.default.contentsOfDirectory(atPath: made)) ?? []).sorted()
+    check(names.count >= 14, "the cases of tests/ios/cases.py: \(names)")
+    for name in names {
+        // With reduced motion an exit ends at once, so a recording of a revival is not possible.
+        for reduced in name.hasPrefix("revive") || ["toggle", "own_rest"].contains(name) ? [false] : [false, true] {
+            test("ios case: \(name)\(reduced ? " with reduced motion" : "") plays to its end") {
+                let s = try Session(name, dir: made, reducedMotion: reduced)
+                s.run(gaps: gaps("\(made)/\(name)/gaps"))
+                same(s.failure, nil, "\(name) session")
+                same(s.next, s.rec.turns.count, "\(name): turns applied")
+                same(s.animator.guardLines.count, 0, "\(name): guard lines")
+                same(s.animator.cache.log.lines, [], "\(name): log lines")
+                same(s.animator.registry.runningCount, 0, "\(name): plays in the registry at the end")
+                let plays = s.runner.started.filter { !$0.jump }.count
+                check(reduced ? plays == (name == "reduced" ? 2 : 0) : plays > 0 || name == "move", "\(name): \(plays) plays")
             }
         }
     }

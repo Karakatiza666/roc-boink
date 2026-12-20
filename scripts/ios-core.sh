@@ -20,6 +20,8 @@ test)
 	# Ordered by name: the Core, then its tests (main.swift is the entry).
 	swiftc -swift-version 6 -Onone -module-cache-path "$OUT/modules" -import-objc-header hostlib/anim/boink_anim.h \
 		platforms/ios/host/Core/*.swift platforms/ios/host/Core/Tests/*.swift "$LIB" -lm -o "$OUT/ios-core-test"
+	rm -rf "$OUT/cases"
+	python3 -I tests/ios/cases.py "$OUT/cases"
 	"$OUT/ios-core-test"
 	;;
 *)

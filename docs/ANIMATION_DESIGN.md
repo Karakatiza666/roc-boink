@@ -1128,7 +1128,7 @@ The word "motion" always means the model-held value. That is why the mobile attr
 | `Motion.keys`, `Html.motion` | KT1 | KT1 | later, with the subscription | later | later | later |
 | Kinds of one platform | `css`, `blur`, `draw`, `crossfade`, `slide` | as the web | `slide` by size | `row_fade`, `row_slide`, `row_gap`, `swap`, `disclose` | `per_os`; extension attributes | `per_os`; extension attributes |
 | Reduced motion | the app's CSS; built-ins instant unless `always` | as the web | no play unless `always` | no play, or a fade for a slide, unless `always` | animator scale 0: no play unless `always` | Reduce Motion: no play unless `always` |
-| Overlap of plays | the CSS engine | the CSS engine | reverse from the drawn value (`turn`; defect D3, AN13) | as DVUI (AN13) | plays add | plays add |
+| Overlap of plays | the CSS engine | the CSS engine | reverse from the drawn value (`turn`; defect D3, AN13) | as DVUI (AN13) | plays add (Q4 of `MOBILE_ANIMATION_DESIGN.md` proposes blend) | SwiftUI blends (measured, `MOBILE_ANIMATION_DESIGN.md` 3.3) |
 
 A kind of another platform is refused with the texts that the schemas already have (`packages/*/boink.zon`, `.refused`). New in 0.0.6 on mobile: `slide` ("`slide` changes the layout on the web. The mobile hosts do not animate a size. Use `fly` or `scale`.").
 
