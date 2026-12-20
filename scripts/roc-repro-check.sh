@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The ci step roc-repros: faults of Roc nightlies 12-17 to 12-19 that the pinned compiler must not have.
+# The ci step roc-repros: faults of Roc nightlies from 12-17 that the pinned compiler must not have.
 #   scripts/roc-repro-check.sh [ROC] [ZIG]     (defaults tools/roc/roc, tools/zig/zig)
-# 1. tests/dvui/compiler-repros/20-*/run.sh: a text freed too early, at --opt=speed and --opt=size --specialize=yes.
+# 1. tests/dvui/compiler-repros/20-*/run.sh: a text freed too early (roc-lang/roc issue 14093), at --opt=speed and --opt=size --specialize=yes.
 # 2. lazy-fault.scm of the same folder, at --opt=speed on the native spec host: a lazy list must show 7 rows after a scroll.
 # Exit 1 when one of them is wrong. A pin move runs this step before it is accepted.
 set -u
