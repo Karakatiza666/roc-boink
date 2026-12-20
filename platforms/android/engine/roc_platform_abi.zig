@@ -1462,8 +1462,8 @@ pub const HostWriteArgs = extern struct {
 // Platform Type Aliases
 
 pub const HostCall = __AnonStruct_9106d6e78a7e5106;
-pub const HostSettleArg1 = *Template;
-pub const TemplateOps = RocList(__AnonStruct_abc85d7b07eebe63);
+pub const HostSettleArg1 = Template;
+pub const TemplateOps = __AnonStruct_abc85d7b07eebe63;
 
 // Generated Refcount Helpers
 

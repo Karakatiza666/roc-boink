@@ -1875,8 +1875,8 @@ pub struct HostWsArgs {
 // Platform Type Aliases
 
 pub type HostCall = AnonStruct9106d6e78a7e5106;
-pub type HostSettleArg1 = *mut Template;
-pub type TemplateOps = RocList<AnonStructAbc85d7b07eebe63>;
+pub type HostSettleArg1 = Template;
+pub type TemplateOps = AnonStructAbc85d7b07eebe63;
 pub type HostWs = AnonStruct9106d6e78a7e5106;
 
 // Generated Refcount Helpers
