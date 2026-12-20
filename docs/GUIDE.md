@@ -822,14 +822,14 @@ A play that has `|always` runs anyway. Use it only for a play that carries meani
 
 ### When a play is interrupted
 
-A play never stops another play. The drawn value is the sum of the plays that run, so a change in the middle of a play goes on from where the element is drawn.
+An element goes on from where it is drawn. A new play starts there, with no jump, and goes to its own end value. The older plays go on below it, so the newest play wins smoothly: when it ends, the element is at its end value, also if an older and longer play is still running. The same on Android and on iOS.
 
 | Case | What happens |
 |---|---|
 | An exit starts while an enter runs | The enter goes on during the delay of the exit |
 | A block comes back while its exit runs | The exit turns back to the open state with the timing of `out:`, with no delay and no stagger |
-| A second `pose` | Each changed field plays from the drawn value |
-| An item moves again while it moves | The new move adds to the old one |
+| A second `pose` | Each changed field plays from the drawn value to the new value. A field that the new `pose` does not change goes on with its own play |
+| An item moves again while it moves | The item goes on from where it is drawn to its new place |
 
 ### A leaving view
 

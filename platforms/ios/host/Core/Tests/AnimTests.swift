@@ -52,7 +52,7 @@ func animTests() {
         check(rows > 500, "values compared: \(rows)")
     }
 
-    test("anim: the track sum of the oracle gives the track vectors") {
+    test("anim: the track blend of the oracle gives the track vectors") {
         var n = 0
         for v in vectors {
             guard let t = v["track"] else { continue }
@@ -70,7 +70,7 @@ func animTests() {
                     case "bezier": timing = .bezier(e[1].number!, e[2].number!, e[3].number!, e[4].number!)
                     default: timing = .bezier(0, 0, 1, 1)
                     }
-                    value += p["delta"]!.number! * Oracle.progress(timing, duration: p["duration"]!.number!, ms - begin - p["delay"]!.number!)
+                    value += (p["to"]!.number! - value) * Oracle.progress(timing, duration: p["duration"]!.number!, ms - begin - p["delay"]!.number!)
                 }
                 n += 1
                 check(close(value, row.array[1].number!, 2e-5), "\(v["name"]!.string!) at \(ms): got \(value), want \(row.array[1].number!)")

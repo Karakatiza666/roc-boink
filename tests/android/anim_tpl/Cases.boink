@@ -3,7 +3,7 @@ import core.Ctx
 
 # One button for each case of docs/MOBILE_ANIMATION_DESIGN.md 10.1. tests/android/anim.py clicks them and compares what
 # is drawn with the same plays there: a change of a number here is a change there too.
-Model : { curve : Bool, frames : Bool, spring : Bool, both : Bool, always : Bool, far : Bool, box : Bool, slow : Bool, late : Bool, grid : Bool, wave : Bool, inside : U64, note : Str, ten : List(U64), moves : Bool, items : List(U64), pair : List(U64), many : Bool, hundred : List(U64), screens : Bool, here : Bool }
+Model : { curve : Bool, frames : Bool, spring : Bool, both : Bool, always : Bool, far : Bool, box : Bool, slow : Bool, late : Bool, grid : Bool, wave : Bool, inside : U64, note : Str, ten : List(U64), moves : Bool, items : List(U64), pair : List(U64), many : Bool, hundred : List(U64), screens : Bool, here : Bool, tune : U64 }
 
 three : {} -> MobileAnim
 three = |{}| MobileAnim.keyframes({ duration: 400, easing: Linear, frames: [(0, { opacity: 0, rotate: 90 }), (0.5, { dy: -20, sx: 1.5, sy: 1.5 }), (1, {})] })
@@ -16,6 +16,16 @@ sink = |{}| MobileAnim.between({ delay: 100, timing: Spring({ stiffness: 100, da
 
 place : Bool -> MobileAnim.Pose
 place = |far| if far { dx: 100, opacity: 0.5, duration: 400 } else { duration: 400 }
+
+# Plays that overlap on one pose: a long one, a short one over it, and one that changes the opacity only.
+tune_at : U64 -> MobileAnim.Pose
+tune_at = |n|
+	match n {
+		1 => { dx: 100, duration: 1600 }
+		2 => { dx: 40, duration: 150 }
+		3 => { dx: 100, opacity: 0.2, duration: 400 }
+		_ => { duration: 400 }
+	}
 
 wave_at : Bool, U64 -> MobileAnim.Pose
 wave_at = |on, i| if on { dx: 4, dy: 8, rotate: 45, opacity: 0.5, delay: i, duration: 2000 } else { duration: 2000 }
@@ -34,7 +44,7 @@ turn = |xs|
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, slow: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], moves: Bool.False, items: [1, 2, 3, 4], pair: [1, 1000000000000], many: Bool.False, hundred: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], screens: Bool.False, here: Bool.True }
+init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, slow: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], moves: Bool.False, items: [1, 2, 3, 4], pair: [1, 1000000000000], many: Bool.False, hundred: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], screens: Bool.False, here: Bool.True, tune: 0 }
 </script>
 
 <column spacing={2} padding={All(8)} width={Fill}>
@@ -70,7 +80,12 @@ init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.Fals
 		<button variant={Text} onclick={|_| screens = !screens}>Screens</button>
 		<button variant={Text} onclick={|_| here = !here}>Go</button>
 	</row>
+	<row>
+		<button variant={Text} onclick={|_| tune = tune + 1}>Tune</button>
+		<button variant={Text} onclick={|_| tune = 3}>Mask</button>
+	</row>
 	<text id="pose" pose={place(far)}>pose</text>
+	<text id="blend" pose={tune_at(tune)}>blend</text>
 	<button id="mover" variant={Text} pose={place(far)} onclick={|_| inside = inside + 1}>Mover</button>
 	{#if curve}
 		<text id="curve" in:fly={{ x: 100, y: -50 }}>curve</text>
@@ -145,6 +160,11 @@ init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.Fals
 				<button id={"pair${i.to_str()}"} animate:flip={{ duration: 1000, easing: Linear }}>pair {i}</button>
 			{/each}
 		</form>
+		<row spacing={4}>
+			{#each items as i (i)}
+				<text id={"tide${i.to_str()}"} animate:flip={{ duration: 1600, easing: Linear }}>tide</text>
+			{/each}
+		</row>
 	{/if}
 	{#if many}
 		{#each ten as r (r)}

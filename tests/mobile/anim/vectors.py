@@ -12,9 +12,9 @@ boink_anim_parse gives, hostlib/anim/boink_anim.h) and `at` ([ms after the begin
 Or `bad` (why it does not play), or `none` (an `os` spec without this OS).
 
 A track vector (docs/MOBILE_ANIMATION_DESIGN.md 6.1): `track` {`base`, `plays`: [{`begin`, `delay`,
-`delta`, `duration`, `easing`: ["linear"] or ["bezier", x1, y1, x2, y2] or ["spring", m, k, c]}]}
-and `at` ([ms, value]). The value is `base` plus, for each play that has begun, `delta` times its
-progress; a play never stops another play.
+`to`, `duration`, `easing`: ["linear"] or ["bezier", x1, y1, x2, y2] or ["spring", m, k, c]}]}
+and `at` ([ms, value]). The value starts at `base`; from the oldest play that has begun to the newest,
+`v = v + (to - v) * progress` (the blend rule of SwiftUI); a play never stops another play.
 """
 import cmath
 import json
@@ -277,7 +277,7 @@ def track_value(base, plays, ms):
             continue
         t = ms - p["begin"] - p["delay"]
         e = 1 if t >= p["duration"] else 0 if t <= 0 else progress(p["easing"])(t, p["duration"])
-        v += p["delta"] * e
+        v += (p["to"] - v) * e
     return v
 
 
@@ -294,16 +294,18 @@ def tracks():
     outc = ["bezier", 0.33, 1, 0.68, 1]
     sp = ["spring", 1, 100, 10]
     return [
-        trk("one play", 0, [{"begin": 0, "delta": 100, "duration": 300, "easing": outc}], [-10, 0, 40, 150, 299, 300, 500]),
-        trk("a delay", 10, [{"begin": 20, "delay": 100, "delta": -10, "duration": 200, "easing": lin}], [0, 19, 20, 100, 120, 220, 320, 400]),
-        trk("a second play adds", 0, [{"begin": 0, "delta": 10, "duration": 200, "easing": lin}, {"begin": 100, "delta": 20, "duration": 200, "easing": lin}], [0, 50, 100, 150, 200, 250, 300, 400]),
-        trk("a second play, a delay on each", 5, [{"begin": 0, "delay": 30, "delta": 10, "duration": 200, "easing": lin}, {"begin": 100, "delay": 60, "delta": -25, "duration": 100, "easing": outc}], [0, 30, 100, 160, 230, 260, 400]),
-        trk("a spring over a curve", 0, [{"begin": 0, "delta": 50, "duration": 400, "easing": outc}, {"begin": 150, "delta": -30, "easing": sp}], [0, 100, 150, 200, 300, 400, 600, 1000]),
-        trk("two springs, a third play", 1, [{"begin": 0, "delta": -1, "easing": ["spring", 1, 300, 20]}, {"begin": 40, "delta": 2, "easing": sp}, {"begin": 90, "delta": 0.5, "duration": 100, "easing": lin}], [0, 40, 90, 140, 200, 500, 1500]),
-        trk("an exit, then the revival", 1, [{"begin": 0, "delta": -1, "duration": 300, "easing": lin}, {"begin": 150, "delta": 1, "duration": 300, "easing": lin}], [0, 100, 150, 200, 300, 450, 600]),
-        trk("an exit with a revival after its end", 1, [{"begin": 0, "delta": -1, "duration": 100, "easing": lin}, {"begin": 200, "delta": 1, "duration": 100, "easing": lin}], [50, 100, 150, 200, 250, 300]),
-        trk("three plays that began at one time", 0, [{"begin": 0, "delta": 1, "duration": 100, "easing": lin}] * 3, [0, 50, 100]),
-        trk("an old play that is not at its end", 0, [{"begin": 0, "delta": 8, "duration": 1000, "easing": lin}, {"begin": 500, "delta": 4, "duration": 100, "easing": lin}], [499, 500, 550, 600, 700, 1000]),
+        trk("one play", 0, [{"begin": 0, "to": 100, "duration": 300, "easing": outc}], [-10, 0, 40, 150, 299, 300, 500]),
+        trk("a delay", 10, [{"begin": 20, "delay": 100, "to": 0, "duration": 200, "easing": lin}], [0, 19, 20, 100, 120, 220, 320, 400]),
+        trk("a second play blends", 0, [{"begin": 0, "to": 10, "duration": 200, "easing": lin}, {"begin": 100, "to": 30, "duration": 200, "easing": lin}], [0, 50, 100, 150, 200, 250, 300, 400]),
+        trk("a second play, a delay on each", 5, [{"begin": 0, "delay": 30, "to": 15, "duration": 200, "easing": lin}, {"begin": 100, "delay": 60, "to": -10, "duration": 100, "easing": outc}], [0, 30, 100, 160, 230, 260, 400]),
+        trk("a spring over a curve", 0, [{"begin": 0, "to": 50, "duration": 400, "easing": outc}, {"begin": 150, "to": 20, "easing": sp}], [0, 100, 150, 200, 300, 400, 600, 1000]),
+        trk("two springs, a third play", 1, [{"begin": 0, "to": 0, "easing": ["spring", 1, 300, 20]}, {"begin": 40, "to": 2, "easing": sp}, {"begin": 90, "to": 2.5, "duration": 100, "easing": lin}], [0, 40, 90, 140, 200, 500, 1500]),
+        trk("an exit, then the revival", 1, [{"begin": 0, "to": 0, "duration": 300, "easing": lin}, {"begin": 150, "to": 1, "duration": 300, "easing": lin}], [0, 100, 150, 200, 300, 450, 600]),
+        trk("an exit with a revival after its end", 1, [{"begin": 0, "to": 0, "duration": 100, "easing": lin}, {"begin": 200, "to": 1, "duration": 100, "easing": lin}], [50, 100, 150, 200, 250, 300]),
+        trk("three plays that began at one time", 0, [{"begin": 0, "to": 1, "duration": 100, "easing": lin}] * 3, [0, 50, 100]),
+        trk("an old play that is not at its end", 0, [{"begin": 0, "to": 8, "duration": 1000, "easing": lin}, {"begin": 500, "to": 12, "duration": 100, "easing": lin}], [499, 500, 550, 600, 700, 1000]),
+        trk("a short play over a long one", 0, [{"begin": 0, "to": 100, "duration": 1000, "easing": lin}, {"begin": 200, "to": 40, "duration": 100, "easing": lin}], [199, 200, 250, 300, 301, 600, 1000, 1200]),
+        trk("a short play over two long ones", 3, [{"begin": 0, "to": 100, "duration": 1000, "easing": outc}, {"begin": 100, "to": -50, "duration": 800, "easing": lin}, {"begin": 300, "to": 7, "duration": 60, "easing": lin}], [100, 300, 330, 360, 400, 900, 1000]),
     ]
 
 

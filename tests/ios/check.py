@@ -57,10 +57,8 @@ def plain_curve(play):
 
 
 class Track:
-    """One layer of one node. Two rules for a play that starts while another runs:
-    add    (docs/MOBILE_ANIMATION_DESIGN.md 6.1) base plus delta times the progress of each play;
-    blend  (measured: what SwiftUI does) the play goes from the value that the older plays give at that time, which still moves, to its target.
-    They are the same when no two plays overlap."""
+    """One layer of one node. The one rule for a play that starts while another runs is the blend (docs/MOBILE_ANIMATION_DESIGN.md 6.1,
+    what SwiftUI does): the play goes from the value that the older plays give at that time, which still moves, to its target."""
 
     def __init__(self, layer, plays, base):
         self.layer, self.plays, self.base = layer, plays, base
@@ -71,11 +69,11 @@ class Track:
             p["f"] = p.get("f") or curve(p)
             last = p["to"]
 
-    def state(self, t, rule="blend", lags=None):
+    def state(self, t, lags=None):
         v = list(self.base)
         for k, p in enumerate(self.plays):
             e = p["f"](t - p["t"] - p["delay"] - (lags[k] if lags else 0))
-            v = [x + (d if rule == "add" else to - x) * e for x, d, to in zip(v, p["delta"], p["to"])]
+            v = [x + (to - x) * e for x, to in zip(v, p["to"])]
         return v
 
     def fields(self, state):
@@ -88,9 +86,9 @@ class Track:
             out = [max(a, b) for a, b in zip(out, d)]
         return out
 
-    def excess(self, t, got, rule, lags=None):
+    def excess(self, t, got, lags=None):
         """How far the fields `got` are outside the oracle's window, as a part of the limit (over 1: fails), the field, and the distance."""
-        want = [self.fields(self.state(t + k * WINDOW / 12, rule, lags)) for k in range(-12, 13)]
+        want = [self.fields(self.state(t + k * WINDOW / 12, lags)) for k in range(-12, 13)]
         travel, worst = self.travel(), (0.0, "", 0.0)
         for i in DRAWN:
             lo, hi = min(w[i] for w in want), max(w[i] for w in want)
@@ -99,12 +97,12 @@ class Track:
             worst = max(worst, (over / limit, FIELDS[i], over))
         return worst
 
-    def fit(self, samples, rule, latest=120):
+    def fit(self, samples, latest=120):
         """The delay of each play that gives the smallest error over all frames, and that error as a part of the travel (report only)."""
         size = [max(abs(p["delta"][i]) for p in self.plays) for i in range(len(self.base))]
 
         def err(lags, part):
-            return max((abs(a - b) / z for t, v in part for a, b, z in zip(self.state(t, rule, lags), v, size) if z), default=0.0)
+            return max((abs(a - b) / z for t, v in part for a, b, z in zip(self.state(t, lags), v, size) if z), default=0.0)
 
         # A play is fitted on the frames before the next one starts.
         lags = [0] * len(self.plays)
@@ -142,16 +140,16 @@ class Track:
         # A delay also gives a gap: there nothing plays.
         gaps = [(a, b) for a, b in gaps if any(p["t"] + p["delay"] + 20 <= a and b <= p["t"] + p["delay"] + p["duration"] for p in self.plays)]
         samples = [x for x in samples if x[0] not in [b for _, b in gaps]]
-        lags = self.fit(samples, "blend")[1]
+        lags = self.fit(samples)[1]
 
         def far(part, lags, move=0):
-            return max((min(max(abs(a - b) / z for a, b, z in zip(self.state(t - move + j, "blend", lags), v, size) if z) for j in range(-STAMP, STAMP + 1, 2)) for t, v in part), default=0.0)
+            return max((min(max(abs(a - b) / z for a, b, z in zip(self.state(t - move + j, lags), v, size) if z) for j in range(-STAMP, STAMP + 1, 2)) for t, v in part), default=0.0)
 
         def moved(cuts, best):
             """The distance when the clock moves at `cuts`: the first play is fitted before the first cut, the second play has any start."""
             edges, found = [-math.inf] + cuts + [math.inf], None
             parts = [[x for x in samples if a < x[0] <= b] for a, b in zip(edges, edges[1:])]
-            first = self.fit(parts[0], "blend")[1][0] if parts[0] else lags[0]
+            first = self.fit(parts[0])[1][0] if parts[0] else lags[0]
             for k in range(EARLIEST - 17, TWO_FRAMES + 18, 3) if len(lags) > 1 else [0]:
                 mine = [first, k] + lags[2:] if len(lags) > 1 else [first]
                 worst, at, way = far(parts[0], mine), 0, []
@@ -181,7 +179,7 @@ def rest(play, d):
 
 class Result:
     def __init__(self, name):
-        self.name, self.rows, self.bad, self.worst, self.add, self.fits = name, [], [], 0.0, 0.0, []
+        self.name, self.rows, self.bad, self.worst, self.fits = name, [], [], 0.0, []
         self.ends, self.lefts, self.starts, self.exact = [], [], 0.0, []
 
     def need(self, ok, why):
@@ -249,19 +247,19 @@ def check(path, name):
                     # The last frame holds, until the node goes.
                     t = min(at, gone.get(key[:2], at))
                     v = [x for s, x in got if s <= t][-1]
-                over, field, by = tr.excess(t, tr.fields(v), "blend")
+                over, field, by = tr.excess(t, tr.fields(v))
                 if over > 1 and len(ps) > 1 and not eyes:
                     # Plays that overlap start after their calls with different delays, and one window cannot move both.
-                    starts = starts or tr.fit(moving, "blend", TWO_FRAMES)[1]
+                    starts = starts or tr.fit(moving, TWO_FRAMES)[1]
                     r.starts = max(r.starts, over)
-                    over, field, by = tr.excess(t, tr.fields(v), "blend", starts)
+                    over, field, by = tr.excess(t, tr.fields(v), starts)
                 r.rows.append((p["id"], key[2], p["dir"], part, t - b, tr.fields(v), tr.fields(tr.state(t)), over))
                 if eyes:
                     continue  # a capture holds the main thread: only the pixels are judged
-                r.worst, r.add = max(r.worst, over), max(r.add, tr.excess(t, tr.fields(v), "add")[0])
+                r.worst = max(r.worst, over)
                 r.need(over <= 1, f"play {p['id']} {key[2]} at {part or 'end'}: {field} is {by:.3f} outside the window (limit part {over:.2f})")
         if moving:
-            blend, lags = tr.fit(moving, "blend")
+            blend, lags = tr.fit(moving)
             if not eyes:
                 for group in tr.groups():
                     seen = [g for g in moving if group.plays[0]["t"] <= g[0] <= group.end()]
@@ -271,7 +269,7 @@ def check(path, name):
                     x = group.exact(seen)
                     r.exact.append(x)
                     r.need(x[0] <= EXACT, f"node {key[0]} {key[2]}: {x[0]:.4f} of the travel from the exact curve")
-            r.fits.append((blend, lags, tr.fit(moving, "add")[0] if len(ps) > 1 else None, len(moving) * 1000 / (end - first)))
+            r.fits.append((blend, lags, len(moving) * 1000 / (end - first)))
 
     # The end of each exit.
     leaves = [(i, e) for i, e in enumerate(ev) if e["ev"] == "leave"]
@@ -457,13 +455,12 @@ def main():
                 r = Result(name)
                 r.bad = [f"the trace has no answer: {type(e).__name__} {e}"]
                 r.pixels, r.os = [], "?"
-            err = ", ".join(f"{e:.4f}" + (f" ({a:.4f} if plays add)" if a is not None else "") for e, _, a, _ in r.fits)
-            lag = ", ".join(" ".join(map(str, x)) for _, x, _, _ in r.fits)
-            fps = ", ".join(f"{x:.0f}" for _, _, _, x in r.fits)
+            err = ", ".join(f"{e:.4f}" for e, _, _ in r.fits)
+            lag = ", ".join(" ".join(map(str, x)) for _, x, _ in r.fits)
+            fps = ", ".join(f"{x:.0f}" for _, _, x in r.fits)
             ends = f"{min(r.ends):.0f} to {max(r.ends):.0f}" if r.ends else ""
             lefts = ", ".join(f"{t:.0f} ({lo:.0f} to {hi:.0f})" for _, t, lo, hi in r.lefts)
-            mark = f"; MARKED: {r.add:.2f} of the limit if plays add" if r.add > 1 else ""
-            mark += f"; MARKED: {r.starts:.2f} with one start for both plays" if r.starts else ""
+            mark = f"; MARKED: {r.starts:.2f} with one start for both plays" if r.starts else ""
             exact = ", ".join(f"{x:.4f}" + (f" (frames left out: {n}, clock {m})" if n or m else "") for x, n, m in r.exact)
             out.append(f"| {mode}/{name} | {len(r.rows)} | {r.worst:.2f}{mark} | {exact} | {err} | {lag} | {fps} | {ends} | {lefts} | {'FAIL' if r.bad else 'pass'} |")
             bad += bool(r.bad)
