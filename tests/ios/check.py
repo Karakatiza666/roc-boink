@@ -135,6 +135,8 @@ class Track:
         judged; and at a gap, or at the start of the second play, the clock may move against the stamps by at most one frame.
         Gives the distance, the number of gaps, and those moves in ms."""
         size = [max(abs(p["delta"][i]) for p in self.plays) for i in range(len(self.base))]
+        if not any(size):  # a play to the value that the layer has: nothing may move
+            return max(abs(a - b) for _, v in samples for a, b in zip(v, self.base)), 0, []
         gaps = [(a[0], b[0]) for a, b in zip(samples, samples[1:]) if b[0] - a[0] > 25]
         # A delay also gives a gap: there nothing plays.
         gaps = [(a, b) for a, b in gaps if any(p["t"] + p["delay"] + 20 <= a and b <= p["t"] + p["delay"] + p["duration"] for p in self.plays)]
@@ -253,7 +255,11 @@ def check(path, name):
             blend, lags = tr.fit(moving, "blend")
             if not eyes:
                 for group in tr.groups():
-                    x = group.exact([g for g in moving if group.plays[0]["t"] <= g[0] <= group.end()])
+                    seen = [g for g in moving if group.plays[0]["t"] <= g[0] <= group.end()]
+                    if not seen:
+                        r.need(False, f"play {group.plays[0]['id']}: no frame in its time")
+                        continue
+                    x = group.exact(seen)
                     r.exact.append(x)
                     r.need(x[0] <= EXACT, f"node {key[0]} {key[2]}: {x[0]:.4f} of the travel from the exact curve")
             r.fits.append((blend, lags, tr.fit(moving, "add")[0] if len(ps) > 1 else None, len(moving) * 1000 / (end - first)))

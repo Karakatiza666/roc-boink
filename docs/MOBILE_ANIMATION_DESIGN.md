@@ -134,6 +134,7 @@ Rules of the player that the simulator showed [AN10]:
 | The host first applies the batch to the models, then sets the first state of each play (an enter at 0, a jump, the epoch of a move), then calls `withAnimation` for each play | A second `withAnimation` makes SwiftUI take the changes before it: a view that came without its first state would show the open state |
 | An enter starts in `onAppear` of its node, one time for the node token. Its frame 0 is drawn before | `onAppear` comes again when a page comes back |
 | The layers that a node has come from its template, so no modifier comes or goes | Another modifier chain is another view: it loses its state |
+| An enter or exit layer that is open with no play on it draws the own state (section 2). The player writes it outside `withAnimation`, before the first play and after the last end | The frame at 100 % can have other values. The layer stays in the view, so the view keeps its identity |
 | The body of a probe must use the number that it gets | SwiftUI does not ask for the body of a modifier that gives its content as it is |
 | A play that other plays overlap ends with the last of them. Its guard timer then ends it, with no log line | SwiftUI calls the completions of one value together |
 
@@ -141,7 +142,7 @@ Rules of the player that the simulator showed [AN10]:
 
 | Case | What SwiftUI does | Evidence |
 |---|---|---|
-| A new play on a value that is in a play, curve or spring | It blends: `drawn = old(t) + (target - old(t)) * f(t)`. `old(t)` is the value of the older plays, which go on; `f` is the progress of the new play. It does not add: `old(t) + (target - old target) * f(t)` | [AN10]: error of all frames 0.001 to 0.010 of the travel with "blend" (0.05 in one fade with few frames), 0.008 to 0.16 with "add". The [docs](https://developer.apple.com/documentation/swiftui/customanimation/shouldmerge(previous:value:time:context:)) say only that "both animations run together and the system combines their results" |
+| A new play on a value that is in a play, curve or spring | It blends: `drawn = old(t) + (target - old(t)) * f(t)`. `old(t)` is the value of the older plays, which go on; `f` is the progress of the new play. It does not add: `old(t) + (target - old target) * f(t)` | [AN10]: error of all frames below 0.009 of the travel with "blend" (11.2); with "add" 0.07 for the recorded fade and up to 0.16 for springs. The [docs](https://developer.apple.com/documentation/swiftui/customanimation/shouldmerge(previous:value:time:context:)) say only that "both animations run together and the system combines their results" |
 | LEAVE during an enter | The exit layer starts. The enter layer continues. They are two values, so nothing merges | section 2 |
 | REVIVE during an exit | `withAnimation(out timing, no delay) { exit = 1 }`. The two plays on the exit layer blend | as row 1 |
 | End of an exit | The completion of the LEAVE transaction. A curve: `.removed`, "The entire animation is finished and will now be removed" (8 to 50 ms after the expected end [AN10]). A spring: `.logicallyComplete` at the settle time that the parser gives; the bare criteria "may still be in its long tail" (R5) | [docs: AnimationCompletionCriteria](https://developer.apple.com/documentation/swiftui/animationcompletioncriteria) |
@@ -521,7 +522,7 @@ If the Zig library does not link for the simulator, AN10 stops and reports. It d
 | Registry | Scripted cases with a fake runner, one for each row of 6.2, in one file that both hosts read (`tests/mobile/anim/registry.cases`) | the same | `left` at the first end; an old token accepted; REVIVE turns the inner block; a removed node stays in a wait list; a second LEAVE gives a second `left` |
 | Roc and boink | Expects for each word; goldens for both targets; `per_os`; refusals | `mobile-check`, `boink-test` | default of a spring field; `stagger=0` written |
 | Player, Android | Section 10.1 | emulator (`android-device`), then the phone if the brief allows | easing dropped (linear); restart in place of add; frame loop does not stop; duration scale not read |
-| Player, iOS | Section 10.1 | simulator, `ios.yml` | easing dropped; completion without the token; spring damping times 2; guard timer always fires |
+| Player, iOS | Section 10.1 | simulator, `ios.yml` | easing dropped; completion without the token; spring damping times 2; guard timer always fires; a play replaces the one before (curve, spring); an open layer at rest keeps its frame; the enter starts at each `onAppear` |
 
 ### 10.1 Equal behavior on two native engines
 
@@ -536,7 +537,9 @@ The two players are not compared with each other. Each is compared with the orac
 | End of a spring exit | `left` in the window of the table in section 0 |
 | Cases | 1: `OutCubic` enter. 2: three frames, linear. 3: spring enter, with its overshoot. 4: exit at 50 % of an enter. 5: revival at 50 % of an exit; no `left`. 6: a second `pose` at 50 % of the first. 7: reduced motion: no value between the ends, `left` in 100 ms; with `always`, case 1 |
 
-On iOS `tests/ios/check.py` reads the traces of the app, and the shift of the start is judged for each play: plays that overlap start 0 to 34 ms after their calls (two frames, section 0), each with its own delay. The checker judges the overlap with "blend" and marks each case that fails with "add". The pixels of three cases (`Pixels` in `Probe.swift`) show that the built-in modifiers draw what the probe gets, within 0.05 of the opacity and 3 units.
+On iOS `tests/ios/check.py` reads the traces of the app, and the shift of the start is judged for each play: plays that overlap start 0 to 34 ms after their calls (two frames, section 0), each with its own delay. The checker judges the overlap with "blend" and marks each case that fails with "add".
+
+iOS also has the exact curve limit of Android: each frame is within 0.01 of the travel, with each play from its own first frame. A sample carries the time when SwiftUI asks the probe, not the time of its frame, so a stamp may be 4 ms off. When SwiftUI leaves out a frame (a gap over 25 ms), the next stamp is late and is not judged. At such a gap, and when a second play starts, the clock of SwiftUI may move against the stamps by at most one frame. With these tolerances a play that restarts is still at 0.011 or more (0.023 in case 6) in each recorded trace [computed], SwiftUI at 0.009 or less. The pixels of four cases (`Pixels` in `Probe.swift`) show that the built-in modifiers draw what the probe gets, within 0.05 of the opacity and 3 units.
 
 | Device item, Android | Check |
 |---|---|
@@ -581,30 +584,51 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 |---|---|---|
 | R1 | Compose draws one frame at the new place before the move offset applies | AN8a starts with a frame-by-frame capture of one move on the emulator. If it fails: a Boink `Layout` that knows both places |
 | R2 | A wrapper that takes a node out of the flow makes its children lose state | AN8b only. Wrap from the first composition; check with text in a field |
-| R3 | Two `withAnimation` calls in one main-thread turn (a `pose` and an INTRO of one node) do not keep their own timing | AN10 checks it first. Fallback with a documented API: [`animation(_:body:)`](https://developer.apple.com/documentation/swiftui/view/animation(_:body:)) scopes a timing to its modifiers [docs]; or start the second play in the next turn |
-| R4 | An INTRO flag set before the first frame of a new view gives no play | Start the play in `onAppear` of the node's view. AN10 checks case 1 |
-| R5 | The `.removed` completion of a SwiftUI spring is much later than the visible rest | AN10 measures it. Fallback: `.logicallyComplete(after:)` with the settle time from the parser |
-| R6 | The Zig library does not link into the simulator app | First step of AN10. Stop and report |
-| R7 | The app does not build with `swiftc` alone, without an Xcode project | Fallback: a minimal project file in the tree, built with `xcodebuild` |
+| R3 | Two `withAnimation` calls in one main-thread turn (a `pose` and an INTRO of one node) do not keep their own timing | They do [AN10]: an exit, a `pose` and an enter of one batch, in 5 processes on each runtime. The condition is the `@State` rule of 3.2. No fallback is used |
+| R4 | An INTRO flag set before the first frame of a new view gives no play | It plays from `onAppear` of the node [AN10]; the first frame is the closed state; a view that goes and comes again starts nothing |
+| R5 | The `.removed` completion of a SwiftUI spring is much later than the visible rest | Measured for the default spring: 1.48 s after the start, that is 0.21 s after the settle time (1.27 s), 3 to 20 ms inside the limit of 10.1. The fallback is used: `.logicallyComplete(after:)` with the settle time gives `left` at 1.29 to 1.32 s |
+| R6 | The Zig library does not link into the simulator app | It links and runs [AN10]. The target has the version: `aarch64-ios.17.0-simulator` (without it the linker warns that the library is newer than the app) |
+| R7 | The app does not build with `swiftc` alone, without an Xcode project | It builds in 30 s with `xcrun --sdk iphonesimulator swiftc`, an `Info.plist` and an ad hoc signature [AN10]. No project file |
 | R8 | Many parts on Android cost too much in the draw phase | Measure 100 plays in AN7. The sum is a few floats for each node |
 | R9 | The block of an INTRO is not the block of its first node (hole 7) | AN5 reads the engine first. A block word in INTRO is an engine and wire change: report, do not add it alone |
+| R10 | "Plays add" is not the rule of SwiftUI | Found by AN10 (3.3). Q4. If the answer is no, the two OSes differ by up to 0.16 of the travel during an overlap; or each play on iOS gets its own progress value and a custom `Animatable` modifier adds them, which takes all plays from the built-in modifiers to the main thread |
+
+### 11.2 Measured in the simulator
+
+One run of `ios.yml`: iPhone 16 with iOS 18.5 and iPhone 17 with iOS 26.2 (the oldest and the newest runtime of the runner image `macos-15`). "Exact" is the largest distance of a frame from the oracle, as a part of the travel (limit 0.01). "If plays add" is the same for the rule of 6.1, with no tolerance of the stamps. All samples of 10.1 are inside their window on both. No guard line.
+
+| Case | Exact, 18.5 / 26.2 | If plays add | `left` after LEAVE, ms (window) |
+|---|---|---|---|
+| 1 `OutCubic`, 600 ms | 0.004 / 0.004 | same | 632 / 620 (583 to 850) |
+| 2 three frames, 900 ms | 0.001 / 0.001 | same | 933 / 930 (883 to 1150) |
+| 3 spring 1, 100, 10 | 0.001 / 0.003 | same | 1317 / 1315 (878 to 1520) |
+| 4 exit in an enter | 0.001 / 0.006 | same: two layers | 650 / 665 (583 to 850) |
+| 5 revival, curve | 0.001 / 0.002 | 0.010 / 0.009 | none, as wanted |
+| 5 revival, spring | 0.002 / 0.005 | 0.147 / 0.111, over the limit of 10.1 | none at the revival |
+| 6 second `pose`, curve | 0.004 / 0.008 | 0.017 / 0.012 | |
+| 6 second `pose`, spring | 0.004 / 0.004 | 0.128 / 0.154, over the limit of 10.1 | |
+| 7 reduced, launch argument | no value between the ends | | 1 / 1 (0 to 100) |
+| 7 reduced, system setting | no value between the ends | | 1 / 1 (0 to 100) |
+| 7 reduced, with `always` | 0.004 / 0.002 | same | 633 / 637 (583 to 850) |
+| the recording `fade` | 0.005 / 0.005 | 0.072 / 0.032; on 18.5 over the limit of 10.1 | 232, 250 / 206, 212 (183 to 450) |
 
 ## 12. Questions for the user
 
 | # | Question | Recommendation |
 |---|---|---|
 | Q1 | May the state attribute be named `pose`, not `motion`? | Yes. `Motion` is already the model-held value, KT1 adds `Html.motion`, and DVUI has an attribute `motion` |
-| Q2 | May the Android player add overlapping plays as SwiftUI does, in place of the Compose default (restart from the drawn value)? | Yes. It is the only way to the same path on both OSes. With the defaults, the two differ by up to 0.58 of the travel during one duration |
+| Q2 | (The premise was wrong: SwiftUI does not add, see Q4.) May the Android player add overlapping plays as SwiftUI does, in place of the Compose default (restart from the drawn value)? | Yes. It is the only way to the same path on both OSes. With the defaults, the two differ by up to 0.58 of the travel during one duration |
 | Q3 | `play:` on mobile (AN12) ships in 0.0.6 only if the KT1 row for the directive lands in time. Agreed? | Yes. It must not hold the Android release |
+| Q4 | May the shared overlap rule change from "plays add" to "blend", `v = v + (target_i - v) * f_i` from the oldest play to the newest? It is what SwiftUI does, and SwiftUI cannot be changed | Yes. AN6 is written with "add": `Track.value` of `Player.kt` and `Oracle.at` of `tests/android/anim.py` change, a few lines each. On Android a part then has a target in place of a delta, and the drawn value is a short loop; the cost is the same. Also to change: the track cases of `vectors.py` and their test in `anim_test.zig`. The path has no jump, also for springs. Nothing on iOS changes |
 
 ## 13. Not verified
 
 | Item | Where it is checked |
 |---|---|
-| Two `withAnimation` calls in one turn; a play started in `onAppear`; `.animation(_, value:)` on an item for a move | AN10 (R3, R4) |
-| When the `.removed` completion of `interpolatingSpring` fires | AN10 (R5) |
-| The exact mapping of mass, stiffness and damping to the Compose and SwiftUI solvers, in numbers | AN7 and AN10, case 3 |
-| A hand-built `.app` with `swiftc` and `simctl`; a Zig static library in a simulator link | AN10 (R6, R7) |
+| What a real device does: 120 Hz, frames under load | a device |
+| iOS 17: the minimum version has no runtime on the runner image (oldest: 18.5). The app is compiled for it | a device, or an image with that runtime |
+| The exact mapping of mass, stiffness and damping to the Compose solver, in numbers (SwiftUI: done, 11.2) | AN7, case 3 |
+| The background rule of section 6.4 on iOS: the app calls it, no case sends the app to the background | the live iOS host |
 | `onPlaced` with an offset in the placement block gives a correct first frame | AN8a (R1) |
 | `CoroutineScope(AndroidUiDispatcher.Main)` outside a composition for `Animatable`; what a change of the duration scale does to a running play | AN6 |
 | The block of an INTRO record | AN5 (R9) |
