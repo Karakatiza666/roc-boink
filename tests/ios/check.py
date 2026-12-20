@@ -35,7 +35,19 @@ def fields_at(frames, p):
 
 
 def curve(play):
-    """f(ms after the delay), 0 to 1."""
+    """f(ms after the delay), 0 to 1. The searches ask for the same times again and again."""
+    f, known = plain_curve(play), {}
+
+    def at(ms):
+        ms = round(ms, 4)
+        if ms not in known:
+            known[ms] = f(ms)
+        return known[ms]
+
+    return at
+
+
+def plain_curve(play):
     kind, *n = play["timing"]
     if kind == "spring":
         f = V.spring(*n)
@@ -56,7 +68,7 @@ class Track:
         for p in plays:
             p["to"] = p["pose"] if layer == "pose" else ([0.0] if p["dir"] == "down" else [1.0])
             p["delta"] = [x - y for x, y in zip(p["to"], last)]
-            p["f"] = curve(p)
+            p["f"] = p.get("f") or curve(p)
             last = p["to"]
 
     def state(self, t, rule="blend", lags=None):
@@ -103,11 +115,25 @@ class Track:
         return err(lags, samples), lags
 
 
+    def end(self):
+        return max(p["t"] + p["delay"] + p["duration"] for p in self.plays)
+
+    def groups(self):
+        """A track for each run of plays that overlap."""
+        out = []
+        for p in self.plays:
+            if not out or p["t"] > out[-1].end():
+                out.append(Track(self.layer, [p], out[-1].plays[-1]["to"] if out else self.base))
+            else:
+                out[-1] = Track(self.layer, out[-1].plays + [p], out[-1].base)
+        return out
+
     def exact(self, samples):
         """The largest distance from the exact curve, as a part of the travel, with each play from its own first frame. The window of
-        50 ms cannot see a play that starts again in place of going on; this limit can. When SwiftUI left out a frame (a gap over 25 ms),
-        the stamp of the next frame is late, so that frame is not judged, and the clock of the plays before the gap may have moved by up
-        to one frame. Gives the distance, that move, and the number of gaps."""
+        50 ms cannot see a play that starts again in place of going on; this limit can. Two faults of the stamps are known (the main
+        thread is busy, the clock of SwiftUI is not): after a gap of more than 25 ms the stamp of the first frame is late, so it is not
+        judged; and at a gap, or at the start of the second play, the clock may move against the stamps by at most one frame.
+        Gives the distance, the number of gaps, and those moves in ms."""
         size = [max(abs(p["delta"][i]) for p in self.plays) for i in range(len(self.base))]
         gaps = [(a[0], b[0]) for a, b in zip(samples, samples[1:]) if b[0] - a[0] > 25]
         # A delay also gives a gap: there nothing plays.
@@ -115,22 +141,26 @@ class Track:
         samples = [x for x in samples if x[0] not in [b for _, b in gaps]]
         lags = self.fit(samples, "blend")[1]
 
-        def far(lags, part=samples):
-            return max((min(max(abs(a - b) / z for a, b, z in zip(self.state(t + j, "blend", lags), v, size) if z) for j in range(-STAMP, STAMP + 1, 2)) for t, v in part), default=0.0)
+        def far(part, lags, move=0):
+            return max((min(max(abs(a - b) / z for a, b, z in zip(self.state(t - move + j, "blend", lags), v, size) if z) for j in range(-STAMP, STAMP + 1, 2)) for t, v in part), default=0.0)
 
-        best, shift = far(lags), 0
-        if best > EXACT and len(gaps) == 1:
-            cut = gaps[0][1]
-            early, late = [x for x in samples if x[0] < cut], [x for x in samples if x[0] >= cut]
-            old = len([p for p in self.plays if p["t"] < gaps[0][0] - 5])
-            for s in range(-17, 18, 2):
-                moved = [x + s for x in lags[:old]]
-                for k in range(EARLIEST, TWO_FRAMES + 8, 3) if old < len(lags) else [None]:
-                    x = far(moved + ([] if k is None else [k]) + lags[old + 1 :], late)
-                    if x < best:
-                        best, shift = x, s
-            best = max(best, far(lags, early))
-        return best, shift, len(gaps)
+        best, moves = far(samples, lags), []
+        cuts = sorted({b for _, b in gaps} | {p["t"] for p in self.plays[1:2]})
+        if best <= EXACT or not cuts:
+            return best, len(gaps), moves
+        edges = [-math.inf] + cuts + [math.inf]
+        parts = [[x for x in samples if a < x[0] <= b] for a, b in zip(edges, edges[1:])]
+        for k in range(EARLIEST - 17, TWO_FRAMES + 18, 3) if len(lags) > 1 else [0]:
+            mine = lags[:1] + [k] + lags[2:] if len(lags) > 1 else lags
+            worst, at, way = far(parts[0], mine), 0, []
+            for part in parts[1:]:
+                x, _, at = min((far(part, mine, m), abs(m - at), m) for m in range(at - 17, at + 18, 2))
+                worst, way = max(worst, x), way + [at]
+                if worst >= best:
+                    break
+            if worst < best:
+                best, moves = worst, way
+        return best, len(gaps), moves
 
 
 def rest(play, d):
@@ -222,9 +252,10 @@ def check(path, name):
         if moving:
             blend, lags = tr.fit(moving, "blend")
             if not eyes:
-                r.exact.append(tr.exact(moving))
-                x = r.exact[-1][0]
-                r.need(x <= EXACT, f"node {key[0]} {key[2]}: {x:.4f} of the travel from the exact curve")
+                for group in tr.groups():
+                    x = group.exact([g for g in moving if group.plays[0]["t"] <= g[0] <= group.end()])
+                    r.exact.append(x)
+                    r.need(x[0] <= EXACT, f"node {key[0]} {key[2]}: {x[0]:.4f} of the travel from the exact curve")
             r.fits.append((blend, lags, tr.fit(moving, "add")[0] if len(ps) > 1 else None, len(moving) * 1000 / (end - first)))
 
     # The end of each exit.
@@ -309,7 +340,14 @@ def drawn(r, ev, color, at, layers, home, count):
 def probed(ev, play):
     """The fields of the layer of `play` at a time: linear between the frames of the probe, and the own state while the layer rests open."""
     rests = [(e["t"], e["on"]) for e in ev if e["ev"] == "rest" and (e["node"], e["gen"], e["layer"]) == (play["node"], play["gen"], play["layer"])]
-    got = [(e["t"], e["v"] if play["layer"] == "pose" else fields_at(play["frames"], e["p"])) for e in ev if e["ev"] == "frame" and (e["node"], e["gen"], e["layer"]) == (play["node"], play["gen"], play["layer"])]
+    key = (play["node"], play["gen"], play["layer"])
+    got = []
+    for e in ev:
+        if e["ev"] in ("frame", "play") and (e["node"], e["gen"], e["layer"]) == key:
+            if e["ev"] == "frame":
+                got.append((e["t"], e["v"] if play["layer"] == "pose" else fields_at(play["frames"], e["p"])))
+            elif got:
+                got.append((e["t"], got[-1][1]))  # the value held until this play
 
     def at(t):
         if rests and ([True] + [on for s, on in rests if s <= t])[-1]:
@@ -383,7 +421,7 @@ def main():
             lefts = ", ".join(f"{t:.0f} ({lo:.0f} to {hi:.0f})" for _, t, lo, hi in r.lefts)
             mark = f"; MARKED: {r.add:.2f} of the limit if plays add" if r.add > 1 else ""
             mark += f"; MARKED: {r.starts:.2f} with one start for both plays" if r.starts else ""
-            exact = ", ".join(f"{x:.4f}" + (f" (frames left out: {n}, clock {s:+d} ms)" if n else "") for x, s, n in r.exact)
+            exact = ", ".join(f"{x:.4f}" + (f" (frames left out: {n}, clock {m})" if n or m else "") for x, n, m in r.exact)
             out.append(f"| {mode}/{name} | {len(r.rows)} | {r.worst:.2f}{mark} | {exact} | {err} | {lag} | {fps} | {ends} | {lefts} | {'FAIL' if r.bad else 'pass'} |")
             bad += bool(r.bad)
             for b in r.bad:
