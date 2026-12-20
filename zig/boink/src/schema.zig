@@ -1668,9 +1668,9 @@ test "schema: target selection from the platform line (D6)" {
     // NV1b: Blitz is html less `port`; the web keeps it.
     try std.testing.expect(named("blitz") == &blitz and blitz.sub("every") != null);
     try std.testing.expect(html.sub("port") != null and html.refused_attrs.len == 1 and eql(html.refused_attrs[0].attr, "pose"));
-    // K1: `play:` is refused on html, Blitz, DVUI and macOS, known to none of them, and unknown on mobile.
+    // K1: `play:` is refused on html, Blitz, DVUI and macOS, known to none of them. K2: known on mobile.
     for ([_]*const Schema{ &html, &blitz, &dvui, &macos }) |t| try std.testing.expect(t.refusedDirective("play") != null and t.directive("play") == null);
-    for ([_]*const Schema{ &mobile, &android, &ios }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") == null);
+    for ([_]*const Schema{ &mobile, &android, &ios }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") != null);
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
     try std.testing.expectEqual(html.subs.len, blitz.subs.len);
