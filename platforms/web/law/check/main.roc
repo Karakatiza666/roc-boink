@@ -1,4 +1,4 @@
 ## The render law check, on (docs/BOINK_SIGNALS.md, 8.4). The
 ## platform depends on this package. A release build replaces it with
 ## ../release/main.roc (`roc build --replace-dep`), so the app has no static render.
-package [Law] { core: "../../../../packages/core/main.roc", roc: "nightly-2026-12-18-7727458" }
+package [Law] { core: "../../../../packages/core/main.roc", roc: "nightly-2026-12-16-0107675" }

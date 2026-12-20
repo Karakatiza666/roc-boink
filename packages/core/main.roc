@@ -10,5 +10,5 @@
 package
 	[AnimSpec, App, Attr, Await, Bind, Codec, Ctx, Form, FormUrl, Http, Input, Io, Lazy, Lens, Lift, Motion, MsgPack, Out, Query, Remote, Router, Stored, Template, TestHost, View, Writer]
 	{
-		roc: "nightly-2026-12-18-7727458",
+		roc: "nightly-2026-12-16-0107675",
 	}
