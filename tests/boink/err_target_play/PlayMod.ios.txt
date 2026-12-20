@@ -1,0 +1,7 @@
+── ● MODIFIER ── PlayMod.boink:7:17
+
+7 | 	<text play:fade|global>hello</text>
+    	               ^
+
+Unknown modifier `|global`: the modifiers of `play:` are `|forever`, `|alternate` and `|always`.
+

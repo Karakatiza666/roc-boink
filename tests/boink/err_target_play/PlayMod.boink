@@ -1,0 +1,8 @@
+<script lang="roc">
+# `global` is for the blocks of `in:` and `out:`. A `play:` starts with its element, also at the first mount.
+Model : { busy : Bool }
+</script>
+
+<column>
+	<text play:fade|global>hello</text>
+</column>

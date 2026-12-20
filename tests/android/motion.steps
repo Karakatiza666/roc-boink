@@ -42,3 +42,10 @@ click button "Wide"
 # Shuffle: the keyed each moves its last item first (FLIP).
 click button "Shuffle"
 dump
+# Record: the mark has `play:` with no end. It starts with the CLONE, with no record of its own, and the exit of its row does
+# not wait for it.
+click button "Record"
+dump
+click button "Record"
+left
+dump

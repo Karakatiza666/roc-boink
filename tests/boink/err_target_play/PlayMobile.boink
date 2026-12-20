@@ -1,11 +1,8 @@
 <script lang="roc">
-# K1: `play:` is a mobile directive.
-Model : { busy : Bool }
-
-pulse : {} -> Str
-pulse = |{}| "x"
+# `play:` on the mobile targets: the value is a constant, as for `in:`.
+Model : { slow : U64 }
 </script>
 
 <column>
-	<text play:pulse>hello</text>
+	<text play:fade|forever={{ duration: slow }}>hello</text>
 </column>

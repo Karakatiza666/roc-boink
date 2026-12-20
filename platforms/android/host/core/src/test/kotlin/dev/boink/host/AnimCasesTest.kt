@@ -1,5 +1,5 @@
 // The plan rules (6.1) and the registry rows (6.2) of docs/MOBILE_ANIMATION_DESIGN.md: the scripted cases of
-// tests/mobile/anim/registry.cases on a fake player. The Swift host reads the same file; the play logs are byte-equal.
+// tests/mobile/anim/registry.cases on a fake player, and those of play.cases. The Swift host reads registry.cases too; its play logs are byte-equal.
 package dev.boink.host
 
 import java.io.File
@@ -43,8 +43,9 @@ class FakePlayer : Player {
         onEnd(id)
     }
 
+    /** A `play:` (an id below 0) runs on: a case ends one by its id. */
     fun endAll() {
-        for (id in running.toList()) end(id)
+        for (id in running.toList()) if (id > 0) end(id)
     }
 }
 
@@ -95,6 +96,7 @@ private class CaseRun(val name: String, val specs: Map<String, String>) {
                 "in" -> marks[Anim.IN] = specs.getValue(v)
                 "out" -> marks[Anim.OUT] = specs.getValue(v)
                 "t" -> marks[Anim.T] = specs.getValue(v)
+                "play" -> marks[Anim.PLAY] = specs.getValue(v)
                 "animate" -> marks[Anim.ANIMATE] = specs.getValue(v)
                 else -> throw IllegalArgumentException("node: $w")
             }
@@ -130,6 +132,8 @@ private class CaseRun(val name: String, val specs: Map<String, String>) {
                     flips.clear()
                     anim.begin(turns)
                 }
+                "made" -> anim.plays((w[1].toInt()..w[2].toInt()).map { nodes.getValue(it) })
+                "running" -> if (player.running.size != w[1].toInt()) fail(l, "${player.running} run")
                 "intro" -> anim.intro(w[1].toLong(), range(w[2].toInt(), w[3].toInt()))
                 "leave" -> anim.leave(w[1].toLong(), range(w[2].toInt(), w[3].toInt()))
                 "revive" -> anim.revive(w[1].toLong())
@@ -178,7 +182,7 @@ private class CaseRun(val name: String, val specs: Map<String, String>) {
 }
 
 class AnimCasesTest {
-    private fun run(file: File): List<String> {
+    private fun run(file: File, least: Int): List<String> {
         val specs = LinkedHashMap<String, String>()
         val errors = ArrayList<String>()
         var run: CaseRun? = null
@@ -199,13 +203,39 @@ class AnimCasesTest {
             }
         }
         run?.let { it.finish(); errors.addAll(it.errors) }
-        assertEquals("cases in the file", true, cases >= 30)
+        assertEquals("cases in the file", true, cases >= least)
         return errors
     }
 
     @Test fun registryCases() {
         loadAnimLib()
-        val errors = run(File(REPO, "tests/mobile/anim/registry.cases"))
+        val errors = run(File(REPO, "tests/mobile/anim/registry.cases"), 30)
         assertEquals(errors.joinToString("\n"), 0, errors.size)
+    }
+
+    @Test fun playCases() {
+        loadAnimLib()
+        val errors = run(File(REPO, "tests/mobile/anim/play.cases"), 15)
+        assertEquals(errors.joinToString("\n"), 0, errors.size)
+    }
+
+    private fun spec(text: String): Spec {
+        loadAnimLib()
+        return (NativeParser.parse("keyframes $text frames=0%25{opacity:0}") as Parsed.Ok).spec
+    }
+
+    /** The places of a `play:`: the own state is null. */
+    private fun places(text: String, delay: Double, vararg ms: Double) = spec(text).let { s -> ms.map { t -> s.pass(t, delay).takeUnless { it.isNaN() }?.let { Math.round(it * 1000).toInt() } } }
+
+    @Test fun passesOfAPlay() {
+        // The delay is once. A pass ends where the next one begins.
+        assertEquals(listOf(null, null, 0, 500, 0, 500), places("duration=100 repeat=forever", 50.0, 0.0, 49.0, 50.0, 100.0, 150.0, 200.0))
+        // A pass back counts one: two passes end where they began, and then the own state.
+        assertEquals(listOf(250, 750, 250, 10, null), places("duration=100 repeat=2 alternate=1", 0.0, 25.0, 125.0, 175.0, 199.0, 200.0))
+        assertEquals(listOf(250, 750, 250, 750), places("duration=100 repeat=forever alternate=1", 0.0, 25.0, 125.0, 225.0, 1000125.0))
+        assertEquals(listOf(0, 990, null), places("duration=100", 0.0, 0.0, 99.0, 100.0))
+        assertEquals(listOf(0, null), places("duration=100 repeat=3", 0.0, 200.0, 300.0))
+        // No drift after a day.
+        assertEquals(listOf(250), places("duration=800 repeat=forever", 0.0, 86400200.0))
     }
 }

@@ -145,6 +145,8 @@ func playTests() {
             same(s.runner.running.count, 0, "\(name): plays still running at the end")
             same(s.animator.guardLines.count, 0, "\(name): guard lines")
             same(s.animator.registry.runningCount, 0, "\(name): plays in the registry at the end")
+            // A `play:` is read and not played: one log line for the one text of the example.
+            same(s.animator.cache.log.lines.filter { $0.hasPrefix("anim: play: is not played here: keyframes duration=800 ") }.count, name == "motion" ? 1 : 0, "\(name): log lines of play:")
             let path = "tests/mobile/parity/\(name)/plays.jsonl"
             if FileManager.default.fileExists(atPath: path) {
                 let want = readText(path)

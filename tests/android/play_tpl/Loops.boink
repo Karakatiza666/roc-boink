@@ -1,0 +1,104 @@
+<script lang="roc">
+import core.Ctx
+
+# One part for each rule of `play:` (docs/KEYFRAMES_DESIGN.md 2). tests/android/play.py compares what is drawn with the same
+# plays there: a change of a number here is a change there too.
+Model : { first : Bool, pulse : Bool, twice : Bool, long : Bool, keep : Bool, bounce : Bool, mix : Bool, far : Bool, wrong : Bool, one : Bool, grid : Bool, rows : Bool }
+
+ten : List(U64)
+ten = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+# From nothing to the own state and back, with a delay that must come once.
+pulsing : {} -> MobileAnim
+pulsing = |{}| MobileAnim.fade({ duration: 400, delay: 200 }).forever().alternate()
+
+sway : {} -> MobileAnim
+sway = |{}| MobileAnim.between({ duration: 300, timing: Curve(OutCubic), closed: { dx: 30, opacity: 0.4 } }).repeat(2).alternate()
+
+turn : {} -> MobileAnim
+turn = |{}| MobileAnim.keyframes({ duration: 500, frames: [(0, { opacity: 0.8 }), (1, { opacity: 0.8, dx: 20, rotate: 90 })] }).forever()
+
+zero : {} -> MobileAnim
+zero = |{}| MobileAnim.fade({ duration: 0 }).forever()
+
+spring : {} -> MobileAnim
+spring = |{}| MobileAnim.fly({ x: 100, opacity: 1, timing: Spring({}) })
+
+cell : {} -> MobileAnim
+cell = |{}| MobileAnim.keyframes({ duration: 900, frames: [(0, {}), (1, { opacity: 0.5, dx: 4, dy: 4, rotate: 360 })] }).forever().stagger(10)
+
+place : Bool -> MobileAnim.Pose
+place = |far| if far { dx: 100, opacity: 0.5, duration: 400 } else { duration: 400 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { first: Bool.True, pulse: Bool.False, twice: Bool.False, long: Bool.False, keep: Bool.False, bounce: Bool.False, mix: Bool.False, far: Bool.False, wrong: Bool.False, one: Bool.False, grid: Bool.False, rows: Bool.False }
+</script>
+
+<column spacing={2} padding={All(8)} width={Fill}>
+	<row>
+		<button variant={Text} onclick={|_| first = !first}>First</button>
+		<button variant={Text} onclick={|_| pulse = !pulse}>Pulse</button>
+		<button variant={Text} onclick={|_| twice = !twice}>Twice</button>
+		<button variant={Text} onclick={|_| long = !long}>Long</button>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| keep = !keep}>Keep</button>
+		<button variant={Text} onclick={|_| bounce = !bounce}>Bounce</button>
+		<button variant={Text} onclick={|_| mix = !mix}>Mix</button>
+		<button variant={Text} onclick={|_| far = !far}>Far</button>
+	</row>
+	<row>
+		<button variant={Text} onclick={|_| wrong = !wrong}>Wrong</button>
+		<button variant={Text} onclick={|_| one = !one}>One</button>
+		<button variant={Text} onclick={|_| grid = !grid}>Grid</button>
+		<button variant={Text} onclick={|_| rows = !rows}>Rows</button>
+	</row>
+	{#if first}
+		<text id="first" play:fade|forever|alternate={{ duration: 400 }}>first</text>
+	{/if}
+	{#if pulse}
+		<text id="pulse" play:pulsing>pulse</text>
+	{/if}
+	{#if twice}
+		<text id="twice" play:sway>twice</text>
+		<text id="both" play:fly={{ x: 50, duration: 250 }}>one pass</text>
+	{/if}
+	{#if long}
+		<text id="long" play:custom={{ duration: 20000, frame: |t, _u| { opacity: t } }}>long</text>
+	{/if}
+	{#if keep}
+		<text id="keep" play:fade|forever|always={{ duration: 400 }}>keep</text>
+	{/if}
+	{#if bounce}
+		<text id="bounce" play:spring>bounce</text>
+	{/if}
+	{#if mix}
+		<text id="mix" play:turn pose={place(far)} out:fade={{ duration: 300 }}>mix</text>
+	{/if}
+	{#if wrong}
+		<text id="wrong" play:zero>0 ms</text>
+		<text id="worse" play:spring|forever>a spring again and again</text>
+	{/if}
+	{#if one}
+		<text id="cell" play:cell>cell</text>
+	{/if}
+	{#if grid}
+		{#each ten as r (r)}
+			<row spacing={8}>
+				<text id="cell" play:cell>cell</text><text id="cell" play:cell>cell</text><text id="cell" play:cell>cell</text><text id="cell" play:cell>cell</text><text id="cell" play:cell>cell</text>
+				<text id="cell" play:cell>cell</text><text id="cell" play:cell>cell</text><text id="cell" play:cell>cell</text><text id="cell" play:cell>cell</text><text id="cell" play:cell>{r}</text>
+			</row>
+		{/each}
+	{/if}
+	{#if rows}
+		<list width={Fill} height={Fixed(200)}>
+			{#each 0..<30 as r (r) lazy={{ initial: 3 }}}
+				<row height={Fixed(50)}>
+					{#if r == 0}<text id="row" play:pulsing>loop</text>{:else}<text>row {r}</text>{/if}
+				</row>
+			{/each}
+		</list>
+	{/if}
+</column>

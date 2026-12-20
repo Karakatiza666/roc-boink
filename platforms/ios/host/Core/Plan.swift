@@ -138,6 +138,10 @@ public final class Plan {
         case .intro(let block, let range):
             let ms = marks(mirror, range, block: block, side: "in", skip: { _ in false })
             return zip(ms, staggered(ms)).compactMap { m, d in m.2.map { make(turn, m.0.key, .enter, .up, m.1, $0, delay: d) } }
+        case .made(let key):
+            // The text is read and not played: the node keeps its own state (docs/KEYFRAMES_DESIGN.md, row K3).
+            if let t = mirror.live(key)?.attr("data-boink-play") { cache.log.note(t, "play: is not played here") }
+            return []
         case .leave(let block, let range):
             let ms = marks(mirror, range, block: block, side: "out", skip: { leaving($0.block) })
             return zip(ms, staggered(ms)).map { m, d in

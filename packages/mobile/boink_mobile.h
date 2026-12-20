@@ -119,8 +119,8 @@
  * image        asset [ios-symbol: iOS]                                  -
  * progress     value max indeterminate                                  -
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
- * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out and
- * -animate (the MobileAnim spec text, below).
+ * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out,
+ * -animate and -play (the MobileAnim spec text, below).
  */
 #define BOINK_MOBILE_TAG_COLUMN "column"
 #define BOINK_MOBILE_TAG_ROW "row"
@@ -289,11 +289,11 @@
 
 /*
  * Animation spec text (docs/MOBILE_ANIMATION_DESIGN.md 7): the value of data-boink-t, -in,
- * -out and -animate, and of pose. `name=value` fields; a value is encoded as AnimSpec.encode
+ * -out, -animate and -play, and of pose. `name=value` fields; a value is encoded as AnimSpec.encode
  * does (`%XX`); an unknown field is ignored. The parser is one C function for both hosts
  * (hostlib/anim/boink_anim.h).
  *
- *   keyframes duration=D delay=D easing=E [stagger=MS] frames=F [always] [global]
+ *   keyframes duration=D delay=D easing=E [stagger=MS] [repeat=N|forever] [alternate=1] frames=F [always] [global]
  *   keyframes delay=D easing=spring(MASS,STIFFNESS,DAMPING) [stagger=MS] frames=F ...
  *   os android=SPEC ios=SPEC [always] [global]
  *   pose duration=D delay=D easing=E frames=100%25{...}
@@ -305,12 +305,18 @@
  * writes a shift; the hosts drop it outside animate: and log a line. A pose has one
  * frame, 100%, with opacity, translate, scale and rotate. stagger is written only when it is
  * not 0. os: each part is a spec of its own, encoded; the host plays the part of its OS; no
- * nesting. The empty text of pose is no pose: the node goes back to its own state at once.
+ * nesting. repeat (passes, a pass back counts one; not written for 1) and alternate (each second
+ * pass plays back) are for data-boink-play: it starts with the node, also at the first mount, and
+ * ends with it; no exit waits for it. The delay is once, before the first pass; in it and after the
+ * last pass the node has its own state. The empty text of pose is no pose: the node goes back to its own state at once.
  */
 #define BOINK_MOBILE_SPEC_KEYFRAMES "keyframes"
 #define BOINK_MOBILE_SPEC_POSE "pose"
 #define BOINK_MOBILE_SPEC_OS "os"
 #define BOINK_MOBILE_SPEC_STAGGER "stagger"
+#define BOINK_MOBILE_SPEC_REPEAT "repeat"
+#define BOINK_MOBILE_SPEC_FOREVER "forever"
+#define BOINK_MOBILE_SPEC_ALTERNATE "alternate"
 #define BOINK_MOBILE_SPEC_ALWAYS "always"
 #define BOINK_MOBILE_SPEC_GLOBAL "global"
 

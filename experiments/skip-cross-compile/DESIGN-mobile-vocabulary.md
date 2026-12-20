@@ -36,7 +36,7 @@ This table specifies the resolved v1 schema. Empty lists can be omitted in ZON. 
 | `event_values` | `.{}`; all explicit handlers get `Str`, conversions belong to binds |
 | `retired_events`, `key_values`, `key_codes` | Each `.{}` |
 | `value_events`, `bind` | Refusals and binding rows below |
-| `directives`, `arg_sets`, `refused` | `bind` and four animation directives, two sets and unsupported kinds below |
+| `directives`, `arg_sets`, `refused` | `bind` and five animation directives, two sets and unsupported kinds below |
 | `pass_prefixes` | `.{}` |
 | `subs`, `refused_subs` | Subscription table below; refuse `leave` with reason “Mobile back has no leave guard yet” |
 | `typed` | Encoder table below, one record per attribute or tag override |
@@ -225,6 +225,7 @@ Expand one row per tag. Patterns below use literal schema substitutions. Mirror 
 | `in` | `MobileAnim.intro` | `data-boink-in` | same |
 | `out` | `MobileAnim.outro` | `data-boink-out` | same |
 | `animate` | `MobileAnim.animate` | `data-boink-animate` | `animate`: always; `.place=.each_item_root` |
+| `play` | `MobileAnim.play` | `data-boink-play` | `anim`: forever, alternate, always |
 
 `arg_sets`: `anim` = `fade`, `fly`, `slide`, `scale`; `animate` = `flip` (set `.no_row` explaining that lazy list moves use stable keys and native placement). `global` and `always` invoke same-named methods. `refused`: one `.arg` + explanatory `.doc` per `css`, `draw`, `blur`, `crossfade`, `fold`, `row_fade`, `row_slide`, `row_gap`, `swap`, `disclose`; suggest `fade` or keyed placement. Sets are completion data, not a guarantee of exhaustive checking. [source: packages/macos/boink.zon:354] [source: packages/macos/boink.zon:386]
 

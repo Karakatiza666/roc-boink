@@ -136,10 +136,20 @@ MobileAnim :: { spec : Str }.{
 	## (at most 20 steps). It replaces an earlier stagger; 0 takes it away. On a `per_os` it goes
 	## on both parts.
 	stagger : MobileAnim, U64 -> MobileAnim
-	stagger = |a, ms| {
-		spec = if (a.spec.starts_with("os ")) Str.join_with(a.spec.split_on(" ").map(|tok| stagger_part(tok, ms)), " ") else with_stagger(a.spec, ms)
-		{ spec }
-	}
+	stagger = |a, ms| { spec: with_word(a.spec, "stagger", if (ms == 0) "" else ms.to_str()) }
+
+	## For `play:`: `n` passes, at least 1. A pass back (`alternate`) counts one. It replaces an
+	## earlier `repeat` or `forever`. On a `per_os` it goes on both parts, as `stagger` does.
+	repeat : MobileAnim, U64 -> MobileAnim
+	repeat = |a, n| { spec: with_word(a.spec, "repeat", if (n == 1) "" else n.to_str()) }
+
+	## For `play:`: passes until the element goes.
+	forever : MobileAnim -> MobileAnim
+	forever = |a| { spec: with_word(a.spec, "repeat", "forever") }
+
+	## For `play:`: each second pass plays back.
+	alternate : MobileAnim -> MobileAnim
+	alternate = |a| { spec: with_word(a.spec, "alternate", "1") }
 
 	## The spec also plays under reduced motion. Once; before `global`.
 	always : MobileAnim -> MobileAnim
@@ -169,20 +179,36 @@ MobileAnim :: { spec : Str }.{
 	animate : MobileAnim -> Attr(s)
 	animate = |a| Static("data-boink-animate", a.spec)
 
-	stagger_part : Str, U64 -> Str
-	stagger_part = |tok, ms|
+	## The play that begins with the element and ends with it (`play:`): `data-boink-play`. It also
+	## plays at the first mount of the app, where `in:` does not.
+	play : MobileAnim -> Attr(s)
+	play = |a| Static("data-boink-play", a.spec)
+
+	# The spec with the field `name` (empty value: without it), on each part of an `os` spec.
+	with_word : Str, Str, Str -> Str
+	with_word = |spec, name, value|
+		if (spec.starts_with("os ")) Str.join_with(spec.split_on(" ").map(|tok| part_word(tok, name, value)), " ")
+		else put_word(spec, name, value)
+
+	part_word : Str, Str, Str -> Str
+	part_word = |tok, name, value|
 		match tok.split_first("=") {
-			Ok({ before, after }) => if (before == "android" or before == "ios") "${before}=${AnimSpec.encode(with_stagger(AnimSpec.decode(after), ms))}" else tok
+			Ok({ before, after }) => if (before == "android" or before == "ios") "${before}=${AnimSpec.encode(put_word(AnimSpec.decode(after), name, value))}" else tok
 			Err(_) => tok
 		}
 
-	with_stagger : Str, U64 -> Str
-	with_stagger = |spec, ms| {
-		toks = spec.split_on(" ").keep_if(|t| !t.starts_with("stagger="))
-		Str.join_with(
-			toks.map(|t| if (ms != 0 and t.starts_with("frames=")) "stagger=${ms.to_str()} ${t}" else t),
-			" ",
-		)
+	# The fields that a call sets are before `frames=`, in one order for any order of the calls.
+	put_word : Str, Str, Str -> Str
+	put_word = |spec, name, value| {
+		toks = spec.split_on(" ")
+		words = ["stagger", "repeat", "alternate"].map(
+			|w|
+				if (w != name) Str.join_with(toks.keep_if(|t| t.starts_with("${w}=")), "")
+				else if (value == "") ""
+				else "${w}=${value}",
+		).keep_if(|w| w != "")
+		rest = toks.keep_if(|t| !(t.starts_with("stagger=") or t.starts_with("repeat=") or t.starts_with("alternate=")))
+		Str.join_with(rest.map(|t| if (t.starts_with("frames=")) Str.join_with(words.append(t), " ") else t), " ")
 	}
 
 	wire : U64, U64, Timing, List((Dec, Str)) -> Str
@@ -230,8 +256,8 @@ static_of = |a|
 
 expect {
 	spec = MobileAnim.fade({}).text()
-	got = [MobileAnim.transition(MobileAnim.fade({})), MobileAnim.intro(MobileAnim.fade({})), MobileAnim.outro(MobileAnim.fade({})), MobileAnim.animate(MobileAnim.fade({}))].map(static_of)
-	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec))]
+	got = [MobileAnim.transition(MobileAnim.fade({})), MobileAnim.intro(MobileAnim.fade({})), MobileAnim.outro(MobileAnim.fade({})), MobileAnim.animate(MobileAnim.fade({})), MobileAnim.play(MobileAnim.fade({}))].map(static_of)
+	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec)), Ok(("data-boink-play", spec))]
 }
 
 # B1: fly, scale, custom: the defaults and the options, as in MacAnim.
@@ -270,3 +296,12 @@ expect MobileAnim.pose_word({ dy: 320 }) == "pose duration=300 delay=0 easing=cu
 expect MobileAnim.pose_word({ opacity: 0.5, dx: 4, dy: 3, sx: 0.5, sy: 2, rotate: 90, duration: 120, delay: 10, timing: Curve(Linear) }) == "pose duration=120 delay=10 easing=linear frames=100%25{opacity:0.5;transform:translate(4,3)%20scale(0.5,2)%20rotate(90)}"
 expect MobileAnim.pose_word({ dy: 0, timing: Spring({}) }) == "pose delay=0 easing=spring(1,100,10) frames=100%25{}"
 expect MobileAnim.pose_word({ opacity: 0, timing: Spring({ mass: 2, stiffness: 300, damping: 25.5 }), delay: 30 }) == "pose delay=30 easing=spring(2,300,25.5) frames=100%25{opacity:0}"
+
+# B6: repeat, forever, alternate: before `frames=`, in one order; a second call replaces the first; `repeat(1)` writes nothing.
+expect MobileAnim.fade({ duration: 800 }).forever().alternate().text() == "keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0}"
+expect MobileAnim.fade({ duration: 800 }).alternate().stagger(40).repeat(3).always().text() == "keyframes duration=800 delay=0 easing=linear stagger=40 repeat=3 alternate=1 frames=0%25{opacity:0} always"
+expect MobileAnim.fade({}).forever().repeat(2).text() == MobileAnim.fade({}).repeat(2).text()
+expect MobileAnim.fade({}).repeat(2).forever().text() == MobileAnim.fade({}).forever().text()
+expect MobileAnim.fade({}).forever().repeat(1).text() == MobileAnim.fade({}).text()
+expect MobileAnim.fade({}).alternate().alternate().text() == MobileAnim.fade({}).alternate().text()
+expect MobileAnim.per_os({ android: MobileAnim.fade({}), ios: MobileAnim.fly({}) }).forever().alternate().text() == MobileAnim.per_os({ android: MobileAnim.fade({}).forever().alternate(), ios: MobileAnim.fly({}).forever().alternate() }).text()
