@@ -23,6 +23,15 @@ interface Engine {
     /** A lazy each: the place of the row with [key], or Wire.NONE. */
     fun lazyFind(block: Long, slot: Int, key: ByteArray): Int = Wire.NONE
 
+    /** The router's host: [n] entries along the history (the system Back is -1); 1 when it moved or a guard held it. */
+    fun navGo(n: Int): Int = 0
+
+    /** A push of the host's own (a restored stack). */
+    fun navPush(url: ByteArray) {}
+
+    /** What a system Back does now: 0 the app leaves (the first entry, or no router), 1 one entry back is free, 2 a leave guard holds it. */
+    fun navBack(): Int = 0
+
     /** The next ask of the last turn: its kind in the first byte, then its text; null or empty when there is none. */
     fun ask(): ByteArray? = null
 
@@ -49,6 +58,9 @@ class JniEngine : Engine {
     override fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int) = BoinkEngine.lazyRange(block, slot, start, end, view)
     override fun lazyPin(block: Long, slot: Int, row: Long) = BoinkEngine.lazyPin(block, slot, row)
     override fun lazyFind(block: Long, slot: Int, key: ByteArray) = BoinkEngine.lazyFind(block, slot, key)
+    override fun navGo(n: Int) = BoinkEngine.navGo(n)
+    override fun navPush(url: ByteArray) = BoinkEngine.navPush(url)
+    override fun navBack() = BoinkEngine.navBack()
     override fun ask() = BoinkEngine.ask()
     override fun ops() = BoinkEngine.ops()
     override fun arena() = BoinkEngine.arena()

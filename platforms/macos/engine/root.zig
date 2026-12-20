@@ -410,6 +410,9 @@ export fn boink_engine_nav_state(at: *u32, count: *u32) callconv(.c) void {
     at.* = s[0];
     count.* = s[1];
 }
+export fn boink_engine_nav_back() callconv(.c) u32 {
+    return nav.back();
+}
 export fn boink_engine_nav_url(len: *usize) callconv(.c) [*]const u8 {
     const u = nav.current();
     len.* = u.len;

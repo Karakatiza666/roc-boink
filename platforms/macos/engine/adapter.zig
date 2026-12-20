@@ -237,6 +237,7 @@ pub fn Adapter(comptime R: type) type {
                 if (k == 0) resolve(i);
                 if (isTask(sb)) return queueStart(E.handleOf(i), k);
                 if (isNav(sb)) NAV_SUBS.append(R.gpa, .{ .bh = E.handleOf(i), .k = k }) catch A.oom();
+                if (isLeave(sb)) nav.leaveChanged(R.slice(sb.arg), true);
                 _ = emitBlock(ops.SUB, .{ E.blk(i).base + sb.ref, 0, k, 0 }, E.handleOf(i), bstr(R.slice(sb.kind)), bstr(R.slice(sb.arg)));
             }
             pub fn unsub(i: u32, k: u32) void {
@@ -244,6 +245,7 @@ pub fn Adapter(comptime R: type) type {
                 // is canceled by its block's free (`on_free`), which comes first.
                 if (isTask(&E.tmpl(E.blk(i).tmpl).subs[k])) return dropStart(E.handleOf(i), k);
                 if (isNav(&E.tmpl(E.blk(i).tmpl).subs[k])) dropNav(E.handleOf(i), k);
+                if (isLeave(&E.tmpl(E.blk(i).tmpl).subs[k])) nav.leaveChanged(R.slice(E.tmpl(E.blk(i).tmpl).subs[k].arg), false);
                 _ = emitBlock(ops.UNSUB, .{ 0, 0, k, 0 }, E.handleOf(i), .{}, .{});
             }
             pub fn move(i: u32, before: u32) void {
@@ -352,6 +354,11 @@ pub fn Adapter(comptime R: type) type {
         /// The port subscription of the router (RT6, `nav.zig`): `<boink:port name="boink.nav">`.
         fn isNav(sb: *const E.Compiler.Sub) bool {
             return std.mem.eql(u8, R.slice(sb.kind), "port") and std.mem.eql(u8, R.slice(sb.arg), "boink.nav");
+        }
+
+        /// A leave guard (RT11, `<boink:leave>`): its argument is its level.
+        fn isLeave(sb: *const E.Compiler.Sub) bool {
+            return std.mem.eql(u8, R.slice(sb.kind), "leave");
         }
 
         /// The mounted `boink.nav` subscriptions (block handle, subscription index).

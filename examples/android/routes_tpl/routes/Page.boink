@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Router
+import Route
+Model : { opened : U64 }
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { opened: 0 }
+</script>
+<column out:fade={{ duration: 200 }}>
+	<boink:title>Home</boink:title>
+	<text>home opened {opened} url {nav.url}</text>
+	<button onclick={|_, ctx| { opened = opened + 1
+		Router.push!(ctx, Route.href(PostsId({ id: 1 }))) }}>open</button>
+</column>

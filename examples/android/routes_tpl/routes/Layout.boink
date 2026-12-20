@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { user : Str }
+</script>
+<script module lang="roc">
+init : Str -> Model
+init = |_| { user: "ann" }
+</script>
+<column>
+	<text>user {user}</text>
+	{@render children()}
+</column>

@@ -43,6 +43,7 @@
 /*
  * The SUB kinds a mobile host gets, in the s1 and s2 strings of a SUB record: `every`
  * (the period in milliseconds), `media`, `title`, `port` (the router's `boink.nav`),
+ * `leave` (a leave guard, s1 its level; the engine counts it, the host never fires it),
  * `range` (the rows in view of a lazy list) and `storage` (s2 is `AREA\tKEY`). The
  * Android host never fires `storage`: its store has no second writer.
  */

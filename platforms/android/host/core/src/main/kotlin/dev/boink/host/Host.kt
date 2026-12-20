@@ -84,6 +84,21 @@ class Host(
     /** Called when the next timer due time changes (null: none); the platform wakes pump() then. */
     var onWake: (Long?) -> Unit = {}
 
+    /** What a system Back does now, read after each turn (boink_engine_nav_back): 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. */
+    var back: Int by mutableStateOf(0)
+        private set
+
+    /** Called when [back] changes: the Activity turns its Back callback on or off at once, not at the next frame. */
+    var onBack: (Int) -> Unit = {}
+
+    /** The URLs of the router's entries, kept from the navigation asks (the first entry is not announced: its URL is ""); a new process pushes them again (docs/MOBILE_NAVIGATION_DESIGN.md 6.4). */
+    val stack: List<String> get() = entries
+
+    private val entries = ArrayList<String>()
+
+    /** Called with a URL that the app asked the system to open (`Router.load!`). */
+    var onOpen: (String) -> Unit = {}
+
     /** Diagnostics: log lines, halts. */
     var onLog: (level: Int, text: String) -> Unit = { _, _ -> }
 
@@ -454,13 +469,56 @@ class Host(
         call("lazy-pin") { it.lazyPin(lz.block, lz.slot, Wire.NO_BLOCK); 1 }
     }
 
-    /** The asks of the last turn: `ctx.scroll_to!` (kind 6) is for a lazy list; the others are not for this host. */
+    /**
+     * The asks of the last turn: a navigation (kinds 1 to 3, the text is the index of the entry after it, a newline and its URL),
+     * `Router.load!` (4) and `ctx.scroll_to!` (6, for a lazy list); the others are not for this host.
+     */
     private fun asks() {
         while (true) {
             val a = engine.ask()
-            if (a == null || a.isEmpty()) return
-            if (a[0].toInt() == 6) scrollAsk(a.copyOfRange(1, a.size).decodeToString())
+            if (a == null || a.isEmpty()) break
+            val text = a.copyOfRange(1, a.size).decodeToString()
+            when (a[0].toInt()) {
+                1, 2, 3 -> navigated(text)
+                4 -> onOpen(text)
+                6 -> scrollAsk(text)
+            }
         }
+        val b = engine.navBack()
+        if (b != back) {
+            back = b
+            onBack(b)
+        }
+    }
+
+    private fun navigated(text: String) {
+        val nl = text.indexOf('\n')
+        val to = text.substring(0, maxOf(nl, 0)).toIntOrNull() ?: return
+        val url = text.substring(nl + 1)
+        // The entry `to` is [url] and none comes after it: a push, a replace and a pop of the mobile history alike.
+        while (entries.size > to) entries.removeAt(entries.size - 1)
+        while (entries.size < to) entries.add("")
+        entries.add(url)
+    }
+
+    // ---------------------------------------------------------------- system Back
+
+    /**
+     * The system Back (Android: the Activity's back callback). With a router and an entry before this one it goes one entry
+     * back, as a turn: a leave guard may hold it, and the app then asks its own question. True when the router took the Back;
+     * false at the first entry and in an app with no router: the system leaves the app then.
+     */
+    fun systemBack(): Boolean {
+        checkMain()
+        if (terminated || halted != null || back == 0) return false
+        call("nav-back") { it.navGo(-1) }
+        return true
+    }
+
+    /** A new process: push the saved URLs after the first entry, before the first frame (the app started at its own first URL). */
+    fun restore(saved: List<String>) {
+        checkMain()
+        for (u in saved.drop(1)) call("nav-push") { it.navPush(u.toByteArray()); 1 }
     }
 
     private fun scrollAsk(text: String) {

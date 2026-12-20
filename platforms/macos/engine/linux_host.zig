@@ -37,6 +37,10 @@
 //!     select LOC N               the field gets the focus (as `type`), then the caret goes to N
 //!     caret LOC                  prints `caret focused N` (the caret) or `caret not focused`
 //!     advance MS                 the fake clock moves MS; due timers fire in time order
+//!     back                       the system Back of a mobile host: `boink_engine_nav_back` is 0 at the first
+//!                                entry (prints `back: the app leaves`), else one entry back (`boink_engine_nav_go(-1)`)
+//!     expect-back N              `boink_engine_nav_back` is N (0 the app leaves, 1 free, 2 held by a leave guard)
+//!     expect-current-location "URL"  the router's current entry
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
@@ -159,6 +163,7 @@ fn boink_engine_lazy_pin(block: u64, slot: u32, row: u64) void {
 extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
+extern fn boink_engine_nav_back() u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
 extern fn boink_engine_live_blocks() u32;
@@ -2834,6 +2839,30 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             const value = Sink.attrOf(s.node(l.h), "value") orelse "";
             print("caret focused {d}\n", .{@min(s.caret, value.len)});
         } else put("caret not focused\n");
+    } else if (eq(u8, verb, "back")) {
+        // The system Back of a mobile host (NV3): `boink_engine_nav_back` first; at the first entry (0) the app would
+        // leave, and the host does nothing. Else one entry back (`boink_engine_nav_go`); a leave guard may hold it.
+        if (w.len != 1) return error.BadStep;
+        s.resetCounts();
+        if (boink_engine_nav_back() == 0) {
+            put("back: the app leaves\n");
+            return;
+        }
+        _ = boink_engine_nav_go(-1);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        return afterTurn(s);
+    } else if (eq(u8, verb, "expect-back")) {
+        // What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it.
+        if (w.len != 2) return error.BadStep;
+        const want = std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep;
+        const got = boink_engine_nav_back();
+        if (got != want) return failf("system Back is {d}, not {d}", .{ got, want });
+    } else if (eq(u8, verb, "expect-current-location")) {
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        var n: usize = 0;
+        const got = boink_engine_nav_url(&n)[0..n];
+        if (!eq(u8, got, w[1][1..])) return failf("the location is \"{s}\", not \"{s}\"", .{ got, w[1][1..] });
     } else if (eq(u8, verb, "left")) {
         if (w.len > 2 or (w.len == 2 and !eq(u8, w[1], "late"))) return error.BadStep;
         try left(s, w.len == 2);
@@ -3363,6 +3392,14 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         return afterTurn(s);
+    }
+    // What a system Back does now (`boink_engine_nav_back`): 0 the app leaves, 1 free, 2 held by a leave guard.
+    if (eq(u8, verb, "expect-back")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = std.fmt.parseInt(u32, rest[0], 10) catch return error.BadStep;
+        const got = boink_engine_nav_back();
+        if (got != want) return failf("system Back is {d}, not {d}", .{ got, want });
+        return;
     }
     if (eq(u8, verb, "expect-current-location")) {
         if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;

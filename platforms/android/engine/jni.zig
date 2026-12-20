@@ -287,7 +287,8 @@ fn jLazyFind(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong, slot: c.jint, key: 
 }
 
 /// The next ask of the last turn (boink_engine_ask): the kind in the first byte, then its text; empty when
-/// there is none. The host answers kind 6 (`ctx.scroll_to!`) and drops the others.
+/// there is none. The text of a navigation (kinds 1 to 3) is the index of the entry after it, a newline and its
+/// URL. The host answers the navigations, 4 (`Router.load!`) and 6 (`ctx.scroll_to!`) and drops the others.
 fn jAsk(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
     var from: u32 = 0;
     var to: u32 = 0;
@@ -295,11 +296,36 @@ fn jAsk(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
     var len: usize = 0;
     const kind = c.boink_engine_ask(&from, &to, &text, &len);
     if (kind == 0) return bytesOut(env, &.{});
-    const m = malloc(len + 1) orelse oom();
+    var head: [16]u8 = undefined;
+    const lead: []const u8 = if (kind >= 1 and kind <= 3) std.fmt.bufPrint(&head, "{d}\n", .{to}) catch unreachable else "";
+    const m = malloc(len + lead.len + 1) orelse oom();
     defer free(m);
     m[0] = @intCast(kind);
-    if (len > 0) @memcpy(m[1 .. len + 1], text[0..len]);
-    return bytesOut(env, m[0 .. len + 1]);
+    @memcpy(m[1 .. 1 + lead.len], lead);
+    if (len > 0) @memcpy(m[1 + lead.len .. len + lead.len + 1], text[0..len]);
+    return bytesOut(env, m[0 .. len + lead.len + 1]);
+}
+
+/// The host's own Back (n -1) or n entries along the history: 1 when it moved or the move is held.
+fn jNavGo(env: [*c]c.JNIEnv, _: c.jclass, n: c.jint) callconv(.c) c.jint {
+    enter();
+    const r = c.boink_engine_nav_go(n);
+    leave(env);
+    return @bitCast(r);
+}
+
+/// The host's own push (a restored stack, a link while the app runs).
+fn jNavPush(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray) callconv(.c) void {
+    const u = bytesIn(env, url);
+    defer release(u);
+    enter();
+    c.boink_engine_nav_push(u.ptr, u.len);
+    leave(env);
+}
+
+/// What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. Read only.
+fn jNavBack(_: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jint {
+    return @bitCast(c.boink_engine_nav_back());
 }
 
 fn jHttpDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, head: c.jbyteArray, body: c.jbyteArray) callconv(.c) void {
@@ -534,6 +560,9 @@ const methods = [_]c.JNINativeMethod{
     native("lazyRange", "(JIIII)V", &jLazyRange),
     native("lazyPin", "(JIJ)V", &jLazyPin),
     native("lazyFind", "(JI[B)I", &jLazyFind),
+    native("navGo", "(I)I", &jNavGo),
+    native("navPush", "([B)V", &jNavPush),
+    native("navBack", "()I", &jNavBack),
     native("ask", "()[B", &jAsk),
     native("ops", "()[B", &jOps),
     native("arena", "()[B", &jArena),

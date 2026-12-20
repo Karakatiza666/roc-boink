@@ -209,15 +209,20 @@ uint32_t boink_engine_fire(uint64_t block, uint32_t sub, const uint8_t *data, si
  * link while the app runs). boink_engine_nav_state: the index of the current entry and the
  * entry count (read only: the Go menu); boink_engine_nav_url: the current entry's URL, valid
  * until the next mutating entry. The start route is the flags' first line when it begins with
- * "/" (`URL\nINDEX\nREST`). */
+ * "/" (`URL\nINDEX\nREST`). boink_engine_nav_back: what a system Back does now (read only):
+ * 0 at the first entry (the app leaves), 1 one entry back is free, 2 a leave guard holds it
+ * (boink_engine_nav_go(-1) then gives the app the event `held`). A leave guard (`<boink:leave>`)
+ * holds a push, a replace or a go that changes the URL at or above its level; the app answers
+ * with `Router.proceed!` or `Router.stay!`. */
 uint32_t boink_engine_nav_go(int32_t n);
 void boink_engine_nav_push(const uint8_t *url, size_t len);
 void boink_engine_nav_state(uint32_t *at, uint32_t *count);
 const uint8_t *boink_engine_nav_url(size_t *len);
+uint32_t boink_engine_nav_back(void);
 
 /* What the app asked of the host in the turn that just ran; call until it returns 0 (read
  * only; main thread, outside the engine). 1, 2 or 3: a navigation (push, replace, pop) from
- * entry `from` to entry `to` (scroll positions are kept per entry); 4: open `text` with the
+ * entry `from` to entry `to` (scroll positions are kept per entry), `text` the URL of entry `to`; 4: open `text` with the
  * system (a `Router.load!`, or a push to another origin); 5: `ctx.focus!`, `text` the
  * "first\nSELECTOR" or "last\nSELECTOR" (`#id` or `[invalid]`): the first (or last) matching view in key-view order becomes the first
  * responder; 6: `ctx.scroll_to!`, `text` "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN" (ALIGN

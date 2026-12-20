@@ -6,8 +6,20 @@
 //! `Router.event` reads. The adapter delivers the events after the handler that sent the
 //! command (`take`), never inside it. A `go` past either end does nothing, as on the web.
 //!
+//! Leave guards (RT11, NV3): the adapter counts the mounted `<boink:leave>` by level (`leaveChanged`). A
+//! push, replace or go that changes a part of the URL at or above the finest level with a guard is not
+//! made: the event is `held\nKIND\nINDEX\nURL`, and the command waits for `proceed` or `stay` (as the
+//! Blitz host does, platforms/blitz/host/src/nav.rs). A navigation that is made ends a hold.
+//!
+//! The mobile mode (a root that declares `boink_nav_mobile`: the Android engine): a pop drops the
+//! entries after it, as there is no Forward, and `go` with N above 0 does nothing. `back` tells
+//! the host before a system Back if it is free, held or at the root (docs/MOBILE_NAVIGATION_DESIGN.md 6.2).
+//!
 //! Pure state and text, so the Linux unit tests run it; no AppKit.
 const std = @import("std");
+
+/// The mobile mode: on when the root of the Android engine declares it (a test can turn it on).
+pub var mobile: bool = @hasDecl(@import("root"), "boink_nav_mobile");
 
 /// The allocator of the engine (`root.zig` sets it at the start); page-backed until then.
 pub var gpa: std.mem.Allocator = std.heap.page_allocator;
@@ -17,11 +29,15 @@ var urls: std.ArrayList([]u8) = .empty;
 var at: usize = 0;
 /// The events waiting for delivery (owned texts), oldest first.
 var events: std.ArrayList([]u8) = .empty;
-/// What the host is told (`takeNote`): the kind and the entries before and after.
-pub const Note = struct { kind: enum { push, replace, pop }, from: usize, to: usize };
+/// What the host is told (`takeNote`): the kind, the entries before and after, and the URL of the entry after (owned).
+pub const Note = struct { kind: enum { push, replace, pop }, from: usize, to: usize, url: []u8 };
 var notes: std.ArrayList(Note) = .empty;
 /// A URL for the system to open (`load`, or a push to another origin), owned; null: none.
 var load_url: ?[]u8 = null;
+/// The mounted leave guards by level (0 Path, 1 Query, 2 Fragment), and the command that a guard
+/// holds (owned; `proceed` runs it).
+var leaves: [3]u32 = .{ 0, 0, 0 };
+var held: ?[]u8 = null;
 
 fn oom() noreturn {
     @panic("nav: out of memory");
@@ -37,9 +53,13 @@ pub fn reset(first: []const u8) void {
     urls.clearRetainingCapacity();
     for (events.items) |e| gpa.free(e);
     events.clearRetainingCapacity();
+    for (notes.items) |n| gpa.free(n.url);
     notes.clearRetainingCapacity();
     if (load_url) |l| gpa.free(l);
     load_url = null;
+    if (held) |h| gpa.free(h);
+    held = null;
+    leaves = .{ 0, 0, 0 };
     if (focus_sel) |f| gpa.free(f);
     focus_sel = null;
     for (scrolls.items) |t| gpa.free(t);
@@ -75,37 +95,118 @@ fn isOtherOrigin(url: []const u8) bool {
     return url.len > 0 and url[0] != '/' and std.mem.indexOf(u8, url, "://") != null;
 }
 
-fn push(url: []const u8) void {
+/// The coarsest part of the URL that a move from `from` to `to` changes: 0 the path, 1 the
+/// query, 2 the fragment, 3 none.
+fn part(from: []const u8, to: []const u8) usize {
+    const split = struct {
+        fn path(u: []const u8) []const u8 {
+            return u[0 .. std.mem.indexOfAny(u8, u, "?#") orelse u.len];
+        }
+        fn page(u: []const u8) []const u8 {
+            return u[0 .. std.mem.indexOfScalar(u8, u, '#') orelse u.len];
+        }
+    };
+    if (!std.mem.eql(u8, split.path(from), split.path(to))) return 0;
+    if (!std.mem.eql(u8, split.page(from), split.page(to))) return 1;
+    return if (std.mem.eql(u8, from, to)) 3 else 2;
+}
+
+/// A mounted leave guard of the level of that move or a finer one holds a move from the current entry to `to`.
+fn holds(to: []const u8) bool {
+    if (urls.items.len == 0) return false;
+    for (leaves[part(urls.items[at], to)..]) |n| if (n > 0) return true;
+    return false;
+}
+
+/// A leave guard (`level` is the text of its sub argument: "0", "1" or "2") was mounted (`up`) or unmounted.
+pub fn leaveChanged(level: []const u8, up: bool) void {
+    const k = @min(std.fmt.parseInt(usize, level, 10) catch 0, 2);
+    leaves[k] = if (up) leaves[k] + 1 else leaves[k] -| 1;
+}
+
+/// The command is held: its event is `held\nKIND\nINDEX\nURL`, and `proceed` runs it.
+fn hold(command_text: []const u8, kind: []const u8, index: usize, url: []const u8) void {
+    if (held) |h| gpa.free(h);
+    held = dupe(command_text);
+    var buf: std.ArrayList(u8) = .empty;
+    buf.print(gpa, "held\n{s}\n{d}\n{s}", .{ kind, index, url }) catch oom();
+    events.append(gpa, buf.toOwnedSlice(gpa) catch oom()) catch oom();
+}
+
+/// A navigation that is made ends a hold.
+fn made() void {
+    if (held) |h| gpa.free(h);
+    held = null;
+}
+
+fn push(url: []const u8, free_of_guard: bool) void {
     if (isOtherOrigin(url)) return loadUrl(url);
     if (urls.items.len == 0) reset("");
+    if (!free_of_guard and holds(url)) {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        text.print(gpa, "push\n{s}", .{url}) catch oom();
+        return hold(text.items, "push", at + 1, url);
+    }
+    made();
     const from = at;
     // A push drops the entries after the current one.
     while (urls.items.len > at + 1) gpa.free(urls.pop().?);
     urls.append(gpa, dupe(url)) catch oom();
     at += 1;
     emit("push");
-    notes.append(gpa, .{ .kind = .push, .from = from, .to = at }) catch oom();
+    notes.append(gpa, .{ .kind = .push, .from = from, .to = at, .url = dupe(url) }) catch oom();
 }
 
-fn replace(url: []const u8) void {
+fn replace(url: []const u8, free_of_guard: bool) void {
     if (isOtherOrigin(url)) return loadUrl(url);
     if (urls.items.len == 0) reset("");
+    if (!free_of_guard and holds(url)) {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        text.print(gpa, "replace\n{s}", .{url}) catch oom();
+        return hold(text.items, "replace", at, url);
+    }
+    made();
     gpa.free(urls.items[at]);
     urls.items[at] = dupe(url);
     emit("replace");
-    notes.append(gpa, .{ .kind = .replace, .from = at, .to = at }) catch oom();
+    notes.append(gpa, .{ .kind = .replace, .from = at, .to = at, .url = dupe(url) }) catch oom();
 }
 
-/// `n` entries along the history; false (nothing happens) past either end or for 0.
+/// `n` entries along the history; false (nothing happens) past either end or for 0. A move that a
+/// leave guard holds is true: its event is `held`.
 pub fn go(n: i64) bool {
-    if (n == 0) return false;
+    return goFrom(n, false);
+}
+
+fn goFrom(n: i64, free_of_guard: bool) bool {
+    // The mobile history has no Forward.
+    if (n == 0 or (mobile and n > 0)) return false;
     const target = @as(i64, @intCast(at)) + n;
     if (target < 0 or target >= urls.items.len) return false;
+    if (!free_of_guard and holds(urls.items[@intCast(target)])) {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        text.print(gpa, "go\n{d}", .{n}) catch oom();
+        hold(text.items, "pop", @intCast(target), urls.items[@intCast(target)]);
+        return true;
+    }
+    made();
     const from = at;
     at = @intCast(target);
+    // A pop of the mobile stack drops the entries after it.
+    if (mobile) while (urls.items.len > at + 1) gpa.free(urls.pop().?);
     emit("pop");
-    notes.append(gpa, .{ .kind = .pop, .from = from, .to = at }) catch oom();
+    notes.append(gpa, .{ .kind = .pop, .from = from, .to = at, .url = dupe(urls.items[at]) }) catch oom();
     return true;
+}
+
+/// What a system Back does now: 0 at the root (the app leaves; a guard never holds that), 1 one entry back is
+/// free, 2 a leave guard holds it. Read only.
+pub fn back() u32 {
+    if (at == 0 or urls.items.len == 0) return 0;
+    return if (holds(urls.items[at - 1])) 2 else 1;
 }
 
 fn loadUrl(url: []const u8) void {
@@ -114,25 +215,45 @@ fn loadUrl(url: []const u8) void {
 }
 
 /// A command of the port `boink.nav` (the text `Router` sends). Its event, if any, waits in
-/// the queue. `start`, `proceed`, `stay` and anything unknown change nothing.
+/// the queue. `start` and anything unknown change nothing, but on mobile `start` gives an
+/// app that was started with no URL its first entry `/`. `proceed` runs the held command
+/// past the guard; `stay` drops it and its event is `stay`.
 pub fn command(text: []const u8) void {
+    run(text, false);
+}
+
+fn run(text: []const u8, free_of_guard: bool) void {
     const nl = std.mem.indexOfScalar(u8, text, '\n');
     const verb = if (nl) |i| text[0..i] else text;
     const arg = if (nl) |i| text[i + 1 ..] else "";
     if (std.mem.eql(u8, verb, "push")) {
-        push(arg);
+        push(arg, free_of_guard);
     } else if (std.mem.eql(u8, verb, "replace")) {
-        replace(arg);
+        replace(arg, free_of_guard);
     } else if (std.mem.eql(u8, verb, "go")) {
-        _ = go(std.fmt.parseInt(i64, arg, 10) catch 0);
+        _ = goFrom(std.fmt.parseInt(i64, arg, 10) catch 0, free_of_guard);
     } else if (std.mem.eql(u8, verb, "load")) {
         loadUrl(arg);
+    } else if (std.mem.eql(u8, verb, "proceed")) {
+        const h = held orelse return;
+        held = null;
+        defer gpa.free(h);
+        run(h, true);
+    } else if (std.mem.eql(u8, verb, "stay")) {
+        if (held) |h| gpa.free(h);
+        held = null;
+        events.append(gpa, dupe("stay")) catch oom();
+    } else if (mobile and std.mem.eql(u8, verb, "start")) {
+        if (urls.items.len == 1 and urls.items[0].len == 0 and at == 0) {
+            gpa.free(urls.items[0]);
+            urls.items[0] = dupe("/");
+        }
     }
 }
 
 /// The host's own push (a deep link while the app runs, the spec step `navigate`).
 pub fn hostPush(url: []const u8) void {
-    push(url);
+    push(url, false);
 }
 
 /// The next event for the port, or null. The caller frees it with `free`.
@@ -185,7 +306,7 @@ pub fn askScroll(request: []const u8) void {
     scrolls.append(gpa, dupe(request)) catch oom();
 }
 
-/// One ask: `kind` 1, 2, 3 a navigation (push, replace, pop) with the entries before and after;
+/// One ask: `kind` 1, 2, 3 a navigation (push, replace, pop) with the entries before and after, and the URL of the entry after as `text`;
 /// 4 a URL for the system to open (`text`); 5 a focus request (`text` `first\nSELECTOR` or `last\nSELECTOR`);
 /// 6 a scroll request (`text` `SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`); 0 nothing.
 pub const Ask = struct { kind: u32 = 0, from: u32 = 0, to: u32 = 0, text: []const u8 = "" };
@@ -197,11 +318,14 @@ var ask_buf: ?[]u8 = null;
 pub fn ask() Ask {
     if (ask_buf) |b| gpa.free(b);
     ask_buf = null;
-    if (takeNote()) |n| return .{ .kind = switch (n.kind) {
-        .push => 1,
-        .replace => 2,
-        .pop => 3,
-    }, .from = @intCast(n.from), .to = @intCast(n.to) };
+    if (takeNote()) |n| {
+        ask_buf = n.url;
+        return .{ .kind = switch (n.kind) {
+            .push => 1,
+            .replace => 2,
+            .pop => 3,
+        }, .from = @intCast(n.from), .to = @intCast(n.to), .text = n.url };
+    }
     if (takeLoad()) |l| {
         ask_buf = l;
         return .{ .kind = 4, .text = l };
@@ -256,8 +380,8 @@ test "push, replace, go and the events" {
     command("load\nhttps://example.com");
     askFocus("first\n[invalid]");
     const want_asks = [_]Ask{
-        .{ .kind = 1, .from = 0, .to = 1 },
-        .{ .kind = 3, .from = 1, .to = 0 },
+        .{ .kind = 1, .from = 0, .to = 1, .text = "/a" },
+        .{ .kind = 3, .from = 1, .to = 0, .text = "/" },
         .{ .kind = 4, .text = "https://example.com" },
         .{ .kind = 5, .text = "first\n[invalid]" },
         .{},
@@ -271,4 +395,100 @@ test "push, replace, go and the events" {
     }
     try std.testing.expectEqualStrings("/x", fromFlags("/x\n0\nrest"));
     try std.testing.expectEqualStrings("", fromFlags("--args"));
+}
+
+fn expectEvent(want: []const u8) !void {
+    const e = take() orelse return error.NoEvent;
+    defer free(e);
+    try std.testing.expectEqualStrings(want, e);
+}
+
+test "leave guards hold a move by its level; proceed and stay answer" {
+    mobile = false;
+    reset("/");
+    command("push\n/a");
+    try expectEvent("push\n1\n/a");
+    // A Path guard holds a push, a replace of another path and a go.
+    leaveChanged("0", true);
+    command("push\n/b");
+    try expectEvent("held\npush\n2\n/b");
+    try std.testing.expectEqualStrings("/a", current());
+    command("replace\n/c");
+    try expectEvent("held\nreplace\n1\n/c");
+    command("go\n-1");
+    try expectEvent("held\npop\n0\n/");
+    try std.testing.expectEqual([2]u32{ 1, 2 }, state());
+    // Stay drops the held move; Proceed runs it once, past the guard.
+    command("stay");
+    try expectEvent("stay");
+    command("proceed");
+    try std.testing.expect(take() == null);
+    command("go\n-1");
+    try expectEvent("held\npop\n0\n/");
+    command("proceed");
+    try expectEvent("pop\n0\n/");
+    // The guard is still there, and the held command is gone.
+    command("proceed");
+    try std.testing.expect(take() == null);
+    command("push\n/z");
+    try expectEvent("held\npush\n1\n/z");
+    // A Query guard holds a change of the query only, not of the path under it.
+    leaveChanged("0", false);
+    leaveChanged("1", true);
+    command("proceed");
+    try expectEvent("push\n1\n/z");
+    reset("/p?x=1");
+    leaveChanged("1", true);
+    command("replace\n/p?x=2");
+    try expectEvent("held\nreplace\n0\n/p?x=2");
+    command("replace\n/p#f");
+    try expectEvent("held\nreplace\n0\n/p#f");
+    leaveChanged("1", false);
+    leaveChanged("2", true);
+    command("replace\n/p?x=1#f");
+    try expectEvent("held\nreplace\n0\n/p?x=1#f");
+    leaveChanged("2", false);
+    command("replace\n/p?x=1#f");
+    try expectEvent("replace\n0\n/p?x=1#f");
+    // A guard that unmounts holds no more.
+    try std.testing.expectEqual([3]u32{ 0, 0, 0 }, leaves);
+}
+
+test "mobile history: a pop drops the entries after it, no forward, and back tells" {
+    mobile = true;
+    defer mobile = false;
+    reset("");
+    command("start\n/\nfalse\nPath");
+    try std.testing.expectEqualStrings("/", current());
+    try std.testing.expectEqual(@as(u32, 0), back());
+    command("push\n/a");
+    command("push\n/b");
+    try std.testing.expectEqual(@as(u32, 1), back());
+    try std.testing.expect(!go(1));
+    try std.testing.expect(go(-1));
+    try std.testing.expectEqual([2]u32{ 1, 2 }, state());
+    try std.testing.expect(!go(1));
+    try std.testing.expect(go(-1));
+    try std.testing.expectEqual(@as(u32, 0), back());
+    // The root is never held: no guard keeps the app.
+    leaveChanged("0", true);
+    try std.testing.expectEqual(@as(u32, 0), back());
+    // A guard on the page above holds the Back to it.
+    reset("/");
+    command("push\n/a");
+    try std.testing.expectEqual(@as(u32, 1), back());
+    leaveChanged("0", true);
+    try std.testing.expectEqual(@as(u32, 2), back());
+    // A Back that is held changes nothing; a second Back is held again, not queued twice.
+    command("go\n-1");
+    command("go\n-1");
+    try std.testing.expectEqual([2]u32{ 1, 2 }, state());
+    var held_events: usize = 0;
+    while (take()) |e| {
+        defer free(e);
+        if (std.mem.startsWith(u8, e, "held\npop\n0\n/")) held_events += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), held_events);
+    command("proceed");
+    try std.testing.expectEqual([2]u32{ 0, 1 }, state());
 }
