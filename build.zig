@@ -701,7 +701,12 @@ fn addMacosEngine(b: *std.Build) void {
     step.dependOn(&b.addInstallArtifact(lib, .{}).step);
     step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/boink_engine.h"), "include/boink_engine.h").step);
 
-    const test_step = b.step("macos-engine-test", "The macOS engine adapter: unit tests, the T4 replay on the adapter (C2, C5), the native library build, the aarch64-macos library's symbol check");
+    const test_step = b.step("macos-engine-test", "The macOS engine adapter: unit tests, the T4 replay on the adapter (C2, C5), the native library build, the aarch64-macos library's symbol check, the Swift arithmetic of a turned play (skipped with no swiftc)");
+    // The twin of `turn` in anim_eval.zig: platforms/macos/host/AnimTurn.swift, on Linux and on the Mac runner.
+    const turn = b.addSystemCommand(&.{"scripts/macos-anim-turn.sh"});
+    turn.has_side_effects = true;
+    turn.stdio = .inherit;
+    test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
     for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig" }) |f| {
         const mod = b.createModule(.{

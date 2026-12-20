@@ -67,7 +67,7 @@ Defects of the first version. Each has a row in section 11.
 |---|---|---|---|
 | D1 | `MainActivity` calls `withFrameMillis` in an endless loop | A frame callback and a main-thread post on each frame of an idle app [source] | AN6 (done): 0 frame callbacks of the process in 2 s [measured] |
 | D2 | Only the top nodes of a leaving block are marked `leaving` | A button inside a leaving column looks enabled and is clickable for TalkBack | AN6 (done, 6.4) |
-| D3 | The macOS and DVUI players reverse at `p0 = 1 - p`. This is continuous only for a symmetric easing: `OutCubic` reversed at 25 % jumps from opacity 0.58 to 0.02 [measured] | A visible jump at a revival | AN13. The mobile players do not have the rule (6.1) |
+| D3 | The macOS and DVUI players reversed at `p0 = 1 - p`. This is continuous only for a symmetric easing: `OutCubic` reversed at 25 % jumped from opacity 0.58 to 0.02 [measured] | A visible jump at a revival | AN13 (done): both players go on from the drawn value, the first progress `p0` where the new easing gives `1 - e` of the old one (`1 - p` for a symmetric easing). They do not add plays: the old play stops at the turn. The mobile players do not have the rule (6.1) |
 | D4 | The schema text says that a lazy list "moves its rows itself". The host does not call [`Modifier.animateItem`](https://developer.android.com/develop/ui/compose/lists#item-animations) | Wrong text. The message of `animate:flip` on the row of a `<list>` now says that a `<list>` does not animate the moves of its rows | AN4 (done) |
 
 ### 1.2 The other players
@@ -585,7 +585,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | AN10 | SwiftUI replay app, script, workflow | `platforms/ios/host/App/`, `scripts/ios.sh`, `.github/workflows/ios.yml`, `tests/ios/` | the workflow run | AN9 | Opus |
 | AN11 | User docs, refusal texts, CHANGELOG | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md`, `CHANGELOG.md` | docs checks | AN7; AN10 when it is done | Sonnet |
 | AN12 | `play:` on the mobile hosts | `MobileAnim.roc`, `boink.zon`, `Plan.kt`, `Player.kt`, `Plan.swift`, `Player.swift` | as AN5 and AN7 | the KT1 row that adds the directive | Sonnet |
-| AN13 | D3: the macOS and DVUI players reverse from the drawn value | `platforms/macos/host/Anim.swift`, `engine/anim_eval.zig`, `platforms/dvui/host/tween.zig` | `macos-linux-spec`, the DVUI tests, the Mac run | AN2 | Sonnet |
+| AN13 (done) | D3: the macOS and DVUI players reverse from the drawn value | `platforms/macos/host/Anim.swift`, `engine/anim_eval.zig`, `platforms/dvui/host/tween.zig` | `macos-linux-spec`, the DVUI tests, the Mac run | AN2 | Sonnet |
 
 | Group | Rows | Rule |
 |---|---|---|
