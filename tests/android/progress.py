@@ -155,8 +155,8 @@ class Run:
                 raise Fail(f"the {what} of the spinner has {len(half)} frames between its ends")
         if len(t.lefts) != 1 or not 500 < t.lefts[0][0] - t.begins[1] < 1000:
             raise Fail(f"the exit of 600 ms ends at {t.lefts}, its LEAVE is at {t.begins[1]:.0f}")
-        last = t.draws("bar")[-1][1]
-        if last != [0.5, 40, 0, 1, 1, 0]:
+        last = t.draws("bar")[-1:]
+        if not last or last[0][1] != [0.5, 40, 0, 1, 1, 0]:
             raise Fail(f"the pose of the bar ends at {last}")
         moved = [dy for _, _, _, _, dy in t.paints("3", t.turns[4]) if dy]
         if len(moved) < 3:
