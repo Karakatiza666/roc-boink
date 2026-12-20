@@ -65,8 +65,8 @@ Templates and tools
 - The restore of a Back, one frame later, does not undo a scroll made after the first restore (web router). It still runs when nothing was scrolled since the first, so content that lays out late is placed.
 - `{#each}` over a constant of the script (a list, a `Dict`, a `Set`) no longer stops the app: the item accessor has no `-> _` annotation when the list reads no model field. With the annotation the pinned Roc compiler made code that failed at run time with "pattern match failed" (a wasm trap in the browser, a crash in `TestHost`). It names the model parameter of its item accessor `_boink_m`, so roc gives no unused variable warning.
 - `boink build` no longer forgets the files of the last build: the staging of the app copy deleted `.boink/<app>/site-manifest`, so the next build knew no file to remove.
-
 - On Android, a request that an app cancels while it connects no longer reaches the server. Before, the cancel could come after the job set up its connection and before the connect, and the connect still went out.
+
 ### Tests and tools
 
 - `experiments/ios-nav-probe` and its workflow `ios-nav-probe`: a probe app and XCUITest swipes in Apple's simulator (iOS 18.5, 26.2, 27.2) that test the contract of a native iOS stack with an outside owner, with mutants. `docs/MOBILE_NAVIGATION_DESIGN.md` has the answers. Run it again for each new iOS version.
