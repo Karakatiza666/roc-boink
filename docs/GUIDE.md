@@ -539,9 +539,25 @@ guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Sho
 |---|---|
 | An in-app navigation (a link, `Router.push!`, Back) that changes a held part | The host does not do it. `nav.held` is `Held(event)`, and the app shows its own question. `Router.proceed!(ctx, nav)` does the held navigation once. `Router.stay!(ctx, nav)` drops it |
 | Closing the tab, a reload, another origin, `Router.load!` (web) | The browser's own `beforeunload` question (its text cannot be changed) |
+| The system Back (Android) | A guarded page holds the Back as it holds any navigation: the app shows its own question and answers it with `Router.proceed!` or `Router.stay!`. See "Back on Android" |
 | Closing the window, quitting (Blitz) | A "Discard unsaved changes?" dialog with Discard and Cancel, once for each guarded window. A window with an `on_close` handler runs the handler instead: the app decides there |
 
 `holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. `<boink:leave>` is not on macOS or DVUI in this release: a template that uses it is the error SUBSCRIPTION with that reason, and an L3 `View.leave` does nothing there.
+
+### Back on Android
+
+In a routed Android app the system Back (key, button or gesture) goes one entry back in the router, as `Router.go!(ctx, -1)` does. On the first entry it leaves the app, as Android does with any app. An app with no routes keeps the system Back as it is.
+
+| Case | What happens |
+|---|---|
+| Back on an entry after the first | The page before comes. It is made again by `init`: its page state is new, and what must stay is in `<boink:persist>` |
+| Back on the first entry | The system leaves the app and keeps its process. The predictive Back preview is the system's, and it is shown only when Back leaves |
+| Back on a page with a `<boink:leave>` that is true | The page stays. `nav.held` is `Held(Pop(i, url))` and the app asks. `Router.stay!(ctx, nav)` keeps the page, `Router.proceed!(ctx, nav)` goes back. A Back while the question shows asks again |
+| A push or a replace that changes a held part | Held in the same way (one page shows at a time) |
+| The screen turns | The router and its guard stay, and Back works at once |
+| The system ended the process in the background | The new process starts at the first entry and pushes the URLs that it saved, so Back goes through them. Page state is new; use `<boink:persist>` for what must live |
+
+`Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system. The routed example is `examples/android/routes_tpl`.
 
 ### Search, title, deep links
 

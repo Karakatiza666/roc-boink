@@ -1819,7 +1819,7 @@ test "schema: android and ios (A2) are mobile less the other host's extension" {
     // The port is the router's only, as on Blitz; the base keeps any name.
     for ([_]*const Schema{ &android, &ios }) |t| {
         try std.testing.expect(t.sub("port").?.check == .words and eql(t.sub("port").?.words[0].name, "boink.nav"));
-        try std.testing.expect(t.sub("effect") != null and t.sub("effect").?.task and t.refusedSub("leave") != null);
+        try std.testing.expect(t.sub("effect") != null and t.sub("effect").?.task and t.sub("leave").?.leave and t.refusedSub("leave") == null);
     }
     try std.testing.expect(mobile.sub("port").?.check == .any);
 }

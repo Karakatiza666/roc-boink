@@ -1,0 +1,58 @@
+# examples/android/routes_tpl on the Android recording sink (NV3): the system Back of a routed app. `back` is the
+# system Back that goes to the router (boink_engine_nav_go(-1)); `expect-back N` is boink_engine_nav_back: 0 the
+# app leaves, 1 one entry back is free, 2 a leave guard holds it.
+start
+expect-current-location "/"
+expect-back 0
+dump
+# Open the first post: Back is free; the Back returns to the home.
+click button "open"
+expect-current-location "/posts/1"
+expect-back 1
+dump
+back
+left
+expect-current-location "/"
+expect-back 0
+# At the first entry there is nothing back: the app would leave (the host does not call go).
+back
+expect-current-location "/"
+click button "open"
+click button "next"
+expect-current-location "/posts/2"
+click button "like"
+dump
+# A draft holds the Back: the page shows its question, and Stay keeps the page and its draft.
+fill text-field "x"
+expect-back 2
+back
+expect-current-location "/posts/2"
+dump
+click button "stay"
+expect-current-location "/posts/2"
+expect-back 2
+dump
+# A second Back while held is held again, and Leave then goes one entry back.
+back
+back
+click button "leave"
+expect-current-location "/posts/1"
+expect-back 1
+dump
+# A push is held by the guard of the page it leaves, as on the web (one page is mounted).
+fill text-field "y"
+click button "next"
+expect-current-location "/posts/1"
+dump
+click button "stay"
+fill text-field ""
+expect-back 1
+click button "next"
+expect-current-location "/posts/2"
+back
+back
+expect-current-location "/"
+expect-back 0
+left
+dump
+render

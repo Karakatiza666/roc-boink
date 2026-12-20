@@ -3,7 +3,9 @@ package dev.boink.host
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -11,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import java.io.File
 
@@ -24,7 +27,8 @@ object Session {
     private var scaleListener: Any? = null
     private val pump = Runnable { host?.pump() }
 
-    fun get(context: Context): Host = host ?: run {
+    /** [restore]: the URLs of a stack that the last process saved; the new process pushes them before its first frame. */
+    fun get(context: Context, restore: List<String> = emptyList()): Host = host ?: run {
         BoinkEngine.load("boink_app")
         // The local storage area: one file in the app's files directory (ad.md 1).
         val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
@@ -44,6 +48,16 @@ object Session {
             }
         }
         h.onLog = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }
+        // `Router.load!`: the system opens a web or mail link; any other text is dropped.
+        h.onOpen = { url ->
+            if (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("mailto:")) {
+                try {
+                    context.applicationContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: ActivityNotFoundException) {
+                    Log.w("Boink", "no app opens $url")
+                }
+            }
+        }
         h.onWake = { due ->
             main.removeCallbacks(pump)
             if (due != null) main.postAtTime(pump, SystemClock.uptimeMillis() + maxOf(0L, due - System.currentTimeMillis()))
@@ -57,6 +71,7 @@ object Session {
             scaleListener = listener
         }
         h.start()
+        h.restore(restore)
         h
     }
 
@@ -71,18 +86,42 @@ object Session {
     fun post(r: Runnable) = main.post(r)
 }
 
+private const val NAV_KEY = "boink.nav"
+
 class MainActivity : ComponentActivity() {
     private lateinit var host: Host
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        host = Session.get(this)
+        host = Session.get(this, savedInstanceState?.getStringArrayList(NAV_KEY) ?: emptyList())
         host.attach(this)
         Probe.watch(this, host)
         Probe.handle(this, host, intent)
+        // The system Back goes to the router while it has an entry back. At the first entry, and with no router, the
+        // callback is off: the system leaves the app and shows the preview that it does. It is turned on and off in the
+        // turn that changes the state, so a second quick Back does not find an old state.
+        onBackPressedDispatcher.addCallback(this, back)
+        back.isEnabled = host.back != 0
+        host.onBack = { back.isEnabled = it != 0 }
         setContent {
             BoinkRoot(host)
         }
+    }
+
+    private val back = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            // The state was old: the router has no entry back now. The system takes this Back.
+            if (!host.systemBack()) {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // The URLs of the router's stack: a process that was killed starts at the first entry and pushes them again.
+        outState.putStringArrayList(NAV_KEY, ArrayList(host.stack))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -103,6 +142,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (host.owns(this)) host.onBack = {}
         host.detach(this)
         super.onDestroy()
     }

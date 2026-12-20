@@ -110,6 +110,23 @@ export fn boink_engine_storage_put(area: u32, key: [*c]const u8, key_len: usize,
     c.boink_host_log(0, w.buffered().ptr, w.buffered().len);
 }
 
+// The router's host: logged as the other entries are. `nav_back` answers 2 after a push of "/held", else 1.
+var nav_held = false;
+export fn boink_engine_nav_go(n: i32) u32 {
+    var buf: [64]u8 = undefined;
+    return entry(std.fmt.bufPrint(&buf, "nav-go {d}", .{n}) catch unreachable);
+}
+
+export fn boink_engine_nav_push(url: [*c]const u8, len: usize) void {
+    var buf: [128]u8 = undefined;
+    nav_held = std.mem.eql(u8, url[0..len], "/held");
+    _ = entry(std.fmt.bufPrint(&buf, "nav-push {s}", .{url[0..len]}) catch unreachable);
+}
+
+export fn boink_engine_nav_back() u32 {
+    return if (nav_held) 2 else 1;
+}
+
 export fn boink_engine_ask(_: [*c]u32, _: [*c]u32, _: [*c][*c]const u8, len: [*c]usize) u32 {
     len.* = 0;
     return 0;

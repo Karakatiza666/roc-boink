@@ -178,9 +178,7 @@
         .only = true,
         .doc = "a lazy list: the LazyColumn of its list has an item for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
-    // A leave guard needs the system Back hook of A7.
     .refused_subs = .{
-        .{ .kind = "leave", .doc = "Mobile back has no leave guard yet." },
         .{ .kind = "frame", .doc = "the mobile targets have no frame subscription. Use `pose` for a state." },
     },
     // Core's entries (packages/core/boink.zon) with the task node (A6), `persist` and `query`. Keep the
@@ -201,6 +199,8 @@
             .doc = "a media feature (prefers-color-scheme): feature, on",
         },
         .{ .kind = "title", .order = 8, .text = true, .doc = "the screen title: text with holes, the last mounted shows" },
+        // The leave guard (RT11, NV3): the engine counts the mounted ones and holds a Back, a push or a replace (nav.zig).
+        .{ .kind = "leave", .order = 9, .leave = true, .doc = "the leave guard: when={bool}, holds={Path|Query|Fragment}; leaving asks first while it is true" },
         // ST8 and F11: the stored model value and the query cache node (`View.persist`, `View.query`).
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
         .{ .kind = "query", .order = 11, .query = true, .doc = "keep a value loaded in a Query cache: key={Str}, bind:value={path of a Query}, max_age={ms}, load={|key, io| ...}; loads when the key is due" },

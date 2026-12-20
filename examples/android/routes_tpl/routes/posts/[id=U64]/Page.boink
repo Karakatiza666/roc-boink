@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Router
+import Route
+Model : { likes : U64, draft : Str }
+
+# The navigation that a leave guard holds, for the question of the page: "" when none.
+held_text : Router.Nav -> Str
+held_text = |n|
+	match n.held {
+		Held(Push(_, u)) => "push ${u}"
+		Held(Replace(_, u)) => "replace ${u}"
+		Held(Pop(_, u)) => "pop ${u}"
+		None => ""
+	}
+</script>
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_| { likes: 0, draft: "" }
+</script>
+<column out:fade={{ duration: 200 }}>
+	<boink:title>Post {params.id}</boink:title>
+	<boink:leave when={draft != ""} />
+	<text>post {params.id} likes {likes} url {nav.url}</text>
+	<text-field bind:value={draft} aria-label="draft" />
+	<button onclick={|_| likes = likes + 1}>like</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(PostsId({ id: params.id + 1 })))}>next</button>
+	<button onclick={|_, ctx| Router.go!(ctx, -1)}>up</button>
+	{#if held_text(nav) != ""}
+		<text>discard the draft? held {held_text(nav)}</text>
+		<button onclick={|_, ctx| Router.stay!(ctx, nav)}>stay</button>
+		<button onclick={|_, ctx| { draft = ""
+			Router.proceed!(ctx, nav) }}>leave</button>
+	{/if}
+</column>

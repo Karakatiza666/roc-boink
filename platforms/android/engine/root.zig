@@ -20,5 +20,8 @@ comptime {
     _ = shared;
 }
 
+/// The router history is the mobile one: a pop drops the entries after it (nav.zig).
+pub const boink_nav_mobile = true;
+
 /// Zig panics go to `boink_host_fatal`, as in the macOS library.
 pub const panic = shared.panic;

@@ -96,6 +96,15 @@ class JniBridgeTest {
             ),
             logs.drop(before).map { it.substringBefore(" now=") },
         )
+
+        // The router's entries (NV3): the arguments reach the engine, and `navBack` reads without a turn of its own.
+        val navLogs = logs.size
+        jni.navGo(-1)
+        jni.navPush("/held".encodeToByteArray())
+        assertEquals(2, jni.navBack())
+        jni.navPush("/x".encodeToByteArray())
+        assertEquals(1, jni.navBack())
+        assertEquals(listOf("nav-go -1", "nav-push /held", "nav-push /x"), logs.drop(navLogs).map { it.substringBefore(" now=") })
         BoinkEngine.deinit()
     }
 

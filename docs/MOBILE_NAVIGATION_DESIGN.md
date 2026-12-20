@@ -1,6 +1,6 @@
 # Shared navigation for Android and iOS: design
 
-Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. No product code. Implementation is not decided (section 8). Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV3 is built (section 8.4); the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
 
@@ -320,7 +320,7 @@ NavDisplay | NavigationStack ---+                native: gesture, transition, ba
 | Addition | For | When |
 |---|---|---|
 | `uint32_t boink_engine_nav_back(void)`: 0 root, 1 free, 2 held. Read only | O2 | NV3 |
-| JNI: `nav_go`, `nav_push`, `nav_state`, `nav_url`, `nav_back` | Android | NV3 |
+| JNI: `nav_go`, `nav_push`, `nav_back` (`nav_state` and `nav_url` are not needed: the URLs come in the text of the asks 1 to 3, see 8.4) | Android | NV3 |
 | Tags `stack`, `screen`, `bar`; attributes `size`, `hidden` | section 4 | NV4 |
 | `data-boink-out="screen"`: the exit that the container ends | O6 | word reserved now (section 8.1) |
 | `present`, `transition` on `screen`; tags `tabs`, `tab`; `boink_engine_nav_tab(k)`, `_nav_reset(urls)` | modals, tabs | later |
@@ -444,6 +444,21 @@ A real swipe needs XCUITest, so this probe needs a small Xcode project with a UI
 | NV3 | 0.0.6, as the first slice | Today Back leaves a routed Android app at any depth. It needs no new word and stays useful under the stack |
 | NV4 to NV7 | 0.0.7 | They change the files that AN5 to AN8 change now, and new public words should wait for the answer of NV2 |
 | NV12 | with the live iOS host | It has nothing to run in |
+
+### 8.4 NV3 as built
+
+| Point | Design said | Built | Why |
+|---|---|---|---|
+| Start flags `/` | The host starts with flags that begin with `/` | The host starts with no flags. In the mobile mode the command `start` of `Router.start!` gives an empty first entry the URL `/` | Flags `/` would change `init!` for each app, also an app with no routes. The author's `init!` maps empty flags to `/` (`examples/android/routes_tpl/app.roc`) |
+| JNI `nav_state`, `nav_url` | In the list | Not made | The host keeps the URLs from the asks 1 to 3: their text is the URL of the entry after the move (JNI: the index, a newline, the URL) |
+| Guard held on a Back | A dropped screen has a guard (6.3) | The levels of the web and Blitz (`nav.rs`): a guard of the level of the changed part or a finer one holds a push, a replace and a pop. One page is mounted, so a push is held too, as on the web | NV4 turns on the rows of 6.3 with the stack |
+| `BackHandler` | `BackHandler(enabled = held)` in the container | An `OnBackPressedCallback` of the Activity, on while `nav_back` is not 0. The Host calls `onBack` in the turn that changes the state | Without a container the preview must be off when the router takes the Back. A Compose `BackHandler` follows the state one frame late: a second quick Back was then taken and dropped (found on the emulator). The callback gives the Back to the system when its state is old |
+| The first entry | Not said | Back on the first entry is never held, also under a guard | No OS lets an app refuse to leave (6.3, last row) |
+| `focus!` ask | In the row | Not made | It needs a change of `Views.kt`, which `AN` rows edit now. `load` (kind 4) opens `http:`, `https:` and `mailto:` links |
+| Process death | Pushes the URLs before the first frame | As designed: the host saves them in `onSaveInstanceState`; `Session.get` pushes them right after the start, before `setContent` | |
+| Sink | Not said | The lines `back`, `expect-back N` and `expect-current-location` in `step`, for the transcripts of `tests/android/` | One Back is `nav_back` and then `nav_go(-1)`, as the host does it |
+
+For NV4: the mobile mode of `nav.zig`, `nav_back` and the asks stay. The container reads `nav_back` as the Activity callback does now, and the stack form of the tree changes only `holds` (a dropped screen, not the target URL). The Activity callback is the one place that NV6 replaces with the innermost `BackHandler` of `NavDisplay`.
 
 ## 9. Questions for the user
 

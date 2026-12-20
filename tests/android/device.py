@@ -6,7 +6,7 @@
   device.py --list-groups
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-motion.apk, anim.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
+motion.apk, anim.apk, routes.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
 ITEMS (default: all). The whole list takes more than 600 s on a phone, so a run that has a time
 limit uses one group at a time: `--group GROUP` (or ANDROID_DEVICE_GROUP=GROUP in
 scripts/android-device.sh) runs the items of GROUPS[GROUP], and each group fits in 600 s.
@@ -45,6 +45,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ABI = {"emulator": "x86_64", "phone": "arm64-v8a"}
 # The items of tests/android/anim.py. The cases and the limits are its own.
 ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "late", "reduced", "scale", "rotation", "background", "idle", "inert", "cost"]
+# The items of tests/android/nav.py.
+NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill"]
 # item: the APK it runs on, in run order.
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
@@ -56,6 +58,8 @@ ITEMS = [
     ("fatal", "crash"),
     # AN6, AN7: the Android player against the oracle (tests/android/anim.py, on anim.apk).
     *[("anim-" + i, "anim") for i in ANIM_ITEMS],
+    # NV3: the system Back of a routed app (tests/android/nav.py, on routes.apk).
+    *[("nav-" + i, "routes") for i in NAV_ITEMS],
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
@@ -67,6 +71,7 @@ GROUPS = {
     "motion": ["motion"],
     "anim-play": ["anim-" + i for i in ANIM_ITEMS[:8]],
     "anim-system": ["anim-" + i for i in ANIM_ITEMS[8:]],
+    "nav": ["nav-" + i for i in NAV_ITEMS],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
 }
@@ -346,6 +351,7 @@ class Run:
         self.results = []
         self.rotation = None
         self.player = None
+        self.router = None
         # The titles that `delete` leaves, for `filter`.
         self.titles = None
 
@@ -912,6 +918,19 @@ class Run:
             self.player.begin()
         return self.player.item(name)
 
+    # ------------------------------------------------------------ routes.apk
+
+    def nav_item(self, name):
+        """One item of tests/android/nav.py (the system Back of a routed app) on routes.apk."""
+        if self.router is None:
+            sys.modules.setdefault("device", sys.modules[__name__])
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("nav", os.path.join(ROOT, "tests/android/nav.py"))
+            nav = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(nav)
+            self.router = nav.Run(self.d, self)
+        return self.router.item(name)
+
     # ------------------------------------------------------------ tasks.apk
 
     def t_tasks(self):
@@ -1423,6 +1442,8 @@ class Run:
             self.server.close()
             if self.player is not None:
                 self.player.end()
+            if self.router is not None:
+                self.router.end()
             try:
                 self.restore_rotation()
             except Fail as e:
@@ -1436,6 +1457,8 @@ class Run:
 
 for _name in ANIM_ITEMS:
     setattr(Run, "t_anim_" + _name, (lambda n: lambda self: self.anim_item(n))(_name))
+for _name in NAV_ITEMS:
+    setattr(Run, "t_nav_" + _name, (lambda n: lambda self: self.nav_item(n))(_name))
 
 
 def main():

@@ -1033,15 +1033,19 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         // AN6: the cases of the player (tests/android/anim.py).
         .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
+        // NV3: the system Back of a routed app (tests/android/nav.py).
+        .{ .name = "routes", .dir = "examples/android/routes_tpl", .module = "" },
         .{ .name = "persist", .dir = "examples/android/persist_tpl", .module = "Persist" },
         .{ .name = "net", .dir = "examples/android/net_tpl", .module = "Net" },
     };
+    const only = b.option([]const u8, "android-device-only", "zig build android-device: build only this app (a name of the list above)") orelse "";
     var last: ?*std.Build.Step = null;
     for (apps) |app| {
+        if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{roc_target}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("device-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app.dir})));
-        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app.dir, app.module })));
+        if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app.dir, app.module })));
         for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
         build_app.has_side_effects = true;
         if (boink_step) |bs| build_app.step.dependOn(bs);
@@ -1306,6 +1310,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (`<boink:query>`, replies, a timeout).
         .{ .name = "persist", .module = "Persist" },
         .{ .name = "net", .module = "Net" },
+        // NV3: the system Back of a routed app (`back`, `expect-back`), the leave guard of a post.
+        .{ .name = "routes", .module = "" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1314,7 +1320,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("android-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));
-        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
+        if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
         for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
         build_app.has_side_effects = true;
         if (boink_step) |s| build_app.step.dependOn(s);
