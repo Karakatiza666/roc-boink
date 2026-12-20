@@ -305,6 +305,7 @@ def check(path, name):
     if os.path.exists(golden) and not reduced:
         with open(golden, "rb") as a, open(path[: -len(".jsonl")] + ".plays.jsonl", "rb") as b:
             r.need(a.read() == b.read(), "plays.jsonl is not the file of the recording")
+    r.scale = readings(os.path.join(os.path.dirname(path), "../full/still.jsonl"))
     if name in SPECIAL:
         SPECIAL[name](r, ev, plays, reduced)
     r.pixels = [e for e in ev if e["ev"] == "pixels"]
@@ -334,6 +335,32 @@ def at_top(r, ev, plays, reduced):
         r.moves = mid
 
 
+def readings(path):
+    """The case `still`: [opacity, what the pixel probe reads there]. A resting opacity of 0.5 reads about 0.54, so the readings are a scale."""
+    if not os.path.exists(path):
+        return [[0.0, 0.0], [1.0, 1.0]]
+    ev = [json.loads(line) for line in open(path, encoding="utf-8")]
+    plays, out = [e for e in ev if e["ev"] == "play"], [[0.0, 0.0]]
+    for p, stop in zip(plays, [p["t"] for p in plays[1:]] + [math.inf]):
+        seen = sorted(e["red"][0] for e in ev if e["ev"] == "pixels" and e["red"] and p["t"] + p["duration"] + 150 < e["t"] and e["t"] + e["took"] < stop)
+        out.append([p["pose"][0], seen[len(seen) // 2]])
+    return out + [[1.0, 1.0]]
+
+
+def still(r, ev, plays, reduced):
+    scale = r.scale
+    r.need(len(scale) == 8 and all(a[1] < b[1] for a, b in zip(scale, scale[1:-1])), f"the readings do not rise: {scale}")
+    r.need(all(abs(got - o) <= 0.08 for o, got in scale), f"a resting opacity is more than 0.08 off: {scale}")
+
+
+def read_as(scale, o):
+    """What the pixel probe reads for the opacity `o`."""
+    for (a, x), (b, y) in zip(scale, scale[1:]):
+        if o <= b:
+            return x + (y - x) * (o - a) / (b - a)
+    return o
+
+
 def drawn(r, ev, color, at, layers, home, count):
     """The pixels of a text against the values of the probe: they show that the drawing modifiers get what the probe gets. The window
     is the time of the capture and two frames on each side. `home`: the place of the box with no offset. Limits: 0.05 for the opacity,
@@ -344,7 +371,7 @@ def drawn(r, ev, color, at, layers, home, count):
             continue
         steps = [e["t"] - 34 + k * (e["took"] + 68) / 24 for k in range(25)]
         want = [[f(t) for f in layers] for t in steps]
-        op, dx = [math.prod(w[0] for w in ws) for ws in want], [sum(w[1] for w in ws) for ws in want]
+        op, dx = [read_as(r.scale, math.prod(w[0] for w in ws)) for ws in want], [sum(w[1] for w in ws) for ws in want]
         got = (e[color][0], e[color][1] - home)
         seen += min(op) < 0.95 and max(op) > 0.05
         r.need(min(op) - 0.05 <= got[0] <= max(op) + 0.05, f"pixels: opacity {got[0]:.3f}, the probe has {min(op):.3f} to {max(op):.3f}")
@@ -406,7 +433,7 @@ def slow(r, ev, plays, reduced):
         drawn(r, ev, "red", (p["t"], p["t"] + 2400), [probed(ev, p)], home, 5)
 
 
-SPECIAL = {"one_turn_drawn": one_turn, "slow": slow, "own_rest": own_rest, "spring": overshoot, "stagger": staggered, "move": at_top}
+SPECIAL = {"one_turn_drawn": one_turn, "slow": slow, "own_rest": own_rest, "still": still, "spring": overshoot, "stagger": staggered, "move": at_top}
 
 
 def main():

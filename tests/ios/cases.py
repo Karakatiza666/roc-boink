@@ -264,6 +264,19 @@ def pose_spring():
     return posed(pose("", spring="1,100,10"), pose("transform:translate(60,100)", spring="2,300,25.5"), 200)
 
 
+def still():
+    """The pixel probe against known opacities that rest: it gives the calibration of the other pixel cases."""
+    c = Case(gaps=["pixels"])
+    n = c.show(c.text({}, hole="pose"))
+    c.pose(n, 2, pose("opacity:0.1", duration=100))
+    c.go()
+    for o in (0.3, 0.5, 0.7, 0.8, 0.9, 0.95):
+        c.pose(n, 2, pose(f"opacity:{o}", duration=100))
+        c.go()
+    c.late((0, 0), 800)
+    return c
+
+
 def reduced():
     """7: with reduced motion nothing plays and `left` comes at once; a spec with `always` plays as case 1."""
     c = Case()
@@ -359,7 +372,7 @@ def slow():
     return c
 
 
-CASES = [enter, frames, own_rest, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, reduced, stagger, one_turn, one_turn_drawn, move, remount, slow]
+CASES = [enter, frames, own_rest, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, still, reduced, stagger, one_turn, one_turn_drawn, move, remount, slow]
 
 if __name__ == "__main__":
     for f in CASES:

@@ -43,7 +43,7 @@ MUTANTS = [
      ("App/Player.swift", "extension Trace {\n    /// A play starts", RESTART + "extension Trace {\n    /// A play starts")),
     ("a spring takes over the one before", "revive_spring,pose_spring",
      ("App/Player.swift", "base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0)", "base = Animation.spring(Spring(mass: m, stiffness: k, damping: c))")),
-    ("an open layer at rest keeps its frame at 100 %", "own_rest", ("App/Player.swift", "let rests = layer.playing.isEmpty && ", "let rests = layer.playing.isEmpty && node.layers.enter == 2 && ")),
+    ("an open layer at rest keeps its frame at 100 %", "own_rest,still", ("App/Player.swift", "let rests = layer.playing.isEmpty && ", "let rests = layer.playing.isEmpty && node.layers.enter == 2 && ")),
     ("the enter starts at each onAppear", "remount", ("App/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { set { $0.enter = 0 } }\n")),
 ]
 
