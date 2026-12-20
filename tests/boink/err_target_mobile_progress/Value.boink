@@ -1,0 +1,8 @@
+<script lang="roc">
+# A number goes in braces: a text that is no number is an error here, not an empty bar on a phone.
+Model : { n : I64 }
+</script>
+
+<column>
+	<progress value="3" />
+</column>

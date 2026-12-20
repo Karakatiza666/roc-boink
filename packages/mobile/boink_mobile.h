@@ -117,6 +117,7 @@
  * checkbox     title checked enabled                                    change
  * picker       choices value(PROP) enabled                              change
  * image        asset [ios-symbol: iOS]                                  -
+ * progress     value max indeterminate                                  -
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
  * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out and
  * -animate (the MobileAnim spec text, below).
@@ -131,6 +132,7 @@
 #define BOINK_MOBILE_TAG_CHECKBOX "checkbox"
 #define BOINK_MOBILE_TAG_PICKER "picker"
 #define BOINK_MOBILE_TAG_IMAGE "image"
+#define BOINK_MOBILE_TAG_PROGRESS "progress"
 
 #define BOINK_MOBILE_ATTR_ID "id"
 #define BOINK_MOBILE_ATTR_WIDTH "width"
@@ -154,6 +156,8 @@
 #define BOINK_MOBILE_ATTR_CHOICES "choices"
 #define BOINK_MOBILE_ATTR_ASSET "asset"
 #define BOINK_MOBILE_ATTR_IOS_SYMBOL "ios-symbol"
+#define BOINK_MOBILE_ATTR_MAX "max"
+#define BOINK_MOBILE_ATTR_INDETERMINATE "indeterminate"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full
@@ -274,6 +278,14 @@
  */
 #define BOINK_MOBILE_SEP_CHOICES "\n"
 #define BOINK_MOBILE_SEP_PALETTE ";"
+
+/*
+ * progress: with indeterminate (presence: the static value "", or BOOL) a busy spinner. Without it a
+ * bar of value / max. value (default 0) and max (default 100) are the text of an F64:
+ * -D.DeD, or a text that is no number (nan, inf), which is not a wire error. The drawn part
+ * is 0 to 1. It is 0 when max is 0 or less, when value is 0 or less, and when one of them is
+ * not a finite number; it is 1 when value is over max (the table `progress` of wire-v1.json).
+ */
 
 /*
  * Animation spec text (docs/MOBILE_ANIMATION_DESIGN.md 7): the value of data-boink-t, -in,

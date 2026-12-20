@@ -1,14 +1,16 @@
 > start
-= TEMPLATE 2 PROTO 6 ATTRDEF 4 HANDLER 1 SLOT 1 CLONE 2 TEXT 1 ATTR 2 PROP 1 TIMER 1 | views 3 calls 5 blocks 2 tasks 1
+= TEMPLATE 2 PROTO 8 ATTRDEF 8 HANDLER 1 SLOT 1 CLONE 2 TEXT 1 ATTR 4 PROP 1 TIMER 1 | views 5 calls 7 blocks 2 tasks 1
   @0 t1 start
   @0 t1 http 1 GET http://pages.test/a
 > dump
 (window
   (column :spacing "8" :padding "16 16 16 16"
     (text-field :value "a" :placeholder "Page")
-    (text "Loading " "a")))
+    (row :spacing "8" :align "center"
+      (progress :indeterminate "" :aria-label "Loading")
+      (text "Loading " "a"))))
 > fill text-field "b"
-= CLONE 1 TEXT 1 PROP 1 REMOVE 1 | views 1 calls 3 blocks 2 tasks 1
+= CLONE 1 TEXT 1 ATTR 2 PROP 1 REMOVE 1 | views 3 calls 5 blocks 2 tasks 1
   @0 t1 cancel (block gone)
   @0 t2 start
   @0 t1 http 1 canceled
@@ -21,7 +23,9 @@
 (window
   (column :spacing "8" :padding "16 16 16 16"
     (text-field :value "b" :placeholder "Page")
-    (text "Loading " "b")))
+    (row :spacing "8" :align "center"
+      (progress :indeterminate "" :aria-label "Loading")
+      (text "Loading " "b"))))
 > reply 2 200 "page b"
 = TEMPLATE 1 PROTO 3 CLONE 1 TEXT 1 REMOVE 1 TIMER_CANCEL 1 | views 1 calls 1 blocks 2
   @0 t2 http 2 answered 200
@@ -37,7 +41,7 @@
 > reply 2 200 "again"
 = | views 0 calls 0 blocks 2
 > fill text-field "c"
-= CLONE 1 TEXT 1 PROP 1 REMOVE 1 TIMER 1 | views 1 calls 3 blocks 2 tasks 1
+= CLONE 1 TEXT 1 ATTR 2 PROP 1 REMOVE 1 TIMER 1 | views 3 calls 5 blocks 2 tasks 1
   @0 t3 start
   @0 t3 http 3 GET http://pages.test/c
 > reply 3 404 "missing"

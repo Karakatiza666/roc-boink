@@ -1,0 +1,23 @@
+# tests/android/progress_tpl on the Android recording sink: the element `progress`. The attributes are the words of the
+# wire: `value` and `max` as the text of an F64 (a NaN is `nan`), `indeterminate` as a presence. Then the plays on it.
+start
+dump
+click button "Step"
+click button "Nan"
+click button "Minus"
+click button "Total"
+dump
+click button "Total"
+click button "Wait"
+dump
+click button "Wait"
+click button "Name"
+click button "Pose"
+click button "Busy"
+dump
+click button "Busy"
+click button "Items"
+click button "Turn"
+click button "Bar"
+click button "Rows"
+dump

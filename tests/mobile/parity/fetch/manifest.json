@@ -1,0 +1,17 @@
+{
+  "case": "fetch",
+  "steps": "tests/android/fetch.steps",
+  "steps_sha256": "6598bc0f88599540c0b736262f4b2fb566f7ad7c051c0ebac3c73da6329ddb87",
+  "transcript": "tests/android/fetch.out",
+  "wire_version": 1,
+  "turns": 7,
+  "turns_sha256": "fd475b9ba898011bb0e814f88a1c74b1e2770adabe6755fde2d939137710ef4a",
+  "intents_sha256": "5ef1c7909a3f98a3ce3c2d2ba8bf4b690488e8ca456ea3bb0dd4d23f0638a764",
+  "state_sha256": "5c22dcbc88c828e2440b6a3e00b98eae33cc6b56a4a738fee10e258faa8a8dd5",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

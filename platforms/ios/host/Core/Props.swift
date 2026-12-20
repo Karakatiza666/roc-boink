@@ -79,6 +79,19 @@ public enum Props {
         return Int(String(w.dropFirst()), radix: 16)!
     }
 
+    /// The number of a `value` or a `max` of a progress. `Double` alone also reads `nan`, `inf` and hex.
+    private static func finite(_ w: String) -> Double? {
+        guard let first = w.utf8.first(where: { $0 != UInt8(ascii: "-") }), first >= 48, first <= 57,
+              w.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || "+-.eE".utf8.contains($0) }), let v = Double(w), v.isFinite else { return nil }
+        return v
+    }
+
+    /// The part of a `progress` bar that is drawn, 0 to 1 (nil: not given); the rules are in boink_mobile.h.
+    public static func fraction(_ value: String?, of max: String?) -> Double {
+        guard let v = finite(value ?? "0"), let m = finite(max ?? "100"), v > 0, m > 0 else { return 0 }
+        return min(v / m, 1)
+    }
+
     /// The value of attribute `attr` of `tag` with wire text `w`; a WireError when the word is not V1.
     public static func decode(tag: String, attr: String, _ w: String) throws -> Prop {
         guard let local = Wire.localAttrs(tag) else { throw WireError("not a tag") }
@@ -133,8 +146,8 @@ public enum Props {
         case "enabled", "checked":
             try need(Wire.boolWords.contains(w), "not true or false")
             return .flag(w == "true")
-        case "submit":
-            try need(w.isEmpty, "submit has no value")
+        case "submit", "indeterminate":
+            try need(w.isEmpty, "\(attr) has no value")
             return .flag(true)
         case "choices":
             try need(!w.utf8.contains(13), "a title has a CR")

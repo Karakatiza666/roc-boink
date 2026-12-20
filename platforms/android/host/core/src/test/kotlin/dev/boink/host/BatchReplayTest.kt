@@ -19,4 +19,5 @@ class BatchReplayTest {
     @Test fun motion() = replay("motion")
     @Test fun tasks() = replay("tasks")
     @Test fun persist() = replay("persist")
+    @Test fun fetch() = replay("fetch")
 }

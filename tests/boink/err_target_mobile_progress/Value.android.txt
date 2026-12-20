@@ -1,0 +1,7 @@
+── ● TYPED ATTRIBUTE ── Value.boink:7:12
+
+7 | 	<progress value="3" />
+    	          ^
+
+`<progress value>` takes a `number of any type` from a hole: write `value={value}`, a literal is not allowed.
+

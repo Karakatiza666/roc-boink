@@ -69,4 +69,14 @@ class WireTest {
             assertEquals(what, v["value"], got)
         }
     }
+
+    @Test fun progressPartIsThePythonReferences() {
+        val wire = MiniJson(File(REPO, "tests/mobile/wire-v1.json").readText()).parse() as Map<*, *>
+        val rows = (wire["progress"] as List<*>).map { it as Map<*, *> }
+        assertEquals(true, rows.size > 20)
+        for (r in rows) {
+            val got = Props.fraction(r["value"] as String?, r["max"] as String?)
+            assertEquals("${r["value"]} of ${r["max"]}", (r["permille"] as Long).toDouble(), got * 1000, 0.5)
+        }
+    }
 }

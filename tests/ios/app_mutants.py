@@ -45,6 +45,8 @@ MUTANTS = [
      ("App/Player.swift", "base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0)", "base = Animation.spring(Spring(mass: m, stiffness: k, damping: c))")),
     ("an open layer at rest keeps its frame at 100 %", "own_rest,still", ("App/Player.swift", "let rests = layer.playing.isEmpty && ", "let rests = layer.playing.isEmpty && node.layers.enter == 2 && ")),
     ("the enter starts at each onAppear", "remount", ("App/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { set { $0.enter = 0 } }\n")),
+    ("a busy progress is a bar", "progress", ("App/Views.swift", 'if node.attrs["indeterminate"] != nil', 'if node.attrs["busy"] != nil')),
+    ("the bar ignores its max", "progress", ("App/Views.swift", 'of: node.attrs["max"]', 'of: nil')),
 ]
 
 

@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "about": "The mobile wire v1 conformance vectors (experiments/skip-cross-compile PLAN.md P1). A record is 48 bytes with the 64-bit block handle in its field `block`. groups: the word groups of packages/mobile/boink_mobile.h (BOINK_MOBILE_<GROUP>_<NAME>). elements: the V1 tags. compile_only: attributes of boink.zon that boink reads and never sends. palette: the default palette (D4). vectors: a tag, an attribute, the wire bytes as a JSON string, and the decoded value or an error. Value forms: length \"wrap\", \"fill\", {\"fixed\": N}, {\"min\": N}, {\"max\": N}; number N; padding {\"start\", \"top\", \"end\", \"bottom\"}; color a token or {\"hex\": \"#rrggbb\"}; palette {token: {\"light\", \"dark\"}}; choices a list of titles; bool true or false; submit true; text, pose and anim the string itself (a pose is empty or starts with `pose `). Text field caret and selection offsets are UTF-8 byte counts. Frozen with tests/mobile/wire.lock.",
+  "about": "The mobile wire v1 conformance vectors (experiments/skip-cross-compile PLAN.md P1). A record is 48 bytes with the 64-bit block handle in its field `block`. groups: the word groups of packages/mobile/boink_mobile.h (BOINK_MOBILE_<GROUP>_<NAME>). elements: the V1 tags. compile_only: attributes of boink.zon that boink reads and never sends. palette: the default palette (D4). vectors: a tag, an attribute, the wire bytes as a JSON string, and the decoded value or an error. Value forms: length \"wrap\", \"fill\", {\"fixed\": N}, {\"min\": N}, {\"max\": N}; number N; padding {\"start\", \"top\", \"end\", \"bottom\"}; color a token or {\"hex\": \"#rrggbb\"}; palette {token: {\"light\", \"dark\"}}; choices a list of titles; bool true or false; submit and indeterminate true; text, value and max of a progress, pose and anim the string itself (a pose is empty or starts with `pose `). progress: the value and the max of a bar (null: not given) and the part that is drawn, in thousandths. Text field caret and selection offsets are UTF-8 byte counts. Frozen with tests/mobile/wire.lock.",
   "groups": {
-    "TAG": ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image"],
-    "ATTR": ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol"],
+    "TAG": ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress"],
+    "ATTR": ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate"],
     "EVENT": ["click", "input", "change", "submit"],
     "LENGTH": ["wrap", "fill", "fixed:", "min:", "max:"],
     "HALIGN": ["start", "center", "end"],
@@ -28,7 +28,8 @@
     {"tag": "text-field", "attrs": ["value", "placeholder", "enabled"], "events": ["input"]},
     {"tag": "checkbox", "attrs": ["title", "checked", "enabled"], "events": ["change"]},
     {"tag": "picker", "attrs": ["choices", "value", "enabled"], "events": ["change"]},
-    {"tag": "image", "attrs": ["asset", "ios-symbol"], "events": [], "owner": {"ios-symbol": "ios"}}
+    {"tag": "image", "attrs": ["asset", "ios-symbol"], "events": [], "owner": {"ios-symbol": "ios"}},
+    {"tag": "progress", "attrs": ["value", "max", "indeterminate"], "events": []}
   ],
   "anim": {"duration_ms": 400, "delay_ms": 0, "pose_duration_ms": 300, "max_text": 65536, "max_frames": 64, "max_ms": 600000, "max_plays": 256, "max_stagger": 20, "attrs": ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate"]},
   "palette": [
@@ -39,6 +40,38 @@
     {"token": "secondary", "light": "#625b71", "dark": "#ccc2dc"},
     {"token": "error", "light": "#b3261e", "dark": "#f2b8b5"},
     {"token": "outline", "light": "#79747e", "dark": "#938f99"}
+  ],
+  "progress": [
+    {"value": null, "max": null, "permille": 0},
+    {"value": "30", "max": null, "permille": 300},
+    {"value": "30", "max": "100", "permille": 300},
+    {"value": "0.4", "max": "1", "permille": 400},
+    {"value": "5", "max": "20", "permille": 250},
+    {"value": "-5", "max": "100", "permille": 0},
+    {"value": "0", "max": "100", "permille": 0},
+    {"value": "120", "max": "100", "permille": 1000},
+    {"value": "100", "max": "100", "permille": 1000},
+    {"value": "5000000000", "max": "10000000000", "permille": 500},
+    {"value": "5", "max": "0", "permille": 0},
+    {"value": "0", "max": "0", "permille": 0},
+    {"value": "5", "max": "-10", "permille": 0},
+    {"value": "-5", "max": "-10", "permille": 0},
+    {"value": "nan", "max": "100", "permille": 0},
+    {"value": "inf", "max": "100", "permille": 0},
+    {"value": "-inf", "max": "100", "permille": 0},
+    {"value": "5", "max": "nan", "permille": 0},
+    {"value": "5", "max": "inf", "permille": 0},
+    {"value": "3e1", "max": "1e2", "permille": 300},
+    {"value": "1e300", "max": "1e-300", "permille": 1000},
+    {"value": "1e999", "max": "100", "permille": 0},
+    {"value": "5", "max": "1e999", "permille": 0},
+    {"value": "", "max": "100", "permille": 0},
+    {"value": "abc", "max": "100", "permille": 0},
+    {"value": "0x10", "max": "100", "permille": 0},
+    {"value": "+5", "max": "100", "permille": 0},
+    {"value": "5 ", "max": "100", "permille": 0},
+    {"value": "5d", "max": "100", "permille": 0},
+    {"value": "1,5", "max": "100", "permille": 0}
   ],
   "vectors": [
     {"tag": "column", "attr": "width", "wire": "wrap", "value": "wrap"},
@@ -130,6 +163,12 @@
     {"tag": "text", "attr": "data-boink-in", "wire": "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}", "value": "keyframes delay=0 easing=spring(1,100,10) frames=0%25{transform:translate(0,20)}"},
     {"tag": "text", "attr": "data-boink-out", "wire": "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) stagger=40 frames=0%25{opacity:0;transform:translate(0,20)}", "value": "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) stagger=40 frames=0%25{opacity:0;transform:translate(0,20)}"},
     {"tag": "row", "attr": "data-boink-t", "wire": "os android=keyframes%20duration%3D200%20delay%3D0%20easing%3Dlinear%20frames%3D0%2525{opacity:0} ios=keyframes%20delay%3D0%20easing%3Dspring(1,300,30)%20frames%3D0%2525{transform:translate(390,0)} always", "value": "os android=keyframes%20duration%3D200%20delay%3D0%20easing%3Dlinear%20frames%3D0%2525{opacity:0} ios=keyframes%20delay%3D0%20easing%3Dspring(1,300,30)%20frames%3D0%2525{transform:translate(390,0)} always"},
+    {"tag": "progress", "attr": "value", "wire": "30", "value": "30"},
+    {"tag": "progress", "attr": "value", "wire": "nan", "value": "nan"},
+    {"tag": "progress", "attr": "max", "wire": "1e300", "value": "1e300"},
+    {"tag": "progress", "attr": "indeterminate", "wire": "", "value": true},
+    {"tag": "progress", "attr": "indeterminate", "wire": "true", "error": "indeterminate has no value"},
+    {"tag": "progress", "attr": "palette", "wire": "", "error": "attribute not on tag"},
     {"tag": "text", "attr": "design", "wire": "monospaced-digits", "error": "attribute not on tag"},
     {"tag": "vstack", "attr": "spacing", "wire": "8", "error": "not a tag"}
   ]

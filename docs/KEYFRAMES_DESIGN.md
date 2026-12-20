@@ -99,7 +99,7 @@ turn = |{}| MobileAnim.keyframes({ duration: 900, frames: [(0, {}), (1, { rotate
 | What a phone can do without `play:` | Why it is not enough |
 |---|---|
 | `<boink:every ms="800" on={\|_\| dim = !dim} />` and `pose={at(dim)}`. It compiles today [measured] | A Roc call every 800 ms. Under reduced motion the `pose` jumps, so the text blinks, and the mobile targets have no media feature to ask for reduced motion |
-| A native busy indicator (`CircularProgressIndicator`, `ProgressView`) | It is the better spinner: native look and accessibility. Boink has no such element on mobile. It does not give a pulse or a skeleton. See Q4 |
+| A native busy indicator (`CircularProgressIndicator`, `ProgressView`) | It is the better spinner: native look and accessibility. Boink has it on mobile as `<progress indeterminate />` ([GUIDE](GUIDE.md#busy-and-progress-progress-on-a-phone)). It does not give a pulse or a skeleton. See Q4 |
 
 1.4.3 A chart that draws itself, with a scrubber. Right tool: `Timeline`. CSS can draw the path, but not count the text or follow the slider.
 
@@ -246,7 +246,7 @@ Each row needs the `fmt` gate. Size: S is below 150 lines with tests, M below 50
 | Q1 | May the web and Blitz refuse `play:` and point to CSS, as they do for `pose`? | Yes. It saves 641 B of JS in every app, and the CSS way also starts before the script and follows the browser's rules |
 | Q2 | May keys in the model be a type of their own, `core.Timeline`, in place of `Motion.keys`, and come after 0.0.6? | Yes to both. As a kind of `Motion` they cost 1.9 KB in each app with a tween. No example in the repository needs them now |
 | Q3 | Do macOS and DVUI get `play:` at all? | Not before an app asks. They refuse it with a text |
-| Q4 | Phones have no busy indicator. Is a native `<progress>` element wanted, and is it before K2? | Yes, as its own row. If only one of the two fits in 0.0.6, take `<progress>`: a busy state is the most frequent loop, and the native one is better than a turning image |
+| Q4 (done in 0.0.6: `<progress>`) | Is a native `<progress>` element wanted, and is it before K2? | Yes, as its own row. If only one of the two fits in 0.0.6, take `<progress>`: a busy state is the most frequent loop, and the native one is better than a turning image |
 
 ## 6. What was decided anew, and dead ends
 

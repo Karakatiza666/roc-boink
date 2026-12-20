@@ -1,0 +1,152 @@
+> start
+= TEMPLATE 2 PROTO 37 ATTRDEF 27 HANDLER 13 SLOT 4 CLONE 2 ATTR 25 | views 20 calls 30 blocks 2
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (row
+      (button :variant "text" "Busy")
+      (button :variant "text" "Bar")
+      (button :variant "text" "Step")
+      (button :variant "text" "Nan"))
+    (row
+      (button :variant "text" "Minus")
+      (button :variant "text" "Three")
+      (button :variant "text" "Total")
+      (button :variant "text" "Name")
+      (button :variant "text" "Wait"))
+    (row
+      (button :variant "text" "Pose")
+      (button :variant "text" "Items")
+      (button :variant "text" "Turn")
+      (button :variant "text" "Rows"))
+    (column :palette "primary=#006a6a" :width "fill"
+      (progress :id "bar" :value "3" :max "10" :aria-label "Upload" :width "fill" :pose "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{}"))
+    (column :spacing "8" :width "fill")))
+> click button "Step"
+= ATTR 1 | views 0 calls 1 blocks 2
+> click button "Nan"
+= ATTR 1 | views 0 calls 1 blocks 2
+> click button "Minus"
+= ATTR 1 | views 0 calls 1 blocks 2
+> click button "Total"
+= ATTR 1 | views 0 calls 1 blocks 2
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (row
+      (button :variant "text" "Busy")
+      (button :variant "text" "Bar")
+      (button :variant "text" "Step")
+      (button :variant "text" "Nan"))
+    (row
+      (button :variant "text" "Minus")
+      (button :variant "text" "Three")
+      (button :variant "text" "Total")
+      (button :variant "text" "Name")
+      (button :variant "text" "Wait"))
+    (row
+      (button :variant "text" "Pose")
+      (button :variant "text" "Items")
+      (button :variant "text" "Turn")
+      (button :variant "text" "Rows"))
+    (column :palette "primary=#006a6a" :width "fill"
+      (progress :id "bar" :value "-5" :max "0" :aria-label "Upload" :width "fill" :pose "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{}"))
+    (column :spacing "8" :width "fill")))
+> click button "Total"
+= ATTR 1 | views 0 calls 1 blocks 2
+> click button "Wait"
+= BOOL 1 | views 0 calls 1 blocks 2
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (row
+      (button :variant "text" "Busy")
+      (button :variant "text" "Bar")
+      (button :variant "text" "Step")
+      (button :variant "text" "Nan"))
+    (row
+      (button :variant "text" "Minus")
+      (button :variant "text" "Three")
+      (button :variant "text" "Total")
+      (button :variant "text" "Name")
+      (button :variant "text" "Wait"))
+    (row
+      (button :variant "text" "Pose")
+      (button :variant "text" "Items")
+      (button :variant "text" "Turn")
+      (button :variant "text" "Rows"))
+    (column :palette "primary=#006a6a" :width "fill"
+      (progress :id "bar" :value "-5" :max "10" :indeterminate :aria-label "Upload" :width "fill" :pose "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{}"))
+    (column :spacing "8" :width "fill")))
+> click button "Wait"
+= BOOL 1 | views 0 calls 1 blocks 2
+> click button "Name"
+= ATTR 1 | views 0 calls 1 blocks 2
+> click button "Pose"
+= ATTR 1 | views 0 calls 1 blocks 2
+> click button "Busy"
+= TEMPLATE 1 PROTO 1 ATTRDEF 5 CLONE 1 INTRO 1 | views 1 calls 1 blocks 3
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (row
+      (button :variant "text" "Busy")
+      (button :variant "text" "Bar")
+      (button :variant "text" "Step")
+      (button :variant "text" "Nan"))
+    (row
+      (button :variant "text" "Minus")
+      (button :variant "text" "Three")
+      (button :variant "text" "Total")
+      (button :variant "text" "Name")
+      (button :variant "text" "Wait"))
+    (row
+      (button :variant "text" "Pose")
+      (button :variant "text" "Items")
+      (button :variant "text" "Turn")
+      (button :variant "text" "Rows"))
+    (progress :indeterminate "" :id "spin" :aria-label "Loading" :data-boink-in "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}" :data-boink-out "keyframes duration=600 delay=0 easing=linear frames=0%25{opacity:0}")
+    (column :palette "primary=#006a6a" :width "fill"
+      (progress :id "bar" :value "-5" :max "10" :aria-label "Copy" :width "fill" :pose "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{opacity:0.5;transform:translate(40,0)}"))
+    (column :spacing "8" :width "fill")))
+> click button "Busy"
+= LEAVE 1 | views 0 calls 1 blocks 2 leaving 1
+> click button "Items"
+= TEMPLATE 1 PROTO 1 ATTRDEF 4 CLONE 3 ATTR 9 FLIP 1 | views 3 calls 10 blocks 5 leaving 1
+> click button "Turn"
+= MOVE 1 FLIP 1 | views 0 calls 7 blocks 5 leaving 1
+> click button "Bar"
+= REMOVE 1 | views 0 calls 1 blocks 4 leaving 1
+> click button "Rows"
+= TEMPLATE 4 PROTO 8 ATTRDEF 5 SLOT 2 CLONE 7 TEXT 2 ATTR 5 LAZY 1 | views 7 calls 13 blocks 11 leaving 1
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (row
+      (button :variant "text" "Busy")
+      (button :variant "text" "Bar")
+      (button :variant "text" "Step")
+      (button :variant "text" "Nan"))
+    (row
+      (button :variant "text" "Minus")
+      (button :variant "text" "Three")
+      (button :variant "text" "Total")
+      (button :variant "text" "Name")
+      (button :variant "text" "Wait"))
+    (row
+      (button :variant "text" "Pose")
+      (button :variant "text" "Items")
+      (button :variant "text" "Turn")
+      (button :variant "text" "Rows"))
+    (progress :indeterminate "" :id "spin" :aria-label "Loading" :data-boink-in "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}" :data-boink-out "keyframes duration=600 delay=0 easing=linear frames=0%25{opacity:0}")
+    (column :spacing "8" :width "fill"
+      (progress :id "3" :value "3" :max "4" :data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:shift(1,1)}")
+      (progress :id "1" :value "1" :max "4" :data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:shift(1,1)}")
+      (progress :id "2" :value "2" :max "4" :data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:shift(1,1)}"))
+    (list :width "fill" :height "fixed:200"
+      (row :height "fixed:50"
+        (progress :indeterminate "" :aria-label "Row"))
+      (row :height "fixed:50"
+        (text "row " "1"))
+      (row :height "fixed:50"
+        (text "row " "2")))))

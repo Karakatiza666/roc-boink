@@ -92,4 +92,13 @@ func wireTests() {
             }
         }
     }
+
+    test("wire: the drawn part of a progress is the Python reference's") {
+        let rows = try J.parse(readText("tests/mobile/wire-v1.json"))["progress"]!.array
+        check(rows.count > 20, "progress rows: \(rows.count)")
+        for r in rows {
+            let got = Props.fraction(r["value"]?.string, of: r["max"]?.string)
+            same(J.int(Int64((got * 1000).rounded())), r["permille"]!, "\(J.write(r["value"]!)) of \(J.write(r["max"]!))")
+        }
+    }
 }

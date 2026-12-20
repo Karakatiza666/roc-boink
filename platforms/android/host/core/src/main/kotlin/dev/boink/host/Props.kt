@@ -71,8 +71,8 @@ object Props {
                 need(w in Wire.BOOL_WORDS) { "not true or false" }
                 w == "true"
             }
-            "submit" -> {
-                need(w.isEmpty()) { "submit has no value" }
+            "submit", "indeterminate" -> {
+                need(w.isEmpty()) { "$attr has no value" }
                 true
             }
             "choices" -> {
@@ -81,6 +81,17 @@ object Props {
             }
             else -> w
         }
+    }
+
+    private val real = Regex("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
+
+    private fun finite(w: String): Double? = if (real.matches(w)) w.toDouble().takeIf { it.isFinite() } else null
+
+    /** The part of a `progress` bar that is drawn, 0 to 1 (null: not given); the rules are in boink_mobile.h. */
+    fun fraction(value: String?, max: String?): Double {
+        val v = finite(value ?: "0")
+        val m = finite(max ?: "100")
+        return if (v != null && m != null && v > 0 && m > 0) minOf(v / m, 1.0) else 0.0
     }
 
     // Typed views for the Compose factory; absent means the default of boink_mobile.h.

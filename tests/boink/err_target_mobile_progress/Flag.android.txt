@@ -1,0 +1,7 @@
+── ● UNKNOWN VALUE ── Flag.boink:7:27
+
+7 | 	<progress indeterminate="false" />
+    	                         ^
+
+`indeterminate="false"`: the android target has no `indeterminate` value `false`. The values are ``.
+

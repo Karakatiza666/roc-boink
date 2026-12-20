@@ -1,0 +1,8 @@
+<script lang="roc">
+# A spinner has its native size.
+Model : { n : I64 }
+</script>
+
+<column>
+	<progress indeterminate size="small" />
+</column>

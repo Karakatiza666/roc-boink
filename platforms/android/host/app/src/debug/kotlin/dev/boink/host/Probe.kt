@@ -6,7 +6,9 @@
 //   play    runs the script S and answers "trace": what was clicked, applied, played and drawn. A script is steps with
 //           `;` between: `click TEXT` (the button with that text, through the host, not the screen) and `wait MS`
 //           (from the step before). The answer comes after the last wait.
-//   idle    counts the frame callbacks of the main thread for M ms (2000), after 500 ms: "frames"
+//   idle    counts the frame callbacks of the main thread for M ms (2000), after W ms (--ei boink.wait W, 500): "frames"
+//   a11y    the accessibility node of each progress: "nodes", each [class, name, state text, [min, max, value] in thousandths
+//           or null (no range: busy)]
 // A trace, in the order of the calls: [ms, "step", S], [ms, "turn", INDEX, LEAVING], [ms, "play", LINE of the play log],
 //   [ms, "create"] for a new Activity, [ms, "frame"] for each frame of the player, and
 //   [ms, "draw", ID, opacity, dx, dy, sx, sy, rotate] for each change of the numbers of a node. ms and the six numbers
@@ -22,11 +24,16 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.unit.round
 import java.io.File
 
@@ -128,7 +135,7 @@ object Probe {
     }
 
     /** Each frame callback of the process is a message to the FrameHandler of the Choreographer: no frame loop can hide. */
-    private fun idle(ms: Long, done: (Map<String, Any?>) -> Unit) {
+    private fun idle(wait: Long, ms: Long, done: (Map<String, Any?>) -> Unit) {
         var frames = 0L
         main.postDelayed({
             Looper.getMainLooper().setMessageLogging { if (it.startsWith(">") && "Choreographer\$FrameHandler" in it) frames += 1 }
@@ -136,7 +143,25 @@ object Probe {
                 Looper.getMainLooper().setMessageLogging(null)
                 done(mapOf("frames" to frames))
             }, ms)
-        }, 500)
+        }, wait)
+    }
+
+    /** What Android gives to a screen reader for each node with a range or the class of a progress, in the order of the semantics tree. */
+    private fun progress(v: View): List<Any?> {
+        if (v is RootForTest) {
+            val out = ArrayList<Any?>()
+            fun walk(n: SemanticsNode) {
+                val a = v.accessibilityNodeProvider.createAccessibilityNodeInfo(n.id)
+                if (a != null && (a.rangeInfo != null || a.className == "android.widget.ProgressBar")) {
+                    val r = a.rangeInfo?.let { listOf(it.min, it.max, it.current).map { x -> Math.round(x * 1000.0) } }
+                    out.add(listOf(a.className?.toString(), a.contentDescription?.toString(), if (Build.VERSION.SDK_INT >= 30) a.stateDescription?.toString() else null, r))
+                }
+                n.children.forEach(::walk)
+            }
+            walk(v.semanticsOwner.rootSemanticsNode)
+            return out
+        }
+        return if (v is ViewGroup) (0 until v.childCount).flatMap { progress(v.getChildAt(it)) } else emptyList()
     }
 
     /** The probe of [intent], once: a new Activity (rotation) has the old intent again. */
@@ -156,7 +181,8 @@ object Probe {
             }
             "npe" -> m["npe"] = npe(100_000)
             "play" -> return play(host, intent.getStringExtra("boink.script") ?: "") { answer(ctx, seq, what, m + it) }
-            "idle" -> return idle(intent.getIntExtra("boink.ms", 2000).toLong()) { answer(ctx, seq, what, m + it) }
+            "a11y" -> m["nodes"] = progress((ctx as Activity).window.decorView)
+            "idle" -> return idle(intent.getIntExtra("boink.wait", 500).toLong(), intent.getIntExtra("boink.ms", 2000).toLong()) { answer(ctx, seq, what, m + it) }
             else -> m["error"] = "no probe $what"
         }
         answer(ctx, seq, what, m)

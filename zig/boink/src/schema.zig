@@ -1228,8 +1228,9 @@ pub fn resolve(comptime s: Schema) Schema {
     for (r.typed, 0..) |t, i| {
         for (r.typed[0..i]) |x| if (eql(t.name, x.name) and eql(t.tag, x.tag)) @compileError("boink schema `" ++ s.name ++ "`: two typed attributes `" ++ t.name ++ "` for `" ++ t.tag ++ "`");
         if (std.mem.count(u8, t.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of the typed attribute `" ++ t.name ++ "` needs `{value}` one time");
-        if (has(r.flag_attrs, t.name)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a flag; a flag has its own hole");
-        for (r.live_value) |l| if (eql(l.attr, t.name)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a live value; a live value has its own hole");
+        // An entry with `words` alone checks the static text of a flag (`indeterminate="true"` is an error).
+        if (has(r.flag_attrs, t.name) and (t.words.len == 0 or !eql(t.value, (Typed{ .name = "" }).value))) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a flag; a flag has its own hole");
+        for (r.live_value) |l| if (eql(l.attr, t.name) and (t.tag.len == 0 or eql(l.tag, t.tag))) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a live value; a live value has its own hole");
         if (r.closed and t.tag.len > 0 and !r.isAttr(t.tag, t.name)) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not an attribute of `" ++ t.tag ++ "`");
         if (r.closed and t.tag.len == 0 and !has(r.attributes, t.name)) for (r.elements) |e| {
             if (has(e.attrs, t.name)) break;
@@ -1816,6 +1817,12 @@ test "schema: android and ios (A2) are mobile less the other host's extension" {
     // A6: the final schema settles await parts and has the task node.
     try std.testing.expect(mobile.closed and mobile.awaits and android.awaits and ios.awaits and android.lowering == .ops);
     try std.testing.expect(android.isLive("picker", "value") and ios.isLive("text-field", "value") and !android.isVoid("checkbox"));
+    // `progress`: its `value` is an encoded number and no live value; `indeterminate` is a flag whose static text is empty.
+    for ([_]*const Schema{ &android, &ios }) |t| {
+        try std.testing.expect(t.isVoid("progress") and !t.isLive("progress", "value") and t.isFlag("indeterminate") and t.typedOf("text-field", "value") == null);
+        try std.testing.expectEqualStrings("Mobile.amount_word({value})", t.typedOf("progress", "value").?.value);
+        try std.testing.expect(!t.typedOf("progress", "max").?.static and t.typedOf("progress", "indeterminate").?.words.len == 1);
+    }
     // The port is the router's only, as on Blitz; the base keeps any name.
     for ([_]*const Schema{ &android, &ios }) |t| {
         try std.testing.expect(t.sub("port").?.check == .words and eql(t.sub("port").?.words[0].name, "boink.nav"));

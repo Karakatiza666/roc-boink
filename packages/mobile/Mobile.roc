@@ -122,6 +122,12 @@ Mobile :: [].{
 		accepts_choose = |_| {}
 	}
 
+	## The marker of `progress` and `busy`.
+	Progress := [].{
+		accepts_meter : Progress -> {}
+		accepts_meter = |_| {}
+	}
+
 	# --- Look types ---
 
 	## A side of an element's frame, in dp or pt: `Wrap` is its natural size, `Fill` takes the room offered.
@@ -247,6 +253,11 @@ Mobile :: [].{
 			Elevated => "elevated"
 		}
 
+	## The `value` or the `max` of a progress: the text of any number as an F64. A host draws an empty
+	## bar for a text that is no finite number (`nan`, `inf`).
+	amount_word : n -> Str where [n.to_f64 : n -> F64]
+	amount_word = |n| n.to_f64().to_str()
+
 	## The choices of a picker, one title a line; a line break inside a title becomes a space.
 	choices_word : List(Str) -> Str
 	choices_word = |choices| Str.join_with(choices.map(|t| t.replace_each("\r", " ").replace_each("\n", " ")), "\n")
@@ -335,6 +346,14 @@ Mobile :: [].{
 	## A picker of `choices`; `selected_of` gives the selected title.
 	picker : List(Str), List(Mobile.Prop(s, Mobile.Choice)) -> View(s)
 	picker = |choices, props| View.node("picker", [Static("choices", Mobile.choices_word(choices))].concat(flat(props)), [])
+
+	## A bar up to `max`; `progress_of` gives the value: `Mobile.progress(10, [Mobile.progress_of(|m| m.done)])`.
+	progress : n, List(Mobile.Prop(s, Mobile.Progress)) -> View(s) where [n.to_f64 : n -> F64]
+	progress = |max, props| View.node("progress", [Static("max", Mobile.amount_word(max))].concat(flat(props)), [])
+
+	## A busy spinner. Give it an `aria_label`, and take it away when the work is done.
+	busy : List(Mobile.Prop(s, Mobile.Progress)) -> View(s)
+	busy = |props| View.node("progress", [Static("indeterminate", "")].concat(flat(props)), [])
 
 	# --- Props: every element ---
 
@@ -426,6 +445,10 @@ Mobile :: [].{
 	## The selected title of a picker (kind 12, live).
 	selected_of : (s -> Str) -> Mobile.Prop(s, w) where [w.accepts_choose : w -> {}]
 	selected_of = |f| Mobile.Prop.one(Hole(12, "value", View.str_fn(f)))
+
+	## The done part of a `progress`, any number type. Under 0 is an empty bar, over the `max` a full one.
+	progress_of : (s -> n) -> Mobile.Prop(s, w) where [w.accepts_meter : w -> {}, n.to_f64 : n -> F64]
+	progress_of = |f| Mobile.Prop.one(Hole(11, "value", View.str_fn(|s| Mobile.amount_word(f(s)))))
 
 	# --- Props: events ---
 
@@ -522,6 +545,29 @@ expect {
 	Mobile.choices_word(["Low", "High"]) == "Low\nHigh"
 		and Mobile.choices_word([]) == ""
 		and Mobile.choices_word(["a\nb", "c\rd"]) == "a b\nc d"
+}
+
+## Any number type is the text of an F64; a NaN and an infinity stay a text that a host can read.
+expect {
+	sent : U64
+	sent = 5000000000
+	zero : F64
+	zero = 0
+	[Mobile.amount_word(sent), Mobile.amount_word(-3.I64), Mobile.amount_word(0.25), Mobile.amount_word(7), Mobile.amount_word(1e300.F64), Mobile.amount_word(zero / zero), Mobile.amount_word(1 / zero)]
+		== ["5000000000", "-3", "0.25", "7", "1e300", "nan", "inf"]
+}
+
+## A bar has its `max` and a `value` of kind 11; a spinner has `indeterminate` and no value.
+expect {
+	bar : View({ done : U64 })
+	bar = Mobile.progress(10, [Mobile.progress_of(|m| m.done), Mobile.aria_label("Upload")])
+	spinner : View({ done : U64 })
+	spinner = Mobile.busy([Mobile.aria_label("Loading")])
+	prop : Mobile.Prop({}, Mobile.Progress)
+	prop = Mobile.progress_of(|_| 0.5)
+	View.render(bar, { done: 3 }) == "<progress max=\"10\" value=\"3\" aria-label=\"Upload\"></progress>"
+		and View.render(spinner, { done: 3 }) == "<progress indeterminate=\"\" aria-label=\"Loading\"></progress>"
+		and first_hole(Mobile.Prop.attrs(prop)) == Ok((11, "value"))
 }
 
 ## The counter twin: tags and attributes in builder order.

@@ -1,4 +1,4 @@
-// The views of the replay app: `column`, `row`, `text` and `button` (docs/MOBILE_ANIMATION_DESIGN.md 9), and the layers of a node (2, 3.2).
+// The views of the replay app: `column`, `row`, `text`, `button` and `progress` (docs/MOBILE_ANIMATION_DESIGN.md 9), and the layers of a node (2, 3.2).
 import SwiftUI
 
 /// A screen from any node of the tree, not only from its root: a navigation container shows one page with it.
@@ -18,6 +18,7 @@ struct NodeView: View {
             case "row": HStack(alignment: vertical, spacing: spacing) { kids }.padding(insets)
             case "text": Text(label).font(font).foregroundStyle(ink)
             case "button": Button(label) {}
+            case "progress": progress
             case "": Text(node.text)
             default: VStack(alignment: horizontal, spacing: spacing) { kids }.padding(insets)
             }
@@ -27,6 +28,18 @@ struct NodeView: View {
         // No input and no accessibility for the whole subtree of a leaving block (design 6.4).
         .allowsHitTesting(!node.leaving)
         .accessibilityHidden(node.leaving)
+    }
+
+    /// A native view gives the role and the value for accessibility; the name is `aria-label`.
+    @ViewBuilder private var progress: some View {
+        let bar = Group {
+            if node.attrs["indeterminate"] != nil {
+                ProgressView()
+            } else {
+                ProgressView(value: Props.fraction(node.attrs["value"], of: node.attrs["max"]))
+            }
+        }
+        if let name = node.attrs["aria-label"], !name.isEmpty { bar.accessibilityLabel(Text(verbatim: name)) } else { bar }
     }
 
     private var kids: some View { ForEach(node.kids) { NodeView(node: $0) } }
