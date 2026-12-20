@@ -1,0 +1,17 @@
+{
+  "case": "motion",
+  "steps": "tests/android/motion.steps",
+  "steps_sha256": "0bdcc2058b877a4ccad65ed9b0665b0894a0c24f65ad26b970b897884629237e",
+  "transcript": "tests/android/motion.out",
+  "wire_version": 1,
+  "turns": 24,
+  "turns_sha256": "422b8cd17e57f8e481fdc6699820b427ef57852c67049bd6138c1f47936f9ca7",
+  "intents_sha256": "b33de700e772e366d4b180a570853553bcfcb014fd1119dd4994917255b0681b",
+  "state_sha256": "74979676a6897ea8fc6ca6467f9d9a6e9cd805f7e2126a1d023a86b159b73bd8",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

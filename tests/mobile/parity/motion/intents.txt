@@ -1,0 +1,58 @@
+0 step "start"
+0 start ""
+1 step "dump"
+1 step "click button \"Note\""
+1 dispatch 0 0 "" -> 1
+2 step "dump"
+2 step "click button \"Note\""
+2 dispatch 0 0 "" -> 1
+3 step "click button \"Note\""
+3 dispatch 0 0 "" -> 1
+4 step "dump"
+4 step "left late"
+4 left 4 -> 0
+5 step "click button \"Note\""
+5 dispatch 0 0 "" -> 1
+6 step "left"
+6 left 4 -> 1
+7 step "dump"
+7 step "click button \"Pop\""
+7 dispatch 0 1 "" -> 1
+8 step "click button \"Pop\""
+8 dispatch 0 1 "" -> 1
+9 step "left"
+9 left 4294967300 -> 1
+10 step "dump"
+10 step "click button \"Tag\""
+10 dispatch 0 2 "" -> 1
+11 step "dump"
+11 step "click button \"Tag\""
+11 dispatch 0 2 "" -> 1
+12 step "left"
+12 left 8589934596 -> 1
+13 step "click button \"Sheet\""
+13 dispatch 0 4 "" -> 1
+14 step "click button \"Wide\""
+14 dispatch 0 5 "" -> 1
+15 step "dump"
+15 step "click button \"Steps\""
+15 dispatch 0 3 "" -> 1
+16 step "dump"
+16 step "click button \"Steps\""
+16 dispatch 0 3 "" -> 1
+17 step "left"
+17 left 12884901892 -> 1
+18 step "click button \"Steps\""
+18 dispatch 0 3 "" -> 1
+19 step "click button \"Steps\""
+19 dispatch 0 3 "" -> 1
+20 step "left"
+20 left 17179869188 -> 1
+21 step "dump"
+21 step "click button \"Sheet\""
+21 dispatch 0 4 "" -> 1
+22 step "click button \"Wide\""
+22 dispatch 0 5 "" -> 1
+23 step "click button \"Shuffle\""
+23 dispatch 0 6 "" -> 1
+24 step "dump"

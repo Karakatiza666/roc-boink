@@ -70,6 +70,7 @@ init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.Fals
 		<button variant={Text} onclick={|_| here = !here}>Go</button>
 	</row>
 	<text id="pose" pose={place(far)}>pose</text>
+	<button id="mover" variant={Text} pose={place(far)} onclick={|_| inside = inside + 1}>Mover</button>
 	{#if curve}
 		<text id="curve" in:fly={{ x: 100, y: -50 }}>curve</text>
 	{/if}

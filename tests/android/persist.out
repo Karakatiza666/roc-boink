@@ -1,7 +1,7 @@
 > local-storage "saved" "from disk"
 > local-storage "count" "2"
 > start
-= TEMPLATE 21 PROTO 52 ATTRDEF 4 HANDLER 5 SLOT 13 CLONE 26 TEXT 8 ATTR 4 SUB 5 UNSUB 2 REMOVE 2 | views 13 calls 100 blocks 16
+= TEMPLATE 21 PROTO 53 ATTRDEF 5 HANDLER 5 SLOT 13 CLONE 26 TEXT 8 ATTR 5 SUB 5 UNSUB 2 REMOVE 2 | views 14 calls 100 blocks 16
   @0 t1 start
   @0 t2 start
   @0 t3 start
@@ -31,7 +31,8 @@
     (row :spacing "8"
       (button :variant "filled" "+")
       (button "clear")
-      (button "Set")
+      (button "Set"))
+    (row :spacing "8"
       (button "Session")
       (button "bump"))))
 > expect-storage "count" "2"
@@ -64,7 +65,8 @@
     (row :spacing "8"
       (button :variant "filled" "+")
       (button "clear")
-      (button "Set")
+      (button "Set"))
+    (row :spacing "8"
       (button "Session")
       (button "bump"))))
 > click button "clear"
@@ -85,7 +87,8 @@
     (row :spacing "8"
       (button :variant "filled" "+")
       (button "clear")
-      (button "Set")
+      (button "Set"))
+    (row :spacing "8"
       (button "Session")
       (button "bump"))))
 > click button "+"
@@ -115,8 +118,9 @@
     (row :spacing "8"
       (button :variant "filled" "+")
       (button "clear")
-      (button "Set")
+      (button "Set"))
+    (row :spacing "8"
       (button "Session")
       (button "bump"))))
 > render
-<column spacing="12" padding="20 20 20 20"><text>clicked</text><text>count 4</text><text>session set</text><text>bumped 1</text><text>lock </text><text>note </text><row spacing="8"><button variant="filled">+</button><button>clear</button><button>Set</button><button>Session</button><button>bump</button></row></column>
+<column spacing="12" padding="20 20 20 20"><text>clicked</text><text>count 4</text><text>session set</text><text>bumped 1</text><text>lock </text><text>note </text><row spacing="8"><button variant="filled">+</button><button>clear</button><button>Set</button></row><row spacing="8"><button>Session</button><button>bump</button></row></column>

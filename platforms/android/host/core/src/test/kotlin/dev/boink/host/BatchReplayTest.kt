@@ -6,7 +6,7 @@ import org.junit.Test
 
 class BatchReplayTest {
     private fun replay(name: String) {
-        // The fade recording has animation marks: the parser is the JNI library.
+        // The fade and motion recordings have animation marks: the parser is the JNI library.
         loadAnimLib()
         val r = corpusReplay(name)
         assertEquals("$name: state lines", r.case.states.size, r.got.size)
@@ -16,6 +16,7 @@ class BatchReplayTest {
     @Test fun controls() = replay("controls")
     @Test fun rows() = replay("rows")
     @Test fun fade() = replay("fade")
+    @Test fun motion() = replay("motion")
     @Test fun tasks() = replay("tasks")
     @Test fun persist() = replay("persist")
 }

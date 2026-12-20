@@ -16,6 +16,7 @@
 # AN6: the Compose player (Player.kt) and the probes `play` and `idle`: so +0 B, apk 29246145 (+49152 B), release-apk 4537017 (+16384 B). Inside the limits of AN5: they stay.
 # AD4: HTTP on HttpURLConnection (Net.kt, the INTERNET permission, the debug network config): so +0 B, apk +33429 B, release-apk +16404 B.
 # E5 (Roc nightly-2026-12-18-7727458, measured 2026-12-19): so-arm64-v8a -4416 B, so-x86_64 -4528 B, apk -4528 B, release-apk -4528 B. The AN5 limits hold.
+# AN8: moves and exits out of the flow in the Compose player: so +0 B, apk 29274385 (+32768 B), release-apk +0 B. Inside the limits of AN5.
 so-arm64-v8a 1152576
 so-x86_64 1289024
 apk 29489024

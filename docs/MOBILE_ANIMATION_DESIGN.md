@@ -447,6 +447,7 @@ All limits above except the 256 plays are built [AN2, AN3]. macOS keeps no limit
 | Unknown kind, easing, property or transform function | no play; a reason code | one log line for each text; a LEAVE is given back |
 | `os` with no part for this OS | no play, no log | the author's choice |
 | `repeat`, `alternate` on `in:`, `out:`, `animate:`, `pose` | parsed | ignored, one log line |
+| A `shift(mx,my)` (the fields `mx`, `my` of a frame) in `in:`, `out:`, `transition:` or `pose` | parsed | the other fields play; no host draws a shift outside `animate:flip`; one log line "a shift (mx, my) is only for animate:flip and is not played here" [built in AN7, `registry.cases`] |
 | Text that is not UTF-8 (also after the `%XX` are undone), a `%` with no two hex digits, a frame with no `}` | no play; reasons "text that is not UTF-8", "a % without two hex digits" | as "unknown" |
 | `repeat` that is 0, over the limit or not a number; `alternate` that is not 0 or 1 | no play; reason "a bad repeat" | as "unknown" |
 
@@ -500,7 +501,7 @@ Android calls it from `jni.zig` and gets a `FloatArray` or null. Swift imports t
 
 Facts: the repository has no iOS host. The pinned `roc build` has no iOS target. The simulator is Apple's own, on a GitHub runner: image `macos-15` has Xcode 16.4 as default (and 26.x), with iOS simulator runtimes 18.5 to 26.2 [docs: [runner image](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md)]. `macos.yml` already builds Swift with `swiftc` and has the pinned Zig on that image [source]. The parser compiles for `aarch64-ios-simulator` as a `.a` file; nothing was linked or run [measured, AN2].
 
-The app plays the real Boink op stream from a recording. An existing example gives the views and the recording: `examples/android/fade_tpl`, recorded in `tests/mobile/parity/fade/` (`turns.bin`, `intents.txt`, `state.jsonl`; its manifest names the targets `android` and `ios`) [source]. It has an INTRO, a LEAVE, a REVIVE, a late `left`, a FLIP and a user kind with keyframes. The second recording is `motion` from AN7 (spring, `pose`, stagger), when it is there.
+The app plays the real Boink op stream from a recording. An existing example gives the views and the recording: `examples/android/fade_tpl`, recorded in `tests/mobile/parity/fade/` (`turns.bin`, `intents.txt`, `state.jsonl`; its manifest names the targets `android` and `ios`) [source]. It has an INTRO, a LEAVE, a REVIVE, a late `left`, a FLIP and a user kind with keyframes. The second recording is `motion` from AN7 (`examples/android/motion_tpl`: `per_os`, spring, `custom` with `always`, stagger, revival, `pose` with a spring and with a curve, `animate:flip`); its `plays.jsonl` is in `tests/mobile/parity/motion/`.
 
 | Part | Content | Size [estimate] |
 |---|---|---|
@@ -578,7 +579,7 @@ All rows need the `fmt` gate. A Sonnet row has a complete contract in this docum
 | AN4 | Roc API, schema, wire: section 5.1 less `play:`; attribute `pose`; refusals (`slide`, the text for `<boink:frame>`); the correct text for D4 | `packages/mobile/{MobileAnim.roc,boink.zon,boink_mobile.h}`, `zig/boink/src/schema.zig`, `tests/mobile/{wire-v1.json,wire.lock,mutants.py}`, `tests/boink/target_mobile_anim` | `mobile-check`, `mobile-mutants`, `mobile-parity`, `boink-test` | the words of section 7; beside AN3 | Sonnet |
 | AN5 | Kotlin core: JNI parse, plan, registry, `sample`, play log, `registry.cases`. Remove `Play`, `outro`, `animMs`. Check the INTRO block rule (hole 7) | `platforms/android/engine/{jni,jni_test}.zig`, `host/core/.../{Anim,Plan,BoinkEngine,Host,Mirror,Props,Wire}.kt`, `AnimTest.kt`, `DisposalTest.kt`, `tests/mobile/anim/registry.cases` | `android-batch-replay`, `android-engine-test` | AN3, AN4 | Sonnet |
 | AN6 (done) | Compose player: tracks, layers, session scope, duration scale, `always`; D1; D2 with focus | `host/app/.../{Player,Views,MainActivity,Probe}.kt` | `android-batch-replay` (compile), `android-apk` with new size limits | AN5 | Opus |
-| AN7 | Example `motion_tpl`, recording `motion`, the cases of 10.1 on the emulator | `examples/android/motion_tpl/`, `tests/android/{motion.steps,motion.out,device.py}`, `tests/mobile/parity/motion/`, `build.zig` | `android-linux-test`, `mobile-parity`, `android-device` on the emulator | AN6 | Sonnet |
+| AN7 (done) | Example `motion_tpl`, recording `motion`, the cases of 10.1 on the emulator | `examples/android/motion_tpl/`, `tests/android/{motion.steps,motion.out,device.py}`, `tests/mobile/parity/motion/`, `build.zig` | `android-linux-test`, `mobile-parity`, `android-device` on the emulator | AN6 | Sonnet |
 | AN8 | (done) a: moves (FLIP) in Compose. b: exits out of the flow in lists and switches | `host/app/.../{Player,Views}.kt` | as AN7, with the flip item | AN7 | Opus |
 | AN9 | Swift core on Linux (section 9), with the same `registry.cases` | `platforms/ios/host/Core/`, `build.zig` step `ios-core-test` | `ios-core-test` on Linux | AN3, AN4, and the cases file of AN5. The `fade` recording exists | Sonnet |
 | AN10 | SwiftUI replay app, script, workflow | `platforms/ios/host/App/`, `scripts/ios.sh`, `.github/workflows/ios.yml`, `tests/ios/` | the workflow run | AN9 | Opus |
@@ -628,7 +629,7 @@ Later, not 0.0.6: the live iOS host (about 8 rows: a Roc archive for iOS, platfo
 | An offset that starts in the placement block gives a correct first frame | Done in AN8 (R1): it does |
 | `CoroutineScope(AndroidUiDispatcher.Main)` outside a composition for `Animatable`; what a change of the duration scale does to a running play | Done in AN6: it works; a running play keeps its scale |
 | The block of an INTRO record | Done in AN5 (R9): the node at `d` |
-| Hit testing follows the layer transform on both OSes | AN7, later on iOS |
+| Hit testing follows the layer transform on both OSes | Android: done in AN7 (`anim-hit`: a `pose` moves a button; a tap where it is drawn clicks it, a tap where it was does not). iOS: later |
 | That SwiftUI plays two-state layers off the main thread in this structure (the talk says it for built-in attributes) | not planned for 0.0.6: needs a device and a profiler |
 | The Mac run of AN2 (the Swift player against the same specs) | the Mac CI |
 | The design file of KT1 (`.tmp/design/kt1-keyframe-timeline.md`) is not on this machine | `docs/ANIMATION_DESIGN.md` 11.5 says what was reconstructed |

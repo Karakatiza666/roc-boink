@@ -50,6 +50,8 @@ init! = |_args, _ctx| { saved: "none", count: 0, session: "-", bumps: 0, lock: "
 		<button variant={Filled} onclick={|_| count = count + 1}>+</button>
 		<button onclick={|_, ctx| ctx.forget!(count_key, |_| |m| m)}>clear</button>
 		<button onclick={|_| saved = "clicked"}>Set</button>
+	</row>
+	<row spacing={8}>
 		<button onclick={|_| session = "set"}>Session</button>
 		<button onclick={|_, ctx| ctx.run!(bump!)}>bump</button>
 	</row>
