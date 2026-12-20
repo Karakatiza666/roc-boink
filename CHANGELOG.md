@@ -1,4 +1,4 @@
-## 0.0.6 (unreleased)
+## 0.0.6 (2026-12-20)
 
 ### Breaking
 
@@ -69,6 +69,7 @@ Templates and tools
 
 ### Tests and tools
 
+- New ci step `roc-repros`: the pinned Roc compiler must not free a captured text too early (https://github.com/roc-lang/roc/issues/14093) and must render a lazy list in an optimized native build. Nightlies from 12-17 have these faults, so Boink stays on nightly-2026-12-16-0107675.
 - `experiments/ios-nav-probe` and its workflow `ios-nav-probe`: a probe app and XCUITest swipes in Apple's simulator (iOS 18.5, 26.2, 27.2) that test the contract of a native iOS stack with an outside owner, with mutants. `docs/MOBILE_NAVIGATION_DESIGN.md` has the answers. Run it again for each new iOS version.
 - Mobile animation: `tests/mobile/anim/registry.cases` is the case file for the Kotlin and Swift hosts (scripted cases of the plan rules and the registry rows). `anim-test` checks that the texts of the Roc encoders in `wire-v1.json` parse with the values they name. The new step `ios-core-test` gives the same `state.jsonl` from the ios recordings of `tests/mobile/parity`, runs the animation vectors, and gives the play log of the Kotlin core (`tests/mobile/parity/fade/plays.jsonl`).
 - `tests/android/anim.py` compares each drawn frame with `tests/mobile/anim/vectors.py`. It is in `device.py` and `scripts/android-device.sh` as the groups `anim-play`, `anim-system` and `anim-moves`. The example has the item `motion`, and the item `anim-hit` shows that a tap follows the drawn place of a node that a `pose` moved.
