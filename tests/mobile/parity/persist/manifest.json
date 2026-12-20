@@ -5,9 +5,9 @@
   "transcript": "tests/android/persist.out",
   "wire_version": 1,
   "turns": 7,
-  "turns_sha256": "05dd8b6523768f4b7322e10f014f2fc557b8d326079920480ca33677995e3c76",
+  "turns_sha256": "d1de65793a6d29a3a7dc6f8917250cfec57dac21b236466fc0ecea54939b083c",
   "intents_sha256": "1095e3b93da29e5b3368ef914145fb081fd78c0f1a7608434ba34a8d6345c7bf",
-  "state_sha256": "0e9994436bad2b2b6d4a0499977d0b2cf5cdeed2ee1fdee2c368d492be8aea18",
+  "state_sha256": "e099560fc60c2c70647ac74baee9a676e4bd699aa044ebd4162918c7d3934f34",
   "clock_start_ms": 1700000000000,
   "appearance": "light",
   "targets": [

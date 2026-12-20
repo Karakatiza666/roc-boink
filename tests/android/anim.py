@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Android player on a device against the oracle (docs/MOBILE_ANIMATION_DESIGN.md 10.1): row AN6.
 
-  anim.py SERIAL APK [ITEM...]
+  anim.py SERIAL APK [ITEM...]   (device.py runs the same items as the groups anim-play and anim-system)
 
 APK is the debug APK of tests/android/anim_tpl (scripts/android-device.sh builds it as anim.apk). ITEM: one of ITEMS
 (default: all). Each item prints PASS or FAIL with its numbers; the exit code is 1 when one failed. The duration scale
@@ -32,7 +32,8 @@ def load(name, path):
     return m
 
 
-device = load("device", "device.py")
+# device.py that runs this file registers itself as `device`: one module, one `Fail`.
+device = sys.modules.get("device") or load("device", "device.py")
 vectors = load("vectors", "../mobile/anim/vectors.py")
 Fail = device.Fail
 
@@ -407,6 +408,28 @@ class Run:
             raise Fail("the keyboard stays for a leaving field")
         return "tap and key sent nothing, no focus, no keyboard, not in the accessibility data; " + self.left_after(t, 0, 4000)
 
+    def t_hit(self):
+        """A pose moves a button by 100 dp: a tap where it is drawn clicks it, a tap where it was does not (design 13). The new place is computed, not read."""
+        self.d.launch(cold=True)
+        time.sleep(0.5)
+        was = self.d.center(self.d.nodes("Mover")[0])
+        px = round(100 * int(re.search(r"\d+", self.d.sh("wm density")).group()) / 160)
+        self.d.tap("Pose", settle=1.5)
+        count = lambda: " ".join(device.labels(self.d.state()["tree"]))
+        self.d.sh(f"input tap {was[0]} {was[1]}")
+        time.sleep(0.5)
+        if "inside 0" not in count():
+            raise Fail("a tap where the button was clicked it")
+        self.d.sh(f"input tap {was[0] + px} {was[1]}")
+        time.sleep(0.5)
+        if "inside 1" not in count():
+            raise Fail(f"a tap {px} px right of the old place, where the button is drawn, did not click it")
+        # The accessibility data has the new place too.
+        now = self.d.center(self.d.nodes("Mover")[0])
+        if abs(now[0] - was[0] - px) > 2:
+            raise Fail(f"the accessibility bounds of the button moved {now[0] - was[0]} px, not {px}")
+        return f"the button moved {px} px; a tap at the old place sends nothing, at the new place one click, the bounds follow"
+
     def t_cost(self):
         """R8: the frame cost of 100 poses that play together (gfxinfo framestats), beside 1."""
         self.d.launch(cold=True)
@@ -452,44 +475,55 @@ class Run:
 
     # ------------------------------------------------------------ run
 
-    def run(self, apk, items):
-        fails = 0
+    def begin(self):
+        """The duration scale is 1 for the run; the first start of a new APK is slow, and is not a part of a case."""
         old = self.d.sh(f"settings get global {SCALE}").strip()
-        self.scale = None if old == "null" else old
+        self.old = old
+        self.saved = None if old == "null" else old
         self.set_scale(1)
-        saved, self.scale = self.scale, "1"
-        self.d.adb("install", "-r", "-t", apk, timeout=300)
-        # The first start of a new APK is slow: not a part of a case.
+        self.scale = "1"
         self.d.launch(cold=True)
         time.sleep(3)
+
+    def item(self, name):
+        """One item: its note. A device that drops the frames around a sample time gives no proof: the item runs again, twice at most."""
+        for left in (2, 1, 0):
+            try:
+                return getattr(self, "t_" + name)()
+            except NoFrame as e:
+                if not left:
+                    raise
+                print(f"[android-anim] {name}: again ({e})", flush=True)
+
+    def end(self):
+        """The duration scale as it was, and the table of the cases that ran."""
+        self.set_scale(self.saved)
+        if self.table:
+            print("| Case | Frames | Largest error, part of the travel | First frame after the batch, ms |\n|---|---|---|---|")
+            for name, n, err, lag in self.table:
+                print(f"| {name} | {n} | {err:.4f} | {lag:.0f} |")
+
+    def run(self, apk, items):
+        fails = 0
+        self.d.adb("install", "-r", "-t", apk, timeout=300)
+        self.begin()
         try:
             for item in items:
                 try:
-                    # A device that drops the frames around a sample time gives no proof: the item runs again, twice at most.
-                    for left in (2, 1, 0):
-                        try:
-                            note = getattr(self, "t_" + item)()
-                            break
-                        except NoFrame as e:
-                            if not left:
-                                raise
-                            print(f"[android-anim] {item}: again ({e})", flush=True)
+                    note = self.item(item)
                     print(f"[android-anim] {item}: PASS ({note})", flush=True)
                 except (Fail, OSError) as e:
                     fails += 1
                     print(f"[android-anim] {item}: FAIL ({e})", flush=True)
         finally:
-            self.set_scale(saved)
+            self.end()
             self.d.adb("uninstall", device.PKG, check=False)
             self.d.sh(f"rm -f {device.UI}", check=False)
-        print("| Case | Frames | Largest error, part of the travel | First frame after the batch, ms |\n|---|---|---|---|")
-        for name, n, err, lag in self.table:
-            print(f"| {name} | {n} | {err:.4f} | {lag:.0f} |")
-        print(f"[android-anim] {self.d.serial}: {len(items) - fails} PASS, {fails} FAIL; {SCALE} is {self.d.sh(f'settings get global {SCALE}').strip()} (it was {old})")
+        print(f"[android-anim] {self.d.serial}: {len(items) - fails} PASS, {fails} FAIL; {SCALE} is {self.d.sh(f'settings get global {SCALE}').strip()} (it was {self.old})")
         return 1 if fails else 0
 
 
-ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "rotation", "background", "idle", "inert", "cost"]
+ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "reduced", "scale", "late", "rotation", "background", "idle", "inert", "hit", "cost"]
 
 
 def main():

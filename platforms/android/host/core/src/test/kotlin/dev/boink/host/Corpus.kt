@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 val REPO = File(System.getProperty("boink.repo") ?: "../../../..").canonicalFile
-val CASES = listOf("counter", "controls", "rows", "fade", "tasks")
+val CASES = listOf("counter", "controls", "rows", "fade", "motion", "tasks")
 
 fun caseDir(name: String) = File(REPO, "tests/mobile/parity/$name")
 

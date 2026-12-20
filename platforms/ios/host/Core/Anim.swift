@@ -39,6 +39,8 @@ public struct AnimSpec: Equatable, Sendable {
     public var global: Bool { flags & AnimSpec.flagGlobal != 0 }
     public var isSpring: Bool { flags & AnimSpec.flagSpring != 0 }
     public var isPose: Bool { flags & AnimSpec.flagPose != 0 }
+    /// A frame has a shift (`mx`, `my`): the FLIP delta of `animate:flip`. No other layer draws it.
+    public var shifted: Bool { frames.contains { $0.v[3] != 0 || $0.v[4] != 0 } }
 
     /// A spec with no time and the own state: the text of a pose that is taken away.
     public static let instant = AnimSpec(flags: AnimSpec.flagPose, durationMs: 0, delayMs: 0, staggerMs: 0, repeatCount: 1, timing: .bezier(0, 0, 1, 1),
@@ -159,10 +161,17 @@ public final class SpecCache {
     public var count: Int { entries.count }
 
     /// The spec of a directive text (`in:`, `out:`, `transition:`, `animate:`), cached.
-    public func directive(_ text: String) -> Parsed { get(text, cache: true) }
+    /// `moves`: the text is for `animate:`, where a shift is the move.
+    public func directive(_ text: String, moves: Bool = false) -> Parsed { shift(text, get(text, cache: true), moves) }
 
     /// The spec of a `pose` text, not cached.
-    public func pose(_ text: String) -> Parsed { get(text, cache: false) }
+    public func pose(_ text: String) -> Parsed { shift(text, get(text, cache: false), false) }
+
+    /// A shift is the move of `animate:`: no other layer draws it, and the author gets one log line (also for a cached text).
+    private func shift(_ text: String, _ p: Parsed, _ moves: Bool) -> Parsed {
+        if !moves, case .play(let s) = p, s.shifted { log.note(text, "a shift (mx, my) is only for animate:flip and is not played here") }
+        return p
+    }
 
     private func get(_ text: String, cache: Bool) -> Parsed {
         let key = Array(text.utf8)

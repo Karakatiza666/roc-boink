@@ -81,7 +81,8 @@
 #   One line for each spec text that does not play, at most 64 different texts (a later text gives no
 #   line): `anim: ` + the reason + `: ` + the first 80 bytes of the text, each byte that is not 0x20 to
 #   0x7e as `?`. The reason is boink_anim_reason(code), or, for a text that parses with repeat or
-#   alternate on a kind that plays once, `repeat and alternate are not played here`.
+#   alternate on a kind that plays once, `repeat and alternate are not played here`, or with a shift
+#   (mx, my) outside `animate:`, `a shift (mx, my) is only for animate:flip and is not played here`.
 #
 spec IN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}
 spec OUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0}
@@ -95,6 +96,7 @@ spec AIN keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} alw
 spec AOUT keyframes duration=200 delay=0 easing=linear frames=100%25{opacity:0} always
 spec BAD keyframes frames=0%25
 spec REP keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}
+spec SHIFT keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0;transform:shift(1,2)}
 spec SCREEN screen
 spec NONE os ios=tween
 spec P1 pose duration=300 delay=0 easing=linear frames=100%25{opacity:0.5;transform:translate(0,320)}
@@ -162,6 +164,17 @@ commit
 > {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}"}
 > {"turn":0,"id":2,"node":2,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}"}
 ! anim: repeat and alternate are not played here: keyframes duration=200 delay=0 easing=linear repeat=3 frames=0%25{opacity:0}
+
+case plan-intro-shift-is-not-played
+# A shift (mx, my) is the move of animate:flip. The other frame fields play; the text is in the log one time.
+node 1 block=1 in=SHIFT
+node 2 block=1 in=SHIFT
+batch
+intro 1 1 2
+commit
+> {"turn":0,"id":1,"node":1,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0;transform:shift(1,2)}"}
+> {"turn":0,"id":2,"node":2,"layer":"enter","dir":"up","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0;transform:shift(1,2)}"}
+! anim: a shift (mx, my) is only for animate:flip and is not played here: keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0;transform:shi
 
 # ---------------------------------------------------------------- plan: stagger (6.1)
 

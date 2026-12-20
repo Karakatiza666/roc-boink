@@ -1,0 +1,44 @@
+# examples/android/motion_tpl on the Android recording sink (zig build android-linux-test): one part at a time.
+# INTRO when a part mounts, LEAVE when it goes (its nodes stay until `left`), REVIVE when it comes back before
+# `left`, a late `left` of a revived block, and the poses and moves of the two lists at the end.
+start
+dump
+# Note: `in:` with `per_os`, `out:` with scale. A hide, a show before `left` (revival), a hide, and the end.
+click button "Note"
+dump
+click button "Note"
+click button "Note"
+dump
+left late
+click button "Note"
+left
+dump
+# Pop: one spring both ways (`transition:`).
+click button "Pop"
+click button "Pop"
+left
+dump
+# Tag: `custom` with `always`, and a curve exit.
+click button "Tag"
+dump
+click button "Tag"
+left
+# Poses: a new value gives one ATTR, no animation record of its own.
+click button "Sheet"
+click button "Wide"
+dump
+# Steps: three marks of one record start 60 ms after each other, and the count starts again at the next record.
+# The fourth is in an inner block (it shows with Wide): it does not play with the column.
+click button "Steps"
+dump
+click button "Steps"
+left
+click button "Steps"
+click button "Steps"
+left
+dump
+click button "Sheet"
+click button "Wide"
+# Shuffle: the keyed each moves its last item first (FLIP).
+click button "Shuffle"
+dump

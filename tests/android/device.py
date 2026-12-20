@@ -6,7 +6,7 @@
   device.py --list-groups
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
+motion.apk, anim.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
 ITEMS (default: all). The whole list takes more than 600 s on a phone, so a run that has a time
 limit uses one group at a time: `--group GROUP` (or ANDROID_DEVICE_GROUP=GROUP in
 scripts/android-device.sh) runs the items of GROUPS[GROUP], and each group fits in 600 s.
@@ -43,15 +43,19 @@ UI = "/data/local/tmp/boink-ui.xml"
 GBOARD = "com.google.android.inputmethod.latin"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ABI = {"emulator": "x86_64", "phone": "arm64-v8a"}
+# The items of tests/android/anim.py. The cases and the limits are its own.
+ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "late", "reduced", "scale", "rotation", "background", "idle", "inert", "cost"]
 # item: the APK it runs on, in run order.
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
     ("back", "counter"), ("teardown", "counter"),
     ("ime", "rows"), ("focus-scroll", "rows"), ("delete", "rows"), ("filter", "rows"), ("rotation-field", "rows"), ("gboard", "rows"),
-    ("anims", "fade"),
+    ("anims", "fade"), ("motion", "motion"),
     ("tasks", "tasks"), ("art-signals", "tasks"),
     ("lazy-range", "lazy"), ("lazy-scroll", "lazy"), ("lazy-pin", "lazy"),
     ("fatal", "crash"),
+    # AN6, AN7: the Android player against the oracle (tests/android/anim.py, on anim.apk).
+    *[("anim-" + i, "anim") for i in ANIM_ITEMS],
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
@@ -60,6 +64,9 @@ GROUPS = {
     "counter": ["load", "abi", "counter", "rotation", "back", "teardown"],
     "rows": ["ime", "focus-scroll", "delete", "filter", "rotation-field", "gboard"],
     "tasks-lazy": ["anims", "tasks", "art-signals", "lazy-range", "lazy-scroll", "lazy-pin", "fatal"],
+    "motion": ["motion"],
+    "anim-play": ["anim-" + i for i in ANIM_ITEMS[:8]],
+    "anim-system": ["anim-" + i for i in ANIM_ITEMS[8:]],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
 }
@@ -338,6 +345,7 @@ class Run:
         self.server = Server(self.d)
         self.results = []
         self.rotation = None
+        self.player = None
         # The titles that `delete` leaves, for `filter`.
         self.titles = None
 
@@ -841,6 +849,68 @@ class Run:
         if not 150 <= ms <= 2000:
             raise Fail(f"the outro took {ms:.0f} ms, not about 200")
         return f"outro {ms:.0f} ms, then left: state = fade turn 3"
+
+    # ------------------------------------------------------------ motion.apk
+
+    def shown(self):
+        return labels(self.d.state()["tree"])
+
+    def until(self, pred, what, timeout=4):
+        end = time.time() + timeout
+        while True:
+            got = self.shown()
+            if pred(got):
+                return got
+            if time.time() > end:
+                raise Fail(f"{what}: the texts are {got}")
+            time.sleep(0.2)
+
+    def t_motion(self):
+        """examples/android/motion_tpl: each part comes, goes and ends with its `left`; two poses change; the keyed each moves; no animation line in the log."""
+        self.d.launch(cold=True)
+        root = self.d.ui()
+        base = self.until(lambda t: t[-3:] == ["a", "b", "c"], "start")
+        for button, word in (("Note", "Saved"), ("Pop", "Popped"), ("Tag", "New"), ("Steps", "Three")):
+            self.d.tap(button, root=root, settle=0.2)
+            self.until(lambda t: word in t, button + " shows")
+            time.sleep(1.8)
+            self.d.tap(button, root=root, settle=0.2)
+            self.until(lambda t: word not in t, button + " goes", timeout=5)
+        # A revival: the exit of Pop runs for about a second; the second tap brings the part back, and it stays.
+        self.d.tap("Pop", root=root, settle=0.2)
+        self.d.tap("Pop", root=root, settle=0.3)
+        self.d.tap("Pop", root=root, settle=0.3)
+        time.sleep(2.5)
+        self.until(lambda t: "Popped" in t, "the revived part stays")
+        self.d.tap("Pop", root=root, settle=0.2)
+        self.until(lambda t: "Popped" not in t, "Pop goes at last", timeout=5)
+        poses = lambda: [a.get("pose") for a in attrs(self.d.state()["tree"], "text") if a.get("pose")]
+        before = poses()
+        self.d.tap("Sheet", root=root, settle=0.3)
+        self.d.tap("Wide", root=root, settle=0.3)
+        after = poses()
+        if len(before) != 2 or len(after) != 2 or before[0] == after[0] or before[1] == after[1]:
+            raise Fail(f"the poses did not change: {before} then {after}")
+        self.d.tap("Shuffle", root=root, settle=0.5)
+        got = self.until(lambda t: t[-3:] == ["c", "a", "b"], "Shuffle")
+        bad = [l for l in self.d.logcat("-s", "Boink").splitlines() if "anim:" in l]
+        if bad:
+            raise Fail("an animation line in the log: " + bad[0])
+        return "four parts came and went, a revival stayed, two poses changed, Shuffle gave c a b, no animation line in the log"
+
+    # ------------------------------------------------------------ anim.apk
+
+    def anim_item(self, name):
+        """One item of tests/android/anim.py (the player against the oracle) on anim.apk."""
+        if self.player is None:
+            sys.modules.setdefault("device", sys.modules[__name__])
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("anim", os.path.join(ROOT, "tests/android/anim.py"))
+            anim = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(anim)
+            self.player = anim.Run(self.d)
+            self.player.begin()
+        return self.player.item(name)
 
     # ------------------------------------------------------------ tasks.apk
 
@@ -1351,6 +1421,8 @@ class Run:
                 print(f"[android-device] {self.mode} {item}: {self.results[-1][1]} ({self.results[-1][2]})", flush=True)
         finally:
             self.server.close()
+            if self.player is not None:
+                self.player.end()
             try:
                 self.restore_rotation()
             except Fail as e:
@@ -1360,6 +1432,10 @@ class Run:
         fails = [r for r in self.results if r[1] == "FAIL"]
         print(f"[android-device] {self.mode} {self.d.serial}: {len(self.results) - len(fails)} PASS, {len(fails)} FAIL")
         return 1 if fails else 0
+
+
+for _name in ANIM_ITEMS:
+    setattr(Run, "t_anim_" + _name, (lambda n: lambda self: self.anim_item(n))(_name))
 
 
 def main():
