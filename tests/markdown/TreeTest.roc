@@ -103,6 +103,9 @@ expect
 		]
 expect TreeTest.parse("a | b\n:-- | --:\n*x* | y\n") == [Md.Block.Table({ aligns: [Left, Right], head: [[TreeTest.tx("a")], [TreeTest.tx("b")]], rows: [[[Md.Inline.Emph([TreeTest.tx("x")])], [TreeTest.tx("y")]]] })]
 
+# BM4: `\|` is `|` also in a code span of a cell (a code span keeps a backslash otherwise).
+expect TreeTest.parse("| a |\n|---|\n| `x\\|y` |\n") == [Md.Block.Table({ aligns: [Plain], head: [[TreeTest.tx("a")]], rows: [[[Md.Inline.Code("x|y")]]] })]
+
 # BM4: with tables off, the same text is a paragraph.
 expect
 	Md.parse("| a |\n|---|\n", { ..Md.default, tables: Bool.False })
