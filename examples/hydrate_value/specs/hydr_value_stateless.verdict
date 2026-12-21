@@ -1,0 +1,15 @@
+test "hydration: a handler in a view from data is left out, with a line"
+ok 1 host "release-boot"
+ok 2 host "expect-log" "boink: refused the attribute name `onclick left out: {@render} has no state` (docs/RECIPES.md, \"XSS\")"
+ok 3 host "expect-log" "boink: refused a javascript: URL in href (docs/RECIPES.md, \"XSS\"): javascript:alert(1)"
+ok 4 host "expect-repairs" "0"
+ok 5 expect-hydrated
+ok 6 expect-count css "#hbtn" 1
+ok 7 expect-count css "#hlink[href]" 0
+ok 8 click css "#hbtn"
+ok 9 click css "#hlink"
+ok 10 expect-text css "#moved" "first"
+ok 11 click css "#next"
+ok 12 expect-text css "#moved" "second"
+ok 13 expect-law
+passed 13 of 13

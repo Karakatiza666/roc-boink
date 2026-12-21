@@ -1,0 +1,18 @@
+test "hydration: a deep tree and 5,000 elements from data are adopted"
+ok 1 fill css "#vin" "kept"
+ok 2 host "release-boot"
+ok 3 expect-hydrated
+ok 4 host "expect-repairs" "0"
+ok 5 expect-value css "#vin" "kept"
+ok 6 expect-count css "#deep li" 33
+ok 7 expect-count css "#deep li.leaf" 1
+ok 8 expect-count css "#wide li" 5000
+ok 9 expect-text css "#wide li:last-child" "4999"
+ok 10 click css "#next"
+ok 11 expect-text css "#moved" "second"
+ok 12 click css "#deeper"
+ok 13 expect-count css "#deep li" 34
+ok 14 click css "#fewer"
+ok 15 expect-count css "#wide li" 4999
+ok 16 expect-law
+passed 16 of 16
