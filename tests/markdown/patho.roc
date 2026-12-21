@@ -20,6 +20,11 @@ text = |case, n|
 		"backticks" => Str.repeat("`a ", n)
 		"tags" => Str.repeat("<a ", n)
 		"refs" => Str.repeat("[a]: /u\n", n).concat("[a]")
+		"urls" => Str.repeat("www.a.b ", n)
+		"auto_underscores" => Str.repeat("www.a_", n)
+		"auto_dots" => "www.".concat(Str.repeat("a.", n))
+		"ats" => Str.repeat("a@", n)
+		"close_parens" => "www.a.b/".concat(Str.repeat(")", n))
 		"rows" => "| a |\n|---|\n".concat(Str.repeat("| b |\n", n))
 		_ => ""
 	}

@@ -1,5 +1,6 @@
 ## Test only: the tree of `Md.parse` as the HTML of the CommonMark spec's examples (one block
 ## per line, `<p>` left out in a tight list; a soft line break is a line end).
+## A table is the HTML of the GFM spec (`align="center"` on a cell).
 import md.Md
 
 SpecHtml :: [].{
@@ -67,9 +68,9 @@ row = |out, cells, aligns, tag| {
 			style =
 				match a {
 					Plain => ""
-					Left => " style=\"text-align: left\""
-					Center => " style=\"text-align: center\""
-					Right => " style=\"text-align: right\""
+					Left => " align=\"left\""
+					Center => " align=\"center\""
+					Right => " align=\"right\""
 				}
 			acc.concat("<${tag}${style}>") |> inlines(cells.get(i) ?? []) |> Str.concat("</${tag}>\n")
 		},

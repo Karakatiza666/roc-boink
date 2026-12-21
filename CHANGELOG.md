@@ -4,7 +4,7 @@
 
 ### New
 
-- The package `boink-markdown` (`packages/markdown`, import name `md`): `Md.parse` reads CommonMark 0.31.2 with GFM tables and gives the blocks of a text as a plain tree with text and no byte offsets (`Md.Block`, `Md.Inline`, with `==` and JSON methods), with `Md.plain`, `Md.slug` and the options `tables`, `ids` and `max_depth`. The markdown plugin uses its parser; its output does not change.
+- The package `boink-markdown` (`packages/markdown`, import name `md`): `Md.parse` reads CommonMark 0.31.2 with GFM tables and gives the blocks of a text as a plain tree with text and no byte offsets (`Md.Block`, `Md.Inline`, with `==` and JSON methods), with `Md.plain`, `Md.slug` and the options `tables`, `autolinks`, `ids` and `max_depth`. With `autolinks`, bare `www.` addresses, `http://`, `https://` and `ftp://` URLs and email addresses in the text become links (`auto: Extended`; GFM extended autolinks, never in code, inline HTML, link content or image alt text). The markdown plugin uses its parser; its output does not change.
 
 ## 0.0.6 (2026-12-20)
 

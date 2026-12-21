@@ -3,6 +3,7 @@
 ## types and `parse` for users; this module holds them because `parse` builds them (a module
 ## cannot import a module that imports it).
 ##
+## AL1 to AL7: with `autolinks`, `Autolink` links the bare URLs and emails of each `Text`.
 ## Rules: BM1 adjacent text joins into one `Text`, a `Soft` stays a `Soft`. BM2 reference
 ## definitions are collected from the whole document, the first of a label wins, and a
 ## paragraph loses its definitions. BM3 a code block has the info string and the lines joined
@@ -10,6 +11,7 @@
 ## go. BM5 a heading id is the slug of its text, `-1`, `-2` for a repeat. BM6 `max_depth`
 ## limits the nesting of containers and of emphasis and links. BM7 the input is a `Str`, and
 ## the parser cuts only at ASCII bytes, so every text is valid UTF-8.
+import Autolink
 import Block exposing [Node, Seg]
 import Inline exposing [Inl]
 import Pos exposing [Piece]
@@ -60,8 +62,7 @@ Tree :: [].{
 		src = text.to_utf8()
 		nodes = Block.parse(src, 0, Bool.False, opts.tables)
 		refs = Src.collect(src, nodes, Dict.empty())
-		# `autolinks` is read by the autolink pass, not yet.
-		bs = blocks({ src, refs, max: opts.max_depth }, nodes, 0)
+		bs = blocks({ src, refs, max: opts.max_depth, auto: opts.autolinks }, nodes, 0)
 		if (opts.ids) Tree.with_ids(bs, Set.from_list([])).0 else bs
 	}
 
@@ -121,7 +122,7 @@ Tree :: [].{
 	}
 }
 
-Ctx : { src : List(U8), refs : Inline.Refs, max : U64 }
+Ctx : { src : List(U8), refs : Inline.Refs, max : U64, auto : Bool }
 
 str : List(U8) -> Str
 str = |bytes| Str.from_utf8_lossy(bytes)
@@ -188,9 +189,50 @@ row = |ctx, r, cols| {
 	)
 }
 
-## The inlines of a piece, with the adjacent text joined (BM1).
+## The inlines of a piece, with the adjacent text joined (BM1) and, with `autolinks`, the bare URLs and emails linked (AL1).
 inlines : Ctx, Piece, U64 -> List(Tree.Inline)
-inlines = |ctx, pc, d| join(convert(ctx, pc, Inline.parse(pc, ctx.refs, Bool.False), d))
+inlines = |ctx, pc, d| {
+	items = join(convert(ctx, pc, Inline.parse(pc, ctx.refs, Bool.False), d))
+	if (ctx.auto) auto_links(items, d, ctx.max) else items
+}
+
+## The inlines with links in their `Text`, also in `Emph` and `Strong`; never in a `Link`, and not deeper than `max`.
+auto_links : List(Tree.Inline), U64, U64 -> List(Tree.Inline)
+auto_links = |items, d, max|
+	items.join_map(
+		|i|
+			match i {
+				Text(s) => if (d >= max) [i] else link_text(s)
+				Emph(kids) => [Tree.Inline.Emph(auto_links(kids, d + 1, max))]
+				Strong(kids) => [Tree.Inline.Strong(auto_links(kids, d + 1, max))]
+				_ => [i]
+			},
+	)
+
+## A text cut into `Text` and the `Link`s of `Autolink.scan` (AL7).
+link_text : Str -> List(Tree.Inline)
+link_text = |s| {
+	bytes = s.to_utf8()
+	spans = Autolink.scan(bytes)
+	if spans.is_empty() {
+		[Tree.Inline.Text(s)]
+	} else {
+		var $out = []
+		var $at = 0
+		for l in spans {
+			if l.s > $at {
+				$out = $out.append(Tree.Inline.Text(str(bytes.sublist({ start: $at, len: l.s - $at }))))
+			}
+			t = str(bytes.sublist({ start: l.s, len: l.e - l.s }))
+			$out = $out.append(Tree.Inline.Link({ dest: l.dest, title: "", content: [Tree.Inline.Text(t)], auto: Extended }))
+			$at = l.e
+		}
+		if $at < bytes.len() {
+			$out = $out.append(Tree.Inline.Text(str(bytes.drop_first($at))))
+		}
+		$out
+	}
+}
 
 convert : Ctx, Piece, List(Inl), U64 -> List(Tree.Inline)
 convert = |ctx, pc, list, d| list.join_map(|i| one(ctx, pc, i, d))

@@ -31,5 +31,10 @@ backticks 1000 2000
 tags 1 1
 refs 2 2
 rows 1001 2001
+urls 2999 5999
+auto_underscores 1 1
+auto_dots 1 1
+ats 1 1
+close_parens 3 3
 CASES
 exit $fail

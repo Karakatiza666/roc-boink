@@ -385,11 +385,16 @@ pub fn build(b: *std.Build) void {
         test_roc.dependOn(&t.step);
     }
     // The markdown package (packages/markdown): the rules of Tree and the CommonMark examples
-    // through Md.parse (tests/markdown, with the data of spec.sh), and the bounded pathological
+    // through Md.parse (tests/markdown, with the data of spec.sh), the GFM table and autolink examples, and the bounded pathological
     // inputs of tests/markdown/patho.sh (each case with a 10 s limit).
     const md_pkg_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/markdown/main.roc" });
     md_pkg_test.has_side_effects = true;
     md_pkg_test.step.dependOn(&md_spec.step);
+    // The GFM examples (tables, autolinks): gfm.sh downloads the pinned spec once (into .tmp/gfm,
+    // checked by its sha256) and writes tests/markdown/gfm.txt.
+    const md_gfm = b.addSystemCommand(&.{ "sh", "tests/markdown/gfm.sh" });
+    md_gfm.has_side_effects = true;
+    md_pkg_test.step.dependOn(&md_gfm.step);
     test_roc.dependOn(&md_pkg_test.step);
     const md_patho = b.addSystemCommand(&.{ "sh", "tests/markdown/patho.sh", roc });
     md_patho.has_side_effects = true;
