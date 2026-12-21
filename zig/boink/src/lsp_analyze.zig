@@ -719,7 +719,8 @@ const Scope = struct {
             .item => if (s.typeAt(k)) |t| t.text else "item",
             .index => "U64, the index",
             .selected => "Bool: this item's key is the selected one",
-            .constant, .key, .param, .value, .payload, .pattern => b.detail,
+            .param => if (b.ty.len > 0) b.ty else b.detail,
+            .constant, .key, .value, .payload, .pattern => b.detail,
         };
     }
 
@@ -727,7 +728,11 @@ const Scope = struct {
     /// `{#each}` source, `List(T)`, read with the names bound before it.
     fn typeAt(s: *Scope, k: usize) ?TypeRef {
         const b = s.at.names[k];
-        if (b.kind == .param) return s.argType(b);
+        if (b.kind == .param) {
+            // P3a: a parameter of a snippet of the template has the type it declares.
+            if (b.comp.len == 0 and b.ty.len > 0) return .{ .text = b.ty, .mod = &s.an.self.types };
+            return s.argType(b);
+        }
         if (b.kind != .item) return null;
         const x = b.each orelse return null;
         const path = leadingPath(s.an.a, x.src.span.text(s.tree.src)) orelse return null;
@@ -1131,6 +1136,50 @@ fn itemRootAt(a: Allocator, req: Request, off: u32) bool {
     return best.root;
 }
 
+/// In `{#snippet name(a, r : Ro|`: `off` is in the type of a parameter (after a `:` at the depth of
+/// the parameters, before the next comma at that depth).
+fn inSnippetType(src: []const u8, start: u32, off: usize) bool {
+    var depth: usize = 0;
+    var typed = false;
+    for (src[start..@min(off, src.len)]) |c| switch (c) {
+        '(', '[', '{' => depth += 1,
+        ')', ']', '}' => depth -|= 1,
+        ',' => if (depth == 1) {
+            typed = false;
+        },
+        ':' => if (depth == 1) {
+            typed = true;
+        },
+        else => {},
+    };
+    return typed and depth >= 1;
+}
+
+const builtin_types = [_][]const u8{ "Str", "Bool", "U8", "U16", "U32", "U64", "U128", "I8", "I16", "I32", "I64", "I128", "F32", "F64", "Dec", "List", "Dict", "Set", "Try" };
+
+/// The type names that the type walk knows: the builtins, the aliases and nominal types of the
+/// script and of the model module, and the modules that the script imports.
+fn typeItems(an: *Analyzer, out: *std.ArrayList(Item)) !void {
+    const a = an.a;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (builtin_types) |n| {
+        _ = try seen.getOrPut(a, n);
+        try out.append(a, .{ .label = n, .kind = K.class, .detail = "builtin type" });
+    }
+    for (an.self.aliases) |al| if (!(try seen.getOrPut(a, al.name)).found_existing)
+        try out.append(a, .{ .label = al.name, .kind = K.class, .detail = al.body });
+    for (an.self.types.nominal) |n| if (!(try seen.getOrPut(a, n)).found_existing)
+        try out.append(a, .{ .label = n, .kind = K.class, .detail = "type of the script" });
+    for (an.self.types.imports) |im| {
+        var it = std.mem.tokenizeAny(u8, im, " \t");
+        _ = it.next();
+        const full = it.next() orelse continue;
+        const name = if (std.mem.lastIndexOfScalar(u8, full, '.')) |d| full[d + 1 ..] else full;
+        if (name.len > 0 and std.ascii.isUpper(name[0]) and !(try seen.getOrPut(a, name)).found_existing)
+            try out.append(a, .{ .label = name, .kind = K.module, .detail = im });
+    }
+}
+
 fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8, tag: []const u8, ty: []const u8) !void {
     const a = an.a;
     const src = an.req.text;
@@ -1143,6 +1192,8 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
         }) |w| try out.append(a, .{ .label = w[0], .kind = K.property, .detail = w[1] });
         return;
     }
+    // P3a (TS5): after the `:` of a parameter of a `{#snippet}`: the type names in scope.
+    if (owner == .block and std.mem.eql(u8, word, "snippet") and inSnippetType(src, start, off)) return typeItems(an, out);
     const before = pathBefore(a, src, start, off);
     const tree = treeAt(a, src, an.req.good, off);
     var scope = Scope.init(an, tree, src, off);
@@ -1546,6 +1597,8 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
                     if (b.kind == .pattern) try md.print(a, "`{s}`: {s}\n", .{ word, b.detail });
                     if (b.kind == .payload) try md.appendSlice(a, try payloadHover(a, &scope, word, b));
                     if (b.kind == .param) try md.appendSlice(a, try paramHover(a, io, &an, req, word, b));
+                } else if (try snippetHover(a, tree, x, word, src[we..])) |h| {
+                    try md.appendSlice(a, h);
                 } else if (try slotHover(a, &an, tree, x, word, src[we..])) |h| {
                     try md.appendSlice(a, h);
                 } else for (an.self.names) |n| if (std.mem.eql(u8, n.text(an.self.src), word)) {
@@ -1615,7 +1668,11 @@ fn slotArg(an: *Analyzer, comp: []const u8, slot: []const u8, k: u32) Allocator.
 /// component gives: the argument's source, and its type when the argument is a path whose
 /// type the hover in the component knows.
 fn paramHover(a: Allocator, io: Io, an: *Analyzer, req: Request, word: []const u8, b: scopem.Binding) Allocator.Error![]const u8 {
-    if (b.comp.len == 0) return std.fmt.allocPrint(a, "`{s}`: parameter {d} of `{{#snippet {s}}}`\n", .{ word, b.arg + 1, b.snippet });
+    if (b.comp.len == 0) {
+        // P3a (TS5): the declared type, or "inferred at each use".
+        if (b.ty.len > 0) return std.fmt.allocPrint(a, "```roc\n{s} : {s}\n```\nparameter {d} of `{{#snippet {s}}}`\n", .{ word, b.ty, b.arg + 1, b.snippet });
+        return std.fmt.allocPrint(a, "`{s}`: parameter {d} of `{{#snippet {s}}}`, inferred at each use\n", .{ word, b.arg + 1, b.snippet });
+    }
     var o: std.ArrayList(u8) = .empty;
     const sa = try slotArg(an, b.comp, b.snippet, b.arg);
     const arg = if (sa) |s| if (s.arg) |sp| sp.text(s.mod.src) else null else null;
@@ -1645,6 +1702,27 @@ fn paramHover(a: Allocator, io: Io, an: *Analyzer, req: Request, word: []const u
 
 /// The name of a slot in its render (`{@render row(it)}` in a component, not a snippet of
 /// the template): how a use gives its content.
+/// The name of a snippet of the template in its `{@render name(` (P3a, TS5): the snippet with
+/// its parameter types.
+fn snippetHover(a: Allocator, tree: ?Tree, x: anytype, word: []const u8, after: []const u8) Allocator.Error!?[]const u8 {
+    if (x.owner != .block or !std.mem.eql(u8, x.word, "render") or !std.mem.startsWith(u8, after, "(")) return null;
+    const t = tree orelse return null;
+    var snips: std.ArrayList(parse.Snippet) = .empty;
+    try collectSnippets(a, t.file.nodes, &snips);
+    for (snips.items) |sn| if (std.mem.eql(u8, sn.name.text(t.src), word)) {
+        var o: std.ArrayList(u8) = .empty;
+        try o.print(a, "```roc\n{s}(", .{word});
+        for (sn.params, 0..) |pm, k| {
+            if (k > 0) try o.appendSlice(a, ", ");
+            try o.appendSlice(a, pm.text(t.src));
+            if (k < sn.types.len) if (sn.types[k]) |ts| try o.print(a, " : {s}", .{ts.text(t.src)});
+        }
+        try o.appendSlice(a, ")\n```\na snippet of this template, expanded in place\n");
+        return o.items;
+    };
+    return null;
+}
+
 fn slotHover(a: Allocator, an: *Analyzer, tree: ?Tree, x: anytype, word: []const u8, after: []const u8) Allocator.Error!?[]const u8 {
     if (!an.self.component or x.owner != .block or !std.mem.eql(u8, x.word, "render") or !std.mem.startsWith(u8, after, "(")) return null;
     const t = tree orelse return null;
@@ -2584,6 +2662,40 @@ test "lsp_analyze: the hover of a `{:case}` payload (JF5): its type from the uni
         std.debug.print("hover lacks the pattern: {s}\n", .{o.contents.value});
         return error.TestUnexpectedResult;
     }
+}
+
+test "lsp_analyze: typed snippet parameters (P3a, TS5): hover and completion" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Ctx\nRow : { id : U64, name : Str }\nModel : { rows : List(Row) }\n</script>\n{#snippet line(r : Row, label)}<li>{label}{r.name}</li>{/snippet}\n{#snippet pick(x : Ro)}<b>x</b>{/snippet}\n<main>{#each rows as it (it.id)}{@render line(it, \"a\")}{/each}</main>\n";
+    const Case = struct { at: []const u8, want: []const u8 };
+    for ([_]Case{
+        .{ .at = "<li>{lab", .want = "inferred at each use" },
+        .{ .at = "{label}{r", .want = "r : Row" },
+        .{ .at = "{r.na", .want = "r.name : Str" },
+        .{ .at = "{@render li", .want = "line(r : Row, label)" },
+    }) |c| {
+        const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/M.boink", .text = src, .position = pointAfter(src, c.at) })) orelse {
+            std.debug.print("no hover after {s}\n", .{c.at});
+            return error.TestUnexpectedResult;
+        };
+        if (std.mem.indexOf(u8, h.contents.value, c.want) == null) {
+            std.debug.print("hover after {s} lacks {s}: {s}\n", .{ c.at, c.want, h.contents.value });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Completion in the annotation: the type names in scope, no value names.
+    const items = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "pick(x : Ro") });
+    var row = false;
+    var str = false;
+    var field = false;
+    for (items) |it| {
+        row = row or std.mem.eql(u8, it.label, "Row");
+        str = str or std.mem.eql(u8, it.label, "Str");
+        field = field or std.mem.eql(u8, it.label, "rows");
+    }
+    try testing.expect(row and str and !field);
 }
 
 test "lsp_analyze: slots (JF7): the hover of a slot argument and of a slot's render, the definition of a slot" {

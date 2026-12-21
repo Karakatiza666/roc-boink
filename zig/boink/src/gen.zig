@@ -1205,6 +1205,9 @@ const SlotArg = struct { c: u32, pos: u32, name: []const u8 };
 const UseReads = struct { binds: []const Place = &.{}, props: []const []const Gen.Bound = &.{} };
 const n_tables = 6;
 
+/// P3a: one unused top-level function `boink_check_N`; `sig` is its annotation or null.
+const Check = struct { name: []const u8, sig: ?[]const u8, fn_: Buf, key: []const u8 };
+
 const Arm = struct {
     /// The read set of a hole (5.11): a bit for each model field it reads; ALL_FIELDS: unknown.
     deps: u64 = 0,
@@ -1779,6 +1782,9 @@ pub const Gen = struct {
     map_sites: std.ArrayList(MapSite) = .empty,
     /// Report notes (D9): the marks that `noteWrap` put in the text; `emit` strips them.
     marks: srcmap.Marks = .{},
+    /// P3a (TS3): the check functions of the typed snippet parameters, in order, with the text that
+    /// made each (so that one expansion written twice gives one function).
+    checks: std.ArrayList(Check) = .empty,
     /// PF3: the type walk over the script (`comparable`), made on first use.
     script_mod: ?*typewalk.Mod = null,
     script_text: []const u8 = "",
@@ -1793,6 +1799,8 @@ pub const Gen = struct {
     spec_bufs: std.ArrayList(Buf) = .empty,
     /// For `boink explain`: the static directives.
     ex_statics: std.ArrayList(Explained) = .empty,
+    /// For `boink explain` (TS6): the typed snippets and their renders, as ready rows.
+    ex_snips: std.ArrayList(struct { pos: u32, kind: []const u8, what: []const u8, text: []const u8 }) = .empty,
     // The op list (5.10): spec lists, switch branch tables, components and plain views in it.
     spec_lists: std.ArrayList([]const []const u8) = .empty,
     branch_tables: std.ArrayList(BranchT) = .empty,
@@ -4612,6 +4620,112 @@ pub const Gen = struct {
         }
     }
 
+    /// A type of a snippet parameter as an annotation of a local binding: a type variable
+    /// (a lower name that is not a record field) is `_` (TS3).
+    fn checkType(g: *Gen, ty: []const u8) ![]const u8 {
+        const tt = try g.typeText(ty);
+        var o: std.ArrayList(u8) = .empty;
+        var i: usize = 0;
+        while (i < tt.len) {
+            const c = tt[i];
+            if (std.ascii.isAlphabetic(c) or c == '_') {
+                var j = i;
+                while (j < tt.len and (std.ascii.isAlphanumeric(tt[j]) or tt[j] == '_')) j += 1;
+                var n = j;
+                while (n < tt.len and tt[n] == ' ') n += 1;
+                const field = n < tt.len and tt[n] == ':';
+                const qualified = i > 0 and tt[i - 1] == '.';
+                const var_ = std.ascii.isLower(c) and !field and !qualified and !std.mem.eql(u8, tt[i..j], "where");
+                try o.appendSlice(g.a, if (var_) "_" else tt[i..j]);
+                i = j;
+            } else {
+                try o.append(g.a, c);
+                i += 1;
+            }
+        }
+        return o.items;
+    }
+
+    /// P3a (TS3, D12): for each typed parameter of `snip`, one unused top-level function that gives
+    /// the argument the declared type; Roc reports a mismatch there, at the argument (a report
+    /// note, ARGUMENT TYPE). The expansion of the snippet does not change. Not in a part of an `{#await}`.
+    fn snippetChecks(g: *Gen, snip: *const parse.Snippet, args: []const []const lex.Tok) E!void {
+        if (g.cur_part != null) return;
+        for (snip.types, 0..) |ty_opt, k| {
+            const ty = ty_opt orelse continue;
+            if (k >= args.len or args[k].len == 0) continue;
+            const c = codeOf(g.src, args[k], true);
+            const saved = g.table;
+            g.table = .none;
+            defer g.table = saved;
+            const bs = try g.bindings(&.{c}, null);
+            const lines = try g.prelude(bs, "boink_m");
+            const id = g.checks.items.len;
+            const arg = try g.print("boink_arg_{d}_r", .{id});
+            const annot = try g.checkType(ty.text(g.src));
+            var key: std.ArrayList(u8) = .empty;
+            try key.print(g.a, "{s}\n", .{annot});
+            for (lines) |l| try key.print(g.a, "{s}\n", .{l.text.items});
+            try key.appendSlice(g.a, c.text());
+            const seen = for (g.checks.items) |ch| {
+                if (std.mem.eql(u8, ch.key, key.items)) break true;
+            } else false;
+            if (!seen) {
+                const pname = snip.params[k].text(g.src);
+                const hint = try g.print("The snippet `{s}` declares the parameter `{s} : {s}` ({f}): the argument must have this type.", .{ snip.name.text(g.src), pname, ty.text(g.src), g.diag.loc(snip.params[k].start) });
+                const wr = try g.noteWrap("ARGUMENT TYPE", hint, "\x00");
+                const cut = std.mem.indexOfScalar(u8, wr, 0).?;
+                var body: Buf = .{};
+                for (lines) |l| {
+                    try g.indented(&body, l);
+                }
+                try body.f(g.a, "\t{s} : {s}\n\t{s} = {s}", .{ arg, annot, arg, wr[0..cut] });
+                try body.code(g.a, c, c.start, c.end);
+                try body.f(g.a, "{s}\n\t{s}\n", .{ wr[cut + 1 ..], arg });
+                const text = body.text.items;
+                var ps: std.ArrayList(u8) = .empty;
+                if (g.component) try ps.print(g.a, "{s}boink_step, {s}boink_props, ", .{ if (usesWord(text, "boink_step")) "" else "_", if (usesWord(text, "boink_props")) "" else "_" });
+                if (usesWord(text, "boink_cn")) try ps.appendSlice(g.a, "boink_cn, ");
+                const env: []const u8 = if (usesWord(text, "boink_env")) "boink_env, boink_d" else if (usesWord(text, "boink_d")) "_boink_env, boink_d" else "_boink_env, _boink_d";
+                try ps.print(g.a, "{s}boink_m, {s}", .{ if (usesWord(text, "boink_m")) "" else "_", env });
+                const name = try g.print("boink_check_{d}", .{id});
+                var f: Buf = .{};
+                try f.f(g.a, "{s} = |{s}| {{\n", .{ name, ps.items });
+                try f.buf(g.a, body);
+                try f.s(g.a, "}");
+                const cn: []const u8 = if (usesWord(text, "boink_cn")) "_, " else "";
+                const sig: ?[]const u8 = if (g.component) try g.scopeSig(name, ps.items) else try g.print("{s}{s}, List(U64), U64 -> _", .{ cn, g.model });
+                try g.checks.append(g.a, .{ .name = name, .sig = sig, .fn_ = f, .key = key.items });
+            }
+        }
+    }
+
+    /// TS6: for a snippet with a typed parameter, one row for the snippet (its parameters) and one
+    /// for each render (alias or constant for each argument). `len0` is the scope length before `pushSnippet`.
+    fn explainSnippet(g: *Gen, snip: *const parse.Snippet, len0: usize, pos: u32) E!void {
+        if (g.opts.explain == .none) return;
+        var typed = false;
+        for (snip.types) |t| typed = typed or t != null;
+        if (!typed) return;
+        var ps: std.ArrayList(u8) = .empty;
+        var rs: std.ArrayList(u8) = .empty;
+        for (snip.params, 0..) |param, k| {
+            const sep: []const u8 = if (k == 0) "" else ", ";
+            try ps.print(g.a, "{s}{s}", .{ sep, param.text(g.src) });
+            if (k < snip.types.len) if (snip.types[k]) |t| try ps.print(g.a, " : {s}", .{try g.typeText(t.text(g.src))});
+            const kind: []const u8 = if (len0 + 1 + k < g.scope.items.len and g.scope.items[len0 + 1 + k].kind == .alias) "alias" else "constant";
+            try rs.print(g.a, "{s}{s} {s}", .{ sep, param.text(g.src), kind });
+        }
+        const at = snip.name.start;
+        const known = for (g.ex_snips.items) |x| {
+            if (x.pos == at) break true;
+        } else false;
+        if (!known) try g.ex_snips.append(g.a, .{ .pos = at, .kind = "snippet", .what = snip.name.text(g.src), .text = try g.print("parameters {s}", .{ps.items}) });
+        const rtext = try g.print("arguments {s}", .{rs.items});
+        for (g.ex_snips.items) |x| if (x.pos == pos and std.mem.eql(u8, x.text, rtext)) return;
+        try g.ex_snips.append(g.a, .{ .pos = pos, .kind = "render", .what = snip.name.text(g.src), .text = rtext });
+    }
+
     fn popSnippet(g: *Gen, len0: usize) void {
         g.scope.shrinkRetainingCapacity(len0);
         _ = g.snip_stack.pop();
@@ -5693,6 +5807,8 @@ pub const Gen = struct {
         if (slots) |ss| for (ss) |sl| if (std.mem.eql(u8, sl.name, name)) {
             dyn = sl.dynamic;
         };
+        if (snip) |s| for (s.types) |t| if (t) |ts|
+            return g.fail(ts.start, "SNIPPET TYPE", "A type on a parameter is for a snippet of the template. The content of a slot gets the type of its argument from the component that renders the slot: remove `: {s}`.", .{ts.text(g.src)});
         const sn = snip orelse {
             if (dyn) try g.pushCn(null);
             return .{ .scope_len = len0, .framed = dyn };
@@ -7111,6 +7227,7 @@ pub const Gen = struct {
         for (g.ex_leaves.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = x.deps, .len = x.len });
         for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps, .verb = sc.verb, .note = sc.note });
         for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
+        for (g.ex_snips.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = 0, .text = x.text });
         // PF3: the reporting statements, and the notes at full writes of a stored list.
         for (g.map_sites.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = if (x.op == .clear) "note" else @tagName(x.op), .what = x.list, .deps = 0, .text = try g.mapSiteText(x) });
         // FM3: what boink adds to a form bind (its key, `edit`, touch, `aria-invalid`, `name`) and to its `<form>`.
@@ -10362,7 +10479,9 @@ pub const Gen = struct {
             },
             .render => |r| switch (try g.renderKind(r)) {
                 .snippet => |sn| {
+                    try g.snippetChecks(sn.snip, sn.args);
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
+                    try g.explainSnippet(sn.snip, len0, r.e.span.start);
                     try out.appendSlice(g.a, try g.lower(sn.snip.body, pre));
                     g.popSnippet(len0);
                 },
@@ -11939,6 +12058,16 @@ pub const Gen = struct {
         if (mainArms(g.keys.items) > 0) {
             if (mainArms(g.texts.items) > 0) try o.ln(a, 0, "");
             try g.table_(&o, "boink_keys", sig_k, try g.params(.keys), g.keys.items, "keys hole");
+        }
+        // P3a (TS3): the check functions of the typed snippet parameters; Roc types them and drops them.
+        if (g.checks.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# ---- argument types of typed snippet parameters (never called) ----");
+            for (g.checks.items, 0..) |ch, ci| {
+                if (ci > 0) try o.ln(a, 0, "");
+                if (ch.sig) |s| try o.ln(a, 0, try g.print("{s} : {s}", .{ ch.name, s }));
+                try o.lines(a, 0, ch.fn_);
+            }
         }
         // With a pure act that reports arms, every pure act returns its arm mask too (0: no arm).
         if (g.acts_mask) for (g.acts.items) |*arm| if (!arm.pair) {
@@ -16792,6 +16921,49 @@ test "snippet names (SN1): a name of the snippet and the same name of its caller
             std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
         };
+    }
+}
+
+test "typed snippet parameters (P3a): the check functions, the parse errors, untyped snippets unchanged" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : Str, tags : List(Str) }\nModel : { rows : List(Row), draft : Str, n : U64 }\n</script>\n";
+    const Case = struct { src: []const u8, roc: []const []const u8 = &.{}, not: []const []const u8 = &.{}, fails: []const u8 = "", at: []const u8 = "" };
+    const cases = [_]Case{
+        // A typed parameter: one check function, the type variable is `_`, the argument is in a note.
+        .{
+            .src = "{#snippet s(v : Str, w : List(a), x)}<p>{v}{x}</p>{/snippet}<main>{@render s(draft, rows, n)}</main>",
+            .roc = &.{ "boink_check_0 : Model, List(U64), U64 -> _", "boink_arg_0_r : Str\n\tboink_arg_0_r = draft\n", "boink_arg_1_r : List(_)" },
+            .not = &.{ "boink_check_2", "boink_arg_2_r" },
+        },
+        // The alias of a path is typed with the value of the path; a record type has its field names kept.
+        .{ .src = "{#snippet s(r : { id : Str })}<p>{r.id}</p>{/snippet}<main>{#each rows as it (it.id)}{@render s(it)}{/each}</main>", .roc = &.{"boink_arg_0_r : { id : Str }\n\tboink_arg_0_r = it\n"} },
+        // The same expansion twice: one check function.
+        .{ .src = "{#snippet s(v : Str)}<p>{v}</p>{/snippet}<main>{@render s(draft)}{@render s(draft)}</main>", .roc = &.{"boink_check_0"}, .not = &.{"boink_check_1"} },
+        // An untyped snippet: no check function.
+        .{ .src = "{#snippet s(v)}<p>{v}</p>{/snippet}<main>{@render s(draft)}</main>", .not = &.{ "boink_check_", "boink_arg_" } },
+        .{ .src = "{#snippet s(v :)}<p>{v}</p>{/snippet}<main>{@render s(draft)}</main>", .fails = "`v :` has no type", .at = ":)" },
+        .{ .src = "{#snippet s(v : 3)}<p>{v}</p>{/snippet}<main>{@render s(draft)}</main>", .fails = "is not a Roc type", .at = "3)" },
+    };
+    for (cases) |cs| {
+        const src = try std.mem.concat(a, u8, &.{ head, cs.src });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            if (cs.fails.len > 0 and d.items.items.len > 0 and std.mem.indexOf(u8, d.items.items[0].body, cs.fails) != null) {
+                if (cs.at.len > 0) try std.testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, src, cs.at).?)), d.items.items[0].pos);
+                continue;
+            }
+            return e;
+        };
+        try std.testing.expect(cs.fails.len == 0);
+        try expectIn(out.roc, cs.roc, cs.not);
+        // The note of the argument is in the map, and its marks are not in the module.
+        if (cs.roc.len > 0 and std.mem.indexOf(u8, cs.roc[0], "boink_check_0") != null) {
+            try std.testing.expect(std.mem.indexOf(u8, out.map, "\nn ") != null);
+            try std.testing.expect(std.mem.indexOf(u8, out.map, "ARGUMENT TYPE\t") != null);
+            try std.testing.expect(std.mem.indexOfScalar(u8, out.roc, 1) == null);
+        }
     }
 }
 

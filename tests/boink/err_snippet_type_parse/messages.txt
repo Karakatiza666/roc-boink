@@ -1,0 +1,7 @@
+── ● SNIPPET TYPE ── Bad.boink:5:29
+
+5 | {#snippet show(a : Str, b : "Str")}
+                                ^
+
+The type of the snippet parameter `b` is not a Roc type: write a type name, `List(Str)`, `{ id : U64 }` or a type variable.
+

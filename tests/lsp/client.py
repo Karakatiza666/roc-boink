@@ -578,6 +578,16 @@ def check_define(srv):
     text = srv.open(der)
     expect_hover("hover: a `<script module>` item's name shows what it reads", srv.at("textDocument/hover", der, *pos_of(text, "\nleft = ", -5)), ["**function** `Derived.left`", "`m` reads `todos.done`"])
     srv.close(der)
+    # P3a (TS5): the declared type of a snippet parameter, "inferred at each use" for none, and the
+    # parameter types at the name of the snippet in its render.
+    typed = os.path.join(ROOT, "tests/boink/snippet_typed/SnippetTyped.boink")
+    text = srv.open(typed)
+    TH = lambda *p: srv.at("textDocument/hover", typed, *p)
+    expect_hover("hover: a typed snippet parameter shows its declared type (P3a)", TH(*pos_of(text, "<p>{value")), ["value : Str"], ["inferred"])
+    expect_hover("hover: a field of a typed snippet parameter", TH(*pos_of(text, "{r.na")), ["r.name : Str"])
+    expect_hover("hover: an untyped snippet parameter is inferred at each use (P3a)", TH(*pos_of(text, "<li>{label")), ["label", "inferred at each use"])
+    expect_hover("hover: a snippet's name in its render shows its parameter types (P3a)", TH(*pos_of(text, "{@render shown")), ["shown(value : Str, all : List(a))"])
+    srv.close(typed)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     counter = os.path.join(ROOT, "tests/boink/m2/Counter.boink")
     plain = os.path.join(ROOT, "tests/boink/m2/Plain.roc")

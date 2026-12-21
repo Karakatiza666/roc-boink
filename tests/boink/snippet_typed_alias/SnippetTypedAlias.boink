@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+Model : { draft : Str, other : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { draft: "a", other: "b" }
+</script>
+
+<!-- A typed alias parameter: the argument is a path, so a write reaches the path; its type is the type of the value. -->
+{#snippet field(value : Str)}
+	<input bind:value={value} />
+{/snippet}
+
+<main>
+	{@render field(draft)}
+	{@render field(other)}
+	<p>{draft}{other}</p>
+</main>

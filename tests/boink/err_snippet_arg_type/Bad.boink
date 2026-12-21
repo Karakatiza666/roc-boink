@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+Model : { n : U64, name : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0, name: "a" }
+</script>
+
+{#snippet show(value : Str)}
+	<b>{value}</b>
+{/snippet}
+
+<main>
+	{@render show(n)}
+</main>

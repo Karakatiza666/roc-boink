@@ -66,7 +66,8 @@ pub const Each = struct {
 pub const LazyOpt = struct { at: u32, fields: ?Expr = null };
 pub const Key = struct { e: Expr, as_: ?Span, body: []Node, open: u32 };
 /// `{#snippet name(a, b)}...{/snippet}`: expanded at each `{@render name(...)}`.
-pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32 };
+/// `types[k]`: the Roc type after `:` of parameter `k` (`r : Row`), or null (P3a, TS1).
+pub const Snippet = struct { name: Span, params: []Span, types: []const ?Span = &.{}, body: []Node, open: u32 };
 /// `{@render e}`: a snippet call `name(args)`, or a plain Roc view `M.view` (`at path`). In a
 /// component, `name(args)` that is not a snippet of the template is a slot: content that the
 /// use gives (`children` for the content between the tags, else a `{#snippet name(...)}` at the
@@ -688,18 +689,41 @@ pub const Parser = struct {
             if (t.len < 3 or t[0].kind != .lower or t[1].kind != .lparen or t[t.len - 1].kind != .rparen)
                 return ps.fail(open, "SNIPPET", "Expected `{{#snippet name(param, ...)}}`.", .{});
             var params: std.ArrayList(Span) = .empty;
+            var types: std.ArrayList(?Span) = .empty;
             var k: usize = 2;
             while (k < t.len - 1) : (k += 1) {
                 if (t[k].kind == .comma) continue;
                 if (t[k].kind != .lower) return ps.fail(t[k].start, "SNIPPET", "A snippet parameter is a name.", .{});
                 try params.append(ps.gpa, .{ .start = t[k].start, .end = t[k].end });
+                const pname = ps.src[t[k].start..t[k].end];
+                // P3a (TS1): `name : Type`, the type up to the next comma at depth 0.
+                if (k + 1 < t.len - 1 and t[k + 1].kind == .colon) {
+                    const colon = t[k + 1].start;
+                    const first = k + 2;
+                    var last = first;
+                    var depth: usize = 0;
+                    while (last < t.len - 1) : (last += 1) {
+                        switch (t[last].kind) {
+                            .lparen, .lbrack, .lbrace => depth += 1,
+                            .rparen, .rbrack, .rbrace => depth -|= 1,
+                            .comma => if (depth == 0) break,
+                            else => {},
+                        }
+                    }
+                    if (last == first) return ps.fail(colon, "SNIPPET TYPE", "`{s} :` has no type: write `{{#snippet {s}({s} : Str)}}`, with the Roc type of the argument.", .{ pname, ps.src[t[0].start..t[0].end], pname });
+                    if (!typeParses(t[first..last])) return ps.fail(t[first].start, "SNIPPET TYPE", "The type of the snippet parameter `{s}` is not a Roc type: write a type name, `List(Str)`, `{{ id : U64 }}` or a type variable.", .{pname});
+                    try types.append(ps.gpa, .{ .start = t[first].start, .end = t[last - 1].end });
+                    k = last - 1;
+                    continue;
+                }
+                try types.append(ps.gpa, null);
             }
             ps.p = head.span.end;
             while (ps.src[ps.p] != '}') ps.p += 1;
             ps.p += 1;
             const body = try ps.nodesUntil(.block);
             try ps.closeBlock("snippet", open);
-            return .{ .snippet = .{ .name = .{ .start = t[0].start, .end = t[0].end }, .params = try params.toOwnedSlice(ps.gpa), .body = body, .open = @intCast(open) } };
+            return .{ .snippet = .{ .name = .{ .start = t[0].start, .end = t[0].end }, .params = try params.toOwnedSlice(ps.gpa), .types = try types.toOwnedSlice(ps.gpa), .body = body, .open = @intCast(open) } };
         }
         if (std.mem.eql(u8, w, "await")) return .{ .await_ = try ps.awaitBlock(open) };
         if (std.mem.eql(u8, w, "match")) return .{ .match_ = try ps.matchBlock(open) };
@@ -928,6 +952,26 @@ pub const Parser = struct {
         return .{ .const_ = .{ .name = name, .e = e, .open = @intCast(open) } };
     }
 };
+
+/// The tokens of a Roc type (P3a): names, brackets, `:` and `,` of records, `->`, `=>`, `.` of a
+/// qualified name and `..`. A literal, a `=`, a `|` or a `;` is not a type, nor are unbalanced brackets.
+fn typeParses(toks: []const lex.Tok) bool {
+    var depth: usize = 0;
+    for (toks) |tk| switch (tk.kind) {
+        .lower, .upper, .dot, .dotdot, .colon, .comma, .fat_arrow, .op => {},
+        .lparen, .lbrack, .lbrace => depth += 1,
+        .rparen, .rbrack, .rbrace => {
+            if (depth == 0) return false;
+            depth -= 1;
+        },
+        .num, .str, .chr, .pipe, .eq, .semicolon => return false,
+    };
+    if (depth != 0) return false;
+    return switch (toks[0].kind) {
+        .lower, .upper, .lparen, .lbrack, .lbrace => true,
+        else => false,
+    };
+}
 
 fn depthAt(toks: []const lex.Tok, k: usize) usize {
     var d: usize = 0;

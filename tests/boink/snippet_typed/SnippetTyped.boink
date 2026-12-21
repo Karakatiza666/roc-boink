@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+Row : { id : U64, name : Str }
+Model : { draft : Str, rows : List(Row), tags : List(Str) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { draft: "a", rows: [{ id: 1, name: "x" }], tags: ["t"] }
+</script>
+
+<!-- Typed and untyped parameters in one snippet; a type variable; a constant and a path argument. -->
+{#snippet line(r : Row, label, n : U64)}
+	<li>{label}: {r.name} {n.to_str()}</li>
+{/snippet}
+
+{#snippet shown(value : Str, all : List(a))}
+	<p>{value}{all.len().to_str()}</p>
+{/snippet}
+
+<main>
+	<ul>{#each rows as r (r.id)}{@render line(r, "row", r.id)}{/each}</ul>
+	{@render shown(draft, tags)}
+	{@render shown("const", rows)}
+</main>

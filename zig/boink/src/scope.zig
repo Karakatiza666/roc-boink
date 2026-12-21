@@ -59,6 +59,8 @@ pub const Binding = struct {
     /// argument in the component.
     snippet: []const u8 = "",
     comp: []const u8 = "",
+    /// For a parameter of a snippet of the template: its declared Roc type (P3a), "" when it has none.
+    ty: []const u8 = "",
 };
 
 pub const At = struct {
@@ -222,7 +224,7 @@ const Walk = struct {
                 w.names.clearRetainingCapacity();
                 w.in_snippet = true;
                 w.in_select = false;
-                for (x.params, 0..) |p, pi| try w.push(.{ .name = p.text(w.src), .kind = .param, .at = p.start, .detail = "snippet parameter", .arg = @intCast(pi), .snippet = x.name.text(w.src) });
+                for (x.params, 0..) |p, pi| try w.push(.{ .name = p.text(w.src), .kind = .param, .at = p.start, .detail = "snippet parameter", .arg = @intCast(pi), .snippet = x.name.text(w.src), .ty = if (pi < x.types.len) if (x.types[pi]) |ts| ts.text(w.src) else "" else "" });
                 try w.walk(x.body, end);
             },
             else => {},

@@ -1,0 +1,13 @@
+SnippetTyped.boink:13:11  snippet  line  parameters r : Row, label, n : U64
+SnippetTyped.boink:14:7  hole  text  reads nothing
+SnippetTyped.boink:14:16  hole  text  reads rows.name
+SnippetTyped.boink:14:25  hole  text  reads rows.id
+SnippetTyped.boink:17:11  snippet  shown  parameters value : Str, all : List(a)
+SnippetTyped.boink:18:6  hole  text  reads draft
+SnippetTyped.boink:18:6  hole  text  reads nothing
+SnippetTyped.boink:18:13  hole  text  reads tags
+SnippetTyped.boink:18:13  hole  text  reads rows
+SnippetTyped.boink:22:6  keys  {#each rows as r (r.id)}  reads rows
+SnippetTyped.boink:22:39  render  line  arguments r alias, label constant, n alias
+SnippetTyped.boink:23:11  render  shown  arguments value alias, all alias
+SnippetTyped.boink:24:11  render  shown  arguments value constant, all alias

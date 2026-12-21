@@ -1,0 +1,21 @@
+── ✗ ARGUMENT TYPE ───────────────────────────────────────────── Bad.boink:16:16
+
+This expression is used in an unexpected way.
+
+{@render show(n)}
+              ^
+
+It has the type:
+
+    U64
+
+But the annotation says it should be:
+
+    Str
+
+Hint: Convert it to a Str with .to_str().
+
+Hint: The snippet `show` declares the parameter `value : Str` (Bad.boink:11:16): the argument must have this type.
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc
+

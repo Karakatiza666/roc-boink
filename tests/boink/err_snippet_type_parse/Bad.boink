@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { n : U64 }
+</script>
+
+{#snippet show(a : Str, b : "Str")}
+	<b>{a}{b}</b>
+{/snippet}
+
+<main>{@render show(n, n)}</main>
