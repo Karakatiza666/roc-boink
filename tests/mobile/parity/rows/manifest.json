@@ -1,7 +1,7 @@
 {
   "case": "rows",
   "steps": "tests/android/rows.steps",
-  "steps_sha256": "fee09fe345e245914cf7601e71014b643bdd5f01a1bc8bc4574539db5d5b3195",
+  "steps_sha256": "1bfd8eb8c0c2e556981711b6d51a071cb7df50a984ac5293c450d5323ea6ed8d",
   "transcript": "tests/android/rows.out",
   "wire_version": 1,
   "turns": 16,

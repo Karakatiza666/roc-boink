@@ -1,7 +1,7 @@
 {
   "case": "controls",
   "steps": "tests/android/controls.steps",
-  "steps_sha256": "7a19cca31bae88f77c0f91f68ee72366a02784769cd5733c2117627c6182ecc3",
+  "steps_sha256": "0834baa8c94659789acbb969de7e2359f5108af0e29a1a5e193035cf451fee1e",
   "transcript": "tests/android/controls.out",
   "wire_version": 1,
   "turns": 9,

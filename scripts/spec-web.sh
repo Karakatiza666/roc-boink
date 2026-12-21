@@ -1315,13 +1315,13 @@ if [ $build = 1 ]; then
 		{ "$@" >"$work/out/$name.build" 2>&1 && : >"$work/out/$name.ok"; } &
 		running=$((running + 1))
 	}
-	names=(runner hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place hydrate_deep)
+	names=(runner hydrate_l3 hydrate_fields_l3 hydrate_repair_l3 hydrate_await_l3 hydrate_lazy_l3 hydrate_value hydrate_place hydrate_deep)
 	one runner web_build tests/spec "$work/web"
 	# The served apps with their static render: examples/hydrate_l3, examples/hydrate_fields_l3 (the
 	# server render of a textarea and a select, JF1), examples/hydrate_repair_l3 and
 	# examples/hydrate_await_l3 (JF3), examples/hydrate_value, examples/hydrate_place and examples/hydrate_deep (a view
 	# built from data, RV5).
-	for a in hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place hydrate_deep; do
+	for a in hydrate_l3 hydrate_fields_l3 hydrate_repair_l3 hydrate_await_l3 hydrate_lazy_l3 hydrate_value hydrate_place hydrate_deep; do
 		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && timeout 60 node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a
 	done
 	for i in "${!build_srcs[@]}"; do

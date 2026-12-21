@@ -1,7 +1,7 @@
 {
   "case": "counter",
   "steps": "tests/android/counter.steps",
-  "steps_sha256": "a4240a283aa584e26394c10bfbb365bac5f6c706193f3f65e2ddc3422edb888f",
+  "steps_sha256": "be4efb7ae4938fef27a612a0595dda4c93b1342ea19801eb1366010d4a91801a",
   "transcript": "tests/android/counter.out",
   "wire_version": 1,
   "turns": 6,

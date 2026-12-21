@@ -2,7 +2,7 @@
 //!
 //! build.zig stages this file as `android_linux_host.zig` beside the Android root
 //! (`android_root.zig`) and the macOS recording sink (`linux_host.zig`), and builds it as the
-//! root of the test host. An Android app (`examples/android/*_tpl`, `--target=x64glibc`) runs on
+//! root of the test host. An Android app (`examples/android/*`, `--target=x64glibc`) runs on
 //! the same adapter, scheduler and step verbs as `zig build macos-linux-test`.
 const sink = @import("linux_host.zig");
 const android = @import("android_root.zig");

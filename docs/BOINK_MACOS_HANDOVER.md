@@ -73,7 +73,7 @@ The states below are those of `macos-ci` at `7445fad` (2026-11-28), read from th
 | Animation (T18) | `host/Anim.swift`, `MacAnim.roc`, `adapter.zig` | done | `87a6716` (M14, M15), `59ec2dc`..`4d2daa3` (M16) | Core Animation player; the specs read values at fake times (`expect-anim`) |
 | Surface and overlay (M19 a, c) | `host/Drawing.swift`, `SurfaceSource.swift`, `engine/scene_eval.zig` | done, Core Graphics only | `f75afa6` (merge `824ed27`) | Scope, Echo, Bands and Shaders modes of `visualizer`; shaders report `fallback` (D12) |
 | Appearance (M20a) | `host/Host.swift` (`reportMedia`), `boink.zon` `.subs` | done | `83129d6`, `b4600cf` | `<boink:media feature="prefers-color-scheme">`; `BOINK_APPEARANCE=dark` in test builds |
-| Benchmark (M17) | `bench_*_tpl`, `tests/macos/bench.md` | counts checked, times recorded | `3460f74` (merge `c61aacd`); perf `a88ba3c`..`e409012` (merge `2eb67ff`) | the pass rule of 3.3 is judged on a Mac, not on the runner (3.3) |
+| Benchmark (M17) | `bench_*`, `tests/macos/bench.md` | counts checked, times recorded | `3460f74` (merge `c61aacd`); perf `a88ba3c`..`e409012` (merge `2eb67ff`) | the pass rule of 3.3 is judged on a Mac, not on the runner (3.3) |
 | Bundle (M8) | `scripts/macos.sh bundle` | done | `f8628eb` | `.app` with `Info.plist`, icon and `assets/`, file-checked |
 | Guide | `platforms/macos/README.md` | done | M20b | |
 | Storage and files (M11, M13) | none | not started | | design approved: `.tmp/design/core-storage-files.md` (1.3b) |
@@ -85,7 +85,7 @@ Most of the work needs no Mac. Three layers, from cheap to dear:
 
 | Layer | Where | What it checks | Command |
 |---|---|---|---|
-| Roc and boink | Linux | `roc test packages/macos`, the goldens `tests/boink/target_macos*` (`zig build boink-test`), `boink check` of every `examples/macos/*_tpl` | `tools/zig/zig build boink-test` |
+| Roc and boink | Linux | `roc test packages/macos`, the goldens `tests/boink/target_macos*` (`zig build boink-test`), `boink check` of every template example of `examples/macos` | `tools/zig/zig build boink-test` |
 | Engine adapter | Linux | the replay tests with a fake Roc, the symbol check of the aarch64-macos library | `tools/zig/zig build macos-engine-test` |
 | Linux test target (O1, M0) | Linux | a real `.boink` app on the real adapter, tasks, workers, animation values and scenes included, with a recording sink in place of Swift; steps (`tests/macos/*.steps`) and specs (`examples/macos/*/specs`) with golden transcripts and verdicts | `tools/zig/zig build macos-linux-test` and `macos-linux-spec` |
 | Swift host | GitHub `macos-15` runner | the Swift compiles and links, and the same steps and specs pass on the real AppKit applier | `scripts/macos.sh` jobs below |
@@ -97,7 +97,7 @@ The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `maco
 | Job | Line in `ci/macos-jobs` | Content |
 |---|---|---|
 | `engine` | `engine` | `zig build macos-engine` and `macos-engine-test`, native aarch64-macos |
-| `check` | `check` | `boink check` of each `examples/macos/*_tpl/app.roc` |
+| `check` | `check` | `boink check` of each template `examples/macos/*/app.roc` |
 | `typecheck` | `typecheck` | `swiftc -typecheck` of the host and of its test build: the cheap loop for Swift errors, about 1 minute |
 | `probe` | `probe` | the T4f fiber probe under a running `NSApplication` (M5) |
 | `stubprobe` | `stubprobe` | MSP1: `counter` and `swap` linked with only generated `.tbd` stubs and roc's libSystem under `env -i` (no SDK), their specs run, the stubs checked by the overlay check; the logs, not the stubs, are the artifact. Starts at once |

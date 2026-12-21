@@ -1,7 +1,7 @@
 {
   "case": "persist",
   "steps": "tests/android/persist.steps",
-  "steps_sha256": "efda6d8b59ad5ae7621f604d0f4ad106f77ca28506c033b3bdac5ae2ed88996f",
+  "steps_sha256": "885ab653a691a48e4ffa5713e54a1770d69e8b45b1d1b48386643f648db879a7",
   "transcript": "tests/android/persist.out",
   "wire_version": 1,
   "turns": 7,

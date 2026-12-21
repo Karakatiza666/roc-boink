@@ -28,7 +28,7 @@ for t in a b; do
 	mkdir -p "$work/$t/examples"
 	mkdir -p "$work/$t/platforms"
 	cp -r platforms/web "$work/$t/platforms/"
-	for d in counter ports time subs scheme todomvc; do cp -r "examples/$d" "$work/$t/examples/"; done
+	for d in counter_l3 ports_l3 time_l3 subs_l3 scheme_l3 todomvc; do cp -r "examples/$d" "$work/$t/examples/"; done
 	rm -rf "$work/$t/examples/todomvc/.boink"
 done
 git archive "$base" packages | tar -x -C "$work/a" || exit 1

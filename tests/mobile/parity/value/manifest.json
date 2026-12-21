@@ -1,7 +1,7 @@
 {
   "case": "value",
   "steps": "tests/android/value.steps",
-  "steps_sha256": "8fb7171c69ec56f46acad0f09772b915f6b647a0d9c660338104fa67fc1ecfcb",
+  "steps_sha256": "2b38697319773a9c61a78b7998642e94cf4fa93d02f22dc66cb9fb724f7e3b2a",
   "transcript": "tests/android/value.out",
   "wire_version": 1,
   "turns": 4,

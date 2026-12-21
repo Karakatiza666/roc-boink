@@ -1,7 +1,7 @@
 {
   "case": "motion",
   "steps": "tests/android/motion.steps",
-  "steps_sha256": "2d1ecabcf0b61840eb06b344986aeb32329d706892569d0f0315851e7fdd6f34",
+  "steps_sha256": "4e17fd20719078cbd6dcf0dfcb62db7158afc411f589d555ea98f655bcae06ec",
   "transcript": "tests/android/motion.out",
   "wire_version": 1,
   "turns": 27,

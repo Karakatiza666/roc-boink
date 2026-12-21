@@ -1,7 +1,7 @@
 {
   "case": "fetch",
   "steps": "tests/android/fetch.steps",
-  "steps_sha256": "6598bc0f88599540c0b736262f4b2fb566f7ad7c051c0ebac3c73da6329ddb87",
+  "steps_sha256": "943c9d582d81272e633306bc000d7be88ec17b6d89b45f84a28a2227bcdb768e",
   "transcript": "tests/android/fetch.out",
   "wire_version": 1,
   "turns": 7,

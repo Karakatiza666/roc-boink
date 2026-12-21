@@ -1,5 +1,5 @@
 //! The Linux test host of the macOS platform (decision O1, step M0): a real `.boink` macOS
-//! app (`examples/macos/*_tpl`, built with `--target=x64glibc`) on the engine adapter of
+//! app (`examples/macos/*`, built with `--target=x64glibc`) on the engine adapter of
 //! `root.zig`, with a recording sink in place of the Swift host. Test-only: the Swift
 //! library (`zig build macos-engine`) does not compile this file, so it costs it 0 B.
 //!

@@ -1,7 +1,7 @@
 {
   "case": "tasks",
   "steps": "tests/android/tasks.steps",
-  "steps_sha256": "f98a24b0f75b32cbbaff64460395af316b45422f931c4357536c53bacb30b63d",
+  "steps_sha256": "8cc5dd4f0f1e5628443f71a798cd8aa558782ffcd1814d5ce897378cfa98f80d",
   "transcript": "tests/android/tasks.out",
   "wire_version": 1,
   "turns": 17,

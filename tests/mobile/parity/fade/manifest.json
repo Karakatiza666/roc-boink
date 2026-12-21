@@ -1,7 +1,7 @@
 {
   "case": "fade",
   "steps": "tests/android/fade.steps",
-  "steps_sha256": "df344c6956054ac2b7c94c52682072ad3325b5fdd1fae26fc33cbf3574088c41",
+  "steps_sha256": "70f38f933f0d99cc9793ec11fd6cf63fa08455a38fc2067b16dfaea46656777c",
   "transcript": "tests/android/fade.out",
   "wire_version": 1,
   "turns": 11,
