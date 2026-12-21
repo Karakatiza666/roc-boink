@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = {
     "roc-boink-core": "packages/core",
     "roc-boink-html": "packages/html",
+    "roc-boink-markdown": "packages/markdown",
     "roc-boink-html-widgets": "packages/ui",
     "roc-boink-valid": "packages/valid",
     "roc-boink-appkit": "packages/macos",

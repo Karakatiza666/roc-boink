@@ -384,6 +384,16 @@ pub fn build(b: *std.Build) void {
         if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
         test_roc.dependOn(&t.step);
     }
+    // The markdown package (packages/markdown): the rules of Tree and the CommonMark examples
+    // through Md.parse (tests/markdown, with the data of spec.sh), and the bounded pathological
+    // inputs of tests/markdown/patho.sh (each case with a 10 s limit).
+    const md_pkg_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/markdown/main.roc" });
+    md_pkg_test.has_side_effects = true;
+    md_pkg_test.step.dependOn(&md_spec.step);
+    test_roc.dependOn(&md_pkg_test.step);
+    const md_patho = b.addSystemCommand(&.{ "sh", "tests/markdown/patho.sh", roc });
+    md_patho.has_side_effects = true;
+    test_roc.dependOn(&md_patho.step);
     // The components package (packages/ui, the Blitz platform's milestone M5; web too).
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;

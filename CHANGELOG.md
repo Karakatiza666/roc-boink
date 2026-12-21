@@ -2,6 +2,10 @@
 
 - PT1: each release bundle has a `package.toml` at its root, the description, tags, licence, docs link and usage examples that the Talon registry shows. The sources are next to each source `main.roc` (`packages/*/package.toml`, `platforms/*/package.toml`, `platforms/boink-tool/app/package.toml`); `bundle` of `scripts/release-lib.sh` copies the file in and stops when it is missing or bad. `scripts/package-toml.py` checks the files, and the ci step `package-toml` runs it and its mutants (docs/RELEASING.md "package.toml in a bundle").
 
+### New
+
+- The package `boink-markdown` (`packages/markdown`, import name `md`): `Md.parse` reads CommonMark 0.31.2 with GFM tables and gives the blocks of a text as a plain tree with text and no byte offsets (`Md.Block`, `Md.Inline`, with `==` and JSON methods), with `Md.plain`, `Md.slug` and the options `tables`, `ids` and `max_depth`. The markdown plugin uses its parser; its output does not change.
+
 ## 0.0.6 (2026-12-20)
 
 ### Breaking

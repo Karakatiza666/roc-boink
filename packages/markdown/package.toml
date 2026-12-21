@@ -1,0 +1,27 @@
+description = "Markdown as a plain tree: Md.parse reads CommonMark 0.31.2 with GFM tables and gives the blocks as values with text, no offsets. The types have == and JSON methods. No dependencies"
+tags = ["boink", "markdown", "commonmark", "parser", "text"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md"
+examples = '''
+`Md.parse` never fails. `Md.default` has tables, autolinks and ids on and `max_depth` 32. A heading has its `id`, a code block its `info` and `text`. A reader decides what to do with a link `dest` and with `Html`.
+
+```roc
+app [main!] {
+	md: "<roc-boink-markdown URL>",
+}
+
+import md.Md
+
+main! = |_args| {
+	blocks = Md.parse("# Hello *you*\n\nSee [docs](https://example.com).\n", Md.default)
+	for b in blocks {
+		match b {
+			Heading(h) => echo!("h${h.level.to_str()} #${h.id}: ${Md.plain(h.content)}\n")
+			Para(items) => echo!("p: ${Md.plain(items)}\n")
+			_ => {}
+		}
+	}
+	Ok({})
+}
+```
+'''

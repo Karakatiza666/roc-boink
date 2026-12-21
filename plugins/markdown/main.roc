@@ -3,6 +3,6 @@
 package
 	[Markdown]
 	{
-		plugin: "../../packages/plugin/main.roc",
 		md: "../../packages/markdown/main.roc",
+		plugin: "../../packages/plugin/main.roc",
 	}
