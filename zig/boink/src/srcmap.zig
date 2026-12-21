@@ -6,6 +6,8 @@
 //!   # any other comment             ignored
 //!   12 3 4 5 6                      a run: output line col, source line col, length
 //!   a 12 20 4 9                     an anchor: output line col, source line col
+//!   n 12 5 12 30 Title<TAB>Hint     a report note (docs/RENDER_VALUE_DESIGN.md D9): the range
+//!                                   from output line col to line col (the end is not in it)
 //!
 //! A run is text copied from the source: each column inside it maps to the same offset in
 //! the source. An anchor marks text that the writer made (a plugin's expansion): a position
@@ -24,11 +26,39 @@ pub const Anchor = struct { out_line: u32, out_col: u32, src_line: u32, src_col:
 /// A source position: line, column, and the column after the run (`col + 1` for an anchor).
 pub const Pos = struct { line: u32, col: u32, end: u32 };
 
+/// A report note: a title and a hint for a range of the output, from `l1:c1` up to but not
+/// including `l2:c2`. `boink check` puts them on a Roc report whose position is in the range.
+pub const Note = struct {
+    l1: u32,
+    c1: u32,
+    l2: u32,
+    c2: u32,
+    title: []const u8,
+    hint: []const u8,
+
+    pub fn contains(n: Note, line: u32, col: u32) bool {
+        const after_start = line > n.l1 or (line == n.l1 and col >= n.c1);
+        const before_end = line < n.l2 or (line == n.l2 and col < n.c2);
+        return after_start and before_end;
+    }
+};
+
 pub const Map = struct {
     /// The `# source` name; null in a version 1 map.
     source: ?[]const u8 = null,
     runs: []const Run = &.{},
     anchors: []const Anchor = &.{},
+    notes: []const Note = &.{},
+
+    /// The note whose range holds `line:col` of the output; of nested notes, the one that starts last.
+    pub fn noteAt(m: Map, line: u32, col: u32) ?Note {
+        var best: ?Note = null;
+        for (m.notes) |n| if (n.contains(line, col)) {
+            if (best) |b| if (b.l1 > n.l1 or (b.l1 == n.l1 and b.c1 > n.c1)) continue;
+            best = n;
+        };
+        return best;
+    }
 
     /// The run that covers `line:col` of the output, at the same offset in the source.
     pub fn run(m: Map, line: u32, col: u32) ?Pos {
@@ -69,6 +99,7 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) !?Map {
     var m: Map = .{};
     var runs: std.ArrayList(Run) = .empty;
     var anchors: std.ArrayList(Anchor) = .empty;
+    var notes: std.ArrayList(Note) = .empty;
     var it = std.mem.tokenizeScalar(u8, text, '\n');
     while (it.next()) |raw| {
         const l = std.mem.trimEnd(u8, raw, " \r");
@@ -78,6 +109,10 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) !?Map {
                 const name = std.mem.trim(u8, l[source_prefix.len..], " ");
                 if (name.len > 0) m.source = try a.dupe(u8, name);
             }
+            continue;
+        }
+        if (l.len > 1 and l[0] == 'n' and l[1] == ' ') {
+            try notes.append(a, try parseNote(a, l) orelse return null);
             continue;
         }
         var f = std.mem.tokenizeScalar(u8, l, ' ');
@@ -95,8 +130,107 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) !?Map {
     }
     m.runs = try runs.toOwnedSlice(a);
     m.anchors = try anchors.toOwnedSlice(a);
+    m.notes = try notes.toOwnedSlice(a);
     return m;
 }
+
+fn parseNote(a: std.mem.Allocator, l: []const u8) !?Note {
+    var v: [4]u32 = undefined;
+    var p: usize = 2;
+    for (&v) |*x| {
+        const e = std.mem.indexOfScalarPos(u8, l, p, ' ') orelse return null;
+        x.* = std.fmt.parseInt(u32, l[p..e], 10) catch return null;
+        p = e + 1;
+    }
+    const tab = std.mem.indexOfScalarPos(u8, l, p, '\t') orelse return null;
+    return .{ .l1 = v[0], .c1 = v[1], .l2 = v[2], .c2 = v[3], .title = try a.dupe(u8, l[p..tab]), .hint = try a.dupe(u8, l[tab + 1 ..]) };
+}
+
+/// The map line of a note; a tab or a line break in the title or the hint becomes a space.
+pub fn noteLine(a: std.mem.Allocator, n: Note) ![]u8 {
+    var o: std.ArrayList(u8) = .empty;
+    try o.print(a, "n {d} {d} {d} {d} ", .{ n.l1, n.c1, n.l2, n.c2 });
+    for ([_][]const u8{ n.title, "\t", n.hint, "\n" }, 0..) |part, k| for (part) |c|
+        try o.append(a, if ((k == 0 or k == 2) and (c == '\t' or c == '\n' or c == '\r')) ' ' else c);
+    return o.items;
+}
+
+/// How a generator marks a range of its output text for a report note. `wrap` puts two
+/// control-byte marks around the text; the marks travel through the generator's buffers like
+/// any text; `strip` takes them out of the final text and gives the notes, in output
+/// line and column. `Stripped.shift` moves a column of the marked text to the stripped text.
+pub const Marks = struct {
+    items: std.ArrayList(struct { title: []const u8, hint: []const u8 }) = .empty,
+
+    pub fn wrap(m: *Marks, a: std.mem.Allocator, title: []const u8, hint: []const u8, code: []const u8) ![]u8 {
+        const id = m.items.items.len;
+        try m.items.append(a, .{ .title = title, .hint = hint });
+        return std.fmt.allocPrint(a, "\x01{d}\x02{s}\x03{d}\x02", .{ id, code, id });
+    }
+
+    pub const Cut = struct { line: u32, col: u32, len: u32 };
+    pub const Stripped = struct {
+        text: []const u8,
+        notes: []const Note,
+        cuts: []const Cut,
+
+        /// A column of the marked text, on `line`, as a column of the stripped text.
+        pub fn shift(s: Stripped, line: u32, col: u32) u32 {
+            var d: u32 = 0;
+            for (s.cuts) |c| if (c.line == line and c.col < col) {
+                d += c.len;
+            };
+            return col - d;
+        }
+    };
+
+    pub fn strip(m: *const Marks, a: std.mem.Allocator, text: []const u8) !Stripped {
+        if (m.items.items.len == 0) return .{ .text = text, .notes = &.{}, .cuts = &.{} };
+        const Pos2 = struct { line: u32, col: u32 };
+        const open = try a.alloc(?Pos2, m.items.items.len);
+        const close = try a.alloc(?Pos2, m.items.items.len);
+        @memset(open, null);
+        @memset(close, null);
+        var out: std.ArrayList(u8) = .empty;
+        var cuts: std.ArrayList(Cut) = .empty;
+        var line: u32 = 1;
+        var col: u32 = 1;
+        var ocol: u32 = 1;
+        var i: usize = 0;
+        while (i < text.len) {
+            const c = text[i];
+            if (c == 1 or c == 3) mark: {
+                // A byte that is not a whole mark of `wrap` stays as text.
+                const e = std.mem.indexOfScalarPos(u8, text, i + 1, 2) orelse break :mark;
+                const id = std.fmt.parseInt(usize, text[i + 1 .. e], 10) catch break :mark;
+                if (id >= open.len) break :mark;
+                (if (c == 1) open else close)[id] = .{ .line = line, .col = col };
+                const len: u32 = @intCast(e + 1 - i);
+                try cuts.append(a, .{ .line = line, .col = ocol, .len = len });
+                ocol += len;
+                i = e + 1;
+                continue;
+            }
+            try out.append(a, c);
+            i += 1;
+            if (c == '\n') {
+                line += 1;
+                col = 1;
+                ocol = 1;
+            } else {
+                col += 1;
+                ocol += 1;
+            }
+        }
+        var notes: std.ArrayList(Note) = .empty;
+        for (m.items.items, 0..) |it, id| {
+            const o = open[id] orelse continue;
+            const e = close[id] orelse continue;
+            try notes.append(a, .{ .l1 = o.line, .c1 = o.col, .l2 = e.line, .c2 = e.col, .title = it.title, .hint = it.hint });
+        }
+        return .{ .text = out.items, .notes = notes.items, .cuts = cuts.items };
+    }
+};
 
 /// A run of a downstream map (boink's `Foo.roc.map`) whose source is the output of an
 /// upstream map (a plugin's map of `Post.boink` from `Post.md`), told in the upstream
@@ -205,4 +339,50 @@ test "through: a run of boink's map told in the plugin's source" {
     // No run and no anchor: nothing.
     const bare = (try parse(a, "1 5 1 1 2\n")).?;
     try std.testing.expectEqual(@as(usize, 0), (try through(a, bare, .{ .out_line = 1, .out_col = 1, .src_line = 1, .src_col = 1, .len = 4 })).len);
+}
+
+test "notes: a note line is written, read, and found by position" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const line = try noteLine(a, .{ .l1 = 12, .c1 = 5, .l2 = 12, .c2 = 30, .title = "VIEW KEY", .hint = "give\ta `key=`" });
+    try std.testing.expectEqualStrings("n 12 5 12 30 VIEW KEY\tgive a `key=`\n", line);
+    const m = (try parse(a, try std.fmt.allocPrint(a, "# source A.boink\n1 1 1 1 3\n{s}n 20 1 22 4 Outer\tO\nn 21 2 21 9 Inner\tI\n", .{line}))).?;
+    try std.testing.expectEqual(@as(usize, 3), m.notes.len);
+    try std.testing.expectEqual(@as(usize, 1), m.runs.len);
+    // The range holds its first byte, not its end.
+    try std.testing.expectEqualStrings("VIEW KEY", m.noteAt(12, 5).?.title);
+    try std.testing.expectEqualStrings("VIEW KEY", m.noteAt(12, 29).?.title);
+    try std.testing.expect(m.noteAt(12, 30) == null);
+    try std.testing.expect(m.noteAt(12, 4) == null);
+    // A range over lines; the nested note that starts last wins.
+    try std.testing.expectEqualStrings("Outer", m.noteAt(21, 1).?.title);
+    try std.testing.expectEqualStrings("Inner", m.noteAt(21, 8).?.title);
+    try std.testing.expectEqualStrings("Outer", m.noteAt(21, 9).?.title);
+    try std.testing.expectEqualStrings("Outer", m.noteAt(22, 3).?.title);
+    try std.testing.expect(m.noteAt(22, 4) == null);
+    // A bad note line gives null.
+    try std.testing.expect(try parse(a, "n 1 2 3 x T\tH\n") == null);
+    try std.testing.expect(try parse(a, "n 1 2 3 4 no tab\n") == null);
+}
+
+test "marks: wrap, strip, and the shifted columns" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var mk: Marks = .{};
+    const w = try mk.wrap(a, "T", "H", "key");
+    const text = try std.fmt.allocPrint(a, "a\n\tx = ({s}, 1)\n", .{w});
+    const s = try mk.strip(a, text);
+    try std.testing.expectEqualStrings("a\n\tx = (key, 1)\n", s.text);
+    try std.testing.expectEqual(@as(usize, 1), s.notes.len);
+    // `key` is at columns 7 to 9 of line 2: the range ends at column 10.
+    try std.testing.expectEqual(Note{ .l1 = 2, .c1 = 7, .l2 = 2, .c2 = 10, .title = "T", .hint = "H" }, s.notes[0]);
+    // A column after the marks moves back by their length.
+    try std.testing.expectEqual(@as(u32, 10), s.shift(2, @intCast(7 + w.len)));
+    try std.testing.expectEqual(@as(u32, 3), s.shift(2, 3));
+    try std.testing.expectEqual(@as(u32, 5), s.shift(1, 5));
+    // Text with no mark is not copied.
+    var none: Marks = .{};
+    try std.testing.expectEqualStrings("abc", (try none.strip(a, "abc")).text);
 }

@@ -2194,11 +2194,13 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
     while (it.next()) |l| try lines.append(ctx.a, l);
     const ls = lines.items;
     var o: std.ArrayList(u8) = .empty;
+    var pending_hint: ?[]const u8 = null; // the hint of a report note, for the end of its report
     var k: usize = 0;
     while (k < ls.len) : (k += 1) {
+        if (pending_hint != null and header(ls[k]) != null) try flushHint(ctx, &o, &pending_hint);
         if (k > 0) try o.append(ctx.a, '\n');
-        const line = ls[k];
-        const h = header(line) orelse {
+        var line = ls[k];
+        var h = header(line) orelse {
             try o.appendSlice(ctx.a, try unstageAll(ctx, st0, line));
             continue;
         };
@@ -2230,6 +2232,12 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         // `boink` already ends with: joining it to the directory again repeats `routes/` (E7).
         const src_path = if (map.source) |n| (if (std.mem.endsWith(u8, boink, n) and (boink.len == n.len or boink[boink.len - n.len - 1] == '/')) boink else try std.fs.path.join(ctx.a, &.{ std.fs.path.dirname(boink) orelse ".", n })) else boink;
         const gen_src = Io.Dir.cwd().readFileAlloc(ctx.io, abs, ctx.a, .limited(64 << 20)) catch "";
+        // A report note (D9) on the generated range: its title in place of roc's, its hint at the end.
+        if (map.noteAt(gl, h.col)) |n| {
+            line = try retitle(ctx.a, line, n.title);
+            h = header(line).?;
+            pending_hint = n.hint;
+        }
         // Text of the template: the map. Code boink wrote: the `# Foo.boink:L:C what`
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
@@ -2282,7 +2290,36 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             try o.print(ctx.a, "\n\n{s}", .{ex.items});
         }
     }
+    if (pending_hint != null) try flushHint(ctx, &o, &pending_hint);
     return dedupe(ctx.a, try o.toOwnedSlice(ctx.a));
+}
+
+/// The hint of a report note, after the last line of its report and a blank line.
+fn flushHint(ctx: *Ctx, o: *std.ArrayList(u8), hint: *?[]const u8) !void {
+    while (o.items.len > 0 and o.items[o.items.len - 1] == '\n') o.items.len -= 1;
+    try o.print(ctx.a, "\n\nHint: {s}\n", .{hint.*.?});
+    hint.* = null;
+}
+
+/// A report header with `title` in place of roc's title, the dashes after it
+/// lengthened or shortened so the line keeps its width.
+fn retitle(a: std.mem.Allocator, line: []const u8, title: []const u8) ![]u8 {
+    const h = header(line).?;
+    // `── ✗ title ──── location`: the title is after the mark and the space after it.
+    const sp = std.mem.indexOfScalarPos(u8, line, dash.len * 2 + 1, ' ') orelse return a.dupe(u8, line);
+    const t0 = sp + 1;
+    const t1 = std.mem.indexOfPos(u8, line, t0, " " ++ dash) orelse return a.dupe(u8, line);
+    if (t1 >= h.loc_start) return a.dupe(u8, line);
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, line[0..t0]);
+    try o.appendSlice(a, title);
+    // Dashes: the old run plus the difference of the title lengths (at least 2).
+    const old_dashes = (h.loc_start - 1 - t1 - 1) / dash.len;
+    const want: usize = @intCast(@max(2, @as(i64, @intCast(old_dashes)) + @as(i64, @intCast(t1 - t0)) - @as(i64, @intCast(title.len))));
+    try o.append(a, ' ');
+    for (0..want) |_| try o.appendSlice(a, dash);
+    try o.appendSlice(a, line[h.loc_start - 1 ..]);
+    return o.toOwnedSlice(a);
 }
 
 /// The `# Foo.boink:L:C what` comment above line `n` of a generated module, in the same
@@ -2630,6 +2667,55 @@ test "stage with a plugin (PL1 P5): the claimed file through the plugin, the map
     const both = try std.fmt.allocPrint(a, "{s}/Post.boink", .{app_dir});
     try std.testing.expect(try stage(&ctx, app_dir, "app4", &.{both}, claimed, null) == null);
     try expectIn(ctx.err.items, "both make the module `Post`");
+}
+
+test "report notes (D9, E6, E7): the mapper puts the title and the hint of a note on a Roc report in its range" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [main] { pf: platform \"p/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Post.boink", .data = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<main>{n + 1}</main>\n" });
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = &schemam.html };
+    var st = (try stage(&ctx, app_dir, "app", &.{try std.fmt.allocPrint(a, "{s}/Post.boink", .{app_dir})}, &.{}, null)) orelse {
+        std.debug.print("ERR {s}\n", .{ctx.err.items});
+        return error.TestUnexpectedResult;
+    };
+    // A generated line of boink's own (no run) and the note on columns 3 to 11 of it.
+    const roc = try tmp.dir.readFileAlloc(io, ".boink/app/Post.roc", a, .limited(1 << 20));
+    const wl: u32 = @intCast(std.mem.count(u8, roc, "\n")); // the line that follows the module: its own
+    const grown = try std.fmt.allocPrint(a, "{s}boink_probe = (key_a, key_b)\n", .{roc});
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/Post.roc", .data = grown });
+    const old_map = try tmp.dir.readFileAlloc(io, ".boink/app/Post.roc.map", a, .limited(1 << 20));
+    const note = try srcmap.noteLine(a, .{ .l1 = wl + 1, .c1 = 17, .l2 = wl + 1, .c2 = 31, .title = "VIEW KEY", .hint = "a key entry needs is_eq; write `key=`" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/Post.roc.map", .data = try std.mem.concat(a, u8, &.{ old_map, note }) });
+    const rep = struct {
+        fn f(al: std.mem.Allocator, dir: []const u8, line: u32, col: u32) ![]u8 {
+            return std.fmt.allocPrint(al, "── ✗ type mismatch ──────────────────────── {s}/Post.roc:{d}:{d}\n\nbody {d}\n\n", .{ dir, line, col, col });
+        }
+    }.f;
+    // In the range (first and last column): the title of the note, roc's text, the hint at the end.
+    for ([_]u32{ 17, 30 }) |col| {
+        const text = try std.mem.concat(a, u8, &.{ try rep(a, st.dir, wl + 1, col), "── ✗ type mismatch ──────────────────────── ", st.dir, "/Post.roc:1:1\n\nother\n" });
+        const told = try translate(&ctx, &st, text);
+        try std.testing.expect(std.mem.startsWith(u8, told, "── ✗ VIEW KEY ─"));
+        try std.testing.expect(std.mem.indexOf(u8, told, try std.fmt.allocPrint(a, "body {d}\n\nHint: a key entry needs is_eq; write `key=`\n\n── ✗ type mismatch", .{col})) != null);
+        // One hint, and the report that follows keeps roc's title.
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, told, "Hint: "));
+    }
+    // Outside the range (one before, the end column, another line): roc's title, no hint.
+    for ([_][2]u32{ .{ wl + 1, 16 }, .{ wl + 1, 31 }, .{ wl, 17 } }) |pos| {
+        const told = try translate(&ctx, &st, try rep(a, st.dir, pos[0], pos[1]));
+        try std.testing.expect(std.mem.indexOf(u8, told, "VIEW KEY") == null);
+        try std.testing.expect(std.mem.indexOf(u8, told, "Hint:") == null);
+        try std.testing.expect(std.mem.indexOf(u8, told, "type mismatch") != null);
+    }
+    // The hint also comes at the end of the last report, with no report after it.
+    const last = try translate(&ctx, &st, try rep(a, st.dir, wl + 1, 20));
+    try std.testing.expect(std.mem.endsWith(u8, last, "Hint: a key entry needs is_eq; write `key=`\n"));
 }
 
 /// The plugin of the P13 tests: `.c` files are a `<p>` with the file's text and the text of
