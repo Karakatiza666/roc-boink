@@ -989,9 +989,8 @@ render_at = |node, model, env, mode, ns, pick| {
 	match node {
 		Text(t) => View.escape_text(t)
 		TextOf(_) => View.escape_text(text)
-		El(tag, _, _) if (mode.depth >= max_depth) => {
-			# A check build tells it, as the engine does; a release build has no `dbg`.
-			dbg "boink: refused the element nested deeper than 512 `${tag}` (docs/RECIPES.md, \"XSS\")"
+		El(_, _, _) if (mode.depth >= max_depth) => {
+			# Left out, as the engine does (the check host tells it at the mount: a `dbg` here would warn in every optimized server build).
 			""
 		}
 		El(tag, attrs, cs) => {
