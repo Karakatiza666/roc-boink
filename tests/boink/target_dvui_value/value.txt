@@ -1,0 +1,33 @@
+# T2 scripted run (zig build dvui-tpl): `{@render e}` in the view, a recursive tree from data.
+# The value reads depth, width and armed; a write of `clicks` builds no value. A handler in the
+# value is left out and told as a refused line (D15): no "unknown prop" check line.
+sim
+expect count .node 2
+expect count .leaf 5
+expect text #size "depth 2, width 2"
+expect law
+# A write of a name the value reads: a new value of another shape (one more level).
+click #deeper
+expect calls 1
+expect count .node 3
+expect count .leaf 7
+expect text #size "depth 3, width 2"
+expect law
+# A write of another field: the label only, the value is not built again.
+click #click
+expect calls 1
+expect text #click "clicks 1"
+expect count .node 3
+expect count .leaf 7
+expect law
+click #click
+expect calls 1
+expect count .leaf 7
+expect law
+# The handler of the value: the value builds again with a button in each leaf, and its
+# handler is left out with one refused line (D15); the buttons stay, with no handler.
+reports "refused the attribute name `onclick left out: {@render} has no state` (docs/RECIPES.md, \"XSS\")"
+click #arm
+expect count .hot 7
+expect count .node 3
+expect law

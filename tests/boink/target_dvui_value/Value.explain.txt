@@ -1,0 +1,7 @@
+Value.boink:12:27  hole  text  reads depth
+Value.boink:12:42  hole  text  reads width
+Value.boink:13:36  handler  click, no list  writes depth
+Value.boink:14:35  handler  click, no list  writes clicks
+Value.boink:14:64  hole  text  reads clicks
+Value.boink:15:33  handler  click, no list  writes armed
+Value.boink:17:4  view  {@render} value (R4), key (depth, width, armed)  reads depth width armed

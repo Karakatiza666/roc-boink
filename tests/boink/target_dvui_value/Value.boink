@@ -1,0 +1,20 @@
+<script lang="roc">
+import Tree
+
+# T2 (docs/RENDER_VALUE_DESIGN.md 14): `{@render e}` on the DVUI target, a recursive tree from
+# data. `depth` and `width` are read by the value; `clicks` is not; `armed` puts a handler
+# into the value, which `{@render}` leaves out.
+Model : { depth : U64, width : U64, clicks : U64, armed : Bool }
+</script>
+
+<window title="value">
+	<column gap="4">
+		<label id="size">depth {depth}, width {width}</label>
+		<button id="deeper" onclick={|_| depth = depth + 1}>deeper</button>
+		<button id="click" onclick={|_| clicks = clicks + 1}>clicks {clicks}</button>
+		<button id="arm" onclick={|_| armed = Bool.True}>arm</button>
+		<column id="tree">
+			{@render Tree.view(Tree.grow(depth, width), armed)}
+		</column>
+	</column>
+</window>

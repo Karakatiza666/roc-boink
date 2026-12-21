@@ -104,6 +104,8 @@
 //!                                  SIGTERM saves the state and ends the script as passed
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
 //!                                  any other check line fails the step as usual
+//!     reports "line\nline"         the engine report lines the next step must give (D8, D15 refused
+//!                                  lines), each once or more; any other line fails the step
 //!
 //! Animation (E8, `dvui.Tween`; `tween.zig`). The plays run on the simulation's clock headless
 //! (`sim`, then `advance`) and on DVUI's frame clock in the walk; one script runs in both:
@@ -308,6 +310,8 @@ pub const Run = struct {
     dir: []const u8 = ".",
     /// `checks`: the check lines the next step must report.
     want_checks: ?[]const u8 = null,
+    /// `reports`: the engine report lines (compile.zig `tell`: D8, D15) the next step must give.
+    want_reports: ?[]const u8 = null,
     /// `until`: an expectation is tried; a failure only sets `probe_failed`.
     probing: bool = false,
     probe_failed: bool = false,
@@ -450,7 +454,22 @@ pub const Run = struct {
         var rep: std.ArrayList(u8) = .empty;
         defer rep.deinit(gpa);
         E.takeReport(&rep);
-        if (rep.items.len > 0) r.fail("engine check: {s}", .{rep.items});
+        if (r.want_reports) |want| {
+            // A negative test: exactly these report lines, each one or more times (an element
+            // that repeats gives its line each time; the host prints a line once).
+            r.want_reports = null;
+            defer gpa.free(want);
+            var same = rep.items.len > 0;
+            var got = std.mem.splitScalar(u8, std.mem.trimEnd(u8, rep.items, "\n"), '\n');
+            while (got.next()) |l| if (!lineIn(want, l)) {
+                same = false;
+            };
+            var wl = std.mem.splitScalar(u8, want, '\n');
+            while (wl.next()) |l| if (l.len > 0 and !lineIn(rep.items, l)) {
+                same = false;
+            };
+            if (!same) r.fail("engine check: expected\n{s}\ngot\n{s}", .{ want, rep.items });
+        } else if (rep.items.len > 0) r.fail("engine check: {s}", .{rep.items});
         if (r.want_checks) |want| {
             // A negative test: exactly these check lines (each ends with a newline).
             r.want_checks = null;
@@ -463,6 +482,13 @@ pub const Run = struct {
             r.fail("tree check: {s}", .{r.tree.checks.items});
             r.tree.checks.clearRetainingCapacity();
         }
+    }
+
+    /// True when `line` is one of the lines of `text`.
+    fn lineIn(text: []const u8, line: []const u8) bool {
+        var it = std.mem.splitScalar(u8, text, '\n');
+        while (it.next()) |l| if (std.mem.eql(u8, l, line)) return true;
+        return false;
     }
 
     /// A failed inline `expect` since the last step fails this one (its message is on stderr).
@@ -499,6 +525,12 @@ pub const Run = struct {
             return r.fail("{s} is a window step: it needs the window build (`zig build dvui-test -Ddvui`), where --boink-test runs such a file in a real window", .{cmd});
         if (eq(u8, cmd, "args")) {
             if (r.line != 1 or w.len != 2) r.fail("args takes one string and goes first", .{});
+            return;
+        }
+        if (eq(u8, cmd, "reports")) {
+            if (w.len != 2) return r.fail("usage: reports \"line\\nline\"", .{});
+            if (r.want_reports) |old| gpa.free(old);
+            r.want_reports = gpa.dupe(u8, w[1]) catch roc.guard.fatal("out of memory");
             return;
         }
         if (eq(u8, cmd, "checks")) {
@@ -969,6 +1001,10 @@ pub fn run(path: []const u8) u8 {
         r.fail("checks armed but no step followed", .{});
         gpa.free(want);
     }
+    if (r.want_reports) |want| {
+        r.fail("reports armed but no step followed", .{});
+        gpa.free(want);
+    }
     if (!tasks.shutdown()) r.fail("tasks left at exit", .{});
     tasks.takeTrace(&out);
     // Phase 11 (R14): abandoned tasks leak what their dead frames held.
@@ -1015,7 +1051,7 @@ const Rt1 = struct {
     /// Before a script line: an action step starts a new window.
     fn step(word: []const u8) void {
         const eq = std.mem.eql;
-        if (eq(u8, word, "expect") or eq(u8, word, "mark") or eq(u8, word, "checks")) return;
+        if (eq(u8, word, "expect") or eq(u8, word, "mark") or eq(u8, word, "checks") or eq(u8, word, "reports")) return;
         base = E.Core.counts();
         gpa.free(snap);
         snap = E.Core.snapshot();
