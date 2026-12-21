@@ -1407,3 +1407,45 @@ test "no name makes markup: 18,720 elements" {
     }
     try tt.expectEqual(@as(usize, 18720), n);
 }
+
+const CG = Compiler(TOp, TS, u32, tstr, .{ .output = .html, .gates = true, .debug = true });
+const OutG = OutOf(CG);
+var told: u32 = 0;
+fn tellRefused(what: []const u8, name: []const u8, value: []const u8) void {
+    _ = .{ name, value };
+    if (std.mem.indexOf(u8, what, "deeper than 512") != null) told += 1;
+}
+
+/// A chain of `n` nested elements: n - 1 divs, then an `i` (a chain of one is the `i` alone).
+fn chain(n: usize) ![]TOp {
+    const ops = try tt.allocator.alloc(TOp, n);
+    for (ops, 0..) |*o, k| o.* = if (k + 1 == n) el("i", 0) else el("div", 1);
+    return ops;
+}
+
+test "D1: a template 513 levels deep leaves out the level 513 and tells refused; 512 levels pass" {
+    const was = compile.refused;
+    defer compile.refused = was;
+    compile.refused = tellRefused;
+    for ([_]usize{ 512, 513, 600 }) |depth| {
+        const ops = try chain(depth);
+        defer tt.allocator.free(ops);
+        var out = OutG{};
+        defer out.deinit();
+        told = 0;
+        const tm = out.list.items[try CG.compile(tt.allocator, ops, &TGATES, &out, OutG.add)];
+        const kept = @min(depth, 512);
+        // The html is the kept divs open and closed, and the `i` only when it is within the cap.
+        var want = std.ArrayList(u8).empty;
+        defer want.deinit(tt.allocator);
+        for (0..kept) |_| try want.appendSlice(tt.allocator, "<div>");
+        if (depth <= 512) {
+            want.shrinkRetainingCapacity(want.items.len - "<div>".len);
+            try want.appendSlice(tt.allocator, "<i></i>");
+        }
+        for (0..kept - 1) |_| try want.appendSlice(tt.allocator, "</div>");
+        if (depth > 512) try want.appendSlice(tt.allocator, "</div>");
+        try tt.expectEqualStrings(want.items, tm.html);
+        try tt.expectEqual(@as(u32, if (depth > 512) 1 else 0), told);
+    }
+}

@@ -112,6 +112,9 @@ pub const LAZY: u8 = 18;
 /// build, the HTML compiler when the host asks (`Options.misplaced`; the web has no such op).
 pub const MISPLACED: u8 = 15;
 
+/// The nesting cap of elements (D11): the depth cap of the Blink HTML parser. A deeper element is left out.
+pub const MAX_DEPTH: u32 = 512;
+
 /// Called for each MISPLACED op: the event and the function name.
 pub var misplaced: ?*const fn (event: []const u8, what: []const u8) void = null;
 
@@ -841,6 +844,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The frames of the write bases with an id around the current op (JF7), innermost
         /// first, each `1 id 0 scope 0 base`: the text the label context carries.
         uses: []const u8 = "",
+        /// The element nesting at the op at hand (D11).
+        depth: u32 = 0,
 
         const Self = @This();
 
@@ -1795,6 +1800,15 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     }
                 },
                 EL => {
+                    // D11: an element nested deeper than MAX_DEPTH is left out, with its attributes and children.
+                    if (c.depth >= MAX_DEPTH) {
+                        tell("the element nested deeper than 512", c.str(i, "a"));
+                        p.* = i;
+                        c.skip(p);
+                        return;
+                    }
+                    c.depth += 1;
+                    defer c.depth -= 1;
                     try c.element(b, w, i, p);
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
