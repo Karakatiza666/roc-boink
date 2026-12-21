@@ -1,6 +1,6 @@
 # js-framework-benchmark: the Boink entry and the results
 
-`boink-keyed/` (`perf/jfb/boink-keyed/`) is a keyed entry for [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (jfb). The entry is the template app `examples/jsbench_tpl`, as a release build at `--opt=speed` with the release `runtime.js`. The jfb harness is not in the repository: `scripts/jfb.sh` fetches it at the pinned commit `0f4e789` into `.tmp/jfb/`. Every run is local. The entry is not sent to the jfb repository.
+`boink-keyed/` (`perf/jfb/boink-keyed/`) is a keyed entry for [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (jfb). The entry is the template app `examples/jsbench`, as a release build at `--opt=speed` with the release `runtime.js`. The jfb harness is not in the repository: `scripts/jfb.sh` fetches it at the pinned commit `0f4e789` into `.tmp/jfb/`. Every run is local. The entry is not sent to the jfb repository.
 
 All paths in this file are from the root of the repository.
 
@@ -39,12 +39,12 @@ The run of 2026-12-06 at commit 1d1ae377:
 | Machine | AMD Ryzen AI 9 HX 370 w/ Radeon 890M (x64), 24 threads, 91 GiB, Ubuntu 26.04.1 LTS, Linux 7.0.0-44-generic, governor powersave |
 | Browser | Google Chrome for Testing 149.0.7827.55, headless, feature SpareRendererForSitePerProcess disabled |
 | Harness | krausest/js-framework-benchmark at 0f4e789, its Puppeteer runner, 15 runs for each time (25 for the row selection), the median |
-| Boink entry | examples/jsbench_tpl, release build, --opt=speed, roc nightly-2026-11-30-67e986d |
+| Boink entry | examples/jsbench, release build, --opt=speed, roc nightly-2026-11-30-67e986d |
 | Boink files | app.wasm 112,390 B (39,071 B with Brotli), runtime.js 77,681 B (19,711 B with Brotli) |
 | Load | one session; each run held all 6 job slots of the machine (scripts/job.sh --slots heavy=4,medium=2) |
 <!-- jfb-full-table:end -->
 
-The row "Update each 10th row of 1,000" is the statement `rows = rows.map_with_index(...)` in `examples/jsbench_tpl/Bench.boink`: the engine refreshes the label hole of the 100 changed rows (100 hole calls, no keys call, `tests/e2e/jsbench_test.roc`). A write of the whole list (`model = update_10th(model)`) calls 3 holes of each of the 1,000 rows and the keys hole: 3,002 hole calls and 1,000 keys calls.
+The row "Update each 10th row of 1,000" is the statement `rows = rows.map_with_index(...)` in `examples/jsbench/Bench.boink`: the engine refreshes the label hole of the 100 changed rows (100 hole calls, no keys call, `tests/e2e/jsbench_l3_test.roc`). A write of the whole list (`model = update_10th(model)`) calls 3 holes of each of the 1,000 rows and the keys hole: 3,002 hole calls and 1,000 keys calls.
 
 ## Entry and commands
 

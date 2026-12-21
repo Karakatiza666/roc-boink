@@ -59,7 +59,7 @@ How often the write-mode vocabulary appears in `examples/`: `on_input_at` 12, `o
   ## captured handlers. Keeping the comparison snapshot can require cloning.
   memo : [None, Some((child, child -> Bool))] ?? None,
   ```
-  Its apps write `memo: Some(|previous, next| previous == next)` (`examples/review-queue/main.roc:47`). Its docs (`docs/architecture.adoc:424-453`) call the comparator "an explicit behavioral contract": "a false positive violates the application contract". They also warn that "floating-point equality can equate positive and negative zero even when a renderer distinguishes them" (`:437-441`). On copies, `docs/platform-api.adoc:789-808` says: "retaining an old state can force the list to be copied", and recommends its persistent `Index`.
+  Its apps write `memo: Some(|previous, next| previous == next)` (`examples/review_l3-queue/main.roc:47`). Its docs (`docs/architecture.adoc:424-453`) call the comparator "an explicit behavioral contract": "a false positive violates the application contract". They also warn that "floating-point equality can equate positive and negative zero even when a renderer distinguishes them" (`:437-441`). On copies, `docs/platform-api.adoc:789-808` says: "retaining an old state can force the list to be copied", and recommends its persistent `Index`.
 - **Terrocotta** has no incremental state. It re-runs `view`, the layout and the bindings every frame (`docs/architecture.md`, "Runtime").
 
 ### 1.3 The copy question, measured
@@ -241,7 +241,7 @@ Terrocotta's IDE shows the need. `examples/ide/App.roc:3-5`: "Feature modules ke
 - `platform/Action.roc:48-51`: `delegate` is documented as "Propose a child state to the nearest translation's parent policy. The policy may accept, revise, or reject the whole proposed change."
 - `Elem.roc:82` declares `on_delegate : parent -> Action(parent) ?? Action.update`.
 - `keyed_col` passes the key: `on_delegate : parent, Key -> Action(parent)`.
-- `examples/review-queue/main.roc:71-82`: `accept_or_archive` accepts small values, clamps negative ones, vetoes with `Action.none()`, or starts a parent task.
+- `examples/review_l3-queue/main.roc:71-82`: `accept_or_archive` accepts small values, clamps negative ones, vetoes with `Action.none()`, or starts a parent task.
 - `examples/observatory/Observatory.roc:392-404` routes requests up through a request field: `ask = |state, request| Gui.Action.delegate({ ..state, request: Some(request) })`. The `forward` policy passes requests on to the root, and `fulfil` performs them there.
 
 A veto in roc-gui is possible because it keeps the old parent, which is the snapshot cost that its own docs warn about.
@@ -449,7 +449,7 @@ Todo := {}.{
 }
 ```
 
-**Ours today:** `examples/shared/Auth.roc` and `Cart.roc` are composables (`Auth :: [].{ State, In(q, r), init, log_in, badge, toggle }`), but the docs name no convention for a component with its own state.
+**Ours today:** `examples/shared_l3/Auth.roc` and `Cart.roc` are composables (`Auth :: [].{ State, In(q, r), init, log_in, badge, toggle }`), but the docs name no convention for a component with its own state.
 
 **Proposal** (convention and docs, no code). A component is a type module `Name :: [].{ Model, init, view : View(Name.Model), <actions> }`, used with `focus`/`each`. The parent never routes messages. Shared-state components keep the `In(q, r)` form. Type-checked in `stub/apps/Counter.roc`:
 
@@ -522,7 +522,7 @@ page_view = |id|
 ### 6.4 Shared-state ergonomics
 
 Our composables (`Auth.In(q, r) : { shared : { auth : Auth.State, ..q }, ..r }`) are idiomatic, row-polymorphic Roc, and neither rival has an equivalent. Both rivals "pass it down by hand" (report 1). Two irritations remain:
-- **`{ ..p, local: { ..p.local, note: v } }` in `Shared` parts** (`examples/shared/app.roc`). Proposal: plain helpers `Lens.map_local : Lens.Shared(a, b), (a -> a) -> Lens.Shared(a, b)` and `map_shared`. Making `Shared` nominal would give methods, but it would stop composables from matching on the structural `shared` field, so it is not worth it.
+- **`{ ..p, local: { ..p.local, note: v } }` in `Shared` parts** (`examples/shared_l3/app.roc`). Proposal: plain helpers `Lens.map_local : Lens.Shared(a, b), (a -> a) -> Lens.Shared(a, b)` and `map_shared`. Making `Shared` nominal would give methods, but it would stop composables from matching on the structural `shared` field, so it is not worth it.
 - **`each_shared` refreshes all items on any shared change through a `Str.inspect` fingerprint.** Measured at about 120 ns per todo-sized record, this is fine for small shared records. After section 1, it can use the gate's `==` on the shared part instead.
 
 **Recommendation: P3.**

@@ -94,7 +94,7 @@ The markdown tests of `test-roc` get the CommonMark spec (https://spec.commonmar
 | `-Drelease-url=<url>` | `https://github.com/Karakatiza666/roc-boink/releases/download/<version>` | Base URL that the release bundles will be downloaded from |
 | `-Drelease-out=<dir>` | `dist/<version>` | Output directory of `zig build release`. A release that is there is replaced |
 
-From a desktop session, start the browser suites and `scripts/ci.sh` with `env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS` before the command, so that no test reaches your display or your session bus. As a second guard, every launcher of headless Chromium in the repo also drops these three variables, and `XAUTHORITY` and `SSH_AUTH_SOCK`, from the browser's environment itself: the node scripts through `scripts/browser-env.mjs`, and the Roc tests that use roc-playwright (`tests/e2e/Browser.roc`, `examples/todomvc/tests/TodoPage.roc`, `tests/spec/web.roc`, `tests/release/apps_test.roc`) from the Playwright driver's. The ci step `browser-env` (`tests/browser-env/run.sh`) checks each launcher against a fake browser.
+From a desktop session, start the browser suites and `scripts/ci.sh` with `env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS` before the command, so that no test reaches your display or your session bus. As a second guard, every launcher of headless Chromium in the repo also drops these three variables, and `XAUTHORITY` and `SSH_AUTH_SOCK`, from the browser's environment itself: the node scripts through `scripts/browser-env.mjs`, and the Roc tests that use roc-playwright (`tests/e2e/Browser.roc`, `examples/todomvc_l3/tests/TodoPage.roc`, `tests/spec/web.roc`, `tests/release/apps_test.roc`) from the Playwright driver's. The ci step `browser-env` (`tests/browser-env/run.sh`) checks each launcher against a fake browser.
 
 Each build and test job runs capped; the tiers, the slots and the measured peak of each job are in [Capped jobs](#capped-jobs).
 
@@ -102,7 +102,7 @@ Each build and test job runs capped; the tiers, the slots and the measured peak 
 
 `platforms/web/` is the Roc platform for Boink apps on the web. The view is a value, `view : View(Model)`, built one time. Holes such as `text_of(|m| m.name)` read the model, and handlers such as `on_click(|m| ...)` are `Model -> Model`. After a handler, the Zig host calls only the holes of the scopes the write can reach and writes only the DOM nodes that changed, as in Solid and Svelte 5. There is no virtual DOM diff.
 
-`examples/counter/app.roc`, the smallest app:
+`examples/counter_l3/app.roc`, the smallest app:
 
 ```roc
 app [Model, main] {
@@ -138,7 +138,7 @@ view =
 
 Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI lowers `view` (its dev build draws from `ops` and reads `keep`); macOS draws from `ops` and reads `keep` and `dev` in a dev build. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](BUILD_FLAVORS.md).
 
-`examples/counter/app.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr` (`site`, the local `examples/ssr/lib`), `examples/plugin_tpl` and `examples/docs_md` (`plugin`, `md`), and the test pages that import `spec`.
+`examples/counter_l3/app.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr_l3` (`site`, the local `examples/ssr_l3/lib`), `examples/plugin` and `examples/docs_md_l3` (`plugin`, `md`), and the test pages that import `spec`.
 
 | Command | Result |
 |---|---|
@@ -185,7 +185,7 @@ For views, precompiled hole tracking gives the same update granularity as signal
 |---|---|
 | Dependencies are static (boink read sets or lens scopes). Roc has no macros, so nothing records reads at run time | real limit |
 | No free-standing cells: one model | by design |
-| `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived/app.roc](../examples/derived/app.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](BOINK_CONSOLIDATE.md)) |
+| `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived_l3/app.roc](../examples/derived_l3/app.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](BOINK_CONSOLIDATE.md)) |
 | No `effect` outside the view. An effect is a keyed task node in the view (`View.effect`, `Html.effect`). Dirty state belongs to mounted template blocks | by design. In a template, `<boink:effect>` and a handler give a task its writers with `ctx.at(...)`, one write set for each place (step X2, [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.8) |
 
 ### Why it works
@@ -241,7 +241,7 @@ Estimates for macOS (AppKit), from [docs/TEMPLATE_TARGETS.md](TEMPLATE_TARGETS.m
 
 ## js-framework-benchmark
 
-`perf/jfb/boink-keyed/` is a keyed entry for [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (jfb): the template app `examples/jsbench_tpl`, as a release build at `--opt=speed`. Every run is local, with the harness at the pinned commit `0f4e789`. A smaller number is better.
+`perf/jfb/boink-keyed/` is a keyed entry for [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (jfb): the template app `examples/jsbench`, as a release build at `--opt=speed`. Every run is local, with the harness at the pinned commit `0f4e789`. A smaller number is better.
 
 <!-- jfb-table:begin -->
 | Result | boink | vanillajs | elm | leptos | solid | react-hooks |
@@ -302,7 +302,7 @@ sh <roc cache>/<hash>/android/apk.sh apk out arm64-v8a=app-arm64.a x86_64=app-x6
 
 ## Release bundles and using them
 
-A user of a release takes two things: the URL of the platform bundle, which an app names in its header and Roc downloads, and the `boink` archive of their system. There is no SDK archive and no platform to copy into a project. The examples are in the repository (`examples/`, for Blitz `examples/blitz` and `examples/widgets`, for DVUI `examples/dvui`); guides: [docs/dvui/README.md](dvui/README.md), [docs/gpu/blitz-design.md](gpu/blitz-design.md).
+A user of a release takes two things: the URL of the platform bundle, which an app names in its header and Roc downloads, and the `boink` archive of their system. There is no SDK archive and no platform to copy into a project. The examples are in the repository (`examples/`, for Blitz `examples/blitz` and `examples/widgets_l3`, for DVUI `examples/dvui`); guides: [docs/dvui/README.md](dvui/README.md), [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
 `tools/zig/zig build release` builds the hosts and `boink`, then `scripts/release.sh` writes to `dist/<version>/`:
 
@@ -363,7 +363,7 @@ main = App.{ init!, view }
 roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
-`--specialize=yes` picks lambda-set specialization, the `--opt=speed` default. Give it to `roc check`, `roc test` and every `--opt=size` or `--opt=dev` build: there the pinned nightly's default, the Boxy lowering, crashes on some views (roc-lang/roc#13687, #13688) and keeps unused host code in the wasm (roc-lang/roc#13690). boink passes it to roc itself (`boink check`, `boink build`, `boink dev`). A build of an app with `{#await}` parts takes about 90 s at `--opt=size` (`parts_tpl`, `plain_await_tpl`); others take 1 to 4 s.
+`--specialize=yes` picks lambda-set specialization, the `--opt=speed` default. Give it to `roc check`, `roc test` and every `--opt=size` or `--opt=dev` build: there the pinned nightly's default, the Boxy lowering, crashes on some views (roc-lang/roc#13687, #13688) and keeps unused host code in the wasm (roc-lang/roc#13690). boink passes it to roc itself (`boink check`, `boink build`, `boink dev`). A build of an app with `{#await}` parts takes about 90 s at `--opt=size` (`parts`, `plain_await`); others take 1 to 4 s.
 
 That is the production build: the root of `roc-boink-web` is the release platform. While developing, the same app with the same header builds on the check and dev platforms that the bundle holds in `check/` and `dev/`: `boink check app.roc` type-checks against the check platform, `boink build --check ...` makes a check build (the render law and the debug check), and `boink dev app.roc` builds on the dev platform (a template app) or the check platform (any other app). boink gives roc `--replace-dep <the URL> <roc cache>/<hash>/check/main.roc` (or `dev/`), where the roc cache is `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages` and the hash is the bundle file's name after its last `-`; when the bundle is not there yet, boink runs `roc deps` first. Plain `roc check app.roc` checks against the release platform, without the render law.
 
@@ -405,7 +405,7 @@ Then open <http://localhost:8788/counter/> or any other example by name.
 
 ## Add an app
 
-1. Create `examples/<name>/app.roc` with optional modules next to it. Copy the header from `examples/counter/app.roc` (the same depth, so the same `../` paths).
+1. Create `examples/<name>/app.roc` with optional modules next to it. Copy the header from `examples/counter_l3/app.roc` (the same depth, so the same `../` paths).
 2. Optional: `examples/<name>/www/index.html` (a plain shell with one `id="app"` and no script: boink adds its tags; else boink writes its own), `examples/<name>/www/test-page.html` (a page with its own mount script, hydration hooks or `?n=`, for `serve.mjs`, which prefers it; `boink dev` does not use it), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
 
 `zig build` finds new apps without a change to `build.zig`.
@@ -433,7 +433,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | ci step `plugin-e2e` (`zig build plugin-e2e`: the boink build, then tests/plugin/run.sh, about 20 s with boink built) | 1.6 GiB | medium |
 | ci step `tutorial` (`scripts/tutorial-check.sh web`: `boink check`, `boink test` and `boink build` of the 21 basics and web lessons, and the README blocks and links; 98 s cold, with the boink and web host builds of a new worktree; 30 s warm) | 4.7 GiB cold (4993544192 B); 230 MiB warm | heavy |
 | ci step `tutorial-desktop` (`scripts/tutorial-check.sh desktop`: the 6 Blitz lessons checked and built, never run; 148 s cold, with the Blitz host's cargo build, `scripts/blitz.sh host`; 8 s warm) | 5.3 GiB cold (5674024960 B); 555 MiB warm | heavy |
-| `boink check` of an app with a `Build.roc` (examples/plugin_tpl): the plugin runner build, cold 2.8 s (an empty roc cache), 3.1 s (a new key, roc cache warm); a stored runner 0.18 s, 80 MiB | 155 MiB | medium |
+| `boink check` of an app with a `Build.roc` (examples/plugin): the plugin runner build, cold 2.8 s (an empty roc cache), 3.1 s (a new key, roc cache warm); a stored runner 0.18 s, 80 MiB | 155 MiB | medium |
 | `zig build boink-lsp-test` (all of `tests/lsp/run.sh`) | 236 MiB | medium |
 | `zig build boink-lsp-test-1` to `-3` (ci steps `boink-lsp-1` to `-3`, `--only boink-lsp` names the three: the broken-buffer sweep on every third template each, part 1 also the other checks of `tests/lsp/`; 35, 29 and 31 s at a load average of 7 to 9, where the one step took 472 to 547 s) | 160 MiB (part 1), 44 MiB (part 3) | medium |
 | `zig build spec-native` | 457 MiB | medium |

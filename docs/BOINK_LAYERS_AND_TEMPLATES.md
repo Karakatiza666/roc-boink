@@ -63,7 +63,7 @@ The layers are clean in idea. In the code, L2 and L3 are one module, and some L1
 | Event data formats of `runtime.js` are parsed in L3 | `key_event` `packages/html/Html.roc:623`, `file_info` `:634` | |
 | `Template.lower` (L1) walks the L2 node union | `packages/core/Template.roc:59` | Correct place: L1 consumes L2 |
 
-The view is built at compile time. A `dbg` at the start of the TodoMVC `view` prints during `roc check`, and the source lines of `examples/todomvc/app.roc` are 3,040 bytes of code in a debug build. So the tree of `Html.el` calls is static data, and a layer 4 gains nothing from "templates as strings". Only `switch` branches and `Template.lower` run at run time.
+The view is built at compile time. A `dbg` at the start of the TodoMVC `view` prints during `roc check`, and the source lines of `examples/todomvc_l3/app.roc` are 3,040 bytes of code in a debug build. So the tree of `Html.el` calls is static data, and a layer 4 gains nothing from "templates as strings". Only `switch` branches and `Template.lower` run at run time.
 
 ## 4. Target architecture
 
@@ -206,10 +206,10 @@ Two forms of generated code, measured by hand:
 
 | Form | File | speed, release | size, release | One more root hole | 15 TodoMVC browser tests |
 |---|---|---|---|---|---|
-| L3 today | `examples/todomvc/app.roc` | 156,934 | 132,011 | | pass |
+| L3 today | `examples/todomvc_l3/app.roc` | 156,934 | 132,011 | | pass |
 | Flat: one closure for each hole, with its body | `experiments/flat-todomvc/app.roc` | 136,453 | 112,030 | 786 B | pass |
 | Indexed: one `texts` match, one `acts` match, a hole is `\|m, env, d\| texts(7, m, env, d)` | `experiments/flat-todomvc/indexed.roc` | 126,753 | 106,140 | 262 B | pass |
-| Joy | `reference/joy/examples/todomvc/app.roc` | 86,814 | 81,360 | | |
+| Joy | `reference/joy/examples/todomvc_l3/app.roc` | 86,814 | 81,360 | | |
 
 Why the flat form costs 786 B for a one-line hole: each hole closure is one arm of the lambda set that the host-called box worker dispatches over. LLVM inlines each arm with its own drop of the model and of the call record. In the indexed form the worker has one arm, and the bodies share one function, as in Joy's `render`.
 
@@ -414,7 +414,7 @@ Each step ends with `zig build test`, `zig build e2e-web` and a size table for T
 | 2 | Split the package: `View` (IR, constructors, render), `Lift` (L2b), `Html` namespace (L3). Op code table shared by Roc and Zig | Sizes equal within 0.5 KB; apps change only `Html(Model)` to `View(Model)` |
 | 3 | `Scope(s, a)` and the `Gen` helpers; L3 `each_at` and `text_at` | Probe 5.3 rewritten with them, same size |
 | 4 | `boink` version 1: elements, text, attributes, `class` join, `{#if}`, `{#each}`, `{#key}`, `bind:`, handlers with mode inference, error mapping | TodoMVC as `.boink` passes its 15 browser tests; size within 1 KB of the indexed probe |
-| 5 | Snippets, components, `each ... selected=`, subscriptions, `Ctx` handlers | jsbench as `.boink`; `jsbench_test` hole counts equal |
+| 5 | Snippets, components, `each ... selected=`, subscriptions, `Ctx` handlers | jsbench as `.boink`; `jsbench_l3_test` hole counts equal |
 | 6 | Dirty masks: each hole gets the paths it reads, each handler the paths it writes; the host skips a hole with no common path (Svelte 3 `$$dirty`) | Needs a new op field (glue change); hole counts in TodoMVC fall for root writes |
 
 ## 9. Risks and open questions

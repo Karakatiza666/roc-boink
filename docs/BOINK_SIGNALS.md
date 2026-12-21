@@ -160,7 +160,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 
 Locations in `packages/html/Html.roc`: `el` `:61`, `text_of` `:73`, `on_list` `:146`, `on_at` `:156`, `on_input_at` `:160`, `on_click_at` `:164`, `on_shape` `:171`, `on_click_shape` `:175`, `on_select` `:180`, `on_click_select` `:183`, `focus` `:187`, `focus_keyed` `:191`, `each` `:195`, `each_sel` `:214`, `show` `:247`, `switch` `:252`, `focus_try` `:256`, `every` `:275`, `on_file` `:307`, `render` `:316`.
 
-Example, shortened from `examples/todomvc/app.roc`:
+Example, shortened from `examples/todomvc_l3/app.roc`:
 
 ```roc
 todo_item : Html(Todo)
@@ -251,7 +251,7 @@ A broken promise is one line in `app.promises`, only in check mode, only in the 
 | Capture | `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...` |
 | Nesting | `broken promise: html nesting: at div > div > p, the view has <div>, the HTML parser gives nothing. ...` |
 
-`examples/promises/app.roc` breaks each promise on purpose; its specs (`examples/promises/specs/`, the step `expect-promise`, BOINK_SPECS 6.16) want the exact line for each, and none after a correct update (`expect-law`). Capture buttons (`waiting`, `promises.roc:54`): `item`, `nested`, `string` and `task` hold a deep part (one line each); `copy` (a new string built from an item) and `constant` (a top-level constant) give no line; rows 0 and 1 share a string inside the model. `Browser.law!` (`tests/e2e/Browser.roc:29`) and `TodoPage.close!` fail on any line, so every browser test of a correct app checks that no promise is broken.
+`examples/promises_l3/app.roc` breaks each promise on purpose; its specs (`examples/promises_l3/specs/`, the step `expect-promise`, BOINK_SPECS 6.16) want the exact line for each, and none after a correct update (`expect-law`). Capture buttons (`waiting`, `promises.roc:54`): `item`, `nested`, `string` and `task` hold a deep part (one line each); `copy` (a new string built from an item) and `constant` (a top-level constant) give no line; rows 0 and 1 share a string inside the model. `Browser.law!` (`tests/e2e/Browser.roc:29`) and `TodoPage.close!` fail on any line, so every browser test of a correct app checks that no promise is broken.
 
 **Lens laws.** `focus`, `each` and their gates rely on them; nothing checks them at run time.
 
@@ -440,7 +440,7 @@ Tests:
 
 | Test | Checks |
 |---|---|
-| `tests/e2e/tasks_test.roc` on `examples/tasks/app.roc` | Two tasks wait at the same time (a 700 ms sleep, a 300 ms request), each after 300 or 200 levels of recursion with a frame read again after the waits ("301/301"); events while they wait; B ends first. 40 tasks at once (`many!`): all frames good, no stack bytes kept after. Row tasks: rows move and one goes while they wait; the writes go to the right rows, the task of the gone row is dropped. Stack overflow in a task while another waits: `RuntimeError: unreachable` (canary check), canary good, the app runs on, the other task ends with good frames. Each wait of the table above |
+| `tests/e2e/tasks_l3_test.roc` on `examples/tasks_l3/app.roc` | Two tasks wait at the same time (a 700 ms sleep, a 300 ms request), each after 300 or 200 levels of recursion with a frame read again after the waits ("301/301"); events while they wait; B ends first. 40 tasks at once (`many!`): all frames good, no stack bytes kept after. Row tasks: rows move and one goes while they wait; the writes go to the right rows, the task of the gone row is dropped. Stack overflow in a task while another waits: `RuntimeError: unreachable` (canary check), canary good, the app runs on, the other task ends with good frames. Each wait of the table above |
 | `tests/e2e/await_test.roc` | The chain task ends while the slow task still waits |
 | `tests/native/task_logic.roc` (`zig build e2e-native`) | A task in `TestHost` with `Await.scripted` (no browser): a root task, a task with no script, and an item task with each new wait through `TestHost.run_task_in!` |
 
@@ -621,7 +621,7 @@ The host holds the one reference to the model box. In check mode, after `start` 
 | Await start (TC2) | An await's replies (the task its start made, the task's children and their writes; `REPLY_AWAIT`, set in `dbgReply` while `startAwait` runs or a task of an await runs) hold the parts the task bound at its start (D3) by design. The deep walk and the top check pass over them. Their start is checked instead: the box the start gives back must have the refcount it had before the start. One more reference is a capture of the model box (the settle or the task holds the call record `c` with `c.model`), told at the start | `dbgStartBegin`, `dbgStartEnd` |
 | Derive tables (`{@render e}`, `View.computed`) | The table of a derive of the child form (op 16, `n` 0) holds its key and its view from data by design: the key of `{@render card(title, items)}` is `(title, items)`, and `Html.text(title)` holds `title` (docs/RENDER_VALUE_DESIGN.md D7). The switch entries compiled for the child keep a table too (an earlier one, for a later table of the same shape). Before the top check tells a part, it counts the references to it in the spans that these tables reach (the walk stops at the parts of the model) and tells only a refcount past the model's references and these. A walk past `DEEP_BUDGET` counts fewer, so the check tells (no line is lost) | `derivesHold`; engine `valueTables` |
 
-Line: `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...`. The line of the await start (TC2): `broken promise: model capture: a reply (task) of the "init" handler holds the model box (refcount 2, 1 before the start of its await), so the next write copies the model. The start of an await must not capture the model: its task binds the names it reads`. Depth 1 is a part the model box points to. The path gives the byte offset of each pointer: from the model box data, then from the data start of each part. Roc puts record fields in its layout order (alignment, then name). An offset in a list is the item index times the item size. In `examples/promises/app.roc`, `+80 > +48` is the `name` of `rows` item 2 (a `Row` is 24 bytes).
+Line: `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...`. The line of the await start (TC2): `broken promise: model capture: a reply (task) of the "init" handler holds the model box (refcount 2, 1 before the start of its await), so the next write copies the model. The start of an await must not capture the model: its task binds the names it reads`. Depth 1 is a part the model box points to. The path gives the byte offset of each pointer: from the model box data, then from the data start of each part. Roc puts record fields in its layout order (alignment, then name). An offset in a list is the item index times the item size. In `examples/promises_l3/app.roc`, `+80 > +48` is the `name` of `rows` item 2 (a `Row` is 24 bytes).
 
 | Choice | Reason |
 |---|---|
@@ -645,7 +645,7 @@ Limits: the deep walk finds only a reply or a task as the holder (8). A walk cos
 
 ### 7.1 Cost per update
 
-TodoMVC with 100 todos. Holes from the test backend (`tests/unit/TodoMvc.roc` expects) and from the browser (`examples/todomvc/`, `?n=100`, headless Chromium, `--opt=speed`, `stats.ms`: host and DOM work without the law check). Browser rows were measured after the selection and quiet-write stage (11), the add and clear completed rows after the shape stage (`zig-out/shape/todo_measure.mjs`, a local script, not in the tree).
+TodoMVC with 100 todos. Holes from the test backend (`tests/unit/TodoMvc.roc` expects) and from the browser (`examples/todomvc_l3/`, `?n=100`, headless Chromium, `--opt=speed`, `stats.ms`: host and DOM work without the law check). Browser rows were measured after the selection and quiet-write stage (11), the add and clear completed rows after the shape stage (`zig-out/shape/todo_measure.mjs`, a local script, not in the tree).
 
 | Event | Holes (test) | DOM writes (test) | Holes (browser) | DOM ops (browser) | Time (ms) |
 |---|---|---|---|---|---|
@@ -808,7 +808,7 @@ Found in steps 4 to 6 (history, 11) and in this work. One row for each factor. C
 
 ### 7.3 Benchmark
 
-js-framework-benchmark operations, `zig build bench` (`scripts/bench.sh`, `scripts/bench.mjs`): `reference/joy/tests/apps/jsbench_keyed.roc` (Joy) and `examples/jsbench/app.roc` (block host), same labels, seed, ids and DOM. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. "script" is the click: host and DOM writes. "total" adds forced style and layout. Time in ms.
+js-framework-benchmark operations, `zig build bench` (`scripts/bench.sh`, `scripts/bench.mjs`): `reference/joy/tests/apps/jsbench_keyed.roc` (Joy) and `examples/jsbench_l3/app.roc` (block host), same labels, seed, ids and DOM. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. "script" is the click: host and DOM writes. "total" adds forced style and layout. Time in ms.
 
 Run of 2026-10-12 on the working tree after the size work (7.2). "before" is the block script of the run on `c25d713`:
 
@@ -828,16 +828,16 @@ Run of 2026-10-12 on the working tree after the size work (7.2). "before" is the
 |---|---|
 | The size work (7.2) did not make the block host slower | Each "script" change is in the noise. "clear 1k rows" moved from 1.2 to 3.3 ms, and Joy moved from 1.4 to 3.4 ms in the same run, so the change is from the machine |
 | Compare "script" | "total" is mostly style and layout, and it is noisy (about 0.5 ms on "script", more on "total") |
-| "select row" is `on_click_select` in an `each_sel` | 7 hole calls, 2 DOM writes (`jsbench_test` checks the counts) |
+| "select row" is `on_click_select` in an `each_sel` | 7 hole calls, 2 DOM writes (`jsbench_l3_test` checks the counts) |
 | Block host "script" is equal within noise or less for each operation | Larger gains: "select row", "remove row", "swap rows" |
-| "swap rows" and "append 1k rows" are shape writes | 2 and 3,002 hole calls, not 3,002 and 6,002 (`jsbench_test` checks the counts). Swap: 0.7 to 0.3 ms. Append: the 1,000 new rows (clone and 3 holes each) are most of the cost, so the gain (0.4 ms) is near the noise |
+| "swap rows" and "append 1k rows" are shape writes | 2 and 3,002 hole calls, not 3,002 and 6,002 (`jsbench_l3_test` checks the counts). Swap: 0.7 to 0.3 ms. Append: the 1,000 new rows (clone and 3 holes each) are most of the cost, so the gain (0.4 ms) is near the noise |
 | In the shape writes run, "replace all" (6.2 to 7.8) and "create 10k" (48.3 to 50.7) changed with no change to their code path | Noise between runs. A second run of the same tree gave: replace all 6.5, create 10k 56.3, swap 0.1, append 5.7. The total columns show more noise ("select row" total 18.4 to 0.2) |
 
 ### 7.4 Copies
 
-Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12.7 s after (the whole test with its compile; no change in the noise). The walk runs in `stress` and `copies` (checked with a temporary host that told each walk). No app gets a capture line.
+Cost of the deep capture check (6.7): `stress_l3_test` 13.0 s before, 12.8 s and 12.7 s after (the whole test with its compile; no change in the noise). The walk runs in `stress` and `copies` (checked with a temporary host that told each walk). No app gets a capture line.
 
-`examples/copies/app.roc` has lists of 50,000 numbers (400 KB). `tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`packages/html/Html.roc:435`). An item handler with a `Ctx` (in an `each`, an `each_sel` and an `each_computed`) reads its item in the list, so that lists computed by the lens round-trip (4.7, F1, RL2), and such a handler copies the one list of the item it writes, 400 KB: the test wants exactly that one copy there, and a plain item handler there in place.
+`examples/copies_l3/app.roc` has lists of 50,000 numbers (400 KB). `tests/e2e/copies_test.roc` wants `stat_write` below 4 KB after a root handler, a `focus` handler, an item handler, an item reply, `on_click_at`, an `Html.Sel` item write and a select. What made copies before, and is gone: the old list kept for a fallback in the `each` zoom, `_ => a` in a handler fallback, a `Ctx` handler that read the part and then wrote it with `over`, a `take!` that gave a tuple (a destructured tuple keeps its fields shared), and field access in `sel_map` (`packages/html/Html.roc:435`). An item handler with a `Ctx` (in an `each`, an `each_sel` and an `each_computed`) reads its item in the list, so that lists computed by the lens round-trip (4.7, F1, RL2), and such a handler copies the one list of the item it writes, 400 KB: the test wants exactly that one copy there, and a plain item handler there in place.
 
 ## 8. Risks and open issues
 
@@ -915,12 +915,12 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 |---|---|---|---|
 | E1 | Read and write sets are static and conservative. A name passed to a function reads its whole path (`visible(filter, todo)` reads all of `todo`). `model` reads and writes everything. `xs.op(...)` reads all of `xs`. `[*]` makes all items of a list one path. Accepted (perf pass, 2026-11-22) | Holes refresh that did not have to. Never a wrong page | [source: `docs/TEMPLATES_DESIGN.md` 5.5]. Accepted: a summary of what each `<script>` function reads would need boink to parse Roc bodies, which P3 does not do on purpose; a wrong summary would be a stale page, a coarse one only costs calls |
 | E2 | Code with no write set keeps the scope rule (4.6): L3 views (plain Roc combinators), `Ctx` replies, task writes. Template subscriptions now have their handler's mode and write set (perf pass, 2026-11-22). Since W2 (2026-11-22, `docs/BOINK_WRITES.md` section 7), an L3 view part in `Html.scope(labels, ...)` and a handler with `.writes(labels)` have read and write sets on a host with sets, and a reply or task write of a handler in a scope has the scope's labels (web host): the L3 TodoMVC 218 -> 159 hole calls, stress 5,706 -> 3,440. Hosts without sets, and unlabelled parts, keep the scope rule | A root write with no mode calls every hole of the view: TodoMVC "toggle all" 412 holes [measured, 7.1]. Replies are never quiet or shape (8). Subscriptions were never either: `Template.lower` dropped the mode of a `Sub`'s `On` and the engine used mode 0 and all fields. Now op 8 carries the mode in `n` (boink adds the write set above it), so a template's `<boink:port>`, `every`, `window`, `url` and task-start handlers refresh like its other handlers: stress, the same 363 steps with port messages, hole calls 6,236 -> 6,202 (release) and 4,387 -> 4,071 (release-ops) with the same DOM [measured, `scripts/boink-ops-diff.sh`]. L3's helpers pass mode 0, so L3 is unchanged | Accepted for the rest: a reply is user Roc code `Model -> Model` (at the root) that boink does not parse (5.5), so it has no write set; in an item it already writes only the item (scope rule, `Ctx.zoom`). L3 cannot have a write set without a model type that tracks writes |
-| E3 | A root write that changes some items is O(n), unless it is a reporting map. Done for `xs = xs.map(f)` and `xs = xs.map_with_index(f)` (PF E3, boink 0.0.5); an opaque write (`model = f(model)`, `xs = g(xs)`) stays O(n) (accepted, perf pass 2026-11-22) | `todos = todos.map(...)` as a statement reports the changed items and one mask of the changed fields (`patch`, docs/BOINK_WRITES.md 3.4): the engine refreshes only those items, and in them only the holes that read a changed field, with no keys call unless a key field changed. jsbench "update every 10th row" at 1,000 rows (`examples/jsbench_tpl`, `tests/e2e/jsbench_test.roc`, check host with sets): 3,002 hole calls and 1,000 keys calls as a write of the whole list, 100 calls (the label hole of the 100 changed rows) and 0 keys calls as `rows = rows.map_with_index(...)` [measured, PF4]. In `examples/rows_tpl`, a map of `n` over 2 rows calls the 2 `bump` holes (no keys call, no await starts again), and a map of `q` starts the 2 awaits again, which read it. The same change as a plain write calls 3,002 holes at 1,000 rows and 30,002 holes (7.1 to 7.7 ms) at 10,000 rows [measured 2026-11-22: release builds of examples/jsbench/app.roc and examples/jsbench_tpl at --opt=speed, median of 7, headless Chromium] | Boink compares the old and the new item in the fields that the template reads (generated `boink_same_<list>`, no Roc body is parsed), so the cost is O(n) compares in Roc (the walk writes every item in place) and O(changed) in the engine and the DOM. A write that changes a key field, an item type with an opaque field, a lambda that reads the list, or a handler that writes the list in another way too, is a plain write with the full refresh. `boink explain` gives the reason and notes a full write of a list that a map could refresh. DVUI reconciles in full for a `patch` (its view lowering has no field table). A handler in an item still writes one item |
+| E3 | A root write that changes some items is O(n), unless it is a reporting map. Done for `xs = xs.map(f)` and `xs = xs.map_with_index(f)` (PF E3, boink 0.0.5); an opaque write (`model = f(model)`, `xs = g(xs)`) stays O(n) (accepted, perf pass 2026-11-22) | `todos = todos.map(...)` as a statement reports the changed items and one mask of the changed fields (`patch`, docs/BOINK_WRITES.md 3.4): the engine refreshes only those items, and in them only the holes that read a changed field, with no keys call unless a key field changed. jsbench "update every 10th row" at 1,000 rows (`examples/jsbench`, `tests/e2e/jsbench_l3_test.roc`, check host with sets): 3,002 hole calls and 1,000 keys calls as a write of the whole list, 100 calls (the label hole of the 100 changed rows) and 0 keys calls as `rows = rows.map_with_index(...)` [measured, PF4]. In `examples/rows`, a map of `n` over 2 rows calls the 2 `bump` holes (no keys call, no await starts again), and a map of `q` starts the 2 awaits again, which read it. The same change as a plain write calls 3,002 holes at 1,000 rows and 30,002 holes (7.1 to 7.7 ms) at 10,000 rows [measured 2026-11-22: release builds of examples/jsbench_l3/app.roc and examples/jsbench at --opt=speed, median of 7, headless Chromium] | Boink compares the old and the new item in the fields that the template reads (generated `boink_same_<list>`, no Roc body is parsed), so the cost is O(n) compares in Roc (the walk writes every item in place) and O(changed) in the engine and the DOM. A write that changes a key field, an item type with an opaque field, a lambda that reads the list, or a handler that writes the list in another way too, is a plain write with the full refresh. `boink explain` gives the reason and notes a full write of a list that a map could refresh. DVUI reconciles in full for a `patch` (its view lowering has no field table). A handler in an item still writes one item |
 | E4 | Derived values are computed from nothing again. Accepted (perf pass, 2026-11-22) | A cached field `left = todos.keep_if(...).len()` is O(n) after each toggle of one todo [inferred]. An `{#each}` over a derived index list computes the list and its keys again, O(n), after each write to its source | Accepted: the same as a Solid memo or Svelte `$derived`. Only incremental computation (a fold over the changes) avoids it, and that needs the changed items (E3) |
 | E5 | Each refresh of a list after a write to the list calls its keys hole: a `List(Str)` of all n keys, allocated by Roc and compared by the host, also for a shape write. Reduced for edit statements (W5, PF E5.1, boink 0.0.5); accepted for the other writes (perf pass, 2026-11-22) | Append one row to 1,000: 1,001 keys made and compared [source: 4.6, shape writes]. A quiet write skips it, and with read sets (templates) so does any write that misses the fields the keys read (`same_list` in `reconcile`). An edit statement reports its change, so the host keeps its keys: `append`, `remove`, `swap`, `update` and a `map` call no keys hole for the kept items (jsbench: update every 10th row 1,000 keys -> 0, swap 0, append 1,000 keys for the 1,000 new rows). `xs = xs.keep_if(p)` and `drop_if` report the removed indexes, and the engine frees k of n items in one pass, O(n + k) [PF1 test, 1,000 of 2,000] | Solid `<For>` is O(n) too, but compares references and allocates nothing. What is left is a write that is not a statement of the list (`model = f(model)`, a reply, a task write), and a sort. Typed integer keys (E5.2) and incremental derived sources (`{#each xs.keep_if(f)}`, E5.4) are not built: the keyed tables design (docs/BOINK_TABLES.md) |
 | E6 | Hole values are strings | Each call formats its value (`to_str` of a number) and the host compares bytes, also when the value did not change. Up to 23 bytes (11 on wasm32) a `RocStr` is inline, with no allocation [source] | Accepted: one value type keeps one box worker (4.2) |
-| E7 | Gone (C2): an `each_with` has no fingerprint; a write that reaches its outer fields or shared state refreshes all items | O(size) of the fields; a `List` field is the worst case (`docs/TEMPLATES_DESIGN.md` Q2). With read sets the fingerprint hole has the outer fields as its read set, so a write that misses them does not call it (`watchChanged`): examples/outer_tpl, 100 rows that read a list of 10,000 strings, a keystroke in an unrelated input calls 2 holes and takes under 0.1 ms; with the skip removed, 3 holes and 1.8 ms (median of 41, 0.8 ms min, release-ops, --opt=speed) [measured]. tests/e2e/outer_test.roc checks the count (boink-e2e, ops flavor) and fails without the skip | W6 (2026-11-24): every web host has sets; `each_shared` is gone, and an `each_with` under a pair scope (or with a set in its op) calls no fingerprint (W4). An unlabelled `each_with` watches all and keeps it: the template view flavor has no labels |
-| E8 | ~~**The `switch` template cache never shrinks, and a lookup is a linear scan**~~ Fixed (perf pass, 2026-11-21) | Was: `branchTemplate` scanned every entry and compiled one template for each new key, kept until exit; boink lowered `{#key e}` to `Switch(e, \|_\| ...)`, so a counter key compiled the same branch again for each value. Now: `Switch` has a kind (`Switch(1, e, \|_\| ...)`, `View.remount`, op 6 with `n` 1): the host compiles the branch one time and remounts it on a new key. Entries are found by hash (`hostlib/engine/engine.zig` `findEntry`); the engine counts live blocks per template, keeps at most 16 entries no block uses (a toggle between a few keys compiles each branch one time) and frees the oldest past that: its templates (their indexes and node handles are used again), the entries of the switches in them and the Roc op list (`dropLowered`, web host). `tests/e2e/keys_test.roc` (examples/keys/app.roc), before -> after: 3000 new keys on a remount and a switch: live templates 604 -> 6604 before, 20 -> 20 after; heap 0.60 -> 6.08 MB before, 70,992 -> 71,328 B after 9000 keys. A shift of 2000 rows, each with a switch on its own value: 15.2 M entries looked at (about 7600 per lookup), 40 to 48 ms before; about 1.8 per lookup, 8 to 10 ms after. Cost: about 3 KB of host code (L3 jsbench release 66,522 -> 69,636 B at `--opt=size`, L3 TodoMVC 98,005 -> 101,128 B, TodoMVC template 88,384 -> 91,496 B), of which 110 B are Roc code [measured] | The desktop adapter (`platforms/blitz/engine`) keeps every lowered op list until exit (`LOWERED`): it needs a `dropLowered` hook for its Roc memory to stay flat too; its templates are freed already |
+| E7 | Gone (C2): an `each_with` has no fingerprint; a write that reaches its outer fields or shared state refreshes all items | O(size) of the fields; a `List` field is the worst case (`docs/TEMPLATES_DESIGN.md` Q2). With read sets the fingerprint hole has the outer fields as its read set, so a write that misses them does not call it (`watchChanged`): examples/outer, 100 rows that read a list of 10,000 strings, a keystroke in an unrelated input calls 2 holes and takes under 0.1 ms; with the skip removed, 3 holes and 1.8 ms (median of 41, 0.8 ms min, release-ops, --opt=speed) [measured]. tests/e2e/outer_test.roc checks the count (boink-e2e, ops flavor) and fails without the skip | W6 (2026-11-24): every web host has sets; `each_shared` is gone, and an `each_with` under a pair scope (or with a set in its op) calls no fingerprint (W4). An unlabelled `each_with` watches all and keeps it: the template view flavor has no labels |
+| E8 | ~~**The `switch` template cache never shrinks, and a lookup is a linear scan**~~ Fixed (perf pass, 2026-11-21) | Was: `branchTemplate` scanned every entry and compiled one template for each new key, kept until exit; boink lowered `{#key e}` to `Switch(e, \|_\| ...)`, so a counter key compiled the same branch again for each value. Now: `Switch` has a kind (`Switch(1, e, \|_\| ...)`, `View.remount`, op 6 with `n` 1): the host compiles the branch one time and remounts it on a new key. Entries are found by hash (`hostlib/engine/engine.zig` `findEntry`); the engine counts live blocks per template, keeps at most 16 entries no block uses (a toggle between a few keys compiles each branch one time) and frees the oldest past that: its templates (their indexes and node handles are used again), the entries of the switches in them and the Roc op list (`dropLowered`, web host). `tests/e2e/keys_l3_test.roc` (examples/keys_l3/app.roc), before -> after: 3000 new keys on a remount and a switch: live templates 604 -> 6604 before, 20 -> 20 after; heap 0.60 -> 6.08 MB before, 70,992 -> 71,328 B after 9000 keys. A shift of 2000 rows, each with a switch on its own value: 15.2 M entries looked at (about 7600 per lookup), 40 to 48 ms before; about 1.8 per lookup, 8 to 10 ms after. Cost: about 3 KB of host code (L3 jsbench release 66,522 -> 69,636 B at `--opt=size`, L3 TodoMVC 98,005 -> 101,128 B, TodoMVC template 88,384 -> 91,496 B), of which 110 B are Roc code [measured] | The desktop adapter (`platforms/blitz/engine`) keeps every lowered op list until exit (`LOWERED`): it needs a `dropLowered` hook for its Roc memory to stay flat too; its templates are freed already |
 | E9 | Write modes are promises. Accepted (perf pass, 2026-11-22) | A wrong `quiet` or `shape` hint in hand-written L3 code leaves the page stale in a release build. Only the check host sees it, and only on the paths that tests run (4.7) | boink infers modes that are right by construction (`docs/TEMPLATES_DESIGN.md` 5.6), so templates do not have this risk. W6 (2026-11-24): the quiet hint is gone from `Html` (`.quiet()`, the `on_at` family); L3 states labels instead (`.writes(...)`, item labels `rows[].f`), whose promise the check host verifies (`read set`, `item label` lines). `on_shape` stays a hint |
 | E10 | Writes in place need unique references. Accepted (perf pass, 2026-11-22) | One more reference (a capture, a destructured record, a kept old model) makes an O(1) write a copy of the part, with no message in a release build | The capture check (6.7) and `copies_test` (7.4) see only what tests run. Accepted: this comes with Roc's memory model |
 | E11 | One thread runs all Roc code. Accepted (perf pass, 2026-11-22) | Holes, handlers and the compute of task writes run on the main thread. Tasks are fibers with an 8 ms budget (`docs/gpu/blitz-design.md` 5.2), so a long pure computation with no wait delays the frame [source] | Accepted: no parallel Roc. Move heavy work behind a hosted function on an IO thread |
@@ -959,7 +959,7 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 | `tests/e2e/` | Browser tests (one `*_test.roc` for each example, plus `calculator`), `Browser.roc`, `run.roc` |
 | `tests/native/` | TestHost programs that need no browser (`await_block`, `await_swap`, `task_logic`) with `.expected` goldens, run by `zig build e2e-native` |
 | `hostlib/` | Host code of the block host, and the engine the hosts share |
-| `examples/calculator_tpl/` | Calculator |
+| `examples/calculator/` | Calculator |
 | `experiments/` | `blocks-sim` (block template simulation), `platform-sketch` (first `Ctx` contract), `signals-sim` (revision 1 and the benchmarks of 4.8). Superseded by `package/` and `boink/` |
 | `scripts/` | `roc-build-app.sh`, `e2e-web.sh`, `bench.sh`, `bench.mjs`, `prerender.mjs`, `fetch-tools.sh` |
 
@@ -979,7 +979,7 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 
 Options: `-Dopt=speed|size|dev`, `-Dsmall-buffers`, `-Droc=<path>`, `-De2e-web-port`, `-Dboink-release`.
 
-Leak check: `tests/e2e/stress_test.roc` runs 400 random clicks with a fixed seed (render law and promises after each), then add and remove cycles with HTTP, debounce, digest, timer, task and port subscription in each item. Live blocks, running subscriptions and `heap_live` must be the same after each cycle.
+Leak check: `tests/e2e/stress_l3_test.roc` runs 400 random clicks with a fixed seed (render law and promises after each), then add and remove cycles with HTTP, debounce, digest, timer, task and port subscription in each item. Live blocks, running subscriptions and `heap_live` must be the same after each cycle.
 
 ## 11. History
 
@@ -995,12 +995,12 @@ Leak check: `tests/e2e/stress_test.roc` runs 400 random clicks with a fixed seed
 | Step 4b | `each_sel` and quiet `on_at` handlers ("select row" 3,001 to 7 hole calls) | `187ac78` |
 | Step 5 | Debug check of the promises, hydration, JSPI tasks (experimental) | `187ac78` |
 | Step 6 | Templates by DOM calls, implied `tbody`, nesting check, model capture check, `Await.sleep!`, tasks in `TestHost` | working tree |
-| Review | 7 bugs fixed with tests (`review_test`), leak check (`stress_test`) | working tree |
+| Review | 7 bugs fixed with tests (`review_l3_test`), leak check (`stress_l3_test`) | working tree |
 | Cleanup | `LIVE_BYTES` counted in the check host only; `roc fmt`; this document consolidated | working tree |
-| SVG parts | A template gets the namespace of the element it is cloned in (`childNs`, `fragOf`); property holes on SVG elements write only the attribute; the render law compares namespaces. `svg_test` (before: `Mismatch(Namespaces, "14 0 3")` in its first form, 14 SVG and 3 MathML elements in the HTML namespace) | working tree |
+| SVG parts | A template gets the namespace of the element it is cloned in (`childNs`, `fragOf`); property holes on SVG elements write only the attribute; the render law compares namespaces. `svg_l3_test` (before: `Mismatch(Namespaces, "14 0 3")` in its first form, 14 SVG and 3 MathML elements in the HTML namespace) | working tree |
 | Shape writes | Mode bit 4, `on_shape`, `on_click_shape`, `Write` in the host and `TestHost`, shape line of the debug check. TodoMVC add 412 to 16 hole calls, clear completed 480 to 12; jsbench append 6,002 to 3,002, swap 3,002 to 2 | working tree |
 | Deep capture check | The model capture check finds a part at any depth that a waiting reply or task holds, with the depth and path (6.7). Seamless slices decoded with the low-bit tag of this nightly. Free spans not sealed in the check host. `promises.roc`: `item`, `nested`, `string`, `task` (each a line), `copy`, `constant` (no line). Before: `promises_test`: `Mismatch(ItemCount, "4")` | working tree |
-| Concurrent tasks | Many tasks wait at the same time: a wait copies the stack of the task to the heap and back (5.3); `task_abort` after a trap. One `wait!` (`js_wait`) for all waits; new waits `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`. `TestHost.run_task_in!`. `tasks_test`; `await_test` changed (`ChainWhileSlow`). Before: `tasks_test`: `Mismatch(BothWait, "1 true")` (the one-at-a-time queue) | working tree |
+| Concurrent tasks | Many tasks wait at the same time: a wait copies the stack of the task to the heap and back (5.3); `task_abort` after a trap. One `wait!` (`js_wait`) for all waits; new waits `digest!`, `digest_file!`, `now!`, `current_url!`, `port_call!`. `TestHost.run_task_in!`. `tasks_l3_test`; `await_test` changed (`ChainWhileSlow`). Before: `tasks_l3_test`: `Mismatch(BothWait, "1 true")` (the one-at-a-time queue) | working tree |
 | Size | Wasm size work (7.2): iterative lowering, one `Hole` and one `On` variant, no `Out.Flag`, `Ctx` with `send!`, `say!`, `send_task!`, one reply record for all effects, HTTP headers split in the host. App API unchanged. TodoMVC speed release 181,945 to 156,934; sum of 22 apps -296,504. Benchmark in the noise (7.3) | working tree |
 
 ## Appendix A. Break checks
@@ -1026,27 +1026,27 @@ Each row: a deliberate break, run, then reverted. The test named fails. A failed
 | Types | An item reply that writes the root model; a `focus` reply with a wrong field type; a reply of the wrong payload type | Type mismatch (`CtxTyping.roc`) |
 | Types | `import pf.Host` in an app | "package module is private" |
 | Package | `is_row` without nested slots | filtered table expect (`packages/html/Html.roc`) |
-| Package | `Html.el` without the implied `tbody` | `tables_test`: `Mismatch(OneBody, "0 4")`; `hydrate_test`: `Mismatch(Hydrated, "false")` |
+| Package | `Html.el` without the implied `tbody` | `tables_test`: `Mismatch(OneBody, "0 4")`; `hydrate_l3_test`: `Mismatch(Hydrated, "false")` |
 | Lowering | Adjacent static texts are separate nodes | `roc test` adjacent-text expect; 1 `compile.zig` test |
 | Lowering | Mode ignored (always code 20) | 2 expects in `platforms/web/main.roc` |
 | Compiler | Style holes not last | 1 `compile.zig` test |
 | Compiler | Quiet when any handler of the event is quiet | 2 `compile.zig` tests |
 | Compiler | `EACH_SEL` not skipped under a void element | `compile.zig` selection test |
 | hostlib | `markStay` marks nothing | 4 `lis` tests, `keyed.zig` tests |
-| Host refresh | A refreshed cell keeps its old value | `blocks_test`: `Mismatch(ItemWrite)`; TodoMVC `edit_test` |
-| Host refresh | Refresh every item (`hot = null`) | `blocks_test`: `Mismatch(ItemWriteCalls)` |
-| Host refresh | No `focus_keyed` sibling skip | `blocks_test`: `Mismatch(KeyedSkip)` |
-| Host refresh | No MOVE for items off the LIS | `blocks_test`: `Mismatch(Reverse)` |
-| Host refresh | No list-scope origin for `on_list` | `jsbench_test`: `Mismatch(SelectMoves, "2,4")` |
-| Host refresh | No selection fan-out | `jsbench_test`: `Mismatch(SelectMoves, "2")` |
-| Host refresh | Quiet ignored (`refreshAll(false)`) | `blocks_test`: `Mismatch(QuietCalls)`; `jsbench_test`: `Mismatch(SelectCalls, "3002")` |
-| Host refresh | A quiet refresh skips the hot item | `blocks_test`: `Mismatch(QuietItem)` |
-| Host refresh | `inFan` reads one global old key | `review_test`: `Mismatch(NestedSelect)` |
-| Host blocks | Slots that wrap go back on the free list | `review_test`: `Mismatch(LateReplyDropped)` (trap) |
-| Host blocks | No live and generation check for a reply | `blocks_test`: `Mismatch(ReplyDropped, "0")` |
-| Host blocks | The `Ctx` gets the handle of a `show` part | `review_test`: `Mismatch(ReplyAfterHide, "0 2")` |
-| Host leaks | `freeBlock` does not free the cell texts | `stress_test`: `Leak(...)` |
-| Host leaks | A dropped reply is not freed | `stress_test`: `Leak(...)` |
+| Host refresh | A refreshed cell keeps its old value | `blocks_l3_test`: `Mismatch(ItemWrite)`; TodoMVC `edit_test` |
+| Host refresh | Refresh every item (`hot = null`) | `blocks_l3_test`: `Mismatch(ItemWriteCalls)` |
+| Host refresh | No `focus_keyed` sibling skip | `blocks_l3_test`: `Mismatch(KeyedSkip)` |
+| Host refresh | No MOVE for items off the LIS | `blocks_l3_test`: `Mismatch(Reverse)` |
+| Host refresh | No list-scope origin for `on_list` | `jsbench_l3_test`: `Mismatch(SelectMoves, "2,4")` |
+| Host refresh | No selection fan-out | `jsbench_l3_test`: `Mismatch(SelectMoves, "2")` |
+| Host refresh | Quiet ignored (`refreshAll(false)`) | `blocks_l3_test`: `Mismatch(QuietCalls)`; `jsbench_l3_test`: `Mismatch(SelectCalls, "3002")` |
+| Host refresh | A quiet refresh skips the hot item | `blocks_l3_test`: `Mismatch(QuietItem)` |
+| Host refresh | `inFan` reads one global old key | `review_l3_test`: `Mismatch(NestedSelect)` |
+| Host blocks | Slots that wrap go back on the free list | `review_l3_test`: `Mismatch(LateReplyDropped)` (trap) |
+| Host blocks | No live and generation check for a reply | `blocks_l3_test`: `Mismatch(ReplyDropped, "0")` |
+| Host blocks | The `Ctx` gets the handle of a `show` part | `review_l3_test`: `Mismatch(ReplyAfterHide, "0 2")` |
+| Host leaks | `freeBlock` does not free the cell texts | `stress_l3_test`: `Leak(...)` |
+| Host leaks | A dropped reply is not freed | `stress_l3_test`: `Leak(...)` |
 | Subscriptions | No `UNSUB` in `freeBlock` | `subs_test`, `time_test`, `keyboard_test`, `ports_test`: `SubStillRunning` |
 | Subscriptions | A sub runs with the root env | `subs_test`: `ItemsDoNotTick` |
 | Effects | A new `debounce!` keeps the old timer; `cancel!` does nothing | `debounce_test` |
@@ -1065,15 +1065,15 @@ Each row: a deliberate break, run, then reverted. The test named fails. A failed
 | TestHost | Shape when any handler is shape | mixed shape expect (and the 2 mixed quiet expects) |
 | Lowering | Mode bit 4 dropped (`20 + m.bitwise_and(3)`) | shape code expect in `Template.roc` |
 | Compiler | Shape when any handler of the event is shape | `compile.zig` shape mode test |
-| Host refresh | Shape ignored (`refreshAll(.full)`) | `jsbench_test`: `Mismatch(SwapCalls, "3002")`; TodoMVC `add_test`: `AddShouldSkipKeptTodos("20")` |
-| Host refresh | A shape refresh skips the hot item | `blocks_test`: `Mismatch(ShapeItem, "i1:10 i2:100 i3:1 t1 u1")` |
+| Host refresh | Shape ignored (`refreshAll(.full)`) | `jsbench_l3_test`: `Mismatch(SwapCalls, "3002")`; TodoMVC `add_test`: `AddShouldSkipKeptTodos("20")` |
+| Host refresh | A shape refresh skips the hot item | `blocks_l3_test`: `Mismatch(ShapeItem, "i1:10 i2:100 i3:1 t1 u1")` |
 | Debug check | No duplicate key check | `promises_test`: `Mismatch(DupCount, "0")` |
 | Debug check | No `verify` after a quiet refresh | `promises_test`: `Mismatch(QuietCount, "1")` |
 | Debug check | A keyed skip does not set `DBG_SKIP` | `promises_test`: `Mismatch(KeyedCount, "2")` |
 | Debug check | A shape skip does not set `DBG_SKIP` | `promises_test`: `Mismatch(ShapeCount, "2")` |
 | Debug check | A kept item gets no shape reason | `promises_test`: `Mismatch(Shape, "broken promise: host: a refreshed scope is stale: a hole changed from \"k1\" to \"k1 changed\"")` |
-| Debug check | `verify` reports equal values | `blocks_test`, TodoMVC `add_test`: render law with a promise line |
-| Debug check | `verifySlot` verifies a hidden part | `review_test`: `Mismatch(HiddenPart)` (trap) |
+| Debug check | `verify` reports equal values | `blocks_l3_test`, TodoMVC `add_test`: render law with a promise line |
+| Debug check | `verifySlot` verifies a hidden part | `review_l3_test`: `Mismatch(HiddenPart)` (trap) |
 | Capture check | `dbgCapture` returns at once | `promises_test`: `Mismatch(ItemCount, "4")` (before the deep check: `Mismatch(CaptureCount, "3")`) |
 | Capture check | Top check: no count of references inside the model (`countInside` not called) | `promises_test`: `Mismatch(ShareClean, "5")` |
 | Capture check | Top check: no search for the holder (`holds` not called) | `promises_test`: `Mismatch(CaptureOnce, "10")` (a told reply is told again as "something outside the model") |
@@ -1084,30 +1084,30 @@ Each row: a deliberate break, run, then reverted. The test named fails. A failed
 | Capture check | Deep check: told replies stay in the holder walk | `promises_test`: `Mismatch(String, "... at depth 2 (path +20 > +0; ...")` (the `nested` line again) |
 | Runtime | Templates by `<template>.innerHTML` | `tables_test`: TypeError at the "nest" step |
 | Runtime | Render law with the HTML parser | `tables_test`: `Mismatch(NestedLaw, "1 6")` |
-| Runtime | No `painting` check in `onEvent` | `review_test`: `Mismatch(SortedMove)` |
-| Runtime | No focus given back after a MOVE | `review_test`: `Mismatch(FocusKept, "")` |
-| Runtime | Ancestors run for an event that does not bubble | `review_test`: `Mismatch(BlurOnlyOnTarget, "1")` |
-| Hydration | Clone after a match | `hydrate_test`: `Mismatch(SameNodes, "false")` |
-| Hydration | No split of the hole text or of the static text | `hydrate_test`: `Mismatch(Hydrated, "false")` |
-| Hydration | No new anchor after a slot | `hydrate_test`: `Mismatch(ShowBeforeItems, "")` |
+| Runtime | No `painting` check in `onEvent` | `review_l3_test`: `Mismatch(SortedMove)` |
+| Runtime | No focus given back after a MOVE | `review_l3_test`: `Mismatch(FocusKept, "")` |
+| Runtime | Ancestors run for an event that does not bubble | `review_l3_test`: `Mismatch(BlurOnlyOnTarget, "1")` |
+| Hydration | Clone after a match | `hydrate_l3_test`: `Mismatch(SameNodes, "false")` |
+| Hydration | No split of the hole text or of the static text | `hydrate_l3_test`: `Mismatch(Hydrated, "false")` |
+| Hydration | No new anchor after a slot | `hydrate_l3_test`: `Mismatch(ShowBeforeItems, "")` |
 | Tasks | `run_task` without `WebAssembly.promising` | `await_test`: `Mismatch(Waiting, "0")` |
 | Tasks | `finish_task` with the root env | `await_test`: `Mismatch(ItemWrite, "i1 i0")` |
 | Tasks | `on_click_await` keeps the model of the click | `await_test`: `Mismatch(Done, "loading")` |
 | Tasks | Sleep (kind 2) resolves at once | `await_test`: `Mismatch(Sleeping, ...)` |
-| Runtime SVG | All namespace changes out (`runtime.js` of `f9fa5f3`) | `svg_test`: `Mismatch(MountLaw, "1")`; the first form of the test (no `MountLaw` step): `Mismatch(Namespaces, "14 0 3")` |
-| Runtime SVG | CLONE builds in the HTML namespace (`fragOf(t, HTML_NS)`) | `svg_test`: `Mismatch(MountLaw, "1")` |
-| Runtime SVG | No `HTML_IN` (children of `foreignObject` and `mtext` are SVG and MathML) | `svg_test`: TIMEOUT (the mount throws: `Cannot read properties of undefined (reading 'childNodes')`, an SVG `input` takes the nodes after it) |
-| Runtime SVG | PROP writes the property of an SVG element | `svg_test`: `Mismatch(Rect, "rect svg 0")` (TypeError, no `width`) |
-| Hydration | Adoption with the HTML fragment (`fragOf(t, HTML_NS)`) | `svg_test`: `Mismatch(Hydrated, "false no <lineargradient> at template path 0")` |
-| Tasks | The one-at-a-time queue in `runTask` | `tasks_test`: `Mismatch(BothWait, "1 true")` |
-| Tasks | `waitEnd` does not copy the stack back | `tasks_test`: `EvaluateError("Target crashed ")` |
-| Tasks | No stack switch: no `setSP(top)` in `waitBegin`, no check, set and copy in `waitEnd` | `tasks_test`: `EvaluateError("Target crashed ")` |
-| Tasks | `task_abort` does not set the stack pointer back | `tasks_test`: `Mismatch(AliveAfterOverflow, "count 4")` |
-| Tasks | `task_abort` does not write the canary again | `tasks_test`: `Mismatch(Canary, "0")` |
-| Waits | `digest!` always uses SHA-1 | `tasks_test`: `Mismatch(Digest, "digest: a9993e36...")` |
-| Waits | Kind 4 reads the wrong file (`files.get(num + 1)`) | `tasks_test`: `Mismatch(DigestFile, "file: failed")` |
-| Waits | Kinds 5 and 6 swapped in `now!` and `current_url!` | `tasks_test`: `Mismatch(Now, "false")` |
-| Waits | A missing port handler gives status 200 | `tasks_test`: `Mismatch(PortCall, "port: 42 ")` |
+| Runtime SVG | All namespace changes out (`runtime.js` of `f9fa5f3`) | `svg_l3_test`: `Mismatch(MountLaw, "1")`; the first form of the test (no `MountLaw` step): `Mismatch(Namespaces, "14 0 3")` |
+| Runtime SVG | CLONE builds in the HTML namespace (`fragOf(t, HTML_NS)`) | `svg_l3_test`: `Mismatch(MountLaw, "1")` |
+| Runtime SVG | No `HTML_IN` (children of `foreignObject` and `mtext` are SVG and MathML) | `svg_l3_test`: TIMEOUT (the mount throws: `Cannot read properties of undefined (reading 'childNodes')`, an SVG `input` takes the nodes after it) |
+| Runtime SVG | PROP writes the property of an SVG element | `svg_l3_test`: `Mismatch(Rect, "rect svg 0")` (TypeError, no `width`) |
+| Hydration | Adoption with the HTML fragment (`fragOf(t, HTML_NS)`) | `svg_l3_test`: `Mismatch(Hydrated, "false no <lineargradient> at template path 0")` |
+| Tasks | The one-at-a-time queue in `runTask` | `tasks_l3_test`: `Mismatch(BothWait, "1 true")` |
+| Tasks | `waitEnd` does not copy the stack back | `tasks_l3_test`: `EvaluateError("Target crashed ")` |
+| Tasks | No stack switch: no `setSP(top)` in `waitBegin`, no check, set and copy in `waitEnd` | `tasks_l3_test`: `EvaluateError("Target crashed ")` |
+| Tasks | `task_abort` does not set the stack pointer back | `tasks_l3_test`: `Mismatch(AliveAfterOverflow, "count 4")` |
+| Tasks | `task_abort` does not write the canary again | `tasks_l3_test`: `Mismatch(Canary, "0")` |
+| Waits | `digest!` always uses SHA-1 | `tasks_l3_test`: `Mismatch(Digest, "digest: a9993e36...")` |
+| Waits | Kind 4 reads the wrong file (`files.get(num + 1)`) | `tasks_l3_test`: `Mismatch(DigestFile, "file: failed")` |
+| Waits | Kinds 5 and 6 swapped in `now!` and `current_url!` | `tasks_l3_test`: `Mismatch(Now, "false")` |
+| Waits | A missing port handler gives status 200 | `tasks_l3_test`: `Mismatch(PortCall, "port: 42 ")` |
 | TestHost | `run_task_in!` drops the write | `task_logic_test`: `Mismatch(Waits, "<ul><li>a: </li><li>b: </li></ul>")` |
 | TestHost | `scripted` uses key "URL" for kind 5 | `task_logic_test`: `Mismatch(Waits, "... 0 /here 42 none ...")` |
 | Host | `headerList` keeps the tab in the header value (`value` starts at the tab, not after it) | `http_test` (timeout: the header check fails); the correct build passes |

@@ -443,7 +443,7 @@ The long-press menu pops several screens in one call and stops at a guarded scre
 | NV4 | The stack form of the route scan; `stack`, `screen`, `bar`; recording `stack` | `zig/boink/src/{routes,schema}.zig`, `packages/mobile/*`, `tests/mobile/*`, goldens | `boink-test`, `mobile-check`, `mobile-mutants`, `mobile-parity` | NV3 | Opus | L |
 | NV5 | Host rules without a container: live screens, O5 to O7, restore; the shared case file | `host/core/.../{Nav,Host,Anim}.kt`, `tests/mobile/nav/stack.cases` | `android-batch-replay` | NV4 | Sonnet | M |
 | NV6 | `Navigation.kt`: `NavDisplay`, bar, guard, focus, pane title; APK limits | `host/app/.../{Navigation,Views,MainActivity,Probe}.kt`, `build.gradle.kts`, `THIRD_PARTY_LICENSES.md` | `android-apk`, `android-batch-replay` | NV5 | Opus | M |
-| NV7 | Example `routes_tpl` for Android, emulator items, depth 20 (D4), user docs | `examples/android/routes_tpl/`, `tests/android/*`, `docs/GUIDE.md`, `CHANGELOG.md` | `android-linux-test`, `android-device` on the emulator | NV6 | Sonnet | M |
+| NV7 | Example `routes` for Android, emulator items, depth 20 (D4), user docs | `examples/android/routes/`, `tests/android/*`, `docs/GUIDE.md`, `CHANGELOG.md` | `android-linux-test`, `android-device` on the emulator | NV6 | Sonnet | M |
 | NV8 | Sheets and covers on Android | as NV4 to NV7 | as they | NV7 | Opus | M |
 | NV9 | File variants `Page.<name>.boink` | `routes.zig`, `lsp_analyze.zig`, goldens | `boink-test`, `boink-lsp-test` | NV4 | Sonnet | S |
 | NV10 | `Router.reset!`, URL schemes on Android, the parent pages of a link | `Router.roc`, `nav.zig`, `router.js`, `nav.rs`, `routes.zig`, `apk.sh` | the router specs of each host, sizes | NV7 | Sonnet | M |
@@ -464,7 +464,7 @@ The long-press menu pops several screens in one call and stops at a guarded scre
 
 | Point | Design said | Built | Why |
 |---|---|---|---|
-| Start flags `/` | The host starts with flags that begin with `/` | The host starts with no flags. In the mobile mode the command `start` of `Router.start!` gives an empty first entry the URL `/` | Flags `/` would change `init!` for each app, also an app with no routes. The author's `init!` maps empty flags to `/` (`examples/android/routes_tpl/app.roc`) |
+| Start flags `/` | The host starts with flags that begin with `/` | The host starts with no flags. In the mobile mode the command `start` of `Router.start!` gives an empty first entry the URL `/` | Flags `/` would change `init!` for each app, also an app with no routes. The author's `init!` maps empty flags to `/` (`examples/android/routes/app.roc`) |
 | JNI `nav_state`, `nav_url` | In the list | Not made | The host keeps the URLs from the asks 1 to 3: their text is the URL of the entry after the move (JNI: the index, a newline, the URL) |
 | Guard held on a Back | A dropped screen has a guard (6.3) | The levels of the web and Blitz (`nav.rs`): a guard of the level of the changed part or a finer one holds a push, a replace and a pop. One page is mounted, so a push is held too, as on the web | NV4 turns on the rows of 6.3 with the stack |
 | `BackHandler` | `BackHandler(enabled = held)` in the container | An `OnBackPressedCallback` of the Activity, on while `nav_back` is not 0. The Host calls `onBack` in the turn that changes the state | Without a container the preview must be off when the router takes the Back. A Compose `BackHandler` follows the state one frame late: a second quick Back was then taken and dropped (found on the emulator). The callback gives the Back to the system when its state is old |

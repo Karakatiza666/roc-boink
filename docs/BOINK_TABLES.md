@@ -21,8 +21,8 @@ Labels: [source] read at path:line; [measured] run here (section 2.1); [inferred
 
 | Fact | Where |
 |---|---|
-| `examples/tables/app.roc` is about HTML table parsing (implied `tbody`), not a data table. No table type exists | [source] `examples/tables/app.roc:13-17` |
-| `examples/biglist`: 100,000 rows in `Html.each_window` over a stored list; no sort, no filter | [source] `examples/biglist/BigList.roc:5-24`, `app.roc:10-17` |
+| `examples/tables_l3/app.roc` is about HTML table parsing (implied `tbody`), not a data table. No table type exists | [source] `examples/tables_l3/app.roc:13-17` |
+| `examples/biglist_l3`: 100,000 rows in `Html.each_window` over a stored list; no sort, no filter | [source] `examples/biglist_l3/BigList.roc:5-24`, `app.roc:10-17` |
 | `each_window` reads `lens.read(s)` in its plan, its keys, and in the `get` of every item hole (`row_at` calls `plan(s)`). Over a computed lens (filter and sort) each of these reads computes the whole list again | [source] `packages/core/Lift.roc:278-290`, `:349` |
 | `each_computed` and `each_window` have no stored mark: every write that overlaps their label is a keys call and a reconcile | [source] writes doc `:159`, `:503`; `packages/core/Lift.roc:122-123` |
 | Edit reports (`Ctx.edit!`, kind 10) apply only to a stored each whose `=` label the handler names; replies and task writes cannot report | [source] `packages/core/Ctx.roc:164-169`; `hostlib/engine/engine.zig:1418-1420`, `:1435`; writes doc 3.4 |
@@ -144,7 +144,7 @@ Table.count(orders_lens, |m| m.min, cheap, |n| text("${n.to_str()} orders"))    
 | How boink knows `orders` is a table | The Model field's type text from its own script scan (L0, consolidate doc 13), the source that L1 uses |
 | `boink explain` | Lists the view, its query read set and its derive place |
 
-The user's signatures hold `Table(k, v)`, a data type of a package, as `Html.ListWindow` is in `BigList.Model` today [source: `examples/biglist/BigList.roc:14`]. No handle, no lens type, no cell.
+The user's signatures hold `Table(k, v)`, a data type of a package, as `Html.ListWindow` is in `BigList.Model` today [source: `examples/biglist_l3/BigList.roc:14`]. No handle, no lens type, no cell.
 
 ### 3.6 Package boundary and size
 

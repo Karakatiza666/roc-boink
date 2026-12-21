@@ -3,6 +3,7 @@
 ### Changed
 
 - `boink new` writes `roc: "<Roc version>"` as the last entry of the header of `app.roc`, on every platform. The version is the one that the release was built with (`.roc-version`, put into boink at build time), so it also works with `--urls`. A `roc` of another version prints a `roc version mismatch` warning.
+- The examples have new names. An example written with `.boink` templates loses the suffix `_tpl` (`examples/todomvc_tpl` is now `examples/todomvc`, `examples/macos/counter_tpl` is now `examples/macos/counter`). An example whose view is written in Roc (layer 3) gets the suffix `_l3` (`examples/todomvc` is now `examples/todomvc_l3`). The web dev server serves each app under its new name, for example `/todomvc_l3/`.
 
 ### Tests and tools
 

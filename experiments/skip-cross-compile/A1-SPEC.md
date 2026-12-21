@@ -254,7 +254,7 @@ Why children: both native controls take a label view (SwiftUI `Toggle(isOn:) { l
 
 ### 2.1 Proof of sufficiency: the three twin apps
 
-V1 must express the mobile twins of `examples/macos/counter_tpl/Counter.boink:13-20`, `examples/macos/todos_tpl/Todos.boink:42-57` and `examples/macos/fade_tpl/Fade.boink:34-47`. A3 and A4 own the real files; these sketches fix the vocabulary.
+V1 must express the mobile twins of `examples/macos/counter/Counter.boink:13-20`, `examples/macos/todos/Todos.boink:42-57` and `examples/macos/fade/Fade.boink:34-47`. A3 and A4 own the real files; these sketches fix the vocabulary.
 
 ```html
 <!-- counter (Counter.boink:13-20) -->

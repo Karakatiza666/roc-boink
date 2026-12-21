@@ -423,7 +423,7 @@ Lowering rule: `call(` + `arg` with the arg + `(` value or `{}` + `)` + one `.me
 | Directive order | included lists first | a frontend's own directives first, then core's | messages and completion keep `bind:`, `class:`, `style:` first |
 | Errors | `roc check` reports a wrong kind or value once | two times, at the same `.boink` place | the call is in the view and in the op list; both copies are mapped (`check_map_anim/report.txt`) |
 | Callers of `Anim.css` (O2) | 3 test files change | not changed by D3 | the five callers (`tests/blitz/queue/{leave,guard,revive}.roc`, `tests/parity/dialog/dialog_{web,desktop}.roc`) are owned by another session; each needs `Anim.css` to become `Anim.css({})`. Until then they do not compile |
-| Release wasm | all 78 byte-identical | 77 of 78; `parts_tpl` has the same size (136,324 B) and 8 bytes in a different order | the Roc compiler orders two index pairs differently when `Anim.roc` imports `Attr` (a build of `Anim.roc` without the import and the three calls is byte-identical). `parts_tpl` does not use `Anim` |
+| Release wasm | all 78 byte-identical | 77 of 78; `parts` has the same size (136,324 B) and 8 bytes in a different order | the Roc compiler orders two index pairs differently when `Anim.roc` imports `Attr` (a build of `Anim.roc` without the import and the three calls is byte-identical). `parts` does not use `Anim` |
 | Language server | completion of `prefix:` and modifiers | also the args (`in:css`) and a hover of the directive name | from `arg_sets`; the explain row of a directive has no part to show |
 
 ### 12.4 Gates
@@ -434,7 +434,7 @@ Lowering rule: `call(` + `arg` with the arg + `(` value or `{}` + `)` + one `.me
 | Op identity: `tests/boink/anim_directives/Dialog.boink` and its L3 twin, decoded op streams over 3 toggles (check host, the A5 `ops-log.mjs` method) | 15 lines, byte-identical (`TEMPLATE` with the `data-boink-*` attributes, `INTRO`, `LEAVE`, `REMOVE`) |
 | `roc test` of `tests/boink/anim_directives/app.roc` | the static ops equal the L3 twin's; `Dialog.ops` has the codes and names of `Template.lower` of the twin |
 | Boink twin of the dialog parity app (`.tmp/sd3/dialogb/`), `tests/e2e/parity.mjs` with `dialog_motion`, `dialog_open`, `dialog_revive` | all pass; without `transition:css`, 24 checks fail |
-| Release wasm of 78 apps (worktrees at `eb61650` with and without D3) | 77 byte-identical; `parts_tpl` see 12.3 |
+| Release wasm of 78 apps (worktrees at `eb61650` with and without D3) | 77 byte-identical; `parts` see 12.3 |
 | Suites | `zig build test`, `boink-test`, `e2e-templates`, `e2e-web-1`, `e2e-web-2`, `l3-sets`: pass. `parity-web`: pass with `PARITY_DIALOG_DIR` at a copy of `tests/parity/dialog` with `Anim.css({})`. `boink-lsp-test`: one check fails, the exact list of `tests/lsp/client.py` (it now has `transition:`, `in:`, `out:` after `style:`) |
 
 ### 12.5 Mutants
@@ -1199,7 +1199,7 @@ The choice: a `shortcut` element with a typed attribute `keys` and an event `key
 | Wire | the shortcuts split by a space; one shortcut is its modifiers in the order `ctrl`, `option`, `shift`, `cmd`, each with `+`, then the key name: `cmd+n shift+cmd+z escape` |
 | `key` event | the text is the word of the shortcut that the host heard (`cmd+n`); `Mac.shortcut_word(Cmd(N))` gives the same text for a compare |
 | Prevent rule (host, M7: `platforms/macos/host/Shortcuts.swift`) | the host matches each key event against the listed shortcuts before AppKit sees it, and takes a match: AppKit does not get it. Other keys go to AppKit as usual |
-| Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field; spec `examples/macos/focus_tpl/specs/text-entry.scm`) |
+| Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field; spec `examples/macos/focus/specs/text-entry.scm`) |
 | Place | window-level: the `shortcut` element has no view; each mounted `shortcut` adds its list. The L3 form is `Mac.shortcut(keys, handler)` |
 
 The typed key event of the html schema (section 25) does not apply here: the `key` event of `<shortcut onkey>` is the word of the declared shortcut that fired, which the macOS host matches before AppKit. It is not an `Html.KeyEvent`, and the host key rule of the web and Blitz hosts does not change it. `packages/macos` has no `.event_values`.
@@ -1249,7 +1249,7 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 
 Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `aria-label`: text.
 
-`aria-label` (AX4) is the accessible name, static or with a hole (kind 11), on `text-field`, `text-area`, `slider`, `dropdown`, `segmented`, `asset-image`, `surface`, `image`, `progress`, `list`, `button`, `checkbox` and `file-button`: `<slider min={0} max={100} bind:value={gain} aria-label={channel} />`. In a view: `Mac.aria_label("Name")` and `Mac.aria_label_of(|m| m.channel)` (`file-button` has no builder). The host sets it as the accessibility label of the view and of its cell (of the `NSTextView` of a `text-area`, of the `NSTableView` of a `list`). As on web and Blitz, it wins over the element's own name: a button's text, a checkbox's `title`, an `image`'s SF Symbol name (`<image symbol="star.fill" aria-label="Favorite" />` is "Favorite"). An empty name, or a removed attribute, is no name: an `image` is then named by its symbol, an `asset-image` is decorative. A `placeholder` is a hint, not a name. Example: `examples/macos/names_tpl`.
+`aria-label` (AX4) is the accessible name, static or with a hole (kind 11), on `text-field`, `text-area`, `slider`, `dropdown`, `segmented`, `asset-image`, `surface`, `image`, `progress`, `list`, `button`, `checkbox` and `file-button`: `<slider min={0} max={100} bind:value={gain} aria-label={channel} />`. In a view: `Mac.aria_label("Name")` and `Mac.aria_label_of(|m| m.channel)` (`file-button` has no builder). The host sets it as the accessibility label of the view and of its cell (of the `NSTextView` of a `text-area`, of the `NSTableView` of a `list`). As on web and Blitz, it wins over the element's own name: a button's text, a checkbox's `title`, an `image`'s SF Symbol name (`<image symbol="star.fill" aria-label="Favorite" />` is "Favorite"). An empty name, or a removed attribute, is no name: an `image` is then named by its symbol, an `asset-image` is decorative. A `placeholder` is a hint, not a name. Example: `examples/macos/names`.
 
 ### 21.5 Schema format additions
 

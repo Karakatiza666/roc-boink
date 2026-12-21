@@ -21,9 +21,9 @@ Run of 2026-11-22. All sizes are `--opt=size`, release host.
 | TodoMVC add (`add_test.roc`) | 16 | 13 | |
 
 The DOM and the host counters are the same after each step. On the check host with
-sets, the 15 TodoMVC tests and `stress_test.roc` (400 random clicks with the promise
+sets, the 15 TodoMVC tests and `stress_l3_test.roc` (400 random clicks with the promise
 check after each) pass. One wrong label (the `sel` text hole labelled `note`) fails
-`stress_test` with "broken promise: read set ...", so the check sees a wrong label.
+`stress_l3_test` with "broken promise: read set ...", so the check sees a wrong label.
 
 | `Attr.On` with a `Str` labels field | Size before | After | Cost |
 |---|---|---|---|
@@ -52,7 +52,7 @@ can reach, not of what an unchanged L3 app gets.
 
 | File | What |
 |---|---|
-| `todomvc/app.roc`, `stress/app.roc` | Copies of `examples/todomvc/app.roc` and `examples/stress/app.roc` with `ops = \|cx\| Template.lower(view, cx).relabel(label)` and the masks by op index. The `expect` at the end prints the op list with its indexes (`roc test`) |
+| `todomvc/app.roc`, `stress/app.roc` | Copies of `examples/todomvc_l3/app.roc` and `examples/stress_l3/app.roc` with `ops = \|cx\| Template.lower(view, cx).relabel(label)` and the masks by op index. The `expect` at the end prints the op list with its indexes (`roc test`) |
 | `relabel.patch` | `Template.relabel`, which sets the `b` of each op, also in switch branches. Apply it to run the apps; not part of the package |
 | `on-str.patch` | The `Str` field in `Attr.On` (`On(event, mode, labels, act)`) for the size check, with `Template.lower` putting it in `b`. Web packages only (`Dvui` and the desktop `Window` not changed) |
 | `run.sh` | Builds and runs the comparison and the browser tests (see its header) |

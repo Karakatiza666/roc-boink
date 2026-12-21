@@ -241,7 +241,7 @@ style: |status| {
 
 **roc-gui** has two styling surfaces:
 - A flat `Style :=` record with about 40 `??` defaults (`platform/Style.roc`), copied into every props type.
-- Modifier methods on elements: `with_style : Elem(a), (Style -> Style) -> Elem(a)` (`Elem.roc:1413`) and `card.width(Fill).grow(True)` (`examples/counter/main.roc:23`).
+- Modifier methods on elements: `with_style : Elem(a), (Style -> Style) -> Elem(a)` (`Elem.roc:1413`) and `card.width(Fill).grow(True)` (`examples/counter_l3/main.roc:23`).
 
 State colours are separate fields: `hover_bg`, `active_bg`, `disabled_bg`, `disabled_fg`, `focus_color`.
 
@@ -609,7 +609,7 @@ The free form keeps `{}`. **Later, priority 5:** add the fields and methods, and
 
 ### Props compared with roc-gui's records
 
-roc-gui's counter card spends **13 fields on one button** (`examples/counter/Counter.roc:36-51`: caption, label, on_press, width, height, padding, font_size, bg, hover_bg, active_bg, fg, border_color, border_width, radius, focus_color). The same card, ported to the proposal, type-checks (`apps/card.roc`):
+roc-gui's counter card spends **13 fields on one button** (`examples/counter_l3/Counter.roc:36-51`: caption, label, on_press, width, height, padding, font_size, bg, hover_bg, active_bg, fg, border_color, border_width, radius, focus_color). The same card, ported to the proposal, type-checks (`apps/card.roc`):
 
 ```roc
 control : Style.Status -> Style
@@ -624,7 +624,7 @@ The look lives in one reusable function. The button keeps only identity and beha
 
 roc-gui does have two things worth taking:
 - **A required accessible name** (`label`) on every control, which doubles as the test locator. See section 7.
-- **The "parent decides size" idiom** (`share = |card| card.width(Fill).grow(True)`, `examples/counter/main.roc:23`). Ours already allows `Dvui.column([Dvui.width(Fill)], [card])`, at the cost of one wrapper node. A post-hoc `View` modifier would need methods on core's `View`, which `Dvui` cannot add. **No.**
+- **The "parent decides size" idiom** (`share = |card| card.width(Fill).grow(True)`, `examples/counter_l3/main.roc:23`). Ours already allows `Dvui.column([Dvui.width(Fill)], [card])`, at the cost of one wrapper node. A post-hoc `View` modifier would need methods on core's `View`, which `Dvui` cannot add. **No.**
 
 ### A form-field helper
 

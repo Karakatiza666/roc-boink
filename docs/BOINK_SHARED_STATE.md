@@ -1,6 +1,6 @@
 # Boink: shared state with composables
 
-Status: release 0.0.1, 2026-11-19. Companion of `docs/BOINK_SIGNALS.md` ("signals doc") and `docs/BOINK_LAYERS_AND_TEMPLATES.md`. Example: `examples/shared/`.
+Status: release 0.0.1, 2026-11-19. Companion of `docs/BOINK_SIGNALS.md` ("signals doc") and `docs/BOINK_LAYERS_AND_TEMPLATES.md`. Example: `examples/shared_l3/`.
 
 Changes after 0.0.1 (the text below keeps the 0.0.1 design where this table does not change it):
 

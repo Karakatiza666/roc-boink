@@ -113,7 +113,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 - [docs/GUIDE.md](docs/GUIDE.md): shared state, tasks, HTTP, storage, forms, routing, events, lazy lists, `{#await}`, `{#match}`, components and slots, plugins, editors.
 - [docs/RECIPES.md](docs/RECIPES.md): how to deploy and test an app, platform by platform.
 - [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md): the `.boink` language and its rules.
-- [examples/](examples/): runnable apps, from `counter/app.roc` to TodoMVC, a chat and a 100,000-row list.
+- [examples/](examples/): runnable apps, from `counter_l3/app.roc` to TodoMVC, a chat and a 100,000-row list.
 - [CHANGELOG.md](CHANGELOG.md).
 
 ## The `boink` command

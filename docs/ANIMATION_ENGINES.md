@@ -628,7 +628,7 @@ Each mutant is one literal replacement, then the boink unit tests and the lsp un
 
 ### 14.7 Sizes and suites
 
-`scripts/perf-record.sh sizes` (on `5eec6e2`, K1): pass. One size differs: `web/size/todomvc_tpl.wasm` 96,481 to 96,594 B (+113 B; budget 97,472 B): its `animate:flip` spec is the `html.Anim` text (172 B against 60 B). The other 11 sizes do not change (no other app of the list has an animation directive). The record is updated (`--update`).
+`scripts/perf-record.sh sizes` (on `5eec6e2`, K1): pass. One size differs: `web/size/todomvc.wasm` 96,481 to 96,594 B (+113 B; budget 97,472 B): its `animate:flip` spec is the `html.Anim` text (172 B against 60 B). The other 11 sizes do not change (no other app of the list has an animation directive). The record is updated (`--update`).
 
 | Suite (worktree at `5eec6e2` with E5; each job in a 16 GB, 600 s scope) | Result |
 |---|---|
@@ -650,7 +650,7 @@ The D part (its files and the deletion of `packages/core/Anim.roc`) comes in the
 |---|---|
 | `packages/html/Html.roc` | `import Anim` (the sibling `html.Anim`) for `import core.Anim`. `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; they stay aliases of `Anim.transition` etc. No `as CssAnim` alias was in the package |
 | `packages/html/Anim.roc` | doc comments only: no reference to `core.Anim` |
-| `examples/todomvc/app.roc`, `examples/blitz/todos.roc` | `import html.Anim`; the call `Html.animate(Anim.flip({}))` does not change |
+| `examples/todomvc_l3/app.roc`, `examples/blitz/todos.roc` | `import html.Anim`; the call `Html.animate(Anim.flip({}))` does not change |
 | `tests/boink/anim_always`, `anim_directives`, `anim_flip`, `anim_user` (`app.roc`, the L3 twins) | `Html.intro(...)`, `Html.outro(...)`, `Html.transition(...)`, `Html.animate(...)` again (E5 used `Anim.intro(...)` as a workaround) |
 | `tests/boink/check_map_user` | the `<script>` function of another engine's type is a local `Tween := { spec : Str }`, not `core.Anim`; `report.txt` regenerated |
 | `tests/boink/err_anim_no_engine/run.sh` | comment: html has the `html.Anim` engine |
@@ -666,13 +666,13 @@ The D part (its files and the deletion of `packages/core/Anim.roc`) comes in the
 
 ### 15.3 The TodoMVC text
 
-`todos_flip.txt` line 18: `expect attr .todo-list>li data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"`. The L3 app (`examples/todomvc`, `Html.animate(Anim.flip({}))`) and the template app (`examples/todomvc_tpl`, `animate:flip`) give this same text [measured: the todos part of `scripts/parity-web.sh`, `todos_flip: ok` on both apps].
+`todos_flip.txt` line 18: `expect attr .todo-list>li data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"`. The L3 app (`examples/todomvc_l3`, `Html.animate(Anim.flip({}))`) and the template app (`examples/todomvc`, `animate:flip`) give this same text [measured: the todos part of `scripts/parity-web.sh`, `todos_flip: ok` on both apps].
 
 ### 15.4 Files of the D part that use `core.Anim`
 
 | File | Break with the S part alone |
 |---|---|
-| `packages/ui/Ui.roc` | 5 type mismatches (`Html.transition(Anim.css({}))` at lines 104, 215, 285, 291, 750): every app on `packages/ui` (`examples/widgets`, the DVUI examples, `tests/parity/ui`) fails to build |
+| `packages/ui/Ui.roc` | 5 type mismatches (`Html.transition(Anim.css({}))` at lines 104, 215, 285, 291, 750): every app on `packages/ui` (`examples/widgets_l3`, the DVUI examples, `tests/parity/ui`) fails to build |
 | `tests/parity/builtin/builtin_{web,desktop}.roc`, `dialog/dialog_{web,desktop}.roc`, `flip/flip_{web,desktop}.roc` | `import core.Anim` with `Html.transition` etc.: type mismatch |
 | `tests/blitz/queue/guard.roc`, `leave.roc`, `revive.roc` | the same |
 | `tests/parity/engines/types/good.roc`, `bad.roc` | the two-engine probe (13.4): `import core.Anim`; it ends with `core/Anim.roc` |
@@ -687,10 +687,10 @@ The D part (its files and the deletion of `packages/core/Anim.roc`) comes in the
 | `zig build boink-test` | pass |
 | `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
 | `zig build e2e-templates` | pass, 19 |
-| `zig build e2e-web-1`, `e2e-web-2` | fail, only at the build of `examples/widgets/app.roc` (`packages/ui/Ui.roc`, 15.4); pass needs the D part |
+| `zig build e2e-web-1`, `e2e-web-2` | fail, only at the build of `examples/widgets_l3/app.roc` (`packages/ui/Ui.roc`, 15.4); pass needs the D part |
 | `scripts/dev-web.sh` (`zig build host boink` first) | pass |
 | todos part of `scripts/parity-web.sh` (both TodoMVC apps) | pass |
-| `scripts/perf-record.sh sizes` (no `--update`) | `web/size/todomvc.wasm` 115,100 to 115,213 B (+113 B, budget 116,288 B): the `html.Anim` flip text, the same change as `todomvc_tpl` at E5. `web/size/widgets.wasm` not measured (`packages/ui`, 15.4). The other 10 do not change (8 wasm, `runtime.js` raw and Brotli) |
+| `scripts/perf-record.sh sizes` (no `--update`) | `web/size/todomvc.wasm` 115,100 to 115,213 B (+113 B, budget 116,288 B): the `html.Anim` flip text, the same change as `todomvc` at E5. `web/size/widgets.wasm` not measured (`packages/ui`, 15.4). The other 10 do not change (8 wasm, `runtime.js` raw and Brotli) |
 
 ### 15.6 Mutant
 
@@ -737,7 +737,7 @@ Worktree at `6a6e678` with the S part (`boink.patch`) and the D part; each job o
 | `blitz-window` (runs `queue/guard.roc`: the outro ends at the 10 s guard, 10,301 ms) | pass |
 | `dvui-check` (also `roc check` of `examples/dvui/*`, which import `packages/ui`), `dvui-test-engine`, `dvui-test-walk` | pass |
 | `zig build test`, `boink-test`, `boink-lsp-test` | pass |
-| `e2e-web-1`, `e2e-web-2` (with `examples/widgets` on `packages/ui`) | pass |
+| `e2e-web-1`, `e2e-web-2` (with `examples/widgets_l3` on `packages/ui`) | pass |
 | `parity-web` (all scripts, both TodoMVC apps with the exact `flip` text), `l3-sets` | pass |
 | `scripts/perf-record.sh sizes` | pass. Against the base `6a6e678` measured the same way: `web/size/todomvc.wasm` 113,973 to 114,086 B (+113 B, the `html.Anim` flip text, 15.5); `widgets.wasm` 323,909 B and the other 10 do not change. The record was older than the base (115,100 and 327,289 B: EW1 and the commits before it made both smaller without `--update`); `--update` writes the measured values |
 

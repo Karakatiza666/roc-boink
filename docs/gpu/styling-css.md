@@ -150,7 +150,7 @@ Prototypes, all throwaway, in `.tmp/css-design/` (not tracked):
 - **Assets.** Release apps load nothing from the file system. Bytes come from compile-time `import ... :
   List(U8)` / `: Str` ("Desktop: embedded assets").
 - **The web frontend** already styles with real CSS: `Html.class`, `class_of`, `style_of` (hole kind 14),
-  and a linked stylesheet (`examples/todomvc/www/style.css`).
+  and a linked stylesheet (`examples/todomvc_l3/www/style.css`).
 
 ---
 

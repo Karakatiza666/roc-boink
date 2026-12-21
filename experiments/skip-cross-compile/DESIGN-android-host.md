@@ -1,6 +1,6 @@
 # Boink mobile: one applier contract, Android Compose and iOS SwiftUI hosts
 
-**Decision:** one `.boink` template and one `mobile` schema drive two first-class hosts: Kotlin/Compose on Android now and Swift/SwiftUI on iOS next. Roc owns the model; Zig compiles templates, runs handlers and produces batches. Both hosts own the same logical mirror and map it to their native widgets. Android uses JNI, with no Swift or Skip build dependency. First acceptance: one mobile counter template mounts at 0 and handles +, Reset and − on each platform. The macOS counter is the behavior reference, not the mobile tag set. [source: docs/TEMPLATE_TARGETS.md:205-231] [source: examples/macos/counter_tpl/Counter.boink:13-20]
+**Decision:** one `.boink` template and one `mobile` schema drive two first-class hosts: Kotlin/Compose on Android now and Swift/SwiftUI on iOS next. Roc owns the model; Zig compiles templates, runs handlers and produces batches. Both hosts own the same logical mirror and map it to their native widgets. Android uses JNI, with no Swift or Skip build dependency. First acceptance: one mobile counter template mounts at 0 and handles +, Reset and − on each platform. The macOS counter is the behavior reference, not the mobile tag set. [source: docs/TEMPLATE_TARGETS.md:205-231] [source: examples/macos/counter/Counter.boink:13-20]
 
 **Status:** design only. All Android code, proposed paths, commands and version combinations below are **[inferred] [unverified]** unless identified as existing source. In particular, the pinned Roc target and PIC output need a probe, and the current fiber backend rejects ARM64 Android. The build recipe specifies the interface to implement; it cannot run against the current tree unchanged.
 
@@ -14,7 +14,7 @@ Proposed final layout (thin platform files select a target or bridge; the only d
 
 ```text
 packages/mobile/{main.roc,Mobile.roc,MobileAnim.roc,boink.zon,boink_mobile.h}
-examples/mobile/counter_tpl/{app.roc,Counter.boink,specs/}
+examples/mobile/counter/{app.roc,Counter.boink,specs/}
 platforms/mobile/{main.roc.in,Host.roc,Worker.roc,engine/}   shared facade + adapter source
 platforms/android/{main.roc,Host.roc,Worker.roc}             generated/staged facade
 platforms/android/engine/{bridge.c,app_bind.zig}             JNI/ELF glue
@@ -178,7 +178,7 @@ For routed/effect apps extend the object and table together: `navGo (I)I`, `navP
 
 ### Prerequisites to implement
 
-* Add `packages/mobile/boink.zon` and matching vocabulary encoders, register Android and iOS platform paths with the same schema. Keep `App.{ init!, view, ops }` and core dependency identical. `examples/mobile/counter_tpl/app.roc` points at `platforms/android/main.roc` and the shared package. Use `boink build` for staging; plain `roc build` cannot consume `.boink`. [source: examples/macos/counter_tpl/app.roc:1-28] [source: zig/boink/src/main.zig:10-21]
+* Add `packages/mobile/boink.zon` and matching vocabulary encoders, register Android and iOS platform paths with the same schema. Keep `App.{ init!, view, ops }` and core dependency identical. `examples/mobile/counter/app.roc` points at `platforms/android/main.roc` and the shared package. Use `boink build` for staging; plain `roc build` cannot consume `.boink`. [source: examples/macos/counter/app.roc:1-28] [source: zig/boink/src/main.zig:10-21]
 * Keep the `requires`, `provides`, `hosted`, `Host` and `Worker` signatures of `platforms/macos/main.roc`; regenerate/compare ZigGlue for the pin. Replace Apple inputs with app-only archive targets following the existing Linux test model. Example **speculative** entries inside `targets: { inputs_dir: "targets/", … }`: `arm64android: { inputs: [app], output: Archive }, x64android: { inputs: [app], output: Archive },`. Only include target names accepted by the compiler. `Archive` deliberately gives the NDK control of the final .so link, dependencies and page alignment. [source: platforms/macos/main.roc:25-85]
 * Add `zig build android-engine -Dtarget=… --prefix …` producing PIC `lib/libboink_engine.a` including the typed binder/wrappers (`boink_android_bind` called by C). Reuse the module graph `boink_engine`, `store`, `sched` in `macosEngineLib`, select Android libc settings rather than Darwin-only linkage, and include required compiler-rt builtins. Zig cross-compiles the engine; NDK Clang links its `.so` with Android CRT and JNI. No Darwin stubs or Swift. [source: build.zig:783-806]
 * **Blocking port, even for counter:** `tasks.init` runs before `roc_init`; the shared fiber module has a compile-time architecture allowlist. For first build compile-time select a no-fiber/no-worker backend at the imports, implementing the referenced guard, task, worker and ABI types, no-op lifecycle and explicit unsupported task failures. Keep stage-one `roc_timer`, cancel, log and handler paths real. Ensure unreachable scheduler imports are excluded. Full port separately validates ARM64 register preservation (including reserved x18), bionic pthread types, actual page size, stack guards, yield/resume and ART signal coexistence. Never install the current Linux SIGSEGV/SIGALRM handlers over ART's. [source: platforms/macos/engine/root.zig:32-37] [source: platforms/macos/engine/tasks.zig:171-188] [source: platforms/dvui/host/fiber.zig:23-28] [source: platforms/dvui/host/guard.zig:176-204] [source: platforms/dvui/host/guard.zig:239-247] [source: platforms/macos/engine/workers.zig:76-89]
@@ -203,7 +203,7 @@ gradle --version
 java -version
 "$ZIG" build boink
 PF="$PWD/platforms/android"
-APP=counter_tpl
+APP=counter
 SRC="$PWD/examples/mobile/$APP/app.roc"
 OUT="$PWD/.tmp/android/$APP"
 JNI="$PF/host/src/main/jniLibs"
@@ -342,7 +342,7 @@ adb -s "$SERIAL" shell am start -S -W -n dev.boink.host/.MainActivity
 adb -s "$SERIAL" logcat -d -s Boink AndroidRuntime linker
 ```
 
-Proposed `scripts/android.sh`: `versions` (pins, SDK, NDK, adb), `probe` (Roc targets/PIC), `host [ABI]` (Zig + JNI), `build APP` (stage + link + ELF gates), `apk APP` (build + assemble + zipalign), `install APP`, `run APP` (install + launch), `spec APP SPEC`, `dev APP`. Follow `ROC`/`ZIG` overrides and strict shell behavior of `scripts/macos.sh`. `ABIS=arm64-v8a ANDROID_SERIAL=38301FDJG007NB scripts/android.sh dev counter_tpl` watches app, schema, core, adapter and host sources; debounce, serialize, rebuild only affected outputs, pass `-Pabis=arm64-v8a`, reinstall `-r`, launch `-S -W`. Stage both DSOs atomically per app/ABI before Gradle; reject stale/missing pairs. A failed build leaves the last installed app runnable. This loop cold-starts the model; macOS file polling and SIGTERM persistence are separate work. [source: platforms/macos/engine/boink_engine.h:273-283]
+Proposed `scripts/android.sh`: `versions` (pins, SDK, NDK, adb), `probe` (Roc targets/PIC), `host [ABI]` (Zig + JNI), `build APP` (stage + link + ELF gates), `apk APP` (build + assemble + zipalign), `install APP`, `run APP` (install + launch), `spec APP SPEC`, `dev APP`. Follow `ROC`/`ZIG` overrides and strict shell behavior of `scripts/macos.sh`. `ABIS=arm64-v8a ANDROID_SERIAL=38301FDJG007NB scripts/android.sh dev counter` watches app, schema, core, adapter and host sources; debounce, serialize, rebuild only affected outputs, pass `-Pabis=arm64-v8a`, reinstall `-r`, launch `-S -W`. Stage both DSOs atomically per app/ABI before Gradle; reject stale/missing pairs. A failed build leaves the last installed app runnable. This loop cold-starts the model; macOS file polling and SIGTERM persistence are separate work. [source: platforms/macos/engine/boink_engine.h:273-283]
 
 ## 4. iOS SwiftUI host and cross-host parity [inferred] [unverified]
 
@@ -365,9 +365,9 @@ Mirror the structure of the existing Apple build, including tool versions, engin
 ```bash
 scripts/ios.sh versions
 scripts/ios.sh host iphonesimulator
-scripts/ios.sh build counter_tpl iphonesimulator
-scripts/ios.sh spec counter_tpl counter
-scripts/ios.sh archive counter_tpl iphoneos
+scripts/ios.sh build counter iphonesimulator
+scripts/ios.sh spec counter counter
+scripts/ios.sh archive counter iphoneos
 ```
 
 ### One transcript, two appliers, one verdict

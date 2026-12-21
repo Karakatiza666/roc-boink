@@ -2605,7 +2605,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Covered by:** blitz-tests `modal_dialog` (26 tests; none builds on the series to 0062,
   which has no `show_modal`), each of 21 mutants of the code killed by one of them. The
   host's `tests/parity/specs/modal_dialog.scm`, `modal_jfp.scm` and
-  `examples/modal/specs/modal.scm` (the same verdict on the web runner's Chromium), and the
+  `examples/modal_l3/specs/modal.scm` (the same verdict on the web runner's Chromium), and the
   `dialog` check of `blitz-a11y` (the dialog role and modal state over AT-SPI, the page's
   button not focusable while the dialog is open).
 - **Rebase risk:** medium. It edits 0050's `is_inert`, 0061's and 0062's keydown arm and

@@ -42,7 +42,7 @@ Demo.boink:47:45  hole  bind:checked  reads todos todos.done
 Demo.boink:50:6   hole  text  reads all
 ```
 
-The template TodoMVC is worse: its keydown is `model = add_key(event, model)`, so every key writes all [source] `examples/todomvc_tpl/TodoMvc.boink:53`. Opaque calls stay opaque: `model = create(model, 1000)` in jsbench [source] `examples/jsbench_tpl/Bench.boink:84-97`.
+The template TodoMVC is worse: its keydown is `model = add_key(event, model)`, so every key writes all [source] `examples/todomvc/TodoMvc.boink:53`. Opaque calls stay opaque: `model = create(model, 1000)` in jsbench [source] `examples/jsbench/Bench.boink:84-97`.
 
 ## 3. Design
 
@@ -118,10 +118,10 @@ As built by V1 (14.1), V2 (15.1) and checked by V3 and V3c (16, 17):
 | A host that does not know `#` | Token 0 is the static set (12.4) | V3cp: u on the old host gives the static calls (13.2) |
 | An arm that ran always sets its bit | boink writes `$boink_a = $boink_a.bitwise_or(...)` as the first line of the arm, before any leaf. `return` is the boink error `RETURN` (R1), so an act always reaches its report: a pure act returns the mask and the op's act (`boink_ab`) sends it; an act with a `Ctx` sends it at its end. An arm in a loop sets its bit once | V2 mutants "arm line dropped" and "wrong arm mask" (15.6) |
 | `TestHost` ignores reports and refreshes in full | The view's handler drops the mask (`.0`), so `TestHost` and the flavors that lower the view run the act as before. It stays the reference (writes doc 3.4) | `tests/boink/arms` expects on the test host |
-| The check host checks it | `verify` calls the holes that a narrowed set skipped. A wrong arm set is a "read set" broken promise, as for labels | V2 mutants on calc_tpl: render law 25/13 and 25/15 (15.6) |
+| The check host checks it | `verify` calls the holes that a narrowed set skipped. A wrong arm set is a "read set" broken promise, as for labels | V2 mutants on calc: render law 25/13 and 25/15 (15.6) |
 | No edit report is trusted only after the base report | An act with an edit statement sends `arm 1` first (V2, with `#b` in its op); without it `runActs` sets `EDITS = 0` and the lists refresh in full | V1 mutant "no `EDITS = 0`" (14.2) |
-| Several edit reports in one handler | They apply in order while a report that mounts is the last that inserts, removes or moves; else the list reconciles in full (the model has only the final list, so an earlier mount would read another row). In a handler that edits two or more lists, boink reports the edits of the first list only; the other lists reconcile in full (writes doc 3.4, ED1b). Reports on two or more `=` lists (a hand-written `Ctx.edit!`) apply to none: those lists reconcile in full (ED1) | `engine_edits_test.zig`; `examples/dvui_tpl/swap` (dvui-tpl); `index_tpl_test` `Twice` |
-| Equal values count as writes | No value compare (section 5): a write of an equal value wakes its readers. Never stale, sometimes more calls (13.4) | calc_tpl: Backspace on the display `0` writes `0` again and calls its 1 reader (17.2) |
+| Several edit reports in one handler | They apply in order while a report that mounts is the last that inserts, removes or moves; else the list reconciles in full (the model has only the final list, so an earlier mount would read another row). In a handler that edits two or more lists, boink reports the edits of the first list only; the other lists reconcile in full (writes doc 3.4, ED1b). Reports on two or more `=` lists (a hand-written `Ctx.edit!`) apply to none: those lists reconcile in full (ED1) | `engine_edits_test.zig`; `examples/dvui_tpl/swap` (dvui-tpl); `index_test` `Twice` |
+| Equal values count as writes | No value compare (section 5): a write of an equal value wakes its readers. Never stale, sometimes more calls (13.4) | calc: Backspace on the display `0` writes `0` again and calls its 1 reader (17.2) |
 
 The base report also closes a latent risk of edit reports: on DVUI an `=list` handler whose reports are dropped would read as "list did not change". V0 found that the DVUI list updates (11.4), and V2 gives every act with an edit statement the base report, so the rule holds on every host. DVUI keeps the static set (Q5 not done, 15.8 row 4).
 
@@ -183,13 +183,13 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 
 | Step | Work | Files | Owner | Gate | Depends on |
 |---|---|---|---|---|---|
-| V0 | Done 2026-11-26 (`aef4126`, section 11). Probe. (a) Hand-edit the generated Roc of `examples/todomvc_tpl` with the keydown as statements and the reports of 3.2, plus a stub engine word; release sizes against today. (b) A DVUI template with `xs = xs.append(e)`: does the list update (the `=list` risk of 3.4)? | `.tmp/v0/` | desktop session | A table in this doc: bytes per arm, engine bytes, the DVUI answer | - |
+| V0 | Done 2026-11-26 (`aef4126`, section 11). Probe. (a) Hand-edit the generated Roc of `examples/todomvc` with the keydown as statements and the reports of 3.2, plus a stub engine word; release sizes against today. (b) A DVUI template with `xs = xs.append(e)`: does the list update (the `=list` risk of 3.4)? | `.tmp/v0/` | desktop session | A table in this doc: bytes per arm, engine bytes, the DVUI answer | - |
 | V0f | Size pass and encoding fix: where the V0 bytes go (function sizes), two encodings prototyped and measured, the `#b` token, the old-host test, size budgets (section 12). Done 2026-11-26 (`18f002a`) | `.tmp/v0f/` | design subagent | Section 12; 3.2 to 3.5 and V1 to V3 updated | V0 |
 | V1 [E] | Done 2026-11-27 (`4a21c8c`, section 14). Engine of 3.3 (E2b of 12.3, from `.tmp/v0f/engine-e2b.patch`): `#b` and `#` tokens after token 0, `ARMSETS` with equal tables shared, `Handler.arms`, the `arm <mask>` word, `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report; `freePaths` frees `ARMSETS` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, `arm 5` (base and arm 1) gives base and arm 1's sets; `arm 2` (no base report) gives the static set; `arm 9` of a 2-arm act gives the static set; `arm 1` with an empty base gives 0 and 0 hole calls; an op `"7 #5"` (no `#b`) is not a reporting act; a handler of 2 acts where one has no table gives the static set; a switch branch with arms compiled 3 times adds its table once. Mutants: ignore bit 0, the no-base test fails; skip the table compare, the branch test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes: the V1 option of 12.5 (default B: web release engine at most +1,000 B on the TodoMVC template, `addEdit` at most +200 B more in an app that reports); allocs; web; desktop; DVUI | V0f |
 | V2 | Done 2026-11-27 (`c347eb9`, boink 0.17.0, section 15). boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
-| V3 | Done 2026-11-27 (`1fabf5a`, section 16). Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2; 2f by the user decision of 12.7); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
-| V3d | Done 2026-11-27 (`d764c9b`, 16.6 row 1). The desktop copy `examples/blitz/todomvc_tpl/TodoMvc.boink` in V3's form, byte-identical to the web template | `examples/blitz/todomvc_tpl/` | desktop session | blitz-host, blitz-test-2, blitz-test-3 | V3 |
-| V3c | Done 2026-11-27 (the V3c and V4 commit, section 17). The calculator `examples/calc_tpl` (V3cp, section 13; its keydown a `match` since R1) in a gate: `tests/e2e/calc_tpl_test.roc` compares the hole calls of each key with V2's counts | `examples/calc_tpl/`, `tests/e2e/calc_tpl_test.roc`, `tests/e2e/parts.txt`, `scripts/boink-e2e.sh` | boink session | e2e-templates, e2e-web-2; a mutant that breaks an arm fails the count | V2 |
+| V3 | Done 2026-11-27 (`1fabf5a`, section 16). Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2; 2f by the user decision of 12.7); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc/TodoMvc.boink`, `examples/todomvc_l3/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
+| V3d | Done 2026-11-27 (`d764c9b`, 16.6 row 1). The desktop copy `examples/blitz/todomvc/TodoMvc.boink` in V3's form, byte-identical to the web template | `examples/blitz/todomvc/` | desktop session | blitz-host, blitz-test-2, blitz-test-3 | V3 |
+| V3c | Done 2026-11-27 (the V3c and V4 commit, section 17). The calculator `examples/calc` (V3cp, section 13; its keydown a `match` since R1) in a gate: `tests/e2e/calc_test.roc` compares the hole calls of each key with V2's counts | `examples/calc/`, `tests/e2e/calc_test.roc`, `tests/e2e/parts.txt`, `scripts/boink-e2e.sh` | boink session | e2e-templates, e2e-web-2; a mutant that breaks an arm fails the count | V2 |
 | V4 | Done 2026-11-27 (the V3c and V4 commit). Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 2.1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
 
 ## 9. Open questions
@@ -213,7 +213,7 @@ Rows for 6.2 (after the X3 row):
 | V0 | Probe for run-time write sets (docs/BOINK_RUN_WRITES.md): bytes per `if` arm report and engine bytes in a hand-edited TodoMVC template; does a DVUI template list with an edit statement update when DVUI drops kind 10 | `.tmp/v0/` | A table in docs/BOINK_RUN_WRITES.md | - |
 | V1 [E] | Engine: token 0 of a handler op stays the static set, `#b<mask>` the base set, `#<mask>` per arm; one app list `ARMSETS` of arm tables (equal tables shared); `arm <mask>` report word on kind 10; narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report (BOINK_RUN_WRITES 3.3, 3.4, 12) | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig` | Unit tests of 8 V1; mutants (ignore bit 0; no table compare); calls on every example identical; sizes per BOINK_RUN_WRITES 12.5 (default: engine at most +1,000 B); allocs; web; desktop; DVUI | V0f, X2b |
 | V2 | boink: arm sets, one act table per module with the `Ctx` for every act, `#b` and `#` tokens, `arm` lines in acts, `boink explain` arm lines, LSP hover (BOINK_RUN_WRITES 3.2, 12.3). Owner: the boink session | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens | boink-test; boink-lsp-test; new `tests/boink/arms`; sizes per BOINK_RUN_WRITES 12.5 (no reporting act: at most +50 B per module; at most 60 B per report line); mutant (one arm unreported) fails the check host | V1 |
-| V3 | Template TodoMVC keydowns as statements; e2e `TODOMVC_KEY_CALLS` (a non-Enter key: 0 hole calls) | `examples/todomvc_tpl/`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh` | calls; render law; sizes per BOINK_RUN_WRITES 12.5 (rewrite and arms as two lines); allocs | V2 |
+| V3 | Template TodoMVC keydowns as statements; e2e `TODOMVC_KEY_CALLS` (a non-Enter key: 0 hole calls) | `examples/todomvc/`, `examples/todomvc_l3/tests/`, `scripts/boink-e2e.sh` | calls; render law; sizes per BOINK_RUN_WRITES 12.5 (rewrite and arms as two lines); allocs | V2 |
 | V4 | Docs for V1 to V3: writes doc 3.4, 8, 10; TEMPLATES_DESIGN 4.5, 5.11; compare doc 2.1; CHANGELOG | docs | Links and line numbers checked | V3 |
 ```
 
@@ -506,7 +506,7 @@ Probe of 2026-11-26 on master `c47d12f`, in a worktree (`.tmp/wt-v3cp`: the app,
 
 ### 13.1 The app
 
-`examples/calc_tpl/Calc.boink`, a flat model: `display : Str, acc : I64, op : [None, Add, Sub, Mul, Div], fresh : Bool, memory : I64, error : Str, history : List({ expr : Str, result : I64 })`. Holes: the display (text, and `class:fresh`), the op sign, the `M` mark (`{#if memory != 0}`), the error banner (`{#if}` and its text), the keypad (18 buttons, `class:active={op == X}` on the 4 op buttons), the history count and the history list keyed by `h.expr`.
+`examples/calc/Calc.boink`, a flat model: `display : Str, acc : I64, op : [None, Add, Sub, Mul, Div], fresh : Bool, memory : I64, error : Str, history : List({ expr : Str, result : I64 })`. Holes: the display (text, and `class:fresh`), the op sign, the `M` mark (`{#if memory != 0}`), the error banner (`{#if}` and its text), the keypad (18 buttons, `class:active={op == X}` on the 4 op buttons), the history count and the history list keyed by `h.expr`.
 
 One keydown handler on the root, an `if` chain on the key (13.3 says why it is not a `match`):
 
@@ -649,14 +649,14 @@ Not done here: Q1 (rename `Ctx.edit!` to a report name; it touches core and boin
 
 ### 14.3 Hole calls
 
-Check host (`ops` flavor, render law and `verify` on), Chromium, `.tmp/v3p/smoke.mjs` and `.tmp/v3cp/smoke.mjs`; the probes made by `boink gen --arm-reports` (boink 0.16.0) in `.tmp/v1/` (`mk_probe.py`: TodoMVC with both keydowns as statements, the s2 form of 12.7, which is the option 2f template; 2f's fused lowering is V2's and changes bytes, not calls; calc_tpl as on master, its keydown a `match`):
+Check host (`ops` flavor, render law and `verify` on), Chromium, `.tmp/v3p/smoke.mjs` and `.tmp/v3cp/smoke.mjs`; the probes made by `boink gen --arm-reports` (boink 0.16.0) in `.tmp/v1/` (`mk_probe.py`: TodoMVC with both keydowns as statements, the s2 form of 12.7, which is the option 2f template; 2f's fused lowering is V2's and changes bytes, not calls; calc as on master, its keydown a `match`):
 
 | App | Reports | Calls | Law, errors |
 |---|---|---|---|
 | TodoMVC s2 | on | key `a` 0, Enter 12, edit key `x` 0, Escape 9 (commit 11, drop 7) | 14/0, 0 |
 | TodoMVC s2 | off | 8, 12, 12, 11 (11, 7): the static set | 14/0, 0 |
-| calc_tpl keydown | on | digit 2, `+` 6, `=` 11, `=` by zero 2, Backspace 1, Escape 8, `m` 1, Shift 0 | 25/0, 0 |
-| calc_tpl keydown | off | 11, 11, 13, 14, 14, 13, 13, 13: the static set | 25/0, 0 |
+| calc keydown | on | digit 2, `+` 6, `=` 11, `=` by zero 2, Backspace 1, Escape 8, `m` 1, Shift 0 | 25/0, 0 |
+| calc keydown | off | 11, 11, 13, 14, 14, 13, 13, 13: the static set | 25/0, 0 |
 
 The counts with reports equal 8.4 and BOINK_HANDLER_BODIES 9.2 (0/12/0/9 and 2/6/11/2/1/8/1/0). With reports off (every example: no op has `#` yet) the calls are those of master: `test`, `e2e-web-1`, `e2e-web-2`, `l3-sets` (hole calls against release), `parity-web`, `blitz-host`, `blitz-test-1`, `blitz-test-2` (with the allocation gate), `blitz-test-3`, `dvui-check`, `dvui-test-engine`, `dvui-tpl` pass.
 
@@ -671,15 +671,15 @@ Release wasm, web (`scripts/perf-record.sh sizes`, against `perf/sizes.tsv` of m
 | todomvc | 118,071 | 119,062 | +991 | 118,656 (over by 406) |
 | stress | 145,643 | 146,748 | +1,105 | 146,496 (over by 252) |
 | shared | 97,955 | 98,948 | +993 | 98,304 (over by 644) |
-| outer_tpl | 70,547 | 71,538 | +991 | 70,592 (over by 946) |
+| outer | 70,547 | 71,538 | +991 | 70,592 (over by 946) |
 | widgets | 326,383 | 327,379 | +996 | 328,768 (under) |
-| jsbench_tpl | 82,520 | 83,636 | +1,116 | 82,752 (over by 884) |
-| todomvc_tpl | 98,991 | 99,982 | +991 | 99,328 (over by 654) |
-| jsbench_tpl, speed | 101,407 | 102,633 | +1,226 | 101,760 (over by 873) |
+| jsbench | 82,520 | 83,636 | +1,116 | 82,752 (over by 884) |
+| todomvc | 98,991 | 99,982 | +991 | 99,328 (over by 654) |
+| jsbench, speed | 101,407 | 102,633 | +1,226 | 101,760 (over by 873) |
 
-The 12.5 option B gate holds: the engine is +991 B on the TodoMVC template with no `#` op (gate +1,000 B), and `addEdit`'s `arm` word +112 B more in an app that reports (gate +200 B; the probes with reports: calc +1,108, TodoMVC s2 +1,103 against the same code on master's host). An app with an edit statement already links `addEdit`, so it pays the `arm` word too (jsbench, stress, jsbench_tpl: +1,103 to +1,116 B). Nine of the ten `perf/sizes.tsv` budgets are over: they had 45 B (outer_tpl) to 853 B (stress) left before V1, widgets 2,385 B. The budgets are the user's decision; none was changed.
+The 12.5 option B gate holds: the engine is +991 B on the TodoMVC template with no `#` op (gate +1,000 B), and `addEdit`'s `arm` word +112 B more in an app that reports (gate +200 B; the probes with reports: calc +1,108, TodoMVC s2 +1,103 against the same code on master's host). An app with an edit statement already links `addEdit`, so it pays the `arm` word too (jsbench, stress, jsbench: +1,103 to +1,116 B). Nine of the ten `perf/sizes.tsv` budgets are over: they had 45 B (outer) to 853 B (stress) left before V1, widgets 2,385 B. The budgets are the user's decision; none was changed.
 
-By function (outer_tpl, release built with `--debug` for the names, the same code; `.tmp/v1/fsz.py`):
+By function (outer, release built with `--debug` for the names, the same code; `.tmp/v1/fsz.py`):
 
 | Function | Bytes | What |
 |---|---|---|
@@ -694,7 +694,7 @@ Cuts taken while building: the n-ary `joinArms` in place of a `joinSets` per ent
 
 ## 15. V2 result
 
-Built 2026-11-27 (boink 0.17.0) on master `4a21c8c` in a worktree, every build and test a capped job [measured]. Files: `.tmp/v2/` (`mk_probe.py` makes the probes: calc_tpl and the TodoMVC template as on master, and TodoMVC s2, the 12.7 form with both keydowns as statements; `build_probes.sh`, `fdiff.py` the function size diff, `smoke.sh` with the V3cp and V3p smoke scripts, `mut/` the mutants).
+Built 2026-11-27 (boink 0.17.0) on master `4a21c8c` in a worktree, every build and test a capped job [measured]. Files: `.tmp/v2/` (`mk_probe.py` makes the probes: calc and the TodoMVC template as on master, and TodoMVC s2, the 12.7 form with both keydowns as statements; `build_probes.sh`, `fdiff.py` the function size diff, `smoke.sh` with the V3cp and V3p smoke scripts, `mut/` the mutants).
 
 ### 15.1 What is built
 
@@ -713,16 +713,16 @@ Built 2026-11-27 (boink 0.17.0) on master `4a21c8c` in a worktree, every build a
 
 | # | Design | Built | Why |
 |---|---|---|---|
-| 1 | One act table per module, every act with the `Ctx` (3.2, 12.3) | The two tables of today: the pure table and the table with a `Ctx` for the acts that use it. A pure act with arms returns its mask | `TestHost.fire_on` is pure and runs `Pure` handlers only (a `With` handler stops it with a crash, TH2: `packages/core/TestHost.roc` `fire_on`, `apply`). With every act in a `Ctx` table, no handler of a template module with an arm would run in a `roc test` expect (`tests/boink/body_forms/app.roc` fires its keydown `match`). It is also smaller: a module with no `Ctx` act keeps the `Ctx` maker dead (host `start` +180 B on calc_tpl when every act gets the `Ctx`) and links no kind 10 `say!` path (15.3) |
+| 1 | One act table per module, every act with the `Ctx` (3.2, 12.3) | The two tables of today: the pure table and the table with a `Ctx` for the acts that use it. A pure act with arms returns its mask | `TestHost.fire_on` is pure and runs `Pure` handlers only (a `With` handler stops it with a crash, TH2: `packages/core/TestHost.roc` `fire_on`, `apply`). With every act in a `Ctx` table, no handler of a template module with an arm would run in a `roc test` expect (`tests/boink/body_forms/app.roc` fires its keydown `match`). It is also smaller: a module with no `Ctx` act keeps the `Ctx` maker dead (host `start` +180 B on calc when every act gets the `Ctx`) and links no kind 10 `say!` path (15.3) |
 | 2 | A report line per arm, `Ctx.edit!(boink_ctx, "arm", "<2^(k+1)>")`; one report at the end with a mask in a Roc variable rejected (7: "needs a value threaded through every rendered statement") | One report per act, the mask in `var $boink_a` | Since R1 an act is a Roc block with `var $boink_m`, so a second `var` needs no threading. An arm line is then a bit operation, not a host call (15.3) |
-| 3 | A shared helper `boink_arm!(ctx, mask)` if smaller | Not built | LLVM inlines it: the probe gave the same bytes as the inline lines (calc_tpl 90,542 B both) |
+| 3 | A shared helper `boink_arm!(ctx, mask)` if smaller | Not built | LLVM inlines it: the probe gave the same bytes as the inline lines (calc 90,542 B both) |
 | 4 | `run` rows (R1) | `arm k` and `rest` rows, as 3.2 says | |
 
 ### 15.3 Bytes
 
 Release wasm (`roc build --opt=size`, `release-ops`, the V1 host of `4a21c8c`):
 
-| Variant | calc_tpl | TodoMVC s2 | TodoMVC (master) |
+| Variant | calc | TodoMVC s2 | TodoMVC (master) |
 |---|---|---|---|
 | boink 0.16.0, no reports | 88,733 | 102,061 | 99,982 |
 | 0.17.0, reports off (`Options.arm_reports`) | 88,733 | 100,682 | 99,982 |
@@ -734,7 +734,7 @@ Release wasm (`roc build --opt=size`, `release-ops`, the V1 host of `4a21c8c`):
 
 By function (`--debug` builds of the same code, function bodies by name; Roc's hashed names paired by size; `.tmp/v2/fdiff.py`), reports off to V2:
 
-| Part | calc_tpl | TodoMVC s2 | TodoMVC (master) |
+| Part | calc | TodoMVC s2 | TodoMVC (master) |
 |---|---|---|---|
 | The pure act table (`boink_acts`, the op's act inlined): pairs for every act, the mask, the report call | +401 | +576 | +641 |
 | A new Roc function of 400 B (the `U64` to `Str` of the mask [inferred]; the TodoMVC builds have it already) | +400 | 0 | 0 |
@@ -743,14 +743,14 @@ By function (`--debug` builds of the same code, function bodies by name; Roc's h
 | Other (types, the rest) | +26 | +16 | +16 |
 | Total | +929 | +657 | +698 |
 
-| Per report line | calc_tpl | TodoMVC s2 | TodoMVC (master) | Gate (12.5) |
+| Per report line | calc | TodoMVC s2 | TodoMVC (master) | Gate (12.5) |
 |---|---|---|---|---|
 | An arm line (V2 less the probe with no arm line, over the arm lines) | -10 (-92 / 9) | +18 (73 / 4) | -25 (1 line) | At most 60 B: met |
 | All of V2 over all lines | 84 (929 / 11) | 94 (657 / 7) | 349 (698 / 2) | |
 
 The cost of V2 is a fixed part per module that reports (the pairs, the op's report, the mask's `to_str`): +584 B to +1,021 B with the op data. An arm then costs at most 18 B (op data: 4 to 11 B per `#` token, in the fixed part above). A module with no reporting act is unchanged (0 B; 12.5 gate: at most +50 B).
 
-Why V3cp measured about 105 B per line (13.2, the design of 3.2, by hand): split with the same probes on calc_tpl. Every act in a `Ctx` table: +311 B (the host's `Ctx` maker `start` +180, the table +73, types and the rest). The first report: about 760 B (the kind 10 `say!` path, a 710 B Roc function, and a 400 B one, less inlining). Then each arm line 54 B (TodoMVC s2) to 61 B (calc_tpl), and each base line after the first about 100 B. So 1,924 B / 11 lines held about 1,100 B of first-report cost. V2 pays none of the first two: no `Ctx` maker (pure acts), and the pure act's report is one call from `boink_ab`.
+Why V3cp measured about 105 B per line (13.2, the design of 3.2, by hand): split with the same probes on calc. Every act in a `Ctx` table: +311 B (the host's `Ctx` maker `start` +180, the table +73, types and the rest). The first report: about 760 B (the kind 10 `say!` path, a 710 B Roc function, and a 400 B one, less inlining). Then each arm line 54 B (TodoMVC s2) to 61 B (calc), and each base line after the first about 100 B. So 1,924 B / 11 lines held about 1,100 B of first-report cost. V2 pays none of the first two: no `Ctx` maker (pure acts), and the pure act's report is one call from `boink_ab`.
 
 2f (TodoMVC s2, reports off): 100,682 B against 99,982 B for the template of master: the rewrite costs +700 B (gate of 12.7: at most +720 B; u2f measured +697). Without 2f (0.16.0) it was +2,079 B (s0 in 11.1: +2,078). V3 on top: the arms +657 B (the arms and engine gate of 12.7 is +2,040 B with the engine's +991 B of 14.4: +1,648 B, met).
 
@@ -760,9 +760,9 @@ Check host (`ops` flavor, render law and `verify` on), Chromium, `.tmp/v3cp/smok
 
 | App | Reports | Calls | Law, promises, errors |
 |---|---|---|---|
-| calc_tpl keydown | V2 | digit 2, `+` 6, `=` 11, `=` by zero 2, Backspace 1, Escape 8, `m` 1, Shift 0, ArrowLeft 0, Enter 13 | 25/0, 0, 0 |
-| calc_tpl keydown | off | 11, 11, 13, 14, 14, 13, 13, 13, 13, 15: the static set | 25/0, 0, 0 |
-| calc_tpl clicks | V2 | digit 2, `+` 6, `=` 15, `=` by zero 2, Backspace 1, Escape 8, `m` 2 | |
+| calc keydown | V2 | digit 2, `+` 6, `=` 11, `=` by zero 2, Backspace 1, Escape 8, `m` 1, Shift 0, ArrowLeft 0, Enter 13 | 25/0, 0, 0 |
+| calc keydown | off | 11, 11, 13, 14, 14, 13, 13, 13, 13, 15: the static set | 25/0, 0, 0 |
+| calc clicks | V2 | digit 2, `+` 6, `=` 15, `=` by zero 2, Backspace 1, Escape 8, `m` 2 | |
 | TodoMVC s2 | V2 | key `a` 0, Enter 12, edit key `x` 0, Escape 9, commit 11, drop 7 | 14/0, 0, 0 |
 | TodoMVC s2 | off | 8, 12, 12, 11, 11, 7 | 14/0, 0, 0 |
 | TodoMVC (master) | V2 | 11, 15, 12, 11, 11, 7: as 0.16.0 (its keydowns write `model` and the whole item, and the merged edit field handler has an act with no arm, so it does not narrow; V3 rewrites them) | 14/0, 0, 0 |
@@ -772,7 +772,7 @@ Every run ends in the same page state as without reports (the smoke scripts read
 
 ### 15.5 Gates
 
-On `4a21c8c` with the V2 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new `tests/boink/arms` with its expects, every example `boink check`), `boink-lsp-test` (the new hover cases), `e2e-templates` (20 of 20, with the build-and-exec roc shim), `e2e-web-1`, `e2e-web-2`, `l3-sets` (the first run failed `tests/e2e/stress_test.roc` with `Leak("3 1 112240 0", "3 1 112752 0")`: that test runs the L3 app `examples/stress/app.roc`, which boink does not build; the second run passed), `parity-web`, `dvui-tpl`, `blitz-host`, `blitz-test-2`, `blitz-test-3`: all pass. Then rebased on `5940965` (build.zig, ci.sh and DVUI docs only): `boink-test`, `boink-lsp-test` and `sizes` again. `markup.zig` is unchanged, so `scripts/blitz.sh specs_app` was not needed.
+On `4a21c8c` with the V2 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new `tests/boink/arms` with its expects, every example `boink check`), `boink-lsp-test` (the new hover cases), `e2e-templates` (20 of 20, with the build-and-exec roc shim), `e2e-web-1`, `e2e-web-2`, `l3-sets` (the first run failed `tests/e2e/stress_l3_test.roc` with `Leak("3 1 112240 0", "3 1 112752 0")`: that test runs the L3 app `examples/stress_l3/app.roc`, which boink does not build; the second run passed), `parity-web`, `dvui-tpl`, `blitz-host`, `blitz-test-2`, `blitz-test-3`: all pass. Then rebased on `5940965` (build.zig, ci.sh and DVUI docs only): `boink-test`, `boink-lsp-test` and `sizes` again. `markup.zig` is unchanged, so `scripts/blitz.sh specs_app` was not needed.
 
 ### 15.6 Mutants
 
@@ -780,9 +780,9 @@ Each a capped build and test; `.tmp/v2/mut/` (`apply.py`, `run.sh`):
 
 | Mutant | Killed by |
 |---|---|
-| The line of arm 1 dropped | Unit test "handler bodies (R1): leaves, runs and V's arm reports" (no `bitwise_or(4)`); calc_tpl on the check host: render law 25/13, 13 broken promises (`+` makes 0 hole calls and the op sign stays empty) |
+| The line of arm 1 dropped | Unit test "handler bodies (R1): leaves, runs and V's arm reports" (no `bitwise_or(4)`); calc on the check host: render law 25/13, 13 broken promises (`+` makes 0 hole calls and the op sign stays empty) |
 | No `#b` token | Unit tests "handler bodies (R1)" and "V2: reports by default" (op `b`); on the check host the engine takes the static set (digit 11 calls, not 2) |
-| A wrong arm mask (the bit of the next arm) | Unit test "handler bodies (R1)"; calc_tpl on the check host: render law 25/15, 15 broken promises |
+| A wrong arm mask (the bit of the next arm) | Unit test "handler bodies (R1)"; calc on the check host: render law 25/15, 15 broken promises |
 | The fused 2f update writes only its first field | Unit test "V2: two field writes to one item"; the `tests/boink/arms` expect on the test host (Escape keeps the old draft: 67 of 68 passed) |
 
 ### 15.7 Sizes
@@ -791,9 +791,9 @@ Each a capped build and test; `.tmp/v2/mut/` (`apply.py`, `run.sh`):
 
 | Size | Before | V2 | Delta | Budget | Why |
 |---|---|---|---|---|---|
-| `web/size/jsbench_tpl.wasm` | 83,636 | 83,740 | +104 | 84,480 | Its edit acts send the base report and get `#b` (15.1) |
-| `web/size/todomvc_tpl.wasm` | 99,982 | 100,680 | +698 | 100,992 | The drop keydown of the edit field reports its arm (15.3); no call is saved until V3 (15.8 row 2) |
-| `web/speed/jsbench_tpl.wasm` | 102,633 | 102,753 | +120 | 103,680 | As `web/size/jsbench_tpl.wasm` |
+| `web/size/jsbench.wasm` | 83,636 | 83,740 | +104 | 84,480 | Its edit acts send the base report and get `#b` (15.1) |
+| `web/size/todomvc.wasm` | 99,982 | 100,680 | +698 | 100,992 | The drop keydown of the edit field reports its arm (15.3); no call is saved until V3 (15.8 row 2) |
+| `web/speed/jsbench.wasm` | 102,633 | 102,753 | +120 | 103,680 | As `web/size/jsbench.wasm` |
 
 The other 9 sizes and runtime.js are unchanged.
 
@@ -815,10 +815,10 @@ Built 2026-11-27 on master `c347eb9` (boink 0.17.0, not changed) in a worktree, 
 
 | Part | Change | Where |
 |---|---|---|
-| New-todo keydown | `model = add_key(e, model)` is now statements: `if e == "Enter" and !draft.trim().is_empty() { todos = todos.append(new_todo(next_id, draft.trim())); draft = ""; next_id = next_id + 1 }`. The script function `add_key` is removed | `examples/todomvc_tpl/TodoMvc.boink` |
-| Edit field keydown | `todo = edit_key(e, todo)` is now `if e == "Enter" { todo = commit(todo) } else if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }` (the s2 form of 12.7). The script function `edit_key` is removed. The drop keydown and the blur handler do not change | `examples/todomvc_tpl/TodoMvc.boink` |
-| Hole call test | New `key_calls_test.roc`: sends each key as a keydown event alone and reads the hole calls of its update (key `a`, Enter, edit key `x`, Escape, Enter that commits, Enter on an empty draft that drops), and checks the page after each key. It compares the counts with `TODOMVC_KEY_CALLS` when that variable is set, and prints them (`key calls: ...`) | `examples/todomvc/tests/`, `tests/e2e/parts.txt` (part 1) |
-| Template counts | `TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 9, commit 11, drop 7"`. `TODOMVC_ADD_CALLS=15` is removed: an add now calls 12 holes, the default of `add_test.roc` (the L3 app's count) | `scripts/boink-e2e.sh`, `examples/todomvc/tests/add_test.roc` (comment) |
+| New-todo keydown | `model = add_key(e, model)` is now statements: `if e == "Enter" and !draft.trim().is_empty() { todos = todos.append(new_todo(next_id, draft.trim())); draft = ""; next_id = next_id + 1 }`. The script function `add_key` is removed | `examples/todomvc/TodoMvc.boink` |
+| Edit field keydown | `todo = edit_key(e, todo)` is now `if e == "Enter" { todo = commit(todo) } else if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }` (the s2 form of 12.7). The script function `edit_key` is removed. The drop keydown and the blur handler do not change | `examples/todomvc/TodoMvc.boink` |
+| Hole call test | New `key_calls_test.roc`: sends each key as a keydown event alone and reads the hole calls of its update (key `a`, Enter, edit key `x`, Escape, Enter that commits, Enter on an empty draft that drops), and checks the page after each key. It compares the counts with `TODOMVC_KEY_CALLS` when that variable is set, and prints them (`key calls: ...`) | `examples/todomvc_l3/tests/`, `tests/e2e/parts.txt` (part 1) |
+| Template counts | `TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 9, commit 11, drop 7"`. `TODOMVC_ADD_CALLS=15` is removed: an add now calls 12 holes, the default of `add_test.roc` (the L3 app's count) | `scripts/boink-e2e.sh`, `examples/todomvc_l3/tests/add_test.roc` (comment) |
 | Goldens | `tests/boink/todomvc` (a link to the template): `TodoMvc.roc`, `.roc.map`, `.explain.txt` regenerated | `tests/boink/todomvc/` |
 
 `boink explain` of the template (each act now has arms, so the merged edit field handler narrows; 15.8 row 2):
@@ -841,7 +841,7 @@ Check host (`ops` flavor, render law and `verify` on), Chromium. The smoke is `.
 | Smoke, template after V3 | 0 | 12 | 0 | 9 | 11 | 7 | 14/0, 0, 0 |
 | `key_calls_test`, template before V3 | 11 | 15 | 12 | 11 | 11 | 7 | The test fails (`KeyCalls`) |
 | `key_calls_test`, template after V3 | 0 | 12 | 0 | 9 | 11 | 7 | Pass |
-| `key_calls_test`, L3 TodoMVC (`examples/todomvc`, e2e-web-1) | 6 | 12 | 10 | 9 | 9 | 7 | Pass (no counts checked) |
+| `key_calls_test`, L3 TodoMVC (`examples/todomvc_l3`, e2e-web-1) | 6 | 12 | 10 | 9 | 9 | 7 | Pass (no counts checked) |
 | `add_test` (second add, 1 todo kept) | | 15 to 12 | | | | | Pass |
 
 The capped re-measure agrees with 12.7 and 15.4. The template now makes fewer calls than its L3 twin for key `a` and edit key `x`, the same for Enter, Escape and the drop, and 2 more for the commit (16.6 row 2). Every run ends in the same page state as before V3 (the smoke and the test read it after each key). `typed` (the input events of the new-todo field) stays 3.
@@ -852,7 +852,7 @@ Release wasm (`--opt=size`, `release-ops`, `scripts/perf-record.sh sizes`):
 
 | Size | Before V3 (record) | V3 | Delta | Budget in `perf/sizes.tsv` | Result |
 |---|---|---|---|---|---|
-| `web/size/todomvc_tpl.wasm` | 100,680 | 101,339 | +659 | 100,992 | Over by 347 B: `perf/sizes.tsv` not updated |
+| `web/size/todomvc.wasm` | 100,680 | 101,339 | +659 | 100,992 | Over by 347 B: `perf/sizes.tsv` not updated |
 
 The other web sizes and runtime.js do not change. 101,339 B is the same as the V2 probe "TodoMVC s2" of 15.3, so the split of 15.3 holds:
 
@@ -866,7 +866,7 @@ The budget of `perf/sizes.tsv` (100,992 B) was set in V2 for the template before
 
 ### 16.4 Gates
 
-On `c347eb9` with the V3 change, each a capped job, one at a time: `e2e-templates` (21 of 21, with the build-and-exec roc shim), `e2e-web-1` (with the new test on the L3 app), `e2e-web-2`, `l3-sets`, `parity-web` (the todos scripts on the L3 app and on the template), `boink-test` (after the goldens of 16.1): all pass. The alloc gate of `add_test` (`boink-speed/todomvc.add`) passes. boink and the desktop copy `examples/blitz/todomvc_tpl/TodoMvc.boink` do not change, so the desktop gates were not run (16.6 row 1). Then moved to `b27b425` (`perf/sizes.tsv` host rows only; the web rows and the budget above are unchanged).
+On `c347eb9` with the V3 change, each a capped job, one at a time: `e2e-templates` (21 of 21, with the build-and-exec roc shim), `e2e-web-1` (with the new test on the L3 app), `e2e-web-2`, `l3-sets`, `parity-web` (the todos scripts on the L3 app and on the template), `boink-test` (after the goldens of 16.1): all pass. The alloc gate of `add_test` (`boink-speed/todomvc.add`) passes. boink and the desktop copy `examples/blitz/todomvc/TodoMvc.boink` do not change, so the desktop gates were not run (16.6 row 1). Then moved to `b27b425` (`perf/sizes.tsv` host rows only; the web rows and the budget above are unchanged).
 
 ### 16.5 Mutants
 
@@ -883,7 +883,7 @@ Each a capped build of the template on the check host and the named tests (`.tmp
 
 | # | Item | For |
 |---|---|---|
-| 1 | `examples/blitz/todomvc_tpl/TodoMvc.boink` is a copy of the web template and is not changed: the desktop tests use it (`tests/blitz/sets/todomvc.txt` with its hole call sums, `tests/blitz/alloc_limits.txt`, the dev and mutant scripts of `scripts/blitz.sh`). Its comment "a copy of examples/todomvc_tpl/TodoMvc.boink" is now not true | **Done** in V3d (2026-11-27): the desktop copy takes V3's form and is byte-identical to the web template again; desktop sets hole calls with sets 520 to 306 (863 without), the same DOM after each of the 39 steps, alloc limits unchanged; blitz-host, blitz-test-2/3 pass |
+| 1 | `examples/blitz/todomvc/TodoMvc.boink` is a copy of the web template and is not changed: the desktop tests use it (`tests/blitz/sets/todomvc.txt` with its hole call sums, `tests/blitz/alloc_limits.txt`, the dev and mutant scripts of `scripts/blitz.sh`). Its comment "a copy of examples/todomvc/TodoMvc.boink" is now not true | **Done** in V3d (2026-11-27): the desktop copy takes V3's form and is byte-identical to the web template again; desktop sets hole calls with sets 520 to 306 (863 without), the same DOM after each of the 39 steps, alloc limits unchanged; blitz-host, blitz-test-2/3 pass |
 | 2 | The commit (Enter in the edit field) calls 11 holes, the L3 app 9: `todo = commit(todo)` writes the whole item. As statements (`todo.title = todo.draft.trim(); todo.editing = Bool.False`, inside `if todo.editing`) it would write `todos.title todos.editing` only. Not done: it is outside option 2f, and it costs bytes | A later step, if wanted |
 | 3 | The Escape write `todo.draft = todo.title` has no effect that a user can see: the edit field shows only while `editing`, and the double-click sets `draft` again. Before V3, `edit_key` wrote it too, and the L3 app does the same. Kept | None |
 | 4 | The stress template has no keydown and no handler with a no-op path (its clicks always write), so V3 changes nothing there | None |
@@ -896,13 +896,13 @@ Done 2026-11-27 on master `d764c9b` (boink 0.17.0, not changed) in a worktree, e
 
 | Part | Change | Where |
 |---|---|---|
-| Header comment | It pointed to section 13, which describes the `if` chain of V3cp and says that a `match` gets no arms. Now it points to `docs/BOINK_HANDLER_BODIES.md` 9 and sections 15 and 17, says that each branch that writes is an arm, and names the test | `examples/calc_tpl/Calc.boink`, `examples/calc_tpl/app.roc` |
-| Hole call test | New `calc_tpl_test.roc`: sends 14 keys to the root as keydown events alone (each update is one key), reads `app.stats.calls` after each, checks the page (display, error, history count, the `M` mark) at 5 points and the render law at the end. The counts are a fixed expectation in the test (calc_tpl is a template app only, so the e2e-web build and `scripts/boink-e2e.sh` give the same counts), printed as `calc key calls: ...` | `tests/e2e/calc_tpl_test.roc` |
-| Gates | e2e-web part 2 (the part with less time), and `scripts/boink-e2e.sh` builds `calc_tpl.wasm` and runs the test (e2e-templates) | `tests/e2e/parts.txt`, `scripts/boink-e2e.sh` |
+| Header comment | It pointed to section 13, which describes the `if` chain of V3cp and says that a `match` gets no arms. Now it points to `docs/BOINK_HANDLER_BODIES.md` 9 and sections 15 and 17, says that each branch that writes is an arm, and names the test | `examples/calc/Calc.boink`, `examples/calc/app.roc` |
+| Hole call test | New `calc_test.roc`: sends 14 keys to the root as keydown events alone (each update is one key), reads `app.stats.calls` after each, checks the page (display, error, history count, the `M` mark) at 5 points and the render law at the end. The counts are a fixed expectation in the test (calc is a template app only, so the e2e-web build and `scripts/boink-e2e.sh` give the same counts), printed as `calc key calls: ...` | `tests/e2e/calc_test.roc` |
+| Gates | e2e-web part 2 (the part with less time), and `scripts/boink-e2e.sh` builds `calc.wasm` and runs the test (e2e-templates) | `tests/e2e/parts.txt`, `scripts/boink-e2e.sh` |
 
 ### 17.2 Hole calls
 
-Check host (`ops` flavor, render law and `verify` on), Chromium, `calc_tpl_test.roc`. Keys in this order:
+Check host (`ops` flavor, render law and `verify` on), Chromium, `calc_test.roc`. Keys in this order:
 
 | Key | `7` | `+` | `8` | `=` | `/` | `0` | `=` by zero | Backspace | Escape | `5` | `m` | Shift | ArrowLeft | Enter | Law |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -914,7 +914,7 @@ The counts equal 15.4 and 13.2; the static set equals the "s, E2b" column of 13.
 
 ### 17.3 Mutants
 
-Each a capped build of calc_tpl on the check host and `calc_tpl_test.roc` (`.tmp/v4/wt/.tmp/calc_only.sh`, a 300 s limit on the test):
+Each a capped build of calc on the check host and `calc_test.roc` (`.tmp/v4/wt/.tmp/calc_only.sh`, a 300 s limit on the test):
 
 | Mutant | Result |
 |---|---|
@@ -923,7 +923,7 @@ Each a capped build of calc_tpl on the check host and `calc_tpl_test.roc` (`.tmp
 
 ### 17.4 Bytes
 
-calc_tpl is not in `perf/sizes.tsv`, and V3c changes only comments in its code, so no size changes. The bytes with and without V are those of 15.3 (release wasm, `--opt=size`, `release-ops`, the V1 host): 88,733 B with reports off, 89,662 B with V2's reports (+929 B), and the V1 engine +1,108 B more than master's host for the same code (14.4).
+calc is not in `perf/sizes.tsv`, and V3c changes only comments in its code, so no size changes. The bytes with and without V are those of 15.3 (release wasm, `--opt=size`, `release-ops`, the V1 host): 88,733 B with reports off, 89,662 B with V2's reports (+929 B), and the V1 engine +1,108 B more than master's host for the same code (14.4).
 
 ### 17.5 Gates
 

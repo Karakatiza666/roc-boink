@@ -39,7 +39,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 
 ## Shared state
 
-State that many components use lives in the `shared` field of the model. A composable is a module with a state type, actions and views typed on any model or part with its field in `shared`; components import it, and no parent passes it down (as Vue 3 composables). `Html.focus_shared` and `Html.each_shared` mount a component whose part is `Html.Shared(Local, Shared)`: its own state and the shared state. An `each_shared` list refreshes all its items when the shared state changes, after any write. Guide: [docs/BOINK_SHARED_STATE.md](BOINK_SHARED_STATE.md). Example: `examples/shared/` (composables `Auth.roc` and `Cart.roc`).
+State that many components use lives in the `shared` field of the model. A composable is a module with a state type, actions and views typed on any model or part with its field in `shared`; components import it, and no parent passes it down (as Vue 3 composables). `Html.focus_shared` and `Html.each_shared` mount a component whose part is `Html.Shared(Local, Shared)`: its own state and the shared state. An `each_shared` list refreshes all its items when the shared state changes, after any write. Guide: [docs/BOINK_SHARED_STATE.md](BOINK_SHARED_STATE.md). Example: `examples/shared_l3/` (composables `Auth.roc` and `Cart.roc`).
 
 ## Tasks
 
@@ -69,7 +69,7 @@ search! = |q, io| {
 el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching..." }, search!)], [])
 ```
 
-A wait (`send!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search/app.roc`.
+A wait (`send!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search_l3/app.roc`.
 
 In a handler with a `Ctx`, a start mode says what happens when a task already runs under the same key. A key belongs to a key table: the one of the handler's `{#each}` item, or the top level's. `io.run!`, `io.latest!`, `io.first!` and `io.cancel!` do the same from a task, in the same table. On every platform (web, Blitz, DVUI, macOS):
 
@@ -112,7 +112,7 @@ Task.scope!(io, |s| {
 })
 ```
 
-`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured/app.roc`, `examples/sockets/app.roc`, `examples/chat/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
+`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured_l3/app.roc`, `examples/sockets_l3/app.roc`, `examples/chat_l3/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
@@ -199,7 +199,7 @@ On the web, streams use the add-on `stream.js` (release asset `roc-boink-stream.
 
 ### Tests
 
-`Io.scripted` answers the requests of a task in a unit test. In a spec, `(stub-http ...)` with the options `:after <ms>` and `:chunks (...) :every <ms>` stages answers, and `(expect-request :url ... :method ... :count n)` checks what was sent ([docs/BOINK_SPECS.md](BOINK_SPECS.md) 6.22). Example: `examples/api` (list, create with a 422, search with `latest!`, save with `first!`, a cancel button, retry, a streamed response, an upload with progress; `platforms/web/www/serve.mjs` answers its routes).
+`Io.scripted` answers the requests of a task in a unit test. In a spec, `(stub-http ...)` with the options `:after <ms>` and `:chunks (...) :every <ms>` stages answers, and `(expect-request :url ... :method ... :count n)` checks what was sent ([docs/BOINK_SPECS.md](BOINK_SPECS.md) 6.22). Example: `examples/api_l3` (list, create with a 422, search with `latest!`, save with `first!`, a cancel button, retry, a streamed response, an upload with progress; `platforms/web/www/serve.mjs` answers its routes).
 
 ## Query cache
 
@@ -333,7 +333,7 @@ In a `.boink` template the same node is an element. The `bind:` path gives the l
 
 The element has no children and takes `stored` (a `Stored` key built once, reading no model or local name), `bind:value` (a path of the model) and `onproblem` (changes the model only, no `Ctx`). Each is required. It goes in the template of an app, not in an `{#each}`, the content of a component use or a part of an `{#await}`: it keeps one model path while it is mounted. Any other use is the error PERSIST.
 
-`persist` runs replies only, so it works where tasks do not (a browser without JSPI). Example: `examples/storage/app.roc`.
+`persist` runs replies only, so it works where tasks do not (a browser without JSPI). Example: `examples/storage_l3/app.roc`.
 
 | Case | What to do |
 |---|---|
@@ -356,7 +356,7 @@ Android has no quota: a store never answers `Quota`. A cookie is not in the stor
 
 ## Forms
 
-A form is a `Form(Draft, Code)` field of the model. The draft is a record that the inputs bind to. Its `check` method says what is valid, and the form derives the issues from it on every read. In a `.boink` template, `bind:` on a path under `F.draft` is all the wiring a field needs. Example: `examples/form_tpl` (a sign-up form with an async name check, a submit that maps a 422 onto its fields, rows with keys and a draft save).
+A form is a `Form(Draft, Code)` field of the model. The draft is a record that the inputs bind to. Its `check` method says what is valid, and the form derives the issues from it on every read. In a `.boink` template, `bind:` on a path under `F.draft` is all the wiring a field needs. Example: `examples/form` (a sign-up form with an async name check, a submit that maps a 422 onto its fields, rows with keys and a draft save).
 
 ```roc
 Draft := { name : Str, email : Str, agree : Bool, rows : List(Row) }.{
@@ -469,7 +469,7 @@ A refused pair is a compile error that names the fix ([docs/BOINK_SCHEMA.md](BOI
 
 ## Routing
 
-A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app. Example: `examples/routes_tpl` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz and macOS; DVUI has no router in this release.
+A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app. Example: `examples/routes` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz and macOS; DVUI has no router in this release.
 
 ```
 app.roc
@@ -563,7 +563,7 @@ In a routed Android app the system Back (key, button or gesture) goes one entry 
 | The screen turns | The router and its guard stay, and Back works at once |
 | The system ended the process in the background | The new process starts at the first entry and pushes the URLs that it saved, so Back goes through them. Page state is new; use `<boink:persist>` for what must live |
 
-`Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system. The routed example is `examples/android/routes_tpl`.
+`Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system. The routed example is `examples/android/routes`.
 
 ### Search, title, deep links
 
@@ -583,7 +583,7 @@ A deep link is the URL at the start. Web: the page URL, with the base removed. B
 
 ### A router without files
 
-An app can write `Route` (`parse`, `href`) itself and keep `nav : Router.Nav` in the model. It applies `Router.event` on the port `boink.nav`, starts the host with `Router.start!`, and matches on its route. The generated `Routes` text is the reference. L3 apps use `Html.on_port_with("boink.nav", ...)`. `examples/navigation` is this form.
+An app can write `Route` (`parse`, `href`) itself and keep `nav : Router.Nav` in the model. It applies `Router.event` on the port `boink.nav`, starts the host with `Router.start!`, and matches on its route. The generated `Routes` text is the reference. L3 apps use `Html.on_port_with("boink.nav", ...)`. `examples/navigation_l3` is this form.
 
 ### Deploying routes
 
@@ -665,7 +665,7 @@ Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input
 
 ## Animation
 
-An animation runs in the host. The app only marks an element, and Boink makes no Roc call for each frame. The examples below are `.boink` files for an Android app. They compile, and `examples/android/motion_tpl` shows each word in one app. The last table says which word works on which target.
+An animation runs in the host. The app only marks an element, and Boink makes no Roc call for each frame. The examples below are `.boink` files for an Android app. They compile, and `examples/android/motion` shows each word in one app. The last table says which word works on which target.
 
 | Word | What it does |
 |---|---|
@@ -1122,11 +1122,11 @@ From a windowed list (before 0.0.5):
 | `select=` with `window=` was an error | `select=` with `lazy` works |
 | `Ui.table_state(28, 168)`, `Ui.table(labels, id, ...)` | `Ui.table_state`, `Ui.table(id, ...)` |
 
-Examples: `examples/contacts_tpl` (10,000 contacts, a search filter, a selection, a detail pane and a button that scrolls to the selection; `examples/macos/contacts_tpl` is the macOS twin), `examples/lazy_tpl` (100,000 rows), `examples/biglist` (L3, `Html.each_lazy`), `examples/hydrate_lazy` (a server-rendered page that hydrates). The L3 forms are `Html.each_lazy`, `Mac.each_lazy`, `Mobile.each_lazy` (Android) and `Dvui.each_lazy`, with `Mac.each_lazy_kept`, `Mobile.each_lazy_kept` and `Dvui.each_lazy_kept` for a filter. On Android the list is a LazyColumn with one item for each place: a place that is not mounted is a placeholder as high as the last row laid out, the rows near the view are mounted (`overscan`), a text field that has the focus keeps its row mounted, and LazyColumn keeps the first item in view where it is when rows come in above it. `examples/android/rows_tpl` is a lazy list. Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.13.
+Examples: `examples/contacts` (10,000 contacts, a search filter, a selection, a detail pane and a button that scrolls to the selection; `examples/macos/contacts` is the macOS twin), `examples/lazy` (100,000 rows), `examples/biglist_l3` (L3, `Html.each_lazy`), `examples/hydrate_lazy_l3` (a server-rendered page that hydrates). The L3 forms are `Html.each_lazy`, `Mac.each_lazy`, `Mobile.each_lazy` (Android) and `Dvui.each_lazy`, with `Mac.each_lazy_kept`, `Mobile.each_lazy_kept` and `Dvui.each_lazy_kept` for a filter. On Android the list is a LazyColumn with one item for each place: a place that is not mounted is a placeholder as high as the last row laid out, the rows near the view are mounted (`overscan`), a text field that has the focus keeps its row mounted, and LazyColumn keeps the first item in view where it is when rows come in above it. `examples/android/rows` is a lazy list. Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.13.
 
 ## Promises: `{#await}`
 
-An await block shows a pending part while a task runs, then the part for its result. In a `.boink` template, write the task after `{#await`, and the parts after `{:then}` and `{:catch}` (from `examples/search_tpl`):
+An await block shows a pending part while a task runs, then the part for its result. In a `.boink` template, write the task after `{#await`, and the parts after `{:then}` and `{:catch}` (from `examples/search`):
 
 ```
 {#await |io| search!(query, retry, io)}
@@ -1156,10 +1156,10 @@ An await block shows a pending part while a task runs, then the part for its res
 | In a settled part, the attribute holes of one element share one read set (the union). Each text hole has its own set, and a handler its write set (AW5) | - |
 | The parts of an L3 `Html.await` read all, unless the app puts a `Lift.scope` in the part | - |
 | An `{#each}` over a part value (`{:then hits}`, `{#each hits as h (h.id)}`) is read-only: a write to the item, `bind:`, `select=` and a handler with a `Ctx` parameter in the item are the error `AWAIT EACH` (AW6.4) | - |
-| In a component on html (AW6.3, `examples/comps_tpl`) and on DVUI (AW6.3d, `examples/dvui_tpl/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
-| A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
+| In a component on html (AW6.3, `examples/comps`) and on DVUI (AW6.3d, `examples/dvui_tpl/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
+| A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
 
-The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), and with a delay `View.await_delayed(ms, key, task!, pending, then, catch)` (`ms : s -> U64`). Examples: `examples/search_tpl` (template), `examples/settles/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
+The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), and with a delay `View.await_delayed(ms, key, task!, pending, then, catch)` (`ms : s -> U64`). Examples: `examples/search` (template), `examples/settles_l3/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
 
 ## Busy and progress: `<progress>` on a phone
 
@@ -1196,7 +1196,7 @@ The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), an
 | Battery | A bar asks for no frames. A spinner on Android asks for frames only while it is on the screen |
 | Reduced motion | What the system does: with no animations in the Android settings the spinner stands still |
 
-`examples/android/fetch_tpl` shows a spinner while a page loads.
+`examples/android/fetch` shows a spinner while a page loads.
 
 ## Lists of any value: `{#each}` over `iter`
 
@@ -1229,7 +1229,7 @@ Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.12a.
 
 ## Variants: `{#match}`
 
-A match block shows one case for each tag of a tag union. In a `.boink` template, write the value after `{#match`, and each case after `{:case}`. The pattern is a Roc pattern (from `examples/match_tpl`):
+A match block shows one case for each tag of a tag union. In a `.boink` template, write the value after `{#match`, and each case after `{:case}`. The pattern is a Roc pattern (from `examples/match`):
 
 ```
 {#match st}
@@ -1417,7 +1417,7 @@ A slot can take arguments. The component gives them in the render, and the snipp
 | What a write calls | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state of the use and what the props of the use read. In the component, an `{#each}` around a slot render refreshes all its items on each write that reaches it |
 | Errors (`SLOT`) | At a use: a `{#snippet}` or content for a slot that the component does not have, a slot given two times, a snippet whose number of parameters is not the number of arguments, and more than one root where the slot is the whole body of a block. In content: a write of a slot argument (also `bind:`), and `select=` on an `{#each}` over a slot argument. In the component: a different number of arguments in two renders of one slot, a slot render that is not a call (`{@render name}`), and a slot in a part of an `{#await}` |
 
-The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots_tpl`, `examples/slots_nested_tpl` (forwarding and nested uses), `examples/slots_args_tpl` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.6.
+The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots`, `examples/slots_nested` (forwarding and nested uses), `examples/slots_args` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.6.
 
 ## A view built from data (`{@render e}`)
 
@@ -1643,7 +1643,7 @@ build = Build.{
 | `boink build --verify-plugins app.roc` | Runs each plugin two times and fails when the outputs differ |
 | `boink explain --app=app.roc Post.md` (also `emit`) | The explain report (or the module) of a file that a plugin claims, each row at its line in `Post.md` |
 
-In `boink dev`, a prose edit in a file that a plugin claims is a markup swap with no build, as for a `.boink` file. So is a markup change of a virtual module, when a file that its `load` named in `deps` changes. A change of `Build.roc` or of a plugin's code makes a new runner. In the editor, `boink lsp` gives the diagnostics of a file that a plugin claims as you type: the plugin's errors and boink's errors, at the line and column of that file, from the buffer and not from the saved file. On save, it also gives roc's errors in the file's holes. Hover and go to definition work in a hole of that file, at its lines: hover gives the type of a name, and definition goes to its place in the script. When the plugin runner is not built yet, the file shows one note while the runner builds in the background; typing does not wait for it. Example: `examples/plugin_tpl` (the Roc plugin `Upper` for `.up` files). How to write a plugin: [docs/RECIPES.md](RECIPES.md) "Plugins". Rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a.
+In `boink dev`, a prose edit in a file that a plugin claims is a markup swap with no build, as for a `.boink` file. So is a markup change of a virtual module, when a file that its `load` named in `deps` changes. A change of `Build.roc` or of a plugin's code makes a new runner. In the editor, `boink lsp` gives the diagnostics of a file that a plugin claims as you type: the plugin's errors and boink's errors, at the line and column of that file, from the buffer and not from the saved file. On save, it also gives roc's errors in the file's holes. Hover and go to definition work in a hole of that file, at its lines: hover gives the type of a name, and definition goes to its place in the script. When the plugin runner is not built yet, the file shows one note while the runner builds in the background; typing does not wait for it. Example: `examples/plugin` (the Roc plugin `Upper` for `.up` files). How to write a plugin: [docs/RECIPES.md](RECIPES.md) "Plugins". Rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a.
 
 ### What a web build writes
 
@@ -1738,4 +1738,4 @@ The front matter subset:
 | `weight: 1.5` | `Dec` |
 | `tags: [a, "b c"]`, or `tags:` and then one `- a` line for each item | `List(Str)` |
 
-A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md`. Recipe: [docs/RECIPES.md](RECIPES.md) "Markdown pages".
+A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md_l3`. Recipe: [docs/RECIPES.md](RECIPES.md) "Markdown pages".

@@ -102,7 +102,7 @@ Cost per write against today [inferred, measured in Y0]: the same host call, plu
 |---|---|---|
 | `Html.effect` | `(s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)` | As in X1. One writer: the place around it (`Html.focus(lens, Html.scope(labels, ...))`) |
 | `Html.effect_at` | `(s -> Str), Str, Lens(s, a), (Str, Io(a) => Try({}, [Canceled, ..e])) -> View(s)` | One writer from a lens and its labels. Body: `View.switch(key, \|k\| Html.focus(lens, Html.scope(labels, Html.task("", \|io\| task!(k, io)))))` [checked] |
-| Several writers | A task node whose `b` starts with the tokens `">hits >busy >error >busy+error "`, or a handler `.writes(">hits >busy >error >busy+error")`, and `\|k, io\| search!(k, Io.effects(io), { hits: Writer.of(io, 0, hits_l), ... })` (`examples/writers/app.roc`) | The index and the label are written apart: a promise (Q2). Same engine path as templates |
+| Several writers | A task node whose `b` starts with the tokens `">hits >busy >error >busy+error "`, or a handler `.writes(">hits >busy >error >busy+error")`, and `\|k, io\| search!(k, Io.effects(io), { hits: Writer.of(io, 0, hits_l), ... })` (`examples/writers_l3/app.roc`) | The index and the label are written apart: a promise (Q2). Same engine path as templates |
 
 ### 3.5 Examples
 
@@ -331,7 +331,7 @@ Revised after AW0 and AW0b (section "AW0b result"), and after AW2c and AW3 for w
 | X1 | Add `Html.effect_at` (3.4). The C4b finding (a task node in a `switch` branch has no scope) is fixed by the writer tokens on the node itself |
 | Y0 (new, before X2b) | Probe: the sketch built in release. Measure (a) the size of one `Io(Model)` task against the writers form, (b) `stat_allocs` per task start (3.7 row 2), (c) `stat_alloc_bytes` of a group write of a list (3.7 row 1), (d) hole calls of the search script, per task set against per writer. Gate: a table here, and the per-write cost of 3.3 confirmed |
 | X2b | Core `Writer` (over `Io.writer_access`) and `Io.effects`; `compile.zig` `>path` and `>a+b` tokens to a writer list of set ids (H1); `roc_access` maps `mode >> 8` to a set id; the same in desktop and DVUI. The same code serves handlers and task nodes; a handler or node with writer tokens gives its task the empty own set (Y0b.5). Gate: an engine test: a `busy` write does not call a `hits` hole; a group write is one refresh; web, desktop, DVUI. **Done** ("X2b result") |
-| X2 | boink: `ctx.at(...)` (paths, names, groups, the PLACE checks), the wrapper that builds `Io({})` and the writers, the tokens on element handlers and on `<boink:effect>`; no `writes=`. Gate: goldens; `stress_tpl` calls equal or lower; a mutant that writes outside its writers does not compile (a type error). Done ("X2 result") |
+| X2 | boink: `ctx.at(...)` (paths, names, groups, the PLACE checks), the wrapper that builds `Io({})` and the writers, the tokens on element handlers and on `<boink:effect>`; no `writes=`. Gate: goldens; `stress` calls equal or lower; a mutant that writes outside its writers does not compile (a type error). Done ("X2 result") |
 | X3 | Docs: README "Limits" row for a root task (R6), and `Html.scope` doc lines in `Html.roc:303-312` |
 | C4h | Becomes the DVUI part of R2: a task node takes its node's writer list when it mounts, also at init. Same gate. **Done** (2026-11-27, docs/BOINK_CONSOLIDATE.md C4h): no host change; every host already gives a node mounted at init its `Sub.deps` (writer list or scope). The rules calls were the handlers' tasks at the root, fixed by label scopes in the app |
 | `writes=` | Goes. It is never built |
@@ -341,7 +341,7 @@ Revised after AW0 and AW0b (section "AW0b result"), and after AW2c and AW3 for w
 | AW2 | Engine and hosts: op 17 (4.3 Engine) and `roc_settle` on web, desktop and DVUI; cancel on key change and on block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free (the stale settle: the only guard, see AW0.3); an `io.run!` child of an await task is canceled with it; no hole outside the block is called at settle; a settled part with a nested await; a settle under `focus` and in an `each` item; the check host compares a settled block with op 0. Engine size measured with `--debug`; target at most K1's derive slot (+1.6 KB web host) | **Done** ("AW2 result"): every gate holds but six size budgets (+731 to +874 B per web app)
 | AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. boink's `{#await}` emits the `Await` node, as L3 does. No `Template` literal change: `Template` keeps its fields (AW0.6 row 8 no longer applies). Gate: goldens; an e2e test of search, error and retry; template apps with no await at +0 B | Done ("AW3 result"): every gate holds; template apps +0 B. The `ops` of every app takes a second argument, the settle. Holes of a settled part read all and its handlers write all (AW3.4). `devSwap` op 17 is a separate patch (AW3.6), applied as AW3b
 | AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README. They state that a stale settle is guarded by cancellation, not by the render law | Done (2026-11-27): `docs/TEMPLATES_DESIGN.md` 4.3 has the rules and limits of `{#await}` as built, the README has "Promises: `{#await}`", the DVUI and macOS docs say that `{#await}` is not supported there yet, and this section 4.3 takes the AW2c and AW3 results. Links checked
-| AW5 | The sets of a settled part: boink writes label scopes and handler labels into each part view (option B2 of `.tmp/design/aw5-aw6.md`). Gate: `search_tpl_test` `CountCalls` 2 and `RetryPending` 2; settles_test unchanged; apps with no await at +0 B | Done ("AW5 result"): `inc` 4 to 2 hole calls, Retry 5 to 2
+| AW5 | The sets of a settled part: boink writes label scopes and handler labels into each part view (option B2 of `.tmp/design/aw5-aw6.md`). Gate: `search_test` `CountCalls` 2 and `RetryPending` 2; settles_l3_test unchanged; apps with no await at +0 B | Done ("AW5 result"): `inc` 4 to 2 hole calls, Retry 5 to 2
 
 ## 6. Open questions
 
@@ -633,7 +633,7 @@ What it says:
 | 1 | At `--opt=size` (the size budgets' setting, `scripts/perf-record.sh`), `Writer(a)` costs the same as `Io(Model)` (+48 B) and as the write functions (+98 B), and 1,532 B less than `Io(a)` writers. Y0's cause holds: the cost was the `Io(a)` instance per field type, not the tags, lenses or the record of writers |
 | 2 | Read and wait in the stored function cost +327 B for the search's four writer types (`y0_sww` - `y0_swv`), paid per writer type whether or not the task reads. [inferred] about 80 B per type; `Io(a)` pays about 400 B per type |
 | 3 | A second, type-free closure for the waits (`WriterX`) is worse (+213 B): one more field in every writer costs more than the shared branches |
-| 4 | At `--opt=speed`, both `Writer` forms are larger than `Io(a)` writers (+841 B, +1,027 B), though the write functions are not. Not explained [inferred: the methods are inlined per call site at speed]. Only `jsbench_tpl` is budgeted at speed |
+| 4 | At `--opt=speed`, both `Writer` forms are larger than `Io(a)` writers (+841 B, +1,027 B), though the write functions are not. Not explained [inferred: the methods are inlined per call site at speed]. Only `jsbench` is budgeted at speed |
 | 5 | A one-writer task as `Io({})` and `Writer(T)` costs 437 B less than R4's `Io(T)`, and 160 B more than the same task as `Io(Model)` |
 
 #### Y0b.2 Allocations, group writes, hole calls, render law
@@ -867,7 +867,7 @@ Bold: over the budget in `perf/sizes.tsv`.
 |---|---|---|
 | `roc test packages/core/main.roc` | 94 passed (master: 94) | 94 passed |
 | AW0's 12-step swap test and the render law (`probe/probe.roc` on the shared core) | The log is the same as AW0b's, line for line (task lines aside): correct host 0 law failures, `no_swap` 10, `stale` 3, `accept_stale` 0 (a stale settle is caught only by AW2's cancel gate, as before) | The same: `probe_f.log` is identical to S1's `probe.log` (0, 10, 3, 0) |
-| `tests/e2e/derived_test.roc` (check host, `--opt=speed`, its own port) | 1/1 passed | Not run (the same op list and engine; the core change is the one checked by `roc test`) |
+| `tests/e2e/derived_l3_test.roc` (check host, `--opt=speed`, its own port) | 1/1 passed | Not run (the same op list and engine; the core change is the one checked by `roc test`) |
 | K1's engine tests | The two `op DERIVE` tests of `engine_derive_test.zig` pass (`zig test hostlib/engine/engine.zig --test-filter 'op DERIVE'`); the engine's 82 compile and keyed tests (`hostlib/engine/root.zig`) pass | The engine does not change in either form |
 
 ### AW0c.4 What the shared form costs in code clarity
@@ -930,13 +930,13 @@ Built 2026-11-27 on `8124634` (X1). The shape follows user decisions 1 to 3 afte
 |---|---|
 | Engine test (section 5) | `engine_writers_test.zig`: a `busy` write calls the busy hole only, not the hits hole; the group `busy+error` is one refresh of both holes (2 calls); `>/` calls all; the click's and the node's own refresh call nothing. `compile_html_test.zig`: the lists, the group set, the own set, lead tokens, `>/`, past the list, a port's `b` |
 | Mutants (each in a capped scope with a time limit: `zig test` 300 s, a host suite 600 s) | All 13 killed. Engine: the `+` split ignored, writer tokens kept in the handler's own set, a list that is not the empty set, a handler or task node that ignores its tokens, a task node that reads tokens past its lead, a writer index off by one, tag 0 that keeps the list, a subscription other than a task node with writers. Hosts: the tag ignored on the web (`Mismatch(Busy, "")`, the write woke nothing), on DVUI and on the desktop (`writers` fails at its first `next`); a web child that keeps all (`Mismatch(ChildCalls, "5")`) |
-| Web | `examples/writers/app.roc` and `tests/e2e/writers_test.roc` (part 1, check host): the click 0 hole calls, `busy` 1, the group 2, a child's `hits` 1, the root 5, the `busy` defer at the end; render law ok |
+| Web | `examples/writers_l3/app.roc` and `tests/e2e/writers_l3_test.roc` (part 1, check host): the click 0 hole calls, `busy` 1, the group 2, a child's `hits` 1, the root 5, the `busy` defer at the end; render law ok |
 | DVUI, desktop | `tests/dvui/apps/writers.roc` with `tests/dvui/sched/writers.scm` (speed and dev, seeds 0 to 20) and its desktop port `tests/blitz/sched/apps/writers.roc` (seeds 0 to 20, golden equal to the DVUI one): the same calls 0, 1, 2, 1, 5 |
 | Suites | `test`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `dvui-check`, `dvui-test-engine`, `dvui-test-sched`, `dvui-tpl`, `blitz-host`, `blitz-test-1` (sched seeds 0 to 20, `SCHED_CALLS` ticker 202), `blitz-test-2`, `blitz-test-3` pass. boink output is unchanged (no boink source changed), so `boink-test` was not run |
 
 ### X2b.4 Size
 
-`scripts/perf-record.sh sizes`: every app within its budget, +529 to +561 B against `8124634` (`counter` 70,962 to 71,496 B, `outer_tpl` 70,006 to 70,547 B against its budget 70,592 B, `jsbench_tpl` at speed +540 B). All of it is host code; the Roc side adds nothing to an app that builds no writer. Over the +150 to +300 B that 3.3 inferred. By function (release host object): `writersOf` +360, `node` +194 (the handler and task node branches), `record` +89 (the `WIDS` record that `newSet` now shares, `newSet` -84), `roc_access` +86 (`writerSet` inlined), `maskOf` +31, `eReply` +12. Cuts made: the first act's tokens only (-170 B, choice 2), the list in `WIDS` (-140 B against an arena of its own), the child's set in `eReply` (-59 B against two sites).
+`scripts/perf-record.sh sizes`: every app within its budget, +529 to +561 B against `8124634` (`counter` 70,962 to 71,496 B, `outer` 70,006 to 70,547 B against its budget 70,592 B, `jsbench` at speed +540 B). All of it is host code; the Roc side adds nothing to an app that builds no writer. Over the +150 to +300 B that 3.3 inferred. By function (release host object): `writersOf` +360, `node` +194 (the handler and task node branches), `record` +89 (the `WIDS` record that `newSet` now shares, `newSet` -84), `roc_access` +86 (`writerSet` inlined), `maskOf` +31, `eReply` +12. Cuts made: the first act's tokens only (-170 B, choice 2), the list in `WIDS` (-140 B against an arena of its own), the child's set in `eReply` (-59 B against two sites).
 
 ## X2 result: `ctx.at` in boink
 
@@ -972,16 +972,16 @@ Built 2026-11-27 on `5a95a9e` (X2b), rebased on `3a8e6bd` (C4h; it changes no bo
 | Gate | Result |
 |---|---|
 | Goldens | New: `tests/boink/writers` (output, map, explain; `roc check` and `roc test` 59/59 of its `app.roc`), `err_place_overlap`, `err_place_name`, `err_place_item`, `err_place_ctx`. Changed: `m3` only (`<boink:task>` to `<boink:effect>` in the source: the hash, three comment columns +2, the map; the keyed switch op's `b` "" to "8", the key's read set `query`). Every other tracked `.boink` output (`tests/boink`, `examples`, desktop, DVUI, macOS) is byte-identical against `5a95a9e`. `body_forms`: its `Forms.roc` and `Forms.roc.map` were ignored by a tracked `.gitignore` since R1, so the golden failed in a fresh checkout; they are added (byte-identical with `5a95a9e`'s output) and the `.gitignore` removed |
-| A test that fails without the change | `examples/writers_tpl` (the template form of `examples/writers/app.roc`, plus a keyed `<boink:effect>` with one writer) and `tests/e2e/writers_tpl_test.roc` (part 1; in `scripts/boink-e2e.sh`): the click 0 calls, `busy` 1, the group 2, a child's `hits` 1, the root 7 (all holes of this page), the defer; the keyed node's write 1 call, twice; render law ok. Before X2 the template does not build |
+| A test that fails without the change | `examples/writers` (the template form of `examples/writers_l3/app.roc`, plus a keyed `<boink:effect>` with one writer) and `tests/e2e/writers_test.roc` (part 1; in `scripts/boink-e2e.sh`): the click 0 calls, `busy` 1, the group 2, a child's `hits` 1, the root 7 (all holes of this page), the defer; the keyed node's write 1 call, twice; render law ok. Before X2 the template does not build |
 | `zig build boink-test` | pass (152 PASS lines) |
 | `zig build boink-lsp-test` | pass (0 failed) |
 | e2e-templates | 20 passed, 0 failed |
 | `l3-sets` | 21 passed, 0 failed |
 | `dvui-tpl` | pass |
-| `e2e-web-1` | 30/30, `writers_tpl_test` among them (the new test is in part 1) |
+| `e2e-web-1` | 30/30, `writers_test` among them (the new test is in part 1) |
 | blitz-host, blitz-test-2/3 | not run: the boink output of the desktop apps is byte-identical |
-| `stress_tpl` hole calls (`scripts/boink-ops-diff.sh`, size) | 6,571 -> 3,948 before (5a95a9e boink) and after: equal. TodoMVC 200 -> 149, jsbench 12,027 -> 12,015, both the same |
-| Sizes (`scripts/perf-record.sh sizes`) | every size equals the record (`outer_tpl` 70,547 B, budget 70,592 B) |
+| `stress` hole calls (`scripts/boink-ops-diff.sh`, size) | 6,571 -> 3,948 before (5a95a9e boink) and after: equal. TodoMVC 200 -> 149, jsbench 12,027 -> 12,015, both the same |
+| Sizes (`scripts/perf-record.sh sizes`) | every size equals the record (`outer` 70,547 B, budget 70,592 B) |
 
 ### X2.4 Mutants (each in a capped scope with a time limit)
 
@@ -989,7 +989,7 @@ Built 2026-11-27 on `5a95a9e` (X2b), rebased on `3a8e6bd` (C4h; it changes no bo
 |---|---|
 | The task writes the model outside its writers: `io.write!(\|m\| { ..m, error: "outside" })` in `search!` (golden `writers`) | `roc check`: type mismatch at the task (`io : Io({})`) |
 | `ctx.at` without `error`, the task's `Search` still has it | `roc check`: type mismatch at the wrapper call |
-| Token emission: a group's paths as separate tokens (`>/busy >/error`) | `writers_tpl_test`: `Mismatch(Group, "start\|")` |
+| Token emission: a group's paths as separate tokens (`>/busy >/error`) | `writers_test`: `Mismatch(Group, "start\|")` |
 | Token emission: no writer tokens in the handler's `a` | `Mismatch(BusyCalls, "7")` |
 | Token emission: writer index off by one in the wrapper | `Mismatch(Busy, "")` |
 | Token emission: no writer tokens leading a task node's `b` | `Mismatch(Load, "")` |
@@ -1033,7 +1033,7 @@ Built 2026-11-27 on `f2d69fa` and rebased on `5940965` (V1), as 4.3 and the AW1 
 | `stress` | 146,748 | 148,115 | +1,367 | 148,224 | +1.4 KB |
 | `shared` | 98,948 | 99,296 | +348 | 99,968 | +400 |
 | `widgets` | 325,311 | 325,824 | +513 | 328,768 | +3.9 KB |
-| template apps (`outer_tpl`, `jsbench_tpl`, `todomvc_tpl`, size and speed), `runtime.js` | - | equal | 0 | - | AW3: +0 |
+| template apps (`outer`, `jsbench`, `todomvc`, size and speed), `runtime.js` | - | equal | 0 | - | AW3: +0 |
 
 The growth is AW0c's C5 growth to the byte (+238, +356, +1,330, +1,367, +348, +513; `todomvc` +17), the same as on `f2d69fa`: V1's raised budgets cover all but `todomvc`, which is over by 153 B. The boxed law render (AW1.4) is in the check flavor only, so these release sizes do not change with it. The budget is not edited: the user decides (06).
 
@@ -1138,7 +1138,7 @@ At `--opt=size` the duplicates are in the bitcode too. LLVM keeps each body out 
 
 ### Y0c.5 Decision: no code change
 
-The cause is in the compiler. The workarounds found trade size for speed: F3 saves 1,431 B at speed and costs 356 B at `--opt=size`, the setting of every budget except `jsbench_tpl`. No budgeted app builds a `Writer` today (only `examples/writers/app.roc` and the test apps), so neither form moves a gate. F3 is one line in `Io.writer_access`, keeps the API and the design, and is ready (`.tmp/y0c/Io.f3.roc`) if speed builds of writer apps matter more than size builds. It can also go once the compiler no longer duplicates the member; `repro/` checks that.
+The cause is in the compiler. The workarounds found trade size for speed: F3 saves 1,431 B at speed and costs 356 B at `--opt=size`, the setting of every budget except `jsbench`. No budgeted app builds a `Writer` today (only `examples/writers_l3/app.roc` and the test apps), so neither form moves a gate. F3 is one line in `Io.writer_access`, keeps the API and the design, and is ready (`.tmp/y0c/Io.f3.roc`) if speed builds of writer apps matter more than size builds. It can also go once the compiler no longer duplicates the member; `repro/` checks that.
 
 ## Y0d result: the "one more pair" in every web app, and the pairs in other apps
 
@@ -1154,11 +1154,11 @@ Y0c's `dupsw.py` matches the switch cases by the sequence of functions they call
 
 `dupsw2.py` finds one group in every app with `lower_node` (`sm`, `sw`, `sww`, `m1`, `w1`, the repro apps, `counter`, `jsbench`, `todomvc`, `stress`, the `each` probes): `lower_node`'s second `match`, line 174,
 `Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Await(_, c, _) => $todo = $todo.append(c)`.
-Roc lowers an or-pattern as one switch case per alternative, each taking `c` out of its box (load, copy 64 B, `incref`, `decref` the box), then one jump to the shared body. Where the alternatives keep the child at the same offset, the cases are identical. This is not a lambda-set member: it is the pattern compiler, and LLVM does not merge the cases (the `--opt=size` wasm of `sm` has four copies of about 70 B behind four `br_table` targets; at speed, four of about 195 B). Template apps (`todomvc_tpl`, `outer_tpl`) lower no view at run time and do not have it.
+Roc lowers an or-pattern as one switch case per alternative, each taking `c` out of its box (load, copy 64 B, `incref`, `decref` the box), then one jump to the shared body. Where the alternatives keep the child at the same offset, the cases are identical. This is not a lambda-set member: it is the pattern compiler, and LLVM does not merge the cases (the `--opt=size` wasm of `sm` has four copies of about 70 B behind four `br_table` targets; at speed, four of about 195 B). Template apps (`todomvc`, `outer`) lower no view at run time and do not have it.
 
 Which alternatives are identical depends on the app's `View` layout: in `sm` and `counter` `Await`, `Each`, `EachBy` and `Show` (child at offset 0; `Keyed` has its `Str` first); in an app with `each` (`e1` to `e7`, `jsbench`), `Await`, `EachBy` and `Show` (offset 16), and `Each` differs too.
 
-| Variant of line 174 | `sm` size | `counter` | `jsbench` | `todomvc` | `stress` | `shared` | `widgets` | `todomvc_tpl` | `sm` speed | `todomvc` speed |
+| Variant of line 174 | `sm` size | `counter` | `jsbench` | `todomvc` | `stress` | `shared` | `widgets` | `todomvc` | `sm` speed | `todomvc` speed |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Master | 90,527 | 72,725 | 96,817 | 120,409 | 148,115 | 99,296 | 325,824 | 101,339 | 113,133 | 166,450 |
 | V1: `Keyed(_, c)` as its own arm | -147 | -142 | -88 | **+27** | **+27** | -88 | **+27** | 0 | -417 | **+132** |
@@ -1171,13 +1171,13 @@ Per app, with `dupsw2.py` on the speed `--debug` bitcode (pairs of identical mem
 
 | App | Pairs | Where |
 |---|---|---|
-| `sm`, `counter`, `todomvc_tpl` | 0 | |
+| `sm`, `counter`, `todomvc` | 0 | |
 | `e1`, `e2`, `e3` (an `each` at the top level), `e5` (with an item handler), `e7` (the item chosen by an `if`) | 0 | |
 | `e4`, `e6` (an `each` inside a `View.switch` branch) | 10 | Below |
 | `todomvc` (the same shape: `todo_list`, its `Html.each` in the filter switch's branch) | 11 | Below; the eleventh is a second pair in `part_box`'s dispatcher (`Template.roc` 228) |
 | `jsbench` | 2 | `item_put`'s closure in `lens.modify` (`Lift.roc` 733), reached from `each_sel`'s `put` (168) |
 | `stress` | 12 | `Lift.focus` (34) and `each` lifted at run time: `Lens.read` (`Lens.roc` 39) through `lift`'s attribute map and `lift_text` (818), `lift_keys` (821), the branch closure (882), `item_put` (733), `sel_map` (777) through `Ctx.roc` 248 |
-| `outer_tpl` | 2 | `Iter.collect` in the generated `Outer.init!` (builtins, app code) |
+| `outer` | 2 | `Iter.collect` in the generated `Outer.init!` (builtins, app code) |
 
 In `todomvc` (and `e6`, the minimal form) each dispatcher of a lifted closure has the same lifted function twice: `text_box` (`Template.roc` 213) has `lift_text`'s closure (`Lift.roc` 818) twice; `keys_box` (216) has `each_of`'s keys closure (576) and `lift_keys`'s (821) twice each; `diff_box` (283) `lift_diff`'s (826); `act_box` (256) `lift_fn`'s (830); `part_box` (228) `lift_derive`'s (895); the branch dispatcher `lift`'s `|key| lift(branch(key), z)` (882); the zoom's `over` and `take!` (582, 722, 729, 733) and `Lens.modify` (`Lens.roc` 43) twice.
 
@@ -1246,11 +1246,11 @@ What stays: `each_of`'s keys closure and the item zoom's `over`/`put` closures (
 | web/size/todomvc.wasm | 121,259 | 119,461 | **-1,798** | 121,664 |
 | web/size/stress.wasm | 148,946 | 145,987 | **-2,959** | 149,632 |
 | web/size/shared.wasm | 100,126 | 99,930 | -196 | 101,056 |
-| web/size/outer_tpl.wasm | 72,388 | 72,388 | 0 | 73,024 |
+| web/size/outer.wasm | 72,388 | 72,388 | 0 | 73,024 |
 | web/size/widgets.wasm | 326,670 | 323,818 | **-2,852** | 328,768 |
-| web/size/jsbench_tpl.wasm | 84,589 | 84,589 | 0 | 85,376 |
-| web/size/todomvc_tpl.wasm | 102,188 | 102,188 | 0 | 103,168 |
-| web/speed/jsbench_tpl.wasm | 103,782 | 103,782 | 0 | 104,832 |
+| web/size/jsbench.wasm | 84,589 | 84,589 | 0 | 85,376 |
+| web/size/todomvc.wasm | 102,188 | 102,188 | 0 | 103,168 |
+| web/speed/jsbench.wasm | 103,782 | 103,782 | 0 | 104,832 |
 | web/runtime.js (raw, Brotli) | 82,122, 22,847 | the same | 0 | |
 
 No size grows. The template apps and `counter` lift nothing at run time and are unchanged to the byte. `perf/sizes.tsv` is not updated here (the gate says 5 sizes differ from the record: `sizes --update` when this is committed).
@@ -1275,7 +1275,7 @@ Built 2026-11-27 on `4cae492`, as 4.3 (Engine) and the AW2 row of section 5. Eng
 | DVUI | The same: `Desk.startAwait`, `settle`, `tasks.settleAwait`, `roc_settle` in `hosted.zig`, the law page in `render()`, record mode keeps the act (`tasks.recordAct`, the event copied). Glue made again |
 | Desktop and DVUI platforms | `Host.settle!`, `"roc_settle"` hosted; `view_for_host` is `Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)` (new in core: `lower_await` with the checked attribute lowering); `render_for_host` renders in law mode. `zig/boink/src/flavor.zig`'s desktop anchor and `tests/boink/flavor/blitz/` take the new line |
 | `scripts/hosted-check.py` (new) | Each name in a platform's `hosted { }` block must be a global symbol the host defines (wasm object: its linking symbol table; native: `nm -g --defined-only`). Run by `scripts/e2e-web.sh` (the four web host flavors), `scripts/blitz.sh host` and `dvui-test-engine`. On the main checkout's web host it reports `defines no roc_settle` |
-| Tests | `examples/settles/app.roc` and `tests/e2e/settles_test.roc` (web, part 1); `tests/dvui/apps/awaits.roc` with `tests/dvui/sched/awaits.scm` (`spec-dvui`) and its desktop port `tests/blitz/sched/apps/awaits.roc` (`scripts/blitz.sh sched`, parity with the DVUI golden). `tests/e2e/await_swap_test.roc` models the engine's stale guard: `accept_stale` is now caught (1 broken promise) |
+| Tests | `examples/settles_l3/app.roc` and `tests/e2e/settles_l3_test.roc` (web, part 1); `tests/dvui/apps/awaits.roc` with `tests/dvui/sched/awaits.scm` (`spec-dvui`) and its desktop port `tests/blitz/sched/apps/awaits.roc` (`scripts/blitz.sh sched`, parity with the DVUI golden). `tests/e2e/await_swap_test.roc` models the engine's stale guard: `accept_stale` is now caught (1 broken promise) |
 
 ### AW2.2 Choices made here, and why
 
@@ -1298,7 +1298,7 @@ Built 2026-11-27 on `4cae492`, as 4.3 (Engine) and the AW2 row of section 5. Eng
 | Gate | Result |
 |---|---|
 | `test` | pass, 169 s (engine 94 tests with `engine_await_test.zig`) |
-| `e2e-web-1` | pass, 407 s (`settles_test`: 4 starts and 3 settles at mount; key b then c: `Loading b`, tasks 1, then `c:"after 300" n=0`; starts, settles, settle calls 7, 4, 2; compiles +1; the nested await settles; tasks 0, so the `io.run!` child of "a" (5 s) was canceled; a write after the settle; a new key under `focus`; a hidden await: no settle after 1.7 s; law ok) |
+| `e2e-web-1` | pass, 407 s (`settles_l3_test`: 4 starts and 3 settles at mount; key b then c: `Loading b`, tasks 1, then `c:"after 300" n=0`; starts, settles, settle calls 7, 4, 2; compiles +1; the nested await settles; tasks 0, so the `io.run!` child of "a" (5 s) was canceled; a write after the settle; a new key under `focus`; a hidden await: no settle after 1.7 s; law ok) |
 | `e2e-web-2`, `l3-sets`, `parity-web` | pass (297, 298, 56 s) |
 | `e2e-templates`, `boink-test` (zig steps, roc-run-shim) | pass (21 of 21; 285, 60 s) |
 | `blitz-host` | pass (hosted-check: 15 hosted functions of `libhost.a`) |
@@ -1315,10 +1315,10 @@ Mutants (each capped, with a time limit; `.tmp/aw2/mutant-*.log`):
 | The settle frees no pending block | engine tests |
 | `lawPage` keeps the pending render of a settled part | engine tests |
 | A key change frees no part | engine tests |
-| The settle refreshes the whole parent block | engine tests, `settles_test` (`7\|4\|9`) |
-| Web: the task's owner is not the pending block | `settles_test` (KeyB) |
-| Web: an await started in a settle is a child of the settling task | `settles_test` (Nested) |
-| Web: `render_static` without the law page | `settles_test` (RenderLaw) |
+| The settle refreshes the whole parent block | engine tests, `settles_l3_test` (`7\|4\|9`) |
+| Web: the task's owner is not the pending block | `settles_l3_test` (KeyB) |
+| Web: an await started in a settle is a child of the settling task | `settles_l3_test` (Nested) |
+| Web: `render_static` without the law page | `settles_l3_test` (RenderLaw) |
 | Desktop: `startAwait` sets no `ACT` | desktop sched `awaits` |
 | Desktop: record mode drops the act | desktop sched `awaits` |
 | DVUI: `startAwait` sets no `ACT` | `dvui-test-sched` `awaits` |
@@ -1334,11 +1334,11 @@ Mutants (each capped, with a time limit; `.tmp/aw2/mutant-*.log`):
 | `todomvc` | 120,409 | 121,160 | +751 | 121,664 |
 | `stress` | 148,115 | 148,847 | +732 | 149,632 |
 | `shared` | 99,296 | 100,027 | +731 | 99,968 (**over** by 59) |
-| `outer_tpl` | 71,538 | 72,289 | +751 | 72,256 (**over** by 33) |
+| `outer` | 71,538 | 72,289 | +751 | 72,256 (**over** by 33) |
 | `widgets` | 325,824 | 326,571 | +747 | 328,768 |
-| `jsbench_tpl` | 83,740 | 84,490 | +750 | 84,480 (**over** by 10) |
-| `todomvc_tpl` | 101,339 | 102,089 | +750 | 101,376 (**over** by 713) |
-| `jsbench_tpl` (speed) | 102,753 | 103,627 | +874 | 103,680 |
+| `jsbench` | 83,740 | 84,490 | +750 | 84,480 (**over** by 10) |
+| `todomvc` | 101,339 | 102,089 | +750 | 101,376 (**over** by 713) |
+| `jsbench` (speed) | 102,753 | 103,627 | +874 | 103,680 |
 
 The growth is the engine's, the same in every app (template apps too). The release web host object's code (function bodies by symbol, `.tmp/aw2/objfuncs.py`, against the main checkout's host, whose host code equals `4cae492`'s): +1,605 B. By function: `awaitKey` +567, `settle` +387, `roc_settle` +205, `decrefBoxWith` +132 (the box release), `awaitPart` +129, `introOf` +120 (out of `mountNew`, -88), `setEnv` +476 and `writeFrom` -464 (+12), `RocListWith.incref` +59; the rest renames. An app with no await links no `roc_settle`, `settle` or box release (about 780 B), so it pays about +750 B: under K1's derive slot (about +1.6 KB per web app), over the user's default of +1,000 B engine growth only in the object, not in any app. Six budgets do not hold; they are not edited. The user decides (raise them, or ask for a smaller await slot).
 
@@ -1352,7 +1352,7 @@ The growth is the engine's, the same in every app (template apps too). The relea
 
 ## AW2c result: settled parts kept by shape
 
-Built 2026-11-27 on `231c8ab`, as the AW2c row of the consolidate doc (AW0.6 row 10, AW2.5). A settle whose table has the shape of a part compiled before uses that part's template: no compile. Only `hostlib/engine/` changed, with its tests, `examples/settles/app.roc` and `tests/e2e/settles_test.roc`; no host code.
+Built 2026-11-27 on `231c8ab`, as the AW2c row of the consolidate doc (AW0.6 row 10, AW2.5). A settle whose table has the shape of a part compiled before uses that part's template: no compile. Only `hostlib/engine/` changed, with its tests, `examples/settles_l3/app.roc` and `tests/e2e/settles_l3_test.roc`; no host code.
 
 ### AW2c.1 What was built
 
@@ -1371,7 +1371,7 @@ Built 2026-11-27 on `231c8ab`, as the AW2c row of the consolidate doc (AW0.6 row
 | Choice | Why |
 |---|---|
 | Key: op codes and static texts, as K2 | The functions of a table are closures over a new value at every settle, so they cannot be the key. A part of the same codes and texts compiles to the same template. The reader ops call the table of their block, so no closure of the table the entry was compiled from runs again |
-| Parts with a handler, list, switch, subscription, derive or nested await are not reused | Their compiled templates keep functions of the table they were compiled from (K2's rule, `keepsShape`). They compile per settle, as in AW2. `examples/settles/app.roc`'s `#main` part has a nested await, so it still compiles once per settle |
+| Parts with a handler, list, switch, subscription, derive or nested await are not reused | Their compiled templates keep functions of the table they were compiled from (K2's rule, `keepsShape`). They compile per settle, as in AW2. `examples/settles_l3/app.roc`'s `#main` part has a nested await, so it still compiles once per settle |
 | Lifetime: the slot's switch cache, not the await's life or a global table | An entry is an entry of the await slot (as in AW2): unused when no block shows it, kept up to UNUSED_MAX (16) unused entries, the oldest freed after that (`evict`, `freeEntry`, `H.dropLowered`). A global table as H1's `record` would keep parts of freed templates; a per-await life would drop the part at each new key, which is the case to reuse |
 | The entry keeps its own reference to its table | The block whose table the entry was compiled from can go first; the entry's `Hole.name` pointers stay valid. The freed block drops only its own reference |
 | Each settled block keeps its table (in `key`) | Two blocks can show one entry with different values (two `each` items). `key` is empty for a part, so no new field; a derive keeps its table the same way |
@@ -1386,8 +1386,8 @@ Built 2026-11-27 on `231c8ab`, as the AW2c row of the consolidate doc (AW0.6 row
 | Engine test: a second settle of the same shape (new key, another value) | 1 | 0 |
 | Engine test: a nested-await shape, then static texts "x", "y", "x", then the plain shape after a hide and show | 1, 1, 1, 1, 1 | 1, 1, 1, 0, 0 |
 | Engine test: two `each` items settle with one shape | 2 | 1 (one template, two tables) |
-| `settles_test`: `#main` settles "c", then its nested await | 1, 1 | 1, 1 (a nested await: not reused) |
-| `settles_test`: `#lang` "fr", back to "en", "fr" again | 1, 1, 1 | 1, 0, 0 (compiles over the test: 5 before, 3 now) |
+| `settles_l3_test`: `#main` settles "c", then its nested await | 1, 1 | 1, 1 (a nested await: not reused) |
+| `settles_l3_test`: `#lang` "fr", back to "en", "fr" again | 1, 1, 1 | 1, 0, 0 (compiles over the test: 5 before, 3 now) |
 
 ### AW2c.4 Mutants (each capped, `timeout 300`; `.tmp/aw2c/mut/`)
 
@@ -1406,19 +1406,19 @@ The hash key is not a guard: a hash that ignores the texts with `sameShape` inta
 
 Release web host object (`platforms/web/targets/release/wasm32/host.wasm`), function bodies by symbol (`.tmp/aw2c/objsz.py`, `fdiff.py`), against `231c8ab`: engine code 42,998 -> 43,714 B, **+716 B**. By function: `settle` +554 (with `settledPart`: the hash and the lookup), `sameShape` +382 and `deriveChild` -359 (now outlined: two callers), `partEntry` +237 and `childTemplate` -213, `childFn` +58, `freeBlock` +48, `awaitKey` +11, `awaitPart` -2. An app with no await links no `settle`: about +160 B. Tried and not kept: `findEntry` with a shape argument (+132 B in every app), the entry's slot kind tested in `freeBlock` (+136 B; `Kind.settled` is +48 B). The app sizes (`scripts/perf-record.sh sizes`) were still running at hand-back.
 
-Per app (`scripts/perf-record.sh sizes`, release): an app with no await pays +99 B (counter 73,575, jsbench 97,666, todomvc 121,259, stress 148,946, shared 100,126, outer_tpl 72,388, widgets 326,670, jsbench_tpl 84,589, todomvc_tpl 102,188 B); the speed build of jsbench_tpl +155 B.
+Per app (`scripts/perf-record.sh sizes`, release): an app with no await pays +99 B (counter 73,575, jsbench 97,666, todomvc 121,259, stress 148,946, shared 100,126, outer 72,388, widgets 326,670, jsbench 84,589, todomvc 102,188 B); the speed build of jsbench +155 B.
 
 ### AW2c.6 Gates (each capped, one at a time; base `231c8ab`)
 
 | Gate | Result |
 |---|---|
 | `test` | pass, 199 s (before the last engine-test step was added; the engine tests pass alone after it: 101 of 101) |
-| `e2e-web-1` | pass, 405 s (`settles_test` with the new compile checks) |
+| `e2e-web-1` | pass, 405 s (`settles_l3_test` with the new compile checks) |
 | `e2e-web-2`, `l3-sets`, `parity-web` | pass (340, 338, 55 s) |
 | `e2e-templates` (zig step, roc-run-shim) | pass (22 of 22) |
 | `blitz-host`, `blitz-test-1`, `-2`, `-3` | pass (145, 312, 160, 137 s) |
 | `dvui-check`, `dvui-test-engine`, `dvui-tpl`, `dvui-test-sched` | pass (84, 98, 71, 134 s) |
-| `sizes` | every size-build app +99 B, within budget; `web/speed/jsbench_tpl.wasm` 103,627 -> 103,782 B (+155 B), over its budget of 103,680 B by 102 B; the user raised it to 104,832 B (measured + 1 %, rounded up to 64 B; 2026-11-27) |
+| `sizes` | every size-build app +99 B, within budget; `web/speed/jsbench.wasm` 103,627 -> 103,782 B (+155 B), over its budget of 103,680 B by 102 B; the user raised it to 104,832 B (measured + 1 %, rounded up to 64 B; 2026-11-27) |
 | `test` (rerun on `231c8ab` + AW2c with the last engine-test step) | pass, 259 s |
 
 ## AW3 result: `{#await}` in boink
@@ -1462,14 +1462,14 @@ Errors (each with an error golden `tests/boink/err_await_*`):
 | `flavor.zig` | The web ops flavors call `ops(ctx_for, \|block, part\| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))`; desktop the same with `Template.settled_await_checked` and `settle_roots`. Flavor goldens made again |
 | Core | `Template.settled_await` and `settled_await_checked`: lower a settled part `View` with the settle and the roots, as `Template.settled` does |
 | macOS | `platforms/macos/main.roc`: `ops(ctx_for, \|_, _\| {})` (no await on macOS yet) |
-| Apps | Every `ops` annotation and hand-written `ops` takes the settle (template apps, `examples/derived/app.roc`, `examples/macos/counter`, desktop `labels.roc`, `mutant.roc`, the `tests/boink` apps) |
+| Apps | Every `ops` annotation and hand-written `ops` takes the settle (template apps, `examples/derived_l3/app.roc`, `examples/macos/counter_l3`, desktop `labels.roc`, `mutant.roc`, the `tests/boink` apps) |
 | `scope.zig`, `lsp_analyze.zig` | Part values in scope (kind `value`); hover "the value of the task (`{:then}`), constant in its part"; completion of `#await`, `:then` and `:catch` in an await, and `await` after `{/` |
 | `markup.zig` | Dev level 2: an op 17 in the root list needs a build (`.build = "an await in the root list"`), as long as `devSwap` does not take op 17 (AW3.6) |
 | Grammar | `editors/tree-sitter-boink`: `await_start`, `then_tag`, `catch_tag`, highlights (Zed copy the same), a corpus case. The corpus passes 16 of 16 |
-| Example | `examples/search_tpl` (search with error and retry), `tests/e2e/search_tpl_test.roc` (part 2, `e2e-templates`, `parts.txt`) |
+| Example | `examples/search` (search with error and retry), `tests/e2e/search_test.roc` (part 2, `e2e-templates`, `parts.txt`) |
 | Goldens | `tests/boink/await` (`Users.boink`: a default key, a `{:then}` part with handlers, a `ctx` handler, an each over the model, a nested await that reads the outer value, a catch with retry, `key=`, a bare `{:catch}`, the short form; `TestHost` gives the keys `["1", "1/0", ""]` and the law), 9 error goldens, the unit test `await (AW3)` |
 
-### AW3.3 Hole calls (`tests/e2e/search_tpl_test.roc`, check host)
+### AW3.3 Hole calls (`tests/e2e/search_test.roc`, check host)
 
 | Step | Checked |
 |---|---|
@@ -1499,11 +1499,11 @@ Errors (each with an error golden `tests/boink/err_await_*`):
 | `todomvc` | 121,259 | 121,259 | 0 |
 | `stress` | 148,946 | 148,946 | 0 |
 | `shared` | 100,126 | 100,126 | 0 |
-| `outer_tpl` | 72,388 | 72,388 | 0 |
+| `outer` | 72,388 | 72,388 | 0 |
 | `widgets` | 326,670 | 326,670 | 0 |
-| `jsbench_tpl` | 84,589 | 84,589 | 0 |
-| `todomvc_tpl` | 102,188 | 102,188 | 0 |
-| `jsbench_tpl` (speed) | 103,782 | 103,782 | 0 |
+| `jsbench` | 84,589 | 84,589 | 0 |
+| `todomvc` | 102,188 | 102,188 | 0 |
+| `jsbench` (speed) | 103,782 | 103,782 | 0 |
 | `runtime.js` | 82,122 raw, 22,847 Brotli | the same | 0 |
 
 Every size equals the record: the template apps with no await are +0 B (the second argument of `ops` is unused and goes away), and so are the L3 apps. `--update` changes nothing in `perf/sizes.tsv`.
@@ -1528,7 +1528,7 @@ Engine tests with the hunk on `a29219c`: 99 of 99 pass (`.tmp/aw3/devswap-test.r
 |---|---|
 | `boink-test` (zig step, roc-run-shim) | pass (84 unit tests; `await`, 9 `err_await_*`, `flavor`, `target_macos`, `target_macos_window`) |
 | `boink-lsp-test` | pass (`lsp: 0 failed`, worker and in-process; the 9 error goldens, completion and hover of `{#await}`) |
-| `e2e-templates` (zig step, roc-run-shim) | pass (23 of 23, with `search_tpl_test`), 465 s |
+| `e2e-templates` (zig step, roc-run-shim) | pass (23 of 23, with `search_test`), 465 s |
 | `e2e-web-1`, `e2e-web-2` (`scripts/ci.sh`) | pass (400, 423 s) |
 | `parts check` | pass |
 | `test` (`scripts/ci.sh`) | pass, 200 s |
@@ -1540,12 +1540,12 @@ Mutants (each capped and time-limited; `.tmp/aw3/mut/`):
 
 | Mutant | Caught by |
 |---|---|
-| `default_key_empty`: the default key is always `""` | `search_tpl_test` (`Slow`: no new task for "slow"); the app build also warns (unused prelude names) |
-| `default_key_first_only`: the default key keeps only the first name the task reads (`query`, not `retry`) | `search_tpl_test` (`RetryPending`: a retry starts no task) |
-| `then_catch_swapped`: `boink_start(task, catch, then)` | `search_tpl` build (a type error: the error type has no `to_str`); `search_tpl_test` (no page) |
-| `key_ignored`: `key=` is dropped, the default key is used | `boink-test`: the `tests/boink/await` golden (24 lines) and its `roc test` (`awaits` gives `""`, not `"1/0"`). `search_tpl_test` does not catch it: its only `key=` (`"once"`) gives the same restarts as the default key |
-| `no_op17`: the op list has no op 17 (only the pending part) | `search_tpl_test` (`Mount`: nothing settles) |
-| `flavor_no_settle`: the web ops flavor passes `\|_, _\| {}` as the settle | `search_tpl_test` (`Mount`), with `platforms/web/ops.roc` made by the mutant boink; `boink-test` `flavor` (the golden diff) |
+| `default_key_empty`: the default key is always `""` | `search_test` (`Slow`: no new task for "slow"); the app build also warns (unused prelude names) |
+| `default_key_first_only`: the default key keeps only the first name the task reads (`query`, not `retry`) | `search_test` (`RetryPending`: a retry starts no task) |
+| `then_catch_swapped`: `boink_start(task, catch, then)` | `search` build (a type error: the error type has no `to_str`); `search_test` (no page) |
+| `key_ignored`: `key=` is dropped, the default key is used | `boink-test`: the `tests/boink/await` golden (24 lines) and its `roc test` (`awaits` gives `""`, not `"1/0"`). `search_test` does not catch it: its only `key=` (`"once"`) gives the same restarts as the default key |
+| `no_op17`: the op list has no op 17 (only the pending part) | `search_test` (`Mount`: nothing settles) |
+| `flavor_no_settle`: the web ops flavor passes `\|_, _\| {}` as the settle | `search_test` (`Mount`), with `platforms/web/ops.roc` made by the mutant boink; `boink-test` `flavor` (the golden diff) |
 
 ### AW3.8 Left for later rows
 
@@ -1579,7 +1579,7 @@ Built 2026-11-28 on `5a736b2` + AW6a, as option B2 of `.tmp/design/aw5-aw6.md` (
 
 `@part` is a path, so the engine gives it one read bit (`pathSet`) in each app whose view has an await part. With the other paths of the app, at most 63 paths have their own bit (compile.zig, OVERFLOW). An app at that limit gets one path fewer.
 
-### AW5.3 Hole calls (`tests/e2e/search_tpl_test.roc`, check host)
+### AW5.3 Hole calls (`tests/e2e/search_test.roc`, check host)
 
 | Step | AW3 | AW5 | Why |
 |---|---|---|---|
@@ -1587,7 +1587,7 @@ Built 2026-11-28 on `5a736b2` + AW6a, as option B2 of `.tmp/design/aw5-aw6.md` (
 | Retry (writes `retry`), `RetryPending` | 5 | 2 | The handler states `click /retry`: the key hole and the hole of the new pending part. The new key drops the `{:catch}` part before its holes are called |
 | Every other step | the same | the same | Starts, settles and settle calls are unchanged |
 
-`settles_test` (L3, `Html.await`) is unchanged: an L3 part has no labels unless the app puts a `Lift.scope` in it.
+`settles_l3_test` (L3, `Html.await`) is unchanged: an L3 part has no labels unless the app puts a `Lift.scope` in it.
 
 ### AW5.4 Choices
 
@@ -1600,7 +1600,7 @@ Built 2026-11-28 on `5a736b2` + AW6a, as option B2 of `.tmp/design/aw5-aw6.md` (
 
 ### AW5.5 Size (`scripts/perf-record.sh sizes`, release, `--opt=size`)
 
-Every size equals the record (`counter` 73,575, `jsbench` 95,754, `todomvc` 119,461, `stress` 145,987, `shared` 99,930, `outer_tpl` 72,388, `widgets` 323,818, `jsbench_tpl` 84,589, `todomvc_tpl` 102,188, `jsbench_tpl` speed 103,782 B; `runtime.js` 82,122 raw, 22,847 Brotli). No app in the list has an await, so the labels add 0 B there. The part views of an app with an await (`search_tpl`) are larger by their scopes; no size row records that app. `--update` was not run: no number changed.
+Every size equals the record (`counter` 73,575, `jsbench` 95,754, `todomvc` 119,461, `stress` 145,987, `shared` 99,930, `outer` 72,388, `widgets` 323,818, `jsbench` 84,589, `todomvc` 102,188, `jsbench` speed 103,782 B; `runtime.js` 82,122 raw, 22,847 Brotli). No app in the list has an await, so the labels add 0 B there. The part views of an app with an await (`search`) are larger by their scopes; no size row records that app. `--update` was not run: no number changed.
 
 ### AW5.6 Gates (each capped, one at a time; base `5a736b2` + AW6a)
 
@@ -1609,8 +1609,8 @@ Every size equals the record (`counter` 73,575, `jsbench` 95,754, `todomvc` 119,
 | `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await (AW5)" and the changed "await (AW3)"), the `tests/boink/await` golden (view, map, explain) with its `roc check` and `roc test`; every other golden unchanged |
 | `boink-lsp-test` | pass (`lsp: 0 failed`); the hover test of a part hole now wants its set (`reads count`), not "all" |
 | engine tests (`zig test hostlib/engine/engine_await_test.zig`) | 97 of 97 pass, with the new B4 test |
-| `e2e-templates` (zig step, roc-run-shim) | `boink e2e: passed 23, failed 0` (with `search_tpl_test`: `CountCalls` 2, `RetryPending` "Searching fail\|2") |
-| `e2e-web-2` (`scripts/ci.sh`; part 2 holds `search_tpl_test`, `tests/e2e/parts.txt`) | pass, 31 of 31 browser tests, 330 s |
+| `e2e-templates` (zig step, roc-run-shim) | `boink e2e: passed 23, failed 0` (with `search_test`: `CountCalls` 2, `RetryPending` "Searching fail\|2") |
+| `e2e-web-2` (`scripts/ci.sh`; part 2 holds `search_test`, `tests/e2e/parts.txt`) | pass, 31 of 31 browser tests, 330 s |
 | `blitz-host` (`scripts/ci.sh`) | pass, 413 s |
 | `sizes` | pass: every size equals the record |
 
@@ -1618,11 +1618,11 @@ Every size equals the record (`counter` 73,575, `jsbench` 95,754, `todomvc` 119,
 
 | Mutant (step) | Caught by |
 |---|---|
-| `no_root_scope` (B1): the part root has no `/@part` scope | `search_tpl_test` `CountCalls` (4, not 2) |
+| `no_root_scope` (B1): the part root has no `/@part` scope | `search_test` `CountCalls` (4, not 2) |
 | `scope_on_root` (B1): labels in the root view too (`viewLabels()` for every html template) | `boink-test` unit tests (4 fail, the html goldens in `gen.zig`) |
-| `handler_no_labels` (B2): a part handler without labels (it writes only `@part`) | `search_tpl_test` `RetryPending` (no new task: `undefined\|2`) |
-| `union_per_element` (B3): the text holes of an element share its scope | `search_tpl_test` `CountCalls` (3, not 2) |
-| `relative_labels` (B3): scopes in a part without the leading `/` (joined to `@part`) | `search_tpl_test` `Count` (`n=0` after `inc`: the part's `count` hole is not called) |
+| `handler_no_labels` (B2): a part handler without labels (it writes only `@part`) | `search_test` `RetryPending` (no new task: `undefined\|2`) |
+| `union_per_element` (B3): the text holes of an element share its scope | `search_test` `CountCalls` (3, not 2) |
+| `relative_labels` (B3): scopes in a part without the leading `/` (joined to `@part`) | `search_test` `Count` (`n=0` after `inc`: the part's `count` hole is not called) |
 | `part_empty` (B4): the engine test's `/@part` scope is `""` | engine test "label scopes in a settled part (AW5)" (the other field's write calls the part's holes) |
 | `explain_all` (B5): `boink explain` gives part rows all | `boink-test` unit tests "await (AW3)" and "await (AW5)" |
 | `ctx_scope`: no root scope around an element with a `Ctx` handler | `boink-test` unit test "await (AW5)" |
@@ -1768,7 +1768,7 @@ Built 2026-11-28 on `b22b936`, as step 6.4 of `.tmp/design/aw5-aw6.md` 4.3 (deci
 | Lowerings | The op lowering (html; the part's view at the settle) and the DVUI view lowering |
 | Fix | In a template with awaits, the root handler table's env and depth parameters are `_env, _d` when only part arms use them (the suffix match missed the `ev` after them) |
 
-### AW6.4.2 Hole calls (`tests/e2e/search_tpl_test.roc`, check host)
+### AW6.4.2 Hole calls (`tests/e2e/search_test.roc`, check host)
 
 The short form's task gives a list (`words!`), shown with `{#each words as w (w)}` in its part.
 
@@ -1790,10 +1790,10 @@ The short form's task gives a list (`words!`), shown with `{#each words as w (w)
 
 | Gate | Result |
 |---|---|
-| `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await each (AW6.4)"), `await_each` (roc check, roc test), `target_dvui_await_each`, the 4 `err_await_each_*` goldens, `boink check examples/search_tpl/app.roc`; every other golden unchanged |
+| `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await each (AW6.4)"), `await_each` (roc check, roc test), `target_dvui_await_each`, the 4 `err_await_each_*` goldens, `boink check examples/search/app.roc`; every other golden unchanged |
 | `boink-lsp-test` | pass (`lsp: 0 failed`) |
 | `e2e-templates` | `boink e2e: passed 23, failed 0`, run as two capped parts (16 and 7 tests): the whole step took more than the 600 s cap (exit 124) |
-| `e2e-web-2` (`scripts/ci.sh`) | pass, 31 of 31 browser tests (with `search_tpl_test`), 304 s |
+| `e2e-web-2` (`scripts/ci.sh`) | pass, 31 of 31 browser tests (with `search_test`), 304 s |
 | `dvui-tpl` (`scripts/ci.sh`) | pass |
 | `sizes` | pass: every size equals the record (no app in the list has an await) |
 
@@ -1801,8 +1801,8 @@ The short form's task gives a list (`words!`), shown with `{#each words as w (w)
 
 | Mutant | Caught by |
 |---|---|
-| `m1_keys_all`: the keys read set of an each over a part value is all | `search_tpl_test` `CountCalls`: `3\|2`, not `2\|0` |
-| `m2_item_model`: the item is read from the model (`boink_item_K(m, env, d)`) | the `search_tpl` build: 3 type errors in the generated module |
+| `m1_keys_all`: the keys read set of an each over a part value is all | `search_test` `CountCalls`: `3\|2`, not `2\|0` |
+| `m2_item_model`: the item is read from the model (`boink_item_K(m, env, d)`) | the `search` build: 3 type errors in the generated module |
 | `m3_no_write_check`: no `AWAIT EACH` for a write to the item | `err_await_each_write` (boink stops at `unreachable` in `writePlace`) |
 
 ### AW6.4.6 Left for later rows
@@ -1856,7 +1856,7 @@ boink avoids the gap in the code it writes. A hole of a part that calls a generi
 | `boink-test` (zig step, roc-run shim) | pass: 216 PASS, 0 FAIL (unit tests, `await_each_fields` with roc check and roc test, every await golden, `boink check` of the examples); every golden outside the four await goldens is byte-identical |
 | `boink-lsp-test` | pass (`lsp: 0 failed`) |
 | `e2e-templates-1` | pass: `boink e2e part 1: passed 16, failed 0` |
-| `e2e-templates-2` | pass: `boink e2e part 2: passed 8, failed 0` (with `search_tpl_test` and `rows_tpl_test`) |
+| `e2e-templates-2` | pass: `boink e2e part 2: passed 8, failed 0` (with `search_test` and `rows_test`) |
 | `sizes` (`scripts/perf-record.sh sizes`) | pass: every size equals the record (no app in the list has an await) |
 | Repro (`.tmp/aw10/repro/check-all.sh`) | `Repro.roc`, `FailTwoStr.roc`, `FailTyped.roc`: 2 errors each. `OkMethod.roc`, `OkAnnot.roc`, `OkWhole.roc`, `OkNoLambda.roc`, `OkOneField.roc`: no errors |
 
@@ -1891,9 +1891,9 @@ Built 2026-11-28 on AW6.4 (`b22b936` + AW6.4), as steps 6.2a and 6.2b of `.tmp/d
 | The view | The view's `Await` has no env at its start (`View.await`): `boink_await_K = \|_boink_k, _boink_ctx, _boink_settle!\| {}` starts no task. A template app runs the op list (W7); a test host or `Template.lower` of the view shows the pending part |
 | `boink explain` | The key row says `{#await} key (the model names and item paths the task reads)  reads team team.id` |
 
-### AW6.2.2 Starts, cancels, settles, hole calls (`tests/e2e/rows_tpl_test.roc`, check host)
+### AW6.2.2 Starts, cancels, settles, hole calls (`tests/e2e/rows_test.roc`, check host)
 
-`examples/rows_tpl`: 3 rows (`a`, `slow` of 2 s, `c`), each with `{#await |io| look!(row.q, io)}`.
+`examples/rows`: 3 rows (`a`, `slow` of 2 s, `c`), each with `{#await |io| look!(row.q, io)}`.
 
 | Step | Starts | Settles | Tasks | Calls, keys | Checked |
 |---|---|---|---|---|---|
@@ -1919,10 +1919,10 @@ The 8 calls of an item field write are the holes of both rows that read `rows` (
 
 | Gate | Result |
 |---|---|
-| `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await item (AW6.2)"), `tests/boink/await` (view, map, explain; roc check, roc test: the pending keys `["1", "1/0", "", "5"]` and the law), `err_await_task` (now an item task in a part), `boink check examples/rows_tpl/app.roc`; every other golden unchanged |
+| `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await item (AW6.2)"), `tests/boink/await` (view, map, explain; roc check, roc test: the pending keys `["1", "1/0", "", "5"]` and the law), `err_await_task` (now an item task in a part), `boink check examples/rows/app.roc`; every other golden unchanged |
 | `boink-lsp-test` | pass (`lsp: 0 failed`) |
-| `e2e-templates` | `boink e2e: passed 24, failed 0` (with `rows_tpl_test`), run as two capped parts (16 and 8 tests): the whole step takes more than the 600 s cap |
-| `e2e-web-2` (`scripts/ci.sh`; `rows_tpl_test` is in part 2, `tests/e2e/parts.txt`) | pass, 32 of 32 browser tests, 311 s |
+| `e2e-templates` | `boink e2e: passed 24, failed 0` (with `rows_test`), run as two capped parts (16 and 8 tests): the whole step takes more than the 600 s cap |
+| `e2e-web-2` (`scripts/ci.sh`; `rows_test` is in part 2, `tests/e2e/parts.txt`) | pass, 32 of 32 browser tests, 311 s |
 | `dvui-tpl` (`scripts/ci.sh`) | pass |
 | `sizes` | pass: every size equals the record (no app in the list has an await) |
 
@@ -1930,9 +1930,9 @@ The 8 calls of an item field write are the holes of both rows that read `rows` (
 
 | Mutant | Caught by |
 |---|---|
-| `m4_env_empty`: the start box binds with the env `[]` | `rows_tpl_test` `Mount`: row 3 shows row 1's result (`a: "after 300"\|a: "after 300"`) |
-| `m5_key_no_items`: the item paths left out of the default key | `rows_tpl_test` `Edit`: a write of `row.q` starts no task (`3\|undefined\|...`) |
-| `m6_owner_root`: the task's owner is the root block, not the item's pending block | `rows_tpl_test` `DropCalls` (`0\|0`: the drop of row 2 is not the drop self of a row with no task of its own) |
+| `m4_env_empty`: the start box binds with the env `[]` | `rows_test` `Mount`: row 3 shows row 1's result (`a: "after 300"\|a: "after 300"`) |
+| `m5_key_no_items`: the item paths left out of the default key | `rows_test` `Edit`: a write of `row.q` starts no task (`3\|undefined\|...`) |
+| `m6_owner_root`: the task's owner is the root block, not the item's pending block | `rows_test` `DropCalls` (`0\|0`: the drop of row 2 is not the drop self of a row with no task of its own) |
 
 ### AW6.2.6 Left for later rows
 
@@ -1969,7 +1969,7 @@ Built 2026-11-28 on `ebcfab9`, as step 9.1 of `.tmp/design/aw9.md` (option A). C
 | stress | 145,987 | 146,122 | +135 | 149,632 |
 | shared | 99,930 | 99,930 | 0 | 101,056 |
 | widgets | 323,818 | 323,818 | 0 | 328,768 |
-| outer_tpl, jsbench_tpl, todomvc_tpl (size), jsbench_tpl (speed) | | | 0 (equal to the byte) | |
+| outer, jsbench, todomvc (size), jsbench (speed) | | | 0 (equal to the byte) | |
 | runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 | |
 
 No row is over its budget. The record is not updated here (the manager commits; `scripts/perf-record.sh sizes --update` with this commit). Allocations: `tests/e2e/alloc_limits.txt` unchanged, e2e-web-2 and l3-sets pass on it.
@@ -1994,7 +1994,7 @@ v2b is kept: the smaller total (+39 B against +92 B) and one lambda-set pair les
 | `await_block_test` (built and run) | `await block: 14 steps passed`, `raw starts, 4 steps passed, render law at each` |
 | `await_swap_test` | correct host 0 law failures, 0 broken; mutants `no_swap` 10, `stale` 3, `accept_stale` 1 broken (unchanged) |
 | ci `test` | pass (193 s) |
-| ci `e2e-web-1` (with `await_test`, `await_block_test`, `await_swap_test`, `settles_test`; hosted-check of the four web hosts) | pass (407 s) |
+| ci `e2e-web-1` (with `await_test`, `await_block_test`, `await_swap_test`, `settles_l3_test`; hosted-check of the four web hosts) | pass (407 s) |
 | ci `e2e-web-2` | pass (364 s), `alloc_limits.txt` unchanged |
 | ci `l3-sets` | pass (363 s; a first run failed to start its server: port 8791 held by another agent's server) |
 | ci `parity-web` | pass (57 s) |
@@ -2012,7 +2012,7 @@ v2b is kept: the smaller total (+39 B against +92 B) and one lambda-set pair les
 |---|---|
 | `TestHost.settle!` passes env `[]` | `await_block_test` step 12, the first settle in an each item: `stale each index` (the item zoom reads `env[0]` of `[]`) |
 | `Lift` passes `d` for `d + step` | `await_block_test` step 17 (nested each): group 0, item 1 shows `raw P`, not `raw Q` (the inner zoom reads the group's index) |
-| `await_box` passes env `[]` | left for 9.2 (`rows_tpl_test`, once boink reads the env in the start) |
+| `await_box` passes env `[]` | left for 9.2 (`rows_test`, once boink reads the env in the start) |
 
 ### AW9.1.6 Left for 9.2 to 9.4
 
@@ -2034,7 +2034,7 @@ Built 2026-11-28 on `37eb364` (BOINK_CONSOLIDATE row AW11). Before, `boink_raw` 
 | Core (`.tmp/aw11/core.patch`, not in the boink patch: the desktop session owns core) | `Pf.settle! : U32, View(s) => {}`: the lowering's settle takes the settled part as a view; `Pf` has no `roots`. `table_settle(ctx, settle!, roots, la)` makes the old settle from a table settle: it lowers the part with `roots` and this same settle, and hands `settle!` the table. `lower_await`, `lower_await_checked`, `settled_await` and `settled_await_checked` use it, so their meaning does not change. New `lower_settle(view, ctx, settle!)`: `lower` with a settle of a part view, as a boink template's `ops` gets it. `await_box` calls `pf.settle!(c.block, part)` and takes no `LowerAttr` |
 | Why core | The settle of a template's `ops` takes a part view (the platform lowers it with `settled_await`). `lower_await` takes a settle of a table and the platform's `roots`, which the template does not have. A table cannot give back its view |
 | Goldens | Only `tests/boink/m2/Shop.roc` (the one golden with a plain view); its `.roc.map` is unchanged (same line count) |
-| Example, test | `examples/plain_await_tpl` (`Page.boink` places `Lookup.view` at `look`; the await's key is `id`, its task `/after/200`). `tests/e2e/plain_await_tpl_test.roc`, in `scripts/boink-e2e.sh` part 2 and `tests/e2e/parts.txt` part 2 |
+| Example, test | `examples/plain_await` (`Page.boink` places `Lookup.view` at `look`; the await's key is `id`, its task `/after/200`). `tests/e2e/plain_await_test.roc`, in `scripts/boink-e2e.sh` part 2 and `tests/e2e/parts.txt` part 2 |
 | macOS | Its `ops` gets `\|_, _\| {}` as the settle, of the same type, so the generated code is the same shape; an await there stays pending, as before. No macOS golden or example has a plain view; `target_macos`, `target_macos_window` and the `examples/macos/*_tpl` checks pass |
 
 ### AW11.2 The test (check host)
@@ -2055,12 +2055,12 @@ On the base (`37eb364`, `.tmp/aw11/before.res`) the test fails at the mount: `Mi
 | `zig build boink-test` | pass, 217 PASS, 0 FAIL; only `m2/Shop.roc` changed |
 | `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
 | `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` |
-| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (with `plain_await_tpl_test`) |
-| `plain_await_tpl_test` (built and run) | `plain await tpl: 5 steps passed, render law after each`; on the base: `Mismatch(Mount, "undefined")` |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (with `plain_await_test`) |
+| `plain_await_test` (built and run) | `plain await tpl: 5 steps passed, render law after each`; on the base: `Mismatch(Mount, "undefined")` |
 | core `roc test` (with the core patch) | `All (104) tests passed` |
 | `zig build test` | pass |
-| `zig build e2e-web-1` | `34/34 browser tests passed` (with `await_test`, `await_block_test`, `await_swap_test`, `settles_test`) |
-| `zig build e2e-web-2` | `33/33 browser tests passed` (with `plain_await_tpl_test`) |
+| `zig build e2e-web-1` | `34/34 browser tests passed` (with `await_test`, `await_block_test`, `await_swap_test`, `settles_l3_test`) |
+| `zig build e2e-web-2` | `33/33 browser tests passed` (with `plain_await_test`) |
 | `zig build dvui-check` | pass (17 examples build) |
 | sizes | not run: the permission check denied `scripts/perf-record.sh sizes`. To do before the commit |
 
@@ -2068,7 +2068,7 @@ On the base (`37eb364`, `.tmp/aw11/before.res`) the test fails at the mount: `Mi
 
 | Mutant | Caught by |
 |---|---|
-| `boink_raw` back to `Template.lower(view, boink_cx)` (`.tmp/aw11/mut-lower.res`) | `plain_await_tpl_test` at the mount: `Mismatch(Mount, "undefined")` |
+| `boink_raw` back to `Template.lower(view, boink_cx)` (`.tmp/aw11/mut-lower.res`) | `plain_await_test` at the mount: `Mismatch(Mount, "undefined")` |
 
 ## AW9.2 result: an item task in an await part (bind at start)
 
@@ -2096,9 +2096,9 @@ Built 2026-11-28 on `ef71dae` (AW9.1), rebased on `37eb364` (AW10) and on `497ef
 | Golden `tests/boink/await` | New: an each over `team` in the `{:then user}` part, each item's task reads `t.id`; an await in the `{:then got}` part of the outer each reads the outer item `u.id` and `got.name`. `roc check`, `roc test` (the root keys `["1", "1/0", "", "5"]`, law) |
 | Golden `err_await_task` | Now the DVUI case (run.sh with a DVUI `app.roc`; `messages.dvui.txt`), and `--target=html` compiles the same template. A prop read is not reachable as a golden: `AWAIT COMPONENT` comes first (`analyseAwait`), and handler names are not in scope in markup |
 | Other await goldens | `await_each`, `await_each_fields`, `target_dvui_await`, `target_dvui_await_each`: only the `boink_start` and task heads change. Every golden with no await is byte-identical |
-| `examples/rows_tpl` | 4 rows (`a`, `slow`, `c`, `slow`); in each row's `{:then got}` part a nested `{#await \|io\| look!("${row.q}/2", io)}`. A query that starts with "slow" takes 2 s. The probe of bind at start (Q2): the `late` click shows an `{#if probe}` await with `key={"probe"}` whose task reads `tag`, and in the same handler starts `ctx.at(tag).run!(late!)`, which writes `tag` at once |
+| `examples/rows` | 4 rows (`a`, `slow`, `c`, `slow`); in each row's `{:then got}` part a nested `{#await \|io\| look!("${row.q}/2", io)}`. A query that starts with "slow" takes 2 s. The probe of bind at start (Q2): the `late` click shows an `{#if probe}` await with `key={"probe"}` whose task reads `tag`, and in the same handler starts `ctx.at(tag).run!(late!)`, which writes `tag` at once |
 
-`tests/e2e/rows_tpl_test.roc` (check host; starts, settles: `stat_all` 4 and 5; tasks: `app.tasks()`):
+`tests/e2e/rows_test.roc` (check host; starts, settles: `stat_all` 4 and 5; tasks: `app.tasks()`):
 
 | Step | Starts | Settles | Tasks | Checked |
 |---|---|---|---|---|
@@ -2116,11 +2116,11 @@ Built 2026-11-28 on `ef71dae` (AW9.1), rebased on `37eb364` (AW10) and on `497ef
 
 | Mutant | Result |
 |---|---|
-| `m1`: the part start binds env `[]` (`boink_task_K(outer, m, [], d)`) | Killed by `rows_tpl_test` `Mount`: row 3's nested part shows row 1's result (`a/2: "after 300"\|a/2: "after 300"`) |
-| `m2`: item paths left out of the default key in a part (`if (item and g.cur_part == null)`) | Killed by the unit test "await item (AW6.2, AW9.2)" (the part's key has no `row = boink_item_0(m, env, d)`; the golden `tests/boink/await` differs too). `rows_tpl_test` cannot see it: the outer key reads `row.q` as well, so a write of `row.q` drops the nested block and its new start comes anyway |
-| `m3`: the nested owner is the root block (`(pf.ctx)(0)` in `Template.await_box`, core) | Equivalent on web: `rows_tpl_test` passes. The web host's `startAwait` sets the task owner (`CUR_OWNER = bh`, `platforms/web/host/host.zig` 331 to 339) for the whole start call; the `Ctx` block does not choose the owner |
-| `m4` (Q2): model tasks keep `io.read!` (the model read at the task's first step, the env bound at the start) | Killed by `rows_tpl_test` `Probe` (`tag [late]`), on `497efcb`. Before the probe it was equivalent (`rows_tpl_test` and `search_tpl_test` passed on `ef71dae` and `37eb364`): no test wrote the model between a start and its task's first step |
-| `m5` (left by AW9.1): `Template.await_box` passes env `[]` (core) | Killed by `rows_tpl_test` `Mount` (as `m1`) |
+| `m1`: the part start binds env `[]` (`boink_task_K(outer, m, [], d)`) | Killed by `rows_test` `Mount`: row 3's nested part shows row 1's result (`a/2: "after 300"\|a/2: "after 300"`) |
+| `m2`: item paths left out of the default key in a part (`if (item and g.cur_part == null)`) | Killed by the unit test "await item (AW6.2, AW9.2)" (the part's key has no `row = boink_item_0(m, env, d)`; the golden `tests/boink/await` differs too). `rows_test` cannot see it: the outer key reads `row.q` as well, so a write of `row.q` drops the nested block and its new start comes anyway |
+| `m3`: the nested owner is the root block (`(pf.ctx)(0)` in `Template.await_box`, core) | Equivalent on web: `rows_test` passes. The web host's `startAwait` sets the task owner (`CUR_OWNER = bh`, `platforms/web/host/host.zig` 331 to 339) for the whole start call; the `Ctx` block does not choose the owner |
+| `m4` (Q2): model tasks keep `io.read!` (the model read at the task's first step, the env bound at the start) | Killed by `rows_test` `Probe` (`tag [late]`), on `497efcb`. Before the probe it was equivalent (`rows_test` and `search_test` passed on `ef71dae` and `37eb364`): no test wrote the model between a start and its task's first step |
+| `m5` (left by AW9.1): `Template.await_box` passes env `[]` (core) | Killed by `rows_test` `Mount` (as `m1`) |
 
 ### AW9.2.4 Gates (each capped, one at a time; base `497efcb`; `.tmp/aw92/*-r.res`)
 
@@ -2129,7 +2129,7 @@ Built 2026-11-28 on `ef71dae` (AW9.1), rebased on `37eb364` (AW10) and on `497ef
 | `zig build boink-test` | pass, 217 PASS lines, 0 FAIL: the zig unit tests, every golden; only the await goldens changed (`await`, `await_each`, `await_each_fields`, `target_dvui_await`, `target_dvui_await_each`), and `err_await_task` is the new DVUI case |
 | `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
 | `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` |
-| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (with `search_tpl_test`, unchanged under Q2, and `rows_tpl_test` with the probe) |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (with `search_test`, unchanged under Q2, and `rows_test` with the probe) |
 | ci `e2e-web-2` | pass, 33 of 33 browser tests (353 s) |
 | ci `dvui-tpl` (DVUI goldens changed) | pass (18 s) |
 | `scripts/perf-record.sh sizes` | pass, every size equals the record |
@@ -2139,7 +2139,7 @@ Built 2026-11-28 on `ef71dae` (AW9.1), rebased on `37eb364` (AW10) and on `497ef
 | App | Record | AW9.2 | Δ |
 |---|---|---|---|
 | counter, jsbench, todomvc, stress, shared, widgets (L3) | 73,588, 95,767, 119,455, 146,236, 99,943, 324,008 | equal | 0 |
-| outer_tpl, jsbench_tpl, todomvc_tpl (size), jsbench_tpl (speed) | 72,388, 84,589, 102,188, 103,782 | equal | 0 |
+| outer, jsbench, todomvc (size), jsbench (speed) | 72,388, 84,589, 102,188, 103,782 | equal | 0 |
 | runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 |
 
 No app in the list has an await, so boink's await code does not reach them.
@@ -2209,12 +2209,12 @@ Built 2026-11-28 on `b86ab1d` (AW9.2), as the boink part of step 9.3 of `.tmp/de
 | ci `dvui-tpl` | pass, 10 scripts (5 examples, 5 target tests with `items.txt`) |
 | ci `dvui-check` | pass |
 | ci `dvui-test-sched` | pass |
-| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (`rows_tpl_test` with the new part-view scope `/rows.q` of its nested await) |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (`rows_test` with the new part-view scope `/rows.q` of its nested await) |
 | `scripts/perf-record.sh sizes` | pass, every size equals the record |
 
 ### AW9.3.5 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
 
-Every row equals the record (the record of `497efcb`, which AW9.2 also equals): counter 73,588, jsbench 95,767, todomvc 119,455, stress 146,236, shared 99,943, widgets 324,008, outer_tpl 72,388, jsbench_tpl 84,589, todomvc_tpl 102,188, jsbench_tpl (speed) 103,782; runtime.js 82,122 raw, 22,847 Brotli. No app in the list has an await.
+Every row equals the record (the record of `497efcb`, which AW9.2 also equals): counter 73,588, jsbench 95,767, todomvc 119,455, stress 146,236, shared 99,943, widgets 324,008, outer 72,388, jsbench 84,589, todomvc 102,188, jsbench (speed) 103,782; runtime.js 82,122 raw, 22,847 Brotli. No app in the list has an await.
 
 ### AW9.3.6 Left and findings
 
@@ -2244,7 +2244,7 @@ A write of another field of the item (`rows[].n`) does not start the task again 
 | A view (DVUI, and a part view on html) | Not called: the scope is `/rows.q` (AW9.3) |
 | The op list on html (a root `{#each}`) | Called once, with no start: the key's read set has the list (`rows rows.q`), and the write mask of `rows[].n` has the list bit (`overlaps` in `hostlib/engine/compile.zig`; only the keys mask of an each leaves it out). The key is the same, so the host keeps the block |
 
-Checked (AW9.4) with `examples/rows_tpl` on the check host (`.tmp/aw94/probe.res`): a `bump` of a settled row calls 10 holes and starts nothing (6 starts before and after). With the part's `{got}` hole made static, it calls 9. The 10 are the 4 `id` holes and the label of the row, the key hole, and 4 holes of the settled part and its nested part (each in `/rows`, AW9.3 finding). The nested await's key hole is in `/rows.q`, so it is not called. Row AW12 of docs/BOINK_CONSOLIDATE.md has the part holes.
+Checked (AW9.4) with `examples/rows` on the check host (`.tmp/aw94/probe.res`): a `bump` of a settled row calls 10 holes and starts nothing (6 starts before and after). With the part's `{got}` hole made static, it calls 9. The 10 are the 4 `id` holes and the label of the row, the key hole, and 4 holes of the settled part and its nested part (each in `/rows`, AW9.3 finding). The nested await's key hole is in `/rows.q`, so it is not called. Row AW12 of docs/BOINK_CONSOLIDATE.md has the part holes.
 
 | Item | What |
 |---|---|
@@ -2273,23 +2273,23 @@ Measured as `scripts/perf-record.sh sizes` builds: `scripts/roc-build-app.sh <ro
 
 | App | Base `b86ab1d` (B) | D1 (B) | Δ |
 |---|---|---|---|
-| `examples/parts_tpl` | 107,841 | 107,841 | 0 |
+| `examples/parts` | 107,841 | 107,841 | 0 |
 | m2 app (`tests/boink/m2`, with `ops`) | 114,105 | 114,105 | 0 |
 
-The two wasm files of each app differ in 4 bytes at the same size. D2 (sibling scan, `Options.await_comps`, scope.zig `hasAwait`) was not built: D1 met the rule of U1 (+0 B on parts_tpl and the m2 app, every recorded row equal).
+The two wasm files of each app differ in 4 bytes at the same size. D2 (sibling scan, `Options.await_comps`, scope.zig `hasAwait`) was not built: D1 met the rule of U1 (+0 B on parts and the m2 app, every recorded row equal).
 
 Every recorded row with D1 (`scripts/perf-record.sh sizes`, no `--update`; `.tmp/aw63a/sizes.res`), against `perf/sizes.tsv` (record of `37eb364`, equal to `b86ab1d`):
 
 | Key | Record (B) | D1 (B) | Δ |
 |---|---|---|---|
 | `web/size/counter.wasm`, `jsbench`, `todomvc`, `stress`, `shared` | 73,588, 95,767, 119,455, 146,236, 99,943 | equal | 0 |
-| `web/size/outer_tpl.wasm`, `widgets` | 72,388, 324,008 | equal | 0 |
-| `web/size/jsbench_tpl.wasm`, `todomvc_tpl` | 84,589, 102,188 | equal | 0 |
-| `web/speed/jsbench_tpl.wasm` | 103,782 | equal | 0 |
+| `web/size/outer.wasm`, `widgets` | 72,388, 324,008 | equal | 0 |
+| `web/size/jsbench.wasm`, `todomvc` | 84,589, 102,188 | equal | 0 |
+| `web/speed/jsbench.wasm` | 103,782 | equal | 0 |
 | `web/runtime.js.raw`, `web/runtime.js.br` | 82,122, 22,847 | equal | 0 |
-| `web/size/parts_tpl.wasm` (new, budget `-`) | new line | 107,841 | - |
+| `web/size/parts.wasm` (new, budget `-`) | new line | 107,841 | - |
 
-Before the record had the new key, the run exited 1 for one reason: `web/size/parts_tpl.wasm` had no line. `scripts/perf-record.sh sizes --update` then wrote it as the line `web/size/parts_tpl.wasm 107841 -` (tab-separated) (`.tmp/aw63a/sizes-update.res`). The diff of `perf/sizes.tsv` changes only the header lines `commit`, `date` and `machine`, and adds that line (`.tmp/aw63a/sizes-diff.res`). After the update, `sizes` passes: every size equals the record (`sizes-after-update.res`). For a row with budget `-` the check skips only the budget test: with the recorded value of parts_tpl set to 107,000 for one run, `sizes` passed and reported `web/size/parts_tpl.wasm: 107841 B, recorded 107000 B (841 B), budget - B` and "1 size(s) differ from the record" (`sizes-differs-probe.res`; the file was restored, cmp equal). No app of the record has a component, so D1 does not reach them.
+Before the record had the new key, the run exited 1 for one reason: `web/size/parts.wasm` had no line. `scripts/perf-record.sh sizes --update` then wrote it as the line `web/size/parts.wasm 107841 -` (tab-separated) (`.tmp/aw63a/sizes-update.res`). The diff of `perf/sizes.tsv` changes only the header lines `commit`, `date` and `machine`, and adds that line (`.tmp/aw63a/sizes-diff.res`). After the update, `sizes` passes: every size equals the record (`sizes-after-update.res`). For a row with budget `-` the check skips only the budget test: with the recorded value of parts set to 107,000 for one run, `sizes` passed and reported `web/size/parts.wasm: 107841 B, recorded 107000 B (841 B), budget - B` and "1 size(s) differ from the record" (`sizes-differs-probe.res`; the file was restored, cmp equal). No app of the record has a component, so D1 does not reach them.
 
 ### AW6.3a.3 Decision
 
@@ -2318,7 +2318,7 @@ There is no e2e test yet: no component has an await, so no settle reaches a comp
 | `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (the same shim) |
 | `scripts/ci.sh --only dvui-check` | pass |
 | `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
-| `scripts/perf-record.sh sizes` | before `--update`: exit 1, only because the new key `web/size/parts_tpl.wasm` had no line; every recorded row equal. `sizes --update`: the new row parts_tpl 107841, budget `-`. After: pass, every size equals the record |
+| `scripts/perf-record.sh sizes` | before `--update`: exit 1, only because the new key `web/size/parts.wasm` had no line; every recorded row equal. `sizes --update`: the new row parts 107841, budget `-`. After: pass, every size equals the record |
 
 ## AW6.3 result: `{#await}` in a component (html)
 
@@ -2353,7 +2353,7 @@ Built 2026-11-28 on `9fa2520`, as steps 6.3b, 6.3c and 6.3e of `.tmp/design/aw63
 
 ### AW6.3.3 The browser test (6.3c)
 
-`examples/comps_tpl` (kept apart from `parts_tpl`, which stays await-free for its size row): `Comps.boink` uses `Look.boink` at `a` (`label="one"`) and in each row (`label={title}`). Row 1 has an empty `q` (its task fails at once: `{:catch}`); row 2 is at index 1 in the env and its `q` is "slow" (2 s). `tests/e2e/comps_tpl_test.roc` runs on the check host (`stat_all` 4 and 5: starts and settles; `app.tasks()`), in part 2 of `scripts/boink-e2e.sh` and of `tests/e2e/parts.txt`.
+`examples/comps` (kept apart from `parts`, which stays await-free for its size row): `Comps.boink` uses `Look.boink` at `a` (`label="one"`) and in each row (`label={title}`). Row 1 has an empty `q` (its task fails at once: `{:catch}`); row 2 is at index 1 in the env and its `q` is "slow" (2 s). `tests/e2e/comps_test.roc` runs on the check host (`stat_all` 4 and 5: starts and settles; `app.tasks()`), in part 2 of `scripts/boink-e2e.sh` and of `tests/e2e/parts.txt`.
 
 | Step | Starts | Settles | Tasks | Checked |
 |---|---|---|---|---|
@@ -2374,21 +2374,21 @@ The golden check (`mut/golden.res`) generates `tests/boink/await_comp` with the 
 
 | Mutant | Result |
 |---|---|
-| `m1`: the task env `[]` (`boink_task_K(scope, props, ..., m, [], d)`) | As written, `roc build` of `comps_tpl` fails (unused `env`). `m1b` (`\|m, _env, d\|`): killed by `comps_tpl_test` `MountTexts` (row 2 binds row 1: `Missing("T")\|undefined`); `Child.roc` differs |
-| `m2`: the prop left out of the default key | Killed by `comps_tpl_test` `Title` (row 1 still `Missing("T")`); `Child.roc` differs. The golden's `roc test` and the unit test check the key too (not run on this mutant) |
-| `m3`: a part `On` without the mode mask | `comps_tpl_test` passes (equivalent on web: the drop step gives 24 calls, 4 keys with and without the mask). Caught by the golden (`Child.roc` differs, 4 lines). The unit test checks the two masked `On` strings (not run on this mutant) |
-| `m4`: no `d + scope.step` (`envIdx` in a component without `scope.step`) | Killed by `comps_tpl_test` `Use2Counts` (`z,z`); `Child.roc` differs |
-| `m5`: the parent dedups `boink_comp` arms by tag | Killed by `comps_tpl_test` `MountTexts` (the item uses run with use 1's scope); `Parent.roc` differs |
-| `m6`: the settle not threaded (the parent passes `\|_, _\| {}`) | As written, `roc build` fails (unused `boink_settle!` in `boink_comp`). `m6b` (`if Bool.False`): `roc build` fails ("unconditional condition"). `m6c` (`\|b, p\| if b == 4294967295 boink_settle!(b, p) else {}`): killed by `comps_tpl_test` `Mount` (no part ever settles: `undefined`). The AW6.3a unit test checks the call text (not run on this mutant) |
+| `m1`: the task env `[]` (`boink_task_K(scope, props, ..., m, [], d)`) | As written, `roc build` of `comps` fails (unused `env`). `m1b` (`\|m, _env, d\|`): killed by `comps_test` `MountTexts` (row 2 binds row 1: `Missing("T")\|undefined`); `Child.roc` differs |
+| `m2`: the prop left out of the default key | Killed by `comps_test` `Title` (row 1 still `Missing("T")`); `Child.roc` differs. The golden's `roc test` and the unit test check the key too (not run on this mutant) |
+| `m3`: a part `On` without the mode mask | `comps_test` passes (equivalent on web: the drop step gives 24 calls, 4 keys with and without the mask). Caught by the golden (`Child.roc` differs, 4 lines). The unit test checks the two masked `On` strings (not run on this mutant) |
+| `m4`: no `d + scope.step` (`envIdx` in a component without `scope.step`) | Killed by `comps_test` `Use2Counts` (`z,z`); `Child.roc` differs |
+| `m5`: the parent dedups `boink_comp` arms by tag | Killed by `comps_test` `MountTexts` (the item uses run with use 1's scope); `Parent.roc` differs |
+| `m6`: the settle not threaded (the parent passes `\|_, _\| {}`) | As written, `roc build` fails (unused `boink_settle!` in `boink_comp`). `m6b` (`if Bool.False`): `roc build` fails ("unconditional condition"). `m6c` (`\|b, p\| if b == 4294967295 boink_settle!(b, p) else {}`): killed by `comps_test` `Mount` (no part ever settles: `undefined`). The AW6.3a unit test checks the call text (not run on this mutant) |
 
 ### AW6.3.5 Gates (each capped, one at a time; base `9fa2520`; `.tmp/aw63b/*.res`)
 
 | Gate | Result |
 |---|---|
-| `zig build boink-test` | pass, 223 PASS lines, 0 FAIL (the zig unit tests; `await_comp` with roc check and roc test; `err_await_component` as run.sh; `boink check examples/comps_tpl/app.roc`). Every older golden is byte-identical. Two earlier runs failed only on wrong expectations of the new unit test (`boink-test-1.res`, `boink-test-2.res`), fixed in the test |
+| `zig build boink-test` | pass, 223 PASS lines, 0 FAIL (the zig unit tests; `await_comp` with roc check and roc test; `err_await_component` as run.sh; `boink check examples/comps/app.roc`). Every older golden is byte-identical. Two earlier runs failed only on wrong expectations of the new unit test (`boink-test-1.res`, `boink-test-2.res`), fixed in the test |
 | `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
 | `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` (roc through the build-and-exec shim `.tmp/rocwrap/roc`) |
-| `zig build e2e-templates-2` | `boink e2e part 2: passed 10, failed 0` (with `comps_tpl_test`) |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 10, failed 0` (with `comps_test`) |
 | `scripts/ci.sh --only dvui-check` | pass |
 | `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
 | `scripts/perf-record.sh sizes` | pass, every size equals the record (of `0b91f32`, MC4) |
@@ -2398,11 +2398,11 @@ The golden check (`mut/golden.res`) generates `tests/boink/await_comp` with the 
 | App | Record | AW6.3 | Δ |
 |---|---|---|---|
 | counter, jsbench, todomvc, stress, shared, widgets | 73,714, 95,893, 119,581, 146,362, 100,069, 324,134 | equal | 0 |
-| outer_tpl, jsbench_tpl, todomvc_tpl (size), jsbench_tpl (speed) | 72,514, 84,715, 102,314, 103,930 | equal | 0 |
-| parts_tpl (no budget) | 107,967 | equal | 0 |
+| outer, jsbench, todomvc (size), jsbench (speed) | 72,514, 84,715, 102,314, 103,930 | equal | 0 |
+| parts (no budget) | 107,967 | equal | 0 |
 | runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 |
 
-No app in the list has an await in a component: `parts_tpl` has components with no await, and their output did not change.
+No app in the list has an await in a component: `parts` has components with no await, and their output did not change.
 
 ### AW6.3.7 Left and findings
 
@@ -2413,7 +2413,7 @@ No app in the list has an await in a component: `parts_tpl` has components with 
 | Finding: the mask is equivalent on web | A component's part handlers have modes 0 and 8 (drop self); in an item the use's modes are 1, so the mask gives 0. Without the mask the check host gives the same calls (24 holes, 4 keys on a tag drop) and the law holds. Only the golden and the unit test see it |
 | Finding: number literals in a component | A component module has no annotations: `n = n + 1` with `n : U64` fails `roc check` at the use (`U64, Dec -> U64`). The goldens write `1.U64`. Not changed here (it is not an await rule) |
 | Finding: unused names fail an app build | A mutant that leaves `env` or `boink_settle!` unused, or an `if Bool.False`, fails `roc build` through boink's warnings, before any test runs |
-| Not run | The Y0c lambda-set check (`dupsw2.py` on the LLVM IR of `comps_tpl`, design 2.7): no IR dump was made |
+| Not run | The Y0c lambda-set check (`dupsw2.py` on the LLVM IR of `comps`, design 2.7): no IR dump was made |
 
 ## AW6.3d result: `{#await}` in a component on DVUI
 
@@ -2462,7 +2462,7 @@ Built 2026-11-28 on `fc13b92`, rebased on `ae97ae7` (SW1), as step 6.3d of `.tmp
 
 ## AW12 result: the holes of a part in an `{#each}`
 
-Built 2026-11-28 on `fc13b92`, row AW12 of docs/BOINK_CONSOLIDATE.md (AW9.3 finding F1). The compiler change is in `zig/boink/src/gen.zig` only. Tests: `examples/rows_tpl` and `tests/e2e/rows_tpl_test.roc`, the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows/rows.txt`, the golden `tests/boink/await`, a new unit test. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+Built 2026-11-28 on `fc13b92`, row AW12 of docs/BOINK_CONSOLIDATE.md (AW9.3 finding F1). The compiler change is in `zig/boink/src/gen.zig` only. Tests: `examples/rows` and `tests/e2e/rows_test.roc`, the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows/rows.txt`, the golden `tests/boink/await`, a new unit test. Core, the engine, the hosts, glue and `build.zig` are unchanged.
 
 ### AW12.1 The problem
 
@@ -2499,14 +2499,14 @@ The implementation: `PartInfo.each_base` is the depth of `each_stack` where the 
 
 ### AW12.4 Hole calls
 
-`tests/e2e/rows_tpl_test.roc` (check host). The `bump` of settled row 1 (writes `rows[].n`); `.tmp/aw12/measure-*.res`, `.tmp/aw12/mut-m1.res`:
+`tests/e2e/rows_test.roc` (check host). The `bump` of settled row 1 (writes `rows[].n`); `.tmp/aw12/measure-*.res`, `.tmp/aw12/mut-m1.res`:
 
 | Template | Before AW12 | AW12 | Which |
 |---|---|---|---|
-| `examples/rows_tpl` of `fc13b92` (4 `id` holes) | 10 | 6 | AW12: the 4 `id` holes, the label `bump {row.n}`, the key hole. Before: and 4 part holes (`{got}`, `{got2}`, 2 `id` holes) |
-| `examples/rows_tpl` now (a `tick` button, `{row.t}` in the part) | 13 (mutant `m1`) | 7 | AW12: the 5 `id` holes, the label, the key hole. Before: and 6 part holes |
+| `examples/rows` of `fc13b92` (4 `id` holes) | 10 | 6 | AW12: the 4 `id` holes, the label `bump {row.n}`, the key hole. Before: and 4 part holes (`{got}`, `{got2}`, 2 `id` holes) |
+| `examples/rows` now (a `tick` button, `{row.t}` in the part) | 13 (mutant `m1`) | 7 | AW12: the 5 `id` holes, the label, the key hole. Before: and 6 part holes |
 | The same, `tick` of row 1 (writes `rows[].t`, read only in the part) | 13 (not run: `m1` stops at the bump) | 8 | AW12: the 7, and `{row.t}` |
-| `examples/rows_tpl` of `fc13b92`, `edit` of row 3 (writes `rows[].q`) | 8 | 8 | The new key drops the part |
+| `examples/rows` of `fc13b92`, `edit` of row 3 (writes `rows[].q`) | 8 | 8 | The new key drops the part |
 
 The 7 calls that stay are the op list's holes of the row. They read the list (`rows`), and the write mask of `rows[].n` has the list bit (AW9.4). Row AW13 is about these holes.
 
@@ -2526,7 +2526,7 @@ Every other step of the three scripts has the same counts.
 | Test | What |
 |---|---|
 | Unit test "await part in an each (AW12)" | html: `{s}` with no scope (in `/@part`), `{row.n}` in `/rows.n`, the index in `/rows`, an each in the part over `row.tags` in `/rows.tags`; explain `reads nothing`, `reads rows.n`; the root await's key keeps `reads rows rows.q`. DVUI: the same scopes in the part view, and the item's own hole in `/rows /rows.n` |
-| `rows_tpl_test` | New steps `BumpCalls` (7), `Tick` (`t-1` is 1, `t-3` is 0) and `TickCalls` (8); law after each |
+| `rows_test` | New steps `BumpCalls` (7), `Tick` (`t-1` is 1, `t-3` is 0) and `TickCalls` (8); law after each |
 | `items.txt` | A new part hole `<label class="pn">{row.n}</label>`: `bump` of row a calls 2 and shows `pn` 1 in row a, 0 in row c; `swap` calls 11 and the `pn` values move with their rows; law |
 | `rows.txt` | The counts above; law |
 | Golden `tests/boink/await` | `Users.roc`, `Users.explain.txt`: the parts in the eaches over `team` (5 scopes and 7 explain rows: `/team` becomes no scope, `/team /team.name` becomes `/team.name`, the nested key `reads team.id`) |
@@ -2536,8 +2536,8 @@ Every other step of the three scripts has the same counts.
 
 | Mutant | Result |
 |---|---|
-| `m1`: in a part, `enclosingBits` counts every each (`from = 0`): the part holes are in the list's scope again | Killed by `rows_tpl_test` `BumpCalls` (`13\|0`, not `7\|0`), by `rows.txt` line 55 (a bump of row a calls 2, not 1) and by the unit test (`missing View.el("b", [], [TextOf(`) |
-| `m2`: in a part, an item path of an each around the await gives no bit (`boundBits`, `.item` with a path): a part hole that reads an item field is not in its scope | Killed by `rows_tpl_test` `Tick` (`7\|0\|0`: `t-1` stays 0, a stale part) and by `rows.txt` line 69 (`rotate` calls 7, not 9: the nested key holes are not called), and by the unit test (`missing View.el("i", [], [boink_scope("/rows.n", TextOf(`). `items.txt` was not reached (`dvui-tpl` stops at the first script that fails) |
+| `m1`: in a part, `enclosingBits` counts every each (`from = 0`): the part holes are in the list's scope again | Killed by `rows_test` `BumpCalls` (`13\|0`, not `7\|0`), by `rows.txt` line 55 (a bump of row a calls 2, not 1) and by the unit test (`missing View.el("b", [], [TextOf(`) |
+| `m2`: in a part, an item path of an each around the await gives no bit (`boundBits`, `.item` with a path): a part hole that reads an item field is not in its scope | Killed by `rows_test` `Tick` (`7\|0\|0`: `t-1` stays 0, a stale part) and by `rows.txt` line 69 (`rotate` calls 7, not 9: the nested key holes are not called), and by the unit test (`missing View.el("i", [], [boink_scope("/rows.n", TextOf(`). `items.txt` was not reached (`dvui-tpl` stops at the first script that fails) |
 | `m3`: in a part, the index of an each around the await gives no bit: a write of the list no longer reaches a part hole that reads the index | Killed by the unit test "await part in an each (AW12)" (`missing View.el("u", [], [boink_scope("/rows", TextOf(`). At run time, by the probe `.tmp/aw12/probe-index/` (`items.txt` with `<label class="pi">{i}</label>` in the part, and no drop steps) line 50: the index hole has no bit, so no write calls it (a bump of row a calls 2, not 3). The probe is not committed: see finding F1 |
 
 The unit test runs are `.tmp/aw12/mut-m*-unit.res` (`zig build boink-test`: 92 of 93 unit tests pass, the AW12 test fails). Each mutant is reverted (`reverted: gen.zig ok` in its `.res`). The DVUI target test runs the module that its directory keeps, so each run made `Items.roc` again with the mutant boink first, then put the kept files back.
@@ -2549,10 +2549,10 @@ The unit test runs are `.tmp/aw12/mut-m*-unit.res` (`zig build boink-test`: 92 o
 | `zig build boink-test` (`boink-test.res`) | pass: 223 PASS lines, 0 FAIL (223 on `fc13b92`). The zig unit tests pass with the new test. Changed goldens: `tests/boink/await` (`Users.roc`, `Users.explain.txt`) and `tests/boink/target_dvui_await_item` (the template changed too). Both have an `{:then}` part in an `{#each}`. Every other golden is byte-identical |
 | `zig build boink-lsp-test` (`boink-lsp-test.res`) | pass, `lsp: 0 failed` |
 | `zig build e2e-templates-1` (`e2e-templates-1.res`) | `boink e2e part 1: passed 16, failed 0` |
-| `zig build e2e-templates-2` (`e2e-templates-2.res`) | `boink e2e part 2: passed 10, failed 0` (with `rows_tpl_test`: `BumpCalls`, `Tick`, `TickCalls`) |
+| `zig build e2e-templates-2` (`e2e-templates-2.res`) | `boink e2e part 2: passed 10, failed 0` (with `rows_test`: `BumpCalls`, `Tick`, `TickCalls`) |
 | ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` (`ci-dvui.res`, logs `ci-dvui-*.log`) | pass (25 s, 75 s, 113 s): 11 scripts, with `rows` (8 events) and `items` (7 events) |
 | ci `e2e-web-2` (`ci-e2e-web-2.res`, `ci-e2e-web-2.log`) | pass, 34 of 34 browser tests, 381 s |
-| `scripts/perf-record.sh sizes` (`sizes.res`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer_tpl 72,514, widgets 324,134, jsbench_tpl 84,715, todomvc_tpl 102,314, jsbench_tpl speed 103,930, parts_tpl 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has an await |
+| `scripts/perf-record.sh sizes` (`sizes.res`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer 72,514, widgets 324,134, jsbench 84,715, todomvc 102,314, jsbench speed 103,930, parts 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has an await |
 
 ### AW12.8 Findings
 
@@ -2630,7 +2630,7 @@ The swap steps are checked by the scripts themselves: `expect calls 0` fails wit
 | `zig build boink-lsp-test` (`boink-lsp-test.res`) | pass, `lsp: 0 failed` |
 | ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` (`ci-dvui.res`, `ci-dvui.tsv`, logs `ci-dvui-*.log`) | pass (28 s, 74 s, 104 s): 14 scripts, `rows` 11 events, `items` 7 events, law after each |
 | `zig build e2e-templates-2` (`e2e-templates-2.res`, roc through the build-and-exec shim) | `boink e2e part 2: passed 10, failed 0` |
-| `scripts/perf-record.sh sizes` (`sizes.res`, no `--update`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer_tpl 72,514, widgets 324,134, jsbench_tpl 84,715, todomvc_tpl 102,314, jsbench_tpl speed 103,930, parts_tpl 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has the BG1 shape or a DVUI target |
+| `scripts/perf-record.sh sizes` (`sizes.res`, no `--update`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer 72,514, widgets 324,134, jsbench 84,715, todomvc 102,314, jsbench speed 103,930, parts 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has the BG1 shape or a DVUI target |
 
 ### SW1b.8 Findings
 
@@ -2664,11 +2664,11 @@ The task closure itself was not the cause. `boink_task_0 = |m, _env, _d| { name 
 | `boink_aw` fix only, `/greet?name=AwaitWrite` | SSR check | `motd` is no longer held. Fails at +32 (`name`, refcount 3, 2 in the model): the task binds `name` at its start by design (D3), and that name is a heap string (finding TC1.6) |
 | `boink_aw` fix only, `/greet` (the name is the literal "world") | SSR check | Passes, 11 of 11 |
 | `boink_aw` fix reverted (mutant), `/greet` | SSR check | Fails at step 6, path +20 (`motd`) |
-| `boink_aw` fix reverted, core unfixed | e2e-templates-2 | `search_tpl_test` fails at `LawB` (path +16, `note`), `plain_await_tpl_test` at `LawPendingWrite` (path +24, `note`) |
-| `boink_aw` fix, core unfixed | e2e-templates-2 | `search_tpl_test` passes; `plain_await_tpl_test` still fails at `LawPendingWrite` (path +24): the core path has the same capture |
+| `boink_aw` fix reverted, core unfixed | e2e-templates-2 | `search_test` fails at `LawB` (path +16, `note`), `plain_await_test` at `LawPendingWrite` (path +24, `note`) |
+| `boink_aw` fix, core unfixed | e2e-templates-2 | `search_test` passes; `plain_await_test` still fails at `LawPendingWrite` (path +24): the core path has the same capture |
 | Both fixed | e2e-templates-2 | Passes (TC1.4) |
 
-### TC1.3 Why search_tpl did not catch it
+### TC1.3 Why search did not catch it
 
 Its model had no refcounted part: `query` is a small string, `retry` and `count` are numbers. The first test model also failed to catch it, with `note: "a note on the heap, not a small string"`: a string literal is static data with no refcount, so the check skips it. The test models now make `note` at run time (`"note ${flags}".repeat(8)`).
 
@@ -2679,9 +2679,9 @@ Its model had no refcounted part: `query` is a small string, `retry` and `count`
 | `zig/boink/src/gen.zig` | `boink_aw` binds `boink_b = boink_c.block`; the settle closure and `boink_cx` read `boink_b`. Unit test: the start expects the binding, and `boink_settle!(boink_c.block` must not be in the output |
 | `packages/core/Template.roc` | `await_box` binds `block = c.block` the same way (core patch) |
 | Goldens | `tests/boink/await/Users.roc`, `await_comp/Child.roc`, `await_each/Hits.roc`, `await_each_fields/Picks.roc`: one line more in `boink_aw`. The `.roc.map` files are unchanged (the line is after the mapped lines) |
-| `examples/search_tpl` | Model field `note`, made at run time. `search_tpl_test` gets a last step: query "slow", a write of `count` while it waits, the law |
-| `examples/plain_await_tpl` | Model field `note`, made at run time. The Lookup task waits 500 ms (was 200 ms). `plain_await_tpl_test` gets a step: a write of `other` while the task of key 2 waits, the law (core path) |
-| `examples/ssr/specs/ssr_await_write_check.scm` | New spec (check flavor): on `/greet`, a click while the greet task waits, the law, the settle, a second click, the law. `ssr_await_check.scm` points to it in place of the click-after-settle note |
+| `examples/search` | Model field `note`, made at run time. `search_test` gets a last step: query "slow", a write of `count` while it waits, the law |
+| `examples/plain_await` | Model field `note`, made at run time. The Lookup task waits 500 ms (was 200 ms). `plain_await_test` gets a step: a write of `other` while the task of key 2 waits, the law (core path) |
+| `examples/ssr_l3/specs/ssr_await_write_check.scm` | New spec (check flavor): on `/greet`, a click while the greet task waits, the law, the settle, a second click, the law. `ssr_await_check.scm` points to it in place of the click-after-settle note |
 
 ### TC1.5 Gates and sizes
 
@@ -2707,10 +2707,10 @@ Sizes (release, B; the record of `ab7dbf2`):
 | todomvc | 119,973 | 119,906 | -67 | 121,664 |
 | stress | 146,754 | 146,682 | -72 | 149,632 |
 | shared | 100,461 | 100,461 | 0 | |
-| outer_tpl | 72,906 | 72,906 | 0 | |
+| outer | 72,906 | 72,906 | 0 | |
 | widgets | 324,526 | 324,526 | 0 | |
-| jsbench_tpl (size, speed), todomvc_tpl | | | 0 | |
-| parts_tpl (no budget) | 108,359 | 108,292 | -67 | - |
+| jsbench (size, speed), todomvc | | | 0 | |
+| parts (no budget) | 108,359 | 108,292 | -67 | - |
 | runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 | |
 
 The record is not updated here (`--update` goes with the commit).
@@ -2810,7 +2810,7 @@ Each run: `zig build boink`, the goldens made again in a copy (`gencmp`, 45 modu
 
 ### AW13.7 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
 
-On `5a4dd15` every row equals the record: counter 74,106, jsbench 96,285, todomvc 119,906, stress 146,682, shared 100,461, outer_tpl 72,906, widgets 324,526, jsbench_tpl 85,107, todomvc_tpl 102,706, jsbench_tpl speed 104,419, parts_tpl 108,292 (recorded only); runtime.js 82,122 raw, 22,847 Brotli. No web golden and no web example changes in part A.
+On `5a4dd15` every row equals the record: counter 74,106, jsbench 96,285, todomvc 119,906, stress 146,682, shared 100,461, outer 72,906, widgets 324,526, jsbench 85,107, todomvc 102,706, jsbench speed 104,419, parts 108,292 (recorded only); runtime.js 82,122 raw, 22,847 Brotli. No web golden and no web example changes in part A.
 
 ### AW13.8 Part B: the op list (html, macOS)
 
@@ -2820,8 +2820,8 @@ Hole calls (check host, the engine check after each write):
 
 | Test, step | Before B | B | Why |
 |---|---|---|---|
-| `rows_tpl_test` `BumpCalls` (writes `rows[].n`) | 7 | 1 | only the label `bump {row.n}`; not the 5 `id` holes (`rows.id`) nor the key hole (`rows.q`) |
-| `rows_tpl_test` `TickCalls` (writes `rows[].t`) | 8 | 1 | only the part's `{row.t}` |
+| `rows_test` `BumpCalls` (writes `rows[].n`) | 7 | 1 | only the label `bump {row.n}`; not the 5 `id` holes (`rows.id`) nor the key hole (`rows.q`) |
+| `rows_test` `TickCalls` (writes `rows[].t`) | 8 | 1 | only the part's `{row.t}` |
 | TodoMVC template, `TODOMVC_EDIT_CALLS` (typing writes `todos[].draft`) | 10 | 6 | not the row's class, checkbox, title and `{#if}` holes |
 | TodoMVC template, `TODOMVC_KEY_CALLS` Escape (writes `todos.editing`, `todos.draft`) | 9 | 7 | not the row's checkbox and title holes |
 
@@ -2829,7 +2829,7 @@ Every other count in `e2e-templates-1`, `e2e-templates-2` and `e2e-web-2` is the
 
 Goldens made again (`.tmp/aw13b/b-gencmp.txt`; 34 files in 19 cases, the same set as mutant M2): `anim_flip`, `anim_user`, `arms`, `await`, `body_forms`, `handler_param`, `items`, `window_table`, `writers`, `todomvc` (each `.roc` and `.explain.txt`), `window`, `window_keep` (`Plain.roc`, `Rows.roc`, `Rows.explain.txt`), `m2` (`Shop.roc`, `Shop.explain.json`), `edits`, `features`, `m3`, `m4`, `regress` (`.roc`), `target_macos` (`Gallery.roc`). Only `b` masks and `reads` rows change (`todos todos.done` to `todos.done`). No `.roc.map` changes. `target_macos_window` (the macOS engine replay) is byte-identical.
 
-Tests changed: the unit tests AW9, AW12, AW13 and IX1 expect the html read sets without the lists (`reads rows.n`, `reads lang rows.q`, `reads rows#`, `reads rows.tags#`); `tests/lsp/client.py` hover "an item's type and its hole's reads" (`reads rows.label`); `tests/e2e/rows_tpl_test.roc`; `scripts/boink-e2e.sh` (the TodoMVC counts); comments in `gen.zig` (`readSet`, `enclosingBits`, the await key) and `examples/todomvc/tests/edit_test.roc`.
+Tests changed: the unit tests AW9, AW12, AW13 and IX1 expect the html read sets without the lists (`reads rows.n`, `reads lang rows.q`, `reads rows#`, `reads rows.tags#`); `tests/lsp/client.py` hover "an item's type and its hole's reads" (`reads rows.label`); `tests/e2e/rows_test.roc`; `scripts/boink-e2e.sh` (the TodoMVC counts); comments in `gen.zig` (`readSet`, `enclosingBits`, the await key) and `examples/todomvc_l3/tests/edit_test.roc`.
 
 Gates (each capped, one at a time, under the shared lock; base part A on `ab7dbf2`, `.tmp/aw13b/b-*.res`; base part A on `5a4dd15`, `.tmp/aw13b/br2-*.res`):
 
@@ -2842,8 +2842,8 @@ Gates (each capped, one at a time, under the shared lock; base part A on `ab7dbf
 | `zig build e2e-templates-2` (`b-e2e-templates-2.res`, `br2-e2e-templates-2.res`) | `boink e2e part 2: passed 11, failed 0` |
 | ci `e2e-web-2` (`b-ci-e2e-web-2.res`, `br2-ci-e2e-web-2.res`, `.log`) | pass, 35 of 35 browser tests (419 s on `ab7dbf2`, 384 s on `5a4dd15`) |
 | ci `macos-engine` (`b-ci-macos-engine.res`, `br2-ci-macos-engine.res`, `.log`) | pass. On `5a4dd15` the step took 0 s: the zig cache already held the result for the same tree |
-| `scripts/perf-record.sh sizes` (`b-sizes.res`, no `--update`, on `ab7dbf2`) | pass: no row over its budget. outer_tpl 72,905 (-1 B; budget 73,024), todomvc_tpl 102,705 (-1 B; budget 103,168); every other row equals the record |
-| `scripts/perf-record.sh sizes --update` on `5a4dd15` (`br2-sizes-update.res`, the diff `sizes-diff.res`) | pass. Only 2 rows move: outer_tpl 72,906 to 72,905 (budget 73,024), todomvc_tpl 102,706 to 102,705 (budget 103,168). `perf/sizes.tsv` is in part B |
+| `scripts/perf-record.sh sizes` (`b-sizes.res`, no `--update`, on `ab7dbf2`) | pass: no row over its budget. outer 72,905 (-1 B; budget 73,024), todomvc 102,705 (-1 B; budget 103,168); every other row equals the record |
+| `scripts/perf-record.sh sizes --update` on `5a4dd15` (`br2-sizes-update.res`, the diff `sizes-diff.res`) | pass. Only 2 rows move: outer 72,906 to 72,905 (budget 73,024), todomvc 102,706 to 102,705 (budget 103,168). `perf/sizes.tsv` is in part B |
 
 With part B, finding F3 holds everywhere: `AwaitInfo.scope_deps` equals the await key's read set on every target.
 
@@ -2953,7 +2953,7 @@ The rule: a waiting reply of an `{#await}` (the task its start made, the task's 
 | `dbgDeep` | Walks only the replies that are not an await's |
 | `tellCapture` (top check) | A part that only an await's reply holds is not told |
 
-Why it has no false negative for a template: a boink task binds only the names it reads (`boink_task_K = \|m, env, d\| { name = m.name; \|io\| ... }`), so a part held beyond that can come only from the start's machinery (the settle, `boink_start`), and that machinery can reach the model only through the call record's box. A handler's reply or task is checked as before, at any depth (`examples/promises/app.roc`: `item`, `nested`, `string`, `task`).
+Why it has no false negative for a template: a boink task binds only the names it reads (`boink_task_K = \|m, env, d\| { name = m.name; \|io\| ... }`), so a part held beyond that can come only from the start's machinery (the settle, `boink_start`), and that machinery can reach the model only through the call record's box. A handler's reply or task is checked as before, at any depth (`examples/promises_l3/app.roc`: `item`, `nested`, `string`, `task`).
 
 Known gap: an await task of a plain view written as `\|m\| \|io\| greet!(m.name, io)` captures the whole record `m` inline, not the box. To the host that is a task that binds every field, so it is not told (before TC2 it was, together with every legitimate binding). A plain view should bind the names its task reads first, as boink does (BOINK_SIGNALS 6.7).
 
@@ -2962,18 +2962,18 @@ Known gap: an await task of a plain view written as `\|m\| \|io\| greet!(m.name,
 | Part | Change |
 |---|---|
 | `platforms/web/host/host.zig` | `REPLY_AWAIT`, `IN_START`, `START_REPLY`; `dbgStartBegin`/`dbgStartEnd` in `startAwait`; `dbgDeep` and `tellCapture` pass over an await's replies; the comment on the capture check |
-| `examples/ssr/lib/Page.boink` | The `{#if path == "/greet"}` limit is gone (TC1.6 F2): every page has the greet `{#await}`. The `expect` for `/` asserts the pending part |
-| `examples/ssr/specs/ssr_await_write_check.scm` | The page is `/greet?name=AwaitWriteLong`: a name from the query, too long to be a small string, which the task binds; the name is this spec's own, so the server's count stays 1 though every page now greets |
-| `examples/search_tpl`, `tests/e2e/search_tpl_test.roc` | A query that starts with "slow" takes 2 s; a last step fills a long query (a refcounted string), writes `count` while its task waits, and checks the law (`LawWriteBound`) |
+| `examples/ssr_l3/lib/Page.boink` | The `{#if path == "/greet"}` limit is gone (TC1.6 F2): every page has the greet `{#await}`. The `expect` for `/` asserts the pending part |
+| `examples/ssr_l3/specs/ssr_await_write_check.scm` | The page is `/greet?name=AwaitWriteLong`: a name from the query, too long to be a small string, which the task binds; the name is this spec's own, so the server's count stays 1 though every page now greets |
+| `examples/search`, `tests/e2e/search_test.roc` | A query that starts with "slow" takes 2 s; a last step fills a long query (a refcounted string), writes `count` while its task waits, and checks the law (`LawWriteBound`) |
 | docs | BOINK_SIGNALS 4.7 and 6.7 (the await start row, the reason, the known gap, the line) |
 
 ### TC2.3 Mutants (each capped and reverted; `.tmp/tc2/mut*.res`)
 
 | Mutant | Killed by |
 |---|---|
-| m3: no exemption (an await's replies in the deep walk and the top check again) | `ssr_await_write_check` and `ssr_hydrated_check` (a name from the query; `/items/3?name=Ada` now has the greet await too), `search_tpl_test` at `LawWriteBound` (`holds a part of the model at depth 1 (path +28; refcount 2, 1 in the model)`) |
-| m1: TC1's gen.zig capture (`boink_settle!(boink_c.block, ...)`) | The start check, at the mount: `ssr_await_check`, `ssr_await_write_check`, `ssr_hydrated_check`; `search_tpl`, `rows_tpl`, `comps_tpl`, `index_tpl` at `LawMount` (`holds the model box (refcount 2, 1 before the start of its await)`). Before TC2 it was seen only after a write |
-| m2: TC1's core capture (`(pf.settle!)(c.block, part)` in `await_box`) | `plain_await_tpl`, `rows_tpl`, `comps_tpl` at `LawMount` |
+| m3: no exemption (an await's replies in the deep walk and the top check again) | `ssr_await_write_check` and `ssr_hydrated_check` (a name from the query; `/items/3?name=Ada` now has the greet await too), `search_test` at `LawWriteBound` (`holds a part of the model at depth 1 (path +28; refcount 2, 1 in the model)`) |
+| m1: TC1's gen.zig capture (`boink_settle!(boink_c.block, ...)`) | The start check, at the mount: `ssr_await_check`, `ssr_await_write_check`, `ssr_hydrated_check`; `search`, `rows`, `comps`, `index` at `LawMount` (`holds the model box (refcount 2, 1 before the start of its await)`). Before TC2 it was seen only after a write |
+| m2: TC1's core capture (`(pf.settle!)(c.block, part)` in `await_box`) | `plain_await`, `rows`, `comps` at `LawMount` |
 
 ### TC2.4 Gates and sizes
 
@@ -3088,7 +3088,7 @@ Gates on `7280a3b` + change (`.tmp/sc1a/*.res`):
 | `zig build boink-test` | 232 PASS, 0 FAIL (98 unit tests) |
 | `zig build boink-lsp-test` | 0 failed |
 | `scripts/ci.sh --only dvui-tpl,dvui-check,spec-dvui,dvui-test-sched,dvui-test-walk` | All pass. `window.txt` item click 2 calls, law after each event. The sched specs (SP4e) and their seed-0 trace goldens pass with no trace diff |
-| `zig build e2e-templates-2` (port 8788) | 11 passed, 0 failed (second run). The first run failed `index_tpl_test` at `PrependCalls` (`1\|1`, want `15\|1`), with web output byte-identical to the base: a flaky step, not this change |
+| `zig build e2e-templates-2` (port 8788) | 11 passed, 0 failed (second run). The first run failed `index_test` at `PrependCalls` (`1\|1`, want `15\|1`), with web output byte-identical to the base: a flaky step, not this change |
 | `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
 
 ## AW14 result: a component's handlers write under the use's write base (D2)
@@ -3115,7 +3115,7 @@ Base: `47cb67b` (first built on `316184e`, rebased onto `6e05973` and then `47cb
 | `cards.txt` `click button.fix` (a `{:catch}` part handler) | 12 | 4 |
 | `tests/boink/target_dvui_await_comp/comps.txt` `click button.bump @2` | 10 | 4 |
 | `tests/boink/target_dvui_comp/comp.txt` (new): item use inc, its `{#if}` branch handler, root inc, root branch handler, other row, two-field item, two-field root, other, title | - | 4, 4, 4, 5, 4, 4, 5, 1, 16 (before D2 a click calls every hole of every use: 16) |
-| `tests/e2e/comps_tpl_test.roc` DropTag (a drop in the part) | 24 calls, 4 keys | 12, 2 |
+| `tests/e2e/comps_test.roc` DropTag (a drop in the part) | 24 calls, 4 keys | 12, 2 |
 | `tests/e2e/parts_test.roc` (new step): the reset button in the counter's `{#if}` branch, item and root | - | the count shows 0; render law holds |
 
 ### AW14.3 Tests and mutants
@@ -3140,20 +3140,20 @@ Base: `47cb67b` (first built on `316184e`, rebased onto `6e05973` and then `47cb
 | todomvc | 120,236 | 120,621 | +385 | 121,664 |
 | stress | 147,013 | 147,398 | +385 | 149,632 |
 | shared | 100,791 | 101,176 | +385 | 102,208 (was 101,056) |
-| outer_tpl | 73,235 | 73,620 | +385 | 73,920 |
+| outer | 73,235 | 73,620 | +385 | 73,920 |
 | widgets | 324,855 | 325,240 | +385 | 328,768 |
-| jsbench_tpl | 85,437 | 85,822 | +385 | 86,272 |
-| todomvc_tpl | 103,035 | 103,420 | +385 | 104,512 (was 103,168) |
-| speed/jsbench_tpl | 104,784 | 105,198 | +414 | 105,792 |
-| parts_tpl (recorded only) | 108,622 | 111,918 | +3,296 | - |
+| jsbench | 85,437 | 85,822 | +385 | 86,272 |
+| todomvc | 103,035 | 103,420 | +385 | 104,512 (was 103,168) |
+| speed/jsbench | 104,784 | 105,198 | +414 | 105,792 |
+| parts (recorded only) | 108,622 | 111,918 | +3,296 | - |
 
-Every web row +385 B of engine (speed/jsbench_tpl +414 B); runtime.js 0 B (82,122 raw, 22,847 Brotli). Two rows went over budget: shared by 120 B and todomvc_tpl by 252 B. By user decision (2026-11-29) their budgets were raised to the measured size + 1 %, rounded up to 64 B (the rule for a new key, BOINK_BENCHMARKS Q2): shared 101,056 → 102,208 B and todomvc_tpl 103,168 → 104,512 B. Every other budget is unchanged; perf/sizes.tsv has the new bytes. parts_tpl (recorded only) 111,918: +473 B from D2 (385 engine, 88 app code: the base ops and the longer events) and +2,823 B from the `{#if}` test branch added to its Counter. Measured variants of the engine (counter row): the mark and the join alone, with no base in the context, +225 B (todomvc_tpl still over by 92); the base in the context as `scope 0 base` +401 B, trimmed (built) +385 B; two ids in `Slot.ctx` +377 B (a 32 K path-table limit); an allocated text +557 B; a child whose whole context is the base +295 B (changes how a child under a base resolves relative reads; not built). None fits todomvc_tpl's 133 B of headroom, hence the raise.
+Every web row +385 B of engine (speed/jsbench +414 B); runtime.js 0 B (82,122 raw, 22,847 Brotli). Two rows went over budget: shared by 120 B and todomvc by 252 B. By user decision (2026-11-29) their budgets were raised to the measured size + 1 %, rounded up to 64 B (the rule for a new key, BOINK_BENCHMARKS Q2): shared 101,056 → 102,208 B and todomvc 103,168 → 104,512 B. Every other budget is unchanged; perf/sizes.tsv has the new bytes. parts (recorded only) 111,918: +473 B from D2 (385 engine, 88 app code: the base ops and the longer events) and +2,823 B from the `{#if}` test branch added to its Counter. Measured variants of the engine (counter row): the mark and the join alone, with no base in the context, +225 B (todomvc still over by 92); the base in the context as `scope 0 base` +401 B, trimmed (built) +385 B; two ids in `Slot.ctx` +377 B (a 32 K path-table limit); an allocated text +557 B; a child whose whole context is the base +295 B (changes how a child under a base resolves relative reads; not built). None fits todomvc's 133 B of headroom, hence the raise.
 
 ### AW14.5 Mutants (each applied, run, then reverted; `.tmp/aw14d2b/mut/`)
 
 | Mutant | Killed by |
 |---|---|
-| MA: `context` leaves the base out (the child keeps the scope only) | `engine_context_test` "write base"; `comp.txt` line 21 (`click button.kb`: 17 hole calls, not 4: the branch's `k` joins the place scope, wider); `comps_tpl_test` DropTag (17 calls, 4 keys). `parts_test` passes under MA: with LC1 the scope crosses, so the branch write is wide, never stale |
+| MA: `context` leaves the base out (the child keeps the scope only) | `engine_context_test` "write base"; `comp.txt` line 21 (`click button.kb`: 17 hole calls, not 4: the branch's `k` joins the place scope, wider); `comps_test` DropTag (17 calls, 4 keys). `parts_test` passes under MA: with LC1 the scope crosses, so the branch write is wide, never stale |
 | MB: `labelsSet` ignores the base | `compile_html_test` "a write base", `engine_context_test` "write base"; `comp.txt` line 13 (17 hole calls, not 4) |
 | MC: handlers in an await part keep no labels (the prototype's F4) | `cards.txt` line 32 (`click button.seen @1`: 12 hole calls, not 6) |
 
@@ -3232,7 +3232,7 @@ Why R changes nothing boink emits today: under a base, D2's output has relative 
 | `comps.txt` `click #title` | 7 | 4 |
 | `comps.txt` `click button.drop @1` | 4 | 1 |
 | `comps.txt` `click #other`, `click #edit-a` | 1, 2 | 1, 2 |
-| `tests/e2e/comps_tpl_test.roc` DropTag (calls, keys) | 12, 2 | 7, 1 |
+| `tests/e2e/comps_test.roc` DropTag (calls, keys) | 12, 2 | 7, 1 |
 | Sum cards / comps | 20 / 18 | 14 / 10 |
 
 The calls that go are the part holes of the other uses: a settled part under a base no longer reads the whole model. `tests/boink/target_dvui_comp/comp.txt` is unchanged (no hole in a component's branch or part).
@@ -3265,12 +3265,12 @@ Mutants (each applied, run with a 240 s limit, then reverted; `.tmp/aw14b1/mutan
 | todomvc | 120,621 | 120,619 | -2 | 121,664 |
 | stress | 147,398 | 147,396 | -2 | 149,632 |
 | shared | 101,176 | 101,174 | -2 | 102,208 |
-| outer_tpl | 73,620 | 73,618 | -2 | 73,920 |
+| outer | 73,620 | 73,618 | -2 | 73,920 |
 | widgets | 325,240 | 325,238 | -2 | 328,768 |
-| jsbench_tpl | 85,822 | 85,820 | -2 | 86,272 |
-| todomvc_tpl | 103,420 | 103,418 | -2 | 104,512 |
-| speed/jsbench_tpl | 105,198 | 105,186 | -12 | 105,792 |
-| parts_tpl (recorded only) | 111,918 | 111,916 | -2 | - |
+| jsbench | 85,822 | 85,820 | -2 | 86,272 |
+| todomvc | 103,420 | 103,418 | -2 | 104,512 |
+| speed/jsbench | 105,198 | 105,186 | -12 | 105,792 |
+| parts (recorded only) | 111,918 | 111,916 | -2 | - |
 
 runtime.js 0 B (82,122 raw, 22,847 Brotli). LC1b adds about 20 B and rule R with the swap removed saves about 22 B (the design's measured variants). No row is over its budget.
 
@@ -3282,7 +3282,7 @@ runtime.js 0 B (82,122 raw, 22,847 Brotli). LC1b adds about 20 B and rule R with
 | `zig build boink-test` (medium) | 235 PASS, 0 FAIL; every golden byte-identical |
 | `zig build boink-lsp-test` (medium) | pass, lsp 0 failed |
 | ci `blitz-host`, `dvui-test-engine`, `sizes` (heavy) | pass |
-| ci `dvui-tpl` (the new cards and comps counts), `spec-dvui`, `dvui-check`, `macos-engine`, `test-roc`, `test-native`, `test-node`, `e2e-templates-1` (16/16), `e2e-templates-2` (11/11, comps_tpl_test DropTag `7\|1`) (medium) | pass |
+| ci `dvui-tpl` (the new cards and comps counts), `spec-dvui`, `dvui-check`, `macos-engine`, `test-roc`, `test-native`, `test-node`, `e2e-templates-1` (16/16), `e2e-templates-2` (11/11, comps_test DropTag `7\|1`) (medium) | pass |
 | ci `e2e-web-1` to `e2e-web-7` (7, 10, 9, 10, 10, 10, 10 browser tests), `l3-sets` (24/24), `spec-web` (medium) | pass |
 | Other count files (`comp.txt`, `items.txt`, `loads.txt`, `labels.txt`, the other `examples/dvui_tpl` scripts, the html template tests) | unchanged, pass |
 
@@ -3302,7 +3302,7 @@ The design's step 2 (option A3, section 2.4). Evidence in `.tmp/aw14b3/`.
 
 Golden diffs (only component modules): `await_comp/Child` (.roc, .explain.txt), `comp_pass_prop/Inner.roc` (table, mask), `m2/Counter` (.roc, .explain.txt), `target_dvui_await_comp/Child` (.roc, .explain.txt), `target_dvui_comp/Tally` (.boink, .roc, .roc.map, .explain.txt). The other 47 golden modules of tests/boink (the 9 `target_macos_*` modules among them; none has a component) made again with the step's boink: 0 diff lines.
 
-New cases: `target_dvui_comp/Tally.boink` has `label.ab` (an opacity hole that reads `n` and a prop text) and a `{label}` in its `{#if}` branch; `comp.txt` checks both after `click #title`, with the law. `examples/parts_tpl/Counter.boink` has a `{label}` in its `{#if}` branch; `parts_test.roc` has a title step with the law and the item `+` count (PARTS_INC_CALLS). gen unit test "component read labels (AW14b)"; the tests "view lowering (DL)" and "await component (AW6.3)" follow.
+New cases: `target_dvui_comp/Tally.boink` has `label.ab` (an opacity hole that reads `n` and a prop text) and a `{label}` in its `{#if}` branch; `comp.txt` checks both after `click #title`, with the law. `examples/parts/Counter.boink` has a `{label}` in its `{#if}` branch; `parts_test.roc` has a title step with the law and the item `+` count (PARTS_INC_CALLS). gen unit test "component read labels (AW14b)"; the tests "view lowering (DL)" and "await component (AW6.3)" follow.
 
 Hole calls (step 1 column: `cards.txt`, `parts_test` and DropTag measured with step 1's gen.zig and this step's test files, `.tmp/aw14b3/mut/BASE`; `comps.txt` as step 1 left it):
 
@@ -3311,7 +3311,7 @@ Hole calls (step 1 column: `cards.txt`, `parts_test` and DropTag measured with s
 | `cards.txt` `click button.seen @1`, `fix`, `#unit`, `drop @1` | 4, 2, 7, 1 | 2, 2, 4, 1 |
 | `comps.txt` `#other`, `bump @2`, `#edit-a`, `#title`, `drop @1` | 1, 2, 2, 4, 1 | 1, 2, 1, 2, 1 |
 | `comp.txt` `inc @1`, `kb`, `inc @0`, `kb @0`, `inc @3`, `both @2`, `both @0`, `#other`, `#title` (7 holes for each use) | 7, 7, 7, 8, 7, 7, 8, 1, 28 | 6, 6, 6, 7, 6, 7, 8, 1, 20 |
-| `comps_tpl_test` DropTag (calls, keys) | 7, 1 | 4, 1 |
+| `comps_test` DropTag (calls, keys) | 7, 1 | 4, 1 |
 | `parts_test` item `+` | 5 | 4 |
 | Sum cards / comps | 14 / 10 | 9 / 7 |
 
@@ -3326,17 +3326,17 @@ Mutants (each applied to gen.zig, then boink made, every golden made again, `dvu
 | M2c: no `/@part` for a part value hole | goldens `await_comp/Child.roc`, `target_dvui_await_comp/Child.roc`; `cards.txt` `seen @1` 3 calls (not 2) |
 | M2d: absolute labels in a component | goldens `await_comp`, `target_dvui_await_comp`, `target_dvui_comp`; `cards.txt` `seen @1`: render law broken |
 | M2e: a pair scope for an each in a component | not killed: equivalent. In a component the keys set, `select=` and the outer-field hole are all (`lowerEach`), so the "a side is all" fallback gives one plain scope without the component branch; a golden each with `select=` or outer fields cannot tell them apart, so none was added |
-| M2f: no label table in a component (masks only) | goldens `await_comp/Child.roc`, `comp_pass_prop/Inner.roc`, `m2/Counter.roc`; e2e-templates-2: `parts_test` (the counter's `{count}` stays `Sum: 0` after `+`) and `comps_tpl_test` (LawBumpA: broken promise, a hole changed after a handler whose write set the template states). A mask with no table is not all: its bits name nothing |
+| M2f: no label table in a component (masks only) | goldens `await_comp/Child.roc`, `comp_pass_prop/Inner.roc`, `m2/Counter.roc`; e2e-templates-2: `parts_test` (the counter's `{count}` stays `Sum: 0` after `+`) and `comps_test` (LawBumpA: broken promise, a hole changed after a handler whose write set the template states). A mask with no table is not all: its bits name nothing |
 
 Size (`scripts/perf-record.sh sizes` on `b47dd14` + step 3; the record is still of `88785ea`):
 
 | Row | Record (`88785ea`) | Step 3 | Against `b47dd14` |
 |---|---|---|---|
-| counter, jsbench, todomvc, outer_tpl, jsbench_tpl, todomvc_tpl | 74,821, 97,000, 120,621, 73,620, 85,822, 103,420 | 74,732, 96,911, 120,532, 73,531, 85,733, 103,331 | 0 (record -2 for step 1, -87 for the handoff) |
-| stress, shared, widgets, speed/jsbench_tpl | 147,398, 101,176, 325,240, 105,198 | 147,196, 101,021, 325,152, 105,097 | 0 (the handoff's -200, -153, -86, step 1's -12) |
-| parts_tpl (components; recorded only, budget -) | 111,918 | 112,096 | about +267 (`b47dd14` not measured: 111,916 at step 1 less the handoff's -87 to -89) |
+| counter, jsbench, todomvc, outer, jsbench, todomvc | 74,821, 97,000, 120,621, 73,620, 85,822, 103,420 | 74,732, 96,911, 120,532, 73,531, 85,733, 103,331 | 0 (record -2 for step 1, -87 for the handoff) |
+| stress, shared, widgets, speed/jsbench | 147,398, 101,176, 325,240, 105,198 | 147,196, 101,021, 325,152, 105,097 | 0 (the handoff's -200, -153, -86, step 1's -12) |
+| parts (components; recorded only, budget -) | 111,918 | 112,096 | about +267 (`b47dd14` not measured: 111,916 at step 1 less the handoff's -87 to -89) |
 
-The rows without a component equal `b47dd14` (their generated code is byte-identical; the deltas against the record are those of step 1 and the handoff). parts_tpl grows by the relative scopes in its part views, the label table and masks of `Counter`, and the new `{label}` in its branch. No row is over its budget; runtime.js 84,841 B raw, 23,651 B Brotli (unchanged).
+The rows without a component equal `b47dd14` (their generated code is byte-identical; the deltas against the record are those of step 1 and the handoff). parts grows by the relative scopes in its part views, the label table and masks of `Counter`, and the new `{label}` in its branch. No row is over its budget; runtime.js 84,841 B raw, 23,651 B Brotli (unchanged).
 
 Gates (on `b47dd14` + step 3, each capped through `scripts/job.sh` or `JOB_TIER=medium scripts/ci.sh --only STEP`; `.tmp/aw14b3/<gate>.res`):
 
@@ -3346,7 +3346,7 @@ Gates (on `b47dd14` + step 3, each capped through `scripts/job.sh` or `JOB_TIER=
 | `zig build boink-test` | 265 PASS, 0 FAIL |
 | `zig build boink-lsp-test` | pass, lsp 0 failed |
 | ci `dvui-tpl` (the new counts), `dvui-check`, `macos-engine`, `e2e-web-2` | pass |
-| `e2e-templates-1`, `e2e-templates-2` | 16/16, 11/11 (parts_test, comps_tpl_test DropTag `4\|1`) |
+| `e2e-templates-1`, `e2e-templates-2` | 16/16, 11/11 (parts_test, comps_test DropTag `4\|1`) |
 | `scripts/perf-record.sh sizes` | pass, no row over its budget |
 
 ## TC3 result: a canceled task settles nothing, whatever its result
@@ -3367,7 +3367,7 @@ Built 2026-11-30 on `fe5273e`, rebased on `1e112f8` (RT1b landed) and `4e39d45`,
 
 So the settle of a canceled task is dropped in each host's task layer, and only the web's was missing. The promise's text ("its task was not canceled") was right for the web host: from the engine's side the host had not acted on the cancel.
 
-The same gap at the task's end (the RT1b finding, relayed by the manager: `react_tasks.scm`'s "stop", a hide that cancels a task node, counts 12 hole calls and 2 updates on web against 6 and 1 on desktop): a root task's end write (the reply its run gave) goes to `finish_task` when the task returns, and the web host applied it whenever the task's block was mounted, canceled or not. A task node in a `show` has a block that outlives the hide that cancels it (its owner), so the hide cost a second full refresh that wrote nothing. The desktop and DVUI task layers drop a canceled task's write (`write dropped (canceled)`, R6). Probe (`.tmp/tc3/probe-*.log`, a task node in `examples/storage/app.roc`'s `show`): the hide was 2 updates and 8 hole calls before, 1 and 4 after.
+The same gap at the task's end (the RT1b finding, relayed by the manager: `react_tasks.scm`'s "stop", a hide that cancels a task node, counts 12 hole calls and 2 updates on web against 6 and 1 on desktop): a root task's end write (the reply its run gave) goes to `finish_task` when the task returns, and the web host applied it whenever the task's block was mounted, canceled or not. A task node in a `show` has a block that outlives the hide that cancels it (its owner), so the hide cost a second full refresh that wrote nothing. The desktop and DVUI task layers drop a canceled task's write (`write dropped (canceled)`, R6). Probe (`.tmp/tc3/probe-*.log`, a task node in `examples/storage_l3/app.roc`'s `show`): the hide was 2 updates and 8 hole calls before, 1 and 4 after.
 
 ### TC3.2 What was changed
 
@@ -3375,20 +3375,20 @@ The same gap at the task's end (the RT1b finding, relayed by the manager: `react
 |---|---|
 | `platforms/web/host/host.zig` `roc_settle` | After the table is moved out of its box: when a task runs (`CUR_TASK != NONE`) and it is canceled (`!taskLive(CUR_TASK)`: its block went, its key changed, or JS canceled its key), the table is dropped (`t.decref`) and the engine is not called. A settle outside a task goes to the engine as before |
 | `platforms/web/host/host.zig` `finish_task` | Before `takeReply`, from the slot's kind and owner: the end write of a canceled task (`kind == .task`, `!taskLive`) is dropped with no call and no refresh, and counted in `stat_dropped` (now "replies dropped without a call": block gone, or a canceled task's end write; `app.dropped()` is what RT1i exposes). The check comes before `takeReply` because its `writeFrom` is more than a context: it sets the env, the origin steps and `CUR_OWNER` (the owner of the next task a handler or `init!` starts) and allocates, for a write that is not made. A defer still applies however its task ended (R8): defers get their own reply kind, `deferred`, so `finish_task` tells them from a task's end |
-| `examples/storage/app.roc` | `write_after!` ends `Ok(key)` whatever its wait answered (the repro's form; it ended `Err(Canceled)` after a canceled wait to avoid the bug). The `show` also holds `#ticker`, a task node that sleeps for a minute |
-| `tests/e2e/storage_test.roc` | After the hide, waits for no running task (`TasksEnded`), checks no write (`CanceledWritesNothing`, as before), no settle (`CanceledSettlesNothing`: `stat_all(5)`, the check host's settles, is 3: `#a`, `#b`, `#kept`), one update for the hide (`HideOneUpdate`: `stat_all(13)`, the check host's updates) and the law (its promises: no stale settle). `#kept` is awaited before the show, so its settle is outside the hide's window. A second show before the law: the check host read the engine's promises only at an update (finding F1; TC3b removes this show). The 300 ms sleep is gone |
+| `examples/storage_l3/app.roc` | `write_after!` ends `Ok(key)` whatever its wait answered (the repro's form; it ended `Err(Canceled)` after a canceled wait to avoid the bug). The `show` also holds `#ticker`, a task node that sleeps for a minute |
+| `tests/e2e/storage_l3_test.roc` | After the hide, waits for no running task (`TasksEnded`), checks no write (`CanceledWritesNothing`, as before), no settle (`CanceledSettlesNothing`: `stat_all(5)`, the check host's settles, is 3: `#a`, `#b`, `#kept`), one update for the hide (`HideOneUpdate`: `stat_all(13)`, the check host's updates) and the law (its promises: no stale settle). `#kept` is awaited before the show, so its settle is outside the hide's window. A second show before the law: the check host read the engine's promises only at an update (finding F1; TC3b removes this show). The 300 ms sleep is gone |
 | `tests/blitz/sched/apps/awaits.roc`, `tests/dvui/apps/awaits.roc` | A "late" await in its own `show` (`#late-toggle`), whose task (`ignore!`) ends `Ok(k)` whatever its wait answered |
 | `tests/spec/specs/react_tasks.web.counts` | "stop": calls 6, keys 2, updates 1, each hole bucket 1 (text 3), as desktop (F2) |
 | `tests/dvui/sched/awaits.scm` (desktop, DVUI) | A route for `/late` (1 s); at the end: show, hide 100 ms later, 1 s, no running task; show again, 1 s, the part `late` (a task that is not canceled still settles). Verdict and trace goldens: `t8 ... cancel (block gone)`, `response canceled`, `settle dropped (canceled)`; `t9 ... settle (0 hole calls)` |
 
-The engine, core, boink and the other hosts are unchanged. A spec on the web runner was not used: the web spec steps have no settle count, and storage_test is where the repro lives; the desktop and DVUI runners express it with the trace golden and the engine check after each step.
+The engine, core, boink and the other hosts are unchanged. A spec on the web runner was not used: the web spec steps have no settle count, and storage_l3_test is where the repro lives; the desktop and DVUI runners express it with the trace golden and the engine check after each step.
 
 ### TC3.3 Mutants (each applied in `.tmp/wt-tc3-m`, run, then reverted; `.tmp/tc3/mut-*.log`)
 
 | Mutant | Killed by |
 |---|---|
-| web: no drop in `roc_settle` | `storage_test`: `RenderLaw(Law, "promises: broken promise: await: a settle reached a block that is not the pending part of an await: ...")` |
-| web: no drop in `finish_task` (the canceled end write applies) | `storage_test`: `HideOneUpdate`: `Mismatch(HideOneUpdate, "2")` (the hide is 2 updates) |
+| web: no drop in `roc_settle` | `storage_l3_test`: `RenderLaw(Law, "promises: broken promise: await: a settle reached a block that is not the pending part of an await: ...")` |
+| web: no drop in `finish_task` (the canceled end write applies) | `storage_l3_test`: `HideOneUpdate`: `Mismatch(HideOneUpdate, "2")` (the hide is 2 updates) |
 | desktop: `settle_await`'s `drop` always false | `awaits.scm` step 36 (the hide): `check: broken promise: await: a settle reached ...`; trace `t8 settle dropped (not a pending block)` |
 | DVUI: `settleAwait` never sets `drop` | `awaits.scm` step 36 at --opt speed and dev: `engine check: broken promise: await: a settle reached ...` |
 
@@ -3398,16 +3398,16 @@ The web mutants ran on the final code (the `roc_settle` one also on the first fo
 
 | Gate | Result |
 |---|---|
-| Web, final form on `4e39d45` (`s-*.res`; `finish_task`'s drop before `takeReply` and counted) | `e2e-web-1` (storage_test), `e2e-web-2` (blocks_test), `e2e-web-6` (review_test, tasks_test: the `app.dropped()` tests), `spec-web`, `test-native`: pass; `sizes`: pass |
-| Web, rebased on `1e112f8`, the count not yet there (`r-*.res`) | `spec-web` (react_tasks 7 of 7 with the new web counts), `e2e-web-1` (storage_test), `e2e-templates-2`, `test-node`: pass; `sizes`: pass, the same deltas as on `fe5273e` |
-| Web, on `fe5273e` with the final patch (`v3-*.res`; `v4-e2e-web-1.res` after storage_test's last step) | `e2e-web-1` to `e2e-web-7`, `spec-web`, `e2e-templates-1`, `e2e-templates-2`, `l3-sets`, `test-node`, `test-roc`: pass; `sizes`: pass |
-| Desktop, DVUI, macOS, boink (on the first patch, `roc_settle` and the awaits spec; the later changes are in `platforms/web` and `examples/storage/app.roc` only, which none of these builds) | `blitz-host` (heavy), `dvui-test-engine` (heavy), `spec-dvui`, `dvui-test-sched`, `dvui-tpl`, `dvui-check`, `spec-blitz-1`, `spec-blitz-2`, `blitz-test-1` to `-3`, `macos-engine`, `test-native`, `zig build boink-test` (265 PASS), `zig build macos-linux-test`: pass |
+| Web, final form on `4e39d45` (`s-*.res`; `finish_task`'s drop before `takeReply` and counted) | `e2e-web-1` (storage_l3_test), `e2e-web-2` (blocks_l3_test), `e2e-web-6` (review_l3_test, tasks_l3_test: the `app.dropped()` tests), `spec-web`, `test-native`: pass; `sizes`: pass |
+| Web, rebased on `1e112f8`, the count not yet there (`r-*.res`) | `spec-web` (react_tasks 7 of 7 with the new web counts), `e2e-web-1` (storage_l3_test), `e2e-templates-2`, `test-node`: pass; `sizes`: pass, the same deltas as on `fe5273e` |
+| Web, on `fe5273e` with the final patch (`v3-*.res`; `v4-e2e-web-1.res` after storage_l3_test's last step) | `e2e-web-1` to `e2e-web-7`, `spec-web`, `e2e-templates-1`, `e2e-templates-2`, `l3-sets`, `test-node`, `test-roc`: pass; `sizes`: pass |
+| Desktop, DVUI, macOS, boink (on the first patch, `roc_settle` and the awaits spec; the later changes are in `platforms/web` and `examples/storage_l3/app.roc` only, which none of these builds) | `blitz-host` (heavy), `dvui-test-engine` (heavy), `spec-dvui`, `dvui-test-sched`, `dvui-tpl`, `dvui-check`, `spec-blitz-1`, `spec-blitz-2`, `blitz-test-1` to `-3`, `macos-engine`, `test-native`, `zig build boink-test` (265 PASS), `zig build macos-linux-test`: pass |
 
 ### TC3.5 Findings
 
 | Finding | What |
 |---|---|
-| F1: promises are read only at an update | runtime.js reads the engine's report (`debug_report`, `checkPromises`) in `apply`. A promise broken at a task's end with no update after it (here: a stale settle, which adds no ops, from a task whose end write is now dropped) stays unread until the next update, and `Browser.law!` and the spec runners' law step read `app.promises` only. Before the `finish_task` drop, the canceled task's end write was the update that surfaced the stale settle in storage_test; with it, the settle mutant passed storage_test until the test showed the part again before the law. A fix is the web runtime's (read the report at a task's end, or in the law step), not this row's: runtime.js and the spec runner belong to the web sessions. Fixed by TC3b ("TC3b result") |
+| F1: promises are read only at an update | runtime.js reads the engine's report (`debug_report`, `checkPromises`) in `apply`. A promise broken at a task's end with no update after it (here: a stale settle, which adds no ops, from a task whose end write is now dropped) stays unread until the next update, and `Browser.law!` and the spec runners' law step read `app.promises` only. Before the `finish_task` drop, the canceled task's end write was the update that surfaced the stale settle in storage_l3_test; with it, the settle mutant passed storage_l3_test until the test showed the part again before the law. A fix is the web runtime's (read the report at a task's end, or in the law step), not this row's: runtime.js and the spec runner belong to the web sessions. Fixed by TC3b ("TC3b result") |
 | F2: RT1b's web counts | `tests/spec/specs/react_tasks.web.counts` (RT1b) recorded "stop" at 12 calls, 4 keys and 2 updates (every hole bucket twice). With TC3 they are 6, 2 and 1, as desktop; the golden's "stop" lines are updated here. `writes` stays 1 on web against 2 on desktop, which counts the canceled task's dropped end write |
 
 ### TC3.6 Sizes
@@ -3421,15 +3421,15 @@ The web mutants ran on the final code (the `roc_settle` one also on the first fo
 | todomvc | 120,549 | 120,658 | +109 | 121,664 |
 | stress | 147,213 | 147,312 | +99 | 149,632 |
 | shared | 101,038 | 101,137 | +99 | 102,208 |
-| outer_tpl | 73,548 | 73,657 | +109 | 73,920 |
+| outer | 73,548 | 73,657 | +109 | 73,920 |
 | widgets | 325,169 | 325,278 | +109 | 328,768 |
-| jsbench_tpl | 85,750 | 85,859 | +109 | 86,272 |
-| todomvc_tpl | 103,348 | 103,457 | +109 | 104,512 |
-| speed/jsbench_tpl | 105,117 | 105,227 | +110 | 105,792 |
-| parts_tpl (no budget) | 112,113 | 112,222 | +109 | - |
+| jsbench | 85,750 | 85,859 | +109 | 86,272 |
+| todomvc | 103,348 | 103,457 | +109 | 104,512 |
+| speed/jsbench | 105,117 | 105,227 | +110 | 105,792 |
+| parts (no budget) | 112,113 | 112,222 | +109 | - |
 | runtime.js raw, Brotli | 84,841, 23,651 | equal | 0 | |
 
-Every row pays for the `finish_task` drop (every app has `finish_task`). A first form, with a `stat_dropped` branch on the block's liveness, cost +130 to +141 B; a check after `takeReply` with no count +78 to +88 B; the final form (before `takeReply`, counted: the review of 4f and 3b) +99 to +110 B. `stat_dropped` is in the release host too (`app.dropped()`), so its count is not check-host only. No row has an await, so the `roc_settle` drop is not linked in them: measured apart (release, `--opt=size`), `examples/storage/app.roc` (before its task node) 94,568 B before, 94,609 B with it (+41 B). The record is not updated here (`--update` goes with the commit).
+Every row pays for the `finish_task` drop (every app has `finish_task`). A first form, with a `stat_dropped` branch on the block's liveness, cost +130 to +141 B; a check after `takeReply` with no count +78 to +88 B; the final form (before `takeReply`, counted: the review of 4f and 3b) +99 to +110 B. `stat_dropped` is in the release host too (`app.dropped()`), so its count is not check-host only. No row has an await, so the `roc_settle` drop is not linked in them: measured apart (release, `--opt=size`), `examples/storage_l3/app.roc` (before its task node) 94,568 B before, 94,609 B with it (+41 B). The record is not updated here (`--update` goes with the commit).
 
 ## KT4 result: an unknown literal id in `ctx.focus!` is a boink error
 
@@ -3495,7 +3495,7 @@ Built 2026-11-30 on `9d0aab5`, row TC3b of docs/BOINK_CONSOLIDATE.md (TC3 findin
 | Part | Change |
 |---|---|
 | `platforms/web/www/runtime.js` `flush` | When a task end or a task wait has no ops to apply (`cmd_len`, `effects_len` and `queued` are 0), the check host calls `checkPromises`. Before, only `apply` read the engine's report (`debug_report`). `endTask` calls `flush` first, and a wait calls it in a microtask, so one line covers both. The release host does not call it (`check` is false) |
-| `tests/e2e/storage_test.roc` | The second `#show` and its `LateWaitsAgain` wait are removed. The law comes directly after `CanceledSettlesNothing`, with no update after the canceled tasks end |
+| `tests/e2e/storage_l3_test.roc` | The second `#show` and its `LateWaitsAgain` wait are removed. The law comes directly after `CanceledSettlesNothing`, with no update after the canceled tasks end |
 
 The other hosts are not changed. Desktop, DVUI and macOS read the report after each turn or step, with or without ops (F1).
 
@@ -3512,9 +3512,9 @@ The release wasm does not change. runtime.js is one file for the release host an
 
 ### TC3b.3 Revert check (by hand, capped; `.tmp/tc3b/rc-*.log`)
 
-M1 is `roc_settle` in `platforms/web/host/host.zig` without the TC3 line that drops the settle of a canceled task (`if (CUR_TASK != NONE and !taskLive(CUR_TASK)) return ...`). The settle of the canceled `#late` task then reaches `staleSettle`, which reports. M1 does not change `stat_all(5)`, so in storage_test only the law sees M1.
+M1 is `roc_settle` in `platforms/web/host/host.zig` without the TC3 line that drops the settle of a canceled task (`if (CUR_TASK != NONE and !taskLive(CUR_TASK)) return ...`). The settle of the canceled `#late` task then reaches `staleSettle`, which reports. M1 does not change `stat_all(5)`, so in storage_l3_test only the law sees M1.
 
-| Run | Host | runtime.js | storage_test | Log |
+| Run | Host | runtime.js | storage_l3_test | Log |
 |---|---|---|---|---|
 | (i) | M1 | TC3b | Fails: `RenderLaw(Law, "promises: broken promise: await: a settle reached a block that is not the pending part of an await: ...")` | `rc-i-m1-tc3b.log` |
 | (ii) | M1 | TC3b reverted | Passes: the report is not read (the gap) | `rc-ii-m1-notc3b.log` |
@@ -3527,7 +3527,7 @@ On `9d0aab5` + TC3b, each capped through `JOB_TIER=medium scripts/ci.sh --only S
 
 | Gate | Result |
 |---|---|
-| `e2e-web-1` to `e2e-web-7` (storage_test in part 1) | pass |
+| `e2e-web-1` to `e2e-web-7` (storage_l3_test in part 1) | pass |
 | `spec-web`, `spec-web-mutants-1` to `-3` | pass |
 | `e2e-templates-1`, `e2e-templates-2`, `l3-sets`, `test-node` | pass |
 | `scripts/perf-record.sh sizes` | pass, no size over its budget. runtime.js as in TC3b.2. The wasm rows differ from the record by the TC3 deltas of TC3.6 (+99 to +110 B), equal to the TC3 sizes: TC3b adds 0 B to the wasm |

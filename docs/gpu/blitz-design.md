@@ -917,8 +917,8 @@ counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10
 - **Raw text fixed in the shared engine:** `compile.zig` writes the text of `style` and
   `script` unescaped, `View.render` (and `TestHost`'s print) likewise (`View.is_raw_text`),
   `runtime.js` `build` and the text DOM read raw text up to the end tag; the applier's
-  unescape is gone. The web had the bug in server renders: `examples/hydrate` now has a
-  `<style>` with a `>` selector, and `hydrate_test` checks its text and that it applies.
+  unescape is gone. The web had the bug in server renders: `examples/hydrate_l3` now has a
+  `<style>` with a `>` selector, and `hydrate_l3_test` checks its text and that it applies.
   A text hole inside `style` works when it is the element's only child (its anchor comment is
   read as text and replaced); static text next to a hole there does not.
 - **`accent-color`:** since Q4 (Stylo 0001, Blitz 0033) checkboxes and radios paint with it;
@@ -1021,10 +1021,10 @@ real-host scripts on the sched apps, `search-ui.txt`, `run.sh`), `tests/blitz/ne
 What exists: list culling `Lift.each_window` / `Html.each_window` (`packages/core/Lift.roc`,
 `packages/html/Html.roc`), the components package `packages/ui` (`Ui.roc`, `ui.css`), the effect
 `Ctx.focus!` / `Ctx.focus_last!`, event data for `scroll` and `pointer*`, Blitz patch 0009,
-`examples/biglist` (100k rows; plain CSS and Tailwind stripes) and `examples/widgets`, the
+`examples/biglist_l3` (100k rows; plain CSS and Tailwind stripes) and `examples/widgets_l3`, the
 harness lines `bench wheel SEL DY N`, `pointer SEL FX FY`, `drag SEL FX FY TX TY`,
 `tests/blitz/m5/` (10 scripts, goldens `biglist-look`, `ui-closed`, `ui-select`, `ui-menu`,
-`ui-tree-table`, `ui-dialog`), `tests/e2e/biglist_test.roc` and `widgets_test.roc`.
+`ui-tree-table`, `ui-dialog`), `tests/e2e/biglist_l3_test.roc` and `widgets_test.roc`.
 
 - **Culling design: the window is model state, not engine state** (deviation from 8.4, which put
   it in the engine). `Html.each_window(attrs, lens, key, win_lens, row_view)` renders a scroll
@@ -1054,7 +1054,7 @@ harness lines `bench wheel SEL DY N`, `pointer SEL FX FY`, `drag SEL FX FY TX TY
   siblings before the list shift it as they would an unwindowed list; `nth-of-type` needs the
   spacer tag to be the row tag (`Html.window_rows` takes it; `each_window` uses `div`). Tests:
   TestHost (stripes 2 and 6, scrolls 10/30/70/250 px, both pins), harness (`biglist.txt`: 1, 3, 5
-  row scrolls, logical rows checked by colour, plain CSS and Tailwind), e2e (`biglist_test`: the
+  row scrolls, logical rows checked by colour, plain CSS and Tailwind), e2e (`biglist_l3_test`: the
   same in Chromium). A mutant with no fillers fails 5 TestHost tests.
 - **Numbers** (`bench wheel`, vello_cpu, 640x720, median per wheel step). 100k rows culled:
   event 0.53–0.65 ms (0.4 ms of it is the example's O(n) status line, 0.10 ms at 10k), `resolve`
@@ -1090,7 +1090,7 @@ harness lines `bench wheel SEL DY N`, `pointer SEL FX FY`, `drag SEL FX FY TX TY
   the border box height (240 for a 240 px box with a border).
 - **Results.** Harness: 38 scripts pass (`scripts/blitz.sh ui`), 10 new in m5. TestHost: 13
   Html expects (5 windowing, parity), 8 Ui expects (`zig build test` runs `packages/ui` now). e2e:
-  `biglist_test`, `widgets_test` pass in Chromium with real keyboard and mouse.
+  `biglist_l3_test`, `widgets_test` pass in Chromium with real keyboard and mouse.
 - **For M6.** Multiple windows: the components keep everything in-window (no OS popups), so a
   second window is only the host's; `Ctx.focus!` names a selector, not a window. Accessibility:
   every component sets WAI-ARIA roles and states (`combobox`, `listbox`/`option`, `menu`/
@@ -1163,7 +1163,7 @@ SEL "t"`, `expect winsize SEL W H`, `examples/blitz/windows.roc` with
   (opt-level "s", fat LTO, one codegen unit, opt-level 3 for fearless_simd, vello, vello_cpu,
   taffy, harfrust, skrifa, parley, boink-sched; source paths remapped), strips the archive's debug
   info, and lays the SDK out as the repository (`platforms/blitz` with `targets/x64glibc`,
-  `examples/blitz`, `examples/widgets`), so an example names the platform by the same
+  `examples/blitz`, `examples/widgets_l3`), so an example names the platform by the same
   relative path. The SDK holds no Roc package (one-core rule, PK3): core, html and ui are the
   release's URL bundles (`roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`), and
   the platform, its flavors and the examples name them by the URLs of `scripts/release.sh`'s
@@ -1428,7 +1428,7 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
   that skipped the document node left inserted rows unlaid out at step 0).
 - **Benchmark.** `tests/blitz/perf/run.sh` (`perf::tests::resolve_bench`: documents built with
   the op applier, median of 15 updates, 3 runs) and `tests/blitz/perf/biglist.sh` (`bench
-  wheel` on `examples/biglist`, 40 one-row wheel steps, 2 runs); `scripts/blitz.sh perf` runs
+  wheel` on `examples/biglist_l3`, 40 one-row wheel steps, 2 runs); `scripts/blitz.sh perf` runs
   both. Resolve per update, ms, median (the spread of the medians over the runs):
 
   | Case | Before | After |
@@ -1484,7 +1484,7 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
   style holes keep 135–137 B: the shared engine's private `STYLE_BUF` (the joined `style`
   attribute) is never freed. (e) Test
   `tests/blitz/perf/keys.scm` on `examples/blitz/switch_keys.roc` (a copy of
-  `examples/keys/app.roc`): after a warm-up of 300 keys, 3000 new keys leave the live templates at
+  `examples/keys_l3/app.roc`): after a warm-up of 300 keys, 3000 new keys leave the live templates at
   20, the live Roc allocations at 31 and the engine's heap at 14,631 B (+36 B); a shift of 2000
   rows each with a switch on its value compiles 1 branch and looks at 3,593 entries (1.8 per
   lookup). Without `dropLowered` the Roc allocations grow by 3,000 and the engine's heap by
@@ -1580,8 +1580,8 @@ hosts"; labels and the label table are W1's, not done here), and dev mode level 
   `--boink-check` (every harness script). **Changed:** a broken promise the check reports now
   fails a harness script (`FAIL check: ...`; it was printed as `  check: ...` and the exit
   status ignored it). No committed expected output had such a line.
-- **Example and test.** `examples/blitz/todomvc_tpl/` (`app.roc` and a copy of
-  `examples/todomvc_tpl/TodoMvc.boink`); `scripts/blitz.sh sets` (in `test`) runs
+- **Example and test.** `examples/blitz/todomvc/` (`app.roc` and a copy of
+  `examples/todomvc/TodoMvc.boink`); `scripts/blitz.sh sets` (in `test`) runs
   `tests/blitz/sets/todomvc.txt` (3 todos at the start; add, toggle, the three filters,
   edit by double click and typing, clear completed, toggle all twice, remove) on both flavors
   under the check with `BOINK_UI_TRACE` (new: the canonical DOM and the hole calls after each
@@ -1691,10 +1691,10 @@ the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path,
   What they show: the template with the read sets allocates less than the plain platform in
   every step but the add (equal; the filter: 8 calls against 16), the TodoMVC numbers are of
   the web's order (L3 add 5 / 224 there, 6 / 456 here with another app). **Finding:** a biglist
-  scroll asks for 6.4 MB: the app's `status` hole (`examples/biglist/BigList.roc`) computes
+  scroll asks for 6.4 MB: the app's `status` hole (`examples/biglist_l3/BigList.roc`) computes
   `m.rows.keep_if(|r| r.done).len()`, which copies the 100,000 rows (64 bytes each) on every
   refresh that calls it; a count that does not build a list would not. Not changed here
-  (`examples/biglist` is shared with the web); the limit keeps it from growing.
+  (`examples/biglist_l3` is shared with the web); the limit keeps it from growing.
 - **Mutant.** `scripts/blitz.sh allocs` (in `test`) builds a copy of `examples/blitz/
   todos.roc` whose `left` is `m.todos.map(|t| t).keep_if(...)` (one more list copy where
   `left` is called) and runs `m3/todos` on it: it fails on its limits alone
@@ -1735,7 +1735,7 @@ the desktop, tests for the patches that had none (Blitz 0004, 0009's Space path,
   <sdk>/platforms/blitz/ops.roc` for an app that exposes `ops` (`BOINK_FLAVOR=view` for the
   plain platform), else `roc build`; absolute paths work for `--replace-dep` (checked: the
   build calls 540 holes on the sets script, the ops flavor's count). The SDK also has
-  `examples/blitz/todomvc_tpl`, and its README says how to build a template app. `smoke`
+  `examples/blitz/todomvc`, and its README says how to build a template app. `smoke`
   builds it from the unpacked SDK with roc alone on PATH in both flavors and runs the sets
   script under the debug check on each (with the allocation limits): both pass, 540 hole
   calls with the ops flavor and 743 without (the numbers of `scripts/blitz.sh sets`). Also
@@ -1840,7 +1840,7 @@ gets its labels with no `ops` flavor.
   state before this entry): `hole calls ... replies and task writes 60 are not below ...
   60`, and the mutant is not caught; tasks keep 0 (a set too narrow): the debug check
   fails the labelled run and the DOM differs (`#loads` stays `0`).
-- **todomvc_tpl and the limits.** The sets script still gives 743 hole calls without sets
+- **todomvc and the limits.** The sets script still gives 743 hole calls without sets
   and 540 with them (boink writes a label table, not scopes, so its handlers' replies keep
   ALL). Every allocation limit of `tests/blitz/alloc_limits.txt` measures exactly as
   committed (m3/todos, m5/biglist, perf/keys and both sets flavors): nothing re-recorded.
@@ -1904,7 +1904,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes. **Done** (2026-11-24, patch rule: a bug, CSS Transitions 1 §3, the owning element a pseudo-element by CSS Transitions 2 §3): Stylo 0007 (the pseudo-element's after-change style with its animations, and 0004's stale-value half for pseudo-elements); `#m3::before` in `queue/anim_mix.txt`; see "Q10, Q13, Q9b and Q8d" below |
 | Q10 | `fsprobe` flake in blitz-test: "child alive" instead of "child gone", a child-process timing race in `--boink-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes. **Done** (2026-11-24): a canceled `run` returned before its child was reaped (and a scope end before its spawned child was); now both wait, shielded from the cancel, for the reap (a scheduler shielded wait); fsprobe waits for the pids instead of fixed times. Real suite 30 of 30 beside a cargo build; see "Q10, Q13, Q9b and Q8d" below |
 | Q11 | W6 desktop measurement (asked by the boink session, 2026-11-24): `BOINK_ENGINE_GATES=0` in host/build.rs beside BOINK_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); blitz-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
-| Q12 | W6 landed 2026-11-24 (29f8322..788231a, boink 0.13.0); replacement list received: ticker `Html.scope("exchanges|shared", each_with(...))` with `Html.scope("@local", ...)` around row elements that write only their row (gate <= 233); engine.zig `hint_quiet` becomes "on_select"; comment and doc mentions of removed forms (labels.roc:16, uiscript.rs:374, blitz.sh:1103, DESIGN.md, comparison-terracotta-roc-gui.md, improve-C-effects-tooling.md, blitz-design.md ~1462/1526/3023); replacements in CHANGELOG. W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the boink session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the boink session for the W6 docs. Ticker (`tests/blitz/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the boink session's replacement list | Shared step W6 | When the boink session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets/Widgets.roc` updated. See "Q11 and the Ui labels". **Done** (2026-11-24): no desktop code used a removed form; comments and docs updated; `hint_quiet` is "on_select"; the todos toggle takes the item label `[].done` (10 -> 9 hole calls, `m3/todos.toggle` 6 / 568 -> 5 / 480) with a mutant gate in `sets`; hole calls of m5/ui-*, the sets tests and the ticker unchanged from 3fd35de. The ticker's W6 form calls 286 holes against 233 and is not applied: a task node's writes are all (`boink_engine_act_writes`, `runActs`), for the boink session (a probe keeping the subscription's set: 202). See "Q12: the W6 migration" |
+| Q12 | W6 landed 2026-11-24 (29f8322..788231a, boink 0.13.0); replacement list received: ticker `Html.scope("exchanges|shared", each_with(...))` with `Html.scope("@local", ...)` around row elements that write only their row (gate <= 233); engine.zig `hint_quiet` becomes "on_select"; comment and doc mentions of removed forms (labels.roc:16, uiscript.rs:374, blitz.sh:1103, DESIGN.md, comparison-terracotta-roc-gui.md, improve-C-effects-tooling.md, blitz-design.md ~1462/1526/3023); replacements in CHANGELOG. W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the boink session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the boink session for the W6 docs. Ticker (`tests/blitz/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the boink session's replacement list | Shared step W6 | When the boink session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets_l3/Widgets.roc` updated. See "Q11 and the Ui labels". **Done** (2026-11-24): no desktop code used a removed form; comments and docs updated; `hint_quiet` is "on_select"; the todos toggle takes the item label `[].done` (10 -> 9 hole calls, `m3/todos.toggle` 6 / 568 -> 5 / 480) with a mutant gate in `sets`; hole calls of m5/ui-*, the sets tests and the ticker unchanged from 3fd35de. The ticker's W6 form calls 286 holes against 233 and is not applied: a task node's writes are all (`boink_engine_act_writes`, `runActs`), for the boink session (a probe keeping the subscription's set: 202). See "Q12: the W6 migration" |
 | Q12a | Ticker W6 form (`Html.scope("exchanges|shared", each_with(...))` with `@local` around the button and the feed task's `show`): measured 286 hole calls against the gate of 233, because a task started by a subscription keeps the write set "all" (desktop adapter `boink_engine_act_writes` ~536, web `runActs`). A probe returning the subscription's own deps gave 202. Apply the form once the boink session changes both together | Waits on the boink session | "Q12" notes. **Done** (2026-11-24): with 6a6a386 (`runActs`) the adapter's `boink_engine_act_writes` returns the subscription's set; the ticker has the W6 form: 202 hole calls (233 before), golden unchanged; `SCHED_CALLS` in `scripts/blitz.sh` holds it at 233, and with ALL for subscriptions it fails (286) |
 | Q12b | `examples/blitz/todos.roc` fails `roc fmt --check` (header order `[Model, init!, keep, view]`) | Hygiene | "Q12" notes. **Done** (2026-11-24): `tools/roc/roc fmt` changed only the header's export order to `[Model, init!, keep, view]`; see "Q5c and Q12b" below |
 | Q8e | `get_animations` (Blitz 0037) against Web Animations 1: without `subtree` it must leave out pseudo-elements (6.8), and a finished animation that fills is still relevant (4.6.7). Harness `expect animations` counts the not-finished ones; `#s3`/`#m3` scripts use `subtree`; the host's own check (`uiscript.rs` ~425) and A4's end check filter finished ones | A bug against the spec, found by A3w (2026-11-24) | `docs/ANIMATION_DESIGN.md` 8.2. **Done** (2026-11-24, patch rule: a bug against the spec, Web Animations 1 §6.8 and §4.6.7): Blitz 0045 (no pseudo-elements without `subtree`; a finished animation that fills is listed, state `Finished`) and Stylo 0008 (Servo kept no finished animation, so a forwards fill was lost at the next restyle of its element: a second bug, found by the new test); `expect animations` counts the relevant ones (as `getAnimations().length` on the web), the host's own check (`uiscript.rs` `finish_blitz_animations`) counts only pending and running ones; `#s3`/`#m3` use `subtree`; see "Q8e to Q5d" below |
@@ -2234,7 +2234,7 @@ boink's generated `keep` lines are the boink session's (D4a core, D4b), not done
     `model not kept: no keep` at the start, `model not saved: no keep` at `dev save`, the
     model file deleted and no `model` record;
   - `keep_init.roc`: `init!`'s task on the kept model (above);
-  - TodoMVC (the D4a gate on the desktop): a copy of `examples/blitz/todomvc_tpl` with
+  - TodoMVC (the D4a gate on the desktop): a copy of `examples/blitz/todomvc` with
     `keep`, built by boink on `ops_keep`: `keep-todomvc-save.txt` (a todo added, one toggled,
     the Active filter, a draft) and `keep-todomvc-load.txt` (4 todos, 3 left, the filter, the
     draft, the debug check over the template's holes on the loaded model);
@@ -2984,7 +2984,7 @@ Desktop work queue item Q9, the desktop side of W5 (31af842).
   desktop match on an each's view, `tests/blitz/scripted/ctxtask.roc`, now matches
   `Keyed(_, Each(...))`, as the DVUI copy does.
 - **Test** (`scripts/blitz.sh edits`, run by `sets`, so in blitz-test):
-  `tests/blitz/sets/edits.roc` (the web's `examples/edits/app.roc` on the plain desktop
+  `tests/blitz/sets/edits.roc` (the web's `examples/edits_l3/app.roc` on the plain desktop
   platform, 100 rows, each with an inner list) with `edits.txt` under `--boink-check`. Its
   `expect delta` lines bound the hole and keys calls of each applied report (0 to 4 for
   swap, remove, move, noop, clear; one range keys call for append, prepend, insert), and
@@ -3120,11 +3120,11 @@ and allocation below was the same.
   `on_at` family W6 removed: W6 case 1)
   writes all, which now refreshes the tree's rows that the fingerprint skipped. So
   `Ui.table` also takes `labels` (the caller's path of its state, `"table"`), the write
-  labels of that handler. Hole calls of the widgets app (`examples/widgets/blitz.roc`)
+  labels of that handler. Hole calls of the widgets app (`examples/widgets_l3/blitz.roc`)
   before -> after, every script's output unchanged: ui-select 2,743 -> 2,700, ui-menu 1,725
   -> 1,710, ui-dialog 2,707 -> 2,683, ui-slider 9,632 -> 9,546, ui-tree 1,753 -> 1,738,
   ui-table 2,122 -> 2,099, ui-look 3,350 -> 3,321. Callers: the `Ui.roc` select expect
-  (`"s|s"`); `examples/widgets/Widgets.roc` (shared with the web app and
+  (`"s|s"`); `examples/widgets_l3/Widgets.roc` (shared with the web app and
   `tests/e2e/widgets_test.roc`): `Ui.select("fruit|fruit", "fruit", ...)`,
   `Ui.tree("tree|tree", "files", "Files", ...)` and `Ui.table("table", "people", ...)`
   (changed). No other caller in the repository.
@@ -3135,7 +3135,7 @@ and allocation below was the same.
 - **CI** (one step at a time, capped, `CI_TIMEOUT=1500`, in the worktree of 2faaf36 with
   these edits): test (`zig build test`), blitz-test, blitz-window, blitz-windows,
   blitz-dev-window, blitz-a11y, blitz-cross (4 targets), blitz-release-smoke pass;
-  e2e-web 52/52 on a rerun (the first run lost its server at port 8788 after sockets_test,
+  e2e-web 52/52 on a rerun (the first run lost its server at port 8788 after sockets_l3_test,
   every later test "connection refused"; another session shares the port). On 49b2345 the same steps and e2e-web (52/52) passed.
 
 ### Q10, Q13, Q9b and Q8d: a canceled child, the animation window check, todos' reports, pseudo-element animations (2026-11-24)
@@ -3209,7 +3209,7 @@ One carried patch: Stylo 0007 (a note in its README).
   `Html.scope("todos", ...)`, the field in `"draft"`, the Theme button in `"dark"`. A remove
   is the item's own (`on_click_remove`, drop self since W4a), which needs no report; the
   toggle is an item write. The example has no clear-completed (TodoMVC's
-  `examples/blitz/todomvc_tpl` is a template whose list is a computed `keep_if`, so its
+  `examples/blitz/todomvc` is a template whose list is a computed `keep_if`, so its
   removes do not fit an edit of a stored list). Hole and keys calls per step
   (`BOINK_UI_TRACE`; before, labels alone with the `=` dropped, labels and the report):
 
@@ -3279,7 +3279,7 @@ One carried patch: Stylo 0007 (a note in its README).
      jobs.zig`, `tasks.zig`; tests/dvui/apps/fsprobe.roc sleeps 100 ms before its check).
   2. If the animation window check fails again, its report says whether the animations
      ended late or frames went on after the end.
-  3. TodoMVC (`todomvc_tpl`): its clear-completed and destroy could report removes only if
+  3. TodoMVC (`todomvc`): its clear-completed and destroy could report removes only if
      its list were stored and boink emitted the reports (W5 for templates).
 
 ### Q5: large documents (2026-11-24)
@@ -3297,7 +3297,7 @@ local change, or a cost a straightforward fix removes without a change of behavi
   tree, and whether the window would send it. (2) `BOINK_UI_TIMES=1` on the harness (a `[time]`
   line per step: Roc and the engine, op apply, resolve, paint, tree; the render law is off in
   that mode) with `tests/blitz/perf/q5-edits.txt` (`tests/blitz/sets/edits.roc`, 10,000
-  rows, about 90,000 nodes, the page scrolls) and `q5-biglist.txt` (`examples/biglist` `plain`,
+  rows, about 90,000 nodes, the page scrolls) and `q5-biglist.txt` (`examples/biglist_l3` `plain`,
   10,000 rows mounted in a scrolling box). No `perf record` (perf_event_paranoid 4) and no
   flamegraph: phase timers instead. Release build, machine shared (load 3–6).
 
@@ -3543,7 +3543,7 @@ Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231
   an `Html.task` node, a subscription, and a task started by a subscription keeps the
   write set "all" (`boink_engine_act_writes` returns ALL when `a.sub`; on the web host the
   same rule is `runActs`'s `if (sub) ACT_DEPS = ALL` in `hostlib/engine/engine.zig`).
-  examples/shared's "later" narrows because it is a handler's reply (`Handler.reply`).
+  examples/shared_l3's "later" narrows because it is a handler's reply (`Handler.reply`).
   A probe (not kept) that returned the subscription's own set (`t.subs[a.index].deps`,
   which W6 already scopes to `@local`, `compile_html_test.zig`) gave **202** calls (task
   writes 6, root writes 10), lawful, the golden unchanged, and the ticker as is still
@@ -3826,7 +3826,7 @@ rule first. Three Blitz patches (0048–0050, patches README), 16 Blitz tests, n
 | Row | Change | Check |
 |---|---|---|
 | D3a | `platforms/blitz/engine/engine.zig`: DEV_OPEN, DEV_HEAP, DEV_STRS, devTrack, devMoved, devStrGone, devRemoveRoot, the adapter's devDeinit and the `if (DEV)` hooks are gone. Unmount and deinit call `E.removeRoot()`; deinit calls `E.devDeinit()` after `E.freeAllTemplates()` and before the LOWERED loop | dev specs (headless and window): 0 live Roc allocations and 0 engine heap at exit. Plain engine (zig build-lib, x86_64 ReleaseSafe): text 103,071 to 103,183 bytes, only in `boink_engine_unmount` (+43) and `boink_engine_deinit` (+62) (the `removeRoot` call); all other symbols the same size. Dev engine: text 107,695 to 109,775 bytes (other inlining after the hooks went) |
-| D3b (S6) | `scripts/blitz.sh`: `flavor NAME` makes `NAME.roc` with `boink flavor -o` (axes from `--list`); `flavors` makes every row of `--list` (5 files); `flavor_of SRC [dev]` uses `--pick`. `scripts/package-blitz.sh`: the dist dev host (`--features dev`) in `targets/dev/x64glibc` with the C runtime; `ops_dev.roc`, `ops_keep_dev.roc`; no `edits_mutant.roc` (a test mutant that it copied before); the smoke builds todomvc_tpl on `ops_dev` with the SDK's `bin/boink` and swaps a dev-specs file | The 5 files equal the old python's output apart from the header (cmp); `-o` leaves an unchanged file as it is. Dist build: dev host 2 min 11 s, plain 1 min 49 s. Neither SDK host contains the build-machine path |
+| D3b (S6) | `scripts/blitz.sh`: `flavor NAME` makes `NAME.roc` with `boink flavor -o` (axes from `--list`); `flavors` makes every row of `--list` (5 files); `flavor_of SRC [dev]` uses `--pick`. `scripts/package-blitz.sh`: the dist dev host (`--features dev`) in `targets/dev/x64glibc` with the C runtime; `ops_dev.roc`, `ops_keep_dev.roc`; no `edits_mutant.roc` (a test mutant that it copied before); the smoke builds todomvc on `ops_dev` with the SDK's `bin/boink` and swaps a dev-specs file | The 5 files equal the old python's output apart from the header (cmp); `-o` leaves an unchanged file as it is. Dist build: dev host 2 min 11 s, plain 1 min 49 s. Neither SDK host contains the build-machine path |
 | D3c (a) | `host/src/dev.rs`: the watch compares the stamp and the first line of dev-specs (`specs_key`, `specs_changed`), so a new seq is a change when the stamp is the same | `specs_seq_seen` (unit) and `mark same` in `tests/blitz/dev/specs.txt`: written in place, the same length, the mtime put back (the same mtime, inode and length). With the stamp-only compare: the unit test fails, the script fails ("expected MY todos") |
 | D3c (b) | `dev::painted` (from `window.rs` after each frame): `[host] dev: markup N painted X ms after dev-specs was written` (from the file's mtime to the end of the first frame after the swap); `specs_window` prints it | 30 writes to a real window (TodoMVC on ops_keep_dev): min 5.3, median 26.6, p90 50.4, max 53.3 ms; swap 548 us mean. CI window run: 33.2 and 21.2 ms. Under 100 ms: the 50 ms poll stays |
 | D3c (c) | The Windows rename retry: deferred with Q7 | Note only |
@@ -3842,7 +3842,7 @@ CI (`CI_TIMEOUT=1500`, one step at a time in the shared lock, times from ci.sh i
 |---|---|
 | Flavor | `scripts/blitz.sh` `flavor_of` adds `keep` only with `BOINK_DEV_KEEP=1`; a plain build of todos gets the plain platform (its `keep` is not called; "no keep") |
 | Tests | `keep_test`, `keep_window`, `specs_window` and the loop of `tests/blitz/dev/run.sh` set `BOINK_DEV_KEEP=1` |
-| D4e | `run.sh --selftest-keep-tpl` runs `boink dev --host=blitz` on a copy of `examples/blitz/todomvc_tpl` (boink stages `keep`: `on .../ops_keep_dev.roc`). Build 1 types 3 todos, 500x400. A markup edit (the h1 and the "All" link's handler, `filter = "completed"`) is level 2: no build, the 3 todos stay, the new handler runs. A code edit of `new_todo` (which `add_key` calls) is a build: `model kept`, 500x400, a new todo is "new!". `next_id` renamed: `model not kept` and the notice. The "D4e on the desktop" entry above is the history |
+| D4e | `run.sh --selftest-keep-tpl` runs `boink dev --host=blitz` on a copy of `examples/blitz/todomvc` (boink stages `keep`: `on .../ops_keep_dev.roc`). Build 1 types 3 todos, 500x400. A markup edit (the h1 and the "All" link's handler, `filter = "completed"`) is level 2: no build, the 3 todos stay, the new handler runs. A code edit of `new_todo` (which `add_key` calls) is a build: `model kept`, 500x400, a new todo is "new!". `next_id` renamed: `model not kept` and the notice. The "D4e on the desktop" entry above is the history |
 | Revert check | A boink whose `keep.zig` adds no `keep` (the copy builds on `ops_dev`): the test fails (see the D4e row of `docs/DEV-MODEL-KEEP.md` 8) |
 | SDK | `bin/boink-build` (`platforms/blitz/sdk/boink-build`) adds `keep` only with `BOINK_DEV_KEEP=1`; the release smoke builds todos both ways (kept over a restart; plain: `model not saved: no keep`) |
 
@@ -4836,7 +4836,7 @@ viewport, `.tmp/probe/chrome.mjs` and `chrome2.mjs` of the work tree, 60 cases).
 - **Tests.** Specs `tests/parity/specs/modal_dialog.scm` (the open, the backdrop click,
   Escape, TC4's second open, nested modals, the dialog form, Tab, a prevented Escape,
   `:modal` styling) and `modal_jfp.scm` (the JFP probe's `fx_modal`), on the app
-  `tests/parity/modal/app.roc`, and `examples/modal/specs/modal.scm` (was web only), web and
+  `tests/parity/modal/app.roc`, and `examples/modal_l3/specs/modal.scm` (was web only), web and
   Blitz with one verdict; blitz-tests `modal_dialog` (26 tests; 21 mutants of 0064's code, each killed by one); host mutants
   `modal-ignored` and `modal-close-guard` in `scripts/spec-driver.sh`, and three app mutants
   in `scripts/spec-parity-mutants.txt` (both runners); the release host library grows by

@@ -113,7 +113,7 @@ counts of `expect-workers`.
 | W7 | The specs check texts and counts, not upstream's laid-out `expect-dump` | decision O5 |
 | W8 | The API: `Worker.submit!`, `Worker.await!` and `Worker.ask!` in an `Io` task, with `{ name, timeout_ms, on_cancel }`; upstream's `Worker.task(...)` registrations and `task.ask(input)` at an `Engine.watch_latest` site. A site's supersede and dispose are the asking task's cancel (a `latest!` key, `ctx.cancel!`, its block going) | boink has tasks, not sites |
 | W9 | Specs ported: `cancel.scm`, `policies.scm`, `crash.scm`, `draw.scm`, `quit.scm`. Not ported: `file.scm` (W3), `demo.scm` (a recorded demo with real waits) | |
-| W10 | A stopped job that never allocates runs on: its thread leaves the pool (`live` drops) but counts toward the limit until it ends, so a new job waits in the queue rather than starting a thread past the limit (upstream discards the instance and its thread is replaced at once). Spec: `examples/macos/worker_limits_tpl/specs/spin.scm` | a thread cannot be ended from outside, and a job that never allocates never sees its stop flag; without the count, canceling such jobs again and again starts threads without bound, each spinning a core |
+| W10 | A stopped job that never allocates runs on: its thread leaves the pool (`live` drops) but counts toward the limit until it ends, so a new job waits in the queue rather than starting a thread past the limit (upstream discards the instance and its thread is replaced at once). Spec: `examples/macos/worker_limits/specs/spin.scm` | a thread cannot be ended from outside, and a job that never allocates never sees its stop flag; without the count, canceling such jobs again and again starts threads without bound, each spinning a core |
 
 ### Files (M11, M13)
 

@@ -15,7 +15,7 @@ Evidence labels: [source] read at path:line; [measured] run here (capped `roc ch
 | 5 | Statement separator: newline, as in Roc. `;` is accepted for one-line attributes and turned into a newline by boink (Roc rejects `;`, [measured]) |
 | 6 | Not taken: linking the Roc compiler's Zig parser (2.3, option b). It does not parse boink's write leaves, its API moves every week, and it needs a source pin beside the binary pin. It stays a later option for the free-name scan only |
 
-V2m under this recommendation: **no `match` statement is added to boink's grammar.** V2m is replaced by step R1 (section 5): the body is a Roc block, so `match`, `for` and the rest work in one change, and V2 numbers leaf runs in place of `if` arms. The calc_tpl gate of V2m (the keydown as a `match` gives the V3cp `if`-chain counts) stays as R1's gate.
+V2m under this recommendation: **no `match` statement is added to boink's grammar.** V2m is replaced by step R1 (section 5): the body is a Roc block, so `match`, `for` and the rest work in one change, and V2 numbers leaf runs in place of `if` arms. The calc gate of V2m (the keydown as a `match` gives the V3cp `if`-chain counts) stays as R1's gate.
 
 ## 2. Why handler bodies are hand-parsed today
 
@@ -74,7 +74,7 @@ So linking Roc's parser does not by itself remove boink's leaf handling: the lea
 
 ### 3.1 What the user writes
 
-The calc_tpl keydown (`examples/calc_tpl/Calc.boink:67-75`, an `if` chain today) as a `match`. The parameter `e` is an `Html.KeyEvent` (row KE1), so the `match` is on its key, `e.key`:
+The calc keydown (`examples/calc/Calc.boink:67-75`, an `if` chain today) as a `match`. The parameter `e` is an `Html.KeyEvent` (row KE1), so the `match` is on its key, `e.key`:
 
 ```html
 <div class="calc" tabindex="0" onkeydown={|e|
@@ -184,8 +184,8 @@ Total: about 6 files, +500 / -350 lines in `zig/boink/src/`, and goldens.
 
 | Step | Work | Gate |
 |---|---|---|
-| R0 | Probe (capped, a worktree): hand-write the (d) lowering of the TodoMVC template keydowns and the calc_tpl keydown (as a `match`); compare with `boink emit`'s output today: release `--opt=size` bytes, `examples/copies/app.roc`-style copy check (a write under `var $boink_m` stays in place, R-1), hole calls on the check host | A table here: bytes per act with and without `var`, copy check result. **Done** (2026-11-26, section 8): in place, 0 or -94 B per act, the `match` gives the `if`-chain counts |
-| R1 (replaces V2m, before or with V2). **Done** (section 9) | Sections 3.1 to 3.4; V2's arm analysis on runs | `boink-test`; `boink-lsp-test` with a `match` hover; new goldens (3.4); calc_tpl keydown as a `match` gives the V3cp `if`-chain hole calls (BOINK_RUN_WRITES 13.2, column "u, E2b"); every example builds; sizes per BOINK_RUN_WRITES 12.5; mutants: drop one run report (check host fails), treat a leaf in a lambda as a write (golden fails) |
+| R0 | Probe (capped, a worktree): hand-write the (d) lowering of the TodoMVC template keydowns and the calc keydown (as a `match`); compare with `boink emit`'s output today: release `--opt=size` bytes, `examples/copies_l3/app.roc`-style copy check (a write under `var $boink_m` stays in place, R-1), hole calls on the check host | A table here: bytes per act with and without `var`, copy check result. **Done** (2026-11-26, section 8): in place, 0 or -94 B per act, the `match` gives the `if`-chain counts |
+| R1 (replaces V2m, before or with V2). **Done** (section 9) | Sections 3.1 to 3.4; V2's arm analysis on runs | `boink-test`; `boink-lsp-test` with a `match` hover; new goldens (3.4); calc keydown as a `match` gives the V3cp `if`-chain hole calls (BOINK_RUN_WRITES 13.2, column "u, E2b"); every example builds; sizes per BOINK_RUN_WRITES 12.5; mutants: drop one run report (check host fails), treat a leaf in a lambda as a write (golden fails) |
 | R2 (done with R1) | Docs: TEMPLATES_DESIGN 4.5, 5.5, 5.8; BOINK_RUN_WRITES 3.1; CHANGELOG (a boink minor version: `;`-separated bodies keep working, `if (x == {..})` parentheses no longer needed) | Links checked |
 | R3 | Later: a run inside a loop reports once before the loop; optionally the Roc parser for exact binder scopes if the scan misses one | Measured need |
 
@@ -224,7 +224,7 @@ Probe of 2026-11-26 on master `b8a6164`, in a worktree (`.tmp/wt-r0`, boink buil
 | | ts2 | V3's template form (BOINK_RUN_WRITES 12.7 s2: the new-todo keydown as statements, the edit keydown as `if Enter { commit } else if Escape { two field writes }`), `boink emit` |
 | | ts2v | ts2's keydown acts in the 3.3 form |
 | | tu2, tu2v | ts2 and ts2v with one act table (3.2) and V reports: today's `if` arms (as 12.7 u2) and R1 runs (first line of each run); op `b` `"7 #b0 #7"`, `"162 #b0 #2 #160"`, `"2 #b0 #2"` |
-| calc_tpl | cs | Today's `if` chain, `boink emit` |
+| calc | cs | Today's `if` chain, `boink emit` |
 | | csv | The `if` chain in the 3.3 form |
 | | cmv | The keydown as a `match` on the key in the 3.3 form: `k if is_digit(k)`, `"+" \| "-" \| "*" \| "/"`, `"=" \| "Enter" if op == Div and value(display) == 0`, `"=" \| "Enter"`, `"Backspace"`, `"Escape"`, `"m"`, `_ => {}` |
 | | cmvh, cmvg | Two other `match` forms (8.2): cmvh with guards on the script helpers for the operator and `=` arms (`k if op_of(k) != None`, `k if is_eq_key(k)`), cmvg with every arm a guard |
@@ -244,7 +244,7 @@ TodoMVC, HEAD host (today's engine):
 
 The `var` form is never larger: LLVM gives byte-identical code for acts 1 and 7, and act 8 loses today's `boink_c = { ... }; if (boink_c) ... else m` shape (-94).
 
-calc_tpl, HEAD host:
+calc, HEAD host:
 
 | Variant | Bytes | Against cs |
 |---|---|---|
@@ -274,7 +274,7 @@ V reports and the E2b engine:
 
 ### 8.3 Copy check (R-1, R-4)
 
-`.tmp/wt-r0/probe_r0/cp/Cp.boink`: a model with `big : List(I64)` of 50,000 numbers (400 KB) and `rows`, 2,000 rows of `{ id, label, n }` in a keyed `{#each}`, both built at run time from the flags (as `examples/copies/app.roc`). After each click the driver reads `app.stats.write`, the bytes Roc allocated in that handler (the measure of `tests/e2e/copies_test.roc`: a copy shows as the list's size or more). cpt is `boink emit`; cpv has every act in the 3.3 form; cpvu is cpv with a run report inside the loop. Check host with E2b, render law 13/0 and no page error in all three [measured, `.tmp/r0/cp3.log`].
+`.tmp/wt-r0/probe_r0/cp/Cp.boink`: a model with `big : List(I64)` of 50,000 numbers (400 KB) and `rows`, 2,000 rows of `{ id, label, n }` in a keyed `{#each}`, both built at run time from the flags (as `examples/copies_l3/app.roc`). After each click the driver reads `app.stats.write`, the bytes Roc allocated in that handler (the measure of `tests/e2e/copies_test.roc`: a copy shows as the list's size or more). cpt is `boink emit`; cpv has every act in the 3.3 form; cpvu is cpv with a run report inside the loop. Check host with E2b, render law 13/0 and no page error in all three [measured, `.tmp/r0/cp3.log`].
 
 | Click | R1 surface | Today (cpt) | `var` (cpv) | `var`, report in the loop (cpvu) |
 |---|---|---|---|---|
@@ -306,7 +306,7 @@ TodoMVC (`.tmp/v3p/smoke.mjs`; the edit events on the first row):
 
 The counts of 12.7 (u2: 0, 12, 0, 9) hold on master with the E2b port, in a capped run (the re-measure 12.7 asks for before V3), and the runs give the `if` arms' counts.
 
-calc_tpl (`.tmp/v3cp/smoke.mjs`; keys to the root in the V3cp order):
+calc (`.tmp/v3cp/smoke.mjs`; keys to the root in the V3cp order):
 
 | Event | cs, csv, cmv (HEAD and E2b, no reports) | cu, E2b (`if` arms) | cmvu, E2b (`match` runs) | 13.2 "u, E2b" |
 |---|---|---|---|---|
@@ -333,7 +333,7 @@ All 14 keys and 11 clicks give the same counts under cu and cmvu, and the page s
 
 | # | Finding | For |
 |---|---|---|
-| 1 | calc_tpl's multi-line keydown (`onkeydown={\|e\|` then lines, then `}>` on its own line) emits a stray static attribute: `Static("}", "")` after `boink_on("keydown", 0, 0)` in the view and `{ c: 10, a: "}" ... }` in the op list (also in 13's `.tmp/v3cp/Calc.emit.roc`). The app works (no page error), but the root gets an attribute named `}` | boink session (R1 touches the handler scan) |
+| 1 | calc's multi-line keydown (`onkeydown={\|e\|` then lines, then `}>` on its own line) emits a stray static attribute: `Static("}", "")` after `boink_on("keydown", 0, 0)` in the view and `{ c: 10, a: "}" ... }` in the op list (also in 13's `.tmp/v3cp/Calc.emit.roc`). The app works (no page error), but the root gets an attribute named `}` | boink session (R1 touches the handler scan) |
 | 2 | Roc's `Str` patterns in a `match` cost about 850 B more than the same arms as `==` guards (8.2) | Docs: TEMPLATES_DESIGN 4.5 note for key tables |
 | 3 | E2b on H1 costs about +1,005 B without `#` ops (+763 before H1) | V1: measure its engine against 12.5's budget |
 | 4 | `document.querySelector('#app')` finds the page root (`<div id="app">` in `platforms/web/www/index.html`), not a template button with that id; a click on it does nothing. The first copy-check run used `id="app"` and was repeated with `id="bigapp"` | Test authors |
@@ -359,9 +359,9 @@ Built 2026-11-27 (boink 0.16.0) in a worktree, every build and test a capped job
 | `write` and `run` rows in `boink explain` (with `len` in the JSON); the hover shows them and their handler | `gen.zig` `explainLeaves`, `lsp_analyze.zig` `explainAt` |
 | Bug of 8.6 #1: the parser skips the white space before the `}` of a braced attribute value | `parse.zig` `hole` |
 
-### 9.2 calc_tpl hole calls (the R1 gate)
+### 9.2 calc hole calls (the R1 gate)
 
-The keydown of `examples/calc_tpl/Calc.boink` as the `match` of 3.1, `boink gen --arm-reports`, the check host (`ops` flavor) with the E2b probe engine (`.tmp/r0/engine-e2b-h1.patch`), `.tmp/v3cp/smoke.mjs`:
+The keydown of `examples/calc/Calc.boink` as the `match` of 3.1, `boink gen --arm-reports`, the check host (`ops` flavor) with the E2b probe engine (`.tmp/r0/engine-e2b-h1.patch`), `.tmp/v3cp/smoke.mjs`:
 
 | Event | Digit `7` | `+` | `=` | `=` by zero | Backspace | Escape | `m` | Shift | Law, errors |
 |---|---|---|---|---|---|---|---|---|---|
@@ -379,13 +379,13 @@ On `b28965d` with the R1 change, each a capped job (16 GB, 600 s), one at a time
 
 | Mutant | Result |
 |---|---|
-| boink drops the report of arm 1 (the `+` branch, and the `else` of the `=` click), calc_tpl with `--arm-reports` on the E2b check host | Killed: render law 25/13, "broken promise: read set: after the keydown handler ... a hole changed"; `+` makes 0 hole calls and the op sign stays empty |
+| boink drops the report of arm 1 (the `+` branch, and the `else` of the `=` click), calc with `--arm-reports` on the E2b check host | Killed: render law 25/13, "broken promise: read set: after the keydown handler ... a hole changed"; `+` makes 0 hole calls and the op sign stays empty |
 | A write in a lambda or an expression block is not rejected (the `WRITE` check off) | Killed: `err_write_lambda` exits 0, `err_write_expr` gives another message |
 | A `match` pattern name is not a binder (substituted) | Killed: `err_binder_match` exits 0, and the act reads `total + boink_r1` with `boink_r1 = $boink_m.count`, the field, not the parsed number (the R0.5 bug) |
 
 ### 9.5 Sizes
 
-`scripts/perf-record.sh sizes`: no size over its budget; one changed, `web/size/todomvc_tpl.wasm` 97,048 to 96,954 B (-94 B, the drop act of 8.2), recorded in `perf/sizes.tsv`. The other 10 sizes and runtime.js are unchanged.
+`scripts/perf-record.sh sizes`: no size over its budget; one changed, `web/size/todomvc.wasm` 97,048 to 96,954 B (-94 B, the drop act of 8.2), recorded in `perf/sizes.tsv`. The other 10 sizes and runtime.js are unchanged.
 
 ### 9.6 Not done (R1b, V2)
 

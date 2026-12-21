@@ -430,7 +430,7 @@ The reply effects (`ctx.get!`, `post!`, `after!`, `debounce!`) move to a "web co
 
 **Retire curried reply effects?** No.
 - Eleven web examples use them (`copies`, `fetch` ×5, `debounce`, `upload`, `blocks`, `stress` ×4,
-  `promises`, `review`, `navigation`, `calculator_tpl`). On the block platform they are the *only* async
+  `promises`, `review`, `navigation`, `calculator`). On the block platform they are the *only* async
   path that writes the model.
 - The block platform's `access!` is `crash "this platform does not run Io tasks yet"`
   (`platforms/web/main.roc:110`), so any `Io` task that reads or writes crashes there.
@@ -576,7 +576,7 @@ Grant :: [].{
   `.tmp/improve-C/roc-f25da45/`.
 - First run: a capped copy of `tests/desktop/check.sh` (`.tmp/improve-C/scripts/check-capped.sh`, which
   writes to `.tmp/` instead of `build/desktop-check/` so it does not touch the other session's outputs),
-  `roc test packages/core/main.roc`, and the web `examples/counter/app.roc` and `examples/tasks/app.roc` through
+  `roc test packages/core/main.roc`, and the web `examples/counter_l3/app.roc` and `examples/tasks_l3/app.roc` through
   `scripts/roc-build-app.sh` at `dev` and `speed`.
 - Every command was capped and `-j1`. Scripts: `.tmp/improve-C/scripts/f25-all.sh` and `f25-tree.sh`;
   logs in `.tmp/improve-C/out/`.

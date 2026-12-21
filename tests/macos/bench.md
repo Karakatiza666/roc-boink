@@ -1,7 +1,7 @@
 # macOS benchmark: counts and times (step M17)
 
-The specs `examples/macos/bench_rows_tpl/specs/rows.scm` and
-`examples/macos/bench_grid_tpl/specs/grid.scm` (docs/BOINK_MACOS_HANDOVER.md 3.3) check the
+The specs `examples/macos/bench_rows/specs/rows.scm` and
+`examples/macos/bench_grid/specs/grid.scm` (docs/BOINK_MACOS_HANDOVER.md 3.3) check the
 counts; the times are printed with them and recorded here, not judged. A time is the sum of the
 turns of one action: engine (the engine call and its tasks), apply (the batch applied to the
 views), layout (`sync`, Auto Layout and frames). Counters and times exist in test builds only
@@ -12,7 +12,7 @@ Conditions of the run below: GitHub run 46113062135 (branch
 the host (`scripts/macos.sh host test`, not a release build), one pass, a shared VM with no
 power adapter or display: do not compare these times with a release build on a Mac.
 
-## bench_rows_tpl (a table of 1,000 rows, a windowed table of 100,000)
+## bench_rows (a table of 1,000 rows, a windowed table of 100,000)
 
 | Action | makeView | constraints | insertRows | removeRows | moveRow | reload | stringValue | ops | engine ms | apply ms | layout ms |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -33,7 +33,7 @@ changes is one reload (Replace, the filter, Clear), a swap is two `moveRow`, a r
 `removeRows`. The 100,000-row list mounts 19 rows and holds 14 views. HANDLER records: 0 for the
 1,000 rows, 2 for the first windowed list (the templates', not per row) (C5).
 
-## bench_grid_tpl (a 100 by 100 grid, 10,000 hover boxes)
+## bench_grid (a 100 by 100 grid, 10,000 hover boxes)
 
 | Action | makeView | constraints | stringValue | handler | ops | engine ms | apply ms | layout ms |
 |---|---|---|---|---|---|---|---|---|
@@ -104,7 +104,7 @@ The 20,000 constraints are each box's width and height, activated when the view 
 deactivated when its framed stack places it (upstream's code, so the same count as
 upstream). Apply is now mostly the batch end (`finishBatch`: making 10,100 views, 141 to 147
 ms of 174 to 181 with `BOINK_SPLIT`); CLONE is 10 ms and ATTR 17 ms. A launch is the mount
-at start (`bench_grid_tpl build`, `scripts/macos.sh timing`): the same grid plus the rest of
+at start (`bench_grid build`, `scripts/macos.sh timing`): the same grid plus the rest of
 the window.
 
 ## Rows (finding 3)
@@ -128,7 +128,7 @@ What the test build's counters cost (one job, run 46115641827, apply of Create):
 | off (`BOINK_NO_COUNTERS=1`; its count checks then fail) | 1.64 / 1.75 / 1.93 |
 
 So the counters are about 0.3 ms of 2 ms. A release build cannot run the spec (no step mode);
-its timed launch (`bench_rows_tpl create`: 1,000 rows at mount, with the rest of the window,
+its timed launch (`bench_rows create`: 1,000 rows at mount, with the rest of the window,
 3,096 records) gave apply 5.56 / 12.79 / 20.50 ms against 6.03 / 6.40 / 9.25 ms for the test
 build in the same job: the spread of the launches is larger than any difference, so the
 release apply of Create is not separated from the noise.

@@ -24,7 +24,7 @@ The negative control works: a steps file with a bad verb gives exit 2 and a diff
 # 1. platforms/macos/main.roc: add arm64glibc next to x64glibc (diff below)
 # 2. app archives (boink built first with: tools/zig/zig build boink)
 zig-out/bin/boink build --roc=$PWD/tools/roc/roc --no-cache -j1 --target=arm64glibc --opt=speed \
-  --output=OUT/counter-arm64glibc.a examples/macos/counter_tpl/app.roc      # also x64glibc, todos_tpl, tasks_tpl
+  --output=OUT/counter-arm64glibc.a examples/macos/counter/app.roc      # also x64glibc, todos, tasks
 # 3. host (aarch64 needs the fiber patch; x86_64 needs -fno-stack-check)
 tools/zig/zig build-lib -static -OReleaseSafe -lc [-fno-stack-check] -target ARCH-linux-android.28 \
   --libc /tmp/opencode/gate/libc_ARCH.txt --name host-ARCH -femit-bin=OUT/libhost-ARCH.a \

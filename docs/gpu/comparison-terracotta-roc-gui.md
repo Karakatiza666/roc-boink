@@ -100,7 +100,7 @@ view =
 	])
 ```
 
-**Terrocotta** (`examples/counter/app.roc`, condensed only by joining lines):
+**Terrocotta** (`examples/counter_l3/app.roc`, condensed only by joining lines):
 
 ```roc
 Model : Program.State(AppModel, Msg)
@@ -132,7 +132,7 @@ program = Program.new(configure, init!, update!, view)
 
 Terrocotta's README shows a shorter `update! : AppModel, Msg => AppModel`, but that form is out of date: the repo's code uses the four-argument form above.
 
-**roc-gui** (from `docs/releases/0.1.0-rc1.adoc:17-33`; the repo's `examples/counter` is a 170-line styled two-card version of it):
+**roc-gui** (from `docs/releases/0.1.0-rc1.adoc:17-33`; the repo's `examples/counter_l3` is a 170-line styled two-card version of it):
 
 ```roc
 app [State, main] { pf: platform "{package-url}" }
