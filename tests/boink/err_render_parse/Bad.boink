@@ -1,0 +1,6 @@
+<script lang="roc">
+Model : { doc : { id : Str, text : Str } }
+</script>
+
+<!-- `{@render e}` takes the option `key={k}` only. -->
+<main>{@render Plain.view id={doc.id}}</main>

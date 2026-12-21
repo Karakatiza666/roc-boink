@@ -1579,7 +1579,7 @@ pub fn argNames(a: Allocator, src: []const u8, module: []const u8, scripts: []co
 const module_names = [_][]const u8{ "view", "ops", "init!" };
 
 /// `a` of `import "f" as a : Str` (a file embedded as a value), or null.
-fn embedName(line: []const u8) ?[]const u8 {
+pub fn embedName(line: []const u8) ?[]const u8 {
     const t = std.mem.trim(u8, line, " \t");
     if (!std.mem.startsWith(u8, t, "import \"")) return null;
     const at = std.mem.indexOf(u8, t, " as ") orelse return null;
@@ -4486,15 +4486,28 @@ pub const Gen = struct {
         return null;
     }
 
+    /// The form of a `{@render}` (docs/RENDER_VALUE_DESIGN.md 3.2): R1 `snippet`, R2 `slot`, R3
+    /// `raw` (a plain Roc view at the root of an app), R4 `value` (a view value, `View({})`).
     const RenderKind = union(enum) {
         snippet: struct { snip: *const parse.Snippet, args: []const []const lex.Tok },
         raw: struct { code: Code, at: ?Place },
         slot: struct { idx: u32, fallback: ?[]const parse.Node, args: []const []const lex.Tok },
+        value,
     };
+
+    /// A name that a call `name(args)` in a component may call that is not a slot: a `<script>`
+    /// definition, an imported value or a template name (step 2 of 3.2; `scope.zig` `slotsIn` has the same rule).
+    fn callsValue(g: *Gen, name: []const u8) bool {
+        return inList(g.script_names, name) or inList(g.script_module_names, name) or inList(g.imported, name) or g.resolve(name) != null;
+    }
+
+    /// The hint of a `{@render}` in a place where a view with state cannot go (D3).
+    const value_hint = "For a view built from values, write `{{@render Mod.view(x)}}`.";
 
     fn renderKind(g: *Gen, r: parse.Render) E!RenderKind {
         const t = r.e.toks;
-        if (t.len >= 3 and t[0].kind == .lower and t[1].kind == .lparen and lex.matching(t, 1) == t.len - 1) {
+        // R1, R2: `name(args)`.
+        if (t.len >= 3 and t[0].kind == .lower and t[1].kind == .lparen and lex.matching(t, 1) == t.len - 1) call: {
             const name = g.src[t[0].start..t[0].end];
             var args: std.ArrayList([]const lex.Tok) = .empty;
             var k: usize = 2;
@@ -4508,35 +4521,58 @@ pub const Gen = struct {
                     return g.fail(r.e.span.start, "RENDER", "`{s}` takes {d} arguments, not {d}.", .{ name, snip.params.len, args.items.len });
                 if (r.fallback != null)
                     return g.fail(r.open, "RENDER", "`{s}` is a snippet of this template, so it has no fallback: write `{{@render {s}(...)}}`. `{{#render}}` renders a slot of a component.", .{ name, name });
+                if (r.key) |ky| return g.fail(ky.span.start, "RENDER", "`key=` is an option of a view value: `{s}` is a snippet of this template, expanded in place. Remove `key=`.", .{name});
                 return .{ .snippet = .{ .snip = snip, .args = args.items } };
             }
-            // Not a snippet of the template: a slot of a component (JF7).
-            if (g.component) {
-                for (g.own_slots, 0..) |sl, i| if (std.mem.eql(u8, sl.name, name)) {
-                    if (args.items.len != sl.params) return g.fail(r.e.span.start, "SLOT", "The slot `{s}` takes {d} arguments here, not {d}: each render of a slot gives it the same number.", .{ name, sl.params, args.items.len });
-                    return .{ .slot = .{ .idx = @intCast(i), .fallback = r.fallback, .args = args.items } };
-                };
-                return g.fail(r.open, "SLOT", "`{s}` is not a snippet of this template, so it is a slot: render it as `{{@render {s}()}}`.", .{ name, name });
+            if (r.fallback != null) {
+                if (!g.component) return g.fail(r.open, "RENDER", "`{{#render {s}(...)}}` renders a slot, and only a component has slots: this template has no snippet `{s}`.", .{ name, name });
+                if (inList(g.script_names, name) or inList(g.script_module_names, name) or inList(g.imported, name))
+                    return g.fail(r.e.span.start, "NAME CLASH", "`{s}` is a slot of this component (`{{#render}}`) and a value of the `<script>`: rename one.", .{name});
+                if (g.resolve(name) != null)
+                    return g.fail(r.e.span.start, "NAME CLASH", "`{s}` is a slot of this component (`{{#render}}`) and a template name: rename one.", .{name});
             }
-            if (r.fallback != null) return g.fail(r.open, "RENDER", "`{{#render {s}(...)}}` renders a slot, and only a component has slots: this template has no snippet `{s}`.", .{ name, name });
+            // Not a snippet of the template, not a value: a slot of a component (JF7).
+            if (!g.component or g.callsValue(name)) break :call;
+            for (g.own_slots, 0..) |sl, i| if (std.mem.eql(u8, sl.name, name)) {
+                if (args.items.len != sl.params) return g.fail(r.e.span.start, "SLOT", "The slot `{s}` takes {d} arguments here, not {d}: each render of a slot gives it the same number.", .{ name, sl.params, args.items.len });
+                if (r.key) |ky| return g.fail(ky.span.start, "RENDER", "`key=` is an option of a view value: `{s}` is a slot of this component. Remove `key=`.", .{name});
+                return .{ .slot = .{ .idx = @intCast(i), .fallback = r.fallback, .args = args.items } };
+            };
+            return g.fail(r.open, "SLOT", "`{s}` is not a snippet of this template, so it is a slot: render it as `{{@render {s}()}}`.", .{ name, name });
         }
-        // A plain Roc view: `{@render Foo.view}` or `{@render Foo.view at path}`.
-        if (g.component or g.each_stack.items.len > 0)
-            return g.fail(r.e.span.start, "RENDER", "A plain Roc view goes at the top level of an app template (version 2): not in an `{{#each}}` or a component.", .{});
-        var view_end = t.len;
-        var at: ?Place = null;
-        for (t, 0..) |tok, k| if (isWord(g.src, tok, "at") and k > 0) {
-            const pp = try g.asPath(g.src, t[k + 1 ..]) orelse return g.fail(tok.start, "RENDER", "`at` takes a field path.", .{});
-            at = try g.place(pp.root, pp.path) orelse return g.fail(tok.start, "RENDER", "`{s}` is not a model field.", .{pp.root});
-            if (at.?.root != .field) return g.fail(tok.start, "RENDER", "`at` takes a field path of the model.", .{});
-            view_end = k;
+        // R3 with `at`: a plain Roc view with state, on a field path, at the root of an app.
+        const rooted = !g.component and g.each_stack.items.len == 0 and g.content_depth == 0;
+        var at_k: ?usize = null;
+        for (t, 0..) |tok, k| if (k > 0 and isWord(g.src, tok, "at") and depthAt(t, k) == 0) {
+            at_k = k;
             break;
         };
-        if (view_end == 0) return g.fail(r.e.span.start, "RENDER", "Expected `{{@render name(args)}}` or `{{@render Module.view at path}}`.", .{});
-        const code = codeOf(g.src, t[0..view_end], true);
-        for (try g.uses(code)) |u| if (g.resolve(u.name) != null)
-            return g.fail(u.start, "RENDER", "A plain Roc view is built one time: it cannot read `{s}`. Use `at path` to give it a part of the model.", .{u.name});
-        return .{ .raw = .{ .code = code, .at = at } };
+        if (at_k) |k| {
+            const tok = t[k];
+            if (!rooted) return g.fail(tok.start, "RENDER", "`{{@render Mod.view at path}}` is a view with state on a part of the model: it goes at the top level of an app template, not in an `{{#each}}`, a component or the content of a component use. " ++ value_hint, .{});
+            if (r.key) |ky| return g.fail(ky.span.start, "RENDER", "`key=` is an option of a view value: `{{@render Mod.view at path}}` is a view with state. Remove `key=`, or `at path`.", .{});
+            const pp = try g.asPath(g.src, t[k + 1 ..]) orelse return g.fail(tok.start, "RENDER", "`at` takes a field path.", .{});
+            const at = try g.place(pp.root, pp.path) orelse return g.fail(tok.start, "RENDER", "`{s}` is not a model field.", .{pp.root});
+            if (at.root != .field) return g.fail(tok.start, "RENDER", "`at` takes a field path of the model.", .{});
+            const code = codeOf(g.src, t[0..k], true);
+            for (try g.uses(code)) |u| if (g.resolve(u.name) != null)
+                return g.fail(u.start, "RENDER", "A plain Roc view on `at path` is built one time: it cannot read `{s}`. " ++ value_hint, .{u.name});
+            return .{ .raw = .{ .code = code, .at = at } };
+        }
+        // R3 without `at`: at the root of an app, no `key=`, reads no template name.
+        if (rooted and r.key == null) {
+            const code = codeOf(g.src, t, true);
+            for (try g.uses(code)) |u| {
+                if (g.resolve(u.name) != null) break;
+            } else return .{ .raw = .{ .code = code, .at = null } };
+        }
+        // R4: the value form.
+        return .value;
+    }
+
+    /// R4 until the generator emits the value form (row RV3 of docs/RENDER_VALUE_DESIGN.md).
+    fn valueNotYet(g: *Gen, r: parse.Render) E {
+        return g.fail(r.e.span.start, "RENDER", "A view value (`{{@render e}}`, a `View({{}})` built from values) is not built yet by this boink. Here boink takes `{{@render snippet(args)}}`, a slot of a component, and `{{@render Mod.view}}` or `{{@render Mod.view at path}}` at the top level of an app, with no read of a template name.", .{});
     }
 
     /// Push the arguments of a snippet call; returns the scope length to restore.
@@ -4731,6 +4767,7 @@ pub const Gen = struct {
                     g.popSnippet(len0);
                 },
                 .raw => {},
+                .value => return g.valueNotYet(r),
                 // The fallback is the component's own content.
                 .slot => |sl| {
                     // The content reads the parent's state, which no set of the each names:
@@ -5366,6 +5403,9 @@ pub const Gen = struct {
             // The content is in the scope of this template, at the use.
             const slots = try g.slotsOf(tag);
             const use = try g.useReads(el);
+            // `renderKind` tells a render in the content apart, as the lowering does.
+            g.content_depth += 1;
+            defer g.content_depth -= 1;
             {
                 const cs = try g.enterContent(slots, scopem.default_slot, null, use);
                 try g.analyse(el.kids);
@@ -10326,8 +10366,8 @@ pub const Gen = struct {
                     try out.appendSlice(g.a, try g.lower(sn.snip.body, pre));
                     g.popSnippet(len0);
                 },
+                .value => return g.valueNotYet(r),
                 .raw => |rw| {
-                    if (g.content_depth > 0) return g.fail(r.e.span.start, "RENDER", "A plain Roc view in the content of a component use is not built yet: render it next to the use.", .{});
                     var b: Buf = .{};
                     if (rw.at) |p| {
                         try g.addImport("import core.Lift");
@@ -13613,6 +13653,12 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     for (snippets.items, 0..) |s, i| for (snippets.items[0..i]) |t| {
         if (std.mem.eql(u8, s.name.text(src), t.name.text(src))) return diag.report(s.name.start, "SNIPPET", "A second snippet `{s}` (the first is at {f}).", .{ s.name.text(src), diag.loc(t.name.start) });
     };
+    // 3.2: `{@render name(args)}` of a snippet must not also call a value of the script.
+    for (snippets.items) |sn| {
+        const name = sn.name.text(src);
+        if (inList(g.script_names, name) or inList(g.script_module_names, name) or inList(g.imported, name))
+            return diag.report(sn.name.start, "NAME CLASH", "`{s}` is a snippet and a value of the `<script>` (a definition or an import): `{{@render {s}(...)}}` could call either. Rename one.", .{ name, name });
+    }
     g.snippets = snippets.items;
     if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src, opts.comps, opts.route != null)) orelse &.{};
     if (opts.route) |r| try routeSlots(&g, r);
@@ -16905,4 +16951,71 @@ test "report notes (D9): the note is in the map, the marks are not in the module
     const m1 = (try srcmap.parse(a, plain.map)).?;
     const m2 = (try srcmap.parse(a, probe.map)).?;
     try std.testing.expectEqualSlices(srcmap.Run, m1.runs, m2.runs);
+}
+
+test "render forms (docs/RENDER_VALUE_DESIGN.md 3.2): R1 to R4, NAME CLASH, `key=` on R1 to R3, the D3 hint" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app = "<script lang=\"roc\">\nModel : { n : I64, xs : List(I64), sub : { k : I64 } }\n\nshow : I64 -> I64\nshow = |x| x\n</script>\n";
+    const comp = "<script lang=\"roc\" component>\nBinds : { xs : List(I64) }\nProps : { p : I64 }\n\nshow : I64 -> I64\nshow = |x| x\n</script>\n";
+    const Case = struct { head: []const u8, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const not_yet = "A view value (`{@render e}`";
+    const cases = [_]Case{
+        // R1 and R2 with `key=`.
+        .{ .head = app, .body = "{#snippet s(v)}<b>{v}</b>{/snippet}<main>{@render s(n) key={n}}</main>", .title = "RENDER", .text = "`key=` is an option of a view value: `s` is a snippet", .at = "n}}" },
+        .{ .head = comp, .body = "<ul>{@render children() key={p}}</ul>", .title = "RENDER", .text = "`key=` is an option of a view value: `children` is a slot", .at = "p}}" },
+        // R3 with `at`: `key=`; and in an item, a component, the content of a use (D3 hint).
+        .{ .head = app, .body = "<main>{@render Plain.view at sub key={n}}</main>", .title = "RENDER", .text = "`key=` is an option of a view value: `{@render Mod.view at path}` is a view with state", .at = "n}}" },
+        .{ .head = app, .body = "<main>{#each xs as x (x)}{@render Plain.view at sub}{/each}</main>", .title = "RENDER", .text = "`{@render Mod.view at path}` is a view with state on a part of the model: it goes at the top level of an app template, not in an `{#each}`, a component or the content of a component use. For a view built from values, write `{@render Mod.view(x)}`.", .at = "at sub" },
+        .{ .head = comp, .body = "<ul>{@render Plain.view at xs}</ul>", .title = "RENDER", .text = "`{@render Mod.view at path}` is a view with state", .at = "at xs" },
+        .{ .head = app, .body = "<main><Card>{@render Plain.view at sub}</Card></main>", .title = "RENDER", .text = "`{@render Mod.view at path}` is a view with state", .at = "at sub" },
+        // R4: not built yet (row RV3).
+        .{ .head = app, .body = "<main>{@render Plain.view(n)}</main>", .title = "RENDER", .text = not_yet, .at = "Plain.view(n)" },
+        .{ .head = app, .body = "<main>{@render Plain.view key={\"a\"}}</main>", .title = "RENDER", .text = not_yet, .at = "Plain.view key" },
+        .{ .head = app, .body = "<main>{#each xs as x (x)}{@render Plain.view}{/each}</main>", .title = "RENDER", .text = not_yet, .at = "Plain.view}" },
+        .{ .head = app, .body = "<main><Card>{@render Plain.view}</Card></main>", .title = "RENDER", .text = not_yet, .at = "Plain.view}" },
+        .{ .head = comp, .body = "<ul>{@render Plain.view}</ul>", .title = "RENDER", .text = not_yet, .at = "Plain.view}" },
+        // In a component, a call of a script definition or a prop is a value, not a slot (step 2).
+        .{ .head = comp, .body = "<ul>{@render show(p)}</ul>", .title = "RENDER", .text = not_yet, .at = "show(p)" },
+        .{ .head = comp, .body = "<ul>{@render p(1)}</ul>", .title = "RENDER", .text = not_yet, .at = "p(1)" },
+        .{ .head = comp, .body = "<ul>{#each xs as f (f)}{@render f(1)}{/each}</ul>", .title = "RENDER", .text = not_yet, .at = "f(1)" },
+        // NAME CLASH: a snippet or a `{#render}` slot with the name of a script value.
+        .{ .head = app, .body = "{#snippet show(v)}<b>{v}</b>{/snippet}<main>{@render show(n)}</main>", .title = "NAME CLASH", .text = "`show` is a snippet and a value of the `<script>`", .at = "show(v)" },
+        .{ .head = comp, .body = "<ul>{#render show(p)}{:else}x{/render}</ul>", .title = "NAME CLASH", .text = "`show` is a slot of this component (`{#render}`) and a value of the `<script>`", .at = "show(p)}{" },
+        .{ .head = comp, .body = "<ul>{#render p()}{:else}x{/render}</ul>", .title = "NAME CLASH", .text = "`p` is a slot of this component (`{#render}`) and a template name", .at = "p()}{" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ c.head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d)) catch |e| {
+            std.debug.print("case {s}: no error\n", .{c.body});
+            return e;
+        };
+        const m = d.items.items[0];
+        std.testing.expectEqualStrings(c.title, m.title) catch |e| {
+            std.debug.print("case {s}: {s}\n", .{ c.body, m.body });
+            return e;
+        };
+        std.testing.expect(std.mem.startsWith(u8, m.body, c.text)) catch |e| {
+            std.debug.print("case {s}: {s}\n", .{ c.body, m.body });
+            return e;
+        };
+        std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos) catch |e| {
+            std.debug.print("case {s}: {s}\n", .{ c.body, m.body });
+            return e;
+        };
+    }
+    // R1, R2 and R3 of today compile.
+    for ([_][2][]const u8{
+        .{ app, "{#snippet s(v)}<b>{v}</b>{/snippet}<main>{@render s(n)}{@render Plain.view}{@render Plain.view at sub}{@render show(1)}</main>" },
+        .{ comp, "<ul>{@render children()}{#each xs as x (x)}{@render row(x)}{/each}</ul>" },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ c[0], c[1] });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        _ = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            std.debug.print("ok case {s}: {s}\n", .{ c[1], d.out.items });
+            return e;
+        };
+    }
 }

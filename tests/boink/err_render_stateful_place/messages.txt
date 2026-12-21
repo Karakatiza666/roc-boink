@@ -1,0 +1,7 @@
+── ● RENDER ── Bad.boink:6:32
+
+6 | <section>{@render Counter.view at count}</section>
+                                   ^
+
+`{@render Mod.view at path}` is a view with state on a part of the model: it goes at the top level of an app template, not in an `{#each}`, a component or the content of a component use. For a view built from values, write `{@render Mod.view(x)}`.
+

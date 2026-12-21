@@ -898,7 +898,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                     try out.append(a, .{ .label = name, .kind = K.keyword, .detail = "close the open block" });
                 } else for ([_][]const u8{ "if", "each", "key", "await", "snippet", "match" }) |w| try out.append(a, .{ .label = w, .kind = K.keyword });
             },
-            '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "render", "{@render snippet(args)} or {@render Mod.view at path}" }, .{ "html", "{@html expr} (not yet in boink)" } }) |w|
+            '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "render", "{@render snippet(args)}, {@render Mod.view at path} or {@render e}: a view value, View({}), with the option key={k}" }, .{ "html", "{@html expr} (not yet in boink)" } }) |w|
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
             else => {},
         },

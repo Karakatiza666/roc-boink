@@ -1,0 +1,7 @@
+── ● RENDER ── Bad.boink:6:27
+
+6 | <main>{@render Plain.view id={doc.id}}</main>
+                              ^
+
+`id=` is not an option of `{@render}`. `{@render e}` takes a view, then at most the option `key={k}`: `{@render ReadmeView.view(doc) key={doc.id}}`.
+

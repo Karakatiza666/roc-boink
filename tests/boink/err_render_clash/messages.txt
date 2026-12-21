@@ -1,0 +1,7 @@
+── ● NAME CLASH ── Bad.boink:9:11
+
+9 | {#snippet row(s)}<li>{s}</li>{/snippet}
+              ^
+
+`row` is a snippet and a value of the `<script>` (a definition or an import): `{@render row(...)}` could call either. Rename one.
+

@@ -696,8 +696,38 @@ fn componentSlotsIn(a: Allocator, src: []const u8, comps: ?Components, depth: u8
     var snips: std.ArrayList([]const u8) = .empty;
     try snippetNames(a, src, file.nodes, &snips);
     var out: std.ArrayList(Slot) = .empty;
-    try slotsIn(a, src, file.nodes, snips.items, true, false, &out, .{ .comps = comps, .depth = depth });
+    try slotsIn(a, src, file.nodes, snips.items, true, false, &out, .{ .comps = comps, .depth = depth, .nodes = file.nodes, .values = try valueNames(a, src, file, route) });
     return out.items;
+}
+
+/// The names that a call `name(args)` in a component calls that are not slots, except the
+/// template names of a place (docs/RENDER_VALUE_DESIGN.md 3.2 step 2, `Gen.callsValue`):
+/// the `<script>` definitions, the imported values, the props, binds and fields, `model`.
+fn valueNames(a: Allocator, src: []const u8, file: parse.File, route: bool) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(a, "model");
+    if (route) try out.appendSlice(a, &.{ "params", "route", "nav" });
+    for (file.scripts) |s| {
+        const info = try parse.scanScript(a, src, s.body);
+        for (info.names) |n| try out.append(a, n.text(src));
+        var exposed: std.ArrayList(gen.Exposed) = .empty;
+        for (info.imports) |line| {
+            try gen.exposedNames(a, line, &exposed);
+            if (gen.embedName(line)) |n| try out.append(a, n);
+        }
+        for (exposed.items) |x| try out.append(a, x.name);
+        if (s.module) continue;
+        for (info.aliases) |al| if (std.mem.eql(u8, al.name, "Props") or std.mem.eql(u8, al.name, "Binds") or std.mem.eql(u8, al.name, "Model")) {
+            for (try parse.recordFields(a, al.body) orelse &.{}) |f| try out.append(a, f.name);
+        };
+    }
+    return out.items;
+}
+
+/// Step 2 of 3.2: a call of `name` at `at` is a value, not a slot.
+fn callsValue(a: Allocator, src: []const u8, cx: SlotCx, name: []const u8, at: u32) Allocator.Error!bool {
+    for (cx.values) |v| if (std.mem.eql(u8, v, name)) return true;
+    return find(try scopeAt(a, src, cx.nodes, at), name) != null;
 }
 
 /// The names of the snippets of a template: not those at a component use (slot content).
@@ -803,7 +833,8 @@ pub fn rootsOf(src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(*
     };
 }
 
-const SlotCx = struct { comps: ?Components = null, depth: u8 = 0 };
+/// `nodes`: the whole template, for `scopeAt`. `values`: `valueNames` of the template.
+const SlotCx = struct { comps: ?Components = null, depth: u8 = 0, nodes: []const parse.Node = &.{}, values: []const []const u8 = &.{} };
 
 /// The slots of this template that are roots of `content`, the content of the slot `to` of
 /// the component whose slots are `theirs`: when `to` takes one root, they take one root.
@@ -825,7 +856,7 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
             const c = callOf(src, x.e) orelse continue;
             for (snips) |sn| {
                 if (std.mem.eql(u8, sn, c.name)) break;
-            } else {
+            } else if (!try callsValue(a, src, cx, c.name, x.e.span.start)) {
                 // Not a child of an element: the root of a block (the generator lowers each
                 // node of a block body alone, so an `{#if}` without `{:else}` shows each root by itself).
                 const root = body;

@@ -1,0 +1,6 @@
+<script lang="roc" component>
+Binds : { count : I64 }
+</script>
+
+<!-- A view with state on a lens goes at the top level of an app, not in a component. -->
+<section>{@render Counter.view at count}</section>

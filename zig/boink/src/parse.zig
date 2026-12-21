@@ -73,7 +73,8 @@ pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32
 /// use); the slot is required: a use must give it content. `{#render name(args)}{:else}...{/render}`:
 /// an optional slot with a fallback, rendered when the use gives no content for it (`fallback` is
 /// the body after `{:else}`; null for `{@render}`).
-pub const Render = struct { e: Expr, open: u32, fallback: ?[]Node = null };
+/// `key`: the option `key={k}` of the value form (`{@render e key={k}}`), null when not given.
+pub const Render = struct { e: Expr, open: u32, fallback: ?[]Node = null, key: ?Expr = null };
 pub const Const = struct { name: Span, e: Expr, open: u32 };
 /// `{#await t}...{:then v}...{:catch e}...{/await}`, or `{#await t then v}...{/await}`
 /// (docs/BOINK_TASK_WRITES.md 4.1, step AW3). `pending` is the body before `{:then}` or
@@ -875,13 +876,46 @@ pub const Parser = struct {
         return .{ .e = e, .cases = try cases.toOwnedSlice(ps.gpa), .open = @intCast(open) };
     }
 
+    /// `{@render e}` or `{@render e key={k}}` (docs/RENDER_VALUE_DESIGN.md 3.1): the options are
+    /// the tokens from the first `name =` at depth 0 after the first token of `e`.
+    fn renderTag(ps: *Parser, open: usize) !Render {
+        const usage = "`{{@render e}}` takes a view, then at most the option `key={{k}}`: `{{@render ReadmeView.view(doc) key={{doc.id}}}}`.";
+        var q = ps.p;
+        while (q < ps.src.len and std.ascii.isWhitespace(ps.src[q])) q += 1;
+        if (q >= ps.src.len or ps.src[q] == '}') return ps.fail(open, "RENDER", "`{{@render}}` has no expression. " ++ usage, .{});
+        const whole = try ps.hole(ps.p);
+        const t = whole.toks;
+        var first: ?usize = null;
+        for (t, 0..) |tk, k| if (tk.kind == .lower and k + 1 < t.len and t[k + 1].kind == .eq and depthAt(t, k) == 0) {
+            first = k;
+            break;
+        };
+        const k0 = first orelse return .{ .e = whole, .open = @intCast(open) };
+        if (k0 == 0) return ps.fail(t[0].start, "RENDER", "`{{@render}}` has no expression before its option. " ++ usage, .{});
+        var key: ?Expr = null;
+        var k = k0;
+        while (k < t.len) {
+            const name = ps.src[t[k].start..t[k].end];
+            if (t[k].kind != .lower or k + 1 >= t.len or t[k + 1].kind != .eq)
+                return ps.fail(t[k].start, "RENDER", "`{s}` after the option of `{{@render}}`: only options go there. " ++ usage, .{name});
+            if (!std.mem.eql(u8, name, "key"))
+                return ps.fail(t[k].start, "RENDER", "`{s}=` is not an option of `{{@render}}`. " ++ usage, .{name});
+            if (key != null) return ps.fail(t[k].start, "RENDER", "`key=` two times: `{{@render}}` takes it once. " ++ usage, .{});
+            if (k + 2 >= t.len or t[k + 2].kind != .lbrace)
+                return ps.fail(t[k].start, "RENDER", "`key=` takes its value in braces: `key={{doc.id}}`.", .{});
+            const close = lex.matching(t, k + 2) orelse return ps.fail(t[k + 2].start, "RENDER", "`key={{` has no closing `}}`.", .{});
+            if (close == k + 3) return ps.fail(t[k].start, "RENDER", "`key={{}}` is empty: give the key, `key={{doc.id}}`.", .{});
+            key = .{ .span = trimSpan(ps.src, t[k + 2].end, t[close].start), .toks = t[k + 3 .. close] };
+            k = close + 1;
+        }
+        const e: Expr = .{ .span = trimSpan(ps.src, whole.span.start, t[k0 - 1].end), .toks = t[0..k0] };
+        return .{ .e = e, .open = @intCast(open), .key = key };
+    }
+
     fn atTag(ps: *Parser) !Node {
         const open = ps.p;
         const w = ps.word();
-        if (std.mem.eql(u8, w, "render")) {
-            const e = try ps.hole(ps.p);
-            return .{ .render = .{ .e = e, .open = @intCast(open) } };
-        }
+        if (std.mem.eql(u8, w, "render")) return .{ .render = try ps.renderTag(open) };
         if (!std.mem.eql(u8, w, "const")) return ps.fail(open, "UNKNOWN TAG", "`{{@{s}}}`: the tags are `{{@const x = e}}` and `{{@render ...}}`.", .{w});
         while (ps.p < ps.src.len and ps.src[ps.p] == ' ') ps.p += 1;
         const ns = ps.p;
@@ -1280,5 +1314,29 @@ test "render: `{@render name()}` has no fallback; `{#render name(a)}{:else}...{/
         var d2: Diag = .{ .gpa = arena.allocator(), .file = "", .src = bad };
         var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
         try std.testing.expectError(error.Reported, ps2.parseFile());
+    }
+}
+
+test "render: `{@render e key={k}}` splits the option from `e`; a bad option is RENDER (docs/RENDER_VALUE_DESIGN.md 3.1)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "<div>{@render View.view(doc) key={doc.id}}{@render a == b}{@render f({ x: 1 })}{@render Plain.view at p}</div>";
+    var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
+    var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
+    const file = try ps.parseFile();
+    const kids = file.nodes[0].element.kids;
+    try std.testing.expectEqualStrings("View.view(doc)", kids[0].render.e.span.text(src));
+    try std.testing.expectEqual(@as(usize, 6), kids[0].render.e.toks.len);
+    try std.testing.expectEqualStrings("doc.id", kids[0].render.key.?.span.text(src));
+    try std.testing.expectEqual(@as(usize, 3), kids[0].render.key.?.toks.len);
+    try std.testing.expectEqualStrings("a == b", kids[1].render.e.span.text(src));
+    try std.testing.expect(kids[1].render.key == null);
+    try std.testing.expectEqualStrings("f({ x: 1 })", kids[2].render.e.span.text(src));
+    try std.testing.expectEqualStrings("Plain.view at p", kids[3].render.e.span.text(src));
+    for ([_][]const u8{ "{@render}", "{@render  }", "{@render key={k}}", "{@render v key=k}", "{@render v key={}}", "{@render v key={ }}", "{@render v key={a} key={b}}", "{@render v id={a}}", "{@render v key={a} x}", "{@render v key={a} at p}" }) |bad| {
+        var d2: Diag = .{ .gpa = arena.allocator(), .file = "", .src = bad };
+        var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
+        try std.testing.expectError(error.Reported, ps2.parseFile());
+        try std.testing.expect(std.mem.indexOf(u8, d2.out.items, "RENDER") != null);
     }
 }

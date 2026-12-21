@@ -1,0 +1,10 @@
+<script lang="roc">
+Model : { items : List(Str) }
+
+row : Str -> Str
+row = |s| s
+</script>
+
+<!-- `{@render row(it)}` could call the snippet or the script function. -->
+{#snippet row(s)}<li>{s}</li>{/snippet}
+<ul>{#each items as it}{@render row(it)}{/each}</ul>
