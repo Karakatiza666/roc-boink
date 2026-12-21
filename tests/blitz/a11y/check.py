@@ -6,7 +6,7 @@ docs/gpu/blitz-design.md 9.2). Reuses the helpers of tests/dvui/a11y/atspi.py.
 
 BIN_DIR holds the apps, built against the Blitz platform: counter
 (examples/blitz/counter.roc), todos (examples/blitz/todos.roc), widgets
-(examples/widgets/blitz.roc), titles, files, keys and dialog (titles.roc, files.roc, keys.roc, dialog.roc, here) and windows
+(examples/widgets_l3/blitz.roc), titles, files, keys and dialog (titles.roc, files.roc, keys.roc, dialog.roc, here) and windows
 (examples/blitz/windows.roc). Each app runs in a real window on this display
 (self-closing: `--boink-exit-after`, and killed at the end of its check), and the script reads its accessible tree from the AT-SPI bus:
 roles, names, states, values and text, then acts through AT-SPI (Action `click`,

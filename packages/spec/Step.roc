@@ -3067,8 +3067,8 @@ steps_of = |source| Step.parse(source).map_ok(|spec| spec.steps.map(|p| p.step))
 
 ## Setup, keyword steps and defaults.
 expect {
-	source = "(test \"s\" (setup (app \"examples/counter/main.roc\") (args \"--x\") (seed 7) (initial-location \"/a\") (file \"a.txt\" \"text/plain\" \"hi\")) (steps (expect-law)))"
-	Step.parse(source).map_ok(|spec| spec.setup) == Ok([App({ path: "examples/counter/main.roc", view: Html }), Args("--x"), Seed(7), InitialLocation("/a"), File({ name: "a.txt", mime: "text/plain", text: "hi" })])
+	source = "(test \"s\" (setup (app \"examples/counter_l3/main.roc\") (args \"--x\") (seed 7) (initial-location \"/a\") (file \"a.txt\" \"text/plain\" \"hi\")) (steps (expect-law)))"
+	Step.parse(source).map_ok(|spec| spec.setup) == Ok([App({ path: "examples/counter_l3/main.roc", view: Html }), Args("--x"), Seed(7), InitialLocation("/a"), File({ name: "a.txt", mime: "text/plain", text: "hi" })])
 }
 expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :body \"{}\" :headers ((\"a\" \"b\")))))") == [StubHttp({ label: "u", url: "/api", status: 200, body: "{}", headers: [{ name: "a", value: "b" }], after: 0, chunks: [], every: 0 })]
 expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/s\" :status 200 :after 250 :chunks (\"a\" \"b\") :every 40)))") == [StubHttp({ label: "u", url: "/s", status: 200, body: "ab", headers: [], after: 250, chunks: ["a", "b"], every: 40 })]

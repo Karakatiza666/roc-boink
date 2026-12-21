@@ -6,9 +6,9 @@
 #
 # | Build                                   | Platform          | Checked by keep_test.mjs        |
 # |-----------------------------------------|-------------------|---------------------------------|
-# | a copy of examples/todomvc with `keep`  | check             | save, load, a refused load      |
-# | a copy of examples/todomvc_tpl, `keep`  | check             | the same, from the template     |
-# | examples/todomvc                        | check             | "no keep" both ways             |
+# | a copy of examples/todomvc_l3, `keep`   | check             | save, load, a refused load      |
+# | a copy of examples/todomvc, `keep`      | check             | the same, from the template     |
+# | examples/todomvc_l3                     | check             | "no keep" both ways             |
 # | both copies                             | release           | no keep exports; it starts      |
 # | both copies without `keep`              | release           | (the same wasm as above)        |
 #
@@ -22,7 +22,7 @@
 set -u
 roc=$1 opt=$2 out=${3:-build/keep}
 export BOINK=${BOINK:-zig-out/bin/boink}
-mkdir -p "$out/todomvc" "$out/todomvc_tpl" "$out/todomvc-plain" "$out/todomvc_tpl-plain"
+mkdir -p "$out/todomvc_l3" "$out/todomvc" "$out/todomvc_l3-plain" "$out/todomvc-plain"
 keep_lines='
 keep : Ctx.Keep(Model)
 keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }'
@@ -37,23 +37,23 @@ copy() { # name fields
 	grep -qx "main = App.{ $fields, keep }" "$out/$name/app.roc" || { echo "keep: FAIL the $name copy has no keep (examples/$name/app.roc changed)"; exit 1; }
 }
 [ "$(dirname "$(dirname "$out")")" = . ] || { echo "keep: the out dir must be two levels below the repo root"; exit 1; }
-copy todomvc 'init!, view'
-copy todomvc_tpl 'init!, view, ops'
-cp examples/todomvc_tpl/*.boink "$out/todomvc_tpl/"
-cp examples/todomvc_tpl/*.boink "$out/todomvc_tpl-plain/"
+copy todomvc_l3 'init!, view'
+copy todomvc 'init!, view, ops'
+cp examples/todomvc/*.boink "$out/todomvc/"
+cp examples/todomvc/*.boink "$out/todomvc-plain/"
 fails=0
 build() { # src out flavor
 	scripts/roc-build-app.sh "$roc" "$opt" "$1" "$2" "${3:-}" || { echo "keep: FAIL build $1 ${3:-check}"; fails=$((fails + 1)); }
 }
+build "$out/todomvc_l3/app.roc" "$out/todomvc_l3-keep.wasm"
 build "$out/todomvc/app.roc" "$out/todomvc-keep.wasm"
-build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep.wasm"
-build examples/todomvc/app.roc "$out/todomvc.wasm"
+build examples/todomvc_l3/app.roc "$out/todomvc_l3.wasm"
+build "$out/todomvc_l3/app.roc" "$out/todomvc_l3-keep-release.wasm" release
 build "$out/todomvc/app.roc" "$out/todomvc-keep-release.wasm" release
-build "$out/todomvc_tpl/app.roc" "$out/todomvc_tpl-keep-release.wasm" release
+build "$out/todomvc_l3-plain/app.roc" "$out/todomvc_l3-release.wasm" release
 build "$out/todomvc-plain/app.roc" "$out/todomvc-release.wasm" release
-build "$out/todomvc_tpl-plain/app.roc" "$out/todomvc_tpl-release.wasm" release
 [ $fails -eq 0 ] || exit 1
-for n in todomvc todomvc_tpl; do
+for n in todomvc_l3 todomvc; do
 	# The rule is that `keep` adds 0 B to a release build, not that the compiler orders its
 	# generated helpers the same way (it does not: with `keep` in an app, a few helpers
 	# come in another order, nightly-2026-12-16-0107675). So: the same size, and the same

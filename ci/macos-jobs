@@ -1,20 +1,20 @@
 # Jobs the macOS workflow runs on a push to macos-ci. One name per line; # starts a comment.
 # Edit this file in the same push to choose the jobs. Known names:
 #   engine     zig build macos-engine and macos-engine-test (native aarch64-macos)
-#   check      boink check of each examples/macos/*_tpl/app.roc
+#   check      boink check of each examples/macos/*/app.roc (not the *_l3 ones)
 #   typecheck  swiftc -typecheck of the Swift host and its test build (scripts/macos.sh typecheck)
 #   probe      T4f fiber probe: 100 fiber tasks under a running NSApplication (step M5)
-#   stubprobe  MSP1: counter_tpl and swap_tpl linked with only generated .tbd stubs and roc's libSystem,
+#   stubprobe  MSP1: counter and swap linked with only generated .tbd stubs and roc's libSystem,
 #              their specs run (scripts/macos-stub-probe.sh ci); the stubs and logs in log-stubprobe
 #   boinktool  TL1: the Talon app of boink built by roc for arm64mac with no SDK, codesign -v, boink --version,
-#              boink check of todomvc_tpl against the archived boink; x64mac links (runs under Rosetta if
+#              boink check of todomvc against the archived boink; x64mac links (runs under Rosetta if
 #              present); then tln-arm64mac (sha256 checked) installs boink through the fake GitHub API
 #              (scripts/boink-tool-mac.sh ci); the summary and logs in log-boinktool
-#   devmode    D3: boink dev on a copy of counter_tpl with the release host in a window (scripts/dev-macos.sh mac):
+#   devmode    D3: boink dev on a copy of counter with the release host in a window (scripts/dev-macos.sh mac):
 #              a markup swap, a handler edit with the model kept, a swap against build 2; the log in log-devmode
-#   host       libhost.a (scripts/macos.sh host), counter_tpl linked, its symbol check
+#   host       libhost.a (scripts/macos.sh host), counter linked, its symbol check
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
-#              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
+#              built and run on tests/macos/<NAME>.steps (scripts/macos.sh app NAME);
 #              one line per app
 #   bundle APP  the specs job, after the specs (step M8): the test host, APP built and put in NAME.app
 #              (scripts/macos.sh bundle APP), file-checked, its specs run on the bundle's program
@@ -25,7 +25,7 @@
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
 #              (an APP with no examples/macos folder: tests/spec/APP.roc and tests/spec/specs/NAME.scm,
 #              the hidden-item specs that the web, Blitz and native runners share)
-#   edit APP   (apps job) the Edit menu on the test host: tests/macos/edit-<APP less _tpl>.steps,
+#   edit APP   (apps job) the Edit menu on the test host: tests/macos/edit-<APP>.steps,
 #              keys through the main menu, its transcript against edit-<NAME>.out (scripts/macos.sh edit)
 #   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
 #   ax APP     (apps job) the accessibility tree after the start, against tests/macos/ax/APP.ax, or
@@ -35,43 +35,43 @@
 #   shot APP   (apps job, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases job, below)
 #   window APP (apps job) resize and close, gated; the key view loop and full screen, reported
 #   tab APP    (apps job) the Tab order from launch, after a change of the page, plain and with full keyboard
-#              access: tests/macos/tab-<APP less _tpl>.steps against .out (scripts/macos.sh tab); todos_tpl, gallery_tpl
+#              access: tests/macos/tab-<APP>.steps against .out (scripts/macos.sh tab); todos, gallery
 #   tab-mutant APP  (apps job) the host without its key view loop: the Tab order must fail
 #   pin-mutant APP  (apps job) the host whose list hears focus changes on the main queue:
-#              specs/pin.scm must fail at expect-focused (scripts/macos.sh pin-mutant); focus_tpl
+#              specs/pin.scm must fail at expect-focused (scripts/macos.sh pin-mutant); focus
 #   fade-in-mutant APP  (apps job) the host whose row inserts never animate: specs/fade-rows.scm must fail at
-#              its first expect-appkit insertAnimated (scripts/macos.sh fade-in-mutant); fade_rows_tpl
+#              its first expect-appkit insertAnimated (scripts/macos.sh fade-in-mutant); fade_rows
 #   reduce-motion-mutant APP  (apps job) the host whose row slides stay slides under Reduce Motion:
 #              specs/row-effects.scm must fail at expect-appkit insertFade 4 4 (scripts/macos.sh
-#              reduce-motion-mutant); row_effects_tpl
+#              reduce-motion-mutant); row_effects
 #   swap-reduce-mutant APP  (apps job) the host whose swaps stay pushes, move-ins and reveals under Reduce
 #              Motion: specs/swap.scm must fail at expect-appkit transitionFade 5 5 (scripts/macos.sh
-#              swap-reduce-mutant); swap_tpl
+#              swap-reduce-mutant); swap
 #   swap-edge-mutant APP  (apps job) the host that passes top and bottom unswapped in a y-up layer:
 #              specs/swap.scm must fail at expect-appkit transitionFromBottom 2 2 (scripts/macos.sh
-#              swap-edge-mutant); swap_tpl
+#              swap-edge-mutant); swap
 #   disclose-layout-mutant APP  (apps job) the host whose disclosure does not lay the stack out in its
 #              animation group: specs/disclose.scm must fail at expect-appkit discloseNeighbours 2 2
-#              (scripts/macos.sh disclose-layout-mutant); disclose_tpl
+#              (scripts/macos.sh disclose-layout-mutant); disclose
 #   spring-mutant APP  (apps job) the host whose CASpringAnimation keeps the default damping:
 #              specs/spring.scm must fail at its first expect-anim inside the settling
-#              (scripts/macos.sh spring-mutant); spring_tpl
-#   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
-#              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
-#   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
+#              (scripts/macos.sh spring-mutant); spring
+#   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP>.steps
+#              (scripts/macos.sh keys APP); todos, gallery
+#   timings    the benchmark's times (tests/macos/bench.md): bench_rows and bench_grid
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
 #   release APP  the releases job (QA item 4): the RELEASE host (no test hooks), APP built, bundled (an icon
 #              stand-in when it has none) and opened with BOINK_TIMING=1, which quits after turn 1. The job also
 #              runs the Stopwatch's UserDefaults across two launches, App Transport
-#              Security of http_fetch_tpl, a quarantine flag on About.app (spctl, open). So list stopwatch_tpl,
-#              http_fetch_tpl and about_tpl for those. Results are in the job summary; the build, the launch
+#              Security of http_fetch, a quarantine flag on About.app (spctl, open). So list stopwatch,
+#              http_fetch and about for those. Results are in the job summary; the build, the launch
 #              smoke, the UserDefaults check and the quarantine check gate (an app not listed is missing), the rest warns.
-#              sync_tpl also runs the checks of ST9 (another process's write of UserDefaults) and ST10 (flock files);
+#              sync also runs the checks of ST9 (another process's write of UserDefaults) and ST10 (flock files);
 #              any list with a release line runs the deep link check (RT13, Nav.app with a URL scheme, built by the check); both warn
 #   shot APP   the same job: APP bundled, opened, its window captured, quit (a PNG in the artifact, 7 days)
 #   outside    the outside-user job (QA item 6): the release host built with Xcode, then only what a user would
-#              get copied outside the checkout, counter_tpl and stopwatch_tpl built there with the Command Line
+#              get copied outside the checkout, counter and stopwatch built there with the Command Line
 #              Tools selected, with the stubs and sysroot copied from the CLT SDK (a) and with no Apple tools (b, measured
 #              only). The stage is a stand-in from the checkout, not the platform bundle (release-bundle builds from that)
 #   safari     the hydrate and await examples in real Safari through SafariDriver (QA item 7, row BR1): the web host
@@ -82,12 +82,12 @@
 #              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
 #   release-bundle  (also selects the Linux job boink-macos-archive: the aarch64-macos boink archive as the release
 #              makes it, tested here by scripts/release-macos.sh boink-archive: sha256, codesign -v, its unsigned
-#              mutant, boink check and build of counter_tpl from the bundle URLs)
+#              mutant, boink check and build of counter from the bundle URLs)
 #              the macOS platform bundle (scripts/release-macos.sh, VERSION in the job's env): the
 #              test host and the control of the test code check, the release host and host-check, then
 #              `bundle` (core and appkit, the .tbd stubs generated from libhost.a into the stage, the
 #              overlay and layout checks, roc bundle of roc-boink-macos, manifest-macos.json) and
-#              `check` (counter_tpl and todos_tpl built from the bundle URLs with no SDK: env -i, DEVELOPER_DIR=
+#              `check` (counter and todos built from the bundle URLs with no SDK: env -i, DEVELOPER_DIR=
 #              /nonexistent, PATH=/usr/bin:/bin; otool -L, 0 SDK paths, a launch); no bundle upload. It needs only
 #              the selection, so it starts at once; Xcode 16.4 (the stubs' SDK and the Swift runtime of macOS 15)
 #   release-bundle-upload  with release-bundle: upload the bundles, manifest-macos.json and stubs.txt too
@@ -105,99 +105,99 @@ check
 typecheck
 host
 devmode
-app counter_tpl
-app todos_tpl
-app tasks_tpl
-app about_tpl
-app search_tpl
-spec contacts_tpl search-select
-spec contacts_tpl scroll
-spec bulk_tpl bulk
-spec counter_tpl counter
-spec counter_tpl increment
-spec counter_tpl reset
-spec ticker_tpl ticker
-spec fade_tpl fade
-spec fade_tpl transform
-spec about_tpl switch
-spec search_tpl search
-bundle about_tpl
-spec gallery_tpl controls
-spec gallery_tpl ranges
-spec gallery_tpl styles-text
-spec gallery_tpl hover
-spec pointer_tpl pointer
-spec gallery_tpl shortcuts
-spec http_fetch_tpl answer
-spec http_fetch_tpl timeout-cancel
-spec http_fetch_tpl closed-port
-spec http_fetch_tpl superseded
-live http_fetch_tpl
-spec bench_rows_tpl rows
-spec bench_grid_tpl grid
-spec visualizer_tpl scope
-spec visualizer_tpl echo
-spec visualizer_tpl bands
-spec visualizer_tpl shaders
-spec appearance_tpl appearance
-spec workers_tpl cancel
-spec workers_tpl policies
-spec workers_tpl crash
-spec workers_tpl draw
-spec workers_tpl quit
-spec worker_limits_tpl spin
-spec stopwatch_tpl initial
-spec stopwatch_tpl start-stop-reset
-spec stopwatch_tpl reload
-spec host_calls_tpl host_calls
-spec file_inspector_tpl inspect
-spec effects_tpl effects
-spec names_tpl names
-spec form_tpl invalid
-spec form_tpl server
-spec focus_tpl pin
-spec focus_tpl text-entry
-spec fade_rows_tpl fade-rows
-spec row_effects_tpl row-effects
-spec swap_tpl swap
-spec disclose_tpl disclose
-spec spring_tpl spring
+app counter
+app todos
+app tasks
+app about
+app search
+spec contacts search-select
+spec contacts scroll
+spec bulk bulk
+spec counter counter
+spec counter increment
+spec counter reset
+spec ticker ticker
+spec fade fade
+spec fade transform
+spec about switch
+spec search search
+bundle about
+spec gallery controls
+spec gallery ranges
+spec gallery styles-text
+spec gallery hover
+spec pointer pointer
+spec gallery shortcuts
+spec http_fetch answer
+spec http_fetch timeout-cancel
+spec http_fetch closed-port
+spec http_fetch superseded
+live http_fetch
+spec bench_rows rows
+spec bench_grid grid
+spec visualizer scope
+spec visualizer echo
+spec visualizer bands
+spec visualizer shaders
+spec appearance appearance
+spec workers cancel
+spec workers policies
+spec workers crash
+spec workers draw
+spec workers quit
+spec worker_limits spin
+spec stopwatch initial
+spec stopwatch start-stop-reset
+spec stopwatch reload
+spec host_calls host_calls
+spec file_inspector inspect
+spec effects effects
+spec names names
+spec form invalid
+spec form server
+spec focus pin
+spec focus text-entry
+spec fade_rows fade-rows
+spec row_effects row-effects
+spec swap swap
+spec disclose disclose
+spec spring spring
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
 spec target_macos_match match
 spec target_macos_slots slots
-spec sync_tpl persist
-spec sync_tpl blocks
-spec sync_tpl exclusive
-spec sync_tpl exclusive-waiter
-spec sync_tpl query
-spec sync_tpl query-debounce
-spec nav_tpl history
+spec sync persist
+spec sync blocks
+spec sync exclusive
+spec sync exclusive-waiter
+spec sync query
+spec sync query-debounce
+spec nav history
 timings
-edit todos_tpl
-edit-mutant todos_tpl
+edit todos
+edit-mutant todos
 ax all
-ax-mutant names_tpl
-window todos_tpl
-tab todos_tpl
-tab gallery_tpl
-tab-mutant todos_tpl
-pin-mutant focus_tpl
-fade-in-mutant fade_rows_tpl
-reduce-motion-mutant row_effects_tpl
-swap-reduce-mutant swap_tpl
-swap-edge-mutant swap_tpl
-disclose-layout-mutant disclose_tpl
-spring-mutant spring_tpl
-shot counter_tpl
-shot todos_tpl
-shot gallery_tpl
-shot stopwatch_tpl
-release counter_tpl
-release stopwatch_tpl
-release http_fetch_tpl
-release about_tpl
-release sync_tpl
+ax-mutant names
+window todos
+tab todos
+tab gallery
+tab-mutant todos
+pin-mutant focus
+fade-in-mutant fade_rows
+reduce-motion-mutant row_effects
+swap-reduce-mutant swap
+swap-edge-mutant swap
+disclose-layout-mutant disclose
+spring-mutant spring
+shot counter
+shot todos
+shot gallery
+shot stopwatch
+release counter
+release stopwatch
+release http_fetch
+release about
+release sync
 outside
 safari
 release-bundle

@@ -1,10 +1,10 @@
 # The stripped libboink_app.so per ABI and the debug APK (bytes) that zig build android-apk may not
-# exceed (PLAN.md A8, risk 7). counter_tpl, Roc nightly-2026-11-30-67e986d, Zig 0.17.0, NDK 27.2.12479018,
+# exceed (PLAN.md A8, risk 7). counter, Roc nightly-2026-11-30-67e986d, Zig 0.17.0, NDK 27.2.12479018,
 # measured 2026-12-15 (A8); the limits are those sizes, no headroom. A change that grows one must say why here.
 # The debug APK is mostly the Compose dex (no R8 in a debug build); the release APK has R8 shrinking and no Probe
 # (release-apk: debug-signed for the checks; dex 1872480 B of 18.4 MB in the debug APK, resources.arsc 89688 B of 468372 B).
 # A9: apk +32 B (Probe.kt, the safe drawing insets of Views.kt, adjustResize).
-# WN8 re-measure (counter_tpl, Roc nightly-2026-12-16-0107675, Zig 0.17.0, NDK 27.2.12479018, Pixel 8 Pro host check): the Roc nightly bump alone
+# WN8 re-measure (counter, Roc nightly-2026-12-16-0107675, Zig 0.17.0, NDK 27.2.12479018, Pixel 8 Pro host check): the Roc nightly bump alone
 #   gave so-arm64-v8a 999136, so-x86_64 1130232, apk 28771828, release-apk 4194413 at 02dd9d45; the lazy list (4 JNI natives, LazyRows) adds
 #   so +5216 / +4976 B, apk +70512 B, release-apk +37744 B. The limits are the measured sizes.
 # BL1: 64-bit block handles: so-arm64-v8a +288 B, so-x86_64 +168 B, apk +168 B, release-apk +168 B
@@ -18,9 +18,9 @@
 # E5 (Roc nightly-2026-12-18-7727458, measured 2026-12-19): so-arm64-v8a -4416 B, so-x86_64 -4528 B, apk -4528 B, release-apk -4528 B. The AN5 limits hold.
 # AN8: moves and exits out of the flow in the Compose player: so +0 B, apk 29274385 (+32768 B), release-apk +0 B. Inside the limits of AN5.
 # NV3 with AN8 (routes, leave guards, moves), measured: so 1149232 / 1284592 B, apk 29320065 B, release-apk 4578169 B. New limit of release-apk: + 1 %, rounded up to 64 B.
-# PIN16 (Roc nightly-2026-12-16-0107675, measured 2026-12-20, counter_tpl): the pin is back on 12-16, so the E5 gain is gone. so-arm64-v8a 1153632 (+1056 B over the old limit), so-x86_64 1289136 (+112 B), apk 29340993, release-apk 4599097. The so limits are the measured sizes; the apk limits hold.
+# PIN16 (Roc nightly-2026-12-16-0107675, measured 2026-12-20, counter): the pin is back on 12-16, so the E5 gain is gone. so-arm64-v8a 1153632 (+1056 B over the old limit), so-x86_64 1289136 (+112 B), apk 29340993, release-apk 4599097. The so limits are the measured sizes; the apk limits hold.
 # LG3: the default launch screen and icon (splash_icon.png and five launcher foreground PNGs, about 80 KB of resources): release-apk measured 4684697 (the so files were already 1156224 / 1291760 B, not from this change); new limit measured + 1 %, rounded up to 64 B. The debug apk (29426806 B) stays inside its limit.
-# 0.0.7 size pass: so-arm64-v8a 1153632 to 1156304 (+2672 B), so-x86_64 1289136 to 1293248 (+4112 B), counter_tpl, measured on 0.0.6 (54258d4c), 5378eeea^ (unchanged), 5378eeea (RV6 cap of 512: +656 / +480 B), ead1c02e (RV13 D15 name check: 1156224 / 1291760 B) and 3fa60c53 (FX3 script drop and depth cap in core View.stateless: +80 / +1488 B). New limits: measured + 1 %, rounded up to 64 B.
+# 0.0.7 size pass: so-arm64-v8a 1153632 to 1156304 (+2672 B), so-x86_64 1289136 to 1293248 (+4112 B), counter, measured on 0.0.6 (54258d4c), 5378eeea^ (unchanged), 5378eeea (RV6 cap of 512: +656 / +480 B), ead1c02e (RV13 D15 name check: 1156224 / 1291760 B) and 3fa60c53 (FX3 script drop and depth cap in core View.stateless: +80 / +1488 B). New limits: measured + 1 %, rounded up to 64 B.
 so-arm64-v8a 1167872
 so-x86_64 1306240
 apk 29489024

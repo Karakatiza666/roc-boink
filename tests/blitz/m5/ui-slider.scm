@@ -2,13 +2,13 @@
 ; (docs/BOINK_SPECS.md 6.9, SP4c).
 (test "Blitz m5/ui-slider"
   (setup
-    (app "examples/widgets/blitz.roc")
+    (app "examples/widgets_l3/blitz.roc")
     (hosts blitz))
   (steps
     (size 640 720)
     ; Milestone M5, packages/ui: `Ui.slider` (Blitz paints no <input type=range>), a
     ; `role=slider` of 0 to 100 by 5, and the colour picker's two sliders and hex field
-    ; (examples/widgets). Pointer down, drag (the slider captures the pointer: `onpointerdown|capture`, EV3), keys.
+    ; (examples/widgets_l3). Pointer down, drag (the slider captures the pointer: `onpointerdown|capture`, EV3), keys.
     (expect-attr (css "#volume") "role" "slider")
     (expect-attr (css "#volume") "aria-valuenow" "40")
     (only blitz (host pointer "#volume" "0.75" "0.5"))

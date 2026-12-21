@@ -16,42 +16,42 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `platforms/web/www/serve.mjs` | `www/serve.mjs` (the route table, the headers, the test answers) |
 | `platforms/web/www/dev.mjs` | The shape of the server, from `www/serve.mjs` through our `serve.mjs` |
 | `platforms/web/www/index.html` | `www/index.html`: the page, the `mount` script and the style line |
-| `examples/hydrate/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
-| `examples/svg/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
-| `examples/shared/www/test-page.html` | `www/index.html`: the page and the `mount` script |
-| `examples/spa/www/index.html` | `www/index.html`: the page (the shell that `boink build` adds its boot to) |
-| `examples/debounce/app.roc` | The example or test app of the same name |
-| `examples/debounce/specs/` | Its browser test, now specs |
-| `examples/fetch/app.roc` | The example or test app of the same name |
-| `examples/fetch/specs/` | Its browser test, now specs |
-| `examples/keyboard/app.roc` | The example or test app of the same name |
-| `examples/keyboard/specs/` | Its browser test, now specs |
-| `examples/modal/app.roc` | The example or test app of the same name |
-| `examples/modal/specs/` | Its browser test, now specs |
-| `examples/navigation/app.roc` | The example or test app of the same name |
-| `examples/navigation/specs/` | Its browser test, now specs |
-| `examples/ports/app.roc` | The example or test app of the same name |
-| `examples/ports/specs/` | Its browser test, now specs |
-| `examples/time/app.roc` | The example or test app of the same name |
-| `examples/time/specs/` | Its browser test, now specs |
-| `examples/upload/app.roc` | The example or test app of the same name |
-| `examples/upload/specs/` | Its browser test, now specs |
-| `examples/jsbench/app.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
-| `examples/jsbench_tpl/` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
-| `tests/e2e/jsbench_test.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
-| `examples/todomvc/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/test-page.html`, and `www/style.css` unchanged |
-| `examples/todomvc_tpl/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/test-page.html`, and `www/style.css` unchanged |
-| `examples/blitz/todomvc_tpl/` | `examples/todomvc/`: what the app does and its DOM, through `examples/todomvc_tpl/` |
+| `examples/hydrate_l3/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
+| `examples/svg_l3/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
+| `examples/shared_l3/www/test-page.html` | `www/index.html`: the page and the `mount` script |
+| `examples/spa_l3/www/index.html` | `www/index.html`: the page (the shell that `boink build` adds its boot to) |
+| `examples/debounce_l3/app.roc` | The example or test app of the same name |
+| `examples/debounce_l3/specs/` | Its browser test, now specs |
+| `examples/fetch_l3/app.roc` | The example or test app of the same name |
+| `examples/fetch_l3/specs/` | Its browser test, now specs |
+| `examples/keyboard_l3/app.roc` | The example or test app of the same name |
+| `examples/keyboard_l3/specs/` | Its browser test, now specs |
+| `examples/modal_l3/app.roc` | The example or test app of the same name |
+| `examples/modal_l3/specs/` | Its browser test, now specs |
+| `examples/navigation_l3/app.roc` | The example or test app of the same name |
+| `examples/navigation_l3/specs/` | Its browser test, now specs |
+| `examples/ports_l3/app.roc` | The example or test app of the same name |
+| `examples/ports_l3/specs/` | Its browser test, now specs |
+| `examples/time_l3/app.roc` | The example or test app of the same name |
+| `examples/time_l3/specs/` | Its browser test, now specs |
+| `examples/upload_l3/app.roc` | The example or test app of the same name |
+| `examples/upload_l3/specs/` | Its browser test, now specs |
+| `examples/jsbench_l3/app.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
+| `examples/jsbench/` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
+| `tests/e2e/jsbench_l3_test.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
+| `examples/todomvc_l3/` | `examples/todomvc_l3/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/test-page.html`, and `www/style.css` unchanged |
+| `examples/todomvc/` | `examples/todomvc_l3/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/test-page.html`, and `www/style.css` unchanged |
+| `examples/blitz/todomvc/` | `examples/todomvc_l3/`: what the app does and its DOM, through `examples/todomvc/` |
 | `tests/e2e/Browser.roc` | `tests/e2e/` |
 | `tests/e2e/run.roc` | `tests/e2e/` |
-| `tests/e2e/counter_test.roc` | `tests/e2e/` |
+| `tests/e2e/counter_l3_test.roc` | `tests/e2e/` |
 | `packages/core/Ctx.roc` | `platform/Http.roc` and `platform/WebCrypto.roc`: `http_try`, the shapes of `Header` and `Algorithm`, `to_hex`, `algorithm_name` |
 | `packages/core/View.roc` | The shape of the `javascript:` refusal (`refuses`) |
 | `packages/core/Io.roc` | `platform/` (about lines 517 to 523) |
 | `packages/core/Await.roc` | `platform/` (about lines 73, 105 to 111) |
 | `packages/html/Html.roc` | The key names and bits of `platform/Keyboard.roc` |
 | `platforms/web/main.roc` | `drop_*_for_host` of `platform/main.roc` |
-| `examples/tasks/specs/tasks.scm` | The text of the uploaded file, from the upload test |
+| `examples/tasks_l3/specs/tasks.scm` | The text of the uploaded file, from the upload test |
 | `scripts/bench.mjs` | The operations, from the jsbench benchmark scripts |
 
-Third parties behind some of these: many declarations of `examples/todomvc/www/style.css` also match [tastejs/todomvc-app-css](https://github.com/tastejs/todomvc-app-css) (CC-BY-4.0, Sindre Sorhus); the words and ids of the jsbench apps come from [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (Apache-2.0).
+Third parties behind some of these: many declarations of `examples/todomvc_l3/www/style.css` also match [tastejs/todomvc-app-css](https://github.com/tastejs/todomvc-app-css) (CC-BY-4.0, Sindre Sorhus); the words and ids of the jsbench apps come from [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (Apache-2.0).

@@ -47,7 +47,7 @@ async function check(what, f) {
   }
 }
 
-for (const name of ['todomvc-keep', 'todomvc_tpl-keep']) {
+for (const name of ['todomvc_l3-keep', 'todomvc-keep']) {
   let fresh;
   await check(`${name}: a fresh start saves the model of init!`, async () => {
     const a = await app(name);
@@ -91,8 +91,8 @@ for (const name of ['todomvc-keep', 'todomvc_tpl-keep']) {
   });
 }
 
-// todomvc: an app without `keep` on the check platform.
-for (const name of ['todomvc']) {
+// todomvc_l3: an app without `keep` on the check platform.
+for (const name of ['todomvc_l3']) {
   await check(`${name} (no keep): "no keep" both ways`, async () => {
     const a = await app(name);
     a.keepPut('{}');
@@ -103,7 +103,7 @@ for (const name of ['todomvc']) {
   });
 }
 
-for (const name of ['todomvc-keep-release', 'todomvc_tpl-keep-release']) {
+for (const name of ['todomvc_l3-keep-release', 'todomvc-keep-release']) {
   await check(`${name}: no keep exports, and it starts`, async () => {
     const r = await app(name);
     for (const e of ['keep_save', 'keep_put', 'keep_status']) assert.equal(r.x[e], undefined, e);

@@ -31,8 +31,8 @@
 #         bin/boink-build          builds an app as scripts/blitz.sh build does: boink for a
 #                                directory with .boink templates, else roc; BOINK_DEV=1: the
 #                                dev build (platforms/blitz/sdk/boink-build)
-#         examples/blitz/      counter, todos (Tailwind), windows, todomvc_tpl (TodoMVC
-#                                from a template); examples/widgets
+#         examples/blitz/      counter, todos (Tailwind), windows, todomvc (TodoMVC
+#                                from a template); examples/widgets_l3
 #         LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ (made by
 #                                scripts/blitz-licenses.py), README.md
 #       No other .roc goes in: one there (spec.roc, a test's leftover) fails the packaging.
@@ -65,13 +65,13 @@
 #       (release-lib.sh new_home). Then: unpack the archive, `roc build` counter, todos, windows
 #       and widgets against it, run the counter's M0 script (tests/blitz/m0), a harness script of
 #       todos on Blitz against the expected output, and one that opens the widgets' dialog
-#       (roc-boink-html-widgets); bin/boink-build of todomvc_tpl (boink, its `ops`) and of a
+#       (roc-boink-html-widgets); bin/boink-build of todomvc (boink, its `ops`) and of a
 #       copy without `ops`, both run with the sets script (tests/blitz/sets/todomvc.txt) under
 #       the debug check: with `ops` it calls fewer holes; the dev build of todos (BOINK_DEV=1)
 #       and dev mode's kept model (tests/blitz/dev/keep-save.txt, keep-load.txt), and its
-#       production build ("model not saved: no keep"); the dev build of todomvc_tpl swaps in
+#       production build ("model not saved: no keep"); the dev build of todomvc swaps in
 #       new markup from a dev-specs file; the size-and-symbol test (`dev_free`: production
-#       counter, todos and todomvc_tpl have no dev mode, are not over the sizes of
+#       counter, todos and todomvc have no dev mode, are not over the sizes of
 #       tests/blitz/release-sizes.txt, and todos is the size of todos without `keep`); check
 #       what the executables need at run
 #       time (NEEDED: libc, libm, libpthread, libdl, librt only), that they carry no debug
@@ -301,7 +301,7 @@ sdk() {
 	[ -f "$REL/host/libhost.a" ] || { echo "package-blitz: no dist build of the host ($REL/host/libhost.a)" >&2; exit 1; }
 	[ -x "$REL/boink/bin/boink" ] || boink_dist || exit 1
 	rm -rf "$stage"
-	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/examples/blitz/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
+	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/examples/blitz/todomvc" "$stage/examples/widgets_l3" "$stage/bin"
 	# The platform's .roc files, exactly: its tracked modules (one main.roc for every app);
 	# test files left in $PF (spec.roc, edits_mutant.roc) stay out.
 	local mods f
@@ -325,8 +325,8 @@ sdk() {
 	chmod -R u+w "$stage/$PF/targets/x64glibc"
 	strip_archive "$stage/$PF/targets/x64glibc"
 	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css examples/blitz/windows.roc "$stage/examples/blitz/"
-	cp examples/blitz/todomvc_tpl/app.roc examples/blitz/todomvc_tpl/TodoMvc.boink "$stage/examples/blitz/todomvc_tpl/"
-	cp examples/widgets/Widgets.roc examples/widgets/blitz.roc "$stage/examples/widgets/"
+	cp examples/blitz/todomvc/app.roc examples/blitz/todomvc/TodoMvc.boink "$stage/examples/blitz/todomvc/"
+	cp examples/widgets_l3/Widgets.roc examples/widgets_l3/blitz.roc "$stage/examples/widgets_l3/"
 	# The packages by their release URLs (one-core rule): the platform and the examples. The platform stays a path: the SDK is a directory platform.
 	url_headers "$stage" core "$core_url" html "$html_url" ui "$ui_url" || exit 1
 	check_headers "$stage" "$core_url" || exit 1
@@ -350,7 +350,7 @@ cache, which serves them from then on.
     roc build counter.roc && ./counter
     roc build windows.roc && ./windows prefs bare      # three windows
     cd ../widgets && roc build blitz.roc && ./blitz
-    cd ../blitz/todomvc_tpl && ../../../bin/boink-build app.roc && ./app   # a template app
+    cd ../blitz/todomvc && ../../../bin/boink-build app.roc && ./app   # a template app
 
 Template apps (\`.boink\` files next to the app, docs: the Boink repository's
 docs/TEMPLATES_DESIGN.md) are built with \`bin/boink-build APP.roc [roc build options]\`: it runs
@@ -433,7 +433,7 @@ smoke() {
 	done
 	echo "[release-smoke] a fresh Roc cache ($home/.cache/roc/packages) with $(awk '{ printf "%s%s", sep, $3; sep = ", " }' <<< "$urls") from 127.0.0.1:$serve_port"
 	local app exe
-	for app in examples/blitz/counter examples/blitz/todos examples/blitz/windows examples/widgets/blitz; do
+	for app in examples/blitz/counter examples/blitz/todos examples/blitz/windows examples/widgets_l3/blitz; do
 		exe=$top/$app
 		if (cd "$(dirname "$exe")" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" roc build $ROC_LOWER --opt=speed "$(basename "$app").roc" > "$dir/$(basename "$app").build" 2>&1) && [ -x "$exe" ]; then
 			echo "[release-smoke] roc build $app.roc: $(du -h "$exe" | cut -f1) ($(strip -o "$exe.stripped" "$exe" && du -h "$exe.stripped" | cut -f1) stripped)"
@@ -481,12 +481,12 @@ smoke() {
 		fi
 	fi
 	# The components (roc-boink-html-widgets by its URL): the dialog opens.
-	exe=$top/examples/widgets/blitz
+	exe=$top/examples/widgets_l3/blitz
 	if [ -x "$exe" ]; then
 		local got=$dir/widgets.out
 		printf '%s\n' 'size 640 720' 'expect count "#dlg" 0' 'click #open-dialog' 'expect count "#dlg" 1' 'expect text #dlg-title "Rename"' > "$dir/widgets.txt"
 		if (cd "$ROOT" && timeout 120 "$exe" --boink-check --boink-ui "$dir/widgets.txt" > "$got" 2> "$got.err"); then
-			echo "[release-smoke] widgets: the dialog of examples/widgets/blitz.roc opens on Blitz"
+			echo "[release-smoke] widgets: the dialog of examples/widgets_l3/blitz.roc opens on Blitz"
 		else
 			bad "widgets: $dir/widgets.txt"
 			grep -A3 FAIL "$got" | head -12
@@ -532,52 +532,52 @@ smoke() {
 	# A template app with its `ops` (bin/boink-build: bin/boink), then a copy whose `main`
 	# leaves `ops` out; both run the sets script under the debug check. With `ops` the app
 	# skips the holes its read sets rule out, so it calls fewer.
-	local tdir=$top/examples/blitz/todomvc_tpl f calls_ops= calls_view=
+	local tdir=$top/examples/blitz/todomvc f calls_ops= calls_view=
 	sed 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view }/' "$tdir/app.roc" > "$tdir/view.roc"
-	grep -qx 'main = App.{ init!, view }' "$tdir/view.roc" || bad "todomvc_tpl: no copy without ops (its main changed)"
+	grep -qx 'main = App.{ init!, view }' "$tdir/view.roc" || bad "todomvc: no copy without ops (its main changed)"
 	for f in ops view; do
 		exe=$tdir/app-$f
 		local src=app.roc
 		[ $f = ops ] || src=view.roc
-		if (cd "$tdir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink-build" $src --output="$exe" > "$dir/todomvc_tpl-$f.build" 2>&1) && [ -x "$exe" ]; then
-			echo "[release-smoke] bin/boink-build examples/blitz/todomvc_tpl/$src: $(du -h "$exe" | cut -f1)"
+		if (cd "$tdir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink-build" $src --output="$exe" > "$dir/todomvc-$f.build" 2>&1) && [ -x "$exe" ]; then
+			echo "[release-smoke] bin/boink-build examples/blitz/todomvc/$src: $(du -h "$exe" | cut -f1)"
 		else
-			bad "bin/boink-build todomvc_tpl/$src"
-			tail -15 "$dir/todomvc_tpl-$f.build"
+			bad "bin/boink-build todomvc/$src"
+			tail -15 "$dir/todomvc-$f.build"
 			continue
 		fi
-		local got=$dir/todomvc_tpl-$f.out code=0
-		(cd "$ROOT" && cap env BOINK_ALLOC_TAG=$f BOINK_UI_TRACE="$dir/todomvc_tpl-$f.trace" timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/sets/todomvc.txt" > "$got" 2> "$got.err") || code=$?
+		local got=$dir/todomvc-$f.out code=0
+		(cd "$ROOT" && cap env BOINK_ALLOC_TAG=$f BOINK_UI_TRACE="$dir/todomvc-$f.trace" timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/sets/todomvc.txt" > "$got" 2> "$got.err") || code=$?
 		if [ $code -ne 0 ]; then
-			bad "todomvc_tpl ($src): tests/blitz/sets/todomvc.txt (exit $code)"
+			bad "todomvc ($src): tests/blitz/sets/todomvc.txt (exit $code)"
 			grep -A3 FAIL "$got" | head -12
 			continue
 		fi
 		local c
-		c=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/todomvc_tpl-$f.trace")
+		c=$(awk '/^calls /{s+=$2} END{print s+0}' "$dir/todomvc-$f.trace")
 		if [ $f = ops ]; then calls_ops=$c; else calls_view=$c; fi
 	done
 	# RT13: --url-scheme makes the Linux registration next to the executable.
 	local udir=$tdir uexe=$tdir/app-url
-	if (cd "$udir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink-build" app.roc --url-scheme=boinkdemo --output="$uexe" > "$dir/todomvc_tpl-url.build" 2>&1) && [ -x "$uexe" ] \
+	if (cd "$udir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" "$top/bin/boink-build" app.roc --url-scheme=boinkdemo --output="$uexe" > "$dir/todomvc-url.build" 2>&1) && [ -x "$uexe" ] \
 		&& grep -qx 'MimeType=x-scheme-handler/boinkdemo;' "$uexe.desktop" && grep -qxF "Exec=$uexe --route=%u" "$uexe.desktop"; then
 		echo "[release-smoke] bin/boink-build app.roc --url-scheme=boinkdemo: app-url.desktop (x-scheme-handler/boinkdemo)"
 	else
-		bad "bin/boink-build todomvc_tpl --url-scheme=boinkdemo (no app-url.desktop with the handler)"
-		tail -15 "$dir/todomvc_tpl-url.build"
+		bad "bin/boink-build todomvc --url-scheme=boinkdemo (no app-url.desktop with the handler)"
+		tail -15 "$dir/todomvc-url.build"
 	fi
 	if [ -n "$calls_ops" ] && [ -n "$calls_view" ]; then
 		if [ "$calls_ops" -lt "$calls_view" ]; then
-			echo "[release-smoke] todomvc_tpl: the sets script passes with and without ops (and their allocation limits); hole calls $calls_ops with ops, $calls_view without"
+			echo "[release-smoke] todomvc: the sets script passes with and without ops (and their allocation limits); hole calls $calls_ops with ops, $calls_view without"
 		else
-			bad "todomvc_tpl: $calls_ops hole calls with ops, $calls_view without (ops was not used)"
+			bad "todomvc: $calls_ops hole calls with ops, $calls_view without (ops was not used)"
 		fi
 	fi
-	# Dev mode level 2 with the SDK: the dev build of todomvc_tpl (BOINK_DEV=1 bin/boink-build);
+	# Dev mode level 2 with the SDK: the dev build of todomvc (BOINK_DEV=1 bin/boink-build);
 	# a dev-specs file there at the start (the h1 text "my todos", made by
 	# tests/blitz/dev/specs.zig with boink's encoder) is swapped in with no build.
 	exe=$tdir/app-dev
-	if (cd "$tdir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" BOINK_DEV=1 "$top/bin/boink-build" app.roc --output="$exe" > "$dir/todomvc_tpl-dev.build" 2>&1) && [ -x "$exe" ]; then
+	if (cd "$tdir" && cap env -i PATH="$path" HOME="$home" TMPDIR="$TMPDIR" BOINK_DEV=1 "$top/bin/boink-build" app.roc --output="$exe" > "$dir/todomvc-dev.build" 2>&1) && [ -x "$exe" ]; then
 		local sd=$dir/dev-specs tool=$REL/specs-tool/bin/specs-tool
 		mkdir -p "$sd/state"
 		sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$tdir/TodoMvc.boink" > "$sd/TodoMvc.boink"
@@ -589,16 +589,16 @@ smoke() {
 			&& "$tool" "$tdir/.boink/app/TodoMvc.roc" "$sd/TodoMvc.roc" 1 1 "$sd/state/dev-specs" 2>> "$sd/tool.log" || code=$?
 		[ $code -eq 0 ] && (cd "$ROOT" && cap env BOINK_DEV_STATE="$sd/state/dev-state" BOINK_DEV_BUILD=1 timeout 60 "$exe" --boink-check --boink-ui "$sd/specs.txt" > "$sd/out" 2> "$sd/err") || code=$?
 		if [ $code -eq 0 ] && grep -q '\[host\] dev: markup 1 swapped' "$sd/err"; then
-			echo "[release-smoke] BOINK_DEV=1 bin/boink-build todomvc_tpl (the dev build): new markup swapped in with no build ($(grep -o 'markup 1 swapped ([0-9]* ops)' "$sd/err"))"
+			echo "[release-smoke] BOINK_DEV=1 bin/boink-build todomvc (the dev build): new markup swapped in with no build ($(grep -o 'markup 1 swapped ([0-9]* ops)' "$sd/err"))"
 		else
-			bad "todomvc_tpl, the dev build: the dev-specs swap (exit $code)"
+			bad "todomvc, the dev build: the dev-specs swap (exit $code)"
 			cat "$sd/tool.log"
 			grep -h -A3 FAIL "$sd/out" 2> /dev/null | head -12
 			grep -h 'dev:\|check:\|live' "$sd/err" 2> /dev/null | head
 		fi
 	else
-		bad "BOINK_DEV=1 bin/boink-build todomvc_tpl (the dev build)"
-		tail -15 "$dir/todomvc_tpl-dev.build"
+		bad "BOINK_DEV=1 bin/boink-build todomvc (the dev build)"
+		tail -15 "$dir/todomvc-dev.build"
 	fi
 	# The size-and-symbol test (FL1b, F3): production executables carry no dev mode.
 	sed 's/^main = App\.{ init!, view, keep }$/main = App.{ init!, view }/' "$top/examples/blitz/todos.roc" > "$top/examples/blitz/todos_nokeep.roc"
@@ -628,13 +628,13 @@ smoke() {
 }
 
 # The size-and-symbol test (docs/BUILD_FLAVORS.md, FL1b step F3): the production builds of
-# counter, todos (it gives `keep`) and todomvc_tpl (its `ops`) carry no dev mode. Dev mode is
+# counter, todos (it gives `keep`) and todomvc (its `ops`) carry no dev mode. Dev mode is
 # linked only through `roc_dev` (`Host.dev!`, which only an app whose `main` has `dev` calls),
 # so: no `devimpl`, `dev_swap`/`devSwap` or `roc_dev` symbol before strip, no "dev: " text,
 # each stripped size at most its line in tests/blitz/release-sizes.txt (`name bytes`), and
 # todos the stripped size of todos without `keep` (the platform reads `keep` only in a dev
 # build, so the compiler drops it and its codec). Also `scripts/package-blitz.sh dev-free EXE...`.
-dev_free() { # counter todos todomvc_tpl todos_nokeep
+dev_free() { # counter todos todomvc todos_nokeep
 	local fails=0 exe name want got syms n sizes=${RELEASE_SIZES:-$ROOT/tests/blitz/release-sizes.txt}
 	local -A st=()
 	for exe in "$@"; do
@@ -648,7 +648,7 @@ dev_free() { # counter todos todomvc_tpl todos_nokeep
 	done
 	for exe in "$1" "$2" "$3"; do
 		name=$(basename "$exe")
-		[ "$name" != app-ops ] || name=todomvc_tpl
+		[ "$name" != app-ops ] || name=todomvc
 		want=$(awk -v n="$name" '$1 == n { print $2 }' "$sizes")
 		got=${st[$exe]:-}
 		[ -n "$got" ] || continue
@@ -662,7 +662,7 @@ dev_free() { # counter todos todomvc_tpl todos_nokeep
 		echo "[release-smoke] FAIL: dev-free: todos is ${st[$2]} bytes stripped, todos without keep ${st[$4]:-none}: production carries keep"; fails=$((fails + 1))
 	fi
 	[ $fails -eq 0 ] || return 1
-	echo "[release-smoke] dev-free: production counter ${st[$1]}, todos ${st[$2]} (= todos without keep), todomvc_tpl ${st[$3]} bytes stripped (at most tests/blitz/release-sizes.txt); no dev-mode symbol, no \"dev: \" text"
+	echo "[release-smoke] dev-free: production counter ${st[$1]}, todos ${st[$2]} (= todos without keep), todomvc ${st[$3]} bytes stripped (at most tests/blitz/release-sizes.txt); no dev-mode symbol, no \"dev: \" text"
 }
 
 # The windows example's three OS windows (`window-check`, and the last part of `smoke`), on a

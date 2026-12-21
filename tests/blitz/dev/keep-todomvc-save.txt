@@ -1,6 +1,6 @@
 args "3"
 # Dev mode level 3 on a TodoMVC model (the D4a gate on the Blitz host): a copy of
-# examples/blitz/todomvc_tpl with `keep` (scripts/blitz.sh dev), its dev build by boink
+# examples/blitz/todomvc with `keep` (scripts/blitz.sh dev), its dev build by boink
 # (its op list, `keep` and `dev`). A todo added, one toggled, the Active filter,
 # a draft; `dev save` writes the model through `roc_keep_save`. keep-todomvc-load.txt
 # reads it back through `roc_keep_load`.

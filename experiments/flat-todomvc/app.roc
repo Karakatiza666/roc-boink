@@ -12,7 +12,7 @@ import core.Ctx
 
 # Size probe: TodoMVC as a template compiler could emit it. All holes and
 # handlers are root-level functions with the env. No Lens, no focus, no lift.
-# Release, speed: 136,453 bytes against 156,934 for examples/todomvc
+# Release, speed: 136,453 bytes against 156,934 for examples/todomvc_l3
 # (docs/BOINK_LAYERS_AND_TEMPLATES.md, 5). It passes the 15 TodoMVC
 # browser tests in check mode when built as build/speed/todomvc.wasm.
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }

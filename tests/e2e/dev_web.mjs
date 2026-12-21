@@ -119,7 +119,7 @@ try {
     await partD4e(`${boinkDir}/TodoMvc.boink`);
     throw new Error('part 7 only');
   }
-  // ---- L3: examples/todomvc/app.roc
+  // ---- L3: examples/todomvc_l3/app.roc
   const app = `${l3Dir}/app.roc`;
   await page.goto(l3Url);
   check(await until(async () => (await text('h1')) === 'todos'), 'L3 page loads');
@@ -174,7 +174,7 @@ try {
   await addTodo('after');
   check(await until(async () => (await text('.todo-count')) === '1 item left'), 'L3: the page works under the notice');
 
-  // ---- template: a hole of examples/todomvc_tpl/TodoMvc.boink
+  // ---- template: a hole of examples/todomvc/TodoMvc.boink
   const boink = `${boinkDir}/TodoMvc.boink`;
   await page.goto(boinkUrl);
   await until(async () => (await text('h1')) === 'todos');

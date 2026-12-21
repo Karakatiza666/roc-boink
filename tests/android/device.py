@@ -70,7 +70,7 @@ ITEMS = [
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
     *[("play-" + i, "play") for i in PLAY_ITEMS],
-    # `{@render e}`: a view built from data (examples/android/value_tpl, on value.apk).
+    # `{@render e}`: a view built from data (examples/android/value, on value.apk).
     ("value", "value"),
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
@@ -890,7 +890,7 @@ class Run:
             time.sleep(0.2)
 
     def t_motion(self):
-        """examples/android/motion_tpl: each part comes, goes and ends with its `left`, also one with a `play:` that has no end; two poses change; the keyed each moves; no animation line in the log."""
+        """examples/android/motion: each part comes, goes and ends with its `left`, also one with a `play:` that has no end; two poses change; the keyed each moves; no animation line in the log."""
         self.d.launch(cold=True)
         root = self.d.ui()
         base = self.until(lambda t: t[-3:] == ["a", "b", "c"], "start")

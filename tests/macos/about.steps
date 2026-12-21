@@ -1,4 +1,4 @@
-# examples/macos/about_tpl on the Linux test host (zig build macos-linux-test; the step verbs:
+# examples/macos/about on the Linux test host (zig build macos-linux-test; the step verbs:
 # platforms/macos/engine/linux_host.zig). The asset images are structure only here (the
 # `asset` attribute, not the pixels); the Mac host reads the files of assets/ (ROC_ASSETS).
 start

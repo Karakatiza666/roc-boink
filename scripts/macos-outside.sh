@@ -34,7 +34,7 @@ stage() { # dir
 	rsync -a --exclude targets "$ROOT/platforms/macos/" "$dir/platforms/macos/"
 	cp "$ROOT/platforms/macos/targets/arm64mac/libhost.a" "$ROOT/platforms/macos/targets/arm64mac/variant" "$dir/platforms/macos/targets/arm64mac/"
 	rsync -a "$ROOT/packages/" "$dir/packages/"
-	for app in counter_tpl stopwatch_tpl; do
+	for app in counter stopwatch; do
 		rsync -a "$ROOT/examples/macos/$app/" "$dir/examples/macos/$app/"
 	done
 	cp "$ROOT/zig-out/bin/boink" "$dir/bin/boink"

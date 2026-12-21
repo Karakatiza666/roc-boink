@@ -1,4 +1,4 @@
-test "Parity todos_flip (examples/todomvc)"
+test "Parity todos_flip (examples/todomvc_l3)"
 ok 1 size 200 300 1
 ok 2 fill css ".new-todo" "a"
 ok 3 press focused "Enter"

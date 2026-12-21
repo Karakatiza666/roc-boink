@@ -3,7 +3,7 @@ tags = ["boink", "plugins", "build", "codegen", "markdown"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#plugins"
 examples = '''
-An app declares its plugins in `Build.roc`, next to `app.roc`. It is a small Roc app on the plugin platform (from examples/plugin_tpl):
+An app declares its plugins in `Build.roc`, next to `app.roc`. It is a small Roc app on the plugin platform (from examples/plugin):
 
 ```roc
 app [build] {

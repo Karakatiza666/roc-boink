@@ -31,9 +31,9 @@
 #                                      a release host has no symbol of host/test/*.swift and no
 #                                      engine test entry, a test host has them
 #   scripts/macos.sh app APP          the app built by `build APP` on the test host, in its
-#                                      step mode: tests/macos/NAME.steps (NAME: APP less
-#                                      `_tpl`), the transcript into .tmp/macos/APP.out, diffed
-#                                      against tests/macos/NAME.out (the Linux test host's
+#                                      step mode: tests/macos/APP.steps, the transcript into
+#                                      .tmp/macos/APP.out, diffed
+#                                      against tests/macos/APP.out (the Linux test host's
 #                                      golden), and a screenshot .tmp/macos/APP.png
 #   scripts/macos.sh spec APP SPEC    a spec on the test host (step M3): examples/macos/APP/specs/
 #                                      SPEC.scm (an APP with no example folder: tests/spec/APP.roc
@@ -123,7 +123,7 @@
 #                                      job runs them, each app built once: `gated` the checked kinds,
 #                                      `report` the reported ones (`checks`). A log per line,
 #                                      check-KIND-APP.log
-#   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP less _tpl,
+#   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP
 #                                      capitalized): Contents/MacOS/NAME, Info.plist,
 #                                      Resources/AppIcon.icns (made from assets/icon.png) and
 #                                      Resources/assets/ (a copy of the app's assets/); ad-hoc
@@ -341,7 +341,7 @@ assets_of() { # app exe
 
 # The step mode of the test host (scripts/macos.sh host test) on a built app.
 app() { # app
-	local app=$1 exe=$ROOT/$OUT/$1 name=${1%_tpl} code=0
+	local app=$1 exe=$ROOT/$OUT/$1 name=$1 code=0
 	local steps=tests/macos/$name.steps golden=tests/macos/$name.out
 	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
@@ -527,7 +527,7 @@ show_err() { # file what
 
 # The Edit menu (item 1): a Mac-only golden.
 edit() { # app
-	local app=$1 name=${1%_tpl} code=0
+	local app=$1 name=$1 code=0
 	local steps=tests/macos/edit-$name.steps golden=tests/macos/edit-$name.out out=$OUT/$1.edit.out
 	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
 	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
@@ -581,7 +581,7 @@ mutant_exe() {
 }
 
 edit_mutant() { # app
-	local app=$1 name=${1%_tpl} exe=$ROOT/$OUT/$1.no-edit-menu code=0
+	local app=$1 name=$1 exe=$ROOT/$OUT/$1.no-edit-menu code=0
 	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
 	mutant_exe "$app" App.swift 'menu.addItem(editMenuItem())' 1 "$exe" || return 1
 	code=0
@@ -729,7 +729,7 @@ window() { # app
 
 # The window, reported: the key view loop with Full Keyboard Access off and on, and full screen.
 window_report() { # app
-	local app=$1 name=${1%_tpl} steps=$ROOT/$OUT/keyloop.steps mode code bad=0
+	local app=$1 name=$1 steps=$ROOT/$OUT/keyloop.steps mode code bad=0
 	{
 		echo start
 		echo keyloop
@@ -771,7 +771,7 @@ probe_run() { # app what steps args...
 # then in a GitHub job with the user's AppleKeyboardUIMode 3 against tab-NAME-keyboard.out (read
 # back in the lines, put back after). EXE: a mutant's program instead of the app's.
 tab() { # app [exe]
-	local app=$1 name=${1%_tpl} exe=${2:-} mode out golden code had= now= bad=0
+	local app=$1 name=$1 exe=${2:-} mode out golden code had= now= bad=0
 	[ -f "tests/macos/tab-$name.steps" ] || { echo "macos: FAIL tab $app: no tests/macos/tab-$name.steps"; return 1; }
 	for mode in plain keyboard; do
 		golden=tests/macos/tab-$name.out
@@ -940,7 +940,7 @@ keyboard_back() { # value
 }
 
 keys() { # app
-	local app=$1 steps=tests/macos/keys-${1%_tpl}.steps tabs=tests/macos/tabs-${1%_tpl}.steps round mode had now bad=0
+	local app=$1 steps=tests/macos/keys-$1.steps tabs=tests/macos/tabs-$1.steps round mode had now bad=0
 	[ -f "$steps" ] || { echo "macos: FAIL keys $app: no $steps" >&2; return 1; }
 	probe_run "$app" keys "$ROOT/$steps" || bad=1
 	[ -f "$tabs" ] || { echo "macos: FAIL keys $app: no $tabs" >&2; return 1; }
@@ -976,7 +976,7 @@ keys() { # app
 apps_of() { # word
 	local f
 	if [ "$1" = all ]; then
-		for f in examples/macos/*_tpl/app.roc; do basename "$(dirname "$f")"; done
+		for f in examples/macos/*/app.roc; do case $f in *_l3/app.roc) ;; *) basename "$(dirname "$f")" ;; esac; done
 	else
 		echo "$1"
 	fi
@@ -1022,9 +1022,9 @@ checks() { # gated|report list
 	[ $fails -eq 0 ]
 }
 
-# The bundle name of an app: about_tpl is About.
+# The bundle name of an app: about is About.
 bundle_name() { # app
-	local name=${1%_tpl}
+	local name=$1
 	printf '%s%s' "$(printf '%s' "${name:0:1}" | tr '[:lower:]' '[:upper:]')" "${name:1}"
 }
 

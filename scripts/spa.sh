@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The served SPA example (examples/spa, docs/BOINK_CONSOLIDATE.md DP3): a routed web client
+# The served SPA example (examples/spa_l3, docs/BOINK_CONSOLIDATE.md DP3): a routed web client
 # (app.roc, routes/), built by `boink build` into a site (dist/: index.html, _boink/ with the
 # hashed runtime, wasm and add-ons and the stable boot.js, 404.html), and a basic-webserver
 # server (server/) that serves the site: `_boink/` as static files (the hashed names
@@ -10,7 +10,7 @@
 #   scripts/spa.sh check                  boink check and boink test of the client, roc check and
 #                                         roc test of the server (no wasm, no server build)
 #   scripts/spa.sh build [release]        the release site of the client (`boink build`, then a
-#                                         copy of examples/spa/dist) into build/spa/release/dist/,
+#                                         copy of examples/spa_l3/dist) into build/spa/release/dist/,
 #                                         and the server into build/spa/server
 #   scripts/spa.sh serve release <port>   run build/spa/server on 127.0.0.1:<port> (HOST
 #                                         overrides) with BOINK_WWW=build/spa/release/dist
@@ -24,7 +24,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
 roc=${ROC:-$root/tools/roc/roc}
 boink=${BOINK:-$root/zig-out/bin/boink}
-ex=examples/spa
+ex=examples/spa_l3
 out=build/spa
 export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
 mkdir -p "$TMPDIR"
@@ -79,7 +79,7 @@ build() {
   local dist=$out/release/dist o file rc
   file=$("$boink" flavor --pick --platform=web --axes=release) || die "boink flavor --pick failed"
   [ -f "platforms/web/$file" ] || die "platforms/web/$file is missing: run zig build first"
-  # The site of the app (RT16): examples/spa/dist/, in the release flavor of the platform.
+  # The site of the app (RT16): examples/spa_l3/dist/, in the release flavor of the platform.
   rm -rf "$ex/dist"
   # The app first: boink takes the first .roc argument as the app, and --replace-dep names one.
   o=$("$boink" build --roc="$roc" $ROC_LOWER --opt=size --no-cache "$ex/app.roc" --replace-dep ./platforms/web/main.roc "./platforms/web/$file" 2>&1)

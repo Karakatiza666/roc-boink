@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink</title>
+  <style>body { font: 20px sans-serif; padding: 20px } button { font-size: 20px; margin: 0 8px } nav a { margin-right: 8px } .active { font-weight: bold }</style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    // The page of the routed example on the dev server, which sends it for every page URL under
+    // /routes/. The flags are what the boot of `boink build` passes: the URL the page was
+    // opened at (path, query and fragment), then the index of its history entry, so a deep link
+    // starts on its page and a reload keeps its entry.
+    const restarts = new URLSearchParams(location.search).get('restarts');
+    window.app = await mount({
+      wasm: './app.wasm',
+      root: document.getElementById('app'),
+      flags: `${location.pathname}${location.search}${location.hash}\n${history.state?.i ?? 0}`,
+      addons: { router: () => import('./router.js') },
+      check: !location.search.includes('nocheck'),
+      restarts: restarts === null ? undefined : Number(restarts),
+      onFatal: window.testFatal,
+    });
+  </script>
+</body>
+</html>

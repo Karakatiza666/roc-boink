@@ -1,4 +1,4 @@
-# A template list whose items read an outer field (examples/outer_tpl,
+# A template list whose items read an outer field (examples/outer,
 # docs/BOINK_SIGNALS.md 8.1, E7). The list has no fingerprint since C2
 # (docs/BOINK_CONSOLIDATE.md): its watched hole is "" and the host does not call it.
 # A template app is built the ops way (W7): typing in `note` calls the two
@@ -15,7 +15,7 @@ import playwright.Playwright exposing [assert!]
 import Browser
 
 main! = |_args| {
-	{ browser, page } = Browser.open!("outer_tpl", "#note")?
+	{ browser, page } = Browser.open!("outer", "#note")?
 	mark_is!(page, "", Start)?
 
 	page.find("#note").fill!("a")?

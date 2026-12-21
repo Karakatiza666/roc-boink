@@ -130,8 +130,8 @@ def _all(**over):
 
 
 SELECT = {k: "true" for k in ("engine", "check", "typecheck", "host", "outside", "safari", "keysprobe", "release_bundle", "timings")}
-SELECT.update({"probe": "false", "stubprobe": "false", "boinktool": "false", "devmode": "false", "axprobe": "false", "apps": '["counter_tpl"]', "checks": "[]", "specs": '["a b"]',
-               "bundles": "[]", "lives": '["x"]', "releases": '["counter_tpl"]', "shots": "[]", "oses": '["macos-15"]'})
+SELECT.update({"probe": "false", "stubprobe": "false", "boinktool": "false", "devmode": "false", "axprobe": "false", "apps": '["counter"]', "checks": "[]", "specs": '["a b"]',
+               "bundles": "[]", "lives": '["x"]', "releases": '["counter"]', "shots": "[]", "oses": '["macos-15"]'})
 
 
 def self_test():

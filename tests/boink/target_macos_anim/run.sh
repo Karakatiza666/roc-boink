@@ -8,7 +8,7 @@
 #   3. `roc check` of app.roc against the macOS platform: a wrong `call`, `arg` or engine
 #      name in the schema fails here.
 # No scripted run here: the Linux test host counts the INTRO, LEAVE, REVIVE and FLIP records
-# (tests/macos/fade_tpl.steps), and the Core Animation player comes in T18c.
+# (tests/macos/fade.steps), and the Core Animation player comes in T18c.
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3

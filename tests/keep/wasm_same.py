@@ -16,7 +16,7 @@ equal (below). The check is strict except for the order of functions:
 
 The one difference that `keep` makes on 67e986d (also on 890d6c8 and f79ae91, and with or
 without --specialize=yes, the --opt=speed default) is of that kind: two table slots of the
-release wasm of examples/todomvc swap a function that cannot return and a function that only
+release wasm of examples/todomvc_l3 swap a function that cannot return and a function that only
 forwards to it (the table, the code that stores the slot numbers and the data are otherwise
 the same), so every indirect call runs the same code. It does not depend on --specialize, and a
 rebuild of the app without `keep` and with one comment line added is byte-identical on all three.

@@ -7,7 +7,7 @@
 #   x64win      windows-latest (Git Bash): scripts/boink-tool-smoke.sh. The pinned roc builds
 #               the app bundle (the platform from tests/release/talon_fake_api.py on 127.0.0.1);
 #               the result prints `boink <version>` for --version and runs `boink check` of a
-#               copy of examples/todomvc_tpl, byte-identical to the archived boink; then Talon's
+#               copy of examples/todomvc, byte-identical to the archived boink; then Talon's
 #               own tln of that runner (Talon 0.0.5 or later) installs boink through the fake API.
 #               Both also run tests/release/boink_new_smoke.sh: `boink new` of the archived boink
 #               through the runner's curl (curl.exe on Windows) against a local server (BN1).

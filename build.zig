@@ -18,7 +18,7 @@
 //!   zig build boink-lsp-test-1 to -3  its three parts, one CI step each
 //!   zig build e2e-templates  the template browser tests (scripts/boink-e2e.sh)
 //!   zig build e2e-templates-1 to -4  its four parts, one CI step each
-//!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
+//!   zig build e2e-deploy  the deploy examples (examples/ssr_l3, examples/spa_l3) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
 //!   zig build spec-web-build  what they open: the spec apps, hydrate and the web runner (.tmp/spec-web-build)
@@ -35,14 +35,14 @@
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
-//!   zig build android-archive  examples/android/counter_tpl as the x64glibc and arm64glibc app archives, checked (A3)
+//!   zig build android-archive  examples/android/counter as the x64glibc and arm64glibc app archives, checked (A3)
 //!   zig build android-engine, android-engine-test  the Android engine adapter (staged macOS adapter, A4) and its tests
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
-//!   zig build android-apk  counter_tpl linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
+//!   zig build android-apk  counter linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
 //!   zig build android-device -Dandroid-serial=S  the A9 checklist on a device or emulator, one group with ANDROID_DEVICE_GROUP (scripts/android-device.sh; not in CI)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dprebuilt-apps (the e2e-web-N parts and spec-web-apps skip the apps build: ci.sh's step apps ran),
@@ -231,14 +231,14 @@ pub fn build(b: *std.Build) void {
         }
     }
     {
-        // The plugin e2e test (PL1 P10): examples/plugin_tpl through `boink build`, and the
+        // The plugin e2e test (PL1 P10): examples/plugin through `boink build`, and the
         // plugin errors in copies of it (tests/plugin/run.sh).
         const run = b.addSystemCommand(&.{ "tests/plugin/run.sh", boink_path, roc });
         run.has_side_effects = true;
         run.step.dependOn(&boink_install.step);
         run.step.dependOn(host_step);
         run.step.dependOn(plugin_host_step);
-        b.step("plugin-e2e", "The plugin e2e test: examples/plugin_tpl through boink build, and the plugin errors (tests/plugin/run.sh)").dependOn(&run.step);
+        b.step("plugin-e2e", "The plugin e2e test: examples/plugin through boink build, and the plugin errors (tests/plugin/run.sh)").dependOn(&run.step);
     }
     {
         // Unit tests (scanner, markup, script scan), then tests/boink/ (golden outputs,
@@ -250,7 +250,7 @@ pub fn build(b: *std.Build) void {
         golden.step.dependOn(&boink_install.step);
         // tests/boink/dev_keep builds apps with `boink dev`: the hosts and the keep flavors.
         golden.step.dependOn(host_step);
-        // examples/docs_md has a Build.roc (PL1): its plugin runner links the plugin host.
+        // examples/docs_md_l3 has a Build.roc (PL1): its plugin runner links the plugin host.
         golden.step.dependOn(plugin_host_step);
         golden.step.dependOn(&b.addRunArtifact(boink_unit).step);
         b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&golden.step);
@@ -378,7 +378,7 @@ pub fn build(b: *std.Build) void {
     // .tmp/commonmark, checked by its sha256) and writes tests/plugin/markdown/commonmark.txt.
     const md_spec = b.addSystemCommand(&.{ "sh", "tests/plugin/markdown/spec.sh" });
     md_spec.has_side_effects = true;
-    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin_tpl/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc" }) |f| {
+    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
         if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
@@ -403,8 +403,8 @@ pub fn build(b: *std.Build) void {
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
-    // The counter spec (examples/counter/specs/counter.scm) runs on the app itself in
-    // spec-native below (examples/counter/app.roc has no spec import: it builds from the release URLs).
+    // The counter spec (examples/counter_l3/specs/counter.scm) runs on the app itself in
+    // spec-native below (examples/counter_l3/app.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
     const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
@@ -621,7 +621,7 @@ pub fn build(b: *std.Build) void {
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         run.step.dependOn(&boink_install.step);
-        b.step("e2e-deploy", "Build and serve the deploy examples (examples/ssr, examples/spa) and run their specs on the web runner").dependOn(&run.step);
+        b.step("e2e-deploy", "Build and serve the deploy examples (examples/ssr_l3, examples/spa_l3) and run their specs on the web runner").dependOn(&run.step);
     }
     {
         // The Blitz spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines
@@ -767,7 +767,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl, search_tpl, edits_tpl, dict_tpl and value_tpl with `boink build
+//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict and value with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -793,7 +793,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl, search_tpl, edits_tpl, dict_tpl and value_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict and value for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
@@ -806,7 +806,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "edits", .module = "Edits" },
         // IT3: `{#each}` over a `Dict` (an insert, an update and a remove).
         .{ .name = "dict", .module = "Users" },
-        // FM11: the form of examples/macos/form_tpl: `maxlength` typing, the blur touch and `invalid`.
+        // FM11: the form of examples/macos/form: `maxlength` typing, the blur touch and `invalid`.
         .{ .name = "form", .module = "Signup" },
         // RV15: `{@render e}` on the macOS platform: a recursive Mac view from data (T3).
         .{ .name = "value", .module = "Value" },
@@ -826,7 +826,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
-        const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}_tpl", .{app.name});
+        const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}", .{app.name});
         const build_app = if (app.roc)
             b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" })
         else
@@ -878,16 +878,16 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
 
 // The Android platform's app archives (experiments/skip-cross-compile PLAN.md A3): Roc has no
 // Android target, so an app is an archive of a glibc target that NDK clang links (A0, A8).
-//   zig build android-archive  examples/android/counter_tpl with `boink build --target=T` for
+//   zig build android-archive  examples/android/counter with `boink build --target=T` for
 //                              x64glibc and arm64glibc; tests/mobile/archive.py checks each
 //                              (machine, PIC, the provides, only hosted and runtime names open)
 fn addAndroidArchive(b: *std.Build, roc: []const u8) void {
-    const step = b.step("android-archive", "Build examples/android/counter_tpl as x64glibc and arm64glibc app archives and check their machine, provides and open names (tests/mobile/archive.py)");
+    const step = b.step("android-archive", "Build examples/android/counter as x64glibc and arm64glibc app archives and check their machine, provides and open names (tests/mobile/archive.py)");
     const targets = [_]struct { roc: []const u8, machine: []const u8 }{
         .{ .roc = "x64glibc", .machine = "X86-64" },
         .{ .roc = "arm64glibc", .machine = "AArch64" },
     };
-    const dir = "examples/android/counter_tpl";
+    const dir = "examples/android/counter";
     var last: ?*std.Build.Step = null;
     for (targets) |t| {
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{t.roc}), "--opt=speed" });
@@ -970,7 +970,7 @@ fn addIosCore(b: *std.Build) void {
 //   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
 //                                  header layout (header_test.zig), the ELF symbol check of both
 //                                  archives (elf_check.zig)
-//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch}_tpl and
+//   zig build android-linux-test   examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch} and
 //                                  tests/android/lazy_tpl on the recording sink against tests/android/<app>.out
 //                                  (-Dandroid-update writes them, -Dandroid-only=NAME), then
 //                                  tests/android/parity.py against the macOS twin's transcript
@@ -1057,11 +1057,11 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
     run.addFileArg(androidEngineLib(b, dir, target).getEmittedBin());
     run.addFileArg(androidJniLib(b, dir, target, sysroot).getEmittedBin());
     const apps = [_]struct { name: []const u8, dir: []const u8, module: []const u8 }{
-        .{ .name = "counter", .dir = "examples/android/counter_tpl", .module = "Counter" },
-        .{ .name = "rows", .dir = "examples/android/rows_tpl", .module = "Rows" },
-        .{ .name = "fade", .dir = "examples/android/fade_tpl", .module = "Fade" },
-        .{ .name = "motion", .dir = "examples/android/motion_tpl", .module = "Motion" },
-        .{ .name = "tasks", .dir = "examples/android/tasks_tpl", .module = "Tasks" },
+        .{ .name = "counter", .dir = "examples/android/counter", .module = "Counter" },
+        .{ .name = "rows", .dir = "examples/android/rows", .module = "Rows" },
+        .{ .name = "fade", .dir = "examples/android/fade", .module = "Fade" },
+        .{ .name = "motion", .dir = "examples/android/motion", .module = "Motion" },
+        .{ .name = "tasks", .dir = "examples/android/tasks", .module = "Tasks" },
         .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
         // AN6: the cases of the player (tests/android/anim.py).
         .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
@@ -1071,11 +1071,11 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "play", .dir = "tests/android/play_tpl", .module = "Loops" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
         // NV3: the system Back of a routed app (tests/android/nav.py).
-        .{ .name = "routes", .dir = "examples/android/routes_tpl", .module = "" },
+        .{ .name = "routes", .dir = "examples/android/routes", .module = "" },
         // `{@render e}`: the item value.
-        .{ .name = "value", .dir = "examples/android/value_tpl", .module = "Value" },
-        .{ .name = "persist", .dir = "examples/android/persist_tpl", .module = "Persist" },
-        .{ .name = "net", .dir = "examples/android/net_tpl", .module = "Net" },
+        .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
+        .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },
+        .{ .name = "net", .dir = "examples/android/net", .module = "Net" },
     };
     const only = b.option([]const u8, "android-device-only", "zig build android-device: build only this app (a name of the list above)") orelse "";
     var last: ?*std.Build.Step = null;
@@ -1100,14 +1100,14 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
 }
 
 // The APK of the Android host (experiments/skip-cross-compile PLAN.md A8).
-//   zig build android-apk  scripts/android-apk.sh test: examples/android/counter_tpl for each ABI
+//   zig build android-apk  scripts/android-apk.sh test: examples/android/counter for each ABI
 //                          (arm64glibc, x64glibc app archives), NDK clang links it with the engine
 //                          and jni.zig into libboink_app.so (tests/android/elf_gate.py), Gradle
 //                          assembleDebug, the APK checks (tests/android/apk_check.py), the sizes
 //                          (tests/android/apk-sizes.txt), and jni.zig on the real engine and app in
 //                          a JVM (RealEngineTest). No NDK or SDK: skipped (ANDROID_APK_REQUIRED=1 fails)
 fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
-    const step = b.step("android-apk", "Link examples/android/counter_tpl into libboink_app.so for arm64-v8a and x86_64 with NDK clang, check the ELF files, assemble the debug APK with Gradle and check it offline; the real engine through JNI in a JVM");
+    const step = b.step("android-apk", "Link examples/android/counter into libboink_app.so for arm64-v8a and x86_64 with NDK clang, check the ELF files, assemble the debug APK with Gradle and check it offline; the real engine through JNI in a JVM");
     const env = &b.graph.environ_map;
     const ndk = env.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
     const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
@@ -1127,7 +1127,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         .{ .abi = "arm64-v8a", .arch = .aarch64, .roc = "arm64glibc" },
         .{ .abi = "x86_64", .arch = .x86_64, .roc = "x64glibc" },
     };
-    const app_dir = "examples/android/counter_tpl";
+    const app_dir = "examples/android/counter";
     var last: ?*std.Build.Step = null;
     var x64_app: ?std.Build.LazyPath = null;
     for (abis) |x| {
@@ -1157,8 +1157,8 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     // The persist app (x64glibc) for the second real library of RealEngineTest: a stored value in the first tree.
     const persist_build = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
     const persist_a = persist_build.addPrefixedOutputFileArg("--output=", "apk-persist-x64glibc.a");
-    persist_build.addFileArg(b.path("examples/android/persist_tpl/app.roc"));
-    persist_build.addFileInput(b.path("examples/android/persist_tpl/Persist.boink"));
+    persist_build.addFileArg(b.path("examples/android/persist/app.roc"));
+    persist_build.addFileInput(b.path("examples/android/persist/Persist.boink"));
     for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| persist_build.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
     persist_build.has_side_effects = true;
     if (boink_step) |s| persist_build.step.dependOn(s);
@@ -1329,7 +1329,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
             .{ .name = "anim_spec", .module = animSpec(b) },
         },
     }) });
-    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net}_tpl and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
+    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net} and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
     const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
@@ -1359,7 +1359,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
-        const app_dir = b.fmt("{s}/android/{s}_tpl", .{ app.in, app.name });
+        // tests/android keeps the `_tpl` suffix of its template apps; examples/android has none.
+        const app_dir = if (std.mem.eql(u8, app.in, "tests")) b.fmt("tests/android/{s}_tpl", .{app.name}) else b.fmt("examples/android/{s}", .{app.name});
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("android-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));
@@ -1461,7 +1462,7 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
     mutants.has_side_effects = true;
     var last: ?*std.Build.Step = null;
     for (apps) |app| {
-        const app_dir = b.fmt("examples/android/{s}_tpl", .{app.name});
+        const app_dir = b.fmt("examples/android/{s}", .{app.name});
         // android first: with -Dmobile-parity-update it writes the corpus that ios must equal.
         for ([_][]const u8{ "android", "ios" }) |target| {
             if (!app.ios and std.mem.eql(u8, target, "ios")) continue;

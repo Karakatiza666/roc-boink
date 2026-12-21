@@ -5,12 +5,12 @@
 
 NAME.txt holds the canonical lines of one spec (`tests/spec/emit.roc --host web`: a `test "NAME"`
 line, then one step each). PATH is the page the spec opens, as the web runner opens it
-(`/await/?manual-time`, `/hydrate/`). The verdict lines go to DIR/NAME.verdict in the format of the
+(`/await_l3/?manual-time`, `/hydrate_l3/`). The verdict lines go to DIR/NAME.verdict in the format of the
 runners (`ok N STEP`, `fail N STEP # why`, `passed N of N`), so `scripts/spec-verdict.sh` can compare
 them with the spec's `.verdict` golden. The driver is SafariDriver, geckodriver or chromedriver:
 only the browser name of the session differs (--browser).
 
-Only the steps of examples/hydrate and examples/await are implemented (plain urllib, no pip). A
+Only the steps of examples/hydrate_l3 and examples/await_l3 are implemented (plain urllib, no pip). A
 step it lacks makes the spec fail with "not implemented", which is a finding, not a pass.
 
     safari-spec.py --check NAME.txt [NAME.txt ...]
@@ -430,7 +430,7 @@ def main():
     ok = True
     try:
         print("browser: %s %s on %s" % (d.caps.get("browserName"), d.caps.get("browserVersion"), d.caps.get("platformName")))
-        d.s("POST", "/url", {"url": a.base + "/hydrate/"})
+        d.s("POST", "/url", {"url": a.base + "/hydrate_l3/"})
         feature = d.sync_js(FEATURE_JS)
         print("feature check (no flag set): " + feature)
         with open(a.out + "/feature.json", "w") as f:

@@ -157,7 +157,7 @@ def main():
     os.environ["AT_SPI_BUS_ADDRESS"] = addr
     Atspi.init()
     run("counter", exes[0], counter)
-    run("todomvc_tpl", exes[1], todomvc)
+    run("todomvc", exes[1], todomvc)
     # The control: no socket, no window.
     os.rename(SOCKET, SOCKET + ".away")
     try:

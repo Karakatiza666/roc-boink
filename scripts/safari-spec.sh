@@ -21,8 +21,8 @@ opt=${OPT:-speed}
 out=$root/.tmp/safari
 rm -rf "$out"
 mkdir -p "$out/lines" "$root/build/$opt"
-specs=(examples/hydrate/specs/hydrate.scm examples/await/specs/await.scm)
-pages=("hydrate.txt=/hydrate/" "await.txt=/await/?manual-time")
+specs=(examples/hydrate_l3/specs/hydrate.scm examples/await_l3/specs/await.scm)
+pages=("hydrate.txt=/hydrate_l3/" "await.txt=/await_l3/?manual-time")
 fail=0
 
 echo "== Safari"
@@ -35,9 +35,9 @@ sudo safaridriver --enable || { echo "safari-spec: safaridriver --enable failed"
 
 echo "== build"
 "$ZIG" build host || { echo "safari-spec: zig build host failed"; exit 1; }
-scripts/roc-build-app.sh "$ROC" "$opt" examples/await/app.roc "build/$opt/await.wasm" || exit 1
-scripts/roc-build-app.sh "$ROC" "$opt" examples/hydrate/app.roc "build/$opt/hydrate.wasm" || exit 1
-node scripts/prerender.mjs "build/$opt/hydrate.wasm" "build/$opt/hydrate.html" || exit 1
+scripts/roc-build-app.sh "$ROC" "$opt" examples/await_l3/app.roc "build/$opt/await_l3.wasm" || exit 1
+scripts/roc-build-app.sh "$ROC" "$opt" examples/hydrate_l3/app.roc "build/$opt/hydrate_l3.wasm" || exit 1
+node scripts/prerender.mjs "build/$opt/hydrate_l3.wasm" "build/$opt/hydrate_l3.html" || exit 1
 "$ROC" build $ROC_LOWER --output="$out/emit" tests/spec/emit.roc > "$out/emit.build" 2>&1
 [ -x "$out/emit" ] || { cat "$out/emit.build"; echo "safari-spec: tests/spec/emit.roc did not build"; exit 1; }
 "$out/emit" --host web --out "$out/lines" "${specs[@]}" || { echo "safari-spec: emit failed"; exit 1; }
@@ -51,7 +51,7 @@ safaridriver -p "$drv" > "$out/safaridriver.log" 2>&1 &
 sd=$!
 trap 'kill $serve $sd 2> /dev/null' EXIT
 for _ in $(seq 100); do
-	curl -sf -o /dev/null "http://127.0.0.1:$port/hydrate/" && curl -sf -o /dev/null "http://127.0.0.1:$drv/status" && break
+	curl -sf -o /dev/null "http://127.0.0.1:$port/hydrate_l3/" && curl -sf -o /dev/null "http://127.0.0.1:$drv/status" && break
 	sleep 0.2
 done
 curl -s "http://127.0.0.1:$drv/status" | tee "$out/driver-status.json"

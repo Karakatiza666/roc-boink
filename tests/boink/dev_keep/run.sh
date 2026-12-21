@@ -6,12 +6,12 @@
 #
 # | Case | App                                  | Want                                            |
 # |------|--------------------------------------|-------------------------------------------------|
-# | 1    | examples/todomvc                     | `keep` in the copy's `App.{ ... }`; it saves JSON |
-# | 2    | examples/jsbench/app.roc             | no `keep`; one line names `Random.Seed`, and    |
+# | 1    | examples/todomvc_l3                     | `keep` in the copy's `App.{ ... }`; it saves JSON |
+# | 2    | examples/jsbench_l3/app.roc             | no `keep`; one line names `Random.Seed`, and    |
 # |      |                                      | a second run says nothing (the same types)      |
-# | 3    | examples/todomvc with its own `keep` | the copy is the app; its `keep` saves           |
+# | 3    | examples/todomvc_l3 with its own `keep` | the copy is the app; its `keep` saves           |
 # | 4    | examples/blitz/todos.roc (`keep`)  | `on main`; `dev: {}` in the copy's `App.{ ... }`  |
-# | 5    | examples/blitz/todomvc_tpl (`ops`) | `on main`; `dev: {}, keep` in the copy's        |
+# | 5    | examples/blitz/todomvc (`ops`) | `on main`; `dev: {}, keep` in the copy's        |
 # |      |                                      | `App.{ ... }` and the generated `keep`          |
 # | 6    | a Blitz app whose `main` is no       | `off`, the reason; the copy is the app          |
 # |      | `App.{ ... }` literal                |                                                 |
@@ -35,12 +35,12 @@ save() { timeout 60 node "$here/save.mjs" "$1"; }
 rm -rf "$work"
 mkdir -p "$work/todomvc" "$work/jsbench" "$work/own"
 # Copies four levels deep: each relative path of a header gets ../../.
-sed 's#"\.\./#"../../../#g' examples/todomvc/app.roc >"$work/todomvc/app.roc"
-sed 's#"\.\./#"../../../#g' examples/jsbench/app.roc >"$work/jsbench/jsbench.roc"
-sed -e 's#"\.\./#"../../../#g' -e 's/^main = App\.{ init!, view }$/main = App.{ init!, view, keep }/' examples/todomvc/app.roc >"$work/own/app.roc"
+sed 's#"\.\./#"../../../#g' examples/todomvc_l3/app.roc >"$work/todomvc/app.roc"
+sed 's#"\.\./#"../../../#g' examples/jsbench_l3/app.roc >"$work/jsbench/jsbench.roc"
+sed -e 's#"\.\./#"../../../#g' -e 's/^main = App\.{ init!, view }$/main = App.{ init!, view, keep }/' examples/todomvc_l3/app.roc >"$work/own/app.roc"
 printf '\nkeep : Ctx.Keep(Model)\nkeep = { save: |_m| Ok("own"), load: |_text, fresh| Ok(fresh) }\n' >>"$work/own/app.roc"
 
-grep -qx 'main = App.{ init!, view, keep }' "$work/own/app.roc" || bad "3 own: no copy with keep (examples/todomvc/app.roc changed)"
+grep -qx 'main = App.{ init!, view, keep }' "$work/own/app.roc" || bad "3 own: no copy with keep (examples/todomvc_l3/app.roc changed)"
 
 # 1. todomvc: the generated `keep` in the copy's `App.{ ... }`, and the check platform calls it.
 if dev "$work/todomvc/app.roc" "$work/todomvc.log"; then
@@ -89,16 +89,16 @@ check() { # app.roc log [roc options]: boink check --dev-keep, with a time limit
 mkdir -p "$work/blitz" "$work/blitz_tpl" "$work/blitz_nolit"
 sed 's#"\.\./\.\./#"../../../../#g' examples/blitz/todos.roc >"$work/blitz/todos.roc"
 cp examples/blitz/tw.css "$work/blitz/"
-sed 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc_tpl/app.roc >"$work/blitz_tpl/app.roc"
-cp examples/blitz/todomvc_tpl/TodoMvc.boink "$work/blitz_tpl/"
+sed 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc/app.roc >"$work/blitz_tpl/app.roc"
+cp examples/blitz/todomvc/TodoMvc.boink "$work/blitz_tpl/"
 check "$work/blitz/todos.roc" "$work/blitz.log"
 grep -qx "on main" "$work/blitz/.boink/todos.keep" && ok "4 Blitz todos: keep state on main" || { bad "4 Blitz todos: keep state $(cat "$work/blitz/.boink/todos.keep" 2>&1)"; tail -20 "$work/blitz.log"; }
 grep -qx 'main = App.{ init!, view, keep, dev: {} }' "$work/blitz/.boink/todos/todos.roc" && ok "4 Blitz todos: dev in the copy's App literal" || { bad "4 Blitz todos: the copy's main: $(grep '^main = ' "$work/blitz/.boink/todos/todos.roc")"; }
 grep -q '^No errors found' "$work/blitz.log" && ok "4 Blitz todos: the dev build checks" || { bad "4 Blitz todos: roc check"; tail -20 "$work/blitz.log"; }
 check "$work/blitz_tpl/app.roc" "$work/blitz_tpl.log"
-grep -qx "on main" "$work/blitz_tpl/.boink/app.keep" && ok "5 blitz todomvc_tpl: keep state on main" || { bad "5 blitz todomvc_tpl: keep state $(cat "$work/blitz_tpl/.boink/app.keep" 2>&1)"; tail -20 "$work/blitz_tpl.log"; }
+grep -qx "on main" "$work/blitz_tpl/.boink/app.keep" && ok "5 blitz todomvc: keep state on main" || { bad "5 blitz todomvc: keep state $(cat "$work/blitz_tpl/.boink/app.keep" 2>&1)"; tail -20 "$work/blitz_tpl.log"; }
 grep -qx 'main = App.{ init!, view, ops, dev: {}, keep }' "$work/blitz_tpl/.boink/app/app.roc" && grep -q '^keep = { save: |m| Json.to_str_try(m)' "$work/blitz_tpl/.boink/app/app.roc" && grep -q '^No errors found' "$work/blitz_tpl.log" \
-	&& ok "5 blitz todomvc_tpl: the copy gets dev and keep and checks" || { bad "5 blitz todomvc_tpl: no dev or keep in the copy, or roc check"; tail -20 "$work/blitz_tpl.log"; }
+	&& ok "5 blitz todomvc: the copy gets dev and keep and checks" || { bad "5 blitz todomvc: no dev or keep in the copy, or roc check"; tail -20 "$work/blitz_tpl.log"; }
 # 6. `main` is not an `App.{ ... }` literal: no dev build, with the reason.
 sed -e 's#"\.\./\.\./#"../../../../#g' -e 's/^main = App\.{ init!, view, keep }$/main = the_app\n\nthe_app = App.{ init!, view, keep }/' examples/blitz/todos.roc >"$work/blitz_nolit/todos.roc"
 cp examples/blitz/tw.css "$work/blitz_nolit/"

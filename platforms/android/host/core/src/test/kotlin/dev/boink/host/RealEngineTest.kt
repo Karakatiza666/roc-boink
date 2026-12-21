@@ -1,4 +1,4 @@
-// The real engine and counter_tpl behind jni.zig in a JVM (PLAN.md A8): the corpus of tests/mobile/parity/counter.
+// The real engine and counter behind jni.zig in a JVM (PLAN.md A8): the corpus of tests/mobile/parity/counter.
 package dev.boink.host
 
 import java.io.File
@@ -29,7 +29,7 @@ class RealEngineTest {
     }
 
     @Test fun aStoredValueIsInTheFirstTree() {
-        // The persist app (persist_tpl) in its own library: a value put before start is in the first tree.
+        // The persist app (persist) in its own library: a value put before start is in the first tree.
         val persist: String? = System.getProperty("boink.jniRealPersist")
         assumeTrue("no -PjniRealPersist", persist != null)
         BoinkEngine.load(File(persist!!).absolutePath)

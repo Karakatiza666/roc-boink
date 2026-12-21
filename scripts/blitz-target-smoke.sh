@@ -23,11 +23,11 @@
 #    USERPROFILE too); the bundle is fetched as the app's PLATFORM (a platform may expand to
 #    512 MiB, a package to 10 MiB: the bundle is over the package limit), core and html as
 #    packages;
-# 2. copies of examples/blitz/counter.roc and examples/blitz/todomvc_tpl whose headers name
+# 2. copies of examples/blitz/counter.roc and examples/blitz/todomvc whose headers name
 #    the URLs (as release.sh check_app swaps headers), built with `roc build --opt=speed` and
-#    `boink build` (todomvc_tpl has .boink templates);
+#    `boink build` (todomvc has .boink templates);
 # 3. both run headless under --boink-check with --boink-ui: counter with
-#    tests/blitz/sets/counter_smoke.txt, todomvc_tpl with tests/blitz/sets/todomvc.txt
+#    tests/blitz/sets/counter_smoke.txt, todomvc with tests/blitz/sets/todomvc.txt
 #    (timeout 120 each, as package-blitz.sh's release smoke); exit 0 and no FAIL line. With
 #    ALLOC_RECORD=1 the `allocs` lines of todomvc.txt only print: tests/blitz/alloc_limits.txt
 #    holds x64 measurements, and the allocation gate stays on x64 (blitz-release-smoke). This
@@ -131,14 +131,14 @@ swap_headers() { # FILE
 	grep -q "platform \"$pf_url\"" "$1" || bad "the header of $1 names no platform URL"
 	! grep -qE '"(\.\./)+(packages|platforms)/' "$1" || bad "the header of $1 still names a path"
 }
-mkdir -p "$work/apps/counter" "$work/apps/todomvc_tpl"
+mkdir -p "$work/apps/counter" "$work/apps/todomvc"
 cp examples/blitz/counter.roc "$work/apps/counter/"
-cp examples/blitz/todomvc_tpl/app.roc examples/blitz/todomvc_tpl/*.boink "$work/apps/todomvc_tpl/"
+cp examples/blitz/todomvc/app.roc examples/blitz/todomvc/*.boink "$work/apps/todomvc/"
 swap_headers "$work/apps/counter/counter.roc"
-swap_headers "$work/apps/todomvc_tpl/app.roc"
+swap_headers "$work/apps/todomvc/app.roc"
 
 counter=$work/bin/counter$exe_ext
-todomvc=$work/bin/todomvc_tpl$exe_ext
+todomvc=$work/bin/todomvc$exe_ext
 # A build passes when it exits 0 and writes the executable (roc exits 2 on a warning alone,
 # and a warning in a package that is not ours is no failure: release-lib.sh clean decides).
 built() { # LOG EXE CODE
@@ -157,8 +157,8 @@ code=0
 (cd "$work/apps/counter" && in_home "$ROC" build $ROC_LOWER --opt=speed --output="$counter" counter.roc) > "$work/log/counter.build" 2>&1 || code=$?
 built "$work/log/counter.build" "$counter" "$code"
 code=0
-(cd "$work/apps/todomvc_tpl" && in_home "$BOINK" build --roc="$ROC" --opt=speed --output="$todomvc" "$work/apps/todomvc_tpl/app.roc") > "$work/log/todomvc_tpl.build" 2>&1 || code=$?
-built "$work/log/todomvc_tpl.build" "$todomvc" "$code"
+(cd "$work/apps/todomvc" && in_home "$BOINK" build --roc="$ROC" --opt=speed --output="$todomvc" "$work/apps/todomvc/app.roc") > "$work/log/todomvc.build" 2>&1 || code=$?
+built "$work/log/todomvc.build" "$todomvc" "$code"
 
 # Headless runs, from the repository root (the scripts' paths).
 # ALLOC_RECORD=1: the `allocs` lines print their counts and check nothing (uiscript.rs); the
@@ -176,7 +176,7 @@ run() { # NAME EXE SCRIPT
 	fi
 }
 run counter "$counter" tests/blitz/sets/counter_smoke.txt
-run todomvc_tpl "$todomvc" tests/blitz/sets/todomvc.txt
+run todomvc "$todomvc" tests/blitz/sets/todomvc.txt
 
 # The dev-free test (package-blitz.sh dev_free, without its x64glibc size limits).
 for exe in "$counter" "$todomvc"; do

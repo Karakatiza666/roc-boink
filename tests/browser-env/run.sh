@@ -110,8 +110,8 @@ site boink-ops-diff.mjs env BOINK_PLAYWRIGHT="$mod" node scripts/boink-ops-diff.
 site dev_web.mjs env PW="$mod" node tests/e2e/dev_web.mjs "$url/" "$work" "$url/" "$work"
 site tw-web.mjs node tests/dvui/window/tw-web.mjs "$work"
 site h0-drive.mjs env BOINK_PLAYWRIGHT="$mod" node experiments/h0-places/drive.mjs "$url" none "$work/h0-script.json"
-rocsite Browser.roc tests/e2e/counter_test.roc
-rocsite TodoPage.roc examples/todomvc/tests/key_calls_test.roc
+rocsite Browser.roc tests/e2e/counter_l3_test.roc
+rocsite TodoPage.roc examples/todomvc_l3/tests/key_calls_test.roc
 rocsite web.roc tests/spec/web.roc --base "$url" none.scm
 rocsite apps_test.roc tests/release/apps_test.roc
 

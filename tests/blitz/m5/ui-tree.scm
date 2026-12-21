@@ -2,11 +2,11 @@
 ; (docs/BOINK_SPECS.md 6.9, SP4c).
 (test "Blitz m5/ui-tree"
   (setup
-    (app "examples/widgets/blitz.roc")
+    (app "examples/widgets_l3/blitz.roc")
     (hosts blitz))
   (steps
     (size 640 720)
-    ; Milestone M5, packages/ui: `Ui.tree`, the WAI-ARIA tree view (examples/widgets): the
+    ; Milestone M5, packages/ui: `Ui.tree`, the WAI-ARIA tree view (examples/widgets_l3): the
     ; focus stays on the `role=tree`; Up/Down over the shown nodes, Right expands or enters,
     ; Left collapses or goes to the parent, Home/End, Enter selects; the arrow's click expands.
     (expect-attr (css "#files") "role" "tree")

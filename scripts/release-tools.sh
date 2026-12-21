@@ -41,7 +41,7 @@
 #       bytes; the archive's file list; the binary's format (file(1)); no build-machine path in
 #       the binary (the repository root and $HOME); the aarch64-macos binary has
 #       LC_CODE_SIGNATURE after tar and extraction; the x86_64-linux boink runs `boink check`
-#       of a copy of examples/todomvc_tpl with a fresh HOME and Roc cache, and its
+#       of a copy of examples/todomvc with a fresh HOME and Roc cache, and its
 #       `boink --version` prints `boink VERSION` (the manifest's version; a build without
 #       -Dversion prints `boink dev`).
 #
@@ -213,20 +213,20 @@ PY
   want=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$out/manifest.json") || return 1
   got=$(timeout 30 "$w/x86_64-linux/bin/boink" --version 2>&1) || true
   [ "$got" = "boink $want" ] || bad "x86_64-linux: boink --version printed '$got', not 'boink $want'"
-  # The x86_64 Linux boink checks a copy of examples/todomvc_tpl (its paths made right for the
+  # The x86_64 Linux boink checks a copy of examples/todomvc (its paths made right for the
   # copy's place) with a fresh HOME and Roc cache.
-  local app=$w/todomvc_tpl up log
-  cp -r "$TOOLS_ROOT/examples/todomvc_tpl" "$app"
+  local app=$w/todomvc up log
+  cp -r "$TOOLS_ROOT/examples/todomvc" "$app"
   rm -rf "$app/.boink"
   up=$(realpath --relative-to="$app" "$TOOLS_ROOT")
   sed -i "s|\"\.\./\.\./|\"$up/|" "$app/app.roc"
   mkdir -p "$w/home/.cache"
   if log=$(cd "$app" && env -i PATH=/usr/bin:/bin HOME="$w/home" XDG_CACHE_HOME="$w/home/.cache" TMPDIR="${TMPDIR:-$TOOLS_ROOT/.tmp/tmp}" \
     "$w/x86_64-linux/bin/boink" check --roc="$roc" app.roc 2>&1); then
-    echo "[release-tools] x86_64-linux: boink check of a todomvc_tpl copy passed (a fresh HOME and Roc cache)" >&2
+    echo "[release-tools] x86_64-linux: boink check of a todomvc copy passed (a fresh HOME and Roc cache)" >&2
   else
     printf '%s\n' "$log" | tail -20 >&2
-    bad "x86_64-linux: boink check of a todomvc_tpl copy"
+    bad "x86_64-linux: boink check of a todomvc copy"
   fi
   rm -rf "$w"
   [ $fails -eq 0 ]

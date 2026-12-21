@@ -52,11 +52,11 @@
 #       the release as an x86_64 Linux user sees it: a fresh HOME and Roc cache, filled from a
 #       local server of RELEASE_DIR (each bundle by its kind: a platform may expand to 512 MiB,
 #       a package to 10 MiB), then per platform its check (Blitz: `roc build` of counter, todos
-#       and its copy without `keep` on the URL, boink's build of todomvc_tpl; counter's M0
-#       script, todos' harness script and todomvc_tpl's sets script headless; the
+#       and its copy without `keep` on the URL, boink's build of todomvc; counter's M0
+#       script, todos' harness script and todomvc's sets script headless; the
 #       size-and-symbol test of scripts/package-blitz.sh dev-free; counter linked for arm64glibc
-#       and x64mingw). Then check_platform of roc-boink-plugin: `roc build` of a plugin_tpl
-#       copy's Build.roc on the plugin URLs (plugin_tpl_copy, release-lib.sh). Then the boink
+#       and x64mingw). Then check_platform of roc-boink-plugin: `roc build` of a plugin
+#       copy's Build.roc on the plugin URLs (plugin_copy, release-lib.sh). Then the boink
 #       archives (tools_check, scripts/release-tools.sh). Then the boink tool bundles
 #       (boink_tool_check, scripts/release-boink-tool.sh: the bundles' contents, then `tln tool
 #       install` through tests/release/talon_fake_api.py and `boink --version`). Then boink new
@@ -245,14 +245,14 @@ blitz_check() { # WORK HOME URL CORE_URL HTML_URL
 	local boink=$BLITZ_REL/boink/bin/boink
 	[ -x "$boink" ] || die "no $boink (scripts/package-blitz.sh build boink)"
 	bad() { echo "[release-platforms] FAIL: blitz: $*"; fails=$((fails + 1)); }
-	mkdir -p "$w/bin" "$w/blitz/todomvc_tpl"
+	mkdir -p "$w/bin" "$w/blitz/todomvc"
 	ln -sf "$roc" "$w/bin/roc"
 	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css "$w/blitz/"
-	cp examples/blitz/todomvc_tpl/app.roc examples/blitz/todomvc_tpl/TodoMvc.boink "$w/blitz/todomvc_tpl/"
+	cp examples/blitz/todomvc/app.roc examples/blitz/todomvc/TodoMvc.boink "$w/blitz/todomvc/"
 	sed 's/^main = App\.{ init!, view, keep }$/main = App.{ init!, view }/' "$w/blitz/todos.roc" > "$w/blitz/todos_nokeep.roc"
 	grep -qx 'main = App.{ init!, view }' "$w/blitz/todos_nokeep.roc" || bad "no copy of todos without keep (its main changed)"
 	# The headers name the URLs: the platform, core and html of the release.
-	for src in "$w"/blitz/*.roc "$w/blitz/todomvc_tpl/app.roc"; do
+	for src in "$w"/blitz/*.roc "$w/blitz/todomvc/app.roc"; do
 		python3 -I - "$src" "$url" "$core_url" "$html_url" <<'PY' || die "the header of $src"
 import re, sys
 path, pf, core, html = sys.argv[1:]
@@ -275,12 +275,12 @@ PY
 		fi
 	done
 	# boink's build of the template app (its `ops`), as bin/boink-build of the SDK runs it.
-	exe=$w/blitz/todomvc_tpl/app-ops
-	if (cd "$w/blitz/todomvc_tpl" && "${renv[@]}" "$boink" build --roc=roc --output="$exe" app.roc > "$w/todomvc_tpl.build" 2>&1) && [ -x "$exe" ]; then
-		echo "[release-platforms] blitz: boink build todomvc_tpl/app.roc on the URL: $(stat -c %s "$exe") B"
+	exe=$w/blitz/todomvc/app-ops
+	if (cd "$w/blitz/todomvc" && "${renv[@]}" "$boink" build --roc=roc --output="$exe" app.roc > "$w/todomvc.build" 2>&1) && [ -x "$exe" ]; then
+		echo "[release-platforms] blitz: boink build todomvc/app.roc on the URL: $(stat -c %s "$exe") B"
 	else
-		bad "boink build todomvc_tpl/app.roc"
-		tail -15 "$w/todomvc_tpl.build"
+		bad "boink build todomvc/app.roc"
+		tail -15 "$w/todomvc.build"
 	fi
 	# Headless: the harness, no window (and no display, no D-Bus session).
 	local -a hl=(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS)
@@ -304,18 +304,18 @@ PY
 			tail -5 "$w/todos.err"
 		fi
 	fi
-	exe=$w/blitz/todomvc_tpl/app-ops
+	exe=$w/blitz/todomvc/app-ops
 	if [ -x "$exe" ]; then
-		if (cd "$ROOT" && "${hl[@]}" BOINK_ALLOC_TAG=ops timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/sets/todomvc.txt" > "$w/todomvc_tpl.out" 2> "$w/todomvc_tpl.err"); then
-			echo "[release-platforms] blitz: todomvc_tpl: the sets script tests/blitz/sets/todomvc.txt passes"
+		if (cd "$ROOT" && "${hl[@]}" BOINK_ALLOC_TAG=ops timeout 120 "$exe" --boink-check --boink-ui "$ROOT/tests/blitz/sets/todomvc.txt" > "$w/todomvc.out" 2> "$w/todomvc.err"); then
+			echo "[release-platforms] blitz: todomvc: the sets script tests/blitz/sets/todomvc.txt passes"
 		else
-			bad "todomvc_tpl: tests/blitz/sets/todomvc.txt"
-			grep -A3 FAIL "$w/todomvc_tpl.out" | head -12
-			tail -5 "$w/todomvc_tpl.err"
+			bad "todomvc: tests/blitz/sets/todomvc.txt"
+			grep -A3 FAIL "$w/todomvc.out" | head -12
+			tail -5 "$w/todomvc.err"
 		fi
 	fi
 	# The size-and-symbol test (FL1b F3) on the executables built from the URL.
-	if ! scripts/package-blitz.sh dev-free "$w/blitz/counter" "$w/blitz/todos" "$w/blitz/todomvc_tpl/app-ops" "$w/blitz/todos_nokeep"; then
+	if ! scripts/package-blitz.sh dev-free "$w/blitz/counter" "$w/blitz/todos" "$w/blitz/todomvc/app-ops" "$w/blitz/todos_nokeep"; then
 		fails=$((fails + 1))
 	fi
 	# The other two targets link from the URL (they run on their own OS: the runners).
@@ -482,14 +482,14 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] $p: check_platform built $app (header-$p.roc) on the URL from a fresh Roc cache; $f, $(stat -c %s "$rel/$f") B download, $(du -sb --apparent-size "$home/.cache/roc/packages/$h" | cut -f1) B expanded in the Roc cache"
 		"${p}_check" "$w/$p" "$home" "$url" "$core_url" "$html_url" || fails=$((fails + 1))
 	done
-	# The plugin platform: a plugin_tpl copy whose Build.roc names the plugin URLs.
+	# The plugin platform: a plugin copy whose Build.roc names the plugin URLs.
 	local pf_url api_url
 	pf_url=$(url_of roc-boink-plugin "$rel") || die "$rel/urls.txt has no roc-boink-plugin"
 	api_url=$(url_of roc-boink-plugin-api "$rel") || die "$rel/urls.txt has no roc-boink-plugin-api"
 	mkdir -p "$w/plugin"
-	plugin_tpl_copy "$w/plugin/app" "$pf_url" "$api_url" || die "plugin_tpl_copy"
+	plugin_copy "$w/plugin/app" "$pf_url" "$api_url" || die "plugin_copy"
 	if check_platform "$w/plugin-home" "$w/serve" "$rel" roc-boink-plugin "$w/plugin/app/Build.roc" && [ -x "$w/plugin/app/Build" ]; then
-		echo "[release-platforms] plugin: check_platform built the plugin runner of a plugin_tpl copy on the URLs from a fresh Roc cache"
+		echo "[release-platforms] plugin: check_platform built the plugin runner of a plugin copy on the URLs from a fresh Roc cache"
 	else
 		echo "[release-platforms] FAIL: plugin: check_platform of roc-boink-plugin"
 		fails=$((fails + 1))

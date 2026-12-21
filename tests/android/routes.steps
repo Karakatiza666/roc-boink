@@ -1,4 +1,4 @@
-# examples/android/routes_tpl on the Android recording sink (NV3): the system Back of a routed app. `back` is the
+# examples/android/routes on the Android recording sink (NV3): the system Back of a routed app. `back` is the
 # system Back that goes to the router (boink_engine_nav_go(-1)); `expect-back N` is boink_engine_nav_back: 0 the
 # app leaves, 1 one entry back is free, 2 a leave guard holds it.
 start

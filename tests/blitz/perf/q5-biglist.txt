@@ -1,5 +1,5 @@
 args "10000 plain"
-# Desktop work queue Q5 (large documents): examples/biglist/blitz.roc with 10,000 rows
+# Desktop work queue Q5 (large documents): examples/biglist_l3/blitz.roc with 10,000 rows
 # mounted (`plain`, no culling; about 60,000 nodes) in a scrolling box. Run with
 # BOINK_UI_TIMES=1 by tests/blitz/perf/q5.sh: a `[time]` line per step.
 # The checkboxes are `input.done`: a done row's own class is `row done`, so a bare `.done`

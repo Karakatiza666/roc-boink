@@ -1,5 +1,5 @@
 # roc-spec runner for the Boink browser tests (from Joy's, licenses/joy/): runs tests/e2e/*_test.roc,
-# then examples/**/*_test.roc (for example examples/todomvc/tests/), each as a
+# then examples/**/*_test.roc (for example examples/todomvc_l3/tests/), each as a
 # standalone app with its own Chromium. Run from the repo root.
 # Invoked by scripts/e2e-web.sh (zig build e2e-web), which builds the apps,
 # starts platforms/web/www/serve.mjs and exports JOY_E2E_URL first.

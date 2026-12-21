@@ -171,7 +171,7 @@ PY
     fi
   fi
   # RT1: the router's host in the native runner (`boink.nav`, packages/spec/Native.roc), in a
-  # copy of the tree whose Native.roc has the mutant: examples/navigation/specs/navigation.scm
+  # copy of the tree whose Native.roc has the mutant: examples/navigation_l3/specs/navigation.scm
   # fails at a step. `back` and `forward` that answer with no `pop`, and a `replace` that pushes.
   # native_mutant WHAT OLD NEW COUNT DIR SPEC FILE...: the same in a copy of the tree with SPEC's
   # files (its .scm, its .verdict and the FILEs, paths of the tree). nav_mutant is it for navigation.scm.
@@ -210,7 +210,7 @@ PY
       fail=1
     fi
   }
-  nav_mutant() { native_mutant "$1" "$2" "$3" "$4" "$5" examples/navigation/specs/navigation.scm examples/navigation/app.roc; }
+  nav_mutant() { native_mutant "$1" "$2" "$3" "$4" "$5" examples/navigation_l3/specs/navigation.scm examples/navigation_l3/app.roc; }
   nav_mutant "back and forward fire no pop" 'nav_fire(moved, "pop\n${nav_at(moved).to_str()}\n${l}")' 'Ok(moved)' 2 mutant-nav-pop
   nav_mutant "replace pushes" '"replace" => { ..st, location: arg, pending:' '"replace" => { ..st, location: arg, back: st.back.append(st.location), forward: [], pending:' 1 mutant-nav-replace
   # WN3 M6: a host with no layout mounts the places [0, 50) when the app sets `initial: 7`:

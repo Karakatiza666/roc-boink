@@ -1,0 +1,6 @@
+test "routes: a deep link to a guarded page"
+ok 1 expect-current-location "/routes/login"
+ok 2 expect-document-title "Log in"
+ok 3 expect-absent css "#new-post"
+ok 4 expect-law
+passed 4 of 4

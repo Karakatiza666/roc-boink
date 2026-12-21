@@ -1,0 +1,28 @@
+app [Model, main] {
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
+}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Template
+import Contacts
+
+# A contact list as a template (docs/TEMPLATES_DESIGN.md 5.13, a lazy list
+# of 10,000 contacts with a search filter, `{#each contacts.keep_if(|c| matches(query, c))
+# as c (c.id) lazy}`, a selection and a detail pane. Run with
+# tests/e2e/contacts_test.roc (scripts/l3-sets.sh, and the e2e-web suite).
+Model : Contacts.Model
+
+main = App.{ init!, view, ops }
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Contacts.init!(flags, ctx)
+
+view : View(Model)
+view = Contacts.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Contacts.ops

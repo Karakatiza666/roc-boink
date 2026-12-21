@@ -1,14 +1,14 @@
 ; Converted from tests/blitz/m5/biglist.txt by scripts/spec-from-txt.py blitz
 ; (docs/BOINK_SPECS.md 6.9, SP4c). Milestone M5: list culling in the engine
 ; (`Html.each_lazy`, docs/gpu/blitz-design.md 8.4, WN4) on a real Blitz document:
-; examples/biglist/blitz.roc, 10,000 rows of 24 px in a 240 px box (238 px inside its border); the
+; examples/biglist_l3/blitz.roc, 10,000 rows of 24 px in a 240 px box (238 px inside its border); the
 ; render law after every step prints each row of a lazy each, so 100,000 rows would cost seconds a step.
 ; Only the rows in view plus 4 rows of overscan are mounted, between spacers that keep the
 ; box's scroll height; a scroll moves the places (the host measures the rows, `lazy.rs`); rows
 ; that stay keep their nodes; the render law holds after every step.
 (test "Blitz m5/biglist"
   (setup
-    (app "examples/biglist/blitz.roc")
+    (app "examples/biglist_l3/blitz.roc")
     (args "10000")
     (hosts blitz))
   (steps

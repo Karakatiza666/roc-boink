@@ -10,7 +10,7 @@
 #
 # The regression tests next to it (`resolve_visits_follow_the_change`,
 # `incremental_matches_fresh`) run with the host's unit tests (scripts/blitz.sh test).
-# The culled list (examples/biglist) is measured by the harness line `bench wheel`
+# The culled list (examples/biglist_l3) is measured by the harness line `bench wheel`
 # (tests/blitz/perf/biglist-bench.txt, `scripts/blitz.sh perf` runs both).
 #
 # Run it inside a memory-capped scope, alone (timings):

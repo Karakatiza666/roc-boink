@@ -16,7 +16,7 @@
 # | 4   | codesign -v prints nothing and exits 0; macho-adhoc-check.py passes                      |
 # | 5   | mutant: the copy with its signature removed fails codesign -v and macho-adhoc-check.py   |
 # | 6   | boink --version prints `boink <version of build.zig.zon>`                                |
-# | 7   | boink check and emit of a copy of examples/todomvc_tpl; the files equal those of    |
+# | 7   | boink check and emit of a copy of examples/todomvc; the files equal those of    |
 # |     | the archived boink (zig/boink/build.zig, aarch64-macos.$TOOLS_MIN_MACOS of scripts/release-tools.sh)  |
 # | 8   | x64mac: roc build --target=x64mac links; with Rosetta (arch -x86_64) rows 6 and 7 run too, |
 # |     | without it the summary says "link only"                                                 |
@@ -47,30 +47,30 @@ build() {
     > "$W/link-$1.log" 2>&1 || { cat "$W/link-$1.log" >&2; die "roc build --target=$1 failed"; }
 }
 
-# smoke NAME BIN [PREFIX...]: rows 6 and 7 for BIN (run as PREFIX BIN), its copy of todomvc_tpl in $W/NAME.
+# smoke NAME BIN [PREFIX...]: rows 6 and 7 for BIN (run as PREFIX BIN), its copy of todomvc in $W/NAME.
 smoke() {
   local name=$1 bin=$2 got app
   shift 2
   got=$("${LIM[@]}" 30 "$@" "$bin" --version) || die "$name: boink --version failed"
   [ "$got" = "boink $VERSION" ] || die "$name: boink --version printed '$got', not 'boink $VERSION'"
-  app=$W/$name/todomvc_tpl
+  app=$W/$name/todomvc
   rm -rf "$W/$name"; mkdir -p "$W/$name/home"
-  cp -R "$ROOT/examples/todomvc_tpl" "$app"; rm -rf "$app/.boink"
+  cp -R "$ROOT/examples/todomvc" "$app"; rm -rf "$app/.boink"
   # The app names the repository's platform by a relative path (roc refuses an absolute one):
   # make it the path from the copy back to this checkout.
   local up; up=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$ROOT" "$app")
   sed -i.orig "s|\"\.\./\.\./|\"$up/|" "$app/app.roc"; rm -f "$app/app.roc.orig"
   [ -f "$app/$(sed -n 's|.*"\(\.\./[^"]*main\.roc\)".*|\1|p' "$app/app.roc" | head -1)" ] || die "$name: the platform path of the copy's app.roc names no file"
   (cd "$app" && env -i PATH=/usr/bin:/bin HOME="$W/$name/home" TMPDIR="$W/tmp" "${LIM[@]}" 300 "$@" "$bin" check --roc="$ROC" app.roc) \
-    > "$W/$name-check.log" 2>&1 || { cat "$W/$name-check.log" >&2; die "$name: boink check of todomvc_tpl failed"; }
+    > "$W/$name-check.log" 2>&1 || { cat "$W/$name-check.log" >&2; die "$name: boink check of todomvc failed"; }
   (cd "$app" && env -i PATH=/usr/bin:/bin HOME="$W/$name/home" TMPDIR="$W/tmp" "${LIM[@]}" 120 "$@" "$bin" emit TodoMvc.boink) \
     > "$W/$name.emit" 2> "$W/$name-emit.log" || { cat "$W/$name-emit.log" >&2; die "$name: boink emit failed"; }
-  say "$name: boink --version: $got; boink check and emit of todomvc_tpl pass"
+  say "$name: boink --version: $got; boink check and emit of todomvc pass"
 }
 
-# same NAME: the files of NAME's todomvc_tpl copy and its emit equal those of the archived boink.
+# same NAME: the files of NAME's todomvc copy and its emit equal those of the archived boink.
 same() {
-  diff -r "$W/$1/todomvc_tpl" "$W/archived/todomvc_tpl" > "$W/$1-diff.log" 2>&1 || { cat "$W/$1-diff.log" >&2; die "$1: the generated files differ from the archived boink's"; }
+  diff -r "$W/$1/todomvc" "$W/archived/todomvc" > "$W/$1-diff.log" 2>&1 || { cat "$W/$1-diff.log" >&2; die "$1: the generated files differ from the archived boink's"; }
   cmp "$W/$1.emit" "$W/archived.emit" || die "$1: boink emit differs from the archived boink's"
   say "$1: the generated files and the emit ($(wc -c < "$W/$1.emit" | tr -d ' ') B) equal the archived boink's"
 }

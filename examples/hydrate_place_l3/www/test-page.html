@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Boink hydration of a view built from data</title>
+</head>
+<body>
+  <!-- serve.mjs puts the page render of the view (build/<opt>/hydrate_place_l3.html) at the marker. -->
+  <div id="app"><!--ssr--></div>
+  <script>
+    // For the tests (RV5): the server nodes before the runtime starts, and the page scripts a spec
+    // runs while the boot is held (`page-script NAME`).
+    const root = document.getElementById('app');
+    window.serverNodes = [...root.querySelectorAll('*')];
+    const $ = (css) => root.querySelector(css);
+    window.pageScripts = {
+      // A repair next to the value (not in it): the static `p` becomes a `div`.
+      besideOtherTag() {
+        const p = $('#beside');
+        const div = document.createElement('div');
+        div.id = 'beside';
+        div.textContent = p.textContent;
+        p.replaceWith(div);
+      },
+      // A repair after the value: it must not take the value's place.
+      afterOtherTag() {
+        const p = $('#after');
+        const div = document.createElement('div');
+        div.id = 'after';
+        div.textContent = p.textContent;
+        p.replaceWith(div);
+      },
+    };
+  </script>
+  <script type="module">
+    import { mount } from './runtime.js';
+
+    window.app = await mount({ wasm: './app.wasm', root: document.getElementById('app'), flags: '', check: true, hydrate: true });
+    document.body.dataset.mounted = '';
+  </script>
+</body>
+</html>

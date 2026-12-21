@@ -1,4 +1,4 @@
-# examples/macos/search_tpl on the Linux test host (step M10; the step verbs:
+# examples/macos/search on the Linux test host (step M10; the step verbs:
 # platforms/macos/engine/linux_host.zig). `{#await}` on the macOS platform: each await's task
 # is owned by its pending part's block (the adapter's `startAwait`) and runs on the fake
 # clock; its end settles the part (`Host.settle!`: the pending part's REMOVE, the part's

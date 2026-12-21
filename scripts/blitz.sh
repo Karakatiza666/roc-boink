@@ -77,7 +77,7 @@
 #                                       or todos; a failing pixel golden leaves the actual image
 #                                       in .tmp/blitz/ui/actual/
 #   scripts/blitz.sh sets               the read and write sets on the Blitz host: the TodoMVC
-#                                       template (examples/blitz/todomvc_tpl) with its `ops`
+#                                       template (examples/blitz/todomvc) with its `ops`
 #                                       and a copy without them (`view` lowered), the same DOM after
 #                                       each step of tests/blitz/sets/todomvc.txt, fewer hole
 #                                       calls with the sets, and the mutant with wrong read
@@ -156,7 +156,7 @@
 #                                       the three share one GPU device and vello renderer
 #                                       (anyrender patches 0001, 0002), and with
 #                                       BOINK_SHARED_GPU=0 make three of each
-#   scripts/blitz.sh wayland            counter and todomvc_tpl in real windows on Wayland (BL1,
+#   scripts/blitz.sh wayland            counter and todomvc in real windows on Wayland (BL1,
 #                                       tests/blitz/wayland); inside scripts/hidden-display.sh --wayland
 #   scripts/blitz.sh a11y               the AT-SPI check (M6, tests/blitz/a11y): counter,
 #                                       todos, widgets, titles, files, keys, dialog and windows in real windows on this
@@ -197,7 +197,7 @@
 #                                       D1 and D2): host, then tests/blitz/perf/run.sh (resolve
 #                                       times per update of lists, documents and tables built from
 #                                       ops, 1k to 50k nodes) and tests/blitz/perf/biglist.sh
-#                                       (`bench wheel` on examples/biglist, culled and not). Times
+#                                       (`bench wheel` on examples/biglist_l3, culled and not). Times
 #                                       only, no pass or fail; not part of `test` (its counter
 #                                       tests are: the host's unit tests, perf.rs)
 #   scripts/blitz.sh bless              run the M0 and Blitz scripts and write the expected outputs
@@ -1075,7 +1075,7 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 }
 
 # The read and write sets on the Blitz host (docs/gpu/blitz-design.md 12, "Sets and dev mode"):
-# TodoMVC from a template (examples/blitz/todomvc_tpl): the app with `ops` (the op list with
+# TodoMVC from a template (examples/blitz/todomvc): the app with `ops` (the op list with
 # the sets) and a copy whose `main` leaves `ops` out (`Template.lower_checked(view)`, every set
 # "all"), both under the debug check with tests/blitz/sets/todomvc.txt. The DOM
 # after each step must be the same, the hole calls with the sets fewer; then the mutant
@@ -1084,13 +1084,13 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 # labels.scm: op 7 n 1 a plain scope since W1, becdb64) and the item label mutant of the todos
 # toggle (W6) run in zig build spec-blitz since SP4c.
 sets() {
-	local dir=$OUT/sets app=examples/blitz/todomvc_tpl/app.roc script=tests/blitz/sets/todomvc.txt fails=0 f exe code
+	local dir=$OUT/sets app=examples/blitz/todomvc/app.roc script=tests/blitz/sets/todomvc.txt fails=0 f exe code
 	mkdir -p "$dir"
 	# The copy without `ops`, as deep as the app (its relative paths hold).
 	local v=$OUT/sets-view
 	rm -rf "$v"
 	mkdir -p "$v"
-	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$v/"
+	cp examples/blitz/todomvc/TodoMvc.boink "$v/"
 	sed 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view }/' "$app" > "$v/app.roc"
 	grep -qx 'main = App.{ init!, view }' "$v/app.roc" || { echo "blitz: FAIL sets: no copy without ops ($app changed)"; return 1; }
 	for f in ops view; do
@@ -1126,7 +1126,7 @@ sets() {
 	local m=$OUT/sets-mutant
 	rm -rf "$m"
 	mkdir -p "$m"
-	cp examples/blitz/todomvc_tpl/TodoMvc.boink tests/blitz/sets/mutant.roc "$m/"
+	cp examples/blitz/todomvc/TodoMvc.boink tests/blitz/sets/mutant.roc "$m/"
 	exe=$(build_app "$m/mutant.roc") || { echo "blitz: FAIL sets: the mutant did not build"; return 1; }
 	code=0
 	BOINK_ALLOC_TAG=ops timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
@@ -1399,7 +1399,7 @@ dev_test() {
 # engine's devSwap): new markup with no build, from `dev-specs` next to the state file.
 # boink's half is not there yet, so the files come from tests/blitz/dev/specs.zig (boink's
 # own markup.zig: split, compare, encode) on `boink emit` of an edited template.
-# specs_app DIR: a copy of examples/blitz/todomvc_tpl in DIR (4 levels below the
+# specs_app DIR: a copy of examples/blitz/todomvc in DIR (4 levels below the
 # repository), its dev build (BOINK_DEV=1: `dev: {}` in its `App.{ ... }`, so it calls
 # `Host.dev!` and links level 2), and three edits made into dev-specs files:
 # DIR/specs1 (the h1 text "my todos"), DIR/same (the h1 text "MY todos": the length of
@@ -1410,11 +1410,11 @@ specs_app() { # dir [keep]
 	local d=$1 tool=$OUT/dev-specs-tool/bin/specs-tool b exe e
 	rm -rf "$d"
 	mkdir -p "$d/app" "$d/e1" "$d/e2" "$d/e3" "$d/e4" "$OUT/dev-specs-tool"
-	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$d/app/"
-	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc_tpl/app.roc > "$d/app/app.roc"
+	cp examples/blitz/todomvc/TodoMvc.boink "$d/app/"
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc/app.roc > "$d/app/app.roc"
 	if [ "${2:-}" = keep ]; then
 		sed 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view, ops, keep }/' "$d/app/app.roc" > "$d/app.roc.tmp" && mv "$d/app.roc.tmp" "$d/app/app.roc"
-		grep -qx 'main = App.{ init!, view, ops, keep }' "$d/app/app.roc" || { echo "blitz: FAIL dev specs: the copy has no keep (examples/blitz/todomvc_tpl/app.roc changed)" >&2; return 1; }
+		grep -qx 'main = App.{ init!, view, ops, keep }' "$d/app/app.roc" || { echo "blitz: FAIL dev specs: the copy has no keep (examples/blitz/todomvc/app.roc changed)" >&2; return 1; }
 		printf '%s\n' '' 'keep : Ctx.Keep(Model)' \
 			'keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }' >> "$d/app/app.roc"
 	fi
@@ -1544,7 +1544,7 @@ specs_window() {
 # - todos' production build (no `dev`): no dev mode, a model file there is not read and
 #   nothing is written;
 # - init!'s tasks (tests/blitz/dev/keep_init.roc): their writes reach the kept model;
-# - TodoMVC (a copy of examples/blitz/todomvc_tpl with `keep`, its dev build by boink):
+# - TodoMVC (a copy of examples/blitz/todomvc with `keep`, its dev build by boink):
 #   its model through roc_keep_save and roc_keep_load;
 # - D4c-1 (tests/blitz/dev/keep_crash.roc): a `keep.save` that crashes still writes the
 #   state file and exits 0; a `keep.load` that crashes or overflows its stack starts fresh;
@@ -1620,12 +1620,12 @@ keep_test() {
 	# 5. TodoMVC from its template with `keep`: a copy one directory deeper, its dev build.
 	local t=$dir/todomvc_keep
 	mkdir -p "$t"
-	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$t/"
-	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view, ops, keep }/' examples/blitz/todomvc_tpl/app.roc > "$t/app.roc"
+	cp examples/blitz/todomvc/TodoMvc.boink "$t/"
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^main = App\.{ init!, view, ops }$/main = App.{ init!, view, ops, keep }/' examples/blitz/todomvc/app.roc > "$t/app.roc"
 	printf '%s\n' '' '# Dev mode level 3 (scripts/blitz.sh dev): the derived JSON codec.' \
 		'keep : Ctx.Keep(Model)' \
 		'keep = { save: |m| Json.to_str_try(m).map_err(Str.inspect), load: |text, _fresh| Json.parse(text).map_err(Str.inspect) }' >> "$t/app.roc"
-	grep -qx 'main = App.{ init!, view, ops, keep }' "$t/app.roc" || { echo "blitz: FAIL dev keep: the TodoMVC copy has no keep (examples/blitz/todomvc_tpl/app.roc changed)"; return 1; }
+	grep -qx 'main = App.{ init!, view, ops, keep }' "$t/app.roc" || { echo "blitz: FAIL dev keep: the TodoMVC copy has no keep (examples/blitz/todomvc/app.roc changed)"; return 1; }
 	exe=$(build_app "$t/app.roc") || { echo "blitz: FAIL dev keep: the TodoMVC copy did not build"; return 1; }
 	run_keep "$exe" keep-todomvc-save "$dir/todomvc/dev-state"
 	[ $code -eq 0 ] && grep -q '"filter":"active"' "$dir/todomvc/dev-state.model" 2> /dev/null || keep_fail "keep-todomvc-save (exit $code)" keep-todomvc-save
@@ -1807,7 +1807,7 @@ a11y() {
 		sh tests/blitz/macos/ax-check.sh "$dir"
 		return
 	fi
-	for a in examples/blitz/counter.roc:counter examples/blitz/todos.roc:todos examples/widgets/blitz.roc:widgets tests/blitz/a11y/titles.roc:titles tests/blitz/a11y/files.roc:files tests/blitz/a11y/keys.roc:keys tests/blitz/a11y/dialog.roc:dialog examples/blitz/windows.roc:windows; do
+	for a in examples/blitz/counter.roc:counter examples/blitz/todos.roc:todos examples/widgets_l3/blitz.roc:widgets tests/blitz/a11y/titles.roc:titles tests/blitz/a11y/files.roc:files tests/blitz/a11y/keys.roc:keys tests/blitz/a11y/dialog.roc:dialog examples/blitz/windows.roc:windows; do
 		rm -f "$dir/${a#*:}"
 		"$ROC" build $ROC_LOWER --output="$dir/${a#*:}" "${a%:*}" > "$OUT/a11y-build-${a#*:}.log" 2>&1 || { cat "$OUT/a11y-build-${a#*:}.log"; echo "blitz: FAIL a11y: ${a%:*} did not build"; return 1; }
 	done
@@ -1924,7 +1924,7 @@ guard_window_check() {
 wayland_check() {
 	local counter todomvc code=0
 	counter=$(build_app examples/blitz/counter.roc) || return 1
-	todomvc=$(build_app examples/blitz/todomvc_tpl/app.roc) || return 1
+	todomvc=$(build_app examples/blitz/todomvc/app.roc) || return 1
 	sh tests/blitz/wayland/run.sh "$counter" "$todomvc" || code=$?
 	[ $code -ne 77 ] || echo "blitz: wayland skipped"
 	return $code

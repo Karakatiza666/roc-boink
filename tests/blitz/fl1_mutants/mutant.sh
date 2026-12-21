@@ -24,7 +24,7 @@ edit() { # file old new
 	PY
 }
 log=.tmp/mutant-$name.log
-# dev_free on this tree's release host: counter, todos, todomvc_tpl, todos without keep.
+# dev_free on this tree's release host: counter, todos, todomvc, todos without keep.
 # mutboink: boink built from the mutated sources into .tmp/mutant-boink, and BOINK naming it
 # (blitz.sh boink-bin would take a zig-out/bin/boink of the unmutated tree).
 mutboink() {
@@ -45,13 +45,13 @@ devfree() {
 	tools/roc/roc build --specialize=yes --opt=speed --output="$o/counter" examples/blitz/counter.roc &&
 		tools/roc/roc build --specialize=yes --opt=speed --output="$o/todos" examples/blitz/todos.roc &&
 		tools/roc/roc build --specialize=yes --opt=speed --output="$o/todos_nokeep" examples/blitz/todos_nokeep.roc &&
-		"$b" build --roc=tools/roc/roc --output="$o/todomvc_tpl" examples/blitz/todomvc_tpl/app.roc
+		"$b" build --roc=tools/roc/roc --output="$o/todomvc" examples/blitz/todomvc/app.roc
 	local rc=$?
 	rm -f examples/blitz/todos_nokeep.roc
 	cp .tmp/mutant-release-libhost.a "$T/libhost.a"
 	[ $rc -eq 0 ] || return 9
-	printf 'counter 999999999\ntodos 999999999\ntodomvc_tpl 999999999\n' > "$o/sizes"
-	RELEASE_SIZES=$o/sizes scripts/package-blitz.sh dev-free "$o/counter" "$o/todos" "$o/todomvc_tpl" "$o/todos_nokeep"
+	printf 'counter 999999999\ntodos 999999999\ntodomvc 999999999\n' > "$o/sizes"
+	RELEASE_SIZES=$o/sizes scripts/package-blitz.sh dev-free "$o/counter" "$o/todos" "$o/todomvc" "$o/todos_nokeep"
 }
 case $name in
 none) run() { devfree; } ;;

@@ -13,7 +13,7 @@
 #                                   the harness's own entry of each NAME (default: all of
 #                                   OTHERS), for `bench`. One NAME to a call keeps each build
 #                                   in its own capped job
-#   scripts/jfb.sh build            the entry's dist/: examples/jsbench_tpl as release wasm at
+#   scripts/jfb.sh build            the entry's dist/: examples/jsbench as release wasm at
 #                                   --opt=speed (app.wasm) and the release runtime.js (comments
 #                                   stripped). Runs `zig build host boink` first
 #   scripts/jfb.sh check            the entry in the harness, headless: jfb's isKeyed (the row
@@ -168,7 +168,7 @@ build() {
 	"$ROOT/tools/zig/zig" build -Droc="$ROC" host boink || die "zig build host boink failed"
 	rm -rf "$ENTRY/dist"
 	mkdir -p "$ENTRY/dist"
-	BOINK=$ROOT/zig-out/bin/boink scripts/roc-build-app.sh "$ROC" speed examples/jsbench_tpl/app.roc "$ENTRY/dist/app.wasm" release || die "the build of examples/jsbench_tpl failed"
+	BOINK=$ROOT/zig-out/bin/boink scripts/roc-build-app.sh "$ROC" speed examples/jsbench/app.roc "$ENTRY/dist/app.wasm" release || die "the build of examples/jsbench failed"
 	node scripts/strip-js-comments.mjs platforms/web/www/runtime.js "$ENTRY/dist/runtime.js" || die "runtime.js: the comments were not stripped"
 	echo "[jfb] entry built: app.wasm $(stat -c %s "$ENTRY/dist/app.wasm") B, runtime.js $(stat -c %s "$ENTRY/dist/runtime.js") B"
 }

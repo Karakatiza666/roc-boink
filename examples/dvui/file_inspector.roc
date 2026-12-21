@@ -10,8 +10,8 @@ import core.View
 import core.Lens
 import core.Ctx
 
-# The file inspector of examples/file_inspector/app.roc (the web; examples/macos/file_inspector_tpl
-# on macOS) in the DVUI vocabulary, for the spec of examples/file_inspector/specs (ST1b). A
+# The file inspector of examples/file_inspector_l3/app.roc (the web; examples/macos/file_inspector
+# on macOS) in the DVUI vocabulary, for the spec of examples/file_inspector_l3/specs (ST1b). A
 # file button (`Dvui.file_button`: the system's chooser) or a drop on it picks files as
 # handles (`Dvui.on_picked`, `Ctx.FileInfo`): the app never holds their bytes. Inspect shows a file's SHA-256 (`Ctx.digest_file!`), the first line
 # of its first 64 bytes (`Ctx.read_file_range!`) and its URL (`Ctx.file_url!`); Save Copy…

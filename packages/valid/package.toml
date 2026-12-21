@@ -3,7 +3,7 @@ tags = ["boink", "validation", "forms", "schema", "parsing"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#rules-valid"
 examples = '''
-`Text`, `Num` and `Value` build the rules of one field, and `Schema` joins fields into a record. An issue has the path of its field (from examples/form_tpl):
+`Text`, `Num` and `Value` build the rules of one field, and `Schema` joins fields into a record. An issue has the path of its field (from examples/form):
 
 ```roc
 app [Model, main] {

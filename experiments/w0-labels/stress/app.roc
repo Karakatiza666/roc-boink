@@ -11,7 +11,7 @@ import core.Lens
 import core.Ctx
 import core.Template
 
-# A test app for the review of the block host (tests/e2e/stress_test.roc):
+# A test app for the review of the block host (tests/e2e/stress_l3_test.roc):
 # items with a selection, a `switch` as the item (its anchor is the first node
 # of the item), nested `each`, `show`, a port subscription and a timer reply in
 # each item, and a second plain `each` over the same rows. The test clicks the

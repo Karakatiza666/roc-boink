@@ -1,4 +1,4 @@
-# examples/android/fetch_tpl on the Android recording sink (experiments/skip-cross-compile
+# examples/android/fetch on the Android recording sink (experiments/skip-cross-compile
 # PLAN.md A6; the step verbs: platforms/macos/engine/linux_host.zig). `{#await}` over HTTP: the
 # await's task sends request 1 for page "a" and waits. "b" is a new key: the pending part of
 # "a" goes, its task is canceled, and request 2 starts. `reply` is the host's answer through

@@ -10,7 +10,7 @@ import core.Ctx
 import core.TestHost
 import Page
 
-# Compile check of the goldens of examples/slots_nested_tpl (JF7 C3: content in component
+# Compile check of the goldens of examples/slots_nested (JF7 C3: content in component
 # parents, forwarding through two components, a component use in content), and expects on
 # the test host for the view form (the slot marks as `Keyed`).
 Model : Page.Model

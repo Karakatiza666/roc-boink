@@ -491,7 +491,7 @@ kill_seed_mutant() {
 if [ $mutant = 1 ]; then
 	# The counter without its +1 (SP3), and the timers app with a timer of 5 s, not 500 ms
 	# (SP3b: `advance` moves the simulation's clock, the seed starts it).
-	kill_mutant examples/counter/specs/counter.scm "count: m.count + 1" "count: m.count + 0" "the counter without +1" || exit 1
+	kill_mutant examples/counter_l3/specs/counter.scm "count: m.count + 1" "count: m.count + 0" "the counter without +1" || exit 1
 	kill_mutant tests/spec/specs/timers.scm "ctx.after!(500," "ctx.after!(5000," "the timer of 5 s" || exit 1
 	# SP3c: the walk's keys (a key handler that logs another key).
 	if [ "$host" = dvui-walk ]; then
@@ -518,10 +518,10 @@ if [ $mutant = 1 ]; then
 		kill_mutant tests/blitz/m3/todos.scm 'left = |m| m.todos.keep_if' 'left = |m| m.todos.map(|t| t).keep_if' "one more copy per update" '^fail [0-9]* host "allocs" ' "at an allocs line" || exit 1
 		kill_mutant tests/blitz/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" 'broken promise: item label' "by the item label check" || exit 1
 		# ST1c: the store's host mutants (store.rs, BOINK_SPEC_MUTANT), each killed at its step.
-		kill_host_mutant examples/stopwatch/specs/reload.scm set-noop "a set (71) that writes nothing" '^fail 5 expect-storage ' "at expect-storage" || exit 1
+		kill_host_mutant examples/stopwatch_l3/specs/reload.scm set-noop "a set (71) that writes nothing" '^fail 5 expect-storage ' "at expect-storage" || exit 1
 		# ST5: bytes (75) kept as they are, not as base64 text (stored_msgpack.scm step 7).
 		kill_host_mutant tests/spec/specs/stored_msgpack.scm bytes-raw "bytes (75) kept raw, not as base64" '^fail 7 expect-storage ' "at the base64 text of the count" || exit 1
-		kill_host_mutant examples/stopwatch/specs/reload.scm reload-keeps-engine "a reload that keeps the engine" '^fail 7 expect-subs ' "at expect-subs after the reload" || exit 1
+		kill_host_mutant examples/stopwatch_l3/specs/reload.scm reload-keeps-engine "a reload that keeps the engine" '^fail 7 expect-subs ' "at expect-subs after the reload" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm files-no-handle "files with no handle" '^fail 6 expect-text ' "at the read of the picked file" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm save-unrecorded "a save (82) not recorded" '^fail 12 expect-saved ' "at expect-saved" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm digest-sha1 "a digest (81) of SHA-1 for SHA-256" '^fail 7 expect-text ' "at the hash" || exit 1
@@ -532,8 +532,8 @@ if [ $mutant = 1 ]; then
 		# RT5: the router's port on Blitz (nav.rs): a link inside the app that is no navigation, and a
 		# Back that moves nothing. FM5: `ctx.focus!` that takes the last match for the first, and an
 		# AccessKit tree with no invalid state.
-		kill_host_mutant examples/navigation/specs/navigation_blitz.scm nav-links-not-taken "a link inside the app that is no navigation" '^fail [0-9]* expect-current-location "/navigation/about"' "at the link's location" || exit 1
-		kill_host_mutant examples/navigation/specs/navigation_blitz.scm nav-go-ignored "a Back that moves nothing" '^fail [0-9]* back' "at the first Back" || exit 1
+		kill_host_mutant examples/navigation_l3/specs/navigation_blitz.scm nav-links-not-taken "a link inside the app that is no navigation" '^fail [0-9]* expect-current-location "/navigation_l3/about"' "at the link's location" || exit 1
+		kill_host_mutant examples/navigation_l3/specs/navigation_blitz.scm nav-go-ignored "a Back that moves nothing" '^fail [0-9]* back' "at the first Back" || exit 1
 		# RT11: leave guards that hold every part of the URL (nav.rs `holds`): a query push under a
 		# Path guard is held.
 		kill_host_mutant tests/spec/specs/leave.scm leave-levels-ignored "leave guards that hold every part of the URL" '^fail [0-9]* expect-current-location "/\?tab=2"' "at the query push" || exit 1

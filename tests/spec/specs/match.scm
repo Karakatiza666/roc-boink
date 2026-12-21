@@ -6,7 +6,7 @@
 ; The hole calls of each click (K2) are checked on macOS only, golden match.macos.verdict: the
 ; macOS twin has a text field for the title and a checkbox in each row, so its counts are
 ; not those of the web twin. The drop of a row is 2 calls, the count that
-; tests/e2e/match_tpl_test.roc holds for examples/match_tpl on the web.
+; tests/e2e/match_test.roc holds for examples/match on the web.
 (test "match: a case change, payload writes and items"
   (setup
     (app "tests/spec/match_tpl/app.roc")

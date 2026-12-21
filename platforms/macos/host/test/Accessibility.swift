@@ -7,7 +7,7 @@
 //     ax                the tree, one line per element, no `=` line:
 //
 //     # ax APP light 360x200
-//     window "todos_tpl"
+//     window "todos"
 //       textfield value="" unnamed
 //       button "Add"
 //     # unnamed: 1

@@ -1,6 +1,6 @@
 ; Converted from tests/blitz/perf/keys.txt by scripts/spec-from-txt.py blitz
 ; (docs/BOINK_SPECS.md 6.9, SP4c). Performance pass, E8 on the Blitz host (docs/BOINK_SIGNALS.md
-; 8.1; the web's test is tests/e2e/keys_test.roc): examples/blitz/switch_keys.roc, a
+; 8.1; the web's test is tests/e2e/keys_l3_test.roc): examples/blitz/switch_keys.roc, a
 ; `View.remount` part and a `View.switch` on a counter. 3000 new keys must not grow the live
 ; templates, the engine's heap or the live Roc allocations: the remount keeps one template,
 ; the switch frees the branches no block uses past 16, with their Roc op lists (the adapter's

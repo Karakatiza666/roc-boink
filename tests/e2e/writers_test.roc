@@ -1,8 +1,10 @@
-# The writers of a task (examples/writers/app.roc, docs/BOINK_TASK_WRITES.md 3.3, step X2b).
+# The writers of a task in a template (examples/writers, docs/BOINK_TASK_WRITES.md 3.2,
+# step X2): the same steps and counts as tests/e2e/writers_l3_test.roc, with the writers made by
+# boink from `ctx.at(hits, busy, error, start: (busy, error), model, step)`.
 # Each `next` lets the task make one write; `app.stats.calls` is the hole calls of the last
 # update, the task's write: a `busy` write calls only the busy hole (not the hits hole), a
 # group write of `busy+error` calls both in one refresh, a child's `hits` write calls the
-# hits hole, the root writer `/` calls all five. The click that starts the task writes
+# hits hole, the root writer `/` calls all seven holes. The click that starts the task writes
 # nothing (its own set is empty), and the defer of `busy` writes `busy` when the task ends.
 # The render law holds after every update, so no skipped hole is stale.
 app [main!] {
@@ -34,10 +36,19 @@ main! = |_args| {
 
 	page.find("#next").click!()?
 	Browser.wait_eq!(page, text("other"), "root", Root, 40)?
-	expect_eq!(page, calls, "5", RootCalls)?
+	# All seven holes: the five of writers_l3_test, `loaded` and the `{#if load > 0}`.
+	expect_eq!(page, calls, "7", RootCalls)?
 
 	page.find("#next").click!()?
 	Browser.wait_eq!(page, text("busy"), "done", Defer, 40)?
+
+	# A keyed `<boink:effect>` with one writer: its task's write calls the `loaded` hole only.
+	page.find("#load").click!()?
+	Browser.wait_eq!(page, text("loaded"), "loaded 1", Load, 40)?
+	expect_eq!(page, calls, "1", LoadCalls)?
+	page.find("#load").click!()?
+	Browser.wait_eq!(page, text("loaded"), "loaded 2", Reload, 40)?
+	expect_eq!(page, calls, "1", ReloadCalls)?
 
 	law = Browser.law!(page)?
 	if !law.starts_with("ok ") {

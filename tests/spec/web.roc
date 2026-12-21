@@ -155,7 +155,7 @@ marks_js = "new MutationObserver((rs) => { if (rs.some((r) => r.attributeName?.s
 ## `quiet_ms`; then fail with what was pending. The checks that read what all the updates
 ## so far left (the render law, the debug check's lines) run after it, so a reply on its
 ## way cannot come after them. The other checks do not wait: a spec reads a state while a
-## real request is in flight on purpose (examples/search/specs/search.scm: "searching...",
+## real request is in flight on purpose (examples/search_l3/specs/search.scm: "searching...",
 ## `(host expect running 2)`), and their claims wait for the state they name.
 quiet! = |page| {
 	why = page.evaluate!("window.testQuiet ? testQuiet.wait(${quiet_ms.to_str()}) : 'the page has no quiet hook (tests/spec/quiet.js)'").map_err(Str.inspect)?
@@ -991,7 +991,7 @@ step! = |page, st, s|
 		}
 		# The runtime adopted the server's nodes: `app.hydration.hydrated`, and every element
 		# under `#app` is the one the page's test hook kept before the mount, in order
-		# (`window.serverNodes`, set by a check-flavor page script, as examples/hydrate's).
+		# (`window.serverNodes`, set by a check-flavor page script, as examples/hydrate_l3's).
 		ExpectHydrated => {
 			why = page.evaluate!(hydrated_js).map_err(Str.inspect)?
 			if (why.is_empty()) Ok(st) else Err(why)

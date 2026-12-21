@@ -2,12 +2,12 @@
 ; (docs/BOINK_SPECS.md 6.9, SP4c).
 (test "Blitz m5/ui-select"
   (setup
-    (app "examples/widgets/blitz.roc")
+    (app "examples/widgets_l3/blitz.roc")
     (hosts blitz))
   (steps
     (size 640 720)
     ; Milestone M5, packages/ui: `Ui.select` (Blitz has no <select>), the WAI-ARIA select-only
-    ; combobox (examples/widgets/blitz.roc). The focus stays on the combobox; the open list's
+    ; combobox (examples/widgets_l3/blitz.roc). The focus stays on the combobox; the open list's
     ; highlight is `aria-activedescendant`. Keyboard, pointer, the outside click, Escape.
     ; The keys and the focus, not the motion: under reduced motion Ui.css has no transition,
     ; so a closed popup goes at once (the motion: tests/parity/ui, step A10).

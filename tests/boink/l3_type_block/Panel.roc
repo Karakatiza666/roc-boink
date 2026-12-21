@@ -1,7 +1,7 @@
 import html.Html exposing [el, on_click, on_input, scope, text]
 import core.View
 
-## A part of the view in a type block (as examples/biglist/BigList.roc): boink check
+## A part of the view in a type block (as examples/biglist_l3/BigList.roc): boink check
 ## gives its definitions the place of their use (L1b), here the scopes `left` and `right`.
 Panel :: [].{
 	Model : { count : I64, note : Str }

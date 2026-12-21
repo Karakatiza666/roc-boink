@@ -1,4 +1,4 @@
-# examples/macos/tasks_tpl on the Linux test host (step M9; the step verbs:
+# examples/macos/tasks on the Linux test host (step M9; the step verbs:
 # platforms/macos/engine/linux_host.zig). Io tasks on the Zig scheduler of the engine
 # adapter, on the fake clock: the scheduler's wake is a TIMER record (BOINK_TASK_TIMER),
 # so `advance` runs the tasks. `Load` writes "loading" and starts a task under the key

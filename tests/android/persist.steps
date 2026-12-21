@@ -1,4 +1,4 @@
-# examples/android/persist_tpl on the Android recording sink (AD5). The host loads its storage file before
+# examples/android/persist on the Android recording sink (AD5). The host loads its storage file before
 # `start` (`local-storage`): "saved" and "count" are in the first tree, the session key has no value.
 # "+" stores the number, "Set" and "Session" store a text in the local and the session area, "clear"
 # removes the key "count" and keeps the shown number, "bump" takes a lock and counts one.

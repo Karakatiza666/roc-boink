@@ -3,7 +3,7 @@
 
   nav.py SERIAL APK [ITEM...]   (device.py runs the same items as the group nav)
 
-APK is the debug APK of examples/android/routes_tpl (scripts/android-device.sh builds it as routes.apk). ITEM: one of
+APK is the debug APK of examples/android/routes (scripts/android-device.sh builds it as routes.apk). ITEM: one of
 ITEMS (default: all). Each item prints PASS or FAIL; the exit code is 1 when one failed. The app is uninstalled and the
 duration scale and the rotation are put back at the end.
 

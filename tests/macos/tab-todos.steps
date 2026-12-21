@@ -1,4 +1,4 @@
-# examples/macos/todos_tpl: the Tab order (scripts/macos.sh tab, gated; Mac only: the Linux test
+# examples/macos/todos: the Tab order (scripts/macos.sh tab, gated; Mac only: the Linux test
 # host has no key view loop). From launch, after a row is inserted, after it is removed; each pass
 # starts at the text field, which has the focus at launch. Six real Tab keys a pass.
 start

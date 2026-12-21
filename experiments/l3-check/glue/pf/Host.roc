@@ -1,4 +1,4 @@
-## L0 (b): the L3 TodoMVC Model, its type lines copied from examples/todomvc/app.roc.
+## L0 (b): the L3 TodoMVC Model, its type lines copied from examples/todomvc_l3/app.roc.
 ## `Extra` tests the shapes TodoMVC does not have. A `left ?: U64` field is refused:
 ## "host boundary forbids optional fields".
 Host :: [].{

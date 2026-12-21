@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `boink dev --host=blitz` (docs/TEMPLATES_DESIGN.md 12.1, "D3 boink side result"), headless:
-# a copy of examples/blitz/todomvc_tpl in .tmp/dev-blitz/app/ (three levels deep, as the
+# a copy of examples/blitz/todomvc in .tmp/dev-blitz/app/ (three levels deep, as the
 # example, so the header's paths hold) runs as its dev build (`dev: {}` in the copy's
 # `App.{ ... }`) with a harness script
 # (`--boink-check --boink-ui`, no window). The script is outside the app directory, so its
@@ -66,8 +66,8 @@ app=$w/app/app.roc tpl=$w/app/TodoMvc.boink ka=$w/ka.txt log=$w/dev.log
 sdir=$w/app/.boink/app
 rm -rf "$w"
 mkdir -p "$w/app"
-cp examples/blitz/todomvc_tpl/app.roc "$app"
-cp examples/blitz/todomvc_tpl/TodoMvc.boink "$tpl"
+cp examples/blitz/todomvc/app.roc "$app"
+cp examples/blitz/todomvc/TodoMvc.boink "$tpl"
 # The todo item gets a static directive (animate:flip): level 2 must swap a template with one.
 grep -q '<li animate:flip' "$tpl" || sed -i 's#<li class:completed={todo.done}#<li animate:flip class:completed={todo.done}#' "$tpl"
 fails=0

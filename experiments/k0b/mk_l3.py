@@ -1,4 +1,4 @@
-# K0b: the L3 TodoMVC variants (examples/todomvc/app.roc at HEAD) in the worktree.
+# K0b: the L3 TodoMVC variants (examples/todomvc_l3/app.roc at HEAD) in the worktree.
 # L0 today; L1, L1b the O1 variants of K0 (.tmp/k0/variants/k0_l3o1*, which apply to HEAD);
 # L5, L5b O5: `View.computed(f, |v| child)` (the K0b core patch); no Model field; the
 # child's holes hold the value. L5: the todo count. L5b: and the "Clear completed" show.

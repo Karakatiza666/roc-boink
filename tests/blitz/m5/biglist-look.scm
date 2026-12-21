@@ -4,7 +4,7 @@
 ; put them.
 (test "Blitz m5/biglist-look"
   (setup
-    (app "examples/biglist/blitz.roc")
+    (app "examples/biglist_l3/blitz.roc")
     (args "100000")
     (hosts blitz))
   (steps

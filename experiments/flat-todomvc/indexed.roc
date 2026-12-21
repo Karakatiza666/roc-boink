@@ -13,7 +13,7 @@ import core.Ctx
 # Size probe: app.roc with all hole bodies in one `texts` match and all
 # handler bodies in one `acts` match, as Elm's `view` and `update`. A hole is
 # a closure that holds only its index. Release, speed: 126,753 bytes (app.roc
-# 136,453; examples/todomvc 156,934; Joy 86,814). It passes the 15
+# 136,453; examples/todomvc_l3 156,934; Joy 86,814). It passes the 15
 # TodoMVC browser tests in check mode (docs/BOINK_LAYERS_AND_TEMPLATES.md, 5.4).
 Todo : { id : Str, title : Str, done : Bool, editing : Bool, draft : Str }
 

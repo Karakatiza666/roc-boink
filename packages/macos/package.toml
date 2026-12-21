@@ -3,7 +3,7 @@ tags = ["boink", "macos", "appkit", "native", "ui", "desktop"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#7-macos"
 examples = '''
-A macOS app names this package as `macos`, next to the macOS platform. Its templates use the AppKit tags, such as `<vstack>`, `<text>` and `<button role={Default}>`. A view can also use the `Mac` builders (from examples/macos/counter):
+A macOS app names this package as `macos`, next to the macOS platform. Its templates use the AppKit tags, such as `<vstack>`, `<text>` and `<button role={Default}>`. A view can also use the `Mac` builders (from examples/macos/counter_l3):
 
 ```roc
 app [Model, main] {

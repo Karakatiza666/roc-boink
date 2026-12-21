@@ -13,7 +13,7 @@ import Users
 # Compile check of the golden Users.roc (step AW3, docs/BOINK_TASK_WRITES.md 4.1): the
 # `{#await}` blocks type-check (the parts' tables take their values, a nested await's
 # task reads the outer value), and the test host mounts each pending part with its key.
-# The tasks and settles run in the browser test of examples/search_tpl.
+# The tasks and settles run in the browser test of examples/search.
 Model : Users.Model
 
 main = App.{ init!, view }

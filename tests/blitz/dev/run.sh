@@ -282,7 +282,7 @@ selftest_keep() {
 }
 
 # --selftest-keep-tpl: D4e on the Blitz host, headless, through `boink dev --host=blitz` (the
-# app's output goes to its log): a copy of examples/blitz/todomvc_tpl (no `keep`; boink
+# app's output goes to its log): a copy of examples/blitz/todomvc (no `keep`; boink
 # stages it with `dev: {}` in the copy's `App.{ ... }`: `on main`) in .tmp/blitz/dev-keep-tpl/app/. The harness script
 # is outside the app directory, so its rewrites start no build.
 #
@@ -312,9 +312,9 @@ selftest_keep_tpl() {
 	mkdir -p "$w/app"
 	app=$w/app/app.roc
 	tpl=$w/app/TodoMvc.boink
-	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc_tpl/app.roc > "$app"
-	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$tpl"
-	grep -qx 'main = App.{ init!, view, ops }' "$app" || { echo "[dev] FAIL: examples/blitz/todomvc_tpl/app.roc changed (its main)"; return 1; }
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc/app.roc > "$app"
+	cp examples/blitz/todomvc/TodoMvc.boink "$tpl"
+	grep -qx 'main = App.{ init!, view, ops }' "$app" || { echo "[dev] FAIL: examples/blitz/todomvc/app.roc changed (its main)"; return 1; }
 	cp "$app" "$w/app.orig"
 	sdir=$w/app/.boink/app
 	log=$w/dev.log

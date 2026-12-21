@@ -9,10 +9,10 @@
 # columns: feature, row (the plan row or commit), host or artifact, bytes (added), measured on (commit), how measured
 feature	row	host	bytes	measured on	how measured
 await delay	RT14	web wasm counter	5020	1799109d	scripts/perf-record.sh sizes, release --opt=size: 80308 B (record of 76eb7d9a) to 85328 B; the engine's delay timer, the dormant pending block and the hydrate flag of start
-await delay	RT14	web wasm comps_tpl	3933	7bbce96f	release --opt=size, the plain host with the delay forced on (no hydrate flag): 142457 B to 146390 B
+await delay	RT14	web wasm comps	3933	7bbce96f	release --opt=size, the plain host with the delay forced on (no hydrate flag): 142457 B to 146390 B
 await delay	RT14	web wasm (all perf/sizes.tsv rows)	3968 to 5020	1799109d	scripts/perf-record.sh sizes: each web/size and web/speed row grows by 3968 B (storage) to 5020 B (counter)
 await delay	RT14	runtime.js	5	1799109d	scripts/perf-record.sh sizes: runtime.js.br (Brotli quality 11) 21251 B to 21256 B; raw +11 B (the hydrate argument of start)
-await delay	RT14	Blitz stripped	8192 to 12416	bcb448b7	blitz-release-smoke, one build session with master 7bbce96f: counter +8192, todos +12416, todomvc_tpl +12416
+await delay	RT14	Blitz stripped	8192 to 12416	bcb448b7	blitz-release-smoke, one build session with master 7bbce96f: counter +8192, todos +12416, todomvc +12416
 await delay	RT14	Blitz libhost.a	32560	bcb448b7	blitz-release-smoke, stripped libhost.a: 51780354 B (master 7bbce96f) to 51812914 B
 await delay	RT14	macOS libboink_engine.a	17768	1799109d	zig build macos-engine (aarch64-macos.15.0): 2323168 B (master 7bbce96f) to 2340936 B
 await delay	RT14	DVUI libhost.a	14872	1799109d	zig build dvui-release, headless libhost.a: 4102272 B (master 7bbce96f) to 4117144 B
@@ -22,25 +22,25 @@ lazy each	WN6	DVUI libhost.a	33752	f73bdbc0	zig build dvui-release, WN6 log, bas
 lazy each	WN6	DVUI libhost.a (window)	59336	f73bdbc0	zig build dvui-release -Ddvui, WN6 log, base 0952a8d4: window libhost.a 9554746 B to 9614082 B
 public-suffix table	F12	Blitz and DVUI executables	54320	3f09156f	the size of the table in hostlib/psl.zig (a DAFSA with varint edges and a front-coded label pool), F12 log
 lazy each	WN3	web wasm counter	7349	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 85328 B (record of b79c2d77) to 92677 B; the lazy slot is in every web host (the one-host layout)
-lazy each	WN3	web wasm todomvc_tpl	7361	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 108374 B (record of b79c2d77) to 115735 B; the lazy slot is in every web host (the one-host layout)
-lazy each	WN3	web wasm jsbench_tpl	7368	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 101592 B (record of b79c2d77) to 108960 B; the lazy slot is in every web host (the one-host layout)
-lazy each	WN3	web wasm outer_tpl	7335	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 84303 B (record of b79c2d77) to 91638 B; the lazy slot is in every web host (the one-host layout)
-lazy each	WN3	web wasm (all perf/sizes.tsv rows)	7328 to 7390	b79c2d77	scripts/perf-record.sh sizes: each web/size row grows by 7328 to 7390 B, web/speed/jsbench_tpl by 8187 B
+lazy each	WN3	web wasm todomvc	7361	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 108374 B (record of b79c2d77) to 115735 B; the lazy slot is in every web host (the one-host layout)
+lazy each	WN3	web wasm jsbench	7368	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 101592 B (record of b79c2d77) to 108960 B; the lazy slot is in every web host (the one-host layout)
+lazy each	WN3	web wasm outer	7335	b79c2d77	scripts/perf-record.sh sizes, release --opt=size: 84303 B (record of b79c2d77) to 91638 B; the lazy slot is in every web host (the one-host layout)
+lazy each	WN3	web wasm (all perf/sizes.tsv rows)	7328 to 7390	b79c2d77	scripts/perf-record.sh sizes: each web/size row grows by 7328 to 7390 B, web/speed/jsbench by 8187 B
 lazy each	WN3	runtime.js	3451	b79c2d77	scripts/perf-record.sh sizes: runtime.js.br (Brotli quality 11) 21256 B to 24707 B; raw 82162 B to 95500 B (+13338 B); lazy.js folded in, no add-on
-lazy each	WN4	Blitz stripped	49248 to 53472	WN4 commit	blitz-release-smoke on the WN4 commit against the RT14 measured sizes (the Blitz host had no other change): counter +53472, todos +49248, todomvc_tpl +49248
+lazy each	WN4	Blitz stripped	49248 to 53472	WN4 commit	blitz-release-smoke on the WN4 commit against the RT14 measured sizes (the Blitz host had no other change): counter +53472, todos +49248, todomvc +49248
 lazy each	WN4	Blitz libhost.a	107320	WN4 commit	blitz-release-smoke, stripped libhost.a: 51812914 B (RT14) to 51920234 B (lazy.rs, the engine's lazy slot and exports)
 window each removal	WN7	web wasm (all perf/sizes.tsv rows)	-946 to -1027	WN7 commit	scripts/perf-record.sh sizes: each web row shrinks by 946 to 1027 B (web/size/widgets.wasm by 13031 B: Ui.table on the lazy each, no window plan); budgets of the shrunk rows lowered to measured + 1 %, rounded up to 64 B
-window each removal	WN7	Blitz stripped	-4096 to -8192	WN7 commit	blitz-release-smoke: counter 20320872 to 20316776, todos 22057880 to 22053784, todomvc_tpl 22021016 to 22012824; libhost.a stripped 51920234 to 51912850 (-7384)
-64-bit block handles	BL1	web wasm (all perf/sizes.tsv rows)	51 to 544	ae4d62e3	scripts/perf-record.sh sizes, base 55091cab and BL1 measured one after the other: counter 91718 to 91875 (+157), todomvc_tpl 114788 to 114981 (+193), routes_tpl 312541 to 313085 (+544), widgets +51; the two-word handle in the op writer and the exports, u64 arithmetic in the engine
+window each removal	WN7	Blitz stripped	-4096 to -8192	WN7 commit	blitz-release-smoke: counter 20320872 to 20316776, todos 22057880 to 22053784, todomvc 22021016 to 22012824; libhost.a stripped 51920234 to 51912850 (-7384)
+64-bit block handles	BL1	web wasm (all perf/sizes.tsv rows)	51 to 544	ae4d62e3	scripts/perf-record.sh sizes, base 55091cab and BL1 measured one after the other: counter 91718 to 91875 (+157), todomvc 114788 to 114981 (+193), routes 312541 to 313085 (+544), widgets +51; the two-word handle in the op writer and the exports, u64 arithmetic in the engine
 64-bit block handles	BL1	runtime.js	45	ae4d62e3	scripts/perf-record.sh sizes: runtime.js.br 24707 B to 24752 B; raw 95500 B to 95773 B (+273 B): `two`, the two-word reads
 64-bit block handles	BL1	DVUI headless libhost.a	1272	ae4d62e3	scripts/perf-record.sh sizes --hosts (zig build dvui-release), base 55091cab and BL1 in one session: 4114296 B to 4115568 B
 64-bit block handles	BL1	Blitz libhost.a (release profile)	4540	ae4d62e3	scripts/perf-record.sh sizes --hosts, base 55091cab and BL1 in one session: 195461232 B to 195465772 B
-64-bit block handles	BL1	Blitz stripped	4096 to 8192	ae4d62e3	blitz-release-smoke against tests/blitz/release-sizes.txt: counter +4096, todos +4096, todomvc_tpl +8192 (whole 4 KB pages)
+64-bit block handles	BL1	Blitz stripped	4096 to 8192	ae4d62e3	blitz-release-smoke against tests/blitz/release-sizes.txt: counter +4096, todos +4096, todomvc +8192 (whole 4 KB pages)
 headless range event	WG	DVUI headless libhost.a	6440	38fe5419	zig build dvui-release, base 38fe5419 and WG in one session: 4115568 B to 4122008 B (the script runner reports onrange to each lazy each after the mount and when the places change)
-cookie jar and public-suffix table	AD2	Android libboink_app.so per ABI	85392 to 86720	53f43c42	zig build android-apk, counter_tpl, stripped .so: arm64-v8a +85392, x86_64 +86720 (hostlib/jar.zig, hostlib/psl.zig, the 4 JNI natives storagePut and cookieHeader, cookieStore, cookieClear); tests/android/apk-sizes.txt
-cookie jar and public-suffix table	AD2	Android debug APK	185024	53f43c42	zig build android-apk, counter_tpl: apk +185024 B with the two ABIs stored (tests/android/apk-sizes.txt, AD2 line)
-cookie jar and public-suffix table	AD2	Android release APK	168640	53f43c42	zig build android-apk release, counter_tpl: release-apk +168640 B (tests/android/apk-sizes.txt, AD2 line)
-Android storage file	AD3	Android libboink_app.so, debug APK, release APK	0	e743406e	zig build android-apk, counter_tpl: the sizes did not change (Store.kt grows the dex, and the growth fits the zip alignment); tests/android/apk-sizes.txt, AD3 line
-Android HTTP	AD4	Android libboink_app.so per ABI	0	3284a247	zig build android-apk, counter_tpl: Net.kt is Kotlin, so the .so does not change (tests/android/apk-sizes.txt, AD4 line)
-Android HTTP	AD4	Android debug APK	33429	3284a247	zig build android-apk, counter_tpl: apk 29027532 B to 29060961 B (Net.kt on HttpURLConnection, the INTERNET permission, the debug network config)
-Android HTTP	AD4	Android release APK	16404	3284a247	zig build android-apk release, counter_tpl, R8 on: release-apk 4400965 B to 4417369 B
+cookie jar and public-suffix table	AD2	Android libboink_app.so per ABI	85392 to 86720	53f43c42	zig build android-apk, counter, stripped .so: arm64-v8a +85392, x86_64 +86720 (hostlib/jar.zig, hostlib/psl.zig, the 4 JNI natives storagePut and cookieHeader, cookieStore, cookieClear); tests/android/apk-sizes.txt
+cookie jar and public-suffix table	AD2	Android debug APK	185024	53f43c42	zig build android-apk, counter: apk +185024 B with the two ABIs stored (tests/android/apk-sizes.txt, AD2 line)
+cookie jar and public-suffix table	AD2	Android release APK	168640	53f43c42	zig build android-apk release, counter: release-apk +168640 B (tests/android/apk-sizes.txt, AD2 line)
+Android storage file	AD3	Android libboink_app.so, debug APK, release APK	0	e743406e	zig build android-apk, counter: the sizes did not change (Store.kt grows the dex, and the growth fits the zip alignment); tests/android/apk-sizes.txt, AD3 line
+Android HTTP	AD4	Android libboink_app.so per ABI	0	3284a247	zig build android-apk, counter: Net.kt is Kotlin, so the .so does not change (tests/android/apk-sizes.txt, AD4 line)
+Android HTTP	AD4	Android debug APK	33429	3284a247	zig build android-apk, counter: apk 29027532 B to 29060961 B (Net.kt on HttpURLConnection, the INTERNET permission, the debug network config)
+Android HTTP	AD4	Android release APK	16404	3284a247	zig build android-apk release, counter, R8 on: release-apk 4400965 B to 4417369 B

@@ -2,12 +2,12 @@
 ; (docs/BOINK_SPECS.md 6.9, SP4c).
 (test "Blitz m5/ui-table"
   (setup
-    (app "examples/widgets/blitz.roc")
+    (app "examples/widgets_l3/blitz.roc")
     (args "1000")
     (hosts blitz))
   (steps
     (size 640 720)
-    ; Milestone M5, packages/ui: `Ui.table` (examples/widgets, 1,000 people): sortable headers
+    ; Milestone M5, packages/ui: `Ui.table` (examples/widgets_l3, 1,000 people): sortable headers
     ; (`aria-sort`, again for descending), a resizable column (drag its separator, or its keys),
     ; and a lazy body (`Html.each_lazy`; zebra rows keep their stripe while it scrolls).
     (expect-attr (css "#people") "role" "table")

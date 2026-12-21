@@ -23,7 +23,7 @@ Browser :: [].{
 	## tests/browser-env/run.sh checks it.
 	env! = |{}| Env.dict!().keep_if(|(name, _)| !(["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "SSH_AUTH_SOCK"].contains(name.display())))
 
-	## Open a path under the dev server, for example "hydrate/?mangle".
+	## Open a path under the dev server, for example "hydrate_l3/?mangle".
 	open_at! = |path, ready| {
 		base = Browser.base!({})
 		env = Browser.env!({})

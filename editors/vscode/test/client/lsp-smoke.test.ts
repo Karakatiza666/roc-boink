@@ -14,7 +14,7 @@ import {
 
 const REPO = path.resolve(__dirname, "../../../roc-shpadoinkle");
 const BOINK = process.env.BOINK_BIN ?? path.join(REPO, "zig-out/bin/boink");
-const EXAMPLE = path.join(REPO, "examples/slots_tpl/Slots.boink");
+const EXAMPLE = path.join(REPO, "examples/slots/Slots.boink");
 const have = fs.existsSync(BOINK) && fs.existsSync(EXAMPLE);
 
 test("boink lsp: initialize, capabilities, diagnostics on didOpen", { skip: !have && `no ${BOINK}`, timeout: 30000 }, async () => {

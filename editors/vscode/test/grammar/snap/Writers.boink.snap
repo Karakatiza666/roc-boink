@@ -29,13 +29,13 @@
 >
 ># The writers of a task in a template (docs/BOINK_TASK_WRITES.md 3.2, step X2): the template
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
-># form of examples/writers/app.roc. `go` starts a task with `ctx.at(...)`: six writers, `hits`,
+># form of examples/writers_l3/app.roc. `go` starts a task with `ctx.at(...)`: six writers, `hits`,
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
 ># `busy`, `error`, the group `start: (busy, error)`, the root `model` and `step`, which the
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
 ># task only reads. Each `next` writes `step`, and the task makes its next write. A write wakes
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
-># only the holes of its writer's paths (tests/e2e/writers_tpl_test.roc counts them); the
+># only the holes of its writer's paths (tests/e2e/writers_test.roc counts them); the
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
 ># click's task gets the empty own set, so its start and its end wake nothing. `load` changes
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc

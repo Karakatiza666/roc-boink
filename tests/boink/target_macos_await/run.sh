@@ -7,7 +7,7 @@
 #   3. `roc check` and `roc test` of app.roc on the macOS platform (its `ops` settle lowers
 #      the part and hands the table to `Host.settle!`; the expects mount the pending parts
 #      and check the render law).
-# The tasks and settles run on the Linux test host: tests/macos/search.steps (examples/macos/search_tpl).
+# The tasks and settles run on the Linux test host: tests/macos/search.steps (examples/macos/search).
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3

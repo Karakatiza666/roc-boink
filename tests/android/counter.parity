@@ -1,4 +1,4 @@
-# tests/android/counter.parity: examples/android/counter_tpl against examples/macos/counter_tpl
+# tests/android/counter.parity: examples/android/counter against examples/macos/counter
 # (tests/android/parity.py). The op stream is the same but for the `design` attribute.
 tag vstack column  # X1 (A1-SPEC.md 1.7): the mobile stacks are column and row
 tag hstack row  # X1: the same

@@ -21,7 +21,7 @@ import core.TestHost
 
 Model : { count : I64, chain : Str }
 
-# The chain task of examples/await/app.roc: the second request sends the first body. It runs in a
+# The chain task of examples/await_l3/app.roc: the second request sends the first body. It runs in a
 # `Ctx` task that holds an `Io`; here `Io.scripted` answers its requests and the test applies its write.
 chain_task! : Io(Model) => Try(Str, [Canceled])
 chain_task! = |io| {

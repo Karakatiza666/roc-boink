@@ -7,13 +7,13 @@
 # each against perf/sizes.tsv (lines `<key>\t<bytes>\t<budget>`, after a `# key: value`
 # header of the conditions: commit, date, machine, flavor, tools).
 #   web/size/<app>.wasm    release flavor (a template app runs its `ops`), --opt=size:
-#                          counter, jsbench, todomvc, stress, api, form, shared, outer_tpl, widgets
-#                          (the CONSOLIDATE gate word "sizes"), jsbench_tpl, todomvc_tpl, and contacts_tpl
+#                          counter_l3, jsbench_l3, todomvc_l3, stress_l3, api_l3, form, shared_l3, outer, widgets_l3
+#                          (the CONSOLIDATE gate word "sizes"), jsbench, todomvc, and contacts
 #                          (a lazy each, WN3)
-#   web/speed/jsbench_tpl.wasm   the same at --opt=speed (the jfb entry)
-#   web/size/parts_tpl.wasm   release, --opt=size, recorded only (budget "-", in NOBUDGET):
+#   web/speed/jsbench.wasm   the same at --opt=speed (the jfb entry)
+#   web/size/parts.wasm   release, --opt=size, recorded only (budget "-", in NOBUDGET):
 #                          the components app (BOINK_TASK_WRITES "AW6.3a result")
-#   web/size/slots_nested_tpl.wasm   the same: content in component parents, forwarded, with
+#   web/size/slots_nested.wasm   the same: content in component parents, forwarded, with
 #                          a component use in it (JF7, the cost of children)
 #   web/runtime.js.raw, web/runtime.js.br   raw, and Brotli quality 11 (Node's zlib), of the
 #                          runtime.js a release ships: without its comments
@@ -87,26 +87,26 @@ cap() {
 }
 
 # key  opt  source  (all release flavor; the platform runs a template app's `ops`)
-APPS="web/size/counter.wasm size examples/counter/app.roc
+APPS="web/size/counter_l3.wasm size examples/counter_l3/app.roc
+web/size/jsbench_l3.wasm size examples/jsbench_l3/app.roc
+web/size/todomvc_l3.wasm size examples/todomvc_l3/app.roc
+web/size/stress_l3.wasm size examples/stress_l3/app.roc
+web/size/api_l3.wasm size examples/api_l3/app.roc
+web/size/form.wasm size examples/form/app.roc
+web/size/storage_l3.wasm size examples/storage_l3/app.roc
+web/size/shared_l3.wasm size examples/shared_l3/app.roc
+web/size/outer.wasm size examples/outer/app.roc
+web/size/widgets_l3.wasm size examples/widgets_l3/app.roc
 web/size/jsbench.wasm size examples/jsbench/app.roc
 web/size/todomvc.wasm size examples/todomvc/app.roc
-web/size/stress.wasm size examples/stress/app.roc
-web/size/api.wasm size examples/api/app.roc
-web/size/form.wasm size examples/form_tpl/app.roc
-web/size/storage.wasm size examples/storage/app.roc
-web/size/shared.wasm size examples/shared/app.roc
-web/size/outer_tpl.wasm size examples/outer_tpl/app.roc
-web/size/widgets.wasm size examples/widgets/app.roc
-web/size/jsbench_tpl.wasm size examples/jsbench_tpl/app.roc
-web/size/todomvc_tpl.wasm size examples/todomvc_tpl/app.roc
-web/size/contacts_tpl.wasm size examples/contacts_tpl/app.roc
-web/size/routes_tpl.wasm size examples/routes_tpl/app.roc
-web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc
-web/size/parts_tpl.wasm size examples/parts_tpl/app.roc
-web/size/slots_nested_tpl.wasm size examples/slots_nested_tpl/app.roc
-web/size/render_value_tpl.wasm size examples/render_value_tpl/app.roc"
+web/size/contacts.wasm size examples/contacts/app.roc
+web/size/routes.wasm size examples/routes/app.roc
+web/speed/jsbench.wasm speed examples/jsbench/app.roc
+web/size/parts.wasm size examples/parts/app.roc
+web/size/slots_nested.wasm size examples/slots_nested/app.roc
+web/size/render_value.wasm size examples/render_value/app.roc"
 # Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
-NOBUDGET="web/size/parts_tpl.wasm web/size/slots_nested_tpl.wasm web/size/render_value_tpl.wasm"
+NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm"
 
 t0=$(date +%s)
 rm -rf "$WORK"

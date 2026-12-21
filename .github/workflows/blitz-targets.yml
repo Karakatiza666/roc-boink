@@ -1,6 +1,6 @@
 # The one Blitz URL bundle, roc-boink-blitz, on the targets it ships besides x64glibc (FL1b R1,
 # .tmp/design/fl1b-tree-shaking.md 5 and 8): it is fetched as a platform, examples/blitz/counter.roc
-# and examples/blitz/todomvc_tpl are built against its URL and run headless, and each executable
+# and examples/blitz/todomvc are built against its URL and run headless, and each executable
 # gets the dev-free test of F3. Runs only by hand (workflow_dispatch), on free runners only:
 #   arm64glibc  ubuntu-24.04-arm
 #   x64mingw    windows-latest (Git Bash)
@@ -10,7 +10,7 @@
 #   - no bundle_url (a pre-release run): the release job builds the release on Linux x64 and
 #     uploads its directory; each target job serves it on 127.0.0.1 (release-lib.sh serve_dir)
 #     and fetches the bundles from there by their file names (Roc keeps them by content hash).
-# boink (the template compiler; todomvc_tpl needs it on the target) is the release's own archive
+# boink (the template compiler; todomvc needs it on the target) is the release's own archive
 # boink-VERSION-TARGET.tar.gz (scripts/release-tools.sh): aarch64-linux on arm64glibc,
 # x86_64-windows (bin/boink.exe) on x64mingw. Each job takes it, and SHA256SUMS, from the
 # release directory (the artifact, or with bundle_url the directory of that URL), checks its

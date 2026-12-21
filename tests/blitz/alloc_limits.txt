@@ -30,7 +30,7 @@ m3/todos.add 6 416
 m3/todos.toggle 5 480
 m3/todos.remove 6 416
 
-# examples/biglist/blitz.roc, 10,000 rows in a lazy each (`Html.each_lazy`, WN4): a scroll by 5
+# examples/biglist_l3/blitz.roc, 10,000 rows in a lazy each (`Html.each_lazy`, WN4): a scroll by 5
 # rows, then by 1. The last update of the step is the range handler (`onrange` writes `shown`,
 # the status text refreshes): 36 calls / 1,475 bytes for both. They were 11 / 1,140 and 9 / 1,132
 # with the old windowed list (its handler was the scroll event, which refreshed one hole). Before that:
@@ -45,7 +45,7 @@ perf/keys.bump 8 1232
 perf/keys.rows 14003 1824072
 perf/keys.shift 2008 80920
 
-# examples/blitz/todomvc_tpl (the TodoMVC template), tests/blitz/sets/todomvc.txt.
+# examples/blitz/todomvc (the TodoMVC template), tests/blitz/sets/todomvc.txt.
 # ops: the op list with the read and write sets.
 ops/sets/todomvc.add 10 1336
 ops/sets/todomvc.toggle 9 1408

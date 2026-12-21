@@ -96,7 +96,7 @@ new_home() {
   rm -rf "$1"
   mkdir -p "$to"
   [ "${RELEASE_NO_SEED:-}" != 1 ] || return 0
-  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc examples/ssr/server.roc); do
+  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc examples/ssr_l3/server.roc); do
     hash=${url##*/}
     hash=${hash%.tar.zst}
     if [ -d "$from/$hash" ] && [ -f "$from/$hash.deps" ]; then
@@ -183,13 +183,13 @@ check_platform() {
   return $rc
 }
 
-# plugin_tpl_copy DIR PF_URL API_URL: a copy of examples/plugin_tpl in DIR whose Build.roc and
+# plugin_copy DIR PF_URL API_URL: a copy of examples/plugin in DIR whose Build.roc and
 # plugin name the release URLs of roc-boink-plugin and roc-boink-plugin-api, and whose app.roc
 # names the repo's packages by paths from DIR (roc refuses an absolute path). Run from the repo root.
-plugin_tpl_copy() {
+plugin_copy() {
   local app=$1 up
   rm -rf "$app"
-  cp -r examples/plugin_tpl "$app"
+  cp -r examples/plugin "$app"
   rm -rf "$app/.boink"
   up=$(realpath --relative-to="$app" "$(pwd)")
   sed -i "s|\"\.\./\.\./|\"$up/|" "$app/app.roc"
@@ -197,7 +197,7 @@ plugin_tpl_copy() {
   replace "$app/Build.roc" 'plugin: "../../packages/plugin/main.roc"' "plugin: \"$3\"" || return 1
   replace "$app/plugins/upper/main.roc" 'plugin: "../../../../packages/plugin/main.roc"' "plugin: \"$3\"" || return 1
   if grep -rn 'platforms/plugin\|packages/plugin' "$app" >&2; then
-    echo "plugin_tpl_copy: $app still names the plugin platform or package by path" >&2
+    echo "plugin_copy: $app still names the plugin platform or package by path" >&2
     return 1
   fi
 }

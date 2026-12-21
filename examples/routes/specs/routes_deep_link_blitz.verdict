@@ -1,0 +1,14 @@
+test "routes on Blitz: a deep link, Alt+Left and Alt+Right"
+ok 1 expect-text css "#docs-lang" "Docs in fr"
+ok 2 expect-document-title "Docs"
+ok 3 expect-current-location "/routes/fr/docs"
+ok 4 click css "#to-new"
+ok 5 expect-current-location "/routes/login"
+ok 6 expect-absent css "#new-post"
+ok 7 press focused "Alt+ArrowLeft"
+ok 8 expect-current-location "/routes/fr/docs"
+ok 9 expect-text css "#docs-lang" "Docs in fr"
+ok 10 press focused "Alt+ArrowRight"
+ok 11 expect-current-location "/routes/login"
+ok 12 expect-law
+passed 12 of 12

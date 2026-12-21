@@ -13,7 +13,7 @@ import Writers
 # Compile check of the golden Writers.roc (step X2, docs/BOINK_TASK_WRITES.md 3.2): the
 # wrappers of `ctx.at` type-check against the tasks' writer records, and a write outside a
 # task's writers is a type error (the mutant of the X2 report). The writes themselves run
-# in the browser test of examples/writers_tpl.
+# in the browser test of examples/writers.
 Model : Writers.Model
 
 main = App.{ init!, view }

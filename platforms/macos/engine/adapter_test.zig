@@ -618,7 +618,7 @@ test "T13 counter: the replay of the adapter's records equals the reference afte
 }
 
 // ---------------------------------------------------------------------------
-// Fixture: todos (the TodoMVC row of examples/todomvc_tpl/TodoMvc.boink, as T4)
+// Fixture: todos (the TodoMVC row of examples/todomvc/TodoMvc.boink, as T4)
 // ---------------------------------------------------------------------------
 
 const Todos = struct {

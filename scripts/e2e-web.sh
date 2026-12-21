@@ -62,11 +62,11 @@ trap 'kill $server 2>/dev/null || true' EXIT
 ours() { ! command -v ss >/dev/null || grep -q "pid=$server," <<<"$(ss -ltnpH "sport = :$port" 2>/dev/null)"; }
 for _ in $(seq 100); do
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
-  ours && curl -sf -o /dev/null "$JOY_E2E_URL/counter/" && break
+  ours && curl -sf -o /dev/null "$JOY_E2E_URL/counter_l3/" && break
   sleep 0.1
 done
 ours || { echo "port $port is held by another process, not this dev server" >&2; exit 1; }
-curl -sf -o /dev/null "$JOY_E2E_URL/counter/" || { echo "dev server never answered on $JOY_E2E_URL" >&2; exit 1; }
+curl -sf -o /dev/null "$JOY_E2E_URL/counter_l3/" || { echo "dev server never answered on $JOY_E2E_URL" >&2; exit 1; }
 
 cd "$root"
 # The one-file site of Web.single (RT16c): the routed template as a Path file and a Hash file,

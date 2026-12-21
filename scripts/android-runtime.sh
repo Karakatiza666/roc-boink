@@ -115,7 +115,7 @@ tasks_archive() { # ABI
 	mkdir -p "$w/platforms" "$w/examples/macos"
 	ln -s "$ROOT/packages" "$w/packages"
 	cp -r "$ROOT/platforms/macos" "$w/platforms/macos"
-	cp -r "$ROOT/examples/macos/tasks_tpl" "$w/examples/macos/tasks_tpl"
+	cp -r "$ROOT/examples/macos/tasks" "$w/examples/macos/tasks"
 	if ! grep -q "arm64glibc" "$w/platforms/macos/main.roc"; then
 		python3 -I - "$w/platforms/macos/main.roc" <<'PY'
 import sys
@@ -127,7 +127,7 @@ open(p, "w").write(s.replace(old, old + old.replace("x64glibc", "arm64glibc")))
 PY
 	fi
 	"$ROOT/zig-out/bin/boink" build --roc="$ROC" --no-cache -j1 --target="$key" --opt=speed \
-		--output="$OUT/tasks-$key.a" "$w/examples/macos/tasks_tpl/app.roc" >&2
+		--output="$OUT/tasks-$key.a" "$w/examples/macos/tasks/app.roc" >&2
 	echo "$OUT/tasks-$key.a"
 }
 

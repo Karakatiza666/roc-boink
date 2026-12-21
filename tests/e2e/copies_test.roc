@@ -1,4 +1,4 @@
-# Writes stay in place: examples/copies/app.roc has lists of 50,000
+# Writes stay in place: examples/copies_l3/app.roc has lists of 50,000
 # numbers (400 KB). After each handler or reply, `app.stats.write` is the
 # bytes Roc allocated in that call. A copied list is 400 KB or more, a write
 # in place is a few small values, so the limit is 4 KB.
@@ -11,7 +11,7 @@ import playwright.Playwright exposing [assert!]
 import Browser
 
 main! = |_args| {
-	{ browser, page } = Browser.open!("copies", "#root")?
+	{ browser, page } = Browser.open!("copies_l3", "#root")?
 
 	# A root handler and a handler in a focus.
 	page.find("#root").click!()?
@@ -69,12 +69,12 @@ main! = |_args| {
 	if law != "ok 13" Err(RenderLaw(law)) else template!({})
 }
 
-# The template twin (examples/copies_tpl, RL2b): a Ctx item handler that appends to the item's
+# The template twin (examples/copies, RL2b): a Ctx item handler that appends to the item's
 # list writes it in place, in a plain `{#each}` and in one over a filtered list. The first
 # append grows the list (a new buffer), so the second is the one checked. Then a `map` statement
 # over 100,000 cells (PF4, E6).
 template! = |{}| {
-	{ browser, page } = Browser.open!("copies_tpl", "ol")?
+	{ browser, page } = Browser.open!("copies", "ol")?
 	page.find("ul > li:nth-child(2) .ctx").click!()?
 	page.find("ul > li:nth-child(2) .ctx").click!()?
 	assert!(page.find("ul > li:nth-child(2) span").has_text("b=50002"))?

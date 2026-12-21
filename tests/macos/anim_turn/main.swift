@@ -41,7 +41,7 @@ for i in 0..<3 {
 near(AnimTurn.turn(linear, 0.25, linear), 0.75, 1e-12, "linear")
 check(AnimTurn.turn(cubic, 1, cubic) == 0, "end to start")
 check(AnimTurn.turn(cubic, 0, cubic) == 1, "start to end")
-// The Zig test host's numbers for the spring spec (examples/macos/spring_tpl/specs/spring.scm): 200 ms in
+// The Zig test host's numbers for the spring spec (examples/macos/spring/specs/spring.scm): 200 ms in
 // is 0.7 of the way, the outro from there starts at 0.3.
 near(AnimTurn.springAt([1, 100, 15], 0.2), 0.7, 1e-3, "spring at 200 ms")
 if failed > 0 { print("anim_turn: \(failed) failed"); exit(1) }

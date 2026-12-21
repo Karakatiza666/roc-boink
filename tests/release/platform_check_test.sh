@@ -3,7 +3,7 @@
 # makes: the plugin API package (packages/plugin) as roc-boink-plugin-api and the plugin
 # platform (platforms/plugin) as roc-boink-plugin, with their urls.txt and manifest.json rows.
 # check_platform fetches the two bundles from a local server into an empty home and builds a
-# copy of examples/plugin_tpl whose Build.roc names both release URLs (roc build of Build.roc:
+# copy of examples/plugin whose Build.roc names both release URLs (roc build of Build.roc:
 # the plugin runner). Then `boink check` of the copy's app.roc builds its runner from the URL
 # platform. Last, fetch_all fetches only the kinds platform and package (it skips tool, editor,
 # app and an unknown kind) and fails on a manifest without a kind.
@@ -41,19 +41,19 @@ if kinds != want:
     sys.exit(f"manifest.json kinds {kinds}, not {want}")
 PY2
 
-# The copy is deeper than examples/plugin_tpl (plugin_tpl_copy makes app.roc's paths right).
+# The copy is deeper than examples/plugin (plugin_copy makes app.roc's paths right).
 app="$stage/app"
-plugin_tpl_copy "$app" "$pf_url" "$api_url" || die "plugin_tpl_copy failed"
+plugin_copy "$app" "$pf_url" "$api_url" || die "plugin_copy failed"
 check_platform "$stage/check-home" "$stage/check" "$new" roc-boink-plugin "$app/Build.roc" \
   || die "check_platform of roc-boink-plugin failed"
 [ -x "$app/Build" ] || die "roc build made no runner $app/Build"
-echo "[platform-check-test] ok: check_platform builds the plugin runner of a plugin_tpl copy on the release URLs"
+echo "[platform-check-test] ok: check_platform builds the plugin runner of a plugin copy on the release URLs"
 
 # boink builds its own runner from the URL platform (in the Roc cache of check-home) and runs
 # the plugin on Page.up.
 if ! log=$(cd "$app" && HOME="$stage/check-home" XDG_CACHE_HOME="$stage/check-home/.cache" "$boink" check --roc="$roc" app.roc 2>&1); then
   printf '%s\n' "$log" >&2
-  die "boink check of the plugin_tpl copy failed"
+  die "boink check of the plugin copy failed"
 fi
 ls "$app"/.boink/*/runner/* >/dev/null 2>&1 || { printf '%s\n' "$log" >&2; die "boink check made no runner"; }
 echo "[platform-check-test] ok: boink check of the copy builds its runner from the URL platform"

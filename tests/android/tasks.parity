@@ -1,4 +1,4 @@
-# tests/android/tasks.parity: examples/android/tasks_tpl against examples/macos/tasks_tpl
+# tests/android/tasks.parity: examples/android/tasks against examples/macos/tasks
 # (tests/android/parity.py).
 tag vstack column  # X1 (A1-SPEC.md 1.7): the mobile stacks are column and row
 tag hstack row  # X1: the same

@@ -14,7 +14,7 @@ import Hits
 # result"): an `{#each}` over the value of a `{:then}` part type-checks (the item accessor
 # reads the value, a parameter of the part's tables), and the test host mounts the pending
 # part with its key. The settle and the hole calls run in the browser test of
-# examples/search_tpl.
+# examples/search.
 Model : Hits.Model
 
 main = App.{ init!, view }

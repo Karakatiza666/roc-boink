@@ -50,8 +50,8 @@ mkdir -p "$TMPDIR"
 
 # The deploy examples, one per line: NAME|SCRIPT|FLAVORS|READY|SERVER (the server's file, in the example). SCRIPT takes `check`,
 # `build FLAVOR` and `serve FLAVOR PORT` (serve runs the server in the foreground, on
-# 127.0.0.1); READY is a path the server answers 200 once it listens. examples/ssr renders
-# on the server (DP2); examples/spa serves a release SPA with no server render (DP3).
+# 127.0.0.1); READY is a path the server answers 200 once it listens. examples/ssr_l3 renders
+# on the server (DP2); examples/spa_l3 serves a release SPA with no server render (DP3).
 examples=(
 	"ssr|scripts/ssr.sh|check release|/|server.roc"
 	"spa|scripts/spa.sh|release|/|server/main.roc"

@@ -2,11 +2,11 @@
 ; (docs/BOINK_SPECS.md 6.9, SP4c).
 (test "Blitz m5/ui-dialog"
   (setup
-    (app "examples/widgets/blitz.roc")
+    (app "examples/widgets_l3/blitz.roc")
     (hosts blitz))
   (steps
     (size 640 720)
-    ; Milestone M5, packages/ui: `Ui.dialog`, a modal dialog in the window (examples/widgets):
+    ; Milestone M5, packages/ui: `Ui.dialog`, a modal dialog in the window (examples/widgets_l3):
     ; the opener focuses its first field, Tab and Shift+Tab stay inside (focus guards wrap),
     ; Escape, Cancel, OK and the backdrop close it, and the focus goes back to the opener.
     ; The keys and the focus, not the motion: under reduced motion Ui.css has no transition,

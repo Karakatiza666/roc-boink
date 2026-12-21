@@ -1,4 +1,4 @@
-# examples/macos/gallery_tpl: the Edit menu on a text area, an NSTextView (runner QA item 1;
+# examples/macos/gallery: the Edit menu on a text area, an NSTextView (runner QA item 1;
 # scripts/macos.sh edit). Mac only: the Linux test host has no menu. As edit-todos.steps: the
 # window is made key, each key goes through the main menu, one undo group per key. The text
 # goes in by a paste, with a line break.

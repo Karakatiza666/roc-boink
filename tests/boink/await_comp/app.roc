@@ -15,7 +15,7 @@ import Parent
 # "AW6.3 result"): an `{#await}` in a component, used twice (at the root field `a` and in each
 # item of `rows`). The tests run on the test host, which runs no task: each use mounts its own
 # pending part with its own key. The tasks and settles run in the browser test of
-# examples/comps_tpl (tests/e2e/comps_tpl_test.roc).
+# examples/comps (tests/e2e/comps_test.roc).
 Model : Parent.Model
 
 main = App.{ init!, view }

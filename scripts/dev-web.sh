@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The D1 and D2 gates of `boink dev` on the web host (docs/TEMPLATES_DESIGN.md 12.1):
-# tests/e2e/dev_web.mjs edits copies of examples/todomvc (L3) and examples/todomvc_tpl (a
+# tests/e2e/dev_web.mjs edits copies of examples/todomvc_l3 (L3) and examples/todomvc (a
 # template) while `boink dev` serves them, in headless Chromium.
 # Usage: dev-web.sh <roc> <port> (uses <port> to <port>+4). Run from the repo root after
 # zig build host boink plugin-host (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
@@ -30,8 +30,8 @@ for d in "$l3" "$tpl"; do
   # A copy of an app is made new; its .boink/ (builds) stays.
   find "$d" -maxdepth 1 -type f -delete
 done
-cp examples/todomvc/app.roc "$l3/" && cp -r examples/todomvc/www "$l3/"
-cp examples/todomvc_tpl/app.roc examples/todomvc_tpl/TodoMvc.boink "$tpl/"
+cp examples/todomvc_l3/app.roc "$l3/" && cp -r examples/todomvc_l3/www "$l3/"
+cp examples/todomvc/app.roc examples/todomvc/TodoMvc.boink "$tpl/"
 # The todo item gets a static directive (animate:flip), so level 2 swaps a template with one.
 grep -q '<li animate:flip' "$tpl/TodoMvc.boink" || sed -i 's#<li class:completed={todo.done}#<li animate:flip class:completed={todo.done}#' "$tpl/TodoMvc.boink"
 grep -q '<li animate:flip class:completed' "$tpl/TodoMvc.boink" || { echo "no todo item for animate:flip in TodoMvc.boink" >&2; exit 1; }
@@ -47,20 +47,20 @@ printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width
 printf 'body { margin: 0 }\n' > "$rt/www/style.css"
 printf 'app [build] {\n\tpf: platform "../../platforms/plugin/main.roc",\n\tplugin: "../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: Web.site("dist").base("/docs") }\n' > "$rt/Build.roc"
 
-# The lazy `{#each}` (WN3): a copy of examples/lazy_tpl with 2,000 rows, and the same list as a plain
+# The lazy `{#each}` (WN3): a copy of examples/lazy with 2,000 rows, and the same list as a plain
 # `{#each}` of 1,500 rows (tests/e2e/dev_lazy.mjs: the dev warning, the scroll position over a
 # markup edit and over a reload with the model kept).
 lz=.tmp/dev-web-lazy pl=.tmp/dev-web-plain
 for d in "$lz" "$pl"; do
   mkdir -p "$d"
   find "$d" -maxdepth 1 -type f -delete
-  cp examples/lazy_tpl/app.roc examples/lazy_tpl/Rows.boink "$d/"
+  cp examples/lazy/app.roc examples/lazy/Rows.boink "$d/"
 done
 # The copies have no component (`Items`): a markup edit of a file with one runs a build.
 sed -i -e '/^import Items$/d' -e '/<Items /d' "$lz/Rows.boink" "$pl/Rows.boink"
 sed -i 's#?? 100000#?? 2000#' "$lz/Rows.boink"
 sed -i -e 's#?? 100000#?? 1500#' -e 's# lazy={{ initial: 15 }} onrange={|r| shown = r}##' -e 's# lazy={{ initial: 3, overscan: 1 }}##' "$pl/Rows.boink"
-grep -q '?? 2000' "$lz/Rows.boink" && grep -q '?? 1500' "$pl/Rows.boink" && ! grep -q 'lazy=' "$pl/Rows.boink" || { echo "the lazy copies of examples/lazy_tpl did not take their edits" >&2; exit 1; }
+grep -q '?? 2000' "$lz/Rows.boink" && grep -q '?? 1500' "$pl/Rows.boink" && ! grep -q 'lazy=' "$pl/Rows.boink" || { echo "the lazy copies of examples/lazy did not take their edits" >&2; exit 1; }
 
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT

@@ -1,4 +1,4 @@
-# examples/macos/counter_tpl on the Linux test host (zig build macos-linux-test; the
+# examples/macos/counter on the Linux test host (zig build macos-linux-test; the
 # step verbs: platforms/macos/engine/linux_host.zig). As upstream's increment.scm and
 # reset.scm: three up and one down leave 2, Reset gives 0. One hole call (the count) and
 # one TEXT record per click, no view made after the mount.

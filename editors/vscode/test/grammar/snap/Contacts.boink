@@ -7,7 +7,7 @@ import core.Lazy
 # (WN: a table row for each place, views for the rows in sight), a search field that filters
 # the list, a selection, a button that scrolls to it, and a detail pane that edits the
 # selected contact. The web twin is
-# examples/contacts_tpl.
+# examples/contacts.
 Contact : { id : U64, name : Str, email : Str, note : Str }
 
 Model : { contacts : List(Contact), query : Str, sel : U64, shown : Lazy.Shown }

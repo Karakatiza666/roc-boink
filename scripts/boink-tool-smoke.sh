@@ -15,7 +15,7 @@
 # | 1    | tests/release/talon_fake_api.py serves DIST on 127.0.0.1 (TALON_GITHUB_API)    |
 # | 2    | `roc build --opt=speed` of the app bundle, the platform from the loopback URL  |
 # | 3    | `boink --version` prints `boink <.version of build.zig.zon>`                  |
-# | 4    | `boink check` of a copy of examples/todomvc_tpl exits 0; with ARCHIVED_BOINK, |
+# | 4    | `boink check` of a copy of examples/todomvc exits 0; with ARCHIVED_BOINK, |
 # |      | its `check` and `emit` too, and the generated files are byte-identical |
 # | 5    | with TLN: `tln tool install <repo>/boink@VERSION --yes`, then the installed    |
 # |      | boink's `--version` is the same text                                           |
@@ -70,8 +70,8 @@ echo "== 4. boink check, emit: the tool and the archived boink (the copy in .boi
 kinds=tool; [ "$archived" = - ] || kinds="tool archived"
 for k in $kinds; do
   b=$tool; [ $k = tool ] || b=$archived
-  a=$work/cmp/$k/todomvc_tpl; mkdir -p "$work/cmp/$k/home"
-  cp -r "$root/examples/todomvc_tpl" "$a"; rm -rf "$a/.boink"
+  a=$work/cmp/$k/todomvc; mkdir -p "$work/cmp/$k/home"
+  cp -r "$root/examples/todomvc" "$a"; rm -rf "$a/.boink"
   up=$(realpath --relative-to="$a" "$root"); sed -i "s|\"\.\./\.\./|\"$up/|" "$a/app.roc"
   h=$(nat "$work/cmp/$k/home")
   (cd "$a" && HOME=$h USERPROFILE=$h XDG_CACHE_HOME=$h timeout 300 "$b" check --roc="$(nat "$roc")" app.roc 2>&1 | tail -3
@@ -80,7 +80,7 @@ for k in $kinds; do
 done 2>&1 | tee "$work/cmp.log"
 grep -q '^FAIL' "$work/cmp.log" && fail=1
 if [ "$archived" != - ]; then
-  diff -r "$work/cmp/tool/todomvc_tpl" "$work/cmp/archived/todomvc_tpl" && echo "generated files IDENTICAL" || bad "the generated files differ"
+  diff -r "$work/cmp/tool/todomvc" "$work/cmp/archived/todomvc" && echo "generated files IDENTICAL" || bad "the generated files differ"
   cmp "$work/cmp/tool.emit" "$work/cmp/archived.emit" && echo "emit IDENTICAL ($(wc -c <"$work/cmp/tool.emit") B)" || bad "emit differs"
 fi
 

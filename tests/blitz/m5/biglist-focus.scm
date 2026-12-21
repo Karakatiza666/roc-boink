@@ -5,7 +5,7 @@
 ; it keeps its stripe.
 (test "Blitz m5/biglist-focus"
   (setup
-    (app "examples/biglist/blitz.roc")
+    (app "examples/biglist_l3/blitz.roc")
     (args "10000")
     (hosts blitz))
   (steps

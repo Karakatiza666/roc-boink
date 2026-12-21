@@ -20,8 +20,8 @@ cd "$root"
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 for app in todomvc stress; do
-  src=examples/stress/app.roc
-  [ $app = todomvc ] && src=examples/todomvc/app.roc
+  src=examples/stress_l3/app.roc
+  [ $app = todomvc ] && src=examples/todomvc_l3/app.roc
   scripts/roc-build-app.sh "$roc" size "$src" build/w0-rel-size/$app.wasm release || exit 1
   scripts/roc-build-app.sh "$roc" size experiments/w0-labels/$app/app.roc build/w0-ops-size/$app.wasm release || exit 1
   scripts/roc-build-app.sh "$roc" size experiments/w0-labels/$app/app.roc build/w0-chk-size/$app.wasm || exit 1
@@ -39,6 +39,6 @@ done
 sed "s#for (const \[name, \[ready, steps\]\] of Object.entries(apps)) {#for (const [name, [ready, steps]] of Object.entries(apps).filter(([n]) => n !== 'jsbench')) {#" \
   scripts/boink-ops-diff.mjs > "$TMPDIR/w0diff.mjs"
 timeout 300 node "$TMPDIR/w0diff.mjs" "http://127.0.0.1:$port" "http://127.0.0.1:$((port + 1))"
-for t in examples/todomvc/tests/*_test.roc tests/e2e/stress_test.roc; do
+for t in examples/todomvc_l3/tests/*_test.roc tests/e2e/stress_l3_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then echo "PASS $t"; else echo "FAIL $t"; printf '%s\n' "$res" | tail -4; fi
 done

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The SSR example (examples/ssr, docs/BOINK_CONSOLIDATE.md DP1): a routed app (routes/, the pages
+# The SSR example (examples/ssr_l3, docs/BOINK_CONSOLIDATE.md DP1): a routed app (routes/, the pages
 # and the layout), a web client (app.roc) and a basic-webserver server (server.roc) that render the
 # same Routes, with the status, the redirect and the title of the request.
 #
@@ -28,7 +28,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
 roc=${ROC:-$root/tools/roc/roc}
 boink=${BOINK:-$root/zig-out/bin/boink}
-ex=examples/ssr
+ex=examples/ssr_l3
 out=build/ssr
 export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
 mkdir -p "$TMPDIR"
@@ -96,7 +96,7 @@ build() {
     [ -f "platforms/web/$file" ] || die "platforms/web/$file is missing: run zig build first"
     flags=(--replace-dep ./platforms/web/main.roc "./platforms/web/$file")
   fi
-  # The site (RT16): examples/ssr/dist/.
+  # The site (RT16): examples/ssr_l3/dist/.
   rm -rf "$ex/dist"
   # The app first: boink takes the first .roc argument as the app, and --replace-dep names one.
   o=$("$boink" build --roc="$roc" $ROC_LOWER --opt=size --no-cache "$ex/app.roc" "${flags[@]}" 2>&1)

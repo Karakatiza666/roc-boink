@@ -12,8 +12,8 @@ import core.Ctx
 import core.Stored
 import core.Codec
 
-# The stopwatch of examples/stopwatch/app.roc (the web) and examples/macos/stopwatch_tpl in the
-# DVUI vocabulary, for the specs of examples/stopwatch/specs on the dvui and dvui-walk
+# The stopwatch of examples/stopwatch_l3/app.roc (the web) and examples/macos/stopwatch in the
+# DVUI vocabulary, for the specs of examples/stopwatch_l3/specs on the dvui and dvui-walk
 # runners (ST1b): `#clock` for the time, the same buttons and texts. `every` counts
 # hundredths of a second while it runs. The laps are kept in local storage under "laps", one
 # time a line (`Ctx.store!`; on DVUI the app's `boink-storage.json`): `init!` reads

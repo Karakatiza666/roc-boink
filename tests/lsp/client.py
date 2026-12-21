@@ -20,7 +20,7 @@ Checks, against the server over stdio:
             diagnostic in that template; the fix clears it
   unblocked a completion answers while the save check (roc) still runs
   plugin    a file a plugin claims (PL1b): Page.md of the markdown plugin in a copy of
-            examples/plugin_tpl. The runner is not built: an Information diagnostic, then
+            examples/plugin. The runner is not built: an Information diagnostic, then
             the file's diagnostics when it is; as you type, the plugin's UNCLOSED HOLE and
             boink's NOT IN SCOPE at Page.md's lines, an edit that clears them; on save,
             roc's error in a hole at its place in Page.md
@@ -569,7 +569,7 @@ def check_define(srv):
     srv.close(feat)
     # DS3: the name of a script function shows its `function` row (`boink explain`): what it reads of
     # each parameter. In `<script>`, in `<script module>` (named `Derived.left`), and not on a later line.
-    todo = os.path.join(ROOT, "examples/todomvc_tpl/TodoMvc.boink")
+    todo = os.path.join(ROOT, "examples/todomvc/TodoMvc.boink")
     text = srv.open(todo)
     expect_hover("hover: a script function's name shows what it reads", srv.at("textDocument/hover", todo, *pos_of(text, "\nleft = ", -5)), ["**function** `left`", "`m` reads `todos.done`"])
     expect_hover("hover: not in a function's body", srv.at("textDocument/hover", todo, *pos_of(text, "left = |m| m.todos.keep_if(|t| !t.d", 0)), [], ["**function**"])
@@ -845,11 +845,11 @@ def check_unblocked(srv_cmd, roc):
 
 
 def plugin_copy(case):
-    """A copy of examples/plugin_tpl with the markdown plugin and tests/plugin/markdown/Page.md
+    """A copy of examples/plugin with the markdown plugin and tests/plugin/markdown/Page.md
     (as tests/plugin/run.sh md_copy), as deep as build/plugin-e2e/<case>: each relative path
     of a header gets one more `../`."""
     shutil.rmtree(case, ignore_errors=True)
-    shutil.copytree(os.path.join(ROOT, "examples/plugin_tpl"), case, ignore=shutil.ignore_patterns(".boink"))
+    shutil.copytree(os.path.join(ROOT, "examples/plugin"), case, ignore=shutil.ignore_patterns(".boink"))
     for d, _, files in os.walk(case):
         for f in files:
             if f.endswith(".roc"):

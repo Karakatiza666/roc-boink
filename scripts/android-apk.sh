@@ -103,7 +103,7 @@ test)
 	measured="$measured release-apk=$(stat -c %s "$RAPK")"
 	# shellcheck disable=SC2086
 	sizes $measured
-	echo "[android-apk] RealEngineTest: jni.zig on the real engine with counter_tpl and persist_tpl in a JVM"
+	echo "[android-apk] RealEngineTest: jni.zig on the real engine with counter and persist in a JVM"
 	xml=$ROOT/.tmp/android-host/core/test-results/test/TEST-dev.boink.host.RealEngineTest.xml
 	rm -f "$xml"
 	"$GRADLE" --no-daemon -q -p platforms/android/host/core --project-cache-dir "$ROOT/.tmp/android-host/gradle" \

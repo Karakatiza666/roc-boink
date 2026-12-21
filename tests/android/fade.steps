@@ -1,4 +1,4 @@
-# examples/android/fade_tpl on the Android recording sink (zig build android-linux-test): the
+# examples/android/fade on the Android recording sink (zig build android-linux-test): the
 # steps of tests/macos/fade.steps. INTRO when the part mounts, LEAVE when it goes (its nodes
 # stay until `left`), REVIVE when it comes back before `left`, FLIP for a keyed move.
 start

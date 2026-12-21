@@ -39,7 +39,7 @@
 # into the new cache by hash from a local server (scripts/release-lib.sh). Then boink's own
 # download: spa naming the web bundle by the local server's URL, in a second new home without
 # it: `boink build --check` must download it (`roc deps`) and build on check/. The apps:
-# tests/release/apps/spa (hand-written, with the components) and examples/todomvc_tpl
+# tests/release/apps/spa (hand-written, with the components) and examples/todomvc
 # (templates).
 #
 # Usage: scripts/release-stages.sh DIST WORK   (ROC and BOINK override tools/roc/roc and
@@ -206,7 +206,7 @@ PY
   row "$app" release "the size is perf/sizes.tsv's record ($rec B)" $ok "$(sha "$u")" - "$( [ -f "$u" ] && wc -c <"$u" || echo -)"
 }
 
-for src in tests/release/apps/spa examples/todomvc_tpl; do
+for src in tests/release/apps/spa examples/todomvc; do
   app=$(basename "$src")
   u=$work/url/$app x=$work/url/$app-ref r=$work/url/$app-release p=$work/path/$app o=$work/out/$app
   for d in "$u" "$x" "$r" "$p"; do mkdir -p "$d" && cp -r "$src/." "$d/" && rm -rf "$d/.boink"; done
@@ -286,12 +286,12 @@ if [ -f "$cache2/check/main.roc" ]; then ok=1; else ok=0; fi
 row spa download "boink downloaded the bundle (roc deps)" $ok - - - "$o/check.log"
 marker spa download "$o/check.wasm" debug_on
 
-# `boink dev` on todomvc_tpl named by the release URL (the first home): its server is dev.mjs
+# `boink dev` on todomvc named by the release URL (the first home): its server is dev.mjs
 # of the bundle's dev/www/ (the node process runs that file, and it is the bundle's), the page
 # loads, and the page's wasm is the dev build (it exports dev_specs). Ended by its PID.
-d=$work/url/todomvc_tpl-dev o=$work/out/dev-server
+d=$work/url/todomvc-dev o=$work/out/dev-server
 mkdir -p "$d" "$o"
-cp -r examples/todomvc_tpl/. "$d/"
+cp -r examples/todomvc/. "$d/"
 rm -rf "$d/.boink"
 header "$d/app.roc" "pf=$web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")"
 port=$(scripts/free-port.sh 1 auto) || die "no free port"
@@ -304,7 +304,7 @@ for _ in $(seq 900); do
 done
 ok=0
 grep -q 'boink dev: build 1 ok' "$o/dev.log" && ok=1
-row todomvc_tpl dev-server "boink dev built the app" $ok - - - "$o/dev.log"
+row todomvc dev-server "boink dev built the app" $ok - - - "$o/dev.log"
 # The node child of boink (timeout -> boink -> node) and the file it runs.
 script=-
 for b in $(pgrep -P "$dev_pid"); do
@@ -316,7 +316,7 @@ done
 ok=0
 [ "$script" = "$cache/dev/www/dev.mjs" ] && ok=1
 echo "boink dev: the server runs $script" >&2
-row todomvc_tpl dev-server "the server runs dev/www/dev.mjs of the bundle" $ok "$(sha "$script")" "$(sha "$cache/dev/www/dev.mjs")" - "$o/dev.log"
+row todomvc dev-server "the server runs dev/www/dev.mjs of the bundle" $ok "$(sha "$script")" "$(sha "$cache/dev/www/dev.mjs")" - "$o/dev.log"
 python3 -I - "$port" "$o" <<'PY' >"$o/fetch.log" 2>&1
 import sys, urllib.request
 port, out = sys.argv[1:]
@@ -326,8 +326,8 @@ for name, url in (("index.html", "/"), ("dev.js", "/__boink/dev.js"), ("app.wasm
 PY
 ok=0
 grep -q '/__boink/dev.js' "$o/index.html" 2>/dev/null && cmp -s "$o/dev.js" "$cache/dev/www/dev-client.js" && ok=1
-row todomvc_tpl dev-server "the page loads, with the bundle's dev client" $ok "$(sha "$o/dev.js")" "$(sha "$cache/dev/www/dev-client.js")" - "$o/fetch.log"
-marker todomvc_tpl dev-server "$o/app.wasm" dev_specs
+row todomvc dev-server "the page loads, with the bundle's dev client" $ok "$(sha "$o/dev.js")" "$(sha "$cache/dev/www/dev-client.js")" - "$o/fetch.log"
+marker todomvc dev-server "$o/app.wasm" dev_specs
 kill "$dev_pid" 2>/dev/null
 wait "$dev_pid" 2>/dev/null
 dev_pid=

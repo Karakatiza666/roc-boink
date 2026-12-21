@@ -60,25 +60,25 @@ function routeFor(app, rest) {
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
-      // A data file of an app, for example examples/calculator_tpl/www/answer.
+      // A data file of an app, for example examples/calculator/www/answer.
       return /^\/[a-z0-9_]+$/.test(rest) ? { files: [`${ex}/www${rest}`], type: 'text/plain' } : null;
   }
 }
 
-// F6 (examples/api/app.roc): the users, the ids that /flaky has failed once, and the cookie login.
+// F6 (examples/api_l3/app.roc): the users, the ids that /flaky has failed once, and the cookie login.
 const users = [
   { id: 1, name: 'ann', email: 'ann@example.com' },
   { id: 2, name: 'bob', email: 'bob@example.com' },
   { id: 3, name: 'cy', email: 'cy@example.com' },
 ];
 const flaked = new Set();
-// FM4 (examples/form_tpl): the hits of /api/names/<name>, the signup POSTs, the dropped requests.
+// FM4 (examples/form): the hits of /api/names/<name>, the signup POSTs, the dropped requests.
 let formStats = { names: {}, posts: 0, aborts: [] };
-// GET /held/<name> requests that wait for /held-release/<name> (tests/e2e/comps_tpl_test.roc), by name:
+// GET /held/<name> requests that wait for /held-release/<name> (tests/e2e/comps_test.roc), by name:
 // the set that waits and the number of requests seen.
 const held = new Map();
 
-// Routes for the effect examples (examples/fetch/app.roc, examples/upload/app.roc and examples/api/app.roc).
+// Routes for the effect examples (examples/fetch_l3/app.roc, examples/upload_l3/app.roc and examples/api_l3/app.roc).
 // Absolute paths, so they are not app prefixes.
 function api(req, res, path) {
   if (req.method === 'GET' && path === '/quote') {
@@ -131,7 +131,7 @@ function api(req, res, path) {
     res.end(verb === '-count' ? `${count}/${entry.seen}` : String(count));
     return true;
   }
-  // GET /search?q=<query> (examples/search/app.roc): the words that contain the query,
+  // GET /search?q=<query> (examples/search_l3/app.roc): the words that contain the query,
   // one per line. A one-letter query takes 600 ms, a longer one 60 ms, so a newer
   // search answers before an older one; "boom" fails with 500.
   if (req.method === 'GET' && path === '/search') {
@@ -147,7 +147,7 @@ function api(req, res, path) {
     }, q.length <= 1 ? 600 : 60);
     return true;
   }
-  // POST /signup (examples/search/app.roc): after 400 ms, "welcome <name>", or 409 for "taken".
+  // POST /signup (examples/search_l3/app.roc): after 400 ms, "welcome <name>", or 409 for "taken".
   if (req.method === 'POST' && path === '/signup') {
     const parts = [];
     req.on('data', (c) => parts.push(c));
@@ -190,7 +190,7 @@ function api(req, res, path) {
     });
     return true;
   }
-  // RT7 (examples/routes_tpl): GET /api/posts/<n> is post n (1 to 99, else 404) as JSON title and
+  // RT7 (examples/routes): GET /api/posts/<n> is post n (1 to 99, else 404) as JSON title and
   // body; POST /api/posts (JSON title) is 201, or 422 with no title.
   const post = /^\/api\/posts\/(\d+)$/.exec(path);
   if (post && req.method === 'GET') {
@@ -239,7 +239,7 @@ function api(req, res, path) {
     res.end(who ?? 'no session');
     return true;
   }
-  // FM4 (examples/form_tpl, tests/e2e/form_tpl_test.roc).
+  // FM4 (examples/form, tests/e2e/form_test.roc).
   // GET /api/names/<name>: 200 for the taken name ann, 404 for any other (free) name, after 50 ms, or
   // after 1500 ms for a name that starts with "slow". Each request counts a hit for its name; one
   // the client dropped before the answer (an `AbortController` abort) is logged in `aborts`.
@@ -354,7 +354,7 @@ function api(req, res, path) {
     });
     return true;
   }
-  // GET /api/history (examples/chat/app.roc): the chat history, "user\ttext" lines.
+  // GET /api/history (examples/chat_l3/app.roc): the chat history, "user\ttext" lines.
   if (req.method === 'GET' && path === '/api/history') {
     res.writeHead(200, headers('text/plain'));
     res.end(history.join('\n'));
@@ -388,8 +388,8 @@ function api(req, res, path) {
   return false;
 }
 
-// ---- WebSockets (RFC 6455, by hand: Node has no server) for examples/chat/app.roc and
-// examples/sockets/app.roc. /ws/echo sends each message back; "close CODE REASON" makes
+// ---- WebSockets (RFC 6455, by hand: Node has no server) for examples/chat_l3/app.roc and
+// examples/sockets_l3/app.roc. /ws/echo sends each message back; "close CODE REASON" makes
 // the server close; "big N" sends a text of N bytes. /ws/chat sends each message to
 // every chat connection; /ws/presence the same for "typing\tuser" events.
 const history = ['bot\twelcome'];
@@ -496,7 +496,7 @@ http
         // none, so a spec's sizes, places and scroll offsets match the Blitz host's
         // (docs/BOINK_SPECS.md 6.5): the shared page's <style>, and since SP4a (6.7) an app's
         // own page's stylesheets too (tests/parity/specs/todos_flip.scm: parity.mjs ran it on
-        // a page with none, and examples/todomvc's style.css makes an add move the rows).
+        // a page with none, and examples/todomvc_l3's style.css makes an add move the rows).
         if (route.type === 'text/html' && url.searchParams.has('bare')) {
           body = body.toString().replace(/<style>[\s\S]*?<\/style>\n?\s*/g, '').replace(/<link rel="stylesheet"[^>]*>\n?\s*/g, '');
         }

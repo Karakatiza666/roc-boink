@@ -10,8 +10,8 @@
 # | Batch  | Mutant              | Edit                                                     | Check                         |
 # |--------|---------------------|----------------------------------------------------------|-------------------------------|
 # | size   | none-size           | none                                                     | template apps' release wasm   |
-# |        | tpl-render          | the release flavor renders a template app's `view`       | <= perf/sizes.tsv, todomvc_tpl |
-# |        |                     | (flavor.zig `noTemplateRender` keeps the line)           | = tests/web/fl1_mutants/todomvc_tpl.sha256 |
+# |        | tpl-render          | the release flavor renders a template app's `view`       | <= perf/sizes.tsv, todomvc |
+# |        |                     | (flavor.zig `noTemplateRender` keeps the line)           | = tests/web/fl1_mutants/todomvc.sha256 |
 # | l3     | none-l3             | none                                                     | scripts/l3-sets.sh            |
 # |        | ops-ignored         | `view_for_host` lowers `main.view` when `ops` is `Ok`    |                               |
 # | keep   | none-keep           | none                                                     | tests/keep/run.sh (release    |
@@ -57,11 +57,11 @@ mutboink() {
 	timeout 300 tools/zig/zig build --build-file zig/boink/build.zig --prefix .tmp/mutant-web-boink > /dev/null 2>&1 || return 9
 }
 # size: the release wasm (--opt=size) of the template apps of perf/sizes.tsv, each no larger
-# than its record, and todomvc_tpl the same file as master's (FL1 F4: byte-identical).
+# than its record, and todomvc the same file as master's (FL1 F4: byte-identical).
 size() {
 	zbuild || return 9
 	local a f rec got bad=0
-	for a in todomvc_tpl outer_tpl jsbench_tpl; do
+	for a in todomvc outer jsbench; do
 		f=$out/$a.wasm
 		timeout 300 scripts/roc-build-app.sh "$roc" size "examples/$a/app.roc" "$f" release || return 9
 		rec=$(awk -v k="web/size/$a.wasm" '$1 == k { print $2 }' perf/sizes.tsv)
@@ -69,8 +69,8 @@ size() {
 		echo "size $a: $got B (record $rec B)"
 		[ "$got" -le "$rec" ] || { echo "size $a: FAIL larger than its record"; bad=1; }
 	done
-	if [ "$(sha256sum < "$out/todomvc_tpl.wasm" | cut -c1-64)" != "$(cat tests/web/fl1_mutants/todomvc_tpl.sha256)" ]; then
-		echo "size todomvc_tpl: FAIL not the release wasm of master (tests/web/fl1_mutants/todomvc_tpl.sha256)"; bad=1
+	if [ "$(sha256sum < "$out/todomvc.wasm" | cut -c1-64)" != "$(cat tests/web/fl1_mutants/todomvc.sha256)" ]; then
+		echo "size todomvc: FAIL not the release wasm of master (tests/web/fl1_mutants/todomvc.sha256)"; bad=1
 	fi
 	return $bad
 }
@@ -94,15 +94,15 @@ migrate() { timeout 120 bash tests/boink/migrate_app_main/run.sh x x "$PWD/.tmp/
 rm -rf "$out"
 mkdir -p "$out"
 case $name in
-none-size) run() { size; }; wit=$out/todomvc_tpl.wasm ;;
+none-size) run() { size; }; wit=$out/todomvc.wasm ;;
 tpl-render)
 	edit zig/boink/src/flavor.zig '        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.render, .new = try noTemplateRender(a, t.render) } } });' '        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.render, .new = t.render } } });'
-	run() { size; }; wit=$out/todomvc_tpl.wasm ;;
-none-l3) run() { l3; }; wit=build/l3-sets-speed/lazy_tpl.wasm ;;
+	run() { size; }; wit=$out/todomvc.wasm ;;
+none-l3) run() { l3; }; wit=build/l3-sets-speed/lazy.wasm ;;
 ops-ignored)
 	edit platforms/web/main.roc '		Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))' '		Ok(_) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)'
 	edit zig/boink/src/flavor.zig '\t\tOk(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))\n' '\t\tOk(_) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)\n'
-	run() { l3; }; wit=build/l3-sets-speed/lazy_tpl.wasm ;;
+	run() { l3; }; wit=build/l3-sets-speed/lazy.wasm ;;
 none-keep) run() { keep; }; wit=build/keep/todomvc-keep-release.wasm ;;
 keep-in-release)
 	edit zig/boink/src/flavor.zig '        try s.append(a, .{ .axis = "release", .edit = .{ .swap = .{ .old = t.keep_provides, .new = "" } } });

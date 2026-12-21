@@ -1,4 +1,4 @@
-# tests/android/search.parity: examples/android/search_tpl against examples/macos/search_tpl
+# tests/android/search.parity: examples/android/search against examples/macos/search
 # (tests/android/parity.py).
 tag vstack column  # X1 (A1-SPEC.md 1.7): the mobile stacks are column and row
 tag hstack row  # X1: the same

@@ -1,7 +1,7 @@
 description = "Boink UI controls in Roc and plain CSS: select, menu, dialog, toasts, slider, colour picker, tree view and table, with keyboard access and ARIA roles. The same on the web and on Blitz"
 tags = ["boink", "ui", "widgets", "components", "accessibility", "css"]
 license = "UPL-1.0"
-docs = "https://github.com/Karakatiza666/roc-boink/blob/master/examples/widgets/Widgets.roc"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/examples/widgets_l3/Widgets.roc"
 examples = '''
 Each control keeps its state in a field of the model and gets it through a lens. `Ui.css` is the style sheet; the custom properties `--ui-*` restyle it.
 

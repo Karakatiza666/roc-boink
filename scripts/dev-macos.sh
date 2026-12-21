@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `boink dev` on a macOS app (docs/TEMPLATES_DESIGN.md 12.1, "Dev mode on DVUI and macOS"),
-# headless: a copy of examples/macos/counter_tpl in .tmp/dev-macos/app/ (three levels deep,
+# headless: a copy of examples/macos/counter in .tmp/dev-macos/app/ (three levels deep,
 # as the example, so the header's paths hold) runs as its dev build (`dev: {}` in the copy's
 # `App.{ ... }`).
 #
@@ -39,8 +39,8 @@ app=$w/app/app.roc tpl=$w/app/Counter.boink steps=$w/steps.txt log=$w/dev.log
 sdir=$w/app/.boink/app
 rm -rf "$w"
 mkdir -p "$w/app"
-cp examples/macos/counter_tpl/app.roc "$app"
-cp examples/macos/counter_tpl/Counter.boink "$tpl"
+cp examples/macos/counter/app.roc "$app"
+cp examples/macos/counter/Counter.boink "$tpl"
 args=()
 if [ "$mode" = linux ]; then
 	host=${3:-}

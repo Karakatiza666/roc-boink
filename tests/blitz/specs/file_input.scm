@@ -3,7 +3,7 @@
 ; file's name, or the number of the chosen files (the pixel goldens, at most 1 pixel in 1000:
 ; before a pick, after it, disabled, focused). The last one's `style` comes from the model, and
 ; its write keeps the shown file. Web draws its own file inputs, so only the Blitz host runs it
-; (the pick's `change` is examples/upload/specs, on both).
+; (the pick's `change` is examples/upload_l3/specs, on both).
 (test "A file input shows what it is and what it holds"
   (setup
     (app "tests/blitz/specs/file_input.roc")

@@ -1,6 +1,6 @@
 // The lazy `{#each}` on `boink dev` (WN3, docs/TEMPLATES_DESIGN.md 12.1), run by scripts/dev-web.sh:
 // node dev_lazy.mjs <lazy url> <lazy dir> <plain url>
-// The lazy copy is examples/lazy_tpl with 2,000 rows; the plain copy has the same list as a plain
+// The lazy copy is examples/lazy with 2,000 rows; the plain copy has the same list as a plain
 // `{#each}` of 1,500 rows. Checks:
 //   1. the plain each logs the dev warning once, and the lazy app logs none;
 //   2. scroll to row 300: it is at the top of the box;

@@ -16,7 +16,7 @@ export TMPDIR=$ROOT/.tmp/tmp
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/.tmp/blitz/target}
 CARGO=${CARGO:-$(command -v cargo || echo "$HOME/.cargo/bin/cargo")}
 ROC=${ROC:-tools/roc/roc}
-for app in "tests/blitz/sets/edits.roc q5-edits" "examples/biglist/blitz.roc q5-biglist"; do
+for app in "tests/blitz/sets/edits.roc q5-edits" "examples/biglist_l3/blitz.roc q5-biglist"; do
 	set -- $app
 	exe=.tmp/blitz/bin/q5-$(basename "$(dirname "$1")")-$(basename "$1" .roc)
 	"$ROC" build $ROC_LOWER --output="$exe" "$1" > "$exe.log" 2>&1 || { cat "$exe.log"; exit 1; }

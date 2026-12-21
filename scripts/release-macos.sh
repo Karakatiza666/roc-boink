@@ -33,7 +33,7 @@
 #       (Mac; release step 6 for macOS) a user's build from the bundles of OUT_DIR: they are
 #       served on 127.0.0.1 and fetched into an empty Roc cache by their release URLs (the
 #       URLs need not be live), the app of `boink new --platform=macos --urls` with the manifest is
-#       made (BN1), counter_tpl and todos_tpl are copied out with headers naming those URLs and
+#       made (BN1), counter and todos are copied out with headers naming those URLs and
 #       built with `boink build` under `env -i` with DEVELOPER_DIR=/nonexistent,
 #       no SDKROOT and PATH=/usr/bin:/bin (no Xcode, no Command Line Tools). Then `otool -L`,
 #       the count of SDK or Xcode paths in the binary (must be 0), and a launch with
@@ -48,7 +48,7 @@
 #       Mach-O whose ad-hoc signature covers every page (scripts/macho-adhoc-check.py). On the
 #       Mac also `codesign -v bin/boink`, and its mutant: a copy with `codesign --remove-signature`
 #       must fail codesign -v and macho-adhoc-check.py. With OUT_DIR (the bundles of `bundle`):
-#       `check OUT_DIR` with that boink, on counter_tpl only.
+#       `check OUT_DIR` with that boink, on counter only.
 #   scripts/release-macos.sh boink-archive-self-test
 #       (Linux or Mac) boink-archive on an archive of a small Mach-O that zig links for
 #       aarch64-macos.15.0 (signed ad hoc as boink is): it must pass, and must fail for a wrong
@@ -335,7 +335,7 @@ check() {
 	local out work home app exe code=0 n f core_url appkit_url pf_url apps
 	out=$(cd "$1" && pwd)
 	shift
-	apps=${*:-counter_tpl todos_tpl new}
+	apps=${*:-counter todos new}
 	CHECK_OUT=$out
 	[ -x "$BOINK" ] || die "no $BOINK (tools/zig/zig build boink)"
 	mkdir -p "$REL"
@@ -522,7 +522,7 @@ boink_archive() {
 		echo "release-macos: boink-archive: not a Mac: no codesign -v (macho-adhoc-check.py only)" >&2
 	fi
 	if [ -n "$out" ]; then
-		BOINK=$x/bin/boink check "$out" counter_tpl
+		BOINK=$x/bin/boink check "$out" counter
 	fi
 	rm -rf "$w"
 	echo "release-macos: boink-archive: $f passed" >&2

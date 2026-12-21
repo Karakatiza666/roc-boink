@@ -1,4 +1,4 @@
-# examples/macos/todos_tpl on the Linux test host (zig build macos-linux-test), as
+# examples/macos/todos on the Linux test host (zig build macos-linux-test), as
 # upstream's add-toggle-filter.scm: add, toggle, filter, delete. A row is one CLONE (C2)
 # with its views; a filter step removes and mounts rows; a delete is one REMOVE.
 # No step moves a row: the app has no reorder, and a filter step keeps the order of the

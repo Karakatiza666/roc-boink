@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The plugin e2e test (PL1 P10, P9): examples/plugin_tpl through `boink build`, and the
+# The plugin e2e test (PL1 P10, P9): examples/plugin through `boink build`, and the
 # errors of design 3.7 in copies of it. Each case is a copy of the example in
-# build/plugin-e2e/<case>/ (one level deeper than examples/plugin_tpl, so its relative paths
+# build/plugin-e2e/<case>/ (one level deeper than examples/plugin, so its relative paths
 # hold with one more `../`), changed by the case, then built or checked with boink.
 #
 #   tests/plugin/run.sh <boink> <roc>        from the repo root; zig build plugin-e2e
@@ -52,10 +52,10 @@ bad() {
 }
 
 # copy CASE: a fresh copy of the example, without the output of an earlier run. The copy
-# is one level deeper than examples/plugin_tpl: each relative path of a header gets `../`.
+# is one level deeper than examples/plugin: each relative path of a header gets `../`.
 copy() {
 	rm -rf "${out:?}/$1"
-	cp -r examples/plugin_tpl "$out/$1"
+	cp -r examples/plugin "$out/$1"
 	rm -rf "$out/$1/.boink"
 	find "$out/$1" -name '*.roc' -exec sed -i 's|"\.\./|"../../|' {} +
 }

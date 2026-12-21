@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `boink dev` with a plugin (PL1 P14, P16): a copy of examples/plugin_tpl under boink dev on
+# `boink dev` with a plugin (PL1 P14, P16): a copy of examples/plugin under boink dev on
 # the web host, with no browser. The log of boink dev tells the level of each change.
 #
 #   tests/plugin/dev.sh <boink> <roc> <port>     from the repo root, after zig build host boink
@@ -22,7 +22,7 @@ d=.tmp/dev-plugin
 log=.tmp/dev-plugin.log
 rm -rf "$d"
 mkdir -p .tmp
-cp -r examples/plugin_tpl "$d"
+cp -r examples/plugin "$d"
 rm -rf "$d/.boink"
 fail=0
 say() { echo "plugin-dev: $*"; }
@@ -60,7 +60,7 @@ wait "$pid" 2> /dev/null
 
 # The markdown plugin: a claimed `.md` file under boink dev, as the md case of run.sh.
 rm -rf "$d"
-cp -r examples/plugin_tpl "$d"
+cp -r examples/plugin "$d"
 rm -rf "$d/.boink" "$d/Page.up"
 sed -i 's|^\tupper: "plugins/upper/main.roc",|\tmd: "../../plugins/markdown/main.roc",|; s|^import upper.Upper|import md.Markdown|; s|BoinkPlugin.use(Upper.plugin, .*|BoinkPlugin.use(Markdown.plugin, { holes: Bool.True }),|' "$d/Build.roc"
 cp tests/plugin/markdown/Page.md "$d/Page.md"
@@ -81,7 +81,7 @@ wait "$pid" 2> /dev/null
 # A virtual module (PL1b): the Exe plugin vpage gives the module Hello, the text of hello.txt,
 # which its `load` names as a dep. The app's module is Hello, which no file makes.
 rm -rf "$d"
-cp -r examples/plugin_tpl "$d"
+cp -r examples/plugin "$d"
 rm -rf "$d/.boink"
 mv "$d/Page.up" "$d/hello.txt"
 sed -i 's|^\t\tBoinkPlugin.use(Upper.plugin, .*|&\n\t\tExe({ name: "vpage", path: "../../tests/plugin/exe/vpage", sha256: "", options: [] }),|' "$d/Build.roc"

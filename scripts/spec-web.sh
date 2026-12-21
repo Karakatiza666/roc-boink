@@ -16,25 +16,25 @@
 # test clock without its seek, its frame count or its pending frames (served by a second
 # server whose platforms/web/www has the mutant test-clock.js), and the app mutants of
 # scripts/spec-parity-mutants.txt (the mutant wasm on that second server), each killed at the
-# typed check it names. The served-page specs (BOINK_SPECS 6.6, DP0: examples/hydrate/specs)
+# typed check it names. The served-page specs (BOINK_SPECS 6.6, DP0: examples/hydrate_l3/specs)
 # run on the same server through `web --base URL`, and three runner mutants of their checks
 # (the header value, the server nodes' identity, "lacks") are each killed by a failing spec.
 # The store steps (BOINK_SPECS 6.14, SP5j) have six runner mutants and three app mutants, each
-# killed by a spec of examples/stopwatch/specs (its app in the site of --build, as every mutant spec's).
+# killed by a spec of examples/stopwatch_l3/specs (its app in the site of --build, as every mutant spec's).
 # The ports, task failures and timeouts (BOINK_SPECS 6.15, SP5e) have a runner mutant, five
 # served mutants of the page scripts (test-ports.js, test-clock.js, runtime.js) and three app
-# mutants (examples/ports/app.roc, examples/search/app.roc). The picked files, saves, `pointer-up` and
+# mutants (examples/ports_l3/app.roc, examples/search_l3/app.roc). The picked files, saves, `pointer-up` and
 # the web `drag` (BOINK_SPECS 6.17, SP5f) have a runner mutant each, killed by a spec of
-# examples/upload/specs, tests/spec/specs/steps.scm or examples/widgets/specs.
+# examples/upload_l3/specs, tests/spec/specs/steps.scm or examples/widgets_l3/specs.
 # The debug check's steps (BOINK_SPECS 6.16, SP5g) have two host mutants (runtime.js on the second
 # server: the report never read, the law never failing) and a runner mutant (the `expect-react`
 # checkpoint that does not read past what they claimed), each killed by a spec of
-# examples/promises/specs.
+# examples/promises_l3/specs.
 # The runner's waits and its element calls (BOINK_SPECS 6.1, LW1) have two runner mutants: `on!`
 # as it was, numbering the elements under #app, killed by tests/spec/specs/marks.scm (the marks
 # guard updates the app while the numbers are on), and `expect-law` without the quiet-wait,
 # killed by tests/spec/specs/quiet.scm.
-# Hydration's repairs, attributes and kept controls (JF3, HY1, RD1b; examples/hydrate_repair/specs,
+# Hydration's repairs, attributes and kept controls (JF3, HY1, RD1b; examples/hydrate_repair_l3/specs,
 # served pages whose boot is held, BOINK_SPECS 6.18): a served runtime.js mutant for each rule
 # group (M, A, J; one per rule where a spec can tell), a runner mutant for each runner line of the
 # hold (`release-boot`, `page-script`, `expect-repairs`, `expect-log`, the open of a held page),
@@ -137,12 +137,12 @@ if [ $stripped = 1 ] && { [ -n "$serve" ] || [ $apps = 1 ]; }; then
 	echo "spec-web: SPEC_WEB_RUNTIME=stripped runs the two lists only (no --serve-dir or --apps)" >&2
 	exit 2
 fi
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/title.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/await_delay.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm tests/spec/specs/each_iter.scm tests/spec/specs/edit_map.scm examples/fetch/specs/fetch.scm tests/spec/specs/fetch_stub.scm tests/spec/specs/form_task.scm tests/spec/specs/fetch_directives.scm tests/spec/specs/fetch_stream.scm examples/api/specs/api.scm examples/api/specs/api-web.scm examples/form_tpl/specs/form.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/raw_text_web.scm tests/spec/specs/template_reader.scm tests/spec/specs/static_inert.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects_tpl/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/focus.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/nojspi_tasks.scm tests/spec/specs/nojspi_plain.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/spec/specs/router.scm tests/spec/specs/router_fragment.scm tests/spec/specs/router_transitions.scm tests/spec/specs/router_restore.scm tests/spec/specs/leave_fragment.scm tests/spec/specs/leave_fragment_twice.scm tests/spec/specs/leave.scm tests/spec/specs/static_nodes.scm tests/spec/specs/typed_multiple.scm tests/spec/specs/persist.scm tests/spec/specs/persist_record.scm tests/spec/specs/query.scm tests/spec/specs/route_query.scm tests/spec/specs/stored_msgpack.scm tests/spec/specs/exclusive.scm tests/spec/specs/exclusive_hold.scm tests/spec/specs/exclusive_web.scm tests/spec/specs/form_hints.scm tests/spec/specs/pointer.scm tests/spec/specs/pointer_values.scm tests/spec/specs/pointer_web.scm tests/spec/specs/lazy_basic.scm tests/spec/specs/lazy_heights.scm tests/spec/specs/lazy_stripe.scm tests/spec/specs/render_value.scm tests/parity/specs/*.scm)
+specs=(examples/counter_l3/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/keys.scm tests/spec/specs/title.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm tests/spec/specs/derived.scm tests/spec/specs/derived_hidden.scm tests/spec/specs/derived_keys.scm tests/spec/specs/snippet_names.scm tests/spec/specs/record_pun.scm tests/spec/specs/await_keys.scm tests/spec/specs/await_delay.scm tests/spec/specs/item_label.scm tests/spec/specs/item_label_other.scm tests/spec/specs/item_label_keys.scm tests/spec/specs/each_reads.scm tests/spec/specs/each_reads_nest.scm tests/spec/specs/each_iter.scm tests/spec/specs/edit_map.scm examples/fetch_l3/specs/fetch.scm tests/spec/specs/fetch_stub.scm tests/spec/specs/form_task.scm tests/spec/specs/fetch_directives.scm tests/spec/specs/fetch_stream.scm examples/api_l3/specs/api.scm examples/api_l3/specs/api-web.scm examples/form/specs/form.scm examples/ports_l3/specs/ports.scm examples/todomvc_l3/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/markup.scm tests/spec/specs/raw_text_web.scm tests/spec/specs/template_reader.scm tests/spec/specs/static_inert.scm tests/spec/specs/clobber.scm tests/spec/specs/gen_names.scm examples/macos/effects/specs/effects.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/match.scm tests/spec/specs/focus.scm tests/spec/specs/slots.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/task_trap.scm tests/spec/specs/task_trap_window.scm tests/spec/specs/restart.scm tests/spec/specs/restart_view.scm tests/spec/specs/restart_limit.scm tests/spec/specs/restart_mount.scm tests/spec/specs/restart_late.scm tests/spec/specs/restart_task.scm tests/spec/specs/restart_none.scm tests/spec/specs/nojspi_tasks.scm tests/spec/specs/nojspi_plain.scm tests/spec/specs/marks.scm tests/spec/specs/quiet.scm tests/spec/specs/router.scm tests/spec/specs/router_fragment.scm tests/spec/specs/router_transitions.scm tests/spec/specs/router_restore.scm tests/spec/specs/leave_fragment.scm tests/spec/specs/leave_fragment_twice.scm tests/spec/specs/leave.scm tests/spec/specs/static_nodes.scm tests/spec/specs/typed_multiple.scm tests/spec/specs/persist.scm tests/spec/specs/persist_record.scm tests/spec/specs/query.scm tests/spec/specs/route_query.scm tests/spec/specs/stored_msgpack.scm tests/spec/specs/exclusive.scm tests/spec/specs/exclusive_hold.scm tests/spec/specs/exclusive_web.scm tests/spec/specs/form_hints.scm tests/spec/specs/pointer.scm tests/spec/specs/pointer_values.scm tests/spec/specs/pointer_web.scm tests/spec/specs/lazy_basic.scm tests/spec/specs/lazy_heights.scm tests/spec/specs/lazy_stripe.scm tests/spec/specs/render_value.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
-served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm examples/hydrate_repair/specs/*.scm examples/hydrate_await/specs/*.scm examples/hydrate_lazy/specs/*.scm examples/hydrate_value/specs/*.scm examples/hydrate_place/specs/*.scm examples/hydrate_deep/specs/*.scm)
+served=(examples/hydrate_l3/specs/hydrate.scm examples/hydrate_l3/specs/hydrate_moved.scm examples/hydrate_l3/specs/hydrate_header.scm examples/hydrate_l3/specs/hydrate_lacks.scm examples/hydrate_fields_l3/specs/hydrate_fields.scm examples/hydrate_repair_l3/specs/*.scm examples/hydrate_await_l3/specs/*.scm examples/hydrate_lazy_l3/specs/*.scm examples/hydrate_value_l3/specs/*.scm examples/hydrate_place_l3/specs/*.scm examples/hydrate_deep_l3/specs/*.scm)
 [ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 # The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
@@ -175,7 +175,7 @@ build_outs=()
 # on the apps zig build web-apps put in build/OPT. A spec of examples/NAME is of a serve.mjs
 # page when its app is an html one, or its page is `/NAME/...` (serve.mjs serves NAME there,
 # with build/OPT/NAME.html as its static render); the deploy examples' pages (`/`, `/items/3`
-# of examples/ssr and examples/spa) are scripts/e2e-deploy.sh's. App and page specs run on one
+# of examples/ssr_l3 and examples/spa_l3) are scripts/e2e-deploy.sh's. App and page specs run on one
 # runner: `--base` is the server's URL, which an app spec opens `/NAME/` on too.
 if [ $apps = 1 ]; then
 	work=$root/.tmp/spec-web-apps
@@ -245,15 +245,15 @@ check_stamp() {
 need_build() {
 	local f
 	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
-	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html" "site/build/$opt/hydrate_repair.wasm" "site/build/$opt/hydrate_repair.html" "site/build/$opt/hydrate_await.wasm" "site/build/$opt/hydrate_await.html" "site/build/$opt/hydrate_lazy.wasm" "site/build/$opt/hydrate_lazy.html" "site/build/$opt/hydrate_value.wasm" "site/build/$opt/hydrate_value.html" "site/build/$opt/hydrate_place.wasm" "site/build/$opt/hydrate_place.html" "site/build/$opt/hydrate_deep.wasm" "site/build/$opt/hydrate_deep.html"; do
+	for f in web.bin apps "site/build/$opt/hydrate_l3.wasm" "site/build/$opt/hydrate_l3.html" "site/build/$opt/hydrate_fields_l3.wasm" "site/build/$opt/hydrate_fields_l3.html" "site/build/$opt/hydrate_repair_l3.wasm" "site/build/$opt/hydrate_repair_l3.html" "site/build/$opt/hydrate_await_l3.wasm" "site/build/$opt/hydrate_await_l3.html" "site/build/$opt/hydrate_lazy_l3.wasm" "site/build/$opt/hydrate_lazy_l3.html" "site/build/$opt/hydrate_value_l3.wasm" "site/build/$opt/hydrate_value_l3.html" "site/build/$opt/hydrate_place_l3.wasm" "site/build/$opt/hydrate_place_l3.html" "site/build/$opt/hydrate_deep_l3.wasm" "site/build/$opt/hydrate_deep_l3.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
 }
 
 # need_app SPEC [other]: the html app of SPEC in the site's build/OPT (app_wasm, app_name).
 # --build takes it into its list (it builds the list at its end); a run fails when the build lacks
-# it. serve.mjs serves an app at /NAME/, NAME its directory's name (examples/modal/app.roc,
-# examples/stopwatch/app.roc), so two apps of one name cannot both be on the site: the first in the
+# it. serve.mjs serves an app at /NAME/, NAME its directory's name (examples/modal_l3/app.roc,
+# examples/stopwatch_l3/app.roc), so two apps of one name cannot both be on the site: the first in the
 # list is, the next is built beside it (other/SOURCE.wasm), which only `other` takes (a served
 # mutant, whose server serves it in its place).
 need_app() {
@@ -335,7 +335,7 @@ serve_on() {
 		srv=$! srv_port=$p
 		for _ in $(seq 100); do
 			kill -0 $srv 2>/dev/null || break
-			if curl -sf -o /dev/null "http://127.0.0.1:$p/counter/" && ss -ltnpH "sport = :$p" | grep -q "pid=$srv,"; then return 0; fi
+			if curl -sf -o /dev/null "http://127.0.0.1:$p/counter_l3/" && ss -ltnpH "sport = :$p" | grep -q "pid=$srv,"; then return 0; fi
 			sleep 0.1
 		done
 		kill $srv 2>/dev/null
@@ -583,7 +583,7 @@ EOF
 		# TodoMVC page, where an add moves the rows; the runner that always adds `bare` opens the
 		# styled-page spec without its style.css, where a todo's edit field shows.
 		mutant 'the runner ignores (bare)' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = ""' tests/parity/specs/todos_flip.scm ignore-bare
-		mutant 'the runner always adds bare' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = "&bare"' examples/todomvc/specs/styled.scm always-bare
+		mutant 'the runner always adds bare' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = "&bare"' examples/todomvc_l3/specs/styled.scm always-bare
 		# SP5: `expect-request` that always expects one request: the steps of fetch_stub.scm with a
 		# `:count` of 0 or 2 then fail.
 		mutant 'expect-request ignores :count' tests/spec/web.roc ', ${text}, ${count.to_str()})")' ', ${text}, 1)")' tests/spec/specs/fetch_stub.scm request-count
@@ -606,15 +606,15 @@ EOF
 		# DP0: the served-page checks, each killed by the failing spec kept for it: the header step
 		# that ignores the value, the hydration step that reads only app.hydration (not the server
 		# nodes), the lacks step that passes whatever the body holds.
-		mutant 'the header step ignores the value' tests/spec/web.roc '} else if got == value {' '} else if Bool.True {' examples/hydrate/specs/hydrate_header.scm header
-		mutant 'the hydration step ignores node identity' tests/spec/web.roc "if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]);" 'const k = -1;' examples/hydrate/specs/hydrate_moved.scm identity
-		mutant 'the body step ignores lacks' tests/spec/web.roc 'if (body.contains(text)) Err("the body has ${Emit.quote(text)}") else Ok(st)' 'Ok(st)' examples/hydrate/specs/hydrate_lacks.scm lacks
-		# JF3 (BOINK_SPECS 6.18): the runner lines of the boot hold, on examples/hydrate_repair/specs:
+		mutant 'the header step ignores the value' tests/spec/web.roc '} else if got == value {' '} else if Bool.True {' examples/hydrate_l3/specs/hydrate_header.scm header
+		mutant 'the hydration step ignores node identity' tests/spec/web.roc "if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]);" 'const k = -1;' examples/hydrate_l3/specs/hydrate_moved.scm identity
+		mutant 'the body step ignores lacks' tests/spec/web.roc 'if (body.contains(text)) Err("the body has ${Emit.quote(text)}") else Ok(st)' 'Ok(st)' examples/hydrate_l3/specs/hydrate_lacks.scm lacks
+		# JF3 (BOINK_SPECS 6.18): the runner lines of the boot hold, on examples/hydrate_repair_l3/specs:
 		# `release-boot` that does not release (the page has no app), `page-script` that runs
 		# nothing (the foreign elements stay), `expect-repairs` and `expect-log` that pass whatever
 		# the page printed (each failing spec kept for its golden then passes), and the open that
 		# waits for the mount of a held page (it never comes).
-		hr=examples/hydrate_repair/specs
+		hr=examples/hydrate_repair_l3/specs
 		mutant 'release-boot releases nothing' tests/spec/web.roc '"window.testHold ? testHold.release() :' '"window.testHold ? '"'"'ok'"'"' :' $hr/hydr_clean.scm release-none
 		mutant 'page-script runs nothing' tests/spec/web.roc "(window.pageScripts)'; f(); return 'ok'" "(window.pageScripts)'; return 'ok'" $hr/hydr_foreign_element.scm page-script-none
 		mutant 'expect-repairs ignores the count' tests/spec/web.roc 'if (got == n) Ok(st) else if (got == "none")' 'if (Bool.True) Ok(st) else if (got == "none")' $hr/hydr_check_repairs.scm repairs-any
@@ -622,13 +622,13 @@ EOF
 		mutant 'the open waits for the mount of a held page' tests/spec/web.roc '(window.app?.stats || window.testHold?.held || window.testFatals?.length)' '(window.app?.stats || window.testFatals?.length)' $hr/hydr_clean.scm open-held
 		# RD1a: the open that does not stop at a page whose mount ended in onFatal (a refused app).
 		mutant 'the open waits for the mount of a refused page' tests/spec/web.roc '(window.app?.stats || window.testHold?.held || window.testFatals?.length)' '(window.app?.stats || window.testHold?.held)' tests/spec/specs/nojspi_tasks.scm open-fatal
-		# SP5j (BOINK_SPECS 6.14), on examples/stopwatch/specs: the init script that seeds nothing
+		# SP5j (BOINK_SPECS 6.14), on examples/stopwatch_l3/specs: the init script that seeds nothing
 		# (reload's first lap is missing), the reload that does not load the page again (the watch
 		# still ticks), the init script that seeds again at the reload (the app's new lap is gone),
 		# the storage steps without the app's key prefix (no "laps"), expect-no-storage inverted
 		# (initial fails), and the key prefix of another wasm name in both seed! and stored_value!
 		# (the two agree, but the app does not show the seeded lap: reload fails at step 1).
-		sw=examples/stopwatch/specs
+		sw=examples/stopwatch_l3/specs
 		mutant 'the store is not seeded' tests/spec/web.roc '${Str.join_with(sets, "")}' '' $sw/reload.scm not-seeded
 		mutant 'reload keeps the page' tests/spec/web.roc 'open!(page, st.url, location)?' '_ = location' $sw/reload.scm reload-keeps-page
 		mutant 'reload seeds again' tests/spec/web.roc " || sessionStorage.getItem('spec-store') === '\${n}'" '' $sw/reload.scm reload-reseeds
@@ -639,16 +639,16 @@ EOF
 		# fields.scm counts no click.
 		mutant 'check without a click' tests/spec/Missing.roc 'if (el.checked !== ${w}) el.click();' "if (el.checked !== \${w}) { el.checked = \${w}; el.dispatchEvent(new Event('change', { bubbles: true })); }" tests/spec/specs/fields.scm check-no-click
 		# SP5e (BOINK_SPECS 6.15): the host line `expect running N` that reads no running tasks.
-		mutant 'expect running reads no tasks' tests/spec/web.roc 'stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)' 'stat!(page, st, "0", U64.from_str(n) ?? 0)' examples/await/specs/await.scm running-not-read
+		mutant 'expect running reads no tasks' tests/spec/web.roc 'stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)' 'stat!(page, st, "0", U64.from_str(n) ?? 0)' examples/await_l3/specs/await.scm running-not-read
 		# SP5f (BOINK_SPECS 6.17): `files` that sets no file (upload picks nothing), `drop` whose
 		# DataTransfer holds no file (the input takes none), `expect-saved` that reads no bytes of
 		# the save, `pointer-up` that sends nothing (steps.scm's pad counts no up), `drag` that does
 		# not move (the slider stays at the press).
-		mutant 'files sets no file' tests/spec/web.roc 'Buffers(payloads)' 'Buffers([])' examples/upload/specs/upload.scm files-none
-		mutant 'drop with no files' tests/spec/Missing.roc 'for (const [n, t, x] of ${files}) dt.items.add(new File([x], n, { type: t }));' '' examples/upload/specs/upload.scm drop-none
-		mutant 'expect-saved reads no bytes' tests/spec/Missing.roc 'new Uint8Array(await hit[1].arrayBuffer())' 'new Uint8Array(0)' examples/upload/specs/upload.scm saved-unread
+		mutant 'files sets no file' tests/spec/web.roc 'Buffers(payloads)' 'Buffers([])' examples/upload_l3/specs/upload.scm files-none
+		mutant 'drop with no files' tests/spec/Missing.roc 'for (const [n, t, x] of ${files}) dt.items.add(new File([x], n, { type: t }));' '' examples/upload_l3/specs/upload.scm drop-none
+		mutant 'expect-saved reads no bytes' tests/spec/Missing.roc 'new Uint8Array(await hit[1].arrayBuffer())' 'new Uint8Array(0)' examples/upload_l3/specs/upload.scm saved-unread
 		mutant 'pointer-up sends nothing' tests/spec/web.roc 'PointerUp(loc, _) => mouse!(page, st, loc, "mouseReleased")' 'PointerUp(_, _) => Ok(st)' tests/spec/specs/steps.scm pointer-up-none
-		mutant 'drag does not move' tests/spec/Missing.roc 'mouse_move_with_steps!(page, x2, y2, 4)' 'mouse_move_with_steps!(page, x1, y1, 4)' examples/widgets/specs/widgets.scm drag-still
+		mutant 'drag does not move' tests/spec/Missing.roc 'mouse_move_with_steps!(page, x2, y2, 4)' 'mouse_move_with_steps!(page, x1, y1, 4)' examples/widgets_l3/specs/widgets.scm drag-still
 		# RT1b (BOINK_SPECS 17): every delta count of a window one more (`React.window`), and the
 		# window that starts at every step, checks included (the check between "+" and its
 		# checkpoint then gives 0 calls): react.scm's record (react.react, scripts/react.sh check)
@@ -658,7 +658,7 @@ EOF
 		# SP5g (BOINK_SPECS 6.16): the checkpoint that does not read past the lines and the law
 		# that `expect-promise` and `expect-law-fail` claimed: keys.scm's `expect-react` fails on
 		# the claimed each-keys line.
-		mutant 'the checkpoint reads the claimed lines' tests/spec/web.roc 'const c = window.__specClaim ?? { promises: 0, law: false }; return (' 'const c = { promises: 0, law: false }; return (' examples/promises/specs/keys.scm react-claims
+		mutant 'the checkpoint reads the claimed lines' tests/spec/web.roc 'const c = window.__specClaim ?? { promises: 0, law: false }; return (' 'const c = { promises: 0, law: false }; return (' examples/promises_l3/specs/keys.scm react-claims
 	}
 	if [ $build = 1 ]; then
 		prep=collect
@@ -842,11 +842,11 @@ EOF
 	# the pending part at once on a restart (the old results blink).
 	served_mutant 'a delayed await without its minimum' tests/spec/specs/await_delay.scm expect-count hostlib/engine/engine.zig $'                2 => {\n                    if (st.delay.table) |old| dropTable(old);\n                    st.delay.table = t;\n                    return true;\n                },' '                2 => st.delay = .{},'
 	served_mutant 'a delayed await without its delay on a restart' tests/spec/specs/await_delay.scm expect-count hostlib/engine/engine.zig 'if (ms > 0 and !(HYDRATE and EPOCH <= 1)) {' 'if (ms > 0 and !(HYDRATE and EPOCH <= 1) and !refresh) {'
-	# F4, the task modes (examples/structured): `first!` that starts a second task while one runs
+	# F4, the task modes (examples/structured_l3): `first!` that starts a second task while one runs
 	# under its key (newest wins), `Fut.cancel!` that cancels its caller's whole tree, and a root
 	# task that its row's removal cancels (the root owner of kind 65 ignored).
-	served_mutant 'first! cancels the running task' examples/structured/specs/structured.scm expect-text platforms/web/www/runtime.js 'if (first) return 7; else cancelTask(old);' 'cancelTask(old);'
-	served_mutant 'Fut.cancel! cancels all' examples/structured/specs/structured.scm expect-text platforms/web/host/host.zig '_ = task_ctl(@truncate(num), 1);' '_ = task_ctl(CUR_TASK, 1);'
+	served_mutant 'first! cancels the running task' examples/structured_l3/specs/structured.scm expect-text platforms/web/www/runtime.js 'if (first) return 7; else cancelTask(old);' 'cancelTask(old);'
+	served_mutant 'Fut.cancel! cancels all' examples/structured_l3/specs/structured.scm expect-text platforms/web/host/host.zig '_ = task_ctl(@truncate(num), 1);' '_ = task_ctl(CUR_TASK, 1);'
 	# F3, the directives of kind 1 (tests/spec/fetch_directives.scm): `boink-redirect` dropped
 	# (Error follows the redirect), `boink-init` spread after the explicit options (its method
 	# wins), no final URL, no opaque status. (A `boink-` line sent as a header: F1's mutant of
@@ -855,8 +855,8 @@ EOF
 	served_mutant 'boink-init spread after the explicit options' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js 'const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? files.get(+d.file) : c.length ? c : null };' 'const opts = { method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? files.get(+d.file) : c.length ? c : null, ...(d.init && JSON.parse(d.init)) };'
 	served_mutant 'boink-url not reported after a redirect' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js "['boink-url', r.url]" "['boink-url', '']"
 	served_mutant 'an opaque response is not status 4' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js "r.type[0] == 'o' ? 4 : r.status" 'r.status'
-	served_mutant 'an ended task keeps its key' examples/structured/specs/structured.scm expect-text platforms/web/www/runtime.js '    if (t.key !== null && taskKeys.get(t.key) === t.id) taskKeys.delete(t.key);' ''
-	served_mutant 'a root task goes with its row' examples/structured/specs/structured.scm expect-text platforms/web/host/host.zig '        if (kind == 165) ROOT_NEXT = true;' ''
+	served_mutant 'an ended task keeps its key' examples/structured_l3/specs/structured.scm expect-text platforms/web/www/runtime.js '    if (t.key !== null && taskKeys.get(t.key) === t.id) taskKeys.delete(t.key);' ''
+	served_mutant 'a root task goes with its row' examples/structured_l3/specs/structured.scm expect-text platforms/web/host/host.zig '        if (kind == 165) ROOT_NEXT = true;' ''
 	clock=platforms/web/www/test-clock.js
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'
 	served_mutant 'the test clock without its frame count' tests/parity/specs/frame_tween.scm expect-frames $clock '      frames++;' ''
@@ -957,7 +957,7 @@ EOF
 	done 3<scripts/spec-parity-mutants.txt
 	# SP5j: the stopwatch app that keeps its laps under another key, whose Reset removes
 	# another key, whose init! reads another key.
-	sw_app=examples/stopwatch/app.roc
+	sw_app=examples/stopwatch_l3/app.roc
 	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'Stored.local("laps", Codec.text)' 'Stored.local("lap", Codec.text)'
 	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.forget!(laps_store, ' 'ctx.forget!(Stored.local("lap", Codec.text), '
 	served_mutant 'init! reads another key' $sw/reload.scm expect-count $sw_app 'ctx.load!(laps_store,' 'ctx.load!(Stored.local("lap", Codec.text),'
@@ -1069,22 +1069,22 @@ EOF
 	# never fire; the ports app that sends no level; the search app whose failed request does not
 	# fail its task, and whose click task crashes at the third click.
 	ports_js=platforms/web/www/test-ports.js
-	served_mutant 'the port hooks record no send' examples/ports/specs/ports.scm expect-port-sent $ports_js 'sent.push([name, String(value)]);' ''
-	served_mutant 'the port hooks send no message' examples/ports/specs/ports.scm emit-port $ports_js '      app.sendPort(name, value);' ''
-	served_mutant 'the port hooks answer no call' examples/tasks/specs/tasks_port.scm expect-text $ports_js "if (a && a[0] === 'reply') return a[1];" ''
-	served_mutant 'the port hooks find no port map' examples/ports/specs/ports.scm 'error:the port hooks found no port map' platforms/web/www/runtime.js "outPorts.set('boink.focus', (v) => {" "outPorts.set('boink.focus-moved', (v) => {"
-	served_mutant 'the test clock fires no timeout' examples/debounce/specs/debounce.scm expect-text $clock $'        timeouts.delete(id);\n        fire(t[1]);' ''
-	served_mutant 'the ports app sends no level' examples/ports/specs/ports.scm expect-port-sent examples/ports/app.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
-	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search/app.roc '_ = Http.get("/search/missing").send!(io, Http.as_text).map_err(|e| if (e == Canceled) Canceled else Failed(Http.message(e)))?' '_ = Http.get("/search/missing").send!(io, Http.as_text).map_err(|e| if (e == Canceled) Canceled else Failed(Http.message(e)))'
-	served_mutant 'the click task crashes' examples/search/specs/search.scm expect-no-task-errors examples/search/app.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
-	# SP5g (BOINK_SPECS 6.16), on examples/promises/specs: the check host that never reads the
+	served_mutant 'the port hooks record no send' examples/ports_l3/specs/ports.scm expect-port-sent $ports_js 'sent.push([name, String(value)]);' ''
+	served_mutant 'the port hooks send no message' examples/ports_l3/specs/ports.scm emit-port $ports_js '      app.sendPort(name, value);' ''
+	served_mutant 'the port hooks answer no call' examples/tasks_l3/specs/tasks_port.scm expect-text $ports_js "if (a && a[0] === 'reply') return a[1];" ''
+	served_mutant 'the port hooks find no port map' examples/ports_l3/specs/ports.scm 'error:the port hooks found no port map' platforms/web/www/runtime.js "outPorts.set('boink.focus', (v) => {" "outPorts.set('boink.focus-moved', (v) => {"
+	served_mutant 'the test clock fires no timeout' examples/debounce_l3/specs/debounce.scm expect-text $clock $'        timeouts.delete(id);\n        fire(t[1]);' ''
+	served_mutant 'the ports app sends no level' examples/ports_l3/specs/ports.scm expect-port-sent examples/ports_l3/app.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
+	served_mutant 'a failed request does not fail its task' examples/search_l3/specs/search.scm until examples/search_l3/app.roc '_ = Http.get("/search/missing").send!(io, Http.as_text).map_err(|e| if (e == Canceled) Canceled else Failed(Http.message(e)))?' '_ = Http.get("/search/missing").send!(io, Http.as_text).map_err(|e| if (e == Canceled) Canceled else Failed(Http.message(e)))'
+	served_mutant 'the click task crashes' examples/search_l3/specs/search.scm expect-no-task-errors examples/search_l3/app.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
+	# SP5g (BOINK_SPECS 6.16), on examples/promises_l3/specs: the check host that never reads the
 	# debug check's report (no broken promise is told), and the render law that never fails.
-	ps=examples/promises/specs
+	ps=examples/promises_l3/specs
 	served_mutant 'the debug check silenced' $ps/keys.scm expect-promise platforms/web/www/runtime.js 'const p = x.debug_report?.() ?? 0;' 'const p = 0;'
 	served_mutant 'the law check silenced' $ps/scope.scm expect-law-fail platforms/web/www/runtime.js 'if (want !== got) {' 'if (false) {'
 	# TC4: close_modal! that closes only a dialog that still has `open`: the update removed it
 	# first, so the dialog stays modal, the page inert, and the second click on #open times out.
-	served_mutant 'close_modal! keeps the open guard' examples/modal/specs/modal.scm 'click css "#open"' platforms/web/www/runtime.js "d.open ||= d.matches(':modal')" 'd.open'
+	served_mutant 'close_modal! keeps the open guard' examples/modal_l3/specs/modal.scm 'click css "#open"' platforms/web/www/runtime.js "d.open ||= d.matches(':modal')" 'd.open'
 	# JF1: the form-field rules of runtime.js (docs/BOINK_CONSOLIDATE.md row JF1), one mutant each.
 	e=tests/parity/specs
 	rt=platforms/web/www/runtime.js
@@ -1119,22 +1119,22 @@ EOF
 	served_mutant 'L2: a refused pick not shown' $e/select_each.scm expect-value $rt $'      picks.add(f);\n      syncSelects();' ''
 	served_mutant 'SSR1: the textarea default value not written' $e/edits_a4_refused_textarea.scm expect-law $rt '              if (n.defaultValue !== s) n.defaultValue = s;' ''
 	# SSR4 since JF3: the server text that goes is a repair, which a matching page has none of.
-	served_mutant 'SSR4: the textarea server text not adopted' examples/hydrate_repair/specs/hydr_clean.scm host $rt "if (nameOf(cur) !== 'textarea') while (c)" 'while (c)'
+	served_mutant 'SSR4: the textarea server text not adopted' examples/hydrate_repair_l3/specs/hydr_clean.scm host $rt "if (nameOf(cur) !== 'textarea') while (c)" 'while (c)'
 	# JF3, HY1, RD1b: hydration's rules in runtime.js (docs/BOINK_CONSOLIDATE.md), one mutant each,
-	# on examples/hydrate_repair/specs. M2 a foreign node stays; M1/M3 the static id is no key;
+	# on examples/hydrate_repair_l3/specs. M2 a foreign node stays; M1/M3 the static id is no key;
 	# M5 the root is never rebuilt; M7 no repair line; M9 the markers not read, without their
 	# stack, and an error at a broken one; A1 the static attributes not written; A2 no sweep; J0
 	# dirtiness against the empty value (as after the sweep); J1 the user's state not kept through
 	# the first update; J2 nothing delivered, and `change` to the focused field; J5 every radio
 	# delivered; J6 the repaired regions ignored; J7 the reverse order.
-	hr=examples/hydrate_repair/specs
+	hr=examples/hydrate_repair_l3/specs
 	served_mutant 'M2: a foreign node stays' $hr/hydr_foreign_element.scm expect-absent $rt $'    repair(hy, 0, n);\n    removeNode(n);' '    repair(hy, 0, n);'
 	served_mutant 'M3: the static id is no key of the match' $hr/hydr_other_id.scm host $rt "(!hasAttr(tn, 'id') || getAttr(n, 'id') === getAttr(tn, 'id'))" 'true'
 	served_mutant 'M5: the root is never rebuilt' $hr/hydr_root.scm host $rt '      ok = hy.elements > 0;' '      ok = true;'
 	served_mutant 'M7: no repair line' $hr/hydr_extra_row.scm host $rt 'if (check) globalThis.boinkRepair?.(kind, n, root, hy.at.at(-1));' 'if (false) globalThis.boinkRepair?.(kind, n, root, hy.at.at(-1));'
 	served_mutant 'M9: the markers not read' $hr/hydr_clean.scm expect-hydrated $rt 'if (MARKED[k[j + 1]]) kinds.set(' 'if (false) kinds.set('
 	served_mutant 'M9: the markers without their stack' $hr/hydr_marker_nested.scm expect-same-node $rt "        if (d[0] !== '/') depth++;" ''
-	served_mutant 'M9: an await region not marked' examples/hydrate_await/specs/hydr_await_shift.scm host $rt "5: 'each', 7: 'each', 17: 'await' };" "5: 'each', 7: 'each' };"
+	served_mutant 'M9: an await region not marked' examples/hydrate_await_l3/specs/hydr_await_shift.scm host $rt "5: 'each', 7: 'each', 17: 'await' };" "5: 'each', 7: 'each' };"
 	served_mutant 'M9: a broken marker is an error' $hr/hydr_marker_broken.scm host $rt '    // A missing, broken or unpaired marker: the region is made again (M9), and J6 holds in it.' "    throw new Error('broken marker');"
 	served_mutant 'A1: the static attributes not written' $hr/hydr_attr_view.scm expect-attr $rt '          if (getAttr(el, a.name) !== a.value) a.name' '          if (false) a.name'
 	served_mutant 'A2: no sweep' $hr/hydr_attr_extra.scm expect-no-attr $rt 'if (!given.has(a.name) && swept(a.name, nameOf(el))) dropAttr(el, a.name);' ';'
@@ -1150,23 +1150,23 @@ EOF
 	served_mutant 'HT1: the adopted template walked as its child nodes' $hr/hydr_template.scm expect-hydrated $rt '      const into = contentOf(cur);' '      const into = cur;'
 	served_mutant 'HT1: the rebuilt template built as its child nodes' $hr/hydr_template_rebuilt.scm expect-count $rt 'contentOf(el), null, null, hy, true' 'el, null, null, hy, true'
 	# RD1c: a missing element is created when the server's element there is a later sibling's.
-	served_mutant 'RD1c: a missing element rebuilt from the next one' examples/hydrate/specs/hydrate_mangle.scm host $rt ' || later(tn, cur) ? null : cur;' ' ? null : cur;'
+	served_mutant 'RD1c: a missing element rebuilt from the next one' examples/hydrate_l3/specs/hydrate_mangle.scm host $rt ' || later(tn, cur) ? null : cur;' ' ? null : cur;'
 	served_mutant 'HT1: no path through a template content' $hr/hydr_template_repair.scm host platforms/web/www/check-repairs.js 'c = kindOf.call(p) === 11 ? hostOf(p, root) : p;' 'c = p;'
 	# D14: the place in a repair line (check-repairs.js): the 4th argument not used.
 	served_mutant 'D14: the repair line has no place' $hr/hydr_place_lines.scm host platforms/web/www/check-repairs.js "\${place ? \` in {@render} at \${place}\` : ''}" ''
 	# D14, RV5 (docs/RENDER_VALUE_DESIGN.md 14, H1 and H5): the place of a value on `hy.at`, on a page whose
-	# view built from data breaks the content model (examples/hydrate_place). No export of the places
+	# view built from data breaks the content model (examples/hydrate_place_l3). No export of the places
 	# (no suffix); the host's list with no place; `hy.at` not popped (the repair after the value gets its
 	# place); the place pushed on `hy.stack` as well (J6: a field the user filled in the value is reset);
-	# the value's blocks adopted as new nodes (every node is a repair, examples/hydrate_value).
-	vp=examples/hydrate_place/specs/hydr_place.scm
+	# the value's blocks adopted as new nodes (every node is a repair, examples/hydrate_value_l3).
+	vp=examples/hydrate_place_l3/specs/hydr_place.scm
 	served_mutant 'D14: the places are not read' $vp host $rt 'if (check && x.anchor_places) {' 'if (false && x.anchor_places) {'
 	served_mutant 'D14: the host lists no place' $vp host platforms/web/host/host.zig '    E.anchorPlaces(&PLACES);' ''
 	served_mutant 'D14: hy.at is not popped' $vp host $rt '      if (place) hy.at.pop();' ''
 	served_mutant 'D14: the place is pushed on hy.stack' $vp expect-value $rt $'      if (place) hy.at.push(place);\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) hy.at.pop();' $'      if (place) { hy.at.push(place); hy.stack.push({ repaired: false }); }\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) { hy.at.pop(); hy.stack.pop(); }'
-	served_mutant 'PV7: a view built from data is mounted new at hydration' examples/hydrate_value/specs/hydr_value_clean.scm expect-hydrated $rt '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);' '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, !!place || make);'
+	served_mutant 'PV7: a view built from data is mounted new at hydration' examples/hydrate_value_l3/specs/hydr_value_clean.scm expect-hydrated $rt '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);' '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, !!place || make);'
 	# D8, PV5: `View.stateless` keeps a handler as a valid attribute name (no "refused" line).
-	served_mutant 'D8: a handler of a view built from data is a valid name' examples/hydrate_value/specs/hydr_value_stateless.scm host packages/core/View.roc 'On(e, _, _) => Static("on${e} left out: {@render} has no state", "")' 'On(e, _, _) => Static("on${e}", "")'
+	served_mutant 'D8: a handler of a view built from data is a valid name' examples/hydrate_value_l3/specs/hydr_value_stateless.scm host packages/core/View.roc 'On(e, _, _) => Static("on${e} left out: {@render} has no state", "")' 'On(e, _, _) => Static("on${e}", "")'
 	# The boot hold put in runtime.js (the release flavor): scripts/hold-check.sh fails on it.
 	if [ $build = 0 ] && pick; then
 		mkdir -p "$work/hold-mutant"
@@ -1186,7 +1186,7 @@ EOF
 	fi
 	# A host call's reply that writes nothing (JF1 once shadowed `answer` with its write-back, so
 	# every task reply failed): search.scm's hits never come.
-	served_mutant 'a host call reply writes nothing' examples/search/specs/search.scm until $rt "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {" "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {
+	served_mutant 'a host call reply writes nothing' examples/search_l3/specs/search.scm until $rt "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {" "  function answer(out, status, text = '', num = 0, body = new Uint8Array()) {
     if (out !== null) return undefined;"
 	# KT6: the restarts after a trap (runtime.js `restartable`). No restart: the page keeps the
 	# trapped instance's count (restart.scm). No limit: onFatal never comes (restart_limit.scm).
@@ -1205,7 +1205,7 @@ EOF
 	served_mutant 'a refusal without JSPI for every app' tests/spec/specs/nojspi_plain.scm expect-text platforms/web/www/runtime.js "if (!JSPI && WebAssembly.Module.imports(module).some((i) => i.name === 'js_wait')) {" 'if (!JSPI) {'
 	served_mutant 'the refusal does not call onFatal' tests/spec/specs/nojspi_tasks.scm 'error:the app did not mount' platforms/web/www/runtime.js '    options.onFatal?.(e);' ''
 	# F1: kind 1 of the web host drops every `boink-` header (a directive, never sent); /upload answers 400 to one.
-	served_mutant 'a boink- header that goes to the server' examples/upload/specs/upload.scm until platforms/web/www/runtime.js '          else if (v.length) headers.push' '          if (v.length) headers.push'
+	served_mutant 'a boink- header that goes to the server' examples/upload_l3/specs/upload.scm until platforms/web/www/runtime.js '          else if (v.length) headers.push' '          if (v.length) headers.push'
 	# ST4: storage kinds 74 to 76 and the `storage` subscription of runtime.js (stored_msgpack.scm and
 	# persist.scm): bytes (75) not written, bytes (74) read as text, a clear (76) that removes nothing,
 	# a subscription that listens to no event, and one that takes every key (a reread of `bad` is seen).
@@ -1225,7 +1225,7 @@ EOF
 	# A web stub of chunks that gives them all with the head (test-http.js): fetch_stream.scm sees "one" too early.
 	served_mutant 'a web stub of chunks ignores :every' tests/spec/specs/fetch_stream.scm expect-text platforms/web/www/test-http.js '}, (i + 1) * s.every),' '}, 0),'
 	served_mutant 'stream.js sends a request stream without duplex' tests/spec/specs/fetch_directives.scm until platforms/web/www/stream.js "      opts.duplex = 'half';" ''
-	# F6, examples/api: api.scm (the staged answers) and api-web.scm (the dev server). A 4xx that
+	# F6, examples/api_l3: api.scm (the staged answers) and api-web.scm (the dev server). A 4xx that
 	# `decoded` reads as a value (the 422 shows no field errors); `percent` that keeps a space (the
 	# search request has no stub); `retry_after` that retries a POST with no key, and one that
 	# ignores the key; `first!` that starts a task for each call, `latest!` that cancels nothing, and
@@ -1233,7 +1233,7 @@ EOF
 	# last line (no newline) is dropped at the end. (A `task` that writes its reply after a cancel is not a mutant: the host drops the write of a canceled task.)
 	# Against the dev server: no upload progress, a `collect!` that drops the first chunk of the
 	# answer, and a host that sends the cookie under `credentials(Omit)`.
-	api=examples/api/specs/api.scm apiw=examples/api/specs/api-web.scm
+	api=examples/api_l3/specs/api.scm apiw=examples/api_l3/specs/api-web.scm
 	served_mutant 'decoded reads a 4xx as a value' $api expect-text packages/core/Http.roc 'if is_2xx(r.status) {' 'if r.status < 500 {'
 	served_mutant 'percent keeps a space' $api expect-request packages/core/Http.roc "or b == '-' or b == '.'" "or b == '-' or b == ' ' or b == '.'"
 	served_mutant 'retry_after retries a POST with no key' $api expect-request packages/core/Http.roc 'safe = keyed or [Get, Head, Put, Delete, Options].contains(method)' 'safe = keyed or [Get, Head, Put, Delete, Options, Post, Patch].contains(method)'
@@ -1241,24 +1241,24 @@ EOF
 	served_mutant 'first! starts a task for each call' $api expect-request packages/core/Ctx.roc 'first! = |ctx, key, task!| start!(ctx, key, 1, |io| finish!(io, task!(io)))' 'first! = |ctx, _key, task!| start!(ctx, "", 0, |io| finish!(io, task!(io)))'
 	served_mutant 'latest! cancels nothing' $api expect-text packages/core/Ctx.roc $'latest! = |ctx, key, task!| {\n\t\tCtx.cancel!(ctx, key)\n\t\tstart!(ctx, key, 0, |io| finish!(io, task!(io)))' $'latest! = |ctx, _key, task!| {\n\t\tstart!(ctx, "", 0, |io| finish!(io, task!(io)))'
 	served_mutant 'Ctx.cancel! does nothing' $api expect-text packages/core/Ctx.roc 'cancel! = |ctx, key| say!(ctx, 1, key, "")' 'cancel! = |_ctx, _key| {}'
-	served_mutant 'a stream drops its last line' $api expect-text examples/api/app.roc 'last = if ($rest == "") [] else [$rest]' 'last = []'
+	served_mutant 'a stream drops its last line' $api expect-text examples/api_l3/app.roc 'last = if ($rest == "") [] else [$rest]' 'last = []'
 	served_mutant 'stream.js sends no upload progress to the api example' $apiw until platforms/web/www/stream.js 'x.upload.onprogress = x.upload.onload = (e) => push(' 'x.upload.onprogress = x.upload.onload = (e) => 0 && push('
 	served_mutant 'collect! drops the first chunk of the api upload answer' $apiw until packages/core/Http.roc '$body = $body.concat(c)' '$body = if ($p.received == 0) $body else $body.concat(c)'
 	served_mutant 'a host that sends the cookie under Omit' $apiw until platforms/web/www/runtime.js 'headers, credentials: d.credentials, redirect' 'headers, redirect'
-	# FM4, examples/form_tpl/specs/form.scm (core Form: each mutant changes one line of packages/core/Form.roc,
+	# FM4, examples/form/specs/form.scm (core Form: each mutant changes one line of packages/core/Form.roc,
 	# and the app is built with it): the visibility of an issue ignores `touched` (the message shows at the
 	# mount); `begin` lets a second submit through (two POSTs); `check_later!` asks the server about a name
 	# that has an issue of its own; `sent` ignores a 422 (the form is `failed`, no text at the field);
 	# `edit` keeps what the server said about the field; `sent` ignores `since` (the 422 for the old text
 	# comes back to the edited field).
-	fm=examples/form_tpl/specs/form.scm
+	fm=examples/form/specs/form.scm
 	served_mutant 'Form.issues ignores touched' $fm expect-text packages/core/Form.roc ' and f.touched.any(|t| covers(t, x.path)))' ')'
 	served_mutant 'Form.begin lets a second submit through' $fm expect-request packages/core/Form.roc 'begin = |f| if (f.state == Sending) Err(Busy) else' 'begin = |f| if (f.submits > 99999) Err(Busy) else'
 	served_mutant 'check_later! asks about a field with an issue of its own' $fm expect-request packages/core/Form.roc '				if own.is_empty() {' '				if own.len() < 99 {'
 	served_mutant 'Form.sent ignores a 422' $fm expect-text packages/core/Form.roc 'Err(HttpErr(Status(res))) if res.status == 422 and' 'Err(HttpErr(Status(res))) if res.status == 4220 and'
 	served_mutant 'Form.edit keeps what the server said' $fm expect-text packages/core/Form.roc '{ ..f, found: f.found.drop_if(|x| covers(path, x.path)), since }' '{ ..f, since }'
 	served_mutant 'Form.sent ignores since' $fm expect-text packages/core/Form.roc 'fresh = keyed.drop_if(|x| f.since.any(|p| covers(p, x.path)))' 'fresh = keyed'
-	# RT7, examples/routes_tpl/specs/routes.scm (rt-router.md 12): router.js that takes no link
+	# RT7, examples/routes/specs/routes.scm (rt-router.md 12): router.js that takes no link
 	# click (the browser loads the page: the root layout's counter starts again) and that does not
 	# undo a held Back (the location moves); core Router whose `apply` keeps the index on a pop (the
 	# entry the layout shows); the modules boink generates for the app, mutated in its stage: an
@@ -1266,7 +1266,7 @@ EOF
 	# nothing, so it runs at the mount only (a guarded page that the app comes to later stays at its
 	# URL). (A typed segment tried before a static one is roc's redundant-pattern warning, which fails
 	# the build: no spec needed.)
-	rs=examples/routes_tpl/specs/routes.scm rg=examples/routes_tpl/.boink/app
+	rs=examples/routes/specs/routes.scm rg=examples/routes/.boink/app
 	served_mutant 'router.js takes no link click of the routed app' $rs expect-text platforms/web/www/router.js $'    e.preventDefault();\n    move(\'push\', to);' '    ;'
 	served_mutant 'router.js does not undo a held Back' $rs expect-current-location platforms/web/www/router.js 'return void ((undo = 1), history.go(at - i));' 'return;'
 	served_mutant 'Router.apply keeps the index on a pop' $rs expect-text packages/core/Router.roc '{ url: seen, at: i, entries: put(nav.entries, i, seen), held: None }' '{ url: seen, at: nav.at, entries: put(nav.entries, i, seen), held: None }'
@@ -1297,7 +1297,7 @@ EOF
 	served_mutant 'WN3 M5: a range event for values that did not change' tests/spec/specs/lazy_basic.scm expect-text platforms/web/www/runtime.js 'if (data === s.sent) return;' ''
 	served_mutant 'WN3 M7: the length of the header one too small' tests/spec/specs/lazy_basic.scm expect-range packages/core/Lift.roc '"${p.len.to_str()} ${n(a)} ${n(z)} ${n(pk)} ${a ?? ""} ${z ?? ""} ${pk ?? ""}"' '"${p.len.minus_saturated(1).to_str()} ${n(a)} ${n(z)} ${n(pk)} ${a ?? ""} ${z ?? ""} ${pk ?? ""}"'
 	served_mutant 'WN3 M8: the place of a key one too far' tests/spec/specs/lazy_basic.scm expect-range hostlib/engine/engine.zig 'if (std.mem.eql(u8, splitKey(slice(k), &idx), key)) return @intCast(n);' 'if (std.mem.eql(u8, splitKey(slice(k), &idx), key)) return @intCast(n + 1);'
-	served_mutant 'WN3 M9: hydration that does not know a lazy region' examples/hydrate_lazy/specs/hydrate_lazy.scm expect-hydrated platforms/web/www/runtime.js "5: 'each', 7: 'each', 17: 'await'" "5: 'each', 17: 'await'"
+	served_mutant 'WN3 M9: hydration that does not know a lazy region' examples/hydrate_lazy_l3/specs/hydrate_lazy.scm expect-hydrated platforms/web/www/runtime.js "5: 'each', 7: 'each', 17: 'await'" "5: 'each', 17: 'await'"
 fi
 
 # --build: the apps of the list (the specs' apps, then those of the mutants' specs), the hydrate
@@ -1317,9 +1317,9 @@ if [ $build = 1 ]; then
 	}
 	names=(runner hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place hydrate_deep)
 	one runner web_build tests/spec "$work/web"
-	# The served apps with their static render: examples/hydrate, examples/hydrate_fields (the
-	# server render of a textarea and a select, JF1), examples/hydrate_repair and
-	# examples/hydrate_await (JF3), examples/hydrate_value, examples/hydrate_place and examples/hydrate_deep (a view
+	# The served apps with their static render: examples/hydrate_l3, examples/hydrate_fields_l3 (the
+	# server render of a textarea and a select, JF1), examples/hydrate_repair_l3 and
+	# examples/hydrate_await_l3 (JF3), examples/hydrate_value_l3, examples/hydrate_place_l3 and examples/hydrate_deep_l3 (a view
 	# built from data, RV5).
 	for a in hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place hydrate_deep; do
 		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && timeout 60 node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a

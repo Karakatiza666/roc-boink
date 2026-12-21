@@ -87,15 +87,15 @@ done
 
 if [ $mutant = 1 ]; then
 	# The counter's app without its +1, in a copy of the tree's layout, must fail counter.scm.
-	s=examples/macos/counter_tpl/specs/counter.scm
-	app=examples/macos/counter_tpl/app.roc
+	s=examples/macos/counter/specs/counter.scm
+	app=examples/macos/counter/app.roc
 	m=$work/mutant
 	mkdir -p "$m/examples/macos"
 	ln -s "$root/platforms" "$m/platforms"
 	ln -s "$root/packages" "$m/packages"
-	cp -r examples/macos/counter_tpl "$m/examples/macos/counter_tpl"
-	rm -rf "$m/examples/macos/counter_tpl/.boink"
-	python3 -I - "$m/examples/macos/counter_tpl/Counter.boink" <<-'PY' || exit 1
+	cp -r examples/macos/counter "$m/examples/macos/counter"
+	rm -rf "$m/examples/macos/counter/.boink"
+	python3 -I - "$m/examples/macos/counter/Counter.boink" <<-'PY' || exit 1
 		import sys
 		p = sys.argv[1]
 		s = open(p).read()
@@ -115,15 +115,15 @@ if [ $mutant = 1 ]; then
 	# The form mutant (FM6): a submit that sends the draft with no check (`Form.save!` in place of
 	# `Form.submit!`), so the form submits while a required field is empty, must fail invalid.scm at
 	# its `expect-pending-effects 0`.
-	s=examples/macos/form_tpl/specs/invalid.scm
-	app=examples/macos/form_tpl/app.roc
+	s=examples/macos/form/specs/invalid.scm
+	app=examples/macos/form/app.roc
 	m=$work/mutant-form
 	mkdir -p "$m/examples/macos"
 	ln -s "$root/platforms" "$m/platforms"
 	ln -s "$root/packages" "$m/packages"
-	cp -r examples/macos/form_tpl "$m/examples/macos/form_tpl"
-	rm -rf "$m/examples/macos/form_tpl/.boink"
-	python3 -I - "$m/examples/macos/form_tpl/Signup.boink" <<-'PY' || exit 1
+	cp -r examples/macos/form "$m/examples/macos/form"
+	rm -rf "$m/examples/macos/form/.boink"
+	python3 -I - "$m/examples/macos/form/Signup.boink" <<-'PY' || exit 1
 		import sys
 		p = sys.argv[1]
 		s = open(p).read()
@@ -146,8 +146,8 @@ if [ $mutant = 1 ]; then
 	# falls through to `noteNumberOfRowsChanged` (BOINK_LINUX_MUTANT=fallback, the Swift bug of MA1)
 	# must fail fade-rows.scm at its first `expect-appkit insertAnimated 1 1`: the model's branch is
 	# reached, and a Mac that falls through fails the same step.
-	s=examples/macos/fade_rows_tpl/specs/fade-rows.scm
-	exe=$work/bin/$(echo examples/macos/fade_rows_tpl/app.roc | tr / _ | sed 's/\.roc$//')
+	s=examples/macos/fade_rows/specs/fade-rows.scm
+	exe=$work/bin/$(echo examples/macos/fade_rows/app.roc | tr / _ | sed 's/\.roc$//')
 	BOINK_LINUX_MUTANT=fallback run_lines "$exe" "$work/lines/fade-rows.txt" "$work/out/fade-rows.mutant" || exit 1
 	if ! grep -Eq '^fail [0-9]+ expect-appkit insertAnimated 1 1' "$work/out/fade-rows.mutant"; then
 		sed 's/^/  /' "$work/out/fade-rows.mutant" | head -20 >&2
@@ -160,7 +160,7 @@ if [ $mutant = 1 ]; then
 	# The lazy-rows mutant (WN, M11): the table of a lazy list has a row for each row mounted, not for
 	# each place (`numberOfRows` is `len`; BOINK_LINUX_MUTANT=lazy-rows). The contacts spec's
 	# `expect-rows` must fail, at its first one.
-	exe=$work/bin/$(echo examples/macos/contacts_tpl/app.roc | tr / _ | sed 's/\.roc$//')
+	exe=$work/bin/$(echo examples/macos/contacts/app.roc | tr / _ | sed 's/\.roc$//')
 	BOINK_LINUX_MUTANT=lazy-rows run_lines "$exe" "$work/lines/search-select.txt" "$work/out/search-select.lazy-rows" || exit 1
 	if ! grep -Eq '^fail [0-9]+ expect-rows css "list" 10000' "$work/out/search-select.lazy-rows"; then
 		sed 's/^/  /' "$work/out/search-select.lazy-rows" | head -20 >&2
@@ -173,8 +173,8 @@ if [ $mutant = 1 ]; then
 	# The pointer mutants (EV7), in the test host: `click-before-action` (the elements around a control get
 	# its click before the control's change: G4) and `capture-ignored` (a captured pointer's moves and end go
 	# to the element under the step, not the capturing one: G7) must each fail pointer.scm.
-	s=examples/macos/pointer_tpl/specs/pointer.scm
-	exe=$work/bin/$(echo examples/macos/pointer_tpl/app.roc | tr / _ | sed 's/\.roc$//')
+	s=examples/macos/pointer/specs/pointer.scm
+	exe=$work/bin/$(echo examples/macos/pointer/app.roc | tr / _ | sed 's/\.roc$//')
 	for m in click-before-action capture-ignored; do
 		BOINK_LINUX_MUTANT=$m run_lines "$exe" "$work/lines/pointer.txt" "$work/out/pointer.$m" || exit 1
 		if scripts/spec-verdict.sh macos "$s" "$work/out/pointer.$m" 2>/dev/null; then
@@ -189,7 +189,7 @@ if [ $mutant = 1 ]; then
 	# `route-dropped` (the host's own Back, Forward and push reach no engine: a route change is
 	# lost), `focus-last` (a failed submit focuses the last invalid field, not the first) and
 	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched).
-	for pair in route-dropped:nav_tpl:history focus-last:form_tpl:invalid blur-silent:form_tpl:invalid; do
+	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid; do
 		m=${pair%%:*} rest=${pair#*:}
 		app=examples/macos/${rest%%:*}/app.roc name=${rest#*:}
 		s=examples/macos/${rest%%:*}/specs/$name.scm

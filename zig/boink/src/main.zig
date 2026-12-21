@@ -1338,7 +1338,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // Errors there and in the app, or a crash of roc: the same without the line, so
         // the report is the app's. (Roc nightly 2026-11-15 crashed in `monotype` on a
         // template with a type error when the generated `keep` was there. The pinned
-        // 2026-11-30 reports the error with it, as in a todomvc_tpl copy with
+        // 2026-11-30 reports the error with it, as in a todomvc copy with
         // `{todo.title + 1}`; the retry stays for a crash.)
         const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
         var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);

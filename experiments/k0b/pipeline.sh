@@ -10,9 +10,9 @@ cap() { flock $R/.tmp/heavy.lock systemd-run --user --scope --quiet -p MemoryMax
 cd $W
 [ -x zig-out/bin/boink ] || cap tools/zig/zig build boink > $L/boink.log 2>&1 || { echo "FAIL boink"; exit 1; }
 # T0: boink's output for the template TodoMVC at HEAD, as K0 did.
-[ -f examples/todomvc_tpl/.boink/app/TodoMvc.roc ] || $X/build.sh k0b-base size tpl:examples/todomvc_tpl/app.roc:release
+[ -f examples/todomvc/.boink/app/TodoMvc.roc ] || $X/build.sh k0b-base size tpl:examples/todomvc/app.roc:release
 mkdir -p examples/k0b/v/T0
-cp examples/todomvc_tpl/.boink/app/TodoMvc.roc examples/k0b/v/T0/
+cp examples/todomvc/.boink/app/TodoMvc.roc examples/k0b/v/T0/
 cp $R/.tmp/k0/variants/T0/app.roc examples/k0b/v/T0/
 python3 $X/mk_o5.py && python3 $X/mk_l3.py || exit 1
 mkdir -p examples/k0b/v/T1 examples/k0b/v/T2 && for v in T1 T2; do cp examples/k0b/v/T0/app.roc examples/k0b/v/$v/; done

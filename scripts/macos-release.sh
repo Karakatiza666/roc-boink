@@ -38,8 +38,8 @@ opened() { # name what
 	sleep 1
 }
 
-bundle_name() { # app: about_tpl is About
-	local name=${1%_tpl}
+bundle_name() { # app: about is About
+	local name=$1
 	printf '%s%s' "$(printf '%s' "${name:0:1}" | tr '[:lower:]' '[:upper:]')" "${name:1}"
 }
 
@@ -187,11 +187,11 @@ APPLESCRIPT
 prep() { # app
 	local app=$1 src=examples/macos/$1/assets note_icon=""
 	scripts/macos.sh build "$app" || return 1
-	# Today only about_tpl has assets/icon.png and `bundle` needs it: on the runner, give the others
+	# Today only about has assets/icon.png and `bundle` needs it: on the runner, give the others
 	# that icon so every example can be bundled (a stand-in, only in this job's checkout).
 	if [ ! -f "$src/icon.png" ]; then
 		mkdir -p "$src"
-		cp examples/macos/about_tpl/assets/icon.png "$src/icon.png"
+		cp examples/macos/about/assets/icon.png "$src/icon.png"
 		note_icon=" (icon stand-in: no $src/icon.png)"
 	fi
 	scripts/macos.sh bundle "$app" || return 1
@@ -330,7 +330,7 @@ stopwatch() {
 
 ats() {
 	local name bundle port dir=$ROOT/$REL/ats-www pid texts host=boink-ats.test url want
-	name=$(bundle_name http_fetch_tpl)
+	name=$(bundle_name http_fetch)
 	bundle=$ROOT/$OUT/$name.app
 	note "### App Transport Security ($name.app)"
 	[ -d "$bundle" ] || { wrong "no $bundle"; return 1; }
@@ -822,8 +822,8 @@ sync() {
 deeplink() {
 	local scheme=boinknav bundle=$ROOT/$OUT/Nav.app ls=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 	note "### RT13 deep links (Nav.app, $scheme://)"
-	prep nav_tpl > /dev/null 2>&1 || { wrong "nav_tpl was not built"; return 1; }
-	URL_SCHEME=$scheme scripts/macos.sh bundle nav_tpl > "$REL/deeplink-bundle.log" 2>&1 || { wrong "bundle nav_tpl with URL_SCHEME=$scheme failed"; return 1; }
+	prep nav > /dev/null 2>&1 || { wrong "nav was not built"; return 1; }
+	URL_SCHEME=$scheme scripts/macos.sh bundle nav > "$REL/deeplink-bundle.log" 2>&1 || { wrong "bundle nav with URL_SCHEME=$scheme failed"; return 1; }
 	note "- Info.plist scheme: \`$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$bundle/Contents/Info.plist" 2>&1)\`; plutil -lint: $(plutil -lint "$bundle/Contents/Info.plist" 2>&1)"
 	"$ls" -f "$bundle" || wrong "lsregister -f failed"
 	if "$ls" -dump 2> /dev/null | grep -q "$scheme:"; then

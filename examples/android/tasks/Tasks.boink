@@ -1,0 +1,98 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# Tasks on the Android platform (PLAN.md A6), the twin of examples/macos/tasks: `Io` tasks
+# on the Zig scheduler of the engine adapter, with writers (docs/BOINK_TASK_WRITES.md 3.2).
+# `Load` shows "loading" and starts a task under the key "load" that sleeps 100 ms and then
+# writes `value` through its writer; a second click while it runs cancels it and starts a new
+# one (`latest!`). `Slow` is inside `{#if shown}`: its task is owned by that block, so `Hide`
+# cancels it before its write. `Deep` starts a task that recurses until its fiber's stack runs
+# out: the stack guard abandons the task (R14), and the app goes on. `First` starts a task under
+# the key "first" with `first!` (F4): a second click while it runs starts nothing. `Keep` is
+# inside `{#if shown}` too, but `ctx.root()` makes its task the root block's: `Hide` does not
+# cancel it, and its write lands (`value` is a field of the model, which outlives the branch).
+# `Row keep` starts a root task in a row of `rows`; `Drop` removes the row and does not cancel
+# it; its write after the row went cancels it there, and the write is dropped.
+Model : { value : Str, loads : U64, shown : Bool, rows : List(U64) }
+
+load! : Io({}), Writer(Str) => Try({}, [Canceled])
+load! = |io, w| {
+	io.sleep!(100)?
+	t = io.now!()
+	w.write!(|_| "loaded at ${t.to_str()}")
+	Ok({})
+}
+
+# Not a tail call: each level keeps a frame until the stack runs out.
+deep : I64 -> I64
+deep = |n| if n <= 0 0 else deep(n - 1) + 1
+
+deep! : Io({}), Writer(Str) => Try({}, [Canceled])
+deep! = |io, w| {
+	# The depth comes from the host, so the compiler cannot run it at compile time.
+	d = deep(1_000_000_000 + io.now!() % 2)
+	w.write!(|_| "deep ${d.to_str()}")
+	Ok({})
+}
+
+count! : Io(Model) => Try({}, [Canceled])
+count! = |io| {
+	io.sleep!(100)?
+	io.write!(|m| { ..m, loads: m.loads + 1 })
+	Ok({})
+}
+
+keep! : Io(Model) => Try({}, [Canceled])
+keep! = |io| {
+	io.sleep!(200)?
+	io.write!(|m| { ..m, value: "kept" })
+	Ok({})
+}
+
+# The root task of a row (a part of `rows`): its write after the row went is dropped.
+bump! : Io(U64) => Try({}, [Canceled])
+bump! = |io| {
+	io.sleep!(200)?
+	io.write!(|n| n + 100)
+	Ok({})
+}
+
+slow! : Io({}), Writer(Str) => Try({}, [Canceled])
+slow! = |io, w| {
+	io.sleep!(200)?
+	w.write!(|_| "slow")
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { value: "none", loads: 0, shown: Bool.True, rows: [1] }
+</script>
+
+<column spacing={12} padding={All(20)}>
+	<text>{value}</text>
+	<text>{loads}</text>
+	<row spacing={8}>
+		<button onclick={|_, ctx|
+			value = "loading"
+			loads = loads + 1
+			ctx.at(value).latest!("load", load!)
+		}>Load</button>
+		<button onclick={|_| shown = !shown}>Hide</button>
+		<button onclick={|_, ctx| ctx.at(value).run!(deep!)}>Deep</button>
+		<button onclick={|_, ctx| ctx.first!("first", count!)}>First</button>
+	</row>
+	{#if shown}
+		<button onclick={|_, ctx| ctx.at(value).run!(slow!)}>Slow</button>
+		<button onclick={|_, ctx| ctx.root().run!(keep!)}>Keep</button>
+	{/if}
+	{#each rows as row (row)}
+		<row spacing={8}>
+			<button onclick={|_, ctx| ctx.root().run!(bump!)}>Row keep</button>
+			<button onclick={|_| rows = rows.drop_if(|r| r == row)}>Drop</button>
+		</row>
+	{/each}
+</column>

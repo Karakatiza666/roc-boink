@@ -4,7 +4,7 @@
 ; value of now.
 (test "Parity media_hide"
   (setup
-    (app "examples/scheme/app.roc")
+    (app "examples/scheme_l3/app.roc")
     (bare)
     (hosts web blitz))
   (steps

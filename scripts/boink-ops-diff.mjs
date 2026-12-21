@@ -63,16 +63,16 @@ function fuzz(n) {
 }
 
 const apps = {
-  todomvc: ['.new-todo', [
+  todomvc_l3: ['.new-todo', [
     type('.new-todo', 'one'), type('.new-todo', 'two'), type('.new-todo', ' three '),
     click('.toggle', 1), click('a[href="#/active"]'), click('a[href="#/completed"]'), click('a[href="#/"]'),
     click('.toggle-all'), click('.toggle-all'), click('.destroy', 0), click('.toggle', 0), click('.clear-completed'),
   ]],
-  jsbench: ['#run', [
+  jsbench_l3: ['#run', [
     click('#run'), click('a.lbl', 1), click('a.lbl', 3), click('#update'), click('#swaprows'),
     click('#add'), click('a.remove', 2), click('#swaprows'), click('#clear'), click('#run'),
   ]],
-  stress: ['#add', [
+  stress_l3: ['#add', [
     ...fuzz(300),
     // Effects and a task, then all their replies, in one step: a snapshot between the
     // clicks could see a reply on one page and not yet on the other. The clicks are in one

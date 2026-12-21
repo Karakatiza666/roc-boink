@@ -15,7 +15,7 @@
 #                                                  two runs byte-identical, equal to expected/,
 #                                                  no unreferenced name in a stub
 #        scripts/macos-stub-probe.sh ci            (Mac, the workflow's stubprobe job) the test
-#                                                  host, the stubs, then counter_tpl and swap_tpl
+#                                                  host, the stubs, then counter and swap
 #                                                  built and their specs run in three variants:
 #                                                  flat    flat stubs in the target's inputs
 #                                                  reexport  stubs with re-exported libraries as
@@ -60,7 +60,7 @@ self_test() {
 # --- The Mac job ---------------------------------------------------------------------------
 W=.tmp/stubprobe
 PF=platforms/macos
-APPS="counter_tpl swap_tpl"
+APPS="counter swap"
 
 say() { echo "$*" | tee -a "$W/summary.md"; }
 # The result of a variant (bash 3.2 on the Mac: no associative arrays).

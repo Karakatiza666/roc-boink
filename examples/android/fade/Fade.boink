@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Ctx
+
+# The mobile twin of examples/macos/fade (A1-SPEC.md 2.1): a fade-in and a fade-out, a
+# keyed each whose items play their moves (`animate:flip`, FLIP) and a user kind `spin`. The
+# engine is mobile.MobileAnim: `in:fade` lowers to `MobileAnim.intro(MobileAnim.fade(...))`.
+Model : { open : Bool, turn : Bool, items : List(Str) }
+
+# A user kind: the text comes in turned by 90 degrees, linear for 200 ms.
+spin : {} -> MobileAnim
+spin = |{}| MobileAnim.keyframes({ duration: 200, easing: Linear, frames: [(0, { rotate: 90 }), (1, {})] })
+
+# The last item first.
+rotate : List(Str) -> List(Str)
+rotate = |xs|
+	match xs.last() {
+		Ok(z) => [z].concat(xs.drop_last(1))
+		Err(_) => xs
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False, turn: Bool.False, items: ["a", "b", "c"] }
+</script>
+
+<column spacing={8} padding={All(16)}>
+	<button onclick={|_| open = !open}>toggle</button>
+	{#if open}
+		<text in:fade={{ duration: 200 }} out:fade={{ duration: 200 }}>hello</text>
+	{/if}
+	<button onclick={|_| items = rotate(items)}>rotate</button>
+	{#each items as t (t)}
+		<text animate:flip={{ duration: 200, easing: Linear }}>{t}</text>
+	{/each}
+	<button onclick={|_| turn = !turn}>turn</button>
+	{#if turn}
+		<text in:spin>turned</text>
+	{/if}
+</column>

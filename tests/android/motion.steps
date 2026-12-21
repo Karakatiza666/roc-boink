@@ -1,4 +1,4 @@
-# examples/android/motion_tpl on the Android recording sink (zig build android-linux-test): one part at a time.
+# examples/android/motion on the Android recording sink (zig build android-linux-test): one part at a time.
 # INTRO when a part mounts, LEAVE when it goes (its nodes stay until `left`), REVIVE when it comes back before
 # `left`, a late `left` of a revived block, and the poses and moves of the two lists at the end.
 start

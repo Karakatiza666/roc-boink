@@ -8,43 +8,43 @@
 # 0.0.4 (the RC full run, blitz-release-smoke, measured): the stripped sizes grew, and the growth
 # is accepted as measured; finding the cause is a 0.0.5 follow-up (the limits are the sizes of
 # that run, as before, no headroom): counter 20176648 -> 20230536 (+53888), todos 21798968 ->
-# 21914168 (+115200), todomvc_tpl 21749816 -> 21856824 (+107008).
+# 21914168 (+115200), todomvc 21749816 -> 21856824 (+107008).
 # RT13 (URL schemes, the instance socket and the scheme URL mapping of the Blitz host; the user allowed a
 # native-host feature row to raise the limits to the measured size, no headroom, 2026-12-16; base
 # 597000b3, blitz-release-smoke, with and without in one build session each): counter 20222344 ->
-# 20238728 (+16384), todomvc_tpl 21840440 -> 21856952 (+16512); libhost.a stripped 51619898 ->
-# 51655282 (+35384). todos did not need a new limit. Re-measured on c8b380e2 (master with ST9 and SR): counter 20234632 without (already over the old limit on master) and 20251016 with (+16384); todomvc_tpl 21865144 with; libhost.a stripped 51637850 -> 51673082 (+35232). The limits are the sizes with RT13, no headroom.
+# 20238728 (+16384), todomvc 21840440 -> 21856952 (+16512); libhost.a stripped 51619898 ->
+# 51655282 (+35384). todos did not need a new limit. Re-measured on c8b380e2 (master with ST9 and SR): counter 20234632 without (already over the old limit on master) and 20251016 with (+16384); todomvc 21865144 with; libhost.a stripped 51637850 -> 51673082 (+35232). The limits are the sizes with RT13, no headroom.
 # F12 (native hosts' cookie jars; the user allows a native-host feature to raise a limit to the
 # measured size, no headroom), on d1ea79a2 (RT13 and its limits above): the Blitz jar
 # (hostio/jar.rs) and the public-suffix table (hostlib/psl.zig, 54320 B) are in every Blitz
 # executable, because a host feature is not dropped per app. blitz-release-smoke, stripped:
 # # ST10 (io.exclusive!, the flock table and its tasks.rs arms), one build session, master 3914a3a1 without and
-# with: counter 20259208 -> 20259208 (+0), todos 21992120 -> 21996216 (+4096), todomvc_tpl 21955256 ->
+# with: counter 20259208 -> 20259208 (+0), todos 21992120 -> 21996216 (+4096), todomvc 21955256 ->
 # 21959352 (+4096). The limits are the measured sizes with ST10; master itself was over the old limits
-# (counter +8192, todos +12288, todomvc_tpl +16384 against them).
+# (counter +8192, todos +12288, todomvc +16384 against them).
 # counter 20251016 (unchanged: the same page count), todos 21914168 -> 21979832 (+65664),
-# todomvc_tpl 21865144 -> 21938872 (+73728). libhost.a stripped: +77946 B (the jar +22038, the
+# todomvc 21865144 -> 21938872 (+73728). libhost.a stripped: +77946 B (the jar +22038, the
 # table and its code +55908).
 # ST10 (io.exclusive!, the flock table and its tasks.rs arms), one build session, master 3914a3a1 without and
-# with: counter 20259208 -> 20259208 (+0), todos 21992120 -> 21996216 (+4096), todomvc_tpl 21955256 ->
+# with: counter 20259208 -> 20259208 (+0), todos 21992120 -> 21996216 (+4096), todomvc 21955256 ->
 # 21959352 (+4096). The limits are the measured sizes with ST10; master itself was over the old limits
-# (counter +8192, todos +12288, todomvc_tpl +16384 against them).
+# (counter +8192, todos +12288, todomvc +16384 against them).
 # RT14 (the delayed await: the engine's delay timer and its tasks.rs timer list, in every Blitz
 # executable, as a host feature is not dropped per app), one build session, master 7bbce96f without
-# and with: counter 20259208 -> 20267400 (+8192), todos 21996216 -> 22008632 (+12416), todomvc_tpl
+# and with: counter 20259208 -> 20267400 (+8192), todos 21996216 -> 22008632 (+12416), todomvc
 # 21959352 -> 21971768 (+12416); libhost.a stripped 51780354 -> 51812914 (+32560). The limits are
 # the measured sizes with RT14, no headroom.
 # WN4 (the lazy each on the Blitz host: lazy.rs, the engine's lazy slot and its exports, in every Blitz
 # executable, as a host feature is not dropped per app), blitz-release-smoke on the WN4 commit against
 # the RT14 sizes above (the Blitz host had no other change between them): counter 20267400 ->
-# 20320872 (+53472), todos 22008632 -> 22057880 (+49248), todomvc_tpl 21971768 -> 22021016 (+49248);
+# 20320872 (+53472), todos 22008632 -> 22057880 (+49248), todomvc 21971768 -> 22021016 (+49248);
 # libhost.a stripped 51812914 -> 51920234 (+107320). The limits are the measured sizes with WN4, no headroom.
 # WN7 (the window removal, blitz-release-smoke, limits set to the measured size, no headroom):
-# counter 20320872 -> 20316776 (-4096), todos 22057880 -> 22053784 (-4096), todomvc_tpl 22021016 ->
+# counter 20320872 -> 20316776 (-4096), todos 22057880 -> 22053784 (-4096), todomvc 22021016 ->
 # 22012824 (-8192); libhost.a stripped 51920234 -> 51912850 (-7384).
 # BL1 (64-bit block handles: the engine's handles, the op record and the Rust host's maps of blocks are u64;
 # blitz-release-smoke on the BL1 commit, the Blitz host had no other change): counter 20316776 -> 20320872 (+4096),
-# todos 22053784 -> 22057880 (+4096), todomvc_tpl 22012824 -> 22021016 (+8192); libhost.a stripped 51918794.
+# todos 22053784 -> 22057880 (+4096), todomvc 22012824 -> 22021016 (+8192); libhost.a stripped 51918794.
 counter 20320872
 todos 22057880
-todomvc_tpl 22021016
+todomvc 22021016

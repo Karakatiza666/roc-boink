@@ -3,7 +3,7 @@ tags = ["boink", "ui", "html", "css", "animation", "web", "desktop"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md"
 examples = '''
-A counter written by hand with the Html names (from examples/counter). A handler is a function of the model; `text_of` is a hole that reads it.
+A counter written by hand with the Html names (from examples/counter_l3). A handler is a function of the model; `text_of` is a hole that reads it.
 
 ```roc
 app [Model, main] {

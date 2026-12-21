@@ -1,4 +1,4 @@
-# Components and a plain view at their place (examples/parts_tpl,
+# Components and a plain view at their place (examples/parts,
 # docs/BOINK_WRITES.md W3). The counter at `total` shows the prop `label={title}`
 # and each item's counter `label={item.name}`: writing those fields must refresh the
 # counters, through the label scope of their place, which names what their props
@@ -16,7 +16,7 @@ import playwright.Playwright exposing [assert!]
 import Browser
 
 main! = |_args| {
-	{ browser, page } = Browser.open!("parts_tpl", "#title")?
+	{ browser, page } = Browser.open!("parts", "#title")?
 
 	# A prop that reads a field outside the component's place.
 	page.find("#title").fill!("Sum")?

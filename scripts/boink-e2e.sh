@@ -1,38 +1,39 @@
 #!/usr/bin/env bash
 # Browser tests of the template apps, on the check host, so a broken promise of
 # an inferred write mode fails a test (docs/TEMPLATES_DESIGN.md 3.1):
-#   examples/todomvc/specs/ (the TodoMVC behavior specs, on the web spec runner:
-#   scripts/spec-web.sh --serve-dir) and examples/todomvc/tests/key_calls_test.roc (its counts)
-#   against the TodoMVC template examples/todomvc_tpl,
-#   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_tpl,
-#   tests/e2e/stress_test.roc against the stress template examples/stress_tpl,
-#   tests/e2e/outer_test.roc against examples/outer_tpl (a list whose items read an outer field),
-#   tests/e2e/parts_test.roc against examples/parts_tpl (components and a plain view at their place),
-#   tests/e2e/writers_tpl_test.roc against examples/writers_tpl (the writers of `ctx.at`, X2),
-#   tests/e2e/calc_tpl_test.roc against examples/calc_tpl (the hole calls of each key, V3c),
-#   tests/e2e/search_tpl_test.roc against examples/search_tpl (`{#await}`: a new key cancels, catch, retry; AW3),
-#   tests/e2e/rows_tpl_test.roc against examples/rows_tpl (`{#await}` in each item, its task reads the item; AW6.2),
-#   tests/e2e/plain_await_tpl_test.roc against examples/plain_await_tpl (an `Html.await` in a plain view settles; AW11),
-#   tests/e2e/comps_tpl_test.roc against examples/comps_tpl (`{#await}` in a component used twice; AW6.3),
-#   tests/e2e/index_tpl_test.roc against examples/index_tpl (index holes after rows shift, a task keyed on the index; IX1),
-#   tests/e2e/ce_tpl_test.roc against examples/ce_tpl (custom element events; CE1),
-#   tests/e2e/match_tpl_test.roc against examples/match_tpl (`{#match}`: payload writes and labels; JF5),
-#   tests/e2e/slots_tpl_test.roc against examples/slots_tpl (component children; JF7),
-#   tests/e2e/slots_nested_tpl_test.roc against examples/slots_nested_tpl (content in components),
-#   tests/e2e/slots_args_tpl_test.roc against examples/slots_args_tpl (slot arguments, slots in eaches).
+#   examples/todomvc_l3/specs/ (the TodoMVC behavior specs, on the web spec runner:
+#   scripts/spec-web.sh --serve-dir) and examples/todomvc_l3/tests/key_calls_test.roc (its counts)
+#   against the TodoMVC template examples/todomvc,
+#   tests/e2e/jsbench_l3_test.roc against the jsbench template examples/jsbench,
+#   tests/e2e/stress_l3_test.roc against the stress template examples/stress,
+#   tests/e2e/outer_test.roc against examples/outer (a list whose items read an outer field),
+#   tests/e2e/parts_test.roc against examples/parts (components and a plain view at their place),
+#   tests/e2e/writers_test.roc against examples/writers (the writers of `ctx.at`, X2),
+#   tests/e2e/calc_test.roc against examples/calc (the hole calls of each key, V3c),
+#   tests/e2e/search_test.roc against examples/search (`{#await}`: a new key cancels, catch, retry; AW3),
+#   tests/e2e/rows_test.roc against examples/rows (`{#await}` in each item, its task reads the item; AW6.2),
+#   tests/e2e/plain_await_test.roc against examples/plain_await (an `Html.await` in a plain view settles; AW11),
+#   tests/e2e/comps_test.roc against examples/comps (`{#await}` in a component used twice; AW6.3),
+#   tests/e2e/index_test.roc against examples/index (index holes after rows shift, a task keyed on the index; IX1),
+#   tests/e2e/ce_test.roc against examples/ce (custom element events; CE1),
+#   tests/e2e/match_test.roc against examples/match (`{#match}`: payload writes and labels; JF5),
+#   tests/e2e/slots_test.roc against examples/slots (component children; JF7),
+#   tests/e2e/slots_nested_test.roc against examples/slots_nested (content in components),
+#   tests/e2e/slots_args_test.roc against examples/slots_args (slot arguments, slots in eaches).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl,index_tpl,ce_tpl,match_tpl,slots_tpl,slots_nested_tpl,slots_args_tpl,docs_md}.wasm and
-# served under /todomvc/, ...
+# apps are built as build/boink-<opt>/{todomvc_l3,jsbench_l3,stress_l3,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md_l3}.wasm and
+# served under /todomvc_l3/, ... (the TodoMVC, jsbench and stress templates under the names
+# of their L3 twins, so the L3 tests and specs run on them)
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part (zig build e2e-templates-1 to -4). Each part builds only its
 # own apps:
-#   1: examples/todomvc_tpl, the specs of examples/todomvc/specs/ and key_calls_test;
+#   1: examples/todomvc, the specs of examples/todomvc_l3/specs/ and key_calls_test;
 #   2 to 4: the other 17 apps and their 17 tests under tests/e2e/, in the table APPS below
 #      (one part of 16 took 436 to 498 s under load, near the cap; split by
-#      measured time: the builds of parts_tpl and plain_await_tpl take about 90 s each, CI2b).
+#      measured time: the builds of parts and plain_await take about 90 s each, CI2b).
 # No BOINK_E2E_PART (or an empty one) runs all parts, as one job.
 set -u
 part=${BOINK_E2E_PART:-}
@@ -41,25 +42,25 @@ case $part in
   *) echo "BOINK_E2E_PART must be 1 to 4 or empty, not '$part'" >&2; exit 2 ;;
 esac
 # APPS: part, the app's wasm name (its name as `zig build web-apps` gives it, so e2e-web runs
-# the tests too; jsbench and stress are examples/jsbench_tpl and examples/stress_tpl), its
+# the tests too; jsbench_l3 and stress_l3 are the templates examples/jsbench and examples/stress), its
 # directory under examples/, its test.
-APPS="2 jsbench jsbench_tpl tests/e2e/jsbench_test.roc
-2 stress stress_tpl tests/e2e/stress_test.roc
-2 outer_tpl outer_tpl tests/e2e/outer_test.roc
-2 parts_tpl parts_tpl tests/e2e/parts_test.roc
-2 writers_tpl writers_tpl tests/e2e/writers_tpl_test.roc
-3 calc_tpl calc_tpl tests/e2e/calc_tpl_test.roc
-3 search_tpl search_tpl tests/e2e/search_tpl_test.roc
-3 rows_tpl rows_tpl tests/e2e/rows_tpl_test.roc
-3 plain_await_tpl plain_await_tpl tests/e2e/plain_await_tpl_test.roc
-3 docs_md docs_md tests/e2e/docs_md_test.roc
-4 comps_tpl comps_tpl tests/e2e/comps_tpl_test.roc
-4 index_tpl index_tpl tests/e2e/index_tpl_test.roc
-4 ce_tpl ce_tpl tests/e2e/ce_tpl_test.roc
-4 match_tpl match_tpl tests/e2e/match_tpl_test.roc
-4 slots_tpl slots_tpl tests/e2e/slots_tpl_test.roc
-4 slots_nested_tpl slots_nested_tpl tests/e2e/slots_nested_tpl_test.roc
-4 slots_args_tpl slots_args_tpl tests/e2e/slots_args_tpl_test.roc"
+APPS="2 jsbench_l3 jsbench tests/e2e/jsbench_l3_test.roc
+2 stress_l3 stress tests/e2e/stress_l3_test.roc
+2 outer outer tests/e2e/outer_test.roc
+2 parts parts tests/e2e/parts_test.roc
+2 writers writers tests/e2e/writers_test.roc
+3 calc calc tests/e2e/calc_test.roc
+3 search search tests/e2e/search_test.roc
+3 rows rows tests/e2e/rows_test.roc
+3 plain_await plain_await tests/e2e/plain_await_test.roc
+3 docs_md_l3 docs_md_l3 tests/e2e/docs_md_l3_test.roc
+4 comps comps tests/e2e/comps_test.roc
+4 index index tests/e2e/index_test.roc
+4 ce ce tests/e2e/ce_test.roc
+4 match match tests/e2e/match_test.roc
+4 slots slots tests/e2e/slots_test.roc
+4 slots_nested slots_nested tests/e2e/slots_nested_test.roc
+4 slots_args slots_args tests/e2e/slots_args_test.roc"
 # The rows of APPS that this run takes (all with no part, none for part 1).
 mine=$(printf '%s\n' "$APPS" | awk -v p="$part" 'p == "" || $1 == p')
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -77,7 +78,7 @@ if [ ! -x "$pw/playwright" ]; then
 fi
 out=build/$dir
 if [ -z "$part" ] || [ "$part" = 1 ]; then
-  scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc_tpl/app.roc "$out/todomvc.wasm" || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc/app.roc "$out/todomvc_l3.wasm" || exit 1
 fi
 while read -r _ name src _; do
   [ -n "$name" ] || continue
@@ -120,29 +121,29 @@ export TODOMVC_EDIT_CALLS=4
 # the arms that ran. A key that runs no arm calls no hole (`a`, `x`); Escape writes only
 # `todos.editing` and `todos.draft`, so the row's checkbox and title holes (`todos.done`,
 # `todos.title`, AW13) and the two `left` holes (`todos.done`, DS1) are not called: 5, was 7
-# before DS1 and 9 before AW13. examples/todomvc/tests/key_calls_test.roc.
+# before DS1 and 9 before AW13. examples/todomvc_l3/tests/key_calls_test.roc.
 export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 5, commit 11, drop 7"
 pass=0 fail=0
 # The TodoMVC behavior specs on the template's build, with the goldens of the L3 app's
 # (docs/BOINK_SPECS.md 6.11): spec-web serves build/boink-<opt> on its own server, from the
 # first free port from <port>, and stops it before the server below starts.
 if [ -z "$part" ] || [ "$part" = 1 ]; then
-  if scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "$out" examples/todomvc/specs/*.scm; then
-    pass=$((pass + 1)); echo "PASS examples/todomvc/specs (spec-web --serve-dir $out)"
+  if scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "$out" examples/todomvc_l3/specs/*.scm; then
+    pass=$((pass + 1)); echo "PASS examples/todomvc_l3/specs (spec-web --serve-dir $out)"
   else
-    fail=$((fail + 1)); echo "FAIL examples/todomvc/specs (spec-web --serve-dir $out)"
+    fail=$((fail + 1)); echo "FAIL examples/todomvc_l3/specs (spec-web --serve-dir $out)"
   fi
 fi
 node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 9>&- &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 100); do
-  curl -sf -o /dev/null "$JOY_E2E_URL/todomvc/" && break
+  curl -sf -o /dev/null "$JOY_E2E_URL/todomvc_l3/" && break
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
   sleep 0.1
 done
 tests=$(printf '%s\n' "$mine" | awk '{ print $4 }')
-if [ -z "$part" ] || [ "$part" = 1 ]; then tests="examples/todomvc/tests/key_calls_test.roc $tests"; fi
+if [ -z "$part" ] || [ "$part" = 1 ]; then tests="examples/todomvc_l3/tests/key_calls_test.roc $tests"; fi
 for t in $tests; do
   t0=$SECONDS
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then

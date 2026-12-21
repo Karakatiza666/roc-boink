@@ -1,4 +1,4 @@
-# examples/android/net_tpl on the Android recording sink (AD5; the step verbs: platforms/macos/engine/linux_host.zig).
+# examples/android/net on the Android recording sink (AD5; the step verbs: platforms/macos/engine/linux_host.zig).
 # The `<boink:query>` node of the key "a" sends request 1 at the start. Its answer fills the cache.
 # "Key b" loads request 2. "Key a" within `max_age` is a cache hit: no request. "Invalidate" loads again
 # (request 3), and a 404 shows "Failed a" while the old value is gone. "slow" shows an `{#await}` request;

@@ -1,14 +1,14 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
-# note: Roc nightly-2026-12-16-0107675 (2026-12-16 record): the budgets of stress, storage, api and routes_tpl are the measurement + 1 %, rounded up to 64 B, raised by the user (the builtin Json tail drivers, roc-lang/roc#13958; the out-of-line list_reverse, roc 173e27dd5d; the unique-list builtins, 91872a2c5e; detail in the 0.0.5 sizes study). counter, jsbench, todomvc, form, shared, widgets and todomvc_tpl shrink.
+# note: Roc nightly-2026-12-16-0107675 (2026-12-16 record): the budgets of stress_l3, storage_l3, api_l3 and routes are the measurement + 1 %, rounded up to 64 B, raised by the user (the builtin Json tail drivers, roc-lang/roc#13958; the out-of-line list_reverse, roc 173e27dd5d; the unique-list builtins, 91872a2c5e; detail in the 0.0.5 sizes study). counter, jsbench, todomvc, form, shared, widgets and todomvc shrink.
 # note: web/runtime.js.raw and .br: +518 B raw, +106 B Brotli for the check build's repair line that names the {@render} place (RV12, docs/RENDER_VALUE_DESIGN.md 6.1, accepted by the user 2026-12-21, Q4); budgets are the measurement + 1 %, rounded up to 64 B. Release wasm: 0 B.
-# note: web/size settles.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
-# note: web/size/stress.wasm (examples/stress/app.roc) measures 167759 B after F1: its fx button starts a request with Http.get(..).task(..), +6.3 KB the Io task machinery of ctx.run!, +8.7 KB the Http builder, send and response reading; the retry loop is linked only by an app that calls `.retry`. Its budget was raised by the user (2026-12-12) from 153241 B to the measurement and about 1 KB.
-# note: web/size/api.wasm (examples/api/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
-# note: web/size/form.wasm (examples/form_tpl) measures about 266 KB (265999 B): a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
-# note: web/size/routes_tpl.wasm (examples/routes_tpl, RT7) measures 280463 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
-# note: RT14 (the delayed await in every web host, the user's one-host layout of 2026-12-17): every app carries the engine's delay timer and the dormant pending block, about 4 to 5 KB of wasm (counter +5020 B, perf/feature-costs.tsv). The budgets of counter, jsbench, stress, storage, outer_tpl, jsbench_tpl, routes_tpl and web/speed/jsbench_tpl are the measurement + 1 %, rounded up to 64 B.
-# note: web/size/render_value_tpl.wasm (examples/render_value_tpl, RV3, docs/RENDER_VALUE_DESIGN.md 15) measures 104860 B (FX3: the depth cap and the script drop of View.stateless, +2261 B; it was 102599 B): a recursive tree view with `{@render e}`. The same app with a text hole in place of the value measures 83520 B (+19079 B: the tree view, its run-time lowering, View.stateless and View.value); with the same view as `{@render View.stateless(...)}` at the root (R3) 100294 B (+2305 B: the value form over R3). Recorded by hand (perf-record.sh needs systemd-run), no budget.
+# note: web/size settles_l3.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
+# note: web/size/stress_l3.wasm (examples/stress_l3/app.roc) measures 167759 B after F1: its fx button starts a request with Http.get(..).task(..), +6.3 KB the Io task machinery of ctx.run!, +8.7 KB the Http builder, send and response reading; the retry loop is linked only by an app that calls `.retry`. Its budget was raised by the user (2026-12-12) from 153241 B to the measurement and about 1 KB.
+# note: web/size/api_l3.wasm (examples/api_l3/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
+# note: web/size/form.wasm (examples/form) measures about 266 KB (265999 B): a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
+# note: web/size/routes.wasm (examples/routes, RT7) measures 280463 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
+# note: RT14 (the delayed await in every web host, the user's one-host layout of 2026-12-17): every app carries the engine's delay timer and the dormant pending block, about 4 to 5 KB of wasm (counter +5020 B, perf/feature-costs.tsv). The budgets of counter, jsbench, stress, storage, outer, jsbench, routes and web/speed/jsbench are the measurement + 1 %, rounded up to 64 B.
+# note: web/size/render_value.wasm (examples/render_value, RV3, docs/RENDER_VALUE_DESIGN.md 15) measures 104860 B (FX3: the depth cap and the script drop of View.stateless, +2261 B; it was 102599 B): a recursive tree view with `{@render e}`. The same app with a text hole in place of the value measures 83520 B (+19079 B: the tree view, its run-time lowering, View.stateless and View.value); with the same view as `{@render View.stateless(...)}` at the root (R3) 100294 B (+2305 B: the value form over R3). Recorded by hand (perf-record.sh needs systemd-run), no budget.
 # commit: ae4d62e3
 # date: 2026-12-18T08:40:04Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 1.79 2.18 2.41
@@ -17,24 +17,24 @@
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.7.0, boink 0.0.4
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	91950	92672
-web/size/jsbench.wasm	116158	117120
-web/size/todomvc.wasm	135834	136960
-web/size/stress.wasm	180206	181824
-web/size/api.wasm	517713	522688
+web/size/counter_l3.wasm	91950	92672
+web/size/jsbench_l3.wasm	116158	117120
+web/size/todomvc_l3.wasm	135834	136960
+web/size/stress_l3.wasm	180206	181824
+web/size/api_l3.wasm	517713	522688
 web/size/form.wasm	266189	268672
-web/size/storage.wasm	164002	165440
-web/size/shared.wasm	115761	116736
-web/size/outer_tpl.wasm	90923	91648
-web/size/widgets.wasm	257117	259584
-web/size/jsbench_tpl.wasm	108289	109120
-web/size/todomvc_tpl.wasm	115056	115968
-web/size/contacts_tpl.wasm	108725	109632
-web/size/routes_tpl.wasm	313160	315712
-web/speed/jsbench_tpl.wasm	125489	126464
-web/size/parts_tpl.wasm	120219	-
-web/size/slots_nested_tpl.wasm	120965	-
-web/size/render_value_tpl.wasm	104860	-
+web/size/storage_l3.wasm	164002	165440
+web/size/shared_l3.wasm	115761	116736
+web/size/outer.wasm	90923	91648
+web/size/widgets_l3.wasm	257117	259584
+web/size/jsbench.wasm	108289	109120
+web/size/todomvc.wasm	115056	115968
+web/size/contacts.wasm	108725	109632
+web/size/routes.wasm	313160	315712
+web/speed/jsbench.wasm	125489	126464
+web/size/parts.wasm	120219	-
+web/size/slots_nested.wasm	120965	-
+web/size/render_value.wasm	104860	-
 web/runtime.js.raw	96291	97280
 web/runtime.js.br	24858	25152
 web/router.js.raw	8270	8384

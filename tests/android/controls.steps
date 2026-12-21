@@ -1,4 +1,4 @@
-# examples/android/controls_tpl on the Android recording sink (zig build android-linux-test).
+# examples/android/controls on the Android recording sink (zig build android-linux-test).
 # The V1 controls: `enabled` holes follow the count (ATTR "true"/"false"), the checkbox turns
 # the text field on, a typed picker sends a title and keeps a U8, a picker with a handler.
 start

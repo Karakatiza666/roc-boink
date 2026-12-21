@@ -34,7 +34,7 @@
 #   roc-repros         scripts/roc-repro-check.sh: the pinned compiler prints the right text for tests/dvui/compiler-repros/20-*
 #                      (a text freed too early, --opt=speed and --opt=size --specialize=yes) and shows 7 rows in
 #                      lazy-fault.scm (--opt=speed, native spec host): faults of Roc nightlies 12-17 to 12-19
-#   plugin-e2e         zig build plugin-e2e (PL1): examples/plugin_tpl through boink build with
+#   plugin-e2e         zig build plugin-e2e (PL1): examples/plugin through boink build with
 #                      its Roc plugin, and the plugin errors in copies of it (tests/plugin/run.sh)
 #   apps-1             zig build web-apps-1 to -3: every app to wasm, in three parts (CI6: all
 #   apps-2             apps in one job took 544 s of the 600 s cap; app i of the sorted list is in
@@ -84,7 +84,7 @@
 #                      libboink_engine.a and its undefined symbols)
 #   macos-linux        zig build macos-linux-test (the macOS template apps and tests/macos/misplaced on the
 #                      Linux test host, each transcript against its tests/macos/NAME.out),
-#                      scripts/dev-macos.sh linux (boink dev on counter_tpl, D3: a markup swap, a handler
+#                      scripts/dev-macos.sh linux (boink dev on counter, D3: a markup swap, a handler
 #                      edit with the model kept, on the Linux test host), scripts/macos-swift-names.py
 #                      (each boink_engine_* call of host/*.swift is declared and imported; swiftc is Mac-only) and
 #                      scripts/macos-misplaced-mutant.sh (the adapter without the misplaced hook must
@@ -139,7 +139,7 @@
 #                      spec-web-build run first, and it fails at once when one is missing or
 #                      stale, SPW2; no Playwright: skip)
 #   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
-#                      then examples/ssr and examples/spa built (`boink build` sites in dist/) and served per flavor by their
+#                      then examples/ssr_l3 and examples/spa_l3 built (`boink build` sites in dist/) and served per flavor by their
 #                      basic-webserver servers (the page from dist/index.html, `_boink/` immutable) and
 #                      its specs on the web runner; a skip when .roc-version is not
 #                      the nightly of the basic-webserver release (exit 77, a skip: ci.sh checks it
@@ -170,7 +170,7 @@
 #                      the test of check_platform (tests/release/platform_check_test.sh: the
 #                      plugin platform and API bundles of scripts/release-plugin.sh from a
 #                      local server, fetched by the kind of manifest.json, then roc build and
-#                      boink check of a plugin_tpl copy on their URLs, and fetch_all skips a
+#                      boink check of a plugin copy on their URLs, and fetch_all skips a
 #                      tool row), and the test of `boink build --url-scheme` (RT13,
 #                      tests/release/url_scheme_test.sh: the .desktop, the PowerShell script and the
 #                      plist entry against the goldens of tests/release/url_scheme/, with a fake roc)
@@ -206,7 +206,7 @@
 #   jfb                scripts/jfb.sh ci: the tables of docs/DEVELOPING.md and perf/jfb/README.md are
 #                      the tables of the newest run file of perf/runs; then the
 #                      js-framework-benchmark entry perf/jfb/boink-keyed
-#                      (examples/jsbench_tpl, release, --opt=speed) built and put into the
+#                      (examples/jsbench, release, --opt=speed) built and put into the
 #                      harness, which is fetched at its pinned commit into .tmp/jfb (network on
 #                      the first run), then the harness's own checks in the headless shell:
 #                      isKeyed, and its smoke run of the CPU and size benchmarks; no headless
@@ -221,7 +221,7 @@
 #   android-runtime-test zig build android-runtime-test  (guard, fiber and scheduler tests natively, then cross-built; no NDK: the cross-build is skipped, ANDROID_RUNTIME_REQUIRED=1 fails it)
 #   mobile-parity      zig build mobile-parity  (boink_mobile.h, wire v1 vectors and lock; the op corpus of tests/mobile/parity from android and ios selection, byte for byte; replay; negative mutants)
 #   android-batch-replay zig build android-batch-replay  (the Kotlin host: each tests/mobile/parity corpus through the applier, lifecycle, arena, disposal, JNI bridge in a JVM; Compose compile, no SDK: skipped; jni.zig for both ABIs, no NDK: skipped)
-#   android-apk        zig build android-apk  (counter_tpl linked by NDK clang for arm64-v8a and x86_64, the ELF gate, Gradle assembleDebug, the offline APK checks, the sizes of tests/android/apk-sizes.txt, the real engine through JNI in a JVM; no NDK or SDK: skipped, ANDROID_APK_REQUIRED=1 fails it)
+#   android-apk        zig build android-apk  (counter linked by NDK clang for arm64-v8a and x86_64, the ELF gate, Gradle assembleDebug, the offline APK checks, the sizes of tests/android/apk-sizes.txt, the real engine through JNI in a JVM; no NDK or SDK: skipped, ANDROID_APK_REQUIRED=1 fails it)
 #   dvui-check         zig build dvui-check  (roc check/test/build of the DVUI Roc side)
 #   dvui-smoke         zig build dvui-smoke
 #   dvui-test-fiber    zig build dvui-test-fiber

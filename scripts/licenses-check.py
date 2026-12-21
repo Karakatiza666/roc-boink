@@ -34,10 +34,10 @@ for f in files:
 
 # The examples, tests and scripts. A `.verdict` golden and a generated `.gitignore` take no comment.
 no_notice = {
-    "examples/todomvc/www/style.css",  # Joy's file, unchanged
+    "examples/todomvc_l3/www/style.css",  # Joy's file, unchanged
     # The golden tests/boink/todomvc/TodoMvc.roc has this source's hash; the two are byte-identical.
-    "examples/todomvc_tpl/TodoMvc.boink",
-    "examples/blitz/todomvc_tpl/TodoMvc.boink",
+    "examples/todomvc/TodoMvc.boink",
+    "examples/blitz/todomvc/TodoMvc.boink",
 }
 for f in subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.splitlines():
     listed = f in rows or any(p.endswith("/") and f.startswith(p) for p in rows)

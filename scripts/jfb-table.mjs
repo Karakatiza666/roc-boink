@@ -153,7 +153,7 @@ const record = () => {
     `# machine: ${cpuModel} (${os.arch()}), ${os.cpus().length} threads, ${ram}, ${osName}, kernel ${os.release()}, governor ${governor}; ${slotsText}`,
     `# browser: ${browsers[0]}, headless, feature SpareRendererForSitePerProcess disabled`,
     `# driver: js-framework-benchmark@${pin.slice(0, 7)}, puppeteer runner, 15 runs for each CPU benchmark (25 for 04_select1k), 1 for memory and sizes; warmup as the harness sets it`,
-    `# flavor: boink: examples/jsbench_tpl, release, --opt=speed; runtime.js: the release one, comments stripped; ${entryFile('app.wasm')}, ${entryFile('runtime.js')}`,
+    `# flavor: boink: examples/jsbench, release, --opt=speed; runtime.js: the release one, comments stripped; ${entryFile('app.wasm')}, ${entryFile('runtime.js')}`,
     `# tools: roc ${read(path.join(root, '.roc-version'))}, zig ${sh('tools/zig/zig', ['version'])}, node ${process.version}, boink ${boink}`,
     `# frameworks: ${frameworks.map((fw) => title[fw]).join(', ')}`,
   ];
@@ -270,7 +270,7 @@ const conditions = [
   ['Machine', `${machine[1]}, Linux ${machine[3]}, ${machine[4]}`],
   ['Browser', browser[0]],
   ['Harness', `krausest/js-framework-benchmark at ${part('driver', /^js-framework-benchmark@(\w+), /)[1]}, its Puppeteer runner, 15 runs for each time (25 for the row selection), the median`],
-  ['Boink entry', `examples/jsbench_tpl, release build, --opt=speed, roc ${part('tools', /^roc (\S+), /)[1]}`],
+  ['Boink entry', `examples/jsbench, release build, --opt=speed, roc ${part('tools', /^roc (\S+), /)[1]}`],
   ['Boink files', part('flavor', /; (app\.wasm .*)$/)[1]],
   ['Load', `one session; ${machine[5]}`],
 ];

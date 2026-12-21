@@ -1,8 +1,8 @@
 // js-framework-benchmark operations on the block host, in headless Chromium:
-// examples/jsbench/app.roc (with ?nocheck, so no render law check runs). Each op is
+// examples/jsbench_l3/app.roc (with ?nocheck, so no render law check runs). Each op is
 // timed in the page: "script" is the click (host and DOM writes), "total" adds forced style and
 // layout. The table gives the median of the runs.
-// Correctness: tests/e2e/jsbench_test.roc. Here each run only checks the row count.
+// Correctness: tests/e2e/jsbench_l3_test.roc. Here each run only checks the row count.
 // Usage (scripts/bench.sh starts the server): node scripts/bench.mjs <url>
 import { chromium } from '../tools/playwright/node_modules/playwright/index.mjs';
 import { browserEnv } from './browser-env.mjs';

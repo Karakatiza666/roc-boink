@@ -2,12 +2,12 @@
 ; (docs/BOINK_SPECS.md 6.9, SP4c).
 (test "Blitz m5/ui-menu"
   (setup
-    (app "examples/widgets/blitz.roc")
+    (app "examples/widgets_l3/blitz.roc")
     (hosts blitz))
   (steps
     (size 640 720)
     ; Milestone M5, packages/ui: `Ui.menu`, the WAI-ARIA menu button with a dropdown menu
-    ; (examples/widgets/blitz.roc). Opening moves the focus to the `role=menu` list; choosing
+    ; (examples/widgets_l3/blitz.roc). Opening moves the focus to the `role=menu` list; choosing
     ; or Escape gives it back to the button.
     ; The keys and the focus, not the motion: under reduced motion Ui.css has no transition,
     ; so a closed popup goes at once (the motion: tests/parity/ui, step A10).

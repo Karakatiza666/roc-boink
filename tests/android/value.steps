@@ -1,4 +1,4 @@
-# examples/android/value_tpl on the Linux test host (zig build android-linux-test; the step verbs:
+# examples/android/value on the Linux test host (zig build android-linux-test; the step verbs:
 # platforms/macos/engine/linux_host.zig). `{@render e}` with a Mobile view built from data (T4):
 # the first tree and the dropped handler's report line (the host starts with the check on; BOINK_NOCHECK=1 would print none), a write of a
 # name the value reads (a new tree), a write of another name (the value does not run again),
