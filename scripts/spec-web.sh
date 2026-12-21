@@ -691,10 +691,12 @@ EOF
 	# spec's app on it), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
 	# `error` line that has TEXT (a spec the runner refuses before its steps).
 	served_mutant() {
-		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc own="" own_name="" from="" gen_app
+		local sapp what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc own="" own_name="" from="" gen_app
 		[ $prep != collect ] || { need_app "$spec"; return; }
 		pick || return 0
 		name=$(basename "$spec" .scm)
+		# The spec's app: its `(app` line, or the app.roc of the example of a page spec (`(page "/NAME/`).
+		sapp=$(app_of "$spec"); [ -n "$sapp" ] || sapp=examples/$(example_of "$spec")/app.roc
 		m=$work/served-$name
 		rm -rf "$m"
 		mkdir -p "$m/platforms/web/www" "$m/build/$opt" "$m/src"
@@ -719,11 +721,11 @@ EOF
 				# as its runner imports the app's Build.roc, which must be under its tree.
 				cp -r platforms/plugin "$m/src/platforms/plugin"
 				case $file in hostlib/*) cp -r hostlib "$m/src/hostlib" ;; *) ln -s "$root/hostlib" "$m/src/hostlib" ;; esac
-				mkdir -p "$m/src/$(dirname "$(app_of "$spec")")"
-				cp "$(app_of "$spec")" "$m/src/$(app_of "$spec")"
+				mkdir -p "$m/src/$(dirname "$sapp")"
+				cp "$sapp" "$m/src/$sapp"
 				# A template app (.boink files beside it): the files of its directory, as links; a Build.roc
 				# as a copy (its plugin runner imports it from under the copy's tree, RT7).
-				for f in "$(dirname "$(app_of "$spec")")"/*; do [ -e "$m/src/$f" ] || case $f in */Build.roc) cp "$f" "$m/src/$f" ;; *) ln -s "$root/$f" "$m/src/$f" ;; esac; done
+				for f in "$(dirname "$sapp")"/*; do [ -e "$m/src/$f" ] || case $f in */Build.roc) cp "$f" "$m/src/$f" ;; *) ln -s "$root/$f" "$m/src/$f" ;; esac; done
 				dst=$m/src/$file
 				;;
 			examples/*/.boink/*/*)
@@ -772,16 +774,16 @@ EOF
 				platforms/web/host/* | hostlib/engine/*)
 					web_host "$m/src/platforms/web" "$m/host" >"$work/out/served-$name.host" 2>&1 ||
 						{ cat "$work/out/served-$name.host" >&2; echo "spec-web: the mutant host ($what) did not build" >&2; exit 1; }
-					file=$(app_of "$spec")
+					file=$sapp
 					src=$m/src/$file
 					;;
 				packages/*)
-					file=$(app_of "$spec")
+					file=$sapp
 					src=$m/src/$file
 					;;
 				examples/*/.boink/*/*)
 					src=$m/src/${file%/*}/app.roc
-					file=$(app_of "$spec")
+					file=$sapp
 					;;
 			esac
 			app=$(basename "${file%/app.roc}" .roc)
@@ -1023,7 +1025,7 @@ EOF
 	served_mutant 'the engine makes no raw text group' tests/spec/specs/raw_text_web.scm 'error:the app did not mount' hostlib/engine/compile.zig 'if (b.raw != .none and try c.rawGroup(b, &cw, p, n)) {}' 'if (b.raw != .none and n > 255 and try c.rawGroup(b, &cw, p, n)) {}'
 	served_mutant 'the engine writes a raw text group without its static text' tests/spec/specs/raw_text_web.scm expect-absent hostlib/engine/engine.zig '} else H.strOf(&o.a);' '} else "";'
 	served_mutant 'the engine writes a raw text group for a change of its first op only' tests/spec/specs/raw_text_web.scm expect-absent hostlib/engine/engine.zig 'RAW_DIRTY = RAW_DIRTY or changed;' 'RAW_DIRTY = RAW_DIRTY or (changed and h.raw_at == 0);'
-	served_mutant 'the static render leaves out one text of a raw text element with a hole' tests/spec/specs/raw_text_web.scm expect-law packages/core/View.roc 'View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)), holed)' 'View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)), holed and cs.is_empty())'
+	served_mutant 'the static render leaves out one text of a raw text element with a hole' tests/spec/specs/raw_text_web.scm expect-law packages/core/View.roc 'View.raw_join(tag, cs.map(|c| render_raw(c, model, env, { ..mode, depth: mode.depth + 1 }, kids)), holed)' 'View.raw_join(tag, cs.map(|c| render_raw(c, model, env, { ..mode, depth: mode.depth + 1 }, kids)), holed and cs.is_empty())'
 	# A form field's name that takes the place of a property of the form: the handlers, the marks
 	# and the parent by name (the walk of the mutant ends after 99 steps), and a read or a write by
 	# name in each part: the template, the insert, the write, the law, the animations, the effects.
@@ -1162,7 +1164,7 @@ EOF
 	served_mutant 'D14: the host lists no place' $vp host platforms/web/host/host.zig '    E.anchorPlaces(&PLACES);' ''
 	served_mutant 'D14: hy.at is not popped' $vp host $rt '      if (place) hy.at.pop();' ''
 	served_mutant 'D14: the place is pushed on hy.stack' $vp expect-value $rt $'      if (place) hy.at.push(place);\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) hy.at.pop();' $'      if (place) { hy.at.push(place); hy.stack.push({ repaired: false }); }\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) { hy.at.pop(); hy.stack.pop(); }'
-	served_mutant 'PV7: a view built from data is mounted new at hydration' examples/hydrate_value/specs/hydr_value_clean.scm host $rt '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);' '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, !!place || make);'
+	served_mutant 'PV7: a view built from data is mounted new at hydration' examples/hydrate_value/specs/hydr_value_clean.scm expect-hydrated $rt '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);' '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, !!place || make);'
 	# D8, PV5: `View.stateless` keeps a handler as a valid attribute name (no "refused" line).
 	served_mutant 'D8: a handler of a view built from data is a valid name' examples/hydrate_value/specs/hydr_value_stateless.scm host packages/core/View.roc 'On(e, _, _) => Static("on${e} left out: {@render} has no state", "")' 'On(e, _, _) => Static("on${e}", "")'
 	# The boot hold put in runtime.js (the release flavor): scripts/hold-check.sh fails on it.
