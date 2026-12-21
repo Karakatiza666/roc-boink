@@ -1,0 +1,5 @@
+RecTree.boink:26:23  handler  click, no list  writes clicks
+RecTree.boink:26:52  hole  text  reads clicks
+RecTree.boink:27:23  handler  click, no list  writes title
+RecTree.boink:28:23  handler  click, no list  writes tree
+RecTree.boink:29:16  view  {@render} recursive snippet node, key (tree, title)  reads title tree

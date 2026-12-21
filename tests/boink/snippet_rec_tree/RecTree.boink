@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+
+Model : { tree : Tree, title : Str, clicks : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { tree: Tree.sample, title: "dir", clicks: 0 }
+</script>
+
+<!-- A recursive snippet (docs/RENDER_VALUE_DESIGN.md 12): a Roc function with no state. The
+     render from outside it is a view value: its key is its arguments and `title`, which it reads. -->
+{#snippet node(t : Tree, depth : U64)}
+	{#match t}
+		{:case Leaf(name)}<li class="leaf" data-depth={depth}>{name}</li>
+		{:case Dir(name, kids)}
+			<li class:top={depth == 0}>{name} ({title})
+				{#if !kids.is_empty()}<ul>{#each kids as k}{@render node(k, depth + 1)}{/each}</ul>{/if}
+			</li>
+	{/match}
+{/snippet}
+
+<main>
+	<button onclick={|_| clicks = clicks + 1}>clicks {clicks}</button>
+	<button onclick={|_| title = "folder"}>title</button>
+	<button onclick={|_| tree = Tree.grow(tree)}>grow</button>
+	<ul id="tree">{@render node(tree, 0)}</ul>
+</main>

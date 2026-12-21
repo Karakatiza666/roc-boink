@@ -1,0 +1,25 @@
+# source RecTree.boink
+# boink map v2: RecTree.roc (generated line col, source line col, length)
+10 1 5 1 50
+17 2 9 1 32
+18 2 10 1 69
+49 14 26 52 6
+58 8 16 10 1
+59 3 17 10 10
+61 73 17 50 5
+62 32 17 58 4
+64 3 18 10 15
+66 49 19 19 10
+69 33 19 32 4
+73 17 19 40 5
+77 9 20 10 16
+83 9 20 38 4
+84 58 20 62 1
+84 61 20 65 9
+100 52 26 32 10
+106 36 27 31 8
+112 48 28 30 15
+131 49 29 30 4
+131 55 29 36 1
+n 124 8 128 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 129 4 129 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`

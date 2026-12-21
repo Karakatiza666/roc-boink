@@ -1057,6 +1057,9 @@ const BindKind = union(enum) {
     module_item: []const u8,
     /// The start of a snippet body: names below it are not visible (lexical scope).
     barrier,
+    /// P3b: a Roc local of the function of a recursive snippet (a parameter, an item, an index, a
+    /// `{@const}`, a payload name, a `{#key as}` name): read by its name, no prelude line, no read.
+    local,
 };
 
 const Binding = struct { name: []const u8, kind: BindKind };
@@ -1271,6 +1274,20 @@ const ValueInfo = struct {
     build: Buf,
     part: ?u32,
 };
+
+/// P3b: a snippet in the graph of snippet renders. `cyc`: it renders itself (directly or through
+/// others); `func`: a snippet of a cycle reaches it (`by`), so it becomes a Roc function
+/// `boink_rec_<name>` (D13). `text`: the function, once written; `reads`: the model names it reads.
+const RecSnip = struct {
+    cyc: bool = false,
+    func: bool = false,
+    by: u32 = 0,
+    text: ?Buf = null,
+    reads: []const Gen.Bound = &.{},
+};
+
+/// P3b: the code of a hole in the function of a recursive snippet: its prelude and its value.
+const RecCap = struct { lines: []const Buf, result: Buf };
 
 /// A `{:then v}` or `{:catch e}` part of an await (AW3).
 const PartInfo = struct {
@@ -1879,6 +1896,16 @@ pub const Gen = struct {
     cur_part: ?u32 = null,
     /// The view values (`{@render e}`, R4), in the order `lower` finds them.
     values: std.ArrayList(ValueInfo) = .empty,
+    /// P3b (docs/RENDER_VALUE_DESIGN.md 12): for each snippet of `snippets`, its place in the
+    /// graph of snippet renders, and its function once written. `reach[i * n + j]`: `i` renders `j`,
+    /// directly or through others.
+    rec: []RecSnip = &.{},
+    reach: []const bool = &.{},
+    /// P3b: while the function of a recursive snippet is written, `textHole` gives its code here
+    /// (no table arm), and the model names that the function reads go to `rec_reads`.
+    rec_on: bool = false,
+    rec_caps: std.ArrayList(RecCap) = .empty,
+    rec_reads: std.ArrayList(Gen.Bound) = .empty,
     /// The parts the analysis has entered, numbered as `lowerAwait` numbers them.
     an_parts: u32 = 0,
     /// FM3: the form containers (`<form>`) around the node being lowered, innermost last.
@@ -4177,7 +4204,7 @@ pub const Gen = struct {
                 },
                 .const_ => |c| if (g.payPlaced(c)) try g.watchRead(.{ .root = .{ .payload = c.pay.? }, .path = q }, pos),
                 // An index: the index mark (IX1). A constant's reads are in the list.
-                .index, .event, .ctx, .part, .module_item, .barrier => {},
+                .index, .event, .ctx, .part, .module_item, .barrier, .local => {},
                 .arg => |k| try g.argWatch(k, pos),
             };
         }
@@ -4877,6 +4904,741 @@ pub const Gen = struct {
         _ = g.snip_stack.pop();
     }
 
+    // ---- P3b: stateless recursive snippets (docs/RENDER_VALUE_DESIGN.md 12) ----
+
+    /// The snippet of the template that the render `name(args)` calls, or null.
+    fn renderSnip(g: *Gen, r: parse.Render) ?u32 {
+        const t = r.e.toks;
+        if (t.len < 3 or t[0].kind != .lower or t[1].kind != .lparen or lex.matching(t, 1) != t.len - 1) return null;
+        const name = g.src[t[0].start..t[0].end];
+        for (g.snippets, 0..) |s, i| if (std.mem.eql(u8, s.name.text(g.src), name)) return @intCast(i);
+        return null;
+    }
+
+    /// The edges of the graph of snippet renders from snippet `from`: each render in `nodes`, also
+    /// in a nested block and in the content of a component use (not in a nested `{#snippet}`).
+    fn recEdges(g: *Gen, nodes: []const parse.Node, from: usize, reach: []bool) void {
+        const n = g.snippets.len;
+        for (nodes) |*nd| switch (nd.*) {
+            .element => |el| {
+                if (isComponentTag(el.tag.text(g.src))) for (el.kids) |*k| if (k.* == .snippet) g.recEdges(k.snippet.body, from, reach);
+                g.recEdges(el.kids, from, reach);
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| g.recEdges(arm.body, from, reach);
+                if (x.else_) |e| g.recEdges(e, from, reach);
+            },
+            .each => |x| {
+                g.recEdges(x.body, from, reach);
+                if (x.else_) |e| g.recEdges(e, from, reach);
+            },
+            .key => |x| g.recEdges(x.body, from, reach),
+            .await_ => |x| {
+                g.recEdges(x.pending, from, reach);
+                if (x.then_) |p| g.recEdges(p.body, from, reach);
+                if (x.catch_) |p| g.recEdges(p.body, from, reach);
+            },
+            .match_ => |x| for (x.cases) |c| g.recEdges(c.body, from, reach),
+            .render => |r| {
+                if (g.renderSnip(r)) |to| reach[from * n + to] = true;
+                if (r.fallback) |f| g.recEdges(f, from, reach);
+            },
+            .text, .expr, .const_, .snippet => {},
+        };
+    }
+
+    /// RS1, TS4: the cycles of the graph of snippet renders, the snippets they reach, and the checks
+    /// of each: every parameter of a snippet in a cycle typed, and no part with state.
+    fn recPlan(g: *Gen) E!void {
+        const n = g.snippets.len;
+        g.rec = try g.a.alloc(RecSnip, n);
+        for (g.rec) |*r| r.* = .{};
+        if (n == 0) return;
+        const reach = try g.a.alloc(bool, n * n);
+        @memset(reach, false);
+        for (g.snippets, 0..) |s, i| g.recEdges(s.body, i, reach);
+        for (0..n) |k| for (0..n) |i| if (reach[i * n + k]) for (0..n) |j| if (reach[k * n + j]) {
+            reach[i * n + j] = true;
+        };
+        g.reach = reach;
+        for (0..n) |i| if (reach[i * n + i]) {
+            g.rec[i] = .{ .cyc = true, .func = true, .by = @intCast(i) };
+        };
+        for (0..n) |i| if (g.rec[i].cyc) for (0..n) |j| if (reach[i * n + j] and !g.rec[j].func) {
+            g.rec[j].func = true;
+            g.rec[j].by = @intCast(i);
+        };
+        for (g.snippets, 0..) |s, i| if (g.rec[i].func) {
+            try g.snippetParams(s);
+            const name = s.name.text(g.src);
+            if (g.rec[i].cyc) for (s.params, 0..) |p, k| {
+                if (k < s.types.len and s.types[k] != null) continue;
+                var head: std.ArrayList(u8) = .empty;
+                for (s.params, 0..) |q, m| {
+                    const ty = if (m < s.types.len and s.types[m] != null) s.types[m].?.text(g.src) else "Type";
+                    try head.print(g.a, "{s}{s} : {s}", .{ if (m > 0) ", " else "", q.text(g.src), ty });
+                }
+                return g.fail(p.start, "SNIPPET TYPE", "{s}, so it becomes a Roc function, and each parameter needs a type: `{{#snippet {s}({s})}}`, with a Roc type in place of `Type`.", .{ try g.recWho(@intCast(i)), name, head.items });
+            };
+            if (try g.recStop(s.body)) |st|
+                return g.fail(st.pos, "RENDER", "{s}, so it becomes a Roc function with no state: {s} at line {d} stops it. Stateful recursion is planned for Boink 0.0.8.", .{ try g.recWho(@intCast(i)), st.what, g.diag.loc(st.pos).lc.line });
+        };
+    }
+
+    /// RS3: how snippet `i` comes to be a function: "`a` renders itself", "`a` renders itself
+    /// through `b`", or "`c` is rendered by the recursive snippet `a`".
+    fn recWho(g: *Gen, i: u32) ![]const u8 {
+        const n = g.snippets.len;
+        const name = g.snippets[i].name.text(g.src);
+        if (!g.rec[i].cyc) return g.print("`{s}` is rendered by the recursive snippet `{s}`", .{ name, g.snippets[g.rec[i].by].name.text(g.src) });
+        for (0..n) |j| if (j != i and g.reach[i * n + j] and g.reach[j * n + i])
+            return g.print("`{s}` renders itself through `{s}`", .{ name, g.snippets[j].name.text(g.src) });
+        return g.print("`{s}` renders itself", .{name});
+    }
+
+    const RecStop = struct { pos: u32, what: []const u8 };
+
+    /// RS1: the first part of `nodes` that needs state: a handler, a `bind:` (a write), `select=`,
+    /// a lazy `{#each}`, a subscription (`<boink:*>`), an `{#await}`, a component use, a slot, a view
+    /// with state (`at`).
+    fn recStop(g: *Gen, nodes: []const parse.Node) E!?RecStop {
+        for (nodes) |*nd| switch (nd.*) {
+            .element => |*el| {
+                const tag = el.tag.text(g.src);
+                if (isComponentTag(tag)) return .{ .pos = el.open, .what = try g.print("the component use `<{s}>`", .{tag}) };
+                if (std.mem.startsWith(u8, tag, "boink:")) return .{ .pos = el.open, .what = try g.print("the subscription `<{s}>`", .{tag}) };
+                for (el.attrs) |at| switch (g.attrKind(at)) {
+                    .on => return .{ .pos = at.name.start, .what = try g.print("the handler `{s}`", .{at.name.text(g.src)}) },
+                    .bind => return .{ .pos = at.name.start, .what = try g.print("the `{s}` (a write)", .{at.name.text(g.src)}) },
+                    else => {},
+                };
+                if (try g.recStop(el.kids)) |s| return s;
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| if (try g.recStop(arm.body)) |s| return s;
+                if (x.else_) |e| if (try g.recStop(e)) |s| return s;
+            },
+            .each => |*x| {
+                if (x.select) |s| return .{ .pos = s.span.start, .what = "the `select=` of an `{#each}`" };
+                if (x.onrange) |o| return .{ .pos = o.name.start, .what = "the handler `onrange`" };
+                if (x.lazy) |l| return .{ .pos = l.at, .what = "the lazy `{#each}`" };
+                if (try g.recStop(x.body)) |s| return s;
+                if (x.else_) |e| if (try g.recStop(e)) |s| return s;
+            },
+            .key => |x| if (try g.recStop(x.body)) |s| return s,
+            .match_ => |x| for (x.cases) |c| if (try g.recStop(c.body)) |s| return s,
+            .await_ => |x| return .{ .pos = x.open, .what = "the `{#await}`" },
+            .render => |r| if (g.renderSnip(r) == null) {
+                const t = r.e.toks;
+                if (r.fallback != null) return .{ .pos = r.open, .what = "the slot `{#render}`" };
+                if (g.component and t.len >= 3 and t[0].kind == .lower and t[1].kind == .lparen and !g.callsValue(g.src[t[0].start..t[0].end]))
+                    return .{ .pos = r.open, .what = try g.print("the slot `{s}`", .{g.src[t[0].start..t[0].end]}) };
+                for (t, 0..) |tok, k| if (k > 0 and isWord(g.src, tok, "at") and depthAt(t, k) == 0)
+                    return .{ .pos = tok.start, .what = "the view with state (`{@render Mod.view at path}`)" };
+            },
+            .text, .expr, .const_, .snippet => {},
+        };
+        return null;
+    }
+
+    /// A parameter, item, index, constant or payload name of a recursive snippet's function.
+    fn recLocal(g: *Gen, name: []const u8) E!void {
+        if (std.mem.eql(u8, name, "_")) return;
+        try g.scope.append(g.a, .{ .name = name, .kind = .local });
+    }
+
+    /// The scope of the body of snippet `s` as a function: only its parameters (and the model).
+    fn recEnter(g: *Gen, s: *const parse.Snippet) E!void {
+        try g.scope.append(g.a, .{ .name = "", .kind = .barrier });
+        for (s.params) |p| try g.recLocal(p.text(g.src));
+    }
+
+    fn recEachLocals(g: *Gen, x: *const parse.Each) E!void {
+        if (x.pat) |pe| {
+            for (try lex.patternBinders(g.a, g.src, pe.toks)) |b| try g.recLocal(b.name);
+        } else try g.recLocal(x.item.text(g.src));
+        if (x.index) |ix| try g.recLocal(ix.text(g.src));
+    }
+
+    /// The codes of the attribute `at` that a hole reads (`holeExpr` for a hole directive).
+    fn recAttrCodes(g: *Gen, at: *const parse.Attr, out: *std.ArrayList(parse.Expr)) E!void {
+        switch (g.attrKind(at.*)) {
+            .hole => try out.append(g.a, try g.holeExpr(g.opts.schema.directive(at.prefix).?, at)),
+            .plain => switch (at.value) {
+                .expr => |e| try out.append(g.a, e),
+                .mixed => |ps| for (ps) |p| if (p == .expr) try out.append(g.a, p.expr),
+                else => {},
+            },
+            else => {},
+        }
+    }
+
+    /// PV3 for a render of recursive snippet `i` from outside its cycle: the reads of each function
+    /// it reaches are noted as the reads of holes there (the eaches around the render watch them).
+    fn recNoteAll(g: *Gen, i: u32) E!void {
+        const n = g.snippets.len;
+        for (g.snippets, 0..) |s, j| if (j == i or g.reach[i * n + j]) {
+            const len0 = g.scope.items.len;
+            defer g.scope.shrinkRetainingCapacity(len0);
+            try g.recEnter(s);
+            try g.recNote(s.body);
+        };
+    }
+
+    fn recNote(g: *Gen, nodes: []const parse.Node) E!void {
+        const len0 = g.scope.items.len;
+        defer g.scope.shrinkRetainingCapacity(len0);
+        for (nodes) |*nd| switch (nd.*) {
+            .element => |*el| {
+                var es: std.ArrayList(parse.Expr) = .empty;
+                for (el.attrs) |*at| try g.recAttrCodes(at, &es);
+                for (es.items) |e| try g.note(g.exprCode(e), e.span.start);
+                try g.recNote(el.kids);
+            },
+            .expr => |e| try g.note(g.exprCode(e), e.span.start),
+            .if_ => |x| {
+                for (x.arms) |arm| {
+                    try g.note(g.exprCode(arm.cond), arm.cond.span.start);
+                    try g.recNote(arm.body);
+                }
+                if (x.else_) |e| try g.recNote(e);
+            },
+            .each => |*x| {
+                try g.note(g.exprCode(x.src), x.src.span.start);
+                const l = g.scope.items.len;
+                try g.recEachLocals(x);
+                try g.recNote(x.body);
+                g.scope.shrinkRetainingCapacity(l);
+                if (x.else_) |e| try g.recNote(e);
+            },
+            .key => |x| {
+                try g.note(g.exprCode(x.e), x.e.span.start);
+                const l = g.scope.items.len;
+                if (x.as_) |as_| try g.recLocal(as_.text(g.src));
+                try g.recNote(x.body);
+                g.scope.shrinkRetainingCapacity(l);
+            },
+            .const_ => |c| {
+                try g.note(g.exprCode(c.e), c.e.span.start);
+                try g.recLocal(c.name.text(g.src));
+            },
+            .match_ => |x| {
+                try g.note(g.exprCode(x.e), x.e.span.start);
+                for (x.cases) |cs| {
+                    const l = g.scope.items.len;
+                    for (try lex.patternBinders(g.a, g.src, cs.pat.toks)) |b| try g.recLocal(b.name);
+                    if (cs.guard) |gd| try g.note(g.exprCode(gd), gd.span.start);
+                    try g.recNote(cs.body);
+                    g.scope.shrinkRetainingCapacity(l);
+                }
+            },
+            .render => |r| if (g.renderSnip(r) != null) {
+                for (try g.renderArgs(r)) |arg| if (arg.len > 0) try g.note(codeOf(g.src, arg, true), arg[0].start);
+            } else try g.note(g.exprCode(r.e), r.e.span.start),
+            .text, .snippet, .await_ => {},
+        };
+    }
+
+    /// The arguments of a render `name(args)`.
+    fn renderArgs(g: *Gen, r: parse.Render) E![]const []const lex.Tok {
+        const t = r.e.toks;
+        var args: std.ArrayList([]const lex.Tok) = .empty;
+        var k: usize = 2;
+        while (k < t.len - 1) {
+            const end = lex.findTop(t[0 .. t.len - 1], k, .comma) orelse t.len - 1;
+            if (end > k) try args.append(g.a, t[k..end]);
+            k = end + 1;
+        }
+        return args.items;
+    }
+
+    /// `{ lines; result }`, or `result` alone.
+    fn recBlock(g: *Gen, lines: []const Buf, result: Buf) E!Buf {
+        if (lines.len == 0) return result;
+        var b: Buf = .{};
+        try b.s(g.a, "{\n");
+        for (lines) |l| try g.indented(&b, l);
+        try g.indented(&b, result);
+        try b.s(g.a, "}");
+        return b;
+    }
+
+    /// The code `result` of `codes` in the function of a recursive snippet: the model names it
+    /// reads are bound before it (`prelude`), and recorded in `rec_reads`.
+    fn recExpr(g: *Gen, codes: []const Code, result: Buf) E!Buf {
+        const cap = try g.recCap(codes, result);
+        return g.recBlock(cap.lines, cap.result);
+    }
+
+    fn recCap(g: *Gen, codes: []const Code, result: Buf) E!RecCap {
+        g.table = .helper;
+        const bs = try g.bindings(codes, null);
+        for (bs) |b| switch (b.kind) {
+            .field, .model, .prop => try g.rec_reads.append(g.a, b),
+            else => {},
+        };
+        return .{ .lines = try g.prelude(bs, "boink_m"), .result = result };
+    }
+
+    /// `[a, b]` on one line when it is short, else one item a line.
+    fn recListLit(g: *Gen, items: []const Buf) E!Buf {
+        var b: Buf = .{};
+        var len: usize = 0;
+        var multi = false;
+        for (items) |it| {
+            len += it.text.items.len + 2;
+            multi = multi or it.multiLine();
+        }
+        if (!multi and len < 80) {
+            try b.s(g.a, "[");
+            for (items, 0..) |it, k| {
+                if (k > 0) try b.s(g.a, ", ");
+                try b.buf(g.a, it);
+            }
+            try b.s(g.a, "]");
+            return b;
+        }
+        try b.s(g.a, "[\n");
+        for (items) |it| {
+            var c = it;
+            try c.s(g.a, ",");
+            try g.indented(&b, c);
+        }
+        try b.s(g.a, "]");
+        return b;
+    }
+
+    /// `f(a, b)` with each argument on its own line.
+    fn recCall(g: *Gen, f: []const u8, args: []const Buf) E!Buf {
+        var b: Buf = .{};
+        try b.f(g.a, "{s}(\n", .{f});
+        for (args) |it| {
+            var c = it;
+            try c.s(g.a, ",");
+            try g.indented(&b, c);
+        }
+        try b.s(g.a, ")");
+        return b;
+    }
+
+    const RecSeg = struct { one: bool, b: Buf };
+
+    /// The views of `nodes` as one Roc `List(View({}))`.
+    fn recList(g: *Gen, nodes: []const parse.Node, pre: bool) E!Buf {
+        var segs: std.ArrayList(RecSeg) = .empty;
+        try g.recSegs(nodes, pre, &segs);
+        var groups: std.ArrayList(Buf) = .empty;
+        var ones: std.ArrayList(Buf) = .empty;
+        for (segs.items) |sg| {
+            if (sg.one) {
+                try ones.append(g.a, sg.b);
+                continue;
+            }
+            if (ones.items.len > 0) try groups.append(g.a, try g.recListLit(ones.items));
+            ones = .empty;
+            try groups.append(g.a, sg.b);
+        }
+        if (ones.items.len > 0 or groups.items.len == 0) try groups.append(g.a, try g.recListLit(ones.items));
+        var acc = groups.items[0];
+        for (groups.items[1..]) |x| acc = try g.recCall("List.concat", &.{ acc, x });
+        return acc;
+    }
+
+    /// A text node of a recursive snippet's body, as `lower` writes it; null when it is layout.
+    fn recText(g: *Gen, t: parse.Span, pre: bool) E!?[]const u8 {
+        var raw = t.text(g.src);
+        if (!pre) {
+            const lead = raw.len - std.mem.trimStart(u8, raw, " \t\r\n").len;
+            if (std.mem.indexOfScalar(u8, raw[0..lead], '\n') != null) raw = raw[lead..];
+            const trail = raw.len - std.mem.trimEnd(u8, raw, " \t\r\n").len;
+            if (std.mem.indexOfScalar(u8, raw[raw.len - trail ..], '\n') != null) raw = raw[0 .. raw.len - trail];
+            if (raw.len == 0) return null;
+        }
+        var s = try decode(g.a, raw);
+        if (!pre) s = try collapse(g.a, s);
+        return try g.strLit(s);
+    }
+
+    fn recSegs(g: *Gen, nodes: []const parse.Node, pre: bool, out: *std.ArrayList(RecSeg)) E!void {
+        for (nodes, 0..) |*nd, k| switch (nd.*) {
+            // A `{@const}`: the nodes after it are in a block that binds it.
+            .const_ => |c| {
+                const l = g.scope.items.len;
+                defer g.scope.shrinkRetainingCapacity(l);
+                const line = try g.recConst(c);
+                const rest = try g.recList(nodes[k + 1 ..], pre);
+                try out.append(g.a, .{ .one = false, .b = try g.recBlock(&.{line}, rest) });
+                return;
+            },
+            .text => |t| if (try g.recText(t, pre)) |lit| try out.append(g.a, .{ .one = true, .b = try Buf.of(g.a, try g.print("View.text({s})", .{lit})) }),
+            .snippet => {},
+            .each => |*x| try out.append(g.a, .{ .one = false, .b = try g.recEach(x, pre) }),
+            .if_ => |x| try out.append(g.a, .{ .one = false, .b = try g.recIf(x, pre, false) }),
+            .match_ => |*m| try out.append(g.a, .{ .one = false, .b = try g.recMatch(m, pre, false) }),
+            .key => |x| {
+                const l = g.scope.items.len;
+                defer g.scope.shrinkRetainingCapacity(l);
+                const line = try g.recKeyAs(x);
+                const body = try g.recList(x.body, pre);
+                try out.append(g.a, .{ .one = false, .b = if (line) |ln| try g.recBlock(&.{ln}, body) else body });
+            },
+            else => try out.append(g.a, .{ .one = true, .b = try g.recOne(nd, pre) }),
+        };
+    }
+
+    /// The one view of `nodes` (`{@const}`s first): the body of a function, a branch, a case.
+    fn recView(g: *Gen, nodes: []const parse.Node, pre: bool, at: u32) E!Buf {
+        var lines: std.ArrayList(Buf) = .empty;
+        const l = g.scope.items.len;
+        defer g.scope.shrinkRetainingCapacity(l);
+        var one: ?*const parse.Node = null;
+        for (nodes) |*nd| switch (nd.*) {
+            .snippet => {},
+            .text => |t| if (try g.recText(t, pre) != null) return g.recOneFail(at),
+            .const_ => |c| {
+                if (one != null) return g.recOneFail(at);
+                try lines.append(g.a, try g.recConst(c));
+            },
+            .each => return g.recOneFail(at),
+            else => {
+                if (one != null) return g.recOneFail(at);
+                one = nd;
+            },
+        };
+        const v = if (one) |nd| try g.recOne(nd, pre) else try Buf.of(g.a, "View.text(\"\")");
+        return g.recBlock(lines.items, v);
+    }
+
+    fn recOneFail(g: *Gen, at: u32) E {
+        return g.fail(at, "RENDER", "This part of a recursive snippet becomes one Roc value, a view with no state: give it one root (an element, a text, an `{{#if}}`, a `{{#match}}` or a `{{@render}}`), for example an element around its nodes.", .{});
+    }
+
+    /// `name = <e>` of a `{@const}`; the name is a local after it.
+    fn recConst(g: *Gen, c: parse.Const) E!Buf {
+        const code = g.exprCode(c.e);
+        const v = try g.recExpr(&.{code}, try g.codeBuf(code));
+        try g.recLocal(c.name.text(g.src));
+        var b: Buf = .{};
+        try b.f(g.a, "{s} = ", .{c.name.text(g.src)});
+        try b.buf(g.a, v);
+        return b;
+    }
+
+    /// `k = <e>` of `{#key e as k}` (null without `as`); `k` is a local after it.
+    fn recKeyAs(g: *Gen, x: parse.Key) E!?Buf {
+        const as_ = x.as_ orelse return null;
+        const code = g.exprCode(x.e);
+        const v = try g.recExpr(&.{code}, try g.codeBuf(code));
+        try g.recLocal(as_.text(g.src));
+        var b: Buf = .{};
+        try b.f(g.a, "{s} = ", .{as_.text(g.src)});
+        try b.buf(g.a, v);
+        return b;
+    }
+
+    /// `{#if}`: Roc's `if`; `one`: each branch is one view (a missing `{:else}` is empty text), else a list.
+    fn recIf(g: *Gen, x: parse.If, pre: bool, one: bool) E!Buf {
+        var b: Buf = .{};
+        for (x.arms, 0..) |arm, i| {
+            const c = g.exprCode(arm.cond);
+            const cond = try g.recExpr(&.{c}, try g.codeBuf(c));
+            if (i > 0) try b.s(g.a, " else ");
+            try b.s(g.a, "if (");
+            try b.buf(g.a, cond);
+            try b.s(g.a, ") ");
+            try b.buf(g.a, if (one) try g.recView(arm.body, pre, x.open) else try g.recList(arm.body, pre));
+        }
+        try b.s(g.a, " else ");
+        if (x.else_) |e| {
+            try b.buf(g.a, if (one) try g.recView(e, pre, x.open) else try g.recList(e, pre));
+        } else try b.s(g.a, if (one) "View.text(\"\")" else "[]");
+        return b;
+    }
+
+    /// `{#match}`: Roc's `match`; the names of a pattern are locals of its case.
+    fn recMatch(g: *Gen, m: *const parse.Match, pre: bool, one: bool) E!Buf {
+        var codes: std.ArrayList(Code) = .empty;
+        try codes.append(g.a, g.exprCode(m.e));
+        // The guards read their names before the `match`: their payload names are locals there.
+        const l0 = g.scope.items.len;
+        for (m.cases) |cs| if (cs.guard) |gd| {
+            for (try lex.patternBinders(g.a, g.src, cs.pat.toks)) |b| try g.recLocal(b.name);
+            try codes.append(g.a, g.exprCode(gd));
+        };
+        const cap = try g.recCap(codes.items, .{});
+        g.scope.shrinkRetainingCapacity(l0);
+        var b: Buf = .{};
+        try b.s(g.a, "match ");
+        try b.code(g.a, codes.items[0], codes.items[0].start, codes.items[0].end);
+        try b.s(g.a, " {\n");
+        for (m.cases) |cs| {
+            const l = g.scope.items.len;
+            defer g.scope.shrinkRetainingCapacity(l);
+            const binders = try lex.patternBinders(g.a, g.src, cs.pat.toks);
+            for (binders) |x| try g.recLocal(x.name);
+            const body = if (one) try g.recView(cs.body, pre, cs.at) else try g.recList(cs.body, pre);
+            var used: std.ArrayList(lex.Use) = .empty;
+            for (binders) |x| if (usesWord(body.text.items, x.name) or (cs.guard != null and usesWord(cs.guard.?.span.text(g.src), x.name))) try used.append(g.a, x);
+            var arm: Buf = .{};
+            try g.patternWith(&arm, cs.pat, used.items);
+            if (cs.guard) |gd| {
+                try arm.s(g.a, " if ");
+                try arm.copy(g.a, g.src, gd.span.start, gd.span.end, true);
+            }
+            try arm.s(g.a, " => ");
+            try arm.buf(g.a, body);
+            try g.indented(&b, arm);
+        }
+        try b.s(g.a, "}");
+        return g.recBlock(cap.lines, b);
+    }
+
+    /// `{#each}`: `List.map` (`List.map_with_index` with an index) of its body, joined.
+    fn recEach(g: *Gen, x: *const parse.Each, pre: bool) E!Buf {
+        const sc = g.exprCode(x.src);
+        const src = try g.recExpr(&.{sc}, try g.codeBuf(sc));
+        const l = g.scope.items.len;
+        try g.recEachLocals(x);
+        const body = try g.recList(x.body, pre);
+        g.scope.shrinkRetainingCapacity(l);
+        const bt = body.text.items;
+        var lam: Buf = .{};
+        try lam.s(g.a, "|");
+        if (x.pat) |pe| {
+            var used: std.ArrayList(lex.Use) = .empty;
+            for (try lex.patternBinders(g.a, g.src, pe.toks)) |b| if (usesWord(bt, b.name)) try used.append(g.a, b);
+            try g.patternWith(&lam, pe, used.items);
+        } else {
+            const item = x.item.text(g.src);
+            try lam.s(g.a, if (usesWord(bt, item)) item else "_");
+        }
+        if (x.index) |ix| try lam.f(g.a, ", {s}", .{if (usesWord(bt, ix.text(g.src))) ix.text(g.src) else "_"});
+        try lam.s(g.a, "| ");
+        try lam.buf(g.a, body);
+        const mapped = try g.recCall(if (x.index != null) "List.map_with_index" else "List.map", &.{ src, lam });
+        const all = try g.recCall("List.join", &.{mapped});
+        const else_ = x.else_ orelse return all;
+        var b: Buf = .{};
+        try b.s(g.a, "if (List.is_empty(");
+        try b.buf(g.a, src);
+        try b.s(g.a, ")) ");
+        try b.buf(g.a, try g.recList(else_, pre));
+        try b.s(g.a, " else ");
+        try b.buf(g.a, all);
+        return b;
+    }
+
+    /// One node that is one view: an element, a text, a hole, an `{#if}`, a `{#match}`, a `{#key}`,
+    /// a render (a call of a function of the cycle, or a value).
+    fn recOne(g: *Gen, nd: *const parse.Node, pre: bool) E!Buf {
+        switch (nd.*) {
+            .element => |*el| return g.recEl(el, pre),
+            .text => |t| return Buf.of(g.a, try g.print("View.text({s})", .{(try g.recText(t, pre)) orelse "\"\""})),
+            .expr => |e| {
+                try g.checkFunctionHole(e);
+                const c = g.exprCode(e);
+                var b: Buf = .{};
+                try b.s(g.a, "View.text_of(|_| ");
+                try b.buf(g.a, try g.recExpr(&.{c}, try g.wrapped("boink_str", c)));
+                try b.s(g.a, ")");
+                return b;
+            },
+            .if_ => |x| return g.recIf(x, pre, true),
+            .match_ => |*m| return g.recMatch(m, pre, true),
+            .key => |x| {
+                const l = g.scope.items.len;
+                defer g.scope.shrinkRetainingCapacity(l);
+                const line = try g.recKeyAs(x);
+                const v = try g.recView(x.body, pre, x.open);
+                return if (line) |ln| g.recBlock(&.{ln}, v) else v;
+            },
+            .render => |r| {
+                if (g.renderSnip(r)) |j| return g.recCallOf(j, try g.renderArgs(r));
+                // A view value (R3 or R4) in the body: `e` is a `View({})` already.
+                const c = g.exprCode(r.e);
+                return g.recExpr(&.{c}, try g.codeBuf(c));
+            },
+            .each, .const_, .snippet, .await_ => unreachable,
+        }
+    }
+
+    /// `boink_rec_<name>(<hidden>, args)`: a call of the function of snippet `j` (D13); each
+    /// argument with the prelude of the names it reads.
+    fn recCallOf(g: *Gen, j: u32, args: []const []const lex.Tok) E!Buf {
+        var b: Buf = .{};
+        try b.f(g.a, "boink_rec_{s}({s}boink_m, boink_env, boink_d", .{ g.snippets[j].name.text(g.src), if (g.component) "boink_step, boink_props, " else "" });
+        for (args) |arg| {
+            const c = codeOf(g.src, arg, true);
+            try b.s(g.a, ", ");
+            try b.buf(g.a, try g.recExpr(&.{c}, try g.codeBuf(c)));
+        }
+        try b.s(g.a, ")");
+        return b;
+    }
+
+    /// An element: its attributes as `lowerAttrs` gives them (RS1 left no handler or bind); a hole
+    /// is a `Hole` that reads its value, a constant, so a new value of the same shape keeps the nodes.
+    fn recEl(g: *Gen, el: *const parse.Element, pre: bool) E!Buf {
+        const tag = el.tag.text(g.src);
+        const caps0 = g.rec_caps.items.len;
+        const attrs = try g.lowerAttrs(el);
+        var items: std.ArrayList(Buf) = .empty;
+        for (attrs) |at| switch (at) {
+            .static => |x| try items.append(g.a, try Buf.of(g.a, try g.print("Static(\"{s}\", {s})", .{ x.name, x.lit }))),
+            .hole => |x| {
+                const cap = g.rec_caps.items[x.idx];
+                var b: Buf = .{};
+                try b.f(g.a, "Hole({d}, \"{s}\", |_, _, _| ", .{ x.kind, x.name });
+                try b.buf(g.a, try g.recBlock(cap.lines, cap.result));
+                try b.s(g.a, ")");
+                try items.append(g.a, b);
+            },
+            .call => |c| try items.append(g.a, c),
+            .on => unreachable,
+        };
+        g.rec_caps.shrinkRetainingCapacity(caps0);
+        var kids: Buf = .{};
+        if (g.opts.schema.isRawContent(tag)) {
+            var ks: std.ArrayList(Buf) = .empty;
+            for (el.kids) |k| try ks.append(g.a, try Buf.of(g.a, try g.print("View.text({s})", .{try g.strLit(k.text.text(g.src))})));
+            kids = try g.recListLit(ks.items);
+        } else kids = try g.recList(el.kids, pre or g.opts.schema.isRawText(tag));
+        return g.recCall(g.opts.schema.builder.call, &.{ try Buf.of(g.a, try g.print("\"{s}\"", .{tag})), try g.recListLit(items.items), kids });
+    }
+
+    /// The function of snippet `i` (D13): `boink_rec_<name> = |boink_m, boink_env, boink_d, params|`
+    /// (`boink_step, boink_props` first in a component), giving `View({})`. Written once, at the
+    /// first render from outside its cycle, with the functions it calls.
+    fn recFn(g: *Gen, i: u32) E!void {
+        if (g.rec[i].text != null) return;
+        g.rec[i].text = .{};
+        const s = g.snippets[i];
+        // A top-level function: no block, part or item of the render is around it.
+        const l0 = g.scope.items.len;
+        const saved_each = g.each_stack;
+        g.each_stack = .empty;
+        const saved_part = g.cur_part;
+        g.cur_part = null;
+        const saved_opt = g.opt_ctx;
+        g.opt_ctx = null;
+        const saved_table = g.table;
+        const saved_on = g.rec_on;
+        g.rec_on = true;
+        const saved_reads = g.rec_reads;
+        g.rec_reads = .empty;
+        defer {
+            g.scope.shrinkRetainingCapacity(l0);
+            g.each_stack = saved_each;
+            g.cur_part = saved_part;
+            g.opt_ctx = saved_opt;
+            g.table = saved_table;
+            g.rec_on = saved_on;
+            g.rec_reads = saved_reads;
+        }
+        try g.recEnter(s);
+        const body = try g.recView(s.body, false, s.open);
+        const bt = body.text.items;
+        const name = s.name.text(g.src);
+        var f: Buf = .{};
+        try f.f(g.a, "# {f} {{#snippet {s}}}\n", .{ g.diag.loc(s.open), name });
+        if (g.rec[i].cyc) {
+            try f.f(g.a, "boink_rec_{s} : {s}_, List(U64), U64", .{ name, if (g.component) "_, _, " else "" });
+            for (s.types) |t| try f.f(g.a, ", {s}", .{try g.typeText(t.?.text(g.src))});
+            try f.s(g.a, " -> View({})\n");
+        }
+        try f.f(g.a, "boink_rec_{s} = |", .{name});
+        const hidden: []const []const u8 = if (g.component) &.{ "boink_step", "boink_props", "boink_m", "boink_env", "boink_d" } else &.{ "boink_m", "boink_env", "boink_d" };
+        for (hidden, 0..) |w, k| try f.f(g.a, "{s}{s}{s}", .{ if (k > 0) ", " else "", if (usesWord(bt, w)) "" else "_", w });
+        for (s.params) |p| {
+            const pn = p.text(g.src);
+            try f.f(g.a, ", {s}{s}", .{ if (std.mem.eql(u8, pn, "_") or usesWord(bt, pn)) "" else "_", pn });
+        }
+        try f.s(g.a, "|\n");
+        try g.indented(&f, body);
+        f.text.items.len -= 1;
+        g.rec[i].text = f;
+        g.rec[i].reads = try g.a.dupe(Bound, g.rec_reads.items);
+        const n = g.snippets.len;
+        for (0..n) |j| if (g.reach[i * n + j]) try g.recFn(@intCast(j));
+    }
+
+    /// RS2: a render of recursive snippet `i` from outside its cycle is a view value (5.2): the
+    /// build calls the function; the key is the arguments and the model names the functions read.
+    fn lowerRec(g: *Gen, r: parse.Render, i: u32, args: []const []const lex.Tok) E!VNode {
+        try g.recFn(i);
+        g.table = .helper;
+        g.resetHelper();
+        if (g.opts.explain != .none) try g.checkScope(r.e.span.start);
+        var codes: std.ArrayList(Code) = .empty;
+        for (args) |arg| try codes.append(g.a, codeOf(g.src, arg, true));
+        const bs = try g.bindings(codes.items, null);
+        const lines = try g.prelude(bs, "boink_m");
+        var deps = try g.readSet(bs);
+        // The model names the functions read: in the key as their values (`boink_m.rows`).
+        const n = g.snippets.len;
+        var reads: std.ArrayList(Bound) = .empty;
+        for (0..n) |j| if (j == i or g.reach[i * n + j]) try reads.appendSlice(g.a, g.rec[j].reads);
+        deps |= try g.readSet(reads.items);
+        var vals: std.ArrayList([]const u8) = .empty;
+        var direct: std.ArrayList([]const u8) = .empty;
+        for (codes.items) |c| for (try g.uses(c)) |u| try addName(g.a, &direct, u.name);
+        var keep: std.ArrayList(Bound) = .empty;
+        for (bs) |b| {
+            if (inList(direct.items, b.name)) switch (b.kind) {
+                .module_item, .event, .ctx, .barrier, .local => continue,
+                .item, .alias => {
+                    if (b.paths.items.len == 0) try addName(g.a, &vals, b.name);
+                    for (b.paths.items) |q| try addName(g.a, &vals, try g.joinPath(b.name, q));
+                },
+                .model => {
+                    const whole = b.paths.items.len == 0 or for (b.paths.items) |q| {
+                        if (q.len == 0) break true;
+                    } else false;
+                    if (whole) try addName(g.a, &vals, b.name) else for (b.paths.items) |q| try addName(g.a, &vals, try g.joinPath(b.name, q[0..1]));
+                },
+                else => try addName(g.a, &vals, b.name),
+            };
+            if (b.kind != .module_item) try keep.append(g.a, b);
+        }
+        // Non-argument key entries: each model name read in a function, by its root value.
+        var rest: std.ArrayList(Bound) = .empty;
+        for (reads.items) |b| {
+            for (rest.items) |x| {
+                if (std.mem.eql(u8, x.name, b.name)) break;
+            } else try rest.append(g.a, .{ .name = b.name, .kind = b.kind });
+        }
+        // `boink explain` names them as the template does.
+        var shown: std.ArrayList([]const u8) = .empty;
+        try shown.appendSlice(g.a, vals.items);
+        for (try g.prelude(rest.items, "boink_m"), rest.items) |ln, b| {
+            const t = ln.text.items;
+            const v = t[(std.mem.indexOf(u8, t, " = ") orelse 0) + 3 ..];
+            if (inList(vals.items, v)) continue;
+            try vals.append(g.a, v);
+            try shown.append(g.a, b.name);
+        }
+        const key_lines = try g.prelude(keep.items, "boink_m");
+        var kt: std.ArrayList(u8) = .empty;
+        if (vals.items.len == 0) try kt.appendSlice(g.a, "{}");
+        if (vals.items.len > 1) try kt.append(g.a, '(');
+        for (vals.items, 0..) |v, k| try kt.print(g.a, "{s}{s}", .{ if (k > 0) ", " else "", v });
+        if (vals.items.len > 1) try kt.append(g.a, ')');
+        var key: Buf = .{};
+        try key.s(g.a, kt.items);
+        var build: Buf = .{};
+        try build.f(g.a, "boink_rec_{s}({s}boink_m, boink_env, boink_d", .{ g.snippets[i].name.text(g.src), if (g.component) "boink_step, boink_props, " else "" });
+        for (codes.items) |c| {
+            try build.s(g.a, ", ");
+            try build.code(g.a, c, c.start, c.end);
+        }
+        try build.s(g.a, ")");
+        const id: u32 = @intCast(g.values.items.len);
+        try g.values.append(g.a, .{ .pos = r.open, .place = try g.locStr(r.open), .deps = deps, .key_lines = key_lines, .key = key, .lines = lines, .build = build, .part = g.cur_part });
+        const what = if (shown.items.len == 1) shown.items[0] else try g.print("({s})", .{try std.mem.join(g.a, ", ", shown.items)});
+        try g.ex_leaves.append(g.a, .{ .pos = r.open, .kind = "view", .what = try g.print("{{@render}} recursive snippet {s}, key {s}", .{ g.snippets[i].name.text(g.src), if (shown.items.len == 0) "{}" else what }), .deps = deps });
+        return .{ .value = id };
+    }
+
     fn analyse(g: *Gen, nodes: []const parse.Node) E!void {
         const saved = g.scope.items.len;
         defer g.scope.shrinkRetainingCapacity(saved);
@@ -5021,6 +5783,11 @@ pub const Gen = struct {
                     g.group = args.items;
                     for (sn.args) |arg| try g.note(codeOf(g.src, arg, true), arg[0].start);
                     g.group = &.{};
+                    // P3b: a snippet of a cycle is a function; this render is a view value (RS2).
+                    if (g.renderSnip(r)) |i| if (g.rec[i].cyc) {
+                        try g.recNoteAll(i);
+                        continue;
+                    };
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
                     try g.snippetParams(sn.snip);
                     try g.analyse(sn.snip.body);
@@ -5428,7 +6195,7 @@ pub const Gen = struct {
         // in scope here: `AWAIT TASK` is a guard.
         var item = false;
         for (try g.flatBound(bs)) |b| switch (b.kind) {
-            .field, .model, .part, .const_, .arg, .module_item => {},
+            .field, .model, .part, .const_, .arg, .module_item, .local => {},
             // A path argument has a place (`pushSnippet`).
             .alias => |al| if ((try g.placeIn(al.root, al.path, al.scope_len)).?.root == .item) {
                 item = true;
@@ -7177,6 +7944,8 @@ pub const Gen = struct {
             try out.append(g.a, line);
         };
         for (bs) |b| {
+            // P3b: a local of a recursive snippet's function is in scope by its name.
+            if (b.kind == .local) continue;
             if (b.kind == .const_) if (b.kind.const_.pay) |p| {
                 g.pays.items[p].used = true;
             };
@@ -7223,7 +7992,7 @@ pub const Gen = struct {
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
                 .arg => |k| try line.s(g.a, try g.argRead(k, mv)),
                 .module_item => |name| try line.f(g.a, "{s}{s}", .{ g.arg_names.module, name }),
-                .barrier => unreachable,
+                .barrier, .local => unreachable,
             }
             try out.append(g.a, line);
         }
@@ -7989,7 +8758,7 @@ pub const Gen = struct {
                 // A part's value is constant in its table (AW3).
                 // A `<script module>` item is a constant of the module (DS4): the arguments of
                 // a call of it carry the reads.
-                .event, .ctx, .part, .module_item, .barrier => 0,
+                .event, .ctx, .part, .module_item, .barrier, .local => 0,
                 .arg => |k| try g.argBits(k),
             };
         }
@@ -8090,6 +8859,11 @@ pub const Gen = struct {
     }
 
     fn textHole(g: *Gen, loc: u32, what: []const u8, codes: []const Code, result: Buf) E!u32 {
+        // P3b: in the function of a recursive snippet a hole is its code, in place (`recEl`).
+        if (g.rec_on) {
+            try g.rec_caps.append(g.a, try g.recCap(codes, result));
+            return @intCast(g.rec_caps.items.len - 1);
+        }
         g.table = .texts;
         const bs = try g.bindings(codes, null);
         const lines = try g.prelude(bs, "boink_m");
@@ -8320,7 +9094,7 @@ pub const Gen = struct {
             .part => |p| return g.print("boink_v{d}", .{p}),
             .arg => |ai| return g.argRead(ai, mv),
             .module_item => |mname| return g.print("{s}{s}", .{ g.arg_names.module, mname }),
-            .const_, .barrier => unreachable,
+            .const_, .barrier, .local => unreachable,
         }
     }
 
@@ -10632,6 +11406,11 @@ pub const Gen = struct {
             },
             .render => |r| switch (try g.renderKind(r)) {
                 .snippet => |sn| {
+                    // P3b (RS2): a render of a snippet of a cycle from outside it: a view value.
+                    if (g.renderSnip(r)) |i| if (g.rec[i].cyc) {
+                        try out.append(g.a, try g.lowerRec(r, i, sn.args));
+                        continue;
+                    };
                     try g.snippetChecks(sn.snip, sn.args);
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
                     try g.explainSnippet(sn.snip, len0, r.e.span.start);
@@ -12261,6 +13040,16 @@ pub const Gen = struct {
                 try o.lines(a, 0, ch.fn_);
             }
         }
+        // P3b (D13): the functions of the recursive snippets, in the order of the snippets.
+        var rec_n: usize = 0;
+        for (g.rec) |r| if (r.text) |t| {
+            if (rec_n == 0) {
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, "# ---- recursive snippets (docs/RENDER_VALUE_DESIGN.md 12): Roc functions with no state ----");
+            } else try o.ln(a, 0, "");
+            rec_n += 1;
+            try o.lines(a, 0, t);
+        };
         // With a pure act that reports arms, every pure act returns its arm mask too (0: no arm).
         if (g.acts_mask) for (g.acts.items) |*arm| if (!arm.pair) {
             var r: Buf = .{};
@@ -13994,6 +14783,8 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     g.snippets = snippets.items;
     if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src, opts.comps, opts.route != null)) orelse &.{};
     if (opts.route) |r| try routeSlots(&g, r);
+    // P3b (RS1): the cycles of snippet renders and their checks, before any expansion.
+    try g.recPlan();
     // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {
@@ -17167,6 +17958,56 @@ test "typed snippet parameters (P3a): the check functions, the parse errors, unt
             try std.testing.expect(std.mem.indexOf(u8, out.map, "ARGUMENT TYPE\t") != null);
             try std.testing.expect(std.mem.indexOfScalar(u8, out.roc, 1) == null);
         }
+    }
+}
+
+test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for each snippet of a cycle, the outer render a view value" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { rows : List(U64), draft : Str, n : U64, sel : U64 }\n</script>\n";
+    const Case = struct { src: []const u8, roc: []const []const u8 = &.{}, not: []const []const u8 = &.{}, fails: []const u8 = "", at: []const u8 = "" };
+    const rec = "{#snippet t(k : U64)}<i>{k}{draft}{#if k > 0}{@render t(k - 1)}{/if}</i>{/snippet}";
+    const stop = " stops it. Stateful recursion is planned for Boink 0.0.8.";
+    const cases = [_]Case{
+        // A self cycle: an annotated function; the outer render is a view value keyed by its argument and `draft`.
+        .{
+            .src = rec ++ "<main>{@render t(n)}</main>",
+            .roc = &.{ "boink_rec_t : _, List(U64), U64, U64 -> View({})\nboink_rec_t = |boink_m, boink_env, boink_d, k|", "[boink_rec_t(boink_m, boink_env, boink_d, k - 1)]", "View.value(", "(n, boink_m.draft)", "boink_rec_t(boink_m, boink_env, boink_d, n)", "{ c: 16, n: 0, a: \"M.boink:4:89\", b: \"3\"", "draft = boink_m.draft" },
+            .not = &.{ "renders itself", "boink_check_" },
+        },
+        // In an `{#each}`: the item is the argument, the function is written once.
+        .{ .src = rec ++ "<main>{#each rows as r (r)}{@render t(r)}{/each}{@render t(1)}</main>", .roc = &.{ "# M.boink:4:89 {#each} outer fields: draft", "(r, boink_m.draft)", "boink_rec_t(boink_m, boink_env, boink_d, r)", "boink_rec_t(boink_m, boink_env, boink_d, 1)" } },
+        // Each and index, `{@const}`, `{#key as}`: Roc locals.
+        .{ .src = "{#snippet t(xs : List(U64))}<p>{@const c = xs.len()}{#each xs as x, i}<b>{i}{x}{c}</b>{/each}{#key c as kk}<i>{kk}</i>{/key}{@render t([])}</p>{/snippet}<main>{@render t(rows)}</main>", .roc = &.{ "List.map_with_index(", "|x, i| [", "c = xs.len()", "kk = c" } },
+        // A snippet in no cycle: expanded as today, no function.
+        .{ .src = "{#snippet s(v)}<p>{v}</p>{/snippet}<main>{@render s(draft)}</main>", .not = &.{ "boink_rec_", "View.value(" } },
+        // A snippet that a cycle renders: a function with no annotation; expanded in place outside.
+        .{ .src = "{#snippet l(v)}<u>{v}</u>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}{#if k > 0}{@render t(k - 1)}{/if}</i>{/snippet}<main>{@render l(n)}{@render t(n)}</main>", .roc = &.{ "boink_rec_l = |_boink_m, _boink_env, _boink_d, v|", "boink_rec_l(boink_m, boink_env, boink_d, k)" }, .not = &.{"boink_rec_l :"} },
+        // TS4: an untyped parameter of a snippet in a cycle.
+        .{ .src = "{#snippet t(k)}<i>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function, and each parameter needs a type: `{#snippet t(k : Type)}`", .at = "k)}<i>" },
+        .{ .src = "{#snippet a(k : U64)}<i>{@render b(k)}</i>{/snippet}{#snippet b(k)}<b>{@render a(k)}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "`b` renders itself through `a`, so", .at = "k)}<b>" },
+        // RS1, RS3: each part with state stops it, by name and line.
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 5" ++ stop, .at = "onclick" },
+        .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `bind:value` (a write) at line 5", .at = "bind:" },
+        .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `select=` of an `{#each}`", .at = "sel}" },
+        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `{#await}` at line 5", .at = "{#await" },
+        .{ .src = "{#snippet l(k : U64)}<i onclick={|_| n = 1}>x</i>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`l` is rendered by the recursive snippet `t`, so it becomes a Roc function with no state: the handler", .at = "onclick" },
+    };
+    for (cases) |cs| {
+        const src = try std.mem.concat(a, u8, &.{ head, cs.src });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            if (cs.fails.len > 0 and d.items.items.len > 0 and std.mem.indexOf(u8, d.items.items[0].body, cs.fails) != null) {
+                if (cs.at.len > 0) try std.testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, src, cs.at).?)), d.items.items[0].pos);
+                continue;
+            }
+            if (d.items.items.len > 0) std.debug.print("{s}\n", .{d.items.items[0].body});
+            return e;
+        };
+        if (cs.fails.len > 0) std.debug.print("no error: {s}\n", .{cs.src});
+        try std.testing.expect(cs.fails.len == 0);
+        try expectIn(out.roc, cs.roc, cs.not);
     }
 }
 

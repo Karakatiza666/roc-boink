@@ -1,0 +1,13 @@
+<script lang="roc">
+Model : { depth : U64, clicks : U64 }
+</script>
+
+<!-- A handler writes the model: a recursive snippet has no state (RS1). -->
+{#snippet tree(n : U64)}
+	<div>
+		<button onclick={|_| clicks = clicks + 1}>{n}</button>
+		{#if n > 0}{@render tree(n - 1)}{/if}
+	</div>
+{/snippet}
+
+<main>{@render tree(depth)}</main>

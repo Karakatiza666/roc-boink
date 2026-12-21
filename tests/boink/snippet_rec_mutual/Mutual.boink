@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+
+Row : { id : Str, n : U64 }
+Model : { rows : List(Row), mark : Str, other : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: "a", n: 2 }, { id: "b", n: 1 }], mark: "*", other: 0 }
+</script>
+
+<!-- Two snippets that render each other (one cycle), and `label`, which the cycle renders but
+     which is in no cycle: a function in the cycle, expanded in place at the render outside it. -->
+{#snippet even(n : U64, path : List(U64))}
+	<i title="even {n}">{@render label(n)}{#if n > 0}{@render odd(n - 1, path.append(n))}{/if}</i>
+{/snippet}
+{#snippet odd(n : U64, path : List(U64))}
+	{@const twice = n * 2}
+	<b hidden={n == 99} data-twice={twice}>{@render label(n)}{#each path as p, i}<s>{i}:{p}{mark}</s>{/each}{#if n > 0}{@render even(n - 1, path)}{/if}</b>
+{/snippet}
+{#snippet label(v)}<u>{v}</u>{/snippet}
+
+<main>
+	<button onclick={|_| other = other + 1}>other</button>
+	<button onclick={|_| mark = "+"}>mark</button>
+	{@render label(other)}
+	{#each rows as r (r.id)}
+		<p>{@render even(r.n, [])}</p>
+	{/each}
+</main>

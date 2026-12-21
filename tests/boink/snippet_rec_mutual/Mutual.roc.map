@@ -1,0 +1,31 @@
+# source Mutual.boink
+# boink map v2: Mutual.roc (generated line col, source line col, length)
+9 1 4 1 27
+10 1 5 1 53
+18 2 9 1 32
+19 2 10 1 92
+60 14 22 24 1
+71 72 28 20 4
+81 66 16 18 1
+83 50 16 37 1
+84 8 16 45 5
+84 59 16 64 5
+84 66 16 71 14
+92 11 19 18 5
+96 45 20 13 7
+97 48 20 34 5
+101 52 20 56 1
+104 8 20 66 4
+110 38 20 83 1
+112 38 20 87 1
+115 22 20 90 4
+123 9 20 111 5
+123 61 20 131 5
+123 68 20 138 4
+133 31 22 24 1
+143 50 25 31 9
+149 35 26 30 3
+168 49 29 20 3
+168 54 29 25 2
+n 161 8 165 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 166 4 166 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`

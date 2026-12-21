@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { depth : U64 }
+</script>
+
+<!-- `a` and `b` render each other: each parameter of each needs a type (TS4). -->
+{#snippet a(n : U64)}<i>{n}{#if n > 0}{@render b(n - 1, "x")}{/if}</i>{/snippet}
+{#snippet b(n, tag : Str)}<b>{tag}{n}{#if n > 0}{@render a(n - 1)}{/if}</b>{/snippet}
+
+<main>{@render a(depth)}</main>

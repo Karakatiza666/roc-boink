@@ -1,0 +1,7 @@
+── ● RENDER ── Bad.boink:8:11
+
+8 | 		<button onclick={|_| clicks = clicks + 1}>{n}</button>
+    		        ^
+
+`tree` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 8 stops it. Stateful recursion is planned for Boink 0.0.8.
+

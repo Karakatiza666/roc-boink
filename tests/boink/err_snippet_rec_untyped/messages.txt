@@ -1,0 +1,7 @@
+── ● SNIPPET TYPE ── Bad.boink:7:13
+
+7 | {#snippet b(n, tag : Str)}<b>{tag}{n}{#if n > 0}{@render a(n - 1)}{/if}</b>{/snippet}
+                ^
+
+`b` renders itself through `a`, so it becomes a Roc function, and each parameter needs a type: `{#snippet b(n : Type, tag : Str)}`, with a Roc type in place of `Type`.
+

@@ -1,6 +1,7 @@
-── ● RENDER ── Bad.boink:6:19
+── ● SNIPPET TYPE ── Bad.boink:5:16
 
-6 | 	<div>{n}{@render tree(n + 1)}</div>
-    	                 ^
+5 | {#snippet tree(n)}
+                   ^
 
-`tree` renders itself: snippets cannot be recursive (they are expanded in place).
+`tree` renders itself, so it becomes a Roc function, and each parameter needs a type: `{#snippet tree(n : Type)}`, with a Roc type in place of `Type`.
+
