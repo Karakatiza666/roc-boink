@@ -8,7 +8,7 @@ Tree := [Leaf(Str), Node(Str, List(Tree))].{
 	## A tree `depth` levels deep: each level has `width` leaves and one deeper node.
 	grow : U64, U64 -> Tree
 	grow = |depth, width|
-		if depth == 0
+		if (depth == 0)
 			Leaf("end")
 		else
 			Node("level ${depth.to_str()}", List.repeat(0, width).fold_with_index([grow(depth - 1, width)], |acc, _, i| acc.append(Leaf("leaf ${i.to_str()}"))))

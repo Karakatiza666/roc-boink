@@ -751,11 +751,11 @@ stateless_walk = |node, w, depth|
 		Text(t) => Text(t)
 		TextOf(h) => TextOf(|_, env, d| h({}, env, d))
 		El(tag, attrs, cs) =>
-			if (depth >= max_depth) {
+			if depth >= max_depth {
 				# The cap of the engine: an empty copy of the element stops the walk here; every printer and
 				# host leaves it out (a check build tells it), as the engine does for an element nested deeper than 512.
 				El(tag, [], [])
-			} else if (is_script(tag)) {
+			} else if is_script(tag) {
 				# A script from data does not run: an empty inert template with the static attribute of the dropped element.
 				El("template", [Static("script left out: {@render} does not take a script", "")], [])
 			} else {
@@ -1410,7 +1410,7 @@ expect {
 # `View.value`: a new key builds the child (stateless); an equal key is `Same` and `build` does not run.
 expect {
 	build : Str, List(U64), U64 -> View({})
-	build = |m, _, _| if m == "cd" crash "build ran" else View.el("p", [On("click", 0, Pure(|_, _, _, _| {}))], [View.text(m)])
+	build = |m, _, _| if (m == "cd") crash "build ran" else View.el("p", [On("click", 0, Pure(|_, _, _, _| {}))], [View.text(m)])
 	node : View(Str)
 	node = View.value(|m, _, _| m.count_utf8_bytes(), build)
 	match node {

@@ -4,10 +4,11 @@ import html.Html
 ## Views built from data, plain recursive Roc (docs/RENDER_VALUE_DESIGN.md): a deep chain, a wide list and
 ## a view that breaks the content model of HTML.
 Shapes := [].{
+
 	## `n` levels of `li > ul > li > ...`: 2n + 1 elements, n deep in Roc.
 	chain : U64 -> View({})
 	chain = |n|
-		if n == 0
+		if (n == 0)
 			Html.el("li", [Html.class("leaf")], [Html.text("bottom")])
 		else
 			Html.el("li", [], [Html.el("ul", [], [chain(n - 1)])])

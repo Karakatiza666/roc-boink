@@ -4,6 +4,7 @@ import html.Html
 ## Views built from data (`{@render e}`, docs/RENDER_VALUE_DESIGN.md): plain Roc, no state.
 ## The browser and the server build the same nodes from the same data.
 Docs := [].{
+
 	## A document: an article with a heading and one paragraph.
 	doc : Str -> View({})
 	doc = |name|
@@ -35,7 +36,7 @@ Docs := [].{
 	## A view `n` elements deep: `div > div > ... > b`.
 	nest : U64 -> View({})
 	nest = |n|
-		if n <= 1
+		if (n <= 1)
 			Html.el("b", [], [Html.text("bottom")])
 		else
 			Html.el("div", [], [nest(n - 1)])
