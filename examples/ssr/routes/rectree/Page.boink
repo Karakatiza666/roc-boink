@@ -1,0 +1,25 @@
+<script lang="roc">
+import Outline
+
+Model : { tree : Outline }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { tree: Outline.sample }
+</script>
+
+<!-- A recursive snippet (docs/RENDER_VALUE_DESIGN.md 12): a Roc function with no state. The server
+     renders it, the browser adopts it, and a new tree is built again from the data. -->
+{#snippet node(t : Outline, depth : U64)}
+	{#match t}
+		{:case Leaf(name)}<li class="leaf">{name}</li>
+		{:case Dir(name, kids)}<li class="dir" data-depth={depth}>{name}<ul>{#each kids as k}{@render node(k, depth + 1)}{/each}</ul></li>
+	{/match}
+{/snippet}
+
+<section id="rectree">
+	<boink:title>Tree</boink:title>
+	<button id="grow" onclick={|_| tree = Outline.grow(tree)}>grow</button>
+	<ul id="outline">{@render node(tree, 0)}</ul>
+</section>

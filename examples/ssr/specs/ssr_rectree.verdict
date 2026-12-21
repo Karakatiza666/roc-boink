@@ -1,0 +1,19 @@
+test "ssr recursive snippet: server render, adoption, a new value, a fresh mount"
+ok 1 expect-status "/rectree" 200
+ok 2 expect-body-has "/rectree" "<li class=\"dir\" data-depth=\"1\">sub<ul><li class=\"leaf\">b</li></ul></li>"
+ok 3 expect-body-lacks "/rectree" "boink:derive"
+ok 4 expect-adopted
+ok 5 expect-document-title "Tree"
+ok 6 expect-count css "#outline li" 4
+ok 7 expect-text css "#outline > li > ul > li.leaf" "a"
+ok 8 click css "#grow"
+ok 9 expect-count css "#outline li" 5
+ok 10 expect-text css "#outline li[data-depth=\"2\"]" "subb"
+ok 11 click css "#to-home"
+ok 12 expect-current-location "/"
+ok 13 expect-count css "#outline" 0
+ok 14 back
+ok 15 expect-current-location "/rectree"
+ok 16 expect-count css "#outline li" 4
+ok 17 expect-count css "#outline li[data-depth=\"0\"]" 1
+passed 17 of 17
