@@ -17988,10 +17988,10 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
         .{ .src = "{#snippet t(k)}<i>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function, and each parameter needs a type: `{#snippet t(k : Type)}`", .at = "k)}<i>" },
         .{ .src = "{#snippet a(k : U64)}<i>{@render b(k)}</i>{/snippet}{#snippet b(k)}<b>{@render a(k)}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "`b` renders itself through `a`, so", .at = "k)}<b>" },
         // RS1, RS3: each part with state stops it, by name and line.
-        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 5" ++ stop, .at = "onclick" },
-        .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `bind:value` (a write) at line 5", .at = "bind:" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 4" ++ stop, .at = "onclick" },
+        .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `bind:value` (a write) at line 4", .at = "bind:" },
         .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `select=` of an `{#each}`", .at = "sel}" },
-        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `{#await}` at line 5", .at = "{#await" },
+        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `{#await}` at line 4", .at = "{#await" },
         .{ .src = "{#snippet l(k : U64)}<i onclick={|_| n = 1}>x</i>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`l` is rendered by the recursive snippet `t`, so it becomes a Roc function with no state: the handler", .at = "onclick" },
     };
     for (cases) |cs| {
