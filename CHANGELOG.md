@@ -1,10 +1,23 @@
 ## Unreleased
 
-- PT1: each release bundle has a `package.toml` at its root, the description, tags, licence, docs link and usage examples that the Talon registry shows. The sources are next to each source `main.roc` (`packages/*/package.toml`, `platforms/*/package.toml`, `platforms/boink-tool/app/package.toml`); `bundle` of `scripts/release-lib.sh` copies the file in and stops when it is missing or bad. `scripts/package-toml.py` checks the files, and the ci step `package-toml` runs it and its mutants (docs/RELEASING.md "package.toml in a bundle").
-
 ### New
 
+- Each release bundle has a `package.toml` at its root, the description, tags, licence, docs link and usage examples that the Talon registry shows. The sources are next to each source `main.roc` (`packages/*/package.toml`, `platforms/*/package.toml`, `platforms/boink-tool/app/package.toml`); `bundle` of `scripts/release-lib.sh` copies the file in and stops when it is missing or bad. `scripts/package-toml.py` checks the files, and the ci step `package-toml` runs it and its mutants (docs/RELEASING.md "package.toml in a bundle").
+- `{@render e}`: a template shows a plain Roc view that the app builds from template values. It takes an optional `key={k}`, and it stands where an element can stand: a component, an `{#each}` item, a `{#match}` case, a snippet or slot content. A recursive function shows a tree of any depth with no component for each level. Ready on the web (browser and server render), Blitz, DVUI, macOS, Android and iOS (guide: "A view built from data").
 - The package `boink-markdown` (`packages/markdown`, import name `md`): `Md.parse` reads CommonMark 0.31.2 with GFM tables and gives the blocks of a text as a plain tree with text and no byte offsets (`Md.Block`, `Md.Inline`, with `==` and JSON methods), with `Md.plain`, `Md.slug` and the options `tables`, `autolinks`, `ids` and `max_depth`. With `autolinks`, bare `www.` addresses, `http://`, `https://` and `ftp://` URLs and email addresses in the text become links (`auto: Extended`; GFM extended autolinks, never in code, inline HTML, link content or image alt text). The markdown plugin uses its parser; its output does not change. The release has it as the asset `roc-boink-markdown-<hash>.tar.zst`, with a row in `urls.txt` and `manifest.json`.
+- The check build's repair line names the place of the `{@render}` (file, line and column) when hydration falls back to a full mount of a view that breaks the HTML content model.
+
+### Changed
+
+- `runtime.js` grows by 518 bytes raw, 106 bytes with Brotli, in every web app: the repair line's place. The budgets of the release sizes are raised.
+- The engine's template compiler leaves out an element nested deeper than 512 levels, with a `refused` line in the check build. The browser's HTML parser has the same limit.
+
+### Tests and tools
+
+- The language server shows the form, the read set and the key of `{@render e}` on hover, and completes names in it. `boink explain` prints one line for each value.
+- Tests of `{@render e}` on the DVUI, macOS, Android and iOS targets.
+
+lock`, `Md.Inline`, with `==` and JSON methods), with `Md.plain`, `Md.slug` and the options `tables`, `autolinks`, `ids` and `max_depth`. With `autolinks`, bare `www.` addresses, `http://`, `https://` and `ftp://` URLs and email addresses in the text become links (`auto: Extended`; GFM extended autolinks, never in code, inline HTML, link content or image alt text). The markdown plugin uses its parser; its output does not change. The release has it as the asset `roc-boink-markdown-<hash>.tar.zst`, with a row in `urls.txt` and `manifest.json`.
 
 ## 0.0.6 (2026-12-20)
 

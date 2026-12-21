@@ -22,6 +22,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Variants: `{#match}`](#variants-match)
 - [Components: bindable props](#components-bindable-props)
 - [Component children: slots](#component-children-slots)
+- [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
 - [The markdown package](#the-markdown-package)
 - [Plugins](#plugins)
@@ -1333,6 +1334,69 @@ A slot can take arguments. The component gives them in the render, and the snipp
 
 The targets: html (web and Blitz), DVUI and macOS. In an editor, the language server gives the type and the source of a slot argument on hover (the component's argument, when it is a path), and goes from the name of a `{#snippet}` at a use to the render of the slot in the component. Examples: `examples/slots_tpl`, `examples/slots_nested_tpl` (forwarding and nested uses), `examples/slots_args_tpl` (arguments). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 4.6.
 
+## A view built from data (`{@render e}`)
+
+A template can show a plain Roc view that the app builds from template values: props, items, match payloads and model fields. The view has no state. Use it when the shape of the view comes from data at run time, such as a tree of any depth or a Markdown document. A recursive Roc function gives the view, so no component is needed for each level.
+
+A tree of any depth, in `Tree.roc`. Its view is a recursive function:
+
+```roc
+import core.View
+import html.Html
+
+Tree := [Leaf(Str), Node(Str, List(Tree))].{
+	is_eq : _
+
+	## A tree of any depth: the view is a recursive function, so no component is needed for each level.
+	view : Tree -> View({})
+	view = |t|
+		match t {
+			Leaf(s) => Html.el("li", [Html.class("leaf")], [Html.text(s)])
+			Node(s, kids) => Html.el("li", [Html.class("node")], [Html.text(s), Html.el("ul", [], List.map(kids, view))])
+		}
+}
+```
+
+A page shows it with `{@render e}`. Here `root` is a prop and `root_id` is a field of the model:
+
+```
+<section class="files">
+	{@render Tree.view(root) key={root_id}}
+</section>
+```
+
+Rules of use:
+
+| Rule | What it means |
+|---|---|
+| Where | Where an element can stand: an app template, a component, a page or a layout, an `{#if}` branch, an `{#each}` item, a `{#match}` case, a `{#key}` block, an `{#await}` part, a snippet or the content of a use. Not in the content of `template`, `noscript`, `iframe`, `xmp`, `noembed` or `noframes` (INERT HOLE) |
+| Refresh | The view keeps the values of the names it reads. When one of them changes, the view is built again. When the new value is equal (`==`), nothing happens |
+| `key=` | `key={k}` gives the key: the view is built again only when `k` changes. `k` is a `Str`. The option comes after the expression, at most once |
+| Equality | Without `key=`, every name the view reads needs an equality (`is_eq`). Otherwise the error is VIEW KEY. The tree type above has `is_eq : _` for this |
+| Handlers | A view with no state cannot write the model, so a handler in it is left out. The check build prints a line that names the attribute, for example `onclick left out: {@render} has no state`. The release build prints no line, and the other attributes stay |
+| Security | The view goes through the same escaping and attribute rules as every other view (docs/RECIPES.md, "XSS"). Tag and attribute names that come from data must come from a list of your own |
+| Types | `e` is a `View({})`. A view with state (a `View(Model)` with handlers) is a Roc type error at the `{@render}`, with the hint RENDER TYPE. Use `{@render Mod.view at p}` for that view (see the table below) |
+
+Note on the root of an app template: an expression there that reads no template name, such as `{@render Tree.view(root)}` with `root` a literal, is read as `{@render Mod.view}`, a view with state. A `View({})` value there gives a type error with a hint. Write `{@render View.stateless(e)}` there, or read a template name. In a component or an item, the same expression is the value form.
+
+This form and `{@render Mod.view at p}` differ:
+
+| | `{@render e}` | `{@render Mod.view at p}` |
+|---|---|---|
+| State | None: the view is `View({})` | A view on a lens of the model |
+| Where | Anywhere an element can stand | The root of an app template |
+| Names it reads | Template names, as a text hole reads them (props, items, `{@const}`, match payloads, the model) | No template names: the view is built one time |
+| Handlers | Left out, with a check-build line | Kept |
+
+Costs:
+
+| Cost | Size or time |
+|---|---|
+| Release size, first use in an app | About 19 KB of release wasm: the tree view above adds 102,599 B to a copy of the app with a text hole, 83,520 B. An app with no `{@render e}` gets 0 B |
+| Run time | Each new shape of the view is built and compiled by the template compiler of the runtime once. The compile is linear in the number of nodes |
+| Hydrated page | The data is in the page two times: in the HTML and in the flags. Keep the data small |
+| Depth | An element nested deeper than 512 levels is left out, the depth limit of the browser's HTML parser. The check build prints a `refused` line for it. The server render has no such limit, so a deeper page can differ between the server and the browser |
+
 ## Limits of the engine: rows and block handles
 
 The number of rows that an app shows is bound by memory. The handle spaces of the engine are far larger than any memory.
@@ -1443,6 +1507,8 @@ page = |text| Html.el("article", [], List.map(Md.parse(text, Md.default), block)
 Size rule: the package has no size limit. The time is linear in the size of the text, and `max_depth` limits the depth. The caller caps its input (a server that reads a user text refuses a text over its own limit before it calls `Md.parse`).
 
 `Block`, `Inline`, `Src`, `Pos`, `Slug` and `Hole` are also exposed. They are for the build plugin (`plugins/markdown`), which keeps byte offsets for its source map, and they are not stable. Use `Md` only.
+
+A template shows a `Md.parse` tree with the same form: write the recursive render function of this section and use `{@render e}` (see [A view built from data](#a-view-built-from-data-render-e)). The markdown plugin is different: it makes build-time templates from `.md` files.
 
 ## Plugins
 

@@ -445,6 +445,7 @@ Request data reaches the page only through `Html.render` and the flags element.
 | The shell (`<title>`, anything outside `Html.render`) | The shell's own: escape it yourself |
 | The flags element | `script_json` above. It is before `#app`: `getElementById` gives the first element with an id, so an element of the view with `id="boink-flags"` does not take its place |
 | `id` and `name` from request data | An element's `id` or `name` can take the place of one that page scripts look up, or of a property of its form. Put a prefix before it (`user-` and the value) |
+| The value form `{@render e}` (GUIDE, "A view built from data") | The same rules as every view here. Its handlers are left out. Tag and attribute names from data come from a list of the app's own |
 
 ### CSP
 

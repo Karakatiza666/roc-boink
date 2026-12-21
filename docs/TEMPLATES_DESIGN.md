@@ -170,7 +170,8 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `<Child bind:x={p} label="x" />` | `Child.view(step, { x: boink_bind_N_x, label: boink_prop_N_label })`: a structural `Scope` record for each bind (4.6) | 2 (done) |
 | `<Child bind:x={p}>content</Child>`, `{#snippet name(a)}` in a use, `{@render name(x)}` and `{#render name(x)}{:else}fallback{/render}` in a component | component children (JF7, 4.6 "Children"): the content of a use is the slot `children`, a `{#snippet}` in a use is the slot of that name, and the component renders a slot where it stands. `Child.view(step, props, { children: [...], name: ... })` in the view, and a slot record of op lists in the template ops | JF7 (done) |
 | `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6) | 2 (done) |
-| `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component | 2 (done) |
+| `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component. With no `at` in a component or an item, it is the value form (R4, 4.6a) | 2 (done) |
+| `{@render e}`, `{@render e key={k}}` (R4, 4.6a) | The value form: a `View({})` built from the template's values, placed where an element can stand. Refreshed when a name it reads changes (PV1 to PV12) | 0.0.7 (P2) |
 | `onclick={\|_, ctx\| ctx.after!(...); flash = "x"}` (a `Ctx` parameter, or an effect statement) at the root | `On(..., With(...))` through `boink_acts_with!`; the `Ctx` parameter reads `boink_ctx` | 2 (done) |
 | the same in an item | the handler is at the root type; its `Ctx` parameter is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
@@ -475,7 +476,17 @@ A use of a component can give it content, and the component renders the content 
 | Forwarding | `{@render children()}` in the content of another use gives this component's slot to that component. It is ordinary content of that use |
 | Component uses in content | Allowed, with content of their own. A component cannot use itself (a module cycle) |
 | Read sets | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state path of the use and the paths that the props of the use read. The index of an `{#each}` over a list in a slot argument (`{#each item.tags as t, i (t)}`) has its own path (`item@0.tags#`: the argument, the number of its content, the path of the list). No write overlaps it: a hole that reads only the index is called when its item moves, and not for a write that keeps the item in its place. `boink explain` shows the path. A node of the component that holds a slot render reads the use |
-| Name resolution of `{@render name()}` | A snippet of the template, then a slot (in a component), then a plain Roc view (not in a component) |
+
+Which form a `{@render}` takes is decided before the types are known, in this order (R1 to R4; the value form is R4):
+
+| Id | Form | Meaning |
+|---|---|---|
+| R1 | `{@render name(args)}`, `name` a snippet of the template | The snippet, expanded in place. A snippet, a slot or a value with the same name is NAME CLASH |
+| R2 | `{@render name(args)}` in a component, `name` a slot of the component | The slot. A `<script>` function or an imported value with that name is NAME CLASH |
+| R3 | `{@render Mod.view}`, `{@render Mod.view at p}` (a qualified name, no arguments); or any expression at the root of an app template with no `key=` that reads no template name | A stateful layer 3 view on a lens. A `View({})` value here is a Roc type error at the `{@render}`, with the hint RENDER TYPE: write `{@render View.stateless(e)}`, or read a template name |
+| R4 | Any other expression: a call with arguments, a `<script>` function, a name bound to a value (a prop, an item, a `{@const}`, a match payload), `key=`, or any expression in a component or an item | The value form (4.6a) |
+
+`at p` in a component, an item or the content of a use is RENDER, with the hint to write `{@render Mod.view(x)}` for a view built from values.
 
 | Error (`SLOT`) | Where |
 |---|---|
@@ -499,6 +510,25 @@ Tools: `boink explain` checks the scope of each hole in content against the rule
 A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet cannot render itself. A snippet body sees only its parameters and the model (lexical scope), not the names at the render site. A name of the snippet and the same name at the render site are two names, also in one hole (SN1): `{@render inner(sq.a.concat("!"), card.sub)}` in a snippet with the parameter `sq` gives `inner(sp, sq)` the `sq` of the caller in `sp`. The generated code binds the names of a constant in a block of its own when one of them is another name (or none) where the constant is read. A parameter may have any name that does not start with `boink_`, and two parameters of a snippet have two names. In a handler `ctx` is the handler's `Ctx`, also in a snippet with a parameter `ctx` (which the handler cannot read or write).
 
 `{@render Mod.view at p}` embeds a layer 3 view on the root field path `p` with `Lift.focus`; without `at`, the view is on the whole model. The view is built one time, so it cannot read template names.
+
+#### A view built from data (`{@render e}`, PV1 to PV12)
+
+A template shows a plain Roc view that the app builds from template values. The form is R4 (table in 4.6). The guide has an example (GUIDE, "A view built from data"). Every target takes it.
+
+| Id | Rule |
+|---|---|
+| PV1 | Place: where an element can stand. An app template, a component (a routed page or a layout too), a block part (`{#if}`, an `{#each}` item, a `{#match}` case, `{#key}`, an `{#await}` part), a snippet body, slot content. It is one node of its parent. In the content of `template`, `noscript`, `iframe`, `xmp`, `noembed` or `noframes` it is INERT HOLE |
+| PV2 | Type: `e` has the type `View({})`, the core view with the empty state. A view built with `Html.el`, `Html.text` and static attributes has it with no annotation. Boink converts it to the template's state type with `View.stateless` (handlers, subscriptions and tasks are left out, PV5) |
+| PV3 | Names: `e` and `key=` read template names as a text hole reads them: fields, props, items and their index, `{@const}` names, snippet parameters, match payloads, slot arguments. The read set is the read set of a text hole with the same expression |
+| PV4 | Refresh: the node keeps the values of the names it reads (with `key=`, the text of `k`). A write to a read name runs the view again. A value equal (`==`) to the kept one: nothing happens and `e` is not evaluated. Not equal: `e` is built, and the new view takes the place of the old one as `View.computed` does. Without `key=`, a read name whose type has no `is_eq` is the error VIEW KEY |
+| PV5 | Stateless: a handler in `e` is left out. The check build prints a `refused` line that names it, for example `onclick left out: {@render} has no state`. A subscription or a task becomes empty text, an `{#await}` shows its pending part. Holes and blocks (`{#each}`, `{#if}`, `{#match}`) stay and read the state `{}` with their own env. Writes from a view in a template are 0.0.8 work |
+| PV6 | Server render: `Html.render` prints the view at its place, with the escaping and the refusals of every other view. It needs no DOM |
+| PV7 | Hydration: the browser builds `e` from the same model (the flags) and adopts the server nodes. No full mount and no repair line, for a view that follows the HTML content model. A view that breaks the content model (a `div` in a `p`, an `a` in an `a`) gets a full mount of that part, and the check build prints the repair line with the place of the `{@render}`: ` in {@render} at Page.boink:14:21` (file, line and column). A value in an `{#await}` part has no place in the line |
+| PV8 | Security: no new raw path. The view goes through the printers and the runtime of every other view, with all XS1 rules. No `innerHTML`, no `{@html}`. Tag and attribute names from data come from a list of the app's own (RECIPES, "XSS") |
+| PV9 | Cost and depth: no size limit in Boink; the app caps its data. One run-time template compile for each new shape, linear in the nodes. The data is in the page two times for a hydrated page (HTML and flags). The engine's template compiler leaves out an element nested deeper than 512 levels, with a `refused` line in the check build. The server render has no such cap |
+| PV10 | Targets: web (browser and server render), Blitz, DVUI, macOS, Android and iOS all take the value form. No target gives a VIEW TARGET error. A dropped handler gives the same check-build line on each target |
+| PV11 | Tools: `boink explain` prints one line for each value: the form, the read set and the key (`{@render} value`, `key=`). The language server shows the form, the read set and the key on hover on `{@render`, and completes names in `e` as in a hole |
+| PV12 | Errors: RENDER (parse: no expression; `key=` without braces or empty; an option twice; an unknown option; `key=` on R1 to R3; `at` in a component, an item or content), VIEW KEY (PV4), NAME CLASH (4.6), INERT HOLE (PV1). A Roc type error in `e` (for example a `View(Model)` with handlers) is Roc's report at the `{@render}`, with the hint RENDER TYPE |
 
 ### 4.7 Subscriptions and tasks (version 3)
 
