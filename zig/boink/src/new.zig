@@ -101,6 +101,12 @@ pub fn fill(a: std.mem.Allocator, text: []const u8, urls: []const Url, missing: 
     return out.items;
 }
 
+/// `text` (an app.roc) with the entry `roc: "<version>"` as the last entry of its header.
+pub fn pinRoc(a: std.mem.Allocator, text: []const u8, version: []const u8) ![]const u8 {
+    const end = std.mem.indexOf(u8, text, "\n}\n") orelse return error.NoHeader;
+    return std.fmt.allocPrint(a, "{s}\n\troc: \"{s}\",{s}", .{ text[0..end], version, text[end..] });
+}
+
 fn say(io: Io, comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
     const s = std.fmt.bufPrint(&buf, fmt, args) catch fmt;
@@ -256,6 +262,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             },
             else => return e,
         };
+        o.* = pinRoc(a, o.*, files.roc_version) catch {
+            say(io, "boink new: the {s} template's {s} has no header end\n", .{ platform, f.name });
+            return 1;
+        };
     }
     if (!try isEmpty(io, target)) return 1;
     try cwd.createDirPath(io, target);
@@ -305,6 +315,15 @@ test "fill: each placeholder by its bundle's URL; an unknown one is an error" {
     try std.testing.expectError(error.Unclosed, fill(arena.allocator(), "{{roc-boink-web", &urls, &m));
 }
 
+test "pinRoc: the roc entry is the last entry of the header, with the version of .roc-version" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const out = try pinRoc(arena.allocator(), "app [Model, main] {\n\tpf: platform \"u\",\n\tcore: \"c\",\n}\n\nimport core.App\n", "nightly-1");
+    try std.testing.expectEqualStrings("app [Model, main] {\n\tpf: platform \"u\",\n\tcore: \"c\",\n\troc: \"nightly-1\",\n}\n\nimport core.App\n", out);
+    try std.testing.expect(std.mem.startsWith(u8, files.roc_version, "nightly-"));
+    try std.testing.expectError(error.NoHeader, pinRoc(arena.allocator(), "x", "v"));
+}
+
 test "parseUrls: urls.txt lines and a manifest" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -317,7 +336,7 @@ test "parseUrls: urls.txt lines and a manifest" {
 
 test "every template keeps the template rules (RELEASING.md, template/ in a platform bundle)" {
     for (files.templates) |t| for (t.files) |f| {
-        // Rule 5: no filled URL. Rule 2: no roc: entry.
+        // Rule 5: no filled URL. Rule 2: no roc: entry (boink new writes it).
         try std.testing.expect(std.mem.indexOf(u8, f.text, "https://") == null);
         try std.testing.expect(std.mem.indexOf(u8, f.text, ".tar.zst") == null);
         try std.testing.expect(std.mem.indexOf(u8, f.text, "\troc:") == null);

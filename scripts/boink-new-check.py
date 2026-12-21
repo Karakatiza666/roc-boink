@@ -105,14 +105,17 @@ def main():
         rules(args[0], rows(args[1:]))
     elif cmd == "compare" and len(args) >= 3:
         tdir, out, urls = args[0], args[1], rows(args[2:])
+        pin = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".roc-version"), "rb").read().strip()
         want, got = tree(tdir), tree(out)
         if want != got:
             sys.exit(f"{out} has the files {got}, not {want}")
         for f in want:
             exp = fill(open(os.path.join(tdir, f), "rb").read(), urls, os.path.join(tdir, f))
+            if f == "app.roc":  # boink new adds the Roc pin as the last header entry
+                exp = exp.replace(b"\n}\n", b'\n\troc: "' + pin + b'",\n}\n', 1)
             if open(os.path.join(out, f), "rb").read() != exp:
                 sys.exit(f"{out}/{f} is not {tdir}/{f} with its placeholders replaced")
-        print(f"[boink-new-check] compare: {out} is {tdir} with its placeholders replaced")
+        print(f"[boink-new-check] compare: {out} is {tdir} with its placeholders replaced and the Roc pin")
     else:
         sys.exit(__doc__)
 

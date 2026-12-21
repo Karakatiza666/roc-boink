@@ -155,7 +155,7 @@ The convention, for a tool that makes apps (for example Talon). Each rule is bin
 | Rule | Meaning |
 |---|---|
 | 1. Placeholders only in the header | A placeholder `{{KEY}}` is only the whole string of an `app.roc` header entry, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`Counter.boink` and others) and no other part of `app.roc` has a placeholder. The header stays Roc that parses. |
-| 2. No `roc:` entry | No template header has a `roc:` entry. The tool that makes the app writes the Roc pin itself. |
+| 2. No `roc:` entry | No template header has a `roc:` entry. The tool that makes the app writes the Roc pin itself (`boink new` adds `roc: "<.roc-version>"` as the last header entry). |
 | 3. KEY is the asset name | KEY is the asset file name without `-<hash>.tar.zst`: `roc-boink-web-<hash>.tar.zst` gives `{{roc-boink-web}}`. It is the first column of `urls.txt`, or `name` in `manifest-macos.json`. |
 | 4. The same release | A placeholder is the URL of a bundle of the same release as the template. An unknown KEY is an error: a tool must not write a file with a placeholder left in it. |
 | 5. No filled URLs | No template file has a URL (`https://`) or an asset name (`-<hash>.tar.zst`), so the bundle hash does not depend on the hashes of the other bundles. |

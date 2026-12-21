@@ -71,7 +71,8 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
 /// The module `new_files` of `boink new` (BN1, zig/boink/src/new.zig): each directory of
 /// templates/new/ is a template (its name is the `--platform` value), with every file in it
 /// (a file in a subdirectory is named `dir/file`). The files are copied into a generated directory and embedded from there, so only their
-/// content counts. They are the one source of the template text.
+/// content counts. They are the one source of the template text. `roc_version` is the text of
+/// .roc-version.
 fn newFiles(b: *std.Build, root: []const u8) *std.Build.Module {
     const Cache = struct {
         var owner: ?*std.Build = null;
@@ -101,6 +102,9 @@ fn newFiles(b: *std.Build, root: []const u8) *std.Build.Module {
         w.put(&src, b, "    } },\n");
     }
     w.put(&src, b, "};\n");
+    // The Roc version of the release: `boink new` writes it as the `roc:` entry of the app header.
+    _ = wf.addCopyFile(b.path(b.fmt("{s}.roc-version", .{root})), "roc-version.txt");
+    w.put(&src, b, "pub const roc_version = @import(\"std\").mem.trim(u8, @embedFile(\"roc-version.txt\"), \" \\t\\r\\n\");\n");
     const file = wf.add("new_files.zig", src.items);
     Cache.owner = b;
     Cache.mod = b.createModule(.{ .root_source_file = file });

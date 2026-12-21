@@ -1,3 +1,13 @@
+## Unreleased
+
+### Changed
+
+- `boink new` writes `roc: "<Roc version>"` as the last entry of the header of `app.roc`, on every platform. The version is the one that the release was built with (`.roc-version`, put into boink at build time), so it also works with `--urls`. A `roc` of another version prints a `roc version mismatch` warning.
+
+### Tests and tools
+
+- The tests of `boink new` check the `roc:` entry in the header of each platform.
+
 ## 0.0.7 (2026-12-21)
 
 ### New
