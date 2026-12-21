@@ -145,6 +145,11 @@ def check_all():
     tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "*package.toml"], capture_output=True, text=True, check=True).stdout.split()
     known = {os.path.join(d, "package.toml") for d in SOURCES.values()}
     bad += [f"{p}: in no row of SOURCES" for p in tracked if os.path.basename(p) == "package.toml" and p not in known]
+    # Each bundle is made by a release script: one of them calls `bundle NAME` (or sets NAME=).
+    import glob
+
+    made = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(ROOT, "scripts", "release*.sh")))
+    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in SOURCES if not re.search(r"(bundle |NAME=)" + re.escape(name) + r"(?![\w-])", made)]
     for b in bad:
         print(f"package-toml: {b}", file=sys.stderr)
     if bad:

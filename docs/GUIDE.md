@@ -23,6 +23,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Components: bindable props](#components-bindable-props)
 - [Component children: slots](#component-children-slots)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
+- [The markdown package](#the-markdown-package)
 - [Plugins](#plugins)
   - [The markdown plugin](#the-markdown-plugin)
 
@@ -1368,6 +1369,80 @@ A block handle is a `Template.Block`, a `U64`. The engine checks it on each use,
 The record `boink_op` is 48 bytes, align 8: ten `uint32_t` (`code`, `a`, `b`, `c`, `d`, `s1_off`, `s1_len`, `s2_off`, `s2_len`, `pad`) and `uint64_t block` at byte 40. A record that names a block (CLONE, SUB, UNSUB, LEAVE, REVIVE, LAZY) has it in `block`; every other record has `block` = 0.
 
 The mobile wire (`packages/mobile/boink_mobile.h`, `tests/mobile/wire-v1.json`) is version 1. It has the same record: `BOINK_MOBILE_RECORD_SIZE` 48, `BOINK_MOBILE_RECORD_ALIGN` 8. A host keeps the block whole: the low word alone is a stale handle. Node handles are `uint32_t`; handle 0 is the root and `BOINK_NONE` is no handle.
+
+## The markdown package
+
+The package `roc-boink-markdown` (import name `md`) reads Markdown into a plain tree of Roc values. It has no dependency, so it works in a browser app, in a server and in a tool. The value is a list of blocks, and a block holds inlines: text, with no byte offsets. A view renders it with a recursive Roc function.
+
+```roc
+app [main] {
+	pf: platform "<roc-boink-web URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+	md: "<roc-boink-markdown URL>",
+}
+
+import md.Md
+```
+
+`Md.parse(text, opts)` gives `List(Md.Block)`. It never fails: a text that is not Markdown is a paragraph. CommonMark 0.31.2 and the GFM pipe tables are read. Link reference definitions are resolved and removed. Front matter and boink holes are not read.
+
+| Option | Meaning |
+|---|---|
+| `tables` | GFM pipe tables become `Table` |
+| `autolinks` | With `Bool.True`, the GFM extended autolinks in a text become `Link` values: `www.` addresses, `http://` and `https://` addresses, and email addresses (`auto: Extended`). Text in code, in raw HTML, in a link and in an image alt is not changed |
+| `ids` | Each heading gets an `id`, the GitHub slug of its text, with `-1`, `-2` for a repeat. With `Bool.False`, `id` is `""` |
+| `max_depth` | The most nesting of quotes, lists and items, and of emphasis and links. Deeper content joins the container at `max_depth`, so a render function never recurses deeper |
+
+`Md.default` is `{ tables: Bool.True, autolinks: Bool.True, ids: Bool.True, max_depth: 32 }`.
+
+| Type | Forms |
+|---|---|
+| `Md.Block` | `Para(inlines)`, `Heading({ level, id, content })`, `Rule`, `Code({ info, text })`, `Html(text)`, `Quote(blocks)`, `List({ ordered, start, tight, items })`, `Table({ aligns, head, rows })` |
+| `Md.Inline` | `Text(text)`, `Code(text)`, `Soft`, `Hard`, `Emph(inlines)`, `Strong(inlines)`, `Link({ dest, title, content, auto })`, `Image({ src, title, alt })`, `Html(text)` |
+| `Md.Align` | `Plain`, `Left`, `Center`, `Right` |
+
+Both types have `==` and the JSON methods (`Encoding.Json`), so a tree can go from a server to a browser. A table row has one cell for each column. `Soft` is a line end in a paragraph: show a space or a line end. `Html` values are written as in the text, and `dest` and `src` are as written, with escapes and references decoded: the reader decides what is safe (for example, allow only `https`, `http` and `mailto` links).
+
+| Function | Gives |
+|---|---|
+| `Md.plain(inlines)` | The text of inlines with no markup, for alt text, search and ids |
+| `Md.slug(text)` | The GitHub heading slug of a text |
+
+A recursive render function, with `Html.el`:
+
+```roc
+inline : Md.Inline -> View(m)
+inline = |i|
+	match i {
+		Text(t) => Html.text(t)
+		Code(t) => Html.el("code", [], [Html.text(t)])
+		Soft => Html.text(" ")
+		Hard => Html.el("br", [], [])
+		Emph(xs) => Html.el("em", [], List.map(xs, inline))
+		Strong(xs) => Html.el("strong", [], List.map(xs, inline))
+		Link(l) => Html.el("a", [Html.attr("href", l.dest)], List.map(l.content, inline))
+		Image(im) => Html.el("img", [Html.attr("src", im.src), Html.attr("alt", im.alt)], [])
+		Html(_) => Html.text("")
+	}
+
+block : Md.Block -> View(m)
+block = |b|
+	match b {
+		Para(xs) => Html.el("p", [], List.map(xs, inline))
+		Heading(h) => Html.el("h${h.level.to_str()}", [Html.attr("id", h.id)], List.map(h.content, inline))
+		Quote(bs) => Html.el("blockquote", [], List.map(bs, block))
+		Code(c) => Html.el("pre", [], [Html.el("code", [], [Html.text(c.text)])])
+		List(l) => Html.el(if l.ordered "ol" else "ul", [], List.map(l.items, |item| Html.el("li", [], List.map(item, block))))
+		_ => Html.text("")
+	}
+
+page = |text| Html.el("article", [], List.map(Md.parse(text, Md.default), block))
+```
+
+Size rule: the package has no size limit. The time is linear in the size of the text, and `max_depth` limits the depth. The caller caps its input (a server that reads a user text refuses a text over its own limit before it calls `Md.parse`).
+
+`Block`, `Inline`, `Src`, `Pos`, `Slug` and `Hole` are also exposed. They are for the build plugin (`plugins/markdown`), which keeps byte offsets for its source map, and they are not stable. Use `Md` only.
 
 ## Plugins
 
