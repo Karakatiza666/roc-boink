@@ -2,6 +2,10 @@
 
 The extension has the version of the Boink release it ships with; the repository's CHANGELOG.md has the changes of each release.
 
+## 0.0.7
+
+- Part of Boink 0.0.7 (`boink-vscode-0.0.7.vsix`); no changes to the extension since 0.0.6. The language server of Boink 0.0.7 knows `{@render}`, typed snippet parameters and recursive snippets.
+
 ## 0.0.6
 
 - Part of Boink 0.0.6 (`boink-vscode-0.0.6.vsix`); no changes to the extension since 0.0.5. The language server of Boink 0.0.6 completes the attributes of native elements.

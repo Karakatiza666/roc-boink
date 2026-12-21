@@ -1,4 +1,4 @@
-## Unreleased
+## 0.0.7 (2026-12-21)
 
 ### New
 
@@ -11,6 +11,7 @@
 - Recursive snippets with no writes: a snippet can render itself, or a cycle of snippets can render each other, when every parameter has a type and no snippet of the cycle has a handler, `bind:`, write, `select=`, `Ctx` parameter, `{#await}` or component use. Each snippet of the cycle becomes a Roc function with no state. See the GUIDE section "Snippets: typed parameters and recursive snippets".
 - Android and iOS apps start with the Boink logo on a white launch screen (the Android 12 splash screen, a window background on Android 10 and 11, `UILaunchScreen` on iOS), and the logo is the default app icon. An app replaces it with resources of the same names (guide: "Launch screen and icon of a phone app").
 - Planned for 0.0.8: stateful recursion, recursive components and recursive snippets with writes.
+- An Android check build (a debuggable APK) runs the convention check and writes its report to logcat with the tag `Boink`, as the macOS host does: for example the `refused` line of a handler that `{@render e}` leaves out. A release build does not run it.
 
 ### Changed
 
@@ -28,6 +29,7 @@
 
 - The language server shows the form, the read set and the key of `{@render e}` on hover, and completes names in it. `boink explain` prints one line for each value.
 - Tests of `{@render e}` on the DVUI, macOS, Android and iOS targets.
+- The tree-sitter grammar (also used by Zed) and the VS Code grammar read typed snippet parameters (`{#snippet row(r : Row)}`), also with types that have parentheses such as `List(a)`.
 
 ## 0.0.6 (2026-12-20)
 
