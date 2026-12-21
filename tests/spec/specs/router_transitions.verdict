@@ -1,16 +1,17 @@
 test "router: a skipped view transition is no unhandled rejection"
 ok 1 size 800 600 1
-ok 2 click css "#about"
-ok 3 click css "#slash"
-ok 4 click css "#push-x"
-ok 5 expect-text css "#where" "/router/x?n=1 at 3"
-ok 6 click css "#tr"
-ok 7 host "watch-rejections"
-ok 8 host "back-fast" "2"
-ok 9 expect-text css "#where" "/router/about at 1"
-ok 10 host "expect-rejections" "0"
-ok 11 host "break-scroll"
-ok 12 forward
-ok 13 expect-text css "#where" "/router/slash at 2"
-ok 14 host "expect-rejections" "some"
-passed 14 of 14
+ok 2 expect-text css "#where" "/router?early=1 at 0"
+ok 3 click css "#about"
+ok 4 click css "#slash"
+ok 5 click css "#push-x"
+ok 6 expect-text css "#where" "/router/x?n=1 at 3"
+ok 7 click css "#tr"
+ok 8 host "watch-rejections"
+ok 9 host "back-fast" "2"
+ok 10 expect-text css "#where" "/router/about at 1"
+ok 11 host "expect-rejections" "0"
+ok 12 host "break-scroll"
+ok 13 forward
+ok 14 expect-text css "#where" "/router/slash at 2"
+ok 15 host "expect-rejections" "some"
+passed 15 of 15

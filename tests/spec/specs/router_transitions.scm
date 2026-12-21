@@ -10,6 +10,7 @@
     (bare))
   (steps
     (size 800 600)
+    (expect-text (css "#where") "/router?early=1 at 0")
     (click (css "#about"))
     (click (css "#slash"))
     (click (css "#push-x"))
