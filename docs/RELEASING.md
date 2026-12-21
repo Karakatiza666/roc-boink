@@ -71,7 +71,7 @@ The plugin platform and the macOS platform have no header file: a plugin names `
 
 ## Running long jobs
 
-The builds below are long and use much memory. On a machine that is shared, run each through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND`. It takes a free slot of its tier, caps the memory and sets a time limit. A job is 600 s at most. See "Capped jobs" in `README.md`.
+The builds below are long and use much memory. On a machine that is shared, run each through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND`. It takes a free slot of its tier, caps the memory and sets a time limit. A job is 600 s at most. See [Capped jobs](DEVELOPING.md#capped-jobs).
 
 `scripts/release-platforms.sh build` runs each host build as its own capped job (`scripts/job.sh heavy --peak`) and stops at the first failure. `scripts/release-platforms.sh steps` prints the commands, to run them one by one.
 

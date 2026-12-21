@@ -16,7 +16,7 @@ How the repository is laid out, how to build and test it, how the platforms and 
 - [Release bundles and using them](#release-bundles-and-using-them)
 - [Run an app](#run-an-app)
 - [Add an app](#add-an-app)
-- Capped jobs and the peaks of the ci steps: [README, Capped jobs](../README.md#capped-jobs)
+- [Capped jobs](#capped-jobs)
 
 ## The layers
 
@@ -96,7 +96,7 @@ The markdown tests of `test-roc` get the CommonMark spec (https://spec.commonmar
 
 From a desktop session, start the browser suites and `scripts/ci.sh` with `env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS` before the command, so that no test reaches your display or your session bus. As a second guard, every launcher of headless Chromium in the repo also drops these three variables, and `XAUTHORITY` and `SSH_AUTH_SOCK`, from the browser's environment itself: the node scripts through `scripts/browser-env.mjs`, and the Roc tests that use roc-playwright (`tests/e2e/Browser.roc`, `examples/todomvc/tests/TodoPage.roc`, `tests/spec/web.roc`, `tests/release/apps_test.roc`) from the Playwright driver's. The ci step `browser-env` (`tests/browser-env/run.sh`) checks each launcher against a fake browser.
 
-Each build and test job runs capped; the tiers, the slots and the measured peak of each job are in [README, Capped jobs](../README.md#capped-jobs).
+Each build and test job runs capped; the tiers, the slots and the measured peak of each job are in [Capped jobs](#capped-jobs).
 
 ## Boink block platform
 
@@ -400,3 +400,79 @@ Then open <http://localhost:8788/counter/> or any other example by name.
 2. Optional: `examples/<name>/www/index.html` (a plain shell with one `id="app"` and no script: boink adds its tags; else boink writes its own), `examples/<name>/www/test-page.html` (a page with its own mount script, hydration hooks or `?n=`, for `serve.mjs`, which prefers it; `boink dev` does not use it), and a browser test `tests/e2e/<name>_test.roc` or `examples/<name>/tests/*_test.roc`.
 
 `zig build` finds new apps without a change to `build.zig`.
+
+## Capped jobs
+
+On a machine that many sessions share, run each build or test through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- <command>`. It holds a slot of its tier for the job's lifetime and runs the command in a `systemd-run --user --scope` with a memory cap, no swap and a time limit. The locks are in the main checkout's `.tmp/`, so the slots are shared by all worktrees. Exit 137 is a kill (the wrapper says whether the memory cap did it), and 124 is the timeout. `--peak` prints the scope's `memory.peak`. The log of a job has `[job] slot <lock> taken at <time>` when it gets its slot and `[job] ran N s` at the end, the run time on `CLOCK_MONOTONIC` without the slot wait. With `JOB_TIER=medium` (or `heavy`), `scripts/ci.sh` and `scripts/perf-record.sh` run each step through `job.sh` in that tier.
+
+| Tier | Slots (locks in `.tmp/`) | MemoryMax | Swap | Timeout |
+|---|---|---|---|---|
+| heavy | 4: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock`, `heavy3.lock`, `heavy4.lock` | 16G | 0 | 600 s at most |
+| medium | 2: `medium1.lock`, `medium2.lock` | 6G | 0 | 600 s at most |
+
+A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. A job that needs more than 16G, such as a zig build of the Roc compiler itself, takes several slots with `scripts/job.sh --slots heavy=N[,medium=M] [--mem SIZE] -- <command>` (N from 0 to 4, M from 0 to 2): its MemoryMax is the sum of its slots (16G each heavy, 6G each medium) or a smaller `--mem`. It keeps the slots it gets while it waits for the rest, and only one such job gathers at a time (`.tmp/multi.lock`), so it is not starved and cannot deadlock. Do not hold one lock while waiting for another in a script of your own; use `--slots`. One step that cannot be split, such as a ReleaseFast compile of the Roc compiler, may take up to 1800 s with `--long`, and only with `--slots heavy=3` or `--slots heavy=4`; every other job has 600 s at most. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
+
+| Job | Peak | Tier |
+|---|---|---|
+| `zig build boink` (cold) | 2.1 GiB | medium |
+| `zig build --build-file zig/boink/build.zig -Dtarget=x86_64-linux -Dcpu=baseline -Dstrip` (cold; the boink of package-blitz.sh, 119 s; for aarch64-macos.15.0, 1.0 GiB, 35 s) | 1.2 GiB | medium |
+| ci step `boink-build` (tests/ci/boink_build_test.sh and gate_fixes_test.sh, read files only, about a second) | 11 MiB | medium |
+| `roc check packages/core/main.roc` | 125 MiB | medium |
+| `roc test packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |
+| `zig build boink-test` | 668 MiB | medium |
+| `zig build plugin-host` (the plugin platform's host, cold 19 s) | 444 MiB | medium |
+| ci step `plugin-e2e` (`zig build plugin-e2e`: the boink build, then tests/plugin/run.sh, about 20 s with boink built) | 1.6 GiB | medium |
+| ci step `tutorial` (`scripts/tutorial-check.sh web`: `boink check`, `boink test` and `boink build` of the 21 basics and web lessons, and the README blocks and links; 98 s cold, with the boink and web host builds of a new worktree; 30 s warm) | 4.7 GiB cold (4993544192 B); 230 MiB warm | heavy |
+| ci step `tutorial-desktop` (`scripts/tutorial-check.sh desktop`: the 6 Blitz lessons checked and built, never run; 148 s cold, with the Blitz host's cargo build, `scripts/blitz.sh host`; 8 s warm) | 5.3 GiB cold (5674024960 B); 555 MiB warm | heavy |
+| `boink check` of an app with a `Build.roc` (examples/plugin_tpl): the plugin runner build, cold 2.8 s (an empty roc cache), 3.1 s (a new key, roc cache warm); a stored runner 0.18 s, 80 MiB | 155 MiB | medium |
+| `zig build boink-lsp-test` (all of `tests/lsp/run.sh`) | 236 MiB | medium |
+| `zig build boink-lsp-test-1` to `-3` (ci steps `boink-lsp-1` to `-3`, `--only boink-lsp` names the three: the broken-buffer sweep on every third template each, part 1 also the other checks of `tests/lsp/`; 35, 29 and 31 s at a load average of 7 to 9, where the one step took 472 to 547 s) | 160 MiB (part 1), 44 MiB (part 3) | medium |
+| `zig build spec-native` | 457 MiB | medium |
+| `zig build spec-web-build` (ci step `spec-web-build`: the 63 apps of the web specs and their mutants' specs, hydrate and the web runner; 83 s warm, 139 s in a new worktree, which also builds the web hosts and boink, at a load average of 4 to 6) | 1627 MiB with an empty zig cache in a new worktree, about 1.6 GiB warm (2026-12-10) | medium |
+| `zig build spec-web-apps -Dprebuilt-apps -Dprebuilt-spec-web` (ci step `spec-web-apps`: the 48 specs only, on the apps of `apps` and the runner of `spec-web-build`; 51 s at a load average of 5 to 9, 122 s at 10 to 13; 250 s when it built the apps itself) | 373 to 380 MiB | medium |
+| `zig build spec-web -Dprebuilt-spec-web` (ci step `spec-web`: the specs only, 87 s; 798 MiB when it built its apps itself) | 388 to 397 MiB | medium |
+| `zig build spec-web-mutants-1` to `spec-web-mutants-7` (seven parts; 199 to 243 s each; with `-Dprebuilt-spec-web` `spec-web-mutants-1` ran 158 s warm with 17 of the 117 mutants; three mutant runners are built at once). Each mutant run is a scope of its own with `MemoryMax=1.5G` (`scripts/mutant-cap.sh`), outside the step's scope: 197 to 299 MiB, and a mutant that loops ends at its 1.5G cap (2026-12-10) | 2.6 to 2.7 GiB (parts 1 to 4, measured 2026-12-10) | medium |
+| `zig build e2e-web-1` to `e2e-web-7 -Dprebuilt-apps` (98 to 157 s each; `e2e-web-6` and `e2e-web-7` 122 and 119 s alone) | 1.1 to 1.7 GiB (`e2e-web-1` 1.7 GiB) | medium |
+| `zig build e2e-templates-2` to `-4` (ci steps of the same names, the template browser tests of `scripts/boink-e2e.sh` but TodoMVC's; 158, 188 and 140 s at a load average of 10 to 12) | 733, 452 and 465 MiB; 2.3 GiB with a cold build of the check host and boink | medium |
+| `zig build web-apps` (all apps, one job; 200 to 283 s warm, 260 to 318 s in a new worktree, which also builds the web hosts and boink, at a load average of 6 to 16) | 569 to 649 MiB warm; 2.0 to 2.3 GiB in a new worktree | medium |
+| `zig build web-apps-1` to `-3` (ci steps `apps-1` to `apps-3`, `--only apps` names the three; a third of the apps each; in a new worktree at a load average of 6 to 9: 243, 191 and 111 s, part 1 with the cold build of the web hosts and boink; 157, 192 and 105 s in a second run) | 2.3 GiB (part 1, cold); 390 to 706 MiB | medium |
+| `zig build test-roc` (135 s cold at a load average of 5 to 7; 1 s with roc's cache). Its largest part is `roc test --no-cache --specialize=yes tests/unit/main.roc`: 6.5 GiB; 4.3 GiB without TestHostTests, which `test-roc-host` runs. A warm run that roc's cache answers takes about 1 s and 40 MiB, so a measure after a run is not the peak; cold here is an empty roc cache (`XDG_CACHE_HOME` a new directory). `scripts/ci.sh` runs it in a heavy slot also with `JOB_TIER=medium` (`HEAVY_STEPS`) | 3.2 GiB cold (3392036864 B); 40 MiB warm | heavy |
+| `zig build test-roc-host` (ci step `test-roc-host`: `roc test --specialize=yes tests/unit/TestHostTests.roc` alone; TestHost compiles again for each model type of its tests, so with the rest of tests/unit a cold run went past 16G; 152 s cold at a load average of 5 to 7) | 13.5 GiB cold (14459875328 B) | heavy |
+| `zig build test-native` (64 to 78 s) | 1.1 GiB | medium |
+| `zig build test-node -Dprebuilt-apps` (22 s; 228 to 335 s when it builds the apps) | 1.2 GiB | medium |
+| `zig build e2e-native` (8 s) | 1.3 GiB | medium |
+| `zig build release` (24 to 33 s with its check `scripts/release-stages.sh`; `scripts/release.sh` measured alone) | 770 MiB | medium |
+| `zig build release-apps` (68 s) | 689 MiB | medium |
+| ci step `release-dvui` (the DVUI bundles: the two host builds, `zig build release` into a scratch dist, `scripts/release-dvui.sh 0.0.2` and `check`, and the mutants of `tests/release/dvui_mutants/run.sh`, each in a job of its own; 304 s in all with the hosts built, `CI_PEAK=1`) | 1.6 GiB (`zig build release`; `release-dvui.sh` 376 MiB, its `check` 441 MiB, a mutant 0.39 to 1.7 GiB) | medium |
+| ci step `release-tools` (`scripts/release-tools.sh build-one` for x86_64-linux, aarch64-linux, x86_64-windows and aarch64-macos, one job each, cold 64 to 152 s; then `tests/release/tools_test.sh`, 290 MiB) | 920 MiB to 1.4 GiB | medium |
+| ci step `release-boink-tool` (`zig build boink-tool-host`, cold 69 s; then `tests/release/boink_tool_test.sh`, 250 MiB) | 5006 MiB with a cold host (2026-12-10) | heavy |
+| ci step `browser-env` (`tests/browser-env/run.sh`; 138 to 243 s, four Roc builds) | 996 MiB to 1.0 GiB | medium |
+| ci step `jfb` (`scripts/jfb.sh ci`: the tables of the two READMEs compared with the newest run file, the harness fetched, the entry built, `isKeyed` and the smoke run; 45 s with the web hosts and boink built; `scripts/jfb.sh build` alone in a new worktree, which also builds them, 81 s) | 1.1 GiB; 2.4 GiB for the build in a new worktree | medium |
+| `scripts/jfb.sh table --readme --from FILE` (the tables of a run file; under 1 s) | 16 MiB | medium |
+| `zig build dvui-check` | 395 MiB | medium |
+| `zig build spec-dvui` | 1.3 GiB | medium |
+| `zig build spec-dvui-1`, `spec-dvui-3` (the specs of every third app; 145 and 128 s on nightly-2026-11-30-67e986d) | 486 and 494 MiB | medium |
+| `zig build spec-dvui-mutants` (5 mutants; 140 s) | 352 MiB | medium |
+| `zig build dvui-tpl` | 1.3 GiB | medium |
+| `zig build macos-engine-test` | 265 MiB | medium |
+| ci step `macos-linux-spec` (`zig build macos-linux-spec`: the macOS specs on the Linux test host and their mutants; 145 to 163 s warm; 514 MiB warm, about 5 GiB with a cold boink and test host, so `HEAVY_STEPS`) | 5 GiB cold | heavy |
+| ci step `grammar` (`editors/tree-sitter-boink/test/run.sh`; under a second) | 26 MiB | medium |
+| ci step `vscode` (editors/vscode: `npm ci`, check, test, the grammar tests, the VSIX, `tests/release/vscode_test.sh`; six jobs, 4 to 6 s with the npm cache warm) | 50 to 533 MiB (`npm ci` the most) | medium |
+| `zig build spec-blitz` (Blitz host already built; 264 to 466 s, so ci runs it in three parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
+| `zig build spec-blitz-1` to `spec-blitz-3` (Blitz host already built; the specs of every third app; 103 to 136 s each warm at a load average of 6 to 8, 185 s in a new worktree with the spec flavor built) | 1.4 to 2.0 GiB warm; up to 3.9 GiB in a new worktree | medium |
+| `zig build spec-blitz-mutants-1`, `spec-blitz-mutants-2` (Blitz host already built; 93 and 103 s warm, 20 and 19 of the 39 mutants) | 1.4 to 1.6 GiB | medium |
+| ci step `blitz-window` (Blitz host already built, as for the next four; 87 to 114 s) | 1.1 GiB | medium |
+| ci step `blitz-windows` (9 to 16 s) | 1.3 GiB | medium |
+| ci step `blitz-dev-window` (76 to 115 s; the peak with a rebuild of a host flavor, 1.2 to 1.7 GiB warm) | 2.0 GiB | medium |
+| ci step `blitz-a11y` (52 to 71 s) | 1.2 GiB | medium |
+| ci step `blitz-wayland` (33 to 38 s) | 570 to 583 MiB | medium |
+| ci step `blitz-window-wayland` (108 to 109 s) | 666 to 815 MiB | medium |
+| ci step `blitz-windows-wayland` (8 s) | 495 to 903 MiB | medium |
+| ci step `blitz-dev-window-wayland` (74 s) | 1.3 GiB | medium |
+| `zig build dvui-test-engine` (`scripts/ci.sh` runs it in a heavy slot also with `JOB_TIER=medium`: `HEAVY_STEPS`) | 4.5 GiB | heavy |
+| `scripts/blitz.sh host` (cargo build of the Blitz host; ci step `blitz-host`, always in a heavy slot; 165 s in a new worktree) | 5.0 to 5.3 GiB | heavy |
+| `scripts/blitz.sh host-deps` (every dependency of the Blitz host, `scripts/cargo-deps.sh`; the first job of ci's `blitz-host`, then `scripts/blitz.sh host` builds the host crate and the engine: cold 216 s and 20 s at a load average of 25, against 186 s in one job; warm 0 and 1 s) | 5.1 GiB cold; 734 MiB for the `host` after it | heavy |
+| `scripts/package-blitz.sh build host-deps`, then `host` (dist profile; cold 102 to 128 s, then 142 s for the fat LTO of the host crate, against 263 s for one host in one job; warm 0, 0, 1 s) | 5.6 GiB for host-deps, 2.6 GiB for a host crate | heavy |
+| `scripts/blitz.sh cross-deps TRIPLE`, then `cross TRIPLE` (ci's `blitz-cross-*`, two jobs; cold aarch64-unknown-linux-gnu 235 s and 31 s, x86_64-pc-windows-gnullvm 136 s and 60 s; warm 1 and 7 s) | 4.1 to 5.0 GiB for cross-deps (heavy slot in ci); 1.2 to 1.4 GiB for cross | heavy |
+
+`zig build test` is the four parts `test-roc`, `test-native`, `test-node` and `e2e-native` (the TestHost programs of `tests/native`), the browser suite is the parts `e2e-web-1` to `e2e-web-7`, and the Blitz specs `zig build spec-blitz` are the parts `spec-blitz-1` to `spec-blitz-3` (the specs of every third app each): `scripts/ci.sh` runs each as its own step, after the steps `apps-1` to `apps-3` (`zig build web-apps-1` to `-3`, a third of the apps each; `apps` names the three in `--only` and `--skip`), with `-Dprebuilt-apps` when all three passed, so a part does not build the apps again. A run of e2e-web parts without `apps` (`--only e2e-web-2`) runs the three too, as jobs of their own before them: a part that built the apps in its own job reached the 600 s cap under load. Only `--skip apps` (or of one of its parts) leaves the build to each part. `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot. With `JOB_TIER`, the line of a step also shows its jobs' own time, `(ran N s)`, the slot wait excluded: the sum of the `[job] ran` lines of its log. `results.tsv` keeps the time with the wait. A step that builds the Blitz host when it is stale (`spec-blitz` and its parts, `spec-blitz-mutants-*`, the `blitz-test-*` parts, the Blitz window steps) is heavy unless `scripts/blitz.sh host` ran first. So `scripts/ci.sh` runs the step `blitz-host` before them also when they are wanted without it (`--only spec-blitz-2`), as a job of its own in a heavy slot, also with `JOB_TIER=medium`: a part that built the host in its own job reached the 600 s cap. When `blitz-host` fails, those steps fail without a run. Only `--skip blitz-host` leaves the build to each step. In the same way, `spec-web` and the parts `spec-web-mutants-1` to `-7` run on what the step `spec-web-build` built (`scripts/spec-web.sh --build`: the apps of their specs, hydrate and the web runner, into `.tmp/spec-web-build`), with `-Dprebuilt-spec-web`, and `scripts/ci.sh` runs `spec-web-build` before them also when they are wanted without it (`--only spec-web`), as a job of its own: `spec-web`, which built its apps in its own job, reached the 600 s cap under load before a spec ran. When `spec-web-build` fails, those steps fail without a run; a run whose build is missing or stale fails at once and builds nothing. Only `--skip spec-web-build` leaves the build to each step, and `zig build spec-web` alone still builds first. `spec-web-apps` runs on both builds, the apps of `apps` and the runner of `spec-web-build`, so a run of it runs both steps first, and it fails without a run when either failed; a run whose apps are stale (their stamp, `build/OPT/web-apps.stamp`, is not the tree's) fails at once. That stamp is written by `zig build web-apps` or, after the parts, by `zig build web-apps-stamp` (the last part's job in `scripts/ci.sh`), and only when the stamp of each part (`web-apps-N.stamp`) is the tree's. A job that is not in the table runs as heavy with `--peak` until its peak is known.

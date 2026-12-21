@@ -18,7 +18,7 @@
 # leaves headroom under 6G); a build of the Roc compiler is always heavy. A zig build of the
 # Roc compiler itself (MemoryMax=40G) holds three heavy slots (--slots heavy=3), so at most one
 # other heavy job runs beside it: 40G + 16G + 2 x 6G stays under app.slice's 78G. The jobs measured
-# so far and their peaks are in README.md, "Capped jobs". A job not listed there runs as
+# so far and their peaks are in docs/DEVELOPING.md, "Capped jobs". A job not listed there runs as
 # heavy with --peak until its peak is known.
 #
 # The locks are in the main checkout's .tmp/ (from `git rev-parse --git-common-dir`), so
