@@ -99,6 +99,8 @@ class Host(
     /** Called with a URL that the app asked the system to open (`Router.load!`). */
     var onOpen: (String) -> Unit = {}
 
+    private var checking = false
+
     /** Diagnostics: log lines, halts. */
     var onLog: (level: Int, text: String) -> Unit = { _, _ -> }
 
@@ -189,6 +191,7 @@ class Host(
                 is Turn.Start -> {
                     // Every stored entry goes in before start, in file order.
                     for ((k, v) in store.load()) engine.storagePut(0, k, v)
+                    checking = t.options and 1 != 0
                     engine.start(t.flags, t.options)
                     1
                 }
@@ -217,6 +220,11 @@ class Host(
             }
             // Copy the whole batch (also when the entry returned 0) before the engine may reuse its buffers.
             val batch = Batch(engine.ops(), engine.arena())
+            // The check start (BOINK_START_CHECK): its report lines go to the log, as the macOS host does.
+            if (checking) {
+                val report = engine.checkReport().decodeToString().trimEnd('\n')
+                if (report.isNotEmpty()) onLog(1, "check: $report")
+            }
             engine.clear()
             val applied = mirror.apply(batch, turns)
             turns += 1

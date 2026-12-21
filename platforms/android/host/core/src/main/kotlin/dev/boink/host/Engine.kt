@@ -40,6 +40,8 @@ interface Engine {
 
     /** The arena of the last entry, copied. */
     fun arena(): ByteArray
+    /** The broken promises of the convention check since the last call (a check start only; empty otherwise). */
+    fun checkReport(): ByteArray = ByteArray(0)
     fun clear()
     fun deinit()
 }
@@ -64,6 +66,7 @@ class JniEngine : Engine {
     override fun ask() = BoinkEngine.ask()
     override fun ops() = BoinkEngine.ops()
     override fun arena() = BoinkEngine.arena()
+    override fun checkReport() = BoinkEngine.checkReport()
     override fun clear() = BoinkEngine.clear()
     override fun deinit() = BoinkEngine.deinit()
 }

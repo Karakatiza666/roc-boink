@@ -1482,8 +1482,10 @@ class Run:
         if texts(self.d.state()["tree"]) != texts(s["tree"]):
             raise Fail("the dropped button changed the screen")
         log = [l for l in self.d.logcat("-s", "Boink").splitlines() if "refused" in l]
+        if not any("has no state" in l for l in log):
+            raise Fail("the check build logged no refused line for the dropped handler (logcat Boink: " + repr(log[:2]) + ")")
         self.d.no_crash(pid)
-        return "tree 2/1/end/leaf 0, deeper and wider rebuild, click local, dropped inert; refused line: " + (log[0].split(": ", 1)[-1][:90] if log else "none in the log")
+        return "tree 2/1/end/leaf 0, deeper and wider rebuild, click local, dropped inert; refused line: " + log[0].split(": ", 1)[-1][:90]
 
     # ------------------------------------------------------------ run
 

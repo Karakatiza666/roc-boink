@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -70,7 +71,8 @@ object Session {
             ValueAnimator.registerDurationScaleChangeListener(listener)
             scaleListener = listener
         }
-        h.start()
+        // A debuggable (check) build runs the convention check; a release build has 0 B of it.
+        h.start(options = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) 1 else 0)
         h.restore(restore)
         h
     }
