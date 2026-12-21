@@ -239,9 +239,9 @@ for src in tests/release/apps/spa examples/todomvc_tpl; do
     "_boink/locks.$(h8 "$dist/roc-boink-locks.js").js" \
     "_boink/app.$(h8 "$o/url-release.wasm").wasm" | LC_ALL=C sort)
   have=$(cd "$site" 2>/dev/null && find . -type f -printf '%P\n' | LC_ALL=C sort)
-  # Every wanted file is there; the only others are the host files of the site (RT16g).
+  # Every wanted file is there; the only others are the host files of the site (RT16g) and the default favicon of an app with no icon (favicon.svg, favicon.ico).
   missing=$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | tr '\n' ' ')
-  extra=$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | grep -vxE '_redirects|_headers|staticwebapp.config.json|.htaccess' | tr '\n' ' ')
+  extra=$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | grep -vxE '_redirects|_headers|staticwebapp.config.json|.htaccess|favicon.svg|favicon.ico' | tr '\n' ' ')
   ok=0
   [ -z "$missing" ] && [ -z "$extra" ] && [ -f "$r/.boink/app/site-manifest" ] && ok=1
   echo "site listing of $app: missing: ${missing:-none}; unexpected: ${extra:-none}" >&2
