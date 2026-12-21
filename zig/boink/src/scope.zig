@@ -1383,3 +1383,26 @@ test "checkFocus: a literal id no element has is an error; blocks, snippets and 
     try std.testing.expectEqual(@as(usize, 1), (try Run.of(a, closed, panel)).len);
     try std.testing.expectEqualStrings("`ctx.focus!(\"#nope\")`: no element has `id=\"nope\"` in this template, its blocks, snippets and components, so the focus would not move. The ids are `#a`.", (try Run.of(a, closed, panel))[0].message);
 }
+
+test "componentSlots: a call of a script definition, an import, a prop, a bind or a template name is a value, not a slot (docs/RENDER_VALUE_DESIGN.md 3.2 step 2)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc" component>
+        \\import Fmt exposing [fmt]
+        \\import "a.txt" as txt : Str
+        \\Binds : { xs : List(I64) }
+        \\Props : { p : I64 -> View({}) }
+        \\
+        \\show : I64 -> View({})
+        \\show = |x| View.text("")
+        \\</script>
+        \\<ul>{@render show(1)}{@render fmt(1)}{@render txt(1)}{@render p(1)}{@render xs(1)}{#each xs as f (f)}{@render f(1)}{@render row(f)}{/each}{@const g = show}{@render g(1)}{@render children()}</ul>
+        \\
+    ;
+    const slots = (try componentSlots(a, src)).?;
+    try std.testing.expectEqual(@as(usize, 2), slots.len);
+    try std.testing.expectEqualStrings("row", slots[0].name);
+    try std.testing.expectEqualStrings("children", slots[1].name);
+}

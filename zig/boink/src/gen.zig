@@ -17006,9 +17006,10 @@ test "render forms (docs/RENDER_VALUE_DESIGN.md 3.2): R1 to R4, NAME CLASH, `key
             return e;
         };
     }
-    // R1, R2 and R3 of today compile.
+    // R1, R2 and R3 of today compile. R1 comes before R4: a snippet with the name of a field.
     for ([_][2][]const u8{
         .{ app, "{#snippet s(v)}<b>{v}</b>{/snippet}<main>{@render s(n)}{@render Plain.view}{@render Plain.view at sub}{@render show(1)}</main>" },
+        .{ app, "{#snippet sub(v)}<b>{v}</b>{/snippet}<main>{@render sub(n)}</main>" },
         .{ comp, "<ul>{@render children()}{#each xs as x (x)}{@render row(x)}{/each}</ul>" },
     }) |c| {
         const src = try std.mem.concat(a, u8, &.{ c[0], c[1] });
