@@ -439,6 +439,9 @@ test "make: release reads no keep and renders no template app" {
     try std.testing.expect(std.mem.indexOf(u8, out, "law/release/main.roc") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "inputs_dir: \"targets/release/\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "\"debug_on\"") == null);
+    // The check-only anchor_places export is in the check and dev builds, not in the release wasm.
+    try std.testing.expect(std.mem.indexOf(u8, out, "anchor_places") == null);
+    try std.testing.expect(std.mem.indexOf(u8, web_text.debug_exports, "\"anchor_places\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "render_for_host = |b|\n\tmatch main.?ops {\n\t\tOk(_) => \"\"\n\t\tErr(MissingField) => Law.render(main.view, Box.unbox(b))\n\t}\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, "page_for_host = |b|\n\tmatch main.?ops {\n\t\tOk(_) => \"\"\n\t\tErr(MissingField) => Law.page(main.view, Box.unbox(b))\n\t}\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, out, web_text.view) != null);
@@ -450,6 +453,7 @@ test "make: release reads no keep and renders no template app" {
     const dev = try make(a, .web, test_main, "main.roc", .{ .dev = true }, &fail);
     defer a.free(dev);
     try std.testing.expect(std.mem.indexOf(u8, dev, "\"dev_specs\", \"start\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, dev, "\"anchor_places\", ") != null);
     try std.testing.expect(std.mem.indexOf(u8, dev, "inputs_dir: \"targets/dev/\"") != null);
     // The dev host runs the render law: the check render stays.
     try std.testing.expect(std.mem.indexOf(u8, dev, web_text.render) != null);
