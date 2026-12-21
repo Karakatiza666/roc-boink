@@ -4,4 +4,3 @@
                                 ^
 
 The type of the snippet parameter `b` is not a Roc type: write a type name, `List(Str)`, `{ id : U64 }` or a type variable.
-

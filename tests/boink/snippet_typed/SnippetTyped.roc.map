@@ -20,9 +20,9 @@
 125 18 23 24 4
 132 18 24 17 7
 140 18 24 26 4
-n 101 18 101 19 ARGUMENT TYPE	The parameter `r : Row` of the snippet `line` (SnippetTyped.boink:13:16) wants this type.
-n 109 18 109 22 ARGUMENT TYPE	The parameter `n : U64` of the snippet `line` (SnippetTyped.boink:13:32) wants this type.
-n 117 18 117 23 ARGUMENT TYPE	The parameter `value : Str` of the snippet `shown` (SnippetTyped.boink:17:17) wants this type.
-n 125 18 125 22 ARGUMENT TYPE	The parameter `all : List(a)` of the snippet `shown` (SnippetTyped.boink:17:30) wants this type.
-n 132 18 132 25 ARGUMENT TYPE	The parameter `value : Str` of the snippet `shown` (SnippetTyped.boink:17:17) wants this type.
-n 140 18 140 22 ARGUMENT TYPE	The parameter `all : List(a)` of the snippet `shown` (SnippetTyped.boink:17:30) wants this type.
+n 101 18 101 19 ARGUMENT TYPE	The snippet `line` declares the parameter `r : Row` (SnippetTyped.boink:13:16): the argument must have this type.
+n 109 18 109 22 ARGUMENT TYPE	The snippet `line` declares the parameter `n : U64` (SnippetTyped.boink:13:32): the argument must have this type.
+n 117 18 117 23 ARGUMENT TYPE	The snippet `shown` declares the parameter `value : Str` (SnippetTyped.boink:17:17): the argument must have this type.
+n 125 18 125 22 ARGUMENT TYPE	The snippet `shown` declares the parameter `all : List(a)` (SnippetTyped.boink:17:30): the argument must have this type.
+n 132 18 132 25 ARGUMENT TYPE	The snippet `shown` declares the parameter `value : Str` (SnippetTyped.boink:17:17): the argument must have this type.
+n 140 18 140 22 ARGUMENT TYPE	The snippet `shown` declares the parameter `all : List(a)` (SnippetTyped.boink:17:30): the argument must have this type.

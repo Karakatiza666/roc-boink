@@ -18,4 +18,3 @@ Hint: Convert it to a Str with .to_str().
 Hint: The snippet `show` declares the parameter `value : Str` (Bad.boink:11:16): the argument must have this type.
 
 ── 1 error and 0 warnings ────────────────────────────────────────────── app.roc
-

@@ -9,5 +9,5 @@
 53 14 19 13 5
 63 18 17 17 5
 71 18 18 17 5
-n 63 18 63 23 ARGUMENT TYPE	The parameter `value : Str` of the snippet `field` (SnippetTypedAlias.boink:12:17) wants this type.
-n 71 18 71 23 ARGUMENT TYPE	The parameter `value : Str` of the snippet `field` (SnippetTypedAlias.boink:12:17) wants this type.
+n 63 18 63 23 ARGUMENT TYPE	The snippet `field` declares the parameter `value : Str` (SnippetTypedAlias.boink:12:17): the argument must have this type.
+n 71 18 71 23 ARGUMENT TYPE	The snippet `field` declares the parameter `value : Str` (SnippetTypedAlias.boink:12:17): the argument must have this type.
