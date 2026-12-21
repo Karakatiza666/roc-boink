@@ -152,7 +152,7 @@ View(s) := [
 	## The static render at an env, for a settled part (its render closure). `law`: an
 	## await part is printed between the bytes 2 and 3 (the law check masks it).
 	render_in : View(s), s, List(U64), Bool -> Str
-	render_in = |view, model, env, law| render_at(view, model, env, { law, urls: Bool.False, marks: Bool.False }, Html, NoPick)
+	render_in = |view, model, env, law| render_at(view, model, env, { law, urls: Bool.False, marks: Bool.False, depth: 0 }, Html, NoPick)
 
 	## `render_in` in law mode, without the attributes `refuses` names: the page as the web
 	## host and `TestHost` have it. The native hosts load no page, so they keep them.
@@ -351,7 +351,10 @@ View(s) := [
 	## and a task go: a dropped handler becomes the static attribute
 	## `on<event> left out: {@render} has no state`, whose name has a space, so every
 	## printer and host leaves it out. A `Gate` is its child, an `Await` its pending part
-	## (its task does not run), and a `Sub` an empty text.
+	## (its task does not run), and a `Sub` an empty text. A `script` element (tag in any ASCII
+	## case) with its children goes: an empty `template` with the static attribute
+	## `script left out: {@render} does not take a script` takes its place, which every printer
+	## and host leaves out as the dropped handler, with the same "refused" line in a check build.
 	stateless : View({}) -> View(s)
 	stateless = |plain| stateless_walk(plain, |_| {})
 
@@ -747,7 +750,13 @@ stateless_walk = |node, w|
 	match node {
 		Text(t) => Text(t)
 		TextOf(h) => TextOf(|_, env, d| h({}, env, d))
-		El(tag, attrs, cs) => El(tag, attrs.map(stateless_attr), cs.map(|c| stateless_walk(c, w)))
+		El(tag, attrs, cs) =>
+			if (is_script(tag)) {
+				# A script from data does not run: an empty inert template with the static attribute of the dropped element.
+				El("template", [Static("script left out: {@render} does not take a script", "")], [])
+			} else {
+				El(tag, attrs.map(stateless_attr), cs.map(|c| stateless_walk(c, w)))
+			}
 		Each(k, c) => Each(|_, env, d| k({}, env, d), stateless_walk(c, w))
 		EachBy(n, k, h, c) => EachBy(n, |_, env, d| k({}, env, d), |_, env, d| h({}, env, d), stateless_walk(c, w))
 		Show(f, c) => Show(|_, env, d| f({}, env, d), stateless_walk(c, w))
@@ -765,6 +774,10 @@ stateless_walk = |node, w|
 			)
 		Await(_, p, _) => stateless_walk(p, w)
 	}
+
+# A `script` tag, ASCII case ignored.
+is_script : Str -> Bool
+is_script = |tag| tag.with_ascii_lowercased() == "script"
 
 # A handler becomes the static attribute of the dropped handler.
 stateless_attr : Attr({}) -> Attr(s)
@@ -936,19 +949,24 @@ is_blank = |node|
 
 # How `render_at` prints: `law` marks await parts for the render law, `urls` prints a page (no
 # refused attributes, form fields in their page form), `marks` writes the region markers.
-Mode : { law : Bool, urls : Bool, marks : Bool }
+# `depth`: the elements around the node, from the root or from the last view value (the engine's count).
+Mode : { law : Bool, urls : Bool, marks : Bool, depth : U64 }
+
+# The element nesting that the engine and the browser keep (`MAX_DEPTH` of hostlib/engine/compile.zig).
+max_depth : U64
+max_depth = 512
 
 # The law of the hosts that load a page (`View.render_law`).
 law_mode : Mode
-law_mode = { law: Bool.True, urls: Bool.True, marks: Bool.False }
+law_mode = { law: Bool.True, urls: Bool.True, marks: Bool.False, depth: 0 }
 
 # The page a server sends (`View.render_page`, `Html.render`).
 page_mode : Mode
-page_mode = { law: Bool.False, urls: Bool.True, marks: Bool.True }
+page_mode = { law: Bool.False, urls: Bool.True, marks: Bool.True, depth: 0 }
 
 # The plain print (`View.render`).
 plain_mode : Mode
-plain_mode = { law: Bool.False, urls: Bool.True, marks: Bool.False }
+plain_mode = { law: Bool.False, urls: Bool.True, marks: Bool.False, depth: 0 }
 
 # Each hole kind is called at one place, so its dispatch code is not
 # repeated (docs/BOINK_SIGNALS.md, 8.4): the holes of a node are
@@ -967,6 +985,11 @@ render_at = |node, model, env, mode, ns, pick| {
 	match node {
 		Text(t) => View.escape_text(t)
 		TextOf(_) => View.escape_text(text)
+		El(tag, _, _) if (mode.depth >= max_depth) => {
+			# A check build tells it, as the engine does; a release build has no `dbg`.
+			dbg "boink: refused the element nested deeper than 512 `${tag}` (docs/RECIPES.md, \"XSS\")"
+			""
+		}
 		El(tag, attrs, cs) => {
 			own = View.ns_of(tag, ns)
 			kids = View.kids_ns(own, tag)
@@ -985,9 +1008,9 @@ render_at = |node, model, env, mode, ns, pick| {
 						if View.is_void_in(own, tag) {
 							""
 						} else if own == Html and View.is_raw_text(tag) {
-							View.raw_join(tag, cs.map(|c| render_raw(c, model, env, mode, kids)), holed)
+							View.raw_join(tag, cs.map(|c| render_raw(c, model, env, { ..mode, depth: mode.depth + 1 }, kids)), holed)
 						} else {
-							cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env, { ..mode, marks: kid_marks }, kids, kid_pick)))
+							cs.fold("", |acc, c| Str.concat(acc, render_at(c, model, env, { ..mode, marks: kid_marks, depth: mode.depth + 1 }, kids, kid_pick)))
 						}
 				}
 			rattrs = if (tag == "option") View.option_attrs(field.attrs, pick, |_| plain_text(cs, model, env)) else field.attrs
@@ -1012,7 +1035,7 @@ render_at = |node, model, env, mode, ns, pick| {
 		# From nothing: the first call of a derive always gives its child.
 		Derive(g) =>
 			match g(model, env, 0) {
-				Ok((c, _)) => render_at(c, model, env, mode, ns, pick)
+				Ok((c, _)) => render_at(c, model, env, { ..mode, depth: 0 }, ns, pick)
 				Err(_) => ""
 			}
 		# The pending part (as Svelte SSR); in law mode between the bytes 2 and 3, in the page
@@ -1355,6 +1378,19 @@ expect {
 	kept and View.render(node, "state") == "<p id=\"a\" title=\"t\">xh</p>"
 }
 
+# `View.stateless`: a script element (any case) and its children go, an inert template takes its place; another view is not changed.
+expect {
+	plain : View({})
+	plain = View.el("div", [], [View.el("SCRIPT", [], [View.text("alert(1)")]), View.el("p", [], [View.text("x")])])
+	node : View(Str)
+	node = View.stateless(plain)
+	root : View(Str)
+	root = View.stateless(View.el("script", [Static("src", "x.js")], []))
+	View.render(node, "s") == "<div><template></template><p>x</p></div>"
+		and View.render(root, "s") == "<template></template>"
+		and View.render(plain, {}) == "<div><SCRIPT>alert(1)</SCRIPT><p>x</p></div>"
+}
+
 # `View.stateless`: blocks stay (a show reads `{}`), a gate is its child, a subscription is empty text.
 expect {
 	plain : View({})
@@ -1393,4 +1429,25 @@ expect {
 			}
 		_ => Bool.False
 	}
+}
+
+# A chain of `n` nested `i` elements.
+chain_of : U64 -> View({})
+chain_of = |n| if (n == 0) View.text("x") else View.el("i", [], [chain_of(n - 1)])
+
+# `render_at` keeps 512 nested elements and leaves out the 513th with its children (the cap of the engine);
+# the page of a view value counts its own levels, so a value 512 deep fits at any place.
+expect {
+	r512 = View.render(chain_of(512), {})
+	r513 = View.render(chain_of(513), {})
+	r1000 = View.render(chain_of(1000), {})
+	inner : View(Str)
+	inner = View.value(|_, _, _| 0, |_, _, _| chain_of(512))
+	nested = View.el("p", [], [View.el("p", [], [inner])])
+	fits = View.render(nested, "s")
+	opens = |str| str.split_on("<i>").len() - 1
+	opens(r512) == 512 and r512.contains("x")
+		and opens(r513) == 512 and !r513.contains("x")
+		and opens(r1000) == 512 and r1000.ends_with("</i>")
+		and opens(fits) == 512 and fits.contains("x")
 }
