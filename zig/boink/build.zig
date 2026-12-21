@@ -57,6 +57,7 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
         .{ "macos_boink", "packages/macos/boink.zon" },
         .{ "mobile_boink", "packages/mobile/boink.zon" },
         .{ "urls", "hostlib/urls.zig" },
+        .{ "default_icons", "assets/icons/default_icons.zig" },
     };
     for (modules) |e| m.addAnonymousImport(e[0], .{ .root_source_file = b.path(b.fmt("{s}{s}", .{ root, e[1] })) });
     // `boink --version` (TL1): the `.version` of the repository's build.zig.zon, the one

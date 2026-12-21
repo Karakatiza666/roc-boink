@@ -41,6 +41,7 @@ const pluginm = @import("plugin.zig");
 const stagem = @import("stage.zig");
 const flavor = @import("flavor.zig");
 const hostsm = @import("hosts.zig");
+const default_icons = @import("default_icons");
 
 /// The directory of boink's files in a site.
 pub const boink_dir = "_boink";
@@ -164,7 +165,12 @@ pub fn make(a: Allocator, io: Io, in: Input) !Made {
     // The shell.
     const shell: []const u8 = blk: {
         const boot_url = try std.fmt.allocPrint(a, "{s}{s}/boot.js", .{ prefix, boink_dir });
-        const tags = try tagsOf(a, prefix, runtime_name, wasm_name, boot_url, template);
+        var tags = try tagsOf(a, prefix, runtime_name, wasm_name, boot_url, template);
+        if (!ownIcon(template, www.items)) {
+            tags.links = try std.fmt.allocPrint(a, "<link rel=\"icon\" href=\"{s}favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"icon\" href=\"{s}favicon.ico\" sizes=\"any\">\n{s}", .{ prefix, prefix, tags.links });
+            try m.put("favicon.svg", default_icons.svg, "");
+            try m.put("favicon.ico", default_icons.ico, "");
+        }
         if (template) |t| {
             const shown = try std.fs.path.join(a, &.{ www_dir, "index.html" });
             break :blk (try spliceTemplate(&m, shown, t, tags)) orelse "";
@@ -309,6 +315,27 @@ fn walkWww(m: *Maker, www_dir: []const u8, rel: []const u8, template: *?[]const 
             else => {},
         }
     }
+}
+
+/// Whether the app has its own favicon: an icon link in its shell, or a `www/favicon.ico` or
+/// `www/favicon.svg`. Then boink adds no default icon (the boink logo) to the site.
+fn ownIcon(template: ?[]const u8, www: []const File) bool {
+    for (www) |f| if (std.mem.eql(u8, f.path, "favicon.ico") or std.mem.eql(u8, f.path, "favicon.svg")) return true;
+    const t = template orelse return false;
+    var from: usize = 0;
+    while (ifind(t, "<link", from)) |at| : (from = at + 5) {
+        const end = std.mem.indexOfScalarPos(u8, t, at, '>') orelse t.len;
+        var r = at;
+        while (ifind(t[0..end], "rel=", r)) |p| : (r = p + 4) {
+            var v = p + 4;
+            if (v < end and (t[v] == '"' or t[v] == '\'')) v += 1;
+            var e = v;
+            while (e < end and t[e] != '"' and t[e] != '\'') e += 1;
+            var words = std.mem.tokenizeAny(u8, t[v..e], " \t\r\n");
+            while (words.next()) |w| if (std.ascii.eqlIgnoreCase(w, "icon")) return true;
+        }
+    }
+    return false;
 }
 
 const Tags = struct {
@@ -873,6 +900,17 @@ fn testIn(statics: ?[]const []const u8, web: pluginm.Web) Input {
         .platform = .{ .runtime = "export const mount = 1;", .addons = &.{.{ .name = "router", .text = "export const router = 1;" }} },
         .statics = statics,
     };
+}
+
+test "ownIcon: a link with rel icon, or a favicon file, is the app's own" {
+    const none = [_]File{.{ .path = "style.css", .data = "" }};
+    const ico = [_]File{.{ .path = "favicon.ico", .data = "" }};
+    try std.testing.expect(!ownIcon(null, &none));
+    try std.testing.expect(ownIcon(null, &ico));
+    try std.testing.expect(!ownIcon("<head><link rel=\"stylesheet\" href=\"icon.css\"></head>", &none));
+    try std.testing.expect(!ownIcon("<head><link rel=\"apple-touch-icon\" href=\"a.png\"></head>", &none));
+    try std.testing.expect(ownIcon("<head><LINK href=\"a.ico\" rel=\"shortcut icon\"></head>", &none));
+    try std.testing.expect(ownIcon("<head><link rel='icon' href='a.svg'></head>", &none));
 }
 
 test "site: an app with no routes at base / has relative URLs, index.html and 404.html" {

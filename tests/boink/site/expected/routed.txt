@@ -21,6 +21,8 @@ about.html
 about/index.html
 docs/api.html
 docs/api/index.html
+favicon.ico
+favicon.svg
 guide.html
 guide/index.html
 index.html
@@ -38,6 +40,8 @@ style.css
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'">
 <title>app</title>
+<link rel="icon" href="/docs/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/docs/favicon.ico" sizes="any">
 <link rel="modulepreload" href="/docs/_boink/runtime.HASH.js">
 <link rel="preload" href="/docs/_boink/app.HASH.wasm" as="fetch" crossorigin>
 <link rel="stylesheet" href="/docs/style.css">

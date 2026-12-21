@@ -91,7 +91,7 @@ compare() { # compare CASE OUT
   if ! diff -u "$here/expected/$c.txt" "$work/$c.actual" > "$work/$c.diff"; then bad "$c: not the golden expected/$c.txt"; head -30 "$work/$c.diff"; fi
 }
 
-for c in unrouted routed template hash; do
+for c in unrouted routed template template_icon hash; do
   cp -r "$here/$c" "$work/$c"
   site "$c" one.wasm
   case $c in routed) out=$work/$c/public ;; hash) out=$work/$c/out ;; *) out=$work/$c/dist ;; esac
@@ -99,6 +99,21 @@ for c in unrouted routed template hash; do
   verify "$c" "$out"
   compare "$c" "$out"
 done
+
+# The default favicon (the boink logo): a shell of boink's or an app's shell with no icon gets
+# favicon.svg and favicon.ico and two links; an icon link in the app's shell (template_icon), or a
+# www/favicon.ico (unrouted), means no default file and no default link.
+for o in routed/public template/dist hash/out; do
+  cmp -s "$work/$o/favicon.svg" "$here/../../../assets/icons/favicon.svg" || bad "$o: no default favicon.svg"
+  cmp -s "$work/$o/favicon.ico" "$here/../../../assets/icons/favicon.ico" || bad "$o: no default favicon.ico"
+  grep -q '<link rel="icon" href="[^"]*favicon.svg" type="image/svg+xml">' "$work/$o/index.html" || bad "$o: no default icon link"
+done
+for c in template_icon; do
+  [ ! -e "$work/$c/dist/favicon.svg" ] && [ ! -e "$work/$c/dist/favicon.ico" ] || bad "$c: a default favicon next to the app's own icon link"
+  [ "$(grep -c 'rel="icon"' "$work/$c/dist/index.html")" = 1 ] || bad "$c: not one icon link"
+done
+cmp -s "$work/unrouted/dist/favicon.ico" "$here/unrouted/www/favicon.ico" || bad "unrouted: the app's favicon.ico is replaced"
+[ ! -e "$work/unrouted/dist/favicon.svg" ] && ! grep -q 'rel="icon"' "$work/unrouted/dist/index.html" || bad "unrouted: a default icon next to the app's favicon.ico"
 
 # Web.single (RT16c): one file at the path of `Web.single`, nothing else written. single.py checks
 # each file (the data block is the wasm, the CSP names the SHA-256 of the module, no export or
