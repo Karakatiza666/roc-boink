@@ -17,7 +17,6 @@
 - The language server shows the form, the read set and the key of `{@render e}` on hover, and completes names in it. `boink explain` prints one line for each value.
 - Tests of `{@render e}` on the DVUI, macOS, Android and iOS targets.
 
-lock`, `Md.Inline`, with `==` and JSON methods), with `Md.plain`, `Md.slug` and the options `tables`, `autolinks`, `ids` and `max_depth`. With `autolinks`, bare `www.` addresses, `http://`, `https://` and `ftp://` URLs and email addresses in the text become links (`auto: Extended`; GFM extended autolinks, never in code, inline HTML, link content or image alt text). The markdown plugin uses its parser; its output does not change. The release has it as the asset `roc-boink-markdown-<hash>.tar.zst`, with a row in `urls.txt` and `manifest.json`.
 
 ## 0.0.6 (2026-12-20)
 
