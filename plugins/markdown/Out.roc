@@ -4,10 +4,13 @@
 ## plugin changes the text (an escape such as `{` to `&#123;`). Text the plugin writes (a
 ## tag, an escape) gets an anchor: boink maps a position that no run covers to the last
 ## anchor before it.
+import md.Pos
+import md.Src
+
 Out :: [].{
 
 	## Text with the source offset of each byte (`gen` for a byte the plugin made).
-	Piece : { bytes : List(U8), pos : List(U64) }
+	Piece : Src.Piece
 
 	Run : { line : U64, col : U64, at : U64, len : U64 }
 
@@ -26,7 +29,7 @@ Out :: [].{
 
 	## The source offset of a byte that the plugin made.
 	gen : U64
-	gen = 18446744073709551615
+	gen = Pos.gen
 
 	empty : W
 	empty = { out: [], line: 1, col: 1, runs: [], anchors: [], next: Out.gen, errs: [] }

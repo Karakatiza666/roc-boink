@@ -5,7 +5,7 @@
 ##
 ## The input is a `Piece`: the text of a paragraph or a heading, with the source offset of
 ## each byte. The output keeps offsets into it, so the renderer copies text in runs.
-import Out exposing [Piece]
+import Pos exposing [Piece]
 import Entity
 import Hole
 import Tag
@@ -71,7 +71,7 @@ Inline :: [].{
 				match i {
 					Text(s, e) => join(acc, sub(pc, s, e))
 					Raw(s, e) => join(acc, sub(pc, s, e))
-					Lit(_, bytes) => join(acc, { bytes, pos: bytes.map(|_| Out.gen) })
+					Lit(_, bytes) => join(acc, { bytes, pos: bytes.map(|_| Pos.gen) })
 					Unclosed(p) => join(acc, sub(pc, p, p + 1))
 					Code(c) => join(acc, c)
 					Soft(p) | Hard(p) => join(acc, { bytes: ['\n'], pos: [pos_at(pc, p)] })
@@ -130,7 +130,7 @@ Inline :: [].{
 			if b == '\\' and is_punct(nb) and $q + 1 < e {
 				$out =
 					if holes and (nb == '{' or nb == '}') {
-						join($out, { bytes: if (nb == '{') "%7B".to_utf8() else "%7D".to_utf8(), pos: [Out.gen, Out.gen, Out.gen] })
+						join($out, { bytes: if (nb == '{') "%7B".to_utf8() else "%7D".to_utf8(), pos: [Pos.gen, Pos.gen, Pos.gen] })
 					} else {
 						join($out, Inline.sub(pc, $q + 1, $q + 2))
 					}
@@ -138,7 +138,7 @@ Inline :: [].{
 			} else if b == '&' {
 				match Inline.char_ref(Inline.sub(pc, 0, e), $q) {
 					Ok((bytes, end)) => {
-						$out = join($out, { bytes, pos: bytes.map(|_| Out.gen) })
+						$out = join($out, { bytes, pos: bytes.map(|_| Pos.gen) })
 						$q = end
 					}
 					Err(_) => {
@@ -179,7 +179,7 @@ byte : Piece, U64 -> U8
 byte = |pc, i| pc.bytes.get(i) ?? 0
 
 pos_at : Piece, U64 -> U64
-pos_at = |pc, i| pc.pos.get(i) ?? Out.gen
+pos_at = |pc, i| pc.pos.get(i) ?? Pos.gen
 
 join : Piece, Piece -> Piece
 join = |a, b| { bytes: a.bytes.concat(b.bytes), pos: a.pos.concat(b.pos) }

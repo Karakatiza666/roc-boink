@@ -3,7 +3,7 @@
 ## hole, `\{` a literal brace, and a line that starts with `{#`, `{:`, `{/` or `{@` is a
 ## boink block line.
 import plugin.BoinkPlugin exposing [Anchor, Config, Diag, Env, Input, Output, Plugin, Run]
-import Block
+import md.Block
 import Front
 import Out
 import Render
