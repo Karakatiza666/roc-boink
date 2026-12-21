@@ -80,18 +80,18 @@ expect page_of("/gallery").contains("<article id=\"doc-gallery\"><h2>Doc gallery
 expect Html.title_of(view, at("/values")) == "Values" and Html.title_of(view, at("/gallery")) == "Gallery"
 # Data that tries to run (H4): the render leaves out the URL, the handler attributes (any case) and the
 # handler, refuses the tag name with a space, and escapes the text. The `script` tag of data is printed
-# as raw text that cannot end its element, and the page's Content-Security-Policy (`script-src 'self'`)
-# blocks it in the browser.
+# as raw text that cannot end its element (`Html.render` of a view that is not a value form); the
+# value form `{@render e}` leaves the `script` out (View.stateless), so the page has none.
 expect {
 	html = Html.render(Docs.unsafe("<script>x</script>"), {})
 	html == "<div id=\"unsafe\"><a id=\"u-link\">link</a><b id=\"u-click\">click</b><i id=\"u-error\">error</i><script id=\"u-script\">document.title = 'ran'</script><boink-refused id=\"u-name\">name</boink-refused><p id=\"u-text\">&lt;script&gt;x&lt;/script&gt;</p><button id=\"u-handler\">handler</button></div>"
 }
 expect {
 	html = page_of("/unsafe")
-	html.contains("<p id=\"u-text\">&lt;script&gt;document.title = 'ran'&lt;/script&gt;</p>") and !html.contains("javascript:") and !html.contains("onclick") and !html.contains("ONERROR") and !html.contains("onerror")
+	html.contains("<p id=\"u-text\">&lt;script&gt;document.title = 'ran'&lt;/script&gt;</p>") and !html.contains("javascript:") and !html.contains("onclick") and !html.contains("ONERROR") and !html.contains("onerror") and !html.contains("<script id=") and !html.contains("u-script") and html.contains("<template></template>")
 }
 # Server render of a view that is 512, 513 and 1,000 elements deep: plain recursion in Roc, no crash
-# (PV9; measured: 20,000 deep works, 100,000 deep overflows the native stack).
+# (PV9). The page keeps 512 levels (the cap of the engine): the element below them is left out.
 expect Html.render(Docs.nest(512), {}).contains("<b>bottom</b>")
-expect Html.render(Docs.nest(513), {}).contains("<b>bottom</b>")
-expect Html.render(Docs.nest(1000), {}).contains("<b>bottom</b>")
+expect !Html.render(Docs.nest(513), {}).contains("bottom")
+expect !Html.render(Docs.nest(1000), {}).contains("bottom")

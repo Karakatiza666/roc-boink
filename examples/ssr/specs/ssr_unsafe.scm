@@ -2,8 +2,8 @@
 ; `script` tag, a tag name with a space and `onerror=x`, and the text `<script>`: from the server's
 ; page and from a client navigation (mounted from data) nothing runs (a script or a handler would
 ; set the document title to `ran`), the attributes are left out, the bad name is `boink-refused`,
-; and the text stays text. The Roc side is the expects of app.roc (Html.render). On the server's
-; page the `script` tag is in the HTML; the page's Content-Security-Policy blocks it.
+; and the text stays text. The Roc side is the expects of app.roc (Html.render). The
+; `script` tag of data is left out of the page and of the client's mount (View.stateless).
 (test "ssr unsafe: data that tries to run does not run"
   (setup
     (page "/unsafe")
@@ -12,12 +12,14 @@
     (expect-status "/unsafe" 200)
     (expect-body-has "/unsafe" "<boink-refused id=\"u-name\">name</boink-refused>")
     (expect-body-has "/unsafe" "<p id=\"u-text\">&lt;script&gt;document.title = 'ran'&lt;/script&gt;</p>")
+    (expect-body-lacks "/unsafe" "u-script")
     (expect-body-lacks "/unsafe" "javascript:")
     (expect-body-lacks "/unsafe" "onclick")
     (expect-body-lacks "/unsafe" "ONERROR")
     (expect-adopted)
     (expect-document-title "Unsafe")
     (expect-count (css "boink-refused") 1)
+    (expect-count (css "#unsafe script, #u-script") 0)
     (expect-count (css "#unsafe [onclick], #unsafe [onerror], #unsafe [href], #unsafe [ONERROR]") 0)
     (expect-text (css "#u-text") "<script>document.title = 'ran'</script>")
     (click (css "#u-click"))
@@ -31,6 +33,7 @@
     (expect-current-location "/unsafe")
     (expect-document-title "Unsafe")
     (expect-count (css "boink-refused") 1)
+    (expect-count (css "#unsafe script, #u-script") 0)
     (expect-count (css "#unsafe [onclick], #unsafe [onerror], #unsafe [href], #unsafe [ONERROR]") 0)
     (expect-text (css "#u-text") "<script>document.title = 'ran'</script>")
     (click (css "#u-click"))

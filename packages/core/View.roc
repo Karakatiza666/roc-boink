@@ -752,9 +752,9 @@ stateless_walk = |node, w, depth|
 		TextOf(h) => TextOf(|_, env, d| h({}, env, d))
 		El(tag, attrs, cs) =>
 			if (depth >= max_depth) {
-				# The cap of the engine: a deeper element is left out, as `render_at` does (a check build tells it).
-				dbg "boink: refused the element nested deeper than 512 `${tag}` (docs/RECIPES.md, \"XSS\")"
-				Text("")
+				# The cap of the engine: an empty copy of the element stops the walk here; every printer and
+				# host leaves it out (a check build tells it), as the engine does for an element nested deeper than 512.
+				El(tag, [], [])
 			} else if (is_script(tag)) {
 				# A script from data does not run: an empty inert template with the static attribute of the dropped element.
 				El("template", [Static("script left out: {@render} does not take a script", "")], [])

@@ -16,7 +16,7 @@ Shapes := [].{
 	wide : U64 -> View({})
 	wide = |n| Html.el("ul", [], List.repeat(0, n).map_with_index(|_, i| Html.el("li", [], [Html.text(i.to_str())])))
 
-	## A well formed view with a field, a word, a handler (left out: no state) and a `javascript:` URL.
+	## A well formed view with a field, a word, a handler (left out: no state), a `javascript:` URL and a `script` (left out).
 	good : Str -> View({})
 	good = |word|
 		Html.el(
@@ -27,6 +27,7 @@ Shapes := [].{
 				Html.el("p", [Html.attr("id", "moved")], [Html.text(word)]),
 				Html.el("button", [Html.attr("id", "hbtn"), Html.on_click(|s| s)], [Html.text("handler")]),
 				Html.el("a", [Html.attr("id", "hlink"), Html.attr("href", "javascript:alert(1)")], [Html.text("link")]),
+				Html.el("script", [Html.attr("id", "hscript")], [Html.text("document.title = 'ran'")]),
 			],
 		)
 }
