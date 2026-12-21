@@ -457,7 +457,7 @@ The long-press menu pops several screens in one call and stops at a guarded scre
 | This design, section 8.1 | 0.0.6 | Free now, expensive later |
 | NV2 | 0.0.6, done | It was the only test of D1, and it changed section 3.3 before code depends on it |
 | NV3 | 0.0.6, done, the first slice | Before it, Back left a routed Android app at any depth. It needs no new word and stays useful under the stack |
-| NV4 to NV7 | 0.0.7 | They change the files that AN5 to AN8 change now, |
+| NV4 to NV7 | 0.0.8 | They change the files that AN5 to AN8 change now, |
 | NV12 | with the live iOS host | It has nothing to run in |
 
 ### 8.4 NV3 as built
@@ -480,7 +480,7 @@ For NV4: the mobile mode of `nav.zig`, `nav_back` and the asks stay. The contain
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | NV2 (iOS probe) and NV3 (Back works on Android) are in 0.0.6; the native stack (NV4 to NV7) is in 0.0.7 | Decided by the user, 2026-12-19 |
+| Q1 | NV2 (iOS probe) and NV3 (Back works on Android) are in 0.0.6; the native stack (NV4 to NV7) is in 0.0.8 | Decided by the user, 2026-12-19; moved from 0.0.7 to 0.0.8 on 2026-12-21 |
 | Q2 | On mobile a push over a page with a draft is not held, because the page stays. On the web it is held. Is the difference wanted? | Yes. It is what users of both OSes expect; a pop is still held |
 | Q3 | No author-defined push transition, only `Native`, `None` and later `Zoom`. Agreed? | Yes. The native stacks cannot do it the same way, and a Compose-only one would split the views. Zoom on iOS stays possible with a guard, only in the UIKit form |
 
