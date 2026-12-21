@@ -1,0 +1,9 @@
+test "hydration: a view 5,000 deep starts, cut at 512"
+ok 1 host "release-boot"
+ok 2 host "expect-log" "boink: refused the element nested deeper than 512 `div` (docs/RECIPES.md, \"XSS\")"
+ok 3 expect-count css "#deep div" 512
+ok 4 expect-count css "#bottom" 0
+ok 5 click css "#shallow"
+ok 6 expect-count css "#deep div" 9
+ok 7 expect-text css "#bottom" "bottom"
+passed 7 of 7

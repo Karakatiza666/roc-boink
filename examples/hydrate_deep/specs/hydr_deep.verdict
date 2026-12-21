@@ -1,7 +1,7 @@
-test "hydration: a server tree deeper than 512 is repaired, not a crash"
+test "hydration: a server tree deeper than 512 is cut at 512 on both sides"
 ok 1 host "release-boot"
 ok 2 host "expect-log" "boink: refused the element nested deeper than 512 `div` (docs/RECIPES.md, \"XSS\")"
-ok 3 host "expect-repairs" "93"
+ok 3 host "expect-repairs" "5"
 ok 4 expect-count css "#deep div" 512
 ok 5 expect-count css "#bottom" 0
 ok 6 click css "#shallow"
