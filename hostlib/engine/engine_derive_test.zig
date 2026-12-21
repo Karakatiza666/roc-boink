@@ -483,6 +483,70 @@ test "op DERIVE, child form: the check host says \"derived\" when the derive's r
     try tt.expect(std.mem.startsWith(u8, E.REPORT.items, "broken promise: derived: after the "));
 }
 
+/// RV12 (docs/RENDER_VALUE_DESIGN.md 6.1): `anchorPlaces` gives the anchor handle, the pointer and
+/// the length of the place (`a` of op 16, child form) of each value slot of the live blocks.
+/// The view: a derive with a place, a derive with no place, and a reader derive (`n` 1, whose
+/// `a` is a write set, not a place).
+fn placeOps(place: []const u8) [7]TOp {
+    return .{
+        .{ .code = compile.EL, .n = 5, .a = .{ .s = "div" } },
+        .{ .code = compile.DERIVE, .n = 1, .a = .{ .s = "left" }, .b = .{ .s = "left" }, .branch = F_DERIVE },
+        .{ .code = compile.DERIVE, .a = .{ .s = place }, .branch = F_CHILD },
+        .{ .code = compile.DERIVE, .branch = F_CHILD },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+        .{ .code = compile.TEXT_OF, .n = mark(0, 0, 1), .b = .{ .s = "left" } },
+        .{ .code = compile.TEXT, .a = .{ .s = "x" } },
+    };
+}
+
+test "anchorPlaces: the place of a value slot, by its anchor; none for an empty place or a reader derive; none after the block is freed (RV12)" {
+    reset();
+    defer cleanup();
+    E.CHECK = false;
+    defer E.CHECK = true;
+    var o = placeOps("Page.boink:14:21");
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &o, .length = o.len, .capacity_or_alloc_ptr = o.len } };
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    var out: std.ArrayList(usize) = .empty;
+    defer out.deinit(A);
+    E.anchorPlaces(&out);
+    // The slots: 0 the reader derive, 1 the value with a place, 2 the value with none.
+    try tt.expectEqual(@as(usize, 3), out.items.len);
+    try tt.expectEqual(E.blk(0).base + E.tmpl(root).slots[1].ref, @as(u32, @intCast(out.items[0])));
+    const got = @as([*]const u8, @ptrFromInt(out.items[1]))[0..out.items[2]];
+    try tt.expectEqualStrings("Page.boink:14:21", got);
+
+    // The block freed: no place of it.
+    E.removeRoot();
+    out.clearRetainingCapacity();
+    E.anchorPlaces(&out);
+    try tt.expectEqual(@as(usize, 0), out.items.len);
+}
+
+test "anchorPlaces: two value slots each have their own anchor and place (RV12)" {
+    reset();
+    defer cleanup();
+    E.CHECK = false;
+    defer E.CHECK = true;
+    // Two value slots with different places.
+    var o = placeOps("Outer.boink:1:1");
+    o[3].a = .{ .s = "Inner.boink:2:2" };
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &o, .length = o.len, .capacity_or_alloc_ptr = o.len } };
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    var out: std.ArrayList(usize) = .empty;
+    defer out.deinit(A);
+    E.anchorPlaces(&out);
+    try tt.expectEqual(@as(usize, 6), out.items.len);
+    // Each anchor has its own place, in slot order.
+    try tt.expectEqual(E.blk(0).base + E.tmpl(root).slots[1].ref, @as(u32, @intCast(out.items[0])));
+    try tt.expectEqual(E.blk(0).base + E.tmpl(root).slots[2].ref, @as(u32, @intCast(out.items[3])));
+    try tt.expectEqualStrings("Outer.boink:1:1", @as([*]const u8, @ptrFromInt(out.items[1]))[0..out.items[2]]);
+    try tt.expectEqualStrings("Inner.boink:2:2", @as([*]const u8, @ptrFromInt(out.items[4]))[0..out.items[5]]);
+    try tt.expect(out.items[0] != out.items[3]);
+}
+
 // ---------------------------------------------------------------------------
 // IT2 (.tmp/design/v005/it.md 3.2): the reader marks in the high half of `n`, on any op kind
 // (T8), beside the op's own flags in the low half (T9). The view has the shape boink gives an

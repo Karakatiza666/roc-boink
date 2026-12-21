@@ -643,6 +643,24 @@ pub fn Engine(comptime H: type) type {
             }
         }
 
+        /// The anchor handle, then the pointer and the length of the place (`a` of the op), of each
+        /// derive slot of the child form (`n` 0) of the live blocks whose place is not empty,
+        /// three words each, appended to `out`: the check host's hydration repair line names
+        /// the `{@render}` place (runtime.js `hydrateFrom`). Only the check host calls it.
+        pub fn anchorPlaces(out: *std.ArrayList(usize)) void {
+            for (BLOCKS.items, 0..) |*b, i| {
+                if (!b.live) continue;
+                for (tmpl(b.tmpl).slots) |*sl| {
+                    if (sl.kind != compile.DERIVE or opOf(sl.key).n & compile.OWN_N != 0) continue;
+                    const place = H.strOf(sl.key);
+                    if (place.len == 0) continue;
+                    out.append(gpa, anchorOf(@intCast(i), sl)) catch H.oom();
+                    out.append(gpa, @intFromPtr(place.ptr)) catch H.oom();
+                    out.append(gpa, place.len) catch H.oom();
+                }
+            }
+        }
+
         /// First node of a block. A lead slot puts its children before its anchor.
         pub fn firstNode(i: u32) u32 {
             const b = blk(i);

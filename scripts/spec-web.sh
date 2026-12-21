@@ -1129,7 +1129,7 @@ EOF
 	served_mutant 'M2: a foreign node stays' $hr/hydr_foreign_element.scm expect-absent $rt $'    repair(hy, 0, n);\n    removeNode(n);' '    repair(hy, 0, n);'
 	served_mutant 'M3: the static id is no key of the match' $hr/hydr_other_id.scm host $rt "(!hasAttr(tn, 'id') || getAttr(n, 'id') === getAttr(tn, 'id'))" 'true'
 	served_mutant 'M5: the root is never rebuilt' $hr/hydr_root.scm host $rt '      ok = hy.elements > 0;' '      ok = true;'
-	served_mutant 'M7: no repair line' $hr/hydr_extra_row.scm host $rt 'if (check) globalThis.boinkRepair?.(kind, n, root);' 'if (false) globalThis.boinkRepair?.(kind, n, root);'
+	served_mutant 'M7: no repair line' $hr/hydr_extra_row.scm host $rt 'if (check) globalThis.boinkRepair?.(kind, n, root, hy.at.at(-1));' 'if (false) globalThis.boinkRepair?.(kind, n, root, hy.at.at(-1));'
 	served_mutant 'M9: the markers not read' $hr/hydr_clean.scm expect-hydrated $rt 'if (MARKED[k[j + 1]]) kinds.set(' 'if (false) kinds.set('
 	served_mutant 'M9: the markers without their stack' $hr/hydr_marker_nested.scm expect-same-node $rt "        if (d[0] !== '/') depth++;" ''
 	served_mutant 'M9: an await region not marked' examples/hydrate_await/specs/hydr_await_shift.scm host $rt "5: 'each', 7: 'each', 17: 'await' };" "5: 'each', 7: 'each' };"
@@ -1150,6 +1150,8 @@ EOF
 	# RD1c: a missing element is created when the server's element there is a later sibling's.
 	served_mutant 'RD1c: a missing element rebuilt from the next one' examples/hydrate/specs/hydrate_mangle.scm host $rt ' || later(tn, cur) ? null : cur;' ' ? null : cur;'
 	served_mutant 'HT1: no path through a template content' $hr/hydr_template_repair.scm host platforms/web/www/check-repairs.js 'c = kindOf.call(p) === 11 ? hostOf(p, root) : p;' 'c = p;'
+	# D14: the place in a repair line (check-repairs.js): the 4th argument not used.
+	served_mutant 'D14: the repair line has no place' $hr/hydr_place_lines.scm host platforms/web/www/check-repairs.js "\${place ? \` in {@render} at \${place}\` : ''}" ''
 	# The boot hold put in runtime.js (the release flavor): scripts/hold-check.sh fails on it.
 	if [ $build = 0 ] && pick; then
 		mkdir -p "$work/hold-mutant"

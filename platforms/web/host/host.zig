@@ -1449,6 +1449,19 @@ export fn anchor_kinds(fill: u32) usize {
     return @intFromPtr(KINDS.items.ptr);
 }
 
+/// Hydration, check host only (runtime.js `hydrateFrom`): the anchor handle, the pointer and the
+/// length of the `{@render}` place of each value slot of the live blocks, as [count, anchor,
+/// ptr, len, ...] words; `fill` 0 frees the list again. Only the check export list names it.
+var PLACES: std.ArrayList(usize) = .empty;
+export fn anchor_places(fill: u32) usize {
+    PLACES.clearAndFree(gpa);
+    if (fill == 0) return 0;
+    PLACES.append(gpa, 0) catch trap();
+    E.anchorPlaces(&PLACES);
+    PLACES.items[0] = (PLACES.items.len - 1) / 3;
+    return @intFromPtr(PLACES.items.ptr);
+}
+
 // ---------------------------------------------------------------------------
 // Debug check (the engine's, hostlib/engine/engine.zig): only in the check host,
 // and only when JS turns it on (`debug_on`, check mode). JS reads the broken

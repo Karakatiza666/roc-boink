@@ -40,6 +40,15 @@
         $('#rows').append(document.createTextNode('\n'));
         root.append(document.createTextNode('tail'));
       },
+      // D14: the check repair lines with and without the `{@render}` place (check-repairs.js):
+      // the 4th argument of `boinkRepair` ends a line; the root rebuilt (kind 4) has none.
+      placeLines() {
+        boinkRepair(2, $('#top'), root, 'Page.boink:14:21');
+        boinkRepair(0, $('#top'), root);
+        boinkRepair(1, $('#top'), root, 'Page.boink:3:5');
+        boinkRepair(3, root, root);
+        boinkRepair(4, root, root, 'Page.boink:9:9');
+      },
       extraRow() {
         const li = $('#rows li').cloneNode(true);
         li.firstChild.data = 'z';

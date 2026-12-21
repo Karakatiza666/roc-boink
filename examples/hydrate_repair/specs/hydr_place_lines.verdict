@@ -1,0 +1,10 @@
+test "hydration: the repair line names the {@render} place"
+ok 1 host "page-script" "placeLines"
+ok 2 host "expect-log" "boink: hydration repaired created div at #app>0 in {@render} at Page.boink:14:21"
+ok 3 host "expect-log" "boink: hydration repaired removed div at #app>0"
+ok 4 host "expect-log" "boink: hydration repaired rebuilt div at #app>0 in {@render} at Page.boink:3:5"
+ok 5 host "expect-log" "boink: hydration repaired rebuilt div at #app"
+ok 6 host "release-boot"
+ok 7 host "expect-repairs" "4"
+ok 8 expect-law
+passed 8 of 8

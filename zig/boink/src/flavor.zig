@@ -133,7 +133,7 @@ const Text = struct {
 
 const web_text: Text = .{
     .dev_export = "\"start\", ",
-    .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"render_page\", ",
+    .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"render_page\", \"anchor_places\", ",
     .keep_provides = "\t\t\"roc_keep_load\": keep_load_for_host,\n\t\t\"roc_keep_save\": keep_save_for_host,\n",
     .keep_first = "keep_save_for_host : ",
     .keep_last = "\t\tOk(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))\n\t\tErr(MissingField) => Err(\"no keep\")\n\t}\n",

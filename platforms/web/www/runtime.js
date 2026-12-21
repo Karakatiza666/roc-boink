@@ -1629,9 +1629,17 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     const k = new Uint32Array(x.memory.buffer, p, 1 + 2 * new Uint32Array(x.memory.buffer, p, 1)[0]);
     for (let j = 1; j < k.length; j += 2) if (MARKED[k[j + 1]]) kinds.set(k[j], MARKED[k[j + 1]]);
     x.anchor_kinds(0);
+    // D14: in check mode, the `{@render}` place of each value slot, by its anchor.
+    const places = new Map();
+    if (check && x.anchor_places) {
+      const q = x.anchor_places(1);
+      const w3 = new Uint32Array(x.memory.buffer, q, 1 + 3 * new Uint32Array(x.memory.buffer, q, 1)[0]);
+      for (let j = 1; j < w3.length; j += 3) places.set(w3[j], new TextDecoder().decode(new Uint8Array(x.memory.buffer, w3[j + 1], w3[j + 2])));
+      x.anchor_places(0);
+    }
     // J0: the dirty controls, from the server's HTML as the browser parsed it, before the sweep.
     const dirty = new Set([...findAll(root, 'input, textarea, select')].filter(isDirty));
-    const hy = { kids, texts, kinds, dirty, adopted: [], controls: [], stack: [], raw: 0, elements: 0 };
+    const hy = { kids, texts, kinds, places, at: [], dirty, adopted: [], controls: [], stack: [], raw: 0, elements: 0 };
     let ok = clones.length > 0 && clones[0].before === NONE;
     if (ok) {
       // The server's nodes after the view's go (M2).
@@ -1725,7 +1733,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   // root rebuilt); a release page has no such hook.
   function repair(hy, kind, n) {
     for (const g of hy.stack) g.repaired = true;
-    if (check) globalThis.boinkRepair?.(kind, n, root);
+    if (check) globalThis.boinkRepair?.(kind, n, root, hy.at.at(-1));
   }
 
   // Remove server node `n` (M2); gives the node after it.
@@ -1838,7 +1846,11 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     const list = hy.kids.get(h) ?? [];
     const kk = hy.raw ? undefined : hy.kinds.get(h);
     if (make || !kk) {
+      // D14: a value slot's place is on `hy.at` (not `hy.stack`: J6 is for the regions) while its blocks are adopted.
+      const place = hy.places.get(h);
+      if (place) hy.at.push(place);
       for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);
+      if (place) hy.at.pop();
       nodes[h] = insertIn(parent, document.createComment(''), cur);
       return cur;
     }

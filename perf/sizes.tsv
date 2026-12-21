@@ -1,6 +1,7 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
 # note: Roc nightly-2026-12-16-0107675 (2026-12-16 record): the budgets of stress, storage, api and routes_tpl are the measurement + 1 %, rounded up to 64 B, raised by the user (the builtin Json tail drivers, roc-lang/roc#13958; the out-of-line list_reverse, roc 173e27dd5d; the unique-list builtins, 91872a2c5e; detail in the 0.0.5 sizes study). counter, jsbench, todomvc, form, shared, widgets and todomvc_tpl shrink.
+# note: web/runtime.js.raw and .br: +518 B raw, +106 B Brotli for the check build's repair line that names the {@render} place (RV12, docs/RENDER_VALUE_DESIGN.md 6.1, accepted by the user 2026-12-21, Q4); budgets are the measurement + 1 %, rounded up to 64 B. Release wasm: 0 B.
 # note: web/size settles.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
 # note: web/size/stress.wasm (examples/stress/app.roc) measures 167759 B after F1: its fx button starts a request with Http.get(..).task(..), +6.3 KB the Io task machinery of ctx.run!, +8.7 KB the Http builder, send and response reading; the retry loop is linked only by an app that calls `.retry`. Its budget was raised by the user (2026-12-12) from 153241 B to the measurement and about 1 KB.
 # note: web/size/api.wasm (examples/api/app.roc) measures 495322 B: a JSON codec for each of its three record types (User, FieldError, Rejected), and the request, task, transfer and retry code of every feature of Http; a new row, budget measured + 1 %.
@@ -32,8 +33,8 @@ web/size/routes_tpl.wasm	313085	315712
 web/speed/jsbench_tpl.wasm	125414	126464
 web/size/parts_tpl.wasm	120144	-
 web/size/slots_nested_tpl.wasm	120890	-
-web/runtime.js.raw	95773	96512
-web/runtime.js.br	24752	24960
+web/runtime.js.raw	96291	97280
+web/runtime.js.br	24858	25152
 web/router.js.raw	8270	8384
 web/router.js.br	2623	2688
 web/stream.js.raw	4731	4800
