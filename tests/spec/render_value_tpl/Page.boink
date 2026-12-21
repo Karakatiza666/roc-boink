@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+import Shapes
+
+Model : { word : Str, depth : U64, wide : U64, clicks : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { word: "first", depth: 32, wide: 5000, clicks: 0 }
+</script>
+
+<main id="top">
+	<button id="inc" onclick={|_| clicks = clicks + 1}>inc</button>
+	<span id="n">{clicks}</span>
+	<button id="next" onclick={|_| word = "second"}>next</button>
+	<button id="deeper" onclick={|_| depth = 33}>deeper</button>
+	<button id="fewer" onclick={|_| wide = 4999}>fewer</button>
+	<section id="word">{@render Shapes.good(word)}</section>
+	<section id="deep"><ul>{@render Shapes.chain(depth)}</ul></section>
+	<section id="wide">{@render Shapes.wide(wide)}</section>
+</main>

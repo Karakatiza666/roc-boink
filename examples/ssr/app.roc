@@ -12,6 +12,7 @@ import core.TestHost
 import html.Html
 import Route
 import Routes
+import Docs
 
 # The browser half of the SSR example (docs/BOINK_CONSOLIDATE.md DP1, rt-router.md 9): the
 # server (server.roc) renders Routes.view of Routes.start(flags) and embeds the flags
@@ -69,3 +70,23 @@ expect Html.title_of(view, at("/nope")) == "Not found"
 expect Routes.verdict(at("/account")) == Redirect(Login) and !page_of("/account").contains("id=\"account\"")
 expect Routes.verdict(at("/items/3")) == Show and Routes.verdict(at("/login")) == Show
 expect Route.href(Login) == "/login"
+# Views built from data (`{@render e}`): the page of the value form prints the same nodes the
+# browser mounts, in the component and in the `{#match}` case, with no marker around them.
+expect {
+	html = page_of("/values")
+	html.contains("<div id=\"card\"><article id=\"doc-card\"><h2>Doc card</h2><p>Text of card.</p></article></div>") and html.contains("<article id=\"doc-first\">") and !html.contains("id=\"hidden\"")
+}
+expect page_of("/gallery").contains("<article id=\"doc-gallery\"><h2>Doc gallery</h2><p>Text of gallery.</p></article>") and !page_of("/gallery").contains("doc-card")
+expect Html.title_of(view, at("/values")) == "Values" and Html.title_of(view, at("/gallery")) == "Gallery"
+# Data that tries to run (H4): the render leaves out the URL, the handler attributes (any case) and the
+# handler, refuses the tag name with a space, and escapes the text. The `script` tag of data is printed
+# as raw text that cannot end its element, and the page's Content-Security-Policy (`script-src 'self'`)
+# blocks it in the browser.
+expect {
+	html = Html.render(Docs.unsafe("<script>x</script>"), {})
+	html == "<div id=\"unsafe\"><a id=\"u-link\">link</a><b id=\"u-click\">click</b><i id=\"u-error\">error</i><script id=\"u-script\">document.title = 'ran'</script><boink-refused id=\"u-name\">name</boink-refused><p id=\"u-text\">&lt;script&gt;x&lt;/script&gt;</p><button id=\"u-handler\">handler</button></div>"
+}
+expect {
+	html = page_of("/unsafe")
+	html.contains("<p id=\"u-text\">&lt;script&gt;document.title = 'ran'&lt;/script&gt;</p>") and !html.contains("javascript:") and !html.contains("onclick") and !html.contains("ONERROR") and !html.contains("onerror")
+}

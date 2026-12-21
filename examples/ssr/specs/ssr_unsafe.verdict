@@ -1,0 +1,29 @@
+test "ssr unsafe: data that tries to run does not run"
+ok 1 expect-status "/unsafe" 200
+ok 2 expect-body-has "/unsafe" "<boink-refused id=\"u-name\">name</boink-refused>"
+ok 3 expect-body-has "/unsafe" "<p id=\"u-text\">&lt;script&gt;document.title = 'ran'&lt;/script&gt;</p>"
+ok 4 expect-body-lacks "/unsafe" "javascript:"
+ok 5 expect-body-lacks "/unsafe" "onclick"
+ok 6 expect-body-lacks "/unsafe" "ONERROR"
+ok 7 expect-adopted
+ok 8 expect-document-title "Unsafe"
+ok 9 expect-count css "boink-refused" 1
+ok 10 expect-count css "#unsafe [onclick], #unsafe [onerror], #unsafe [href], #unsafe [ONERROR]" 0
+ok 11 expect-text css "#u-text" "<script>document.title = 'ran'</script>"
+ok 12 click css "#u-click"
+ok 13 click css "#u-link"
+ok 14 click css "#u-handler"
+ok 15 expect-document-title "Unsafe"
+ok 16 click css "#to-values-2"
+ok 17 expect-current-location "/values"
+ok 18 click css "#to-unsafe"
+ok 19 expect-current-location "/unsafe"
+ok 20 expect-document-title "Unsafe"
+ok 21 expect-count css "boink-refused" 1
+ok 22 expect-count css "#unsafe [onclick], #unsafe [onerror], #unsafe [href], #unsafe [ONERROR]" 0
+ok 23 expect-text css "#u-text" "<script>document.title = 'ran'</script>"
+ok 24 click css "#u-click"
+ok 25 click css "#u-link"
+ok 26 click css "#u-handler"
+ok 27 expect-document-title "Unsafe"
+passed 27 of 27

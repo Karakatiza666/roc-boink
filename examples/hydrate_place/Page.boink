@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+import Shapes
+
+Model : { word : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { word: "first" }
+</script>
+
+<!-- A view built from data that breaks the content model, in a page the server renders and the
+     browser hydrates (docs/RENDER_VALUE_DESIGN.md 6.1). -->
+<main id="top">
+	<button id="next" onclick={|_| word = "second"}>next</button>
+	<p id="beside">beside the value</p>
+	<section id="cm">{@render Shapes.bad(word)}</section>
+	<p id="after">after the value</p>
+</main>

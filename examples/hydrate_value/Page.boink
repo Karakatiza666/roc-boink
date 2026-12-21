@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+import Shapes
+
+Model : { word : Str, depth : U64, wide : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { word: "first", depth: 32, wide: 5000 }
+</script>
+
+<!-- Views built from data in a page the server renders and the browser hydrates
+     (docs/RENDER_VALUE_DESIGN.md 6): a chain 32 levels deep, a list of 5,000 elements. -->
+<main id="top">
+	<button id="next" onclick={|_| word = "second"}>next</button>
+	<button id="deeper" onclick={|_| depth = 33}>deeper</button>
+	<button id="fewer" onclick={|_| wide = 4999}>fewer</button>
+	<section id="word">{@render Shapes.good(word)}</section>
+	<section id="deep"><ul>{@render Shapes.chain(depth)}</ul></section>
+	<section id="wide">{@render Shapes.wide(wide)}</section>
+</main>

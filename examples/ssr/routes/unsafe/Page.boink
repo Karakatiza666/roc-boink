@@ -1,0 +1,9 @@
+<script lang="roc">
+import Docs
+</script>
+
+<section id="unsafe-page">
+	<boink:title>Unsafe</boink:title>
+	{@render Docs.unsafe("<script>document.title = 'ran'</script>")}
+	<a id="to-values-2" href={Route.href(Values)}>Values</a>
+</section>

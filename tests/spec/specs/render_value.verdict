@@ -1,0 +1,21 @@
+test "render value: a view from data mounts, a write changes it"
+ok 1 expect-count css "#deep li" 33
+ok 2 expect-count css "#deep li.leaf" 1
+ok 3 expect-count css "#wide li" 5000
+ok 4 expect-text css "#wide li:last-child" "4999"
+ok 5 expect-text css "#moved" "first"
+ok 6 expect-count css "#hlink[href]" 0
+ok 7 expect-law
+ok 8 click css "#hbtn"
+ok 9 click css "#inc"
+ok 10 expect-text css "#n" "1"
+ok 11 expect-count css "#wide li" 5000
+ok 12 expect-text css "#moved" "first"
+ok 13 click css "#next"
+ok 14 expect-text css "#moved" "second"
+ok 15 click css "#deeper"
+ok 16 expect-count css "#deep li" 34
+ok 17 click css "#fewer"
+ok 18 expect-count css "#wide li" 4999
+ok 19 expect-law
+passed 19 of 19

@@ -1,0 +1,12 @@
+test "ssr values check: the server's nodes are kept, and the render law"
+ok 1 expect-hydrated
+ok 2 expect-adopted
+ok 3 expect-law
+ok 4 click css "#hide"
+ok 5 expect-count css "#hidden" 1
+ok 6 click css "#to-gallery"
+ok 7 expect-count css "#doc-gallery" 1
+ok 8 click css "#to-values"
+ok 9 expect-count css "#doc-first" 1
+ok 10 expect-law
+passed 10 of 10

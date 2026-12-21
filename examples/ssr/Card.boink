@@ -1,0 +1,7 @@
+<script lang="roc" component>
+import Docs
+
+Props : { word : Str }
+</script>
+
+<div id="card">{@render Docs.doc(word)}</div>

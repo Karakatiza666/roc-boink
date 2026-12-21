@@ -1,0 +1,9 @@
+<script lang="roc">
+import Docs
+</script>
+
+<section id="gallery">
+	<boink:title>Gallery</boink:title>
+	{@render Docs.doc("gallery")}
+	<a id="to-values" href={Route.href(Values)}>Values</a>
+</section>

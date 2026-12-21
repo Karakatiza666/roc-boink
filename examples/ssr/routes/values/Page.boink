@@ -1,0 +1,24 @@
+<script lang="roc">
+import Docs
+import Card
+
+Model : { note : [Shown(Str), Hidden], word : Str }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { note: Shown("first"), word: "card" }
+</script>
+
+<!-- Views built from data (docs/RENDER_VALUE_DESIGN.md 6): in a component, and in a `{#match}` case. -->
+<section id="values">
+	<boink:title>Values</boink:title>
+	<button id="hide" onclick={|_| note = Hidden}>hide</button>
+	<Card word={word} />
+	{#match note}
+		{:case Shown(w)}{@render Docs.doc(w)}
+		{:case Hidden}<p id="hidden">hidden</p>
+	{/match}
+	<a id="to-gallery" href={Route.href(Gallery)}>Gallery</a>
+	<a id="to-unsafe" href={Route.href(Unsafe)}>Unsafe</a>
+</section>
