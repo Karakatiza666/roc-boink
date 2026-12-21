@@ -4692,7 +4692,6 @@ pub const Gen = struct {
         return .value;
     }
 
-
     /// A view value (`{@render e}`, R4, docs/RENDER_VALUE_DESIGN.md 5.1, 5.2): the build closure
     /// (`e` with the prelude of a hole), the read closure (D7: the tuple of the read entries, or
     /// `k` of `key=`) and the read set of both (PV3), as a text hole has them.
