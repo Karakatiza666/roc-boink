@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+
+Model : { depth : U64, width : U64, clicks : U64, label : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { depth: 2, width: 1, clicks: 0, label: "dropped" }
+</script>
+
+<!-- `{@render e}` builds the view again only when a name it reads (`depth`, `width`) changes.
+     The button of the second value has a handler: it is left out, and the check build tells it. -->
+<column spacing={8} padding={All(12)}>
+	<row spacing={8}>
+		<button onclick={|_| depth = depth + 1}>deeper</button>
+		<button onclick={|_| width = width + 1}>wider</button>
+		<button onclick={|_| clicks = clicks + 1}>clicks {clicks}</button>
+	</row>
+	<text>depth {depth}, width {width}</text>
+	<column spacing={2}>{@render Tree.view(Tree.grow(depth, width))}</column>
+	<column>{@render Tree.with_handler(label)}</column>
+</column>

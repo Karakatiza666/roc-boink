@@ -1340,6 +1340,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "net", .module = "Net" },
         // NV3: the system Back of a routed app (`back`, `expect-back`), the leave guard of a post.
         .{ .name = "routes", .module = "" },
+        // RV16: `{@render e}` with a Mobile view built from data (the twin of tests/macos/value.steps).
+        .{ .name = "value", .module = "Value" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1437,6 +1439,8 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "persist", .module = "Persist" },
         // The first corpus with a `progress`: the pending part of an await.
         .{ .name = "fetch", .module = "Fetch" },
+        // RV16: the first corpus with a view built from data (`{@render e}`, a derive child with a template).
+        .{ .name = "value", .module = "Value" },
     };
     const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "mutants" });
     mutants.addFileArg(wire);
