@@ -4,7 +4,7 @@
 
 # Boink
 
-> /boink/ (the correct phonetic transcription for it): the sound two colliding black holes make.
+> /bɔɪŋk/: the sound two colliding black holes make.
 
 Boink is a UI framework for [Roc](https://roc-lang.org): [the Shpadoinkle architecture](https://shpadoinkle.org/concepts) in Roc. Your app has one model. A view is a pure function of that model, and an event handler is a continuation, `Model -> Model`: there is no `Msg` type and no `update` function to write. You write views in `.boink` files, single-file components that boink compiles ahead of time into precise DOM updates, so a click touches only the nodes that depend on what it changed. The same views run on the web (WebAssembly), as native desktop apps with Blitz or DVUI, and on macOS.
 
