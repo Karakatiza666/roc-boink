@@ -1,0 +1,10 @@
+Shapes.boink:10:1  function  pict  kind reads all (`pict` uses `kind` whole at Shapes.boink:10:43); n reads all (`pict` uses `n` whole at Shapes.boink:10:62)
+Shapes.boink:19:23  handler  click, no list  writes other
+Shapes.boink:19:43  hole  text  reads other
+Shapes.boink:20:23  handler  click, no list  writes shape
+Shapes.boink:21:23  handler  click, no list  writes shape
+Shapes.boink:23:2  hole  {#match}  reads shape
+Shapes.boink:24:20  view  {@render} value (R4), key r  reads shape.Circle.0
+Shapes.boink:25:25  view  {@render} value (R4), key s  reads shape.Square.0
+Shapes.boink:29:27  view  {@render} value (R4), key n  reads other
+Shapes.boink:29:27  view  {@render} value (R4), key n  reads nothing

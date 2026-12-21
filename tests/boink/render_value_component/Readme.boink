@@ -1,0 +1,19 @@
+<script lang="roc" component>
+import Doc
+import html.Html
+
+# A component (a page) whose values read props, a bindable prop and a `{#match}` payload.
+Binds : { clicks : U64 }
+Props : { doc : Doc, readme : [Shown(Doc), Hidden], note : Str }
+</script>
+
+<section>
+	<button onclick={|_| clicks = clicks + 1}>{clicks}</button>
+	{@render Doc.view(doc)}
+	{#match readme}
+		{:case Shown(d)}{@render Doc.view(d)}
+		{:case Hidden}<p>No README.</p>
+	{/match}
+	<!-- The key is `key=`. -->
+	{@render Html.el("em", [], [Html.text(note)]) key={note}}
+</section>

@@ -1,0 +1,29 @@
+# source Readme.boink
+# boink map v2: Readme.roc (generated line col, source line col, length)
+11 1 5 1 89
+12 1 6 1 24
+13 1 7 1 64
+19 13 7 17 3
+20 16 7 31 20
+21 14 7 60 3
+41 14 11 45 6
+46 4 13 4 5
+46 10 13 10 6
+47 5 14 10 6
+47 12 14 17 1
+48 5 15 10 6
+61 80 11 32 10
+80 5 12 11 13
+87 28 13 10 6
+92 28 13 10 6
+93 5 14 28 11
+100 5 18 53 4
+104 5 18 11 36
+201 2 13 4 5
+202 3 14 10 8
+n 73 8 77 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 78 4 78 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+n 84 8 89 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 90 4 90 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+n 97 8 101 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 102 4 102 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`

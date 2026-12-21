@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+Model : { xs : List(Str), other : U64 }
+
+# A view of the length of the list only.
+count : List(Str) -> View({})
+count = |xs| Html.el("b", [], [Html.text(xs.len().to_str())])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { xs: ["a", "b"], other: 0 }
+</script>
+
+<main>
+	<button onclick={|_| xs = ["c", "d"]}>same length</button>
+	<button onclick={|_| xs = xs.append("e")}>longer</button>
+	<!-- `key=`: the view is built again only when `k` changes. -->
+	{@render count(xs) key={xs.len().to_str()}}
+</main>

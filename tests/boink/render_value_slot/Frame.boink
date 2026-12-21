@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A component with the slot `children`.
+Props : { title : Str }
+</script>
+
+<div class="frame" title={title}>{@render children()}</div>

@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+import Panel
+import Frame
+
+Model : { items : List({ id : U64, name : Str }), title : Str, other : U64 }
+
+tag : Str -> View({})
+tag = |s| Html.el("b", [], [Html.text(s)])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { items: [{ id: 1, name: "a" }], title: "T", other: 0 }
+</script>
+
+<main>
+	<button onclick={|_| other = other + 1}>{other}</button>
+	<button onclick={|_| title = "U"}>title</button>
+	<!-- Slot content: the value reads the parent's names; in `row`, the slot argument. -->
+	<Frame title="f"><em>{@render tag(title)}</em></Frame>
+	<Panel bind:items={items}>{#snippet row(item)}{@render tag(item.name)}{/snippet}</Panel>
+</main>

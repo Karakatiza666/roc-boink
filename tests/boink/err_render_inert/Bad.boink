@@ -1,0 +1,8 @@
+<script lang="roc">
+import html.Html
+
+Model : { name : Str }
+</script>
+
+<!-- A view value in inert content: the browser does not render it (HE1). -->
+<main><noscript>{@render Html.text(name)}</noscript></main>

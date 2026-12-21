@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+Row : { id : U64, name : Str, n : U64 }
+
+Model : { rows : List(Row), title : Str }
+
+label : Str, U64 -> View({})
+label = |name, i| Html.el("b", [], [Html.text("${i.to_str()}:${name}")])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: 1, name: "a", n: 0 }, { id: 2, name: "b", n: 0 }], title: "T" }
+</script>
+
+<main>
+	<button onclick={|_| rows = rows.rev()}>reverse</button>
+	<button onclick={|_| title = "U"}>title</button>
+	<ul>
+		{#each rows as r, i (r.id)}
+			<li>
+				<button onclick={|_| r.n = r.n + 1}>{r.n}</button>
+				<!-- The key: the item path and the index, `(r.name, i)`. -->
+				{@render label(r.name, i)}
+				<!-- No read entry: the key is `{}`, the view is built at mount only. -->
+				{@render Html.el("hr", [], [])}
+				<!-- An outer name in an item. -->
+				{@render Html.text(title)}
+			</li>
+		{/each}
+	</ul>
+</main>

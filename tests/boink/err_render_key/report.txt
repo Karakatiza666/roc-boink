@@ -1,0 +1,42 @@
+── ✗ type does not support equality ──────────────────────────── Fns.boink:17:15
+
+A where clause requires equality here, but the type being used doesn't support
+equality.
+
+<li>{@render shown(fmt, n)}</li>
+             ^^^^^^^^^^^^^
+
+The type is:
+
+    U64 -> Str
+
+Functions cannot be compared for equality.
+
+── ✗ VIEW KEY ─────────────────────────────────────────────────── Fns.boink:17:6
+
+<li>{@render shown(fmt, n)}</li>
+    ^
+
+boink wrote the code below for this `{@render}` (.boink/app/Fns.roc:37:8):
+
+A where clause requires equality here, but the type being used doesn't support
+equality.
+
+0 => View.value(
+     ^^^^^^^^^^
+
+The type is:
+
+    (U64 -> Str, U64)
+
+This tuple does not support equality because these elements have types that
+don't support is_eq:
+
+    element 0: U64 -> Str
+        Function equality is not supported.
+Hint: Tuples only have an is_eq method if all of their elements have is_eq
+methods.
+
+Hint: a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+
+── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc

@@ -1256,6 +1256,22 @@ const AwaitInfo = struct {
     pending: ?*VNode = null,
 };
 
+/// A view value, `{@render e}` (R4, docs/RENDER_VALUE_DESIGN.md 5): one `View.value` node.
+/// `place`: the `{@render}` place, `File.boink:line:col` (op 16 `a`, D14). `deps`: the read set
+/// of `e` and `k`, as a text hole. `key_lines`, `key`: the read closure (D7: the tuple of the
+/// read entries, or `k`); `lines`, `build`: the build closure (`e`). `part`: the `{:then}` or
+/// `{:catch}` part it is in (the part's view writes it in place; null: the module's table).
+const ValueInfo = struct {
+    pos: u32,
+    place: []const u8,
+    deps: u64,
+    key_lines: []const Buf,
+    key: Buf,
+    lines: []const Buf,
+    build: Buf,
+    part: ?u32,
+};
+
 /// A `{:then v}` or `{:catch e}` part of an await (AW3).
 const PartInfo = struct {
     await_: u32,
@@ -1341,6 +1357,8 @@ const VNode = union(enum) {
     sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32, one: bool = false },
     /// An `{#await}` (AW3): its id in `Gen.awaits`, the pending part (op 17's child).
     await_: struct { id: u32, pending: *VNode },
+    /// A view value (`{@render e}`, R4): its id in `Gen.values`.
+    value: u32,
     /// FM14: the check note of a form (`View.note(...)`), in the view only: no op, no hole.
     /// `root`, `path`: the form as a model field (`boink_m.root.path`), `text` its name.
     note: struct { text: []const u8, root: []const u8, path: []const []const u8 },
@@ -1484,6 +1502,11 @@ pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u
 /// `kind` and `len` for the leaves and runs of a handler body (`write`, `run`; the length of its text).
 /// `text`: the row's text after its `what` in place of a set (PF3: a map statement's report).
 const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "", verb: []const u8 = "", note: []const u8 = "", kind: []const u8 = "", len: u32 = 0, text: []const u8 = "" };
+
+/// Append `name` to `list` when it is not in it yet.
+fn addName(a: Allocator, list: *std.ArrayList([]const u8), name: []const u8) !void {
+    if (!inList(list.items, name)) try list.append(a, name);
+}
 
 fn segsEql(x: []const []const u8, y: []const []const u8) bool {
     if (x.len != y.len) return false;
@@ -1808,6 +1831,7 @@ pub const Gen = struct {
     raw_ops: std.ArrayList([]const u8) = .empty,
     op_cx: bool = false, // the op list uses the Ctx maker
     op_settle: bool = false, // the op list has an await (op 17): the ops take the settle
+    op_values: bool = false, // the op list has a view value (op 16 with `n` 0, `boink_value`)
     /// The fresh locals of an act (`boink_r1`, ...: reads hoisted before a leaf, 3.3).
     r_counter: u32 = 0,
     /// The functions of the constants of this handler (`readOf`).
@@ -1853,6 +1877,8 @@ pub const Gen = struct {
     awaits: std.ArrayList(AwaitInfo) = .empty,
     parts: std.ArrayList(PartInfo) = .empty,
     cur_part: ?u32 = null,
+    /// The view values (`{@render e}`, R4), in the order `lower` finds them.
+    values: std.ArrayList(ValueInfo) = .empty,
     /// The parts the analysis has entered, numbered as `lowerAwait` numbers them.
     an_parts: u32 = 0,
     /// FM3: the form containers (`<form>`) around the node being lowered, innermost last.
@@ -2100,6 +2126,67 @@ pub const Gen = struct {
     fn cnArg(g: *const Gen) []const u8 {
         if (!g.cn) return "";
         return g.view_cn orelse "boink_cd, ";
+    }
+
+    /// A view value in the view: its arm of `boink_value`; in an `{#await}` part, the
+    /// `View.value` call itself (the part's view takes the part values).
+    fn valueRef(g: *Gen, v: u32) !Buf {
+        if (g.values.items[v].part != null) return g.valueCall(g.values.items[v]);
+        var b: Buf = .{};
+        try b.f(g.a, "boink_value({s}{s}{d})", .{ if (g.component) "boink_step, boink_props, " else "", g.cnArg(), v });
+        return b;
+    }
+
+    /// `View.value(read, build)` of a view value (5.2). Report notes (D9): VIEW KEY from
+    /// `View.value(` to the end of the read closure (Roc reports a key with no `is_eq` at the
+    /// call), RENDER TYPE on the head of the build closure (Roc reports there an `e` that is
+    /// not `View({})`).
+    fn valueCall(g: *Gen, v: ValueInfo) !Buf {
+        const key_note = try g.noteMarks("VIEW KEY", "a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`");
+        const type_note = try g.noteMarks("RENDER TYPE", "`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`");
+        var b: Buf = .{};
+        try b.s(g.a, key_note[0]);
+        try b.s(g.a, "View.value(\n");
+        try g.valueClosure(&b, .{ "", "" }, key_note[1], v.key_lines, v.key);
+        try g.valueClosure(&b, type_note, "", v.lines, v.build);
+        try b.s(g.a, ")");
+        return b;
+    }
+
+    /// The open and close marks of a report note (D9) with no text in it.
+    fn noteMarks(g: *Gen, title: []const u8, hint: []const u8) ![2][]const u8 {
+        const m = try g.noteWrap(title, hint, "");
+        const cut = std.mem.indexOfScalar(u8, m, 3).?;
+        return .{ m[0..cut], m[cut..] };
+    }
+
+    /// One closure of `View.value`, one tab in: `head` the marks around its parameters, `tail`
+    /// a mark after it.
+    fn valueClosure(g: *Gen, o: *Buf, head: [2][]const u8, tail: []const u8, lines: []const Buf, result: Buf) !void {
+        var text: std.ArrayList(u8) = .empty;
+        for (lines) |l| {
+            try text.appendSlice(g.a, l.text.items);
+            try text.append(g.a, '\n');
+        }
+        try text.appendSlice(g.a, result.text.items);
+        var c: Buf = .{};
+        try c.s(g.a, head[0]);
+        try c.s(g.a, "|");
+        for ([_][]const u8{ "boink_m", "boink_env", "boink_d" }, 0..) |w, k| try c.f(g.a, "{s}{s}{s}", .{ if (k > 0) ", " else "", if (usesWord(text.items, w)) "" else "_", w });
+        try c.s(g.a, "|");
+        try c.s(g.a, head[1]);
+        if (lines.len == 0) {
+            try c.s(g.a, " ");
+            try c.buf(g.a, result);
+        } else {
+            try c.s(g.a, " {\n");
+            for (lines) |l| try g.indented(&c, l);
+            try g.indented(&c, result);
+            try c.s(g.a, "}");
+        }
+        try c.s(g.a, ",");
+        try c.s(g.a, tail);
+        try g.indented(o, c);
     }
 
     fn tRef(g: *Gen, i: u32) ![]const u8 {
@@ -4578,9 +4665,68 @@ pub const Gen = struct {
         return .value;
     }
 
-    /// R4 until the generator emits the value form (row RV3 of docs/RENDER_VALUE_DESIGN.md).
-    fn valueNotYet(g: *Gen, r: parse.Render) E {
-        return g.fail(r.e.span.start, "RENDER", "A view value (`{{@render e}}`, a `View({{}})` built from values) is not built yet by this boink. Here boink takes `{{@render snippet(args)}}`, a slot of a component, and `{{@render Mod.view}}` or `{{@render Mod.view at path}}` at the top level of an app, with no read of a template name.", .{});
+
+    /// A view value (`{@render e}`, R4, docs/RENDER_VALUE_DESIGN.md 5.1, 5.2): the build closure
+    /// (`e` with the prelude of a hole), the read closure (D7: the tuple of the read entries, or
+    /// `k` of `key=`) and the read set of both (PV3), as a text hole has them.
+    fn lowerValue(g: *Gen, r: parse.Render) E!VNode {
+        const ec = g.exprCode(r.e);
+        g.table = .helper;
+        g.resetHelper();
+        if (g.opts.explain != .none) try g.checkScope(r.e.span.start);
+        const ebs = try g.bindings(&.{ec}, null);
+        const lines = try g.prelude(ebs, "boink_m");
+        var deps = try g.readSet(ebs);
+        var key: Buf = .{};
+        var key_lines: []const Buf = lines;
+        var what: []const u8 = "{@render} value (R4), key=";
+        if (r.key) |ke| {
+            const kc = g.exprCode(ke);
+            const kbs = try g.bindings(&.{kc}, null);
+            key_lines = try g.prelude(kbs, "boink_m");
+            deps |= try g.readSet(kbs);
+            try key.code(g.a, kc, kc.start, kc.end);
+        } else {
+            // D7: each read entry by its name; an item or a path argument by the paths read
+            // under it (as the default key of an `{#await}`), `model` by its root fields.
+            // A name that `e` reads only through a `{@const}` or a payload is no entry: the
+            // constant is, by its name.
+            var direct: std.ArrayList([]const u8) = .empty;
+            for (try g.uses(ec)) |u| try addName(g.a, &direct, u.name);
+            var vals: std.ArrayList([]const u8) = .empty;
+            var keep: std.ArrayList(Bound) = .empty;
+            for (ebs) |b| {
+                if (inList(direct.items, b.name)) switch (b.kind) {
+                    .module_item, .event, .ctx, .barrier => continue,
+                    .item, .alias => {
+                        if (b.paths.items.len == 0) try addName(g.a, &vals, b.name);
+                        for (b.paths.items) |q| try addName(g.a, &vals, try g.joinPath(b.name, q));
+                    },
+                    .model => {
+                        const whole = b.paths.items.len == 0 or for (b.paths.items) |q| {
+                            if (q.len == 0) break true;
+                        } else false;
+                        if (whole) try addName(g.a, &vals, b.name) else for (b.paths.items) |q| try addName(g.a, &vals, try g.joinPath(b.name, q[0..1]));
+                    },
+                    else => try addName(g.a, &vals, b.name),
+                };
+                if (b.kind != .module_item) try keep.append(g.a, b);
+            }
+            key_lines = try g.prelude(keep.items, "boink_m");
+            var kt: std.ArrayList(u8) = .empty;
+            if (vals.items.len == 0) try kt.appendSlice(g.a, "{}");
+            if (vals.items.len > 1) try kt.append(g.a, '(');
+            for (vals.items, 0..) |v, i| try kt.print(g.a, "{s}{s}", .{ if (i > 0) ", " else "", v });
+            if (vals.items.len > 1) try kt.append(g.a, ')');
+            try key.s(g.a, kt.items);
+            what = try g.print("{{@render}} value (R4), key {s}", .{kt.items});
+        }
+        var build: Buf = .{};
+        try build.code(g.a, ec, ec.start, ec.end);
+        const id: u32 = @intCast(g.values.items.len);
+        try g.values.append(g.a, .{ .pos = r.open, .place = try g.locStr(r.open), .deps = deps, .key_lines = key_lines, .key = key, .lines = lines, .build = build, .part = g.cur_part });
+        try g.ex_leaves.append(g.a, .{ .pos = r.open, .kind = "view", .what = what, .deps = deps });
+        return .{ .value = id };
     }
 
     /// Push the arguments of a snippet call; returns the scope length to restore.
@@ -4881,7 +5027,12 @@ pub const Gen = struct {
                     g.popSnippet(len0);
                 },
                 .raw => {},
-                .value => return g.valueNotYet(r),
+                // R4: `e` and `k` read the template names as a text hole does (PV3); the value
+                // writes nothing (5.1).
+                .value => {
+                    try g.note(g.exprCode(r.e), r.e.span.start);
+                    if (r.key) |k| try g.note(g.exprCode(k), k.span.start);
+                },
                 // The fallback is the component's own content.
                 .slot => |sl| {
                     // The content reads the parent's state, which no set of the each names:
@@ -9885,6 +10036,7 @@ pub const Gen = struct {
                 break :blk try g.partLit(m);
             },
             .text_of => |h| g.partLit(g.holeDeps(h)),
+            .value => |v| g.partLit(g.values.items[v].deps),
             .show => |x| g.partLit(g.holeDeps(x.hole)),
             .key => |k| g.partLit(g.holeDeps(k.hole)),
             .switch_ => |sw| g.partLit(g.holeDeps(sw.hole)),
@@ -9956,6 +10108,7 @@ pub const Gen = struct {
             },
             .text => false,
             .text_of => |h| g.isAll(g.holeDeps(h)),
+            .value => |v| g.isAll(g.values.items[v].deps),
             .show => |x| g.isAll(g.holeDeps(x.hole)) or g.readsUse(x.kid.*),
             .key => |k| g.isAll(g.holeDeps(k.hole)) or g.readsUse(k.kid.*),
             .switch_ => |sw| {
@@ -10485,7 +10638,7 @@ pub const Gen = struct {
                     try out.appendSlice(g.a, try g.lower(sn.snip.body, pre));
                     g.popSnippet(len0);
                 },
-                .value => return g.valueNotYet(r),
+                .value => try out.append(g.a, try g.lowerValue(r)),
                 .raw => |rw| {
                     var b: Buf = .{};
                     if (rw.at) |p| {
@@ -11039,7 +11192,7 @@ pub const Gen = struct {
                 try g.indentedN(o, kb, 1);
                 try o.f(g.a, "\t{s},\n)", .{try g.awaitStart(x.id)});
             },
-            .text, .text_of, .raw, .comp, .sub, .slot, .note => unreachable,
+            .text, .text_of, .raw, .value, .comp, .sub, .slot, .note => unreachable,
         }
     }
 
@@ -11331,6 +11484,7 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
             },
             .raw => |b| try o.buf(g.a, b.buf),
+            .value => |v| try o.buf(g.a, try g.valueRef(v)),
             .comp => |c| if (c.give) |gv| try g.compView(o, c, gv) else try o.buf(g.a, c.view),
             .slot => |sl| try g.slotView(o, sl),
             .sub => |x| try o.s(g.a, try g.subText(x)),
@@ -11526,6 +11680,44 @@ pub const Gen = struct {
             try o.ln(a, 0, try g.print("boink_part_{d} = |{s}|", .{ p, pp.items }));
             try g.treeLines(o, tb);
         }
+    }
+
+    /// The view values of the module (`{@render e}`, 5.2): one arm each, a `View.value` node,
+    /// with the parameters of the hole tables (`boink_step, boink_props` in a component,
+    /// `boink_cn` with content for a dynamic slot). A value in an `{#await}` part is in the
+    /// part's view. No value: nothing, so the module is the one of a template without them.
+    fn emitValues(g: *Gen, o: *Out) !void {
+        const a = g.a;
+        var arms: std.ArrayList(Buf) = .empty;
+        var text: std.ArrayList(u8) = .empty;
+        for (g.values.items, 0..) |v, k| if (v.part == null) {
+            var arm: Buf = .{};
+            try arm.f(a, "# {s} {{@render}}\n{d} => ", .{ v.place, k });
+            try arm.buf(a, try g.valueCall(v));
+            try text.appendSlice(a, arm.text.items);
+            try arms.append(a, arm);
+        };
+        if (arms.items.len == 0) return;
+        const un = struct {
+            fn f(t: []const u8, w: []const u8) []const u8 {
+                return if (usesWord(t, w)) "" else "_";
+            }
+        }.f;
+        var ps: std.ArrayList(u8) = .empty;
+        if (g.component) try ps.print(a, "{s}boink_step, {s}boink_props, ", .{ un(text.items, "boink_step"), un(text.items, "boink_props") });
+        if (g.cn) try ps.print(a, "{s}boink_cn, ", .{un(text.items, "boink_cn")});
+        try ps.appendSlice(a, "boink_i");
+        try o.ln(a, 0, "");
+        try o.ln(a, 0, "# ---- view values ({@render e}, docs/RENDER_VALUE_DESIGN.md 5.2) ----");
+        try o.ln(a, 0, "# A value keeps its key (the values `e` reads, or `key=`): an equal key builds nothing.");
+        if (!g.component) {
+            try o.ln(a, 0, try g.print("boink_value : {s}U64 -> View({s})", .{ if (g.cn) "_, " else "", g.model }));
+        } else if (try g.scopeSig("boink_value", ps.items)) |sg| try o.ln(a, 0, try g.print("boink_value : {s}", .{sg}));
+        try o.ln(a, 0, try g.print("boink_value = |{s}|", .{ps.items}));
+        try o.ln(a, 1, "match boink_i {");
+        for (arms.items) |arm| try o.lines(a, 2, arm);
+        try o.ln(a, 2, "_ => View.text(\"\")");
+        try o.ln(a, 1, "}");
     }
 
     fn emitCopy(g: *Gen, o: *Out, span: parse.Span, indent: usize) !void {
@@ -12104,6 +12296,7 @@ pub const Gen = struct {
         }
 
         if (g.awaits.items.len > 0) try g.emitAwaits(&o);
+        try g.emitValues(&o);
 
         // The tree first: it says if the view has a label scope (`used_scope`).
         var tb: Buf = .{};
@@ -12559,6 +12752,13 @@ pub const Gen = struct {
             },
             // FM14: a note is in the view only.
             .note => {},
+            // A view value (5.2): op 16, the child form (`n` 0), the place in `a` (D14), the
+            // read set in `b` (F3), `i` its arm of `boink_value`.
+            .value => |v| {
+                g.op_values = true;
+                const info = g.values.items[v];
+                try out.append(g.a, try g.spec(16, 0, try g.strLit(info.place), try g.setsLit(&.{info.deps}), v, 0));
+            },
             .raw => |b| {
                 g.op_cx = true;
                 try g.raw_ops.append(g.a, b.buf.text.items);
@@ -12934,7 +13134,7 @@ pub const Gen = struct {
             }
         }
         // One op from its spec.
-        const cx = if (any_with or g.acts_mask or g.branch_tables.items.len > 0 or g.op_settle) "boink_cx" else "_boink_cx";
+        const cx = if (any_with or g.acts_mask or g.branch_tables.items.len > 0 or g.op_settle or g.op_values) "boink_cx" else "_boink_cx";
         if (g.op_settle) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The start box of an await (op 17, docs/BOINK_TASK_WRITES.md 4.3): the host calls it with");
@@ -12962,7 +13162,7 @@ pub const Gen = struct {
         // Only an await or a switch branch with a plain view reads the settle in an op.
         const ox = if (settles and !g.op_settle and g.branch_tables.items.len == 0) ", _boink_settle!" else sx;
         // BG2: in a component every arm below but the last reads `scope, props`; with none of them, `_scope, _props`.
-        const op_arms = mainArms(g.texts.items) > 0 or mainArms(g.keys.items) > 0 or g.branch_tables.items.len > 0 or g.op_settle or mainArms(g.acts.items) > 0 or any_with;
+        const op_arms = mainArms(g.texts.items) > 0 or mainArms(g.keys.items) > 0 or g.branch_tables.items.len > 0 or g.op_settle or mainArms(g.acts.items) > 0 or any_with or g.op_values;
         const op_sp = if (!op_arms) try underscored(a, sp) else sp;
         // A component with slots (JF7): its switch branches can hold a slot, so `boink_op`
         // passes the slot record to `boink_list`.
@@ -13002,9 +13202,12 @@ pub const Gen = struct {
         if (g.op_settle) {
             try o.ln(a, 2, try g.print("17 => {{ code: 17, n: {s}, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw({s}boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{ it_n, tb, sp }));
         }
+        // A view value (5.2): op 16 with `n` 0, its child from `boink_value`; an IT2 derive has `n` 1 and up.
+        const value_op = try g.print("{{ code: 16, n: 0, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: Template.value_branch(boink_value({s}boink_o.i), boink_cx) }}", .{sp});
         if (g.it_derives.items.len > 0) {
-            try o.ln(a, 2, "16 => { code: 16, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_dvb(boink_o.i) }");
-        }
+            const dv = "{ code: 16, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_dvb(boink_o.i) }";
+            if (g.op_values) try o.ln(a, 2, try g.print("16 => if (boink_o.n == 0) {s} else {s}", .{ value_op, dv })) else try o.ln(a, 2, try g.print("16 => {s}", .{dv}));
+        } else if (g.op_values) try o.ln(a, 2, try g.print("16 => {s}", .{value_op}));
         if (mainArms(g.acts.items) > 0 or any_with) {
             const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ if (g.acts_mask) cnp else sp, if (g.acts_mask) ", boink_cx" else "" });
             const wb = try g.print("Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))", .{if (C) sp else cnp});
@@ -13609,7 +13812,7 @@ fn hasSlotKid(kids: []const VNode) bool {
 
 fn isFlat(n: VNode) bool {
     return switch (n) {
-        .text, .text_of, .raw, .comp, .sub, .slot, .note => true,
+        .text, .text_of, .raw, .value, .comp, .sub, .slot, .note => true,
         .el => |el| blk: {
             var non_text: usize = 0;
             for (el.kids) |kid| {
@@ -17132,7 +17335,6 @@ test "render forms (docs/RENDER_VALUE_DESIGN.md 3.2): R1 to R4, NAME CLASH, `key
     const app = "<script lang=\"roc\">\nModel : { n : I64, xs : List(I64), sub : { k : I64 } }\n\nshow : I64 -> I64\nshow = |x| x\n</script>\n";
     const comp = "<script lang=\"roc\" component>\nBinds : { xs : List(I64) }\nProps : { p : I64 }\n\nshow : I64 -> I64\nshow = |x| x\n</script>\n";
     const Case = struct { head: []const u8, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
-    const not_yet = "A view value (`{@render e}`";
     const cases = [_]Case{
         // R1 and R2 with `key=`.
         .{ .head = app, .body = "{#snippet s(v)}<b>{v}</b>{/snippet}<main>{@render s(n) key={n}}</main>", .title = "RENDER", .text = "`key=` is an option of a view value: `s` is a snippet", .at = "n}}" },
@@ -17142,16 +17344,6 @@ test "render forms (docs/RENDER_VALUE_DESIGN.md 3.2): R1 to R4, NAME CLASH, `key
         .{ .head = app, .body = "<main>{#each xs as x (x)}{@render Plain.view at sub}{/each}</main>", .title = "RENDER", .text = "`{@render Mod.view at path}` is a view with state on a part of the model: it goes at the top level of an app template, not in an `{#each}`, a component or the content of a component use. For a view built from values, write `{@render Mod.view(x)}`.", .at = "at sub" },
         .{ .head = comp, .body = "<ul>{@render Plain.view at xs}</ul>", .title = "RENDER", .text = "`{@render Mod.view at path}` is a view with state", .at = "at xs" },
         .{ .head = app, .body = "<main><Card>{@render Plain.view at sub}</Card></main>", .title = "RENDER", .text = "`{@render Mod.view at path}` is a view with state", .at = "at sub" },
-        // R4: not built yet (row RV3).
-        .{ .head = app, .body = "<main>{@render Plain.view(n)}</main>", .title = "RENDER", .text = not_yet, .at = "Plain.view(n)" },
-        .{ .head = app, .body = "<main>{@render Plain.view key={\"a\"}}</main>", .title = "RENDER", .text = not_yet, .at = "Plain.view key" },
-        .{ .head = app, .body = "<main>{#each xs as x (x)}{@render Plain.view}{/each}</main>", .title = "RENDER", .text = not_yet, .at = "Plain.view}" },
-        .{ .head = app, .body = "<main><Card>{@render Plain.view}</Card></main>", .title = "RENDER", .text = not_yet, .at = "Plain.view}" },
-        .{ .head = comp, .body = "<ul>{@render Plain.view}</ul>", .title = "RENDER", .text = not_yet, .at = "Plain.view}" },
-        // In a component, a call of a script definition or a prop is a value, not a slot (step 2).
-        .{ .head = comp, .body = "<ul>{@render show(p)}</ul>", .title = "RENDER", .text = not_yet, .at = "show(p)" },
-        .{ .head = comp, .body = "<ul>{@render p(1)}</ul>", .title = "RENDER", .text = not_yet, .at = "p(1)" },
-        .{ .head = comp, .body = "<ul>{#each xs as f (f)}{@render f(1)}{/each}</ul>", .title = "RENDER", .text = not_yet, .at = "f(1)" },
         // NAME CLASH: a snippet or a `{#render}` slot with the name of a script value.
         .{ .head = app, .body = "{#snippet show(v)}<b>{v}</b>{/snippet}<main>{@render show(n)}</main>", .title = "NAME CLASH", .text = "`show` is a snippet and a value of the `<script>`", .at = "show(v)" },
         .{ .head = comp, .body = "<ul>{#render show(p)}{:else}x{/render}</ul>", .title = "NAME CLASH", .text = "`show` is a slot of this component (`{#render}`) and a value of the `<script>`", .at = "show(p)}{" },
@@ -17178,16 +17370,29 @@ test "render forms (docs/RENDER_VALUE_DESIGN.md 3.2): R1 to R4, NAME CLASH, `key
             return e;
         };
     }
-    // R1, R2 and R3 of today compile. R1 comes before R4: a snippet with the name of a field.
-    for ([_][2][]const u8{
-        .{ app, "{#snippet s(v)}<b>{v}</b>{/snippet}<main>{@render s(n)}{@render Plain.view}{@render Plain.view at sub}{@render show(1)}</main>" },
-        .{ app, "{#snippet sub(v)}<b>{v}</b>{/snippet}<main>{@render sub(n)}</main>" },
-        .{ comp, "<ul>{@render children()}{#each xs as x (x)}{@render row(x)}{/each}</ul>" },
+    // R1, R2 and R3 of today compile, with no view value. R1 comes before R4: a snippet with the
+    // name of a field. R4 (row RV3): the value form, one `View.value` arm each.
+    for ([_]struct { []const u8, []const u8, usize }{
+        .{ app, "{#snippet s(v)}<b>{v}</b>{/snippet}<main>{@render s(n)}{@render Plain.view}{@render Plain.view at sub}{@render show(1)}</main>", 0 },
+        .{ app, "{#snippet sub(v)}<b>{v}</b>{/snippet}<main>{@render sub(n)}</main>", 0 },
+        .{ comp, "<ul>{@render children()}{#each xs as x (x)}{@render row(x)}{/each}</ul>", 0 },
+        .{ app, "<main>{@render Plain.view(n)}</main>", 1 },
+        .{ app, "<main>{@render Plain.view key={\"a\"}}</main>", 1 },
+        .{ app, "<main>{#each xs as x (x)}{@render Plain.view}{/each}</main>", 1 },
+        .{ comp, "<ul>{@render Plain.view}</ul>", 1 },
+        // In a component, a call of a script definition or a prop is a value, not a slot (step 2).
+        .{ comp, "<ul>{@render show(p)}</ul>", 1 },
+        .{ comp, "<ul>{@render p(1)}</ul>", 1 },
+        .{ comp, "<ul>{#each xs as f (f)}{@render f(1)}{/each}</ul>", 1 },
     }) |c| {
         const src = try std.mem.concat(a, u8, &.{ c[0], c[1] });
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-        _ = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
             std.debug.print("ok case {s}: {s}\n", .{ c[1], d.out.items });
+            return e;
+        };
+        std.testing.expectEqual(c[2], std.mem.count(u8, out.roc, "=> View.value(")) catch |e| {
+            std.debug.print("ok case {s}\n", .{c[1]});
             return e;
         };
     }

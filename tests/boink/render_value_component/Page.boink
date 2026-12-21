@@ -1,0 +1,12 @@
+<script lang="roc">
+import Doc
+import Readme
+
+Model : { doc : Doc, readme : [Shown(Doc), Hidden], clicks : U64, note : Str, other : U64 }
+</script>
+
+<main>
+	<button onclick={|_| other = other + 1}>{other}</button>
+	<button onclick={|_| readme = Hidden}>hide</button>
+	<Readme doc={doc} readme={readme} note={note} bind:clicks={clicks} />
+</main>

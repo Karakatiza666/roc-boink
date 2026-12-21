@@ -1,0 +1,45 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import html.Html
+
+Model : { title : Str, items : List(Str), other : U64, open : Bool, tag : Str }
+
+# Plain views with no state (docs/RENDER_VALUE_DESIGN.md 5): built from values.
+card : Str, List(Str) -> View({})
+card = |t, xs| Html.el("div", [Html.class("card")], [Html.el("h2", [], [Html.text(t)]), Html.el("ul", [], xs.map(|x| Html.el("li", [], [Html.text(x)])))])
+
+# A handler in a plain view: `{@render}` leaves it out (D8).
+button : Str -> View({})
+button = |t| Html.el("button", [Html.on_click(|s| s)], [Html.text(t)])
+
+done! : Io({}) => Try(Str, [Canceled])
+done! = |io| {
+	io.sleep!(10)?
+	Ok("done")
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { title: "A", items: ["x", "y"], other: 0, open: Bool.True, tag: "t" }
+</script>
+
+<main>
+	<button onclick={|_| title = "B"}>title</button>
+	<button onclick={|_| other = other + 1}>other</button>
+	<button onclick={|_| tag = "u"}>tag</button>
+	<p>{other}</p>
+	<!-- The key: the values it reads, `(title, items)`. -->
+	{@render card(title, items)}
+	{#if open}
+		{@render button(tag)}
+	{/if}
+	{#key tag}
+		{@render Html.el("i", [], [Html.text(tag)])}
+	{/key}
+	<!-- In a part: the part's view holds the value; its key is the part value. -->
+	{#await |io| done!(io) then v}
+		{@render Html.el("b", [], [Html.text(v)])}
+	{/await}
+</main>

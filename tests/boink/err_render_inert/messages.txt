@@ -1,0 +1,7 @@
+── ● INERT HOLE ── Bad.boink:8:17
+
+8 | <main><noscript>{@render Html.text(name)}</noscript></main>
+                    ^
+
+`{@render}` in `<noscript>` (Bad.boink:8:7): the browser's HTML parser reads the content of `<noscript>` as text, so the hole shows in the server render but does not hydrate. Move it out of the `<noscript>`, or write the content as static markup.
+

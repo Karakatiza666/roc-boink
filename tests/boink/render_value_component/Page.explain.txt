@@ -1,0 +1,4 @@
+Page.boink:9:23  handler  click, no list  writes other
+Page.boink:9:43  hole  text  reads other
+Page.boink:10:23  handler  click, no list  writes readme
+Page.boink:11:2  scope  <Readme>  labels readme clicks doc note

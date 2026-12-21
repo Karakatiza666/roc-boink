@@ -1,0 +1,3 @@
+Panel.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+Panel.boink:6:5  hole  {#each} outer reads: all  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+Panel.boink:6:5  keys  {#each items as it (it.id)}  reads all (in a component: the keys read the label scope of the use's place)

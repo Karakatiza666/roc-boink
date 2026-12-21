@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+Shape : [Circle(U64), Square(U64), Empty]
+
+Model : { shape : Shape, other : U64 }
+
+pict : Str, U64 -> View({})
+pict = |kind, n| Html.el("i", [Html.class(kind)], [Html.text(n.to_str())])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { shape: Circle(3), other: 0 }
+</script>
+
+<main>
+	<button onclick={|_| other = other + 1}>{other}</button>
+	<button onclick={|_| shape = Circle(5)}>c5</button>
+	<button onclick={|_| shape = Square(2)}>s2</button>
+	<!-- A `{:case}` payload is a key entry by its name. -->
+	{#match shape}
+		{:case Circle(r)}{@render pict("circle", r)}
+		{:case Square(s)}<div>{@render pict("square", s)}</div>
+		{:case Empty}<p>none</p>
+	{/match}
+	<!-- In a snippet body: each render has its own value; a snippet argument is an entry. -->
+	{#snippet badge(n)}<span>{@render pict("badge", n)}</span>{/snippet}
+	{@render badge(other)}
+	{@render badge(7)}
+</main>

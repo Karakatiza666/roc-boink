@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A component with a slot that takes the item, `row`.
+Binds : { items : List({ id : U64, name : Str }) }
+</script>
+
+<ul>{#each items as it (it.id)}<li>{@render row(it)}</li>{/each}</ul>

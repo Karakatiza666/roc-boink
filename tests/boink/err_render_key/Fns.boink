@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+Model : { fmt : U64 -> Str, n : U64 }
+
+shown : (U64 -> Str), U64 -> View({})
+shown = |f, n| Html.el("b", [], [Html.text(f(n))])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { fmt: |n| n.to_str(), n: 1 }
+</script>
+
+<ul>
+	<li>{@render shown(fmt, n)}</li>
+</ul>

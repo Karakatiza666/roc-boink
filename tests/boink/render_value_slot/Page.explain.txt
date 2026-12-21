@@ -1,0 +1,8 @@
+Page.boink:10:1  function  tag  s reads all (`tag` uses `s` whole at Page.boink:10:39)
+Page.boink:19:23  handler  click, no list  writes other
+Page.boink:19:43  hole  text  reads other
+Page.boink:20:23  handler  click, no list  writes title
+Page.boink:22:2  scope  <Frame>  labels all (no place (no `bind:`, `at`), or a prop that reads `model`)
+Page.boink:22:23  view  {@render} value (R4), key title  reads title
+Page.boink:23:2  scope  <Panel>  labels items
+Page.boink:23:48  view  {@render} value (R4), key item  reads items
