@@ -142,7 +142,7 @@ specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/sp
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
-served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm examples/hydrate_repair/specs/*.scm examples/hydrate_await/specs/*.scm examples/hydrate_lazy/specs/*.scm examples/hydrate_value/specs/*.scm examples/hydrate_place/specs/*.scm)
+served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm examples/hydrate_fields/specs/hydrate_fields.scm examples/hydrate_repair/specs/*.scm examples/hydrate_await/specs/*.scm examples/hydrate_lazy/specs/*.scm examples/hydrate_value/specs/*.scm examples/hydrate_place/specs/*.scm examples/hydrate_deep/specs/*.scm)
 [ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 # The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
@@ -245,7 +245,7 @@ check_stamp() {
 need_build() {
 	local f
 	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
-	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html" "site/build/$opt/hydrate_repair.wasm" "site/build/$opt/hydrate_repair.html" "site/build/$opt/hydrate_await.wasm" "site/build/$opt/hydrate_await.html" "site/build/$opt/hydrate_lazy.wasm" "site/build/$opt/hydrate_lazy.html" "site/build/$opt/hydrate_value.wasm" "site/build/$opt/hydrate_value.html" "site/build/$opt/hydrate_place.wasm" "site/build/$opt/hydrate_place.html"; do
+	for f in web.bin apps "site/build/$opt/hydrate.wasm" "site/build/$opt/hydrate.html" "site/build/$opt/hydrate_fields.wasm" "site/build/$opt/hydrate_fields.html" "site/build/$opt/hydrate_repair.wasm" "site/build/$opt/hydrate_repair.html" "site/build/$opt/hydrate_await.wasm" "site/build/$opt/hydrate_await.html" "site/build/$opt/hydrate_lazy.wasm" "site/build/$opt/hydrate_lazy.html" "site/build/$opt/hydrate_value.wasm" "site/build/$opt/hydrate_value.html" "site/build/$opt/hydrate_place.wasm" "site/build/$opt/hydrate_place.html" "site/build/$opt/hydrate_deep.wasm" "site/build/$opt/hydrate_deep.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
 }
@@ -1300,13 +1300,13 @@ if [ $build = 1 ]; then
 		{ "$@" >"$work/out/$name.build" 2>&1 && : >"$work/out/$name.ok"; } &
 		running=$((running + 1))
 	}
-	names=(runner hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place)
+	names=(runner hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place hydrate_deep)
 	one runner web_build tests/spec "$work/web"
 	# The served apps with their static render: examples/hydrate, examples/hydrate_fields (the
 	# server render of a textarea and a select, JF1), examples/hydrate_repair and
-	# examples/hydrate_await (JF3), examples/hydrate_value and examples/hydrate_place (a view
+	# examples/hydrate_await (JF3), examples/hydrate_value, examples/hydrate_place and examples/hydrate_deep (a view
 	# built from data, RV5).
-	for a in hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place; do
+	for a in hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place hydrate_deep; do
 		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && timeout 60 node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a
 	done
 	for i in "${!build_srcs[@]}"; do

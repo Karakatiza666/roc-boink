@@ -90,3 +90,8 @@ expect {
 	html = page_of("/unsafe")
 	html.contains("<p id=\"u-text\">&lt;script&gt;document.title = 'ran'&lt;/script&gt;</p>") and !html.contains("javascript:") and !html.contains("onclick") and !html.contains("ONERROR") and !html.contains("onerror")
 }
+# Server render of a view that is 512, 513 and 1,000 elements deep: plain recursion in Roc, no crash
+# (PV9; measured: 20,000 deep works, 100,000 deep overflows the native stack).
+expect Html.render(Docs.nest(512), {}).contains("<b>bottom</b>")
+expect Html.render(Docs.nest(513), {}).contains("<b>bottom</b>")
+expect Html.render(Docs.nest(1000), {}).contains("<b>bottom</b>")

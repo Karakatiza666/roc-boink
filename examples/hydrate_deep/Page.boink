@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+import Shapes
+
+Model : { depth : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { depth: 600 }
+</script>
+
+<!-- A view built from data deeper than the 512 elements of the engine's cap and of the HTML parser
+     (docs/RENDER_VALUE_DESIGN.md PV9, D11). -->
+<main id="top">
+	<button id="shallow" onclick={|_| depth = 10}>shallow</button>
+	<section id="deep">{@render Shapes.nest(depth)}</section>
+</main>
