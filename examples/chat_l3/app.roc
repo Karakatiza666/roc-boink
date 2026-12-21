@@ -15,7 +15,7 @@ import pf.Task
 import pf.WebSocket
 import ws.Ws
 
-# Chat on the web: the task code of examples/dvui/chat.roc, unchanged from
+# Chat on the web: the task code of examples/dvui/chat_l3/chat.roc, unchanged from
 # `keep_open!` to `typed!` (two websockets open for the life of the screen, each
 # reconnecting with a growing delay; the history over HTTP at the same time;
 # "x is typing" for 3 s after x's last typing event; our own typing state ends

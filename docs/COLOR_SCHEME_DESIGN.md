@@ -220,7 +220,7 @@ How to check (a gate of step M1, in `scripts/boink-test.sh` or a new `scripts/me
 | Templates | `zig/boink` gen tests (`scripts/boink-test.sh`) | lowering of both features; unknown feature, missing `on`, children: `SUBSCRIPTION` errors |
 | Shared parity | `tests/parity/media/media_*.txt` in the shared step language, run by `tests/e2e/parity.mjs` (web, `page.emulateMedia({ colorScheme, reducedMotion })`, real `change` events) and by the desktop harness (`scheme`, `motion` steps) | mount value; light to dark gives exactly one turn; same value again gives none; hidden node (`View.show`): no turn and `app.subs()` drops (web); law check `ok` |
 | Web e2e | `tests/e2e/scheme_test.roc` (roc-playwright has no `emulateMedia`, so only the default case: mount gives `light`) | smoke in `zig build e2e-web` |
-| Desktop real window | `tests/blitz/theme/check.py`: one more case with `examples/blitz/scheme.roc` (shows the scheme as text) on the private D-Bus session with the fake portal | portal dark at start: the Roc text is `dark` (event log `BOINK_LOG_EVENTS`: one `sub media "dark"`); `SettingChanged` to light: one more turn; no portal: `light`, one turn |
+| Desktop real window | `tests/blitz/theme/check.py`: one more case with `examples/blitz/scheme_l3/scheme.roc` (shows the scheme as text) on the private D-Bus session with the fake portal | portal dark at start: the Roc text is `dark` (event log `BOINK_LOG_EVENTS`: one `sub media "dark"`); `SettingChanged` to light: one more turn; no portal: `light`, one turn |
 | Size | 7, steps 1 to 3 | byte-identical wasm for the 4 apps |
 
 Revert checks (each must make a test fail): remove the mount fire; remove the change fire; remove the
@@ -239,7 +239,7 @@ after the M1 commit hash is known.
 | M1 (done, 9.1) | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme_l3/app.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
 | M2 (done, 9.2) | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/blitz/theme` case | CI steps `blitz-test`, `blitz-window`, `parity-web` pass; revert checks fail |
 | M3 (done, 9.3) | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
-| M4 (done, 9.4) | both | `examples/blitz/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
+| M4 (done, 9.4) | both | `examples/blitz/todos_l3/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
 
 ### 9.1 Results of M0 and M1 (web/boink session, 2026-11-25)
 
@@ -320,9 +320,9 @@ CI steps (the commands of `scripts/ci.sh`, each in a scope of 16 GB, time inside
 | `platforms/blitz/host/src/ui.rs:351-396` | `media_now` (the keyword from the window document's viewport: `color_scheme`, `reduced_motion`; else the default), `media_fires` (only a keyword that differs from the last one sent; mount values in op order), `run_media` (at most 16 rounds) |
 | `platforms/blitz/host/src/window.rs:672`, `:792` | the loop turn, after the portal's scheme and motion changes and `ThemeChanged` reached the documents; and once at the start, after the first windows open with the portal's first answer, so the mount values come before the first frame (one turn each) |
 | `platforms/blitz/host/src/uiscript.rs:374`, `:1143` | the harness sends them in `settle` (so `scheme` and `motion` go through the same path); new step `expect subs N` (the web's `app.subs()`) |
-| `examples/blitz/scheme.roc` | the desktop copy of `examples/scheme_l3/app.roc` (only the platform line differs) |
+| `examples/blitz/scheme_l3/scheme.roc` | the desktop copy of `examples/scheme_l3/app.roc` (only the platform line differs) |
 | `tests/parity/media/media_*.txt`, `.expected` | the 4 scripts, moved from `.tmp/parity-media/`; `expect subs` runs on both hosts now (no `web:`); `media_change` also goes back to `no-preference`; desktop outputs in `.expected` (`scripts/blitz.sh ui parity/media/NAME`) |
-| `tests/blitz/theme/check.py:274-298` | 3 cases with `examples/blitz/scheme.roc` and `BOINK_LOG_EVENTS`: portal dark and `reduced-motion` 1 (`dark`, `reduce`, both before the first frame); `SettingChanged` to light (one more turn, `light`); no portal (`light`, `no-preference`) |
+| `tests/blitz/theme/check.py:274-298` | 3 cases with `examples/blitz/scheme_l3/scheme.roc` and `BOINK_LOG_EVENTS`: portal dark and `reduced-motion` 1 (`dark`, `reduce`, both before the first frame); `SettingChanged` to light (one more turn, `light`); no portal (`light`, `no-preference`) |
 
 Decisions:
 
@@ -408,7 +408,7 @@ The sizes are smaller than in 9.1: both sides use this tree's `platforms/web`, w
 
 | Where | What |
 |---|---|
-| `examples/blitz/todos.roc:39`, `:86-100`, `:132-133` | model field `system_dark : Bool`; `Html.on_scheme` in a scope `system_dark`; the Theme button's label `theme_label`: "Theme: system (light)", "Theme: system (dark)", or "Theme: dark" when the button forces dark |
+| `examples/blitz/todos_l3/todos.roc:39`, `:86-100`, `:132-133` | model field `system_dark : Bool`; `Html.on_scheme` in a scope `system_dark`; the Theme button's label `theme_label`: "Theme: system (light)", "Theme: system (dark)", or "Theme: dark" when the button forces dark |
 | `tests/blitz/queue/scheme.scm` | `expect text #theme` after each `scheme light\|dark` step and each click: the label follows the system; forced dark ignores it; back to the system shows the scheme of now |
 | `tests/blitz/m2` (`todos`, `ime`), `m3`, `queue` `.expected` and goldens | one `sub media "light"` mount turn at start; a click of Theme is 2 ops (class and label); `todos.rects`, `todos-removed.rects`: the button is 196.6 px wide (the field 243.4 px); pixel goldens `todos-light`, `todos-dark`, `todos-system-dark` with the new label (each image checked by eye) |
 | `tests/blitz/a11y/check.py:204-206` | the todos push button is "Theme: system (...)" (the scheme of the session) |

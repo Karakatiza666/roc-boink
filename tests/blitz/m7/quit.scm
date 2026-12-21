@@ -2,10 +2,10 @@
 ; (docs/BOINK_SPECS.md 6.9, SP4c). Milestone M7: the app-level quit (Cmd+Q, the Dock's Quit
 ; and logout on macOS; quit.rs) is the main window's close, whichever window is current: the
 ; main window's on_close runs (it counts here) and every window stays
-; (examples/blitz/windows.roc).
+; (examples/blitz/windows_l3/windows.roc).
 (test "Blitz m7/quit"
   (setup
-    (app "examples/blitz/windows.roc")
+    (app "examples/blitz/windows_l3/windows.roc")
     (hosts blitz))
   (steps
     (only blitz (host expect windows 1))

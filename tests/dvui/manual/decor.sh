@@ -3,7 +3,7 @@
 #
 #   tests/dvui/manual/decor.sh [wayland|x11|server|libdecor] [--exe PATH]
 #
-# Opens examples/dvui/counter.roc (built with the window host unless --exe is given)
+# Opens examples/dvui/counter_l3/counter.roc (built with the window host unless --exe is given)
 # and asks you, one step at a time, to drag the title bar, resize from a corner, minimize
 # and bring it back from the dock, maximize and restore, and close it. Each step is
 # checked from the host's window events (BOINK_LOG_WINDOW=1, decor.zig) within 30 s:
@@ -28,9 +28,9 @@ done
 mkdir -p "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
 if [ -z "$exe" ]; then
-	echo "[decor-check] building examples/dvui/counter.roc with the window host..."
+	echo "[decor-check] building examples/dvui/counter_l3/counter.roc with the window host..."
 	(cd "$ROOT" && systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 \
-		tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/counter.roc -- --boink-version > /dev/null)
+		tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/counter_l3/counter.roc -- --boink-version > /dev/null)
 	exe=$ROOT/zig-out/dvui/counter
 fi
 unset SDL_VIDEO_DRIVER

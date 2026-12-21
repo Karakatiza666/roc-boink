@@ -1,6 +1,6 @@
 // The check flavor's lines of hydration's repairs (docs/RECIPES.md recipe 3, "Hydration"; JF3
 // rule M7). A check page loads it before the runtime: serve.mjs puts it in each page it
-// serves, and examples/ssr_l3's boot-check.js imports it. runtime.js calls `boinkRepair` in check
+// serves, and examples/ssr's boot-check.js imports it. runtime.js calls `boinkRepair` in check
 // mode only (`check: true`), so a release page has no line and no code of it.
 //   boinkRepair(kind, node, root, place): 0 removed, 1 rebuilt, 2 created, at the node's place now
 //   (the child indices from the root, comments and texts counted, a template's content as its

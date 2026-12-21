@@ -1,5 +1,5 @@
 ; examples/macos/file_inspector/specs/inspect.scm on the DVUI twin
-; (examples/dvui/file_inspector.roc: a file button labeled "Choose file" with `on_picked`), with
+; (examples/dvui/file_inspector_l3/file_inspector.roc: a file button labeled "Choose file" with `on_picked`), with
 ; ids for the texts (ST1b). Inspect shows the file's SHA-256, the first line of its first 64
 ; bytes and its URL; Save Copy… saves the same bytes (recorded under the suggested name: no save
 ; dialog in a spec). A drop on the file button adds a second file; Clear drops both handles.
@@ -10,7 +10,7 @@
 ; (spec-web.sh --apps), so this one has the DVUI app alone.
 (test "File inspector: inspect, save a copy, drop, clear"
   (setup
-    (app "examples/dvui/file_inspector.roc" dvui)
+    (app "examples/dvui/file_inspector_l3/file_inspector.roc" dvui)
     (hosts dvui dvui-walk)
     (seed 1)
     (file "hello.txt" "text/plain" "hello from a fixture\n")

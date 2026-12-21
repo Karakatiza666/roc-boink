@@ -264,15 +264,15 @@ sdk() {
 	platform_dir "$stage/boink-dvui-platform" window ../boink/main.roc
 	platform_dir "$stage/boink-dvui-platform-headless" headless ../boink/main.roc
 	# The examples, with headers pointing at the folders of the archive.
-	for f in examples/dvui/*.roc examples/dvui/*.test.txt examples/dvui/*.test.expected; do
+	for f in examples/dvui/*_l3/*.roc examples/dvui/*_l3/*.test.txt examples/dvui/*_l3/*.test.expected; do
 		[ -f "$f" ] && cp "$f" "$stage/examples/"
 	done
-	[ -d examples/dvui/assets ] && cp -r examples/dvui/assets "$stage/examples/"
+	[ -d examples/dvui/widgets_l3/assets ] && cp -r examples/dvui/widgets_l3/assets "$stage/examples/"
 	for f in "$stage"/examples/*.roc; do
-		replace "$f" 'pf: platform "../../platforms/dvui/main.roc"' 'pf: platform "../boink-dvui-platform/main.roc"'
-		replace "$f" 'core: "../../packages/core/main.roc"' 'core: "../boink/main.roc"'
-		if grep -q 'dvui: "../../packages/dvui/main.roc"' "$f"; then
-			replace "$f" 'dvui: "../../packages/dvui/main.roc"' 'dvui: "../boink-dvui/main.roc"'
+		replace "$f" 'pf: platform "../../../platforms/dvui/main.roc"' 'pf: platform "../boink-dvui-platform/main.roc"'
+		replace "$f" 'core: "../../../packages/core/main.roc"' 'core: "../boink/main.roc"'
+		if grep -q 'dvui: "../../../packages/dvui/main.roc"' "$f"; then
+			replace "$f" 'dvui: "../../../packages/dvui/main.roc"' 'dvui: "../boink-dvui/main.roc"'
 		fi
 	done
 	# CSS M2: the Tailwind todos (examples/tailwind/: app.css, the generated tw.css, todos.roc).

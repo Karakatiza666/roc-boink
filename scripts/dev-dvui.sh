@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `boink dev` on a DVUI app (docs/TEMPLATES_DESIGN.md 12.1, "Dev mode on DVUI and macOS"),
-# headless: a copy of examples/dvui_tpl/counter in .tmp/dev-dvui/app/ (three levels deep, as
+# headless: a copy of examples/dvui/counter in .tmp/dev-dvui/app/ (three levels deep, as
 # the example, so the header's paths hold) runs as its dev build (`dev: {}` and `ops` in the
 # copy's `App.{ ... }`), linked with the headless host (zig build dvui-dev-host) by the script
 # in BOINK_DEV_LINK, on a script (`--script`, the `dev MS` step). No window.
@@ -38,8 +38,8 @@ app=$w/app/app.roc tpl=$w/app/Counter.boink steps=$w/steps.txt log=$w/dev.log
 sdir=$w/app/.boink/app
 rm -rf "$w"
 mkdir -p "$w/app"
-cp examples/dvui_tpl/counter/app.roc "$app"
-cp examples/dvui_tpl/counter/Counter.boink "$tpl"
+cp examples/dvui/counter/app.roc "$app"
+cp examples/dvui/counter/Counter.boink "$tpl"
 # zig cc takes an archive by its extension: the build's output gets one.
 printf '#!/bin/sh\ncp "$1" "$1.a" && "%s" cc -o "$2" "%s" "$1.a"; c=$?; rm -f "$1.a"; exit $c\n' "$zig" "$host" >"$w/link.sh"
 chmod +x "$w/link.sh"

@@ -80,7 +80,7 @@
 #       display can start, the window check is skipped, and a `[release-smoke] skip:` line and
 #       the last line ("skipped (not passed): ...") say so and why; with RELEASE_GATE=1 that fails.
 #   scripts/package-blitz.sh window-check EXE
-#       the smoke's window check alone, on EXE (a build of examples/blitz/windows.roc):
+#       the smoke's window check alone, on EXE (a build of examples/blitz/windows_l3/windows.roc):
 #       scripts/hidden-display.sh runs it (Xvfb in a bwrap sandbox), with the caller's
 #       DISPLAY, WAYLAND_DISPLAY and DBUS_SESSION_BUS_ADDRESS unset, so it never opens a window
 #       on the caller's display. Exit 0 passed, 1 failed, 77 skipped (no hidden display: no
@@ -324,7 +324,9 @@ sdk() {
 	done
 	chmod -R u+w "$stage/$PF/targets/x64glibc"
 	strip_archive "$stage/$PF/targets/x64glibc"
-	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css examples/blitz/windows.roc "$stage/examples/blitz/"
+	cp examples/blitz/counter_l3/counter.roc examples/blitz/todos_l3/todos.roc examples/blitz/todos_l3/todos.css examples/blitz/todos_l3/tw.css examples/blitz/windows_l3/windows.roc "$stage/examples/blitz/"
+	# The SDK keeps these examples side by side in examples/blitz/ (one level up from their folders here).
+	sed -i 's#"\.\./\.\./\.\./#"../../#' "$stage"/examples/blitz/{counter,todos,windows}.roc
 	cp examples/blitz/todomvc/app.roc examples/blitz/todomvc/TodoMvc.boink "$stage/examples/blitz/todomvc/"
 	cp examples/widgets_l3/Widgets.roc examples/widgets_l3/blitz.roc "$stage/examples/widgets_l3/"
 	# The packages by their release URLs (one-core rule): the platform and the examples. The platform stays a path: the SDK is a directory platform.
@@ -357,7 +359,7 @@ docs/TEMPLATES_DESIGN.md) are built with \`bin/boink-build APP.roc [roc build op
 \`bin/boink\` (the template compiler, prebuilt). An app is one value, \`main = App.{ init!, view }\`;
 a template app adds \`ops\` (the op list with the templates' read and write sets, so an update
 calls only the holes that read what it wrote), and \`keep\` saves the model over a rebuild in
-dev mode (\`examples/blitz/todos.roc\`). The platform reads only the fields the app gives.
+dev mode (\`examples/blitz/todos_l3/todos.roc\`). The platform reads only the fields the app gives.
 \`bin/boink-build APP.roc --url-scheme=NAME\` also writes the file that registers \`NAME://\` links
 for the app next to its executable (\`APP.desktop\` on Linux; \`APP-url-scheme.ps1\` with a Windows
 \`--target\`); a link starts the app with \`--route=NAME://...\`, and a second launch hands it to the
@@ -722,7 +724,7 @@ steps) printf '%s\n' $BUILD_STEPS ;;
 smoke) smoke "$@" ;;
 dev-free) [ $# -eq 4 ] || { echo "usage: package-blitz.sh dev-free COUNTER TODOS TODOMVC_TPL TODOS_NOKEEP" >&2; exit 2; }; dev_free "$@" ;;
 window-check)
-	[ $# -eq 1 ] && [ -x "$1" ] || { echo "package-blitz: window-check EXE: EXE is a build of examples/blitz/windows.roc" >&2; exit 2; }
+	[ $# -eq 1 ] && [ -x "$1" ] || { echo "package-blitz: window-check EXE: EXE is a build of examples/blitz/windows_l3/windows.roc" >&2; exit 2; }
 	exe=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 	rm -rf "$REL/window-check"
 	mkdir -p "$REL/window-check"

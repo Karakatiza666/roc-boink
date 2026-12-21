@@ -15,7 +15,7 @@ import html.Html exposing [attr, class, el, text, text_of]
 import pf.Args
 import core.TestHost
 
-# examples/dvui/checks.roc with an html view (tests/dvui/sched/checks.scm); the task
+# examples/dvui/checks_l3/checks.roc with an html view (tests/dvui/sched/checks.scm); the task
 # logic is the DVUI example's, unchanged. View: on_focus -> on("focus") ("true"/"false").
 # A sign-up form with server checks. A field is checked while its state is
 # `Checking`, by a task keyed by its value: typing (a new value, state

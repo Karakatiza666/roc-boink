@@ -1,5 +1,5 @@
 ; examples/macos/stopwatch/specs/reload.scm on the web app (examples/stopwatch_l3/app.roc) and
-; its DVUI twin (examples/dvui/stopwatch.roc), with `#clock` for the time (and `expect-count
+; its DVUI twin (examples/dvui/stopwatch_l3/stopwatch.roc), with `#clock` for the time (and `expect-count
 ; ... 1` for `expect-visible`, as initial.scm). A lap the setup put in the store shows from
 ; the start. A reload loads the page again (a fresh start on native, Blitz and DVUI): the running
 ; watch is gone, and the lap it kept in the store comes back. The store is seeded before the
@@ -7,7 +7,7 @@
 (test "Stopwatch: reload keeps the laps"
   (setup
     (app "examples/stopwatch_l3/app.roc")
-    (app "examples/dvui/stopwatch.roc" dvui)
+    (app "examples/dvui/stopwatch_l3/stopwatch.roc" dvui)
     (hosts native web blitz dvui dvui-walk)
     (seed 1)
     (local-storage "laps" "50"))

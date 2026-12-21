@@ -1,4 +1,4 @@
-# examples/dvui/counter.roc on Wayland (phase 14; run.sh runs it only when a Wayland
+# examples/dvui/counter_l3/counter.roc on Wayland (phase 14; run.sh runs it only when a Wayland
 # display is there): the window opens through SDL's Wayland driver, events, idle, close.
 expect text label "0"
 click button#inc

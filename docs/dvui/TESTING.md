@@ -5,21 +5,21 @@ part of the platform's host, so `roc build` links it into your app. There is no 
 framework and nothing to add to your app header. A test is a text file next to your app:
 
 ```
-examples/dvui/search.roc          the app
-examples/dvui/search.test.txt     its test
+examples/dvui/search_l3/search.roc          the app
+examples/dvui/search_l3/search.test.txt     its test
 ```
 
 Run it in one of two ways:
 
 ```sh
 # Build the app and run the test (from the repo root).
-zig build dvui-test -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt
+zig build dvui-test -Dapp=examples/dvui/search_l3/search.roc -Dscript=examples/dvui/search_l3/search.test.txt
 
 # The same, plus more runner flags after `--`.
-zig build dvui-test -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20
+zig build dvui-test -Dapp=examples/dvui/search_l3/search.roc -Dscript=examples/dvui/search_l3/search.test.txt -- --boink-seeds 0..20
 
 # Once built, the binary is in zig-out/dvui/<app>. Run it directly:
-zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-seeds 0..20
+zig-out/dvui/search --boink-test examples/dvui/search_l3/search.test.txt --boink-seeds 0..20
 ```
 
 Add `-Ddvui` to build the window host (DVUI on SDL3). That build can also run window tests, which
@@ -31,12 +31,12 @@ The exit code is 0 when every step of every file passed, 1 when one failed, and 
 
 ## 1. A worked example: the search box
 
-`examples/dvui/search.roc` searches as you type. 250 ms after the last key it sends
+`examples/dvui/search_l3/search.roc` searches as you type. 250 ms after the last key it sends
 `GET <api>/?q=<query>`. A new key cancels the old task, whether it is still in its sleep (that is the
 debounce) or already in its request. A canceled task cannot write, so a stale response never lands.
 The second input does the same with `ctx.latest!` and a "Stop" button.
 
-This is its test, `examples/dvui/search.test.txt`:
+This is its test, `examples/dvui/search_l3/search.test.txt`:
 
 ```
 args "http://a.test"
@@ -95,7 +95,7 @@ Line by line:
 Run it, and the output is one line per step, then the result:
 
 ```
-[boink-test] examples/dvui/search.test.txt (sim)
+[boink-test] examples/dvui/search_l3/search.test.txt (sim)
 mount: 5 hole calls, 12 tree ops, 2 blocks, 12 nodes
 ok 1: args "http://a.test"
 ok 7: sim
@@ -103,7 +103,7 @@ ok 7: sim
 ...
 ok 35: expect counters canceled=2 requests=3 running=0
 passed: 5 events, law after each; live 0, tree nodes left 0
-PASS examples/dvui/search.test.txt
+PASS examples/dvui/search_l3/search.test.txt
 ```
 
 The `  @<ms> ...` lines are the task trace: every start, sleep, request, response, write, cancel and
@@ -153,7 +153,7 @@ is on standard error.
 ### Every seed
 
 ```sh
-zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-seeds 0..20
+zig-out/dvui/search --boink-test examples/dvui/search_l3/search.test.txt --boink-seeds 0..20
 ```
 
 The simulation runs timers that are due at the same virtual time in an order chosen by a seed. The
@@ -163,7 +163,7 @@ same-time events may come in another order. A failing seed is printed with the c
 replays it:
 
 ```
-[boink-test] seed 7: exit code 1 (replay: --boink-test examples/dvui/search.test.txt --boink-seeds 7)
+[boink-test] seed 7: exit code 1 (replay: --boink-test examples/dvui/search_l3/search.test.txt --boink-seeds 7)
 ```
 
 Use this when your app has two things that can finish at the same moment. It shows whether the
@@ -172,8 +172,8 @@ result depends on which one wins.
 ### A golden trace
 
 ```sh
-zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-golden examples/dvui/search.test.expected --boink-update   # write it
-zig-out/dvui/search --boink-test examples/dvui/search.test.txt --boink-golden examples/dvui/search.test.expected                # compare
+zig-out/dvui/search --boink-test examples/dvui/search_l3/search.test.txt --boink-golden examples/dvui/search_l3/search.test.expected --boink-update   # write it
+zig-out/dvui/search --boink-test examples/dvui/search_l3/search.test.txt --boink-golden examples/dvui/search_l3/search.test.expected                # compare
 ```
 
 The golden is the whole output of the first run, task trace included. It pins down the exact order
@@ -347,9 +347,9 @@ the same result with the two layouts. `-Ddvui-only=NAME` runs one app.
 | Apps | Built with | Script | Runner |
 |---|---|---|---|
 | the `.roc` apps of examples/dvui and tests/dvui/apps | `roc build` | tests/dvui/scripts/NAME.txt | `--script` |
-| `tpl-lazy`, `tpl-fade` (examples/dvui_tpl/lazy and fade) | `boink build` | the app's own script (`lazy.txt`, `fade.txt`) | `--boink-test`: the `dvui` lines run |
+| `tpl-lazy`, `tpl-fade` (examples/dvui/lazy and fade) | `boink build` | the app's own script (`lazy.txt`, `fade.txt`) | `--boink-test`: the `dvui` lines run |
 
-`zig build dvui-tpl` runs all the examples/dvui_tpl apps on the headless host, which skips the
+`zig build dvui-tpl` runs all the examples/dvui apps on the headless host, which skips the
 `dvui` lines. Thus the cull lines of `window.txt` (`dvui expect culled`, `walked_max`, `shown`,
 `dvui scroll` with 0 hole calls) run only in `dvui-test-walk`.
 
@@ -406,7 +406,7 @@ In the simulation they never touch the machine; in `real` they are the real thin
 
 `Desktop.open!` and `notify!` are trace lines in the simulation (`open URL`). Headless real
 runs answer a chooser with `BOINK_CHOOSER` (a path, or `dismiss`). An example with all of them:
-`tests/dvui/sched/notes.scm` (for `examples/dvui/notes.roc`).
+`tests/dvui/sched/notes.scm` (for `examples/dvui/notes_l3/notes.roc`).
 
 ### Random events (monkey mode)
 
@@ -451,7 +451,7 @@ and `BOINK_GOLDEN_WRITE`. A flag sets the same thing as its variable.
 editor, an agent):
 
 ```json
-{"files": [{"file": "examples/dvui/search.test.txt", "mode": "sim", "status": "pass",
+{"files": [{"file": "examples/dvui/search_l3/search.test.txt", "mode": "sim", "status": "pass",
             "golden": "equal",
             "runs": [{"seed": 0, "status": "pass", "exit": 0, "timed_out": false, "signal": 0,
                       "differs": null,

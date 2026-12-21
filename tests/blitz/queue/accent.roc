@@ -9,14 +9,14 @@ import html.Html exposing [attr, el, text]
 import core.Attr
 import core.View
 import core.Ctx
-import "../../../examples/blitz/tw.css" as tw : Str
+import "../../../examples/blitz/todos_l3/tw.css" as tw : Str
 
 # Desktop work queue Q4 (docs/gpu/blitz-design.md 12, "Desktop work queue"): checkboxes and
 # radio buttons paint their accent with `accent-color` (CSS UI 4 7.1; Stylo patch 0001
 # builds the property for Servo, Blitz patch 0033 paints with it); accent.txt, a pixel
 # golden. Rows: `auto` (the accent stays `color`), `accent-color` on the inputs, inherited
 # from a parent, `currentcolor` (the input's own `color`), Tailwind's `accent-primary` from
-# examples/blitz/tw.css, and disabled inputs (Blitz's gray whatever the accent). Q4a
+# examples/blitz/todos_l3/tw.css, and disabled inputs (Blitz's gray whatever the accent). Q4a
 # (CSS UI 4 7.1: "The UA must maintain contrast for legibility of the control"; Blitz patch
 # 0034): a light accent (the tick and the radio button's gap turn black) and a dark one
 # (they stay white). Q4b (CSS UI 4 7.1: a translucent accent is "pre-composed" over the

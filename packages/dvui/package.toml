@@ -3,7 +3,7 @@ tags = ["boink", "dvui", "desktop", "gui", "widgets", "linux"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/dvui/README.md"
 examples = '''
-A counter written by hand with the `Dvui` builders (from examples/dvui/counter.roc):
+A counter written by hand with the `Dvui` builders (from examples/dvui/counter_l3/counter.roc):
 
 ```roc
 app [Model, main] {

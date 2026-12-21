@@ -1,12 +1,12 @@
 ; Converted from tests/blitz/sched/search.txt (and its DVUI twin
 ; tests/dvui/sched/search.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). Debounced search (tests/blitz/sched/apps/search.roc, from examples/dvui/search.roc)
+; SP4e). Debounced search (tests/blitz/sched/apps/search.roc, from examples/dvui/search_l3/search.roc)
 ; in the simulation host: an `effect` keyed by the query (a new key cancels the old task in its
 ; sleep or in its request), and `ctx.latest!` + Stop. HTTP is the script's routes.
 (test "Sched search"
   (setup
     (app "tests/blitz/sched/apps/search.roc")
-    (app "examples/dvui/search.roc" dvui)
+    (app "examples/dvui/search_l3/search.roc" dvui)
     (args "http://a.test")
     (seed 0)
     (hosts blitz dvui))

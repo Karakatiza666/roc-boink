@@ -19,7 +19,7 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `examples/hydrate_l3/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
 | `examples/svg_l3/www/test-page.html` | `www/index.html`: the page, the `mount` script and the style line |
 | `examples/shared_l3/www/test-page.html` | `www/index.html`: the page and the `mount` script |
-| `examples/spa_l3/www/index.html` | `www/index.html`: the page (the shell that `boink build` adds its boot to) |
+| `examples/spa/www/index.html` | `www/index.html`: the page (the shell that `boink build` adds its boot to) |
 | `examples/debounce_l3/app.roc` | The example or test app of the same name |
 | `examples/debounce_l3/specs/` | Its browser test, now specs |
 | `examples/fetch_l3/app.roc` | The example or test app of the same name |

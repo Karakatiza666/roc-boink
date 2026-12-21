@@ -1,11 +1,11 @@
 ; Converted from tests/dvui/scripts/signup.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). Sign-up (examples/dvui/signup.roc) through the engine
+; (docs/BOINK_SPECS.md 6.8, SP4b). Sign-up (examples/dvui/signup_l3/signup.roc) through the engine
 ; (phase 7): text input events, a show part, a slider, a select, a checkbox, a disabled flag,
 ; and a handler with a Ctx whose reply effect starts a task (recorded, not run: the scheduler
 ; is phase 10).
 (test "DVUI scripts/signup"
   (setup
-    (app "examples/dvui/signup.roc" dvui)
+    (app "examples/dvui/signup_l3/signup.roc" dvui)
     (args "http://127.0.0.1:9")
     (hosts dvui dvui-walk))
   (steps

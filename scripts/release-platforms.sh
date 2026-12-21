@@ -236,7 +236,7 @@ blitz_stage() { # STAGE CORE_URL
 	stage_template blitz "$st"
 }
 # The app that check_platform builds: its body under header-blitz.roc.
-blitz_app() { echo examples/blitz/counter.roc; }
+blitz_app() { echo examples/blitz/counter_l3/counter.roc; }
 blitz_verify() { python3 -I scripts/blitz-licenses.py --bundle --verify "$1"; }
 
 # The Blitz check: the apps of the release smoke on the URL, built with roc (and boink) alone.
@@ -247,7 +247,7 @@ blitz_check() { # WORK HOME URL CORE_URL HTML_URL
 	bad() { echo "[release-platforms] FAIL: blitz: $*"; fails=$((fails + 1)); }
 	mkdir -p "$w/bin" "$w/blitz/todomvc"
 	ln -sf "$roc" "$w/bin/roc"
-	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css "$w/blitz/"
+	cp examples/blitz/counter_l3/counter.roc examples/blitz/todos_l3/todos.roc examples/blitz/todos_l3/todos.css examples/blitz/todos_l3/tw.css "$w/blitz/"
 	cp examples/blitz/todomvc/app.roc examples/blitz/todomvc/TodoMvc.boink "$w/blitz/todomvc/"
 	sed 's/^main = App\.{ init!, view, keep }$/main = App.{ init!, view }/' "$w/blitz/todos.roc" > "$w/blitz/todos_nokeep.roc"
 	grep -qx 'main = App.{ init!, view }' "$w/blitz/todos_nokeep.roc" || bad "no copy of todos without keep (its main changed)"

@@ -2,7 +2,7 @@
 import core.Ctx
 
 # The animation gate app on macOS (docs/TEMPLATE_TARGETS.md T18d, docs/ANIMATION_ENGINES.md 6.4):
-# a fade-in and a fade-out, the twin of examples/dvui_tpl/fade. The engine is macos.MacAnim:
+# a fade-in and a fade-out, the twin of examples/dvui/fade. The engine is macos.MacAnim:
 # `in:fade` lowers to `MacAnim.intro(MacAnim.fade({ duration: 200 }))`. The Linux test host
 # (tests/macos/fade.steps) counts the INTRO, LEAVE, REVIVE and FLIP records; the Core Animation
 # player (platforms/macos/host/Anim.swift, T18c) plays them, and specs/fade.scm checks its

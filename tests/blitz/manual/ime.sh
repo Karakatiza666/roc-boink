@@ -4,7 +4,7 @@
 #
 #   tests/blitz/manual/ime.sh [wayland|x11] [--exe PATH]
 #
-# Builds examples/blitz/todos.roc (unless --exe is given) and opens it. You type a word
+# Builds examples/blitz/todos_l3/todos.roc (unless --exe is given) and opens it. You type a word
 # with your input method into the field: let the preedit (the underlined composition) show,
 # move through the candidates, commit one, press Enter, then close the window. Nothing is
 # injected: the script only reads what the host logs (BOINK_LOG_IME=1: the IME requests
@@ -38,11 +38,11 @@ done
 mkdir -p "$ROOT/.tmp/tmp" "$ROOT/.tmp/blitz"
 export TMPDIR="$ROOT/.tmp/tmp"
 if [ -z "$exe" ]; then
-	echo "[ime-check] building examples/blitz/todos.roc..."
+	echo "[ime-check] building examples/blitz/todos_l3/todos.roc..."
 	(cd "$ROOT" && systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 \
 		scripts/blitz.sh host > /dev/null 2>&1)
 	(cd "$ROOT" && systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 \
-		tools/roc/roc build $ROC_LOWER --output=.tmp/blitz/ime-check examples/blitz/todos.roc > /dev/null)
+		tools/roc/roc build $ROC_LOWER --output=.tmp/blitz/ime-check examples/blitz/todos_l3/todos.roc > /dev/null)
 	exe=$ROOT/.tmp/blitz/ime-check
 fi
 case $mode in

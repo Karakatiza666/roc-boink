@@ -28,7 +28,7 @@ scripts/blitz.sh windows
 scripts/blitz.sh a11y
 ```
 
-By hand, once: Cmd+Q in `scripts/blitz.sh run examples/blitz/windows.roc prefs` must run
+By hand, once: Cmd+Q in `scripts/blitz.sh run examples/blitz/windows_l3/windows.roc prefs` must run
 the main window's `on_close` (the "closes" count goes up, the app stays), and in the counter
 must end the app. Also try a live resize of a window with a running timer (the todos
 example): no crash, and the exit line reports no deferred entries.

@@ -1,12 +1,12 @@
 ; Converted from tests/dvui/real/dashboard.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/dashboard.roc on the real host (phase 12)
+; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/dashboard_l3/dashboard.roc on the real host (phase 12)
 ; against the local server (routes.json): five requests at once, each panel as it arrives (a
 ; 503, not a number, a 404), asia past its 5 s timeout (the request is aborted: the server
 ; counts it), then the total. Reload mid-round cancels the round with its request in flight
 ; (counted too); the exit cancels the last round (run.sh checks 3 aborts).
 (test "DVUI real/dashboard"
   (setup
-    (app "examples/dvui/dashboard.roc" dvui)
+    (app "examples/dvui/dashboard_l3/dashboard.roc" dvui)
     (args "@BASE@/d")
     (hosts dvui))
   (steps

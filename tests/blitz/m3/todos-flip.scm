@@ -1,12 +1,12 @@
 ; Converted from tests/blitz/m3/todos-flip.txt by scripts/spec-from-txt.py blitz
 ; (docs/BOINK_SPECS.md 6.9, SP4c). Step A10 (docs/ANIMATION_DESIGN.md 8.8): the todos of
-; examples/blitz/todos.roc have `Html.animate(Anim.flip({}))` (`html.Anim`, a `keyframes`
+; examples/blitz/todos_l3/todos.roc have `Html.animate(Anim.flip({}))` (`html.Anim`, a `keyframes`
 ; FLIP). A remove (the item's own `on_click_remove`) slides the todos after it up to their
 ; places: 400 ms, Svelte's cubic out (`cubic-bezier(0.33, 1, 0.68, 1)`). An add at the end
 ; moves nothing. The web half is tests/parity/specs/todos_flip.scm.
 (test "Blitz m3/todos-flip"
   (setup
-    (app "examples/blitz/todos.roc")
+    (app "examples/blitz/todos_l3/todos.roc")
     (hosts blitz))
   (steps
     (only blitz (host type "#new" "milk"))

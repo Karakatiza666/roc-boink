@@ -13,7 +13,7 @@ import core.Io
 import core.Http
 import core.Codec
 
-# examples/dvui/signup.roc with an html view (tests/dvui/sched/signup.scm). The model,
+# examples/dvui/signup_l3/signup.roc with an html view (tests/dvui/sched/signup.scm). The model,
 # the handlers and the task are the DVUI example's, unchanged. View: slider -> input
 # type=range (the value as text), select -> select with options, checkbox with a text ->
 # label with the input and the text, styles dropped.

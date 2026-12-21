@@ -1,13 +1,13 @@
 ; Converted from tests/blitz/sched/mirrors.txt (and its DVUI twin
 ; tests/dvui/sched/mirrors.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). tests/blitz/sched/apps/mirrors.roc (from examples/dvui/mirrors.roc, phase 11):
+; SP4e). tests/blitz/sched/apps/mirrors.roc (from examples/dvui/mirrors_l3/mirrors.roc, phase 11):
 ; nested Task.all!/race!/timeout! in the simulation host. Each package races two mirrors (the
 ; second starts 50 ms later) under a 2 s timeout; the notice races a constant. HTTP is the
 ; script's routes.
 (test "Sched mirrors"
   (setup
     (app "tests/blitz/sched/apps/mirrors.roc")
-    (app "examples/dvui/mirrors.roc" dvui)
+    (app "examples/dvui/mirrors_l3/mirrors.roc" dvui)
     (args "http://a.test")
     (hosts blitz dvui))
   (steps

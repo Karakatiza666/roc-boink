@@ -1689,7 +1689,7 @@ Built 2026-11-28 on `8954ac7`, as step 6.1a of `.tmp/design/aw5-aw6.md` 4.3. boi
 
 | Row | What |
 |---|---|
-| AW6.1b | A DVUI example app with an await (`examples/dvui_tpl`), its script with `expect calls`, and the dvui-tpl entry for `tests/boink/target_dvui_await/loads.txt` (one line in the `targets` list of `addDvuiTpl` in `build.zig`) |
+| AW6.1b | A DVUI example app with an await (`examples/dvui`), its script with `expect calls`, and the dvui-tpl entry for `tests/boink/target_dvui_await/loads.txt` (one line in the `targets` list of `addDvuiTpl` in `build.zig`) |
 | AW6.2 | An item task. On DVUI it stays `AWAIT TASK` |
 | Later | A `Ctx` handler's element reads all (the root scope), as in AW5 |
 
@@ -1701,7 +1701,7 @@ Built 2026-11-28 on `7c53060` (AW6.1a), as step 6.1b of `.tmp/design/aw5-aw6.md`
 
 | Part | Change |
 |---|---|
-| Example | `examples/dvui_tpl/search` (`Search.boink`, `app.roc`, `search.txt`): a search keyed by `query` (default key), a `{:then}` part with `{hits}`, `{count}`, a handler that writes `retry` and a nested await with `key={retry.to_str()}`, a `{:catch}` part, the short form `{#await t then v}`, a `Ctx` handler (`ctx.run!(bump!)`, a task that writes `count`) in the pending part and in the settled part, and an await with a constant key inside `{#if shown}` |
+| Example | `examples/dvui/search` (`Search.boink`, `app.roc`, `search.txt`): a search keyed by `query` (default key), a `{:then}` part with `{hits}`, `{count}`, a handler that writes `retry` and a nested await with `key={retry.to_str()}`, a `{:catch}` part, the short form `{#await t then v}`, a `Ctx` handler (`ctx.run!(bump!)`, a task that writes `count`) in the pending part and in the settled part, and an await with a constant key inside `{#if shown}` |
 | Script | `search.txt` (`--boink-test`, `sim`): routes for each URL (the "slow" query takes 2 s, "fail" is a 404), then each step with `expect calls` (the last event, or the last settle of an `advance`), `expect text`, `expect counters` (started, canceled, dropped, running) and `expect law` |
 | `build.zig` | `addDvuiTpl`: the app `search` (module `Search`) and the target `loads` (`tests/boink/target_dvui_await`, module `Loads`), so `dvui-tpl` runs `search.txt` and `loads.txt` |
 | Docs | `docs/dvui/TEMPLATES.md`: the example, the `dvui-tpl` row, the hole calls of a `Ctx` handler |
@@ -2155,7 +2155,7 @@ No app in the list has an await, so boink's await code does not reach them.
 
 ## AW9.3 result: an item task on DVUI (the view lowering)
 
-Built 2026-11-28 on `b86ab1d` (AW9.2), as the boink part of step 9.3 of `.tmp/design/aw9.md`. boink only: `zig/boink/src/gen.zig`, one new golden, `build.zig` (one `dvui-tpl` entry) and a comment in `scripts/ci.sh`. Core, the engine, the hosts and glue are unchanged. The DVUI example `examples/dvui_tpl/rows` is the desktop session's.
+Built 2026-11-28 on `b86ab1d` (AW9.2), as the boink part of step 9.3 of `.tmp/design/aw9.md`. boink only: `zig/boink/src/gen.zig`, one new golden, `build.zig` (one `dvui-tpl` entry) and a comment in `scripts/ci.sh`. Core, the engine, the hosts and glue are unchanged. The DVUI example `examples/dvui/rows` is the desktop session's.
 
 ### AW9.3.1 What was built
 
@@ -2220,7 +2220,7 @@ Every row equals the record (the record of `497efcb`, which AW9.2 also equals): 
 
 | Item | What |
 |---|---|
-| Desktop session | `examples/dvui_tpl/rows` with its script and two `addDvuiTpl` entries (design 9.3). The golden's names: `boink_await_0 = boink_start(boink_task_0, boink_part_0, ...)` for the row's await, `boink_task_1` with `\|m, env, d\| boink_task_1(boink_v0, m, env, d)` in `boink_part_0` for the nested one, the scopes `/rows.q` |
+| Desktop session | `examples/dvui/rows` with its script and two `addDvuiTpl` entries (design 9.3). The golden's names: `boink_await_0 = boink_start(boink_task_0, boink_part_0, ...)` for the row's await, `boink_task_1` with `\|m, env, d\| boink_task_1(boink_v0, m, env, d)` in `boink_part_0` for the nested one, the scopes `/rows.q` |
 | 9.4 | README limits row (it still says an item task in a part or on DVUI is `AWAIT TASK`); BOINK_TASK_WRITES 4.3 rows |
 | Finding: the part's holes in an each | A hole of a `{:then}` part in an `{#each}` that reads only the part value (`{got}`) is in the list's scope (`/rows`, from `enclosingBits`), not in `/@part`. So any item write calls it (`bump` of a settled row: 2 calls). Not changed here: it changes every part in an each |
 | Finding: an item write calls every hole of the item | The other holes of an item are in `/rows /rows.x`; the label `/rows` overlaps every item write (`rows[].n`), so on DVUI an item write calls all holes of the item, as `labels.txt` and `todos.txt` show. Only the await's key scope leaves the list out (this step) |
@@ -2228,7 +2228,7 @@ Every row equals the record (the record of `497efcb`, which AW9.2 also equals): 
 
 ## AW9 result: an item task everywhere an await can be
 
-Row AW9 of docs/BOINK_CONSOLIDATE.md, design `.tmp/design/aw9.md` (option A). Steps 9.1 to 9.4 are done (2026-11-28). Left: the desktop session's `examples/dvui_tpl/rows`.
+Row AW9 of docs/BOINK_CONSOLIDATE.md, design `.tmp/design/aw9.md` (option A). Steps 9.1 to 9.4 are done (2026-11-28). Left: the desktop session's `examples/dvui/rows`.
 
 | Step | Result | What |
 |---|---|---|
@@ -2250,7 +2250,7 @@ Checked (AW9.4) with `examples/rows` on the check host (`.tmp/aw94/probe.res`): 
 |---|---|
 | Known gap | The owner of a nested task is not tested on web. The web host's `startAwait` sets the owner (`CUR_OWNER`), so a core mutant of the `Ctx` block is equivalent there (AW9.2.3, `m3`). It needs a check on the host side |
 | Read bits | Each item path that a task reads has its own read bit (`rows.q`). Past 63 paths, the paths share bit 63, which every write wakes: the result stays correct, with more hole calls. No test app is near the limit |
-| Left | `examples/dvui_tpl/rows` with its script (desktop session) |
+| Left | `examples/dvui/rows` with its script (desktop session) |
 
 ## AW6.3a result: the settle interface for components (D1)
 
@@ -2431,7 +2431,7 @@ Built 2026-11-28 on `fc13b92`, rebased on `ae97ae7` (SW1), as step 6.3d of `.tmp
 |---|---|
 | Golden `tests/boink/target_dvui_await_comp` (run.sh) | Child.boink (task reads `q` and the prop `label`; a `{:then}` part with a handler that writes the state and a nested await reading the part value and the prop; a `{:catch}` part) and Parent.boink (use 1 at `a` with `label="one"`, a use in each row of `rows` with `label={title}`) on the dvui schema: module, map, explain, `roc check`, `roc test` (per-use keys `("one", "a")`, `("t", "r")`, `("t", "s")`; `a.q` changes use 1's key only, `title` the item uses' keys only, `other` and a use's `n` no key; a drop takes its await away; the law after each) |
 | `comps.txt` (dvui-tpl, DVUI headless host) | Mount: 3 starts with their own URLs (`one/a`, `t/r`, `t/s`). `other`: 1 call, 0 starts. Settles start the nested tasks with their own prop (`one/A/2`, `t/R/2`). A use's `n`: 10 calls, 0 starts. `a.q`: 2 calls, use 1 restarts, its running nested task goes. `title`: 7 calls, only the item uses restart (`tx/r`, `tx/s`; row 2's running task canceled). Drop of row 2 while its task runs: canceled. End: started=10 canceled=10 dropped=10 running=0 (no stale settle); law after every step |
-| Example `examples/dvui_tpl/cards` (`cards.txt`, dvui-tpl, built by `boink build`) | Card (task reads `city` and the prop `unit`) at the root field `home` and in each row of `cards`, every use with `unit={unit}`: 3 starts; a 404 shows the `{:catch}` part; a part handler writing a field no task reads (`seen`) starts nothing; the `{:catch}` part's handler writes `city` and restarts its use only; `unit` restarts all three with the new prop and cancels the running one; a drop cancels; no stale settle; law after every step |
+| Example `examples/dvui/cards` (`cards.txt`, dvui-tpl, built by `boink build`) | Card (task reads `city` and the prop `unit`) at the root field `home` and in each row of `cards`, every use with `unit={unit}`: 3 starts; a 404 shows the `{:catch}` part; a part handler writing a field no task reads (`seen`) starts nothing; the `{:catch}` part's handler writes `city` and restarts its use only; `unit` restarts all three with the new prop and cancels the running one; a drop cancels; no stale settle; law after every step |
 
 ### AW6.3d.2 Mutants (each on a copy of the golden's Child.roc, built and run on comps.txt with a 60 s limit; `.tmp/aw63d/mut/`)
 
@@ -2457,12 +2457,12 @@ Built 2026-11-28 on `fc13b92`, rebased on `ae97ae7` (SW1), as step 6.3d of `.tmp
 | Item | What |
 |---|---|
 | A component's handler is not narrowed on DVUI | A component's handlers have no write labels of their own (`boink_on(scope, props, "click", ...)`: the component does not know its place), so a write of `n` in one use calls 10 holes, the key holes among them; the keys stay, so nothing starts. Narrowing it needs the use's labels in the component's handler (the later row of design 2.5) |
-| Generator bug (not an await rule): an unused `m` | A template whose only text hole is an `{#each}`'s outer-fields hole (`0 => ""`) gets `boink_texts = \|boink_i, m, _env, _d\|` with `m` unused, and `boink build` fails on the warning. Found in the first `examples/dvui_tpl/cards`; the example has a `{unit}` label, so it has another hole. Not fixed here (`gen.zig` is the boink session's) |
+| Generator bug (not an await rule): an unused `m` | A template whose only text hole is an `{#each}`'s outer-fields hole (`0 => ""`) gets `boink_texts = \|boink_i, m, _env, _d\|` with `m` unused, and `boink build` fails on the warning. Found in the first `examples/dvui/cards`; the example has a `{unit}` label, so it has another hole. Not fixed here (`gen.zig` is the boink session's) |
 | Unused names fail a mutant's build | As in AW6.3: a mutant that leaves `env`, `label` or `props` unused fails `roc build` on the warning; the mutants rename them (`_env`, `_props`) |
 
 ## AW12 result: the holes of a part in an `{#each}`
 
-Built 2026-11-28 on `fc13b92`, row AW12 of docs/BOINK_CONSOLIDATE.md (AW9.3 finding F1). The compiler change is in `zig/boink/src/gen.zig` only. Tests: `examples/rows` and `tests/e2e/rows_test.roc`, the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows/rows.txt`, the golden `tests/boink/await`, a new unit test. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+Built 2026-11-28 on `fc13b92`, row AW12 of docs/BOINK_CONSOLIDATE.md (AW9.3 finding F1). The compiler change is in `zig/boink/src/gen.zig` only. Tests: `examples/rows` and `tests/e2e/rows_test.roc`, the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui/rows/rows.txt`, the golden `tests/boink/await`, a new unit test. Core, the engine, the hosts, glue and `build.zig` are unchanged.
 
 ### AW12.1 The problem
 
@@ -2563,7 +2563,7 @@ The unit test runs are `.tmp/aw12/mut-m*-unit.res` (`zig build boink-test`: 92 o
 
 ## SW1b and BG1 result: the swap as an edit statement on DVUI, and an unused `m`
 
-Built 2026-11-28 on `76e10c4`, rows SW1b and BG1 of docs/BOINK_CONSOLIDATE.md. The compiler change is in `zig/boink/src/gen.zig` only (two hunks: the `armTokens` comment, and the model parameter in `partTable`). Tests: the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows` with `rows.txt`, a new golden `tests/boink/each_outer_only`. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+Built 2026-11-28 on `76e10c4`, rows SW1b and BG1 of docs/BOINK_CONSOLIDATE.md. The compiler change is in `zig/boink/src/gen.zig` only (two hunks: the `armTokens` comment, and the model parameter in `partTable`). Tests: the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui/rows` with `rows.txt`, a new golden `tests/boink/each_outer_only`. Core, the engine, the hosts, glue and `build.zig` are unchanged.
 
 ### SW1b.1 The swap back in the apps
 
@@ -2572,7 +2572,7 @@ SW1 made the DVUI platform forward kind 10, so `rows = rows.swap(0, 1)` in a han
 | App | Change |
 |---|---|
 | `tests/boink/target_dvui_await_item` (`Items.boink`) | `flip` (`rs.swap(0, 1) ?? rs`, a plain write) is removed. The `swap` button is `rows = rows.swap(0, 1)`: an edit statement, mode 4 (shape), labels `click =/rows`, in `boink_acts_with!` with the report `Ctx.edit!(boink_ctx, "swap", "0 1")` and the bounds check. The golden is made again: `Items.roc`, `Items.roc.map` (the act moves to the `Ctx` table, `boink_edited`, `boink_on_with`; every source line after the script is 4 lines up), `Items.explain.txt` (`click, shape, edits rows  writes rows`; the line numbers) |
-| `examples/dvui_tpl/rows` (`Rows.boink`) | `rotate` stays (a plain-write reorder with a keys call; IX1 needs it). New button `#swap` with `rows = rows.swap(0, 1)`. The comment over `rotate` no longer says that the DVUI engine check refuses a shape edit |
+| `examples/dvui/rows` (`Rows.boink`) | `rotate` stays (a plain-write reorder with a keys call; IX1 needs it). New button `#swap` with `rows = rows.swap(0, 1)`. The comment over `rotate` no longer says that the DVUI engine check refuses a shape edit |
 
 ### SW1b.2 Hole calls (`dvui-tpl`, the headless host; `expect calls` is exact)
 
@@ -2681,7 +2681,7 @@ Its model had no refcounted part: `query` is a small string, `retry` and `count`
 | Goldens | `tests/boink/await/Users.roc`, `await_comp/Child.roc`, `await_each/Hits.roc`, `await_each_fields/Picks.roc`: one line more in `boink_aw`. The `.roc.map` files are unchanged (the line is after the mapped lines) |
 | `examples/search` | Model field `note`, made at run time. `search_test` gets a last step: query "slow", a write of `count` while it waits, the law |
 | `examples/plain_await` | Model field `note`, made at run time. The Lookup task waits 500 ms (was 200 ms). `plain_await_test` gets a step: a write of `other` while the task of key 2 waits, the law (core path) |
-| `examples/ssr_l3/specs/ssr_await_write_check.scm` | New spec (check flavor): on `/greet`, a click while the greet task waits, the law, the settle, a second click, the law. `ssr_await_check.scm` points to it in place of the click-after-settle note |
+| `examples/ssr/specs/ssr_await_write_check.scm` | New spec (check flavor): on `/greet`, a click while the greet task waits, the law, the settle, a second click, the law. `ssr_await_check.scm` points to it in place of the click-after-settle note |
 
 ### TC1.5 Gates and sizes
 
@@ -2780,7 +2780,7 @@ The todos script is 70 hole calls in 19 events (73 before; `Dvui.roc` 76).
 |---|---|
 | Unit test "item holes read their paths (AW13)" | DVUI: `{row.n}` in `/rows.n`, the whole item in the keys scope `/rows` (no scope of its own), `{i}` in `/rows#`, the inner `{t.x}` in `/rows.tags.x`, the inner keys `/rows /rows.tags`; the explain rows. html: the op list keeps the lists (`reads rows rows.n`, `reads rows rows.tags rows.tags.x`) |
 | Unit tests AW9 ("await item"), AW12, DL | Their DVUI item holes: `/rows.n` (was `/rows /rows.n`), `/todos.done`; the DVUI await key `reads lang rows.q` |
-| `examples/dvui_tpl/rows` (Q4) | New `<label class="all">{Str.inspect(row)}</label>` in the `{:then}` part. It is in the part, not in the item: in the item a hole with no bits is under the keys scope `/rows` anyway, so the output with mutant M3 is the same there. The bumps check `label.all` (`expect texts`) and the law |
+| `examples/dvui/rows` (Q4) | New `<label class="all">{Str.inspect(row)}</label>` in the `{:then}` part. It is in the part, not in the item: in the item a hole with no bits is under the keys scope `/rows` anyway, so the output with mutant M3 is the same there. The bumps check `label.all` (`expect texts`) and the law |
 | Scripts | The counts of AW13.3, with comments; law after each event |
 | Goldens | `target_dvui_labels` (`Labels.roc`, `Labels.explain.txt`), `target_dvui_await_item` (`Items.roc`, `Items.explain.txt`), `target_dvui_window` (`Rows.roc`, `Rows.explain.txt`), `target_dvui_anim` (`Tweens.roc`, `Tweens.roc.map`, `Tweens.explain.txt`). Every other golden is byte-identical (45 modules made again, 9 files differ, all in these 4) |
 
@@ -2962,8 +2962,8 @@ Known gap: an await task of a plain view written as `\|m\| \|io\| greet!(m.name,
 | Part | Change |
 |---|---|
 | `platforms/web/host/host.zig` | `REPLY_AWAIT`, `IN_START`, `START_REPLY`; `dbgStartBegin`/`dbgStartEnd` in `startAwait`; `dbgDeep` and `tellCapture` pass over an await's replies; the comment on the capture check |
-| `examples/ssr_l3/lib/Page.boink` | The `{#if path == "/greet"}` limit is gone (TC1.6 F2): every page has the greet `{#await}`. The `expect` for `/` asserts the pending part |
-| `examples/ssr_l3/specs/ssr_await_write_check.scm` | The page is `/greet?name=AwaitWriteLong`: a name from the query, too long to be a small string, which the task binds; the name is this spec's own, so the server's count stays 1 though every page now greets |
+| `examples/ssr/lib/Page.boink` | The `{#if path == "/greet"}` limit is gone (TC1.6 F2): every page has the greet `{#await}`. The `expect` for `/` asserts the pending part |
+| `examples/ssr/specs/ssr_await_write_check.scm` | The page is `/greet?name=AwaitWriteLong`: a name from the query, too long to be a small string, which the task binds; the name is this spec's own, so the server's count stays 1 though every page now greets |
 | `examples/search`, `tests/e2e/search_test.roc` | A query that starts with "slow" takes 2 s; a last step fills a long query (a refcounted string), writes `count` while its task waits, and checks the law (`LawWriteBound`) |
 | docs | BOINK_SIGNALS 4.7 and 6.7 (the await start row, the reason, the known gap, the line) |
 
@@ -3010,7 +3010,7 @@ Base: `6d91fc8`. Row ED1b of docs/BOINK_CONSOLIDATE.md, done (2026-11-29). Desig
 
 | Module | Change |
 |---|---|
-| `examples/dvui_tpl/swap` (`Swap.roc`, act `both`) | The event label `click =/rows /next =/items` becomes `click /rows /next =/items`; the line `Ctx.edit!(boink_ctx, "append", "1")` goes; the explain comment `edits items rows` becomes `edits items`. Every other act is byte-identical |
+| `examples/dvui/swap` (`Swap.roc`, act `both`) | The event label `click =/rows /next =/items` becomes `click /rows /next =/items`; the line `Ctx.edit!(boink_ctx, "append", "1")` goes; the explain comment `edits items rows` becomes `edits items`. Every other act is byte-identical |
 | Every other example (31 `.boink` files made again with the base and the capped boink) | Byte-identical |
 | Every golden (48 modules made again in a copy) | Byte-identical |
 
@@ -3019,7 +3019,7 @@ Base: `6d91fc8`. Row ED1b of docs/BOINK_CONSOLIDATE.md, done (2026-11-29). Desig
 | Check | Result |
 |---|---|
 | Unit test "one edit list per handler (ED1b)" | A handler that edits `items` and `rows`, in both orders: the event has exactly one `=` (the first list), the act has one edit report (besides `arm`), and no report for the second list. A one-list handler keeps its report |
-| `examples/dvui_tpl/swap/swap.txt` `both` | `expect calls` 13 to 9: `items` applies its swap with no keys call; `rows` reconciles in full (the keys hole, the new label and the 7 kept labels) |
+| `examples/dvui/swap/swap.txt` `both` | `expect calls` 13 to 9: `items` applies its swap with no keys call; `rows` reconciles in full (the keys hole, the new label and the 7 kept labels) |
 | Mutant M1: the cap line removed | Killed by the unit test and by `swap.txt` (`.tmp/ed1b/mut.res`) |
 
 ### ED1b.4 Gates (each capped, one at a time, under the shared lock; on `6d91fc8` + change, `.tmp/ed1b/<gate>.res`)
@@ -3055,7 +3055,7 @@ When all the holes of an element read one set, the output does not change (`<lab
 |---|---|---|
 | `target_dvui_window` `Rows.roc` | `boink_scope("/rows.name /rows.n", View.node("button", ..., [TextOf(boink_t(0)), View.text(": "), TextOf(boink_t(1))]))` | `View.node("button", ..., [boink_scope("/rows.name", TextOf(boink_t(0))), View.text(": "), boink_scope("/rows.n", TextOf(boink_t(1)))])` |
 | `target_dvui_window` `Rows.explain.txt` | `scope  <button>  reads rows.name rows.n (text and text share it)` | Row removed. Each text hole keeps its `hole` row |
-| `examples/dvui_tpl/window/window.txt`, item click (writes `rows[].n`) | `expect calls 3` | `expect calls 2` (`{row.n}` and the title hole) |
+| `examples/dvui/window/window.txt`, item click (writes `rows[].n`) | `expect calls 3` | `expect calls 2` (`{row.n}` and the title hole) |
 
 Every other golden is byte-identical (48 modules made again in a copy). The other DVUI scripts have equal counts: their shared elements have attribute holes (`todos.txt`, `labels.txt`), which SC1b covers.
 
@@ -3084,7 +3084,7 @@ Gates on `7280a3b` + change (`.tmp/sc1a/*.res`):
 | Gate | Result |
 |---|---|
 | Goldens made again in a copy (`gold.sh`) | 48 modules, 0 diffs against the changed tree; only `target_dvui_window` differs from the base |
-| `boink emit` of every `examples/` `.boink`, base against change (`basecmp.res`) | 57 templates, 1 diff (`examples/dvui_tpl/window/Rows.boink`); every web and macOS output byte-identical |
+| `boink emit` of every `examples/` `.boink`, base against change (`basecmp.res`) | 57 templates, 1 diff (`examples/dvui/window/Rows.boink`); every web and macOS output byte-identical |
 | `zig build boink-test` | 232 PASS, 0 FAIL (98 unit tests) |
 | `zig build boink-lsp-test` | 0 failed |
 | `scripts/ci.sh --only dvui-tpl,dvui-check,spec-dvui,dvui-test-sched,dvui-test-walk` | All pass. `window.txt` item click 2 calls, law after each event. The sched specs (SP4e) and their seed-0 trace goldens pass with no trace diff |
@@ -3111,7 +3111,7 @@ Base: `47cb67b` (first built on `316184e`, rebased onto `6e05973` and then `47cb
 
 | Script, step | Before | After |
 |---|---|---|
-| `examples/dvui_tpl/cards/cards.txt` `click button.seen @1` (a `{:then}` part handler) | 12 | 6 |
+| `examples/dvui/cards/cards.txt` `click button.seen @1` (a `{:then}` part handler) | 12 | 6 |
 | `cards.txt` `click button.fix` (a `{:catch}` part handler) | 12 | 4 |
 | `tests/boink/target_dvui_await_comp/comps.txt` `click button.bump @2` | 10 | 4 |
 | `tests/boink/target_dvui_comp/comp.txt` (new): item use inc, its `{#if}` branch handler, root inc, root branch handler, other row, two-field item, two-field root, other, title | - | 4, 4, 4, 5, 4, 4, 5, 1, 16 (before D2 a click calls every hole of every use: 16) |
@@ -3224,7 +3224,7 @@ Why R changes nothing boink emits today: under a base, D2's output has relative 
 
 | Script, step | AW14 (D2) | Step 1 |
 |---|---|---|
-| `examples/dvui_tpl/cards/cards.txt` `click button.seen @1` | 6 | 4 |
+| `examples/dvui/cards/cards.txt` `click button.seen @1` | 6 | 4 |
 | `cards.txt` `click button.fix` | 4 | 2 |
 | `cards.txt` `click #unit` | 7 | 7 |
 | `cards.txt` `click button.drop @1` | 3 | 1 |
@@ -3284,7 +3284,7 @@ runtime.js 0 B (82,122 raw, 22,847 Brotli). LC1b adds about 20 B and rule R with
 | ci `blitz-host`, `dvui-test-engine`, `sizes` (heavy) | pass |
 | ci `dvui-tpl` (the new cards and comps counts), `spec-dvui`, `dvui-check`, `macos-engine`, `test-roc`, `test-native`, `test-node`, `e2e-templates-1` (16/16), `e2e-templates-2` (11/11, comps_test DropTag `7\|1`) (medium) | pass |
 | ci `e2e-web-1` to `e2e-web-7` (7, 10, 9, 10, 10, 10, 10 browser tests), `l3-sets` (24/24), `spec-web` (medium) | pass |
-| Other count files (`comp.txt`, `items.txt`, `loads.txt`, `labels.txt`, the other `examples/dvui_tpl` scripts, the html template tests) | unchanged, pass |
+| Other count files (`comp.txt`, `items.txt`, `loads.txt`, `labels.txt`, the other `examples/dvui` scripts, the html template tests) | unchanged, pass |
 
 ### AW14b.6 Step 3: relative read labels in a component (gen.zig, base `b47dd14`)
 
@@ -3437,7 +3437,7 @@ Base: `58abeb4`. Row KT4 of docs/BOINK_CONSOLIDATE.md, done (2026-11-30). Eviden
 
 ### KT4.1 The rules
 
-No `.boink` file used `focus!` before KT4. The spellings that a handler of a template can use are `ctx.focus!(s)` (the method form, as `packages/ui/Ui.roc`) and `Ctx.focus!(ctx, s)` (as `examples/blitz/windows.roc`); `focus_last!` takes a selector too. The check takes all four.
+No `.boink` file used `focus!` before KT4. The spellings that a handler of a template can use are `ctx.focus!(s)` (the method form, as `packages/ui/Ui.roc`) and `Ctx.focus!(ctx, s)` (as `examples/blitz/windows_l3/windows.roc`); `focus_last!` takes a selector too. The check takes all four.
 
 | Rule | Decision |
 |---|---|

@@ -1,7 +1,7 @@
 args "@BASE@/api"
 # Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/signup.roc (the
-# html port of examples/dvui/signup.roc), run by tests/blitz/real/run.sh. The DVUI note:
-# `on_click_run` (examples/dvui/signup.roc) on the real host (phase 12): the click starts
+# html port of examples/dvui/signup_l3/signup.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# `on_click_run` (examples/dvui/signup_l3/signup.roc) on the real host (phase 12): the click starts
 # an `Io` task, its request goes to the local server, its `io.write!` writes the status.
 real
 type #name "Ann"

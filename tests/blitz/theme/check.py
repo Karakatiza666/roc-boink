@@ -1,5 +1,5 @@
 """The system colour scheme in real windows (desktop work queue Q6a,
-docs/gpu/blitz-design.md 12): examples/blitz/todos.roc against a fake XDG desktop
+docs/gpu/blitz-design.md 12): examples/blitz/todos_l3/todos.roc against a fake XDG desktop
 portal that answers `org.freedesktop.appearance color-scheme`, on a private D-Bus
 session (run.sh starts this inside tests/dvui/a11y/private-session.sh; it refuses to run
 on any other bus).
@@ -26,7 +26,7 @@ In the first three cases the portal must see one read of color-scheme, the host'
 ReadOne: the window has the theme, so sctk-adwaita (Wayland decorations) does not ask
 again per window (without Q6a it sends a Read for each window).
 
-Q6b step M2 (docs/COLOR_SCHEME_DESIGN.md 8), with SCHEME_BIN (examples/blitz/scheme.roc):
+Q6b step M2 (docs/COLOR_SCHEME_DESIGN.md 8), with SCHEME_BIN (examples/blitz/scheme_l3/scheme.roc):
 the values Roc gets from `Html.on_scheme` and `Html.on_reduced_motion`, read from the event
 log (BOINK_LOG_EVENTS, `sub media "dark"`): portal dark and reduced-motion 1 at start: one
 turn each (`dark`, `reduce`), before the first frame; SettingChanged to light: one more turn

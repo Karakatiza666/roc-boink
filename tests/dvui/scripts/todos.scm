@@ -1,9 +1,9 @@
 ; Converted from tests/dvui/scripts/todos.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). Todos (examples/dvui/todos.roc) through the engine (phase
+; (docs/BOINK_SPECS.md 6.8, SP4b). Todos (examples/dvui/todos_l3/todos.roc) through the engine (phase
 ; 7): adds, toggles, keyed removes, the theme hole. The law is checked after every event.
 (test "DVUI scripts/todos"
   (setup
-    (app "examples/dvui/todos.roc" dvui)
+    (app "examples/dvui/todos_l3/todos.roc" dvui)
     (hosts dvui dvui-walk))
   (steps
     (expect-count (css "row.todo") 0)

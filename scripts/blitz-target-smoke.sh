@@ -23,7 +23,7 @@
 #    USERPROFILE too); the bundle is fetched as the app's PLATFORM (a platform may expand to
 #    512 MiB, a package to 10 MiB: the bundle is over the package limit), core and html as
 #    packages;
-# 2. copies of examples/blitz/counter.roc and examples/blitz/todomvc whose headers name
+# 2. copies of examples/blitz/counter_l3/counter.roc and examples/blitz/todomvc whose headers name
 #    the URLs (as release.sh check_app swaps headers), built with `roc build --opt=speed` and
 #    `boink build` (todomvc has .boink templates);
 # 3. both run headless under --boink-check with --boink-ui: counter with
@@ -132,7 +132,7 @@ swap_headers() { # FILE
 	! grep -qE '"(\.\./)+(packages|platforms)/' "$1" || bad "the header of $1 still names a path"
 }
 mkdir -p "$work/apps/counter" "$work/apps/todomvc"
-cp examples/blitz/counter.roc "$work/apps/counter/"
+cp examples/blitz/counter_l3/counter.roc "$work/apps/counter/"
 cp examples/blitz/todomvc/app.roc examples/blitz/todomvc/*.boink "$work/apps/todomvc/"
 swap_headers "$work/apps/counter/counter.roc"
 swap_headers "$work/apps/todomvc/app.roc"

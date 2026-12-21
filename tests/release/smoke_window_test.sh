@@ -14,7 +14,7 @@
 #
 #   tests/release/smoke_window_test.sh [EXE]
 #
-# EXE: a build of examples/blitz/windows.roc; by default `scripts/blitz.sh build` makes one
+# EXE: a build of examples/blitz/windows_l3/windows.roc; by default `scripts/blitz.sh build` makes one
 # (it builds the Blitz host when it is stale). Each run of the check has a time limit of
 # 120 s, the build 400 s. Run it in a job slot (scripts/ci.sh blitz-release-smoke does).
 set -uo pipefail
@@ -28,7 +28,7 @@ say() { echo "[smoke-window-test] $*"; }
 
 exe=${1:-}
 if [ -z "$exe" ]; then
-	exe=$(timeout 400 env ROC="${ROC:-tools/roc/roc}" scripts/blitz.sh build examples/blitz/windows.roc) || { say "FAIL: examples/blitz/windows.roc did not build"; exit 1; }
+	exe=$(timeout 400 env ROC="${ROC:-tools/roc/roc}" scripts/blitz.sh build examples/blitz/windows_l3/windows.roc) || { say "FAIL: examples/blitz/windows_l3/windows.roc did not build"; exit 1; }
 fi
 [ -x "$exe" ] || { say "FAIL: no executable $exe"; exit 1; }
 

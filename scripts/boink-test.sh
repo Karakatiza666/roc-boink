@@ -179,6 +179,8 @@ for case in tests/boink/*/; do
 done
 # The .boink examples compile: boink check stages each app and runs roc check on it.
 for dir in examples/*/ examples/macos/*/ examples/android/*/; do
+  # A platform folder (examples/android/, examples/macos/) is no app: it has no app.roc.
+  [ -f "${dir}app.roc" ] || continue
   # A routed example (a routes/ tree, RT3): `boink test` runs its app's expects and the
   # round trips boink writes into its Route.roc.
   if [ -d "${dir}routes" ]; then

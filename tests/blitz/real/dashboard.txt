@@ -1,7 +1,7 @@
 args "@BASE@/d"
 # Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/dashboard.roc (the
-# html port of examples/dvui/dashboard.roc), run by tests/blitz/real/run.sh. The DVUI note:
-# examples/dvui/dashboard.roc on the real host (phase 12) against the local server
+# html port of examples/dvui/dashboard_l3/dashboard.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# examples/dvui/dashboard_l3/dashboard.roc on the real host (phase 12) against the local server
 # (routes.json): five requests at once, each panel as it arrives (a 503, not a
 # number, a 404), asia past its 5 s timeout (the request is aborted: the server
 # counts it), then the total. Reload mid-round cancels the round with its request

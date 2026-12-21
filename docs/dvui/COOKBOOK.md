@@ -1087,7 +1087,7 @@ view =
 
 The platform modules `pf.File`, `pf.Process`, `pf.Clipboard` and `pf.Desktop` take the task's `Io`, like `pf.WebSocket`. Every wait is a cancellation point, and what a call starts belongs to the task: canceling it ends a watch, kills a child process (SIGTERM, SIGKILL after 2 s), and leaves the old file when a write had not finished. Disk work runs on host threads, so a frame never waits for a slow disk.
 
-These are excerpts of `examples/dvui/notes.roc` (the whole app type-checks and has a test script, `tests/dvui/sched/notes.scm`).
+These are excerpts of `examples/dvui/notes_l3/notes.roc` (the whole app type-checks and has a test script, `tests/dvui/sched/notes.scm`).
 
 ```roc
 ## Open: the system's chooser (the desktop portal); the follow! task of the new path reads it.
@@ -1329,7 +1329,7 @@ expect {
 }
 ```
 
-The script, `examples/dvui/lookup.test.txt`:
+The script, `examples/dvui/lookup_l3/lookup.test.txt`:
 
 ```
 args "http://a.test"
@@ -1345,8 +1345,8 @@ expect counters running=0
 ```
 
 ```sh
-tools/zig/zig build dvui-test -Dapp=examples/dvui/lookup.roc -Dscript=examples/dvui/lookup.test.txt
-zig-out/dvui/lookup --boink-test examples/dvui/lookup.test.txt --boink-seeds 0..20
+tools/zig/zig build dvui-test -Dapp=examples/dvui/lookup_l3/lookup.roc -Dscript=examples/dvui/lookup_l3/lookup.test.txt
+zig-out/dvui/lookup --boink-test examples/dvui/lookup_l3/lookup.test.txt --boink-seeds 0..20
 ```
 
 - `TestHost.tasks()` lists the mounted task nodes as `"name key"` (an `effect` has the name `""`). The test host runs no task.

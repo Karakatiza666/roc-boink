@@ -139,7 +139,7 @@
 #                      spec-web-build run first, and it fails at once when one is missing or
 #                      stale, SPW2; no Playwright: skip)
 #   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
-#                      then examples/ssr_l3 and examples/spa_l3 built (`boink build` sites in dist/) and served per flavor by their
+#                      then examples/ssr and examples/spa built (`boink build` sites in dist/) and served per flavor by their
 #                      basic-webserver servers (the page from dist/index.html, `_boink/` immutable) and
 #                      its specs on the web runner; a skip when .roc-version is not
 #                      the nightly of the basic-webserver release (exit 77, a skip: ci.sh checks it
@@ -241,21 +241,21 @@
 #                      to 20 and the seed-0 task trace against NAME.trace, with a trace mutant
 #                      and a seed mutant
 #   dvui-hello         zig build dvui-hello -Ddvui
-#   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui_tpl lazy and fade
+#   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui lazy and fade
 #                      templates, with their `dvui` lines)
 #   spec-dvui-walk     zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
 #                      driver on DVUI's testing backend, runner dvui-walk; docs/BOINK_SPECS.md
 #                      6.4), the tests/dvui/scripts app specs among them, at --opt speed and dev
 #                      and the old walk's variants (6.8): verdict lines equal the goldens; three
 #                      mutants fail
-#   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
-#                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
+#   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search_l3/search.roc
+#                      -Dscript=examples/dvui/search_l3/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)
-#   dvui-tpl           zig build dvui-tpl: the .boink examples (examples/dvui_tpl: counter,
+#   dvui-tpl           zig build dvui-tpl: the .boink examples (examples/dvui: counter,
 #                      todos, fade, window, search, rows, swap, cards, index) built with boink, and boink's DVUI target tests
 #                      (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots) built with roc, each
 #                      script on the headless host (60 s each); then scripts/dev-dvui.sh (boink dev on a
-#                      dvui_tpl counter copy, D3: a markup swap, a handler edit with the model kept)
+#                      examples/dvui/counter copy, D3: a markup swap, a handler edit with the model kept)
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
@@ -1113,7 +1113,7 @@ capped dvui-test-real "${Z[@]}" dvui-test-real
 capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
 capped dvui-test-walk "${Z[@]}" dvui-test-walk -Ddvui
 capped spec-dvui-walk "${Z[@]}" spec-dvui-walk -Ddvui
-capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20
+capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search_l3/search.roc -Dscript=examples/dvui/search_l3/search.test.txt -- --boink-seeds 0..20
 capped_jobs dvui-tpl "${Z[*]} dvui-tpl" "${Z[*]} boink dvui-dev-host" "scripts/dev-dvui.sh $ROC"
 if [ -n "${DISPLAY:-}" ]; then
 	capped dvui-test-window "${Z[@]}" dvui-test-window -Ddvui

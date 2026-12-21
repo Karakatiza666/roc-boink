@@ -112,7 +112,7 @@ Task.scope!(io, |s| {
 })
 ```
 
-`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured_l3/app.roc`, `examples/sockets_l3/app.roc`, `examples/chat_l3/app.roc` (the task code of `examples/dvui/chat.roc`, unchanged).
+`spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured_l3/app.roc`, `examples/sockets_l3/app.roc`, `examples/chat_l3/app.roc` (the task code of `examples/dvui/chat_l3/chat.roc`, unchanged).
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
@@ -280,7 +280,7 @@ Html.on_window("online", |_, m| { ..m, users: m.users.recheck() })
 Html.every(30_000, |_, m| { ..m, users: m.users.invalidate_prefix("users/") })
 ```
 
-`{#await}` and `View.query` do different jobs: `{#await}` loads a value that lives in its block and goes with it; `View.query` keeps a value in the model, shared by key and kept across navigation. A value that follows a key and cancels the old load when the key changes is a `View.effect` that writes a `Remote` (`examples/dvui/search.roc`). The spec `tests/spec/specs/query.scm` shows each rule. The hosts that have each trigger are in [RECIPES.md](RECIPES.md#query-cache-triggers).
+`{#await}` and `View.query` do different jobs: `{#await}` loads a value that lives in its block and goes with it; `View.query` keeps a value in the model, shared by key and kept across navigation. A value that follows a key and cancels the old load when the key changes is a `View.effect` that writes a `Remote` (`examples/dvui/search_l3/search.roc`). The spec `tests/spec/specs/query.scm` shows each rule. The hosts that have each trigger are in [RECIPES.md](RECIPES.md#query-cache-triggers).
 
 ## Storage
 
@@ -1156,7 +1156,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | In a settled part, the attribute holes of one element share one read set (the union). Each text hole has its own set, and a handler its write set (AW5) | - |
 | The parts of an L3 `Html.await` read all, unless the app puts a `Lift.scope` in the part | - |
 | An `{#each}` over a part value (`{:then hits}`, `{#each hits as h (h.id)}`) is read-only: a write to the item, `bind:`, `select=` and a handler with a `Ctx` parameter in the item are the error `AWAIT EACH` (AW6.4) | - |
-| In a component on html (AW6.3, `examples/comps`) and on DVUI (AW6.3d, `examples/dvui_tpl/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
+| In a component on html (AW6.3, `examples/comps`) and on DVUI (AW6.3d, `examples/dvui/cards`): the task may read the component's state and props, and each use starts its own task. A component's parts read all: the label scope of the use's place gives their labels | AW6 |
 | A task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md)) | AW6 |
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), and with a delay `View.await_delayed(ms, key, task!, pending, then, catch)` (`ms : s -> U64`). Examples: `examples/search` (template), `examples/settles_l3/app.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](BOINK_CONSOLIDATE.md) AW5, AW6.
@@ -1738,4 +1738,4 @@ The front matter subset:
 | `weight: 1.5` | `Dec` |
 | `tags: [a, "b c"]`, or `tags:` and then one `- a` line for each item | `List(Str)` |
 
-A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md_l3`. Recipe: [docs/RECIPES.md](RECIPES.md) "Markdown pages".
+A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md`. Recipe: [docs/RECIPES.md](RECIPES.md) "Markdown pages".

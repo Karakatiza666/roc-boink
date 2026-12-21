@@ -1,6 +1,6 @@
 # examples/macos/fade on the Linux test host (zig build macos-linux-test; the step verbs:
 # platforms/macos/engine/linux_host.zig). The animation records of the engine (T18a): the
-# twin of examples/dvui_tpl/fade/fade.txt with record counts instead of tween values.
+# twin of examples/dvui/fade/fade.txt with record counts instead of tween values.
 # `in:fade` and `out:fade` on the text: INTRO when the part mounts, LEAVE when it goes (its
 # nodes stay in the dump until `left`), REVIVE when it comes back before `left`.
 start

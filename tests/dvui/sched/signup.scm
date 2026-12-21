@@ -1,12 +1,12 @@
 ; Converted from tests/blitz/sched/signup.txt (and its DVUI twin
 ; tests/dvui/sched/signup.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). `on_click_run` (tests/blitz/sched/apps/signup.roc, from examples/dvui/signup.roc):
+; SP4e). `on_click_run` (tests/blitz/sched/apps/signup.roc, from examples/dvui/signup_l3/signup.roc):
 ; an `Io` task with the script's route; its `io.write!` writes the status, then a
 ; `Ctx`-started task's identity end write.
 (test "Sched signup"
   (setup
     (app "tests/blitz/sched/apps/signup.roc")
-    (app "examples/dvui/signup.roc" dvui)
+    (app "examples/dvui/signup_l3/signup.roc" dvui)
     (args "http://api.test")
     (seed 0)
     (hosts blitz dvui))

@@ -131,7 +131,7 @@
 #                                       (`boink build --dev-keep`: `dev: {}` and `keep` in the
 #                                       copy's `App.{ ... }`), into .tmp/blitz/bin/dev/
 #   scripts/blitz.sh window [APP.roc]   the window smoke check on this display: APP (default
-#                                       examples/blitz/todos.roc) opens, paints, stays idle for
+#                                       examples/blitz/todos_l3/todos.roc) opens, paints, stays idle for
 #                                       3 s (CPU and frames reported) and closes itself; a
 #                                       screenshot of the window's document. Not part of `test`
 #                                       (it needs a display: CI step blitz-window); nothing is
@@ -257,7 +257,7 @@ best = max((os.path.getmtime(os.path.join(d, f)), os.path.join(d, f)) for d, _, 
 print(best[1])' "$1" "$2"; }
 # The M0 apps and their scripts: app source, script, expected output.
 APPS=(
-	"examples/blitz/counter.roc tests/blitz/m0/counter.txt tests/blitz/m0/counter.expected"
+	"examples/blitz/counter_l3/counter.roc tests/blitz/m0/counter.txt tests/blitz/m0/counter.expected"
 	"tests/blitz/m0/lists.roc tests/blitz/m0/lists.txt tests/blitz/m0/lists.expected"
 	"tests/blitz/queue/leave.roc tests/blitz/m0/leave.txt tests/blitz/m0/leave.expected"
 	"tests/blitz/m0/misplaced.roc tests/blitz/m0/misplaced.txt tests/blitz/m0/misplaced.expected"
@@ -268,12 +268,12 @@ APPS=(
 # goldens in tests/blitz/DIR/goldens/. The harness suites of M2 to M7, the desktop work
 # queue and perf/keys are specs since SP4c (tests/blitz/DIR/NAME.scm, docs/BOINK_SPECS.md
 # 6.9) on the Blitz spec driver (zig build spec-blitz; spec-blitz-mutants kills the allocation
-# limits' and the item label check's mutants of examples/blitz/todos.roc); the scripts both
+# limits' and the item label check's mutants of examples/blitz/todos_l3/todos.roc); the scripts both
 # hosts ran (tests/parity) since SP4a. Left here: m2/todos, the harness script of the release
 # host itself (scripts/package-blitz.sh's release smoke and the Windows bundle run it on a
 # host without the cargo feature `spec`).
 UI=(
-	"m2/todos examples/blitz/todos.roc"
+	"m2/todos examples/blitz/todos_l3/todos.roc"
 )
 
 # The path of a Blitz script NAME without its extension (.txt, .expected).
@@ -597,7 +597,7 @@ for l in open(sys.argv[1]):
 		aarch64-unknown-linux-gnu) crt_files "$PF/targets/$rt" aarch64 || { fails=$((fails + 1)); continue; } ;;
 		esac
 		cross_platform "$dir"
-		app=$(cross_app "$dir" examples/blitz/counter.roc)
+		app=$(cross_app "$dir" examples/blitz/counter_l3/counter.roc)
 		rm -f "$exe"
 		if "$ROC" build $ROC_LOWER --target="$rt" --output="$exe" "$app" > "$out/roc-build.log" 2>&1; then
 			if exe_kind "$exe" "$t"; then
@@ -620,7 +620,7 @@ for l in open(sys.argv[1]):
 			esac
 		fi
 		# 4. compiler-rt and symbol clashes on this target.
-		if cross_crt "$t" "$rt" examples/blitz/counter.roc > "$out/crt.log" 2>&1; then
+		if cross_crt "$t" "$rt" examples/blitz/counter_l3/counter.roc > "$out/crt.log" 2>&1; then
 			sed 's/^/  /' "$out/crt.log"
 		else
 			echo "blitz: FAIL cross $t: the compiler-rt check"; cat "$out/crt.log"; fails=$((fails + 1)); continue
@@ -1309,7 +1309,7 @@ edits() {
 # `allocs NAME` checks the Roc allocation calls and requested bytes of the last update
 # against tests/blitz/alloc_limits.txt: the `(host allocs NAME)` lines of the specs of
 # ALLOC_SPECS on the Blitz spec driver (zig build spec-blitz; spec-blitz-mutants shows that a
-# mutant of examples/blitz/todos.roc with one more copy per update fails on its limits;
+# mutant of examples/blitz/todos_l3/todos.roc with one more copy per update fails on its limits;
 # SP4c) and the `allocs` lines of the sets' scripts (sets). This sub-command runs them with
 # ALLOC_RECORD=1 and prints the measured lines (`alloc-limit KEY CALLS BYTES`).
 ALLOC_SPECS=(tests/blitz/m3/todos.scm tests/blitz/m5/biglist.scm tests/blitz/perf/keys.scm)
@@ -1329,7 +1329,7 @@ allocs() {
 # `boink dev` imitated (tests/blitz/dev/run.sh --selftest).
 dev_test() {
 	local dir=$OUT/dev exe code fails=0 state t
-	exe=$(BOINK_DEV=1 build_app examples/blitz/windows.roc) || { echo "blitz: FAIL dev: the dev build of the windows example failed"; return 1; }
+	exe=$(BOINK_DEV=1 build_app examples/blitz/windows_l3/windows.roc) || { echo "blitz: FAIL dev: the dev build of the windows example failed"; return 1; }
 	rm -rf "$dir"
 	mkdir -p "$dir"
 	state=$dir/app/.boink/windows/dev-state
@@ -1537,7 +1537,7 @@ specs_window() {
 
 # Dev mode level 3 on the Blitz host (docs/DEV-MODEL-KEEP.md, D4a and D4c; docs/gpu/
 # blitz-design.md 12, "Dev mode level 3"), headless (tests/blitz/dev/keep-*.txt):
-# - todos (examples/blitz/todos.roc, which gives `keep`; its dev build): keep-save.txt writes the model
+# - todos (examples/blitz/todos_l3/todos.roc, which gives `keep`; its dev build): keep-save.txt writes the model
 #   (dev-state.model, `model N` in the state file), keep-load.txt finds it after `init!`
 #   (and fails without the file); a copy whose Model renames `draft` to `entry` starts
 #   fresh with the reason on stderr and the notice over the window (keep-fresh.txt);
@@ -1570,7 +1570,7 @@ keep_test() {
 	}
 	# 0. A production build of todos (it gives `keep`) has no dev mode: with BOINK_DEV_STATE
 	# set and a model file there, nothing is loaded, said or written.
-	exe=$(build_app examples/blitz/todos.roc) || { echo "blitz: FAIL dev keep: todos did not build"; return 1; }
+	exe=$(build_app examples/blitz/todos_l3/todos.roc) || { echo "blitz: FAIL dev keep: todos did not build"; return 1; }
 	mkdir -p "$dir/prod"
 	printf '%s\n' 'model 2' > "$dir/prod/dev-state"
 	printf '{}' > "$dir/prod/dev-state.model"
@@ -1582,7 +1582,7 @@ keep_test() {
 	# 1. todos: save, then load (the dev build).
 	local BOINK_DEV=1
 	export BOINK_DEV
-	exe=$(build_app examples/blitz/todos.roc) || { echo "blitz: FAIL dev keep: the dev build of todos failed"; return 1; }
+	exe=$(build_app examples/blitz/todos_l3/todos.roc) || { echo "blitz: FAIL dev keep: the dev build of todos failed"; return 1; }
 	st=$dir/todos/dev-state
 	run_keep "$exe" keep-save "$st"
 	n=$(wc -c < "$st.model" 2> /dev/null | tr -d ' ')
@@ -1599,9 +1599,9 @@ keep_test() {
 	# 2. The field rename: a copy one directory deeper, `draft` renamed `entry`.
 	local r=$dir/rename
 	mkdir -p "$r/app"
-	sed -e 's#"\.\./\.\./#"../../../../../#g' -e 's/draft/entry/g' examples/blitz/todos.roc > "$r/app/todos_entry.roc"
-	cp examples/blitz/tw.css "$r/app/"
-	grep -q 'entry : Str' "$r/app/todos_entry.roc" || { echo "blitz: FAIL dev keep: the rename was not made (examples/blitz/todos.roc changed)"; return 1; }
+	sed -e 's#"\.\./\.\./\.\./#"../../../../../#g' -e 's/draft/entry/g' examples/blitz/todos_l3/todos.roc > "$r/app/todos_entry.roc"
+	cp examples/blitz/todos_l3/tw.css "$r/app/"
+	grep -q 'entry : Str' "$r/app/todos_entry.roc" || { echo "blitz: FAIL dev keep: the rename was not made (examples/blitz/todos_l3/todos.roc changed)"; return 1; }
 	exe=$(build_app "$r/app/todos_entry.roc") || { echo "blitz: FAIL dev keep: the renamed todos did not build"; return 1; }
 	mkdir -p "$r/state"
 	cp "$st" "$st.model" "$r/state/"
@@ -1687,9 +1687,9 @@ keep_window() {
 	mkdir -p "$dir/app"
 	local BOINK_DEV=1
 	export BOINK_DEV
-	exe=$(build_app examples/blitz/todos.roc) || { echo "blitz: FAIL dev keep window: todos did not build"; return 1; }
-	sed -e 's#"\.\./\.\./#"../../../../#g' -e 's/draft/entry/g' examples/blitz/todos.roc > "$dir/app/todos_entry.roc"
-	cp examples/blitz/tw.css "$dir/app/"
+	exe=$(build_app examples/blitz/todos_l3/todos.roc) || { echo "blitz: FAIL dev keep window: todos did not build"; return 1; }
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/draft/entry/g' examples/blitz/todos_l3/todos.roc > "$dir/app/todos_entry.roc"
+	cp examples/blitz/todos_l3/tw.css "$dir/app/"
 	exe2=$(build_app "$dir/app/todos_entry.roc") || { echo "blitz: FAIL dev keep window: the renamed todos did not build"; return 1; }
 	st=$dir/dev-state
 	printf '%s\n' 'window main - - 420 500' > "$st"
@@ -1726,12 +1726,12 @@ run_app() { # src args...
 	"$exe" "$@"
 }
 
-# Milestone M6: three OS windows from one view (examples/blitz/windows.roc with its
+# Milestone M6: three OS windows from one view (examples/blitz/windows_l3/windows.roc with its
 # `prefs` and `bare` arguments): each opens with its title and size, the app idles, and
 # closes itself (nothing injected).
 windows_check() {
 	local exe log=$OUT/windows.log code=0 wl= t
-	exe=$(build_app examples/blitz/windows.roc) || return 1
+	exe=$(build_app examples/blitz/windows_l3/windows.roc) || return 1
 	# WL1: on Wayland, the titles as the compositor got them too: the requests in the Wayland
 	# library's WAYLAND_DEBUG log (kept out of the output below).
 	if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then wl=1; fi
@@ -1802,12 +1802,12 @@ a11y() {
 	mkdir -p "$dir"
 	if [ "$OS" = Darwin ]; then
 		for a in counter windows; do
-			"$ROC" build $ROC_LOWER --output="$dir/$a" "examples/blitz/$a.roc" > "$OUT/a11y-build-$a.log" 2>&1 || { cat "$OUT/a11y-build-$a.log"; echo "blitz: FAIL a11y: $a did not build"; return 1; }
+			"$ROC" build $ROC_LOWER --output="$dir/$a" "examples/blitz/${a}_l3/$a.roc" > "$OUT/a11y-build-$a.log" 2>&1 || { cat "$OUT/a11y-build-$a.log"; echo "blitz: FAIL a11y: $a did not build"; return 1; }
 		done
 		sh tests/blitz/macos/ax-check.sh "$dir"
 		return
 	fi
-	for a in examples/blitz/counter.roc:counter examples/blitz/todos.roc:todos examples/widgets_l3/blitz.roc:widgets tests/blitz/a11y/titles.roc:titles tests/blitz/a11y/files.roc:files tests/blitz/a11y/keys.roc:keys tests/blitz/a11y/dialog.roc:dialog examples/blitz/windows.roc:windows; do
+	for a in examples/blitz/counter_l3/counter.roc:counter examples/blitz/todos_l3/todos.roc:todos examples/widgets_l3/blitz.roc:widgets tests/blitz/a11y/titles.roc:titles tests/blitz/a11y/files.roc:files tests/blitz/a11y/keys.roc:keys tests/blitz/a11y/dialog.roc:dialog examples/blitz/windows_l3/windows.roc:windows; do
 		rm -f "$dir/${a#*:}"
 		"$ROC" build $ROC_LOWER --output="$dir/${a#*:}" "${a%:*}" > "$OUT/a11y-build-${a#*:}.log" 2>&1 || { cat "$OUT/a11y-build-${a#*:}.log"; echo "blitz: FAIL a11y: ${a%:*} did not build"; return 1; }
 	done
@@ -1818,7 +1818,7 @@ a11y() {
 # Frames the host may ask for in the idle 3 s (Q16: it asks for none).
 IDLE_HOST=0
 window_check() {
-	local src=${1:-examples/blitz/todos.roc} exe log=$OUT/window.log code=0
+	local src=${1:-examples/blitz/todos_l3/todos.roc} exe log=$OUT/window.log code=0
 	exe=$(build_app "$src") || return 1
 	mkdir -p "$ROOT/.tmp/screens/blitz-m2"
 	timeout 60 "$exe" --boink-check --boink-exit-after 3000 --boink-screenshot "$ROOT/.tmp/screens/blitz-m2/$(basename "$src" .roc)-window.png" > "$log" 2>&1 || code=$?
@@ -1923,7 +1923,7 @@ guard_window_check() {
 # an action over AT-SPI and closes; with the compositor's socket gone the counter opens nothing.
 wayland_check() {
 	local counter todomvc code=0
-	counter=$(build_app examples/blitz/counter.roc) || return 1
+	counter=$(build_app examples/blitz/counter_l3/counter.roc) || return 1
 	todomvc=$(build_app examples/blitz/todomvc/app.roc) || return 1
 	sh tests/blitz/wayland/run.sh "$counter" "$todomvc" || code=$?
 	[ $code -ne 77 ] || echo "blitz: wayland skipped"
@@ -1957,13 +1957,13 @@ windowed() { # COMMAND...: COMMAND, then the tally of its windows
 
 # Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a
 # private D-Bus session (tests/blitz/theme/run.sh): the todos window is dark, light or
-# follows a change as the portal says; Q6b M2: examples/blitz/scheme.roc, the values Roc
+# follows a change as the portal says; Q6b M2: examples/blitz/scheme_l3/scheme.roc, the values Roc
 # gets from Html.on_scheme and Html.on_reduced_motion. A skip (77: no AT-SPI launcher for the private
 # session, no python3-gi) is reported, not failed.
 theme_check() {
 	local exe scheme code=0
-	exe=$(build_app examples/blitz/todos.roc) || return 1
-	scheme=$(build_app examples/blitz/scheme.roc) || return 1
+	exe=$(build_app examples/blitz/todos_l3/todos.roc) || return 1
+	scheme=$(build_app examples/blitz/scheme_l3/scheme.roc) || return 1
 	sh tests/blitz/theme/run.sh "$exe" "$scheme" || code=$?
 	case $code in
 	0) echo "blitz: theme ok (the portal's color-scheme: dark, light, no preference, version 1, SettingChanged, no portal; reduced-motion: 4 cases; Roc's media subscriptions: 3 cases)" ;;

@@ -5,7 +5,7 @@
 ; the current one (the keys go there).
 (test "Blitz m6/windows"
   (setup
-    (app "examples/blitz/windows.roc")
+    (app "examples/blitz/windows_l3/windows.roc")
     (hosts blitz))
   (steps
     (only blitz (host expect windows 1))

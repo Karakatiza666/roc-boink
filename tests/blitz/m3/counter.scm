@@ -1,10 +1,10 @@
 ; Converted from tests/blitz/m3/counter.txt by scripts/spec-from-txt.py blitz
 ; (docs/BOINK_SPECS.md 6.9, SP4c). Milestone M3: the DVUI window counter intents
-; (tests/dvui/window/counter.txt) on a real Blitz document (examples/blitz/counter.roc):
+; (tests/dvui/window/counter.txt) on a real Blitz document (examples/blitz/counter_l3/counter.roc):
 ; clicks, the count, the law; a rect and a pixel golden.
 (test "Blitz m3/counter"
   (setup
-    (app "examples/blitz/counter.roc")
+    (app "examples/blitz/counter_l3/counter.roc")
     (hosts blitz))
   (steps
     (size 240 120)

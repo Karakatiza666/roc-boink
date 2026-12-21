@@ -852,7 +852,7 @@ T2 against T6 (`tests/boink/target_dvui/Form.roc` against `experiments/boink-tar
 | DVUI counter probe (`experiments/boink-targets/dvui-counter/RESULTS.md` 6): `boink build`, `boink gen`, `zig build dvui-test` with `counter.txt` | `PASS`, 7 events, the same dumps as before |
 | HTML output: emit, explain, explain `--json`, gen (`.roc`, `.roc.map`) of every `.boink` in `tests/` and `examples/`, boink of `5993961` against T6 (`.tmp/t6/snap.sh`) | byte-identical, except the two new DVUI cases. So the release wasm of the HTML apps does not change. No HTML golden changes |
 | Unit tests | new: parse "tag names: `_` in a tag"; schema "target selection from the platform line (D6)", "dvui is closed; ..."; gen "targets (T6): ..." (2); lsp context with `_` tags |
-| Suites (each in a 16 GB, 600 s scope) | `zig build test`, `boink-test`, `boink-lsp-test` (`tests/lsp/client.py`: no list changes), `e2e-templates` (19 passed), `e2e-web-1` (26 passed), `e2e-web-2`, `l3-sets` (21 passed), `dvui-check`, `dvui-test` (`examples/dvui/search.roc`): pass |
+| Suites (each in a 16 GB, 600 s scope) | `zig build test`, `boink-test`, `boink-lsp-test` (`tests/lsp/client.py`: no list changes), `e2e-templates` (19 passed), `e2e-web-1` (26 passed), `e2e-web-2`, `l3-sets` (21 passed), `dvui-check`, `dvui-test` (`examples/dvui/search_l3/search.roc`): pass |
 
 ### 17.6 Mutants
 
@@ -953,7 +953,7 @@ HTML has no `typed` entry: its output does not change.
 | `tests/boink/target_dvui` (golden and `form.txt` run) | pass, no golden change (`pad="16" gap="8"` are static values) |
 | DVUI counter probe: `boink gen`, `zig build dvui-test` with `counter.txt` | `PASS`, 7 events; `Counter.roc` does not change (static values only) |
 | HTML | no `typed` entry; no HTML golden changed; `tests/lsp/client.py` lists unchanged |
-| Suites (each in a 16 GB, 600 s scope, worktree at `72bd06c`) | `zig build boink-test`, `boink-lsp-test`, `test`, `e2e-templates` (19 passed), `e2e-web-1` (26 passed), `e2e-web-2` (26 passed), `dvui-check`, `dvui-test` (`examples/dvui/search.roc`): pass |
+| Suites (each in a 16 GB, 600 s scope, worktree at `72bd06c`) | `zig build boink-test`, `boink-lsp-test`, `test`, `e2e-templates` (19 passed), `e2e-web-1` (26 passed), `e2e-web-2` (26 passed), `dvui-check`, `dvui-test` (`examples/dvui/search_l3/search.roc`): pass |
 
 ### 18.6 Mutants
 
@@ -1140,13 +1140,13 @@ A hole of the view has no set of its own: it reads the set of its scope. So the 
 | `zig/boink/src/schema.zig` | `Lowering`, the field `lowering`, the include check, a test |
 | `zig/boink/src/gen.zig` | `viewScope` (the labels of a node), `scopeFor` (only where they differ), `emitTree` and `flat` wrap a node in `boink_scope`, `emitBranch` (a branch starts at the root), `viewEvent` (the handler labels), `subText` (a keyed task), `emit` (the helper; no op list, no `ops`, no `Template` import for `.view`), `explainReport` (the `note` of a row). `VNode.el` has its position. HTML output is the same byte for byte |
 | `packages/dvui/boink.zon` | `.lowering = .view` |
-| `examples/dvui_tpl/todos` | R1: `left : List(Todo) -> U64` and `{left(todos)}`; `expect calls` after each of the 19 events |
+| `examples/dvui/todos` | R1: `left : List(Todo) -> U64` and `{left(todos)}`; `expect calls` after each of the 19 events |
 
 ### 20.4 Gates and results
 
 | Gate | Result |
 |---|---|
-| todos hole calls, 19 events (`examples/dvui_tpl/todos/todos.txt`) | 73 [measured], against 131 before DL and 76 for `Dvui.roc`. Per event: typing 1, add 7, empty add 5, toggle 5, remove 4, theme 2. The keys hole does not run on a toggle (the item label `todos[].done`), as the design inferred |
+| todos hole calls, 19 events (`examples/dvui/todos/todos.txt`) | 73 [measured], against 131 before DL and 76 for `Dvui.roc`. Per event: typing 1, add 7, empty add 5, toggle 5, remove 4, theme 2. The keys hole does not run on a toggle (the item label `todos[].done`), as the design inferred |
 | counter (`counter.txt`) | 6, not changed |
 | `tests/boink/target_dvui_labels` | golden, explain golden, `roc check`; `labels.txt` (headless): 10 events, law after each, the hole calls of each part (element with 2 holes 2, show 3, `{#key}` 2, item write 2, drop self 1, select under the pair scope 2) |
 | goldens | `target_dvui` and `target_dvui_typed` change (scopes, labels, no op list); every HTML golden is byte-identical |

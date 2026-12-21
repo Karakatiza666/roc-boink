@@ -1,4 +1,4 @@
-# Milestone M2: examples/blitz/todos.roc (Tailwind v4 output in a <style> element) on a
+# Milestone M2: examples/blitz/todos_l3/todos.roc (Tailwind v4 output in a <style> element) on a
 # real Blitz document, no window, at the window size its boink-window asks for. Enter in the
 # field submits the form (synthesised by the router), the checkboxes are clicked, the theme
 # switches the `dark` variant, the window title follows the model (boink-window `title`).

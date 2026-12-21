@@ -10,7 +10,7 @@
 # | 2    | examples/jsbench_l3/app.roc             | no `keep`; one line names `Random.Seed`, and    |
 # |      |                                      | a second run says nothing (the same types)      |
 # | 3    | examples/todomvc_l3 with its own `keep` | the copy is the app; its `keep` saves           |
-# | 4    | examples/blitz/todos.roc (`keep`)  | `on main`; `dev: {}` in the copy's `App.{ ... }`  |
+# | 4    | examples/blitz/todos_l3/todos.roc (`keep`)  | `on main`; `dev: {}` in the copy's `App.{ ... }`  |
 # | 5    | examples/blitz/todomvc (`ops`) | `on main`; `dev: {}, keep` in the copy's        |
 # |      |                                      | `App.{ ... }` and the generated `keep`          |
 # | 6    | a Blitz app whose `main` is no       | `off`, the reason; the copy is the app          |
@@ -87,8 +87,8 @@ check() { # app.roc log [roc options]: boink check --dev-keep, with a time limit
 	timeout 300 "$boink" check --roc="$roc" --dev-keep "$@" "$app" >"$log" 2>&1
 }
 mkdir -p "$work/blitz" "$work/blitz_tpl" "$work/blitz_nolit"
-sed 's#"\.\./\.\./#"../../../../#g' examples/blitz/todos.roc >"$work/blitz/todos.roc"
-cp examples/blitz/tw.css "$work/blitz/"
+sed 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todos_l3/todos.roc >"$work/blitz/todos.roc"
+cp examples/blitz/todos_l3/tw.css "$work/blitz/"
 sed 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc/app.roc >"$work/blitz_tpl/app.roc"
 cp examples/blitz/todomvc/TodoMvc.boink "$work/blitz_tpl/"
 check "$work/blitz/todos.roc" "$work/blitz.log"
@@ -100,8 +100,8 @@ grep -qx "on main" "$work/blitz_tpl/.boink/app.keep" && ok "5 blitz todomvc: kee
 grep -qx 'main = App.{ init!, view, ops, dev: {}, keep }' "$work/blitz_tpl/.boink/app/app.roc" && grep -q '^keep = { save: |m| Json.to_str_try(m)' "$work/blitz_tpl/.boink/app/app.roc" && grep -q '^No errors found' "$work/blitz_tpl.log" \
 	&& ok "5 blitz todomvc: the copy gets dev and keep and checks" || { bad "5 blitz todomvc: no dev or keep in the copy, or roc check"; tail -20 "$work/blitz_tpl.log"; }
 # 6. `main` is not an `App.{ ... }` literal: no dev build, with the reason.
-sed -e 's#"\.\./\.\./#"../../../../#g' -e 's/^main = App\.{ init!, view, keep }$/main = the_app\n\nthe_app = App.{ init!, view, keep }/' examples/blitz/todos.roc >"$work/blitz_nolit/todos.roc"
-cp examples/blitz/tw.css "$work/blitz_nolit/"
+sed -e 's#"\.\./\.\./\.\./#"../../../../#g' -e 's/^main = App\.{ init!, view, keep }$/main = the_app\n\nthe_app = App.{ init!, view, keep }/' examples/blitz/todos_l3/todos.roc >"$work/blitz_nolit/todos.roc"
+cp examples/blitz/todos_l3/tw.css "$work/blitz_nolit/"
 check "$work/blitz_nolit/todos.roc" "$work/blitz_nolit.log"
 grep -q '^off 0 `main` is not an `App.{ ... }` literal$' "$work/blitz_nolit/.boink/todos.keep" && grep -q 'is not an `App.{ ... }` literal: the build has no dev mode' "$work/blitz_nolit.log" \
 	&& ok "6 Blitz main not a literal: off, said" || { bad "6 Blitz main not a literal: $(cat "$work/blitz_nolit/.boink/todos.keep" 2>&1)"; tail -20 "$work/blitz_nolit.log"; }

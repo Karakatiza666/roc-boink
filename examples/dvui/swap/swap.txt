@@ -1,0 +1,94 @@
+# SW1: edit statements on DVUI (examples/dvui/swap/Swap.boink). A handler that changes a
+# list only by edit statements reports each edit (`Ctx.edit!`); the engine applies the
+# reports to the each with no keys call. Before SW1 the DVUI platform dropped the reports,
+# so the engine applied none and kept the old order: the check reported "a key of an each
+# changed from 1 to 2". The law and the check run after every step. Hole calls: a swap or
+# a remove calls none (no keys call: the reports move or free the blocks); an append or a
+# prepend calls 2 (the keys of the new range and the new label).
+route GET http://swap.test/q/a 200 "A" 100
+route GET http://swap.test/q/b 200 "B" 2000
+route GET http://swap.test/q/c 200 "C" 100
+sim
+expect texts label.row "r1" "r2" "r3"
+expect counters started=3 running=3
+expect law
+click #swap
+expect calls 0
+expect texts label.row "r2" "r1" "r3"
+expect law
+click #swap-far
+expect calls 0
+expect texts label.row "r3" "r1" "r2"
+expect law
+# Out of range: no report, no write; the list stays.
+click #swap-out
+expect calls 0
+expect texts label.row "r3" "r1" "r2"
+expect law
+click #append
+expect calls 2
+expect texts label.row "r3" "r1" "r2" "r4"
+expect law
+click #prepend
+expect calls 2
+expect texts label.row "r5" "r3" "r1" "r2" "r4"
+expect law
+click #drop-at
+expect calls 0
+expect texts label.row "r5" "r1" "r2" "r4"
+expect law
+# Item awaits: a and c settle; b's task still runs. The swap moves the items with their
+# blocks, so no task starts and none is canceled.
+advance 100
+expect texts label.got "A" "C"
+expect texts label.wait "wait b"
+click #swap-items
+expect calls 0
+expect texts label.got "C" "A"
+expect counters started=3 canceled=2 running=1
+expect law
+advance 2000
+expect texts label.got "C" "B" "A"
+expect counters started=3 running=0
+expect law
+# ED1: two edit reports in one handler. An append then a prepend: the prepend shifts the
+# appended row, so the list reconciles in full: the keys hole, the 2 new labels and the 4
+# kept labels, which a write of `rows` reaches (before ED1 the appended row mounted with
+# the key and name of the final list at 4, "r4" again: the check reported "a key of an
+# each changed").
+click #twice
+expect calls 7
+expect texts label.row "r7" "r5" "r1" "r2" "r4" "r6"
+expect law
+# A remove, then an insert: the mount is the last report, so both apply (the keys of the
+# new range and the new label).
+click #drop-insert
+expect calls 2
+expect texts label.row "r5" "r8" "r1" "r2" "r4" "r6"
+expect law
+# A swap, then an append: both apply.
+click #swap-append
+expect calls 2
+expect texts label.row "r8" "r5" "r1" "r2" "r4" "r6" "r9"
+expect law
+# Two lists in one handler (a swap of `items`, then an append to `rows`): a report does
+# not name its list, so boink reports the edits of the first list only (ED1b). `items`
+# applies its swap with no keys call; `rows` reconciles in full: the keys hole, the new
+# label and the 7 kept labels, which a write of `rows` reaches (13 calls before ED1b, when
+# both lists reconciled in full; before ED1 each applied the reports of both).
+click #both
+expect calls 9
+expect texts label.row "r8" "r5" "r1" "r2" "r4" "r6" "r9" "r10"
+expect texts label.got "A" "B" "C"
+expect law
+# PF4: a map and a filter (docs/TEMPLATES_DESIGN.md 4.5). The report is `patch` (row 2 changed):
+# the DVUI engine has no field table, so it reconciles the list in full (the keys hole and the
+# 8 labels: 9 calls). A keep_if reports `remove` and frees the blocks with no keys call.
+click #relabel
+expect calls 9
+expect texts label.row "r8" "r5" "r1" "r2!" "r4" "r6" "r9" "r10"
+expect law
+click #keep-odd
+expect calls 0
+expect texts label.row "r5" "r1" "r9"
+expect law

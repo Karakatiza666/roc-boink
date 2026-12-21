@@ -7,7 +7,7 @@
 #      `(<script>)`), and it is the scope check;
 #   3. `roc check` of app.roc against the DVUI platform: a wrong `call`, `arg` or engine
 #      name in the schema fails here.
-# No scripted run yet: the DVUI host plays the specs from E8c (examples/dvui_tpl/fade).
+# No scripted run yet: the DVUI host plays the specs from E8c (examples/dvui/fade).
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3

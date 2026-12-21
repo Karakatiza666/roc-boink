@@ -1,5 +1,5 @@
 # The one Blitz URL bundle, roc-boink-blitz, on the targets it ships besides x64glibc (FL1b R1,
-# .tmp/design/fl1b-tree-shaking.md 5 and 8): it is fetched as a platform, examples/blitz/counter.roc
+# .tmp/design/fl1b-tree-shaking.md 5 and 8): it is fetched as a platform, examples/blitz/counter_l3/counter.roc
 # and examples/blitz/todomvc are built against its URL and run headless, and each executable
 # gets the dev-free test of F3. Runs only by hand (workflow_dispatch), on free runners only:
 #   arm64glibc  ubuntu-24.04-arm

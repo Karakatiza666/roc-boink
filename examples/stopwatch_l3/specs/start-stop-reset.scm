@@ -1,5 +1,5 @@
 ; examples/macos/stopwatch/specs/start-stop-reset.scm on the web app (examples/stopwatch_l3/app.roc)
-; and its DVUI twin (examples/dvui/stopwatch.roc), with `#clock` for the time (and
+; and its DVUI twin (examples/dvui/stopwatch_l3/stopwatch.roc), with `#clock` for the time (and
 ; `expect-count ... 1` for `expect-visible`, as initial.scm). While the watch runs, `every`
 ; ticks each hundredth on the test clock, so each tick adds exactly the time the spec moves
 ; it on. A lap goes to the store; Stop keeps the time; Reset clears the time, the laps and
@@ -7,7 +7,7 @@
 (test "Stopwatch: start, lap, stop, reset"
   (setup
     (app "examples/stopwatch_l3/app.roc")
-    (app "examples/dvui/stopwatch.roc" dvui)
+    (app "examples/dvui/stopwatch_l3/stopwatch.roc" dvui)
     (hosts native web blitz dvui dvui-walk)
     (seed 1))
   (steps

@@ -1,5 +1,5 @@
 // The element depth cap of 512 on the web (FX3): a view built from data `n` elements deep
-// (examples/hydrate_deep_l3, flags = n) in the check wasm (start and the page render) and in the
+// (examples/hydrate_deep, flags = n) in the check wasm (start and the page render) and in the
 // release wasm (start), in node with no DOM. Each case has a time limit; it is not a stress test.
 //
 // | n    | check: the page render                                  | release: start            |

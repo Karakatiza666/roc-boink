@@ -52,7 +52,7 @@ The node checks `max_age_ms` only at a mount, a key change and a trigger. With `
 | D4 | Cancel a query with `ctx.root().cancel!("query:<key>")`; no new name |
 | D5 | No GC by time; `Query.empty(keep)` caps the count (least recently loaded go first); `remove` |
 | D6 | Triggers: superseded by the user's choice (status line). `every` works on every host; `on_window("focus")` and `"online"` on the web; `Dvui.on_window_focus` on DVUI. No host work in this row |
-| D7 | `View.load` removed; `examples/dvui/search.roc`, `examples/dvui/lookup.roc` and `tests/blitz/sched/apps/search.roc` move to `View.query`; current docs move to `View.query`, historical design docs stay |
+| D7 | `View.load` removed; `examples/dvui/search_l3/search.roc`, `examples/dvui/lookup_l3/lookup.roc` and `tests/blitz/sched/apps/search.roc` move to `View.query`; current docs move to `View.query`, historical design docs stay |
 
 ## 4. Tasks, `Remote`, SSR
 

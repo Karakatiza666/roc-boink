@@ -235,7 +235,7 @@ A page that gives no add-on that the app needs gets the error `boink: the page g
 
 ## 2. SPA served by basic-webserver
 
-Example: `examples/spa_l3`. A routed web client (a counter that shows the path it was opened at) built by `boink build` into a site, and a [basic-webserver](https://github.com/roc-lang/basic-webserver) app that serves the site. No server render. The client has `routes/`, so its shell names `_boink/` by absolute URLs and a deep link such as `/a/b` loads.
+Example: `examples/spa`. A routed web client (a counter that shows the path it was opened at) built by `boink build` into a site, and a [basic-webserver](https://github.com/roc-lang/basic-webserver) app that serves the site. No server render. The client has `routes/`, so its shell names `_boink/` by absolute URLs and a deep link such as `/a/b` loads.
 
 ```sh
 scripts/spa.sh check                               # boink check and boink test of the client, roc check and roc test of the server
@@ -244,7 +244,7 @@ scripts/spa.sh serve release 8080                  # http://127.0.0.1:8080/ and 
 ```
 
 ```
-examples/spa_l3/
+examples/spa/
   app.roc              the web app (Model, main = App.{ init!, view, ops })
   routes/              Layout.boink, Page.boink and the not-found page [...path]/Page.boink
   www/index.html       the shell: an empty #app (boink adds its tags and the boot)
@@ -266,10 +266,10 @@ The rule's limit: a deep link whose last segment has a dot (`/users/a.b`) is a 4
 
 ## 3. SSR with hydration
 
-Example: `examples/ssr_l3`. The server renders each page from the request, and the browser adopts the server's nodes instead of making new ones (hydration). The app is a routed app (`routes/`): the same generated `Route` and `Routes` modules run in the web client and in the basic-webserver server. `boink build` of the client writes the site ([Release build](#release-build-any-static-host)); the server splices each render into the site's `index.html`.
+Example: `examples/ssr`. The server renders each page from the request, and the browser adopts the server's nodes instead of making new ones (hydration). The app is a routed app (`routes/`): the same generated `Route` and `Routes` modules run in the web client and in the basic-webserver server. `boink build` of the client writes the site ([Release build](#release-build-any-static-host)); the server splices each render into the site's `index.html`.
 
 ```
-examples/ssr_l3/
+examples/ssr/
   app.roc            web client: init! = |flags, ctx| Routes.init!(flags, ctx); view, ops
   server.roc         basic-webserver app: request -> status -> flags -> model -> Html.render -> page
   Shell.roc          the page around the render: the title, the flags element, the CSP
@@ -294,9 +294,9 @@ curl -s 'http://127.0.0.1:8080/items/3?name=Ada'   # the server's page, as the b
 
 ```sh
 tools/zig/zig build host boink
-boink build --opt=size --no-cache examples/ssr_l3/app.roc --replace-dep ./platforms/web/main.roc ./platforms/web/<release file>   # examples/ssr_l3/dist/
-cp -r examples/ssr_l3/dist build/ssr/release/dist
-boink build --opt=speed --output=build/ssr/server examples/ssr_l3/server.roc
+boink build --opt=size --no-cache examples/ssr/app.roc --replace-dep ./platforms/web/main.roc ./platforms/web/<release file>   # examples/ssr/dist/
+cp -r examples/ssr/dist build/ssr/release/dist
+boink build --opt=speed --output=build/ssr/server examples/ssr/server.roc
 BOINK_WWW=build/ssr/release/dist PORT=8080 build/ssr/server
 ```
 
@@ -367,7 +367,7 @@ The title is the page's: a page with `<boink:title>Items {n}</boink:title>` give
 | Cap the encoded flags. The example: 64 KiB, over it 500 and a log line. The host caps the request head at 32 KiB, so only data the server adds can pass the cap: bound that data | The data is sent twice, in the flags and in the HTML |
 | The same `core` path or URL in the app and the server | One nominal `View` type |
 
-The escape, from `examples/ssr_l3/Shell.roc`:
+The escape, from `examples/ssr/Shell.roc`:
 
 ```roc
 script_json : Str -> Str
@@ -406,7 +406,7 @@ script_json = |s| Encoding.Json.to_str(s).replace_each("<", "\\u003c")
 
 A `<template>`'s content (where the HTML parser puts its children) hydrates as any element's children: it is matched and repaired by the same rules. It has no holes (HE1), so it hydrates as static nodes.
 
-Lists have no identity in HTML: a row the view does not have at the front of a list makes each row after it be repaired one place on (its text set to the view's), and the last server row is removed. The page always ends as the view gives it. A check page (`check: true`) that loads `check-repairs.js` from the web platform's `www/` (serve.mjs puts it in every page; `examples/ssr_l3`'s `boot-check.js` imports it) tells each repair in the console, `boink: hydration repaired removed|rebuilt|created TAG at #app>1>0>2` (the child indices from `#app` at the time of the repair, comments and texts counted), at most 20 lines, then `boink: hydration repaired …and N more`; a rebuilt `#app` is one line. A release page prints nothing, and its runtime.js has only the call of the hook (`boinkRepair`), which it makes in check mode only.
+Lists have no identity in HTML: a row the view does not have at the front of a list makes each row after it be repaired one place on (its text set to the view's), and the last server row is removed. The page always ends as the view gives it. A check page (`check: true`) that loads `check-repairs.js` from the web platform's `www/` (serve.mjs puts it in every page; `examples/ssr`'s `boot-check.js` imports it) tells each repair in the console, `boink: hydration repaired removed|rebuilt|created TAG at #app>1>0>2` (the child indices from `#app` at the time of the repair, comments and texts counted), at most 20 lines, then `boink: hydration repaired …and N more`; a rebuilt `#app` is one line. A release page prints nothing, and its runtime.js has only the call of the hook (`boinkRepair`), which it makes in check mode only.
 
 **Attributes of an adopted element.** An attribute the view gives (static, or a hole) has the view's value. An attribute the view does not give is removed when it runs script, loads, or changes behavior, validation or identity: every `on*`, every URL attribute of the runtime's list for `javascript:` URLs (`href`, `src`, `action`, `formaction`, `data`, `xlink:href`; `to`, `from`, `by`, `values` of an SVG animation), `disabled`, `readonly`, `checked`, `selected`, `value`, `hidden`, `inert`, `open`, `id`, `name`, `for`, `form`, `tabindex`, `autofocus`, `contenteditable`, `role`, `target`, `required`, `pattern`, `min`, `max`, `step`, `maxlength`, `multiple`, `accept` and every `aria-*` (one table, `SWEPT` in `platforms/web/www/runtime.js`). Any other (`class`, `style`, `data-*` an extension adds) stays. A rebuilt element has the view's attributes. Removing `value`, `checked` or `selected` changes a control's default only, never its current state.
 
@@ -461,7 +461,7 @@ The hash is the SHA-256 of the text `display: contents` (the value of the attrib
 
 ### `{#await}` in a hydrated page
 
-`examples/ssr_l3/routes/Layout.boink` has an `{#await}` on `/greet` whose task GETs `/api/greet` on the same server.
+`examples/ssr/routes/Layout.boink` has an `{#await}` on `/greet` whose task GETs `/api/greet` on the same server.
 
 | What | How it works |
 |---|---|
@@ -497,8 +497,8 @@ This is what tests hydration in this repo (`examples/hydrate_l3/specs`, `example
 
 ```sh
 scripts/blitz.sh host                               # the host library (Rust and Zig) for this machine
-scripts/blitz.sh build examples/blitz/counter.roc   # build an app, print the binary's path
-scripts/blitz.sh run examples/blitz/todos.roc       # build an app and open it in a window
+scripts/blitz.sh build examples/blitz/counter_l3/counter.roc   # build an app, print the binary's path
+scripts/blitz.sh run examples/blitz/todos_l3/todos.roc       # build an app and open it in a window
 ```
 
 Blitz keeps the nesting the view writes, as the web host does: no HTML parser sits between a view and its DOM, so text or a `span` directly in a `table`, a `tr` or `td` outside a table, a `p` in a `p` or an `a` in an `a` mount as written, in plain Roc views and in templates alike. Text or an element that is not a table part directly in a `table`, `thead`, `tbody` or `tfoot` is shown in an anonymous row and cell of its own, and directly in a `tr` in an anonymous cell, as CSS says and as the web shows a table built by the DOM API. In a template, boink gives the warning TABLE CONTENT for it. On the web, the same nesting makes the browser's HTML parser move the content out of the table in a server-rendered page, so its hydration falls back to a full mount.
@@ -619,7 +619,7 @@ Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` ha
 `platforms/dvui` with `packages/dvui`: a GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3 on Linux, with tasks, HTTP(S), stdio and WebSockets. The platform gets bug fixes only; the Blitz platform (recipe 5) supersedes it. An app has the shape of every platform: `app [Model, main]` and `main = App.{ init!, view }` (`import core.App`); a template app's `view` is the module's (`view = Counter.view`), and the platform lowers it at run time.
 
 ```sh
-tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/todos.roc
+tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/todos_l3/todos.roc
 ```
 
 Guide: [docs/dvui/README.md](dvui/README.md) (setup, the window host, headless tool mode, tests, the SDK). Templates on DVUI: [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md).
@@ -659,7 +659,7 @@ expect {
 
 `fire_on` and `fire` run pure handlers only. A handler that takes a Ctx stops the test with "handler takes a Ctx: use fire_on_with!". A template handler with an edit statement on a list that an `{#each}` shows (for example `rows = rows.swap(0, 2)`) is such a handler: it reports its edit with `Ctx.edit!`. An `expect` cannot call `fire_on_with!`, because it is an effect. Run it in a program, as `tests/native/edit_writes.roc` does.
 
-A deploy spec checks the server's raw response and the hydrated page (shortened from `examples/ssr_l3/specs/ssr_items.scm`):
+A deploy spec checks the server's raw response and the hydrated page (shortened from `examples/ssr/specs/ssr_items.scm`):
 
 ```scheme
 (test "ssr: the request gives the model"
@@ -1320,7 +1320,7 @@ A project can use [roc-blueprint](https://github.com/lukewilliamboswell/roc-blue
 
 ## Markdown pages
 
-The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a component. The complete example is `examples/docs_md_l3`: three pages and a template that shows them. Rules: [GUIDE.md](GUIDE.md#the-markdown-plugin).
+The markdown plugin (`plugins/markdown`) makes each `.md` file of an app a component. The complete example is `examples/docs_md`: three pages and a template that shows them. Rules: [GUIDE.md](GUIDE.md#the-markdown-plugin).
 
 ### The plugin
 
@@ -1399,5 +1399,5 @@ The release bundles ([Release bundles](DEVELOPING.md#release-bundles-and-using-t
 |---|---|
 | A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as [DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them) shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release and, for the add-ons the app needs, `roc-boink-router.js`, `roc-boink-pointer.js` and `roc-boink-stream.js` (the `addons` option of `mount`, [recipe 1](#release-build-any-static-host)) |
 | A template app | The same header; `boink build app.roc` writes the site ([Deploy a site](#deploy-a-site)); `boink build --output=app.wasm app.roc` writes the wasm only. The app gives `ops` in `main = App.{ init!, view, ops }` ([DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them)); `.boink/` in `.gitignore` |
-| The server of recipe 2 | `examples/spa_l3/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
+| The server of recipe 2 | `examples/spa/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
 | SSR with hydration, recipe 3 | The client's platform is `roc-boink-web`, the server's is basic-webserver. Client and server name the same `roc-boink-core` and `roc-boink-html` URLs and import the same generated `Route` and `Routes`; `boink build` builds the client (the site) and the server |

@@ -1,7 +1,7 @@
 ; Every step and setup item of docs/BOINK_SPECS.md 3.1 and 3.2 (packages/spec tests).
 (test "every step: \"quoted\"\tand\\slash"
   (setup
-    (app "examples/dvui/counter.roc" dvui)
+    (app "examples/dvui/counter_l3/counter.roc" dvui)
     (args "--size 2")
     (seed 42)
     (initial-location "/start?q=1#h")

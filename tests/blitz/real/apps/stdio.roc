@@ -10,7 +10,7 @@ import core.Ctx
 import core.View
 import html.Html exposing [el, text_of]
 
-# examples/dvui/stdio.roc with an html view (tests/blitz/real,
+# examples/dvui/stdio_l3/stdio.roc with an html view (tests/blitz/real,
 # milestone M4); the task logic is the
 # DVUI app's, unchanged.
 

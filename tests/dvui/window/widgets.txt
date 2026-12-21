@@ -1,4 +1,4 @@
-# The widgets example in a real window (batch 3B; examples/dvui/widgets.roc): the window
+# The widgets example in a real window (batch 3B; examples/dvui/widgets_l3/widgets.roc): the window
 # driver's pick (radio, tabs), slide, drag (split, canvas, reorder), hover and SDL file
 # drops; screenshots of the Panes and Data tabs; idle CPU with every widget shown.
 pick #color b

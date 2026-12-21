@@ -1,5 +1,5 @@
 ; Converted from tests/dvui/real/ticker.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/ticker.roc on the real host (phase 13)
+; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/ticker_l3/ticker.roc on the real host (phase 13)
 ; against servers.py's scripted peers (ws_routes.json), over ws:// and wss://: three sockets
 ; and their snapshots at once; coinbase is refused twice (backoff 0.5 s, 1 s); live updates
 ; win over the snapshot; add and remove a symbol (sub/unsub from `sync!`); kraken off closes
@@ -7,7 +7,7 @@
 ; "sub KICK" (once) and the feed reconnects after 0.5 s.
 (test "DVUI real/ticker"
   (setup
-    (app "examples/dvui/ticker.roc" dvui)
+    (app "examples/dvui/ticker_l3/ticker.roc" dvui)
     (args "@WSBASE@/t")
     (hosts dvui))
   (steps

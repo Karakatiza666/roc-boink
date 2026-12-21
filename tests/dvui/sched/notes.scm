@@ -1,13 +1,13 @@
 ; Converted from tests/blitz/sched/notes.txt (and its DVUI twin tests/dvui/sched/notes.txt)
 ; by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10, SP4e).
-; tests/blitz/sched/apps/notes.roc (from examples/dvui/notes.roc) in the simulation host
+; tests/blitz/sched/apps/notes.roc (from examples/dvui/notes_l3/notes.roc) in the simulation host
 ; (batch 3C): the virtual file system (`file`), a scripted chooser, a scripted child process,
 ; the clipboard, a watch woken by a file change, the autosave debounce and Timer.every! in
 ; virtual time.
 (test "Sched notes"
   (setup
     (app "tests/blitz/sched/apps/notes.roc")
-    (app "examples/dvui/notes.roc" dvui)
+    (app "examples/dvui/notes_l3/notes.roc" dvui)
     (args "/n/a.txt")
     (hosts blitz dvui))
   (steps

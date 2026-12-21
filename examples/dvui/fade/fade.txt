@@ -1,0 +1,28 @@
+# The fade template (examples/dvui/fade/Fade.boink): the E8 gate, a DVUI fade-in and a
+# leave at fixed times on the simulation clock. The same `expect tween` lines as the L3 twin
+# tests/dvui/scripts/tween.txt (E8c). `fade({ duration: 200 })` is linear: alpha 0.5 at 100 ms.
+# `zig build dvui-tpl` runs it on the headless host; `zig build dvui-test-walk -Ddvui` runs it
+# on DVUI's frames (`-Ddvui-only=tpl-fade` for this app only).
+# The law is checked after every event.
+sim
+expect count #box 0
+# Show: the intro plays from alpha 0.
+click #toggle
+expect count #box 1
+expect tween #box "alpha=0"
+advance 100
+expect tween #box "alpha=0.5"
+advance 100
+expect tween #box "alpha=1"
+expect transitions 0
+# Hide: the label stays while its outro plays, then the engine removes it.
+click #toggle
+expect count #box 1
+expect leaving 1
+advance 100
+expect tween #box "alpha=0.5"
+advance 100
+expect count #box 0
+expect leaving 0
+expect transitions 0
+expect law

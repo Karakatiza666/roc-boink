@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 import Page
 
-# The twin of examples/hydrate_value_l3 for the web and Blitz runners (RV5, H2, H6): views built from
+# The twin of examples/hydrate_value for the web and Blitz runners (RV5, H2, H6): views built from
 # data (`{@render e}`): a chain 32 levels deep, a list of 5,000 elements, a write of another field.
 Model : Page.Model
 

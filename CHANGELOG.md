@@ -3,7 +3,7 @@
 ### Changed
 
 - `boink new` writes `roc: "<Roc version>"` as the last entry of the header of `app.roc`, on every platform. The version is the one that the release was built with (`.roc-version`, put into boink at build time), so it also works with `--urls`. A `roc` of another version prints a `roc version mismatch` warning.
-- The examples have new names. An example written with `.boink` templates loses the suffix `_tpl` (`examples/todomvc_tpl` is now `examples/todomvc`, `examples/macos/counter_tpl` is now `examples/macos/counter`). An example whose view is written in Roc (layer 3) gets the suffix `_l3` (`examples/todomvc` is now `examples/todomvc_l3`). The web dev server serves each app under its new name, for example `/todomvc_l3/`.
+- The examples have new names. An example written with `.boink` templates loses the suffix `_tpl` (`examples/todomvc_tpl` is now `examples/todomvc`, `examples/macos/counter_tpl` is now `examples/macos/counter`). An example with no `.boink` file, whose view is written in Roc (layer 3), gets the suffix `_l3` (`examples/todomvc` is now `examples/todomvc_l3`); an example without the suffix that uses `.boink` files (`ssr`, `spa`, `docs_md`, `hydrate_deep`, `hydrate_place`, `hydrate_value`) keeps its name. Each single-file example of `examples/blitz` and `examples/dvui` has its own folder (`examples/dvui/todos.roc` is now `examples/dvui/todos_l3/todos.roc`), and the DVUI template examples of `examples/dvui_tpl` are now in `examples/dvui` (`examples/dvui_tpl/counter` is now `examples/dvui/counter`). The web dev server serves each app under its new name, for example `/todomvc_l3/`.
 
 ### Tests and tools
 

@@ -11,7 +11,7 @@ import core.Template
 import Fade
 
 # A fade-in and a fade-out as a .boink template on the macOS platform (the twin of
-# examples/dvui_tpl/fade). `boink build` compiles Fade.boink to Fade.roc in a staged copy
+# examples/dvui/fade). `boink build` compiles Fade.boink to Fade.roc in a staged copy
 # (.boink/), then builds the app. `in:` and `out:` lower to `macos.MacAnim` calls, static
 # attributes that the host plays.
 Model : Fade.Model

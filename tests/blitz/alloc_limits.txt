@@ -16,7 +16,7 @@
 # Recorded 2026-11-22, roc nightly 2026-11-15 (tools/roc/roc), the Blitz host's release
 # profile, from a tree with the boink session's uncommitted W1 edits to hostlib/engine.
 
-# examples/blitz/todos.roc (L3): the add of a third todo, a toggle, a remove.
+# examples/blitz/todos_l3/todos.roc (L3): the add of a third todo, a toggle, a remove.
 # The remove was 5 calls: W4a (079c8d8, drop self) asks the keys hole for one key at the
 # writer's index, and the range goes as two env entries, a new Roc list (`envArg` rebuilds
 # ENV_LIST): one more call on a short list, where the full keys list it saves is small.
@@ -39,7 +39,7 @@ m3/todos.remove 6 416
 m5/biglist.scroll 36 1475
 m5/biglist.scroll-row 36 1475
 
-# examples/blitz/switch_keys.roc: a new key after 3,300 (remount and switch), the mount
+# examples/blitz/switch_keys_l3/switch_keys.roc: a new key after 3,300 (remount and switch), the mount
 # of 2,000 rows each with a switch, the shift of their values.
 perf/keys.bump 8 1232
 perf/keys.rows 14003 1824072

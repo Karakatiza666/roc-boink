@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Roc side of the desktop platform (docs/gpu/DESIGN.md phase 4): `roc check` of
-# every examples/dvui/*.roc, */app.roc and tailwind/todos.roc (a warning fails it: roc exits 2), then `roc test` of
+# every examples/dvui/*_l3/*.roc, pages/app.roc and tailwind/todos.roc (a warning fails it: roc exits 2), then `roc test` of
 # packages/dvui, tests/unit/dvui, the platform, and every example with expects
 # (their `TestHost.tasks` expects), the typed-prop cases of tests/dvui/typing
 # (each bad_*.roc must fail with its expected message), then `roc build --target=x64glibc --opt=speed` of
@@ -24,17 +24,17 @@ run() {
   fail=1
   return 1
 }
-for src in examples/dvui/*.roc examples/dvui/*/app.roc examples/dvui/tailwind/todos.roc; do
+for src in examples/dvui/*_l3/*.roc examples/dvui/pages/app.roc examples/dvui/tailwind/todos.roc; do
   run "$roc" check $ROC_LOWER --no-cache "$src" && n=$((n + 1))
 done
 echo "dvui-check: $n examples check clean"
-for t in packages/dvui/main.roc tests/unit/dvui/main.roc platforms/dvui/main.roc $(grep -l '^expect' examples/dvui/*.roc examples/dvui/*/app.roc); do
+for t in packages/dvui/main.roc tests/unit/dvui/main.roc platforms/dvui/main.roc $(grep -l '^expect' examples/dvui/*_l3/*.roc examples/dvui/pages/app.roc); do
   run "$roc" test $ROC_LOWER "$t" && echo "dvui-check: $t: $LAST"
 done
 run bash tests/dvui/typing/check.sh "$roc" && echo "dvui-check: $LAST"
 mkdir -p build/dvui-check
 n=0
-for src in examples/dvui/*.roc examples/dvui/*/app.roc examples/dvui/tailwind/todos.roc; do
+for src in examples/dvui/*_l3/*.roc examples/dvui/pages/app.roc examples/dvui/tailwind/todos.roc; do
   case $src in */app.roc) stem=$(basename "$(dirname "$src")");; */tailwind/todos.roc) stem=todos-tw;; *) stem=$(basename "$src" .roc);; esac
   run "$roc" build $ROC_LOWER --no-cache -j1 --target=x64glibc --opt=speed "--output=build/dvui-check/$stem.a" "$src" && n=$((n + 1))
 done

@@ -1,7 +1,7 @@
 args "@WSBASE@/t"
 # Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/ticker.roc (the
-# html port of examples/dvui/ticker.roc), run by tests/blitz/real/run.sh. The DVUI note:
-# examples/dvui/ticker.roc on the real host (phase 13) against servers.py's scripted
+# html port of examples/dvui/ticker_l3/ticker.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# examples/dvui/ticker_l3/ticker.roc on the real host (phase 13) against servers.py's scripted
 # peers (ws_routes.json), over ws:// and wss://: three sockets and their snapshots at
 # once; coinbase is refused twice (backoff 0.5 s, 1 s); live updates win over the
 # snapshot; add and remove a symbol (sub/unsub from `sync!`); kraken off closes its

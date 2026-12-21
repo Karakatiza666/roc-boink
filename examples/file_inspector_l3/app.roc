@@ -11,7 +11,7 @@ import core.Lens
 import core.Ctx
 
 # The file inspector of examples/macos/file_inspector on the web, for the spec of
-# examples/file_inspector_l3/specs (with its DVUI twin, examples/dvui/file_inspector.roc; ST1b).
+# examples/file_inspector_l3/specs (with its DVUI twin, examples/dvui/file_inspector_l3/file_inspector.roc; ST1b).
 # A file input (or a file dropped on it) picks a file as a handle (`Ctx.FileInfo`): the app
 # never holds its bytes. Inspect shows a file's SHA-256 (`Ctx.digest_file!`), the first line
 # of its first 64 bytes (`Ctx.read_file_range!`) and its URL (`Ctx.file_url!`); Save Copy…

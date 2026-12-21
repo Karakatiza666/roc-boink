@@ -96,7 +96,7 @@ new_home() {
   rm -rf "$1"
   mkdir -p "$to"
   [ "${RELEASE_NO_SEED:-}" != 1 ] || return 0
-  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc examples/ssr_l3/server.roc); do
+  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc examples/ssr/server.roc); do
     hash=${url##*/}
     hash=${hash%.tar.zst}
     if [ -d "$from/$hash" ] && [ -f "$from/$hash.deps" ]; then

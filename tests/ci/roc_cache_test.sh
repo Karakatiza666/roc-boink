@@ -8,12 +8,12 @@
 set -u
 ROOT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
 W=$(cd "$(dirname "$0")/../.." && pwd)/.tmp/ci-roc-cache-test
-rm -rf "$W" && mkdir -p "$W/repo/scripts" "$W/repo/packages/core" "$W/repo/platforms/web" "$W/repo/examples/ssr_l3" || exit 2
+rm -rf "$W" && mkdir -p "$W/repo/scripts" "$W/repo/packages/core" "$W/repo/platforms/web" "$W/repo/examples/ssr" || exit 2
 fail=0
 check() { if eval "$2"; then echo "[roc-cache-test] ok: $1"; else echo "[roc-cache-test] FAIL: $1"; fail=1; fi; }
 cp "$ROOT/scripts/roc-env.sh" "$ROOT/scripts/release-lib.sh" "$W/repo/scripts/"
 echo core > "$W/repo/packages/core/Core.roc"
-echo 'ws: "https://example.com/r/HashA.tar.zst"' | tee "$W/repo/platforms/web/main.roc" > "$W/repo/examples/ssr_l3/server.roc"
+echo 'ws: "https://example.com/r/HashA.tar.zst"' | tee "$W/repo/platforms/web/main.roc" > "$W/repo/examples/ssr/server.roc"
 git init -q "$W/repo"
 export HOME=$W/home
 P=$HOME/.cache/roc/packages

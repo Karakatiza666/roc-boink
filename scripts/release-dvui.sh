@@ -29,7 +29,7 @@
 #       with `--replace-dep URL <cache>/<hash>/headless/main.roc` (counter --smoke, lines
 #       --boink-run; no SDL in them, a fourth of the window build at most), and with BOINK set,
 #       counter with `boink build --headless` (the same executable as the build by hand) and a
-#       .boink app (examples/dvui_tpl/counter) built with boink and run on its script. Prints
+#       .boink app (examples/dvui/counter) built with boink and run on its script. Prints
 #       the sizes (download, expanded, each executable).
 #
 # The checks of a stage before `roc bundle`: one core (no header of the bundles names a
@@ -276,11 +276,11 @@ dvui_check() {
 	# The apps under header-dvui.roc: their bodies after the header (the examples' imports of
 	# `dvui` and `core` stay as they are).
 	for app in counter stdio lines; do
-		{ cat "$rel/header-dvui.roc"; sed '1,/^}$/d' "examples/dvui/$app.roc"; } > "$w/app/$app.roc"
+		{ cat "$rel/header-dvui.roc"; sed '1,/^}$/d' "examples/dvui/${app}_l3/$app.roc"; } > "$w/app/$app.roc"
 	done
 	mkdir -p "$w/app/tpl"
-	cp examples/dvui_tpl/counter/Counter.boink examples/dvui_tpl/counter/counter.txt "$w/app/tpl/"
-	{ cat "$rel/header-dvui.roc"; sed '1,/^}$/d' examples/dvui_tpl/counter/app.roc; } > "$w/app/tpl/app.roc"
+	cp examples/dvui/counter/Counter.boink examples/dvui/counter/counter.txt "$w/app/tpl/"
+	{ cat "$rel/header-dvui.roc"; sed '1,/^}$/d' examples/dvui/counter/app.roc; } > "$w/app/tpl/app.roc"
 	# check_platform (release-lib.sh): a local server of the release, an empty home, every bundle
 	# fetched by its kind, then `roc build` of counter, which names the release URLs.
 	check_platform "$home" "$w/serve" "$rel" roc-boink-dvui-platform "$w/app/counter.roc" || die "check_platform of roc-boink-dvui-platform"
@@ -312,7 +312,7 @@ dvui_check() {
 		fi
 		# boink reads the DVUI target from the URL (stage.zig `urlPlatform`).
 		if (cd "$w/app/tpl" && "${renv[@]}" "$BOINK" build --roc=roc --opt=speed --output="$w/tpl-counter.window" app.roc > "$w/tpl-counter.window.log" 2>&1) && [ -x "$w/tpl-counter.window" ]; then :; else
-			bad "boink build of examples/dvui_tpl/counter (window)"
+			bad "boink build of examples/dvui/counter (window)"
 			tail -15 "$w/tpl-counter.window.log"
 		fi
 	else

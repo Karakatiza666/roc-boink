@@ -24,7 +24,7 @@
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc_l3,jsbench_l3,stress_l3,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md_l3}.wasm and
+# apps are built as build/boink-<opt>/{todomvc_l3,jsbench_l3,stress_l3,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md}.wasm and
 # served under /todomvc_l3/, ... (the TodoMVC, jsbench and stress templates under the names
 # of their L3 twins, so the L3 tests and specs run on them)
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
@@ -53,7 +53,7 @@ APPS="2 jsbench_l3 jsbench tests/e2e/jsbench_l3_test.roc
 3 search search tests/e2e/search_test.roc
 3 rows rows tests/e2e/rows_test.roc
 3 plain_await plain_await tests/e2e/plain_await_test.roc
-3 docs_md_l3 docs_md_l3 tests/e2e/docs_md_l3_test.roc
+3 docs_md docs_md tests/e2e/docs_md_test.roc
 4 comps comps tests/e2e/comps_test.roc
 4 index index tests/e2e/index_test.roc
 4 ce ce tests/e2e/ce_test.roc

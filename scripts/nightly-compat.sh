@@ -147,7 +147,7 @@ repro() {
 			printf 'error\tthe patch does not apply\n'
 			return
 		fi
-		cap 300 "$roc" build --no-cache -j1 --opt=speed --target=x64glibc --output="$out.a" "$RW/t5-$tag/examples/dvui/counter.roc" >> "$log" 2>&1 || code=$?
+		cap 300 "$roc" build --no-cache -j1 --opt=speed --target=x64glibc --output="$out.a" "$RW/t5-$tag/examples/dvui/counter_l3/counter.roc" >> "$log" 2>&1 || code=$?
 		;;
 	8) cap 300 "$roc" check --no-cache -j1 $R/8-check-alias-nominal-same-name/main.roc > "$log" 2>&1 || code=$? ;;
 	esac

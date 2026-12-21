@@ -1,4 +1,4 @@
-# Milestone M0 (docs/gpu/blitz-design.md 11): examples/blitz/counter.roc, headless.
+# Milestone M0 (docs/gpu/blitz-design.md 11): examples/blitz/counter_l3/counter.roc, headless.
 # Run by `scripts/blitz.sh test`; the output must equal counter.expected.
 expect text #count "0"
 expect model "{ count: 0 }"

@@ -40,14 +40,14 @@ devfree() {
 	local o=.tmp/mutant-apps b
 	rm -rf "$o"
 	mkdir -p "$o"
-	sed 's/^main = App\.{ init!, view, keep }$/main = App.{ init!, view }/' examples/blitz/todos.roc > examples/blitz/todos_nokeep.roc
+	sed 's/^main = App\.{ init!, view, keep }$/main = App.{ init!, view }/' examples/blitz/todos_l3/todos.roc > examples/blitz/todos_l3/todos_nokeep.roc
 	b=$(scripts/blitz.sh boink-bin)
-	tools/roc/roc build --specialize=yes --opt=speed --output="$o/counter" examples/blitz/counter.roc &&
-		tools/roc/roc build --specialize=yes --opt=speed --output="$o/todos" examples/blitz/todos.roc &&
-		tools/roc/roc build --specialize=yes --opt=speed --output="$o/todos_nokeep" examples/blitz/todos_nokeep.roc &&
+	tools/roc/roc build --specialize=yes --opt=speed --output="$o/counter" examples/blitz/counter_l3/counter.roc &&
+		tools/roc/roc build --specialize=yes --opt=speed --output="$o/todos" examples/blitz/todos_l3/todos.roc &&
+		tools/roc/roc build --specialize=yes --opt=speed --output="$o/todos_nokeep" examples/blitz/todos_l3/todos_nokeep.roc &&
 		"$b" build --roc=tools/roc/roc --output="$o/todomvc" examples/blitz/todomvc/app.roc
 	local rc=$?
-	rm -f examples/blitz/todos_nokeep.roc
+	rm -f examples/blitz/todos_l3/todos_nokeep.roc
 	cp .tmp/mutant-release-libhost.a "$T/libhost.a"
 	[ $rc -eq 0 ] || return 9
 	printf 'counter 999999999\ntodos 999999999\ntodomvc 999999999\n' > "$o/sizes"

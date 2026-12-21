@@ -740,7 +740,7 @@ Each ends with CI green (Linux first). Risky items first.
 What exists: `platforms/blitz/` (`main.roc` with the DVUI header and modules, `glue/` with
 `ZigGlue.roc` and `RustGlue.roc` copied verbatim from the Roc source at `f25da45`, `engine/` with
 the native adapter `engine.zig`, the op buffer `ops.zig` and the Zig glue, `host/` with the Rust
-crate), `examples/blitz/counter.roc`, `tests/blitz/m0/` (counter and lists scripts with expected
+crate), `examples/blitz/counter_l3/counter.roc`, `tests/blitz/m0/` (counter and lists scripts with expected
 output), `scripts/blitz.sh` (`glue [--check]`, `host`, `test`, `crt`, `bless`),
 `scripts/blitz-crt.py`, and the `blitz-test` step of `scripts/ci.sh`.
 
@@ -820,7 +820,7 @@ without `file-input`, `custom-widget`, ICU), `host/src/blitzview.rs` (the op app
 (the event router), `shell.rs` (`ShellProvider` and the embedded-asset `NetProvider`),
 `window.rs` (winit loop, Vello), `ui.rs` (what the window and the headless driver share:
 `deliver`, `run`, `every` timers, `vello_cpu` paint), `uiscript.rs` (`app --boink-ui FILE`, the
-headless Blitz driver); `examples/blitz/todos.roc` (+ `todos.css`, the generated `tw.css`);
+headless Blitz driver); `examples/blitz/todos_l3/todos.roc` (+ `todos.css`, the generated `tw.css`);
 `tests/blitz/m2/` (scripts and expected output for counter, lists, todos, ime, events, and
 `events.roc`), `tests/blitz/manual/ime.sh`; `scripts/blitz.sh ui|run|window`, the `ui`
 scripts in `test`, the CI step `blitz-window`.
@@ -864,7 +864,7 @@ scripts in `test`, the CI step `blitz-window`.
   attributes, and `<link rel=stylesheet href=NAME>` served from `Desktop.add_assets!` (base URL
   `asset:///`; `events.roc` checks it). Tailwind's `dark` variant on an element below `:root`
   needs the preset's `--color-*` declared again under `.dark` (a custom property's `var()` is
-  substituted where it is declared): `examples/blitz/todos.css` does it; the DVUI host avoided
+  substituted where it is declared): `examples/blitz/todos_l3/todos.css` does it; the DVUI host avoided
   it by writing the roles on each window root.
 - **`boink-window` (minimal).** The first top-level `boink-window` of a cloned block is the main
   window: its `title` (live), `width` and `height` (at creation) are used; `<title>` also sets
@@ -925,7 +925,7 @@ counter examples; 21 scripts with expected outputs; `goldens/`: 9 rect dumps, 10
   `text-*` next to `accent-*` is no longer needed.
 - **Tailwind's `dark` below `:root`:** not a Blitz bug (a custom property inherits its computed
   value in browsers too). Fixed by a preset: `packages/html/boink.css` with `@theme
-  inline`; `examples/blitz/todos.css` uses it and lost its repeated `--color-*` block.
+  inline`; `examples/blitz/todos_l3/todos.css` uses it and lost its repeated `--color-*` block.
 - **Deviations:** (1) DVUI's `tests/dvui/typing` is a compile-time suite of DVUI's typed props
   (`bad_*.roc` must fail `roc check`); it has no renderer-independent intent for `packages/html`,
   whose attributes are untyped. Its name's other meaning, keyboard typing, is what M3 ports
@@ -1106,7 +1106,7 @@ handle table; `window.rs`: one OS window, renderer and AccessKit adapter per doc
 events, subscriptions and focus per window, `close_request`), the `Window` module
 (`platforms/blitz/Window.roc`, exposed by `main.roc`), accessibility (`host/src/a11y.rs`,
 Blitz patches 0010 to 0014), the harness lines `close [SEL]`, `expect windows N`, `expect title
-SEL "t"`, `expect winsize SEL W H`, `examples/blitz/windows.roc` with
+SEL "t"`, `expect winsize SEL W H`, `examples/blitz/windows_l3/windows.roc` with
 `tests/blitz/m6/windows.scm`, `tests/blitz/a11y/` (`check.py`, `run.sh`), the release SDK
 `scripts/package-blitz.sh` (`sdk`, `smoke`, `sizes`), the `dist` profile, a hermetic C runtime
 (`scripts/blitz.sh crt_files`), `scripts/blitz.sh windows|a11y`, and the CI steps
@@ -1483,7 +1483,7 @@ much as the change, not the mounted document. D2: what is left for a large DOM t
   `exit-heap MAX` checks the engine's heap after deinit: 0 bytes in `perf/keys`. Apps with
   style holes keep 135–137 B: the shared engine's private `STYLE_BUF` (the joined `style`
   attribute) is never freed. (e) Test
-  `tests/blitz/perf/keys.scm` on `examples/blitz/switch_keys.roc` (a copy of
+  `tests/blitz/perf/keys.scm` on `examples/blitz/switch_keys_l3/switch_keys.roc` (a copy of
   `examples/keys_l3/app.roc`): after a warm-up of 300 keys, 3000 new keys leave the live templates at
   20, the live Roc allocations at 31 and the engine's heap at 14,631 B (+36 B); a shift of 2000
   rows each with a switch on its value compiles 1 branch and looks at 3,593 entries (1.8 per
@@ -1895,18 +1895,18 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q5 | Large documents after D1: a table cell change rebuilds the whole table (30 ms at 10k rows), the first mount costs about 190 ms at 10k rows, AccessKit rebuilds its whole tree each frame while a screen reader listens | What still grows with the document (8.1 D2) | Perf pass notes. Performance, not behaviour: patched only where the cost is a defect (work that grows with the document for a local change) **Done** (2026-11-24, measured; two defects fixed, one gated, the rest decided): Blitz 0040 (a list's markers were all shaped again after any change inside it: edits app at 10,000 rows, resolve 30–32 → 7–9 ms), 0041 plus the window's frame gate (the AccessKit tree only after a frame that may change it: no rebuild on colour-only hovers, idle and paint-only frames); 0039 counters; the incremental AccessKit tree is large (options in the notes); see "Q5: large documents" below |
 | Q6 | Wayland window creation 165 to 200 ms per window (sctk-adwaita runs `dbus-send` and `fc-match` for each window) | Multi-window startup; the rest of the first frame is now shared | M7 notes. Not Blitz: look for a fix in our host's winit setup first; patch sctk-adwaita only for a defect. **Measured, accepted** (2026-11-23, no change): launched normally, a Wayland window is created in 31–38 ms (median 32), about 25 ms of it sctk-adwaita's four subprocesses; the 165–200 ms (here 190–232) happen only when the app is started from a snap-confined process (VS Code's snap terminal), where xdg-desktop-portal needs 110–130 ms to answer, so both of sctk-adwaita's `dbus-send` queries hit their 100 ms timeout. Not a defect under the patch rule (the answers can change while an app runs; the timeout is sctk-adwaita's choice), and no winit option avoids them; see "Q4 and Q6" below (follow-up: the system colour scheme on Wayland) |
 | Q4a | A control keeps legible contrast with its accent (CSS UI 4: "The UA must maintain contrast for legibility of the control"): Blitz's tick stays white on a light accent | A missing feature against the spec | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0034 (the tick and the radio button's gap turn black when white's contrast with the accent is under 3 and black's is higher, Chromium's rule), rows `light` and `dark` of `tests/blitz/queue/accent.scm`; see "Q4a and Q6a" below |
-| Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: missing feature, Media Queries 5 `prefers-color-scheme`; no carried crate patched): `platforms/blitz/host/src/portal.rs` (zbus from accesskit_unix's tree), on Wayland and X11 (winit reports no theme on either); `tests/blitz/theme` (a fake portal in a private D-Bus session, 6 cases, in `blitz-window`), `tests/blitz/queue/scheme.scm`; `examples/blitz/todos.roc` follows the system scheme; see "Q4a and Q6a" below |
+| Q6a | `prefers-color-scheme` is always `light` on Wayland: winit-wayland reports no theme and sends no `ThemeChanged`. The host reads the portal's `color-scheme`, follows its `SettingChanged`, and gives each window the theme (which also saves sctk-adwaita's query per window) | A missing feature (Media Queries 5); dark mode follows the desktop | "Q4 and Q6" notes. **Done** (2026-11-23, patch rule: missing feature, Media Queries 5 `prefers-color-scheme`; no carried crate patched): `platforms/blitz/host/src/portal.rs` (zbus from accesskit_unix's tree), on Wayland and X11 (winit reports no theme on either); `tests/blitz/theme` (a fake portal in a private D-Bus session, 6 cases, in `blitz-window`), `tests/blitz/queue/scheme.scm`; `examples/blitz/todos_l3/todos.roc` follows the system scheme; see "Q4a and Q6a" below |
 | Q4b | A translucent `accent-color` must be pre-composed over the Canvas colour first (CSS UI 4 7.1); Blitz paints it as is | A bug against a "must" | "Q4a and Q6a" notes. **Done** (2026-11-23, patch rule: a bug against a "must", CSS UI 4 §7.1): Blitz patch 0038 (the accent composited over Stylo's Canvas for the used scheme; the tick chosen for the result), row `half` of `tests/blitz/queue/accent.scm`; see "Q8a, Q8b, Q8c and Q4b" below |
-| Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the boink session (core/html) | "Q4a and Q6a" notes. **Design done** (2026-11-24, accepted by the web/boink session): `docs/COLOR_SCHEME_DESIGN.md` (`Html.on_scheme`, `Html.on_reduced_motion`, subscription kind `"media"`, `<boink:media>`). M0 and M1 (web) done. M2 (desktop) done (2026-11-25, `docs/COLOR_SCHEME_DESIGN.md` 9.2): `media` subscriptions take the value from the window document's viewport (portal, `ThemeChanged`), mount values before the first frame; harness steps `scheme`, `motion` and `expect subs`; the shared `tests/parity/media` scripts pass on both hosts; 3 theme cases. M3 (templates, 33f8473) done. **Done** (2026-11-25, M4): `examples/blitz/todos.roc` shows the system scheme from `Html.on_scheme` in its Theme label ("Theme: system (light)", "Theme: system (dark)", "Theme: dark" when forced), checked after each `scheme` step of `tests/blitz/queue/scheme.scm`; `tests/lsp/client.py` completes `<boink:media>` through the server. Commits: M0 17357a2, M1 3964902, M2 39dfc80, M3 33f8473, M4 this one; results in `docs/COLOR_SCHEME_DESIGN.md` 9 |
+| Q6b | Roc apps cannot read the colour scheme (only CSS sees it): a platform effect or subscription for `prefers-color-scheme` on web and desktop | A missing app API; shared design with the boink session (core/html) | "Q4a and Q6a" notes. **Design done** (2026-11-24, accepted by the web/boink session): `docs/COLOR_SCHEME_DESIGN.md` (`Html.on_scheme`, `Html.on_reduced_motion`, subscription kind `"media"`, `<boink:media>`). M0 and M1 (web) done. M2 (desktop) done (2026-11-25, `docs/COLOR_SCHEME_DESIGN.md` 9.2): `media` subscriptions take the value from the window document's viewport (portal, `ThemeChanged`), mount values before the first frame; harness steps `scheme`, `motion` and `expect subs`; the shared `tests/parity/media` scripts pass on both hosts; 3 theme cases. M3 (templates, 33f8473) done. **Done** (2026-11-25, M4): `examples/blitz/todos_l3/todos.roc` shows the system scheme from `Html.on_scheme` in its Theme label ("Theme: system (light)", "Theme: system (dark)", "Theme: dark" when forced), checked after each `scheme` step of `tests/blitz/queue/scheme.scm`; `tests/lsp/client.py` completes `<boink:media>` through the server. Commits: M0 17357a2, M1 3964902, M2 39dfc80, M3 33f8473, M4 this one; results in `docs/COLOR_SCHEME_DESIGN.md` 9 |
 | Q9 | W5 desktop side, when W5 lands: `say!` kind 10 (`ctx.edit!(op, nums)`) calls a new hosted `Host.edit! : Str, Str => {}` in all four platform flavors, and the host passes it on to the engine's `addEdit` synchronously, during the act (never queued after actEnd). Desktop tests and code that match an each's view or ops follow the new stored mark (a KEYED "\\u(1)=" op before every L3 each). Gates: blitz-test and the allocation gate with reports (re-recorded with reasons), a list edit test that shows a report applied, and one that falls back | Shared step W5 (the boink session, 2026-11-23) | W5 commit. **Done** (2026-11-24): "Q9" notes; follow-ups Q9a, Q9b |
 | Q9a | **Done** (2faaf36; exit-heap 1024 removed with Q11). The engine never frees its edit report lists (`EDIT_OPS`, `EDIT_NUMS`, `EDIT_UPDATED` in hostlib/engine): an engine entry that frees them at deinit, or `freeAllTemplates` doing it. Until then `tests/blitz/sets/edits.txt` allows `exit-heap 1024` | Every script with a reported edit leaves ~400 bytes at exit; the harness checks 0 | "Q9" notes; an engine change (the boink session) |
-| Q9b | No desktop example uses `Html.on_edit` yet: TodoMVC's destroy and clear, and biglist (no list edits today), could report their edits | The saving shows only in the test app | "Q9" notes. **Done** (2026-11-24): `examples/blitz/todos.roc` reports its add (`Html.on_edit` `Append`, `=todos`) and has label scopes; destroy stays drop self, and the example has no clear-completed. m3/todos 367 -> 145 hole and keys calls (an add 17 to 23 -> 11, a blank add 23 -> 4), m3/todos-look 125 -> 63; `m3/todos.add` 6 / 456 -> 6 / 416; goldens unchanged; see "Q10, Q13, Q9b and Q8d" below |
+| Q9b | No desktop example uses `Html.on_edit` yet: TodoMVC's destroy and clear, and biglist (no list edits today), could report their edits | The saving shows only in the test app | "Q9" notes. **Done** (2026-11-24): `examples/blitz/todos_l3/todos.roc` reports its add (`Html.on_edit` `Append`, `=todos`) and has label scopes; destroy stays drop self, and the example has no clear-completed. m3/todos 367 -> 145 hole and keys calls (an add 17 to 23 -> 11, a blank add 23 -> 4), m3/todos-look 125 -> 63; `m3/todos.add` 6 / 456 -> 6 / 416; goldens unchanged; see "Q10, Q13, Q9b and Q8d" below |
 | Q8d | Stylo 0004's stale-value half covers elements only; pseudo-elements get only the reordering half | A bug against CSS Transitions 1 3, for pseudo-elements | "Q8a, Q8b, Q8c and Q4b" notes. **Done** (2026-11-24, patch rule: a bug, CSS Transitions 1 §3, the owning element a pseudo-element by CSS Transitions 2 §3): Stylo 0007 (the pseudo-element's after-change style with its animations, and 0004's stale-value half for pseudo-elements); `#m3::before` in `queue/anim_mix.txt`; see "Q10, Q13, Q9b and Q8d" below |
 | Q10 | `fsprobe` flake in blitz-test: "child alive" instead of "child gone", a child-process timing race in `--boink-run` (seen once, 2026-11-24) | A flaky test is a defect; find the race | "Q8a, Q8b, Q8c and Q4b" CI notes. **Done** (2026-11-24): a canceled `run` returned before its child was reaped (and a scope end before its spawned child was); now both wait, shielded from the cancel, for the reap (a scheduler shielded wait); fsprobe waits for the pids instead of fixed times. Real suite 30 of 30 beside a cargo build; see "Q10, Q13, Q9b and Q8d" below |
 | Q11 | W6 desktop measurement (asked by the boink session, 2026-11-24): `BOINK_ENGINE_GATES=0` in host/build.rs beside BOINK_ENGINE_SETS; text size of the engine object and of a linked app (counter, todos) both ways; with gates off, desktop test and its sets, scopes, allocs and edits steps pass (a gated form still works as a child); E3: copies of todos, switch_keys (perf/keys) and sets/edits with each -> each_eq (focus -> focus_eq), hole calls and allocs per step against the originals; ticker.roc:236 each_with wrapped in `Html.scope("exchanges|shared", ...)` so it stays labelled when W6 drops the fingerprint, with no more hole calls. The note at line ~1467 ("each_eq is the default of its lists") describes DVUI, not this host: correct it. Proposed rule: no saving with labels and reports, plus an allocation cost, means the desktop default stays `each` and gates become opt-in or compiled out by size | Shared step W6 | After Q9. **Done** (2026-11-24): gates off -4,963 bytes of engine text, about -5 KB per app (0.017 %); blitz-test passes with gates off; with labels and reports `each_eq` saves no hole call and costs allocations, so the default stays `each` and the gates stay compiled in, opt-in. The ticker wrap raised its hole calls 233 -> 310 and is not applied (W6 case 3 reaching task writes). A transparent gate loses the reports of its `each` (engine). See "Q11 and the Ui labels" |
 | Q12 | W6 landed 2026-11-24 (29f8322..788231a, boink 0.13.0); replacement list received: ticker `Html.scope("exchanges|shared", each_with(...))` with `Html.scope("@local", ...)` around row elements that write only their row (gate <= 233); engine.zig `hint_quiet` becomes "on_select"; comment and doc mentions of removed forms (labels.roc:16, uiscript.rs:374, blitz.sh:1103, DESIGN.md, comparison-terracotta-roc-gui.md, improve-C-effects-tooling.md, blitz-design.md ~1462/1526/3023); replacements in CHANGELOG. W6 migration (the user's W6 decisions, 2026-11-24): these forms are removed outright, with no aliases: `focus_keyed`, `focus_shared`/`focus_with`, `each_shared`, `each_*_eq` in Html, `.quiet()` (replaced by a new label form for item writes that change no list), and the `on_at` family. The `each_with` fingerprint goes. `packages/ui` list widgets get a labels argument: now, with Q11 (the boink session, 2026-11-24): the two widgets with an `each_with` (Ui.roc ~100 and ~518) take `labels : Str` (the caller's list path and the shared state the items read, as a pair, e.g. "rows|sel"), and wrap the `each_with` in `Html.scope(labels, ...)`; gate: the hole calls of the Ui examples and tests that use them do not rise on the sets host; send the final signature to the boink session for the W6 docs. Ticker (`tests/blitz/sched/apps/ticker.roc` ~236): apply the form the replacement list gives, most likely `Html.scope("exchanges|shared", ...)` once W6 narrows an item's write under a pair scope to its local side (Q11 measured 233 -> 310 hole calls without that); gate: no more than 233. Migrate the desktop's code and tests (and `packages/ui`) with the boink session's replacement list | Shared step W6 | When the boink session sends the list. **Ui labels done** (2026-11-24): `Ui.select(labels, id, lens, options)`, `Ui.tree(labels, id, label, lens, items)`, and `Ui.table(labels, id, ...)` (its scroll handler wrote all and woke the labelled tree rows); hole calls of every `m5/ui-*` script fall; `examples/widgets_l3/Widgets.roc` updated. See "Q11 and the Ui labels". **Done** (2026-11-24): no desktop code used a removed form; comments and docs updated; `hint_quiet` is "on_select"; the todos toggle takes the item label `[].done` (10 -> 9 hole calls, `m3/todos.toggle` 6 / 568 -> 5 / 480) with a mutant gate in `sets`; hole calls of m5/ui-*, the sets tests and the ticker unchanged from 3fd35de. The ticker's W6 form calls 286 holes against 233 and is not applied: a task node's writes are all (`boink_engine_act_writes`, `runActs`), for the boink session (a probe keeping the subscription's set: 202). See "Q12: the W6 migration" |
 | Q12a | Ticker W6 form (`Html.scope("exchanges|shared", each_with(...))` with `@local` around the button and the feed task's `show`): measured 286 hole calls against the gate of 233, because a task started by a subscription keeps the write set "all" (desktop adapter `boink_engine_act_writes` ~536, web `runActs`). A probe returning the subscription's own deps gave 202. Apply the form once the boink session changes both together | Waits on the boink session | "Q12" notes. **Done** (2026-11-24): with 6a6a386 (`runActs`) the adapter's `boink_engine_act_writes` returns the subscription's set; the ticker has the W6 form: 202 hole calls (233 before), golden unchanged; `SCHED_CALLS` in `scripts/blitz.sh` holds it at 233, and with ALL for subscriptions it fails (286) |
-| Q12b | `examples/blitz/todos.roc` fails `roc fmt --check` (header order `[Model, init!, keep, view]`) | Hygiene | "Q12" notes. **Done** (2026-11-24): `tools/roc/roc fmt` changed only the header's export order to `[Model, init!, keep, view]`; see "Q5c and Q12b" below |
+| Q12b | `examples/blitz/todos_l3/todos.roc` fails `roc fmt --check` (header order `[Model, init!, keep, view]`) | Hygiene | "Q12" notes. **Done** (2026-11-24): `tools/roc/roc fmt` changed only the header's export order to `[Model, init!, keep, view]`; see "Q5c and Q12b" below |
 | Q8e | `get_animations` (Blitz 0037) against Web Animations 1: without `subtree` it must leave out pseudo-elements (6.8), and a finished animation that fills is still relevant (4.6.7). Harness `expect animations` counts the not-finished ones; `#s3`/`#m3` scripts use `subtree`; the host's own check (`uiscript.rs` ~425) and A4's end check filter finished ones | A bug against the spec, found by A3w (2026-11-24) | `docs/ANIMATION_DESIGN.md` 8.2. **Done** (2026-11-24, patch rule: a bug against the spec, Web Animations 1 §6.8 and §4.6.7): Blitz 0045 (no pseudo-elements without `subtree`; a finished animation that fills is listed, state `Finished`) and Stylo 0008 (Servo kept no finished animation, so a forwards fill was lost at the next restyle of its element: a second bug, found by the new test); `expect animations` counts the relevant ones (as `getAnimations().length` on the web), the host's own check (`uiscript.rs` `finish_blitz_animations`) counts only pending and running ones; `#s3`/`#m3` use `subtree`; see "Q8e to Q5d" below |
 | Q8f | Event order in 0037: sort by scheduled time, then transitions before animations, then tree order (element, ::marker, ::before, others, ::after), then generation, then property (CSS Transitions 2 4.1, Web Animations 1 4.4 step 6); today it sorts by node id | A bug against the spec, found by A3w | 8.2. **Done** (2026-11-24, patch rule: a bug against the spec): Blitz 0046 (scheduled event time, then the composite order; `get_animations` in composite order too); `parity/anim/anim_starting` now logs s1, s2, s3, then a1, the spec's order; see "Q8e to Q5d" below |
 | Q8g | Event data for transition and animation events on both hosts: the property or animation name, then " ::before" for a pseudo-element (decided 2026-11-24: a Tailwind `transition` fires several `transitionend` events a handler must tell apart). The desktop router uses the event's property name and pseudo-element; the web side is the boink session's runtime.js patch (+53 B gzip). Land both together | A missing feature for apps; both hosts at once | 8.2. **Done** (2026-11-24): desktop side in the router (`router.rs` `anim_data`: "opacity", "fadein ::before"), the web side in 0885c66; the parity scripts check the data in `#all` on both hosts; see "Q8e to Q5d" below |
@@ -2215,7 +2215,7 @@ boink's generated `keep` lines are the boink session's (D4a core, D4b), not done
   kept one. `tests/blitz/dev/keep_init.roc` counts starts in `boots` from such a task:
   after a kept reload it shows `boots 2` (1 saved + this start) and the saved `count 3`; a
   write to the fresh model would give `boots 1`, no load `count 0`.
-- **todos keeps its model.** `examples/blitz/todos.roc` exposes `keep` (the derived JSON
+- **todos keeps its model.** `examples/blitz/todos_l3/todos.roc` exposes `keep` (the derived JSON
   codec: `save: |m| Json.to_str_try(m).map_err(Str.inspect)`, `load: |text, _fresh|
   Json.parse(text).map_err(Str.inspect)`), so `build` gives it the `keep` flavor; the a11y
   step and the SDK's `roc build` use the plain platform, which ignores `keep`. `Json.to_str_try`
@@ -2512,12 +2512,12 @@ golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured
 - **Tests and remove-the-patch checks** (2026-11-23). `queue/accent` (app
   `queue/accent.roc`, golden `queue/goldens/accent.png`): rows `auto`, on the input,
   inherited, `currentcolor`, Tailwind's `accent-primary` (the whole of
-  `examples/blitz/tw.css`, which generates `.accent-primary { accent-color:
+  `examples/blitz/todos_l3/tw.css`, which generates `.accent-primary { accent-color:
   var(--boink-primary) }`), disabled; each a checked checkbox, a checked radio and an unchecked
   checkbox; four `expect css` lines read the computed `accent-color`. Without 0033 (Stylo
   patched): 2,892 pixels differ. Without both: also the `expect css` lines fail
   (`accent-color` reads ""). 0033 without the Stylo patch: the host does not compile.
-  `m3/todos-look` (examples/blitz/todos.roc puts `accent-primary` on its checkboxes): its
+  `m3/todos-look` (examples/blitz/todos_l3/todos.roc puts `accent-primary` on its checkboxes): its
   goldens passed within tolerance before and after; blessed again so that they show the done
   item's checkbox in the theme's primary blue (before: the text colour). Blitz tests
   `accent_color` 6 (3 fail without 0033; 3 guard `auto`, `currentcolor`, disabled).
@@ -2529,7 +2529,7 @@ golden, 6 Blitz tests, `m3/todos-look`'s two goldens blessed again. Q6: measured
   dioxus-native-dom, blitz-vibey-script: no code warnings.
 - **The `text-primary` workaround** (patches README, "Not patched", now removed): no file in
   this repository puts `text-primary` next to `accent-primary`. The places that use an accent:
-  `examples/blitz/todos.roc` (`accent-primary` alone, so its checkboxes were painted in the
+  `examples/blitz/todos_l3/todos.roc` (`accent-primary` alone, so its checkboxes were painted in the
   text colour until now: fixed by Q4 without a change), and the DVUI examples
   (`examples/dvui/tailwind/todos.roc`, `todos.html`), which DVUI paints with its own
   `accent-color` support. `packages/ui` uses no `accent-color` (its slider and options use
@@ -2640,7 +2640,7 @@ golden), `tests/blitz/theme` (real windows, a fake portal), 4 host unit tests.
     +6, `lib.rs` +6 −1.
   - New option `--boink-screenshot-end PATH`: a screenshot at the end of `--boink-exit-after`,
     used by the real-window check.
-- **todos follows the system.** `examples/blitz/todos.roc`'s dark theme was a class only:
+- **todos follows the system.** `examples/blitz/todos_l3/todos.roc`'s dark theme was a class only:
   the Theme button set `.dark`. `todos.css` now also declares the dark roles under
   `@media (prefers-color-scheme: dark)` on `:root`, and its Tailwind `dark` variant matches
   that media query too, so `dark:bg-slate-800` follows. Without the class, the theme follows
@@ -3039,7 +3039,7 @@ and allocation below was the same.
   before a write. The default stays on.
 - **Sizes** (`size`, x86_64 Linux, release host): the engine object (`boink_engine_zcu.o` in
   `libboink_engine.a`) text 114,564 bytes with gates, 109,601 without (-4,963, -4.3 %); a
-  linked app's text: counter 29,033,750 -> 29,028,742 (-5,008), `examples/blitz/todos.roc`
+  linked app's text: counter 29,033,750 -> 29,028,742 (-5,008), `examples/blitz/todos_l3/todos.roc`
   29,193,498 -> 29,188,618 (-4,880), 0.017 %; data and bss unchanged. (On 49b2345: 146,987
   -> 141,976, apps -4,936.)
 - **Gates off** (`BOINK_ENGINE_GATES=0 scripts/blitz.sh test`): all passed, with the sets,
@@ -3149,7 +3149,7 @@ One carried patch: Stylo 0007 (a note in its README).
 |---|---|---|---|
 | Q10 | none (the host) | A canceled `Process.run!` returned as soon as its child had been sent SIGTERM; the child was reaped later, on the pool thread. Code right after the cancel (fsprobe's `kill -0` check) could see the child alive or a zombie. The same for a spawned child at its scope's end (fsprobe slept 100 ms before looking) | a race in our host: fixed in the host and the scheduler, no patch |
 | Q13 | none (the check) | `anim_window_check` wanted the last frame within 2,000 ms of the first, wall time from the start | the check: it follows the host's report of the animations' end |
-| Q9b | none (an example) | `examples/blitz/todos.roc` reported nothing: every add reconciled the list with a keys call | the example: the add is an `Html.Edit` `Append` |
+| Q9b | none (an example) | `examples/blitz/todos_l3/todos.roc` reported nothing: every add reconciled the list with a keys call | the example: the add is an `Html.Edit` `Append` |
 | Q8d | [CSS Transitions 1](https://drafts.csswg.org/css-transitions-1/#starting) §3: the before-change style has "any styles derived from declarative animations such as CSS Transitions, CSS Animations ... updated to the current time"; the after-change style is computed "excluding any styles from CSS Transitions in the computation"; "Note that above rules mean that transitions do not start when the computed value of a property changes as a result of declarative animation (as opposed to scripted animation)." [CSS Transitions 2](https://drafts.csswg.org/css-transitions-2/#transitions) §3: "The owning element of a transition refers to the element or pseudo-element to which the transition-property property was applied that generated the animation." | A `::before` with `transition: opacity` and an opacity animation started a transition during the animation and another when it ended (no forwards fill) | a bug: Stylo 0007 |
 
 - **Root causes.**
@@ -3203,7 +3203,7 @@ One carried patch: Stylo 0007 (a note in its README).
   With the A0 fix removed (`resolve(0.0)`, a mutant): 457 frames, `animating still`, the
   check fails ("the animations never ended"). Passing runs: 136 to 149 frames, the end at
   989 to 994 ms, 1 frame after it.
-- **Q9b** (`examples/blitz/todos.roc`): the form's submit is `Html.on_edit(todos_lens,
+- **Q9b** (`examples/blitz/todos_l3/todos.roc`): the form's submit is `Html.on_edit(todos_lens,
   "submit", ...)` with `.writes("=todos draft next_id")`; `add` gives `Append(model,
   [todo])` or `Keep(model)` for a blank draft. The list and the count are in
   `Html.scope("todos", ...)`, the field in `"draft"`, the Theme button in `"dark"`. A remove
@@ -3520,7 +3520,7 @@ Desktop work queue item Q12, the desktop side of shared step W6 (29f8322..788231
   "item label" line fires on a mutant); an unlabelled `each_with` keeps its fingerprint
   (the ticker as is: 233 calls, the same as before W6, root writes 11 calls) and a
   labelled one calls none (the ticker under a pair scope: root writes 10).
-- **Item labels on the desktop** (`examples/blitz/todos.roc`): the toggle has
+- **Item labels on the desktop** (`examples/blitz/todos_l3/todos.roc`): the toggle has
   `.writes("[].done")` (`todos[].done`: `done` is not in the key `t.id`, and the list is
   not derived). A toggle calls 9 holes, was 10 (no keys hole for the todos); m3/todos
   145 -> 142 calls. New gate in `scripts/blitz.sh sets`: a mutant whose toggle also
@@ -3628,7 +3628,7 @@ Desktop work queue items Q5c and Q12b.
   amendment (the new test and the gate), a label's change marking only the first control
   (the gate), `label_for` giving the last label (the name check), a `for` set but not
   indexed (the name check). The other a11y and perf tests pass.
-- **Q12b.** `tools/roc/roc fmt examples/blitz/todos.roc` changed only the header's export
+- **Q12b.** `tools/roc/roc fmt examples/blitz/todos_l3/todos.roc` changed only the header's export
   order (`[Model, init!, view, keep]` → `[Model, init!, keep, view]`); `fmt --check` passes.
 - **Deviations.** (1) Two patches, not one: the counter is test support, separate as 0015
   and 0039, so dropping 0044 alone is the remove-the-fix check. (2) 0042 was amended (and

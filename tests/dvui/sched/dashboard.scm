@@ -1,13 +1,13 @@
 ; Converted from tests/blitz/sched/dashboard.txt (and its DVUI twin
 ; tests/dvui/sched/dashboard.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). tests/blitz/sched/apps/dashboard.roc (from examples/dvui/dashboard.roc, phase 11):
+; SP4e). tests/blitz/sched/apps/dashboard.roc (from examples/dvui/dashboard_l3/dashboard.roc, phase 11):
 ; Task.all! over five panels, each with its own Task.timeout!; every panel writes its part
 ; when it ends (partial results), the total comes when all have ended. HTTP is the script's
 ; routes; oceania has none (a network error).
 (test "Sched dashboard"
   (setup
     (app "tests/blitz/sched/apps/dashboard.roc")
-    (app "examples/dvui/dashboard.roc" dvui)
+    (app "examples/dvui/dashboard_l3/dashboard.roc" dvui)
     (args "http://a.test")
     (hosts blitz dvui))
   (steps

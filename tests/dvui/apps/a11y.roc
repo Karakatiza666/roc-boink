@@ -10,7 +10,7 @@ import dvui.Asset
 import pf.Desktop
 import core.View
 import core.Ctx
-import "../../../examples/dvui/assets/dot.png" as dot_png : List(U8)
+import "../../../examples/dvui/widgets_l3/assets/dot.png" as dot_png : List(U8)
 
 # Accessibility through AccessKit (docs/gpu/DESIGN.md, "Desktop: embedded assets,
 # accessibility"): one widget of each kind with its accessible name, read back over

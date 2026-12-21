@@ -6,7 +6,7 @@
 #
 #   scripts/api-check.sh [REF]     REF: a tag or commit (default: the newest tag, else HEAD)
 #
-# The old examples (examples/dvui/*.roc and the web apps at REF, from `git archive`: before
+# The old examples (examples/dvui/*.roc, since 0.0.8 examples/dvui/*_l3/*.roc, and the web apps at REF, from `git archive`: before
 # DOC1 examples/<name>.roc, since then examples/<name>/app.roc; the copies are always
 # examples/<name>/app.roc) go to .tmp/api-check/REF/ with their headers pointing at this tree's platforms/ and
 # packages/. Each is checked at REF too (same headers, REF's own packages), so an example
@@ -32,6 +32,9 @@ src=examples/dvui
 [ -d "$work/old/examples/dvui" ] || src=examples/desktop
 mkdir -p "$work/new/examples/dvui"
 cp "$work"/old/$src/*.roc "$work/new/examples/dvui/" 2>/dev/null || true
+# Since 0.0.8 each DVUI example has its own folder (examples/dvui/NAME_l3/NAME.roc): its files
+# go to the same flat place, as before.
+for d in "$work"/old/$src/*_l3/; do [ -d "$d" ] && cp -r "$d". "$work/new/examples/dvui/"; done
 # The web apps. oldrel[NEW]=OLD maps each copy to its place in REF's tree (the baseline check).
 declare -A oldrel
 for f in "$work"/old/examples/*.roc; do

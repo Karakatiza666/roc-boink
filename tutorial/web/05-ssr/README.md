@@ -4,10 +4,10 @@ So far the browser has made the whole page after it loaded the program. With **s
 
 The page is the same Boink code in both places. It is a pure function of the model, so the server can run it too, and a server request gives the model: from the path, the query, or a database.
 
-This lesson is a tour of a bigger example, `examples/ssr_l3`, because it needs three parts: the routes, a browser client and a server.
+This lesson is a tour of a bigger example, `examples/ssr`, because it needs three parts: the routes, a browser client and a server.
 
 ```
-examples/ssr_l3/
+examples/ssr/
   routes/            the pages and the layout: the model, the view, the handlers (shared)
   app.roc            the browser app, which hydrates
   server.roc         answers each request with the rendered page, its status and its title
@@ -35,7 +35,7 @@ Html.render(Routes.view, model)
 ## Try it
 
 - Open `/items/5?name=Grace` and view the page source.
-- Read `examples/ssr_l3/routes/Layout.boink`. It looks like any lesson in this tutorial.
+- Read `examples/ssr/routes/Layout.boink`. It looks like any lesson in this tutorial.
 
 The full recipe, with the rules for hydration and the security headers, is [recipe 3 in docs/RECIPES.md](../../../docs/RECIPES.md#3-ssr-with-hydration).
 

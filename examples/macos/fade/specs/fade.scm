@@ -1,7 +1,7 @@
 ; The Core Animation player (platforms/macos/host/Anim.swift, step M16) on the fake clock: the
 ; values a layer has at fixed times, read from `presentation()` on the Mac and computed from
 ; the spec text on the Linux test host (anim_eval.zig). `fade({ duration: 200 })` is linear:
-; opacity 0.5 at 100 ms. The twin of the DVUI lines in examples/dvui_tpl/fade/fade.txt.
+; opacity 0.5 at 100 ms. The twin of the DVUI lines in examples/dvui/fade/fade.txt.
 ; - intro: 0, 0.5, 1 at 0, 100, 200 ms after the show;
 ; - outro: the text stays, one block leaving, until its outro ends (`boink_engine_left`);
 ; - revive: a show 50 ms into the outro goes on from opacity 0.75 (the progress rule);

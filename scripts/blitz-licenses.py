@@ -259,7 +259,7 @@ shutil.copytree(PATCHES, f"{stage}/licenses/blitz-patches")
 
 SDK_ROWS = """| `bin/boink` | Boink, the Zig standard library and compiler_rt. No libc, no Rust, no tree-sitter | `licenses/boink/`, `THIRD_PARTY_NOTICES.md` |
 | `packages/`, `examples/` | Roc modules; code adapted from Joy (Apache-2.0) | `licenses/joy/` |
-| `examples/blitz/tw.css` | Output of Tailwind CSS 4.3.5 (MIT) | `licenses/tailwindcss/` |
+| `examples/blitz/todos_l3/tw.css` | Output of Tailwind CSS 4.3.5 (MIT) | `licenses/tailwindcss/` |
 """
 BUNDLE_ROWS = """| `targets/x64mingw/crt2.obj`, `libmingw32.lib` and the import libraries (`kernel32.lib`, `api-ms-win-crt-*.lib`, ...) | The mingw-w64 runtime and the import libraries of the Windows DLLs, built by Zig from mingw-w64 (ZPL-2.1, with parts in the public domain) | `licenses/mingw-w64/COPYING` |
 | `targets/x64mingw/zigc.lib`, `compiler_rt.lib` | Zig's C library parts and compiler_rt (MIT; parts ported from musl, MIT, and LLVM compiler-rt, Apache-2.0 WITH LLVM-exception) | `licenses/boink/` |

@@ -1390,7 +1390,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-paint/src/render/form_controls.rs` (`draw_input`).
   `tests/blitz-tests/tests/accent_color.rs` (new), `all.rs`.
 - **Covered by:** `tests/blitz/queue/accent.scm` (app `queue/accent.roc`: `auto`, on the
-  input, inherited, `currentcolor`, Tailwind's `accent-primary` from `examples/blitz/tw.css`,
+  input, inherited, `currentcolor`, Tailwind's `accent-primary` from `examples/blitz/todos_l3/tw.css`,
   disabled; pixel golden `queue/goldens/accent.png`; its `expect css` lines check the Stylo
   patch). **Measured** (2026-11-23): without 0033 (the Stylo patch kept) 2,892 pixels of the
   golden differ; without both also the `expect css` lines fail (`accent-color` is ""); 0033

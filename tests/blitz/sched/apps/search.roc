@@ -13,7 +13,7 @@ import core.View
 import html.Html exposing [attr, el, text, text_of]
 import pf.Args
 
-# Milestone M1: examples/dvui/search.roc with an html view (tests/dvui/sched/search.scm).
+# Milestone M1: examples/dvui/search_l3/search.roc with an html view (tests/dvui/sched/search.scm).
 # The task logic is the DVUI example's, unchanged. View: text_input -> input, lines ->
 # label (the lines joined by "\n"), column -> div, window -> main.
 # A response outside 2xx is `Status(code)`; any other failure of the request is `Failed` with its message.
@@ -80,7 +80,7 @@ view =
 				"div",
 				[],
 				[
-					# Labels (as examples/dvui/search.roc): each part names the fields it reads and
+					# Labels (as examples/dvui/search_l3/search.roc): each part names the fields it reads and
 					# writes, so a write skips the holes of the other parts. A task writes in the
 					# scope of what started it.
 					Html.scope("query", el("input", [attr("id", "query"), Html.prop_of("value", |m| m.query), Html.on_input(|s, m| { ..m, query: s })], [])),

@@ -1,13 +1,13 @@
 ; Converted from tests/blitz/sched/uploads.txt (and its DVUI twin
 ; tests/dvui/sched/uploads.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). tests/blitz/sched/apps/uploads.roc (from examples/dvui/uploads.roc, phase 11):
+; SP4e). tests/blitz/sched/apps/uploads.roc (from examples/dvui/uploads_l3/uploads.roc, phase 11):
 ; bounded concurrency (the slots! task promotes Queued to Running while fewer than 3 run, by
 ; when!), cancel all, retry, a failed part, the defer that resets a stopped row. Each part PUT
 ; takes 100 ms; f4 part 1 fails.
 (test "Sched uploads"
   (setup
     (app "tests/blitz/sched/apps/uploads.roc")
-    (app "examples/dvui/uploads.roc" dvui)
+    (app "examples/dvui/uploads_l3/uploads.roc" dvui)
     (args "http://a.test")
     (hosts blitz dvui))
   (steps

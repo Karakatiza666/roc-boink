@@ -15,8 +15,8 @@ DOC = os.path.join(ROOT, "docs", "dvui", "COOKBOOK.md")
 
 # (heading or text before the block, the file it is)
 PAIRS = [
-    ("## Testing a task", "examples/dvui/lookup.roc"),
-    ("The script, `examples/dvui/lookup.test.txt`:", "examples/dvui/lookup.test.txt"),
+    ("## Testing a task", "examples/dvui/lookup_l3/lookup.roc"),
+    ("The script, `examples/dvui/lookup_l3/lookup.test.txt`:", "examples/dvui/lookup_l3/lookup.test.txt"),
 ]
 
 

@@ -3,8 +3,8 @@
 # example built with the headless host: `run.sh SEARCH_EXE`. Run by `zig build
 # dvui-test-sched` after the search app's scheduler script.
 #
-# - examples/dvui/search.test.txt at seeds 0 to 20, with a JSON report (checked with
-#   python3) and its golden examples/dvui/search.test.expected: exit 0.
+# - examples/dvui/search_l3/search.test.txt at seeds 0 to 20, with a JSON report (checked with
+#   python3) and its golden examples/dvui/search_l3/search.test.expected: exit 0.
 # - route.txt: a real-mode test with `route` answered by the host (no server): exit 0.
 # - Failing scripts (exit 1) whose messages must name the problem: an ambiguous selector
 #   (ambiguous.txt), a typo with its nearest match (miss.txt, misstext.txt), a model
@@ -51,7 +51,7 @@ has() {
 }
 
 cd "$ROOT"
-if run search 0 --boink-test examples/dvui/search.test.txt --boink-seeds 0..20 --boink-golden examples/dvui/search.test.expected --boink-report "$DIR/report.json"; then
+if run search 0 --boink-test examples/dvui/search_l3/search.test.txt --boink-seeds 0..20 --boink-golden examples/dvui/search_l3/search.test.expected --boink-report "$DIR/report.json"; then
 	if python3 -I -c 'import json, sys
 d = json.load(open(sys.argv[1]))
 f = d["files"][0]
@@ -71,7 +71,7 @@ run model 1 --boink-test "$HERE/model.txt" && has model 'model does not contain 
 run window 1 --boink-test "$HERE/window.txt" && has window 'run it with the window build'
 # Two files, one failing: exit 1 and a summary line; a report for both.
 run two 1 --boink-test "$HERE/route.txt" "$HERE/model.txt" --boink-report "$DIR/two.json" && has two '2 file(s), 1 failed'
-run monkey 0 --boink-test examples/dvui/search.test.txt --boink-monkey 7 300 --boink-seeds 0..3 && has monkey 'monkey 7 300' && has monkey '  monkey 299: ' && echo "[boink-test] --boink-monkey 7 300 after search.test.txt, seeds 0 to 3: $(tail -1 "$DIR/monkey.out")"
+run monkey 0 --boink-test examples/dvui/search_l3/search.test.txt --boink-monkey 7 300 --boink-seeds 0..3 && has monkey 'monkey 7 300' && has monkey '  monkey 299: ' && echo "[boink-test] --boink-monkey 7 300 after search.test.txt, seeds 0 to 3: $(tail -1 "$DIR/monkey.out")"
 run monkeyzero 2 --boink-test "$HERE/route.txt" --boink-monkey 1 0
 run unknown 2 --boink-tset "$HERE/route.txt" && echo "[boink-test] an unknown --boink- flag: exit 2"
 run noseeds 2 --boink-test "$HERE/route.txt" --boink-seeds 5..2

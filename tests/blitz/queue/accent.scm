@@ -13,7 +13,7 @@
     ; `expect css` lines), Blitz patch 0033 paints with it (the pixel golden). Rows, top to
     ; bottom: `auto` (black: Blitz keeps `color`), red on the inputs, green inherited from the
     ; row, `currentcolor` (the inputs' purple `color`), Tailwind's `accent-primary`
-    ; (examples/blitz/tw.css, blue), disabled (Blitz's gray). Each row: a checked checkbox, a
+    ; (examples/blitz/todos_l3/tw.css, blue), disabled (Blitz's gray). Each row: a checked checkbox, a
     ; checked radio button, an unchecked checkbox (its border is the accent too, Blitz's
     ; choice). Q4a (CSS UI 4 7.1: "The UA must maintain contrast for legibility of the
     ; control"; Blitz patch 0034): the last two rows, a light accent (#ffeb3b: the tick and

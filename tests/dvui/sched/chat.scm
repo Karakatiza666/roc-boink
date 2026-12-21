@@ -1,6 +1,6 @@
 ; Converted from tests/blitz/sched/chat.txt (and its DVUI twin tests/dvui/sched/chat.txt) by
 ; scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10, SP4e).
-; tests/blitz/sched/apps/chat.roc (from examples/dvui/chat.roc) in the simulation host
+; tests/blitz/sched/apps/chat.roc (from examples/dvui/chat_l3/chat.roc) in the simulation host
 ; (phase 13): two sockets kept open by reconnect loops, the history over HTTPS at the same
 ; time, "x is typing" timers that a new event restarts (`io.latest!`), our own typing state,
 ; sends from handlers, the presence heartbeat in a scope with the connection, and reconnects
@@ -10,7 +10,7 @@
 (test "Sched chat"
   (setup
     (app "tests/blitz/sched/apps/chat.roc")
-    (app "examples/dvui/chat.roc" dvui)
+    (app "examples/dvui/chat_l3/chat.roc" dvui)
     (args "https://chat.test")
     (hosts blitz dvui))
   (steps

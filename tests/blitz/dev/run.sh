@@ -23,7 +23,7 @@
 # SIGKILL. The end of the loop still sends SIGTERM.
 # The app's output goes to <app dir>/.boink/<app>/dev-app.log (`dev-` files stay when boink stages the copy there), the loop's lines to stdout.
 #
-# --selftest: the loop on a copy of examples/blitz/windows.roc in .tmp/blitz/dev-loop/,
+# --selftest: the loop on a copy of examples/blitz/windows_l3/windows.roc in .tmp/blitz/dev-loop/,
 # headless (the app runs a harness script that waits; its window sizes are its documents')
 # or with --window in real windows (needs a display). It breaks the app (a build error: the
 # overlay is shown in the running app), fixes it (a good build: the old app writes its
@@ -145,7 +145,7 @@ selftest() {
 	mkdir -p "$w/app"
 	app=$w/app/windows.roc
 	# Four levels below the repository: the relative paths of the header get one more ../.
-	sed -e 's#"\.\./\.\./#"../../../../#g' examples/blitz/windows.roc > "$app"
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/windows_l3/windows.roc > "$app"
 	sdir=$w/app/.boink/windows
 	looplog=$w/loop.log
 	local args=(prefs)
@@ -215,7 +215,7 @@ selftest() {
 }
 
 # --selftest-keep [--quit-file]: dev mode level 3 through the loop, headless, on a copy of
-# examples/blitz/todos.roc (its `keep`: the derived JSON codec) in .tmp/blitz/dev-keep-loop/.
+# examples/blitz/todos_l3/todos.roc (its `keep`: the derived JSON codec) in .tmp/blitz/dev-keep-loop/.
 # The app runs the harness script keepalive.txt, which the test rewrites before each edit
 # (it is outside the app directory, so it starts no build). Build 1 types 3 todos and
 # sizes the window to 500x400. Edit 1, a class in the view: build 2 has the 3 todos (the
@@ -230,8 +230,8 @@ selftest_keep() {
 	rm -rf "$w"
 	mkdir -p "$w/app"
 	app=$w/app/todos.roc
-	sed -e 's#"\.\./\.\./#"../../../../#g' examples/blitz/todos.roc > "$app"
-	cp examples/blitz/tw.css "$w/app/"
+	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todos_l3/todos.roc > "$app"
+	cp examples/blitz/todos_l3/tw.css "$w/app/"
 	sdir=$w/app/.boink/todos
 	looplog=$w/loop.log
 	ka=$w/keepalive.txt

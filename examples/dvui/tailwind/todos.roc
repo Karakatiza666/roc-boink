@@ -61,7 +61,7 @@ live_css! = |path, io|
 		)
 	}
 
-# Labels as in examples/dvui/todos.roc: the window's holes read `todos`, `dark` and `css`.
+# Labels as in examples/dvui/todos_l3/todos.roc: the window's holes read `todos`, `dark` and `css`.
 view : View(Model)
 view =
 	Dvui.scope(

@@ -1,12 +1,12 @@
 ; Converted from tests/dvui/scripts/todos-look.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). The look of examples/dvui/todos.roc (typed props) as
+; (docs/BOINK_SPECS.md 6.8, SP4b). The look of examples/dvui/todos_l3/todos.roc (typed props) as
 ; goldens: border rects and the style facts DVUI got, light, with the pointer over a row, and
 ; dark. The same script runs tests/dvui/apps/todos_css.roc (the same view styled by
 ; `Dvui.style("...")` and a stylesheet, CSS M1), and with BOINK_CSS_FULL=1 (every node through
 ; the full cascade): all three must give these goldens byte for byte.
 (test "DVUI scripts/todos-look"
   (setup
-    (app "examples/dvui/todos.roc" dvui)
+    (app "examples/dvui/todos_l3/todos.roc" dvui)
     (hosts dvui-walk))
   (steps
     (fill (css "#new") "milk")

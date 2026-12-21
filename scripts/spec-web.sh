@@ -142,7 +142,7 @@ specs=(examples/counter_l3/specs/counter.scm tests/spec/specs/locators.scm tests
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
-served=(examples/hydrate_l3/specs/hydrate.scm examples/hydrate_l3/specs/hydrate_moved.scm examples/hydrate_l3/specs/hydrate_header.scm examples/hydrate_l3/specs/hydrate_lacks.scm examples/hydrate_fields_l3/specs/hydrate_fields.scm examples/hydrate_repair_l3/specs/*.scm examples/hydrate_await_l3/specs/*.scm examples/hydrate_lazy_l3/specs/*.scm examples/hydrate_value_l3/specs/*.scm examples/hydrate_place_l3/specs/*.scm examples/hydrate_deep_l3/specs/*.scm)
+served=(examples/hydrate_l3/specs/hydrate.scm examples/hydrate_l3/specs/hydrate_moved.scm examples/hydrate_l3/specs/hydrate_header.scm examples/hydrate_l3/specs/hydrate_lacks.scm examples/hydrate_fields_l3/specs/hydrate_fields.scm examples/hydrate_repair_l3/specs/*.scm examples/hydrate_await_l3/specs/*.scm examples/hydrate_lazy_l3/specs/*.scm examples/hydrate_value/specs/*.scm examples/hydrate_place/specs/*.scm examples/hydrate_deep/specs/*.scm)
 [ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 # The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
@@ -175,7 +175,7 @@ build_outs=()
 # on the apps zig build web-apps put in build/OPT. A spec of examples/NAME is of a serve.mjs
 # page when its app is an html one, or its page is `/NAME/...` (serve.mjs serves NAME there,
 # with build/OPT/NAME.html as its static render); the deploy examples' pages (`/`, `/items/3`
-# of examples/ssr_l3 and examples/spa_l3) are scripts/e2e-deploy.sh's. App and page specs run on one
+# of examples/ssr and examples/spa) are scripts/e2e-deploy.sh's. App and page specs run on one
 # runner: `--base` is the server's URL, which an app spec opens `/NAME/` on too.
 if [ $apps = 1 ]; then
 	work=$root/.tmp/spec-web-apps
@@ -245,7 +245,7 @@ check_stamp() {
 need_build() {
 	local f
 	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
-	for f in web.bin apps "site/build/$opt/hydrate_l3.wasm" "site/build/$opt/hydrate_l3.html" "site/build/$opt/hydrate_fields_l3.wasm" "site/build/$opt/hydrate_fields_l3.html" "site/build/$opt/hydrate_repair_l3.wasm" "site/build/$opt/hydrate_repair_l3.html" "site/build/$opt/hydrate_await_l3.wasm" "site/build/$opt/hydrate_await_l3.html" "site/build/$opt/hydrate_lazy_l3.wasm" "site/build/$opt/hydrate_lazy_l3.html" "site/build/$opt/hydrate_value_l3.wasm" "site/build/$opt/hydrate_value_l3.html" "site/build/$opt/hydrate_place_l3.wasm" "site/build/$opt/hydrate_place_l3.html" "site/build/$opt/hydrate_deep_l3.wasm" "site/build/$opt/hydrate_deep_l3.html"; do
+	for f in web.bin apps "site/build/$opt/hydrate_l3.wasm" "site/build/$opt/hydrate_l3.html" "site/build/$opt/hydrate_fields_l3.wasm" "site/build/$opt/hydrate_fields_l3.html" "site/build/$opt/hydrate_repair_l3.wasm" "site/build/$opt/hydrate_repair_l3.html" "site/build/$opt/hydrate_await_l3.wasm" "site/build/$opt/hydrate_await_l3.html" "site/build/$opt/hydrate_lazy_l3.wasm" "site/build/$opt/hydrate_lazy_l3.html" "site/build/$opt/hydrate_value.wasm" "site/build/$opt/hydrate_value.html" "site/build/$opt/hydrate_place.wasm" "site/build/$opt/hydrate_place.html" "site/build/$opt/hydrate_deep.wasm" "site/build/$opt/hydrate_deep.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
 }
@@ -1155,18 +1155,18 @@ EOF
 	# D14: the place in a repair line (check-repairs.js): the 4th argument not used.
 	served_mutant 'D14: the repair line has no place' $hr/hydr_place_lines.scm host platforms/web/www/check-repairs.js "\${place ? \` in {@render} at \${place}\` : ''}" ''
 	# D14, RV5 (docs/RENDER_VALUE_DESIGN.md 14, H1 and H5): the place of a value on `hy.at`, on a page whose
-	# view built from data breaks the content model (examples/hydrate_place_l3). No export of the places
+	# view built from data breaks the content model (examples/hydrate_place). No export of the places
 	# (no suffix); the host's list with no place; `hy.at` not popped (the repair after the value gets its
 	# place); the place pushed on `hy.stack` as well (J6: a field the user filled in the value is reset);
-	# the value's blocks adopted as new nodes (every node is a repair, examples/hydrate_value_l3).
-	vp=examples/hydrate_place_l3/specs/hydr_place.scm
+	# the value's blocks adopted as new nodes (every node is a repair, examples/hydrate_value).
+	vp=examples/hydrate_place/specs/hydr_place.scm
 	served_mutant 'D14: the places are not read' $vp host $rt 'if (check && x.anchor_places) {' 'if (false && x.anchor_places) {'
 	served_mutant 'D14: the host lists no place' $vp host platforms/web/host/host.zig '    E.anchorPlaces(&PLACES);' ''
 	served_mutant 'D14: hy.at is not popped' $vp host $rt '      if (place) hy.at.pop();' ''
 	served_mutant 'D14: the place is pushed on hy.stack' $vp expect-value $rt $'      if (place) hy.at.push(place);\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) hy.at.pop();' $'      if (place) { hy.at.push(place); hy.stack.push({ repaired: false }); }\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) { hy.at.pop(); hy.stack.pop(); }'
-	served_mutant 'PV7: a view built from data is mounted new at hydration' examples/hydrate_value_l3/specs/hydr_value_clean.scm expect-hydrated $rt '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);' '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, !!place || make);'
+	served_mutant 'PV7: a view built from data is mounted new at hydration' examples/hydrate_value/specs/hydr_value_clean.scm expect-hydrated $rt '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);' '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, !!place || make);'
 	# D8, PV5: `View.stateless` keeps a handler as a valid attribute name (no "refused" line).
-	served_mutant 'D8: a handler of a view built from data is a valid name' examples/hydrate_value_l3/specs/hydr_value_stateless.scm host packages/core/View.roc 'On(e, _, _) => Static("on${e} left out: {@render} has no state", "")' 'On(e, _, _) => Static("on${e}", "")'
+	served_mutant 'D8: a handler of a view built from data is a valid name' examples/hydrate_value/specs/hydr_value_stateless.scm host packages/core/View.roc 'On(e, _, _) => Static("on${e} left out: {@render} has no state", "")' 'On(e, _, _) => Static("on${e}", "")'
 	# The boot hold put in runtime.js (the release flavor): scripts/hold-check.sh fails on it.
 	if [ $build = 0 ] && pick; then
 		mkdir -p "$work/hold-mutant"
@@ -1319,7 +1319,7 @@ if [ $build = 1 ]; then
 	one runner web_build tests/spec "$work/web"
 	# The served apps with their static render: examples/hydrate_l3, examples/hydrate_fields_l3 (the
 	# server render of a textarea and a select, JF1), examples/hydrate_repair_l3 and
-	# examples/hydrate_await_l3 (JF3), examples/hydrate_value_l3, examples/hydrate_place_l3 and examples/hydrate_deep_l3 (a view
+	# examples/hydrate_await_l3 (JF3), examples/hydrate_value, examples/hydrate_place and examples/hydrate_deep (a view
 	# built from data, RV5).
 	for a in hydrate hydrate_fields hydrate_repair hydrate_await hydrate_lazy hydrate_value hydrate_place hydrate_deep; do
 		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && timeout 60 node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a

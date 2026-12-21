@@ -1,12 +1,12 @@
 ; Converted from tests/dvui/real/chat.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/chat.roc on the real host (phase 13) against
+; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/chat_l3/chat.roc on the real host (phase 13) against
 ; servers.py's scripted peer (ws_routes.json), over ws:// and wss:// (run.sh runs it with both
 ; bases): the history over HTTP(S) and two sockets at once, a peer's typing event and its 3 s
 ; timer, sends from handlers, the server closing the chat socket (4000) and the reconnect
 ; after 0.5 s. At the exit both sockets close with 1001 (run.sh asks the server).
 (test "DVUI real/chat"
   (setup
-    (app "examples/dvui/chat.roc" dvui)
+    (app "examples/dvui/chat_l3/chat.roc" dvui)
     (args "@WSBASE@/c")
     (hosts dvui))
   (steps

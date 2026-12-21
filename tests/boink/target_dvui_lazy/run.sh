@@ -9,7 +9,7 @@
 #      its summary).
 # The DVUI host (cull.zig, WN6) mounts the rows in view of the `scroll`; this case checks
 # the output of boink and its meaning on the test host (places [0, initial)). The DVUI run is
-# examples/dvui_tpl/lazy (zig build dvui-tpl; the walk: zig build dvui-test-walk -Ddvui).
+# examples/dvui/lazy (zig build dvui-tpl; the walk: zig build dvui-test-walk -Ddvui).
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
 boink=$1 roc=$2 work=$3

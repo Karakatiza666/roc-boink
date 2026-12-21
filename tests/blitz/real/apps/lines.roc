@@ -12,7 +12,7 @@ import core.View
 import html.Html exposing [el, text_of]
 import pf.Task
 
-# examples/dvui/lines.roc with an html view (tests/blitz/real,
+# examples/dvui/lines_l3/lines.roc with an html view (tests/blitz/real,
 # milestone M4); the task logic is the
 # DVUI app's, unchanged.
 

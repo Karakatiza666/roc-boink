@@ -1,10 +1,10 @@
 ; Converted from tests/dvui/real/checks.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/checks.roc on the real host (phase 12): a
+; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/checks_l3/checks.roc on the real host (phase 12): a
 ; check canceled by typing (in its request), a check that passes, submit waiting with `when!`
 ; for the checks, then the POST.
 (test "DVUI real/checks"
   (setup
-    (app "examples/dvui/checks.roc" dvui)
+    (app "examples/dvui/checks_l3/checks.roc" dvui)
     (args "@BASE@/c")
     (hosts dvui))
   (steps

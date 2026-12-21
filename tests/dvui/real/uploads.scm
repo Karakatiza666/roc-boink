@@ -1,11 +1,11 @@
 ; Converted from tests/dvui/real/uploads.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/uploads.roc on the real host (phase 12): 3
+; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/uploads_l3/uploads.roc on the real host (phase 12): 3
 ; slots by `when!`, 4 PUTs of 250,000 bytes per file (100 ms each at the server, 1 s for f3),
 ; f4 part 1 fails with 500; Cancel all cancels the running row in its request; Retry runs it
 ; again.
 (test "DVUI real/uploads"
   (setup
-    (app "examples/dvui/uploads.roc" dvui)
+    (app "examples/dvui/uploads_l3/uploads.roc" dvui)
     (args "@BASE@/u")
     (hosts dvui))
   (steps

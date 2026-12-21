@@ -7,7 +7,7 @@
 #
 #   tests/blitz/theme/run.sh TODOS_BIN [SCHEME_BIN]
 #
-# SCHEME_BIN (examples/blitz/scheme.roc, Q6b M2): also the values Roc gets from
+# SCHEME_BIN (examples/blitz/scheme_l3/scheme.roc, Q6b M2): also the values Roc gets from
 # Html.on_scheme and Html.on_reduced_motion.
 #
 # Isolation: tests/dvui/a11y/private-session.sh (a private bus whose only service is the

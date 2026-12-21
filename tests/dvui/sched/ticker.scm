@@ -1,6 +1,6 @@
 ; Converted from tests/blitz/sched/ticker.txt (and its DVUI twin
 ; tests/dvui/sched/ticker.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). tests/blitz/sched/apps/ticker.roc (from examples/dvui/ticker.roc) in the simulation
+; SP4e). tests/blitz/sched/apps/ticker.roc (from examples/dvui/ticker_l3/ticker.roc) in the simulation
 ; host (phase 13): each exchange row owns its feed task while it is on; one `Task.scope!` per
 ; connection holds the socket, the `sync!` child (it follows the wanted symbols with `when!`
 ; and sends sub/unsub) and the status defer. A snapshot over HTTP fills only where no live
@@ -10,7 +10,7 @@
 (test "Sched ticker"
   (setup
     (app "tests/blitz/sched/apps/ticker.roc")
-    (app "examples/dvui/ticker.roc" dvui)
+    (app "examples/dvui/ticker_l3/ticker.roc" dvui)
     (args "http://t.test")
     (hosts blitz dvui))
   (steps

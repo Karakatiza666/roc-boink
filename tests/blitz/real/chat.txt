@@ -1,7 +1,7 @@
 args "@WSBASE@/c"
 # Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/chat.roc (the
-# html port of examples/dvui/chat.roc), run by tests/blitz/real/run.sh. The DVUI note:
-# examples/dvui/chat.roc on the real host (phase 13) against servers.py's scripted
+# html port of examples/dvui/chat_l3/chat.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# examples/dvui/chat_l3/chat.roc on the real host (phase 13) against servers.py's scripted
 # peer (ws_routes.json), over ws:// and wss:// (run.sh runs it with both bases): the
 # history over HTTP(S) and two sockets at once, a peer's typing event and its 3 s timer,
 # sends from handlers, the server closing the chat socket (4000) and the reconnect

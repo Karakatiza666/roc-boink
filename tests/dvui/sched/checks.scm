@@ -1,12 +1,12 @@
 ; Converted from tests/blitz/sched/checks.txt (and its DVUI twin
 ; tests/dvui/sched/checks.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). tests/blitz/sched/apps/checks.roc (from examples/dvui/checks.roc, phase 11):
+; SP4e). tests/blitz/sched/apps/checks.roc (from examples/dvui/checks_l3/checks.roc, phase 11):
 ; per-field server checks as row tasks keyed by the value (typing cancels a check by data),
 ; and submit, which waits with when! until no field is checking. HTTP is the script's routes.
 (test "Sched checks"
   (setup
     (app "tests/blitz/sched/apps/checks.roc")
-    (app "examples/dvui/checks.roc" dvui)
+    (app "examples/dvui/checks_l3/checks.roc" dvui)
     (args "http://a.test")
     (hosts blitz dvui))
   (steps

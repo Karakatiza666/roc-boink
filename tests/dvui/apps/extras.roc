@@ -8,7 +8,7 @@ import core.App
 import dvui.Dvui
 import dvui.Asset
 import pf.Desktop
-import "../../../examples/dvui/assets/dot.png" as dot_png : List(U8)
+import "../../../examples/dvui/widgets_l3/assets/dot.png" as dot_png : List(U8)
 import dvui.Style
 import dvui.Theme
 import core.View

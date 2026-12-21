@@ -15,7 +15,7 @@ import html.Html exposing [attr, class, el, text, text_of]
 import pf.Args
 import core.TestHost
 
-# examples/dvui/uploads.roc with an html view (tests/dvui/sched/uploads.scm); the task
+# examples/dvui/uploads_l3/uploads.roc with an html view (tests/dvui/sched/uploads.scm); the task
 # logic is the DVUI example's, unchanged.
 # Upload queue. The status is the program: a row uploads
 # while its status is `Running` (a task inside `show` inside `each`), and a

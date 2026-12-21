@@ -1,7 +1,7 @@
 args "@BASE@/u"
 # Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/uploads.roc (the
-# html port of examples/dvui/uploads.roc), run by tests/blitz/real/run.sh. The DVUI note:
-# examples/dvui/uploads.roc on the real host (phase 12): 3 slots by `when!`, 4 PUTs
+# html port of examples/dvui/uploads_l3/uploads.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# examples/dvui/uploads_l3/uploads.roc on the real host (phase 12): 3 slots by `when!`, 4 PUTs
 # of 250,000 bytes per file (100 ms each at the server, 1 s for f3), f4 part 1 fails
 # with 500; Cancel all cancels the running row in its request; Retry runs it again.
 real

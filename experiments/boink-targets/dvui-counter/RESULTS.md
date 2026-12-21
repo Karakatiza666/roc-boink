@@ -47,7 +47,7 @@ $B check --roc=tools/roc/roc experiments/boink-targets/dvui-counter/probes/<prob
 | Tree dumps | the three `expect html` dumps are equal for both apps, for example `<window title="Counter" size="320 200"><column pad="16" gap="8" align="center"><button id="dec">-</button><label font_size="24" weight="700">1</label><button id="inc">+</button><checkbox id="fast" checked>fast</checkbox></column></window>` |
 | Hole calls | 2 per event in both apps (mount: 2 hole calls, 7 tree ops, 1 block, 10 nodes) |
 
-The dump reference is the twin, not `examples/dvui/counter.roc`: T1 asks for `column` and `checkbox`, and `counter.roc` has `row` and no checkbox. The twin is `counter.roc` with `column` and the checkbox added; the counter part of the dumps (attributes, label, buttons) has the form of `tests/dvui/scripts/counter.txt`.
+The dump reference is the twin, not `examples/dvui/counter_l3/counter.roc`: T1 asks for `column` and `checkbox`, and `counter.roc` has `row` and no checkbox. The twin is `counter.roc` with `column` and the checkbox added; the counter part of the dumps (attributes, label, buttons) has the form of `tests/dvui/scripts/counter.txt`.
 
 ### 2.1 Sizes [measured]
 
@@ -57,7 +57,7 @@ Archive of `roc build --target=x64glibc --opt=speed` (`size -t`, bytes):
 |---|---|---|---|---|---|
 | `Counter.boink` (`app.roc`) | 119,600 | 8,080 | 69,262 | 4,816 | 16 |
 | `Dvui.roc` twin (`twin/app.roc`) | 115,712 | 8,080 | 67,810 | 4,816 | 16 |
-| `examples/dvui/counter.roc` (no checkbox) | 111,096 | 6,992 | 65,242 | 3,968 | 8 |
+| `examples/dvui/counter_l3/counter.roc` (no checkbox) | 111,096 | 6,992 | 65,242 | 3,968 | 8 |
 | T2 `Form.roc` (hand-edited) | 120,064 | 8,440 | 70,063 | 5,064 | 0 |
 
 The `.boink` counter is 1,452 B (2.1 %) more text than its `Dvui.roc` twin; data is the same. The generated module also has `ops` (the template op spec), which the DVUI platform does not call (it lowers `view` with `Template.lower_checked`, D7).

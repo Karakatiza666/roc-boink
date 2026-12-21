@@ -1,4 +1,4 @@
-# examples/dvui/dashboard.roc in a real window (phase 14), started with the base URL
+# examples/dvui/dashboard_l3/dashboard.roc in a real window (phase 14), started with the base URL
 # of the local server (tests/dvui/real/routes.json) as its argument: five requests at
 # once on the HTTP pool, each panel drawn as its completion wakes the window
 # (`dvui.refresh` from the pool thread), asia past its 5 s timeout, the total. Idle

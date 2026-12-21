@@ -75,13 +75,13 @@ The first `-Ddvui` build fetches DVUI and SDL3 into Zig's cache (`~/.cache/zig/p
 ## Run an app in a window
 
 ```sh
-tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/todos.roc
+tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/todos_l3/todos.roc
 ```
 
 This builds the app (`roc build --opt=speed`), links it with the window host, installs it as `zig-out/dvui/todos` and runs it. Arguments after `--` go to the app's `init!` (one string, joined by newlines; read them with `pf.Args`):
 
 ```sh
-tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/search.roc -- http://localhost:8080
+tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/search_l3/search.roc -- http://localhost:8080
 ```
 
 After that, run the binary directly:
@@ -139,7 +139,7 @@ The examples in `examples/dvui/`:
 | frontend | `packages/dvui/` | `boink-dvui` | `dvui` | `Dvui` (windows, layout, widgets, events, `each`/`focus`/`show`/`switch`, task nodes), `Prop`, `Style`, `Color`, `Theme`, `Asset` (an image or font compiled into the app) |
 | platform | `platforms/dvui/` | `boink-dvui-platform` | `pf` | `Task` (`spawn!`, `scope!`, `all!`, `race!`, `timeout!`), `WebSocket`, `Args`, `File`, `Process`, `Timer`, `Clipboard`, `Desktop`; the Zig host with DVUI, fibers, HTTP(S), stdio |
 
-The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/web`). A view that uses only core moves between the two. A `Dvui` view does not, but its tasks do: `Html` has the same task handlers (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`) and task nodes with the same types, so an `Io(Model) => ...` task runs unchanged on the web, `pf.Task` and `pf.WebSocket` included (not files, processes or stdin; the browser's WebSocket has no Ping or Pong and closes a scope's connection with 1000, see `platforms/web/WebSocket.roc`). `examples/chat_l3/app.roc` is the task code of `examples/dvui/chat.roc` under an `Html` view.
+The app, `dvui` and the platform must name the same `core`, so they all see one `View`, `Ctx` and `Io` type. The same core runs the web block platform (`packages/html`, `platforms/web`). A view that uses only core moves between the two. A `Dvui` view does not, but its tasks do: `Html` has the same task handlers (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`) and task nodes with the same types, so an `Io(Model) => ...` task runs unchanged on the web, `pf.Task` and `pf.WebSocket` included (not files, processes or stdin; the browser's WebSocket has no Ping or Pong and closes a scope's connection with 1000, see `platforms/web/WebSocket.roc`). `examples/chat_l3/app.roc` is the task code of `examples/dvui/chat_l3/chat.roc` under an `Html` view.
 
 The design and its reasons are in [docs/gpu/DESIGN.md](../gpu/DESIGN.md). Sections 4 and 5 hold the API and the rules.
 
@@ -203,7 +203,7 @@ app [Model, main] {
 scripts/release-dvui.sh build                # the two hosts, each its own capped job
 scripts/release-dvui.sh VERSION              # after scripts/release.sh VERSION: the two bundles into dist/VERSION/
 scripts/release-dvui.sh check dist/VERSION   # apps on the URL from a fresh Roc cache, window and headless
-scripts/package-dvui.sh app examples/dvui/notes.roc   # one app as a tarball
+scripts/package-dvui.sh app examples/dvui/notes_l3/notes.roc   # one app as a tarball
 ```
 
 - **An app tarball** (`app`): `bin/<app>` (stripped; its images and fonts are inside it, no `assets/` folder ships), `share/applications/<app>.desktop`, an icon for the launcher (`APP_ICON=icon.png`, else the app's `assets/icon.png` or `assets/dot.png`), the licenses.

@@ -511,7 +511,7 @@ if [ $mutant = 1 ]; then
 			case $spec in '#'* | '') continue ;; esac
 			kill_mutant "$spec" "$old" "$new" "$what" "^fail [0-9]* $check " "at $check" || exit 1
 		done 3<scripts/spec-parity-mutants.txt
-		# SP4c: the two mutants of examples/blitz/todos.roc that scripts/blitz.sh's sets and
+		# SP4c: the two mutants of examples/blitz/todos_l3/todos.roc that scripts/blitz.sh's sets and
 		# allocs ran against tests/blitz/m3/todos.txt. A `left` that copies the list first
 		# (one more allocation per update) fails on its allocation limits; a toggle under
 		# `[].done` that also changes the todo's key fails the engine's debug check.

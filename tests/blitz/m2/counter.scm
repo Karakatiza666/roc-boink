@@ -1,12 +1,12 @@
 ; Converted from tests/blitz/m2/counter.txt by scripts/spec-from-txt.py blitz
 ; (docs/BOINK_SPECS.md 6.9, SP4c). Milestone M2 (docs/gpu/blitz-design.md 11):
-; examples/blitz/counter.roc on a real Blitz document, no window: clicks are pointer events
+; examples/blitz/counter_l3/counter.roc on a real Blitz document, no window: clicks are pointer events
 ; at the buttons' boxes (hit tested by Blitz), the router records the click handlers, the
 ; engine runs them after the driver. Run by `scripts/blitz.sh test`; the output must equal
 ; counter.expected.
 (test "Blitz m2/counter"
   (setup
-    (app "examples/blitz/counter.roc")
+    (app "examples/blitz/counter_l3/counter.roc")
     (hosts blitz))
   (steps
     (size 320 200)

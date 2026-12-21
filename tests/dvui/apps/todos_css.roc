@@ -11,7 +11,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# CSS M1 (docs/gpu/styling-css.md): examples/dvui/todos.roc with its look written as
+# CSS M1 (docs/gpu/styling-css.md): examples/dvui/todos_l3/todos.roc with its look written as
 # CSS, a small stylesheet plus inline `Dvui.style("...")`, instead of typed props. The
 # same view, so the same nodes: tests/dvui/scripts/todos-look.scm checks that both
 # give the same goldens byte for byte.
@@ -40,7 +40,7 @@ sheet =
 	\\.todo > label { flex: 1; white-space: normal }
 	\\.footer { color: var(--boink-text-muted) }
 
-# Labels as in examples/dvui/todos.roc: the window's holes read `todos` and `dark`.
+# Labels as in examples/dvui/todos_l3/todos.roc: the window's holes read `todos` and `dark`.
 view : View(Model)
 view =
 	Dvui.scope(
