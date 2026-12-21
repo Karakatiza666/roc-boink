@@ -103,9 +103,10 @@ web/size/contacts_tpl.wasm size examples/contacts_tpl/app.roc
 web/size/routes_tpl.wasm size examples/routes_tpl/app.roc
 web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc
 web/size/parts_tpl.wasm size examples/parts_tpl/app.roc
-web/size/slots_nested_tpl.wasm size examples/slots_nested_tpl/app.roc"
+web/size/slots_nested_tpl.wasm size examples/slots_nested_tpl/app.roc
+web/size/render_value_tpl.wasm size examples/render_value_tpl/app.roc"
 # Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
-NOBUDGET="web/size/parts_tpl.wasm web/size/slots_nested_tpl.wasm"
+NOBUDGET="web/size/parts_tpl.wasm web/size/slots_nested_tpl.wasm web/size/render_value_tpl.wasm"
 
 t0=$(date +%s)
 rm -rf "$WORK"

@@ -8,6 +8,7 @@
 # note: web/size/form.wasm (examples/form_tpl) measures about 266 KB (265999 B): a Form with a valid schema of four fields and a list of rows, an async name check, a submit and a draft save, the JSON encoder of its output and its request (Http.post and put, get with a path), and the form wiring of its binds; a new row, budget measured + 1 %.
 # note: web/size/routes_tpl.wasm (examples/routes_tpl, RT7) measures 280463 B: core Router, the generated Route and Routes, nine pages and three layouts, Http with a JSON codec for the post, Codec.form for the typed search and a Form; a new row, budget measured + 1 %.
 # note: RT14 (the delayed await in every web host, the user's one-host layout of 2026-12-17): every app carries the engine's delay timer and the dormant pending block, about 4 to 5 KB of wasm (counter +5020 B, perf/feature-costs.tsv). The budgets of counter, jsbench, stress, storage, outer_tpl, jsbench_tpl, routes_tpl and web/speed/jsbench_tpl are the measurement + 1 %, rounded up to 64 B.
+# note: web/size/render_value_tpl.wasm (examples/render_value_tpl, RV3, docs/RENDER_VALUE_DESIGN.md 15) measures 102599 B: a recursive tree view with `{@render e}`. The same app with a text hole in place of the value measures 83520 B (+19079 B: the tree view, its run-time lowering, View.stateless and View.value); with the same view as `{@render View.stateless(...)}` at the root (R3) 100294 B (+2305 B: the value form over R3). Recorded by hand (perf-record.sh needs systemd-run), no budget.
 # commit: ae4d62e3
 # date: 2026-12-18T08:40:04Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 1.79 2.18 2.41
@@ -33,6 +34,7 @@ web/size/routes_tpl.wasm	313085	315712
 web/speed/jsbench_tpl.wasm	125414	126464
 web/size/parts_tpl.wasm	120144	-
 web/size/slots_nested_tpl.wasm	120890	-
+web/size/render_value_tpl.wasm	102599	-
 web/runtime.js.raw	96291	97280
 web/runtime.js.br	24858	25152
 web/router.js.raw	8270	8384

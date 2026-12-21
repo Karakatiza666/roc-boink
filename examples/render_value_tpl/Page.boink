@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+
+Model : { depth : U64, width : U64, clicks : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { depth: 4, width: 2, clicks: 0 }
+</script>
+
+<!-- A view built from data (docs/RENDER_VALUE_DESIGN.md): `Tree.view` is plain Roc, recursive.
+     `{@render e}` builds it again only when a name it reads (`depth`, `width`) changes. -->
+<main>
+	<p>
+		<button id="deeper" onclick={|_| depth = depth + 1}>deeper</button>
+		<button id="wider" onclick={|_| width = width + 1}>wider</button>
+		<button id="click" onclick={|_| clicks = clicks + 1}>clicks {clicks}</button>
+	</p>
+	<p id="size">depth {depth}, width {width}</p>
+	<ul id="tree">{@render Tree.view(Tree.grow(depth, width))}</ul>
+</main>

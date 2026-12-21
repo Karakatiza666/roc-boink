@@ -53,3 +53,11 @@ expect {
 	h = TestHost.start(view, start).fire(2, "")
 	h.lawful() and h.writes() == 1 and h.html().contains("<button>1</button><b>0:a</b>")
 }
+
+# The op list boink emits has the shape that `Template.lower` makes from the view (label ops
+# and the sets of `b` left out).
+expect {
+	cx = |_| Ctx.none({})
+	data = |t| Template.ops_of(t).keep_if(|o| o.code != 7).map(|o| (o.code, o.n))
+	data(Items.ops(cx, |_, _| {})) == data(Template.lower(view, cx))
+}

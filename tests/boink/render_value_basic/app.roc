@@ -61,3 +61,11 @@ expect {
 	got = Template.ops_of(Basic.ops(|_| Ctx.none({}), |_, _| {})).keep_if(|o| o.code == 16).map(|o| (o.n, o.a, o.b))
 	got == [(0, "Basic.boink:34:2", "9"), (0, "Basic.boink:36:3", "4")]
 }
+
+# The op list boink emits has the shape that `Template.lower` makes from the view: the same op
+# codes and `n` (label ops and the sets of `b` left out; `a` of op 16 is the place).
+expect {
+	cx = |_| Ctx.none({})
+	data = |t| Template.ops_of(t).keep_if(|o| o.code != 7).map(|o| (o.code, o.n))
+	data(Basic.ops(cx, |_, _| {})) == data(Template.lower(view, cx))
+}

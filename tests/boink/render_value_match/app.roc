@@ -52,3 +52,11 @@ expect {
 	h = h0.fire(0, "")
 	h.lawful() and h.html().contains("<span><i class=\"badge\">1</i></span><span><i class=\"badge\">7</i></span>") and h.html().contains("<i class=\"circle\">3</i>")
 }
+
+# The op list boink emits has the shape that `Template.lower` makes from the view (label ops
+# and the sets of `b` left out).
+expect {
+	cx = |_| Ctx.none({})
+	data = |t| Template.ops_of(t).keep_if(|o| o.code != 7).map(|o| (o.code, o.n))
+	data(Shapes.ops(cx, |_, _| {})) == data(Template.lower(view, cx))
+}
