@@ -1072,6 +1072,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
         // NV3: the system Back of a routed app (tests/android/nav.py).
         .{ .name = "routes", .dir = "examples/android/routes_tpl", .module = "" },
+        // `{@render e}`: the item value.
+        .{ .name = "value", .dir = "examples/android/value_tpl", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist_tpl", .module = "Persist" },
         .{ .name = "net", .dir = "examples/android/net_tpl", .module = "Net" },
     };

@@ -8,7 +8,7 @@
 # ANDROID_DEVICE_RELEASE=1: the APKs are release builds (R8, no Probe, debug key) and the run is the smoke
 # check tests/android/release_smoke.py (install, start, no JNI or class error in logcat) instead of device.py.
 # ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. ANDROID_DEVICE_GROUP (counter, rows,
-# tasks-lazy, motion, anim-play, anim-system, anim-moves, nav, progress, play, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
+# tasks-lazy, motion, anim-play, anim-system, anim-moves, nav, progress, play, value, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
 # fits in 600 s, the whole list does not. The net items start servers.py on this machine and use
 # `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
 # routes.apk (examples/android/routes_tpl) is for the group nav (tests/android/nav.py, also alone: nav.py SERIAL routes.apk): the system Back of a routed app.

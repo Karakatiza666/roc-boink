@@ -6,7 +6,7 @@
   device.py --list-groups
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-motion.apk, anim.apk, routes.apk, progress.apk, play.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
+motion.apk, anim.apk, routes.apk, progress.apk, play.apk, value.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
 ITEMS (default: all). The whole list takes more than 600 s on a phone, so a run that has a time
 limit uses one group at a time: `--group GROUP` (or ANDROID_DEVICE_GROUP=GROUP in
 scripts/android-device.sh) runs the items of GROUPS[GROUP], and each group fits in 600 s.
@@ -70,6 +70,8 @@ ITEMS = [
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
     *[("play-" + i, "play") for i in PLAY_ITEMS],
+    # `{@render e}`: a view built from data (examples/android/value_tpl, on value.apk).
+    ("value", "value"),
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
@@ -85,6 +87,7 @@ GROUPS = {
     "nav": ["nav-" + i for i in NAV_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
+    "value": ["value"],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
 }
@@ -1451,6 +1454,36 @@ class Run:
         self.d.tap("patch")
         self.label_is("out PATCH", "patch", timeout=6)
         return "the server saw PATCH"
+
+    # ------------------------------------------------------------ value.apk
+
+    def t_value(self):
+        """`{@render e}`: the tree of data (level 2, level 1, end, leaf 0), deeper and wider rebuild it, a click changes only its button, `dropped` does nothing."""
+        tree = lambda t: [x for x in t if x.startswith(("level", "end", "leaf"))]
+        has = lambda t, w: w in "|".join(t).replace("|", "")
+        self.d.launch(cold=True)
+        s = self.d.wait_texts(lambda t: "level 2" in t, "the first tree")
+        want = ["level 2", "level 1", "end", "leaf 0", "leaf 0"]
+        if tree(texts(s["tree"])) != want:
+            raise Fail(f"the first tree is {tree(texts(s['tree']))}, not {want}")
+        pid = self.d.pid()
+        self.d.tap("clicks 0")
+        s = self.d.wait_texts(lambda t: has(t, "clicks 1"), "clicks 1")
+        if tree(texts(s["tree"])) != want:
+            raise Fail("a click changed the tree")
+        self.d.tap("deeper")
+        s = self.d.wait_texts(lambda t: "level 3" in t, "deeper: level 3")
+        self.d.tap("wider")
+        s = self.d.wait_texts(lambda t: sum(1 for x in t if x.startswith("leaf")) >= 6, "wider: more leaves")
+        if not has(texts(s["tree"]), "clicks 1"):
+            raise Fail("the click count was lost")
+        self.d.tap("dropped")
+        time.sleep(0.5)
+        if texts(self.d.state()["tree"]) != texts(s["tree"]):
+            raise Fail("the dropped button changed the screen")
+        log = [l for l in self.d.logcat("-s", "Boink").splitlines() if "refused" in l]
+        self.d.no_crash(pid)
+        return "tree 2/1/end/leaf 0, deeper and wider rebuild, click local, dropped inert; refused line: " + (log[0].split(": ", 1)[-1][:90] if log else "none in the log")
 
     # ------------------------------------------------------------ run
 
