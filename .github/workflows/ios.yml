@@ -33,8 +33,14 @@ jobs:
         shell: bash
         run: |
           xcodebuild -version
+          python3 -I tests/ios/launch_check.py
           scripts/ios.sh app
           otool -l .tmp/ios/BoinkReplay.app/BoinkReplay | grep -A4 LC_BUILD_VERSION
+          # The launch screen and the icon are in the bundle: Assets.car, the icon in the plist, the plist valid.
+          test -f .tmp/ios/BoinkReplay.app/Assets.car
+          plutil -lint .tmp/ios/BoinkReplay.app/Info.plist
+          plutil -extract UILaunchScreen.UIImageName raw .tmp/ios/BoinkReplay.app/Info.plist | grep -x LaunchLogo
+          plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw .tmp/ios/BoinkReplay.app/Info.plist | grep -x AppIcon
       - name: oldest runtime
         id: oldest
         if: ${{ !cancelled() }}

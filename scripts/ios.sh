@@ -23,7 +23,11 @@ app() {
 	mkdir -p "$app/cases"
 	xcrun --sdk iphonesimulator swiftc -target "arm64-apple-ios${IOS_MIN:-17.0}-simulator" -swift-version 5 -O -parse-as-library -module-name BoinkReplay \
 		-module-cache-path "$WORK/modules" -import-objc-header hostlib/anim/boink_anim.h "$src"/Core/*.swift "$src"/App/*.swift "$LIB" -o "$app/BoinkReplay"
+	# The launch screen and the icon: Assets.xcassets compiled to Assets.car (and the icon files); actool writes the CFBundleIcons keys to a partial plist.
+	xcrun actool "$src/App/Assets.xcassets" --compile "$app" --platform iphonesimulator --minimum-deployment-target "${IOS_MIN:-17.0}" \
+		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$WORK/assets-partial.plist" >/dev/null
 	cp "$src/App/Info.plist" "$app/Info.plist"
+	/usr/libexec/PlistBuddy -c "Merge $WORK/assets-partial.plist" "$app/Info.plist"
 	python3 -I tests/ios/cases.py "$app/cases"
 	# The recordings of real apps. `motion` is played when it is there.
 	for n in fade motion; do

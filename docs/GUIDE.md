@@ -24,6 +24,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Snippets: typed parameters and recursive snippets](#snippets-typed-parameters-and-recursive-snippets)
 - [Component children: slots](#component-children-slots)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
+- [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
 - [The markdown package](#the-markdown-package)
 - [Plugins](#plugins)
@@ -1480,6 +1481,10 @@ Costs:
 | Run time | Each new shape of the view is built and compiled by the template compiler of the runtime once. The compile is linear in the number of nodes |
 | Hydrated page | The data is in the page two times: in the HTML and in the flags. Keep the data small |
 | Depth | An element nested deeper than 512 levels is left out, the depth limit of the browser's HTML parser. The check build prints a `refused` line for it. The server render has no such limit, so a deeper page can differ between the server and the browser |
+
+## Launch screen and icon of a phone app
+
+An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
 
 ## Limits of the engine: rows and block handles
 

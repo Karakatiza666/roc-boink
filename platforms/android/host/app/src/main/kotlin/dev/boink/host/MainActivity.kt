@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, back)
         back.isEnabled = host.back != 0
         host.onBack = { back.isEnabled = it != 0 }
+        // The splash window background (Android 10 and 11) is the launch screen only: the app draws on a plain one.
+        window.setBackgroundDrawableResource(R.color.boink_splash_background)
         setContent {
             BoinkRoot(host)
         }

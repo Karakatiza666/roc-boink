@@ -19,6 +19,8 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
      libboink_app.so) and assets/licenses/apache-2.0-androidx.txt are in the APK (debug and release);
   5d. HTTP (AD4): the manifest has the INTERNET permission; only the debug APK has a networkSecurityConfig, and
      its XML permits cleartext for 127.0.0.1 and localhost only; no APK sets usesCleartextTraffic;
+  5e. the default launch screen (LG3): the application theme is style/Theme.Boink.Splash, the application has an icon,
+     and the resources hold drawable/splash_icon, the Android 12 splash style and mipmap/ic_launcher;
   6. the device profiles of A9 can install it: the Pixel 8 Pro (SDK 36, arm64-v8a) and the
      emulator skip-api36 (SDK 36, x86_64), each for an ABI of ABIS.
 Exit 1 with a message for each problem."""
@@ -155,6 +157,28 @@ def network_checks(bad, apk, tools, badging, tree, release):
         bad.append(f"debug: the network config names {domains}, not 127.0.0.1 and localhost only")
 
 
+def splash_checks(bad, apk, tools, tree):
+    """The theme with the Boink splash is the application theme, and its resources are in the APK (LG3)."""
+    code, res = run(os.path.join(tools, "aapt2"), "dump", "resources", apk)
+    app = re.search(r"E: application .*?(?=\n\s*E: (?!application)|\Z)", tree, re.S)
+    theme = re.search(r"android:theme\(0x01010000\)=@(0x[0-9a-f]+)", app.group(0) if app else tree)
+    names = dict(re.findall(r"resource (0x[0-9a-f]+) (\S+)", res))
+    if not theme or names.get(theme.group(1)) != "style/Theme.Boink.Splash":
+        bad.append(f"the application theme is {names.get(theme.group(1)) if theme else None}, not style/Theme.Boink.Splash (no default splash screen)")
+    if not re.search(r"android:icon\(0x01010002\)=@0x", tree):
+        bad.append("the application has no android:icon")
+    for want in ("drawable/splash_icon", "drawable/boink_splash_window", "mipmap/ic_launcher"):
+        if want not in names.values():
+            bad.append(f"no resource {want}")
+    # aapt2 prints attributes by id: 0x0101062c windowSplashScreenBackground, 0x0101062d windowSplashScreenAnimatedIcon, 0x01010054 windowBackground.
+    st = re.search(r"style/Theme\.Boink\.Splash\n(.*?)(?=\n    resource |\n  type |\Z)", res, re.S)
+    st = st.group(1) if st else ""
+    if "0x0101062d=@drawable/splash_icon" not in st or "0x0101062c=@color/" not in st:
+        bad.append("style/Theme.Boink.Splash has no windowSplashScreenAnimatedIcon and windowSplashScreenBackground (Android 12 splash screen)")
+    if "0x01010054=@drawable/boink_splash_window" not in st:
+        bad.append("style/Theme.Boink.Splash has no windowBackground boink_splash_window (Android 10 and 11 launch screen)")
+
+
 def main():
     if len(sys.argv) not in (5, 6) or (len(sys.argv) == 6 and sys.argv[5] != "release"):
         sys.exit(__doc__)
@@ -230,6 +254,7 @@ def main():
     if "assets/licenses/bionic-crt-BSD-2-Clause.txt" in names and b"Redistribution and use" not in z.read("assets/licenses/bionic-crt-BSD-2-Clause.txt"):
         bad.append("assets/licenses/bionic-crt-BSD-2-Clause.txt has no licence text")
     network_checks(bad, apk, tools, badging, tree, release)
+    splash_checks(bad, apk, tools, tree)
     if release:
         release_checks(bad, apk, tools, dex, badging)
     for dev, sdk, abi in PROFILES:

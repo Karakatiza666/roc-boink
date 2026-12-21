@@ -19,7 +19,8 @@
 # AN8: moves and exits out of the flow in the Compose player: so +0 B, apk 29274385 (+32768 B), release-apk +0 B. Inside the limits of AN5.
 # NV3 with AN8 (routes, leave guards, moves), measured: so 1149232 / 1284592 B, apk 29320065 B, release-apk 4578169 B. New limit of release-apk: + 1 %, rounded up to 64 B.
 # PIN16 (Roc nightly-2026-12-16-0107675, measured 2026-12-20, counter_tpl): the pin is back on 12-16, so the E5 gain is gone. so-arm64-v8a 1153632 (+1056 B over the old limit), so-x86_64 1289136 (+112 B), apk 29340993, release-apk 4599097. The so limits are the measured sizes; the apk limits hold.
+# LG3: the default launch screen and icon (splash_icon.png and five launcher foreground PNGs, about 80 KB of resources): release-apk measured 4684697 (the so files were already 1156224 / 1291760 B, not from this change); new limit measured + 1 %, rounded up to 64 B. The debug apk (29426806 B) stays inside its limit.
 so-arm64-v8a 1153632
 so-x86_64 1289136
 apk 29489024
-release-apk 4624000
+release-apk 4731584

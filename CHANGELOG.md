@@ -8,6 +8,7 @@
 - The check build's repair line names the place of the `{@render}` (file, line and column) when hydration falls back to a full mount of a view that breaks the HTML content model.
 - Typed snippet parameters: `{#snippet row(r : Row, depth : U64)}`. Each argument is checked against the type at each render, and a wrong argument is an error at the argument in the `.boink` file (ARGUMENT TYPE). A typed parameter adds 0 B to a release build. The language server shows the types on hover and completes type names.
 - Recursive snippets with no writes: a snippet can render itself, or a cycle of snippets can render each other, when every parameter has a type and no snippet of the cycle has a handler, `bind:`, write, `select=`, `Ctx` parameter, `{#await}` or component use. Each snippet of the cycle becomes a Roc function with no state. See the GUIDE section "Snippets: typed parameters and recursive snippets".
+- Android and iOS apps start with the Boink logo on a white launch screen (the Android 12 splash screen, a window background on Android 10 and 11, `UILaunchScreen` on iOS), and the logo is the default app icon. An app replaces it with resources of the same names (guide: "Launch screen and icon of a phone app").
 - Planned for 0.0.8: stateful recursion, recursive components and recursive snippets with writes.
 
 ### Changed

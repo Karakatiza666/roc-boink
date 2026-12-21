@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The default launch screen and icon colours of a Boink app. An app overrides a resource of the same name (see docs/GUIDE.md, Mobile apps). -->
+<resources>
+  <color name="boink_splash_background">#FFFFFFFF</color>
+  <color name="ic_launcher_background">#FFFFFFFF</color>
+  <!-- Android 10 and 11: the window background is the splash. Android 12 and later: values-v31 sets the system splash screen. -->
+  <style name="Theme.Boink.Splash" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">@drawable/boink_splash_window</item>
+  </style>
+</resources>
