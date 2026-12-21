@@ -17,12 +17,17 @@
 - `runtime.js` grows by 518 bytes raw, 106 bytes with Brotli, in every web app: the repair line's place. The budgets of the release sizes are raised.
 - The engine's template compiler leaves out an element nested deeper than 512 levels, with a `refused` line in the check build. The browser's HTML parser has the same limit.
 - The error for an untyped snippet that renders itself is now SNIPPET TYPE, with a hint that shows the type to write. It was an error with another message in 0.0.6.
+- `{@render e}` leaves out a `script` element of the data, on every target. In the check build a `refused` line tells it. A view built from data (and so a recursive snippet) keeps at most 512 nested elements on the server and in the browser start; a deeper element is left out with a `refused` line in the check build. Before, the server render of a very deep view could crash the wasm, and a browser start at a depth of 5,000 failed with a JS stack error.
+- The check build no longer reports a model capture for the values that a `{@render e}` keeps. In a release build, the first write to a list or a text that a value read copies it one time.
+
+### Fixed
+
+- A component with `{@render children()}` and a dynamic slot render such as `{@render row(item)}` in an `{#each}` no longer fails `roc check` with a concat type mismatch.
 
 ### Tests and tools
 
 - The language server shows the form, the read set and the key of `{@render e}` on hover, and completes names in it. `boink explain` prints one line for each value.
 - Tests of `{@render e}` on the DVUI, macOS, Android and iOS targets.
-
 
 ## 0.0.6 (2026-12-20)
 

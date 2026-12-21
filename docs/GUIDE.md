@@ -1363,7 +1363,7 @@ Two or more snippets can render each other. Each of them follows the same rules.
 | No state | A snippet in the cycle has no handler, no `bind:`, no write, no `select=`, no `Ctx` parameter, no `<boink:*>` element, no `{#await}` and no component use. The error RENDER names the first part that breaks this rule, for example "the handler `onclick` at line 8 stops it", and says that stateful recursion is planned for Boink 0.0.8 |
 | `key=` | `key=` on a render of a snippet in the cycle is the error RENDER |
 | Outside the cycle | The first render from outside the cycle is a view value, as in "A view built from data" below. Its key is its arguments and the names that the cycle reads |
-| Depth | The data sets the depth. The snippet has no depth limit of its own, so the data must end |
+| Depth | The data sets the depth, up to 512 nested elements. A deeper element is left out, and the check build prints a `refused` line for it. The data must end |
 
 Costs: the tree test case `tests/boink/snippet_rec_tree`, as an app in a release build, is 108,932 B. The same view written as a Roc function is 107,715 B, so the recursive snippet adds about 1.2 KB. An app with no recursive snippet gets 0 B.
 
@@ -1459,7 +1459,7 @@ Rules of use:
 | `key=` | `key={k}` gives the key: the view is built again only when `k` changes. `k` is a `Str`. The option comes after the expression, at most once |
 | Equality | Without `key=`, every name the view reads needs an equality (`is_eq`). Otherwise the error is VIEW KEY. The tree type above has `is_eq : _` for this |
 | Handlers | A view with no state cannot write the model, so a handler in it is left out. The check build prints a line that names the attribute, for example `onclick left out: {@render} has no state`. The release build prints no line, and the other attributes stay |
-| Security | The view goes through the same escaping and attribute rules as every other view (docs/RECIPES.md, "XSS"). Tag and attribute names that come from data must come from a list of your own |
+| Security | The view goes through the same escaping and attribute rules as every other view (docs/RECIPES.md, "XSS"). A `script` element of the data is left out, on every target; the check build prints a `refused` line. Tag and attribute names that come from data must come from a list of your own |
 | Types | `e` is a `View({})`. A view with state (a `View(Model)` with handlers) is a Roc type error at the `{@render}`, with the hint RENDER TYPE. Use `{@render Mod.view at p}` for that view (see the table below) |
 
 Note on the root of an app template: an expression there that reads no template name, such as `{@render Tree.view(root)}` with `root` a literal, is read as `{@render Mod.view}`, a view with state. A `View({})` value there gives a type error with a hint. Write `{@render View.stateless(e)}` there, or read a template name. In a component or an item, the same expression is the value form.
@@ -1477,10 +1477,11 @@ Costs:
 
 | Cost | Size or time |
 |---|---|
-| Release size, first use in an app | About 19 KB of release wasm: the tree view above adds 102,599 B to a copy of the app with a text hole, 83,520 B. An app with no `{@render e}` gets 0 B |
+| Release size, first use in an app | About 21 KB of release wasm: the tree view above adds 21,340 B to a copy of the app with a text hole (104,860 B and 83,520 B). An app with no `{@render e}` gets 0 B |
 | Run time | Each new shape of the view is built and compiled by the template compiler of the runtime once. The compile is linear in the number of nodes |
 | Hydrated page | The data is in the page two times: in the HTML and in the flags. Keep the data small |
-| Depth | An element nested deeper than 512 levels is left out, the depth limit of the browser's HTML parser. The check build prints a `refused` line for it. The server render has no such limit, so a deeper page can differ between the server and the browser |
+| Depth | A view built from data keeps at most 512 nested elements, on the server and in the browser start. A deeper element is left out, and the check build prints a `refused` line for it |
+| Browser parser | The HTML parser of the browser keeps 512 open elements in all, and the page elements above the view count. A view nested under N page elements loses its last N levels when the page is read. At hydration the engine finds this and repairs it, and the check build prints a line. The line names the `{@render}` (file, line and column), except for a value in an `{#await}` part, which has no place |
 
 ## Launch screen and icon of a phone app
 
