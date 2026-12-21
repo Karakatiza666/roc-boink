@@ -1152,6 +1152,19 @@ EOF
 	served_mutant 'HT1: no path through a template content' $hr/hydr_template_repair.scm host platforms/web/www/check-repairs.js 'c = kindOf.call(p) === 11 ? hostOf(p, root) : p;' 'c = p;'
 	# D14: the place in a repair line (check-repairs.js): the 4th argument not used.
 	served_mutant 'D14: the repair line has no place' $hr/hydr_place_lines.scm host platforms/web/www/check-repairs.js "\${place ? \` in {@render} at \${place}\` : ''}" ''
+	# D14, RV5 (docs/RENDER_VALUE_DESIGN.md 14, H1 and H5): the place of a value on `hy.at`, on a page whose
+	# view built from data breaks the content model (examples/hydrate_place). No export of the places
+	# (no suffix); the host's list with no place; `hy.at` not popped (the repair after the value gets its
+	# place); the place pushed on `hy.stack` as well (J6: a field the user filled in the value is reset);
+	# the value's blocks adopted as new nodes (every node is a repair, examples/hydrate_value).
+	vp=examples/hydrate_place/specs/hydr_place.scm
+	served_mutant 'D14: the places are not read' $vp host $rt 'if (check && x.anchor_places) {' 'if (false && x.anchor_places) {'
+	served_mutant 'D14: the host lists no place' $vp host platforms/web/host/host.zig '    E.anchorPlaces(&PLACES);' ''
+	served_mutant 'D14: hy.at is not popped' $vp host $rt '      if (place) hy.at.pop();' ''
+	served_mutant 'D14: the place is pushed on hy.stack' $vp expect-value $rt $'      if (place) hy.at.push(place);\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) hy.at.pop();' $'      if (place) { hy.at.push(place); hy.stack.push({ repaired: false }); }\n      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);\n      if (place) { hy.at.pop(); hy.stack.pop(); }'
+	served_mutant 'PV7: a view built from data is mounted new at hydration' examples/hydrate_value/specs/hydr_value_clean.scm host $rt '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, make);' '      for (const c of list) cur = adoptBlock(c, parent, cur, end, hy, !!place || make);'
+	# D8, PV5: `View.stateless` keeps a handler as a valid attribute name (no "refused" line).
+	served_mutant 'D8: a handler of a view built from data is a valid name' examples/hydrate_value/specs/hydr_value_stateless.scm host packages/core/View.roc 'On(e, _, _) => Static("on${e} left out: {@render} has no state", "")' 'On(e, _, _) => Static("on${e}", "")'
 	# The boot hold put in runtime.js (the release flavor): scripts/hold-check.sh fails on it.
 	if [ $build = 0 ] && pick; then
 		mkdir -p "$work/hold-mutant"
