@@ -345,6 +345,24 @@ View(s) := [
 	computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
 	computed = |f, child| derive_of(f, child, Err(None))
 
+	## A view with no state, at any state type: the form that `{@render e}` of a template
+	## gives to a plain `View({})` value. Elements, texts, static attributes, holes and
+	## blocks stay; a hole reads `{}` and the env of its block. A handler, a subscription
+	## and a task go: a dropped handler becomes the static attribute
+	## `on<event> left out: {@render} has no state`, whose name has a space, so every
+	## printer and host leaves it out. A `Gate` is its child, an `Await` its pending part
+	## (its task does not run), and a `Sub` an empty text.
+	stateless : View({}) -> View(s)
+	stateless = |plain| stateless_walk(plain, |_| {})
+
+	## The value form of a template place: what `{@render e}` writes, in generated code.
+	## `read` reads the names of `e` as a hole does (model, env, depth) and gives the key;
+	## `build` gives the plain view. An equal key (`==`) to the one the node holds gives
+	## `Err(Same)`, and `build` does not run. Else the child is `stateless` of `build`, and
+	## the next derive holds the new key. The static meaning is the child of the first key.
+	value : (s, List(U64), U64 -> k), (s, List(U64), U64 -> View({})) -> View(s) where [k.is_eq : k, k -> Bool]
+	value = |read, build| value_of(read, build, Err(None))
+
 	## Pick a branch by a value with `==`, typically a tag of a union:
 	## `switch_on(|m| m.page, [Home, Counters, About], page_view)`. A typo in
 	## a case is a type error, unlike a `switch` key string. `cases` lists the
@@ -500,7 +518,7 @@ View(s) := [
 	## engine has the same rule (hostlib/engine/style.zig); hostlib/test/styles.txt holds both
 	## to one table.
 	keeps_style : Str, Str -> Bool
-	keeps_style = |name, value| Css.keeps(name, value)
+	keeps_style = |name, val| Css.keeps(name, val)
 
 	## The close tag of an HTML element. A void element (for example `input`) has none.
 	close_tag : Str -> Str
@@ -629,7 +647,7 @@ View(s) := [
 	## (SSR3, `View.option_attrs`). Neither element has a `value` attribute.
 	page_field : Str, List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> { attrs : List([Pair(Str, Str), Bare(Str), Style(Str, Str)]), text : [NoText, Text(Str)], pick : [NoPick, Pick(Str)] }
 	page_field = |tag, rattrs| {
-		value = rattrs.fold(
+		field_value = rattrs.fold(
 			Err(None),
 			|acc, r| match r {
 				Pair("value", v) => Ok(v)
@@ -642,7 +660,7 @@ View(s) := [
 				_ => Bool.False
 			},
 		)
-		match (tag, value) {
+		match (tag, field_value) {
 			("textarea", Ok(v)) => {
 				lead = if (v.starts_with("\n") or v.starts_with("\r")) "\n" else ""
 				{ attrs: rest, text: Text("${lead}${View.escape_text(v)}"), pick: NoPick }
@@ -667,8 +685,8 @@ View(s) := [
 						_ => acc
 					},
 				)
-				value = own ?? View.collapse_space(text_of_option({}))
-				if (value == v and !rattrs.contains(Bare("selected"))) rattrs.append(Bare("selected")) else rattrs
+				opt_value = own ?? View.collapse_space(text_of_option({}))
+				if (opt_value == v and !rattrs.contains(Bare("selected"))) rattrs.append(Bare("selected")) else rattrs
 			}
 		}
 
@@ -718,6 +736,57 @@ derive_of = |f, child, old|
 			match old {
 				Ok(o) if o == v => Err(Same)
 				_ => Ok((child(v), derive_of(f, child, Ok(v))))
+			}
+		},
+	)
+
+# The walk of `stateless`. `w` carries the state type through each level: a walk whose type
+# variable is only in its result is refused as polymorphic recursion (Roc 12-16).
+stateless_walk : View({}), (s -> {}) -> View(s)
+stateless_walk = |node, w|
+	match node {
+		Text(t) => Text(t)
+		TextOf(h) => TextOf(|_, env, d| h({}, env, d))
+		El(tag, attrs, cs) => El(tag, attrs.map(stateless_attr), cs.map(|c| stateless_walk(c, w)))
+		Each(k, c) => Each(|_, env, d| k({}, env, d), stateless_walk(c, w))
+		EachBy(n, k, h, c) => EachBy(n, |_, env, d| k({}, env, d), |_, env, d| h({}, env, d), stateless_walk(c, w))
+		Show(f, c) => Show(|_, env, d| f({}, env, d), stateless_walk(c, w))
+		Switch(n, k, br) => Switch(n, |_, env, d| k({}, env, d), |key| stateless_walk(br(key), w))
+		Keyed(key, c) => Keyed(key, stateless_walk(c, w))
+		Gate(_, c) => stateless_walk(c, w)
+		Sub(_, _, _) => Text("")
+		Derive(g) =>
+			Derive(
+				|_, env, d|
+					match g({}, env, d) {
+						Ok((c, nx)) => Ok((stateless_walk(c, w), stateless_walk(nx, w)))
+						Err(Same) => Err(Same)
+					},
+			)
+		Await(_, p, _) => stateless_walk(p, w)
+	}
+
+# A handler becomes the static attribute of the dropped handler.
+stateless_attr : Attr({}) -> Attr(s)
+stateless_attr = |a|
+	match a {
+		Static(n, v) => Static(n, v)
+		Hole(k, n, h) => Hole(k, n, |_, env, d| h({}, env, d))
+		On(e, _, _) => Static("on${e} left out: {@render} has no state", "")
+		RemoveIf(e, _) => Static("on${e} left out: {@render} has no state", "")
+		OnList(e, _) => Static("on${e} left out: {@render} has no state", "")
+		Select(e) => Static("on${e} left out: {@render} has no state", "")
+	}
+
+# The derive of `value`: `old` is the key it holds (`Err(None)` before the first call).
+value_of : (s, List(U64), U64 -> k), (s, List(U64), U64 -> View({})), Try(k, [None]) -> View(s) where [k.is_eq : k, k -> Bool]
+value_of = |read, build, old|
+	Derive(
+		|m, env, d| {
+			v = read(m, env, d)
+			match old {
+				Ok(o) if o == v => Err(Same)
+				_ => Ok((View.stateless(build(m, env, d)), value_of(read, build, Ok(v))))
 			}
 		},
 	)
@@ -1270,4 +1339,58 @@ expect {
 		_ => Bool.False
 	}
 	View.render(View.el("p", [], [view]), { a: 7, b: "" }) == "<p>3</p>" and same
+}
+
+# `View.stateless`: a handler becomes the static attribute of the dropped handler, which a
+# page does not print; text, a static attribute and a hole stay, a hole reads `{}`.
+expect {
+	plain : View({})
+	plain = View.el("p", [Static("id", "a"), On("click", 0, Pure(|_, _, _, _| {})), Hole(11, "title", View.str_fn(|_| "t"))], [View.text("x"), View.text_of(|_| "h")])
+	node : View(Str)
+	node = View.stateless(plain)
+	kept = match node {
+		El("p", [Static("id", "a"), Static("onclick left out: {@render} has no state", ""), Hole(11, "title", _)], [Text("x"), TextOf(_)]) => Bool.True
+		_ => Bool.False
+	}
+	kept and View.render(node, "state") == "<p id=\"a\" title=\"t\">xh</p>"
+}
+
+# `View.stateless`: blocks stay (a show reads `{}`), a gate is its child, a subscription is empty text.
+expect {
+	plain : View({})
+	plain = View.el("div", [], [Show(|_, _, _| "1", View.text("a")), Show(|_, _, _| "", View.text("b")), Gate(|_, _, _, _, _| [], View.text("g")), Sub("every", "1", On("tick", 0, Pure(|_, _, _, _| {})))])
+	node : View(Str)
+	node = View.stateless(plain)
+	shown = match node {
+		El("div", [], [Show(_, _), Show(_, _), Text("g"), Text("")]) => Bool.True
+		_ => Bool.False
+	}
+	shown and View.render(node, "state") == "<div>ag</div>"
+}
+
+# `View.value`: a new key builds the child (stateless); an equal key is `Same` and `build` does not run.
+expect {
+	build : Str, List(U64), U64 -> View({})
+	build = |m, _, _| if m == "cd" crash "build ran" else View.el("p", [On("click", 0, Pure(|_, _, _, _| {}))], [View.text(m)])
+	node : View(Str)
+	node = View.value(|m, _, _| m.count_utf8_bytes(), build)
+	match node {
+		Derive(g) =>
+			match g("ab", [], 0) {
+				Ok((child, Derive(next))) => {
+					# "cd" has the key of "ab": `build` (it crashes on "cd") does not run.
+					same = match next("cd", [], 0) {
+						Err(Same) => Bool.True
+						Ok(_) => Bool.False
+					}
+					other = match next("xyz", [], 0) {
+						Ok(_) => Bool.True
+						Err(Same) => Bool.False
+					}
+					View.render(child, "") == "<p>ab</p>" and same and other
+				}
+				_ => Bool.False
+			}
+		_ => Bool.False
+	}
 }

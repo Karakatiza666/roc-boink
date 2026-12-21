@@ -128,6 +128,17 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	lower_await_checked : View(s), (Block -> Ctx(s)), (Block, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
 	lower_await_checked = |node, ctx, settle!, roots| lower_node([node], { ctx, settle!: table_settle(ctx, settle!, roots, lower_attr_checked) }, stubs({}), lower_attr_checked)
 
+	## The `branch` of op 16 for a `View.value` node (`{@render e}`, generated code): the
+	## table of the derive, as `lower` makes it. The call gives `[]` when the key is equal
+	## to the one the node holds, else the next derive (op 16) and the child. `cx` gives the
+	## Ctx of a block handle. A view that is not a `View.value` gives no ops.
+	value_branch : View(s), (Block -> Ctx(s)) -> Box((Call(s) -> Template(s)))
+	value_branch = |node, cx|
+		match node {
+			Derive(g) => derive_box(g, { ctx: cx, settle!: |_, _| {} }, lower_attr)
+			_ => Box.box(|_| { ops: [], gates: [] })
+		}
+
 	## The gates of a template, by gate number (an op with code 9 and `n` 2 + the number).
 	## A separate list, not an op field: an op field costs every app code (docs 7.2).
 	gates_of : Template(s) -> List(Box((Template.Pair(s) -> List(Bool))))
@@ -545,4 +556,27 @@ expect {
 	view : View({ rows : List(Str), n : U64 })
 	view = View.el("p", [], [Lift.each_lazy(rows, |r| r, Lazy.{ initial: 7, on_range: |_, m| { ..m, n: 1 } }, View.text_of(|r| r)), Lift.each_lazy(rows, |r| r, Lazy.{}, View.text("x"))])
 	codes(view) == [(1, 2, "p", ""), (7, 0, "\u(1)=", ""), (18, 0, "", ""), (1, 2, "7 4 2 0", ""), (8, 0, "range", ""), (3, 0, "", ""), (7, 0, "\u(1)=", ""), (18, 0, "", ""), (1, 1, "50 4 2 0", ""), (2, 0, "x", "")]
+}
+
+# `View.value`: the derive calls `build` only for a new key; a handler of the value is gone and
+# a hole reads `{}`. The static meaning is the child of the first key.
+expect {
+	built : Str, List(U64), U64 -> View({})
+	built = |_, _, _| View.el("p", [Attr.On("click", 0, Pure(|_, _, _, _| {})), Attr.Static("id", "a")], [View.text_of(|_| "x")])
+	node : View(Str)
+	node = View.value(|m, _, _| m, built)
+	call = |m| { model: Box.box(m), env: [], ev: "", block: 0 }
+	table = |o, m| Template.ops_of((Box.unbox(o.branch))(call(m)))
+	match Template.ops_of(Template.lower(View.el("div", [], [node]), |_| Ctx.none({}))) {
+		[_, d] => {
+			t1 = table(d, "k1")
+			same = match t1.take_first(1) {
+				[nx] => table(nx, "k1").len() == 0 and table(nx, "k2").len() == 5
+				_ => Bool.False
+			}
+			vb = Template.ops_of((Box.unbox(Template.value_branch(node, |_| Ctx.none({}))))(call("k1")))
+			d.code == 16 and d.n == 0 and same and t1.map(|x| x.code) == [16, 1, 10, 10, 3] and vb.map(|x| x.code) == [16, 1, 10, 10, 3]
+		}
+		_ => Bool.False
+	}
 }
