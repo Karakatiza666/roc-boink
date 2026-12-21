@@ -183,9 +183,28 @@ module.exports = grammar({
       '{#', token.immediate('snippet'),
       field('name', $._binder),
       '(',
-      optional(seq(field('parameter', $._binder), repeat(seq(',', field('parameter', $._binder))), optional(','))),
+      optional(seq($.snippet_parameter, repeat(seq(',', $.snippet_parameter)), optional(','))),
       ')',
       '}',
+    ),
+    // TS1: `name` or `name : Type`; the type is Roc tokens up to the next comma outside brackets
+    // (`List(a)`, `{ x : I64, y : I64 }`, `[A, B]` keep their commas inside their brackets).
+    snippet_parameter: $ => seq(
+      field('parameter', $._binder),
+      optional(seq(':', field('type', $.snippet_type))),
+    ),
+    snippet_type: $ => repeat1($._type_item),
+    _type_item: $ => choice(
+      $._word,
+      $._field,
+      $._upper,
+      $._number,
+      $._operator,
+      $._roc_string,
+      $._roc_char,
+      seq('(', repeat($._roc_item), ')'),
+      seq('[', repeat($._roc_item), ']'),
+      seq('{', repeat($._roc_item), '}'),
     ),
     // `{#match e}`, then `{:case P}` or `{:case P if c}`: P is a Roc pattern (a tag with
     // its arguments, `_`, or `A | B`), kept as a Roc token stream like an expression.

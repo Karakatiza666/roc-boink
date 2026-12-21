@@ -17,23 +17,23 @@
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.7.0, boink 0.0.4
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	91875	92672
-web/size/jsbench.wasm	116083	117120
-web/size/todomvc.wasm	135759	136960
-web/size/stress.wasm	180131	181824
-web/size/api.wasm	517638	522688
-web/size/form.wasm	266114	268672
-web/size/storage.wasm	163927	165440
-web/size/shared.wasm	115686	116736
-web/size/outer_tpl.wasm	90848	91648
-web/size/widgets.wasm	257042	259584
+web/size/counter.wasm	91950	92672
+web/size/jsbench.wasm	116158	117120
+web/size/todomvc.wasm	135834	136960
+web/size/stress.wasm	180206	181824
+web/size/api.wasm	517713	522688
+web/size/form.wasm	266189	268672
+web/size/storage.wasm	164002	165440
+web/size/shared.wasm	115761	116736
+web/size/outer_tpl.wasm	90923	91648
+web/size/widgets.wasm	257117	259584
 web/size/jsbench_tpl.wasm	108289	109120
 web/size/todomvc_tpl.wasm	115056	115968
-web/size/contacts_tpl.wasm	108650	109632
-web/size/routes_tpl.wasm	313085	315712
-web/speed/jsbench_tpl.wasm	125414	126464
-web/size/parts_tpl.wasm	120144	-
-web/size/slots_nested_tpl.wasm	120890	-
+web/size/contacts_tpl.wasm	108725	109632
+web/size/routes_tpl.wasm	313160	315712
+web/speed/jsbench_tpl.wasm	125489	126464
+web/size/parts_tpl.wasm	120219	-
+web/size/slots_nested_tpl.wasm	120965	-
 web/size/render_value_tpl.wasm	104860	-
 web/runtime.js.raw	96291	97280
 web/runtime.js.br	24858	25152

@@ -223,8 +223,10 @@ key, const, snippet, render, html
     (expression))
   (snippet_start
     (identifier)
-    (identifier)
-    (identifier))
+    (snippet_parameter
+      (identifier))
+    (snippet_parameter
+      (identifier)))
   (start_tag
     (tag_name))
   (hole
@@ -520,8 +522,10 @@ component children: snippets at a use, slot parameters, a forward
     name: (block_name))
   (snippet_start
     name: (identifier)
-    parameter: (identifier)
-    parameter: (identifier))
+    (snippet_parameter
+      parameter: (identifier))
+    (snippet_parameter
+      parameter: (identifier)))
   (start_tag
     (tag_name))
   (hole
@@ -540,3 +544,39 @@ component children: snippets at a use, slot parameters, a forward
     (tag_name))
   (end_tag
     (component_name)))
+
+============================================================
+a snippet with typed parameters (TS1)
+============================================================
+
+{#snippet row(r : Row, items : List(a), p : { x : I64, y : I64 }, t : [A, B(U8)], n)}
+	<li>{n}</li>
+{/snippet}
+
+---
+
+(document
+  (snippet_start
+    name: (identifier)
+    (snippet_parameter
+      parameter: (identifier)
+      type: (snippet_type))
+    (snippet_parameter
+      parameter: (identifier)
+      type: (snippet_type))
+    (snippet_parameter
+      parameter: (identifier)
+      type: (snippet_type))
+    (snippet_parameter
+      parameter: (identifier)
+      type: (snippet_type))
+    (snippet_parameter
+      parameter: (identifier)))
+  (start_tag
+    (tag_name))
+  (hole
+    expression: (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    name: (block_name)))

@@ -59,4 +59,4 @@
 (catch_tag error: (identifier) @variable.parameter)
 (const_tag name: (identifier) @variable)
 (snippet_start name: (identifier) @function)
-(snippet_start parameter: (identifier) @variable.parameter)
+(snippet_parameter parameter: (identifier) @variable.parameter)

@@ -614,6 +614,32 @@
     }
   },
   {
+    "type": "snippet_parameter",
+    "named": true,
+    "fields": {
+      "parameter": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "snippet_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "snippet_start",
     "named": true,
     "fields": {
@@ -626,18 +652,23 @@
             "named": true
           }
         ]
-      },
-      "parameter": {
-        "multiple": true,
-        "required": false,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "snippet_parameter",
+          "named": true
+        }
+      ]
     }
+  },
+  {
+    "type": "snippet_type",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "start_tag",

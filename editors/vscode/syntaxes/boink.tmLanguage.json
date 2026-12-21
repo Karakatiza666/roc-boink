@@ -717,12 +717,24 @@
           },
           "patterns": [
             {
+              "include": "#snippet-type-parens"
+            },
+            {
               "include": "#binder"
             },
             {
               "include": "#comma"
             }
           ]
+        }
+      ]
+    },
+    "snippet-type-parens": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        {
+          "include": "#snippet-type-parens"
         }
       ]
     },
