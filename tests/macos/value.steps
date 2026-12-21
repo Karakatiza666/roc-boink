@@ -1,0 +1,13 @@
+# examples/macos/value_tpl on the Linux test host (zig build macos-linux-test; the step verbs:
+# platforms/macos/engine/linux_host.zig). `{@render e}` with a Mac view built from data (T3):
+# the first tree and the dropped handler's report line (the host starts with the check on; BOINK_NOCHECK=1 would print none), a write of a
+# name the value reads (a new tree), a write of another name (the value does not run again),
+# and the button whose handler `stateless` left out (a click on it fails: no handler).
+start
+dump
+click button "clicks 0"
+dump
+click button "deeper"
+dump
+click button "wider"
+dump

@@ -1,0 +1,90 @@
+> start
+check: refused the attribute name `onclick left out: {@render} has no state` (docs/RECIPES.md, "XSS")
+= TEMPLATE 3 PROTO 32 ATTRDEF 10 HANDLER 3 SLOT 2 CLONE 3 TEXT 3 ATTR 4 | views 16 calls 7 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "12 12 12 12"
+    (hstack :spacing "8"
+      (button "deeper")
+      (button "wider")
+      (button "clicks " "0"))
+    (text "depth " "2" ", width " "1")
+    (vstack :spacing "2"
+      (vstack :spacing "2" :padding "0 8 0 8"
+        (text :weight "semibold" "level 2")
+        (vstack :spacing "2" :padding "0 8 0 8"
+          (text :weight "semibold" "level 1")
+          (text "end")
+          (text "leaf 0"))
+        (text "leaf 0")))
+    (vstack
+      (button "dropped"))))
+> click button "clicks 0"
+= TEXT 1 | views 0 calls 1 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "12 12 12 12"
+    (hstack :spacing "8"
+      (button "deeper")
+      (button "wider")
+      (button "clicks " "1"))
+    (text "depth " "2" ", width " "1")
+    (vstack :spacing "2"
+      (vstack :spacing "2" :padding "0 8 0 8"
+        (text :weight "semibold" "level 2")
+        (vstack :spacing "2" :padding "0 8 0 8"
+          (text :weight "semibold" "level 1")
+          (text "end")
+          (text "leaf 0"))
+        (text "leaf 0")))
+    (vstack
+      (button "dropped"))))
+> click button "deeper"
+= TEMPLATE 1 PROTO 17 ATTRDEF 9 CLONE 1 TEXT 1 REMOVE 1 | views 10 calls 1 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "12 12 12 12"
+    (hstack :spacing "8"
+      (button "deeper")
+      (button "wider")
+      (button "clicks " "1"))
+    (text "depth " "3" ", width " "1")
+    (vstack :spacing "2"
+      (vstack :spacing "2" :padding "0 8 0 8"
+        (text :weight "semibold" "level 3")
+        (vstack :spacing "2" :padding "0 8 0 8"
+          (text :weight "semibold" "level 2")
+          (vstack :spacing "2" :padding "0 8 0 8"
+            (text :weight "semibold" "level 1")
+            (text "end")
+            (text "leaf 0"))
+          (text "leaf 0"))
+        (text "leaf 0")))
+    (vstack
+      (button "dropped"))))
+> click button "wider"
+= TEMPLATE 1 PROTO 23 ATTRDEF 9 CLONE 1 TEXT 1 REMOVE 1 | views 13 calls 1 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "12 12 12 12"
+    (hstack :spacing "8"
+      (button "deeper")
+      (button "wider")
+      (button "clicks " "1"))
+    (text "depth " "3" ", width " "2")
+    (vstack :spacing "2"
+      (vstack :spacing "2" :padding "0 8 0 8"
+        (text :weight "semibold" "level 3")
+        (vstack :spacing "2" :padding "0 8 0 8"
+          (text :weight "semibold" "level 2")
+          (vstack :spacing "2" :padding "0 8 0 8"
+            (text :weight "semibold" "level 1")
+            (text "end")
+            (text "leaf 0")
+            (text "leaf 1"))
+          (text "leaf 0")
+          (text "leaf 1"))
+        (text "leaf 0")
+        (text "leaf 1")))
+    (vstack
+      (button "dropped"))))
