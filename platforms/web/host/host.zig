@@ -1696,13 +1696,47 @@ fn dbgCapture() void {
     for (TOP_PTR[0..TOP_N]) |p| {
         if (!seen.put(p, 0)) countInside(&seen, p, &budget);
     }
+    var tables: std.ArrayList(usize) = .empty;
+    defer tables.deinit(gpa);
+    E.valueTables(&tables);
     for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
         const rc = refcount(p);
-        if (rc > n and rc < 1 << 16 and !sliceTop(p)) {
+        if (rc > n and rc < 1 << 16 and !sliceTop(p) and rc > n + derivesHold(tables.items, &seen, p)) {
             tellCapture(p, @intCast(rc), n);
             return;
         }
     }
+}
+
+/// The references to top part `p` that the tables of child derives hold: the key and the view
+/// from data of each `{@render e}` value (docs/RENDER_VALUE_DESIGN.md D7). Allowed holders, so
+/// the check tells only the references past these. The walk stops at the parts of the model
+/// (`model`): their references are counted in the model already.
+fn derivesHold(tables: []const usize, model: *const PtrMap, p: usize) usize {
+    var n: usize = 0;
+    var budget: u32 = DEEP_BUDGET;
+    var seen = PtrMap{};
+    defer seen.deinit();
+    var stack: std.ArrayList(usize) = .empty;
+    defer stack.deinit(gpa);
+    for (tables) |t| {
+        const s = heapSpan(t);
+        if (s == 0 or seen.put(s, 0)) continue;
+        stack.append(gpa, s) catch trap();
+        while (stack.pop()) |at| {
+            for (wordsFrom(at, at + 16)) |w| {
+                // An incomplete walk counts fewer: the check then tells (no line is lost).
+                if (budget == 0) return n;
+                budget -= 1;
+                const c = pointerOf(w);
+                if (c == p) n += 1;
+                const cs = heapSpan(c);
+                if (cs == 0 or c == p or c == E.MODEL or model.get(c) != null) continue;
+                if (!seen.put(cs, 0)) stack.append(gpa, cs) catch trap();
+            }
+        }
+    }
+    return n;
 }
 
 /// A span of the model graph: its data start (the lowest pointer to it), the

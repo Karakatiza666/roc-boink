@@ -2,7 +2,9 @@
 ; runners. A chain 32 levels deep and a list of 5,000 elements mount (each claim has the runner's
 ; time limit), a write of another field leaves them as they are, a write of a name they read mounts
 ; a new value from data, and the render law holds after each step. The handler and the `javascript:`
-; URL of the view's data are left out.
+; URL of the view's data are left out. A value whose key holds a list and a heap string of the model
+; (`card(title, names)`) keeps the law at its mount and after a write of each (the key and the view
+; from data are allowed holders of a part of the model, D7).
 (test "render value: a view from data mounts, a write changes it"
   (setup
     (app "tests/spec/render_value_tpl/app.roc")
@@ -26,4 +28,12 @@
     (expect-count (css "#deep li") 34)
     (click (css "#fewer"))
     (expect-count (css "#wide li") 4999)
+    (expect-law)
+    (expect-count (css "#card li") 3)
+    (click (css "#add"))
+    (expect-count (css "#card li") 4)
+    (expect-text (css "#card li:last-child") "added")
+    (expect-law)
+    (click (css "#retitle"))
+    (expect-text (css "#card h2") "title title title title title title title title !")
     (expect-law)))

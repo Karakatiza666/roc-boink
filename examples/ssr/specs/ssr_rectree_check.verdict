@@ -4,4 +4,5 @@ ok 2 expect-law
 ok 3 click css "#grow"
 ok 4 expect-count css "#outline li" 5
 ok 5 expect-text css "#outline > li > ul > li > ul > li.leaf" "a"
-passed 5 of 5
+ok 6 expect-law
+passed 6 of 6

@@ -2,12 +2,12 @@
 import core.Ctx
 import Shapes
 
-Model : { word : Str, depth : U64, wide : U64, clicks : U64 }
+Model : { word : Str, depth : U64, wide : U64, clicks : U64, title : Str, names : List(Str) }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { word: "first", depth: 32, wide: 5000, clicks: 0 }
+init! = |_flags, _ctx| { word: "first", depth: 32, wide: 5000, clicks: 0, title: Str.join_with(List.repeat("title ", 8), ""), names: List.repeat("name", 3) }
 </script>
 
 <main id="top">
@@ -18,5 +18,8 @@ init! = |_flags, _ctx| { word: "first", depth: 32, wide: 5000, clicks: 0 }
 	<button id="fewer" onclick={|_| wide = 4999}>fewer</button>
 	<section id="word">{@render Shapes.good(word)}</section>
 	<section id="deep"><ul>{@render Shapes.chain(depth)}</ul></section>
+	<button id="add" onclick={|_| names = names.append("added")}>add</button>
+	<button id="retitle" onclick={|_| title = title.concat("!")}>retitle</button>
+	<section id="card">{@render Shapes.card(title, names)}</section>
 	<section id="wide">{@render Shapes.wide(wide)}</section>
 </main>

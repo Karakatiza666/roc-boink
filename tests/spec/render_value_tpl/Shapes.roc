@@ -29,4 +29,8 @@ Shapes := [].{
 				Html.el("a", [Html.attr("id", "hlink"), Html.attr("href", "javascript:alert(1)")], [Html.text("link")]),
 			],
 		)
+
+	## A card of a title and a list: the key of `{@render Shapes.card(title, names)}` holds both, and the view holds the title.
+	card : Str, List(Str) -> View({})
+	card = |title, names| Html.el("div", [], [Html.el("h2", [], [Html.text(title)]), Html.el("ol", [], names.map(|s| Html.el("li", [], [Html.text(s)])))])
 }

@@ -643,6 +643,29 @@ pub fn Engine(comptime H: type) type {
             }
         }
 
+        /// The data start of the op list of each table that a derive of the child form (`n` 0)
+        /// holds: the table in its state (its key and its view from data, `View.value`) and the
+        /// table of each switch entry compiled for its child (`partEntry`, kept for a later
+        /// table of the same shape), which can be an earlier one. The check host's capture check
+        /// counts the references these tables hold (docs/RENDER_VALUE_DESIGN.md D7).
+        pub fn valueTables(out: *std.ArrayList(usize)) void {
+            for (BLOCKS.items) |*b| {
+                if (!b.live) continue;
+                for (b.slots, tmpl(b.tmpl).slots) |*s, *sl| {
+                    if (sl.kind != compile.DERIVE or opOf(sl.key).n & compile.OWN_N != 0 or s.key.items.len == 0) continue;
+                    const ops = tableOf(s.key.items).ops.items();
+                    if (ops.len > 0) out.append(gpa, @intFromPtr(ops.ptr)) catch H.oom();
+                }
+            }
+            for (SWITCH.items) |*e| {
+                if (e.tmpl == NONE) continue;
+                const sl = &tmpl(e.tmpl).slots[e.slot];
+                if (sl.kind != compile.DERIVE or opOf(sl.key).n & compile.OWN_N != 0) continue;
+                const ops = e.lowered.ops.items();
+                if (ops.len > 0) out.append(gpa, @intFromPtr(ops.ptr)) catch H.oom();
+            }
+        }
+
         /// The anchor handle, then the pointer and the length of the place (`a` of the op), of each
         /// derive slot of the child form (`n` 0) of the live blocks whose place is not empty,
         /// three words each, appended to `out`: the check host's hydration repair line names

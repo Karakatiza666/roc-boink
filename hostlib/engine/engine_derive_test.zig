@@ -547,6 +547,35 @@ test "anchorPlaces: two value slots each have their own anchor and place (RV12)"
     try tt.expect(out.items[0] != out.items[3]);
 }
 
+// RV3b (docs/RENDER_VALUE_DESIGN.md D7): `valueTables` gives the op list of the table that each
+// derive of the child form holds (its key and its view), with or without a place, then the table
+// of each switch entry of such a derive; nothing of a reader derive.
+test "valueTables: the tables of each child derive and of its entries; none of a reader derive (RV3b)" {
+    reset();
+    defer cleanup();
+    E.CHECK = false;
+    defer E.CHECK = true;
+    var o = placeOps("Page.boink:14:21");
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &o, .length = o.len, .capacity_or_alloc_ptr = o.len } };
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    var out: std.ArrayList(usize) = .empty;
+    defer out.deinit(A);
+    E.valueTables(&out);
+    // The slots: 0 the reader derive, 1 the value with a place, 2 the value with none.
+    var want: [2]usize = undefined;
+    for (&want, [_]usize{ 1, 2 }) |*w, k| w.* = @intFromPtr(std.mem.bytesToValue(TTemplate, E.blk(0).slots[k].key.items[0..@sizeOf(TTemplate)]).ops.items().ptr);
+    try tt.expectEqualSlices(usize, &want, out.items[0..2]);
+    // The entries: one for each child, from the table its derive holds; none of the reader derive.
+    try tt.expectEqualSlices(usize, &want, out.items[2..]);
+
+    // The blocks freed: no table in a state; an entry kept for a later mount still holds its table.
+    E.removeRoot();
+    out.clearRetainingCapacity();
+    E.valueTables(&out);
+    for (out.items) |p| try tt.expect(p == want[0] or p == want[1]);
+}
+
 // ---------------------------------------------------------------------------
 // IT2 (.tmp/design/v005/it.md 3.2): the reader marks in the high half of `n`, on any op kind
 // (T8), beside the op's own flags in the low half (T9). The view has the shape boink gives an
