@@ -356,7 +356,7 @@ View(s) := [
 	## `script left out: {@render} does not take a script` takes its place, which every printer
 	## and host leaves out as the dropped handler, with the same "refused" line in a check build.
 	stateless : View({}) -> View(s)
-	stateless = |plain| stateless_walk(plain, |_| {})
+	stateless = |plain| stateless_walk(plain, |_| {}, 0)
 
 	## The value form of a template place: what `{@render e}` writes, in generated code.
 	## `read` reads the names of `e` as a hole does (model, env, depth) and gives the key;
@@ -745,34 +745,38 @@ derive_of = |f, child, old|
 
 # The walk of `stateless`. `w` carries the state type through each level: a walk whose type
 # variable is only in its result is refused as polymorphic recursion (Roc 12-16).
-stateless_walk : View({}), (s -> {}) -> View(s)
-stateless_walk = |node, w|
+stateless_walk : View({}), (s -> {}), U64 -> View(s)
+stateless_walk = |node, w, depth|
 	match node {
 		Text(t) => Text(t)
 		TextOf(h) => TextOf(|_, env, d| h({}, env, d))
 		El(tag, attrs, cs) =>
-			if (is_script(tag)) {
+			if (depth >= max_depth) {
+				# The cap of the engine: a deeper element is left out, as `render_at` does (a check build tells it).
+				dbg "boink: refused the element nested deeper than 512 `${tag}` (docs/RECIPES.md, \"XSS\")"
+				Text("")
+			} else if (is_script(tag)) {
 				# A script from data does not run: an empty inert template with the static attribute of the dropped element.
 				El("template", [Static("script left out: {@render} does not take a script", "")], [])
 			} else {
-				El(tag, attrs.map(stateless_attr), cs.map(|c| stateless_walk(c, w)))
+				El(tag, attrs.map(stateless_attr), cs.map(|c| stateless_walk(c, w, depth + 1)))
 			}
-		Each(k, c) => Each(|_, env, d| k({}, env, d), stateless_walk(c, w))
-		EachBy(n, k, h, c) => EachBy(n, |_, env, d| k({}, env, d), |_, env, d| h({}, env, d), stateless_walk(c, w))
-		Show(f, c) => Show(|_, env, d| f({}, env, d), stateless_walk(c, w))
-		Switch(n, k, br) => Switch(n, |_, env, d| k({}, env, d), |key| stateless_walk(br(key), w))
-		Keyed(key, c) => Keyed(key, stateless_walk(c, w))
-		Gate(_, c) => stateless_walk(c, w)
+		Each(k, c) => Each(|_, env, d| k({}, env, d), stateless_walk(c, w, depth))
+		EachBy(n, k, h, c) => EachBy(n, |_, env, d| k({}, env, d), |_, env, d| h({}, env, d), stateless_walk(c, w, depth))
+		Show(f, c) => Show(|_, env, d| f({}, env, d), stateless_walk(c, w, depth))
+		Switch(n, k, br) => Switch(n, |_, env, d| k({}, env, d), |key| stateless_walk(br(key), w, depth))
+		Keyed(key, c) => Keyed(key, stateless_walk(c, w, depth))
+		Gate(_, c) => stateless_walk(c, w, depth)
 		Sub(_, _, _) => Text("")
 		Derive(g) =>
 			Derive(
 				|_, env, d|
 					match g({}, env, d) {
-						Ok((c, nx)) => Ok((stateless_walk(c, w), stateless_walk(nx, w)))
+						Ok((c, nx)) => Ok((stateless_walk(c, w, 0), stateless_walk(nx, w, 0)))
 						Err(Same) => Err(Same)
 					},
 			)
-		Await(_, p, _) => stateless_walk(p, w)
+		Await(_, p, _) => stateless_walk(p, w, depth)
 	}
 
 # A `script` tag, ASCII case ignored.

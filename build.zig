@@ -352,7 +352,7 @@ pub fn build(b: *std.Build) void {
     roc_test_host.has_side_effects = true;
     test_roc_host.dependOn(&roc_test_host.step);
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
-    const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; strip-js-test, the comment stripper of the release runtime.js");
+    const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; depth-cap-test, the element depth cap of 512 on the web; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
@@ -495,6 +495,17 @@ pub fn build(b: *std.Build) void {
         if (boink_step) |s| run.step.dependOn(s);
         run.setEnvironmentVariable("BOINK", boink_path);
         b.step("keep-test", "The web platform's keep (dev mode level 3): TodoMVC through roc_keep_save and roc_keep_load").dependOn(&run.step);
+        test_node.dependOn(&run.step);
+    }
+    {
+        // The element depth cap of 512 on the web: a view built from data 512, 513, 1000 and 5000
+        // deep, in the check wasm and the release wasm, driven in node (tests/web/depth_cap/run.sh, bounded).
+        const run = b.addSystemCommand(&.{ "tests/web/depth_cap/run.sh", roc, opt });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        if (boink_step) |s| run.step.dependOn(s);
+        run.setEnvironmentVariable("BOINK", boink_path);
+        b.step("depth-cap-test", "The element depth cap of 512 on the web (tests/web/depth_cap): 512 to 5000 deep in node").dependOn(&run.step);
         test_node.dependOn(&run.step);
     }
     {
