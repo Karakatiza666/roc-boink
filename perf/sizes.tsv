@@ -27,8 +27,8 @@ web/size/storage.wasm	163927	165440
 web/size/shared.wasm	115686	116736
 web/size/outer_tpl.wasm	90848	91648
 web/size/widgets.wasm	257042	259584
-web/size/jsbench_tpl.wasm	108214	109120
-web/size/todomvc_tpl.wasm	114981	115968
+web/size/jsbench_tpl.wasm	108289	109120
+web/size/todomvc_tpl.wasm	115056	115968
 web/size/contacts_tpl.wasm	108650	109632
 web/size/routes_tpl.wasm	313085	315712
 web/speed/jsbench_tpl.wasm	125414	126464
