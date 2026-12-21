@@ -1893,6 +1893,8 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32, rf: ?routesm
         const set = r.reads orelse r.writes orelse r.labels;
         const verb = if (r.writes != null or std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "reads and writes" else "reads";
         var line: std.ArrayList(u8) = .empty;
+        // PV11: the value form is a `View({})` built from data, built again when its reads change.
+        if (std.mem.eql(u8, r.kind, "view")) try line.appendSlice(a, "a view value (`View({})`), built again when its reads change\n\n");
         const name = if (std.mem.eql(u8, r.kind, "keys")) "keys of" else if (std.mem.eql(u8, r.kind, "scope")) "label scope of" else r.kind;
         if (std.mem.eql(u8, r.kind, "arm"))
             try line.print(a, "**arm {s}** {s} ", .{ r.what, verb })
@@ -2662,6 +2664,33 @@ test "lsp_analyze: the hover of a `{:case}` payload (JF5): its type from the uni
         std.debug.print("hover lacks the pattern: {s}\n", .{o.contents.value});
         return error.TestUnexpectedResult;
     }
+}
+
+test "lsp_analyze: the value form {@render e} (R4, PV11): hover and completion" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Ctx\nimport html.Html\nModel : { title : Str, items : List(Str), other : U64 }\ncard : Str, List(Str) -> View({})\ncard = |t, xs| Html.el(\"div\", [], [Html.text(t)])\n</script>\n<main>{@render card(title, items)}{@render card(title, items) key={other}}</main>\n";
+    const Case = struct { at: []const u8, want: []const u8 };
+    for ([_]Case{
+        .{ .at = "{@render card(ti", .want = "title : Str" },
+        .{ .at = "{@render ca", .want = "card : Str, List(Str) -> View({})" },
+        .{ .at = "{@render ca", .want = "a view value (`View({})`), built again when its reads change" },
+        .{ .at = "{@render ca", .want = "**view** `{@render} value (R4), key (title, items)` reads `title`, `items`" },
+        .{ .at = "{@render card(title, items) key={ot", .want = "other : U64" },
+    }) |c| {
+        const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/M.boink", .text = src, .position = pointAfter(src, c.at) })) orelse {
+            std.debug.print("no hover after {s}\n", .{c.at});
+            return error.TestUnexpectedResult;
+        };
+        if (std.mem.indexOf(u8, h.contents.value, c.want) == null) {
+            std.debug.print("hover after {s} lacks {s}: {s}\n", .{ c.at, c.want, h.contents.value });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Completion inside `e`, as in a hole: the names of the model; and after `.` its fields.
+    const items = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "<main>{@render card(ti") });
+    try testing.expect(hasLabel(items, "title") and hasLabel(items, "items") and hasLabel(items, "other"));
 }
 
 test "lsp_analyze: typed snippet parameters (P3a, TS5): hover and completion" {

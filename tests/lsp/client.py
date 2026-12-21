@@ -588,6 +588,16 @@ def check_define(srv):
     expect_hover("hover: an untyped snippet parameter is inferred at each use (P3a)", TH(*pos_of(text, "<li>{label")), ["label", "inferred at each use"])
     expect_hover("hover: a snippet's name in its render shows its parameter types (P3a)", TH(*pos_of(text, "{@render shown")), ["shown(value : Str, all : List(a))"])
     srv.close(typed)
+    # PV11 (L1): the value form {@render e}: the type of a name and of the function, the read set
+    # and the key on hover; the names of the model in `e` as in a hole.
+    rv = os.path.join(ROOT, "tests/boink/render_value_basic/Basic.boink")
+    text = srv.open(rv)
+    RH = lambda *p: srv.at("textDocument/hover", rv, *p)
+    expect_hover("hover: the value form shows its read set and key (PV11)", RH(*pos_of(text, "{@render card")), ["a view value (`View({})`)", "reads `title`, `items`", "key (title, items)"])
+    expect_hover("hover: the function of the value form shows its annotation (PV11)", RH(*pos_of(text, "{@render ca")), ["card : Str, List(Str) -> View({})"])
+    expect_hover("hover: a name in the value form has its type (PV11)", RH(*pos_of(text, "{@render card(ti")), ["title : Str"])
+    expect_labels("complete: names of the model in the value form (PV11)", srv.at("textDocument/completion", rv, *pos_of(text, "{@render card(ti")), ["title", "items", "other"])
+    srv.close(rv)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     counter = os.path.join(ROOT, "tests/boink/m2/Counter.boink")
     plain = os.path.join(ROOT, "tests/boink/m2/Plain.roc")
