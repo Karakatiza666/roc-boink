@@ -39,3 +39,6 @@ tests/markdown/gfm.txt
 
 .devcontainer
 opencode.json
+
+.gradle/
+platforms/android/build/
