@@ -13610,7 +13610,7 @@ pub const Gen = struct {
     /// and `boink_sn`, the root count of the slots among the kids of op 103 `boink_i` (JF7).
     fn emitSlotFns(g: *Gen, o: *Out, sp: []const u8, sx: []const u8) !void {
         const a = g.a;
-        const one = g.own_slots.len == 1;
+        const one = g.plainSlots() == 1;
         if (g.slot_sites.items.len > 0) {
             // C4: the renders of dynamic slots (op 104): the slot's ops for the arguments and
             // the env depth there, or its fallback when the use gave no content.
@@ -13678,12 +13678,31 @@ pub const Gen = struct {
     /// The slot record field of slot `boink_o.i`, then `tail`: a field, or a match on the number.
     fn slotSelect(g: *Gen, o: *Out, ind: usize, head: []const u8, tail: []const u8) !void {
         const a = g.a;
-        if (g.own_slots.len == 1) return o.ln(a, ind, try g.print("{s}boink_sl.{s}{s}", .{ head, g.own_slots[0].name, tail }));
+        // Op 102 names a plain slot: a dynamic slot's `ops` is a function, so it is no arm.
+        const last = g.lastPlainSlot();
+        if (g.plainSlots() == 1) return o.ln(a, ind, try g.print("{s}boink_sl.{s}{s}", .{ head, g.own_slots[last].name, tail }));
         try o.ln(a, ind, try g.print("{s}match boink_o.i {{", .{head}));
         for (g.own_slots, 0..) |sl, k| {
-            if (k + 1 == g.own_slots.len) try o.ln(a, ind + 1, try g.print("_ => boink_sl.{s}{s}", .{ sl.name, tail })) else try o.ln(a, ind + 1, try g.print("{d} => boink_sl.{s}{s}", .{ k, sl.name, tail }));
+            if (sl.dynamic) continue;
+            if (k == last) try o.ln(a, ind + 1, try g.print("_ => boink_sl.{s}{s}", .{ sl.name, tail })) else try o.ln(a, ind + 1, try g.print("{d} => boink_sl.{s}{s}", .{ k, sl.name, tail }));
         }
         try o.ln(a, ind, "}");
+    }
+
+    fn plainSlots(g: *const Gen) usize {
+        var n: usize = 0;
+        for (g.own_slots) |sl| {
+            if (!sl.dynamic) n += 1;
+        }
+        return n;
+    }
+
+    fn lastPlainSlot(g: *const Gen) usize {
+        var last: usize = 0;
+        for (g.own_slots, 0..) |sl, k| {
+            if (!sl.dynamic) last = k;
+        }
+        return last;
     }
 
     /// A hole of the op list (not in a part: a part's view has its own scopes) names paths.

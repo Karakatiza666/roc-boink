@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A slot at the root and a dynamic slot in an `{#each}`: boink_slot has no arm for the dynamic one.
+Binds : { items : List(Str) }
+</script>
+
+<div class="rows">{@render children()}<ul>{#each items as it (it)}<li class="r">{@render row(it)}</li>{/each}</ul></div>

@@ -1,0 +1,8 @@
+<script lang="roc">
+import Rows
+Model : { rs : Rows.Binds }
+</script>
+
+<main>
+	<Rows bind:items={rs.items}>{#snippet row(x)}<b class="x">{x}</b>{/snippet}<i class="c">c</i></Rows>
+</main>
