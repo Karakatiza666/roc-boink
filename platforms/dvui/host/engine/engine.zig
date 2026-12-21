@@ -319,6 +319,7 @@ pub fn Engine(comptime Sink: type) type {
             SINK = sink;
             sink.on_left = &leftBlock;
             compile.misplaced = &misplaced;
+            compile.refused = &refused;
             Core.DBG_EVENT = "init";
             // A dev build: the model kept over a rebuild in place of `init!`'s (host `dev.zig`).
             Core.MODEL = devmod.kept(abi.roc_init(roc.str(flags)));
@@ -749,6 +750,22 @@ pub fn Engine(comptime Sink: type) type {
         pub fn takeReport(out: *std.ArrayList(u8)) void {
             out.appendSlice(gpa, Core.REPORT.items) catch oom();
             Core.REPORT.clearRetainingCapacity();
+        }
+
+        /// A name or declaration that the compiler leaves out (compile.zig `tell`: D8, D15): a
+        /// report line in the check, as the web check host prints it.
+        fn refused(what: []const u8, name: []const u8, value: []const u8) void {
+            if (!Core.CHECK) return;
+            Core.say("refused ");
+            Core.say(what);
+            Core.say(" `");
+            Core.say(name[0..@min(name.len, 60)]);
+            Core.say("` (docs/RECIPES.md, \"XSS\")");
+            if (value.len > 0) {
+                Core.say(": ");
+                Core.say(value[0..@min(value.len, 60)]);
+            }
+            Core.say("\n");
         }
 
         /// An item action outside its list (`compile.MISPLACED`): a report line, at

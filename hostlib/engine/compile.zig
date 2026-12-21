@@ -2020,6 +2020,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     var nattrs: u32 = 0;
                     for (attrs.start..attrs.end) |k| {
                         const a = &c.ops[k];
+                        // As the HTML output: a name that is not a name (D8, D15) goes, a hole too.
+                        if (a.code >= STATIC and a.code <= BOOL and !names.isName(c.str(k, "a"))) {
+                            tell("the attribute name", c.str(k, "a"));
+                            continue;
+                        }
                         if (a.code == MISPLACED) {
                             if (misplaced) |f| f(c.str(k, "a"), c.str(k, "b"));
                             continue;

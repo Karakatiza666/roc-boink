@@ -517,6 +517,7 @@ pub fn Adapter(comptime R: type) type {
             E.CHECK = check;
             // MP1: only the test variant reports it (a release library has 0 B of the hook).
             if (timed) compile.misplaced = &misplaced;
+            compile.refused = &refused;
             E.DBG_EVENT = "init";
             nav.gpa = gpa;
             nav.reset(nav.fromFlags(flags));
@@ -525,6 +526,22 @@ pub fn Adapter(comptime R: type) type {
             E.EPOCH = 1;
             E.STAT_CALLS = 0;
             _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+        }
+
+        /// A name or declaration that the compiler leaves out (compile.zig `tell`: D8, D15): a
+        /// report line in the check, as the web check host prints it.
+        fn refused(what: []const u8, name: []const u8, value: []const u8) void {
+            if (!E.CHECK) return;
+            E.say("refused ");
+            E.say(what);
+            E.say(" `");
+            E.say(name[0..@min(name.len, 60)]);
+            E.say("` (docs/RECIPES.md, \"XSS\")");
+            if (value.len > 0) {
+                E.say(": ");
+                E.say(value[0..@min(value.len, 60)]);
+            }
+            E.say("\n");
         }
 
         /// An item action outside its list (`compile.MISPLACED`, from the checked lowering,
