@@ -6,11 +6,15 @@
 - `{@render e}`: a template shows a plain Roc view that the app builds from template values. It takes an optional `key={k}`, and it stands where an element can stand: a component, an `{#each}` item, a `{#match}` case, a snippet or slot content. A recursive function shows a tree of any depth with no component for each level. Ready on the web (browser and server render), Blitz, DVUI, macOS, Android and iOS (guide: "A view built from data").
 - The package `boink-markdown` (`packages/markdown`, import name `md`): `Md.parse` reads CommonMark 0.31.2 with GFM tables and gives the blocks of a text as a plain tree with text and no byte offsets (`Md.Block`, `Md.Inline`, with `==` and JSON methods), with `Md.plain`, `Md.slug` and the options `tables`, `autolinks`, `ids` and `max_depth`. With `autolinks`, bare `www.` addresses, `http://`, `https://` and `ftp://` URLs and email addresses in the text become links (`auto: Extended`; GFM extended autolinks, never in code, inline HTML, link content or image alt text). The markdown plugin uses its parser; its output does not change. The release has it as the asset `roc-boink-markdown-<hash>.tar.zst`, with a row in `urls.txt` and `manifest.json`.
 - The check build's repair line names the place of the `{@render}` (file, line and column) when hydration falls back to a full mount of a view that breaks the HTML content model.
+- Typed snippet parameters: `{#snippet row(r : Row, depth : U64)}`. Each argument is checked against the type at each render, and a wrong argument is an error at the argument in the `.boink` file (ARGUMENT TYPE). A typed parameter adds 0 B to a release build. The language server shows the types on hover and completes type names.
+- Recursive snippets with no writes: a snippet can render itself, or a cycle of snippets can render each other, when every parameter has a type and no snippet of the cycle has a handler, `bind:`, write, `select=`, `Ctx` parameter, `{#await}` or component use. Each snippet of the cycle becomes a Roc function with no state. See the GUIDE section "Snippets: typed parameters and recursive snippets".
+- Planned for 0.0.8: stateful recursion, recursive components and recursive snippets with writes.
 
 ### Changed
 
 - `runtime.js` grows by 518 bytes raw, 106 bytes with Brotli, in every web app: the repair line's place. The budgets of the release sizes are raised.
 - The engine's template compiler leaves out an element nested deeper than 512 levels, with a `refused` line in the check build. The browser's HTML parser has the same limit.
+- The error for an untyped snippet that renders itself is now SNIPPET TYPE, with a hint that shows the type to write. It was an error with another message in 0.0.6.
 
 ### Tests and tools
 

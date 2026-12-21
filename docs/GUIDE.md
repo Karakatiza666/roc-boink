@@ -21,6 +21,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Lists of any value: `{#each}` over `iter`](#lists-of-any-value-each-over-iter)
 - [Variants: `{#match}`](#variants-match)
 - [Components: bindable props](#components-bindable-props)
+- [Snippets: typed parameters and recursive snippets](#snippets-typed-parameters-and-recursive-snippets)
 - [Component children: slots](#component-children-slots)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
@@ -1283,6 +1284,89 @@ A use binds each bindable prop to a path of its own state with `bind:name={path}
 | The type of a value prop | The type in `Props` is the type of the value: `level={3}` for `level : U64` is the `U64` 3. A value of another type is a type error at the value in the template. The type can name what the component's `<script>` imports or defines; the parent imports nothing for it |
 | Writes | A write in the component calls only the holes that read the path of that bind, also in a component in a component and in slot content |
 | Errors (`COMPONENT PROP`) | A `bind:` that is not in `Binds`, a value prop given with `bind:`, a bindable prop given as a value, and a bindable prop that the use does not bind. A bind of the wrong type is roc's type error, at the tag of the use |
+
+## Snippets: typed parameters and recursive snippets
+
+A snippet is a named part of a template. `{#snippet name(a, b)}...{/snippet}` defines it, and `{@render name(x, y)}` shows it. The snippet is expanded where it is rendered. An argument that is a path, such as `draft`, is an alias: a write through the parameter changes the path. Any other argument is a constant.
+
+### Typed parameters
+
+A parameter can have a Roc type after `:`. A parameter with no type stays as it was. Each parameter is typed or not, on its own. The type can be a builtin (`Str`), a type of the `<script>` block, a type of the model module or of an imported module, or a type with a type variable (`List(a)`).
+
+```
+<script lang="roc">
+import core.Ctx
+Row : { id : U64, name : Str }
+Model : { draft : Str, rows : List(Row) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { draft: "a", rows: [{ id: 1, name: "x" }] }
+</script>
+
+{#snippet line(r : Row, label)}<li>{label}: {r.name}</li>{/snippet}
+{#snippet field(value : Str)}<input bind:value={value} />{/snippet}
+
+<main>
+	<ul>{#each rows as r (r.id)}{@render line(r, "row")}{/each}</ul>
+	{@render field(draft)}
+</main>
+```
+
+Each argument is checked against the type of its parameter at each render. For the alias `draft`, the type is the type of the field, a `Str`. A wrong argument is a Roc error at the argument in the `.boink` file. The hint names the parameter and its type, for example "The snippet `field` declares the parameter `value : Str`: the argument must have this type." A typed parameter adds no size to a release build: the check is not compiled.
+
+| Rule | What it means |
+|---|---|
+| Syntax | `name : Type`. A `:` with no type, or a type that is not Roc type syntax, is the error SNIPPET TYPE |
+| Render in an `{#await}` part | The argument is not checked there |
+| Slot content | A typed parameter on the content of a component's slot is SNIPPET TYPE. The component gives the type of its slot |
+| Editor | Hover on a parameter in the body shows its type. Hover on the name in `{@render name(` shows the parameter types. Completion after `:` in `{#snippet` offers the type names. Hover does not work on a parameter in the `{#snippet}` header line |
+
+### Recursive snippets
+
+A snippet can render itself. Use it for data of any depth, such as a tree of files. Every parameter of a snippet that renders itself needs a type. The type tells the function that boink makes from the snippet what it takes. This tree is in `Tree.roc`:
+
+```roc
+Tree := [Leaf(Str), Dir(Str, List(Tree))].{
+	is_eq : _
+
+	sample : Tree
+	sample = Dir("root", [Leaf("a"), Dir("sub", [Leaf("b")])])
+}
+```
+
+The template renders the tree with the snippet `node`:
+
+```
+<script lang="roc">
+import Tree
+Model : { tree : Tree }
+</script>
+
+{#snippet node(n : Tree)}
+	{#match n}
+		{:case Leaf(name)}<li>{name}</li>
+		{:case Dir(name, kids)}<li>{name}<ul>{#each kids as k}{@render node(k)}{/each}</ul></li>
+	{/match}
+{/snippet}
+
+<ul>{@render node(model.tree)}</ul>
+```
+
+Two or more snippets can render each other. Each of them follows the same rules. A snippet that the cycle renders, and that is in no cycle, follows the same rules too.
+
+| Rule | What it means |
+|---|---|
+| Types | Each parameter of each snippet in the cycle has a type. Without it the error is SNIPPET TYPE, with a hint that shows the type to write |
+| No state | A snippet in the cycle has no handler, no `bind:`, no write, no `select=`, no `Ctx` parameter, no `<boink:*>` element, no `{#await}` and no component use. The error RENDER names the first part that breaks this rule, for example "the handler `onclick` at line 8 stops it", and says that stateful recursion is planned for Boink 0.0.8 |
+| `key=` | `key=` on a render of a snippet in the cycle is the error RENDER |
+| Outside the cycle | The first render from outside the cycle is a view value, as in "A view built from data" below. Its key is its arguments and the names that the cycle reads |
+| Depth | The data sets the depth. The snippet has no depth limit of its own, so the data must end |
+
+Costs: the tree test case `tests/boink/snippet_rec_tree`, as an app in a release build, is 108,932 B. The same view written as a Roc function is 107,715 B, so the recursive snippet adds about 1.2 KB. An app with no recursive snippet gets 0 B.
+
+A component use inside a recursive snippet is not supported yet. A recursive snippet with a write, a handler or `bind:` is planned for Boink 0.0.8.
 
 ## Component children: slots
 

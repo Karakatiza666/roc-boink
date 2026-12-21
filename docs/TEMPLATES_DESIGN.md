@@ -169,7 +169,8 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `{@const x = e}` | a prelude line in each later expression of the block. It stands only in a block: an `{#if}` or `{#each}` body or its `{:else}`, an `{#await}` part, a `{#key}` body, a `{#snippet}` body, a `{:case}` body, or the content of a component use. An element is no block. At the root, or in an element outside a block, it is the error `CONST PLACE`, which points to a script function (`total : Model -> U64`, `{total(model)}`, 5.12). All of them are reported at once | 1 |
 | `<Child bind:x={p} label="x" />` | `Child.view(step, { x: boink_bind_N_x, label: boink_prop_N_label })`: a structural `Scope` record for each bind (4.6) | 2 (done) |
 | `<Child bind:x={p}>content</Child>`, `{#snippet name(a)}` in a use, `{@render name(x)}` and `{#render name(x)}{:else}fallback{/render}` in a component | component children (JF7, 4.6 "Children"): the content of a use is the slot `children`, a `{#snippet}` in a use is the slot of that name, and the component renders a slot where it stands. `Child.view(step, props, { children: [...], name: ... })` in the view, and a slot record of op lists in the template ops | JF7 (done) |
-| `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6) | 2 (done) |
+| `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}`, a typed parameter `name(a : T)` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6). A typed parameter is checked against each argument at each render (TS1 to TS7) | 2 (done) |
+| `{#snippet node(n : Tree)}` that renders `node` (or a cycle of snippets that render each other), `{@render node(x)}` | a Roc function with no state and the declared parameter types; the first render from outside the cycle is the value form (4.6a). Stateless only (RS1 to RS5) | 0.0.7 (P3b) |
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component. With no `at` in a component or an item, it is the value form (R4, 4.6a) | 2 (done) |
 | `{@render e}`, `{@render e key={k}}` (R4, 4.6a) | The value form: a `View({})` built from the template's values, placed where an element can stand. Refreshed when a name it reads changes (PV1 to PV12) | 0.0.7 (P2) |
 | `onclick={\|_, ctx\| ctx.after!(...); flash = "x"}` (a `Ctx` parameter, or an effect statement) at the root | `On(..., With(...))` through `boink_acts_with!`; the `Ctx` parameter reads `boink_ctx` | 2 (done) |
@@ -252,7 +253,8 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 | `selected` | `boink_sel_K(boink_m, boink_env, boink_d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
 | `{@const}` names, `{#key e as k}` | its expression | later in its block |
 | `{:then v}`, `{:catch e}`, `{#await t then v}` | the value of the task, or its error: a parameter of the part's function, constant in the part. The task of an await nested in the part can read it; it is not in that await's default key, since a new value mounts the part again | the part, and the awaits nested in it |
-| A snippet parameter | its argument: a path is an alias, any other expression a constant | the snippet body; the body sees no other template names (lexical scope) |
+| A snippet parameter | its argument: a path is an alias, any other expression a constant. A typed parameter has its declared type (TS5) | the snippet body; the body sees no other template names (lexical scope) |
+| A parameter of a recursive snippet (RS2) | the argument of the Roc function's call: always a constant, since a cycle has no writes | the body of the function; the body sees no other template names |
 | In a component: a bind `x` of `Binds` | `(boink_props.x.get)(boink_m, boink_env, boink_d)` | anywhere |
 | In a component: a field of `Props` | `(boink_props.f)(boink_m, boink_env, boink_d)` | anywhere; props are read only |
 | Any other name | not bound: a `<script>` name, an import, a lambda parameter | |
@@ -507,7 +509,7 @@ Which form a `{@render}` takes is decided before the types are known, in this or
 
 Tools: `boink explain` checks the scope of each hole in content against the rules of the language server. The language server gives, on hover of a slot argument, the argument in the component and its type when the argument is a path; on hover of a slot's name in its render, how a use gives the slot; and the definition of the name of a `{#snippet}` at a use is the render in the component.
 
-A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet cannot render itself. A snippet body sees only its parameters and the model (lexical scope), not the names at the render site. A name of the snippet and the same name at the render site are two names, also in one hole (SN1): `{@render inner(sq.a.concat("!"), card.sub)}` in a snippet with the parameter `sq` gives `inner(sp, sq)` the `sq` of the caller in `sp`. The generated code binds the names of a constant in a block of its own when one of them is another name (or none) where the constant is read. A parameter may have any name that does not start with `boink_`, and two parameters of a snippet have two names. In a handler `ctx` is the handler's `Ctx`, also in a snippet with a parameter `ctx` (which the handler cannot read or write).
+A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet renders itself only as a stateless recursive snippet (RS1 to RS5). A snippet body sees only its parameters and the model (lexical scope), not the names at the render site. A name of the snippet and the same name at the render site are two names, also in one hole (SN1): `{@render inner(sq.a.concat("!"), card.sub)}` in a snippet with the parameter `sq` gives `inner(sp, sq)` the `sq` of the caller in `sp`. The generated code binds the names of a constant in a block of its own when one of them is another name (or none) where the constant is read. A parameter may have any name that does not start with `boink_`, and two parameters of a snippet have two names. In a handler `ctx` is the handler's `Ctx`, also in a snippet with a parameter `ctx` (which the handler cannot read or write).
 
 `{@render Mod.view at p}` embeds a layer 3 view on the root field path `p` with `Lift.focus`; without `at`, the view is on the whole model. The view is built one time, so it cannot read template names.
 
@@ -529,6 +531,38 @@ A template shows a plain Roc view that the app builds from template values. The 
 | PV10 | Targets: web (browser and server render), Blitz, DVUI, macOS, Android and iOS all take the value form. No target gives a VIEW TARGET error. A dropped handler gives the same check-build line on each target |
 | PV11 | Tools: `boink explain` prints one line for each value: the form, the read set and the key (`{@render} value`, `key=`). The language server shows the form, the read set and the key on hover on `{@render`, and completes names in `e` as in a hole |
 | PV12 | Errors: RENDER (parse: no expression; `key=` without braces or empty; an option twice; an unknown option; `key=` on R1 to R3; `at` in a component, an item or content), VIEW KEY (PV4), NAME CLASH (4.6), INERT HOLE (PV1). A Roc type error in `e` (for example a `View(Model)` with handlers) is Roc's report at the `{@render}`, with the hint RENDER TYPE |
+
+#### Typed snippet parameters (TS1 to TS7)
+
+A parameter of a snippet may have a Roc type: `{#snippet row(r : Row, depth : U64)}`. Goldens: `tests/boink/snippet_typed` (typed and untyped parameters, a type variable, a constant and an alias) and `snippet_typed_alias` (a typed alias with `bind:`).
+
+| Id | Rule |
+|---|---|
+| TS1 | A parameter has a Roc type after `:`: builtins, type variables (`List(a)`), types of the `<script>` block, of the model module and of the modules it imports. Each parameter is typed or not, on its own. The parser keeps a type span for each parameter |
+| TS2 | Alias and constant are as before: the argument decides. The type is the type of the value: for an alias, the type of the path's value (`value : Str` with the argument `draft`, a `Str` field) |
+| TS3 | Each render of a snippet with a typed parameter gets a check function in the generated code (`boink_check_N`). It binds the argument to an annotated name (`boink_arg_N_r : Row`) and Roc checks it. Roc does not compile it, so the output of the body does not change. A mismatch is reported at the argument in the `.boink` file (ARGUMENT TYPE), with a hint that names the parameter and its type at the `{#snippet}`. A render in an `{#await}` part gets no check |
+| TS4 | A snippet in a recursive cycle with an untyped parameter is the error SNIPPET TYPE (RS1) |
+| TS5 | Hover on a parameter in the body shows its type, or "inferred at each use" when it has none. Hover on the name in `{@render name(` shows the snippet with its parameter types. Completion after `:` in `{#snippet` offers type names: builtins, aliases of the script, nominal types and imported modules. Go to definition does not change. Not built: hover on a parameter in the `{#snippet}` header line, since the server has no hover context there |
+| TS6 | `boink explain` prints one line for each snippet with a typed parameter (`snippet <name> parameters ...`) and one line for each of its renders (`render <name> arguments p alias, q constant`). A snippet with no typed parameter prints nothing new |
+| TS7 | Errors: SNIPPET TYPE (a `:` with no type, a type that is not Roc type syntax, TS4; a typed parameter on the content of a component slot, since the component gives the type), and ARGUMENT TYPE (TS3). An untyped snippet that is not recursive gives the messages of 0.0.6 |
+
+Cost: `snippet_typed` is 86,760 B in a release build with the types and with the types removed (measured on the op-list app): 0 B.
+
+#### Recursive snippets (RS1 to RS5)
+
+A snippet may render itself. Golden: `tests/boink/snippet_rec_tree` (a tree of `Leaf` and `Dir` with `{#match}` and `{#each}`), `snippet_rec_mutual` (two snippets that render each other, and a third that the cycle renders), error goldens `err_snippet_rec_write`, `err_snippet_rec_untyped` and `err_snippet` (the message of an untyped recursive snippet: SNIPPET TYPE). The view that the cycle builds is the same kind of view as the value form: see "A view built from data (`{@render e}`, PV1 to PV12)" above.
+
+| Id | Rule |
+|---|---|
+| RS1 | A snippet may render itself, or a cycle of snippets may render each other, when each snippet of the cycle has every parameter typed (TS4) and has none of: a handler, `bind:`, a write, `select=`, a `Ctx` parameter, a `<boink:*>` node, an `{#await}`, a component use. A snippet that the cycle renders and that is in no cycle is a function too, under the same rules, and its message says that the recursive snippet renders it |
+| RS2 | Each snippet of the cycle becomes a Roc function `boink_rec_<name>` with the declared parameter types and the result `View({})`. A render inside the cycle is a call of that function. The first render from outside the cycle is the value form (4.6a): its key entries are its arguments and the names that the cycle reads, by value. `key=` on a render of a snippet in a cycle is the error RENDER |
+| RS3 | The error names the first part that breaks RS1, for example "the handler `onclick` at line 8 stops it", and says that stateful recursion is planned for Boink 0.0.8 (golden `err_snippet_rec_write`) |
+| RS4 | The data bounds the depth of the recursion. The snippet has no depth limit of its own |
+| RS5 | A snippet in no cycle is expanded in place, as TS3 says. Its output is the output of 0.0.6 |
+
+Cost: `snippet_rec_tree` as an app is 108,932 B in a release build (`--opt=size`). The same view as a Roc function, `{@render Tree.view(tree, 0, title)}`, is 107,715 B: the recursive snippet adds 1,217 B. An app with no cycle gets 0 B.
+
+Limits in 0.0.7: no component use inside a recursive cycle (0.0.8). A write, a handler, `bind:` and `select=` in a cycle are errors (RS3). Recursive components and recursive snippets with writes are 0.0.8 work.
 
 ### 4.7 Subscriptions and tasks (version 3)
 
