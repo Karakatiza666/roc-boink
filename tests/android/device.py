@@ -1534,12 +1534,13 @@ class Run:
 
     def t_phone_copy(self):
         """`Mobile.copy!` sets the clipboard: a paste gives the text. A copy and a haptic of one handler both happen."""
-        first = self.pasted("Copy", "boink note: two")
+        # Both first: the clipboard then holds another text than the note, also after an earlier run.
         self.d.logcat("-c")
         self.pasted("Both", "both")
         log = self.d.logcat("-s", "Boink")
         if "phone: copy, 4 chars" not in log or "phone: haptic success" not in log:
             raise Fail("Both: not both in the log: " + log[-300:])
+        first = self.pasted("Copy", "boink note: two")
         return f"paste gives {first!r}; Both copies and vibrates"
 
     def t_phone_haptic(self):
