@@ -379,6 +379,16 @@ public final class Mirror {
         if let i = t.leaving.firstIndex(of: block) { t.leaving.remove(at: i) }
     }
 
+    // ---------------------------------------------------------------- subscriptions
+
+    /// Whether `block` has subscription `index` (a SUB record that no UNSUB took away).
+    public func hasSub(_ block: UInt64, _ index: Int) -> Bool { t.subs[SubKey(block: block, index: index)] != nil }
+
+    /// The text of the subscription of `block` of kind `kind` with the lowest index, or nil (`<boink:title>`).
+    public func subText(_ block: UInt64, kind: String) -> String? {
+        t.subs.filter { $0.key.block == block && $0.value.0 == kind }.min { $0.key.index < $1.key.index }?.value.1
+    }
+
     // ---------------------------------------------------------------- routing
 
     /// The handler of `event` on `node` itself: (block, index), or nil.

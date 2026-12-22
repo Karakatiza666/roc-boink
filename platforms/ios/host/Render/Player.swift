@@ -66,6 +66,12 @@ struct PlayLoop: Equatable {
     var attrs: [String: String] = [:]
     var kids: [NodeModel] = []
     var leaving = false
+    /// A `screen`: the text of its last mounted `<boink:title>` (Screens.title), else "".
+    var title = ""
+    /// A lazy `list`: the numbers of its last LAZY record.
+    var lazy: LazyRecord?
+    /// A lazy `list`: the scroll that the app asked for, until the view ran it.
+    var scroll: LazyScroll?
     /// A move (FLIP): the epoch changes in the same update as the new order.
     var epoch = 0
     var moveTiming: Animation?
@@ -144,6 +150,11 @@ final class Screen {
             for (i, d) in n.defs.enumerated() { if let v = n.values[i] { attrs[d.name] = v } }
             if m.attrs != attrs { m.attrs = attrs }
             if m.leaving != n.leaving { m.leaving = n.leaving }
+            if m.lazy != n.lazy { m.lazy = n.lazy }
+            if n.tag == Screens.screenTag {
+                let title = Screens.title(mirror, n)
+                if m.title != title { m.title = title }
+            }
             let kids = mirror.kids(n).filter { $0.kind != Wire.anchor && $0.kind != Wire.subNode }.enumerated().map { walk($1, $0) }
             if !kids.elementsEqual(m.kids, by: ===) { m.kids = kids }
             return m

@@ -32,23 +32,23 @@ private struct Restart: CustomAnimation {
 
 # name, cases, (file, old text, new text)...
 MUTANTS = [
-    ("easing dropped", "enter,exit_mid", ("App/Player.swift", "base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)", "_ = (a, b, c, d); base = .linear(duration: play.spec.durationMs / 1000)")),
-    ("spring damping times 2", "spring", ("App/Player.swift", "damping: c, initialVelocity", "damping: c * 2, initialVelocity")),
+    ("easing dropped", "enter,exit_mid", ("Render/Player.swift", "base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)", "_ = (a, b, c, d); base = .linear(duration: play.spec.durationMs / 1000)")),
+    ("spring damping times 2", "spring", ("Render/Player.swift", "damping: c, initialVelocity", "damping: c * 2, initialVelocity")),
     ("the completion without the token: a revived block gives its left", "revive_mid",
      ("Core/Registry.swift", "guard tokens[block] != nil else { return false }\n        tokens[block] = nil\n        waits[block] = nil", "guard tokens[block] != nil else { return false }\n        if true { return true }\n        waits[block] = nil")),
     ("the guard timer always fires", "enter", ("Core/Animator.swift", "public static let guardMs = 1_000.0", "public static let guardMs = -100.0")),
     # A new play that SwiftUI merges with the old one: it starts again from the drawn value. A curve needs its own animation for it.
     ("a play replaces the one before", "revive_mid,pose_mid",
-     ("App/Player.swift", "base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)", "base = Animation(Restart(n: [a, b, c, d], seconds: play.spec.durationMs / 1000))"),
-     ("App/Player.swift", "extension Trace {\n    /// A play starts", RESTART + "extension Trace {\n    /// A play starts")),
+     ("Render/Player.swift", "base = .timingCurve(a, b, c, d, duration: play.spec.durationMs / 1000)", "base = Animation(Restart(n: [a, b, c, d], seconds: play.spec.durationMs / 1000))"),
+     ("Render/Player.swift", "extension Trace {\n    /// A play starts", RESTART + "extension Trace {\n    /// A play starts")),
     ("a spring takes over the one before", "revive_spring,pose_spring",
-     ("App/Player.swift", "base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0)", "base = Animation.spring(Spring(mass: m, stiffness: k, damping: c))")),
-    ("an open layer at rest keeps its frame at 100 %", "own_rest,still", ("App/Player.swift", "let rests = layer.playing.isEmpty && ", "let rests = layer.playing.isEmpty && node.layers.enter == 2 && ")),
-    ("the enter starts at each onAppear", "remount", ("App/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { set { $0.enter = 0 } }\n")),
-    ("a busy progress is a bar", "progress", ("App/Views.swift", 'if node.attrs["indeterminate"] != nil', 'if node.attrs["busy"] != nil')),
-    ("the bar ignores its max", "progress", ("App/Views.swift", 'of: node.attrs["max"]', 'of: nil')),
-    ("a play: is not drawn", "loop", ("App/Views.swift", ".modifier(PlayPart(there: node.plays,", ".modifier(PlayPart(there: false,")),
-    ("a play: with an end does not end", "loop", ("App/Player.swift", "if play.endsAfterMs.isFinite { after(", "if false { after(")),
+     ("Render/Player.swift", "base = .interpolatingSpring(mass: m, stiffness: k, damping: c, initialVelocity: 0)", "base = Animation.spring(Spring(mass: m, stiffness: k, damping: c))")),
+    ("an open layer at rest keeps its frame at 100 %", "own_rest,still", ("Render/Player.swift", "let rests = layer.playing.isEmpty && ", "let rests = layer.playing.isEmpty && node.layers.enter == 2 && ")),
+    ("the enter starts at each onAppear", "remount", ("Render/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { set { $0.enter = 0 } }\n")),
+    ("a busy progress is a bar", "progress", ("Render/Views.swift", 'if node.attrs["indeterminate"] != nil', 'if node.attrs["busy"] != nil')),
+    ("the bar ignores its max", "progress", ("Render/Views.swift", 'of: node.attrs["max"]', 'of: nil')),
+    ("a play: is not drawn", "loop", ("Render/Views.swift", ".modifier(PlayPart(there: node.plays,", ".modifier(PlayPart(there: false,")),
+    ("a play: with an end does not end", "loop", ("Render/Player.swift", "if play.endsAfterMs.isFinite { after(", "if false { after(")),
 ]
 
 

@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# The iOS replay app in Apple's simulator (docs/MOBILE_ANIMATION_DESIGN.md 9, 10.1). Runs on macOS with Xcode; .github/workflows/ios.yml calls it.
-#   scripts/ios.sh lib                    zig-out/anim/ios-simulator-arm64/libboink_anim.a, the shared parser (zig build anim-test)
-#   scripts/ios.sh app [SOURCES [APP]]    swiftc builds APP (default .tmp/ios/BoinkReplay.app) from SOURCES (default platforms/ios/host): no Xcode project
+# The iOS apps on macOS with Xcode, with no Xcode project (docs/MOBILE_ANIMATION_DESIGN.md 9, 10.1; docs/MOBILE_DEV_DESIGN.md 3.2).
+# The sources: platforms/ios/host/{Core,Render} are shared; Replay/ is the replay app, Live/ the host of a Roc app.
+#   scripts/ios.sh lib                    zig-out/anim/<slice>/libboink_anim.a, the shared parser (zig build anim-test)
+#   scripts/ios.sh app [SOURCES [APP]]    swiftc builds the replay app APP (default .tmp/ios/BoinkReplay.app) from SOURCES (default platforms/ios/host)
 #   scripts/ios.sh test oldest|newest OUT boots an iPhone on that runtime, plays every case, checks them with tests/ios/check.py
 #   scripts/ios.sh mutants OUT            on the booted simulator: each mutant of tests/ios/app_mutants.py must fail
-# Build files: .tmp/ios. Environment: IOS_MIN (default 17.0), DEVELOPER_DIR.
+#   scripts/ios.sh live-host sim|device   swiftc builds Core, Render and Live into .tmp/ios/live/<slice>/libboink_host.a
+#   scripts/ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--sign IDENTITY]
+#                                         marks the app archive APP_A for iOS (boink ios-retag, on a copy), links it with the host, the
+#                                         engine (zig build ios-engine) and the parser into OUT.app; sim: signed ad hoc; device: signed
+#                                         with IDENTITY, else unsigned (a device needs a provisioning profile of the developer)
+# Paths are from the repository root. Build files: .tmp/ios. Environment: IOS_MIN (default 17.0), DEVELOPER_DIR, BOINK (default zig-out/bin/boink), IOS_HOST_LIB, IOS_ENGINE_LIB,
+# IOS_ANIM_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 WORK=.tmp/ios
@@ -22,11 +29,11 @@ app() {
 	rm -rf "$app"
 	mkdir -p "$app/cases"
 	xcrun --sdk iphonesimulator swiftc -target "arm64-apple-ios${IOS_MIN:-17.0}-simulator" -swift-version 5 -O -parse-as-library -module-name BoinkReplay \
-		-module-cache-path "$WORK/modules" -import-objc-header hostlib/anim/boink_anim.h "$src"/Core/*.swift "$src"/App/*.swift "$LIB" -o "$app/BoinkReplay"
+		-module-cache-path "$WORK/modules" -import-objc-header hostlib/anim/boink_anim.h "$src"/Core/*.swift "$src"/Render/*.swift "$src"/Replay/*.swift "$LIB" -o "$app/BoinkReplay"
 	# The launch screen and the icon: Assets.xcassets compiled to Assets.car (and the icon files); actool writes the CFBundleIcons keys to a partial plist.
-	xcrun actool "$src/App/Assets.xcassets" --compile "$app" --platform iphonesimulator --minimum-deployment-target "${IOS_MIN:-17.0}" \
+	xcrun actool "$src/Assets.xcassets" --compile "$app" --platform iphonesimulator --minimum-deployment-target "${IOS_MIN:-17.0}" \
 		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$WORK/assets-partial.plist" >/dev/null
-	cp "$src/App/Info.plist" "$app/Info.plist"
+	cp "$src/Replay/Info.plist" "$app/Info.plist"
 	/usr/libexec/PlistBuddy -c "Merge $WORK/assets-partial.plist" "$app/Info.plist"
 	python3 -I tests/ios/cases.py "$app/cases"
 	# The recordings of real apps. `motion` is played when it is there.
@@ -106,11 +113,80 @@ run() {
 	return $fail
 }
 
+# slice sim|device: SDK, TARGET, DIR (the name of the engine's and the parser's slice) and PLATFORM of Info.plist.
+slice() {
+	case $1 in
+	sim) SDK=iphonesimulator TARGET=arm64-apple-ios${IOS_MIN:-17.0}-simulator DIR=ios-arm64-simulator ANIM=ios-simulator-arm64 PLATFORM=iPhoneSimulator ;;
+	device) SDK=iphoneos TARGET=arm64-apple-ios${IOS_MIN:-17.0} DIR=ios-arm64 ANIM=ios-arm64 PLATFORM=iPhoneOS ;;
+	*) echo "ios: the slice is sim or device, not '$1'" >&2; exit 2 ;;
+	esac
+}
+
+# live-host SLICE: the Swift host of a Roc app (Core, Render, Live) as one static library. The engine and the parser come at the link.
+live_host() {
+	local src=platforms/ios/host out
+	slice "${1:-}"
+	out=$WORK/live/$1
+	mkdir -p "$out"
+	rm -f "$out/libboink_host.a"
+	xcrun --sdk "$SDK" swiftc -target "$TARGET" -swift-version 5 -O -wmo -parse-as-library -module-name BoinkLive -emit-library -static \
+		-module-cache-path "$WORK/modules" -import-objc-header "$src/Live/Bridge.h" -Xcc -Iplatforms/macos/engine -Xcc -Ihostlib/anim \
+		"$src"/Core/*.swift "$src"/Render/*.swift "$src"/Live/*.swift -o "$out/libboink_host.a"
+	echo "ios: $out/libboink_host.a ($(wc -c <"$out/libboink_host.a" | tr -d ' ') bytes)"
+}
+
+# link SLICE APP_A OUT.app [--bundle-id ID] [--name NAME] [--sign IDENTITY]: the app bundle of a Roc app.
+link() {
+	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" a host engine anim tmp
+	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { sed -n '9,12p' "$0" >&2; exit 2; }
+	shift 3
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--bundle-id) id=$2; shift 2 ;;
+		--name) name=$2; shift 2 ;;
+		--sign) sign=$2; shift 2 ;;
+		*) echo "ios link: unknown option $1" >&2; exit 2 ;;
+		esac
+	done
+	slice "$which"
+	name=${name:-$(basename "$out" .app)}
+	host=${IOS_HOST_LIB:-$WORK/live/$which/libboink_host.a}
+	engine=${IOS_ENGINE_LIB:-zig-out/ios/lib/$DIR/libboink_engine.a}
+	anim=${IOS_ANIM_LIB:-zig-out/anim/$ANIM/libboink_anim.a}
+	for a in "$host" "$engine" "$anim"; do
+		[ -f "$a" ] || { echo "ios link: $a is missing (scripts/ios.sh live-host $which, zig build ios-engine, zig build anim-test)" >&2; exit 1; }
+	done
+	[ -x "${BOINK:-zig-out/bin/boink}" ] || { echo "ios link: no boink at ${BOINK:-zig-out/bin/boink} (zig build boink): it marks the archive for iOS" >&2; exit 1; }
+	tmp=$WORK/link/$which
+	rm -rf "$tmp" "$out"
+	mkdir -p "$tmp" "$out"
+	# Roc builds the archive for macOS: its objects get the iOS platform (MI1: ld refuses a macOS object in an iOS link).
+	cp "$app_a" "$tmp/app.a"
+	"${BOINK:-zig-out/bin/boink}" ios-retag "$which" "$tmp/app.a"
+	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
+	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/app.a" "$engine" "$anim" -Xlinker -dead_strip -o "$out/$name"
+	xcrun actool platforms/ios/host/Assets.xcassets --compile "$out" --platform "$SDK" --minimum-deployment-target "${IOS_MIN:-17.0}" \
+		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$tmp/assets-partial.plist" >/dev/null
+	sed -e "s|BUNDLE_ID|$id|" -e "s|APP_NAME|$name|g" -e "s|iPhoneSimulator|$PLATFORM|" platforms/ios/host/Live/Info.plist >"$out/Info.plist"
+	/usr/libexec/PlistBuddy -c "Merge $tmp/assets-partial.plist" "$out/Info.plist"
+	plutil -lint "$out/Info.plist" >/dev/null
+	if [ "$which" = sim ]; then
+		codesign --force --sign - "$out"
+	elif [ -n "$sign" ]; then
+		codesign --force --sign "$sign" "$out"
+	else
+		echo "ios link: $out is not signed: a device needs --sign IDENTITY and a provisioning profile (embedded.mobileprovision) of the developer"
+	fi
+	echo "ios: $out ($id)"
+}
+
 case "${1:-}" in
 lib) lib ;;
+live-host) live_host "${2:-}" ;;
+link) shift; link "$@" ;;
 app) shift; app "$@" ;;
 test) run "$2" "$3" ;;
 mutants) python3 -I tests/ios/app_mutants.py "$2" ;;
 play) shift; play "$@" ;;
-*) sed -n '2,8p' "$0" >&2; exit 2 ;;
+*) sed -n '2,15p' "$0" >&2; exit 2 ;;
 esac

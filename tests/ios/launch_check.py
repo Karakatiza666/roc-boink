@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The launch screen and the icon of the iOS app, without Xcode (LG3).
 
-  launch_check.py [APP_DIR]     APP_DIR defaults to platforms/ios/host/App
+  launch_check.py [HOST_DIR]    HOST_DIR defaults to platforms/ios/host: its Replay/Info.plist, Live/Info.plist and Assets.xcassets
 
 Checks: Info.plist parses; UILaunchScreen names UIImageName and UIColorName; CFBundleIconName is AppIcon;
 Assets.xcassets has the image set, the colour set and the app icon set that those names point to; every
@@ -17,14 +17,15 @@ def png_size(path):
     return struct.unpack(">II", h[16:24])
 
 def main():
-    app = sys.argv[1] if len(sys.argv) > 1 else "platforms/ios/host/App"
+    app = sys.argv[1] if len(sys.argv) > 1 else "platforms/ios/host"
     bad = []
-    plist = plistlib.load(open(os.path.join(app, "Info.plist"), "rb"))
-    launch = plist.get("UILaunchScreen")
-    if not isinstance(launch, dict) or launch.get("UIImageName") != "LaunchLogo" or launch.get("UIColorName") != "LaunchBackground":
-        bad.append(f"Info.plist: UILaunchScreen is {launch!r}, not UIImageName LaunchLogo and UIColorName LaunchBackground")
-    if plist.get("CFBundleIconName") != "AppIcon":
-        bad.append("Info.plist: CFBundleIconName is not AppIcon")
+    for name in ("Replay/Info.plist", "Live/Info.plist"):
+        plist = plistlib.load(open(os.path.join(app, name), "rb"))
+        launch = plist.get("UILaunchScreen")
+        if not isinstance(launch, dict) or launch.get("UIImageName") != "LaunchLogo" or launch.get("UIColorName") != "LaunchBackground":
+            bad.append(f"{name}: UILaunchScreen is {launch!r}, not UIImageName LaunchLogo and UIColorName LaunchBackground")
+        if plist.get("CFBundleIconName") != "AppIcon":
+            bad.append(f"{name}: CFBundleIconName is not AppIcon")
     cat = os.path.join(app, "Assets.xcassets")
     def contents(name):
         p = os.path.join(cat, name, "Contents.json")

@@ -1,4 +1,5 @@
-// The views of the replay app: `column`, `row`, `text`, `button` and `progress` (docs/MOBILE_ANIMATION_DESIGN.md 9), and the layers of a node (2, 3.2).
+// The views of the mobile elements (packages/mobile/boink.zon), shared by the replay app and the live app, and the layers of a node
+// (docs/MOBILE_ANIMATION_DESIGN.md 2, 3.2). The controls are in Controls.swift, the lists in Lists.swift, the navigation in Stack.swift.
 import SwiftUI
 
 /// A screen from any node of the tree, not only from its root: a navigation container shows one page with it.
@@ -15,14 +16,27 @@ struct NodeView: View {
     var body: some View {
         Group {
             switch node.tag {
-            case "row": HStack(alignment: vertical, spacing: spacing) { kids }.padding(insets)
-            case "text": Text(label).font(font).foregroundStyle(ink)
-            case "button": Button(label) {}
+            case "row": HStack(alignment: vertical, spacing: spacing) { kids }.padding(insets).modifier(PaletteScope(node: node))
+            case "text": TextView(node: node)
+            case "button": ButtonView(node: node)
+            case "text-field": FieldView(node: node)
+            case "checkbox": CheckboxView(node: node)
+            case "picker": PickerView(node: node)
+            case "image": ImageView(node: node)
             case "progress": progress
+            case "list": ListView(node: node)
+            // The native stack and the tabs (NV12 puts UIKit's containers here: Stack.swift). A `bar` and a `tab` are drawn by their screen and their tabs.
+            case Screens.stackTag: StackView(node: node)
+            case Screens.screenTag: ScreenPage(node: node)
+            case Screens.tabsTag: TabsView(node: node)
+            case "bar", Screens.tabTag: EmptyView()
             case "": Text(node.text)
-            default: VStack(alignment: horizontal, spacing: spacing) { kids }.padding(insets)
+            // `column`, `form` and the root.
+            default: VStack(alignment: horizontal, spacing: spacing) { kids }.padding(insets).modifier(PaletteScope(node: node))
             }
         }
+        .modifier(Sizes(node: node))
+        .modifier(Named(node: node))
         .modifier(Layers(node: node))
         .modifier(Moves(node: node))
         // No input and no accessibility for the whole subtree of a leaving block (design 6.4).
@@ -43,22 +57,37 @@ struct NodeView: View {
     }
 
     private var kids: some View { ForEach(node.kids) { NodeView(node: $0) } }
-    private var label: String { node.kids.map { $0.text }.joined() }
 
-    private func prop(_ name: String) -> Prop? { node.attrs[name].flatMap { try? Props.decode(tag: node.tag, attr: name, $0) } }
-    private func word(_ name: String) -> String? { if case .word(let w)? = prop(name) { return w } else { return nil } }
+    private var spacing: CGFloat { CGFloat(node.number("spacing") ?? 0) }
+    private var insets: EdgeInsets { node.insets }
+    private var horizontal: HorizontalAlignment { node.word("align") == "center" ? .center : (node.word("align") == "end" ? .trailing : .leading) }
+    private var vertical: VerticalAlignment { node.word("align") == "top" ? .top : (node.word("align") == "bottom" ? .bottom : .center) }
+}
 
-    private var spacing: CGFloat { if case .number(let n)? = prop("spacing") { return CGFloat(n) } else { return 0 } }
-    private var insets: EdgeInsets {
+/// `text`: the joined text of its children, in its `text-style` and `color` (the palette in effect).
+struct TextView: View {
+    let node: NodeModel
+    @Environment(\.boinkPalette) private var palette
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(node.label).font(Style.font(node.word("text-style"))).foregroundStyle(Style.ink(node.prop("color"), palette, dark: scheme == .dark) ?? Style.token("on-surface", palette, dark: scheme == .dark))
+    }
+}
+
+extension NodeModel {
+    /// The decoded value of an attribute (Props), or nil when it is absent or does not decode.
+    func prop(_ name: String) -> Prop? { attrs[name].flatMap { try? Props.decode(tag: tag, attr: name, $0) } }
+    func word(_ name: String) -> String? { if case .word(let w)? = prop(name) { return w } else { return nil } }
+    func number(_ name: String) -> Int? { if case .number(let n)? = prop(name) { return n } else { return nil } }
+    func flag(_ name: String) -> Bool? { if case .flag(let b)? = prop(name) { return b } else { return nil } }
+    /// The attribute `enabled` (default true).
+    var enabled: Bool { flag("enabled") ?? true }
+    /// The joined text of the text children.
+    var label: String { kids.filter { $0.tag.isEmpty }.map { $0.text }.joined() }
+    var insets: EdgeInsets {
         guard case .insets(let i)? = prop("padding") else { return EdgeInsets() }
         return EdgeInsets(top: CGFloat(i.top), leading: CGFloat(i.start), bottom: CGFloat(i.bottom), trailing: CGFloat(i.end))
-    }
-    private var horizontal: HorizontalAlignment { word("align") == "center" ? .center : (word("align") == "end" ? .trailing : .leading) }
-    private var vertical: VerticalAlignment { word("align") == "top" ? .top : (word("align") == "bottom" ? .bottom : .center) }
-    private var font: Font { word("text-style") == "display-large" ? .system(size: 57, weight: .black) : .body }
-    private var ink: Color {
-        guard case .ink(.rgb(let v))? = prop("color") else { return .black }
-        return Color(.sRGB, red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255)
     }
 }
 

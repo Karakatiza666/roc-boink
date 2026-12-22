@@ -1,6 +1,8 @@
 # The iOS replay app in Apple's simulator (docs/MOBILE_ANIMATION_DESIGN.md 9): scripts/ios.sh. Runs only on a push to a branch
 # ios-ci-* (not ios-ci-nav-probe, which has its own workflow), never on master, tags or pull requests. One macOS runner.
-# The oldest and the newest iOS runtime of the image, then the mutants of the player on the newest one.
+# Job replay: the oldest and the newest iOS runtime of the image, then the mutants of the player on the newest one.
+# Job live: the live host (scripts/ios.sh live-host) for the simulator and for devices, examples/ios/counter linked for both
+# (scripts/ios.sh link), and the simulator app installed and launched; the probe presses + three times (docs/MOBILE_DEV_DESIGN.md MI3).
 name: ios
 on:
   push:
@@ -59,5 +61,68 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: ios-replay
+          path: out
+          retention-days: 30
+  live:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mac
+      - name: engine, parser, boink
+        shell: bash
+        run: |
+          tools/zig/zig build ios-engine --summary all 2>&1 | tail -5
+          scripts/ios.sh lib 2>&1 | tail -5
+          tools/zig/zig build -Droc=tools/roc/roc boink --summary all 2>&1 | tail -5
+      - name: counter archive
+        shell: bash
+        run: |
+          mkdir -p .tmp/ios
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --dev-keep --output=.tmp/ios/counter.a examples/ios/counter/app.roc
+          cat examples/ios/counter/.boink/app.keep || true
+      - name: live host
+        shell: bash
+        run: |
+          xcodebuild -version
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+      - name: link
+        shell: bash
+        run: |
+          scripts/ios.sh link sim .tmp/ios/counter.a .tmp/ios/sim/Counter.app --bundle-id dev.boink.counter
+          scripts/ios.sh link device .tmp/ios/counter.a .tmp/ios/device/Counter.app --bundle-id dev.boink.counter
+          for s in sim device; do
+            otool -l .tmp/ios/$s/Counter.app/Counter | grep -A4 LC_BUILD_VERSION | head -5
+            nm -u .tmp/ios/$s/Counter.app/Counter | grep -c . | sed "s/^/$s undefined symbols: /"
+          done
+          plutil -p .tmp/ios/sim/Counter.app/Info.plist | grep -E 'CFBundleIdentifier|CFBundleExecutable|CFBundleSupportedPlatforms' -A1
+          codesign -dv .tmp/ios/sim/Counter.app 2>&1 | grep -E 'Identifier|Signature'
+      - name: launch in the simulator
+        shell: bash
+        run: |
+          mkdir -p out/live
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          xcrun simctl install "$udid" .tmp/ios/sim/Counter.app
+          SIMCTL_CHILD_BOINK_IOS_PROBE=3 perl -e 'alarm 120; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$udid" dev.boink.counter \
+            > out/live/console.txt 2>&1 &
+          pid=$!
+          for i in $(seq 1 120); do grep -q 'ios probe: texts' out/live/console.txt && break; sleep 1; done
+          xcrun simctl io "$udid" screenshot out/live/counter.png || true
+          xcrun simctl terminate "$udid" dev.boink.counter || true
+          wait $pid || true
+          tr -d '\r' < out/live/console.txt
+          grep -q '^\[host\] ios: the first turn' <(tr -d '\r' < out/live/console.txt)
+          grep -q '^\[host\] ios probe: texts 3|' <(tr -d '\r' < out/live/console.txt)
+          ! grep -q 'boink-ios:' out/live/console.txt
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-live
           path: out
           retention-days: 30

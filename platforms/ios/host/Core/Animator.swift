@@ -44,7 +44,11 @@ public final class Animator: RegistryHost {
     public let cache: SpecCache
     public let plan: Plan
     public let registry = Registry()
-    public private(set) var entries: [LogEntry] = []
+    public private(set) var entries: [LogEntry] = [] {
+        didSet { if !keepsLog { entries = [] } }
+    }
+    /// The play log is kept (tests, the replay app). The live app keeps none: it would grow for the life of the process.
+    public var keepsLog = true
     /// One line for each play that its guard timer ended (the simulator test needs 0 of them).
     public private(set) var guardLines: [String] = []
     /// The host's call of the engine: `left` of the block. It applies the batch that follows.

@@ -92,6 +92,28 @@ public enum Screens {
         return s.count - i
     }
 
+    /// The text of the last mounted `<boink:title>` of the screen `n` (not in a nested `stack` or `list`), or "".
+    public static func title(_ m: Mirror, _ n: Node) -> String {
+        var out = ""
+        func walk(_ p: Node) {
+            for k in m.kids(p) {
+                if k.kind == Wire.subNode, k.name == "title", !k.leaving, let t = m.subText(k.block, kind: "title") { out = t }
+                if k.tag != stackTag && k.tag != "list" { walk(k) }
+            }
+        }
+        walk(n)
+        return out
+    }
+
+    /// The first `bar` of the screen `n` that does not leave (not in a nested `stack` or `list`), or nil.
+    public static func bar(_ m: Mirror, _ n: Node) -> Node? {
+        for k in m.kids(n) {
+            if k.tag == "bar", !k.leaving { return k }
+            if k.tag != stackTag && k.tag != "list", let b = bar(m, k) { return b }
+        }
+        return nil
+    }
+
     /// D2: the live screens and the `entries` of the history must be the same number; the text of the log line when they are not.
     public static func disagreement(_ m: Mirror, entries: Int) -> String? {
         guard let s = stack(m, m.root) else { return nil }
