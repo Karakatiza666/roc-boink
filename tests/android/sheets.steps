@@ -1,0 +1,39 @@
+# examples/android/sheets on the Android recording sink (NV8): sheets and covers of a routed app. A page with
+# `screen : Mobile.Screen` gives its `screen` the attribute `present`; the host shows each sheet or cover in a window of
+# its own (docs/MOBILE_NAVIGATION_DESIGN.md 4.6). On the sink a close is a Back of all the entries of the sheet.
+start
+expect-current-location "/"
+dump
+# write opens the half sheet: one more entry, the home stays below with its state.
+click button "write"
+expect-current-location "/compose"
+expect-back 1
+dump
+# A push in the sheet, then Back: the sheet's own stack.
+click button "more"
+expect-current-location "/posts/9"
+back
+left
+expect-current-location "/compose"
+# A draft holds the close; leave ends it.
+fill text-field "x"
+expect-back 2
+back
+expect-current-location "/compose"
+dump
+click button "leave"
+left
+expect-current-location "/"
+expect-back 0
+# The full sheet and the cover.
+click button "photo"
+expect-current-location "/photo"
+back
+left
+click button "about"
+expect-current-location "/about"
+dump
+click button "done"
+left
+expect-current-location "/"
+dump

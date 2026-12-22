@@ -1,0 +1,128 @@
+> start
+= TEMPLATE 6 PROTO 25 ATTRDEF 4 HANDLER 4 SLOT 5 CLONE 6 TEXT 2 ATTR 3 SUB 2 | views 9 calls 0 blocks 6
+> expect-current-location "/"
+= | views 0 calls 0 blocks 6
+> dump
+(window
+  (column
+    (stack
+      (screen :data-boink-out "screen" :present "push"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "home opened " "0" " url " "/")
+          (button "write")
+          (button "photo")
+          (button "about")
+          (button "post"))))))
+> click button "write"
+= TEMPLATE 2 PROTO 15 ATTRDEF 4 HANDLER 3 SLOT 5 CLONE 4 TEXT 2 ATTR 3 PROP 1 SUB 1 | views 6 calls 19 blocks 10
+> expect-current-location "/compose"
+= | views 0 calls 0 blocks 10
+> expect-back 1
+= | views 0 calls 0 blocks 10
+> dump
+(window
+  (column
+    (stack
+      (screen :data-boink-out "screen" :present "push"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "home opened " "1" " url " "/")
+          (button "write")
+          (button "photo")
+          (button "about")
+          (button "post")))
+      (screen :data-boink-out "screen" :present "half-sheet"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "compose url " "/compose")
+          (text-field :value "" :aria-label "draft")
+          (button "clear")
+          (button "more"))))))
+> click button "more"
+= TEMPLATE 2 PROTO 14 ATTRDEF 2 HANDLER 2 SLOT 1 CLONE 4 TEXT 3 ATTR 3 SUB 1 | views 5 calls 25 blocks 14
+> expect-current-location "/posts/9"
+= | views 0 calls 0 blocks 14
+> back
+= UNSUB 1 LEAVE 1 | views 0 calls 16 blocks 10 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 10
+> expect-current-location "/compose"
+= | views 0 calls 0 blocks 10
+> fill text-field "x"
+= TEMPLATE 1 PROTO 1 CLONE 1 PROP 1 SUB 1 | views 0 calls 10 blocks 11
+> expect-back 2
+= | views 0 calls 0 blocks 11
+> back
+= TEMPLATE 3 PROTO 7 HANDLER 2 CLONE 3 TEXT 1 | views 3 calls 17 blocks 14
+> expect-current-location "/compose"
+= | views 0 calls 0 blocks 14
+> dump
+(window
+  (column
+    (stack
+      (screen :data-boink-out "screen" :present "push"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "home opened " "1" " url " "/")
+          (button "write")
+          (button "photo")
+          (button "about")
+          (button "post")))
+      (screen :data-boink-out "screen" :present "half-sheet"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "compose url " "/compose")
+          (text-field :value "x" :aria-label "draft")
+          (button "clear")
+          (button "more")
+          (text "discard the draft? held " "pop /")
+          (button "stay")
+          (button "leave"))))))
+> click button "leave"
+= PROP 1 UNSUB 2 REMOVE 1 LEAVE 1 | views 0 calls 7 blocks 6 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 6
+> expect-current-location "/"
+= | views 0 calls 0 blocks 6
+> expect-back 0
+= | views 0 calls 0 blocks 6
+> click button "photo"
+= TEMPLATE 2 PROTO 6 ATTRDEF 2 SLOT 1 CLONE 4 TEXT 1 ATTR 3 SUB 1 | views 3 calls 14 blocks 10
+> expect-current-location "/photo"
+= | views 0 calls 0 blocks 10
+> back
+= UNSUB 1 LEAVE 1 | views 0 calls 7 blocks 6 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 6
+> click button "about"
+= TEMPLATE 2 PROTO 8 ATTRDEF 2 HANDLER 1 SLOT 1 CLONE 4 TEXT 1 ATTR 3 SUB 1 | views 4 calls 14 blocks 10
+> expect-current-location "/about"
+= | views 0 calls 0 blocks 10
+> dump
+(window
+  (column
+    (stack
+      (screen :data-boink-out "screen" :present "push"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "home opened " "1" " url " "/")
+          (button "write")
+          (button "photo")
+          (button "about")
+          (button "post")))
+      (screen :data-boink-out "screen" :present "cover"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "about url " "/about")
+          (button "done"))))))
+> click button "done"
+= UNSUB 1 LEAVE 1 | views 0 calls 7 blocks 6 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 6
+> expect-current-location "/"
+= | views 0 calls 0 blocks 6
+> dump
+(window
+  (column
+    (stack
+      (screen :data-boink-out "screen" :present "push"
+        (column :spacing "8" :padding "16 16 16 16"
+          (text "home opened " "1" " url " "/")
+          (button "write")
+          (button "photo")
+          (button "about")
+          (button "post"))))))

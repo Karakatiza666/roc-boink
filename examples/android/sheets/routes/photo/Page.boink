@@ -1,0 +1,9 @@
+<script module lang="roc">
+import mobile.Mobile
+screen : Mobile.Screen
+screen = { present: Sheet }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Photo</boink:title>
+	<text>photo url {nav.url}</text>
+</column>

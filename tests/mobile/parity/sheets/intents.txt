@@ -1,0 +1,44 @@
+0 step "start"
+0 start ""
+1 step "expect-current-location \"/\""
+1 step "dump"
+1 step "click button \"write\""
+1 dispatch 4 0 "" -> 1
+2 step "expect-current-location \"/compose\""
+2 step "expect-back 1"
+2 step "dump"
+2 step "click button \"more\""
+2 dispatch 8 2 "" -> 1
+3 step "expect-current-location \"/posts/9\""
+3 step "back"
+4 step "left"
+4 left 10 -> 1
+5 step "expect-current-location \"/compose\""
+5 step "fill text-field \"x\""
+5 dispatch 8 0 "x" -> 1
+6 step "expect-back 2"
+6 step "back"
+7 step "expect-current-location \"/compose\""
+7 step "dump"
+7 step "click button \"leave\""
+7 dispatch 4294967309 0 "" -> 1
+8 step "left"
+8 left 6 -> 1
+9 step "expect-current-location \"/\""
+9 step "expect-back 0"
+9 step "click button \"photo\""
+9 dispatch 4 1 "" -> 1
+10 step "expect-current-location \"/photo\""
+10 step "back"
+11 step "left"
+11 left 4294967302 -> 1
+12 step "click button \"about\""
+12 dispatch 4 2 "" -> 1
+13 step "expect-current-location \"/about\""
+13 step "dump"
+13 step "click button \"done\""
+13 dispatch 8589934600 0 "" -> 1
+14 step "left"
+14 left 8589934598 -> 1
+15 step "expect-current-location \"/\""
+15 step "dump"

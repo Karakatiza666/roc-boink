@@ -49,6 +49,8 @@ ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "lat
 MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "blendshort", "blendmask", "blendmove"]
 # The items of tests/android/nav.py.
 NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "deep"]
+# The items of tests/android/sheets.py.
+SHEET_ITEMS = ["open", "back", "drag", "scrim", "close", "guard", "inner", "expand", "cover", "rotation"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
@@ -66,6 +68,8 @@ ITEMS = [
     *[("anim-" + i, "anim") for i in ANIM_ITEMS + MOVE_ITEMS],
     # NV3: the system Back of a routed app (tests/android/nav.py, on routes.apk).
     *[("nav-" + i, "routes") for i in NAV_ITEMS],
+    # NV8: sheets and covers of a routed app (tests/android/sheets.py, on sheets.apk).
+    *[("sheet-" + i, "sheets") for i in SHEET_ITEMS],
     # The element `progress` (tests/android/progress.py, on progress.apk).
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
@@ -85,6 +89,7 @@ GROUPS = {
     "anim-system": ["anim-" + i for i in ANIM_ITEMS[8:]],
     "anim-moves": ["anim-" + i for i in MOVE_ITEMS],
     "nav": ["nav-" + i for i in NAV_ITEMS],
+    "sheet": ["sheet-" + i for i in SHEET_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
@@ -368,6 +373,7 @@ class Run:
         self.rotation = None
         self.player = None
         self.router = None
+        self.sheets = None
         self.bars = None
         self.loops = None
         # The titles that `delete` leaves, for `filter`.
@@ -976,6 +982,19 @@ class Run:
             self.router = nav.Run(self.d, self)
         return self.router.item(name)
 
+    # ------------------------------------------------------------ sheets.apk
+
+    def sheet_item(self, name):
+        """One item of tests/android/sheets.py (sheets and covers of a routed app) on sheets.apk."""
+        if self.sheets is None:
+            sys.modules.setdefault("device", sys.modules[__name__])
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("sheets", os.path.join(ROOT, "tests/android/sheets.py"))
+            sheets = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(sheets)
+            self.sheets = sheets.Run(self.d, self)
+        return self.sheets.item(name)
+
     # ------------------------------------------------------------ tasks.apk
 
     def t_tasks(self):
@@ -1536,6 +1555,8 @@ for _name in ANIM_ITEMS + MOVE_ITEMS:
     setattr(Run, "t_anim_" + _name, (lambda n: lambda self: self.anim_item(n))(_name))
 for _name in NAV_ITEMS:
     setattr(Run, "t_nav_" + _name, (lambda n: lambda self: self.nav_item(n))(_name))
+for _name in SHEET_ITEMS:
+    setattr(Run, "t_sheet_" + _name, (lambda n: lambda self: self.sheet_item(n))(_name))
 for _name in PLAY_ITEMS:
     setattr(Run, "t_play_" + _name, (lambda n: lambda self: self.play_item(n))(_name))
 for _name in PROGRESS_ITEMS:

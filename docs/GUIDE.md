@@ -639,6 +639,36 @@ A `<boink:leave>` on a stack holds only what drops its page:
 | A screen reader | It reads only the screen on top, and gets its title as the name of the screen |
 | A link from outside | `Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system |
 
+#### Sheets and covers
+
+A page opens as a sheet or a cover when its `<script module>` has a `screen` value. A page with none is a push.
+
+```
+<!-- routes/compose/Page.boink -->
+<script module lang="roc">
+import mobile.Mobile
+screen : Mobile.Screen
+screen = { present: HalfSheet }
+</script>
+```
+
+| `present` | On Android |
+|---|---|
+| `Push` | The default: a screen of the stack |
+| `Sheet` | A bottom sheet at the full height |
+| `HalfSheet` | A bottom sheet at half the height. The user can drag it up to the full height |
+| `Cover` | It covers the window and slides in from the bottom. No drag closes it |
+
+A sheet or a cover is an entry of the stack with its own URL, so `Router.push!` opens it and Back closes it. The page below stays mounted, with its state.
+
+| Close | What |
+|---|---|
+| Back (key, button or gesture), `Router.go!(ctx, -1)` | One screen back. On the first screen of a sheet or a cover, it closes it |
+| The close (X) of the bar | Shows in place of the Back arrow on the first screen of a sheet or a cover. A cover always has its bar; `<bar hidden />` removes it, and the page then gives its own way out |
+| A drag down, a tap above the sheet | Close the sheet with all the pages pushed in it |
+
+A push from a sheet or a cover opens the new page in it, with the push transition. A `<boink:leave>` in a sheet holds each close as it holds a Back: the sheet moves back to its place, and the page asks its question. The first page of the app is always a plain screen, also when its route has a `screen` value. Declare `screen` in a mobile file (`Page.mobile.boink`): the web targets have no `Mobile` module. The example is `examples/android/sheets`.
+
 ### Search, title, deep links
 
 `Router.search(nav, Codec.form({}))` reads the query as a typed record when it is needed, so it is never stale. A repeated key is a `List`, a missing key is `Try(_, [Missing])`, and a value that does not decode is `Err(Invalid(why))`. `Router.with_search(href, codec, record)` writes it back. A navigation that changes only the query keeps the page state and the scroll, and an `{#await}` that reads the search restarts on it.

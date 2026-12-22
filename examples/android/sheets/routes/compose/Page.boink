@@ -1,0 +1,38 @@
+<script lang="roc">
+import core.Router
+import Route
+Model : { draft : Str }
+
+# The navigation that the leave guard holds, for the question of the page: "" when none.
+held_text : Router.Nav -> Str
+held_text = |n|
+	match n.held {
+		Held(Push(_, u)) => "push ${u}"
+		Held(Replace(_, u)) => "replace ${u}"
+		Held(Pop(_, u)) => "pop ${u}"
+		None => ""
+	}
+</script>
+<script module lang="roc">
+import mobile.Mobile
+init : {} -> Model
+init = |_| { draft: "" }
+
+# Opens at half the height; the user can drag it up.
+screen : Mobile.Screen
+screen = { present: HalfSheet }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>New post</boink:title>
+	<boink:leave when={draft != ""} />
+	<text>compose url {nav.url}</text>
+	<text-field bind:value={draft} aria-label="draft" />
+	<button onclick={|_| draft = ""}>clear</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(PostsId({ id: 9 })))}>more</button>
+	{#if held_text(nav) != ""}
+		<text>discard the draft? held {held_text(nav)}</text>
+		<button onclick={|_, ctx| Router.stay!(ctx, nav)}>stay</button>
+		<button onclick={|_, ctx| { draft = ""
+			Router.proceed!(ctx, nav) }}>leave</button>
+	{/if}
+</column>

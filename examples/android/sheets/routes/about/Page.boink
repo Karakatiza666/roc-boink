@@ -1,0 +1,13 @@
+<script lang="roc">
+import core.Router
+</script>
+<script module lang="roc">
+import mobile.Mobile
+screen : Mobile.Screen
+screen = { present: Cover }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>About</boink:title>
+	<text>about url {nav.url}</text>
+	<button onclick={|_, ctx| Router.go!(ctx, -1)}>done</button>
+</column>

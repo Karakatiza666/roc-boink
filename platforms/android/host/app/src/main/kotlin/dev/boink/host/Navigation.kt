@@ -4,6 +4,24 @@
 package dev.boink.host
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -111,10 +129,46 @@ private val NO_TRANSITION = NavDisplay.transitionSpec { EnterTransition.None tog
 internal fun StackView(host: Host, n: Node, mod: Modifier) {
     val back = host.stackBack
     val activity = LocalActivity.current
+    // M1: the stack, then one sheet or cover for each next group.
+    val groups = host.screens.groups().filter { g -> g.first().up === n }.map { g -> g.map { it as Node } }
+    // From now an exit `screen` waits for the container (O6). Its transitions take longer with a larger duration scale.
+    DisposableEffect(host) {
+        val scale = (host.player as? ComposePlayer)?.scale ?: 1f
+        val container = host.screens.attach((Screens.TRANSITION_MS * maxOf(scale, 1f)).toLong())
+        // A finished Activity can go after the next one showed the stack: its detach must not end the new container.
+        onDispose { host.screens.detach(container) }
+    }
+    GestureStart(back)
+    val leave = { if (!back.completed()) activity?.moveTaskToBack(true) }
+    groups.firstOrNull()?.let { GroupView(host, it, mod, leave) }
+    ModalsView(host, n, groups.drop(1), leave)
+    // Innermost: while a leave guard holds the Back, the container shows no preview and the app asks its question.
+    BackHandler(enabled = host.back == 2) { leave() }
+}
+
+/** O5: the start of a gesture names the screen that it belongs to; the start also takes the focus. A sheet or a cover is a window with its own dispatcher. */
+@Composable
+private fun GestureStart(back: StackBack) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val screens = host.screens.live().filter { it.up === n }.map { it as Node }
-    val shown = remember(n) { Shown() }
+    val dispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+    LaunchedEffect(dispatcher) {
+        dispatcher?.transitionState?.collect { s ->
+            if (s is NavigationEventTransitionState.InProgress) {
+                back.started()
+                focus.clearFocus(force = true)
+                keyboard?.hide()
+            }
+        }
+    }
+}
+
+/** One stack of screens in a `NavDisplay`: the stack itself, or the stack in a sheet or a cover (M1). */
+@Composable
+private fun GroupView(host: Host, screens: List<Node>, mod: Modifier, leave: () -> Unit) {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val shown = remember { Shown() }
     val keys = screens.map { it.key }
     if (keys != shown.keys) {
         val old = shown.keys
@@ -126,13 +180,6 @@ internal fun StackView(host: Host, n: Node, mod: Modifier) {
         }
         shown.keys = keys
     }
-    // From now an exit `screen` waits for the container (O6). Its transitions take longer with a larger duration scale.
-    DisposableEffect(host) {
-        val scale = (host.player as? ComposePlayer)?.scale ?: 1f
-        val container = host.screens.attach((Screens.TRANSITION_MS * maxOf(scale, 1f)).toLong())
-        // A finished Activity can go after the next one showed the stack: its detach must not end the new container.
-        onDispose { host.screens.detach(container) }
-    }
     // 6.4: a push takes the focus and closes the keyboard; the Back does not open it again. The text and the caret stay in the host.
     LaunchedEffect(shown.pushes) {
         if (shown.pushes > 0) {
@@ -140,34 +187,114 @@ internal fun StackView(host: Host, n: Node, mod: Modifier) {
             keyboard?.hide()
         }
     }
-    // O5: the start of a gesture names the screen that it belongs to; the start also takes the focus.
-    val dispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
-    LaunchedEffect(dispatcher) {
-        dispatcher?.transitionState?.collect { s ->
-            if (s is NavigationEventTransitionState.InProgress) {
-                back.started()
-                focus.clearFocus(force = true)
-                keyboard?.hide()
-            }
+    if (screens.isEmpty()) return
+    val ended = remember(host) { NavEntryDecorator<Node>(onPop = { k -> nodeKey(k)?.let(host.screens::ended) }) { it.Content() } }
+    NavDisplay(
+        backStack = screens,
+        modifier = mod,
+        onBack = leave,
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), ended),
+        entryProvider = { s ->
+            val ck = contentKey(s)
+            NavEntry(s, contentKey = ck, metadata = if (ck in shown.quiet) NO_TRANSITION else emptyMap()) { ScreenView(host, it) }
+        },
+    )
+}
+
+/** A sheet or a cover that shows, or that runs its hide transition (M4). [screens]: its group, as last seen live. */
+private class Modal(val key: NodeKey, val present: String) {
+    var screens: List<Node> = emptyList()
+    // Set in the composition of the stack; the sheet's state reads it in a later call.
+    var closing = false
+    var done = false
+}
+
+/** The sheets and covers of [stack] (M1), and those that still run their hide transition (M4), in order: each is a window over the one before. */
+@Composable
+private fun ModalsView(host: Host, stack: Node, groups: List<List<Node>>, leave: () -> Unit) {
+    val known = remember(stack) { LinkedHashMap<NodeKey, Modal>() }
+    // A finished hide composes the stack again, so the window goes.
+    var gone by remember(stack) { mutableIntStateOf(0) }
+    if (gone < 0) return
+    val live = groups.associateBy { it.first().key }
+    for (g in groups) known.getOrPut(g.first().key) { Modal(g.first().key, host.screens.present(g.first())) }.screens = g
+    for (m in known.values.toList()) {
+        if (m.done) known.remove(m.key) else if (m.key !in live) m.closing = true
+    }
+    // M4: the end of the hide: `ended` for each screen of the group, then the window goes.
+    val finish = { m: Modal ->
+        if (!m.done) {
+            m.done = true
+            for (k in m.screens) host.screens.ended(k.key)
+            gone += 1
         }
     }
-    val leave = { if (!back.completed()) activity?.moveTaskToBack(true) }
-    if (screens.isNotEmpty()) {
-        val ended = remember(host) { NavEntryDecorator<Node>(onPop = { k -> nodeKey(k)?.let(host.screens::ended) }) { it.Content() } }
-        NavDisplay(
-            backStack = screens,
-            modifier = mod,
-            onBack = leave,
-            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), ended),
-            entryProvider = { s ->
-                val ck = contentKey(s)
-                NavEntry(s, contentKey = ck, metadata = if (ck in shown.quiet) NO_TRANSITION else emptyMap()) { ScreenView(host, it) }
-            },
-        )
+    for (m in known.values.filter { !it.done }) {
+        key(m.key) {
+            // The screens are a parameter: the window's content is composed again when they change.
+            if (m.present == COVER) CoverView(host, m, m.screens, m.closing, leave, finish) else SheetView(host, m, m.screens, m.closing, leave, finish)
+        }
     }
-    // Innermost: while a leave guard holds the Back, the container shows no preview and the app asks its question.
-    BackHandler(enabled = host.back == 2) { leave() }
 }
+
+/** A sheet (`sheet`, `half-sheet`): Material's modal bottom sheet. A drag down or a tap on the scrim is a close (M2); a guard keeps it open. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SheetView(host: Host, m: Modal, screens: List<Node>, closing: Boolean, leave: () -> Unit, finish: (Modal) -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = m.present != HALF_SHEET) { v ->
+        // M2: the router decides. The close runs in this call; a held Back keeps the sheet.
+        v != SheetValue.Hidden || m.closing || host.closeModal(m.key)
+    }
+    LaunchedEffect(closing) {
+        if (closing) {
+            state.hide()
+            finish(m)
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = { finish(m) },
+        sheetState = state,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+    ) {
+        GestureStart(host.stackBack)
+        // The Back of the sheet's window: the screen on top pops, as in the stack (O5).
+        BackHandler(enabled = !closing) { leave() }
+        GroupView(host, screens, Modifier.fillMaxWidth(), leave)
+        BackHandler(enabled = host.back == 2 && !closing) { leave() }
+    }
+}
+
+/** A cover: a window over all, its stack slides in from the bottom and out again. No drag closes it. */
+@Composable
+private fun CoverView(host: Host, m: Modal, screens: List<Node>, closing: Boolean, leave: () -> Unit, finish: (Modal) -> Unit) {
+    Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            window?.setWindowAnimations(0)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }
+        val reduced = host.reducedMotion
+        val y = remember { Animatable(1f) }
+        LaunchedEffect(closing) {
+            if (closing) {
+                if (reduced) y.snapTo(1f) else y.animateTo(1f, tween(COVER_MS))
+                finish(m)
+            } else if (reduced) y.snapTo(0f) else y.animateTo(0f, tween(COVER_MS))
+        }
+        GestureStart(host.stackBack)
+        BackHandler(enabled = !closing) { leave() }
+        Surface(Modifier.fillMaxSize().graphicsLayer { translationY = y.value * size.height }) {
+            Column(Modifier.safeDrawingPadding()) { GroupView(host, screens, Modifier.fillMaxSize(), leave) }
+        }
+        BackHandler(enabled = host.back == 2 && !closing) { leave() }
+    }
+}
+
+private const val COVER = "cover"
+private const val HALF_SHEET = "half-sheet"
+
+/** The slide of a cover, as the Material full-screen dialog. */
+private const val COVER_MS = 300
 
 /** The nodes of a screen's own page: not in a nested stack, not in a list. */
 private fun walk(n: Node, each: (Node) -> Unit) {
@@ -201,6 +328,8 @@ internal fun ScreenView(host: Host, n: Node) {
     val title = titleOf(host, n)
     val bar = barOf(n)
     val first = n.parent?.kids?.firstOrNull { it.tag == Screens.SCREEN } === n
+    // NV8: the first screen of a sheet or a cover has a close in place of the Back arrow; a cover always has its bar.
+    val modal = !first && host.screens.present(n) != Screens.PUSH
     DisposableEffect(n) {
         Probe.shown(n, true)
         onDispose { Probe.shown(n, false) }
@@ -211,8 +340,9 @@ internal fun ScreenView(host: Host, n: Node) {
     Surface(mod) {
         Column(Modifier.fillMaxSize()) {
             val buttons = bar?.kids?.filter { it.kind == Wire.ELEMENT } ?: emptyList()
-            if (bar?.prop("hidden") != true && (title.isNotEmpty() || !first || buttons.isNotEmpty())) {
-                Bar(host, n, title, if (first) null else n, buttons, bar?.prop("size") == "large")
+            val cover = modal && host.screens.present(n) == COVER
+            if (bar?.prop("hidden") != true && (title.isNotEmpty() || (!first && !modal) || cover || buttons.isNotEmpty())) {
+                Bar(host, n, title, if (first) null else n, buttons, bar?.prop("size") == "large", modal)
             }
             Column(Modifier.weight(1f).fillMaxWidth()) { ColumnKids(host, n) }
         }
@@ -222,11 +352,11 @@ internal fun ScreenView(host: Host, n: Node) {
 /** The bar of a screen: Material's top app bar. The safe area is taken at the root (Views.kt), so the bar has no insets. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Bar(host: Host, screen: Node, title: String, up: Node?, buttons: List<Node>, large: Boolean) {
+private fun Bar(host: Host, screen: Node, title: String, up: Node?, buttons: List<Node>, large: Boolean, close: Boolean) {
     val text: @Composable () -> Unit = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     // The Back of the bar belongs to its own screen (O5): pressed while another screen is on top, it does nothing.
     val arrow: @Composable () -> Unit = {
-        if (up != null) IconButton({ host.gestureEnd(screen.key) }) { Icon(ARROW_BACK, "Navigate up") }
+        if (up != null) IconButton({ host.gestureEnd(screen.key) }) { if (close) Icon(CLOSE, "Close") else Icon(ARROW_BACK, "Navigate up") }
     }
     val actions: @Composable RowScope.() -> Unit = {
         for (b in buttons) {
@@ -242,4 +372,9 @@ private fun Bar(host: Host, screen: Node, title: String, up: Node?, buttons: Lis
 /** The arrow of the Back of the bar: the shape of Material Symbols `arrow_back` (Apache-2.0); it turns in a right-to-left layout. */
 private val ARROW_BACK: ImageVector = ImageVector.Builder("ArrowBack", 24.dp, 24.dp, 24f, 24f, autoMirror = true)
     .addPath(addPathNodes("M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z"), fill = SolidColor(Color.Black))
+    .build()
+
+/** The close of a sheet or a cover: the shape of Material Symbols `close` (Apache-2.0). */
+private val CLOSE: ImageVector = ImageVector.Builder("Close", 24.dp, 24.dp, 24f, 24f)
+    .addPath(addPathNodes("M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z"), fill = SolidColor(Color.Black))
     .build()

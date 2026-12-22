@@ -1122,6 +1122,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
         // NV3: the system Back of a routed app (tests/android/nav.py).
         .{ .name = "routes", .dir = "examples/android/routes", .module = "" },
+        // NV8: sheets and covers of a routed app (tests/android/sheets.py).
+        .{ .name = "sheets", .dir = "examples/android/sheets", .module = "" },
         // `{@render e}`: the item value.
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },
@@ -1403,6 +1405,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "net", .module = "Net" },
         // NV3: the system Back of a routed app (`back`, `expect-back`), the leave guard of a post.
         .{ .name = "routes", .module = "" },
+        // NV8: sheets and covers (`present` on `screen`), a push in a sheet, a guard that holds a close.
+        .{ .name = "sheets", .module = "" },
         // RV16: `{@render e}` with a Mobile view built from data (the twin of tests/macos/value.steps).
         .{ .name = "value", .module = "Value" },
         // SR6 (T2): a component that uses itself (the twin of tests/macos/rec.steps).
@@ -1522,6 +1526,8 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "rec", .module = "Rec" },
         // NV4: the native stack of a routed app (`stack`, `screen`, the exit of a screen at a pop).
         .{ .name = "routes", .module = "" },
+        // NV8: sheets and covers: `present` on `screen`.
+        .{ .name = "sheets", .module = "" },
     };
     const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "mutants" });
     mutants.addFileArg(wire);

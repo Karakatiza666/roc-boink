@@ -1,0 +1,17 @@
+{
+  "case": "sheets",
+  "steps": "tests/android/sheets.steps",
+  "steps_sha256": "deeb266524acea6c6f4b3ec1cb3dbac97381125a0a25322fd3c829554020d747",
+  "transcript": "tests/android/sheets.out",
+  "wire_version": 1,
+  "turns": 15,
+  "turns_sha256": "396a116db5210ba40c632d21729d2d953fdab052b5ac556a74b865d56cec9adc",
+  "intents_sha256": "fef9d4e6dd59842b879d10bdb48542776c5a0fb19754122aec7f2a25b58e3252",
+  "state_sha256": "d66794edf7fd28cfac2714945cb50721482e73407153de72e61ad95e919166e0",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

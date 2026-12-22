@@ -1,6 +1,6 @@
 # Shared navigation for Android and iOS: design
 
-Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6) and NV7 (section 8.7) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6), NV7 (section 8.7) and NV8 (sections 4.6, 8.8) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [measured, NV2] run in Apple's simulator, iOS 18.5, 26.2 and 27.2, swipes from XCUITest (section 7.3). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
 
@@ -567,6 +567,20 @@ D4, a stack of 20 screens:
 
 A write costs the same calls at both depths, and its time differs by less than the two runs do. Memory grows by about 0.6 MB a screen of this small page. A push and a pop call the holes of each entry, so their cost is linear in the depth. Freezing covered blocks is not needed.
 
+### 8.8 NV8 as built
+
+| Point | Built |
+|---|---|
+| Author form | Section 4.6: `screen : Mobile.Screen` (`present`: `Push`, `Sheet`, `HalfSheet`, `Cover`). The route scan makes `present_of` and the attribute only when a page declares `screen`; the text of the other routers is the same as before |
+| Wire | Attribute `present` on `screen`, group `PRESENT` (`push`, `sheet`, `half-sheet`, `cover`). Version 1; the lock is refreshed in place |
+| Host rules | `Screens.present`, `groups` (M1), `closeCount` (M2, M3; 0 for a push, the first screen and a screen that left), `Host.closeModal` (one `nav_go(-n)` in the call). Kotlin and Swift run the same stack cases |
+| Sheet | Material 3 `ModalBottomSheet` (1.4.0), a window of its own. `confirmValueChange` of the sheet state is the one place for a drag down, a tap on the scrim and the sheet's own Back: it calls `closeModal` and lets the sheet go only when the screen left. `shouldDismissOnBackPress = false`: the Back of the sheet's window goes to a `BackHandler` in the sheet, then to the `NavDisplay` of the sheet's own stack (pushes in the sheet). Its dispatchers are those of the sheet's window (`ComponentDialog`) |
+| Cover | A Compose `Dialog` at the full size, no window animation and no dim; the stack slides in from the bottom in 300 ms (none under reduced motion). No drag |
+| End of the hide (M4) | After the hide, `ended` for each screen of the group, then the window goes. No made-up `left` on the emulator |
+| Bar | The first screen of a sheet or a cover has a close (Material Symbols `close`) in place of the arrow; a cover has its bar also with no title |
+| Checked on the emulator (Android 16, headless) | Group `sheet` of `android-device`, 10 items: a half sheet opens at half the height and goes up with a drag; a full sheet at the top; Back, a drag down, a tap on the scrim, the X and `Router.go!(-1)` close; a push in a sheet and its pop; a draft holds Back and a drag (the sheet stays and asks), `leave` closes; a cover closes with its button and with Back; a rotation keeps the sheet and the draft |
+| Not done | iOS (NV12: `sheet(item:)`, `fullScreenCover`, `presentationDetents`, `interactiveDismissDisabled`). The predictive Back preview of a sheet (Material's own) is off, because the sheet's Back is the router's. TalkBack reading of a sheet |
+
 ## 9. Questions for the user
 
 | # | Question | Recommendation |
@@ -584,7 +598,7 @@ A write costs the same calls at both depths, and its time differs by less than t
 | iOS: VoiceOver escape gesture, iPad, rotation, background during a transition | NV12 |
 | iOS: wide horizontal scroll views against the content swipe of iOS 26 | NV12 |
 | iOS: the look of a push with Reduce Motion (the events and the 350 ms are the same) | NV12 |
-| `ModalBottomSheet` and Navigation 3 overlays with an outside owner and a guard | NV8 |
+| `ModalBottomSheet` with an outside owner and a guard: checked on the emulator (8.8). A sheet on a real phone, with a real finger | a person with a phone |
 | Scroll and gesture after a rotation; what TalkBack speaks (the pane titles are checked in the accessibility tree) | a person with a phone |
 | O5 and the gestures with a real finger, on a release build | a person with a phone |
 | A `<boink:leave>` in a stack: NV3 allows the word on one page; the probes of the stack form have none | NV4 |
