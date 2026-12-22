@@ -73,8 +73,26 @@ system_motion() {
 	xcrun simctl spawn booted notifyutil -p com.apple.accessibility.reduce.motion.status
 }
 
+# shot OUT: the case `slow`, with screenshots of the simulator while it plays.
+shot() {
+	local out=$1 pid i=0
+	rm -f "$out/shot.console" "$out"/shots/*.bmp
+	play "$out" shot slow --motion full &
+	pid=$!
+	while kill -0 $pid 2>/dev/null && [ $i -lt 40 ]; do
+		if grep -q 'CASE slow' "$out/shot.console" 2>/dev/null && ! grep -q 'CASE slow played' "$out/shot.console"; then
+			i=$((i + 1))
+			xcrun simctl io booted screenshot --type=bmp "$out/shots/$(printf %02d $i).bmp" >/dev/null 2>&1 || true
+		else
+			sleep 0.1
+		fi
+	done
+	wait $pid || true
+	python3 -I tests/ios/shot.py "$out"/shots/*.bmp | tee "$out/shot.txt"
+}
+
 run() {
-	local out=$2 fail=0 pid i
+	local out=$2 fail=0 i
 	mkdir -p "$out/shots"
 	echo "== $1, $SECONDS s"
 	boot "$1"
@@ -94,18 +112,8 @@ run() {
 	echo "== played, $SECONDS s"
 	# The first screenshot of a simulator takes seconds.
 	xcrun simctl io booted screenshot --type=bmp "$WORK/first.bmp" >/dev/null 2>&1 || true
-	play "$out" shot slow --motion full &
-	pid=$!
-	while kill -0 $pid 2>/dev/null && [ $i -lt 40 ]; do
-		if grep -q 'CASE slow' "$out/shot.console" 2>/dev/null && ! grep -q 'CASE slow played' "$out/shot.console"; then
-			i=$((i + 1))
-			xcrun simctl io booted screenshot --type=bmp "$out/shots/$(printf %02d $i).bmp" >/dev/null 2>&1 || true
-		else
-			sleep 0.1
-		fi
-	done
-	wait $pid || true
-	python3 -I tests/ios/shot.py "$out"/shots/*.bmp | tee "$out/shot.txt" || fail=1
+	# On a slow runner a screenshot can take longer than the fades, and none is in the middle of one: then one more try.
+	shot "$out" || { echo "ios: the screenshots missed the fade, one more try"; shot "$out" || fail=1; }
 	for i in "$out"/shots/*.bmp; do sips -s format png -Z 900 "$i" --out "${i%.bmp}.png" >/dev/null; done
 	rm -f "$out"/shots/*.bmp
 	python3 -I tests/ios/check.py "$out/traces" --md "$out/result.md" || fail=1

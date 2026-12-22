@@ -25,6 +25,7 @@ EARLY, LATE = 17.0, 250.0  # ms, the `left` of an exit
 EARLIEST, TWO_FRAMES = -17, 34  # ms, the start of a play after the call (section 0: the first frame after its batch, up to 2 frames)
 EXACT, STAMP = 0.01, 4  # of the travel, as tests/android/anim.py; ms, a stamp is the time when SwiftUI asks the probe, not the time of its frame
 AT_ONCE = 100.0  # ms, the `left` under reduced motion
+STALL, BACK = 25.0, 100.0  # ms, a gap between frames that marks the next stamp as late; the most that its window reaches back
 
 
 def fields_at(frames, p):
@@ -88,9 +89,17 @@ class Track:
             out = [max(a, b) for a, b in zip(out, d)]
         return out
 
-    def excess(self, t, got, lags=None):
-        """How far the fields `got` are outside the oracle's window, as a part of the limit (over 1: fails), the field, and the distance."""
-        want = [self.fields(self.state(t + k * WINDOW / 12, lags)) for k in range(-12, 13)]
+    def stalls(self, samples):
+        """The frames after a gap while a play runs: stamp to the length of the gap. The main thread was busy, so the stamp is late and
+        the value is of an earlier time. A delay also gives a gap: there nothing plays."""
+        return {b[0]: b[0] - a[0] for a, b in zip(samples, samples[1:]) if b[0] - a[0] > STALL
+                and any(p["t"] + p["delay"] + 20 <= a[0] and b[0] <= p["t"] + p["delay"] + p["duration"] for p in self.plays)}
+
+    def excess(self, t, got, lags=None, back=0.0):
+        """How far the fields `got` are outside the oracle's window, as a part of the limit (over 1: fails), the field, and the distance.
+        The window reaches `back` ms more into the past."""
+        step = WINDOW / 12
+        want = [self.fields(self.state(t + k * step, lags)) for k in range(-12 - math.ceil(back / step), 13)]
         travel, worst = self.travel(), (0.0, "", 0.0)
         for i in DRAWN:
             lo, hi = min(w[i] for w in want), max(w[i] for w in want)
@@ -138,9 +147,7 @@ class Track:
         size = [max(abs(p["delta"][i]) for p in self.plays) for i in range(len(self.base))]
         if not any(size):  # a play to the value that the layer has: nothing may move
             return max(abs(a - b) for _, v in samples for a, b in zip(v, self.base)), 0, []
-        gaps = [(a[0], b[0]) for a, b in zip(samples, samples[1:]) if b[0] - a[0] > 25]
-        # A delay also gives a gap: there nothing plays.
-        gaps = [(a, b) for a, b in gaps if any(p["t"] + p["delay"] + 20 <= a and b <= p["t"] + p["delay"] + p["duration"] for p in self.plays)]
+        gaps = [(b - d, b) for b, d in self.stalls(samples).items()]
         samples = [x for x in samples if x[0] not in [b for _, b in gaps]]
         lags = self.fit(samples)[1]
 
@@ -232,29 +239,33 @@ def check(path, name):
         tr = Track(key[2], ps, base)
         first, end = ps[0]["t"], max(p["t"] + p["delay"] + p["duration"] for p in ps)
         moving = [g for g in got if first <= g[0] <= end]
-        starts = None
+        starts, late = None, tr.stalls(got)
         for p in ps:
             b = p["t"] + p["delay"]
             for part in (0.25, 0.5, 0.75, None):
                 at = b + part * p["duration"] if part else b + p["duration"] + 100
                 if part and gone.get(key[:2], at) < at:
                     continue
+                back = 0.0
                 if part:
                     if not got:
                         r.need(False, f"play {p['id']}: no frames")
                         continue
-                    t, v = min(got, key=lambda s: abs(s[0] - at))
+                    # A frame with a stamp on time is taken first. A late one is judged only when there is no other near `at`.
+                    near = [s for s in got if s[0] not in late and abs(s[0] - at) <= WINDOW]
+                    t, v = min(near or got, key=lambda s: abs(s[0] - at))
+                    back = min(late.get(t, 0.0), BACK)
                     r.need(eyes or abs(t - at) <= WINDOW, f"play {p['id']}: no frame within {WINDOW:.0f} ms of {part:.0%}")
                 else:
                     # The last frame holds, until the node goes.
                     t = min(at, gone.get(key[:2], at))
                     v = [x for s, x in got if s <= t][-1]
-                over, field, by = tr.excess(t, tr.fields(v))
+                over, field, by = tr.excess(t, tr.fields(v), back=back)
                 if over > 1 and len(ps) > 1 and not eyes:
                     # Plays that overlap start after their calls with different delays, and one window cannot move both.
                     starts = starts or tr.fit(moving, TWO_FRAMES)[1]
                     r.starts = max(r.starts, over)
-                    over, field, by = tr.excess(t, tr.fields(v), starts)
+                    over, field, by = tr.excess(t, tr.fields(v), starts, back)
                 r.rows.append((p["id"], key[2], p["dir"], part, t - b, tr.fields(v), tr.fields(tr.state(t)), over))
                 if eyes:
                     continue  # a capture holds the main thread: only the pixels are judged
