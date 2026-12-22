@@ -1,0 +1,75 @@
+# The DVUI host on the targets that the development machine cannot run (docs/DVUI_PARITY_DESIGN.md 8.4).
+# Runs only by hand (workflow_dispatch), on free runners only.
+#   x64mingw-build  ubuntu-latest: `zig build dvui-test-fiber dvui-test-sched -Ddvui-target=x86_64-windows-gnu`
+#                   cross-builds the fiber, guard and scheduler tests (the sched.zig unit tests at
+#                   debug and safe, the fiber test platform's host at --opt speed and dev) into
+#                   zig-out/dvui-test/x64mingw/ with run-fiber.sh and run-sched.sh (build.zig CrossRun).
+#   x64mingw-tasks  windows-latest (Git Bash): runs the two scripts. Each prints one line per run and a
+#                   last line `[dvui-test] NAME: N runs, 0 failed`; it exits 1 when a run fails.
+# Later rows add the other jobs of the design (the headless bundle, the window smoke run, arm64glibc, arm64mac).
+name: dvui-targets
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dvui-targets-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.tmp/zig-global-cache
+jobs:
+  x64mingw-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: Cross-build the fiber, guard and scheduler tests for x86_64-windows-gnu
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched -Ddvui-target=x86_64-windows-gnu --summary all 2>&1 | tee .tmp/ci-logs/build.log
+          ls -l zig-out/dvui-test/x64mingw
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dvui-test-x64mingw
+          path: zig-out/dvui-test/x64mingw/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-x64mingw-build
+          include-hidden-files: true
+          path: .tmp/ci-logs/*.log
+          retention-days: 7
+
+  x64mingw-tasks:
+    needs: [x64mingw-build]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dvui-test-x64mingw
+          path: dvui-test/
+      - name: Fibers, guard and canary (run-fiber.sh)
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          sh dvui-test/run-fiber.sh 2>&1 | tee ci-logs/fiber.log
+      - name: Scheduler unit tests (run-sched.sh)
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          sh dvui-test/run-sched.sh 2>&1 | tee ci-logs/sched.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-x64mingw-tasks
+          path: ci-logs/*.log
+          retention-days: 7

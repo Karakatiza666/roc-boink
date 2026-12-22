@@ -28,13 +28,23 @@
 //! **aarch64 macOS** (the macOS platform's scheduler, plan M9): the same guard through
 //! libSystem. A guard hit comes as SIGBUS (a `PROT_NONE` page) or SIGSEGV; the handler
 //! rewrites `pc` and `sp` of the Darwin `mcontext64`. `fatal` writes with libSystem and
-//! calls `_exit(3)`. The pure-loop stop is Linux only (a no-op on macOS).
+//! calls `_exit(3)`. The pure-loop stop is Linux only (a no-op on macOS and Windows).
+//!
+//! **x86_64 Windows**: a vectored exception handler, first in the chain. `fiber.zig` makes each
+//! fiber stack grow into its guard as a thread stack does, so an overflow comes as
+//! `STATUS_STACK_OVERFLOW` (or an access or guard page violation) with `rsp` or the fault
+//! address in the guard. The handler sets `rip` and `rsp` of the saved context to the trampoline
+//! on the abandon stack, moves the TEB stack bounds to that stack and continues the execution.
+//! With `in_host` set it goes to a trampoline that calls `fatal` there (not on the used-up stack).
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 const fiber = @import("fiber.zig");
+const os = @import("os.zig");
 
 const is_darwin = builtin.os.tag.isDarwin();
+const is_linux = builtin.os.tag == .linux;
+const is_windows = builtin.os.tag == .windows;
 
 pub const Reason = enum {
     /// The fault was in the guard of the running fiber.
@@ -144,16 +154,11 @@ pub fn fatal(msg: []const u8) noreturn {
     writeErr("[host] FATAL: ");
     writeErr(msg);
     writeErr("\n");
-    if (is_darwin) std.c._exit(3);
-    linux.exit_group(3);
+    os.exitNow(3);
 }
 
 fn writeErr(s: []const u8) void {
-    if (is_darwin) {
-        _ = std.c.write(2, s.ptr, s.len);
-        return;
-    }
-    _ = linux.write(2, s.ptr, s.len);
+    os.writeStderr(s);
 }
 
 // ---------------------------------------------------------------- SIGSEGV
@@ -215,6 +220,7 @@ const min_altstack: usize = 8 * 1024;
 pub fn install() void {
     if (installed) return;
     if (is_darwin) return darwin.install();
+    if (is_windows) return windows.install();
     var cur: linux.stack_t = undefined;
     if (linux.errno(linux.sigaltstack(null, &cur)) != .SUCCESS) fatal("sigaltstack failed");
     if (cur.flags & linux.SS.DISABLE != 0 or cur.size < min_altstack) {
@@ -265,6 +271,15 @@ fn abandonTrampoline() callconv(.c) noreturn {
     abandon(.guard_hit);
 }
 
+fn hostOverflowTrampoline() callconv(.c) noreturn {
+    fatal("stack overflow inside host code on a task (the canary should have caught it)");
+}
+
+/// The top of the abandon stack, 16-aligned.
+fn abandonTop() usize {
+    return (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
+}
+
 // ---------------------------------------------------------------- pure-loop stop (batch 3C)
 //
 // The busy detector (R15) acts at a host call, so Roc code that calls nothing
@@ -291,7 +306,7 @@ pub var pure_loop_stops: usize = 0;
 /// seconds without a host call is abandoned.
 pub fn startPureLoopStop(limit_s: u32) void {
     // Android: no SIGALRM on the UI thread of an ART app (its Looper and binder calls).
-    if (is_darwin or builtin.abi.isAndroid()) return;
+    if (!is_linux or builtin.abi.isAndroid()) return;
     if (alarm_on) return;
     install();
     alarm_tid = linux.gettid();
@@ -308,7 +323,7 @@ pub fn startPureLoopStop(limit_s: u32) void {
 }
 
 pub fn stopPureLoopStop() void {
-    if (is_darwin) return;
+    if (!is_linux) return;
     if (!alarm_on) return;
     setTimer(0);
     const ign: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
@@ -431,12 +446,83 @@ const darwin = struct {
     }
 };
 
+// ---------------------------------------------------------------- x86_64 Windows
+
+pub const Verdict = enum { not_ours, abandon, fatal_in_host };
+
+/// NTSTATUS codes of a stack overflow on a fiber: the kernel's, a fault in the guard, a guard page touch.
+pub const status_stack_overflow: u32 = 0xC00000FD;
+pub const status_access_violation: u32 = 0xC0000005;
+pub const status_guard_page: u32 = 0x80000001;
+
+/// What the Windows handler does with exception `code` at stack pointer `sp` (fault address
+/// `addr` when the record has one) while `run` is the running fiber's stack. Pure: tested on every OS.
+pub fn classifyWin(code: u32, sp: usize, addr: ?usize, run: ?fiber.Stack, host: u32) Verdict {
+    const s = run orelse return .not_ours;
+    if (code != status_stack_overflow and code != status_access_violation and code != status_guard_page) return .not_ours;
+    const hit = s.inGuard(sp) or (if (addr) |a| s.inGuard(a) else false);
+    if (!hit) return .not_ours;
+    return if (host != 0) .fatal_in_host else .abandon;
+}
+
+const windows = struct {
+    const w = std.os.windows;
+    const EXCEPTION_CONTINUE_EXECUTION: c_long = -1;
+    const EXCEPTION_CONTINUE_SEARCH: c_long = 0;
+    /// Stack the kernel keeps free for the handler at an overflow (`SetThreadStackGuarantee`).
+    const guarantee: u32 = 16 * 1024;
+    extern "kernel32" fn SetThreadStackGuarantee(size: *u32) callconv(.winapi) w.BOOL;
+
+    fn install() void {
+        var g: u32 = guarantee;
+        _ = SetThreadStackGuarantee(&g);
+        if (w.ntdll.RtlAddVectoredExceptionHandler(1, &onException) == null) fatal("AddVectoredExceptionHandler failed");
+        installed = true;
+    }
+
+    fn onException(info: *w.EXCEPTION_POINTERS) callconv(.winapi) c_long {
+        const rec = info.ExceptionRecord;
+        const ctx = info.ContextRecord;
+        const addr: ?usize = if (rec.NumberParameters >= 2) rec.ExceptionInformation[1] else null;
+        const pc: usize = switch (classifyWin(rec.ExceptionCode, ctx.Rsp, addr, running, in_host)) {
+            .not_ours => return EXCEPTION_CONTINUE_SEARCH,
+            .abandon => blk: {
+                guard_hits += 1;
+                break :blk @intFromPtr(&abandonTrampoline);
+            },
+            .fatal_in_host => @intFromPtr(&hostOverflowTrampoline),
+        };
+        const top = abandonTop();
+        ctx.Rsp = top - 8; // as right after a call
+        ctx.Rip = pc;
+        ctx.Rbp = 0;
+        fiber.teb_stack.load(top, @intFromPtr(&abandon_stack), @intFromPtr(&abandon_stack));
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+};
+
 // ---------------------------------------------------------------- tests (A5)
+
+test "Windows fault verdict: only a stack fault in the running fiber's guard is ours; host code makes it fatal" {
+    const s: fiber.Stack = .{ .base = @ptrFromInt(0x10000), .len = 0x20000, .guard = 0x4000 };
+    const in_guard: usize = 0x12000;
+    const in_stack: usize = 0x18000;
+    const so = status_stack_overflow;
+    try testing.expectEqual(Verdict.abandon, classifyWin(so, in_guard, null, s, 0));
+    try testing.expectEqual(Verdict.abandon, classifyWin(status_access_violation, in_stack, in_guard, s, 0));
+    try testing.expectEqual(Verdict.abandon, classifyWin(status_guard_page, in_stack, 0x10000, s, 0));
+    try testing.expectEqual(Verdict.fatal_in_host, classifyWin(so, in_guard, in_guard, s, 1));
+    try testing.expectEqual(Verdict.not_ours, classifyWin(so, in_guard, in_guard, null, 0));
+    try testing.expectEqual(Verdict.not_ours, classifyWin(status_access_violation, in_stack, 0x8, s, 0));
+    try testing.expectEqual(Verdict.not_ours, classifyWin(status_access_violation, in_stack, 0x14000, s, 0));
+    try testing.expectEqual(Verdict.not_ours, classifyWin(0xC0000094, in_guard, in_guard, s, 0)); // integer divide by zero
+    try testing.expectEqual(Verdict.not_ours, classifyWin(so, in_stack, null, s, 0));
+}
 
 const testing = std.testing;
 
 test "ucontext offsets of sp and pc (Linux)" {
-    if (is_darwin) return error.SkipZigTest;
+    if (!is_linux) return error.SkipZigTest;
     if (builtin.cpu.arch == .aarch64) {
         try testing.expectEqual(@as(usize, 432), @offsetOf(UContext, "sp"));
         try testing.expectEqual(@as(usize, 440), @offsetOf(UContext, "pc"));
@@ -448,7 +534,7 @@ test "ucontext offsets of sp and pc (Linux)" {
 }
 
 test "redirect writes sp and pc where sigreturn reads them" {
-    if (is_darwin) return error.SkipZigTest;
+    if (!is_linux) return error.SkipZigTest;
     var raw: [1024]u8 align(16) = @splat(0xAA);
     const uc: *UContext = @ptrCast(&raw);
     redirect(uc, 0x7000, 0x1234);
@@ -479,7 +565,7 @@ noinline fn raiseProbe() void {
 }
 
 test "the kernel's ucontext has sp and pc at the declared places" {
-    if (is_darwin) return error.SkipZigTest;
+    if (!is_linux) return error.SkipZigTest;
     const act: linux.Sigaction = .{ .handler = .{ .sigaction = &probeHandler }, .mask = linux.sigemptyset(), .flags = linux.SA.SIGINFO };
     var old: linux.Sigaction = undefined;
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sigaction(.USR1, &act, &old)));
@@ -553,7 +639,7 @@ fn faultTwice() anyerror!void {
 }
 
 test "a fault outside a task's guard goes to the handler that was there before (ART's sigchain, debuggerd)" {
-    if (is_darwin) return error.SkipZigTest;
+    if (!is_linux) return error.SkipZigTest;
     const act: linux.Sigaction = .{ .handler = .{ .sigaction = &foreignHandler }, .mask = linux.sigemptyset(), .flags = linux.SA.SIGINFO | linux.SA.ONSTACK };
     try withInstall(&act, null, &faultTwice);
 }
@@ -568,7 +654,7 @@ fn altstackKept() anyerror!void {
 }
 
 test "install keeps the thread's alternate stack (bionic sets one for each thread; ART's handlers run on it)" {
-    if (is_darwin) return error.SkipZigTest;
+    if (!is_linux) return error.SkipZigTest;
     const ss: linux.stack_t = .{ .sp = &thread_altstack, .flags = 0, .size = thread_altstack.len };
     try withInstall(null, &ss, &altstackKept);
 }

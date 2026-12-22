@@ -3,9 +3,10 @@
 //!
 //! | Part | Linux | macOS (Darwin) | Windows |
 //! |---|---|---|---|
-//! | `sys`: raw POSIX calls (fds, files, pipes, poll, sockets, fork and exec, signals) | `std.os.linux` (the kernel's calls, no libc) | `darwin`: the same functions over libSystem, with the same form (a `usize` result that `errno` decodes) | rows DV18, DV19 |
-//! | Clocks and sleep (`monoNs`, `wallClock`, `sleepNs`) | `clock_gettime`, `nanosleep` | the same through libSystem | |
-//! | Futex (`futexWait`, `futexWake`) | `futex` | `__ulock_wait2`, `__ulock_wake` | |
+//! | `sys`: raw POSIX calls (fds, files, pipes, poll, sockets, fork and exec, signals) | `std.os.linux` (the kernel's calls, no libc) | `darwin`: the same functions over libSystem, with the same form (a `usize` result that `errno` decodes) | none (row DV19 gives each caller a Windows branch) |
+//! | Clocks and sleep (`monoNs`, `wallClock`, `sleepNs`) | `clock_gettime`, `nanosleep` | the same through libSystem | `RtlQueryPerformanceCounter`, `RtlGetSystemTimePrecise`, `NtDelayExecution` |
+//! | Futex (`futexWait`, `futexWake`) | `futex` | `__ulock_wait2`, `__ulock_wake` | `RtlWaitOnAddress`, `RtlWakeAddressSingle`/`All` (`WaitOnAddress`) |
+//! | Stderr, exit (`writeStderr`, `exitNow`) | `write(2)`, `exit_group` | `write(2)`, `_exit` | `WriteFile` of the PEB's stderr handle, `NtTerminateProcess` |
 //! | Wake fd (`EventFd`) | `eventfd` | a pipe (`fd` reads, `wfd` writes) | |
 //! | Stat, directory entries (`statAt`, `DirIter`) | `statx`, `getdents64` | `fstatat`, `__getdirentries64` | |
 //! | Process (`selfExe`, `exitNow`, `closeFrom`, `pidfdOpen`, `onSignal`) | `/proc/self/exe`, `exit_group`, `close_range`, `pidfd_open` | `_NSGetExecutablePath`, `_exit`, a `close` loop, none (the caller polls) | |
@@ -14,16 +15,18 @@
 //! Code that only Linux has (inotify in `watch.zig`, the pure-loop timer of `guard.zig`, the
 //! Wayland decorations of `decor.zig`) stays behind `is_linux`. On Linux each `sys` name is the
 //! `std.os.linux` declaration itself, so the Linux build is the same code as before this layer.
-//! A Windows side adds a branch to the portable functions; `sys` stays POSIX only.
+//! A Windows side adds a branch to the portable functions; `sys` stays POSIX only. The
+//! Windows branches use ntdll (`std.os.windows.ntdll`) and kernel32, never libc.
 const std = @import("std");
 const builtin = @import("builtin");
+const win = std.os.windows;
 
 pub const is_linux = builtin.os.tag == .linux;
 pub const is_darwin = builtin.os.tag.isDarwin();
 pub const is_windows = builtin.os.tag == .windows;
 
 /// The raw POSIX calls.
-pub const sys = if (is_linux) std.os.linux else if (is_darwin) darwin else @compileError("the DVUI host has no OS layer for " ++ @tagName(builtin.os.tag) ++ " (rows DV18, DV19: Windows)");
+pub const sys = if (is_linux) std.os.linux else if (is_darwin) darwin else @compileError("the DVUI host has no OS layer for " ++ @tagName(builtin.os.tag) ++ " (row DV19: the Windows callers)");
 
 pub const E = sys.E;
 pub const errno = sys.errno;
@@ -34,6 +37,13 @@ pub const SIG = sys.SIG;
 
 /// The monotonic clock, ns.
 pub fn monoNs() u64 {
+    if (is_windows) {
+        var c: win.LARGE_INTEGER = 0;
+        var f: win.LARGE_INTEGER = 0;
+        _ = win.ntdll.RtlQueryPerformanceCounter(&c);
+        _ = win.ntdll.RtlQueryPerformanceFrequency(&f);
+        return qpcToNs(@intCast(c), @intCast(f));
+    }
     var ts: sys.timespec = undefined;
     _ = sys.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
@@ -43,14 +53,38 @@ pub const Time = struct { sec: i64, nsec: i64 };
 
 /// The wall clock (Unix time).
 pub fn wallClock() Time {
+    if (is_windows) return fileTimeToUnix(win.ntdll.RtlGetSystemTimePrecise());
     var ts: sys.timespec = undefined;
     _ = sys.clock_gettime(.REALTIME, &ts);
     return .{ .sec = @intCast(ts.sec), .nsec = @intCast(ts.nsec) };
 }
 
 pub fn sleepNs(ns: u64) void {
+    if (is_windows) {
+        const t = relTimeout(ns);
+        _ = win.ntdll.NtDelayExecution(.FALSE, &t);
+        return;
+    }
     const ts: sys.timespec = .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
     _ = sys.nanosleep(&ts, null);
+}
+
+/// A performance counter value `c` at frequency `f` (Hz) as ns, with no overflow for 50 years at 10 GHz.
+pub fn qpcToNs(c: u64, f: u64) u64 {
+    if (f == 0) return 0;
+    return (c / f) * std.time.ns_per_s + (c % f) * std.time.ns_per_s / f;
+}
+
+/// 100 ns intervals since 1601-01-01 (a Windows FILETIME) as Unix time.
+pub fn fileTimeToUnix(t: i64) Time {
+    const unix_100ns = t - 116_444_736_000_000_000;
+    return .{ .sec = @divFloor(unix_100ns, 10_000_000), .nsec = @mod(unix_100ns, 10_000_000) * 100 };
+}
+
+/// A relative NT timeout: negative 100 ns intervals, rounded up so that a wait is never shorter than `ns`.
+pub fn relTimeout(ns: u64) win.LARGE_INTEGER {
+    const units = @min(ns / 100 + @intFromBool(ns % 100 != 0), std.math.maxInt(i64));
+    return -@as(i64, @intCast(units));
 }
 
 // ---------------------------------------------------------------- futex
@@ -61,6 +95,15 @@ pub fn futexWait(ptr: *const u32, expect: u32, timeout_ns: ?u64) void {
         // Timeout 0 means no limit to __ulock_wait2.
         const t: u64 = if (timeout_ns) |ns| @max(ns, 1) else 0;
         _ = std.c.__ulock_wait2(.{ .op = .COMPARE_AND_WAIT, .NO_ERRNO = true }, ptr, expect, t, 0);
+        return;
+    }
+    if (is_windows) {
+        var t: win.LARGE_INTEGER = undefined;
+        const tp: ?*const win.LARGE_INTEGER = if (timeout_ns) |ns| blk: {
+            t = relTimeout(ns);
+            break :blk &t;
+        } else null;
+        _ = win.ntdll.RtlWaitOnAddress(ptr, &expect, 4, tp);
         return;
     }
     var ts: sys.timespec = undefined;
@@ -75,6 +118,10 @@ pub fn futexWait(ptr: *const u32, expect: u32, timeout_ns: ?u64) void {
 pub fn futexWake(ptr: *const u32, all: bool) void {
     if (is_darwin) {
         _ = std.c.__ulock_wake(.{ .op = .COMPARE_AND_WAIT, .NO_ERRNO = true, .WAKE_ALL = all }, ptr, 0);
+        return;
+    }
+    if (is_windows) {
+        if (all) win.ntdll.RtlWakeAddressAll(ptr) else win.ntdll.RtlWakeAddressSingle(ptr);
         return;
     }
     _ = sys.futex_3arg(ptr, .{ .cmd = .WAKE, .private = true }, if (all) std.math.maxInt(i32) else 1);
@@ -225,8 +272,32 @@ pub fn selfExe(buf: []u8) ?[]const u8 {
 /// End the process now (no atexit handlers; also in a forked child).
 pub fn exitNow(code: i32) noreturn {
     if (is_darwin) std.c._exit(code);
+    if (is_windows) {
+        _ = win.ntdll.NtTerminateProcess(win.current_process, @fromBackingInt(@intCast(@as(u32, @bitCast(code)))));
+        unreachable;
+    }
     sys.exit_group(code);
 }
+
+/// Write `bytes` to stderr with one system call, no lock and no buffer (fault handlers, fatal exits).
+pub fn writeStderr(bytes: []const u8) void {
+    if (is_windows) {
+        const h = win.peb().ProcessParameters.hStdError;
+        var n: u32 = 0;
+        _ = kernel32.WriteFile(h, bytes.ptr, @intCast(@min(bytes.len, std.math.maxInt(u32))), &n, null);
+        return;
+    }
+    if (is_darwin) {
+        _ = std.c.write(2, bytes.ptr, bytes.len);
+        return;
+    }
+    _ = sys.write(2, bytes.ptr, bytes.len);
+}
+
+/// The kernel32 calls that `std.os.windows` does not declare.
+pub const kernel32 = struct {
+    pub extern "kernel32" fn WriteFile(h: ?win.HANDLE, buf: [*]const u8, len: u32, written: ?*u32, overlapped: ?*anyopaque) callconv(.winapi) win.BOOL;
+};
 
 /// Close every fd from `first` up (a forked child, before `execve`).
 pub fn closeFrom(first: i32) void {
@@ -442,6 +513,7 @@ pub const darwin = struct {
 const testing = std.testing;
 
 test "EventFd: signal, wait, consume" {
+    if (comptime is_windows) return error.SkipZigTest; // row DV19
     var e = try EventFd.init();
     defer e.deinit();
     try testing.expect(!e.wait(0));
@@ -459,6 +531,7 @@ test "futex: a wait on a changed value returns; a wake with no waiter is a no-op
 }
 
 test "statAt and DirIter on a directory of this test" {
+    if (comptime is_windows) return error.SkipZigTest; // row DV19
     var dbuf: [4096]u8 = undefined;
     const tmp = if (!builtin.link_libc) "." else if (std.c.getenv("TMPDIR")) |t| std.mem.span(t) else ".";
     const dir = try std.fmt.bufPrintSentinel(&dbuf, "{s}/os-test-{d}", .{ tmp, monoNs() }, 0);
@@ -494,14 +567,65 @@ test "statAt and DirIter on a directory of this test" {
     try testing.expectEqual(@as(usize, 3), names); // ., .., a.txt
 }
 
-test "selfExe, clocks, notify argv" {
+test "clocks and sleep: a 20 ms sleep moves the monotonic clock (10 ms at least: Windows timer ticks); the wall clock is Unix time" {
+    const a = monoNs();
+    const w = wallClock();
+    sleepNs(20 * std.time.ns_per_ms);
+    const b = monoNs();
+    try testing.expect(b - a >= 10 * std.time.ns_per_ms);
+    try testing.expect(b - a < 10 * std.time.ns_per_s);
+    try testing.expect(w.sec > 1_700_000_000 and w.sec < 4_000_000_000);
+    try testing.expect(w.nsec >= 0 and w.nsec < std.time.ns_per_s);
+}
+
+test "futex: a wake ends the wait of another thread; a timeout ends a wait with no wake" {
+    var v: u32 = 0;
+    const t0 = monoNs();
+    futexWait(&v, 0, 10 * std.time.ns_per_ms);
+    // 2 ms, not 10: a wait may end early (a spurious wake, a Windows timer tick).
+    try testing.expect(monoNs() - t0 >= 2 * std.time.ns_per_ms);
+    const Waker = struct {
+        fn run(p: *u32) void {
+            sleepNs(20 * std.time.ns_per_ms);
+            @atomicStore(u32, p, 1, .release);
+            futexWake(p, true);
+        }
+    };
+    const th = try std.Thread.spawn(.{}, Waker.run, .{&v});
+    const t1 = monoNs();
+    while (@atomicLoad(u32, &v, .acquire) == 0) futexWait(&v, 0, 5 * std.time.ns_per_s);
+    th.join();
+    try testing.expect(monoNs() - t1 < 4 * std.time.ns_per_s);
+}
+
+test "Windows time conversions (pure, run on every OS)" {
+    try testing.expectEqual(@as(u64, 0), qpcToNs(5, 0));
+    try testing.expectEqual(@as(u64, 1_500_000_000), qpcToNs(15_000_000, 10_000_000));
+    // 10 GHz for 50 years: the product c * 1e9 overflows u64, the split form does not.
+    const c: u64 = 10_000_000_000 * 86_400 * 365 * 50;
+    try testing.expectEqual(@as(u64, 86_400 * 365 * 50) * std.time.ns_per_s, qpcToNs(c, 10_000_000_000));
+    try testing.expectEqual(@as(u64, 333_333_333), qpcToNs(1, 3));
+    const e = fileTimeToUnix(116_444_736_000_000_000);
+    try testing.expectEqual(@as(i64, 0), e.sec);
+    try testing.expectEqual(@as(i64, 0), e.nsec);
+    const t = fileTimeToUnix(116_444_736_000_000_000 + 17_000_000_000_000_000 + 1234567);
+    try testing.expectEqual(@as(i64, 1_700_000_000), t.sec);
+    try testing.expectEqual(@as(i64, 123_456_700), t.nsec);
+    const before = fileTimeToUnix(116_444_736_000_000_000 - 1);
+    try testing.expectEqual(@as(i64, -1), before.sec);
+    try testing.expectEqual(@as(i64, 999_999_900), before.nsec);
+    try testing.expectEqual(@as(i64, 0), relTimeout(0));
+    try testing.expectEqual(@as(i64, -1), relTimeout(1));
+    try testing.expectEqual(@as(i64, -1), relTimeout(100));
+    try testing.expectEqual(@as(i64, -2), relTimeout(101));
+    try testing.expectEqual(@as(i64, -10_000), relTimeout(std.time.ns_per_ms));
+}
+
+test "selfExe, notify argv" {
+    if (comptime is_windows) return error.SkipZigTest; // row DV19
     var buf: [4096]u8 = undefined;
     const exe = selfExe(&buf) orelse return error.NoExe;
     try testing.expect(exe.len > 0 and exe[0] == '/');
-    const a = monoNs();
-    sleepNs(std.time.ns_per_ms);
-    try testing.expect(monoNs() > a);
-    try testing.expect(wallClock().sec > 1_700_000_000);
     var out: [6][]const u8 = undefined;
     const argv = notifyArgv("T", "B", &out);
     try testing.expectEqualStrings("B", argv[argv.len - 1]);

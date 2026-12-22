@@ -1610,7 +1610,7 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
 }
 
 // The Android task runtime (A5): the shared scheduler (platforms/dvui/host/sched.zig, fiber.zig,
-// guard.zig) for bionic.
+// guard.zig, os.zig) for bionic.
 //   zig build android-runtime       both ABIs cross-built (host library, harnesses), ELF checked
 //                                   (scripts/android-runtime.sh build; skips without an NDK)
 //   zig build android-runtime-test  the guard, fiber and scheduler tests and the ABI harness natively,
@@ -1621,6 +1621,7 @@ fn addAndroidRuntime(b: *std.Build) void {
     cross.has_side_effects = true;
     cross.addFileInput(b.path("platforms/dvui/host/guard.zig"));
     cross.addFileInput(b.path("platforms/dvui/host/fiber.zig"));
+    cross.addFileInput(b.path("platforms/dvui/host/os.zig"));
     b.step("android-runtime", "Cross-build the task scheduler, host library and harnesses for aarch64 and x86_64 Android (needs the NDK)").dependOn(&cross.step);
     const step = b.step("android-runtime-test", "Run the guard, fiber, scheduler and ABI tests natively, then cross-build them for Android");
     const sched = b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = native, .optimize = .Debug, .link_libc = true });
@@ -1755,8 +1756,8 @@ fn addIosArchive(b: *std.Build, roc: []const u8) void {
     }
 }
 
-/// The task scheduler of the macOS adapter (M9): the DVUI host's (sched.zig with fiber.zig
-/// and guard.zig), shared unchanged.
+/// The task scheduler of the macOS adapter (M9): the DVUI host's (sched.zig with fiber.zig,
+/// guard.zig and os.zig), shared unchanged.
 fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
 }
@@ -1816,7 +1817,10 @@ fn addTailwind(b: *std.Build) void {
 //                                     Zig side): unit tests, then wire tests on local servers
 //   zig build dvui-test-fiber         fibers, guard, canary, generic spawn ABI (phase 6):
 //                                     Zig unit tests (debug, safe), then the fiber
-//                                     test platform's modes at --opt speed and dev
+//                                     test platform's modes at --opt speed and dev.
+//                                     A -Ddvui-target that this machine cannot run (x86_64-windows-gnu):
+//                                     the same executables and run-fiber.sh go to zig-out/dvui-test/ROC_TARGET/
+//                                     for a run on the target (dvui-test-sched: run-sched.sh)
 //   zig build mobile-check            roc check, roc test and roc fmt --check of packages/mobile
 //   zig build dvui-check              the Roc side (phase 4): `roc check` of every
 //                                     examples/dvui/*_l3/*.roc (no warnings), `roc test` of
@@ -1868,7 +1872,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     const dvui_optimize = b.option(std.builtin.OptimizeMode, "dvui-optimize", "Optimize mode of the DVUI host (debug, safe, fast, small; default safe)") orelse .safe;
     const dvui_tsan = b.option(bool, "dvui-tsan", "Build dvui-test-net with ThreadSanitizer") orelse false;
     // The target of the dvui-* host builds and of their Roc builds (`dvuiRocTarget`); x86_64 Linux unless set.
-    const target = b.resolveTargetQuery(if (b.option([]const u8, "dvui-target", "Target of the DVUI hosts, as a Zig triple (default x86_64-linux-gnu; aarch64-linux-gnu for arm64 Linux)")) |t|
+    const target = b.resolveTargetQuery(if (b.option([]const u8, "dvui-target", "Target of the DVUI hosts, as a Zig triple (default x86_64-linux-gnu; aarch64-linux-gnu for arm64 Linux; x86_64-windows-gnu: dvui-test-fiber and dvui-test-sched only)")) |t|
         std.Target.Query.parse(.{ .arch_os_abi = t }) catch |e| std.debug.panic("-Ddvui-target={s}: {t}", .{ t, e })
     else
         .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
@@ -1932,8 +1936,9 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     }
 
     // Phase 6: the fiber layer. No DVUI.
-    const fiber_step = b.step("dvui-test-fiber", "Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform");
+    const fiber_step = b.step("dvui-test-fiber", "Fibers, guard, canary and the generic spawn ABI: unit tests and the fiber test platform (a target this machine cannot run: the executables and run-fiber.sh into zig-out/dvui-test/ROC_TARGET/)");
     var last: *std.Build.Step = fiber_step; // runs one after the other (timings, memory)
+    const fiber_cross: ?*CrossRun = if (dvuiRunsHere(b, target)) null else CrossRun.init(b, fiber_step, target, "fiber");
     for ([_]std.builtin.OptimizeMode{ .Debug, .ReleaseSafe }) |mode| {
         const t = b.addTest(.{
             .name = b.fmt("sched-{t}", .{mode}),
@@ -1944,6 +1949,10 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
                 .link_libc = true,
             }),
         });
+        if (fiber_cross) |c| {
+            c.unit(t);
+            continue;
+        }
         const run = b.addRunArtifact(t);
         run.has_side_effects = true;
         if (last != fiber_step) run.step.dependOn(last);
@@ -1979,6 +1988,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         });
         host_mod.addObjectFile(app_a);
         const exe = b.addExecutable(.{ .name = b.fmt("fiberpf-{s}", .{opt}), .root_module = host_mod });
+        if (fiber_cross) |c| c.install(exe);
         // Each run: mode, canary, max ms (0: none) [, stack KiB, guard KiB, host KiB] (`-`:
         // the default); `timeout 60` each. `exit`: the expected exit code (3: the host's
         // controlled fatal exit); `says`: a text its output must hold.
@@ -2010,6 +2020,10 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
             .{ .args = &.{ "5", "1", "0", "-", "-", "48" } },
         };
         for (runs) |r| {
+            if (fiber_cross) |c| {
+                c.line(b.fmt("run {s} '{s}' '{s}'", .{ exe.name, r.exit, r.says }), r.args);
+                continue;
+            }
             const run = b.addSystemCommand(&.{ "sh", "-c", b.fmt("out=$(timeout 60 \"$@\" 2>&1); c=$?; printf '%s\\n' \"$out\"; case $c in {s}) ;; *) echo \"[fiberpf] exit code $c, expected {s}\"; exit 1;; esac; case $out in *\"{s}\"*) exit 0;; esac; echo \"[fiberpf] the output does not say: {s}\"; exit 1", .{ r.exit, r.exit, r.says, r.says }), "sh" });
             run.addArtifactArg(exe);
             run.addArgs(r.args);
@@ -2019,7 +2033,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
             last = &run.step;
         }
     }
-    fiber_step.dependOn(last);
+    if (fiber_cross) |c| c.finish() else fiber_step.dependOn(last);
 
     // Phases 12-13 (Zig side): completion queue, HTTP, transports, WebSockets, stdio. No DVUI,
     // no Roc. Unit tests, then the wire tests against local servers (tests/dvui/net/run.sh).
@@ -2136,6 +2150,79 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     // the executable). Used by scripts/package-dvui.sh.
     addDvuiRelease(b, with_dvui, target);
 }
+
+/// True when this machine runs executables of `target` (same OS and CPU architecture).
+fn dvuiRunsHere(b: *std.Build, target: std.Build.ResolvedTarget) bool {
+    const h = b.graph.host.result;
+    return target.result.os.tag == h.os.tag and target.result.cpu.arch == h.cpu.arch;
+}
+
+/// The tests of a step for a target this machine cannot run: the executables and a POSIX sh
+/// script `run-NAME.sh` that runs them on the target (Git Bash on Windows), into
+/// zig-out/dvui-test/ROC_TARGET/. The script prints one line per executable and a last line
+/// `[dvui-test] NAME: N runs, F failed`, and exits 1 when F > 0.
+const CrossRun = struct {
+    b: *std.Build,
+    dir: []const u8,
+    name: []const u8,
+    ext: []const u8,
+    lines: std.ArrayList(u8) = .empty,
+    step: *std.Build.Step,
+
+    /// `step`: the user step that installs everything.
+    fn init(b: *std.Build, step: *std.Build.Step, target: std.Build.ResolvedTarget, name: []const u8) *CrossRun {
+        const c = b.allocator.create(CrossRun) catch @panic("OOM");
+        c.* = .{ .b = b, .dir = b.fmt("dvui-test/{s}", .{dvuiRocTarget(target)}), .name = name, .ext = target.result.exeFileExt(), .step = step };
+        return c;
+    }
+    fn install(c: *CrossRun, exe: *std.Build.Step.Compile) void {
+        c.step.dependOn(&c.b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .{ .custom = c.dir } }, .pdb_dir = .disabled, .implib_dir = .disabled }).step);
+    }
+    /// A Zig test executable: it must exit 0.
+    fn unit(c: *CrossRun, t: *std.Build.Step.Compile) void {
+        c.install(t);
+        c.line(c.b.fmt("run {s} 0 ''", .{t.name}), &.{});
+    }
+    fn line(c: *CrossRun, head: []const u8, args: []const []const u8) void {
+        const a = c.b.allocator;
+        c.lines.appendSlice(a, head) catch @panic("OOM");
+        for (args) |x| c.lines.print(a, " '{s}'", .{x}) catch @panic("OOM");
+        c.lines.append(a, '\n') catch @panic("OOM");
+    }
+    fn finish(c: *CrossRun) void {
+        const text = c.b.fmt(
+            \\#!/bin/sh
+            \\# Made by `zig build dvui-test-{s}` for a target that the build machine cannot run.
+            \\# Run it on the target from any directory: sh run-{s}.sh
+            \\cd "$(dirname "$0")" || exit 2
+            \\runs=0
+            \\fails=0
+            \\# run EXE EXITS SAYS ARGS...: EXITS is a case pattern of the exit codes (0|3), SAYS a text the output must hold.
+            \\run() {{
+            \\  exe=$1 want=$2 says=$3
+            \\  shift 3
+            \\  runs=$((runs + 1))
+            \\  out=$(timeout 120 "./$exe{s}" "$@" 2>&1)
+            \\  c=$?
+            \\  printf '%s\n' "$out"
+            \\  case "|$want|" in
+            \\    *"|$c|"*) ;;
+            \\    *) echo "[dvui-test] FAIL $exe $*: exit code $c, expected $want"; fails=$((fails + 1)); return ;;
+            \\  esac
+            \\  case $out in
+            \\    *"$says"*) echo "[dvui-test] ok $exe $*" ;;
+            \\    *) echo "[dvui-test] FAIL $exe $*: the output does not say: $says"; fails=$((fails + 1)) ;;
+            \\  esac
+            \\}}
+            \\{s}echo "[dvui-test] {s}: $runs runs, $fails failed"
+            \\[ "$fails" = 0 ]
+            \\
+        , .{ c.name, c.name, c.ext, c.lines.items, c.name });
+        const wf = c.b.addWriteFiles();
+        const f = wf.add(c.b.fmt("run-{s}.sh", .{c.name}), text);
+        c.step.dependOn(&c.b.addInstallFileWithDir(f, .{ .custom = c.dir }, c.b.fmt("run-{s}.sh", .{c.name})).step);
+    }
+};
 
 /// The Roc `--target=` name that matches the target of the DVUI host.
 fn dvuiRocTarget(target: std.Build.ResolvedTarget) []const u8 {
@@ -2537,12 +2624,20 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
 }
 
 fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-test-sched", "Scheduler I and II in the simulation host: sched.zig unit tests, the --boink-test runner's tests and the cookbook's task test (the task scripts are specs: spec-dvui)");
-    const unit = b.addRunArtifact(b.addTest(.{ .name = "sched-unit", .root_module = b.createModule(.{
+    const step = b.step("dvui-test-sched", "Scheduler I and II in the simulation host: sched.zig unit tests, the --boink-test runner's tests and the cookbook's task test (the task scripts are specs: spec-dvui). A target this machine cannot run: the unit test executable and run-sched.sh into zig-out/dvui-test/ROC_TARGET/");
+    const unit_exe = b.addTest(.{ .name = "sched-unit", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/sched.zig"),
         .target = target,
         .optimize = optimize,
-    }) }));
+    }) });
+    if (!dvuiRunsHere(b, target)) {
+        // The --boink-test runner's apps need the whole host (main.zig): on Windows that is row DV19.
+        const c = CrossRun.init(b, step, target, "sched");
+        c.unit(unit_exe);
+        c.finish();
+        return;
+    }
+    const unit = b.addRunArtifact(unit_exe);
     unit.has_side_effects = true;
     const host_obj = b.addObject(.{ .name = "dvui-host-sched", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),

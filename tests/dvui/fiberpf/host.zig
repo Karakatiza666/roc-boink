@@ -1,5 +1,5 @@
 //! Host of the fiber test platform (docs/gpu/DESIGN.md 8.1 "Fiber layer", phase 6).
-//! It links `app.a` (`roc build --target=x64glibc` of `app.roc`) and runs the app's
+//! It links `app.a` (`roc build` of `app.roc` for the host's target: x64glibc, arm64glibc, x64mingw) and runs the app's
 //! `main!(mode)` as the root task on the desktop host's fibers (`sched.zig`).
 //!
 //! Modes (app.roc): 1 generic spawn!/take! at several types, 2 deep recursion
@@ -16,7 +16,6 @@ const std = @import("std");
 const abi = @import("glue/roc_platform_abi.zig");
 const rt = @import("sched");
 const guard = rt.guard;
-const linux = std.os.linux;
 
 const Callable = abi.RocErasedCallable;
 
@@ -87,7 +86,7 @@ export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
         guard.abandon(.crash);
     }
     std.debug.print("[host] crashed on the main stack: {s}\n", .{b[0..l]});
-    linux.exit_group(2);
+    rt.os.exitNow(2);
 }
 
 // The context the glue's helpers (callErased, decref) take; compiled Roc code
@@ -229,7 +228,8 @@ fn parseArg(it: *std.process.Args.Iterator, default: u64) !u64 {
 }
 
 pub fn main(init: std.process.Init.Minimal) !u8 {
-    var it = init.args.iterate();
+    var it = try init.args.iterateAllocator(gpa); // Windows needs an allocator (UTF-16 to UTF-8)
+    defer it.deinit();
     _ = it.next();
     const mode = try parseArg(&it, 1);
     guard.canary_enabled = (try parseArg(&it, 1)) != 0;
@@ -258,10 +258,7 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
             std.debug.print("[host] deadlock: the root waits and nothing can wake it\n", .{});
             return 1;
         };
-        if (d > 0) {
-            const ts: linux.timespec = .{ .sec = @intCast(d / std.time.ns_per_s), .nsec = @intCast(d % std.time.ns_per_s) };
-            _ = linux.nanosleep(&ts, null);
-        }
+        if (d > 0) rt.os.sleepNs(d);
     }
     const wall_us = (rt.now() - t0) / std.time.ns_per_us;
     const root_state = sched.state(rid).?;

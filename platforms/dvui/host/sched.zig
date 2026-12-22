@@ -63,10 +63,12 @@ const std = @import("std");
 /// Re-exported so that a host imports one module (one copy of the guard's state).
 pub const fiber = @import("fiber.zig");
 pub const guard = @import("guard.zig");
+pub const os = @import("os.zig");
 
 test {
     _ = fiber;
     _ = guard;
+    _ = os;
 }
 
 pub const TaskId = u64;
@@ -84,14 +86,7 @@ pub const Native = struct {
 };
 
 pub fn now() u64 {
-    if (comptime @import("builtin").os.tag.isDarwin()) {
-        var dts: std.c.timespec = undefined;
-        _ = std.c.clock_gettime(.MONOTONIC, &dts);
-        return @as(u64, @intCast(dts.sec)) * std.time.ns_per_s + @as(u64, @intCast(dts.nsec));
-    }
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    return os.monoNs();
 }
 
 pub fn Sched(comptime R: type) type {
@@ -1026,10 +1021,7 @@ fn drain(max_turns: usize) !void {
     while (!sched.idle()) : (turns += 1) {
         if (turns > max_turns) return error.StepLimit;
         const d = sched.pump(10_000) orelse break;
-        if (d > 0) {
-            const ts: std.os.linux.timespec = .{ .sec = @intCast(d / std.time.ns_per_s), .nsec = @intCast(d % std.time.ns_per_s) };
-            _ = std.os.linux.nanosleep(&ts, null);
-        }
+        if (d > 0) os.sleepNs(d);
     }
 }
 

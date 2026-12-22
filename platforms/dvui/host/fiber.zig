@@ -1,4 +1,4 @@
-//! Stackful fibers for Roc tasks (docs/gpu/DESIGN.md 6.4), x86_64 Linux, aarch64 Linux (Android, A5) and aarch64 macOS.
+//! Stackful fibers for Roc tasks (docs/gpu/DESIGN.md 6.4), x86_64 Linux, aarch64 Linux (Android, A5), aarch64 macOS and x86_64 Windows.
 //!
 //! A fiber is a saved CPU context (`rsp`, `rbp`, `rip`; on aarch64 `sp`, `fp`, `pc`) plus
 //! a stack. Only those three registers are saved by the switch: the asm of
@@ -15,20 +15,62 @@
 //! commit lazily. A `Pool` keeps up to `max_free` released stacks; a released stack
 //! gives its pages back (`MADV_DONTNEED`) except the top `keep` bytes.
 //!
+//! **x86_64 Windows** (docs/DVUI_PARITY_DESIGN.md 8.2): the same switch (its clobber list also
+//! makes the compiler keep the Windows callee-saved rsi, rdi and xmm6 to xmm15), plus the
+//! thread's stack bounds in the TEB (`StackBase`, `StackLimit`, `DeallocationStack`), which
+//! `switchTo` saves and loads as `SwitchToFiber` does. A stack is reserved, its usable part
+//! committed read-write, and the top page of the guard is `PAGE_GUARD`: as on a thread stack,
+//! the kernel moves that page down on each touch and raises `STATUS_STACK_OVERFLOW` near the
+//! bottom of the guard (`guard.zig` handles it). `trim` decommits and arms the stack again.
+//! `entry` passes the slot in `rcx` and leaves the 32-byte home area of `begin` free.
+//!
 //! This file knows nothing of Roc or of the scheduler.
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 
 const is_linux = builtin.os.tag == .linux;
+const is_windows = builtin.os.tag == .windows;
+const win = std.os.windows;
 
 comptime {
-    const ok = (builtin.cpu.arch == .x86_64 and builtin.os.tag == .linux) or
+    const ok = (builtin.cpu.arch == .x86_64 and (builtin.os.tag == .linux or is_windows)) or
         (builtin.cpu.arch == .aarch64 and (builtin.os.tag.isDarwin() or builtin.os.tag == .linux));
-    if (!ok) @compileError("fiber.zig: x86_64 Linux, aarch64 Linux (Android) and aarch64 macOS only (Windows later: CreateFiber/SwitchToFiber)");
+    if (!ok) @compileError("fiber.zig: x86_64 Linux and Windows, aarch64 Linux (Android) and aarch64 macOS only");
 }
 
-pub const Context = std.Io.fiber.Context;
+/// A saved context. Windows: `std.Io.fiber.Context` (same offsets) plus the TEB stack bounds.
+pub const Context = if (is_windows) WinContext else std.Io.fiber.Context;
+
+pub const WinContext = extern struct {
+    rsp: u64,
+    rbp: u64,
+    rip: u64,
+    stack_base: usize = 0,
+    stack_limit: usize = 0,
+    dealloc: usize = 0,
+};
+
+/// The stack bounds of the running thread in its TEB (x64 offsets: `NtTib.StackBase`,
+/// `NtTib.StackLimit`, `DeallocationStack`).
+pub const teb_stack = struct {
+    pub const base_off = 0x08;
+    pub const limit_off = 0x10;
+    pub const dealloc_off = 0x1478;
+    fn slot(off: usize) *usize {
+        return @ptrFromInt(@intFromPtr(win.teb()) + off);
+    }
+    pub fn save(c: *WinContext) void {
+        c.stack_base = slot(base_off).*;
+        c.stack_limit = slot(limit_off).*;
+        c.dealloc = slot(dealloc_off).*;
+    }
+    pub fn load(base: usize, limit: usize, dealloc: usize) void {
+        slot(base_off).* = base;
+        slot(limit_off).* = limit;
+        slot(dealloc_off).* = dealloc;
+    }
+};
 
 const page = std.heap.page_size_min;
 
@@ -69,6 +111,7 @@ pub const Stack = struct {
     pub fn map(size: usize, guard: usize) error{OutOfMemory}!Stack {
         const sz = std.mem.alignForward(usize, size, page);
         const gd = std.mem.alignForward(usize, guard, page);
+        if (is_windows) return winMap(sz, gd);
         const mem = std.posix.mmap(null, sz + gd, .{}, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0) catch return error.OutOfMemory;
         const ok = if (is_linux)
             linux.errno(linux.mprotect(mem.ptr + gd, sz, .{ .READ = true, .WRITE = true })) == .SUCCESS
@@ -81,12 +124,53 @@ pub const Stack = struct {
         return .{ .base = mem.ptr, .len = mem.len, .guard = gd };
     }
     pub fn unmap(s: Stack) void {
+        if (is_windows) {
+            var addr: ?*anyopaque = s.base;
+            var len: usize = 0;
+            _ = win.ntdll.NtFreeVirtualMemory(win.current_process, @ptrCast(&addr), &len, .{ .RELEASE = true });
+            return;
+        }
         std.posix.munmap(s.base[0..s.len]);
+    }
+
+    fn winMap(sz: usize, gd: usize) error{OutOfMemory}!Stack {
+        var addr: ?*anyopaque = null;
+        var len: usize = sz + gd;
+        if (win.ntdll.NtAllocateVirtualMemory(win.current_process, @ptrCast(&addr), 0, &len, .{ .RESERVE = true }, .{ .NOACCESS = true }) != .SUCCESS)
+            return error.OutOfMemory;
+        const s: Stack = .{ .base = @ptrCast(@alignCast(addr.?)), .len = sz + gd, .guard = gd };
+        s.winArm(sz) catch {
+            s.unmap();
+            return error.OutOfMemory;
+        };
+        return s;
+    }
+
+    /// Windows: commit the top `usable` bytes read-write and the page below the stack as `PAGE_GUARD`.
+    fn winArm(s: Stack, usable: usize) error{OutOfMemory}!void {
+        try winCommit(s.limit(), usable, .{ .READWRITE = true });
+        if (s.guard >= page) try winCommit(s.limit() - page, page, .{ .READWRITE = true, .GUARD = true });
+    }
+
+    fn winCommit(at: usize, n: usize, prot: win.PAGE) error{OutOfMemory}!void {
+        var addr: ?*anyopaque = @ptrFromInt(at);
+        var len = n;
+        if (win.ntdll.NtAllocateVirtualMemory(win.current_process, @ptrCast(&addr), 0, &len, .{ .COMMIT = true }, prot) != .SUCCESS)
+            return error.OutOfMemory;
     }
     /// Give back every committed page below the top `keep` bytes.
     pub fn trim(s: Stack, keep: usize) void {
         const k = std.mem.alignForward(usize, keep, page);
         const usable = s.len - s.guard;
+        if (is_windows) {
+            // The guard may have been used (a guard hit commits it): decommit all below `keep`, then arm again.
+            const low = s.len - @min(k, usable);
+            var addr: ?*anyopaque = s.base;
+            var len = low;
+            _ = win.ntdll.NtFreeVirtualMemory(win.current_process, @ptrCast(&addr), &len, .{ .DECOMMIT = true });
+            s.winArm(usable) catch {};
+            return;
+        }
         if (usable <= k) return;
         if (is_linux) {
             _ = linux.madvise(s.base + s.guard, usable - k, linux.MADV.DONTNEED);
@@ -164,27 +248,53 @@ pub const Fiber = struct {
     pub fn prepare(f: *Fiber, stack: Stack, start: *const fn (*Fiber) noreturn) void {
         f.stack = stack;
         f.start = start;
-        const t = (stack.top() - 16) & ~@as(usize, 15);
-        @as(**Fiber, @ptrFromInt(t)).* = f;
         switch (builtin.cpu.arch) {
-            // [t] holds the fiber pointer, [t - 8] a zero return address (ends backtraces).
-            // rsp = t - 8 is 8 mod 16, as right after a `call`.
+            // [rsp] a zero return address (ends backtraces), [slot] the fiber pointer.
             .x86_64 => {
-                @as(*usize, @ptrFromInt(t - 8)).* = 0;
-                f.ctx = .{ .rsp = t - 8, .rbp = 0, .rip = @intFromPtr(&entry) };
+                const e = entryFrame(stack.top(), is_windows);
+                @as(**Fiber, @ptrFromInt(e.slot)).* = f;
+                @as(*usize, @ptrFromInt(e.rsp)).* = 0;
+                f.ctx = .{ .rsp = e.rsp, .rbp = 0, .rip = @intFromPtr(&entry) };
+                if (is_windows) {
+                    f.ctx.stack_base = stack.top();
+                    f.ctx.stack_limit = stack.limit();
+                    f.ctx.dealloc = @intFromPtr(stack.base);
+                }
             },
             // [t] holds the fiber pointer; sp = t is 16-aligned as aarch64 requires; `entry`
             // zeroes lr (ends backtraces).
-            .aarch64 => f.ctx = .{ .sp = t, .fp = 0, .pc = @intFromPtr(&entry) },
+            .aarch64 => {
+                const t = (stack.top() - 16) & ~@as(usize, 15);
+                @as(**Fiber, @ptrFromInt(t)).* = f;
+                f.ctx = .{ .sp = t, .fp = 0, .pc = @intFromPtr(&entry) };
+            },
             else => unreachable,
         }
     }
 };
 
+/// x86_64: where `entry` starts (`rsp`, 8 mod 16 as right after a `call`) and the fiber slot.
+/// Windows: the slot is above the 32-byte home area that `begin` may write at `rsp + 8`.
+pub fn entryFrame(top: usize, windows: bool) struct { rsp: usize, slot: usize } {
+    if (windows) {
+        const t = (top - 64) & ~@as(usize, 15);
+        return .{ .rsp = t - 8, .slot = t + 32 };
+    }
+    const t = (top - 16) & ~@as(usize, 15);
+    return .{ .rsp = t - 8, .slot = t };
+}
+
+/// `slot - rsp` of `entryFrame`, as `entry`'s `leaq` reads it.
+const entry_slot_off = if (is_windows) "40" else "8";
+
 /// Save the running context into `from` and continue `to`. Returns when something
 /// switches back into `from`.
 pub noinline fn switchTo(from: *Context, to: *Context) void {
-    const s: std.Io.fiber.Switch = .{ .old = from, .new = to };
+    if (is_windows) {
+        teb_stack.save(from);
+        teb_stack.load(to.stack_base, to.stack_limit, to.dealloc);
+    }
+    const s: std.Io.fiber.Switch = .{ .old = @ptrCast(from), .new = @ptrCast(to) };
     _ = switch (builtin.cpu.arch) {
         .aarch64 => contextSwitchBti(&s),
         else => std.Io.fiber.contextSwitch(&s),
@@ -225,9 +335,8 @@ inline fn contextSwitchBti(s: *const std.Io.fiber.Switch) *const std.Io.fiber.Sw
 /// The first instruction of every fiber: pass the address of the fiber slot to `begin`.
 fn entry() callconv(.naked) noreturn {
     switch (builtin.cpu.arch) {
-        .x86_64 => asm volatile (
-            \\ leaq 8(%%rsp), %%rdi
-            \\ jmp %[begin:P]
+        .x86_64 => asm volatile ("leaq " ++ entry_slot_off ++ "(%%rsp), " ++ (if (is_windows) "%%rcx" else "%%rdi") ++ "\n" ++
+                \\ jmp %[begin:P]
             :
             : [begin] "X" (&begin),
         ),
@@ -381,4 +490,89 @@ test "stack geometry" {
     try testing.expect(s.inGuard(@intFromPtr(s.base)));
     try testing.expect(!s.inGuard(s.limit()));
     try testing.expectEqual(s.limit() + 100 * 1024, s.top());
+}
+
+test "x86_64 entry frame: rsp 8 mod 16, the slot inside the stack, Windows home area below the slot" {
+    for ([_]usize{ 0x7000_0000, 0x7000_0008, 0x7fff_fff0 }) |top| {
+        const l = entryFrame(top, false);
+        try testing.expectEqual(@as(usize, 0), (l.rsp + 8) % 16);
+        try testing.expectEqual(@as(usize, 8), l.slot - l.rsp);
+        try testing.expect(l.slot + 8 <= top);
+        const w = entryFrame(top, true);
+        try testing.expectEqual(@as(usize, 0), (w.rsp + 8) % 16);
+        try testing.expectEqual(@as(usize, 40), w.slot - w.rsp);
+        // begin's home area [rsp + 8, rsp + 40) is under the slot, and all of it is under top.
+        try testing.expect(w.rsp + 8 + 32 <= w.slot);
+        try testing.expect(w.slot + 8 <= top);
+    }
+    const here = entryFrame(0x7000_0000, is_windows);
+    try testing.expectEqualStrings(entry_slot_off, if (here.slot - here.rsp == 40) "40" else "8");
+}
+
+const TebProbe = struct {
+    main: Context = undefined,
+    f: Fiber = undefined,
+    seen: [3]usize = .{ 0, 0, 0 },
+
+    fn body(f: *Fiber) noreturn {
+        const p: *TebProbe = @fieldParentPtr("f", f);
+        var c: WinContext = undefined;
+        teb_stack.save(&c);
+        p.seen = .{ c.stack_base, c.stack_limit, c.dealloc };
+        switchTo(&p.f.ctx, &p.main);
+        unreachable;
+    }
+};
+
+test "Windows: a fiber runs with its own TEB stack bounds; the switch back restores the thread's" {
+    if (!is_windows) return error.SkipZigTest;
+    var before: WinContext = undefined;
+    teb_stack.save(&before);
+    const s = try Stack.map(256 * 1024, 64 * 1024);
+    defer s.unmap();
+    var p: TebProbe = .{};
+    p.f.prepare(s, &TebProbe.body);
+    switchTo(&p.main, &p.f.ctx);
+    try testing.expectEqual(s.top(), p.seen[0]);
+    try testing.expectEqual(s.limit(), p.seen[1]);
+    try testing.expectEqual(@intFromPtr(s.base), p.seen[2]);
+    var after: WinContext = undefined;
+    teb_stack.save(&after);
+    try testing.expectEqual(before.stack_base, after.stack_base);
+    try testing.expectEqual(before.dealloc, after.dealloc);
+    try testing.expect(before.stack_base > @intFromPtr(&after) and before.dealloc < @intFromPtr(&after));
+}
+
+test "Windows: trim after a use of the guard arms the guard page again" {
+    if (!is_windows) return error.SkipZigTest;
+    const s = try Stack.map(64 * 1024, 16 * 1024);
+    defer s.unmap();
+    var prot: win.PAGE = .{};
+    try testing.expect(queryProt(s.limit() - 1, &prot));
+    try testing.expect(prot.GUARD and prot.READWRITE);
+    try testing.expect(queryProt(s.limit() - 2 * page, &prot));
+    try testing.expect(!prot.READWRITE);
+    // As a guard hit leaves it: the whole guard committed read-write, no PAGE_GUARD.
+    try Stack.winCommit(@intFromPtr(s.base), s.guard, .{ .READWRITE = true });
+    try testing.expect(queryProt(s.limit() - 1, &prot));
+    try testing.expect(!prot.GUARD);
+    s.trim(16 * 1024);
+    try testing.expect(queryProt(s.limit() - 1, &prot));
+    try testing.expect(prot.GUARD and prot.READWRITE);
+    try testing.expect(queryProt(s.limit(), &prot));
+    try testing.expect(prot.READWRITE and !prot.GUARD);
+    try testing.expect(queryProt(s.limit() - 2 * page, &prot));
+    try testing.expect(!prot.READWRITE);
+}
+
+/// Windows: the protection of the page at `addr` (false when the query fails).
+fn queryProt(addr: usize, out: *win.PAGE) bool {
+    const Info = extern struct { base: usize, alloc_base: usize, alloc_prot: u32, partition: u16, size: usize, state: u32, protect: win.PAGE, type: u32 };
+    const Q = struct {
+        extern "kernel32" fn VirtualQuery(addr: usize, info: *Info, len: usize) callconv(.winapi) usize;
+    };
+    var info: Info = undefined;
+    if (Q.VirtualQuery(addr, &info, @sizeOf(Info)) == 0) return false;
+    out.* = info.protect;
+    return true;
 }
