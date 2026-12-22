@@ -1136,72 +1136,6 @@ comptime {
 }
 
 /// Tag discriminant for Try.
-pub const Job_for_hostResultTag = enum(u8) {
-    @"Err" = 0,
-    @"Ok" = 1,
-};
-
-/// Payload union for Try.
-pub const Job_for_hostResultPayload = extern union {
-        @"err": RocStr,
-        @"ok": RocListWith(u8, false),
-};
-
-/// Tag union: Try
-pub const Job_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
-    payload: [12]u8 align(4),
-    tag: Job_for_hostResultTag,
-    pub fn payload_err(self: *const @This()) RocStr {
-        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
-        return ptr.*;
-    }
-    pub fn payload_ok(self: *const @This()) RocListWith(u8, false) {
-        const ptr: *const RocListWith(u8, false) = @ptrCast(@alignCast(&self.payload));
-        return ptr.*;
-    }
-    /// Recursively decrement Roc-owned payloads.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefJob_for_hostResult(self, roc_host);
-    }
-
-    /// Increment Roc-owned payloads.
-    pub fn incref(self: @This(), amount: isize) void {
-        increfJob_for_hostResult(self, amount);
-    }
-} else extern struct {
-    payload: Job_for_hostResultPayload,
-    tag: Job_for_hostResultTag,
-    pub fn payload_err(self: *const @This()) RocStr {
-        return self.payload.@"err";
-    }
-    pub fn payload_ok(self: *const @This()) RocListWith(u8, false) {
-        return self.payload.@"ok";
-    }
-    /// Recursively decrement Roc-owned payloads.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        decrefJob_for_hostResult(self, roc_host);
-    }
-
-    /// Increment Roc-owned payloads.
-    pub fn incref(self: @This(), amount: isize) void {
-        increfJob_for_hostResult(self, amount);
-    }
-};
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(Job_for_hostResult) != 32) @compileError("Job_for_hostResult size mismatch");
-        if (@alignOf(Job_for_hostResult) != 8) @compileError("Job_for_hostResult alignment mismatch");
-        if (@offsetOf(Job_for_hostResult, "tag") != 24) @compileError("Job_for_hostResult tag offset mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(Job_for_hostResult) != 16) @compileError("Job_for_hostResult size mismatch");
-        if (@alignOf(Job_for_hostResult) != 4) @compileError("Job_for_hostResult alignment mismatch");
-        if (@offsetOf(Job_for_hostResult, "tag") != 12) @compileError("Job_for_hostResult tag offset mismatch");
-    }
-}
-
-/// Tag discriminant for Try.
 pub const Keep_load_for_hostResultTag = enum(u8) {
     @"Err" = 0,
     @"Ok" = 1,
@@ -1521,34 +1455,6 @@ pub const __AnonStruct_abc85d7b07eebe63Release = struct {
     }
 };
 
-fn decrefJob_for_hostResult(value: Job_for_hostResult, roc_host: *RocHost) void {
-    switch (value.tag) {
-        .@"Err" => {
-        value.payload_err().decref(roc_host);
-        },
-        .@"Ok" => {
-        value.payload_ok().decref(roc_host);
-        },
-    }
-}
-
-fn increfJob_for_hostResult(value: Job_for_hostResult, amount: isize) void {
-    switch (value.tag) {
-        .@"Err" => {
-        value.payload_err().incref(amount);
-        },
-        .@"Ok" => {
-        value.payload_ok().incref(amount);
-        },
-    }
-}
-
-pub const Job_for_hostResultRelease = struct {
-    pub fn release(value: Job_for_hostResult, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
 fn increfKeep_load_for_hostResult(value: Keep_load_for_hostResult, amount: isize) void {
     switch (value.tag) {
         .@"Err" => {
@@ -1640,7 +1546,6 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == RocList(__AnonStruct_abc85d7b07eebe63)) return RocListRelease(RocList(__AnonStruct_abc85d7b07eebe63), __AnonStruct_abc85d7b07eebe63Release);
     if (T == __AnonStruct_abc85d7b07eebe63) return __AnonStruct_abc85d7b07eebe63Release;
     if (T == RocList(RocStr)) return RocListRelease(RocList(RocStr), RocStrRelease);
-    if (T == Job_for_hostResult) return Job_for_hostResultRelease;
     if (T == Keep_save_for_hostResult) return Keep_save_for_hostResultRelease;
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
 }
@@ -1929,7 +1834,7 @@ pub extern fn roc_drop_str(arg0: RocStr) callconv(.c) void;
 pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
 
 /// Entrypoint: job_for_host
-pub extern fn roc_job(arg0: RocStr, arg1: RocListWith(u8, false)) callconv(.c) Job_for_hostResult;
+pub extern fn roc_job(arg0: RocListWith(u8, false)) callconv(.c) RocListWith(u8, false);
 
 /// Entrypoint: keep_load_for_host
 pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_for_hostResult;

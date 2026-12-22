@@ -107,13 +107,25 @@ Worker :: [].{
 			Canceled => "canceled"
 		}
 
-	## For platforms (`roc_job`): run the entry `name` of `entries` on `bytes`.
-	run_named : List(Worker.Entry), Str, List(U8) -> Try(List(U8), Str)
-	run_named = |entries, name, bytes|
-		match entries.find_first(|e| e.name == name) {
-			Ok(e) => (e.run)(bytes)
-			Err(_) => Err("no job ${name}")
+	## For platforms (`roc_job`): the message is the job's name, a 0 byte and the input. The
+	## answer is 1 and the output, or 0 and the error text.
+	run_message : List(Worker.Entry), List(U8) -> List(U8)
+	run_message = |entries, msg| {
+		var $at = 0
+		while $at < msg.len() and msg.get($at) != Ok(0) {
+			$at = $at + 1
 		}
+		name = Str.from_utf8(msg.take_first($at)) ?? ""
+		out =
+			match entries.find_first(|e| e.name == name) {
+				Ok(e) => (e.run)(msg.drop_first($at + 1))
+				Err(_) => Err("no job ${name}")
+			}
+		match out {
+			Ok(bytes) => [1].concat(bytes)
+			Err(why) => [0].concat(why.to_utf8())
+		}
+	}
 }
 
 # In the text of kind 140: `boink build` (zig/boink/src/site.zig `jobs_mark`) puts jobs.js in a
@@ -135,9 +147,9 @@ error_of = |a|
 
 expect error_of({ status: 7, num: 0, text: "", body: [] }) == Timeout
 
-expect Worker.run_named([], "sum", []) == Err("no job sum")
+expect Worker.run_message([], "sum\u(0)".to_utf8()) == [0].concat("no job sum".to_utf8())
 
 expect {
 	double = Worker.job("double", Codec.text, Codec.text, |s| "${s}${s}")
-	Worker.run_named([Worker.entry(double)], "double", "ab".to_utf8()) == Ok("abab".to_utf8())
+	Worker.run_message([Worker.entry(double)], "double\u(0)ab".to_utf8()) == [1].concat("abab".to_utf8())
 }

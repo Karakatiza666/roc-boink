@@ -186,12 +186,16 @@ keep_load_for_host = |text, b|
 	}
 
 # A job of `main.jobs` by name (core `Worker`). The web host calls it in a worker's own
-# instance, which never ran `roc_init`.
-job_for_host : Str, List(U8) -> Try(List(U8), Str)
-job_for_host = |name, input|
+# instance, which never ran `roc_init`. One list, so the host stays small: 1 and the output,
+# 0 and the error text, or nothing when `main` has no jobs.
+# A job of `main.jobs` (core `Worker`). The web host calls it in a worker's own instance, which
+# never ran `roc_init`. Bytes both ways (`Worker.run_message`), so the host entry stays small;
+# nothing when `main` has no jobs.
+job_for_host : List(U8) -> List(U8)
+job_for_host = |msg|
 	match main.?jobs {
-		Ok(jobs) => Worker.run_named(jobs, name, input)
-		Err(MissingField) => Err("no job ${name}")
+		Ok(jobs) => Worker.run_message(jobs, msg)
+		Err(MissingField) => []
 	}
 
 # Apply a reply. The model box is consumed, so the write is in place.

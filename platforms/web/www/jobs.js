@@ -39,13 +39,18 @@ function work() {
         mem().set(bytes, p);
         return [p, bytes.length];
       };
-      const name = put(new TextEncoder().encode(data.name));
-      const out = x.run_job(...name, ...put(data.input));
-      const [ok, p, n] = new Uint32Array(x.memory.buffer, out, 3);
+      // The message of `Worker.run_message`: the name, a 0 byte, the input.
+      const name = new TextEncoder().encode(data.name);
+      const msg = new Uint8Array(name.length + 1 + data.input.length);
+      msg.set(name);
+      msg.set(data.input, name.length + 1);
+      const out = x.run_job(...put(msg));
+      // A list: 1 and the output, 0 and the error text; empty when `main` has no jobs.
+      const [p, n] = new Uint32Array(x.memory.buffer, out, 2);
       if (!x.stack_canary_ok()) throw new Error('stack overflow');
-      const bytes = mem().slice(p, p + n);
-      if (ok) postMessage({ bytes }, [bytes.buffer]);
-      else postMessage({ error: decoder.decode(bytes) });
+      const bytes = mem().slice(p + 1, p + n);
+      if (n && mem()[p] === 1) postMessage({ bytes }, [bytes.buffer]);
+      else postMessage({ error: n ? decoder.decode(bytes) : 'no jobs in main' });
     } catch (e) {
       // The message of a crash is in the host's log.
       let why = e.message;
