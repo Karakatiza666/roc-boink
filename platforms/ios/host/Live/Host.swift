@@ -283,7 +283,7 @@ import UIKit
     // ---------------------------------------------------------------- navigation
 
     /// What a system Back does now (boink_engine_nav_back): 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it.
-    @ObservationIgnored private(set) var back: UInt32 = 0
+    @ObservationIgnored private(set) var backState: UInt32 = 0
 
     func selectTab(_ k: Int) {
         guard halted == nil, k >= 0, k != Screens.selected(mirror) else { return }
@@ -298,7 +298,7 @@ import UIKit
 
     /// One entry back through the router, as a turn: a leave guard may hold it. False at the first entry and with no router.
     @discardableResult func systemBack() -> Bool {
-        guard halted == nil, back != 0 else { return false }
+        guard halted == nil, backState != 0 else { return false }
         call("nav-back") { boink_engine_nav_go(-1) }
         return true
     }
@@ -326,7 +326,7 @@ import UIKit
             default: break
             }
         }
-        back = boink_engine_nav_back()
+        backState = boink_engine_nav_back()
     }
 
     /// `Router.load!`: the system opens a web or mail link; any other text is dropped.
