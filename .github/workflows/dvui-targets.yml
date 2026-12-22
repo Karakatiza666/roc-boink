@@ -33,6 +33,9 @@
 # With `bundle_url` (the release URL of roc-boink-dvui-platform) mac-targets and release are
 # skipped and the target jobs take urls.txt, SHA256SUMS and the boink archives of that release.
 # Each target job ends with the line `[dvui-smoke] all passed: ...`.
+# Spike S3 (no product code), jobs of their own:
+#   gpu-surface-windows  a wgpu-native surface on an SDL window: D3D12 and WARP
+#   gpu-surface-macos    the same on Metal (SDL_Metal_CreateView)
 name: dvui-targets
 on:
   workflow_dispatch:
@@ -428,4 +431,78 @@ jobs:
             .tmp/ci-logs/*.log
             .tmp/smoke/log/
             .tmp/smoke/apps/window/counter.png
+          retention-days: 7
+
+  # Spike S3 (docs/design/gpu-worker-design.md 10.4): tests/dvui/gpu-surface, no product code. These
+  # three jobs need no release job and no release job needs them.
+  gpu-surface-windows-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: Cross-build the surface probe for x86_64-windows-gnu
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          tools/zig/zig build -Droc=tools/roc/roc dvui-gpu-surface -Ddvui -Dgpu -Ddvui-target=x86_64-windows-gnu --summary all 2>&1 | tee .tmp/ci-logs/gpu-surface-build.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpu-surface-x64mingw
+          path: zig-out/gpu-surface/x86_64-windows/
+          retention-days: 7
+
+  gpu-surface-windows:
+    needs: [gpu-surface-windows-build]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: gpu-surface-x64mingw
+          path: gpu-surface/
+      # Must print `ok` for `win32 d3d12`, `win32 d3d12 WARP` and `win32 d3d12, gpu.zig` (each with
+      # its PASS line), then `[gpu-surface] 3 cases, 0 failed`.
+      - name: Surface probe (D3D12, WARP)
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          bash gpu-surface/run.sh 2>&1 | tee ci-logs/gpu-surface.log
+          grep -qF '[gpu-surface] 3 cases, 0 failed' ci-logs/gpu-surface.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-gpu-surface-windows
+          path: ci-logs/*.log
+          retention-days: 7
+
+  gpu-surface-macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      XCODE: Xcode_16.4.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      # Must print `ok` for `cocoa metal` and `cocoa metal, gpu.zig` (each with its PASS line), then
+      # `[gpu-surface] 2 cases, 0 failed`. The step runs the probe itself (run.sh).
+      - name: Surface probe (Metal, SDL_Metal_CreateView)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          tools/zig/zig build -Droc=tools/roc/roc dvui-gpu-surface -Ddvui -Dgpu -Ddvui-target=aarch64-macos.15.0 --summary all 2>&1 | tee .tmp/ci-logs/gpu-surface.log
+          grep -qF '[gpu-surface] 2 cases, 0 failed' .tmp/ci-logs/gpu-surface.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-gpu-surface-macos
+          include-hidden-files: true
+          path: .tmp/ci-logs/gpu-surface.log
           retention-days: 7

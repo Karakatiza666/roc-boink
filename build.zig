@@ -736,7 +736,7 @@ pub fn build(b: *std.Build) void {
         b.step("release-apps", "Build and run apps that use only the release bundles (headless Chromium)").dependOn(&run.step);
     }
 
-    addDvui(b, roc);
+    const dvui = addDvui(b, roc);
     addMobile(b, roc);
     addAndroidArchive(b, roc);
     addAndroidRuntime(b);
@@ -744,7 +744,7 @@ pub fn build(b: *std.Build) void {
     addTailwind(b);
     addMacosEngine(b);
     addAnim(b);
-    addGpu(b);
+    addGpu(b, dvui);
     addIosCore(b);
     addIosEngine(b);
     addIosRelease(b, roc);
@@ -1038,7 +1038,7 @@ fn addAnim(b: *std.Build) void {
 //                            ICD of tools/ms-playwright, else the system's (lavapipe on CI). No adapter:
 //                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them.
 //   zig build -Dgpu wgpu-licenses  scripts/wgpu-licenses.py on the wgpu-native source at the tag (cargo)
-fn addGpu(b: *std.Build) void {
+fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS and Windows");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "gpu-table", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/table.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit.has_side_effects = true;
@@ -1046,7 +1046,8 @@ fn addGpu(b: *std.Build) void {
 
     const lic = b.step("wgpu-licenses", "The license list of wgpu-native v29.0.1.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
-    const with_gpu = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test and wgpu-licenses") orelse false;
+    const with_gpu = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test, wgpu-licenses and dvui-gpu-surface") orelse false;
+    addGpuSurface(b, with_gpu, dvui);
     if (!with_gpu) {
         step.dependOn(&b.addFail("gpu-zig-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
         lic.dependOn(&b.addFail("wgpu-licenses: give -Dgpu (it fetches the wgpu-native source)").step);
@@ -1118,6 +1119,89 @@ fn addGpu(b: *std.Build) void {
         const obj = b.addObject(.{ .name = b.fmt("gpu-{s}", .{x[0]}), .root_module = root });
         step.dependOn(&obj.step);
     }
+}
+
+const DvuiOptions = struct { with_dvui: bool, target: std.Build.ResolvedTarget };
+
+/// Spike S3 (docs/design/gpu-worker-design.md 10.4), no product code: a probe that clears a
+/// `wgpu-native` surface on an SDL window of DVUI's SDL3 (tests/dvui/gpu-surface/).
+///   zig build -Ddvui -Dgpu dvui-gpu-surface [-Ddvui-target=...]
+/// The probe and run.sh go to zig-out/gpu-surface/ARCH-OS/. A target that this machine runs: run.sh
+/// runs too (on Linux under an Xvfb that it starts itself; the session's display is not used).
+fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
+    const step = b.step("dvui-gpu-surface", "Spike S3: a wgpu-native surface on an SDL window, cleared and read back (tests/dvui/gpu-surface; needs -Ddvui -Dgpu)");
+    if (!with_gpu or !dvui.with_dvui) {
+        step.dependOn(&b.addFail("dvui-gpu-surface: give -Ddvui -Dgpu (it fetches DVUI's SDL3 and wgpu-native)").step);
+        return;
+    }
+    const target = dvui.target;
+    const t = target.result;
+    const wgpu_name: []const u8 = switch (t.os.tag) {
+        .linux => if (t.cpu.arch == .aarch64) "wgpu_linux_aarch64" else "wgpu_linux_x86_64",
+        .windows => "wgpu_windows_x86_64_gnu",
+        .macos => "wgpu_macos_aarch64",
+        else => {
+            step.dependOn(&b.addFail("dvui-gpu-surface: Linux, Windows or macOS").step);
+            return;
+        },
+    };
+    const wgpu_dep = b.lazyDependency(wgpu_name, .{});
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = std.builtin.OptimizeMode.ReleaseSafe,
+        .backend = .sdl3,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = @as(enum { static, off }, .off),
+    });
+    const dep = wgpu_dep orelse return;
+    var sdl_lib: ?*std.Build.Step.Compile = null;
+    for ((dvui_dep orelse return).module("sdl3").link_objects.items) |lo| switch (lo) {
+        .other_step => |cs| sdl_lib = cs,
+        else => {},
+    };
+    const sdl = sdl_lib orelse return;
+
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = target, .optimize = .ReleaseSafe });
+    tc.addIncludePath(dep.path("include"));
+    const gpu_mod = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/gpu.zig"), .target = target, .optimize = .ReleaseSafe, .link_libc = true });
+    gpu_mod.addImport("wgpu_c", tc.createModule());
+    const mod = b.createModule(.{ .root_source_file = b.path("tests/dvui/gpu-surface/probe.zig"), .target = target, .optimize = .ReleaseSafe, .link_libc = true });
+    mod.addImport("gpu", gpu_mod);
+    mod.linkLibrary(sdl);
+    mod.addObjectFile(dep.path("lib/libwgpu_native.a"));
+    switch (t.os.tag) {
+        .linux => for ([_][]const u8{ "m", "dl", "pthread", "gcc_s" }) |l| mod.linkSystemLibrary(l, .{}),
+        .windows => {
+            for ([_][]const u8{ "d3dcompiler_47", "ws2_32", "userenv", "bcrypt", "ntdll", "opengl32", "gdi32", "user32", "ole32", "oleaut32", "propsys", "advapi32" }) |l| mod.linkSystemLibrary(l, .{});
+            mod.linkSystemLibrary("unwind", .{});
+        },
+        else => {
+            // SDKROOT: the SDK of the Mac (xcrun --show-sdk-path), for a target that is not "native".
+            if (b.graph.environ_map.get("SDKROOT")) |sdk| {
+                mod.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+                mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
+            }
+            for ([_][]const u8{ "Metal", "QuartzCore", "Foundation", "CoreFoundation", "CoreGraphics", "IOKit" }) |f| mod.linkFramework(f, .{});
+            mod.linkSystemLibrary("objc", .{});
+        },
+    }
+    const exe = b.addExecutable(.{ .name = "gpu-surface-probe", .root_module = mod });
+    const out: std.Build.InstallDir = .{ .custom = b.fmt("gpu-surface/{t}-{t}", .{ t.cpu.arch, t.os.tag }) };
+    const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = out }, .pdb_dir = .disabled });
+    step.dependOn(&install.step);
+    step.dependOn(&b.addInstallFileWithDir(b.path("tests/dvui/gpu-surface/run.sh"), out, "run.sh").step);
+    if (!dvuiRunsHere(b, target)) return;
+    const run = b.addSystemCommand(&.{"bash"});
+    run.addFileArg(b.path("tests/dvui/gpu-surface/run.sh"));
+    run.addArtifactArg(exe);
+    if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
+        if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    }
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    step.dependOn(&run.step);
 }
 
 /// The SwiftShader Vulkan ICD of the Playwright headless shell (tools/ms-playwright), if any.
@@ -2022,7 +2106,7 @@ fn addMobile(b: *std.Build, roc: []const u8) void {
     b.step("mobile-mutants", "every mutant of packages/mobile must make a test or a typing case fail").dependOn(&mutants_run.step);
 }
 
-fn addDvui(b: *std.Build, roc: []const u8) void {
+fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     const with_dvui = b.option(bool, "dvui", "Fetch and build DVUI for the dvui-* steps") orelse false;
     const dvui_optimize = b.option(std.builtin.OptimizeMode, "dvui-optimize", "Optimize mode of the DVUI host (debug, safe, fast, small; default safe)") orelse .safe;
     const dvui_tsan = b.option(bool, "dvui-tsan", "Build dvui-test-net with ThreadSanitizer") orelse false;
@@ -2304,6 +2388,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     // Phase 17 / batch 3C: release path B (a prebuilt host, so `roc build` alone makes
     // the executable). Used by scripts/package-dvui.sh.
     addDvuiRelease(b, with_dvui, target);
+    return .{ .with_dvui = with_dvui, .target = target };
 }
 
 /// True when this machine runs executables of `target` (same OS and CPU architecture).

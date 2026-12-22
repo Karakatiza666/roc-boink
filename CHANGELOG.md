@@ -77,6 +77,7 @@
 
 ### Tests and tools
 
+- A spike for a GPU renderer of DVUI: `zig build -Ddvui -Dgpu dvui-gpu-surface` clears a `wgpu-native` surface on an SDL window and reads it back (`tests/dvui/gpu-surface`, not product code). On Linux it runs under an Xvfb of its own: Vulkan on an XCB window and OpenGL with the display passed in pass; OpenGL without it gets no adapter. The `dvui-targets` workflow runs the probe on Windows (D3D12, WARP) and macOS (Metal) in jobs of their own.
 - `zig build wgsl-test -Dreify-roc=<path>` (or `ROC_REIFY`) tests the `wgsl` package: its expects, a CPU run of each kernel's description against a direct call, a golden of each kernel's WGSL, and naga validation with `-Dnaga=<path>` (or `NAGA`). Without a reify compiler it prints a skip line; no other step needs the reify compiler.
 - `zig build -Dgpu gpu-zig-test` tests the GPU code that the Android and macOS hosts will share (`hostlib/gpu`, on `wgpu-native` v29.0.1.1): the handles, their owners and the pipeline cache, then a doubling kernel and the other GPU calls on a software Vulkan driver (the SwiftShader one of the Playwright shell), and a clear "no GPU adapter" error. Only `-Dgpu` fetches `wgpu-native` (pinned by hash in `build.zig.zon`). `zig build -Dgpu wgpu-licenses` writes the license list of its 115 Rust crates (needs cargo).
 - `zig build gpu-packages-test` runs `roc test` on `floatexp` and `bigfloat`, checks their mutants and prints the time of a 10000-digit product; `test-roc` runs the same expects.
