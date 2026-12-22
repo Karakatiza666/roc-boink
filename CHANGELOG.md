@@ -1,5 +1,9 @@
 ## Unreleased
 
+### New
+
+- `core.Timeline`: a play head in the model, for motion that the view reads. It plays, reverses, seeks and repeats (`repeat`, `alternate`), and the view reads numbers from tracks of keys, with easing. Step it with `<boink:frame>` on the web and Blitz. It adds nothing to an app that does not use it (guide: "A time line in the model").
+
 ### Changed
 
 - `boink new` writes `roc: "<Roc version>"` as the last entry of the header of `app.roc`, on every platform. The version is the one that the release was built with (`.roc-version`, put into boink at build time), so it also works with `--urls`. A `roc` of another version prints a `roc version mismatch` warning.

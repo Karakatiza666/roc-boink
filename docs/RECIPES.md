@@ -730,6 +730,67 @@ A function is called in the hole: `{left(model)}`. `{left}` alone is the error F
 
 `{@const}` is not for a value of the whole template. It names a value inside a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), for the rest of that block. At the root, or in an element outside a block, `{@const}` is the error CONST PLACE, which points to a script function.
 
+## A time line: seek, reverse, repeat
+
+`core.Timeline` is a play head in the model. Use it when the view must read the time: a number that counts up, a chart that draws itself, a slider that scrubs. For motion that nothing reads, use CSS. The tracks are not in the model: the view gives their keys and reads them at the play head.
+
+```
+<script lang="roc">
+import core.Ctx
+import core.Timeline
+
+Model : { show : Timeline }
+
+whole : F64 -> Str
+whole = |v| (F64.round_to_i64_try(v) ?? 0).to_str()
+
+line : Timeline -> Str
+line = |t| whole(t.eased(CubicOut, [(0, 300.0), (0.6, 0.0)]))
+
+dot : Timeline -> Str
+dot = |t| whole(t.keys([(0.5, 0.0), (0.7, 8.0), (1, 5.0)]))
+
+total : Timeline -> Str
+total = |t| whole(t.eased(QuadOut, [(0.2, 0.0), (1, 1280.0)]))
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { show: Timeline.new({ duration: 3000 }).play() }
+</script>
+
+<section>
+	{#if show.moving()}<boink:frame on={|t| show = show.step(t)} />{/if}
+	<svg viewBox="0 0 300 100">
+		<path d="M0 90 L100 40 L200 60 L300 10" fill="none" stroke="currentColor" stroke-dasharray="300" stroke-dashoffset={line(show)} />
+		<circle cx="300" cy="10" r={dot(show)} />
+	</svg>
+	<p>{total(show)} visitors</p>
+	<input type="range" min="0" max="3000" value={whole(show.head())} oninput={|e| show = show.stop().seek(F64.from_str(e) ?? 0.0)} />
+	<button onclick={|_| show = show.play()}>Play</button>
+	<button onclick={|_| show = show.reverse()}>Back</button>
+	<button onclick={|_| show = show.stop()}>Stop</button>
+</section>
+```
+
+| Call | Meaning |
+|---|---|
+| `Timeline.new({ duration, repeat, alternate })` | A pass of `duration` ms (400), `repeat` `Times(n)` or `Forever` (`Times(1)`), `alternate` for each second pass back (false). It stands at 0 |
+| `t.play()`, `t.reverse()` | Goes on from the play head, forward or back. `play` at the end starts at 0; `reverse` at 0 starts at the end, and does nothing on a `Forever` |
+| `t.seek(ms)` | Sets the play head. A time line that moves goes on from there |
+| `t.stop()`, `t.finish()` | Stays here; goes to the end and stays (0 for `Forever`) |
+| `t.step(now)`, `t.moving()` | The frame handler; `{#if t.moving()}` mounts `<boink:frame>` only while it moves |
+| `t.head()`, `t.value()` | ms from the start of the first pass; the place in the pass, 0 to 1 |
+| `t.keys([(0, 0.0), (0.5, 8.0)])` | The number of a track of (place, value): linear between two keys, constant before the first and after the last |
+| `t.eased(CubicOut, keys)` | The same, with the easing of `Motion` on each segment |
+
+| Case | What to do |
+|---|---|
+| Reduced motion | The app decides: read it with `<boink:media feature="prefers-reduced-motion" on={\|v\| calm = v == "reduce"} />`, then use `finish()` in place of `play()` |
+| A `Forever` time line | It costs one handler call for each frame while it is mounted. Use CSS for a loop that nothing reads |
+| Targets | `<boink:frame>` steps it on the web and on Blitz |
+| Tests | A spec moves the time with `advance`: the first frame after `play`, `reverse` or `seek` gives the head it had |
+
 ## A sorted view of a Dict
 
 An `{#each}` over a `Dict` shows the pairs in the order of the `Dict`: the order of the inserts, until a `remove` moves the last pair into the freed place. To show another order, write a function of the `<script>` that makes a sorted `List` of the pairs, and give its result to the `{#each}`.

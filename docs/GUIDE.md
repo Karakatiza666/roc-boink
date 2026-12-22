@@ -955,6 +955,30 @@ shake = |{}| Anim.keyframes({ duration: 300, frames: [(0.2, "transform: translat
 | DVUI | The target has no repeated keyframes. Use `in:` for a play that happens once |
 | macOS | Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once |
 
+### A time line in the model
+
+`core.Timeline` is a play head in the model, for motion that the view reads: a number that counts up, a chart that draws itself, a slider that scrubs. It plays, reverses, seeks and repeats. `import core.Timeline` in the `<script>`, and step it with `<boink:frame>` while it moves (the web and Blitz).
+
+```html
+<script lang="roc">
+import core.Timeline
+
+Model : { show : Timeline }
+
+bar : Timeline -> Str
+bar = |t| "width: ${t.eased(CubicOut, [(0, 0.0), (1, 100.0)]).to_str()}%"
+</script>
+
+<main>
+	{#if show.moving()}<boink:frame on={|t| show = show.step(t)} />{/if}
+	<div style={bar(show)}></div>
+	<button onclick={|_| show = show.play()}>Play</button>
+	<button onclick={|_| show = show.reverse()}>Back</button>
+</main>
+```
+
+The model starts with `{ show: Timeline.new({ duration: 600 }) }`. All the calls, and a chart with a scrubber, are in [RECIPES](RECIPES.md#a-time-line-seek-reverse-repeat).
+
 ### A loop on a phone is `play:`
 
 A phone has no CSS. On Android `play:kind` plays from the moment the element is made until it is removed. The kinds and the options are those of `in:`.
