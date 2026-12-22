@@ -28,6 +28,7 @@
 
 ### Changed
 
+- On Android, iOS and macOS, two `Router.load!` calls of one handler open both URLs, in order. Before, only the last one opened.
 - A snippet or a component that renders itself with a handler, a write or `bind:` is a recursive part, which is no longer an error. A cycle that breaks a rule names the rule (for example REC EDGE for a snippet that renders itself from two places).
 - Components that use each other are the error COMPONENT CYCLE, which lists the files and each use. A component can use itself; put components that use each other in one file as snippets. Before, the build stopped in Roc on an import cycle.
 - `boink new --platform=dvui` and `--platform=macos` print `cd <dir> && boink dev app.roc` as the next step, in place of `boink build app.roc`.
