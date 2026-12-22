@@ -74,6 +74,7 @@
 ### Tests and tools
 
 - `zig build gpu-packages-test` runs `roc test` on `floatexp` and `bigfloat`, checks their mutants and prints the time of a 10000-digit product; `test-roc` runs the same expects.
+- A first web spike of GPU compute: `core.GpuDevice` and `core.Gpu` (kinds 120 to 133), the add-on `gpu.js` on browser WebGPU, and `examples/gpu_l3`, a WGSL gradient on a `<canvas data-gpu>` each frame. `zig build gpu-web` checks it in headless Chromium (pixels, a resize, the free of a canceled task's buffers, the messages without WebGPU), with three mutants. Not yet in a release: `boink build` sites do not get `gpu.js`, so a GPU kind answers `Unsupported` there.
 - `scripts/release-normalize.py` no longer damages Zig's `compiler_rt` object in a macOS static library (an app then failed to link), and it removes the bitcode in AccessKit's macOS library, which Xcode's `nm` cannot read.
 - The workflow `dvui-targets` checks the DVUI bundle on an arm64 Linux, a Windows and a macOS runner (`scripts/dvui-target-smoke.sh`). A release needs the Mac job first: `DVUI_MAC_TARGETS=DIR scripts/release-platforms.sh VERSION`.
 - The macOS release job builds the DVUI hosts for Apple silicon (with SDL3, AccessKit and their link stubs), builds apps from them and runs them, the window app included.
