@@ -5,6 +5,8 @@
 # (scripts/ios.sh link), and the simulator app installed and launched; the probe presses + three times (docs/MOBILE_DEV_DESIGN.md MI3).
 # Then examples/android/sheets and tabs built for iOS: the probe pushes, pops, opens and closes sheets and a cover, holds a close with
 # a guard, changes tabs and opens a link of the app's scheme; tests/ios/nav_check.py checks the log (NV12, the native stack).
+# Job dev: `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
+# swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 name: ios
 on:
   push:
@@ -160,4 +162,36 @@ jobs:
         with:
           name: ios-live
           path: out
+          retention-days: 30
+  dev:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mac
+      - name: boink
+        shell: bash
+        run: tools/zig/zig build -Droc=tools/roc/roc boink --summary all 2>&1 | tail -5
+      - name: simulator
+        shell: bash
+        run: |
+          xcodebuild -version
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+      - name: boink dev
+        shell: bash
+        run: scripts/dev-ios.sh mac tools/roc/roc
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-dev
+          path: |
+            .tmp/dev-ios-mac/*.log
+            .tmp/dev-ios-mac/*.png
+            .tmp/dev-ios-mac/times.txt
+          include-hidden-files: true
           retention-days: 30

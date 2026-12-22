@@ -4,7 +4,8 @@
 The simulator is the directory FAKE_SIM_DIR. `install` moves the data container to a new path
 (`containers/N`, as a real one does), `launch --console-pty` runs the installed executable (the
 Linux test host with the app, kept as `installed/app`) with the SIMCTL_CHILD_ variables and the step list FAKE_SIM_STEPS,
-sends its output with CR LF line ends and keeps it in `app-<start>.log`. While it runs, the
+sends its output with CR LF line ends and keeps it in `app-<start>.log` (a file `silent-launch`:
+the next launch sends nothing). `spawn UDID launchctl list` shows the app while it runs. While it runs, the
 dev files of boink (`dev-specs`, `dev-error`, `dev-state.quit`) are watched (inotify): each one
 must arrive by a rename. A call that boink must not make, a write in place and a state path of
 an old container go to `violations`. A file `fail-launch` makes the next launch fail as
@@ -129,6 +130,9 @@ def launch():
         return 1
     if os.path.exists(state + ".quit"):
         violation("an old quit file at a launch: the live app does not delete it")
+    silent = os.path.exists(path("silent-launch"))
+    if silent:
+        os.remove(path("silent-launch"))
     watch = Watch(dev)
     n = 1
     while os.path.exists(path(f"app-{n}.log")):
@@ -149,14 +153,17 @@ def launch():
             if not data:
                 break
             log.write(data)
+            if silent:
+                continue
             out.write(data.replace(b"\n", b"\r\n"))
             out.flush()
     code = p.wait()
     watch.drain()
     log.write(f"fake-sim: exit {code}\n".encode())
     # As simctl: the pid line at the end, in its own buffer.
-    out.write(f"{APP}: {p.pid}\n".encode())
-    out.flush()
+    if not silent:
+        out.write(f"{APP}: {p.pid}\n".encode())
+        out.flush()
     return 0
 
 
@@ -178,6 +185,10 @@ def main(args):
         print(container())
     elif args == ["launch", "--console-pty", "--terminate-running-process", UDID, APP]:
         return launch()
+    elif args == ["spawn", UDID, "launchctl", "list"]:
+        print("PID\tStatus\tLabel\n-\t0\tcom.apple.example")
+        if app_pid():
+            print(f"{app_pid()}\t0\tUIKitApplication:{APP}[1a2b][rb-legacy]")
     elif args == ["terminate", UDID, APP]:
         if app_pid():
             os.kill(app_pid(), signal.SIGKILL)

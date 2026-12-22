@@ -40,7 +40,11 @@ import SwiftUI
         }
         var n = 0
         let error = Bytes.text(boink_engine_dev_error(&n), n)
-        if error != host.devError { host.devError = error }
+        if error != host.devError {
+            // The line that shows on the terminal that the app has the report (scripts/dev-ios.sh mac).
+            logLine(error.isEmpty ? "[host] dev: build error cleared" : "[host] dev: build error shown (\(n) bytes)")
+            host.devError = error
+        }
     }
 }
 

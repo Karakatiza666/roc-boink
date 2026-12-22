@@ -6,11 +6,11 @@
 //! | device         | `adb devices`: `--device=SERIAL`, `ANDROID_SERIAL`, the only one | `simctl list -j devices booted`: UDID or name      |
 //! | target         | `getprop ro.product.cpu.abi`: arm64glibc or x64glibc             | arm64mac                                           |
 //! | host libraries | checkout: `tools/zig/zig build android-release`                  | checkout: `zig build ios-engine anim-test`, `ios.sh live-host sim` |
-//! | link           | `apk.sh link ABI ENGINE_A JNI_A APP_A DIR`: `next.so`            | `ios.sh link sim APP_A next.app --bundle-id ...`   |
+//! | link           | `apk.sh link ABI ENGINE_A JNI_A APP_A DIR`: `next.so`            | `ios.sh link sim APP_A next.app --bundle-id ...`, `--scheme $URL_SCHEME` |
 //! | host           | debug APK, assembled and installed when `host.stamp` differs     | in the `.app`                                      |
 //! | files          | `files/boink-dev/` through `adb shell -T run-as` (stdin)         | `Library/boink-dev/` of the data container (a Mac directory) |
-//! | stop           | `dev-state.quit`, `pidof` until empty (5 s), then `am force-stop` | `dev-state.quit`, the launch ends (5 s), then `simctl terminate` |
-//! | start          | `am start -W ... --es boink.dev.build N`; `logcat --pid` to the terminal | `simctl launch --console-pty` with `SIMCTL_CHILD_BOINK_DEV_*`; its output without CR; a launch that ends with no app output failed |
+//! | stop           | `dev-state.quit`, `pidof` until empty (5 s), then `am force-stop` | `dev-state.quit`, the launch ends (5 s), then `simctl terminate`; the first start: an app that runs (`launchctl list`) ends the same way |
+//! | start          | `am start -W ... --es boink.dev.build N`; `logcat --pid` to the terminal | `simctl launch --console-pty` with `SIMCTL_CHILD_BOINK_DEV_*`; its output without CR; a launch that ends with no app output failed, a silent app that runs started |
 //!
 //! iOS: `ios.sh link` marks a copy of the archive for the simulator with `BOINK=<this boink>`
 //! (`boink ios-retag`). The app does not delete an old quit file: each start does. `simctl
@@ -117,6 +117,26 @@ pub fn startArgs(a: std.mem.Allocator, n: u32) ![]const []const u8 {
 /// `xcrun` arguments after `simctl` that start the app and show its output.
 pub fn launchArgs(udid: []const u8) [5][]const u8 {
     return .{ "launch", "--console-pty", "--terminate-running-process", udid, ios_id };
+}
+
+/// `ios.sh` arguments that link the app archive for the simulator. `scheme` (`URL_SCHEME`, as
+/// for apk.sh): the links that the app opens; "" none.
+pub fn linkArgs(a: std.mem.Allocator, script: []const u8, archive: []const u8, out: []const u8, scheme: []const u8) ![]const []const u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, &.{ "bash", script, "link", "sim", archive, out, "--bundle-id", ios_id, "--name", "BoinkDev" });
+    if (scheme.len > 0) try argv.appendSlice(a, &.{ "--scheme", scheme });
+    return argv.items;
+}
+
+/// The app runs, by `launchctl list` of the simulator: a line with a pid and its UIKit label.
+pub fn simRuns(list: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, list, '\n');
+    while (lines.next()) |l| {
+        if (std.mem.indexOf(u8, l, "UIKitApplication:" ++ ios_id ++ "[") == null) continue;
+        // A job that does not run has "-" for its pid.
+        if (l.len > 0 and std.ascii.isDigit(l[0])) return true;
+    }
+    return false;
 }
 
 /// `text` without the CRs of the pty's line ends, in place.
@@ -565,7 +585,8 @@ pub const Remote = struct {
             .ios => {
                 // `ios.sh` marks a copy of the archive for the simulator (`boink ios-retag`).
                 cwd.deleteTree(r.io, r.made) catch {};
-                const res = try runEnv(a, r.io, &.{ "bash", k.script, "link", "sim", archive, r.made, "--bundle-id", ios_id, "--name", "BoinkDev" }, null, r.env, 300) orelse return false;
+                const argv = try linkArgs(a, k.script, archive, r.made, r.env.get("URL_SCHEME") orelse "");
+                const res = try runEnv(a, r.io, argv, null, r.env, 300) orelse return false;
                 if (!res.ok) {
                     try say(r.io, "{s}boink dev: {s} link failed\n", .{ res.out, k.script });
                     return false;
@@ -588,6 +609,7 @@ pub const Remote = struct {
             }
             r.host_ready = true;
         }
+        if (r.kind == .ios and r.starts == 0) try r.endOldApp(a);
         r.stopApp();
         r.launched = true;
         const ok = switch (r.kind) {
@@ -641,10 +663,9 @@ pub const Remote = struct {
             try say(r.io, "boink dev: no data container of {s} on {s}\n", .{ ios_id, r.serial });
             return false;
         }
-        r.state_dir = try std.fs.path.join(r.a, &.{ std.mem.trim(u8, cont.?.out, " \r\n"), "Library", "boink-dev" });
+        try r.setStateDir(cont.?.out);
         const cwd = Io.Dir.cwd();
-        try cwd.createDirPath(r.io, r.state_dir);
-        for ([_][]const u8{ "dev-specs", "dev-state.quit" }) |f| cwd.deleteFile(r.io, try std.fs.path.join(a, &.{ r.state_dir, f })) catch |e| switch (e) {
+        for ([_][]const u8{ "dev-specs", "dev-error", "dev-state.quit" }) |f| cwd.deleteFile(r.io, try std.fs.path.join(a, &.{ r.state_dir, f })) catch |e| switch (e) {
             error.FileNotFound => {},
             else => return e,
         };
@@ -669,8 +690,42 @@ pub const Remote = struct {
         return true;
     }
 
+    /// `state_dir` in the data container `container` (the output of `get_app_container`), made.
+    fn setStateDir(r: *Remote, container: []const u8) !void {
+        r.state_dir = try std.fs.path.join(r.a, &.{ std.mem.trim(u8, container, " \r\n"), "Library", "boink-dev" });
+        try Io.Dir.cwd().createDirPath(r.io, r.state_dir);
+    }
+
+    /// The app's process is in the simulator now.
+    fn simAppRuns(r: *const Remote, a: std.mem.Allocator) !bool {
+        const res = try r.simctl(a, &.{ "spawn", r.serial, "launchctl", "list" }, 30) orelse return false;
+        return res.ok and simRuns(res.out);
+    }
+
+    /// iOS, before the first install of a session: an app that runs already ends on the quit
+    /// file, so its model is saved (as on Android); 5 s at most, then `simctl terminate`.
+    fn endOldApp(r: *Remote, a: std.mem.Allocator) !void {
+        const cont = try r.simctl(a, &.{ "get_app_container", r.serial, ios_id, "data" }, 60) orelse return;
+        // Not installed: nothing runs.
+        if (!cont.ok or !try r.simAppRuns(a)) return;
+        try r.setStateDir(cont.out);
+        try r.put("dev-error", &.{""});
+        try r.put("dev-state.quit", &.{""});
+        const from = Io.Timestamp.now(r.io, .awake);
+        while (from.untilNow(r.io, .awake).toMilliseconds() < 5000) {
+            try r.io.sleep(.fromMilliseconds(100), .awake);
+            if (!try r.simAppRuns(a)) {
+                try say(r.io, "boink dev: the running app ended on the quit file\n", .{});
+                return;
+            }
+        }
+        try say(r.io, "boink dev: the running app did not end within 5 s: simctl terminate\n", .{});
+        _ = try r.simctl(a, &.{ "terminate", r.serial, ios_id }, 30);
+    }
+
     /// `simctl launch` stays while the app runs, and a failed one ends with a message and no app
-    /// output. Wait (60 s at most) for the first output or the end.
+    /// output. Wait (60 s at most) for the first output, the end, or (an app that says nothing)
+    /// its process 2 s after the launch.
     fn watchLaunch(r: *Remote) !bool {
         const c = &r.child.?;
         const console = try r.a.create(Console);
@@ -691,6 +746,11 @@ pub const Remote = struct {
                 const why = lastLine(console.tail[0..console.tail_len]);
                 try say(r.io, "boink dev: the app did not start on {s} (simctl launch: {s})\n", .{ r.serial, if (why.len == 0) "no output" else why });
                 return false;
+            }
+            if (k >= 40 and k % 10 == 0) {
+                var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                defer arena.deinit();
+                if (try r.simAppRuns(arena.allocator())) return true;
             }
             try r.io.sleep(.fromMilliseconds(50), .awake);
         }
@@ -968,6 +1028,17 @@ test "launchArgs, stripCr: the simctl launch and the pty's line ends" {
     try t.expectEqualStrings("launch --console-pty --terminate-running-process U1 dev.boink.host", line);
     var text = "a\r\nb\r\r\nc\n".*;
     try t.expectEqualStrings("a\nb\nc\n", stripCr(&text));
+}
+
+test "linkArgs, simRuns: the link with a URL scheme, the app in launchctl list" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try t.expectEqualStrings("bash ios.sh link sim a.a o.app --bundle-id dev.boink.host --name BoinkDev", try std.mem.join(a, " ", try linkArgs(a, "ios.sh", "a.a", "o.app", "")));
+    try t.expectEqualStrings("bash ios.sh link sim a.a o.app --bundle-id dev.boink.host --name BoinkDev --scheme demo", try std.mem.join(a, " ", try linkArgs(a, "ios.sh", "a.a", "o.app", "demo")));
+    try t.expect(simRuns("PID\tStatus\tLabel\n123\t0\tUIKitApplication:dev.boink.host[1a2b][rb-legacy]\n"));
+    try t.expect(!simRuns("PID\tStatus\tLabel\n-\t0\tUIKitApplication:dev.boink.host[1a2b]\n"));
+    try t.expect(!simRuns("9\t0\tUIKitApplication:dev.boink.hostx[1a2b]\n7\t0\tcom.apple.SpringBoard\n"));
 }
 
 test "pickSim, suggestSim: booted iOS simulators, the boot hint" {

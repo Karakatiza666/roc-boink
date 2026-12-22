@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A fake scripts/ios.sh for `zig build dev-ios` (scripts/dev-ios.sh, through IOS_SH=):
 #   live-host sim                  recorded only
-#   link sim APP_A OUT.app --bundle-id dev.boink.host --name NAME
+#   link sim APP_A OUT.app --bundle-id dev.boink.host --name NAME [--scheme SCHEME]
 #                                  as the real one: a copy of APP_A (arm64mac) is marked with
 #                                  `$BOINK ios-retag sim`. OUT.app/NAME is the app of FAKE_APP built
 #                                  again for x64glibc with $BOINK and linked with the Linux test
@@ -13,7 +13,7 @@ violation() { echo "$1" >>"$FAKE_SIM_DIR/violations"; echo "fake ios.sh: $1" >&2
 case "$*" in
 "live-host sim") exit 0 ;;
 esac
-[ $# -eq 8 ] && [ "$1 $2" = "link sim" ] && [ "$5 $6 $7" = "--bundle-id dev.boink.host --name" ] || violation "unknown call: ios.sh $*"
+{ [ $# -eq 8 ] || { [ $# -eq 10 ] && [ "$9" = --scheme ]; }; } && [ "$1 $2" = "link sim" ] && [ "$5 $6 $7" = "--bundle-id dev.boink.host --name" ] || violation "unknown call: ios.sh $*"
 a=$3 out=$4 name=$8
 [ -n "${BOINK:-}" ] && [ -x "$BOINK" ] || violation "no BOINK for ios.sh"
 cp "$a" "$FAKE_SIM_DIR/retag.a"

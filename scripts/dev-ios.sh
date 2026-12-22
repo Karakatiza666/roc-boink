@@ -8,6 +8,13 @@
 # data container, which moves at each `simctl install`.
 #
 #   scripts/dev-ios.sh linux <roc> <libhost.a>   (zig build dev-ios)
+#   scripts/dev-ios.sh mac <roc>                 the Mac: the real xcrun, ios.sh and the booted
+#                                                simulator (.github/workflows/ios.yml job dev);
+#                                                the live app's probe presses + three times at
+#                                                each start, so the counts show the kept model;
+#                                                times in .tmp/dev-ios-mac/times.txt
+#
+# Linux:
 #
 # | Step | Edit                             | Want                                                        |
 # |------|----------------------------------|-------------------------------------------------------------|
@@ -21,16 +28,24 @@
 # | 7    | a touch of app.roc               | boink ends (--max-builds=4), the app ends on the quit file  |
 # | 8    | a launch that fails on a rebuild | the message; the loop goes on; the next build starts        |
 # | 9    | Ctrl-C (SIGINT to the group)     | the app ends on the quit file, exit 0                       |
-# | 10   | a launch that fails at the start | the message, exit 1                                         |
+# | 10   | the app runs by hand; a session  | it ends on the quit file before the install, its model is   |
+# |      | with URL_SCHEME, a silent app    | kept; `ios.sh link --scheme`; started with no output        |
+# | 11   | a launch that fails at the start | the message, exit 1                                         |
+#
+# Mac: build 1; a markup edit; a handler edit; a compile error (the app says it shows the
+# report); the fix (no report any more); Ctrl-C; then a session with the app already running
+# by hand. Ctrl-C ends each session.
+#
 # The fake records a call boink must not make, a write in place and a state path of an old
 # container. No line of the app's output keeps the CR of the pty. Exit 0 when every check holds.
 # Run from anywhere, after `zig build boink` (BOINK: another boink).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 mode=${1:-} roc=${2:-} host=${3:-}
-[ "$mode" = linux ] && [ -n "$roc" ] && [ -f "$host" ] || { echo "usage: scripts/dev-ios.sh linux <roc> <libhost.a>" >&2; exit 2; }
+{ [ "$mode" = linux ] && [ -n "$roc" ] && [ -f "$host" ]; } || { [ "$mode" = mac ] && [ -n "$roc" ]; } ||
+	{ echo "usage: scripts/dev-ios.sh linux <roc> <libhost.a> | mac <roc>" >&2; exit 2; }
 roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
-host=$(cd "$(dirname "$host")" && pwd)/$(basename "$host")
+[ "$mode" = linux ] && host=$(cd "$(dirname "$host")" && pwd)/$(basename "$host")
 cd "$root"
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
@@ -39,29 +54,22 @@ boink=${BOINK:-$root/zig-out/bin/boink}
 zig=${ZIG:-$root/tools/zig/zig}
 
 w=$root/.tmp/dev-ios
+[ "$mode" = mac ] && w=$root/.tmp/dev-ios-mac
 app=$w/app/app.roc tpl=$w/app/Counter.boink log=$w/dev.log
 sim=$w/sim
 rm -rf "${w:?}"
 mkdir -p "$w/app" "$sim"
 cp examples/ios/counter/app.roc "$app"
 cp examples/ios/counter/Counter.boink "$tpl"
-printf '%s\n' 'start' 'dump' 'click button "+"' 'click button "+"' 'click button "+"' 'dump' 'dev 400000' >"$w/steps.txt"
-export XCRUN=$root/tests/ios/fake_simctl.py IOS_SH=$root/tests/ios/fake_ios.sh
-export FAKE_SIM_DIR=$sim FAKE_SIM_STEPS=$w/steps.txt FAKE_ROC=$roc FAKE_APP=$app FAKE_ZIG=$zig FAKE_HOST_A=$host
-# boink's `zig build ios-engine anim-test`: recorded only.
-printf '#!/bin/sh\necho "zig $*" >>"$FAKE_SIM_DIR/calls"\n' >"$w/zig.sh"
-chmod +x "$w/zig.sh"
-export ZIG=$w/zig.sh
-unset BOINK_DEV_LINK BOINK
-
-pid=
+pid= hand=
 # The apps the fake started.
 kill_apps() {
 	[ -f "$sim/pids" ] && while read -r p; do kill -KILL "$p" 2>/dev/null; done <"$sim/pids"
 }
 cleanup() {
 	[ -n "$pid" ] && kill "$pid" 2>/dev/null
-	kill_apps
+	[ -n "$hand" ] && kill "$hand" 2>/dev/null
+	if [ "$mode" = linux ]; then kill_apps; else xcrun simctl terminate booted dev.boink.host >/dev/null 2>&1; fi
 }
 trap cleanup EXIT
 fails=0
@@ -77,7 +85,8 @@ wait_for() {
 	local t=0
 	while [ $t -lt $(($1 * 10)) ]; do
 		grep -qE -- "$3" "$2" 2>/dev/null && return 0
-		kill -0 "$pid" 2>/dev/null || break
+		# (no boink yet: the app by hand)
+		[ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && break
 		sleep 0.1
 		t=$((t + 1))
 	done
@@ -92,6 +101,7 @@ step() { # seconds file regex message
 }
 # What the fake simulator recorded; checked before each new simulator and at the end.
 violations() {
+	[ "$mode" = linux ] || return 0
 	if [ -f "$sim/violations" ]; then bad "the fake simulator saw: $(sort -u "$sim/violations" | head -5)"; else ok "no unknown call, no write in place, no old container"; fi
 }
 new_sim() {
@@ -106,7 +116,7 @@ finish() {
 	if [ $fails -ne 0 ]; then
 		echo "--- boink dev"
 		for f in "$w"/dev*.log; do sed 's/^/  /' "$f"; done
-		for f in "$sim"/app-*.log; do echo "--- ${f#"$w"/}" && tail -n 30 "$f" | sed 's/^/  /'; done
+		for f in "$sim"/app-*.log "$w"/hand.log; do [ -f "$f" ] && { echo "--- ${f#"$w"/}" && tail -n 30 "$f" | sed 's/^/  /'; }; done
 		[ -f "$sim/link.log" ] && { echo "--- link.log" && tail -n 20 "$sim/link.log"; }
 		echo "dev-ios: $fails failed (files in $w)"
 		exit 1
@@ -118,6 +128,114 @@ finish() {
 count() { sed -n '/^> dev /q;p' "$1" | grep -oE '\(text [^)]*"[0-9]+"\)' | grep -oE '"[0-9]+"' | tr -d '"' | tr '\n' ' '; }
 # The dev files of the app's container of now.
 files() { echo "$sim/containers/$(cat "$sim/container")/Library/boink-dev"; }
+
+# ---- mac: the real simulator ----
+now() { perl -MTime::HiRes=time -e 'printf "%.1f\n", time'; }
+took() { # what start
+	local s
+	s=$(awk -v a="$2" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }')
+	echo "time: $1: $s s" | tee -a "$w/times.txt"
+}
+shot() { xcrun simctl io booted screenshot "$w/$1.png" >/dev/null 2>&1 || echo "no screenshot $1"; }
+dev_files() { echo "$(xcrun simctl get_app_container booted dev.boink.host data)/Library/boink-dev"; }
+# Ctrl-C in a terminal: SIGINT to boink's process group (`set -m` gives it one).
+interrupt() { # build
+	local t code=0
+	t=$(now)
+	kill -INT -- "-$pid"
+	wait "$pid" || code=$?
+	pid=
+	took "Ctrl-C to the end of boink dev" "$t"
+	check "SIGINT ends boink dev (exit 0, was $code)" [ $code -eq 0 ]
+	check "build $1 ends on the quit file" grep -q "boink dev: build $1 ended on the quit file" "$log"
+}
+mac() {
+	set -m
+	export SIMCTL_CHILD_BOINK_IOS_PROBE=3
+	xcrun simctl uninstall booted dev.boink.host >/dev/null 2>&1 || true
+	t0=$(date +%s)
+	local t t2
+	t=$(now)
+	"$boink" dev --roc="$roc" --max-seconds=900 "$app" >"$log" 2>&1 &
+	pid=$!
+	step 600 "$log" 'boink dev: started build 1' "1: build 1 starts on the simulator"
+	took "boink dev to build 1 started (host libraries, build, link, install, launch)" "$t"
+	step 60 "$log" '\[host\] dev: on \(state .*, build 1\)' "1: the app's lines reach the terminal while it runs"
+	step 60 "$log" 'ios probe: texts 3\|-\|Reset\|\+' "1: 3 presses of +"
+
+	t=$(now)
+	perl -pi -e 's#>Reset</button>#>Zero</button>#' "$tpl"
+	step 60 "$log" 'boink dev: markup 1 with no build' "2: a markup edit runs no build"
+	step 30 "$log" '\[host\] dev: markup 1 swapped' "2: the app swaps the markup"
+	took "markup edit to the swap in the app" "$t"
+	sleep 1
+	shot 2-markup
+
+	t=$(now)
+	perl -pi -e 's#count = count \+ 1\}#count = count + 10}#' "$tpl"
+	step 300 "$log" 'boink dev: build 2 ok' "3: a handler edit builds"
+	step 30 "$log" 'boink dev: build 1 ended on the quit file' "3: build 1 ends on the quit file"
+	step 120 "$log" 'boink dev: started build 2' "3: build 2 starts"
+	took "handler edit to build 2 started" "$t"
+	step 60 "$log" '\[host\] dev: model kept' "3: the model is kept"
+	step 60 "$log" 'ios probe: texts 33\|-\|Zero\|\+' "3: the kept 3, then 33 by the new handler"
+	took "handler edit to the new handler's count (with the probe's 1 s)" "$t"
+
+	t=$(now)
+	perl -pi -e 's#count = count \+ 10\}#count = count + no_such_name}#' "$tpl"
+	step 300 "$log" 'boink dev: build 3 failed' "4: a compile error fails the build"
+	step 30 "$log" '\[host\] dev: build error shown' "4: the app shows the report"
+	took "compile error to the report on the app" "$t"
+	check "4: the report in dev-error names the error" grep -q 'no_such_name' "$(dev_files)/dev-error"
+	check "4: build 2 runs on" [ "$(grep -c 'boink dev: build 2 ended' "$log")" = 0 ]
+	sleep 1
+	shot 4-error
+
+	t=$(now)
+	perl -pi -e 's#count = count \+ no_such_name\}#count = count + 100}#' "$tpl"
+	step 300 "$log" 'boink dev: build 4 ok' "5: the fixed handler builds"
+	step 30 "$log" 'boink dev: build 2 ended on the quit file' "5: build 2 ends on the quit file"
+	step 120 "$log" 'boink dev: started build 4' "5: build 4 starts"
+	step 60 "$log" 'ios probe: texts 333\|' "5: the kept 33, then 333"
+	took "fix to the new handler's count" "$t"
+	sleep 1
+	check "5: dev-error is empty" [ ! -s "$(dev_files)/dev-error" ]
+	check "5: build 4 shows no report" [ "$(sed -n '/boink dev: build 4 ok/,$p' "$log" | grep -c 'build error shown')" = 0 ]
+	shot 5-fixed
+	interrupt 4
+
+	# The app is started with no boink dev (333 is its saved model), then a session begins.
+	rm -f "$(dev_files)/dev-state.quit"
+	SIMCTL_CHILD_BOINK_IOS_PROBE=0 SIMCTL_CHILD_BOINK_DEV_STATE="$(dev_files)/dev-state" \
+		xcrun simctl launch --console-pty --terminate-running-process booted dev.boink.host >"$w/hand.log" 2>&1 &
+	hand=$!
+	step 120 "$w/hand.log" 'ios probe: texts 333\|' "6: the app runs by hand with its model"
+	log=$w/dev2.log
+	t2=$(now)
+	URL_SCHEME=boinkdev "$boink" dev --roc="$roc" --no-host-build --max-seconds=600 "$app" >"$log" 2>&1 &
+	pid=$!
+	step 300 "$log" 'boink dev: the running app ended on the quit file' "6: the running app ends on the quit file"
+	step 120 "$log" 'boink dev: started build 1' "6: build 1 starts"
+	took "a second session to build 1 started (--no-host-build)" "$t2"
+	step 60 "$log" 'ios probe: texts 633\|' "6: the model of the app that ran is kept (333, then 633)"
+	check "6: the app opens the URL_SCHEME links" grep -q boinkdev <(plutil -p "$w/app/.boink/app/ios/next.app/Info.plist")
+	interrupt 1
+	grep -E 'boink dev: (build|markup) [0-9]+ .* ms' "$w"/dev*.log | sed 's/.*boink dev: /time: boink: /' | tee -a "$w/times.txt"
+	[ -n "${GITHUB_STEP_SUMMARY:-}" ] && { echo '```' && cat "$w/times.txt" && echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+	finish
+}
+[ "$mode" = mac ] && mac
+
+# ---- linux: the fake simulator ----
+printf '%s\n' 'start' 'dump' 'click button "+"' 'click button "+"' 'click button "+"' 'dump' 'dev 400000' >"$w/steps.txt"
+export XCRUN=$root/tests/ios/fake_simctl.py IOS_SH=$root/tests/ios/fake_ios.sh
+export FAKE_SIM_DIR=$sim FAKE_SIM_STEPS=$w/steps.txt FAKE_ROC=$roc FAKE_APP=$app FAKE_ZIG=$zig FAKE_HOST_A=$host
+# boink's `zig build ios-engine anim-test`: recorded only.
+printf '#!/bin/sh\necho "zig $*" >>"$FAKE_SIM_DIR/calls"\n' >"$w/zig.sh"
+chmod +x "$w/zig.sh"
+export ZIG=$w/zig.sh
+unset BOINK_DEV_LINK BOINK
+
 a1=$sim/app-1.log a2=$sim/app-2.log a3=$sim/app-3.log
 S=0FAKE000-0000-0000-0000-000000000001
 
@@ -126,7 +244,7 @@ t0=$(date +%s)
 pid=$!
 step 300 "$log" "boink dev: started build 1 on $S" "1: build 1 starts on the simulator"
 check "1: ios, arm64mac, level 2" grep -q "boink dev: ios $S (arm64mac), level 2" "$log"
-check "1: the host libraries, then link, install and launch" [ "$(grep -E '^(zig|ios.sh|simctl (install|get_app_container|launch))' "$sim/calls" | awk '{ print $1, $2, $3 }' | cut -d' ' -f1,2 | tr '\n' ,)" = "zig build,ios.sh live-host,ios.sh link,simctl install,simctl get_app_container,simctl launch," ]
+check "1: the host libraries, then link, install and launch" [ "$(grep -E '^(zig|ios.sh|simctl (install|get_app_container|launch))' "$sim/calls" | awk '{ print $1, $2, $3 }' | cut -d' ' -f1,2 | tr '\n' ,)" = "zig build,ios.sh live-host,ios.sh link,simctl get_app_container,simctl install,simctl get_app_container,simctl launch," ]
 check "1: the zig steps of the link's libraries" grep -qx 'zig build ios-engine anim-test' "$sim/calls"
 step 30 "$a1" '\[host\] dev: on \(state .*, build 1\)' "1: the app is the dev build with BOINK_DEV_BUILD=1"
 step 30 "$a1" '^> dev 400000' "1: 3 clicks, then the dev loop"
@@ -220,15 +338,41 @@ pid=
 check "9: SIGINT ends boink dev (exit 0, was $code)" [ $code -eq 0 ]
 check "9: the app ends on the quit file" grep -q 'boink dev: build 3 ended on the quit file' "$log"
 check "9: the app exits 0" grep -qx 'fake-sim: exit 0' "$a5"
+
+# Step 10: the app runs with no boink dev; a session starts with URL_SCHEME, its app says nothing.
+rm -f "$(files)/dev-state.quit"
+SIMCTL_CHILD_BOINK_DEV_STATE="$(files)/dev-state" "$XCRUN" simctl launch --console-pty --terminate-running-process $S dev.boink.host >"$w/hand.log" 2>&1 &
+hand=$!
+step 30 "$w/hand.log" '> dev 400000' "10: the app runs by hand"
+touch "$sim/silent-launch"
+check "10: no URL_SCHEME, no --scheme" [ "$(grep -c -- '--scheme' "$sim/calls")" = 0 ]
+log=$w/dev4.log
+URL_SCHEME=boinkdev "$boink" dev --roc="$roc" --no-host-build --max-seconds=400 "$app" >"$log" 2>&1 &
+pid=$!
+step 30 "$log" 'boink dev: the running app ended on the quit file' "10: the running app ends on the quit file"
+step 300 "$log" 'boink dev: build 1 ok' "10: build 1"
+step 30 "$log" 'boink dev: started build 1' "10: a silent app has started within 30 s"
+check "10: it printed nothing" [ "$(grep -c '\[host\]' "$log")" = 0 ]
+check "10: ios.sh link has --scheme boinkdev" grep -q -- '^ios.sh link .* --scheme boinkdev$' "$sim/calls"
+n=1
+while [ -f "$sim/app-$((n + 1)).log" ]; do n=$((n + 1)); done
+a6=$sim/app-$n.log
+step 30 "$a6" '^> dev 400000' "10: it runs its steps"
+check "10: it keeps the model of the app that ran" [ "$(count "$a6" | awk '{ print $1 }')" = "$(count "$w/hand.log" | awk '{ print $NF }')" ]
+kill -INT -- "-$pid"
+code=0
+wait "$pid" || code=$?
+pid= hand=
+check "10: SIGINT ends boink dev (exit 0, was $code)" [ $code -eq 0 ]
 set +m
 
-# Step 10: the first launch fails: exit 1.
+# Step 11: the first launch fails: exit 1.
 new_sim
 touch "$sim/fail-launch"
 log=$w/dev3.log
 timeout 300 "$boink" dev --roc="$roc" --no-host-build --max-seconds=60 "$app" >"$log" 2>&1
 code=$?
-check "10: a first launch that fails ends boink dev with exit 1 (was $code)" [ $code -eq 1 ]
-check "10: with the message" grep -q "boink dev: the app did not start on $S (simctl launch: Simulator device failed to launch" "$log"
-check "10: no build is said to run" [ "$(grep -c 'boink dev: started' "$log")" = 0 ]
+check "11: a first launch that fails ends boink dev with exit 1 (was $code)" [ $code -eq 1 ]
+check "11: with the message" grep -q "boink dev: the app did not start on $S (simctl launch: Simulator device failed to launch" "$log"
+check "11: no build is said to run" [ "$(grep -c 'boink dev: started' "$log")" = 0 ]
 finish
