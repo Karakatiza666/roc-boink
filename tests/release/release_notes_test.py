@@ -69,6 +69,19 @@ def negatives(script):
     check("a header without the roc pin fails", r.returncode != 0 and "header-blitz.roc" in r.stderr and "no roc entry" in r.stderr, r.stderr.strip())
 
 
+def ios_half(script):
+    """header-ios.roc names URLs of manifest-ios.json, which the Mac job makes."""
+    d, rel = dist_copy("ios-half")
+    out = os.path.join(WORK, "ios.md")
+    base = "https://example.invalid/ios/"
+    rows = [{"name": n, "url": base + n} for n in ("fake-ios", "fake-mobile")]
+    json.dump({"files": rows}, open(os.path.join(rel, "manifest-ios.json"), "w"))
+    open(os.path.join(rel, "header-ios.roc"), "w").write('app [Model, main] {\n\tpf: platform "%sfake-ios",\n\tmobile: "%sfake-mobile",\n\troc: "nightly-2000-01-01-abcdef0",\n}\n' % (base, base))
+    r = run(script, "9.9.9", d, out)
+    text = open(out, encoding="utf-8").read() if r.returncode == 0 else ""
+    check("the header of the iOS half is read with manifest-ios.json", "- `header-ios.roc`: platform `fake-ios`, packages `fake-mobile`." in text, r.stderr.strip())
+
+
 def suite(script):
     os.makedirs(WORK, exist_ok=True)
     out = os.path.join(WORK, "notes.md")
@@ -109,6 +122,7 @@ def suite(script):
     check("the headers are listed in order", heads == ["header.roc", "header-blitz.roc", "header-dvui.roc"], str(heads))
     check("a comment line is not an entry", "not-a-row" not in text, "a comment URL is read")
     negatives(script)
+    ios_half(script)
     bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
     check("the extension is not a bundle name", "vsix" not in bundles and "boink-vscode" not in bundles, bundles)
     check("the runtime is not a bundle name", "runtime" not in bundles, bundles)
