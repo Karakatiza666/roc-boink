@@ -94,7 +94,7 @@ jobs:
           set -euo pipefail
           mkdir -p .tmp/ci-logs
           dir="dist/$VERSION"
-          scripts/release-platforms.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/release-platforms.log
+          DVUI_NO_MAC=1 scripts/release-platforms.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/release-platforms.log
           grep '^roc-boink-blitz ' "$dir/urls.txt"
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7

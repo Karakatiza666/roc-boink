@@ -13,7 +13,7 @@
 # | 3    | the `+` handler adds 2 (code)         | build 2 (level 1); the model kept; 2 + 2x2 = 6    |
 #
 # Usage: tests/release/dvui_dev_url_test.sh RELEASE_DIR [WORK]
-#   RELEASE_DIR: a release (urls.txt, manifest.json, boink-VERSION-x86_64-linux.tar.gz and the
+#   RELEASE_DIR: a release (urls.txt, manifest.json, boink-VERSION-ARCH-linux.tar.gz of this machine and the
 #   bundles), as scripts/release.sh and scripts/release-platforms.sh make it. BOINK=path uses
 #   that boink in place of the archive's (copied out of the tree first). ROC: the roc (default
 #   tools/roc/roc). Every step has a time limit; the whole test ends within 560 s.
@@ -44,7 +44,8 @@ ln -s "$roc" "$w/rocbin/roc"
 if [ -n "${BOINK:-}" ]; then
 	mkdir -p "$w/x/bin" && cp "$BOINK" "$w/x/bin/boink"
 else
-	tar -xzf "$rel/boink-$version-x86_64-linux.tar.gz" -C "$w/x" || { echo "dvui-dev-url: no x86_64-linux archive in $rel" >&2; exit 1; }
+	arch=$(uname -m)
+	tar -xzf "$rel/boink-$version-$arch-linux.tar.gz" -C "$w/x" || { echo "dvui-dev-url: no $arch-linux archive in $rel" >&2; exit 1; }
 fi
 boink=$w/x/bin/boink
 # No checkout next to boink or the app: boink's own lookups (bin/../../platforms, ./platforms) find nothing.

@@ -44,3 +44,7 @@ Android storage file	AD3	Android libboink_app.so, debug APK, release APK	0	e7434
 Android HTTP	AD4	Android libboink_app.so per ABI	0	3284a247	zig build android-apk, counter: Net.kt is Kotlin, so the .so does not change (tests/android/apk-sizes.txt, AD4 line)
 Android HTTP	AD4	Android debug APK	33429	3284a247	zig build android-apk, counter: apk 29027532 B to 29060961 B (Net.kt on HttpURLConnection, the INTERNET permission, the debug network config)
 Android HTTP	AD4	Android release APK	16404	3284a247	zig build android-apk release, counter, R8 on: release-apk 4400965 B to 4417369 B
+router (nav.zig)	DV3	DVUI libhost.a	45088	f0bafcc8	zig build dvui-release, headless libhost.a, stripped (DV3 log): 4139624 B (base) to 4184712 B
+router (nav.zig)	DV3	DVUI libhost.a (window)	48912	f0bafcc8	zig build dvui-release -Ddvui (DV3 log): 9683010 B (base) to 9731922 B
+frame subscription	DV7	DVUI libhost.a	41296	307b118d	zig build dvui-release -Ddvui, headless libhost.a: 4189504 B (307b118d^) to 4230800 B, one directory and session
+frame subscription	DV7	DVUI libhost.a (window)	27104	307b118d	the same build, window libhost.a: 9741698 B to 9768802 B

@@ -20,10 +20,31 @@
 #                     [dvui-test] ok stdio-speed --run (output equals stdio.expected)
 #                     [host] exit check: code 0, live 0, ... (stdio; no line `[host] exit check FAILED`)
 #                     [dvui-test] sched: 7 runs, 0 failed
-# Later rows add the other jobs of the design (the headless bundle, the window smoke run, arm64glibc, arm64mac).
+#
+# The bundle jobs (docs/DVUI_PARITY_DESIGN.md 8.4): the release bundle of four targets, then each
+# target's smoke (scripts/dvui-target-smoke.sh) on its runner.
+#   mac-targets     macos-15: `scripts/release-dvui.sh mac-targets` (dvui-arm64mac/).
+#   release         ubuntu-latest: the release (web, DVUI bundles of four targets, the boink
+#                   archives of the targets), `release-dvui.sh check`, uploaded as `release`.
+#   arm64glibc      ubuntu-24.04-arm: the fiber, scheduler, engine and spec tests from the source
+#                   (-Ddvui-target=aarch64-linux-gnu), the smoke of the bundle, `boink dev` from it.
+#   x64mingw-smoke  windows-latest: the smoke of the bundle.
+#   arm64mac        macos-15: the fiber, scheduler and spec tests from the source, the smoke.
+# With `bundle_url` (the release URL of roc-boink-dvui-platform) mac-targets and release are
+# skipped and the target jobs take urls.txt, SHA256SUMS and the boink archives of that release.
+# Each target job ends with the line `[dvui-smoke] all passed: ...`.
 name: dvui-targets
 on:
   workflow_dispatch:
+    inputs:
+      bundle_url:
+        description: 'Release asset URL of roc-boink-dvui-platform (.../HASH.tar.zst). Empty: build the release in this run.'
+        required: false
+        default: ''
+      version:
+        description: 'The release version a pre-release run builds (ignored with bundle_url). Empty: .version of build.zig.zon'
+        required: false
+        default: ''
   push:
     branches: ['dvui-ci-*']
 permissions:
@@ -109,4 +130,302 @@ jobs:
         with:
           name: log-x64mingw-tasks
           path: ci-logs/*.log
+          retention-days: 7
+
+  mac-targets:
+    if: ${{ inputs.bundle_url == '' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      XCODE: Xcode_16.4.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: rustup's llvm-tools (scripts/release-normalize.py)
+        run: rustup component add llvm-tools
+      - name: DVUI arm64mac targets
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          scripts/release-dvui.sh mac-targets .tmp/dvui-arm64mac 2>&1 | tee .tmp/ci-logs/mac-targets.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dvui-arm64mac
+          path: .tmp/dvui-arm64mac/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+
+  release:
+    needs: [mac-targets]
+    if: ${{ inputs.bundle_url == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release version (build.zig.zon)
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: echo "VERSION=${INPUT_VERSION:-$(scripts/zon-version.sh)}" >> "$GITHUB_ENV"
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: rustup's llvm-tools (scripts/release-normalize.py)
+        run: rustup component add llvm-tools
+      - uses: actions/download-artifact@v8
+        with:
+          name: dvui-arm64mac
+          path: .tmp/dvui-arm64mac/
+      # The release scripts run their jobs in `systemd-run --user --scope` (the development
+      # machine's memory cap). Where the runner has no user systemd, a shim drops its options.
+      - name: systemd-run shim when there is no user systemd
+        run: |
+          if ! systemd-run --user --scope --quiet true 2> /dev/null; then
+            mkdir -p "$HOME/shim"
+            printf '%s\n' '#!/bin/sh' 'while [ $# -gt 0 ]; do case $1 in -p) shift 2 ;; -*) shift ;; *) break ;; esac; done' 'exec "$@"' > "$HOME/shim/systemd-run"
+            chmod +x "$HOME/shim/systemd-run"
+            echo "$HOME/shim" >> "$GITHUB_PATH"
+          fi
+      - name: The web release (core, html, boink)
+        run: mkdir -p .tmp/ci-logs; set -o pipefail; tools/zig/zig build release -Dversion="$VERSION" 2>&1 | tee .tmp/ci-logs/release.log
+      - name: The DVUI hosts and the boink of each target
+        run: |
+          set -euo pipefail
+          { scripts/release-dvui.sh steps; for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do echo "scripts/release-tools.sh build-one $t"; done; } | while IFS= read -r line; do
+            echo "== $line"
+            $line
+          done 2>&1 | tee .tmp/ci-logs/build.log
+      - name: The DVUI bundles and their check
+        run: |
+          set -euo pipefail
+          dir="dist/$VERSION"
+          scripts/release-tools.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/tools.log
+          DVUI_MAC_TARGETS=.tmp/dvui-arm64mac scripts/release-dvui.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/release-dvui.log
+          BOINK=$PWD/zig-out/bin/boink scripts/release-dvui.sh check "$dir" 2>&1 | tee .tmp/ci-logs/check.log
+          echo "dir=$dir" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            ${{ env.dir }}/urls.txt
+            ${{ env.dir }}/manifest.json
+            ${{ env.dir }}/header-dvui.roc
+            ${{ env.dir }}/SHA256SUMS
+            ${{ env.dir }}/*.tar.zst
+            ${{ env.dir }}/boink-*.tar.gz
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-dvui-release
+          include-hidden-files: true
+          path: .tmp/ci-logs/*.log
+          retention-days: 7
+
+  arm64glibc:
+    needs: [release]
+    if: ${{ !cancelled() && (inputs.bundle_url != '' || needs.release.result == 'success') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: xvfb and the X11 and GL libraries of the window
+        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-6 libxcursor1 libxi6 libxrandr2 libgl1 libegl1
+      # The release scripts run their jobs in `systemd-run --user --scope` (the development
+      # machine's memory cap). Where the runner has no user systemd, a shim drops its options.
+      - name: systemd-run shim when there is no user systemd
+        run: |
+          if ! systemd-run --user --scope --quiet true 2> /dev/null; then
+            mkdir -p "$HOME/shim"
+            printf '%s\n' '#!/bin/sh' 'while [ $# -gt 0 ]; do case $1 in -p) shift 2 ;; -*) shift ;; *) break ;; esac; done' 'exec "$@"' > "$HOME/shim/systemd-run"
+            chmod +x "$HOME/shim/systemd-run"
+            echo "$HOME/shim" >> "$GITHUB_PATH"
+          fi
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.bundle_url == '' }}
+        with:
+          name: release
+          path: .tmp/dl-release/
+      - name: Tests from the source (fibers, scheduler, engine, specs)
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched dvui-test-engine spec-dvui -Ddvui-target=aarch64-linux-gnu --summary all 2>&1 | tee .tmp/ci-logs/tests.log
+      - name: urls.txt and boink (aarch64-linux archive, sha256 checked)
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/out/boink .tmp/dl-release
+          if [ -n "$BUNDLE_URL" ]; then
+            for f in urls.txt SHA256SUMS; do curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"; done
+          fi
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-aarch64-linux\.tar\.gz$" .tmp/dl-release/SHA256SUMS)
+          want=${line%% *}; f=${line##*[ *]}
+          [ -z "$BUNDLE_URL" ] || curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"
+          if command -v sha256sum > /dev/null; then got=$(sha256sum ".tmp/dl-release/$f"); else got=$(shasum -a 256 ".tmp/dl-release/$f"); fi
+          got=${got%% *}
+          [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
+          tar -xzf ".tmp/dl-release/$f" -C .tmp/out/boink
+          ls -l .tmp/out/boink/bin/boink
+      - name: Smoke of the bundle (headless apps and scripts, the window counter)
+        if: ${{ !cancelled() }}
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          serve=; [ -n "$BUNDLE_URL" ] || serve=.tmp/dl-release
+          BOINK=$PWD/.tmp/out/boink/bin/boink scripts/dvui-target-smoke.sh .tmp/dl-release/urls.txt .tmp/smoke $serve 2>&1 | tee .tmp/ci-logs/smoke.log
+      - name: boink dev on a new app from the release
+        if: ${{ !cancelled() && inputs.bundle_url == '' }}
+        run: |
+          set -o pipefail
+          tests/release/dvui_dev_url_test.sh .tmp/dl-release .tmp/dev-url 2>&1 | tee .tmp/ci-logs/dev-url.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-arm64glibc
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            .tmp/smoke/log/
+            .tmp/smoke/apps/window/counter.png
+          retention-days: 7
+
+  x64mingw-smoke:
+    needs: [release]
+    if: ${{ !cancelled() && (inputs.bundle_url != '' || needs.release.result == 'success') }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # scripts/fetch-tools.sh has no Windows row: the pinned nightly's Windows asset (7-Zip: no unzip in Git Bash).
+      - name: Fetch Roc
+        run: |
+          set -euo pipefail
+          nightly=$(sed 's/^nightly-//' .roc-version)
+          mkdir -p .tmp/dl/roc-unzip tools/roc
+          curl -sSfL -o .tmp/dl/roc.zip "https://github.com/roc-lang/nightlies/releases/download/nightly-$nightly/roc_nightly-windows_x86_64-$nightly.zip"
+          7z x -y -o.tmp/dl/roc-unzip .tmp/dl/roc.zip > /dev/null
+          cp "$(find .tmp/dl/roc-unzip -type f -name roc.exe | head -1)" tools/roc/roc.exe
+          tools/roc/roc.exe version
+      - name: python3 on PATH
+        run: |
+          mkdir -p "$HOME/shim"
+          printf '#!/bin/sh\nexec python "$@"\n' > "$HOME/shim/python3"
+          chmod +x "$HOME/shim/python3"
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.bundle_url == '' }}
+        with:
+          name: release
+          path: .tmp/dl-release/
+      - name: urls.txt and boink (x86_64-windows archive, sha256 checked)
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/out/boink .tmp/dl-release
+          if [ -n "$BUNDLE_URL" ]; then
+            for f in urls.txt SHA256SUMS; do curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"; done
+          fi
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-x86_64-windows\.tar\.gz$" .tmp/dl-release/SHA256SUMS)
+          want=${line%% *}; f=${line##*[ *]}
+          [ -z "$BUNDLE_URL" ] || curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"
+          if command -v sha256sum > /dev/null; then got=$(sha256sum ".tmp/dl-release/$f"); else got=$(shasum -a 256 ".tmp/dl-release/$f"); fi
+          got=${got%% *}
+          [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
+          tar -xzf ".tmp/dl-release/$f" -C .tmp/out/boink
+          ls -l .tmp/out/boink/bin/boink.exe
+      - name: Smoke of the bundle (headless apps and scripts, the window counter)
+        if: ${{ !cancelled() }}
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          serve=; [ -n "$BUNDLE_URL" ] || serve=.tmp/dl-release
+          ROC=$PWD/tools/roc/roc.exe BOINK=$PWD/.tmp/out/boink/bin/boink.exe scripts/dvui-target-smoke.sh .tmp/dl-release/urls.txt .tmp/smoke $serve 2>&1 | tee .tmp/ci-logs/smoke.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-x64mingw-smoke
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            .tmp/smoke/log/
+            .tmp/smoke/apps/window/counter.png
+          retention-days: 7
+
+  arm64mac:
+    needs: [release]
+    if: ${{ !cancelled() && (inputs.bundle_url != '' || needs.release.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      XCODE: Xcode_16.4.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.bundle_url == '' }}
+        with:
+          name: release
+          path: .tmp/dl-release/
+      # The spec driver and the runners use timeout(1), which macOS has not.
+      - name: GNU coreutils and bash
+        run: |
+          brew list coreutils > /dev/null 2>&1 || brew install coreutils
+          brew list bash > /dev/null 2>&1 || brew install bash
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
+      - name: Tests from the source (fibers, scheduler, specs)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched spec-dvui -Ddvui-target=aarch64-macos.15.0 --summary all 2>&1 | tee .tmp/ci-logs/tests.log
+      - name: urls.txt and boink (aarch64-macos archive, sha256 checked)
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/out/boink .tmp/dl-release
+          if [ -n "$BUNDLE_URL" ]; then
+            for f in urls.txt SHA256SUMS; do curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"; done
+          fi
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-aarch64-macos\.tar\.gz$" .tmp/dl-release/SHA256SUMS)
+          want=${line%% *}; f=${line##*[ *]}
+          [ -z "$BUNDLE_URL" ] || curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"
+          if command -v sha256sum > /dev/null; then got=$(sha256sum ".tmp/dl-release/$f"); else got=$(shasum -a 256 ".tmp/dl-release/$f"); fi
+          got=${got%% *}
+          [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
+          tar -xzf ".tmp/dl-release/$f" -C .tmp/out/boink
+          ls -l .tmp/out/boink/bin/boink
+      - name: Smoke of the bundle (headless apps and scripts, the window counter)
+        if: ${{ !cancelled() }}
+        env:
+          BUNDLE_URL: ${{ inputs.bundle_url }}
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/ci-logs
+          serve=; [ -n "$BUNDLE_URL" ] || serve=.tmp/dl-release
+          BOINK=$PWD/.tmp/out/boink/bin/boink scripts/dvui-target-smoke.sh .tmp/dl-release/urls.txt .tmp/smoke $serve 2>&1 | tee .tmp/ci-logs/smoke.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-arm64mac
+          include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            .tmp/smoke/log/
+            .tmp/smoke/apps/window/counter.png
           retention-days: 7

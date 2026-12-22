@@ -4,7 +4,7 @@
 # | Bundle                  | Kind     | From              | Holds                                            |
 # |-------------------------|----------|-------------------|--------------------------------------------------|
 # | roc-boink-dvui          | package  | packages/dvui     | the .roc modules (Dvui, Prop, Style, ...), the license files |
-# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules, targets/x64glibc/ with the window host (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a) and the C runtime files, targets/arm64glibc/ the same without AccessKit (no screen readers); headless/: the headless platform as a whole directory (its main.roc, the modules, the two targets/ with the headless host, no SDL); LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
+# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules and one targets/ directory each for x64glibc (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a, the C runtime files), arm64glibc (the same without AccessKit: no screen readers), x64mingw (the window host, SDL3, AccessKit, the MinGW runtime and import libraries) and arm64mac (made on a Mac: libhost.a, libSDL3.a, libaccesskit.a, .tbd stubs); headless/: the headless platform as a whole directory (its main.roc, the modules, the four targets/ with the headless host, no SDL); LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
 #
 # An app names one URL: `pf: platform "<roc-boink-dvui-platform URL>"`, with core and
 # `dvui: "<roc-boink-dvui URL>"`. `roc build app.roc` makes the window app. `boink build
@@ -16,7 +16,10 @@
 #       the host builds, one command a line (each one capped job: scripts/job.sh heavy).
 #   scripts/release-dvui.sh build
 #       run each line of `steps` as its own job (scripts/job.sh heavy --peak).
-#   scripts/release-dvui.sh VERSION [RELEASE_DIR]
+#   scripts/release-dvui.sh VERSION [RELEASE_DIR] [--no-mac]
+#       DVUI_MAC_TARGETS=DIR: the dvui-arm64mac/ of the Mac job (`mac-targets`, built from this
+#       commit). Without it the run fails; --no-mac (or DVUI_NO_MAC=1), for test runs only, leaves
+#       arm64mac out.
 #       after scripts/release.sh VERSION (RELEASE_DIR, default dist/VERSION: its manifest.json
 #       and urls.txt give the base URL and core's URL): stage, check and bundle the two, add
 #       their rows to manifest.json (kind "package" and "platform") and urls.txt (old rows of
@@ -30,7 +33,8 @@
 #       --boink-run; no SDL in them, a fourth of the window build at most), and with BOINK set,
 #       counter with `boink build --headless` (the same executable as the build by hand) and a
 #       .boink app (examples/dvui/counter) built with boink and run on its script. Prints
-#       the sizes (download, expanded, each executable).
+#       the sizes (download, expanded, each executable). Counter also links for arm64glibc,
+#       x64mingw and arm64mac (the targets the platform has; nothing here can run them).
 #   scripts/release-dvui.sh mac-targets OUT_DIR
 #       (on an Apple silicon Mac; the job release-bundle) the arm64mac half of the platform
 #       bundle, which Linux cannot make (SDL3 needs the SDK frameworks): zig builds both hosts
@@ -49,8 +53,9 @@
 #
 # The checks of a stage before `roc bundle`: one core (no header of the bundles names a
 # package by a path; each main.roc names core by its release URL), each main.roc's target
-# files are in the stage (roc bundle checks the root's only), and the license files
-# (dvui_license_check: every file of targets/ is covered, glibc's, LLVM's and Boink's texts).
+# files are in the stage (roc bundle checks the root's only) and it lists exactly the release
+# targets, and the license files (dvui_license_check: every file of targets/ is covered by a
+# section and a text of its target).
 #
 # As a function: source scripts/release-lib.sh and this file, then `release_dvui VERSION DIR`.
 # DIR is the release directory (scripts/release.sh's: its manifest.json and urls.txt name
@@ -73,6 +78,12 @@ print(m["base_url"].rstrip("/"))
 ' "$new/manifest.json" "$version") || die "release_dvui: no manifest of $version in $new (scripts/release.sh $version)"
 	core_url=$(url_of roc-boink-core "$new") || die "release_dvui: $new/urls.txt has no roc-boink-core"
 	core_file=${core_url##*/}
+	local targets
+	targets=$(dvui_targets)
+	case " $targets " in
+	*" arm64mac "*) dvui_mac_given "$new/manifest.json" ;;
+	*) echo "[release-dvui] WARNING: no arm64mac (--no-mac, DVUI_NO_MAC=1): a test bundle, not a release" >&2 ;;
+	esac
 	# roc bundle resolves the platform's packages: core into the Roc cache of $home, from the
 	# local server of the release (by its hash, so the release URL need not be live).
 	if [ ! -d "$home/.cache/roc/packages/$(dvui_hash "$core_file")" ]; then
@@ -94,14 +105,19 @@ print(m["base_url"].rstrip("/"))
 	st=$stage/roc-boink-dvui-platform
 	rm -rf "$st"
 	mkdir -p "$st"
-	scripts/package-dvui.sh platform "$st" window "$core_url" || die "release_dvui: the window platform's stage"
-	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" || die "release_dvui: the headless platform's stage"
+	# shellcheck disable=SC2086
+	scripts/package-dvui.sh platform "$st" window "$core_url" $targets || die "release_dvui: the window platform's stage"
+	# shellcheck disable=SC2086
+	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" $targets || die "release_dvui: the headless platform's stage"
 	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"
 	dvui_one_core "$st" "$core_url" || die "release_dvui: the stage of roc-boink-dvui-platform has a second core"
-	dvui_target_files "$st" || die "release_dvui: a target file of the stage is missing"
-	dvui_license_check "$st" || die "release_dvui: the license files of the stage"
+	# shellcheck disable=SC2086
+	dvui_target_files "$st" $targets || die "release_dvui: a target file of the stage is missing"
+	# shellcheck disable=SC2086
+	dvui_license_check "$st" $targets || die "release_dvui: the license files of the stage"
 	stage_template dvui "$st"
 	pf=$(bundle roc-boink-dvui-platform)
+	dvui_target_sizes "$st"
 	echo "[release-dvui] $pkg: $(stat -c %s "$new/$pkg") B; $pf: $(stat -c %s "$new/$pf") B, $(du -sb --apparent-size "$st" | cut -f1) B expanded ($(du -sb --apparent-size "$st/headless" | cut -f1) B of it headless/)" >&2
 
 	dvui_rows "$new" roc-boink-dvui "$pkg" roc-boink-dvui-platform "$pf"
@@ -119,6 +135,29 @@ print(m["base_url"].rstrip("/"))
 	(cd "$new" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
 }
 DVUI_TAB=$'\t'
+
+# dvui_targets: the targets of the platform bundle (arm64mac not with DVUI_NO_MAC=1).
+dvui_targets() {
+	if [ "${DVUI_NO_MAC:-}" = 1 ]; then echo "x64glibc arm64glibc x64mingw"; else echo "x64glibc arm64glibc x64mingw arm64mac"; fi
+}
+
+# dvui_mac_given MANIFEST: DVUI_MAC_TARGETS holds the Mac job's directory, built from the release's commit.
+dvui_mac_given() {
+	local dir=${DVUI_MAC_TARGETS:-} want got
+	[ -n "$dir" ] && [ -f "$dir/window.inputs" ] && [ -f "$dir/headless.inputs" ] && [ -f "$dir/build.txt" ] ||
+		die "release_dvui: arm64mac needs DVUI_MAC_TARGETS=DIR, the dvui-arm64mac/ of the Mac job's artifact (docs/RELEASING.md section 3); a test run may pass --no-mac"
+	want=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$1") || die "release_dvui: no commit in $1"
+	got=$(sed -n 's/^commit //p' "$dir/build.txt")
+	[ "${want%-dirty}" = "$got" ] || die "release_dvui: $dir was built from commit ${got:-unknown}, the release is ${want%-dirty}: run the Mac job on this commit"
+}
+
+# dvui_target_sizes STAGE: the bytes of each target directory, window and headless.
+dvui_target_sizes() {
+	local d
+	for d in "$1"/targets/* "$1"/headless/targets/*; do
+		echo "[release-dvui] size: ${d#"$1"/}: $(du -sb --apparent-size "$d" | cut -f1) B" >&2
+	done
+}
 
 # dvui_hash FILE: the content hash of a bundle file name (NAME-HASH.tar.zst).
 dvui_hash() {
@@ -140,38 +179,56 @@ dvui_one_core() {
 	[ $bad -eq 0 ]
 }
 
-# dvui_target_files STAGE: the files of every target's `inputs` of each main.roc of the stage
-# (the root's and headless/'s) are in its targets/ directory. roc bundle checks only the root's.
+# dvui_target_files STAGE TARGET...: each main.roc of the stage (the root's and headless/'s) lists
+# exactly the targets TARGET, and the files of each target's `inputs` are in its targets/
+# directory. roc bundle checks only the root's.
 dvui_target_files() {
-	python3 -I - "$1" <<'PY'
+	python3 -I - "$@" <<'PY'
 import os, re, sys
-bad = []
-for at, _, files in os.walk(sys.argv[1]):
+stage, want = sys.argv[1], sorted(sys.argv[2:])
+bad, mains = [], 0
+for at, _, files in os.walk(stage):
     if "main.roc" not in files:
         continue
-    s = open(os.path.join(at, "main.roc")).read()
+    mains += 1
+    main = os.path.join(at, "main.roc")
+    s = open(main).read()
     d = re.search(r'inputs_dir: "([^"]*)"', s)
-    for t, inputs in re.findall(r"^\t\t([a-z0-9]+): \{\n\t\t\tinputs: \[([^\]]*)\]", s, re.M):
+    listed = re.findall(r"^\t\t([a-z0-9]+): \{\n\t\t\tinputs: \[([^\]]*)\]", s, re.M)
+    if sorted(t for t, _ in listed) != want:
+        bad.append(f"{main}: the targets are {sorted(t for t, _ in listed)}, not {want}")
+    for t, inputs in listed:
         for f in re.findall(r'"([^"]+)"', inputs):
             p = os.path.join(at, d.group(1) if d else "targets/", t, f)
             if not os.path.isfile(p):
-                bad.append(f"{os.path.join(at, 'main.roc')}: the {t} input {f} is not in the stage ({p})")
+                bad.append(f"{main}: the {t} input {f} is not in the stage ({p})")
+if mains != 2:
+    bad.append(f"{mains} main.roc in the stage, not the root's and headless/'s")
 for b in bad:
     print("release-dvui:", b, file=sys.stderr)
 sys.exit(1 if bad else 0)
 PY
 }
 
-# dvui_license_check STAGE: the license files of the platform bundle. LICENSE is the repository's
-# (Boink, UPL), THIRD_PARTY_NOTICES.md is there, THIRD_PARTY_LICENSES.md has a section for each
-# part and no "license file not found", licenses/ has glibc's, the LGPL's, LLVM's, Zig's and
-# Joy's texts, every file of a targets/ directory is one that the licenses cover, and the list of
-# the crates of libaccesskit.a is complete (scripts/accesskit-licenses.py --verify: a crate missing
-# from THIRD_PARTY_LICENSES.md, or a changed text, fails).
+# dvui_license_check STAGE TARGET...: the license files of the platform bundle of the targets
+# TARGET. LICENSE is the repository's (Boink, UPL), THIRD_PARTY_NOTICES.md is there,
+# THIRD_PARTY_LICENSES.md has a section for each part and no "license file not found", licenses/
+# has glibc's, the LGPL's, LLVM's, Zig's and Joy's texts (mingw-w64's with x64mingw), every file
+# of a targets/ directory is one that the licenses of its target cover (each .tbd with the
+# generator's header), and the list of the crates of libaccesskit.a is complete
+# (scripts/accesskit-licenses.py --verify: a crate missing from THIRD_PARTY_LICENSES.md, or a
+# changed text, fails).
 dvui_license_check() {
-	python3 -I - "$1" <<'PY'
+	dvui_license_files "$@" || return 1
+	# Every crate of libaccesskit.a, and Rust's own texts: the list is regenerated and compared.
+	python3 -I scripts/accesskit-licenses.py --verify "$1"
+}
+
+# The part of dvui_license_check that needs no cargo.
+dvui_license_files() {
+	python3 -I - "$@" <<'PY'
 import fnmatch, os, sys
-st = sys.argv[1]
+st, targets = sys.argv[1], sys.argv[2:]
 bad = []
 def text(p):
     try:
@@ -185,33 +242,64 @@ text("THIRD_PARTY_NOTICES.md")
 lic = text("THIRD_PARTY_LICENSES.md")
 if "license file not found" in lic:
     bad.append("THIRD_PARTY_LICENSES.md: a license file was not found at build time")
-for f in ["licenses/glibc/LICENSES", "licenses/LGPL-2.1.txt", "licenses/boink/llvm-LICENSE.TXT", "licenses/boink/zig-LICENSE",
-          "licenses/boink/musl-COPYRIGHT", "licenses/joy/LICENSE"]:
+texts = ["licenses/LGPL-2.1.txt", "licenses/boink/llvm-LICENSE.TXT", "licenses/boink/zig-LICENSE",
+         "licenses/boink/musl-COPYRIGHT", "licenses/joy/LICENSE"]
+if any(t.endswith("glibc") for t in targets):
+    texts.append("licenses/glibc/LICENSES")
+if "x64mingw" in targets:
+    texts.append("licenses/boink/mingw-w64-COPYING")
+for f in texts:
     if not text(f).strip():
         bad.append(f"{f} is empty")
-# The files of a target and the section of THIRD_PARTY_LICENSES.md that covers each.
-covers = {
-    "libhost.a": ["## DVUI (MIT)", "## Taffy", "## tls-records", "## Zig standard library"],
+# For each target, the files of its directory and the section of THIRD_PARTY_LICENSES.md that covers each.
+ZIG, MINGW = "## Zig standard library", "## MinGW-w64 runtime and import libraries"
+host = {
+    "libhost.a": ["## DVUI (MIT)", "## Taffy", "## tls-records", ZIG],
     "libSDL3.a": ["## SDL 3 (zlib)", "## stb_truetype"],
     "libaccesskit.a": ["## AccessKit", "## AccessKit Rust crates"],
+}
+glibc = {
+    **host,
     "libunwind.a": ["## LLVM libunwind"],
     "crt1.o": ["## GNU C Library start files"],
     "libc_nonshared.a": ["## GNU C Library start files"],
     "lib*.so.*": ["## GNU C Library start files"],
 }
+covers = {
+    "x64glibc": glibc,
+    "arm64glibc": glibc,
+    "x64mingw": {
+        **host,
+        "unwind.lib": ["## LLVM libunwind"],
+        "compiler_rt.lib": [ZIG],
+        "zigc.lib": [ZIG],
+        "crt2.obj": [MINGW],
+        "*.lib": [MINGW],
+    },
+    "arm64mac": {**host, "*.tbd": ["## macOS stub libraries"]},
+}
 seen = 0
 for at, _, files in os.walk(st):
-    if os.path.basename(at) not in ("x64glibc", "arm64glibc"):
+    if os.path.basename(os.path.dirname(at)) != "targets":
+        continue
+    target = os.path.basename(at)
+    if target not in targets:
+        bad.append(f"{at}: no license covers the target {target} (dvui_license_check)")
         continue
     for f in files:
         seen += 1
-        heads = next((h for pat, h in covers.items() if fnmatch.fnmatch(f, pat)), None)
+        p = os.path.join(at, f)
+        heads = next((h for pat, h in covers[target].items() if fnmatch.fnmatch(f, pat)), None)
         if heads is None:
-            bad.append(f"{os.path.join(at, f)}: no license covers this file (dvui_license_check)")
+            bad.append(f"{p}: no license covers this file (dvui_license_check)")
             continue
         for h in heads:
             if h not in lic:
-                bad.append(f"{os.path.join(at, f)}: THIRD_PARTY_LICENSES.md has no section {h!r}")
+                bad.append(f"{p}: THIRD_PARTY_LICENSES.md has no section {h!r}")
+        if f.endswith(".tbd"):
+            tbd = open(p, encoding="utf-8").read()
+            if "# Generated by scripts/macos-stub-gen.py" not in tbd or "# Licence: UPL-1.0" not in tbd:
+                bad.append(f"{p} has no license header of the stub generator")
 if "## Roc builtins" not in lic:
     bad.append("THIRD_PARTY_LICENSES.md has no section for the Roc builtins")
 if seen == 0:
@@ -222,8 +310,6 @@ if bad:
     sys.exit(1)
 print(f"[release-dvui] {st}: the license files cover the {seen} target files", file=sys.stderr)
 PY
-	# Every crate of libaccesskit.a, and Rust's own texts: the list is regenerated and compared.
-	python3 -I scripts/accesskit-licenses.py --verify "$1"
 }
 
 # dvui_rows DIR NAME FILE...: the rows of the bundles FILE (in DIR) in DIR/urls.txt and
@@ -274,6 +360,8 @@ dvui_steps() {
 	echo "tools/zig/zig build dvui-release -Ddvui"
 	# Linux arm64, cross-built: both hosts (AccessKit off: no library for it).
 	echo "tools/zig/zig build dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu"
+	# Windows x64, cross-built: both hosts. macOS arm64 comes from the Mac job (mac-targets).
+	echo "tools/zig/zig build dvui-release -Ddvui -Ddvui-target=x86_64-windows-gnu"
 }
 
 # ---------------------------------------------------------------- the macOS half (bash 3.2 too)
@@ -473,23 +561,33 @@ dvui_check() {
 			tail -15 "$w/$app.headless.log"
 		fi
 	done
-	# Linux arm64: the same builds link for arm64glibc (nothing here can run them).
-	for app in counter.window counter.headless; do
-		local dep=()
-		[ "${app#counter.}" = window ] || dep=(--replace-dep "$url" "$headless")
-		exe=$w/$app.arm64
-		if (cd "$w/app" && "${renv[@]}" roc build $ROC_LOWER --opt=speed --target=arm64glibc "${dep[@]}" --output="$exe" counter.roc > "$exe.log" 2>&1) && [ -x "$exe" ]; then
-			readelf -h "$exe" | grep -q 'Machine:.*AArch64' || bad "$app.arm64 is not an AArch64 executable"
-			if [ "${app#counter.}" = window ]; then
-				dvui_has_sdl "$exe" || bad "$app.arm64 has no SDL inside"
+	# The other targets the platform has: the same builds link (nothing here can run them).
+	local target magic have
+	have=$(sed -n 's/^\t\t\([a-z0-9]*\): {$/\1/p' "$home/.cache/roc/packages/$h/main.roc" | tr '\n' ' ')
+	for target in arm64glibc x64mingw arm64mac; do
+		case " $have " in *" $target "*) ;; *) echo "[release-dvui] skip: the platform has no $target"; continue ;; esac
+		for app in counter.window counter.headless; do
+			local dep=()
+			[ "${app#counter.}" = window ] || dep=(--replace-dep "$url" "$headless")
+			exe=$w/$app.$target
+			if (cd "$w/app" && "${renv[@]}" roc build $ROC_LOWER --opt=speed --target="$target" "${dep[@]}" --output="$exe" counter.roc > "$exe.log" 2>&1) && [ -f "$exe" ]; then
+				magic=$(od -An -tx1 -N8 "$exe" | tr -d ' \n')
+				case $target in
+				arm64glibc) readelf -h "$exe" | grep -q 'Machine:.*AArch64' || bad "$app.$target is not an AArch64 executable" ;;
+				x64mingw) case $magic in 4d5a*) ;; *) bad "$app.$target is not a PE executable" ;; esac ;;
+				arm64mac) [ "$magic" = cffaedfe0c000001 ] || bad "$app.$target is not an arm64 Mach-O" ;;
+				esac
+				if [ "${app#counter.}" = window ]; then
+					dvui_has_sdl "$exe" || bad "$app.$target has no SDL inside"
+				else
+					! dvui_has_sdl "$exe" || bad "$app.$target (headless) has SDL inside"
+				fi
+				echo "[release-dvui] $app for $target: links ($(stat -c %s "$exe") B, not run)"
 			else
-				! dvui_has_sdl "$exe" || bad "$app.arm64 (headless) has SDL inside"
+				bad "roc build --target=$target counter.roc ($app)"
+				tail -15 "$exe.log"
 			fi
-			echo "[release-dvui] $app for arm64glibc: links ($(stat -c %s "$exe") B, not run)"
-		else
-			bad "roc build --target=arm64glibc counter.roc ($app)"
-			tail -15 "$exe.log"
-		fi
+		done
 	done
 	if [ -n "${BOINK:-}" ]; then
 		if (cd "$w/app" && "${renv[@]}" "$BOINK" build --roc=roc --opt=speed --headless --output="$w/counter.boink-headless" counter.roc > "$w/counter.boink-headless.log" 2>&1) && [ -x "$w/counter.boink-headless" ]; then :; else
@@ -621,7 +719,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 		;;
 	[0-9]*.[0-9]*.[0-9]*)
 		[[ $cmd =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version $cmd is not MAJOR.MINOR.PATCH"
-		rel=${2:-dist/$cmd}
+		shift
+		rel=
+		for a in "$@"; do
+			case $a in
+			--no-mac) export DVUI_NO_MAC=1 ;;
+			-*) die "unknown option $a" ;;
+			*) [ -z "$rel" ] || die "one RELEASE_DIR only"; rel=$a ;;
+			esac
+		done
+		rel=${rel:-dist/$cmd}
 		[ -f "$rel/manifest.json" ] || die "no release in $rel (scripts/release.sh $cmd)"
 		rel=$(cd "$rel" && pwd)
 		stage=$(mktemp -d "$ROOT/.tmp/release-dvui/stage.XXXXXX")

@@ -68,6 +68,10 @@ platform ""
 			inputs: [app],
 			output: Archive,
 		},
+		arm64mac: {
+			inputs: [app],
+			output: Archive,
+		},
 	}
 
 import core.App

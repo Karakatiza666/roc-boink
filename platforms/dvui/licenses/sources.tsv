@@ -3,3 +3,5 @@ accesskit	0.25.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_atspi_common	0.20.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_consumer	0.39.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_unix	0.23.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
+accesskit_macos	0.27.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
+accesskit_windows	0.35.0	../../blitz/licenses/accesskit-accesskit-f3026222559c

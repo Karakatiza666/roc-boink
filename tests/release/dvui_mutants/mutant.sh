@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The revert-check mutants of REL3 R2 (the DVUI platform bundle, scripts/release-dvui.sh).
+# Without DVUI_MAC_TARGETS (the Mac job's dvui-arm64mac/) the bundles have no arm64mac (DVUI_NO_MAC).
 # mutant.sh NAME DIST: copy the release DIST (scripts/release.sh's, without the DVUI rows), run
 # scripts/release-dvui.sh VERSION on the copy and then its `check`, with mutant NAME applied to
 # a copy of the scripts (a tree of links to this checkout with its own scripts/release-dvui.sh;
@@ -11,6 +12,8 @@
 # |------------------|---------------------------------------------------------|-----------------------------------|
 # | none             | none                                                    | the bundle and its check pass     |
 # | no-headless-host | the headless libhost.a is not in the stage              | the stage's target files check    |
+# | no-target-file   | libSDL3.a of x64mingw is not in the stage               | the stage's target files check    |
+# | no-target-license| no license text for the x64mingw target (mingw-w64)     | dvui_license_check                |
 # | no-headless-roc  | the same, and that check is off                         | roc bundle (or nothing: a finding)|
 # | no-licenses      | no license files in the platform's stage                | dvui_license_check                |
 # | no-ak-crate      | one crate of libaccesskit.a is dropped from the list    | dvui_license_check (--verify)     |
@@ -23,6 +26,7 @@ root=$PWD
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 name=$1
+[ -n "${DVUI_MAC_TARGETS:-}" ] || export DVUI_NO_MAC=1
 dist=$(cd "$2" && pwd) || exit 2
 version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dist/manifest.json") || exit 2
 out=$root/.tmp/dvui-mutant/$name
@@ -48,7 +52,7 @@ edit() { # file old new
 	PY
 }
 rd=$out/tree/scripts/release-dvui.sh
-headless='	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" || die "release_dvui: the headless platform'"'"'s stage"'
+headless='	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" $targets || die "release_dvui: the headless platform'"'"'s stage"'
 boink=$root/zig-out/bin/boink
 case $name in
 none) ;;
@@ -56,10 +60,14 @@ no-headless-host) edit "$rd" "$headless" "$headless
 	rm \"\$st/headless/targets/x64glibc/libhost.a\"" ;;
 no-headless-roc) edit "$rd" "$headless" "$headless
 	rm \"\$st/headless/targets/x64glibc/libhost.a\""
-	edit "$rd" '	dvui_target_files "$st" || die' '	true || die' ;;
+	edit "$rd" '	dvui_target_files "$st" $targets || die' '	true || die' ;;
+no-target-file) edit "$rd" "$headless" "$headless
+	rm \"\$st/targets/x64mingw/libSDL3.a\"" ;;
+no-target-license) edit "$rd" '	dvui_license_check "$st" $targets || die' '	rm "$st/licenses/boink/mingw-w64-COPYING"
+	dvui_license_check "$st" $targets || die' ;;
 no-licenses) edit "$rd" '	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"' '' ;;
-no-ak-crate) edit "$rd" '	dvui_license_check "$st" || die' '	sed -i "/^| zbus /d" "$st/THIRD_PARTY_LICENSES.md"
-	dvui_license_check "$st" || die' ;;
+no-ak-crate) edit "$rd" '	dvui_license_check "$st" $targets || die' '	sed -i "/^| zbus /d" "$st/THIRD_PARTY_LICENSES.md"
+	dvui_license_check "$st" $targets || die' ;;
 core-by-path) edit "$rd" 'scripts/package-dvui.sh platform "$st" window "$core_url"' 'scripts/package-dvui.sh platform "$st" window ../../packages/core/main.roc' ;;
 headless-ignored)
 	cp -r zig/boink/src "$out/src"

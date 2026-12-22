@@ -9,8 +9,9 @@
                                                       and licenses/rust/ is exactly what is written
 
 DIR is the accesskit-c package that DVUI's build fetches (zig-pkg/*/ with accesskit.cmake; the
-default). The crates are those of its `cargo tree --locked` for x86_64 Linux, normal and build
-dependencies (the Cargo.lock of the package pins them; the prebuilt library is a build of it), each
+default). The crates are those of its `cargo tree --locked` for the Rust targets of the
+libaccesskit.a files of STAGE/targets/ (x64glibc, x64mingw, arm64mac; x86_64 Linux when it has
+none), normal and build dependencies (the Cargo.lock of the package pins them; the prebuilt library is a build of it), each
 with its license and its license texts from the sources cargo uses. A crate whose published source
 has no license file takes the texts of platforms/dvui/licenses/sources.tsv (same shape as the
 Blitz one, platforms/blitz/licenses/sources.tsv; a directory may be the Blitz one). A crate without
@@ -26,7 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I lea
 from crate_licenses import block, graph, own_texts, read  # noqa: E402
 
 TEXTS = "platforms/dvui/licenses"
-TARGET = "x86_64-unknown-linux-gnu"
+# The Rust target of the prebuilt libaccesskit.a of each Roc target (arm64 Linux has none).
+TARGETS = {"x64glibc": "x86_64-unknown-linux-gnu", "x64mingw": "x86_64-pc-windows-gnu", "arm64mac": "aarch64-apple-darwin"}
 HEAD = "## AccessKit Rust crates"
 bad = []
 
@@ -45,13 +47,15 @@ if not pkg:
         sys.exit("accesskit-licenses: no accesskit-c package in zig-pkg/ (zig build -Ddvui fetches it); --pkg DIR")
     pkg = os.path.dirname(found[0])
 pkg = os.path.abspath(pkg)
+linked = [t for t in TARGETS if os.path.isfile(os.path.join(stage, "targets", t, "libaccesskit.a"))] or ["x64glibc"]
+triples = [TARGETS[t] for t in linked]
 cargo = os.environ.get("CARGO") or os.path.expanduser("~/.cargo/bin/cargo")
 
 try:
-    crates = graph(cargo, pkg, [TARGET], "accesskit-licenses")
+    crates = graph(cargo, pkg, triples, "accesskit-licenses")
 except SystemExit:
     # The sources are not fetched yet: let cargo fetch them (the lock file pins them).
-    crates = graph(cargo, pkg, [TARGET], "accesskit-licenses", offline=False)
+    crates = graph(cargo, pkg, triples, "accesskit-licenses", offline=False)
 
 fallback = {}
 sources = f"{TEXTS}/sources.tsv"
@@ -82,8 +86,10 @@ for p, how in crates:
             numbers.append(texts[key])
             names.setdefault(texts[key], []).append(f"{name} {version}")
     table.append(f"| {name} | {version} | {p['license']} | {'yes' if how == 'linked' else 'no, builds it'} | {', '.join(str(n) for n in dict.fromkeys(numbers))} |")
+# A row of a crate of another target is not unused when the stage lacks that target.
+graph_names = {p["name"] for p, _ in crates}
 for k in fallback:
-    if k not in used:
+    if k not in used and (len(linked) == len(TARGETS) or k[0] in graph_names):
         bad.append(f"{sources}: {k[0]} {k[1]} is not in the graph, or its source has a license text now")
 
 rustc = os.path.join(os.path.dirname(cargo), "rustc")
@@ -105,7 +111,7 @@ if bad:
 version = next(p["version"] for p, _ in crates if p["name"] == "accesskit-c")
 out = [f"""{HEAD}
 
-`targets/x64glibc/libaccesskit.a` (AccessKit's C library, accesskit-c {version}, a Rust static library) holds the code of these crates and of the Rust standard library (`std`, `core`, `alloc`, `compiler_builtins` and their dependencies: MIT OR Apache-2.0, with the licenses of the parts in `licenses/rust/COPYRIGHT-library.html` and the texts beside it). The crates are those of `cargo tree` of the package's Cargo.lock for `{TARGET}`. "Linked" says if the crate's code is in the library; the others ran in the build (procedural macros, build scripts). A crate with a choice of licenses ("A OR B") is used here under any of them. The last column has the numbers of the crate's texts below.
+{", ".join(f"`targets/{t}/libaccesskit.a`" for t in linked)} (AccessKit's C library, accesskit-c {version}, a Rust static library) {"holds" if len(linked) == 1 else "hold"} the code of these crates and of the Rust standard library (`std`, `core`, `alloc`, `compiler_builtins` and their dependencies: MIT OR Apache-2.0, with the licenses of the parts in `licenses/rust/COPYRIGHT-library.html` and the texts beside it). The crates are those of `cargo tree` of the package's Cargo.lock for {", ".join(f"`{t}`" for t in triples)}. "Linked" says if the crate's code is in the library; the others ran in the build (procedural macros, build scripts). A crate with a choice of licenses ("A OR B") is used here under any of them. The last column has the numbers of the crate's texts below.
 
 | Crate | Version | License | Linked | Texts |
 |---|---|---|---|---|""", *table, "\n### AccessKit license texts\n"]

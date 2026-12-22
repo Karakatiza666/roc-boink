@@ -6,6 +6,7 @@
 
 ### New
 
+- One DVUI release bundle for four targets: `roc-boink-dvui-platform` has x86_64 Linux, Linux arm64, Windows x64 and Apple silicon, window and headless, so one app header builds on every one (`roc build --target=x64mingw`, `--target=arm64mac`). Its license files cover the parts of each target.
 - `boink dev` on a DVUI app: a failed build shows its report in a "Build failed" window over the app until the source is good again, "Model not kept" shows there for 5 seconds, and the main window keeps its size and place over a rebuild (on Wayland its size only).
 - `boink new --routes --platform=dvui` makes a routed DVUI app: a `routes/` tree with a layout, a page, an about page and a not-found page, and buttons that call `Router.push!`.
 - The key of `<boink:effect>` comes from what `run` reads, at the paths it reads (`feed.url`, not all of `feed`), also through the script functions it calls. A write that changes one of them cancels the task and starts it again, and `key={e}` replaces the key. A key from all of `model`, or from an opaque type with no `to_inspect`, is the error EFFECT KEY. An effect that writes what its key reads is the error EFFECT CYCLE (a warning under a written `key`). `boink explain` shows the key, and under a written `key` what the task reads that the key does not (`not tracked: lang`). A Roc error in `run` or `at` points at your text in the `.boink` file. The default key of `{#await}` has the opaque type check too (the error AWAIT KEY).
@@ -71,6 +72,7 @@
 
 ### Tests and tools
 
+- The workflow `dvui-targets` checks the DVUI bundle on an arm64 Linux, a Windows and a macOS runner (`scripts/dvui-target-smoke.sh`). A release needs the Mac job first: `DVUI_MAC_TARGETS=DIR scripts/release-platforms.sh VERSION`.
 - The macOS release job builds the DVUI hosts for Apple silicon (with SDL3, AccessKit and their link stubs), builds apps from them and runs them, the window app included.
 - `zig build ios-release-test` makes the `roc-boink-ios` bundle on Linux with fake host libraries, checks it and its mutants, and runs a user's `boink new`, `boink build` and `ios.sh link` from it with a fake xcrun. The macOS release job makes the real bundle and runs it in the simulator (`scripts/release-ios.sh`).
 - The DVUI task fibers, stack guard and scheduler build for Windows x64: `zig build dvui-test-fiber dvui-test-sched -Ddvui-target=x86_64-windows-gnu` puts their test programs and the scripts `run-fiber.sh` and `run-sched.sh` in `zig-out/dvui-test/x64mingw/`, and the workflow `dvui-targets` runs them on a Windows runner. A `-Ddvui-target` that the machine cannot run gives the same output for that target.

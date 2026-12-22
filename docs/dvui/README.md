@@ -179,7 +179,7 @@ Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths ar
 
 ## Release
 
-Release path B: the platform carries prebuilt, stripped hosts, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The platform has a host for Linux x86_64 and for Linux arm64 (`roc build --target=arm64glibc` builds for arm64 from an x86_64 machine). The executable needs only the system's glibc (2.31 or newer); SDL3 and DVUI are inside it. On Linux arm64, screen readers do not work: AccessKit has no library for it. X11 or Wayland libraries are loaded at run time.
+Release path B: the platform carries prebuilt, stripped hosts, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The platform has a host for Linux x86_64, Linux arm64, Windows x64 and Apple silicon (`roc build --target=arm64glibc`, `x64mingw` or `arm64mac` builds for that target from another machine). On Linux the executable needs only the system's glibc (2.31 or newer); SDL3 and DVUI are inside it. On macOS it needs macOS 15 or newer. On Windows a console opens beside the window. On Linux arm64, screen readers do not work: AccessKit has no library for it. X11 or Wayland libraries are loaded at run time.
 
 A release has one DVUI platform URL, `roc-boink-dvui-platform`, and the vocabulary package `roc-boink-dvui`. An app names both, with core (the release's `header-dvui.roc`):
 

@@ -24,10 +24,14 @@
 #   web/stream.js.raw, web/stream.js.br   the same of stream.js, the add-on of HTTP transfers (F10)
 #   web/locks.js.raw, web/locks.js.br     the same of locks.js, the add-on of `Io.exclusive!` (ST10)
 #   web/pointer.js.raw, web/pointer.js.br the same of pointer.js, the pointer add-on (EV2)
-#   blitz/libhost-<profile>.a, dvui/headless/libhost.a     host bytes, recorded only
-#                          (budget "-"): only --hosts measures them (zig build dvui-release,
-#                          and scripts/package-blitz.sh sizes, which reads the last cargo
-#                          build of the Blitz host and does not build it)
+#   blitz/libhost-<profile>.a, dvui/*    host and app bytes, recorded only (budget "-"):
+#                          only --hosts measures them (scripts/package-blitz.sh sizes reads
+#                          the last cargo build of the Blitz host and does not build it)
+#   dvui/{headless,window}/libhost.a     the x86_64 Linux hosts (zig build dvui-release -Ddvui);
+#   dvui/TARGET/{headless,window}/libhost.a   the same for arm64glibc, x64mingw and arm64mac
+#                          (arm64mac headless only: the window host needs a Mac)
+#   dvui/counter, dvui/todos   the examples/dvui apps (.boink) built by boink --opt=speed on
+#                          a staged x64glibc window platform (release path B), stripped
 # The check (exit 1 on a FAIL):
 #   size > budget                       FAIL "over budget"; --update refuses to write it.
 #                                       Raise the budget by hand in a commit that says why.
@@ -161,14 +165,49 @@ for js in runtime.js router.js stream.js pointer.js locks.js; do
 	echo "[perf] $js $(stat -c %s "$rt") B raw, $br B Brotli 11"
 done
 
+# The DVUI hosts of each target and the two apps (see the header).
+dvui_hosts() {
+	local key opts out w=$WORK/dvui a
+	while read key opts out; do # no -r: "\ " is a space in opts
+		# shellcheck disable=SC2086
+		if ! cap "$ZIG" build -Droc="$ROC" dvui-release $opts > "$WORK/dvui-release.log" 2>&1; then
+			echo "[perf] note: zig build dvui-release $opts failed (log .tmp/perf/dvui-release.log); $key not measured" >&2
+			continue
+		fi
+		printf '%s\t%s\n' "${key}headless/libhost.a" "$(stat -c %s "zig-out/$out/headless/libhost.a")" >> "$MEASURED"
+		case $opts in
+		*-Ddvui\ * | -Ddvui) printf '%s\t%s\n' "${key}window/libhost.a" "$(stat -c %s "zig-out/$out/window/libhost.a")" >> "$MEASURED" ;;
+		esac
+	done <<-'EOF'
+		dvui/ -Ddvui dvui-release
+		dvui/arm64glibc/ -Ddvui\ -Ddvui-target=aarch64-linux-gnu dvui-release/aarch64-linux
+		dvui/x64mingw/ -Ddvui\ -Ddvui-target=x86_64-windows-gnu dvui-release/x86_64-windows
+		dvui/arm64mac/ -Ddvui-target=aarch64-macos dvui-release/aarch64-macos
+	EOF
+	# The apps: x86_64 window hosts again (the builds above left them in zig-out/dvui-release/).
+	rm -rf "$w"
+	if ! cap scripts/package-dvui.sh platform "$w/platforms/dvui" window ../../../../../packages/core/main.roc x64glibc > "$WORK/dvui-apps.log" 2>&1; then
+		echo "[perf] note: the DVUI platform was not staged (log .tmp/perf/dvui-apps.log); dvui/counter and dvui/todos not measured" >&2
+		return
+	fi
+	for a in counter todos; do
+		mkdir -p "$w/app/$a"
+		cp examples/dvui/$a/*.roc examples/dvui/$a/*.boink "$w/app/$a/"
+		# boink reads the vocabulary from the platform path: the stage is named platforms/dvui.
+		sed -i -e 's|"../../../platforms/dvui/main.roc"|"../../platforms/dvui/main.roc"|' -e 's|"../../../packages/|"../../../../../packages/|' "$w/app/$a/app.roc"
+		if (cd "$w/app/$a" && cap "$BOINK" build --roc="$ROC" --opt=speed --output="$w/$a" app.roc) > "$WORK/dvui-apps.log" 2>&1 && [ -f "$w/$a" ]; then
+			strip -o "$w/$a.stripped" "$w/$a"
+			printf '%s\t%s\n' "dvui/$a" "$(stat -c %s "$w/$a.stripped")" >> "$MEASURED"
+		else
+			echo "[perf] note: boink build of examples/dvui/$a failed (log .tmp/perf/dvui-apps.log)" >&2
+		fi
+	done
+}
+
 # Host bytes (recorded only).
 HOSTS_LINE=""
 if [ $HOSTS -eq 1 ]; then
-	if cap "$ZIG" build -Droc="$ROC" dvui-release > "$WORK/dvui-release.log" 2>&1; then
-		printf '%s\t%s\n' dvui/headless/libhost.a "$(stat -c %s zig-out/dvui-release/headless/libhost.a)" >> "$MEASURED"
-	else
-		echo "[perf] note: zig build dvui-release failed (log .tmp/perf/dvui-release.log); DVUI host not measured" >&2
-	fi
+	dvui_hosts
 	if cap scripts/package-blitz.sh sizes > "$WORK/blitz-sizes.log" 2>&1; then
 		sed -n 's/^libhost.a (\([a-z]*\), debug info stripped): \([0-9]*\) bytes$/blitz\/libhost-\1.a\t\2/p' "$WORK/blitz-sizes.log" >> "$MEASURED"
 	fi

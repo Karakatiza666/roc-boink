@@ -183,13 +183,15 @@ def coff_rename(path, new):
 def renumber_anon(path):
     """Make Zig's compiler_rt (or zigc, its libc) object deterministic in place. Its anonymous constants are named
     __anon_<N> (local symbols, and on ELF and COFF the sections .rodata..L__anon_<N> or
-    .rdata$__anon_<N>), and N differs from one cold build to the next; the code is the same. The
-    local symbols that no relocation uses go (--discard-all), and every other __anon_<N> is renamed
-    __anon_<I>, I its index in order of appearance (the sections, then the symbol table)."""
+    .rdata$__anon_<N>), and N differs from one cold build to the next; the code is the same. Every
+    __anon_<N> is renamed __anon_<I>, I its index in order of appearance (the sections, then the
+    symbol table). On ELF and Mach-O the local symbols that no relocation uses go first
+    (--discard-all). Not on COFF: it also drops locals that lld-link needs, and a Zig host's
+    weak symbols (___chkstk_ms, __stack_chk_guard, ...) are then undefined at the app's link."""
     run = lambda *a: subprocess.run(list(a), check=True, stdout=subprocess.PIPE, text=True).stdout
     coff = kind(open(path, "rb").read(64)) == "coff"
-    # COFF: no .llvm_addrsig, whose symbol indices --discard-all would leave stale (strip_object).
-    run(tool("llvm-objcopy"), "--discard-all", *(["--remove-section=.llvm_addrsig"] if coff else []), path)
+    if not coff:
+        run(tool("llvm-objcopy"), "--discard-all", path)
     ids = {}
     new = lambda n: ANON.sub(lambda m: "__anon_%d" % ids.setdefault(m.group(1), len(ids)), n)
     if coff:

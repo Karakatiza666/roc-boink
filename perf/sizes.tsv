@@ -10,6 +10,7 @@
 # note: RT14 (the delayed await in every web host, the user's one-host layout of 2026-12-17): every app carries the engine's delay timer and the dormant pending block, about 4 to 5 KB of wasm (counter +5020 B, perf/feature-costs.tsv). The budgets of counter, jsbench, stress, storage, outer, jsbench, routes and web/speed/jsbench are the measurement + 1 %, rounded up to 64 B.
 # note: web/size/render_value.wasm (examples/render_value, RV3, docs/RENDER_VALUE_DESIGN.md 15) measures 104860 B (FX3: the depth cap and the script drop of View.stateless, +2261 B; it was 102599 B): a recursive tree view with `{@render e}`. The same app with a text hole in place of the value measures 83520 B (+19079 B: the tree view, its run-time lowering, View.stateless and View.value); with the same view as `{@render View.stateless(...)}` at the root (R3) 100294 B (+2305 B: the value form over R3). Recorded by hand (perf-record.sh needs systemd-run), no budget.
 # note: web/size/tree.wasm and .br (examples/tree, SR8): a component that uses itself. The twin with the same component unrolled to 3 levels by hand measures 113568 B and 41075 B (.br), so the recursion costs less (docs/STATEFUL_RECURSION_DESIGN.md 12); budgets are the measurement + 1 %, rounded up to 64 B. web/size/routes.wasm is re-recorded at 313057 (master measures the same size), web/runtime.js at +44 B raw, +10 B Brotli (the hydration fix for a large page). Recorded by hand (perf-record.sh needs systemd-run).
+# note: by hand at d1ce8405, 2026-12-22 (DV10, no systemd-run): every web wasm row is 339 to 399 B over the last record, cause not studied, all within budget (tree.wasm.br +73 B); the release check compares a web app with its row. The dvui/* rows are from the same tree (scripts/perf-record.sh sizes --hosts, its DVUI part).
 # commit: ae4d62e3
 # date: 2026-12-18T08:40:04Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 1.79 2.18 2.41
@@ -18,26 +19,26 @@
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.7.0, boink 0.0.4
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter_l3.wasm	91950	92672
-web/size/jsbench_l3.wasm	116158	117120
-web/size/todomvc_l3.wasm	135834	136960
-web/size/stress_l3.wasm	180206	181824
-web/size/api_l3.wasm	517713	522688
-web/size/form.wasm	266189	268672
-web/size/storage_l3.wasm	164002	165440
-web/size/shared_l3.wasm	115761	116736
-web/size/outer.wasm	90923	91648
-web/size/widgets_l3.wasm	257117	259584
-web/size/jsbench.wasm	108289	109120
-web/size/todomvc.wasm	115056	115968
-web/size/contacts.wasm	108725	109632
-web/size/routes.wasm	313057	315712
-web/speed/jsbench.wasm	125489	126464
-web/size/parts.wasm	120219	-
-web/size/slots_nested.wasm	120965	-
-web/size/render_value.wasm	104860	-
-web/size/tree.wasm	106660	107776
-web/size/tree.wasm.br	40351	40768
+web/size/counter_l3.wasm	92289	92672
+web/size/jsbench_l3.wasm	116505	117120
+web/size/todomvc_l3.wasm	136181	136960
+web/size/stress_l3.wasm	180545	181824
+web/size/api_l3.wasm	518052	522688
+web/size/form.wasm	266528	268672
+web/size/storage_l3.wasm	164341	165440
+web/size/shared_l3.wasm	116100	116736
+web/size/outer.wasm	91262	91648
+web/size/widgets_l3.wasm	257456	259584
+web/size/jsbench.wasm	108628	109120
+web/size/todomvc.wasm	115397	115968
+web/size/contacts.wasm	109064	109632
+web/size/routes.wasm	313396	315712
+web/speed/jsbench.wasm	125888	126464
+web/size/parts.wasm	120558	-
+web/size/slots_nested.wasm	121304	-
+web/size/render_value.wasm	105199	-
+web/size/tree.wasm	106999	107776
+web/size/tree.wasm.br	40424	40768
 web/runtime.js.raw	96335	97280
 web/runtime.js.br	24868	25152
 web/router.js.raw	8331	8384
@@ -48,6 +49,14 @@ web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 web/locks.js.raw	901	960
 web/locks.js.br	414	448
-dvui/headless/libhost.a	4139624	-
+dvui/headless/libhost.a	4263480	-
+dvui/window/libhost.a	9820042	-
+dvui/arm64glibc/headless/libhost.a	3774608	-
+dvui/arm64glibc/window/libhost.a	8724226	-
+dvui/x64mingw/headless/libhost.a	3856378	-
+dvui/x64mingw/window/libhost.a	8618376	-
+dvui/arm64mac/headless/libhost.a	3369744	-
+dvui/counter	12738128	-
+dvui/todos	12844624	-
 blitz/libhost-release.a	195465772	-
 blitz/libhost-dist.a	51918794	-

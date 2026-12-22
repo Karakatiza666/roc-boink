@@ -133,11 +133,11 @@ The version must be VERSION. The commit must equal `HEAD` and must not end in `-
 
 ### The platform bundles
 
-The desktop platforms, the plugin platform and the `boink` archives are added to the release directory by one script. Build the hosts, then bundle, then check:
+The desktop platforms, the plugin platform and the `boink` archives are added to the release directory by one script. First get the Mac half: push the release commit to a `macos-ci-*` branch and download the artifact `release-macos` into `dist/macos-VERSION/` (section 3, macOS). The DVUI bundle holds its `dvui-arm64mac/`, so the Mac run comes before the bundles. Then build the hosts, bundle, and check:
 
 ```
 scripts/release-platforms.sh build
-scripts/release-platforms.sh VERSION
+DVUI_MAC_TARGETS=dist/macos-VERSION/dvui-arm64mac scripts/release-platforms.sh VERSION
 scripts/release-platforms.sh check dist/VERSION
 ```
 
@@ -221,7 +221,25 @@ An app names its platform by the URL of the bundle, in its header, and Roc downl
 
 The DVUI platform is one bundle, `roc-boink-dvui-platform`, with the vocabulary package `roc-boink-dvui` (`packages/dvui`). The window platform is at the root of the bundle, so `roc build app.roc` makes the window app. `headless/` holds the headless platform as a whole directory, with its own `main.roc`, its modules and the headless `libhost.a` (no window, no SDL). Both name core by the release URL. `boink build --headless app.roc` makes a command-line tool on `headless/`: boink passes `roc --replace-dep <URL> <roc cache>/<hash>/headless/main.roc`. Both bundles have rows in `manifest.json` (`"kind": "platform"` and `"package"`) and in `urls.txt`, and `header-dvui.roc` names them with core.
 
-The two hosts are built by `scripts/release-dvui.sh build`, which `scripts/release-platforms.sh build` runs too. Before `roc bundle`, the stage is checked: one core, the target files of both `main.roc` files, and the license files (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/`, each target file covered). `check` builds from an empty Roc cache: the window apps with plain `roc`, the headless apps on `headless/`, and a `.boink` app with `boink build`, and runs them headless. `scripts/release-dvui.sh VERSION` and `scripts/release-dvui.sh check dist/VERSION` run DVUI alone. boink and the DVUI bundles come from one release: an older DVUI platform reads `ops` only in a dev build.
+The bundle has four targets, in the window platform and in `headless/`:
+
+| Target | Built by | In it |
+|---|---|---|
+| x64glibc | `zig build dvui-release -Ddvui` | the hosts, SDL3, AccessKit, libunwind, the C runtime files |
+| arm64glibc | `-Ddvui-target=aarch64-linux-gnu` | the same without AccessKit (no screen readers) |
+| x64mingw | `-Ddvui-target=x86_64-windows-gnu` | the hosts, SDL3, AccessKit, the MinGW runtime and import libraries |
+| arm64mac | the Mac job, `scripts/release-dvui.sh mac-targets` | the hosts, SDL3, AccessKit, `.tbd` stubs |
+
+The Linux and Windows hosts are built by `scripts/release-dvui.sh build`, which `scripts/release-platforms.sh build` runs too. The macOS half comes from the artifact `release-macos` of the release commit, as `DVUI_MAC_TARGETS=DIR` (its `build.txt` must name the release commit; `--no-mac` or `DVUI_NO_MAC=1` leaves arm64mac out, for a test run only). Before `roc bundle`, the stage is checked: one core, the four targets and their files in both `main.roc` files, and the license files (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/`, each target file covered). The crate list of `libaccesskit.a` covers the targets that have it, so it needs `cargo`. `check` builds from an empty Roc cache: the window apps with plain `roc`, the headless apps on `headless/`, and a `.boink` app with `boink build`, runs them headless, and links counter for the three other targets. `DVUI_MAC_TARGETS=DIR scripts/release-dvui.sh VERSION` and `scripts/release-dvui.sh check dist/VERSION` run DVUI alone.
+
+The workflow `dvui-targets` (`.github/workflows/dvui-targets.yml`) runs the bundle on arm64 Linux, Windows x64 and Apple silicon. Run it by hand with `-f bundle_url=URL` (the release URL of `roc-boink-dvui-platform`), or without it, which builds the release in the run:
+
+```
+gh workflow run dvui-targets -R Karakatiza666/roc-boink -f bundle_url=URL
+gh workflow run dvui-targets -R Karakatiza666/roc-boink -f version=VERSION
+```
+
+Each target job runs `scripts/dvui-target-smoke.sh`: `boink build --headless` of `examples/dvui/counter` and `todos` and their test scripts, then the window build of `counter_l3` with a script (on Linux under `xvfb-run`). boink and the DVUI bundles come from one release: an older DVUI platform reads `ops` only in a dev build.
 
 ### Android
 
@@ -296,9 +314,9 @@ The output is in `dist/macos-VERSION/`: the platform bundle `roc-boink-macos-HAS
 
 The job `release-bundle` also checks the boink that users download for macOS, `boink-VERSION-aarch64-macos.tar.gz` (`scripts/release-macos.sh boink-archive DIR [OUT_DIR]`): the archive matches its sha256, holds the files of the other archives, and its `bin/boink` is an arm64 Mach-O whose ad-hoc signature covers every page and passes `codesign -v`. With `OUT_DIR` it then builds `counter` from the bundles with that boink.
 
-With the workflow, a push to the branch `macos-ci` or `macos-ci-*` runs the jobs that are listed in `ci/macos-jobs`. List `release-bundle` and `release-bundle-upload` there. The job `release-bundle` has a `VERSION` in its `env` in `.github/workflows/macos.yml`, and it must be VERSION. The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
+With the workflow, a push to the branch `macos-ci` or `macos-ci-*` runs the jobs that are listed in `ci/macos-jobs`. List `release-bundle` and `release-bundle-upload` there. The job `release-bundle` also makes `dvui-arm64mac/`, the arm64mac half of the DVUI bundle (section 2). The job `release-bundle` has a `VERSION` in its `env` in `.github/workflows/macos.yml`, and it must be VERSION. The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
 
-When `release-bundle-upload` is listed, the job uploads the artifact `release-macos`: the three bundles and `manifest-macos.json`. The artifact is kept for 7 days (`retention-days: 7`). After that it expires, and the run must be made again. Download it:
+When `release-bundle-upload` is listed, the job uploads the artifact `release-macos`: the three bundles, `manifest-macos.json` and `dvui-arm64mac/`. The artifact is kept for 7 days (`retention-days: 7`). After that it expires, and the run must be made again. Download it:
 
 ```
 gh run download RUN -n release-macos -R Karakatiza666/roc-boink -D dist/macos-VERSION
@@ -313,7 +331,7 @@ cp dist/macos-VERSION/roc-boink-macos-*.tar.zst dist/macos-VERSION/manifest-maco
 scripts/release-check-macos.sh dist/VERSION/manifest.json dist/macos-VERSION/manifest-macos.json dist/VERSION
 ```
 
-The check passes when both halves have the same version, the same clean commit, the same roc and the same `base_url`, `roc-boink-core` and `roc-boink-appkit` have the same file, hash, sha256 and size in both manifests, and `manifest-macos.json` has the platform `roc-boink-macos`. With the third argument it also checks the files of `manifest-macos.json` in `dist/VERSION`, and it adds the platform bundle and `manifest-macos.json` to `dist/VERSION/SHA256SUMS`.
+The check passes when both halves have the same version, the same clean commit, the same roc and the same `base_url`, `roc-boink-core` and `roc-boink-appkit` have the same file, hash, sha256 and size in both manifests, and `manifest-macos.json` has the platform `roc-boink-macos`, and `dvui-arm64mac/` is beside it and was built from the same commit. With the third argument it also checks the files of `manifest-macos.json` in `dist/VERSION`, and it adds the platform bundle and `manifest-macos.json` to `dist/VERSION/SHA256SUMS`.
 
 ### iOS
 

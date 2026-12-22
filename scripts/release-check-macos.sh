@@ -13,6 +13,8 @@
 # manifest-ios.json (scripts/release-ios.sh, the Mac job's artifact `release-ios`) is checked the
 # same way: its packages are roc-boink-core and roc-boink-mobile, its platform roc-boink-ios, and
 # header-ios.roc joins SHA256SUMS with them.
+# For the macOS manifest, the directory of MANIFEST_MACOS_JSON must also hold dvui-arm64mac/ (the
+# DVUI host targets of the same run, built from the same commit; scripts/release-dvui.sh).
 set -euo pipefail
 [ $# -ge 2 ] && [ $# -le 3 ] || { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 exec python3 -I - "$@" << 'PY'
@@ -38,6 +40,15 @@ for name in packages:
             bad.append(f"{name} {key}: manifest.json has {l[name].get(key)!r}, {other} {m[name].get(key)!r}")
 if [f.get("kind") for f in mac["files"] if f["name"] == platform] != ["platform"]:
     bad.append(f"{other} has no row {platform} of kind platform")
+if not ios:
+    dvui = os.path.join(os.path.dirname(sys.argv[2]), "dvui-arm64mac")
+    for n in ("window.inputs", "headless.inputs", "build.txt"):
+        if not os.path.isfile(os.path.join(dvui, n)):
+            bad.append(f"{os.path.join(dvui, n)} is missing (the Mac artifact's DVUI targets)")
+    if os.path.isfile(os.path.join(dvui, "build.txt")):
+        got = dict(line.split(" ", 1) for line in open(os.path.join(dvui, "build.txt")).read().splitlines()).get("commit")
+        if got != mac.get("commit"):
+            bad.append(f"{dvui} was built from commit {got}, {other} is of {mac.get('commit')}")
 if len(sys.argv) > 3:
     for f in mac["files"]:
         path = os.path.join(sys.argv[3], f["file"])

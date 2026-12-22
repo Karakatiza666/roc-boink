@@ -1039,8 +1039,8 @@ if wanted release-dvui; then
 	mkdir -p "$d"
 	echo "[ci] release-dvui: host builds, release, release-dvui.sh, check, mutants" > "$OUT/release-dvui.log"
 	code=0
-	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui" "${Z[*]} dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu" "${Z[*]} release -Dversion=$("$ROOT"/scripts/zon-version.sh) -Drelease-out=$d/dist" \
-		"env ROC=$ROC scripts/release-dvui.sh $("$ROOT"/scripts/zon-version.sh) $d/dist" "env ROC=$ROC BOINK=$ROOT/zig-out/bin/boink scripts/release-dvui.sh check $d/dist"; do
+	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui" "${Z[*]} dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu" "${Z[*]} dvui-release -Ddvui -Ddvui-target=x86_64-windows-gnu" "${Z[*]} release -Dversion=$("$ROOT"/scripts/zon-version.sh) -Drelease-out=$d/dist" \
+		"env ROC=$ROC scripts/release-dvui.sh $("$ROOT"/scripts/zon-version.sh) $d/dist --no-mac" "env ROC=$ROC BOINK=$ROOT/zig-out/bin/boink scripts/release-dvui.sh check $d/dist"; do
 		echo "[ci] job: $j" >> "$OUT/release-dvui.log"
 		j0=$(now)
 		scope "$TIMEOUT" $j >> "$OUT/release-dvui.log" 2>&1 || code=$?
@@ -1053,7 +1053,7 @@ if wanted release-dvui; then
 	fi
 	if [ $code -eq 0 ]; then
 		echo "[ci] job: tests/release/dvui_mutants/run.sh $d/dist" >> "$OUT/release-dvui.log"
-		env ROC="$ROC" BOINK="$ROOT/zig-out/bin/boink" OUT="$d/mutants" tests/release/dvui_mutants/run.sh "$d/dist" >> "$OUT/release-dvui.log" 2>&1 || code=$?
+		env ROC="$ROC" BOINK="$ROOT/zig-out/bin/boink" OUT="$d/mutants" DVUI_NO_MAC=1 tests/release/dvui_mutants/run.sh "$d/dist" >> "$OUT/release-dvui.log" 2>&1 || code=$?
 		# Each mutant but none must be killed, none must pass.
 		grep -q '^MUTANT none: pass' "$d/mutants/mutants.txt" && ! grep -q 'SURVIVED\|FAILED\|no result' "$d/mutants/mutants.txt" || code=1
 	fi

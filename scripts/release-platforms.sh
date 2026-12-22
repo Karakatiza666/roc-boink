@@ -31,7 +31,7 @@
 #   scripts/release-platforms.sh build [PLATFORM...]
 #       run each line of `steps` as its own job: scripts/job.sh heavy --peak (not inside a job
 #       of your own: each takes its own slot). Stops at the first failure.
-#   scripts/release-platforms.sh VERSION [RELEASE_DIR]
+#   DVUI_MAC_TARGETS=DIR scripts/release-platforms.sh VERSION [RELEASE_DIR]
 #       after scripts/release.sh VERSION (RELEASE_DIR, default dist/VERSION: its manifest.json
 #       gives the URL of roc-boink-core) and `build`: stage each platform, check the stage, bundle
 #       it with `roc bundle --compression 19` as roc-boink-PLATFORM-HASH.tar.zst in RELEASE_DIR,
@@ -401,6 +401,12 @@ release() { # VERSION [RELEASE_DIR]
 	local version=$1 rel=${2:-dist/$1} urls base core_url p st file
 	[ -d "$rel" ] || die "no release directory $rel (scripts/release.sh $version)"
 	rel=$(cd "$rel" && pwd)
+	# The DVUI bundle has arm64mac from the Mac job (release-dvui.sh): check now, before the long steps.
+	if [ "${DVUI_NO_MAC:-}" != 1 ]; then
+		[ -n "${DVUI_MAC_TARGETS:-}" ] && DVUI_MAC_TARGETS=$(cd "$DVUI_MAC_TARGETS" 2> /dev/null && pwd) || die "set DVUI_MAC_TARGETS to the dvui-arm64mac/ of the Mac job (docs/RELEASING.md section 3), or DVUI_NO_MAC=1 for a test run"
+		export DVUI_MAC_TARGETS
+		dvui_mac_given "$rel/manifest.json"
+	fi
 	urls=$(manifest_urls "$rel" "$version") || exit 1
 	base=$(sed -n 1p <<< "$urls")
 	core_url=$(sed -n 2p <<< "$urls")
@@ -443,7 +449,7 @@ release() { # VERSION [RELEASE_DIR]
 	release_vscode "$version" "$rel" "$base"
 	# The boink tool platform and the app that Talon builds (release-boink-tool.sh).
 	release_boink_tool "$version" "$base" > /dev/null
-	# The DVUI platform (both hosts) and its package (release-dvui.sh).
+	# The DVUI platform (both hosts) and its package (release-dvui.sh; DVUI_MAC_TARGETS).
 	release_dvui "$version" "$rel"
 	# The Android platform and its package (release-android.sh, PLAN.md A8).
 	release_android "$version" "$rel"
@@ -673,6 +679,8 @@ dvui_dev() {
 	serve_pid=
 	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true' EXIT
 	serve_dir "$rel" "$stage"
+	# A test of boink dev on Linux: arm64mac only when the Mac job's directory is given.
+	[ -n "${DVUI_MAC_TARGETS:-}" ] || export DVUI_NO_MAC=1
 	release_dvui "$version" "$rel"
 	kill "$serve_pid" 2> /dev/null || true
 	wait "$serve_pid" 2> /dev/null || true
