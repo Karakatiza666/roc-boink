@@ -65,6 +65,7 @@ const usage =
     \\       boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]
     \\       (the site of a wasm that was built already, as `boink build` writes it after roc: shell, boot, hashed files, www/)
     \\       boink lsp
+    \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
@@ -242,6 +243,8 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     if (std.mem.eql(u8, cmd, "new")) return @import("new.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
+    // `<script module>` to the new form, in place (docs/SCRIPT_MODULE_DESIGN.md 6.1).
+    if (std.mem.eql(u8, cmd, "migrate")) return @import("migrate.zig").main(ctx.a, ctx.io, args[2..]);
     // The Mach-O objects of an app archive marked for iOS (docs/MOBILE_DEV_DESIGN.md 3.1).
     if (std.mem.eql(u8, cmd, "ios-retag")) return @import("retag.zig").main(ctx.a, ctx.io, &ctx.err, args[2..]);
     try ctx.err.appendSlice(ctx.a, usage);
@@ -3092,6 +3095,7 @@ test {
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("known.zig");
+    _ = @import("migrate.zig");
     _ = @import("retag.zig");
     _ = keepm;
     _ = @import("typewalk.zig");
