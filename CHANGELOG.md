@@ -2,11 +2,13 @@
 
 ### Breaking
 
+- The error of `Remote.ready` is the state, `[Idle, Loading, Failed(e)]`, in place of `NotReady`. `?? default` works as before. Code that names `NotReady` does not compile.
 - `<boink:effect>` has a new form: `at={places}` names what the task writes and `run={task}` is the task, as in `<boink:effect at={hits} run={|io, w| search!(query, io, w)} />`. `on={|_, ctx| ...}` is an error, and the message gives the new form of your own text when the handler is one `ctx.at(...).run!(...)`. With no `at`, the task gets an `Io({})` and writes nothing. A task that took an `Io(Model)` takes `at={model}` and the writer of the model.
 
 ### New
 
 - An optional package `wgsl` (by path from a checkout) translates a pure Roc compute kernel, `f : Wgsl.Id, Inputs -> Out`, to WGSL text and the layout of its buffers when the app builds, and `Interp` runs the same kernel on the CPU for tests. It covers `F32`, `I32` and `U32` math, records, loops with `var` and `break`, `if` and `match` on numbers, and helper functions; it refuses recursion, lists, tags and 64-bit numbers, each with a message. Integer `+`, `-` and `*` wrap in the WGSL kernel, where Roc on the CPU crashes on an overflow, so `floatexp` works in a kernel. It needs the reify Roc compiler (`nightly-reify-2026-12-17-5d267c7`). It is not part of Boink: Boink takes WGSL text and a layout, and hand-written WGSL needs no translator. With the pinned compiler, keep the generated WGSL in a file and import it as text (`import "step.wgsl" as step_source : Str`).
+- `core.Remote` has `map`, `map_err`, `and_then`, `both`, `map2` and `all`, to combine states that load. `map2` gives the record form `{ user, projects }.Remote`.
 - Two pure Roc numeric packages that an app can import (by path from a checkout; no release bundle yet), with no dependency, not even on core: `floatexp` (`FloatExp` and `Complex`, an `F32` mantissa with an `I32` exponent, for magnitudes beyond `F64`) and `bigfloat` (`BigFloat`, a binary floating point of any set precision, read from and printed as decimal text).
 - One DVUI release bundle for four targets: `roc-boink-dvui-platform` has x86_64 Linux, Linux arm64, Windows x64 and Apple silicon, window and headless, so one app header builds on every one (`roc build --target=x64mingw`, `--target=arm64mac`). Its license files cover the parts of each target.
 - `boink dev` on a DVUI app: a failed build shows its report in a "Build failed" window over the app until the source is good again, "Model not kept" shows there for 5 seconds, and the main window keeps its size and place over a rebuild (on Wayland its size only).
