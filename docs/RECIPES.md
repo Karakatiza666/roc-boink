@@ -788,7 +788,7 @@ init! = |_flags, _ctx| { show: Timeline.new({ duration: 3000 }).play() }
 |---|---|
 | Reduced motion | The app decides: read it with `<boink:media feature="prefers-reduced-motion" on={\|v\| calm = v == "reduce"} />`, then use `finish()` in place of `play()` |
 | A `Forever` time line | It costs one handler call for each frame while it is mounted. Use CSS for a loop that nothing reads |
-| Targets | `<boink:frame>` steps it on the web and on Blitz |
+| Targets | `<boink:frame>` steps it on the web, on Blitz and on DVUI |
 | Tests | A spec moves the time with `advance`: the first frame after `play`, `reverse` or `seek` gives the head it had |
 
 ## A sorted view of a Dict

@@ -1157,7 +1157,7 @@ shake = |{}| Anim.keyframes({ duration: 300, frames: [(0.2, "transform: translat
 
 ### A time line in the model
 
-`core.Timeline` is a play head in the model, for motion that the view reads: a number that counts up, a chart that draws itself, a slider that scrubs. It plays, reverses, seeks and repeats. `import core.Timeline` in the `<script>`, and step it with `<boink:frame>` while it moves (the web and Blitz).
+`core.Timeline` is a play head in the model, for motion that the view reads: a number that counts up, a chart that draws itself, a slider that scrubs. It plays, reverses, seeks and repeats. `import core.Timeline` in the `<script>`, and step it with `<boink:frame>` while it moves (the web, Blitz and DVUI; on DVUI the elements are those of DVUI, such as `label`). Mount it only while something moves: with none mounted, a DVUI window draws nothing until an event comes.
 
 ```html
 <script lang="roc">

@@ -1521,6 +1521,19 @@ fn mediaSubs(w: *Walker) void {
     }
 }
 
+/// The `frame` subscriptions (`<boink:frame>`): a record for each one, with the frame's time
+/// `ms`. Called once a frame, after the walk.
+pub fn frameSubs(w: *Walker, ms: f64) void {
+    var due: std.ArrayList(tree_mod.FrameDue) = .empty;
+    defer due.deinit(w.gpa);
+    w.tree.frameDue(w.gpa, &due);
+    if (due.items.len == 0) return;
+    const a = w.arena.allocator();
+    const data = std.fmt.allocPrint(a, "{d}", .{ms}) catch oom();
+    const line = std.fmt.allocPrint(a, "frame {s}", .{data}) catch oom();
+    for (due.items) |d| w.queue.append(w.gpa, .{ .node = d.node, .block = d.key.block, .handler = d.key.index, .event = "frame", .data = data, .line = line, .sub = true }) catch oom();
+}
+
 /// Files dropped at `p` (physical, in the main window or a child window's own
 /// coordinates: `win` its window node, NONE for the main one): the innermost walked
 /// node with `on_files` or `on_picked` under the point gets a `files` record (paths joined

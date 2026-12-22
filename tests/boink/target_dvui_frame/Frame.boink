@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Ctx
+import core.Timeline
+
+# `<boink:frame>` on the DVUI target drives `core.Timeline` (docs/KEYFRAMES_DESIGN.md 1.3):
+# the values of tests/parity/specs/timeline.scm. `both` has two passes of 200 ms that
+# alternate, `once` one pass of 200 ms.
+Model : { both : Timeline, once : Timeline }
+
+whole : F64 -> Str
+whole = |v| (F64.round_to_i64_try(v) ?? 0).to_str()
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	both: Timeline.new({ duration: 200, repeat: Times(2), alternate: Bool.True }),
+	once: Timeline.new({ duration: 200 }),
+}
+</script>
+
+<window title="Timeline">
+	<column gap="4">
+		<row gap="4">
+			<button id="play" onclick={|_| both = both.play()}>play</button>
+			<button id="reverse" onclick={|_| both = both.reverse()}>reverse</button>
+			<button id="stop" onclick={|_| both = both.stop()}>stop</button>
+			<button id="seek" onclick={|_| both = both.seek(150.0)}>seek</button>
+			<button id="finish" onclick={|_| both = both.finish()}>finish</button>
+			<button id="once" onclick={|_| once = once.play()}>once</button>
+		</row>
+		{#if both.moving()}<boink:frame on={|t| both = both.step(t)} />{/if}
+		<label id="head">{whole(both.head())}</label>
+		<label id="value">{whole(both.value() * 1000.0)}</label>
+		<label id="keys">{whole(both.keys([(0, 0.0), (0.5, 100.0), (1, 40.0)]))}</label>
+		<label id="eased">{whole(both.eased(CubicOut, [(0, 0.0), (1, 1000.0)]))}</label>
+		{#if once.moving()}<boink:frame on={|t| once = once.step(t)} />{/if}
+		<label id="last">{whole(once.value() * 1000.0)}</label>
+	</column>
+</window>

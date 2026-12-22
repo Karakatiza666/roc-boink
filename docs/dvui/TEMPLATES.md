@@ -103,6 +103,7 @@ The DVUI platform lowers the template's `view` (`Template.lower_checked`, decisi
 | `{#if}`, `{#if} ... {:else}`, `{#key}` | a scope around the `Show` or `Switch` | the read set of its hole; a branch starts at the root again |
 | `{#each}` | a scope around the `Each`, then the stored mark `=` | the keys set; with `select=`, a pair `/keys\|/hole` |
 | `<boink:media feature="prefers-color-scheme">` or `"prefers-reduced-motion"` | a `media` subscription, as `Dvui.on_scheme` and `Dvui.on_reduced_motion`; `on={\|v\| ...}` gets `"dark"` or `"light"`, `"reduce"` or `"no-preference"`, at the mount and on each change | its write set |
+| `<boink:frame>` | a `frame` subscription, as `Dvui.on_frame`; `on={\|t\| ...}` gets the frame time in ms (an `F64`) on each frame while mounted. Put it in `{#if v.moving()}` | its write set |
 | `<boink:every>` and the other subscriptions | a scope around the `Sub` | its write set |
 | a handler | the labels after its event: `boink_on("change /todos[].done", 0, 3)` | its write set; `/` (all) inside a scope |
 | a component | the scope of its place, in the module that uses it, and its write base | the read sets of its props and the lists around it; the base is its state's path |

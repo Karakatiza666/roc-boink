@@ -2307,7 +2307,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// `roc build`), linked with the headless host and run on its script with `--boink-test`
 /// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
 /// form, target_dvui_typed typed, target_dvui_labels labels; AW6.1b: target_dvui_await
-/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match; JF7: target_dvui_slots slots; T2: target_dvui_value value; SR6: target_dvui_rec rec; DV6: target_dvui_media media): their app.roc imports the generated module that the test dir keeps (its run.sh
+/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match; JF7: target_dvui_slots slots; T2: target_dvui_value value; SR6: target_dvui_rec rec; DV6: target_dvui_media media; DV7: target_dvui_frame frame): their app.roc imports the generated module that the test dir keeps (its run.sh
 /// checks it equals `boink emit --out`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
@@ -2402,6 +2402,8 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "rec", .dir = "tests/boink/target_dvui_rec", .module = "RecTree" },
         // DV6: `<boink:media>`: a turn at the mount and on each change (scheme, motion).
         .{ .name = "media", .dir = "tests/boink/target_dvui_media", .module = "Media" },
+        // DV7: `<boink:frame>`: a time line stepped by the frame subscription.
+        .{ .name = "frame", .dir = "tests/boink/target_dvui_frame", .module = "Frame" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });

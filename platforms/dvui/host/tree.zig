@@ -285,7 +285,9 @@ pub const TaskEvent = struct {
     arg: []const u8,
 };
 
-const SubRec = struct { node: u32, task: bool, arg: []const u8, media: ?MediaRec = null };
+const SubRec = struct { node: u32, task: bool, arg: []const u8, media: ?MediaRec = null, frame: ?u32 = null };
+/// A `frame` subscription to fire in this frame, `seq` its place in mount order (`frameDue`).
+pub const FrameDue = struct { node: u32, key: SubKey, seq: u32 };
 /// A `media` subscription: its place in mount order and the keyword index it last got.
 const MediaRec = struct { seq: u32, sent: usize = std.math.maxInt(usize) };
 /// A `media` handler that has a value to get (`mediaDue`).
@@ -309,6 +311,9 @@ pub const Tree = struct {
     /// The `media` records among `subs`, and the mount order of the next one.
     media_subs: u32 = 0,
     media_seq: u32 = 0,
+    /// The `frame` records among `subs`, and the mount order of the next one.
+    frame_subs: u32 = 0,
+    frame_seq: u32 = 0,
     /// WN6: the record of each lazy each, by the handle of its anchor node, and the anchor of
     /// the lazy each in each parent (`lazyOf`).
     lazies: std.AutoHashMapUnmanaged(u32, LazyRec) = .empty,
@@ -640,6 +645,11 @@ pub const Tree = struct {
             t.media_seq +%= 1;
             t.media_subs += 1;
         }
+        if (std.mem.eql(u8, kind, "frame")) {
+            srec.frame = t.frame_seq;
+            t.frame_seq +%= 1;
+            t.frame_subs += 1;
+        }
         t.subs.put(t.gpa, subKey(block, index), srec) catch oom();
         if (task) t.task_events.append(t.gpa, .{ .what = .mount, .block = block, .index = index, .node = h, .arg = arg }) catch oom();
         if (std.mem.eql(u8, kind, "title")) {
@@ -737,11 +747,40 @@ pub const Tree = struct {
         return best;
     }
 
+    /// A frame subscription is mounted: the window draws the next frame (else it waits for an event).
+    pub fn frameWanted(t: *const Tree) bool {
+        return t.frame_subs > 0;
+    }
+
+    /// The `frame` subscriptions of this frame, appended to `out` in mount order. One that a
+    /// fire mounts is not in the list, so it waits for the next frame.
+    pub fn frameDue(t: *const Tree, gpa: Allocator, out: *std.ArrayList(FrameDue)) void {
+        if (t.frame_subs == 0) return;
+        const from = out.items.len;
+        var it = t.subs.iterator();
+        while (it.next()) |e| {
+            const seq = e.value_ptr.frame orelse continue;
+            out.append(gpa, .{ .node = e.value_ptr.node, .key = e.key_ptr.*, .seq = seq }) catch oom();
+        }
+        std.mem.sort(FrameDue, out.items[from..], {}, struct {
+            fn less(_: void, a: FrameDue, b: FrameDue) bool {
+                return a.seq < b.seq;
+            }
+        }.less);
+    }
+
+    /// The subscription of `d` is still mounted (an unsubscribe stops it at once).
+    pub fn frameLive(t: *const Tree, d: FrameDue) bool {
+        const rec = t.subs.get(d.key) orelse return false;
+        return rec.frame == d.seq;
+    }
+
     /// Subscription `index` of block `block` stopped (its block is freed).
     pub fn unsub(t: *Tree, block: u64, index: u32) void {
         t.ops += 1;
         const rec = (t.subs.fetchRemove(subKey(block, index)) orelse @panic("tree: unsub of an unknown subscription")).value;
         if (rec.media != null) t.media_subs -= 1;
+        if (rec.frame != null) t.frame_subs -= 1;
         for (t.titles.items, 0..) |*x, i| if (x.alive and std.meta.eql(x.key, subKey(block, index))) {
             x.alive = false;
             t.title_gone = i;
@@ -1484,4 +1523,28 @@ test "K6: play: from the clone to the free; its offset is not a FLIP place; a ch
     try tt.expectApproxEqAbs(@as(f32, -12), t.tweenAt(3).?.dy, 1e-4);
     t.remove(3, 3);
     try tt.expect(t.tween.idle());
+}
+
+test "DV7: frame subscriptions: mount order; the window wakes only while one is mounted" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    tmpl(&t, 0, &.{ desc(.element, NONE, "column", &.{}), desc(.sub, 0, "frame", &.{}), desc(.sub, 0, "frame", &.{}) });
+    t.clone(0, 1, NONE); // column = 1, subs = 2, 3
+    var due: std.ArrayList(FrameDue) = .empty;
+    defer due.deinit(tt.allocator);
+    try tt.expect(!t.frameWanted());
+    t.sub(2, 100, 0, "frame", "");
+    t.sub(3, 7, 0, "frame", "");
+    try tt.expect(t.frameWanted());
+    t.frameDue(tt.allocator, &due);
+    try tt.expectEqual(@as(usize, 2), due.items.len);
+    try tt.expectEqual(@as(u64, 100), due.items[0].key.block);
+    // An unsubscribe stops it at once; a new one is not in the list already taken.
+    t.unsub(7, 0);
+    try tt.expect(t.frameLive(due.items[0]) and !t.frameLive(due.items[1]));
+    t.unsub(100, 0);
+    try tt.expect(!t.frameWanted());
+    due.clearRetainingCapacity();
+    t.frameDue(tt.allocator, &due);
+    try tt.expectEqual(@as(usize, 0), due.items.len);
 }

@@ -1,0 +1,104 @@
+test "DVUI scripts/timeline"
+ok 1 expect-subs 0
+ok 2 expect-text css "#head" "0"
+ok 3 expect-text css "#value" "0"
+ok 4 expect-text css "#keys" "0"
+ok 5 expect-text css "#eased" "0"
+ok 6 click css "#play"
+ok 7 expect-subs 1
+ok 8 advance 0
+ok 9 expect-text css "#head" "0"
+ok 10 expect-text css "#value" "0"
+ok 11 expect-text css "#keys" "0"
+ok 12 expect-text css "#eased" "0"
+ok 13 advance 50
+ok 14 expect-text css "#head" "50"
+ok 15 expect-text css "#value" "250"
+ok 16 expect-text css "#keys" "50"
+ok 17 expect-text css "#eased" "578"
+ok 18 advance 100
+ok 19 expect-text css "#head" "150"
+ok 20 expect-text css "#value" "750"
+ok 21 expect-text css "#keys" "70"
+ok 22 expect-text css "#eased" "984"
+ok 23 advance 100
+ok 24 expect-text css "#head" "250"
+ok 25 expect-text css "#value" "750"
+ok 26 expect-text css "#keys" "70"
+ok 27 expect-text css "#eased" "984"
+ok 28 click css "#reverse"
+ok 29 advance 0
+ok 30 expect-text css "#head" "250"
+ok 31 expect-text css "#value" "750"
+ok 32 expect-text css "#keys" "70"
+ok 33 expect-text css "#eased" "984"
+ok 34 advance 50
+ok 35 expect-text css "#head" "200"
+ok 36 expect-text css "#value" "1000"
+ok 37 expect-text css "#keys" "40"
+ok 38 expect-text css "#eased" "1000"
+ok 39 advance 100
+ok 40 expect-text css "#head" "100"
+ok 41 expect-text css "#value" "500"
+ok 42 expect-text css "#keys" "100"
+ok 43 expect-text css "#eased" "875"
+ok 44 click css "#stop"
+ok 45 expect-subs 0
+ok 46 advance 100
+ok 47 expect-calls 0
+ok 48 expect-text css "#head" "100"
+ok 49 expect-text css "#value" "500"
+ok 50 expect-text css "#keys" "100"
+ok 51 expect-text css "#eased" "875"
+ok 52 click css "#seek"
+ok 53 expect-subs 0
+ok 54 expect-text css "#head" "150"
+ok 55 expect-text css "#value" "750"
+ok 56 expect-text css "#keys" "70"
+ok 57 expect-text css "#eased" "984"
+ok 58 click css "#play"
+ok 59 advance 0
+ok 60 advance 100
+ok 61 expect-text css "#head" "250"
+ok 62 expect-text css "#value" "750"
+ok 63 expect-text css "#keys" "70"
+ok 64 expect-text css "#eased" "984"
+ok 65 click css "#seek"
+ok 66 expect-subs 1
+ok 67 advance 0
+ok 68 expect-text css "#head" "150"
+ok 69 expect-text css "#value" "750"
+ok 70 expect-text css "#keys" "70"
+ok 71 expect-text css "#eased" "984"
+ok 72 advance 1000
+ok 73 expect-text css "#head" "400"
+ok 74 expect-text css "#value" "0"
+ok 75 expect-text css "#keys" "0"
+ok 76 expect-text css "#eased" "0"
+ok 77 expect-subs 0
+ok 78 advance 100
+ok 79 expect-calls 0
+ok 80 click css "#play"
+ok 81 expect-text css "#head" "0"
+ok 82 expect-text css "#value" "0"
+ok 83 expect-text css "#keys" "0"
+ok 84 expect-text css "#eased" "0"
+ok 85 click css "#finish"
+ok 86 expect-subs 0
+ok 87 expect-text css "#head" "400"
+ok 88 expect-text css "#value" "0"
+ok 89 expect-text css "#keys" "0"
+ok 90 expect-text css "#eased" "0"
+ok 91 expect-text css "#last" "0"
+ok 92 click css "#once"
+ok 93 advance 0
+ok 94 advance 100
+ok 95 expect-text css "#last" "500"
+ok 96 advance 200
+ok 97 expect-text css "#last" "1000"
+ok 98 expect-subs 0
+ok 99 advance 500
+ok 100 expect-calls 0
+ok 101 expect-text css "#last" "1000"
+ok 102 expect-law
+passed 102 of 102

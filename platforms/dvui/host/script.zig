@@ -462,6 +462,25 @@ pub const Run = struct {
         if (n > 0) tasks.afterEvent();
     }
 
+    /// The `frame` subscriptions, headless: one frame at the end of each `advance`, at the
+    /// simulation clock's time (as the web's test clock). The walk has `widgets.frameSubs`.
+    fn frameFires(r: *Run) void {
+        var due: std.ArrayList(tree_mod.FrameDue) = .empty;
+        defer due.deinit(gpa);
+        r.tree.frameDue(gpa, &due);
+        if (due.items.len == 0) return;
+        var buf: [32]u8 = undefined;
+        const data = std.fmt.bufPrint(&buf, "{d}", .{@as(f64, @floatFromInt(tasks.clockNs())) / 1e6}) catch unreachable;
+        var calls: u32 = E.Core.STAT_CALLS;
+        for (due.items) |d| {
+            if (!r.tree.frameLive(d)) continue;
+            if (E.fire(d.key.block, d.key.index, data)) calls += E.Core.STAT_CALLS;
+        }
+        // `expect-calls` counts the frame's handlers, as the walk does.
+        E.Core.STAT_CALLS = calls;
+        tasks.afterEvent();
+    }
+
     pub fn afterStep(r: *Run) void {
         // Phase 10: run the tasks the step started (no-op without `sim`).
         tasks.afterEvent();
@@ -632,7 +651,12 @@ pub const Run = struct {
         if (eq(u8, cmd, "until")) return r.until(w, t.nth);
         if (eq(u8, cmd, "dev")) return r.devLoop(w);
         if (eq(u8, cmd, "monkey")) return r.monkey(w);
-        if (tasks.command(r.tree, w)) return r.afterStep();
+        // `expect-calls` after an `advance` counts that advance's handlers only (as the walk).
+        if (!use_dvui and eq(u8, cmd, "advance")) E.Core.STAT_CALLS = 0;
+        if (tasks.command(r.tree, w)) {
+            if (!use_dvui and eq(u8, cmd, "advance")) r.frameFires();
+            return r.afterStep();
+        }
         if (eq(u8, cmd, "expect")) return r.expect(w[1..], t.nth);
         r.fail("unknown command {s}", .{cmd});
     }
@@ -1528,6 +1552,18 @@ pub const Dv = if (!use_dvui) struct {
         clean(r);
     }
 
+    /// The one frame of an `advance` for the `frame` subscriptions, at the simulation clock's
+    /// time (as the headless host and the web's test clock; the window loop fires them each frame).
+    fn frameStep(r: *Run) void {
+        if (r.failed or !r.tree.frameWanted()) return;
+        holdBegin();
+        defer holdEnd();
+        @import("widgets.zig").frameSubs(&walker, @as(f64, @floatFromInt(tasks.clockNs())) / 1e6);
+        _ = walker.dispatchQueued(E);
+        dvui.refresh(null, @src(), null);
+        settle(r);
+    }
+
     /// The end of `advance`: `finish` with the plays' clock held, as the rounds' frames take
     /// no time of their own (the step's time went in its frames, WK1b).
     fn finishTimed(r: *Run) void {
@@ -1877,6 +1913,7 @@ pub const Dv = if (!use_dvui) struct {
                 _ = tasks.command(r.tree, &.{ "advance", std.fmt.bufPrint(&buf, "{d}", .{ms}) catch unreachable });
             }
             for (0..@min(ms / 100, 1000)) |_| _ = dvui.testing.step(frame) catch |err| return r.fail("DVUI frame failed: {s}", .{@errorName(err)});
+            frameStep(r);
             if (ms % 100 != 0) {
                 holdBegin();
                 settle(r);
@@ -2219,6 +2256,7 @@ pub const Dv = if (!use_dvui) struct {
                     r.fail("DVUI frame failed: {s}", .{@errorName(err)});
                     return true;
                 };
+                frameStep(r);
                 finishTimed(r);
                 return true;
             }

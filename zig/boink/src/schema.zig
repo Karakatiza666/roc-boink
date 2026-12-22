@@ -1723,7 +1723,7 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     // The window subscription: its events; port, every and task from core; no HTML kinds.
     const w = s.sub("window").?;
     try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));
-    try std.testing.expect(s.sub("every") != null and s.sub("effect").?.task and s.sub("frame") == null);
+    try std.testing.expect(s.sub("every") != null and s.sub("effect").?.task and eql(s.sub("frame").?.value_type, "F64"));
     try std.testing.expect(s.sub("media").?.check == .words and eql(s.sub("media").?.words[1].name, "prefers-reduced-motion"));
     try std.testing.expect(s.isPass("hover") and !s.isPass("xlink"));
 }

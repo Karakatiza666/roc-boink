@@ -1,0 +1,17 @@
+# DV7 scripted run (zig build dvui-tpl): a frame subscription drives a time line on the
+# headless host, one frame at the end of each `advance`.
+sim
+expect text #head "0"
+click #play
+advance 0
+expect text #head "0"
+advance 50
+expect text #head "50"
+expect text #eased "578"
+advance 100
+expect text #head "150"
+advance 1000
+expect text #head "400"
+advance 100
+expect text #head "400"
+expect law

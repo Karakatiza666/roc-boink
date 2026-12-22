@@ -1332,6 +1332,14 @@ Dvui :: [].{
 	on_reduced_motion : (Bool, s -> s) -> View(s)
 	on_reduced_motion = |k| media("prefers-reduced-motion\nreduce\nno-preference", |v, s| k(v == "reduce", s))
 
+	## Run `k` once on each frame of the window while this node is mounted. `k` gets the frame
+	## time in ms of the host clock (the virtual clock in a test). Mount it only while something
+	## moves, so the window sleeps when it settled:
+	## `Dvui.show(|m| m.bar.moving(), Dvui.on_frame(|t, m| { ..m, bar: m.bar.step(t) }))`
+	## (`core.Motion`, `core.Timeline`).
+	on_frame : (F64, s -> s) -> View(s)
+	on_frame = |k| Sub("frame", "", On("frame", 0, Pure(|s, _, _, ev| k(F64.from_str(ev) ?? 0.0, s))))
+
 	## The accessible name of the node (screen readers through DVUI's AccessKit) and a
 	## test locator (`click name "Save"` in scripts).
 	a11y : Str -> Prop(s, w)

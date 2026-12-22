@@ -447,6 +447,7 @@ fn frame() u32 {
     // `surface` token, or DVUI's base theme).
     dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = dvui.themeGet().color(.window, .fill) }, .fade = 0 });
     st.walker.walk();
+    widgets.frameSubs(&st.walker, @as(f64, @floatFromInt(tasks.clockNs())) / 1e6);
     const ran = st.walker.dispatchQueued(E);
     if (ran > 0) {
         tasks.afterHandlers();
@@ -456,7 +457,8 @@ fn frame() u32 {
     if (st.input) |in| in.collect();
     if (st.log_dispatch and st.walker.log.items.len > 0) std.debug.print("{s}", .{st.walker.log.items});
     st.walker.clearLog();
-    if (ran > 0 or st.tree.dirty) dvui.refresh(null, @src(), null);
+    // A mounted frame subscription asks for the next frame; with none the window waits.
+    if (ran > 0 or st.tree.dirty or st.tree.frameWanted()) dvui.refresh(null, @src(), null);
     for (dvui.events()) |*e| if (e.evt == .app and e.evt.app.action == .quit) {
         st.quit = true;
     };
