@@ -306,13 +306,13 @@ Each rule has the smallest test that fails when the rule breaks. Goldens run in 
 | G5 `rec_ctx` | a node with a `Ctx` handler and an `{#await}` keyed on the node | `boink-test` | REC5 | the zoom of the `Ctx` handler not walked (the reply writes the root node) |
 | E2 to E6 | `err_rec_edge`, `err_rec_arg`, `err_rec_place`, `err_component_cycle`, the new REC2 golden in place of `err_snippet_rec_write` | `boink-test` | section 9 | each check removed in turn |
 | G0 unchanged | every golden of today byte for byte, the P3b goldens too | `boink-test` | D10, D11 | a recursive table written for a module with no recursive part |
-| H1 web tree | `tests/spec/rec_tree_tpl` (the component tree, depth 32, and a wide tree of 5,000 nodes): server render, hydration (`expect-hydrated`, `expect-adopted`, no repair line), `expect-law`; a toggle at depth 30 with `(expect-react ...)` of 1 hole; an add and a drop at depth 12 | `spec-web`, `e2e-deploy` | S3, S8 | the site key reads all (react count > 1); a region marker missing around a level (repair line) |
+| H1 web tree | `tests/spec/rec_tree` (the component tree, depth 32, and a wide tree of 5,000 nodes): server render, hydration (`expect-hydrated`, `expect-adopted`, no repair line), `expect-law`; a toggle at depth 30 with `(expect-react ...)` of 1 hole; an add and a drop at depth 12 | `spec-web`, `e2e-deploy` | S3, S8 | the site key reads all (react count > 1); a region marker missing around a level (repair line) |
 | H2 depth cap | the same app with a chain of 80: 64 levels shown, the cap element, `expect-log` of the refused line with the place, no repair line | `spec-web` | D8 | the cap off (80 levels; with a deep enough chain, a repair line from the parser cap) |
 | H3 Blitz | H1 without server render on the Blitz driver | `spec-blitz` | targets | none new |
 | T1 DVUI | `tests/boink/target_dvui_rec` and its `dvui-tpl` script: toggle, add, cap | `boink-test`, `dvui-tpl` | targets | the view's site not lazy (the lowering does not end: the step's time limit) |
-| T2 macOS, Android, iOS | `examples/macos/rec_tpl` on the Linux test host; the Android twin and the parity corpus (lock refreshed in place, no wire version bump) | `macos-linux-test`, `android-linux-test`, `mobile-parity`, `ios-core-test` | targets | none new (transcripts) |
+| T2 macOS, Android, iOS | `examples/macos/rec` on the Linux test host; the Android twin and the parity corpus (lock refreshed in place, no wire version bump) | `macos-linux-test`, `android-linux-test`, `mobile-parity`, `ios-core-test` | targets | none new (transcripts) |
 | L1 tools | `tests/lsp` hover on a site; the explain line in G1 | `boink-lsp-test-1..3` | section 10 | the explain entry left out |
-| S1 size | `sizes`: every app of today byte for byte; `examples/tree_tpl` recorded | `sizes` | section 12 | a recursive table written for an app with none |
+| S1 size | `sizes`: every app of today byte for byte; `examples/tree` recorded | `sizes` | section 12 | a recursive table written for an app with none |
 
 ## 12. Size budget
 
@@ -321,7 +321,7 @@ Each rule has the smallest test that fails when the rule breaks. Goldens run in 
 | An app with no recursive part | 0 B: generated code byte for byte; no change in engine, runtime.js, core, hosts | G0, S1 |
 | Engine (every host) | 0 B | D10 |
 | One recursive part | Not more than the same app with the part unrolled to 3 levels by hand (row SR8 builds the unrolled twin once, measures both, and keeps the twin out of the tree) | S7 |
-| `examples/tree_tpl` release wasm and `.br` | Measured in SR8, recorded in `perf/sizes.tsv`; budget = measured + 1 %, rounded up to 64 B | rules.md |
+| `examples/tree` release wasm and `.br` | Measured in SR8, recorded in `perf/sizes.tsv`; budget = measured + 1 %, rounded up to 64 B | rules.md |
 | Run time | A hole of a node: one walk of `level` list gets. A write: the holes on the origin path whose paths meet it. A new depth: one template compile | Section 7 |
 
 ## 13. Implementation rows
@@ -334,8 +334,8 @@ Order: SR1 first. SR2 and SR3 need SR1. SR4 can start at once (a test of the eng
 | SR2 | Emit: the path, node, over, args, key functions; the body op table with its label table; the bases; the site op; the recursive view; components (props passed down); explain line | `gen.zig`, goldens G1 to G5 | `boink-test`; G mutants | L | Opus |
 | SR3 | COMPONENT CYCLE: the use graph of the build (routes too), the message; self-use resolution to the site | `zig/boink/src/main.zig`, `gen.zig`, `routes.zig` (scan only), `err_component_cycle` | `boink-test` | M | Sonnet |
 | SR4 | Engine test E1 from the probe, with its mutants | `hostlib/engine/engine_recursion_test.zig`, `root.zig` (test import) | `test`; M1, M3, M4, M5 | S | Sonnet |
-| SR5 | Web specs H1, H2, H3 and the example app | `examples/tree_tpl/`, `tests/spec/rec_tree_tpl/`, `tests/spec/specs/rec_*.scm` | `spec-web`, `e2e-deploy`, `spec-blitz` | M | Sonnet |
-| SR6 | Targets T1, T2 | `tests/boink/target_dvui_rec/`, `examples/macos/rec_tpl/`, `examples/android/rec_tpl/`, `tests/mobile/parity/rec/`, `build.zig` lists | `dvui-tpl`, `macos-linux-test`, `android-linux-test`, `mobile-parity`, `android-batch-replay`, `ios-core-test` | M | Sonnet |
+| SR5 | Web specs H1, H2, H3 and the example app | `examples/tree/`, `tests/spec/rec_tree/`, `tests/spec/specs/rec_*.scm` | `spec-web`, `e2e-deploy`, `spec-blitz` | M | Sonnet |
+| SR6 | Targets T1, T2 | `tests/boink/target_dvui_rec/`, `examples/macos/rec/`, `examples/android/rec/`, `tests/mobile/parity/rec/`, `build.zig` lists | `dvui-tpl`, `macos-linux-test`, `android-linux-test`, `mobile-parity`, `android-batch-replay`, `ios-core-test` | M | Sonnet |
 | SR7 | Tools L1 | `lsp_analyze.zig`, `tests/lsp/` | `boink-lsp-test-1..3` | S | Sonnet |
 | SR8 | Sizes: the unrolled twin measure, `perf/sizes.tsv`, CHANGELOG numbers | `perf/sizes.tsv` | `sizes` | S | Sonnet |
 | SR9 | Docs: TEMPLATES_DESIGN (the component and snippet rows, REC rules, the errors), GUIDE section "A tree that changes" (the 5.1 examples, the cap, the cost), BOINK_WRITES 3.1 (the named base in a recursive part), CHANGELOG | `docs/`, `CHANGELOG.md` | checklist 14 | S | Haiku |
@@ -346,7 +346,7 @@ Order: SR1 first. SR2 and SR3 need SR1. SR4 can start at once (a test of the eng
 - [ ] The user approved this design (request 11.2).
 - [ ] E1, G0 to G5, E2 to E6, H1 to H3, T1, T2, L1 pass; each mutant of section 11 recorded as killed.
 - [ ] Every golden of today is byte for byte the same (G0); `perf/sizes.tsv` shows 0 B for every app of today.
-- [ ] `examples/tree_tpl` is not larger than its 3-level unrolled twin; its size is in CHANGELOG.
+- [ ] `examples/tree` is not larger than its 3-level unrolled twin; its size is in CHANGELOG.
 - [ ] A server-rendered tree 32 deep hydrates with no repair line; a toggle at depth 30 calls one hole (`expect-react`).
 - [ ] The depth cap line names the place; the cap is in GUIDE and in `boink explain`.
 - [ ] The mobile wire version is unchanged (`mobile-parity`, lock refreshed in place only).
