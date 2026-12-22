@@ -41,9 +41,8 @@ boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# ModClosedAnn.boink:18:8 text
 		0 => {
-			left = ModClosedAnn.left
 			model = boink_m
-			boink_str(left(model))
+			boink_str(ModClosedAnn.left(model))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in ModClosedAnn.boink"
 	}

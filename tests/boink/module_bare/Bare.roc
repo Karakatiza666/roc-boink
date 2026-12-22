@@ -66,31 +66,20 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 		}
 		# Bare.boink:33:12 title
 		1 => {
-			label = Bare.label
 			model = boink_m
-			boink_str(label(model))
+			boink_str(Bare.label(model))
 		}
 		# Bare.boink:33:27 text
 		2 => {
-			left = Bare.left
 			model = boink_m
-			boink_str(left(model))
+			boink_str(Bare.left(model))
 		}
 		# Bare.boink:33:41 text
-		3 => {
-			total = Bare.total
-			boink_str(total)
-		}
+		3 => boink_str(Bare.total)
 		# Bare.boink:34:19 data-total
-		4 => {
-			total = Bare.total
-			Str.join_with(["\$", boink_str(total.to_str())], "")
-		}
+		4 => Str.join_with(["\$", boink_str(Bare.total.to_str())], "")
 		# Bare.boink:34:37 text
-		5 => {
-			total = Bare.total
-			boink_str(show({ n: 1, total }))
-		}
+		5 => boink_str(show({ n: 1, total: Bare.total }))
 		# Bare.boink:35:6 text
 		6 => {
 			model = boink_m
@@ -99,8 +88,7 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 		# Bare.boink:36:6 text
 		7 => {
 			todos = boink_m.todos
-			total = Bare.total
-			boink_str(todos.map(|left| left.title).len() + total)
+			boink_str(todos.map(|left| left.title).len() + Bare.total)
 		}
 		# Bare.boink:38:7 text
 		8 => {
@@ -114,9 +102,8 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 		}
 		# Bare.boink:43:8 text
 		10 => {
-			left = Bare.left
 			model = boink_m
-			n = left(model)
+			n = Bare.left(model)
 			boink_str(n)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Bare.boink"
@@ -127,8 +114,7 @@ boink_keys = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Bare.boink:37:2 {#each todos.keep_if(|t| open(t)) as t (t.id)}
 		0 => {
-			open = Bare.open
-			boink_keep = |t| open(t)
+			boink_keep = |t| Bare.open(t)
 			boink_m.todos.fold_with_index([], |boink_acc, t, boink_at| if (boink_keep(t)) boink_acc.append(Str.concat("\u(01)${boink_at.to_str()} ", boink_str(t.id))) else boink_acc)
 		}
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Bare.boink"

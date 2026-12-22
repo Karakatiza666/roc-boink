@@ -47,9 +47,8 @@ boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 		}
 		# ModCol0Else.boink:19:31 text
 		1 => {
-			f = ModCol0Else.f
 			model = boink_m
-			boink_str(f(model))
+			boink_str(ModCol0Else.f(model))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in ModCol0Else.boink"
 	}

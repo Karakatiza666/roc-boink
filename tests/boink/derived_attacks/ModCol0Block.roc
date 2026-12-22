@@ -44,9 +44,8 @@ boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# ModCol0Block.boink:21:8 text
 		0 => {
-			g = ModCol0Block.g
 			model = boink_m
-			boink_str(g(model))
+			boink_str(ModCol0Block.g(model))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in ModCol0Block.boink"
 	}

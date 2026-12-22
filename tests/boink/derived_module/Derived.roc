@@ -77,9 +77,8 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 		}
 		# Derived.boink:43:6 text
 		2 => {
-			left = Derived.left
 			model = boink_m
-			boink_str(left(model))
+			boink_str(Derived.left(model))
 		}
 		# Derived.boink:44:6 text
 		3 => {
@@ -88,9 +87,8 @@ boink_texts = |boink_i, boink_m, boink_env, boink_d|
 		}
 		# Derived.boink:45:6 text
 		4 => {
-			label_q = Derived.label_q
 			model = boink_m
-			boink_str(label_q(model))
+			boink_str(Derived.label_q(model))
 		}
 		# Derived.boink:46:6 text
 		5 => {

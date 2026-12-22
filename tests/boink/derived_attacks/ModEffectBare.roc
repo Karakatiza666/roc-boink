@@ -37,10 +37,7 @@ boink_texts : U64, Model, List(U64), U64 -> Str
 boink_texts = |boink_i, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# ModEffectBare.boink:15:8 text
-		0 => {
-			init! = ModEffectBare.init!
-			boink_str(Str.inspect(init!))
-		}
+		0 => boink_str(Str.inspect(ModEffectBare.init!))
 		_ => crash "boink: no text hole ${boink_i.to_str()} in ModEffectBare.boink"
 	}
 

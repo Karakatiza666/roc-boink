@@ -61,10 +61,7 @@ boink_view =
 		"main",
 		[],
 		[
-			View.query(|boink_m| (boink_t(0))(boink_m, [], 0), Lens.new(|boink_m| boink_m.users, |boink_m, boink_g| { ..boink_m, users: boink_g(boink_m.users) }), 60_000, {
-				load_user! = Users.load_user!
-				load_user!
-			}),
+			View.query(|boink_m| (boink_t(0))(boink_m, [], 0), Lens.new(|boink_m| boink_m.users, |boink_m, boink_g| { ..boink_m, users: boink_g(boink_m.users) }), 60_000, Users.load_user!),
 			View.el("p", [], [TextOf(boink_t(1))]),
 		],
 	)
@@ -97,10 +94,7 @@ boink_raw = |boink_n, boink_cx, boink_settle!|
 	}
 
 boink_raw_0 : View(Model)
-boink_raw_0 = View.query(|boink_m| (boink_t(0))(boink_m, [], 0), Lens.new(|boink_m| boink_m.users, |boink_m, boink_g| { ..boink_m, users: boink_g(boink_m.users) }), 60_000, {
-	load_user! = Users.load_user!
-	load_user!
-})
+boink_raw_0 = View.query(|boink_m| (boink_t(0))(boink_m, [], 0), Lens.new(|boink_m| boink_m.users, |boink_m, boink_g| { ..boink_m, users: boink_g(boink_m.users) }), 60_000, Users.load_user!)
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
 

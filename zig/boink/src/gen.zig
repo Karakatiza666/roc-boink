@@ -5971,7 +5971,8 @@ pub const Gen = struct {
                     .index => |id| if (std.mem.indexOfScalar(u32, edge, id)) |j| try line.f(g.a, "{s} = boink_p.get({d}) ?? 0", .{ u.name, j }) else return g.srArgFail(u.start, u.name),
                     .field => |f| try line.f(g.a, "{s} = {s}", .{ u.name, try g.srFieldGet(f) }),
                     .model => try line.f(g.a, "{s} = boink_m", .{u.name}),
-                    .module_item => |mname| try line.f(g.a, "{s} = {s}{s}", .{ u.name, g.arg_names.module, mname }),
+                    // PU0: `T.name` at its use (`qualifyItems`).
+                    .module_item => continue,
                     else => return g.srArgFail(u.start, u.name),
                 }
                 try seen.append(g.a, u.name);
@@ -9182,7 +9183,6 @@ pub const Gen = struct {
     fn addBound(g: *Gen, out: *std.ArrayList(Bound), codes: *std.ArrayList(UsesOf), c: Code, scope_len: usize, at: usize, exclude: ?[]const u8) E!void {
         const us = try g.uses(c);
         try codes.append(g.a, .{ .c = c, .us = us });
-        try g.moduleShadow(c, us, scope_len);
         for (us) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             if (for (g.pat_skip) |pn| {
@@ -9210,25 +9210,124 @@ pub const Gen = struct {
         }
     }
 
-    /// DS4: code that uses a `<script module>` item `left` free gets the prelude line
-    /// `left = T.left`; a Roc binder `left` in the same code would redeclare it (Roc's
-    /// "duplicate definition"). A binder alone, with no free use, gets no line.
-    fn moduleShadow(g: *Gen, c: Code, us: []const lex.Use, scope_len: usize) E!void {
-        var any = false;
-        for (us) |u| if (g.resolveIn(u.name, scope_len)) |b| if (b == .module_item) {
-            any = true;
+    /// PU0 (docs/SCRIPT_MODULE_DESIGN.md 4.4): in the generated definitions from line `from`,
+    /// each free use of an item of `<script module>` becomes `T.name`, and a record pun
+    /// `{ a, n }` becomes `{ a, n: T.n }`. No prelude line binds an item. The runs of the map
+    /// after an insertion move right; `T.` has no run.
+    fn qualifyItems(g: *Gen, o: *Out, from: u32) E!void {
+        var items: std.ArrayList([]const u8) = .empty;
+        for (g.script_module_names) |n| {
+            if (inList(g.script_names, n) or g.isField(n) or g.isProp(n) or std.mem.eql(u8, n, "model")) continue;
+            try items.append(g.a, n);
+        }
+        if (items.items.len == 0) return;
+        const t = o.text.items;
+        // Line starts from line `from` (1-based).
+        var line: u32 = 1;
+        var p: usize = 0;
+        while (line < from and p < t.len) : (line += 1) p = (std.mem.indexOfScalarPos(u8, t, p, '\n') orelse t.len) + 1;
+        var ins: std.ArrayList(QIns) = .empty;
+        // A definition: a line at column 0 `name = ...`, to the next such line or annotation.
+        var def: ?u32 = null;
+        var def_line: u32 = 0;
+        while (true) {
+            const end = std.mem.indexOfScalarPos(u8, t, p, '\n') orelse t.len;
+            const head = topHead(t[p..end]);
+            if (head != .none or p >= t.len) {
+                if (def) |d| try g.qualifyDef(t, d, @intCast(p), def_line, items.items, &ins);
+                def = null;
+                if (head == .def) {
+                    def = @intCast(p + (std.mem.indexOf(u8, t[p..end], "=").? + 1));
+                    def_line = line;
+                }
+            }
+            if (end >= t.len) break;
+            p = end + 1;
+            line += 1;
+        }
+        if (ins.items.len == 0) return;
+        return g.applyIns(o, ins.items);
+    }
+
+    const TopHead = enum { none, def, ann };
+
+    /// A line at column 0 that starts a definition (`name = `) or an annotation (`name : `).
+    fn topHead(l: []const u8) TopHead {
+        var i: usize = 0;
+        if (l.len == 0 or !(std.ascii.isLower(l[0]) or l[0] == '_')) return .none;
+        while (i < l.len and (std.ascii.isAlphanumeric(l[i]) or l[i] == '_')) i += 1;
+        if (i < l.len and l[i] == '!') i += 1;
+        if (std.mem.startsWith(u8, l[i..], " =") and (i + 2 == l.len or l[i + 2] == ' ')) return .def;
+        if (std.mem.startsWith(u8, l[i..], " : ")) return .ann;
+        return .none;
+    }
+
+    const QIns = struct { at: u32, line: u32, col: u32, text: []const u8 };
+
+    /// The insertions of `qualifyItems` in the body `t[start..end]` of one definition.
+    fn qualifyDef(g: *Gen, t: []const u8, start: u32, end: u32, line0: u32, items: []const []const u8, ins: *std.ArrayList(QIns)) E!void {
+        var ep: u32 = 0;
+        const toks = lex.lexAll(g.a, t, start, end, &ep) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            // Text that does not lex: Roc reports it.
+            else => return,
         };
-        if (!any) return;
-        var binders: std.ArrayList(lex.Use) = .empty;
-        _ = lex.freeUsesBinders(g.a, c.buf, c.toks, &binders) catch return error.OutOfMemory;
-        for (binders.items) |b| {
-            const k = g.resolveIn(b.name, scope_len) orelse continue;
-            if (k != .module_item) continue;
-            for (us) |u| {
-                if (std.mem.eql(u8, u.name, b.name)) break;
-            } else continue;
-            const pos = if (c.mapped) b.start else c.srcAt(b.start) orelse c.start;
-            return g.fail(pos, "NAME CLASH", "`{s}` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is an item of `<script module>` that this code also uses: rename the binder, or write `{s}{s}`.", .{ b.name, g.arg_names.module, b.name });
+        const us = lex.freeUses(g.a, t, toks) catch return error.OutOfMemory;
+        const c: Code = .{ .buf = t, .start = start, .end = end, .toks = toks, .mapped = false };
+        var line = line0;
+        var ls: u32 = 0; // the start of `line`
+        var scan: u32 = 0;
+        {
+            // The start of the definition's first line.
+            var q = start;
+            while (q > 0 and t[q - 1] != '\n') q -= 1;
+            ls = q;
+            scan = q;
+        }
+        for (us) |u| {
+            if (!inList(items, u.name)) continue;
+            while (std.mem.indexOfScalarPos(u8, t[0..u.start], scan, '\n')) |nl| {
+                line += 1;
+                ls = @intCast(nl + 1);
+                scan = ls;
+            }
+            const pre = if (isPun(c, u.start)) try g.print("{s}: {s}", .{ u.name, g.arg_names.module }) else g.arg_names.module;
+            try ins.append(g.a, .{ .at = u.start, .line = line, .col = u.start - ls + 1, .text = pre });
+        }
+    }
+
+    /// The text of `o` with the insertions `ins` (in order), and its map moved: a run on the
+    /// line of an insertion moves right after it, and a run across it splits in two.
+    fn applyIns(g: *Gen, o: *Out, ins: []const QIns) E!void {
+        var text: std.ArrayList(u8) = .empty;
+        var last: usize = 0;
+        for (ins) |x| {
+            try text.appendSlice(g.a, o.text.items[last..x.at]);
+            try text.appendSlice(g.a, x.text);
+            last = x.at;
+        }
+        try text.appendSlice(g.a, o.text.items[last..]);
+        o.text = text;
+        // From the last insertion back: the columns of the ones before it do not move.
+        var k = ins.len;
+        while (k > 0) {
+            k -= 1;
+            const x = ins[k];
+            const n: u32 = @intCast(x.text.len);
+            var j: usize = 0;
+            while (j < o.map.items.len) : (j += 1) {
+                const e = &o.map.items[j];
+                if (e.gen_line != x.line or e.gen_col + e.len <= x.col) continue;
+                if (e.gen_col >= x.col) {
+                    e.gen_col += n;
+                    continue;
+                }
+                const head = x.col - e.gen_col;
+                const tail: MapEntry = .{ .gen_line = e.gen_line, .gen_col = x.col + n, .src = e.src + head, .len = e.len - head };
+                e.len = head;
+                j += 1;
+                try o.map.insert(g.a, j, tail);
+            }
         }
     }
 
@@ -10446,6 +10545,8 @@ pub const Gen = struct {
         for (bs) |b| {
             // P3b: a local of a recursive snippet's function is in scope by its name.
             if (b.kind == .local) continue;
+            // PU0: a `<script module>` item is written `T.name` at its use (`qualifyItems`).
+            if (b.kind == .module_item) continue;
             if (b.kind == .const_) if (b.kind.const_.pay) |p| {
                 g.pays.items[p].used = true;
             };
@@ -10491,10 +10592,9 @@ pub const Gen = struct {
                 },
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
                 .arg => |k| try line.s(g.a, try g.argRead(k, mv)),
-                .module_item => |name| try line.f(g.a, "{s}{s}", .{ g.arg_names.module, name }),
                 .rec => |k| try line.s(g.a, try g.srNodeCall(k, mv)),
                 .lvl => |k| try line.s(g.a, try g.srLvlRead(k, b.name, mv)),
-                .barrier, .local => unreachable,
+                .module_item, .barrier, .local => unreachable,
             }
             try out.append(g.a, line);
         }
@@ -15435,6 +15535,8 @@ pub const Gen = struct {
             try o.ln(a, 1, "ops = boink_template");
         }
         try o.ln(a, 0, "}");
+        // PU0: the generated code starts here (`qualifyItems`).
+        const gen_line = o.line;
 
         // Helpers.
         if (g.used_str or g.used_flag or g.used_join or g.used_range or g.used_list or g.used_static or g.used_orphans) {
@@ -15846,6 +15948,7 @@ pub const Gen = struct {
             try o.text.appendSlice(a, stripped.text);
             for (o.map.items) |*e| e.gen_col = stripped.shift(e.gen_line, e.gen_col);
         }
+        try g.qualifyItems(&o, gen_line);
 
         // Line map: generated line and column, source line and column, length.
         var m: std.ArrayList(u8) = .empty;
@@ -22025,4 +22128,47 @@ test "write inference (WI2): random known actions, run here: the branch that run
     }
     // The known action makes most sets smaller: the test is not empty.
     try std.testing.expect(narrow > runs / 3);
+}
+
+test "PU0: an item of `<script module>` is `M.name` at its use, with no line that binds it; a pun names its field; the map moves" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : I64, xs : List(I64) }\n\nshow : { k : I64, total : I64 } -> I64\nshow = |r| r.k + r.total\n</script>\n<script module lang=\"roc\">\ninit! = |_| { n: 0, xs: [] }\n\nleft : Model -> I64\nleft = |m| m.n\n\ntotal : I64\ntotal = 3\n\na : I64\na = 1\n</script>\n<main><p>{left(model) + xs.map(|left| left).len().to_i64()}</p><p>{show({ k: 1, total })}</p><p>{n + a}</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    // In place; the Roc binder `left` is not the item.
+    const use = "M.left(model) + xs.map(|left| left).len().to_i64()";
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, use) != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "show({ k: 1, total: M.total })") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "n + M.a") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "left = M.left") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "total = M.total") == null);
+    // An annotation is not code: its type variable `a` is not the item `a`.
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_str : a -> Str") != null);
+    // The run of the use starts at `left`, after `M.`, which has no run; the pun's `total` has its run too.
+    const at = std.mem.indexOf(u8, out.roc, use).? + 2;
+    const line_start = std.mem.lastIndexOfScalar(u8, out.roc[0..at], '\n').? + 1;
+    const line: u32 = @intCast(std.mem.count(u8, out.roc[0..at], "\n") + 1);
+    const m = (try srcmap.parse(a, out.map)).?;
+    const want_src = std.mem.indexOf(u8, src, "left(model)").?;
+    const lc = diagm.lineCol(src, @intCast(want_src));
+    var found = false;
+    for (m.runs) |r| if (r.out_line == line and r.out_col == at - line_start + 1) {
+        try std.testing.expectEqual(lc.line, r.src_line);
+        try std.testing.expectEqual(lc.col, r.src_col);
+        found = true;
+    };
+    try std.testing.expect(found);
+    const pun = std.mem.indexOf(u8, out.roc, "total: M.total").? + "total: M.".len;
+    const pl: u32 = @intCast(std.mem.count(u8, out.roc[0..pun], "\n") + 1);
+    const pls = std.mem.lastIndexOfScalar(u8, out.roc[0..pun], '\n').? + 1;
+    const plc = diagm.lineCol(src, @intCast(std.mem.indexOf(u8, src, "total })").?));
+    found = false;
+    for (m.runs) |r| if (r.out_line == pl and r.out_col == pun - pls + 1) {
+        try std.testing.expectEqual(plc.col, r.src_col);
+        try std.testing.expectEqual(@as(u32, 8), r.len);
+        found = true;
+    };
+    try std.testing.expect(found);
 }

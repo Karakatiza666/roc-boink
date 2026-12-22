@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+import Lib
+
+Todo : { id : U64, done : Bool }
+
+Model : { todos : List(Todo), n : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [{ id: 1, done: Bool.False }, { id: 2, done: Bool.True }], n: 0 }
+
+white : Lib.Color
+white = Adaptive({ light: 0xffffff, dark: 0xffffff })
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+</script>
+
+<!-- PU0: template code writes an item of `<script module>` as `Shadow.name` at each use. -->
+<main>
+	<!-- A constant of a tag type of another module: a local line `white = Shadow.white` stopped roc. -->
+	<p>{Lib.word(white)}</p>
+	<p>{Lib.word({ white })}</p>
+	<!-- A Roc binder with the name of an item, and a use of the item, in one code. -->
+	<p>{left(model) + todos.map(|left| left.id).len()}</p>
+	<button onclick={|_| n = todos.map(|left| left.id).len() + left(model)}>x</button>
+	<button onclick={|_, ctx| {
+		k = todos.map(|init!| init!.id).len()
+		m = init!("", ctx)
+		n = m.todos.len() + k
+	}}>y</button>
+	<b>{n}</b>
+</main>
