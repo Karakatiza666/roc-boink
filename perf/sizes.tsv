@@ -37,8 +37,8 @@ web/size/slots_nested.wasm	120965	-
 web/size/render_value.wasm	104860	-
 web/runtime.js.raw	96291	97280
 web/runtime.js.br	24858	25152
-web/router.js.raw	8270	8384
-web/router.js.br	2623	2688
+web/router.js.raw	8331	8384
+web/router.js.br	2638	2688
 web/stream.js.raw	4731	4800
 web/stream.js.br	1660	1664
 web/pointer.js.raw	3436	3500
