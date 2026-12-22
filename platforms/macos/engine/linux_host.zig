@@ -530,9 +530,9 @@ const Timer = struct { id: u32, due: i64 };
 /// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
 const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 
-/// A `media` subscription (step M20a, `prefers-color-scheme`): `last` is the value it was told
-/// last, null before its first report.
-const Media = struct { block: u64, index: u32, last: ?bool = null };
+/// A `media` subscription: of `prefers-color-scheme` (step M20a) or of `app-state` (mobile). `last` is the value it was told
+/// last (dark, or in the background), null before its first report.
+const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
 
 /// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
 /// window's title.
@@ -581,6 +581,8 @@ const Sink = struct {
     /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
     title_gone: ?usize = null,
     dark: bool = false,
+    /// The app is in the background (the `app-state` step).
+    background: bool = false,
     /// The blocks that wait for `left` (LEAVE, in order), and the handles of those that
     /// revived (REVIVE) since the last `left late`.
     leaving: std.ArrayList(Leaving) = .empty,
@@ -773,18 +775,19 @@ const Sink = struct {
         }
     }
 
-    /// Tell each `media` subscription the appearance when it differs from what it was told
-    /// last (the first time always): `dark` or `light`. A subscription whose block is gone is dropped.
+    /// Tell each `media` subscription its feature's value when it differs from what it was told
+    /// last (the first time always): `dark` or `light`, `background` or `active`. A subscription whose block is gone is dropped.
     fn reportMedia(s: *Sink) void {
         var i: usize = 0;
         while (i < s.medias.items.len) {
             const m = s.medias.items[i];
-            if (m.last != null and m.last.? == s.dark) {
+            const now = if (m.app_state) s.background else s.dark;
+            if (m.last != null and m.last.? == now) {
                 i += 1;
                 continue;
             }
-            s.medias.items[i].last = s.dark;
-            const data: []const u8 = if (s.dark) "dark" else "light";
+            s.medias.items[i].last = now;
+            const data: []const u8 = if (m.app_state) (if (now) "background" else "active") else if (now) "dark" else "light";
             if (boink_engine_fire(m.block, m.index, data.ptr, data.len) != 0) {
                 s.calls += boink_engine_test_calls();
                 // The turn's sync may have changed the list: start again (reports are idempotent).
@@ -888,7 +891,7 @@ const Sink = struct {
                 s.subs += 1;
                 const kind = S.s1(arena, op);
                 if (std.mem.eql(u8, kind, "media")) {
-                    s.medias.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                    s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
                     const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
                     if (s.title_gone) |i| {
@@ -2408,6 +2411,12 @@ fn afterTurn(s: *Sink) Bad!void {
         var len: usize = 0;
         const kind = boink_engine_ask(&from, &to, &text, &len);
         if (kind == 0) break;
+        // A phone effect of `Mobile`: the line that a real host's log has.
+        if (kind == 4 and std.mem.startsWith(u8, text[0..len], "boink:")) {
+            put("open ");
+            quoted(text[0..len]);
+            put("\n");
+        }
         if (kind == 5) try focusBySelector(s, text[0..len]);
         if (kind == 6) scrollTo(s, text[0..len]);
     }
@@ -2857,6 +2866,14 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         try focusFirst(s);
+        return;
+    }
+    if (eq(u8, verb, "app-state")) {
+        // `app-state active|background`: the app leaves the front or comes back.
+        if (w.len != 2 or !(eq(u8, w[1], "active") or eq(u8, w[1], "background"))) return error.BadStep;
+        s.resetCounts();
+        s.background = eq(u8, w[1], "background");
+        s.reportMedia();
         return;
     }
     if (eq(u8, verb, "local-storage") or eq(u8, verb, "session-storage")) {

@@ -1134,6 +1134,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
         // The element `progress`: the items progress-*.
         .{ .name = "progress", .dir = "tests/android/progress_tpl", .module = "Bars" },
+        // Share, copy, haptics and the app state: the items phone-*.
+        .{ .name = "phone", .dir = "tests/android/phone_tpl", .module = "Phone" },
         // The loops of `play:`: the items play-*.
         .{ .name = "play", .dir = "tests/android/play_tpl", .module = "Loops" },
         .{ .name = "crash", .dir = "tests/android/crash_tpl", .module = "Crash" },
@@ -1419,6 +1421,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "lazy", .module = "Notes", .in = "tests" },
         // The element `progress` with each kind of value; the app of the device items progress-*.
         .{ .name = "progress", .module = "Bars", .in = "tests" },
+        // Share, copy, haptics and the `app-state` media feature; the app of the device items phone-*.
+        .{ .name = "phone", .module = "Phone", .in = "tests" },
         // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (`<boink:query>`, replies, a timeout).
         .{ .name = "persist", .module = "Persist" },
         .{ .name = "net", .module = "Net" },

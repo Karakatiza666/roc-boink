@@ -1,0 +1,75 @@
+> start
+= TEMPLATE 2 PROTO 23 ATTRDEF 5 HANDLER 9 SLOT 1 CLONE 2 TEXT 2 ATTR 3 PROP 1 SUB 1 | views 11 calls 7 blocks 2
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (button "Share")
+    (button "Copy")
+    (button "Tap")
+    (button "Success")
+    (button "Warning")
+    (button "Error")
+    (button "Both")
+    (button "Watch")
+    (text-field :id "pasted" :value "")
+    (text "states " "active;")))
+> click button "Share"
+open "boink:share:boink note: two\nlines"
+= | views 0 calls 0 blocks 2
+> click button "Copy"
+open "boink:copy:boink note: two\nlines"
+= | views 0 calls 0 blocks 2
+> click button "Tap"
+open "boink:haptic:tap"
+= | views 0 calls 0 blocks 2
+> click button "Success"
+open "boink:haptic:success"
+= | views 0 calls 0 blocks 2
+> click button "Warning"
+open "boink:haptic:warning"
+= | views 0 calls 0 blocks 2
+> click button "Error"
+open "boink:haptic:error"
+= | views 0 calls 0 blocks 2
+> click button "Both"
+open "boink:copy:both"
+open "boink:haptic:success"
+= | views 0 calls 0 blocks 2
+> app-state background
+= TEXT 1 | views 0 calls 1 blocks 2
+> app-state background
+= | views 0 calls 0 blocks 2
+> app-state active
+= TEXT 1 | views 0 calls 1 blocks 2
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (button "Share")
+    (button "Copy")
+    (button "Tap")
+    (button "Success")
+    (button "Warning")
+    (button "Error")
+    (button "Both")
+    (button "Watch")
+    (text-field :id "pasted" :value "")
+    (text "states " "active;background;active;")))
+> click button "Watch"
+= UNSUB 1 REMOVE 1 | views 0 calls 1 blocks 1
+> app-state background
+= | views 0 calls 0 blocks 1
+> click button "Watch"
+= CLONE 1 TEXT 1 SUB 1 | views 0 calls 2 blocks 2
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (button "Share")
+    (button "Copy")
+    (button "Tap")
+    (button "Success")
+    (button "Warning")
+    (button "Error")
+    (button "Both")
+    (button "Watch")
+    (text-field :id "pasted" :value "")
+    (text "states " "active;background;active;background;")))

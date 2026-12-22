@@ -2,8 +2,10 @@
 package dev.boink.host
 
 import android.animation.ValueAnimator
-import android.content.Context
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
@@ -14,12 +16,15 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.WindowInsetsController
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import java.io.File
+import java.lang.ref.WeakReference
 
 /** The process-wide session: the engine starts once; Activities attach and detach. */
 object Session {
@@ -62,6 +67,7 @@ object Session {
                 }
             }
         }
+        h.onPhone = ::phone
         h.onWake = { due ->
             main.removeCallbacks(pump)
             if (due != null) main.postAtTime(pump, SystemClock.uptimeMillis() + maxOf(0L, due - System.currentTimeMillis()))
@@ -89,6 +95,34 @@ object Session {
         h.reducedMotion = s == 0f
     }
 
+    /** The window of the screen that has the tree: what a haptic feedback plays on. */
+    var view: WeakReference<View>? = null
+
+    private fun phone(command: PhoneCommand) {
+        val app = context ?: return
+        // A text too large for a system transaction is a RuntimeException.
+        try {
+            when (command) {
+                is PhoneCommand.Share -> {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, command.text)
+                    app.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                is PhoneCommand.Copy -> app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("text", command.text))
+                is PhoneCommand.Haptic -> view?.get()?.performHapticFeedback(feedback(command.kind))
+            }
+        } catch (e: RuntimeException) {
+            Log.w("Boink", "a phone effect failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    // CONFIRM and REJECT are API 30; Android 10 has a tap and a long press.
+    private fun feedback(kind: PhoneCommand.Kind): Int = when (kind) {
+        PhoneCommand.Kind.TAP -> HapticFeedbackConstants.CONTEXT_CLICK
+        PhoneCommand.Kind.SUCCESS -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
+        PhoneCommand.Kind.WARNING -> HapticFeedbackConstants.LONG_PRESS
+        PhoneCommand.Kind.ERROR -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+    }
+
     fun post(r: Runnable) = main.post(r)
 }
 
@@ -101,6 +135,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         host = Session.get(this, savedInstanceState?.getStringArrayList(NAV_KEY) ?: emptyList())
         host.attach(this)
+        Session.view = WeakReference(window.decorView)
         // A link that starts the app, before its first frame. A saved state is a restart of a screen that had the link
         // already, and the history of recent apps repeats the old intent.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) open(intent)

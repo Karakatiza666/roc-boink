@@ -1,0 +1,20 @@
+# tests/android/phone_tpl on the Android recording sink: `Mobile.share!`, `copy!` and `haptic!` (an `open` line is what the
+# host is asked) and `<boink:media feature="app-state">`, told at mount and at each change.
+start
+dump
+click button "Share"
+click button "Copy"
+click button "Tap"
+click button "Success"
+click button "Warning"
+click button "Error"
+click button "Both"
+app-state background
+app-state background
+app-state active
+dump
+# Not mounted: it hears nothing. Mounted again: it hears the state of now.
+click button "Watch"
+app-state background
+click button "Watch"
+dump

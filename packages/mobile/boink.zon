@@ -230,8 +230,9 @@
             .check = .words,
             .words = .{
                 .{ .name = "prefers-color-scheme", .values = .{ "dark", "light" } },
+                .{ .name = "app-state", .values = .{ "active", "background" } },
             },
-            .doc = "a media feature (prefers-color-scheme): feature, on",
+            .doc = "a media feature (prefers-color-scheme, app-state): feature, on",
         },
         .{ .kind = "title", .order = 8, .text = true, .doc = "the screen title: text with holes, the last mounted shows" },
         // The leave guard (RT11, NV3): the engine counts the mounted ones and holds a Back, a push or a replace (nav.zig).

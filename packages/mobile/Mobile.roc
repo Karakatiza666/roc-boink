@@ -1,5 +1,6 @@
 # Shapes adapted from packages/macos/Mac.roc (from roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0, see platforms/macos/LICENSE-UPL)
 import core.View
+import core.Ctx
 import core.Attr
 import core.Lift
 import core.Lens
@@ -165,6 +166,9 @@ Mobile :: [].{
 
 	ButtonVariant : [Filled, Tonal, Outlined, Text, Elevated]
 
+	## The feel of `Mobile.haptic!`: a light tap, or the answer to an action.
+	Haptic : [Tap, Success, Warning, Error]
+
 	## The size of a `<bar>`: `Small` is the default.
 	BarSize : [Small, Large]
 
@@ -176,6 +180,33 @@ Mobile :: [].{
 
 	## One tab of the `tabs` value of the root layout's `<script module>` (docs/MOBILE_NAVIGATION_DESIGN.md 4.3): the route of its first page, its title and its icon. Each tab has its own stack. The icon is the `asset` of an `image`: an image of the app with that name, else a system symbol (iOS: the SF Symbol; Android: a Material symbol of the host, by its Material name or by the SF Symbol name).
 	Tab(r) : { route : r, title : Str, icon : Str }
+
+	# --- Phone effects (from a handler with `ctx`) ---
+
+	## Open the share sheet of the system with `text`.
+	share! : Ctx(s), Str => {}
+	share! = |ctx, str| Mobile.phone!(ctx, "share:${str}")
+
+	## Put `text` on the clipboard.
+	copy! : Ctx(s), Str => {}
+	copy! = |ctx, str| Mobile.phone!(ctx, "copy:${str}")
+
+	## Give a short haptic feedback.
+	haptic! : Ctx(s), Mobile.Haptic => {}
+	haptic! = |ctx, kind| Mobile.phone!(ctx, "haptic:${Mobile.haptic_word(kind)}")
+
+	haptic_word : Mobile.Haptic -> Str
+	haptic_word = |h|
+		match h {
+			Tap => "tap"
+			Success => "success"
+			Warning => "warning"
+			Error => "error"
+		}
+
+	# The host reads a `boink:` URL that the app asks the system to open as a command of its own.
+	phone! : Ctx(s), Str => {}
+	phone! = |ctx, command| Ctx.port_send!(ctx, "boink.nav", "load\nboink:${command}")
 
 	# --- Encoders ---
 

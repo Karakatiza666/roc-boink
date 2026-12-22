@@ -28,6 +28,7 @@ import UIKit
     }
 
     @ObservationIgnored private var queue: [Turn] = []
+    @ObservationIgnored private var appState = AppStateSubs()
     @ObservationIgnored private var busy = false
     @ObservationIgnored private var started = false
     @ObservationIgnored private var checking = false
@@ -68,6 +69,7 @@ import UIKit
     func stop() {
         stopped = true
         animator.enterBackground()
+        reportAppState()
     }
 
     /// The scene is in front again: the timers that came due fire once.
@@ -75,6 +77,7 @@ import UIKit
         guard stopped else { return }
         stopped = false
         animator.enterForeground()
+        reportAppState()
         let due = overdue.sorted()
         overdue = []
         for id in due { if let token = timerToken[id] { post(.timer(id: id, token: token)) } }
@@ -151,10 +154,18 @@ import UIKit
             for case .timer(let id, let ms) in events { schedule(id, ms) }
             for case .removed(let key) in events { lazy[key] = nil }
             asks()
+            reportAppState()
         } catch {
             halted = "\(error)"
             queue = []
             logLine("boink: the session halted: \(error)")
+        }
+    }
+
+    /// `<boink:media feature="app-state">`: each subscription is told the state when it mounts and at each change, as a turn.
+    private func reportAppState() {
+        for s in appState.due(mirror, background: stopped) {
+            post(.fire(block: s.block, sub: s.sub, data: Array((stopped ? "background" : "active").utf8)))
         }
     }
 
@@ -352,12 +363,20 @@ import UIKit
             if kind == 0 { break }
             let s = Bytes.text(text, len)
             switch kind {
-            case 4: open(s)
+            case 4: opened(s)
             case 6: scrollAsk(s)
             default: break
             }
         }
         backState = boink_engine_nav_back()
+    }
+
+    /// A URL that the app asked the system to open, or a `Mobile` effect in the form of one.
+    private func opened(_ url: String) {
+        guard url.hasPrefix(PhoneCommand.scheme) else { return open(url) }
+        guard let command = PhoneCommand(url: url) else { return logLine("boink: not a phone command: \(url.prefix(40))") }
+        logLine(command.log)
+        Phone.run(command)
     }
 
     /// `Router.load!`: the system opens a web or mail link; any other text is dropped.

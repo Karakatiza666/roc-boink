@@ -122,6 +122,12 @@ class Host(
     /** Called with a URL that the app asked the system to open (`Router.load!`). */
     var onOpen: (String) -> Unit = {}
 
+    /** Called with a phone effect of `Mobile` (share, copy, haptic). */
+    var onPhone: (PhoneCommand) -> Unit = {}
+
+    // What each `app-state` subscription was told last: true is `background`.
+    private val appStateTold = HashMap<Pair<Long, Int>, Boolean>()
+
     private var checking = false
 
     /** Diagnostics: log lines, halts. */
@@ -163,6 +169,9 @@ class Host(
         checkMain()
         stopped = true
         anim.setBackground(true)
+        // The handler runs before the flush: what it stores is on disk when the process can end.
+        reportAppState()
+        drain()
         store.flush()
     }
 
@@ -171,6 +180,8 @@ class Host(
         checkMain()
         stopped = false
         anim.setBackground(false)
+        reportAppState()
+        drain()
         pump()
     }
 
@@ -253,6 +264,7 @@ class Host(
             turns += 1
             after(applied)
             asks()
+            reportAppState()
             // D2, in a check build: each screen of a routed app is an entry of its history.
             if (checking && mirror.subs.values.any { it.second == "boink.nav" }) screens.disagreement(maxOf(entries.size, 1))?.let { onLog(1, "check: $it") }
             onTurn(turns - 1, r)
@@ -516,7 +528,7 @@ class Host(
             when (a[0].toInt()) {
                 1, 2, 3 -> navigated(text)
                 7 -> tabChanged(text)
-                4 -> onOpen(text)
+                4 -> opened(text)
                 6 -> scrollAsk(text)
             }
         }
@@ -524,6 +536,25 @@ class Host(
         if (b != back) {
             back = b
             onBack(b)
+        }
+    }
+
+    // A URL that the app asked the system to open, or a `Mobile` effect in the form of one.
+    private fun opened(url: String) {
+        if (!url.startsWith(PhoneCommand.SCHEME)) return onOpen(url)
+        val command = PhoneCommand.parse(url) ?: return onLog(2, "boink: not a phone command: ${url.take(40)}")
+        onLog(1, command.log())
+        onPhone(command)
+    }
+
+    // `<boink:media feature="app-state">`: each subscription is told the state when it mounts and at each change, as a turn.
+    private fun reportAppState() {
+        if (terminated || halted != null) return
+        appStateTold.keys.retainAll(mirror.subs.keys)
+        for ((key, sub) in mirror.subs) {
+            if (sub.first != "media" || !sub.second.startsWith("app-state\n") || appStateTold[key] == stopped) continue
+            appStateTold[key] = stopped
+            queue.addLast(Turn.Fire(key.first, key.second, (if (stopped) "background" else "active").toByteArray()))
         }
     }
 

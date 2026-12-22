@@ -381,6 +381,10 @@ public final class Mirror {
 
     // ---------------------------------------------------------------- subscriptions
 
+    /// The `app-state` media subscriptions, in the order of their blocks.
+    func appStateSubs() -> [SubKey] {
+        t.subs.filter { $0.value.0 == "media" && $0.value.1.hasPrefix("app-state\n") }.keys.sorted { ($0.block, $0.index) < ($1.block, $1.index) }
+    }
     /// Whether `block` has subscription `index` (a SUB record that no UNSUB took away).
     public func hasSub(_ block: UInt64, _ index: Int) -> Bool { t.subs[SubKey(block: block, index: index)] != nil }
 

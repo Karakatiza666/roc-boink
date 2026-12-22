@@ -25,6 +25,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A tree that changes](#a-tree-that-changes)
 - [Component children: slots](#component-children-slots)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
+- [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
 - [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
@@ -1881,6 +1882,35 @@ Costs:
 | Hydrated page | The data is in the page two times: in the HTML and in the flags. Keep the data small |
 | Depth | A view built from data keeps at most 512 nested elements, on the server and in the browser start. A deeper element is left out, and the check build prints a `refused` line for it |
 | Browser parser | The HTML parser of the browser keeps 512 open elements in all, and the page elements above the view count. A view nested under N page elements loses its last N levels when the page is read. At hydration the engine finds this and repairs it, and the check build prints a line. The line names the `{@render}` (file, line and column), except for a value in an `{#await}` part, which has no place |
+
+## Share, copy, haptics and the app state on a phone
+
+An Android or iOS app asks the system for these in a handler with `ctx`:
+
+| Call | What the phone does |
+|---|---|
+| `Mobile.share!(ctx, text)` | opens the share sheet with `text` |
+| `Mobile.copy!(ctx, text)` | puts `text` on the clipboard |
+| `Mobile.haptic!(ctx, kind)` | gives a short haptic feedback; `kind` is `Tap`, `Success`, `Warning` or `Error` |
+
+`<boink:media feature="app-state" on={...} />` tells the app if it is in front. The handler gets `"active"` or `"background"`: once when the element mounts, then at each change. Use it to pause a game or to store a draft. A turn of the device and a new theme are not a change.
+
+```
+<script lang="roc">
+import mobile.Mobile
+Model : { link : Str, state : Str }
+</script>
+<column>
+	<button onclick={|_, ctx| {
+		Mobile.copy!(ctx, link)
+		Mobile.haptic!(ctx, Success)
+	}}>Copy the link</button>
+	<button onclick={|_, ctx| Mobile.share!(ctx, link)}>Share</button>
+	<boink:media feature="app-state" on={|s| state = s} />
+</column>
+```
+
+The system can show no feedback: the user can set haptics off, and a tablet often has no motor. The web targets have no `Mobile` module.
 
 ## Launch screen and icon of a phone app
 

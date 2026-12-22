@@ -48,6 +48,8 @@ pub const Note = struct { kind: enum { push, replace, pop, tab }, from: usize, t
 var notes: std.ArrayList(Note) = .empty;
 /// A URL for the system to open (`load`, or a push to another origin), owned; null: none.
 var load_url: ?[]u8 = null;
+/// The phone effects of `Mobile` (`load\nboink:...`), owned, oldest first. Each one is asked, so two in a turn both happen.
+var phone_urls: std.ArrayList([]u8) = .empty;
 /// The mounted leave guards by level (0 Path, 1 Query, 2 Fragment), and the command that a guard
 /// holds (owned; `proceed` runs it).
 var leaves: [3]u32 = .{ 0, 0, 0 };
@@ -75,6 +77,8 @@ pub fn reset(first: []const u8) void {
     notes.clearRetainingCapacity();
     if (load_url) |l| gpa.free(l);
     load_url = null;
+    for (phone_urls.items) |u| gpa.free(u);
+    phone_urls.clearRetainingCapacity();
     if (held) |h| gpa.free(h);
     held = null;
     leaves = .{ 0, 0, 0 };
@@ -377,6 +381,7 @@ pub fn back() u32 {
 }
 
 fn loadUrl(url: []const u8) void {
+    if (std.mem.startsWith(u8, url, "boink:")) return phone_urls.append(gpa, dupe(url)) catch oom();
     if (load_url) |l| gpa.free(l);
     load_url = dupe(url);
 }
@@ -561,7 +566,7 @@ pub fn takeNote() ?Note {
 
 /// The URL the app asked the system to open, or null; the caller frees it with `free`.
 pub fn takeLoad() ?[]u8 {
-    const l = load_url;
+    const l = load_url orelse return if (phone_urls.items.len > 0) phone_urls.orderedRemove(0) else null;
     load_url = null;
     return l;
 }
@@ -1118,4 +1123,18 @@ test "tabs and reset (NV11, NV10): the tab of the last URL is selected, the list
     try expectUrls(&.{ "/profile", "/a" });
     try std.testing.expectEqual([2]u32{ 1, 2 }, tabState());
     while (take()) |e| free(e);
+}
+
+test "the phone effects of a turn are all asked, in order; a load keeps the last one" {
+    reset("/");
+    command("load\nboink:copy:a\nb");
+    command("load\nhttps://one.example");
+    command("load\nboink:haptic:tap");
+    command("load\nhttps://two.example");
+    for ([_][]const u8{ "https://two.example", "boink:copy:a\nb", "boink:haptic:tap" }) |want| {
+        const a = ask();
+        try std.testing.expectEqual(@as(u32, 4), a.kind);
+        try std.testing.expectEqualStrings(want, a.text);
+    }
+    try std.testing.expectEqual(@as(u32, 0), ask().kind);
 }

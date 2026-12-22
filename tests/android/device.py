@@ -80,6 +80,8 @@ ITEMS = [
     *[("play-" + i, "play") for i in PLAY_ITEMS],
     # `{@render e}`: a view built from data (examples/android/value, on value.apk).
     ("value", "value"),
+    # `Mobile.share!`, `copy!`, `haptic!` and `app-state` (tests/android/phone_tpl, on phone.apk).
+    ("phone-share", "phone"), ("phone-copy", "phone"), ("phone-haptic", "phone"), ("phone-state", "phone"),
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
@@ -98,6 +100,7 @@ GROUPS = {
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
+    "phone": ["phone-share", "phone-copy", "phone-haptic", "phone-state"],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
 }
@@ -1494,6 +1497,86 @@ class Run:
         return "the server saw PATCH"
 
     # ------------------------------------------------------------ value.apk
+
+    # ------------------------------------------------------------ phone.apk
+
+    def t_phone_share(self):
+        """`Mobile.share!` opens the system chooser with the text; Back returns to the app."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.d.tap("Share", settle=2)
+        top = self.d.sh("dumpsys activity activities | grep -E 'ResumedActivity'")
+        if "Chooser" not in top:
+            raise Fail("no chooser after Share: " + top.strip()[:300])
+        shown = [n.get("text", "") for n in self.d.nodes(root=self.d.ui())]
+        if not any("boink note: two" in t for t in shown):
+            raise Fail(f"the chooser does not show the text: {shown[:20]}")
+        self.d.key("4")
+        time.sleep(1)
+        self.d.wait_texts(lambda t: "active;" in t, "the app after Back")
+        self.d.no_crash(pid)
+        return "chooser with the text, Back returns"
+
+    def pasted(self, button, want):
+        """Press `button`, paste into the empty field and wait for `want` in it."""
+        self.d.launch(cold=True)
+        self.d.tap(button)
+        self.d.tap(cls="android.widget.EditText", settle=1)
+        self.d.key("279")
+        end = time.time() + 8
+        while True:
+            got = [a.get("value", "") for a in attrs(self.d.state()["tree"], "text-field")]
+            if got and want in got[0]:
+                return got[0]
+            if time.time() > end:
+                raise Fail(f"after {button} the paste gives {got}, not {want!r}")
+            time.sleep(0.3)
+
+    def t_phone_copy(self):
+        """`Mobile.copy!` sets the clipboard: a paste gives the text. A copy and a haptic of one handler both happen."""
+        first = self.pasted("Copy", "boink note: two")
+        self.d.logcat("-c")
+        self.pasted("Both", "both")
+        log = self.d.logcat("-s", "Boink")
+        if "phone: copy, 4 chars" not in log or "phone: haptic success" not in log:
+            raise Fail("Both: not both in the log: " + log[-300:])
+        return f"paste gives {first!r}; Both copies and vibrates"
+
+    def t_phone_haptic(self):
+        """Each kind of `Mobile.haptic!` reaches the host, and the system gets a vibration of the app."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.d.logcat("-c")
+        root = self.d.ui()
+        for word in ("Tap", "Success", "Warning", "Error"):
+            self.d.tap(word, root=root)
+        log = self.d.logcat("-s", "Boink")
+        missing = [w for w in ("tap", "success", "warning", "error") if f"phone: haptic {w}" not in log]
+        if missing:
+            raise Fail(f"no log line for {missing}: " + log[-300:])
+        self.d.no_crash(pid)
+        return "four kinds in the log"
+
+    def t_phone_state(self):
+        """`app-state`: told `active` at mount, `background` at Home, `active` at the return; a rotation is not the background."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        states = lambda t: "".join(x for x in t if x.startswith(("active", "background")))
+        self.d.wait_texts(lambda t: states(t) == "active;", "told at mount")
+        self.d.key("3")
+        time.sleep(2)
+        self.d.launch()
+        self.d.wait_texts(lambda t: states(t) == "active;background;active;", "Home and return")
+        try:
+            self.rotate(1)
+            self.rotate(0)
+            self.d.wait_texts(lambda t: states(t) == "active;background;active;", "no change on rotation")
+        finally:
+            self.restore_rotation()
+        if self.d.pid() != pid:
+            raise Fail("the process ended")
+        self.d.no_crash(pid)
+        return "active, background on Home, active on return, nothing on rotation"
 
     def t_value(self):
         """`{@render e}`: the tree of data (level 2, level 1, end, leaf 0), deeper and wider rebuild it, a click changes only its button, `dropped` does nothing."""

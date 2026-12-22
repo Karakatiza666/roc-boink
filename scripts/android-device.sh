@@ -8,7 +8,7 @@
 # ANDROID_DEVICE_RELEASE=1: the APKs are release builds (R8, no Probe, debug key) and the run is the smoke
 # check tests/android/release_smoke.py (install, start, no JNI or class error in logcat) instead of device.py.
 # ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. ANDROID_DEVICE_GROUP (counter, rows,
-# tasks-lazy, motion, anim-play, anim-system, anim-moves, nav, sheet, progress, play, value, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
+# tasks-lazy, motion, anim-play, anim-system, anim-moves, nav, sheet, progress, play, value, phone, persist or net; python3 tests/android/device.py --list-groups) runs one group: each group
 # fits in 600 s, the whole list does not. The net items start servers.py on this machine and use
 # `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
 # routes.apk (examples/android/routes) is for the group nav (tests/android/nav.py, also alone: nav.py SERIAL routes.apk): the system Back of a routed app.
@@ -16,6 +16,7 @@
 # tabs.apk (examples/android/tabs) is for the group tabs (tests/android/tabs.py, also alone: tabs.py SERIAL tabs.apk): tabs, each with its own stack.
 # anim.apk (tests/android/anim_tpl) is for the groups anim-play, anim-system and anim-moves (tests/android/anim.py, also alone: anim.py SERIAL anim.apk): the player against the oracle.
 # progress.apk (tests/android/progress_tpl) is for the group progress (tests/android/progress.py): the element `progress`, its accessibility node and its frames.
+# phone.apk (tests/android/phone_tpl) is for the group phone: the share chooser, the clipboard, the haptic log lines and app-state.
 # play.apk (tests/android/play_tpl) is for the group play (tests/android/play.py): the loops of `play:`, their life and their cost.
 # Files: .tmp/android-device/<mode>.
 set -eu
