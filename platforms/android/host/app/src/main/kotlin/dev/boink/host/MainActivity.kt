@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -112,10 +113,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // The container's handlers (Navigation.kt) come after this one and take the Back first; this one takes it in the frame
+    // before the container shows a new screen. The Back belongs to the screen that was on top at its start (O5).
     private val back = object : OnBackPressedCallback(false) {
+        override fun handleOnBackStarted(backEvent: BackEventCompat) = host.stackBack.started()
+
+        override fun handleOnBackCancelled() = host.stackBack.cancelled()
+
         override fun handleOnBackPressed() {
             // The state was old: the router has no entry back now. The system takes this Back.
-            if (!host.systemBack()) {
+            if (!host.stackBack.completed()) {
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
             }

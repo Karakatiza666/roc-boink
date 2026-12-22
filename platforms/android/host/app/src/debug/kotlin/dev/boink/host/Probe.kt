@@ -7,6 +7,8 @@
 //           `;` between: `click TEXT` (the button with that text, through the host, not the screen) and `wait MS`
 //           (from the step before). The answer comes after the last wait.
 //   idle    counts the frame callbacks of the main thread for M ms (2000), after W ms (--ei boink.wait W, 500): "frames"
+//   state also gives "screens" (the handles of the live screens of the stack, O1), "shown" (those that the container
+//           composes now, in the order they came) and "back" (boink_engine_nav_back).
 //   a11y    the accessibility node of each progress: "nodes", each [class, name, state text, [min, max, value] in thousandths
 //           or null (no range: busy)]
 // A trace, in the order of the calls: [ms, "step", S], [ms, "turn", INDEX, LEAVING], [ms, "play", LINE of the play log],
@@ -104,6 +106,13 @@ object Probe {
         t.add(listOf(frameUs - began * 1000, "paint", items))
     }
 
+    private val shownScreens = LinkedHashSet<Int>()
+
+    /** The container composes the screen [n] ([on]) or no longer does. */
+    fun shown(n: Node, on: Boolean) {
+        if (on) shownScreens.add(n.id) else shownScreens.remove(n.id)
+    }
+
     private fun button(n: Node, text: String): Node? {
         if (n.tag == "button" && n.kids.joinToString("") { it.name } == text) return n
         for (k in n.kids) button(k, text)?.let { return it }
@@ -178,6 +187,9 @@ object Probe {
                 m["turns"] = host.turns.toLong()
                 m["halted"] = host.halted?.message
                 m["state"] = host.mirror.state(host.turns - 1)
+                m["screens"] = host.screens.live().map { it.id.toLong() }
+                m["shown"] = shownScreens.map { it.toLong() }
+                m["back"] = host.back.toLong()
             }
             "npe" -> m["npe"] = npe(100_000)
             "play" -> return play(host, intent.getStringExtra("boink.script") ?: "") { answer(ctx, seq, what, m + it) }

@@ -22,11 +22,16 @@ libraries the Android host uses (pinned in the Gradle build, per
 | Compose Foundation | `androidx.compose.foundation:foundation` | layout, scroll, gestures |
 | Material3 | `androidx.compose.material3:material3` | the Material components (`host/app/.../Views.kt`, `Theme.kt`) |
 | Activity Compose | `androidx.activity:activity-compose` | the `ComponentActivity` host (`host/app/.../MainActivity.kt`) |
+| Navigation 3 | `androidx.navigation3:navigation3-ui` and `navigation3-runtime` 1.0.1, with `androidx.navigationevent:navigationevent-compose` | the container of the native stack: `NavDisplay`, the Back gesture and the end of each pop (`host/app/.../Navigation.kt`) |
 | Lifecycle | `androidx.lifecycle:lifecycle-runtime-ktx` | the lifecycle the session follows (through Activity Compose) |
 | Compose Runtime | `androidx.compose.runtime:runtime` (JVM tests: `runtime-desktop`) | the snapshot state of the mirror and the keyed composition (`host/core`) |
 | Graphics Path | `androidx.graphics:graphics-path` (a dependency of Compose UI) | the only third-party native library in the APK: `lib/<abi>/libandroidx.graphics.path.so` (A8: `tests/android/apk_check.py` allows it and checks its 16 KiB alignment and its bionic-only NEEDED) |
 | Kotlin standard library | `org.jetbrains.kotlin:kotlin-stdlib` (JetBrains) | the Kotlin runtime of the host |
 | kotlinx.coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-core` (JetBrains) | the frame clock of Compose (a dependency of Compose Runtime) |
+
+The Back arrow of the bar in `Navigation.kt` is a path with the shape of the
+Material Symbols icon `arrow_back` (Google, Apache License 2.0); no icon
+library is linked for it.
 
 These are Apache License 2.0, Google's own copyright lines. None carries a
 Runtime Library Exception, so the ordinary Apache-2.0 duties apply to the source

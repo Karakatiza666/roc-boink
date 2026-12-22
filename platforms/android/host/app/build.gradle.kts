@@ -54,4 +54,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    // The container of the native stack (Navigation.kt); 1.0.1 keeps Compose on 1.9 (1.2 needs Compose 1.10).
+    implementation("androidx.navigation3:navigation3-ui:1.0.1")
 }

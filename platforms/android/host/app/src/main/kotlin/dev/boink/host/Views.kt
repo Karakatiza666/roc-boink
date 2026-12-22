@@ -151,16 +151,16 @@ private fun loose(host: Host, n: Node) = n.kids.any { it.seen && spotOf(host, it
 
 /** The children of a column: those with `height={Fill}` share the room that the others leave. */
 @Composable
-private fun ColumnScope.ColumnKids(host: Host, n: Node, gap: Dp = 0.dp) =
-    Kids(host, n, gap, { Modifier.height(it) }) { if (fills(it, "height") && heightHasLimit(n)) Modifier.weight(1f) else Modifier }
+internal fun ColumnScope.ColumnKids(host: Host, n: Node, gap: Dp = 0.dp) =
+    Kids(host, n, gap, { Modifier.height(it) }) { if ((fills(it, "height") || it.tag == Screens.STACK) && heightHasLimit(n)) Modifier.weight(1f) else Modifier }
 
 /** No touch and no accessibility for the whole subtree of a leaving node (6.4). Its look does not change. */
-private fun Modifier.leaving(): Modifier = clearAndSetSemantics {}.pointerInput(Unit) {
+internal fun Modifier.leaving(): Modifier = clearAndSetSemantics {}.pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
 
-/** A control in a leaving subtree takes no focus, and one that has the focus loses it. */
-private fun Modifier.focus(n: Node): Modifier = if (n.inert) focusProperties { canFocus = false } else this
+/** A control in a leaving subtree or in a covered screen (O7) takes no focus, and one that has the focus loses it. */
+internal fun Modifier.focus(host: Host, n: Node): Modifier = if (n.inert || host.screens.blocked(n)) focusProperties { canFocus = false } else this
 
 /** The layers of the player, read when the node is drawn: no composition and no layout for a frame. */
 private fun Modifier.played(host: Host, n: Node): Modifier {
@@ -230,7 +230,7 @@ private fun Modifier.insets(n: Node): Modifier = Props.insets(n.prop("padding"))
 private fun spacing(n: Node) = ((n.prop("spacing") as Long?) ?: 0L).toInt().dp
 
 /** The joined text of a node's text children. */
-private fun textOf(n: Node): String = n.kids.filter { it.kind == Wire.TEXT_NODE || it.kind == Wire.HOLE_TEXT }.joinToString("") { it.name }
+internal fun textOf(n: Node): String = n.kids.filter { it.kind == Wire.TEXT_NODE || it.kind == Wire.HOLE_TEXT }.joinToString("") { it.name }
 
 private fun enabled(n: Node) = n.prop("enabled") != false
 
@@ -272,7 +272,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         "text" -> Text(textOf(n), mod, color = ink(Props.ink(n.prop("color"))) ?: androidx.compose.ui.graphics.Color.Unspecified, style = textStyle(n.prop("text-style")))
         "button" -> {
             val click = { press(host, n) }
-            val mod = mod.focus(n)
+            val mod = mod.focus(host, n)
             val label: @Composable () -> Unit = { Text(textOf(n)) }
             when (n.prop("variant")) {
                 "tonal" -> FilledTonalButton(click, mod, enabled(n)) { label() }
@@ -289,7 +289,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
                 onValueChange = { v ->
                     if (v.text != edit.text) host.userEdit(n, v.text, v.selection.start, v.selection.end) else host.selection(n, v.selection.start, v.selection.end)
                 },
-                modifier = mod.focus(n).onFocusChanged {
+                modifier = mod.focus(host, n).onFocusChanged {
                     host.focused(n, it.isFocused)
                     if (!it.isFocused) deadKeys.focusLeft(n.key)
                     // Before the IME: Gboard drops a key it takes while its input restarts after our edit.
@@ -302,7 +302,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         "checkbox" -> {
             val checked = n.prop("checked") == true
             Row(
-                mod.focus(n).toggleable(checked, enabled(n), Role.Checkbox) { host.event(n, "change", it.toString().toByteArray()) },
+                mod.focus(host, n).toggleable(checked, enabled(n), Role.Checkbox) { host.event(n, "change", it.toString().toByteArray()) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Checkbox(checked, null, enabled = enabled(n))
@@ -315,7 +315,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
             val choices = (n.prop("choices") as List<String>?) ?: emptyList()
             var open by remember { mutableStateOf(false) }
             Box(mod) {
-                OutlinedButton({ open = true }, Modifier.focus(n).semantics { role = Role.DropdownList }, enabled(n)) { Text(n.attr("value") ?: "") }
+                OutlinedButton({ open = true }, Modifier.focus(host, n).semantics { role = Role.DropdownList }, enabled(n)) { Text(n.attr("value") ?: "") }
                 DropdownMenu(open && !n.inert, { open = false }) {
                     for (c in choices) DropdownMenuItem({ Text(c) }, {
                         open = false
@@ -334,6 +334,9 @@ private fun Element(host: Host, n: Node, place: Modifier) {
                 val part = Props.fraction(n.attr("value"), n.attr("max")).toFloat()
                 LinearProgressIndicator({ part }, mod, trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f))
             }
+        // The native stack (Navigation.kt). A `bar` is drawn by its screen, not in its place.
+        Screens.STACK -> StackView(host, n, mod.fillMaxSize())
+        Screens.SCREEN -> ScreenView(host, n)
         // image is V2 (A1-SPEC.md 2.4): the schema refuses it for V1 apps.
         else -> {}
     }
@@ -437,7 +440,7 @@ private fun editKey(host: Host, n: Node, ev: KeyEvent): Boolean {
 }
 
 /** A button press: its click, then the nearest form's submit for a submit button. */
-private fun press(host: Host, n: Node) {
+internal fun press(host: Host, n: Node) {
     host.event(n, "click", ByteArray(0))
     if (n.attr("submit") == null) return
     var p = n.parent
