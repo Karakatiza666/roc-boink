@@ -21,7 +21,7 @@ Kernels :: [].{
 	## the view (`Math.PerturbParams`), the states, the bilinear approximation table
 	## (`Bla.table`, any one entry when `bla` is 0), the new states.
 	perturb : Kernels.Kernel
-	perturb = kernel(perturb_source, [{ slot: 0, access: Read, stride: 12 }, { slot: 1, access: Read, stride: 32 }, { slot: 2, access: Read, stride: 24 }, { slot: 3, access: Read, stride: 32 }, { slot: 4, access: ReadWrite, stride: 24 }])
+	perturb = kernel(perturb_source, [{ slot: 0, access: Read, stride: 12 }, { slot: 1, access: Read, stride: 40 }, { slot: 2, access: Read, stride: 24 }, { slot: 3, access: Read, stride: 32 }, { slot: 4, access: ReadWrite, stride: 24 }])
 
 	## The states as colours in the surface (`Math.colour`). Bindings: the view
 	## (`Math.ColourParams`), the state words, the surface.

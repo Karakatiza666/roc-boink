@@ -172,13 +172,13 @@ Cpu :: [].{
 	}
 
 	perturb_params_bytes : Math.PerturbParams -> List(U8)
-	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.chunk, p.height, p.limit, p.orbit_len, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
+	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.chunk, p.height, p.limit, p.off_x.to_bits(), p.off_y.to_bits(), p.orbit_len, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
 
 	perturb_params : List(U8) -> Math.PerturbParams
 	perturb_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ bla: at(0), chunk: at(1), height: at(2), limit: at(3), orbit_len: at(4), step_e: at(5).to_i32_wrap(), step_m: F32.from_bits(at(6)), width: at(7) }
+		{ bla: at(0), chunk: at(1), height: at(2), limit: at(3), off_x: F32.from_bits(at(4)), off_y: F32.from_bits(at(5)), orbit_len: at(6), step_e: at(7).to_i32_wrap(), step_m: F32.from_bits(at(8)), width: at(9) }
 	}
 
 	colour_params_bytes : Math.ColourParams -> List(U8)
@@ -226,7 +226,7 @@ expect {
 }
 
 expect {
-	p = { bla: 9, chunk: 1, height: 2, limit: 3, orbit_len: 4, step_e: -100, step_m: 1.5, width: 7 }
+	p = { bla: 9, chunk: 1, height: 2, limit: 3, off_x: -2.5, off_y: 8, orbit_len: 4, step_e: -100, step_m: 1.5, width: 7 }
 	Cpu.perturb_params(Cpu.perturb_params_bytes(p)) == p
 }
 
@@ -241,7 +241,7 @@ one_turn = |dzr| {
 	point = |re| Complex.from_parts({ re, im: 0, e: 0 })
 	inputs = {
 		orbit: Cpu.Buf.from_list([point(0), point(1), point(1), point(1)]),
-		params: Cpu.Buf.from_list([{ bla: 0, chunk: 1, height: 1, limit: 100, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
+		params: Cpu.Buf.from_list([{ bla: 0, chunk: 1, height: 1, limit: 100, off_x: 0, off_y: 0, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
 		state: Cpu.Buf.from_list([{ done: 0, dze: 0, dzi: 0, dzr, k: 1, n: 0 }]),
 		table: Cpu.Buf.from_list([]),
 	}

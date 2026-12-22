@@ -720,7 +720,7 @@ As built (M5, `packages/mandelbrot`):
 | Kernels | `direct` (F32), `perturb` (floatexp, Zhuoran rebasing, bilinear approximation), `colour`, `reduce` (blocks of 16, chained to one word). Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
 | Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. `perturb` uses the graph view (`Wgsl.compile`): the inline view of floatexp code crashes the reify compiler; the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
 | Orbit | `Orbit.reference(view)` in `BigFloat`, stored as `floatexp.Complex` (12 bytes: `e`, `im`, `re`) |
-| `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method, table })`; every dispatch is a grid with rows of 4096 (8.2), so a surface holds up to 4096 * 65535 pixels; `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer |
+| `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method, offset, table })`; every dispatch is a grid with rows of 4096 (8.2), so a surface holds up to 4096 * 65535 pixels; `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer |
 | Buffer limits | the perturbation states of 3840 by 2160 are 199 MB, over the default 128 MiB of a binding, so `gpu.js` and `hostlib/gpu/gpu.zig` ask the device for the adapter's buffer limits |
 | BLA | `Bla.table(orbit, dc)` (bytes in, bytes out; `Bla.job` for a `core.Worker` job): level `v` holds the `2^v` iterations from index `1 + j * 2^v`, 32 bytes an entry (`A`, `B` as floatexp complex, `r^2`); a level 0 step has `r = 2^-24 |2 Z|`; a merge has `A = Ay Ax`, `B = Ay Bx + By`, `r = min(rx, (ry - |Bx| dc) / |Ax|)`. `Math.perturb` takes the longest entry that starts at its orbit index and holds (2 iterations or more), else one iteration. An empty `table` turns it off |
 
@@ -748,14 +748,20 @@ The differences with F64 are pixels at the boundary of the set, where the count 
 
 ### 8.5 The app
 
-```
-<canvas data-gpu="fractal" onwheel|prevent={|e, ctx| ...} onpointermove={...}></canvas>
-```
+`examples/mandelbrot` (web). The page is `Mandelbrot.boink`, the tasks are `Explorer.roc` (only `core` and `mandelbrot`, so a Blitz app can take them), and the pure view logic is `mandelbrot.Camera`.
 
-- `onwheel` and `onpointermove` work on any element on Blitz and web (`GUIDE.md:599` and `:603`).
-- The handler writes the view (centre, scale) into the model and calls `ctx.latest!("render", render!)`. The newest view cancels the older render at its next wait. The cancel reaches the Worker job and the GPU wait, and frees the `Task`-owned buffers.
-- The task: `orbit = Worker.ask!(io, {}, orbit_job, view)?`, then `device = GpuDevice.open!(io)?`, `surface = device.surface!("fractal")?`, then `Mandelbrot.render!(Gpu.on(device), surface, view, orbit)`.
-- On Android the template uses the Android vocabulary element in place of `<canvas>`. The Roc code is the same.
+| Item | Built |
+| --- | --- |
+| View | center in `BigFloat`, height of the picture in `floatexp`. Drag pans, the wheel zooms about the pointer, buttons zoom, go home, and go to two deep places |
+| Render | each new view is `ctx.latest!("render", render!)`: the older render stops at its next wait, its job is canceled and its `Task` buffers are freed. A resize (`resized!`) draws again |
+| Passes | `render!`: a grid of one pixel in 16 first, then all of them, 200 turns a pass. The status line counts the passes and the time (a `Gpu` handle whose `frame!` writes to the model) |
+| Method | by the size of a pixel: F32 down to `2^-16`, perturbation down to `2^-30`, then with the table. Iterations: `300 + 50 * (-e - 8)`, at most 20000 |
+| Job | `Camera.orbit_job` on `core.Worker`: the orbit, and the table when the method takes it |
+| Orbit reuse | `Camera.fits`: the orbit has the precision and the length of the view, its center is at most two surfaces away, and the radius of the table covers the view and is at most 64 times too wide. The kernel takes the place of the view as `off_x`, `off_y` in pixels (`Render.Options.offset`) |
+| No GPU | `NoGpu` and `Unsupported` become a line of text |
+| Not built | the recompute of only the uncovered strip after a pan (8.4 step 4): a pan draws the whole picture again |
+
+On Android the template uses the Android vocabulary element in place of `<canvas>`. The Roc code is the same.
 
 ## 9. Compiler compatibility
 

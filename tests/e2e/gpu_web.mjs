@@ -22,6 +22,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { browserEnv } from '../../scripts/browser-env.mjs';
+import { present } from './gpu_present.mjs';
 
 const { chromium } = await import(process.env.PW);
 const mode = process.argv[2];
@@ -76,48 +77,6 @@ async function open(args, init, view = { viewport: { width: 800, height: 600 } }
   return { browser, page, errors, text };
 }
 
-// The stand-in `webgpu` context of a canvas (an init script): `configure`, `unconfigure`, and a
-// current texture of the canvas's size; `boinkPresented(at)` reads the RGBA of the last one at
-// fractions (fx, fy) of its size.
-function present() {
-  const real = HTMLCanvasElement.prototype.getContext;
-  let last = null;
-  HTMLCanvasElement.prototype.getContext = function (type, ...a) {
-    if (type !== 'webgpu') return real.call(this, type, ...a);
-    const canvas = this;
-    return (this.boinkContext ??= {
-      canvas,
-      configure(c) {
-        this.c = c;
-      },
-      unconfigure() {
-        this.c = null;
-      },
-      getCurrentTexture() {
-        const { device, format, usage } = this.c;
-        if (!this.t || this.t.width !== canvas.width || this.t.height !== canvas.height) this.t = device.createTexture({ size: [canvas.width, canvas.height], format, usage: usage | GPUTextureUsage.COPY_SRC });
-        last = { t: this.t, device };
-        return this.t;
-      },
-    });
-  };
-  window.boinkPresented = async (at) => {
-    const { t, device } = last;
-    const row = Math.ceil((t.width * 4) / 256) * 256;
-    const b = device.createBuffer({ size: row * t.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const e = device.createCommandEncoder();
-    e.copyTextureToBuffer({ texture: t }, { buffer: b, bytesPerRow: row }, [t.width, t.height]);
-    device.queue.submit([e.finish()]);
-    await b.mapAsync(GPUMapMode.READ);
-    const px = new Uint8Array(b.getMappedRange());
-    const out = at.map(([fx, fy]) => {
-      const o = Math.min(t.height - 1, Math.floor(fy * t.height)) * row + Math.min(t.width - 1, Math.floor(fx * t.width)) * 4;
-      return [...px.slice(o, o + 4)];
-    });
-    b.destroy();
-    return out;
-  };
-}
 // The RGBA at fractions of the canvas: from the stand-in's texture, or (GPU_PRESENT=real) from a
 // screenshot of the canvas, decoded in the page.
 async function pixels(page, at) {

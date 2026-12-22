@@ -4,7 +4,9 @@
 # SwiftShader in the headless shell), against their .verdict goldens (scripts/spec-verdict.sh).
 # Then the mutants below, each a change to gpu.js served by a second serve.mjs from a copy of the
 # page files: each must fail a spec's golden. zig build spec-web-gpu (after zig build host).
-# Usage: spec-web-gpu.sh <roc> <opt> <port>. Work files: .tmp/spec-web-gpu/.
+# Last, the spec of examples/mandelbrot (tests/e2e/mandelbrot_web.mjs): on www, on a built site,
+# and its mutants, each a copy of the app with one change (zig build boink first).
+# Usage: spec-web-gpu.sh <roc> <opt> <port>. Work files: .tmp/spec-web-gpu/, .tmp/mandelbrot-*/.
 # BLESS=1 writes the goldens from the lines (no mutant).
 . "$(dirname "$0")/roc-env.sh"
 set -u
@@ -99,5 +101,49 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	fi
 	kill $srv 2> /dev/null
 	wait $srv 2> /dev/null
+done
+
+# The Mandelbrot app: the page's pixels against the CPU twin of its kernels.
+export PW="$root/tools/playwright/node_modules/playwright/index.mjs"
+"$roc" build $ROC_LOWER --opt=speed --output="$work/twin" tests/mandelbrot/twin.roc > "$work/twin.build" 2>&1
+[ -x "$work/twin" ] || { cat "$work/twin.build" >&2; echo "spec-web-gpu: tests/mandelbrot/twin.roc did not build" >&2; exit 1; }
+mandelbrot() { timeout 400 node tests/e2e/mandelbrot_web.mjs "$@" "$work/twin"; }
+scripts/roc-build-app.sh "$roc" "$opt" examples/mandelbrot/app.roc "build/$opt/mandelbrot.wasm" > "$work/explorer.log" 2>&1 ||
+	{ cat "$work/explorer.log" >&2; echo "spec-web-gpu: examples/mandelbrot did not build" >&2; exit 1; }
+mandelbrot www platforms/web/www "build/$opt/mandelbrot.wasm" || bad=1
+# A built site: gpu.js and jobs.js come with it. The copy is as deep as the app.
+rm -rf .tmp/mandelbrot-site
+cp -r examples/mandelbrot .tmp/mandelbrot-site
+rm -rf .tmp/mandelbrot-site/.boink .tmp/mandelbrot-site/dist
+boink=$root/zig-out/bin/boink
+if (cd .tmp/mandelbrot-site && timeout 300 "$boink" build --opt="$opt" --roc="$roc" app.roc) > "$work/site.log" 2>&1; then
+	mandelbrot site .tmp/mandelbrot-site/dist || bad=1
+else
+	cat "$work/site.log" >&2
+	echo "spec-web-gpu: boink build made no Mandelbrot site" >&2
+	bad=1
+fi
+# Mutants: name, the file of the app, its text, its replacement.
+mutants=(
+	'a new view does not cancel the old render' Mandelbrot.boink 'ctx.latest!("render", Explorer.render!)' 'ctx.run!(Explorer.render!)'
+	'the orbit is not reused' Explorer.roc 'Some(kept) if ' 'Some(kept) if Bool.False and '
+	'a reused orbit ignores where the view is' Explorer.roc 'Camera.offset(r, view, pixel))' '{ x: 0, y: 0 })'
+)
+for ((i = 0; i < ${#mutants[@]}; i += 4)); do
+	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
+	dir=.tmp/mandelbrot-mutant-$((i / 4 + 1))
+	rm -rf "$dir"
+	cp -r examples/mandelbrot "$dir"
+	rm -rf "$dir/.boink" "$dir/dist"
+	FROM=$from TO=$to node -e 'const fs = require("fs"); const f = process.argv[1]; const s = fs.readFileSync(f, "utf8"); if (!s.includes(process.env.FROM)) process.exit(1); fs.writeFileSync(f, s.replaceAll(process.env.FROM, process.env.TO));' "$dir/$f" ||
+		{ echo "spec-web-gpu: mutant '$name': its text is not in $f" >&2; bad=1; continue; }
+	scripts/roc-build-app.sh "$roc" "$opt" "$dir/app.roc" "$dir/app.wasm" > "$dir/build.log" 2>&1 ||
+		{ cat "$dir/build.log" >&2; echo "spec-web-gpu: mutant '$name' did not build" >&2; bad=1; continue; }
+	if GPU_FAST=1 mandelbrot www platforms/web/www "$dir/app.wasm" > "$dir/log" 2>&1; then
+		echo "spec-web-gpu: mutant '$name' survived (log $dir/log)" >&2
+		bad=1
+	else
+		echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"
+	fi
 done
 exit $bad

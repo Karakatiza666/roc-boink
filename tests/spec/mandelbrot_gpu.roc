@@ -102,7 +102,7 @@ shoot! = |io, shot| {
 			[]
 		}
 	starts = if (shot.table) Bla.starts(orbit.len() // 12).to_u32_wrap() else 0
-	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, method, table })?
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, method, offset: { x: 0, y: 0 }, table })?
 	count = surface.width.to_u64() * surface.height.to_u64()
 	stride = if (shot.perturb) 6 else 4
 	got =
@@ -113,7 +113,7 @@ shoot! = |io, shot| {
 	zeros = List.repeat(0, count * stride * 4)
 	want =
 		if shot.perturb {
-			params = Cpu.perturb_params_bytes({ bla: starts, chunk: shot.limit, height: surface.height, limit: shot.limit, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
+			params = Cpu.perturb_params_bytes({ bla: starts, chunk: shot.limit, height: surface.height, limit: shot.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
 			Cpu.perturb(orbit, params, zeros, table, count)
 		} else {
 			params = Cpu.direct_params_bytes({ chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), height: surface.height, limit: shot.limit, step: shot.step.to_f32_wrap(), width: surface.width })
@@ -171,13 +171,15 @@ four_k! = |io| {
 	gpu = Gpu.on(device)
 	area = { center_re: number(-0.75), center_im: number(0.1), limit: 40, scale: FloatExp.from_f64(0.0008) }
 	orbit = Orbit.reference(area)
-	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 40, coarse: 4, method: Perturb, table: [] })?
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 40, coarse: 4, method: Perturb, offset: { x: 0, y: 0 }, table: [] })?
 	params : Math.PerturbParams
 	params = {
 		bla: 0,
 		chunk: 40,
 		height: surface.height,
 		limit: 40,
+		off_x: 0,
+		off_y: 0,
 		orbit_len: (orbit.len() // 12).to_u32_wrap(),
 		step_e: area.scale.e,
 		step_m: area.scale.m,

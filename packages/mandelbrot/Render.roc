@@ -16,11 +16,13 @@ Render :: [].{
 	## pass (a pass must not run long enough to reset the GPU). `coarse`: the first grid has
 	## one pixel for a `coarse` by `coarse` block (1: no coarse grid). `table`: the bilinear
 	## approximation table of the orbit (`Bla.table`), or empty: then every iteration runs.
-	## With a table, `chunk` counts turns, and one turn may take many iterations.
-	Options : { chunk : U32, coarse : U32, method : [Auto, Direct, Perturb], table : List(U8) }
+	## With a table, `chunk` counts turns, and one turn may take many iterations. `offset`: the
+	## view center minus the center of the orbit, in pixels of the surface (`x` right, `y` up),
+	## when the orbit is of another view (`Camera.offset`); `Direct` does not use it.
+	Options : { chunk : U32, coarse : U32, method : [Auto, Direct, Perturb], offset : { x : F32, y : F32 }, table : List(U8) }
 
 	options : Render.Options
-	options = { chunk: 200, coarse: 4, method: Auto, table: [] }
+	options = { chunk: 200, coarse: 4, method: Auto, offset: { x: 0, y: 0 }, table: [] }
 
 	## A surface and its size in device pixels.
 	Target(sf) : { height : U32, surface : sf, width : U32 }
@@ -104,6 +106,8 @@ Render :: [].{
 						chunk: opts.chunk,
 						height,
 						limit: view.limit,
+						off_x: opts.offset.x / scale.to_f32(),
+						off_y: opts.offset.y / scale.to_f32(),
 						orbit_len: (orbit.len() // 12).to_u32_wrap(),
 						step_e: view.scale.e,
 						step_m: view.scale.m * scale.to_f32(),

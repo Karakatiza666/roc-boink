@@ -2,7 +2,7 @@
 ## twins, the bilinear approximation table, and the render loop. It imports neither core nor a platform, so it runs on every
 ## platform that has a GPU handle (`core.Gpu`, or a fake).
 package
-	[Bla, Cpu, Kernels, Math, Orbit, Render]
+	[Bla, Camera, Cpu, Kernels, Math, Orbit, Render]
 	{
 		bigfloat: "../bigfloat/main.roc",
 		floatexp: "../floatexp/main.roc",

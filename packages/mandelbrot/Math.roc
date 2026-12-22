@@ -21,9 +21,10 @@ Math :: [].{
 	PerturbState : { done : U32, dze : I32, dzi : F32, dzr : F32, k : U32, n : U32 }
 
 	## The view of the perturbation kernel: the pixel step is `step_m * 2^step_e`, the
-	## center is the center of the reference orbit of `orbit_len` points. `bla` is the number of
+	## grid center is `off_x` pixels right of and `off_y` pixels above the center of the reference
+	## orbit of `orbit_len` points (0 when the orbit is of this view). `bla` is the number of
 	## level 0 entries of the table (`Bla.starts`), 0 for no table.
-	PerturbParams : { bla : U32, chunk : U32, height : U32, limit : U32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
+	PerturbParams : { bla : U32, chunk : U32, height : U32, limit : U32, off_x : F32, off_y : F32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
 
 	## One entry of the bilinear approximation table (`Bla`): `A = (are + i aim) * 2^ae`, `B`
 	## likewise, and `r^2 = r2m * 2^r2e`.
@@ -96,8 +97,8 @@ Math :: [].{
 		x = index.rem_by(params.width)
 		y = index.div_trunc_by(params.width)
 		dc = Complex.from_parts({
-			re: (x.to_f32() - params.width.to_f32() * 0.5 + 0.5) * params.step_m,
-			im: (params.height.to_f32() * 0.5 - y.to_f32() - 0.5) * params.step_m,
+			re: (x.to_f32() - params.width.to_f32() * 0.5 + 0.5 + params.off_x) * params.step_m,
+			im: (params.height.to_f32() * 0.5 - y.to_f32() - 0.5 + params.off_y) * params.step_m,
 			e: params.step_e,
 		})
 		var $dz = Complex.from_parts({ re: start.dzr, im: start.dzi, e: start.dze })

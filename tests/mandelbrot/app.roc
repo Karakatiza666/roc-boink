@@ -107,7 +107,7 @@ check! = |c| {
 		NoTable => ([], 0)
 		Table(_) => {
 			(plain_gpu, plain_surface) = Fake.start!(c.width, c.height)
-			plain = Render.render!(plain_gpu, { surface: plain_surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, table: [] })
+			plain = Render.render!(plain_gpu, { surface: plain_surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, offset: { x: 0, y: 0 }, table: [] })
 			shown = Fake.state!({}).surfaces.get(0) ?? []
 			(
 				shown,
@@ -119,7 +119,7 @@ check! = |c| {
 		}
 	}
 	(gpu, surface) = Fake.start!(c.width, c.height)
-	result = Render.render!(gpu, { surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, table })
+	result = Render.render!(gpu, { surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, offset: { x: 0, y: 0 }, table })
 	state = Fake.state!({})
 	passes = match result {
 		Ok(done) => done.passes
@@ -189,7 +189,7 @@ four_k! = || {
 	height = 2160.U32
 	view = view_of({ name: "", width, height, re: -0.5, im: 0.0, step: 0.0008, limit: 3, method: Direct, coarse: 4, chunk: 3, allowed: 0, reference: Double, bla: NoTable })
 	(gpu, surface) = Fake.start!(width, height)
-	result = Render.render!(gpu, { surface, width, height }, view, [], { chunk: 3, coarse: 4, method: Direct, table: [] })
+	result = Render.render!(gpu, { surface, width, height }, view, [], { chunk: 3, coarse: 4, method: Direct, offset: { x: 0, y: 0 }, table: [] })
 	shown = Fake.state!({}).surfaces.get(0) ?? []
 	params = { chunk: 3, ci: 0, cr: -0.5, height, limit: 3, step: 0.0008, width }
 	colour = { grid_width: width, limit: 3, n_word: 1, scale: 1, stride: 4, width }
@@ -219,7 +219,7 @@ twin_picture = |c, view, orbit, perturb, table| {
 	var $state = List.repeat(0, count * stride * 4)
 	params =
 		if perturb {
-			Cpu.perturb_params_bytes({ bla: if (table.is_empty()) 0 else Bla.starts(orbit.len() // 12).to_u32_wrap(), chunk: c.limit, height: c.height, limit: c.limit, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
+			Cpu.perturb_params_bytes({ bla: if (table.is_empty()) 0 else Bla.starts(orbit.len() // 12).to_u32_wrap(), chunk: c.limit, height: c.height, limit: c.limit, off_x: 0, off_y: 0, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
 		} else {
 			Cpu.direct_params_bytes({ chunk: c.limit, ci: c.im.to_f32_wrap(), cr: c.re.to_f32_wrap(), height: c.height, limit: c.limit, step: c.step.to_f32_wrap(), width: c.width })
 		}

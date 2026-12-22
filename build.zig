@@ -18,7 +18,7 @@
 //!   zig build boink-lsp-test-1 to -3  its three parts, one CI step each
 //!   zig build e2e-templates  the template browser tests (scripts/boink-e2e.sh)
 //!   zig build e2e-templates-1 to -4  its four parts, one CI step each
-//!   zig build spec-web-gpu  the shared GPU specs on the web runner with WebGPU, and mutants (scripts/spec-web-gpu.sh)
+//!   zig build spec-web-gpu  the shared GPU specs and examples/mandelbrot on the web with WebGPU, and mutants (scripts/spec-web-gpu.sh)
 //!   zig build gpu-packages-test, mandelbrot-kernels  the numeric and Mandelbrot packages; the generated kernels
 //!   zig build gpu-web  core GpuDevice and Gpu on the web: www, a built site, a single file, mutants (scripts/gpu-web.sh)
 //!   zig build worker-web  core Worker on the web (scripts/worker-web.sh)
@@ -622,7 +622,8 @@ pub fn build(b: *std.Build) void {
         const run = b.addSystemCommand(&.{ "scripts/spec-web-gpu.sh", roc, opt, e2e_web_port });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
-        b.step("spec-web-gpu", "The shared GPU specs (tests/spec/specs/gpu_*.scm) on the web runner with WebGPU, and their gpu.js mutants (scripts/spec-web-gpu.sh)").dependOn(&run.step);
+        if (boink_step) |boink| run.step.dependOn(boink);
+        b.step("spec-web-gpu", "The shared GPU specs (tests/spec/specs/gpu_*.scm) and examples/mandelbrot on the web runner with WebGPU, and their mutants (scripts/spec-web-gpu.sh)").dependOn(&run.step);
     }
     {
         // `core.Worker` on the web (jobs.js, design 7.4): tests/spec/worker in headless Chromium, on
