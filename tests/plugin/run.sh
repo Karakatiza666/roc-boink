@@ -38,6 +38,7 @@
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
 # | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 5 SVG diagrams with names, labels as text, no `id`; other code blocks as before |
 # | mmd-off | as mmd with the markdown plugin     | the `mermaid` block stays a code block        |
+# | mmd-edges | a flowchart with parallel edges    | it draws (the runner is built with --opt=dev) |
 # | mmd-syntax, mmd-kind | a diagram that does not parse; a `pie` | MERMAID at its line in Page.md |
 # | md-parts | `emit --stdin --no-build --parts` of md's Page.md | one JSON object: the plugin's `.boink` text (the stage's Page.boink) and its map |
 # | md-explain | `boink explain --app=` of md's Page.md; `emit --stdin --no-build` of a buffer with an unclosed hole | rows at Page.md:25:18; UNCLOSED HOLE at Page.md:46:3, the stage unchanged |
@@ -342,6 +343,19 @@ if ! check mmd-off || ! grep -qF '<pre><code class="language-mermaid">' "$out/mm
 	bad "mmd-off: the markdown plugin did not keep the mermaid block as code" mmd-off
 else
 	say "mmd-off ok"
+fi
+# Parallel edges: with an optimized runner the draw of this flowchart ends in a segfault on
+# Roc nightly 12-16, so boink builds this plugin's runner with --opt=dev (runner.zig `runnerOpt`).
+mmd_copy mmd-edges
+{
+	printf '\n```mermaid\nflowchart TD\n'
+	for i in 0 1 2 3; do printf '  a%s-->b%s\n  a%s-->b%s\n' $i $i $i $i; done
+	printf '```\n'
+} >> "$out/mmd-edges/Page.md"
+if ! check mmd-edges || [ "$(grep -c '^<svg viewBox=' "$out/mmd-edges/.boink/app/Page.boink")" != 6 ]; then
+	bad "mmd-edges: the flowchart with parallel edges did not draw" mmd-edges
+else
+	say "mmd-edges ok"
 fi
 # A syntax error and an unsupported kind are the plugin's error MERMAID at the line.
 mmd_copy mmd-syntax

@@ -78,6 +78,9 @@ pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const
         }
     }.f;
     part(&h, build_src);
+    // Only a runner that is not built with speed has another key, so no other runner changes.
+    const opt = runnerOpt(try headerLocations(a, build_src));
+    if (!std.mem.eql(u8, opt, "--opt=speed")) part(&h, opt);
     part(&h, roc_version);
     part(&h, gen.version);
     part(&h, @tagName(builtin.cpu.arch));
@@ -625,6 +628,21 @@ fn useAt(src: []const u8, name: []const u8) usize {
     return fallback;
 }
 
+/// The `--opt` of the runner of a `Build.roc` whose header names `locs`; `speed` is roc's default.
+///
+/// Workaround for Roc nightly 12-16: the optimized runner of plugins/markdown-mermaid ends in a
+/// segfault on a flowchart with parallel edges. It can go with a Roc pin on which the case
+/// `mmd-edges` of tests/plugin/run.sh passes with `speed`.
+fn runnerOpt(locs: []const []const u8) []const u8 {
+    for (locs) |loc| if (std.mem.endsWith(u8, loc, "markdown-mermaid/main.roc")) return "--opt=dev";
+    return "--opt=speed";
+}
+
+test "runnerOpt: dev only for a Build.roc that names plugins/markdown-mermaid" {
+    try std.testing.expectEqualStrings("--opt=dev", runnerOpt(&.{ "../p/main.roc", "../../plugins/markdown-mermaid/main.roc" }));
+    try std.testing.expectEqualStrings("--opt=speed", runnerOpt(&.{"../../plugins/markdown/main.roc"}));
+}
+
 /// The runner of `Build.roc` from the store, built when its key is new. Null after a message.
 fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, build_src: []const u8) !?[]const u8 {
     const locs = try headerLocations(a, build_src);
@@ -654,7 +672,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     _ = try Io.Dir.cwd().createFile(io, try std.fs.path.join(a, &.{ dir, "lock" }), .{ .lock = .exclusive, .truncate = false });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
     const tmp = try std.fs.path.join(a, &.{ dir, "runner.part" });
-    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", try std.fmt.allocPrint(a, "--output={s}", .{tmp}), build_path } }) catch |e| {
+    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(locs), try std.fmt.allocPrint(a, "--output={s}", .{tmp}), build_path } }) catch |e| {
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
