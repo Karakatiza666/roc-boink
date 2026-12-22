@@ -397,7 +397,13 @@ pub fn Adapter(comptime R: type) type {
             defer nav.free(ev);
             const subs = gpa.dupe(Start, NAV_SUBS.items) catch oom();
             defer gpa.free(subs);
-            for (subs) |s| _ = runAct(s.bh, s.k, ev, true);
+            // Each act counts its hole calls from zero: the count of an event is the sum over its subscriptions.
+            var calls: @TypeOf(E.STAT_CALLS) = 0;
+            for (subs) |s| {
+                _ = runAct(s.bh, s.k, ev, true);
+                calls += E.STAT_CALLS;
+            }
+            if (subs.len > 0) E.STAT_CALLS = calls;
         }
 
         /// The host's own navigation (the Back and Forward keys, the swipe, the Go menu): `n`
