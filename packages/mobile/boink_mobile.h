@@ -121,10 +121,14 @@
  * stack        -                                                        -
  * screen       present                                                  -
  * bar          size hidden                                              -
+ * tabs         -                                                        -
+ * tab          title selected                                           -
  * stack: the native stack of screens, made by the route scan. Each screen child is an open page; the last one is on top.
  * screen: one page of a stack; the native container ends its exit (data-boink-out="screen"). present opens it as a
  *   sheet or a cover (docs/MOBILE_NAVIGATION_DESIGN.md 4.6).
  * bar: the bar of its screen. It shows the title of the screen; its button children are the bar buttons. Not void.
+ * tabs: the native tabs, made by the route scan. Each tab child is one tab; the host shows the selected one and a tab bar.
+ * tab: one tab: its title, its icon (an image child) and its own stack child. A tap on another tab calls boink_engine_nav_tab.
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
  * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out,
  * -animate and -play (the MobileAnim spec text, below).
@@ -143,6 +147,8 @@
 #define BOINK_MOBILE_TAG_STACK "stack"
 #define BOINK_MOBILE_TAG_SCREEN "screen"
 #define BOINK_MOBILE_TAG_BAR "bar"
+#define BOINK_MOBILE_TAG_TABS "tabs"
+#define BOINK_MOBILE_TAG_TAB "tab"
 
 #define BOINK_MOBILE_ATTR_ID "id"
 #define BOINK_MOBILE_ATTR_WIDTH "width"
@@ -171,6 +177,7 @@
 #define BOINK_MOBILE_ATTR_SIZE "size"
 #define BOINK_MOBILE_ATTR_HIDDEN "hidden"
 #define BOINK_MOBILE_ATTR_PRESENT "present"
+#define BOINK_MOBILE_ATTR_SELECTED "selected"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full
@@ -320,6 +327,10 @@
 /*
  * bar: size is a word of BARSIZE (ATTR string). hidden (presence: the static value "", or BOOL)
  * hides the bar of the screen.
+ */
+
+/*
+ * tab: selected (presence: the static value "", or BOOL) marks the active tab.
  */
 
 /*

@@ -26,7 +26,13 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -95,7 +101,8 @@ class StackBack(private val host: Host) {
             return true
         }
         // Nothing was under the top screen when the gesture started. A screen that came during it is not popped (O5).
-        return if (began) host.back != 0 else host.systemBack()
+        // NV11: at the root of a tab that is not the first, the Back of the router selects the first tab.
+        return if (began && host.screens.live().size > 1) host.back != 0 else host.systemBack()
     }
 }
 
@@ -145,6 +152,84 @@ internal fun StackView(host: Host, n: Node, mod: Modifier) {
     // Innermost: while a leave guard holds the Back, the container shows no preview and the app asks its question.
     BackHandler(enabled = host.back == 2) { leave() }
 }
+
+/**
+ * NV11: `<tabs>`: the stack of the selected tab over a Material navigation bar, one item for each `tab` (the icon of its `image`
+ * child and its title). A tap selects the tab through the router (T3): the tree tells which tab shows. The saved state of each
+ * tab (scroll, the state of its entries) lives while another tab shows.
+ */
+@Composable
+internal fun TabsView(host: Host, n: Node, mod: Modifier) {
+    val tabs = n.kids.filter { it.tag == Screens.TAB }
+    val selected = tabs.indexOfFirst { it.attr(Screens.SELECTED) != null }
+    val holder = rememberSaveableStateHolder()
+    Column(mod) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            tabs.getOrNull(selected)?.let { t ->
+                key(t.key) {
+                    holder.SaveableStateProvider("tab:${t.id}:${t.generation}") {
+                        t.kids.firstOrNull { it.tag == Screens.STACK }?.let { s -> StackView(host, s, Modifier.fillMaxSize()) }
+                    }
+                }
+            }
+        }
+        NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
+            for ((k, t) in tabs.withIndex()) {
+                NavigationBarItem(
+                    selected = k == selected,
+                    onClick = { host.selectTab(k) },
+                    icon = { t.kids.firstOrNull { it.tag == "image" }?.let { AssetImage(it, Modifier, tint = true) } },
+                    label = { Text(t.attr("title") ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * `<image asset="name">`: the drawable `name` of the app, else the Material symbol of that name (or of that SF Symbol name) that
+ * the host has (SYMBOLS), else nothing. With [tint] (a tab icon) the image takes the color of its place, as an icon.
+ */
+@Composable
+internal fun AssetImage(n: Node, mod: Modifier, tint: Boolean = false) {
+    val name = n.attr("asset") ?: return
+    val ctx = LocalContext.current
+    @Suppress("DiscouragedApi")
+    val id = remember(name) { ctx.resources.getIdentifier(name, "drawable", ctx.packageName) }
+    val label = n.attr("aria-label")
+    when {
+        id != 0 && tint -> Icon(painterResource(id), label, mod)
+        id != 0 -> androidx.compose.foundation.Image(painterResource(id), label, mod)
+        else -> SYMBOLS[name]?.let { Icon(it, label, mod) }
+    }
+}
+
+private fun symbol(name: String, d: String): Pair<String, ImageVector> =
+    name to ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(addPathNodes(d), fill = SolidColor(Color.Black)).build()
+
+/**
+ * The Material symbols of the host for an `image` with no drawable of its name (Material Icons, Apache-2.0), by the Material
+ * name and by the name of the same SF Symbol (`ALIASES`), so one name serves iOS and Android.
+ */
+private val SYMBOLS: Map<String, ImageVector> by lazy { MATERIAL + ALIASES.mapNotNull { (sf, m) -> MATERIAL[m]?.let { sf to it } } }
+
+private val ALIASES = mapOf(
+    "house" to "home", "person" to "person", "magnifyingglass" to "search", "heart" to "favorite", "star" to "star",
+    "list.bullet" to "list", "plus" to "add", "info.circle" to "info", "bell" to "notifications", "gearshape" to "settings",
+)
+
+private val MATERIAL: Map<String, ImageVector> = mapOf(
+    symbol("home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z"),
+    symbol("person", "M12,12c2.21,0 4,-1.79 4,-4s-1.79,-4 -4,-4 -4,1.79 -4,4 1.79,4 4,4zM12,14c-2.67,0 -8,1.34 -8,4v2h16v-2c0,-2.66 -5.33,-4 -8,-4z"),
+    symbol("search", "M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z"),
+    symbol("favorite", "M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z"),
+    symbol("star", "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z"),
+    symbol("list", "M3,13h2v-2L3,11v2zM3,17h2v-2L3,15v2zM3,9h2L5,7L3,7v2zM7,13h14v-2L7,11v2zM7,17h14v-2L7,15v2zM7,7v2h14L21,7L7,7z"),
+    symbol("add", "M19,13h-6v6h-2v-6L5,13v-2h6L11,5h2v6h6v2z"),
+    symbol("info", "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2L11,7h2v2z"),
+    symbol("notifications", "M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.89,2 2,2zM18,16v-5c0,-3.07 -1.64,-5.64 -4.5,-6.32L13.5,4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.63,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"),
+    symbol("settings", "M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94 0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6 3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z"),
+)
 
 /** O5: the start of a gesture names the screen that it belongs to; the start also takes the focus. A sheet or a cover is a window with its own dispatcher. */
 @Composable

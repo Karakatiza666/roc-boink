@@ -187,6 +187,8 @@ class Replayer(val case: Case, engine: Engine, private val container: Boolean = 
             }
             // A Back is a turn only when the router has an entry back: the recording's next step says so.
             "back" -> if (stepTurns.getOrElse(at + 1) { host.turns } > host.turns) host.call("back") { it.navGo(-1) }
+            // NV11: a tap on a tab is a turn only when the active tab changes: the recording's next step says so.
+            "tab" -> if (stepTurns.getOrElse(at + 1) { host.turns } > host.turns) host.call("tab") { it.navTab(w[1].toInt()) }
             "navigate" -> host.call("navigate") { it.navPush(w[1].substring(1).toByteArray()); 1 }
             "expect-back" -> {} // the history is the engine's, and this one is the recording
             "expect-current-location" -> screens.add(host.screens.live().size)

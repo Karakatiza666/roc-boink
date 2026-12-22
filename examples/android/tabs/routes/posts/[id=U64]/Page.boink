@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Router
+import Route
+Model : { likes : U64 }
+</script>
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_| { likes: 0 }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Post {params.id}</boink:title>
+	<text>post {params.id} likes {likes} url {nav.url}</text>
+	<button onclick={|_| likes = likes + 1}>like</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(PostsId({ id: params.id + 1 })))}>next</button>
+</column>

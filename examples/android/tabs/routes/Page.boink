@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Router
+import Route
+Model : { opened : U64 }
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { opened: 0 }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Start</boink:title>
+	<text>home opened {opened} url {nav.url}</text>
+	<button onclick={|_, ctx| { opened = opened + 1
+		Router.push!(ctx, Route.href(PostsId({ id: 1 }))) }}>post</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(ProfileEdit))}>edit profile</button>
+</column>

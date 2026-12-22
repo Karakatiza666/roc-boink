@@ -212,6 +212,11 @@ func runStackCases(_ path: String) -> [CaseResult] {
             var block: UInt64 = 0, parent = 0
             var attrs: [(String, String)] = []
             for x in w.dropFirst(3) {
+                // NV11: a flag, present with an empty value.
+                if x == Screens.selectedAttr {
+                    attrs.append((x, ""))
+                    continue
+                }
                 let kv = x.split(separator: "=", maxSplits: 1).map(String.init)
                 switch kv[0] {
                 case "block": block = UInt64(kv[1])!
@@ -233,6 +238,8 @@ func runStackCases(_ path: String) -> [CaseResult] {
         case "gone": r.events += r.mirror.removeForTest(Int(w[1])!)
         case "screens": expect(Screens.live(r.mirror).map(\.id), w.dropFirst().map { Int($0)! })
         case "groups": expect(Screens.groups(r.mirror).map { $0.map { String($0.id) }.joined(separator: " ") }.joined(separator: " | "), rest(1))
+        case "tabs": expect(Screens.tabs(r.mirror).map(\.id), w.dropFirst().map { Int($0)! })
+        case "selected": expect(Screens.selected(r.mirror), Int(w[1])!)
         case "close": expect(Screens.closeCount(r.mirror, node(w[1]).key), Int(w[2])!)
         case "gesture":
             if w[1] == "start" { gesture = Screens.gestureStart(r.mirror) } else { expect(Screens.gestureEnd(r.mirror, gesture) ? "sent" : "ignored", w[2]) }

@@ -1,0 +1,10 @@
+<script lang="roc">
+import core.Router
+import Route
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Me</boink:title>
+	<text>profile url {nav.url}</text>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(ProfileEdit))}>edit</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(Index))}>home</button>
+</column>

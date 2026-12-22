@@ -20,13 +20,29 @@ class Screens(private val root: StackNode, private val anim: Anim) {
 
     private fun live(stack: StackNode) = stack.kids.map { it as StackNode }.filter { it.tag == SCREEN && !it.leaving }
 
-    // The first stack of the tree that does not leave (tabs, with a stack each, are a later row).
+    // The first stack of the tree that does not leave; with tabs (T1), the stack of the selected tab.
     private fun stack(n: StackNode): StackNode? {
         if (n.leaving) return null
         if (n.tag == STACK) return n
+        if (n.tag == TABS) return selectedTab(n)?.let { t -> t.kids.map { it as StackNode }.firstOrNull { it.tag == STACK && !it.leaving } }
         for (k in n.kids) stack(k as StackNode)?.let { return it }
         return null
     }
+
+    private fun tabsNode(n: StackNode): StackNode? {
+        if (n.leaving) return null
+        if (n.tag == TABS) return n
+        for (k in n.kids) tabsNode(k as StackNode)?.let { return it }
+        return null
+    }
+
+    private fun selectedTab(tabs: StackNode): StackNode? = tabs.kids.map { it as StackNode }.firstOrNull { it.tag == TAB && it.attr(SELECTED) != null }
+
+    /** NV11: the `tab` children of the `tabs` of the tree, in order; empty with no tabs. */
+    fun tabs(): List<StackNode> = tabsNode(root)?.kids?.map { it as StackNode }?.filter { it.tag == TAB } ?: emptyList()
+
+    /** NV11 (T1): the index of the selected tab (the attribute `selected`), or -1 with no tabs or none selected. */
+    fun selected(): Int = tabs().indexOfFirst { it.attr(SELECTED) != null }
 
     /** The screen on top, or null with no stack. */
     fun top(): StackNode? = live().lastOrNull()
@@ -38,6 +54,8 @@ class Screens(private val root: StackNode, private val anim: Anim) {
             if (n.leaving) return true
             val up = n.up
             if (n.tag == SCREEN && up?.tag == STACK && live(up).lastOrNull()?.key != n.key) return true
+            // T2: a node in a tab that is not selected (its stack is not shown).
+            if (n.tag == TAB && up?.tag == TABS && n.attr(SELECTED) == null) return true
             n = up
         }
         return false
@@ -111,6 +129,9 @@ class Screens(private val root: StackNode, private val anim: Anim) {
 
     companion object {
         const val STACK = "stack"
+        const val TABS = "tabs"
+        const val TAB = "tab"
+        const val SELECTED = "selected"
         const val SCREEN = "screen"
         const val PRESENT = "present"
         const val PUSH = "push"

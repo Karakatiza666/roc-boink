@@ -51,6 +51,8 @@ MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipredu
 NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "link", "deep"]
 # The items of tests/android/sheets.py.
 SHEET_ITEMS = ["open", "back", "drag", "scrim", "close", "guard", "inner", "expand", "cover", "rotation"]
+# The items of tests/android/tabs.py.
+TAB_ITEMS = ["bar", "switch", "back", "other", "guard", "again", "rotation", "kill"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
@@ -70,6 +72,8 @@ ITEMS = [
     *[("nav-" + i, "routes") for i in NAV_ITEMS],
     # NV8: sheets and covers of a routed app (tests/android/sheets.py, on sheets.apk).
     *[("sheet-" + i, "sheets") for i in SHEET_ITEMS],
+    # NV11: tabs of a routed app (tests/android/tabs.py, on tabs.apk).
+    *[("tab-" + i, "tabs") for i in TAB_ITEMS],
     # The element `progress` (tests/android/progress.py, on progress.apk).
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
@@ -90,6 +94,7 @@ GROUPS = {
     "anim-moves": ["anim-" + i for i in MOVE_ITEMS],
     "nav": ["nav-" + i for i in NAV_ITEMS],
     "sheet": ["sheet-" + i for i in SHEET_ITEMS],
+    "tabs": ["tab-" + i for i in TAB_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
@@ -374,6 +379,7 @@ class Run:
         self.player = None
         self.router = None
         self.sheets = None
+        self.tabs = None
         self.bars = None
         self.loops = None
         # The titles that `delete` leaves, for `filter`.
@@ -995,6 +1001,19 @@ class Run:
             self.sheets = sheets.Run(self.d, self)
         return self.sheets.item(name)
 
+    # ------------------------------------------------------------ tabs.apk
+
+    def tab_item(self, name):
+        """One item of tests/android/tabs.py (tabs of a routed app) on tabs.apk."""
+        if self.tabs is None:
+            sys.modules.setdefault("device", sys.modules[__name__])
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("tabs", os.path.join(ROOT, "tests/android/tabs.py"))
+            tabs = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(tabs)
+            self.tabs = tabs.Run(self.d, self)
+        return self.tabs.item(name)
+
     # ------------------------------------------------------------ tasks.apk
 
     def t_tasks(self):
@@ -1557,6 +1576,8 @@ for _name in NAV_ITEMS:
     setattr(Run, "t_nav_" + _name, (lambda n: lambda self: self.nav_item(n))(_name))
 for _name in SHEET_ITEMS:
     setattr(Run, "t_sheet_" + _name, (lambda n: lambda self: self.sheet_item(n))(_name))
+for _name in TAB_ITEMS:
+    setattr(Run, "t_tab_" + _name, (lambda n: lambda self: self.tab_item(n))(_name))
 for _name in PLAY_ITEMS:
     setattr(Run, "t_play_" + _name, (lambda n: lambda self: self.play_item(n))(_name))
 for _name in PROGRESS_ITEMS:

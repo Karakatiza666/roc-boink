@@ -337,7 +337,10 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         // The native stack (Navigation.kt). A `bar` is drawn by its screen, not in its place.
         Screens.STACK -> StackView(host, n, mod.fillMaxSize())
         Screens.SCREEN -> ScreenView(host, n)
-        // image is V2 (A1-SPEC.md 2.4): the schema refuses it for V1 apps.
+        // NV11: tabs, each with its own stack (Navigation.kt); a `tab` draws in its `tabs`.
+        Screens.TABS -> TabsView(host, n, mod.fillMaxSize())
+        // A drawable of the app, else a Material symbol of the host.
+        "image" -> AssetImage(n, mod)
         else -> {}
     }
 }

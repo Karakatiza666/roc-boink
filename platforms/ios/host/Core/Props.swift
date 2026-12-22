@@ -152,7 +152,7 @@ public enum Props {
         case "present":
             try need(Wire.present.contains(w), "not a presentation")
             return .word(w)
-        case "submit", "indeterminate", "hidden":
+        case "submit", "indeterminate", "hidden", "selected":
             try need(w.isEmpty, "\(attr) has no value")
             return .flag(true)
         case "choices":

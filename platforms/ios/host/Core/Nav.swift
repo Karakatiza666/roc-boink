@@ -5,19 +5,40 @@
 public enum Screens {
     public static let stackTag = "stack"
     public static let screenTag = "screen"
+    public static let tabsTag = "tabs"
+    public static let tabTag = "tab"
+    public static let selectedAttr = "selected"
 
     /// O1: the `screen` children of the `stack` that do not leave, in order: what the container shows, and nothing else.
     public static func live(_ m: Mirror) -> [Node] { stack(m, m.root).map { live(m, $0) } ?? [] }
 
     private static func live(_ m: Mirror, _ stack: Node) -> [Node] { m.kids(stack).filter { $0.tag == screenTag && !$0.leaving } }
 
-    // The first stack of the tree that does not leave (tabs, with a stack each, are a later row).
+    // The first stack of the tree that does not leave; with tabs (T1), the stack of the selected tab.
     private static func stack(_ m: Mirror, _ n: Node) -> Node? {
         if n.leaving { return nil }
         if n.tag == stackTag { return n }
+        if n.tag == tabsTag { return selectedTab(m, n).flatMap { t in m.kids(t).first { $0.tag == stackTag && !$0.leaving } } }
         for k in m.kids(n) { if let s = stack(m, k) { return s } }
         return nil
     }
+
+    private static func tabsNode(_ m: Mirror, _ n: Node) -> Node? {
+        if n.leaving { return nil }
+        if n.tag == tabsTag { return n }
+        for k in m.kids(n) { if let t = tabsNode(m, k) { return t } }
+        return nil
+    }
+
+    private static func selectedTab(_ m: Mirror, _ tabs: Node) -> Node? {
+        m.kids(tabs).first { $0.tag == tabTag && $0.attr(selectedAttr) != nil }
+    }
+
+    /// NV11: the `tab` children of the `tabs` of the tree, in order; empty with no tabs.
+    public static func tabs(_ m: Mirror) -> [Node] { tabsNode(m, m.root).map { m.kids($0).filter { $0.tag == tabTag } } ?? [] }
+
+    /// NV11 (T1): the index of the selected tab (the attribute `selected`), or -1 with no tabs or none selected.
+    public static func selected(_ m: Mirror) -> Int { tabs(m).firstIndex { $0.attr(selectedAttr) != nil } ?? -1 }
 
     /// O7: `node` is in a screen that is covered or leaves; the host drops its events.
     public static func blocked(_ m: Mirror, _ node: Node) -> Bool {
@@ -26,6 +47,8 @@ public enum Screens {
             if n.leaving { return true }
             let up = n.parent.flatMap { m.node($0) }
             if n.tag == screenTag, let s = up, s.tag == stackTag, live(m, s).last?.key != n.key { return true }
+            // T2: a node in a tab that is not selected (its stack is not shown).
+            if n.tag == tabTag, up?.tag == tabsTag, n.attr(selectedAttr) == nil { return true }
             next = up
         }
         return false

@@ -188,6 +188,8 @@ ty("N28 Present has Popover", "bad_n28_present_unknown", [
     (M, 'Cover => "cover"', 'Cover => "cover"\n' + T * 3 + 'Popover => "popover"'),
 ])
 ty("O6 Screen has no present", "ok_o6_screen_present", [(M, "Screen : { present : Mobile.Present }", "Screen : { presents : Mobile.Present }")])
+ty("N29 a tab icon is any record", "bad_n29_tab_icon_record", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, icon : { asset : Str } }")])
+ty("O7 Tab has no icon", "ok_o7_tabs_value", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, image : Str }")])
 ty("O5 bar_size_word renamed", "ok_o5_bar_size_and_hidden", [(M, "bar_size_word : Mobile.BarSize -> Str\n\tbar_size_word = |v|", "bar_size_x : Mobile.BarSize -> Str\n\tbar_size_x = |v|")])
 ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 

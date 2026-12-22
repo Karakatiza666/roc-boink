@@ -1124,6 +1124,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "routes", .dir = "examples/android/routes", .module = "" },
         // NV8: sheets and covers of a routed app (tests/android/sheets.py).
         .{ .name = "sheets", .dir = "examples/android/sheets", .module = "" },
+        // NV11: tabs of a routed app (tests/android/tabs.py).
+        .{ .name = "tabs", .dir = "examples/android/tabs", .module = "" },
         // `{@render e}`: the item value.
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },
@@ -1407,6 +1409,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "routes", .module = "" },
         // NV8: sheets and covers (`present` on `screen`), a push in a sheet, a guard that holds a close.
         .{ .name = "sheets", .module = "" },
+        // NV11: tabs, each with its own stack (`tab K`), a push of another tab's page, Back at the root of a tab.
+        .{ .name = "tabs", .module = "" },
         // RV16: `{@render e}` with a Mobile view built from data (the twin of tests/macos/value.steps).
         .{ .name = "value", .module = "Value" },
         // SR6 (T2): a component that uses itself (the twin of tests/macos/rec.steps).
@@ -1528,6 +1532,8 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "routes", .module = "" },
         // NV8: sheets and covers: `present` on `screen`.
         .{ .name = "sheets", .module = "" },
+        // NV11: tabs: `tabs`, `tab`, `selected`, a tab icon (`image`), a turn of the host's own (`tab K`).
+        .{ .name = "tabs", .module = "" },
     };
     const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "mutants" });
     mutants.addFileArg(wire);

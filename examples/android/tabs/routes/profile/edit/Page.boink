@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Router
+Model : { name : Str }
+
+# The navigation that the leave guard holds, for the question of the page: "" when none.
+held_text : Router.Nav -> Str
+held_text = |n|
+	match n.held {
+		Held(Push(_, u)) => "push ${u}"
+		Held(Replace(_, u)) => "replace ${u}"
+		Held(Pop(_, u)) => "pop ${u}"
+		None => ""
+	}
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { name: "" }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Edit profile</boink:title>
+	<boink:leave when={name != ""} />
+	<text>edit url {nav.url}</text>
+	<text-field bind:value={name} aria-label="name" />
+	{#if held_text(nav) != ""}
+		<text>discard the name? held {held_text(nav)}</text>
+		<button onclick={|_, ctx| Router.stay!(ctx, nav)}>stay</button>
+		<button onclick={|_, ctx| { name = ""
+			Router.proceed!(ctx, nav) }}>leave</button>
+	{/if}
+</column>

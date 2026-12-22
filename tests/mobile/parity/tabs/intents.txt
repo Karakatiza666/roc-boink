@@ -1,0 +1,51 @@
+0 step "start"
+0 start ""
+1 step "expect-current-location \"/\""
+1 step "expect-back 0"
+1 step "dump"
+1 step "click button \"post\""
+1 dispatch 7 0 "" -> 1
+2 step "expect-current-location \"/posts/1\""
+2 step "expect-back 1"
+2 step "tab 1"
+3 step "expect-current-location \"/search\""
+3 step "expect-back 1"
+3 step "fill text-field \"boink\""
+3 dispatch 15 0 "boink" -> 1
+4 step "click button \"result\""
+4 dispatch 15 1 "" -> 1
+5 step "expect-current-location \"/posts/7\""
+5 step "dump"
+5 step "tab 1"
+5 step "tab 0"
+6 step "expect-current-location \"/posts/1\""
+6 step "back"
+7 step "left"
+7 left 9 -> 1
+8 step "expect-current-location \"/\""
+8 step "dump"
+8 step "click button \"edit profile\""
+8 dispatch 7 1 "" -> 1
+9 step "expect-current-location \"/profile/edit\""
+9 step "dump"
+9 step "fill text-field@1 \"ada\""
+9 dispatch 23 0 "ada" -> 1
+10 step "expect-back 2"
+10 step "back"
+11 step "expect-current-location \"/profile/edit\""
+11 step "click button \"leave\""
+11 dispatch 28 0 "" -> 1
+12 step "left"
+12 left 21 -> 1
+13 step "expect-current-location \"/profile\""
+13 step "expect-back 1"
+13 step "back"
+14 step "expect-current-location \"/\""
+14 step "expect-back 0"
+14 step "tab 1"
+15 step "expect-current-location \"/posts/7\""
+15 step "back"
+16 step "left"
+16 left 17 -> 1
+17 step "expect-current-location \"/search\""
+17 step "dump"

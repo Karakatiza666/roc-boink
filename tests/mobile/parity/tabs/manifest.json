@@ -1,0 +1,17 @@
+{
+  "case": "tabs",
+  "steps": "tests/android/tabs.steps",
+  "steps_sha256": "e1f2a3105f0ea58ba24fc9c13a2db6ef8d2554fcd80ab9f5fe0b1d09201148a8",
+  "transcript": "tests/android/tabs.out",
+  "wire_version": 1,
+  "turns": 17,
+  "turns_sha256": "13b98ad6b3d82070153a70cf2cc45ce0317efd9d9911bfe0e5b78b54d33373fe",
+  "intents_sha256": "2038f00440063df736bb93a1139f70399e6bfb2e4e13d4d158d9a823e60ef069",
+  "state_sha256": "5d70d21509c589587885c0b445942773db4b76b922b6b832d867c177b3644ae9",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

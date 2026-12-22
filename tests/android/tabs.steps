@@ -1,0 +1,51 @@
+# examples/android/tabs on the Android recording sink (NV11): tabs, each with its own stack. The root layout's `tabs`
+# makes one `tab` for each tab; a tab mounts at its first selection and then stays (docs/MOBILE_NAVIGATION_DESIGN.md 4.3).
+start
+expect-current-location "/"
+expect-back 0
+dump
+# A push in the first tab.
+click button "post"
+expect-current-location "/posts/1"
+expect-back 1
+# The second tab: it mounts at its root; the first tab keeps its stack.
+tab 1
+expect-current-location "/search"
+expect-back 1
+fill text-field "boink"
+click button "result"
+expect-current-location "/posts/7"
+dump
+# The active tab again: nothing changes.
+tab 1
+# Back to the first tab: its top page, with its state.
+tab 0
+expect-current-location "/posts/1"
+back
+left
+expect-current-location "/"
+dump
+# A push of a page that the third tab owns selects it and pushes there.
+click button "edit profile"
+expect-current-location "/profile/edit"
+dump
+# A draft holds the Back in its tab; leave ends it.
+fill text-field@1 "ada"
+expect-back 2
+back
+expect-current-location "/profile/edit"
+click button "leave"
+left
+expect-current-location "/profile"
+# Back at the root of a tab that is not the first selects the first tab.
+expect-back 1
+back
+expect-current-location "/"
+expect-back 0
+# The second tab kept its stack and its query.
+tab 1
+expect-current-location "/posts/7"
+back
+left
+expect-current-location "/search"
+dump

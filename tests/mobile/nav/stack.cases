@@ -1,7 +1,9 @@
 # The host rules of the native stack with no container (docs/MOBILE_NAVIGATION_DESIGN.md 2.2, 6.4): O1, O5, O6, O7, D2.
 # The Kotlin host (StackCasesTest.kt) and the Swift core (Core/Tests/Cases.swift) read this file; the container is the case itself.
 #
-#   node ID TAG [parent=ID] [block=N] [out=WORD|SPEC] [present=WORD]   mount a node, the last child of parent (none: the root)
+#   node ID TAG [parent=ID] [block=N] [out=WORD|SPEC] [present=WORD] [selected]   mount a node, the last child of parent (none: the root)
+#   tabs ID...                                        the `tab` children of `tabs`, in order (NV11)
+#   selected K                                        the index of the selected tab; -1: none (T1)
 #   container on [MS] / container off                 a container attaches (MS: its longest transition) or goes
 #   batch ... commit                                  one applied batch
 #   leave BLOCK FIRST LAST / revive / gone ID         records of the batch
@@ -363,3 +365,81 @@ turn
 > {"turn":0,"id":2,"node":12,"layer":"exit","wait":"outside"}
 > {"turn":1,"left":2}
 > {"turn":2,"left":3}
+
+# Tabs (NV11, docs/MOBILE_NAVIGATION_DESIGN.md 4.3).
+case tabs-live-screens
+node 1 tabs
+node 2 tab parent=1
+node 3 image parent=2
+node 4 stack parent=2
+node 10 screen parent=4 block=1 out=screen
+node 5 tab parent=1 selected
+node 6 image parent=5
+node 7 stack parent=5
+node 20 screen parent=7 block=2 out=screen
+node 21 screen parent=7 block=3 out=screen
+tabs 2 5
+selected 1
+screens 20 21
+agree 2 ok
+agree 1 differs
+gesture start
+gesture end sent
+
+case tabs-events-of-unselected-tabs
+node 1 tabs
+node 2 tab parent=1 selected
+node 3 image parent=2
+node 4 stack parent=2
+node 10 screen parent=4 block=1 out=screen
+node 11 screen parent=4 block=2 out=screen
+node 30 button parent=11 block=2
+node 5 tab parent=1
+node 6 image parent=5
+node 7 stack parent=5
+node 20 screen parent=7 block=3 out=screen
+node 31 button parent=20 block=3
+selected 0
+screens 10 11
+event 1 sent
+event 3 sent
+event 30 sent
+event 10 dropped
+event 6 dropped
+event 20 dropped
+event 31 dropped
+
+case tabs-none-selected
+node 1 tabs
+node 2 tab parent=1
+node 3 stack parent=2
+node 10 screen parent=3 block=1 out=screen
+node 11 screen parent=3 block=2 out=screen
+tabs 2
+selected -1
+screens
+gesture start
+gesture end ignored
+event 11 dropped
+agree 5 ok
+
+case tabs-a-stack-leaves
+node 1 tabs
+node 2 tab parent=1
+node 3 stack parent=2
+node 10 screen parent=3 block=1 out=screen
+node 4 tab parent=1 selected
+node 5 stack parent=4
+node 20 screen parent=5 block=2 out=screen
+node 6 stack parent=4
+node 30 screen parent=6 block=3 out=screen
+node 31 screen parent=6 block=4 out=screen
+screens 20
+batch
+leave 9 5 5
+commit
+screens 30 31
+agree 2 ok
+event 10 dropped
+event 20 dropped
+event 31 sent

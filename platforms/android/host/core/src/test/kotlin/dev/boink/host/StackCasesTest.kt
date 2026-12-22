@@ -37,6 +37,11 @@ private class StackRun(val name: String, val specs: Map<String, String>) {
         var parent = root
         val marks = HashMap<String, String>()
         for (w in kv) {
+            // NV11: a flag, present with an empty value.
+            if (w == Screens.SELECTED) {
+                marks[w] = ""
+                continue
+            }
             val (k, v) = w.split("=", limit = 2)
             when (k) {
                 "block" -> block = v.toLong()
@@ -89,6 +94,8 @@ private class StackRun(val name: String, val specs: Map<String, String>) {
             "gone" -> gone(nodes.getValue(w[1].toInt()))
             "screens" -> expect(screens.live().map { it.id }, w.drop(1).map { it.toInt() })
             "groups" -> expect(screens.groups().joinToString(" | ") { g -> g.joinToString(" ") { it.id.toString() } }, w.drop(1).joinToString(" "))
+            "tabs" -> expect(screens.tabs().map { it.id }, w.drop(1).map { it.toInt() })
+            "selected" -> expect(screens.selected(), w[1].toInt())
             "close" -> expect(screens.closeCount(nodes.getValue(w[1].toInt()).key), w[2].toInt())
             "gesture" -> if (w[1] == "start") gesture = screens.gestureStart() else expect(if (screens.gestureEnd(gesture)) "sent" else "ignored", w[2])
             "event" -> expect(if (screens.blocked(nodes.getValue(w[1].toInt()))) "dropped" else "sent", w[2])

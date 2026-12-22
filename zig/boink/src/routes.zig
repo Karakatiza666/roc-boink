@@ -1782,7 +1782,7 @@ const Gen = struct {
             try o.appendSlice(a, "\n# An open page of the native stack: its own `nav` (the URL of its entry), route and state.\n" ++
                 "Entry : { id : U64, nav : Router.Nav, route : Route, page : Page }\n" ++
                 "\n# A tab of the root layout's `tabs` with its own stack, the last on top (docs/MOBILE_NAVIGATION_DESIGN.md 4.3); no entry before its first selection.\n" ++
-                "TabStack : { n : U64, title : Str, icon : Mobile.Icon, stack : List(Entry) }\n" ++
+                "TabStack : { n : U64, title : Str, icon : Str, stack : List(Entry) }\n" ++
                 "\n# The tabs; `tab` is the active one, `nav` and `route` those of its top entry; `made` is the `id` of the next entry.\n" ++
                 "Model : { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64, layouts : Layouts }\n");
         } else if (g.stack()) {
@@ -1936,8 +1936,7 @@ const Gen = struct {
         }
         if (g.tabbed()) {
             // NV11: a `tab` for each tab of the root layout, with its icon (an `image`) and its own `stack`.
-            const ios = std.mem.eql(u8, g.s.opts.schema.name, "ios");
-            for ([_][]const u8{ "<tabs>\n", "\t{#each tabs as t (t.n)}\n", "\t\t<tab title={t.title} selected={t.n == tab}>\n", if (ios) "\t\t\t<image asset={t.icon.asset} ios-symbol={t.icon.ios_symbol} />\n" else "\t\t\t<image asset={t.icon.asset} />\n", "\t\t\t<stack>\n", "\t\t\t\t{#each t.stack as e (e.id)}\n", if (g.presents()) "\t\t\t\t\t<screen out:screen_exit present={present_of(e.route)}>\n" else "\t\t\t\t\t<screen out:screen_exit>\n", "\t\t\t\t\t\t{#if is_shown(e, layouts)}\n" }) |line| {
+            for ([_][]const u8{ "<tabs>\n", "\t{#each tabs as t (t.n)}\n", "\t\t<tab title={t.title} selected={t.n == tab}>\n", "\t\t\t<image asset={t.icon} />\n", "\t\t\t<stack>\n", "\t\t\t\t{#each t.stack as e (e.id)}\n", if (g.presents()) "\t\t\t\t\t<screen out:screen_exit present={present_of(e.route)}>\n" else "\t\t\t\t\t<screen out:screen_exit>\n", "\t\t\t\t\t\t{#if is_shown(e, layouts)}\n" }) |line| {
                 try o.appendNTimes(a, '\t', ind);
                 try o.appendSlice(a, line);
             }
@@ -2452,7 +2451,7 @@ test "routes: the root layout's `tabs` gives each tab its own stack (NV11), only
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const layout = "<script module lang=\"roc\">\nimport mobile.Mobile\nimport Route\ntabs : List(Mobile.Tab(Route))\ntabs = [{ route: Index, title: \"Home\", icon: { asset: \"home\", ios_symbol: \"house\" } }]\n</script>\n{@render children()}\n";
+    const layout = "<script module lang=\"roc\">\nimport mobile.Mobile\nimport Route\ntabs : List(Mobile.Tab(Route))\ntabs = [{ route: Index, title: \"Home\", icon: \"house\" }]\n</script>\n{@render children()}\n";
     const es = [_]Entry{
         .{ .rel = "routes/Layout.boink", .text = layout },
         .{ .rel = "routes/Page.boink", .text = "<text>x</text>\n" },
@@ -2461,14 +2460,14 @@ test "routes: the root layout's `tabs` gives each tab its own stack (NV11), only
     for ([_]*const schemam.Schema{ &schemam.android, &schemam.ios }) |sc| {
         const t = try scan(a, &es, .{ .schema = sc });
         try std.testing.expectEqual(@as(u32, 0), t.errors);
-        for ([_][]const u8{ "import mobile.Mobile\n", "TabStack : { n : U64, title : Str, icon : Mobile.Icon, stack : List(Entry) }\n", "Model : { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64, layouts : Layouts }\n", "tabs: RoutesLayout.tabs.map_with_index(|t, n| { n, title: t.title, icon: t.icon, stack: [] }), made: 0,", "ctx.port_send!(\"boink.nav\", Str.join_with([\"tabs\"].concat(RoutesLayout.tabs.map(|t| Route.href(t.route))), \"\\n\"))\n", "\t\ttab = n.tab\n\t\ttabs = n.tabs\n", "<tabs>\n", "{#each tabs as t (t.n)}\n", "<tab title={t.title} selected={t.n == tab}>\n", "{#each t.stack as e (e.id)}\n", "tab_event : Str -> Try(", "Ok(t) => selected(m, t.k, t.at, t.url)" }) |x| {
+        for ([_][]const u8{ "import mobile.Mobile\n", "TabStack : { n : U64, title : Str, icon : Str, stack : List(Entry) }\n", "Model : { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64, layouts : Layouts }\n", "tabs: RoutesLayout.tabs.map_with_index(|t, n| { n, title: t.title, icon: t.icon, stack: [] }), made: 0,", "ctx.port_send!(\"boink.nav\", Str.join_with([\"tabs\"].concat(RoutesLayout.tabs.map(|t| Route.href(t.route))), \"\\n\"))\n", "\t\ttab = n.tab\n\t\ttabs = n.tabs\n", "<tabs>\n", "{#each tabs as t (t.n)}\n", "<tab title={t.title} selected={t.n == tab}>\n", "{#each t.stack as e (e.id)}\n", "tab_event : Str -> Try(", "Ok(t) => selected(m, t.k, t.at, t.url)" }) |x| {
             std.testing.expect(std.mem.indexOf(u8, t.routes_boink, x) != null) catch |e| {
                 std.debug.print("{s}: no {s} in\n{s}\n", .{ sc.name, x, t.routes_boink });
                 return e;
             };
         }
-        const ios = std.mem.indexOf(u8, t.routes_boink, "<image asset={t.icon.asset} ios-symbol={t.icon.ios_symbol} />") != null;
-        try std.testing.expect(ios == (sc == &schemam.ios) and std.mem.indexOf(u8, t.routes_boink, "<image asset={t.icon.asset}") != null);
+        // One text on both OSes (the op stream of android and ios is the same): the host finds the image of the name.
+        try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, "<image asset={t.icon} />") != null and std.mem.indexOf(u8, t.routes_boink, "ios-symbol") == null);
         try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, "stack : List(Entry), made") == null);
     }
     // A root layout with no `tabs`: the text of NV4. Another target: no tabs.

@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** The text of a field with its selection, kept by node identity outside composition (risk 5). */
+/** The first character of a marker line of a saved stack with tabs (Host.stack). */
+private const val TAB_MARK = '\t'
+
 class Edit(text: String) {
     var text: String by mutableStateOf(text)
         internal set
@@ -101,9 +104,20 @@ class Host(
     var onBack: (Int) -> Unit = {}
 
     /** The URLs of the router's entries, kept from the navigation asks (the first entry is not announced: its URL is ""); a new process pushes them again (docs/MOBILE_NAVIGATION_DESIGN.md 6.4). */
-    val stack: List<String> get() = entries
+    val stack: List<String> get() = if (activeTab < 0) entries else tabbed()
 
     private val entries = ArrayList<String>()
+
+    /** NV11: the active tab (-1: no tabs) and the entries of the other tabs that were selected once, by tab. */
+    private var activeTab = -1
+    private val parked = HashMap<Int, ArrayList<String>>()
+
+    // With tabs the saved stack is `\ttabs ACTIVE`, then for each tab that has entries `\ttab K` and its URLs (a URL has no tab character).
+    private fun tabbed(): List<String> {
+        val all = HashMap<Int, List<String>>(parked)
+        all[activeTab] = entries
+        return listOf("${TAB_MARK}tabs $activeTab") + all.keys.sorted().flatMap { k -> listOf("${TAB_MARK}tab $k") + all.getValue(k) }
+    }
 
     /** Called with a URL that the app asked the system to open (`Router.load!`). */
     var onOpen: (String) -> Unit = {}
@@ -501,6 +515,7 @@ class Host(
             val text = a.copyOfRange(1, a.size).decodeToString()
             when (a[0].toInt()) {
                 1, 2, 3 -> navigated(text)
+                7 -> tabChanged(text)
                 4 -> onOpen(text)
                 6 -> scrollAsk(text)
             }
@@ -520,6 +535,26 @@ class Host(
         while (entries.size > to) entries.removeAt(entries.size - 1)
         while (entries.size < to) entries.add("")
         entries.add(url)
+    }
+
+    /** NV11, ask 7: tab K is active (text `K\nURL`, the URL of its top entry). The first one names the tab of the entries so far. */
+    private fun tabChanged(text: String) {
+        val nl = text.indexOf('\n')
+        val k = text.substring(0, maxOf(nl, 0)).toIntOrNull() ?: return
+        if (activeTab >= 0 && k != activeTab) {
+            parked[activeTab] = ArrayList(entries)
+            entries.clear()
+            entries.addAll(parked.remove(k) ?: listOf(text.substring(nl + 1)))
+        }
+        activeTab = k
+    }
+
+    /** NV11 (T3): a tap on tab [k] of the tab bar. False when it is the selected tab already or the session ended; else the engine selects it in a turn. */
+    fun selectTab(k: Int): Boolean {
+        checkMain()
+        if (terminated || halted != null || k < 0 || k == screens.selected()) return false
+        call("nav-tab") { it.navTab(k) }
+        return true
     }
 
     // ---------------------------------------------------------------- system Back
@@ -565,6 +600,28 @@ class Host(
     /** A new process, before the first frame: put the saved URL of the first entry back and push the ones above it. */
     fun restore(saved: List<String>) {
         checkMain()
+        // NV11: the stack of each tab, then the active tab again.
+        if (saved.firstOrNull()?.startsWith("${TAB_MARK}tabs ") == true) {
+            val active = saved[0].substringAfter(' ').toIntOrNull() ?: 0
+            var group: Int? = null
+            val urls = ArrayList<String>()
+            val flush = {
+                group?.let { k ->
+                    call("nav-tab") { it.navTab(k) }
+                    restore(ArrayList(urls))
+                }
+                urls.clear()
+            }
+            for (line in saved.drop(1)) {
+                if (line.startsWith("${TAB_MARK}tab ")) {
+                    flush()
+                    group = line.substringAfter(' ').toIntOrNull()
+                } else urls.add(line)
+            }
+            flush()
+            call("nav-tab") { it.navTab(active) }
+            return
+        }
         // "" is a first entry that the router never announced: the app is at it already.
         saved.firstOrNull()?.takeIf { it.isNotEmpty() }?.let { u -> call("nav-replace") { it.navReplace(u.toByteArray()); 1 } }
         for (u in saved.drop(1)) call("nav-push") { it.navPush(u.toByteArray()); 1 }

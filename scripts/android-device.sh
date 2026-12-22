@@ -13,6 +13,7 @@
 # `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
 # routes.apk (examples/android/routes) is for the group nav (tests/android/nav.py, also alone: nav.py SERIAL routes.apk): the system Back of a routed app.
 # sheets.apk (examples/android/sheets) is for the group sheet (tests/android/sheets.py, also alone: sheets.py SERIAL sheets.apk): sheets and covers.
+# tabs.apk (examples/android/tabs) is for the group tabs (tests/android/tabs.py, also alone: tabs.py SERIAL tabs.apk): tabs, each with its own stack.
 # anim.apk (tests/android/anim_tpl) is for the groups anim-play, anim-system and anim-moves (tests/android/anim.py, also alone: anim.py SERIAL anim.apk): the player against the oracle.
 # progress.apk (tests/android/progress_tpl) is for the group progress (tests/android/progress.py): the element `progress`, its accessibility node and its frames.
 # play.apk (tests/android/play_tpl) is for the group play (tests/android/play.py): the loops of `play:`, their life and their cost.

@@ -118,7 +118,7 @@ def decode(wire, tag, attr, w):
     if attr == "present":
         need(w in g["PRESENT"], "not a presentation")
         return w
-    if attr in ("submit", "indeterminate", "hidden"):
+    if attr in ("submit", "indeterminate", "hidden", "selected"):
         need(w == "", f"{attr} has no value")
         return True
     if attr == "choices":

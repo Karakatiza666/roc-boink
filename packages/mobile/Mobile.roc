@@ -174,11 +174,8 @@ Mobile :: [].{
 	## The `screen` value of a page's `<script module>`: how the page opens.
 	Screen : { present : Mobile.Present }
 
-	## The icon of a tab, as an `image`: `asset` is an image of the app (on Android a drawable of the app, else a Material symbol of that name), `ios_symbol` an SF Symbol for iOS ("" for none: the asset).
-	Icon : { asset : Str, ios_symbol : Str }
-
-	## One tab of the `tabs` value of the root layout's `<script module>` (docs/MOBILE_NAVIGATION_DESIGN.md 4.3): the route of its first page, its title and its icon. Each tab has its own stack.
-	Tab(r) : { route : r, title : Str, icon : Mobile.Icon }
+	## One tab of the `tabs` value of the root layout's `<script module>` (docs/MOBILE_NAVIGATION_DESIGN.md 4.3): the route of its first page, its title and its icon. Each tab has its own stack. The icon is the `asset` of an `image`: an image of the app with that name, else a system symbol (iOS: the SF Symbol; Android: a Material symbol of the host, by its Material name or by the SF Symbol name).
+	Tab(r) : { route : r, title : Str, icon : Str }
 
 	# --- Encoders ---
 

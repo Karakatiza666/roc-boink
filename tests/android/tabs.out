@@ -1,0 +1,222 @@
+> start
+= TEMPLATE 7 PROTO 26 ATTRDEF 6 HANDLER 2 SLOT 6 CLONE 9 TEXT 2 ATTR 8 BOOL 1 SUB 2 | views 17 calls 0 blocks 9
+> expect-current-location "/"
+= | views 0 calls 0 blocks 9
+> expect-back 0
+= | views 0 calls 0 blocks 9
+> dump
+(window
+  (column
+    (column
+      (tabs
+        (tab :title "Home" :selected
+          (image :asset "house")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "home opened " "0" " url " "/")
+                (button "post")
+                (button "edit profile")))))
+        (tab :title "Search"
+          (image :asset "magnifyingglass")
+          (stack))
+        (tab :title "Profile"
+          (image :asset "person")
+          (stack))))))
+> click button "post"
+= TEMPLATE 2 PROTO 14 ATTRDEF 2 HANDLER 2 SLOT 1 CLONE 4 TEXT 4 ATTR 2 SUB 1 | views 5 calls 26 blocks 13
+> expect-current-location "/posts/1"
+= | views 0 calls 0 blocks 13
+> expect-back 1
+= | views 0 calls 0 blocks 13
+> tab 1
+= TEMPLATE 2 PROTO 11 ATTRDEF 4 HANDLER 2 SLOT 1 CLONE 4 TEXT 2 ATTR 2 PROP 1 BOOL 2 SUB 1 | views 5 calls 32 blocks 17
+> expect-current-location "/search"
+= | views 0 calls 0 blocks 17
+> expect-back 1
+= | views 0 calls 0 blocks 17
+> fill text-field "boink"
+= TEXT 1 PROP 1 | views 0 calls 8 blocks 17
+> click button "result"
+= TEMPLATE 1 PROTO 1 CLONE 4 TEXT 3 ATTR 2 SUB 1 | views 5 calls 37 blocks 21
+> expect-current-location "/posts/7"
+= | views 0 calls 0 blocks 21
+> dump
+(window
+  (column
+    (column
+      (tabs
+        (tab :title "Home"
+          (image :asset "house")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "home opened " "1" " url " "/")
+                (button "post")
+                (button "edit profile")))
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "post " "1" " likes " "0" " url " "/posts/1")
+                (button "like")
+                (button "next")))))
+        (tab :title "Search" :selected
+          (image :asset "magnifyingglass")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text-field :value "boink" :aria-label "query")
+                (text "search " "boink" " url " "/search")
+                (button "result")))
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "post " "7" " likes " "0" " url " "/posts/7")
+                (button "like")
+                (button "next")))))
+        (tab :title "Profile"
+          (image :asset "person")
+          (stack))))))
+> tab 1
+tab: no change
+= | views 0 calls 0 blocks 21
+> tab 0
+= BOOL 2 | views 0 calls 35 blocks 21
+> expect-current-location "/posts/1"
+= | views 0 calls 0 blocks 21
+> back
+= UNSUB 1 LEAVE 1 | views 0 calls 29 blocks 17 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 17
+> expect-current-location "/"
+= | views 0 calls 0 blocks 17
+> dump
+(window
+  (column
+    (column
+      (tabs
+        (tab :title "Home" :selected
+          (image :asset "house")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "home opened " "1" " url " "/")
+                (button "post")
+                (button "edit profile")))))
+        (tab :title "Search"
+          (image :asset "magnifyingglass")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text-field :value "boink" :aria-label "query")
+                (text "search " "boink" " url " "/search")
+                (button "result")))
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "post " "7" " likes " "0" " url " "/posts/7")
+                (button "like")
+                (button "next")))))
+        (tab :title "Profile"
+          (image :asset "person")
+          (stack))))))
+> click button "edit profile"
+= TEMPLATE 4 PROTO 21 ATTRDEF 6 HANDLER 3 SLOT 6 CLONE 8 TEXT 2 ATTR 4 PROP 1 BOOL 2 SUB 2 | views 9 calls 46 blocks 25
+> expect-current-location "/profile/edit"
+= | views 0 calls 0 blocks 25
+> dump
+(window
+  (column
+    (column
+      (tabs
+        (tab :title "Home"
+          (image :asset "house")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "home opened " "1" " url " "/")
+                (button "post")
+                (button "edit profile")))))
+        (tab :title "Search"
+          (image :asset "magnifyingglass")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text-field :value "boink" :aria-label "query")
+                (text "search " "boink" " url " "/search")
+                (button "result")))
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "post " "7" " likes " "0" " url " "/posts/7")
+                (button "like")
+                (button "next")))))
+        (tab :title "Profile" :selected
+          (image :asset "person")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "profile url " "/profile")
+                (button "edit")
+                (button "home")))
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "edit url " "/profile/edit")
+                (text-field :value "" :aria-label "name")))))))))
+> fill text-field@1 "ada"
+= TEMPLATE 1 PROTO 1 CLONE 1 PROP 1 SUB 1 | views 0 calls 17 blocks 26
+> expect-back 2
+= | views 0 calls 0 blocks 26
+> back
+= TEMPLATE 3 PROTO 7 HANDLER 2 CLONE 3 TEXT 1 | views 3 calls 44 blocks 29
+> expect-current-location "/profile/edit"
+= | views 0 calls 0 blocks 29
+> click button "leave"
+= PROP 1 UNSUB 2 REMOVE 1 LEAVE 1 | views 0 calls 35 blocks 21 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 21
+> expect-current-location "/profile"
+= | views 0 calls 0 blocks 21
+> expect-back 1
+= | views 0 calls 0 blocks 21
+> back
+= BOOL 2 | views 0 calls 35 blocks 21
+> expect-current-location "/"
+= | views 0 calls 0 blocks 21
+> expect-back 0
+= | views 0 calls 0 blocks 21
+> tab 1
+= BOOL 2 | views 0 calls 35 blocks 21
+> expect-current-location "/posts/7"
+= | views 0 calls 0 blocks 21
+> back
+= UNSUB 1 LEAVE 1 | views 0 calls 29 blocks 17 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 17
+> expect-current-location "/search"
+= | views 0 calls 0 blocks 17
+> dump
+(window
+  (column
+    (column
+      (tabs
+        (tab :title "Home"
+          (image :asset "house")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "home opened " "1" " url " "/")
+                (button "post")
+                (button "edit profile")))))
+        (tab :title "Search" :selected
+          (image :asset "magnifyingglass")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text-field :value "boink" :aria-label "query")
+                (text "search " "boink" " url " "/search")
+                (button "result")))))
+        (tab :title "Profile"
+          (image :asset "person")
+          (stack
+            (screen :data-boink-out "screen"
+              (column :spacing "8" :padding "16 16 16 16"
+                (text "profile url " "/profile")
+                (button "edit")
+                (button "home")))))))))

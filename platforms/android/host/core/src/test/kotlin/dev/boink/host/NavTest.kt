@@ -50,7 +50,82 @@ class NavEngine : Engine {
     override fun ask(): ByteArray? = asks.removeFirstOrNull()
 }
 
+/** NV11: an engine with tabs (roots `/` and `/p`): one list for each tab; a tab ask (7) at the start and at each change. */
+class TabEngine : Engine {
+    val calls = ArrayList<String>()
+    val lists = hashMapOf(0 to arrayListOf("/"))
+    var active = 0
+    val asks = ArrayDeque<ByteArray>(listOf(byteArrayOf(7) + "0\n/".toByteArray()))
+
+    override fun start(flags: ByteArray, options: Int) { calls.add("start") }
+    override fun dispatch(block: Long, handler: Int, data: ByteArray) = 1
+    override fun fire(block: Long, sub: Int, data: ByteArray) = 1
+    override fun timer(id: Int, now: Long) = 1
+    override fun left(block: Long) = 1
+    override fun ops() = ByteArray(0)
+    override fun arena() = ByteArray(0)
+    override fun clear() {}
+    override fun deinit() {}
+    private val list get() = lists.getValue(active)
+
+    override fun navTab(k: Int): Int {
+        calls.add("tab $k")
+        if (k == active || k > 1) return 0
+        active = k
+        lists.getOrPut(k) { arrayListOf(if (k == 0) "/" else "/p") }
+        asks.add(byteArrayOf(7) + "$k\n${list.last()}".toByteArray())
+        return 1
+    }
+
+    override fun navGo(n: Int): Int {
+        calls.add("go $n")
+        if (list.size == 1) return if (active != 0) navTab(0) else 0
+        list.removeAt(list.size - 1)
+        asks.add(byteArrayOf(3) + "${list.size - 1}\n${list.last()}".toByteArray())
+        return 1
+    }
+
+    override fun navPush(url: ByteArray) {
+        calls.add("push ${url.decodeToString()}")
+        list.add(url.decodeToString())
+        asks.add(byteArrayOf(1) + "${list.size - 1}\n${url.decodeToString()}".toByteArray())
+    }
+
+    override fun navReplace(url: ByteArray) {
+        calls.add("replace ${url.decodeToString()}")
+        if (list.last() == url.decodeToString()) return
+        list[list.size - 1] = url.decodeToString()
+        asks.add(byteArrayOf(2) + "${list.size - 1}\n${url.decodeToString()}".toByteArray())
+    }
+
+    override fun navBack() = if (list.size > 1 || active != 0) 1 else 0
+    override fun ask(): ByteArray? = asks.removeFirstOrNull()
+}
+
 class NavTest {
+    @Test fun tabsKeepAStackForEachTabAndANewProcessRestoresEachTab() {
+        val e = TabEngine()
+        val h = Host(e, { 0L })
+        h.start()
+        h.call("probe") { 1 }
+        h.call("push") { it.navPush("/a".toByteArray()); 1 }
+        assertTrue(h.selectTab(1))
+        h.call("push") { it.navPush("/p/x".toByteArray()); 1 }
+        assertEquals(listOf("\ttabs 1", "\ttab 0", "", "/a", "\ttab 1", "/p", "/p/x"), h.stack)
+        // Back at the root of the second tab selects the first one, as a Back of the router.
+        assertTrue(h.systemBack())
+        assertTrue(h.systemBack())
+        assertEquals(listOf("\ttabs 0", "\ttab 0", "", "/a", "\ttab 1", "/p"), h.stack)
+        // A new process: each tab with its entries, then the active tab.
+        val e2 = TabEngine()
+        val h2 = Host(e2, { 0L })
+        h2.start()
+        h2.call("probe") { 1 }
+        h2.restore(listOf("\ttabs 1", "\ttab 0", "/", "/a", "\ttab 1", "/p", "/p/x"))
+        assertEquals(listOf("start", "tab 0", "replace /", "push /a", "tab 1", "replace /p", "push /p/x", "tab 1"), e2.calls)
+        assertEquals(listOf("\ttabs 1", "\ttab 0", "", "/a", "\ttab 1", "/p", "/p/x"), h2.stack)
+    }
+
     private fun host(e: NavEngine = NavEngine()): Pair<Host, NavEngine> {
         val h = Host(e, { 0L })
         h.start()

@@ -40,7 +40,7 @@ expect {
 	h0 = at("/")
 	h = navs(h0, ["tab\n0\n0\n/"])
 	t = h.html()
-	sizes(h0) == [0, 0] and sizes(h) == [1, 0] and t.contains("<tab title=\"Home\" selected><image asset=\"home\"></image><stack><screen data-boink-out=\"screen\" present=\"push\"><column><text>home") and t.contains("<tab title=\"Profile\"><image asset=\"person\"></image><stack></stack></tab>") and h.lawful()
+	sizes(h0) == [0, 0] and sizes(h) == [1, 0] and t.contains("<tab title=\"Home\" selected><image asset=\"house\"></image><stack><screen data-boink-out=\"screen\" present=\"push\"><column><text>home") and t.contains("<tab title=\"Profile\"><image asset=\"person\"></image><stack></stack></tab>") and h.lawful()
 }
 
 # Each tab keeps its stack and its page state; a tab mounts at its first selection and then stays.

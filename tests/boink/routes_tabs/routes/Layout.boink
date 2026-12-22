@@ -10,8 +10,8 @@ init = |flags| { user: flags }
 
 tabs : List(Mobile.Tab(Route))
 tabs = [
-	{ route: Index, title: "Home", icon: { asset: "home", ios_symbol: "house" } },
-	{ route: Profile, title: "Profile", icon: { asset: "person", ios_symbol: "person" } },
+	{ route: Index, title: "Home", icon: "house" },
+	{ route: Profile, title: "Profile", icon: "person" },
 ]
 </script>
 <column>

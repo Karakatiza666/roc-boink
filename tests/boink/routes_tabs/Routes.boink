@@ -21,7 +21,7 @@ Layouts : { root : RoutesLayout.Model }
 Entry : { id : U64, nav : Router.Nav, route : Route, page : Page }
 
 # A tab of the root layout's `tabs` with its own stack, the last on top (docs/MOBILE_NAVIGATION_DESIGN.md 4.3); no entry before its first selection.
-TabStack : { n : U64, title : Str, icon : Mobile.Icon, stack : List(Entry) }
+TabStack : { n : U64, title : Str, icon : Str, stack : List(Entry) }
 
 # The tabs; `tab` is the active one, `nav` and `route` those of its top entry; `made` is the `id` of the next entry.
 Model : { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64, layouts : Layouts }
@@ -219,7 +219,7 @@ init! = |flags, ctx| {
 		<tabs>
 			{#each tabs as t (t.n)}
 				<tab title={t.title} selected={t.n == tab}>
-					<image asset={t.icon.asset} />
+					<image asset={t.icon} />
 					<stack>
 						{#each t.stack as e (e.id)}
 							<screen out:screen_exit present={present_of(e.route)}>

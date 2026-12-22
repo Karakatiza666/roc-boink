@@ -1,0 +1,17 @@
+<script module lang="roc">
+import mobile.Mobile
+import Route
+
+# One tab for each entry: the first page of its stack, its title and its icon. The icon is an
+# image of the app with that name, else a system symbol: the SF Symbol of that name on iOS, the
+# same symbol of Material on Android.
+tabs : List(Mobile.Tab(Route))
+tabs = [
+	{ route: Index, title: "Home", icon: "house" },
+	{ route: Search, title: "Search", icon: "magnifyingglass" },
+	{ route: Profile, title: "Profile", icon: "person" },
+]
+</script>
+<column>
+	{@render children()}
+</column>

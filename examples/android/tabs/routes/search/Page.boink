@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Router
+import Route
+Model : { query : Str }
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { query: "" }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Find</boink:title>
+	<text-field bind:value={query} aria-label="query" />
+	<text>search {query} url {nav.url}</text>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(PostsId({ id: 7 })))}>result</button>
+</column>
