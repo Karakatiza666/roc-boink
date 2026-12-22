@@ -223,7 +223,7 @@ shown = |f, t| f == "all" or (f == "open") == !t.done
 load_quote! : Io({}), Writer(Str) => Try({}, [Canceled])
 load_quote! = |io, w| { ... io.get_text!("/quote") ...; w.write!(|_| text); Ok({}) }
 </script>
-<script module lang="roc">
+<script public lang="roc">
 init! = |_flags, _ctx| { count: 0, todos: [], filter: "all", draft: "", next: 0, quote: "" }
 </script>
 {@derived left : U64 = todos.keep_if(|t| !t.done).len()}
