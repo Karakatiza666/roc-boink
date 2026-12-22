@@ -712,6 +712,27 @@ CPU testing: `step` is an ordinary function. An `expect` calls it on a few pixel
 4. Progressive refinement: a coarse pass (every fourth pixel), then the full grid. A small pan reuses the orbit and BLA buffers and recomputes the uncovered strip.
 5. Compaction (prefix scan and scatter) waits until a measurement shows idle invocations cost more than the scan.
 
+As built (M5, `packages/mandelbrot`):
+
+| Item | Built |
+| --- | --- |
+| Kernels | `direct` (F32), `perturb` (floatexp, Zhuoran rebasing), `colour`, `reduce` (blocks of 16, chained to one word). Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
+| Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. `perturb` uses the graph view (`Wgsl.compile`): the inline view of floatexp code crashes the reify compiler; the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
+| Orbit | `Orbit.reference(view)` in `BigFloat`, stored as `floatexp.Complex` (12 bytes: `e`, `im`, `re`) |
+| `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method })`, at most 65535 * 64 pixels (the kernels index by `gid.x`); `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer |
+| BLA | not built |
+
+Tolerances, measured (48 by 32 pixels; a pixel differs when its iteration count or colour differs):
+
+| Comparison | Bound | Measured |
+| --- | --- | --- |
+| GPU states against the CPU twin (Chromium SwiftShader): direct, perturbation at `4e-3`, floatexp at `1e-50` | 0 words | 0 of 6144 and 9216 words |
+| CPU twin against a direct F64 iteration: F32 direct | 8 of 1536 | 4 |
+| CPU twin against F64: perturbation, three views | 6, 6 of 1536; 14 of 768 | 3, 2, 9 |
+| CPU twin against a BigFloat iteration at `1e-50` | 0 of 48 | 0 |
+
+The differences with F64 are pixels at the boundary of the set, where the count is chaotic. A real GPU may contract `a * b + c` to one rounding, so the first row holds for SwiftShader only; measure it on hardware before a bound is used there.
+
 ### 8.5 The app
 
 ```

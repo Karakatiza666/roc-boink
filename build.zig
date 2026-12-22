@@ -19,6 +19,7 @@
 //!   zig build e2e-templates  the template browser tests (scripts/boink-e2e.sh)
 //!   zig build e2e-templates-1 to -4  its four parts, one CI step each
 //!   zig build spec-web-gpu  the shared GPU specs on the web runner with WebGPU, and mutants (scripts/spec-web-gpu.sh)
+//!   zig build gpu-packages-test, mandelbrot-kernels  the numeric and Mandelbrot packages; the generated kernels
 //!   zig build gpu-web  core GpuDevice and Gpu on the web: www, a built site, a single file, mutants (scripts/gpu-web.sh)
 //!   zig build worker-web  core Worker on the web (scripts/worker-web.sh)
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
@@ -414,10 +415,12 @@ pub fn build(b: *std.Build) void {
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
-    // The numeric packages (packages/floatexp, packages/bigfloat): their expects, also part of
-    // test-roc; gpu-packages-test adds their mutants and the timing of a 10000-digit product (tests/numeric).
-    const gpu_packages = b.step("gpu-packages-test", "roc test of packages/floatexp and packages/bigfloat, their mutants, and the time of a 10000-digit BigFloat product at --opt=speed");
-    for ([_][]const u8{ "packages/floatexp/main.roc", "packages/bigfloat/main.roc" }) |f| {
+    // The numeric and Mandelbrot packages (packages/floatexp, packages/bigfloat,
+    // packages/mandelbrot): their expects, also part of test-roc; gpu-packages-test adds their
+    // mutants, the timing of a 10000-digit product (tests/numeric) and the render loop and the
+    // `where` fixture on CPU fakes (tests/mandelbrot/run.sh).
+    const gpu_packages = b.step("gpu-packages-test", "roc test of packages/floatexp, bigfloat and mandelbrot, their mutants, mandelbrot's render! on a CPU fake, and the time of a 10000-digit BigFloat product at --opt=speed");
+    for ([_][]const u8{ "packages/floatexp/main.roc", "packages/bigfloat/main.roc", "packages/mandelbrot/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
         test_roc.dependOn(&t.step);
@@ -426,9 +429,16 @@ pub fn build(b: *std.Build) void {
     const numeric_timing = b.addSystemCommand(&.{ "tests/numeric/timing.sh", roc, b.graph.zig_exe, "build/numeric" });
     numeric_timing.has_side_effects = true;
     gpu_packages.dependOn(&numeric_timing.step);
+    const mandelbrot_run = b.addSystemCommand(&.{ "tests/mandelbrot/run.sh", roc, b.graph.zig_exe, "build/gpu-pkg" });
+    mandelbrot_run.has_side_effects = true;
+    mandelbrot_run.step.dependOn(&numeric_timing.step);
+    gpu_packages.dependOn(&mandelbrot_run.step);
     const numeric_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/numeric/mutants.py", roc });
     numeric_mutants.has_side_effects = true;
     numeric_timing.step.dependOn(&numeric_mutants.step);
+    // packages/mandelbrot's committed WGSL against its generator (tests/mandelbrot/gen.roc), which
+    // needs the reify compiler; without one the step only says so (as wgsl-test).
+    const kernels_step = b.step("mandelbrot-kernels", "Optional: the committed .wgsl of packages/mandelbrot equals the generator output (-Dreify-roc or ROC_REIFY; BLESS=1 writes them)");
     // The wgsl translator (packages/wgsl, tests/wgsl): an optional package that needs the reify
     // compiler, never the pin. It runs only when a reify compiler is given, and no other step needs it.
     const wgsl_test = b.step("wgsl-test", "Optional: the wgsl translator package and its kernels (tests/wgsl) with the reify compiler (-Dreify-roc or ROC_REIFY); naga validation with -Dnaga or NAGA");
@@ -442,6 +452,15 @@ pub fn build(b: *std.Build) void {
         const wgsl_skip = b.addSystemCommand(&.{ "echo", "wgsl-test: SKIPPED, no reify compiler (-Dreify-roc=<path> or ROC_REIFY); the wgsl package is optional" });
         wgsl_skip.has_side_effects = true;
         wgsl_test.dependOn(&wgsl_skip.step);
+    }
+    if (reify_roc) |reify| {
+        const gen_run = b.addSystemCommand(&.{ "scripts/mandelbrot-kernels.sh", reify, "build/mandelbrot" });
+        gen_run.has_side_effects = true;
+        kernels_step.dependOn(&gen_run.step);
+    } else {
+        const gen_skip = b.addSystemCommand(&.{ "echo", "mandelbrot-kernels: SKIPPED, no reify compiler (-Dreify-roc=<path> or ROC_REIFY); the committed .wgsl files are used" });
+        gen_skip.has_side_effects = true;
+        kernels_step.dependOn(&gen_skip.step);
     }
     // The counter spec (examples/counter_l3/specs/counter.scm) runs on the app itself in
     // spec-native below (examples/counter_l3/app.roc has no spec import: it builds from the release URLs).

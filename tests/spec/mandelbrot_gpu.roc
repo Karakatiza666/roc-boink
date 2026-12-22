@@ -1,0 +1,213 @@
+app [Model, main] {
+	bigfloat: "../../packages/bigfloat/main.roc",
+	core: "../../packages/core/main.roc",
+	floatexp: "../../packages/floatexp/main.roc",
+	html: "../../packages/html/main.roc",
+	mandelbrot: "../../packages/mandelbrot/main.roc",
+	pf: platform "../../platforms/web/main.roc",
+}
+
+import core.App
+import core.Ctx
+import core.Gpu
+import core.GpuDevice
+import core.Io
+import core.View
+import html.Html exposing [attr, el, on_click_with, text, text_of]
+import bigfloat.BigFloat
+import floatexp.FloatExp
+import mandelbrot.Cpu
+import mandelbrot.Orbit
+import mandelbrot.Render
+
+# The GPU readback test of packages/mandelbrot (tests/spec/specs/gpu_mandelbrot.scm): a button
+# per view draws it with `render!` on the device's `Gpu` handle into a 48 by 32 canvas, reads the
+# final states back, and compares them with the CPU twin of the same kernel run to the end. A
+# line per view: the pixels whose iteration count differs, against a bound that
+# docs/design/gpu-worker-design.md 8.3 records.
+Model : { log : List(Str) }
+
+main = App.{ init!, view }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { log: [] }
+
+# `core.Gpu` without the present. Chromium on SwiftShader loses the device at the first present
+# of a WebGPU canvas (tests/e2e/gpu_web.mjs), so the views below draw through this handle: the
+# kernels run and write the surface's storage texture, and nothing is presented. The `present`
+# button (no spec clicks it) gives `render!` the plain `core.Gpu`.
+Quiet(s) := { gpu : Gpu(s) }.{
+	upload! : Quiet(s), { usage : List(GpuDevice.Usage), owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Buffer, GpuDevice.Error)
+	upload! = |q, o, bytes| q.gpu.upload!(o, bytes)
+
+	buffer! : Quiet(s), { size : U64, usage : List(GpuDevice.Usage), owner : GpuDevice.Owner } => Try(GpuDevice.Buffer, GpuDevice.Error)
+	buffer! = |q, o| q.gpu.buffer!(o)
+
+	pipeline! : Quiet(s), Gpu.Kernel => Try(Gpu.Pipeline, GpuDevice.Error)
+	pipeline! = |q, k| q.gpu.pipeline!(k)
+
+	dispatch! : Quiet(s), Gpu.Pipeline, List(Gpu.Bind), U32 => Try({}, GpuDevice.Error)
+	dispatch! = |q, p, binds, items| q.gpu.dispatch!(p, binds, items)
+
+	read! : Quiet(s), GpuDevice.Buffer, U64, U64 => Try(List(U8), GpuDevice.Error)
+	read! = |q, b, offset, len| q.gpu.read!(b, offset, len)
+
+	frame! : Quiet(s), GpuDevice.Surface => Try({}, GpuDevice.Error)
+	frame! = |_, _| Ok({})
+}
+
+# A view of the test: its name, its center, the size of a pixel, the method and the bound.
+Shot : { name : Str, re : F64, im : F64, step : F64, limit : U32, perturb : Bool, bound : U64 }
+
+direct : Shot
+direct = { name: "direct", re: -0.5, im: 0.0, step: 0.06, limit: 200, perturb: Bool.False, bound: 0 }
+
+shallow : Shot
+shallow = { name: "perturb", re: -0.75, im: 0.1, step: 0.004, limit: 300, perturb: Bool.True, bound: 0 }
+
+deep : Shot
+deep = { name: "deep", re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, perturb: Bool.True, bound: 0 }
+
+number : F64 -> BigFloat
+number = |x| BigFloat.from_f64(x, 5) ?? BigFloat.zero(5)
+
+shoot! : Io(Model), Shot => Try(Str, GpuDevice.Error)
+shoot! = |io, shot| {
+	device = GpuDevice.open!(io)?
+	surface = device.surface!("pic")?
+	gpu = Gpu.on(device)
+	area = { center_re: number(shot.re), center_im: number(shot.im), limit: shot.limit, scale: FloatExp.from_f64(shot.step) }
+	orbit = if (shot.perturb) Orbit.reference(area) else []
+	method = if (shot.perturb) Perturb else Direct
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, method })?
+	count = surface.width.to_u64() * surface.height.to_u64()
+	stride = if (shot.perturb) 6 else 4
+	got =
+		match drawn.state {
+			[buffer] => gpu.read!(buffer, 0, count * stride * 4)?
+			_ => []
+		}
+	zeros = List.repeat(0, count * stride * 4)
+	want =
+		if shot.perturb {
+			params = Cpu.perturb_params_bytes({ chunk: shot.limit, height: surface.height, limit: shot.limit, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
+			Cpu.perturb(orbit, params, zeros, count)
+		} else {
+			params = Cpu.direct_params_bytes({ chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), height: surface.height, limit: shot.limit, step: shot.step.to_f32_wrap(), width: surface.width })
+			Cpu.direct(params, zeros, count)
+		}
+	counts = |bytes|
+		if shot.perturb {
+			Cpu.perturb_states(bytes).map(|s| (s.done, s.n))
+		} else {
+			Cpu.direct_states(bytes).map(|s| (s.done, s.n))
+		}
+	a = counts(got)
+	b = counts(want)
+	var $differ = 0.U64
+	var $unfinished = 0.U64
+	var $values = []
+	for i in 0.U64..<count {
+		(done, n) = a.get(i) ?? (0, 0)
+		(_, expected) = b.get(i) ?? (0, 0)
+		if n != expected {
+			$differ = $differ + 1
+		}
+		if done != 1 {
+			$unfinished = $unfinished + 1
+		}
+		if !$values.contains(n) {
+			$values = $values.append(n)
+		}
+	}
+	detail = if ($values.len() > 3) "detail" else "no detail"
+	words_got = Cpu.words_of(got)
+	words_want = Cpu.words_of(want)
+	var $words = 0.U64
+	for i in 0.U64..<words_want.len() {
+		if (words_got.get(i) ?? 0) != (words_want.get(i) ?? 0) {
+			$words = $words + 1
+		}
+	}
+	verdict = if ($differ <= shot.bound and $unfinished == 0 and a.len() == count) "ok" else "FAIL"
+	Ok("${shot.name} ${verdict}: ${surface.width.to_str()}x${surface.height.to_str()}, ${$differ.to_str()} counts differ, ${$words.to_str()} of ${words_want.len().to_str()} state words differ, ${$unfinished.to_str()} unfinished, ${detail}")
+}
+
+present! : Io(Model) => Try({}, [Canceled])
+present! = |io| {
+	done =
+		match GpuDevice.open!(io) {
+			Ok(device) =>
+				match device.surface!("pic") {
+					Ok(surface) => Render.render!(Gpu.on(device), { surface, width: surface.width, height: surface.height }, home, [], Render.options)
+					Err(e) => Err(e)
+				}
+			Err(e) => Err(e)
+		}
+	match done {
+		Ok(_) => Ok({})
+		Err(Canceled) => Err(Canceled)
+		Err(e) => {
+			io.write!(|m| { ..m, log: m.log.append(GpuDevice.message(e)) })
+			Ok({})
+		}
+	}
+}
+
+home : Orbit.View
+home = { center_re: number(-0.5), center_im: number(0.0), limit: 200, scale: FloatExp.from_f64(0.06) }
+
+shot! : Io(Model), Shot => Try({}, [Canceled])
+shot! = |io, shot| {
+	line =
+		match shoot!(io, shot) {
+			Ok(done) => Ok(done)
+			Err(Canceled) => Err(Canceled)
+			Err(e) => Ok("${shot.name} FAIL: ${GpuDevice.message(e)}")
+		}?
+	io.write!(|m| { ..m, log: m.log.append(line) })
+	Ok({})
+}
+
+button : Shot -> View(Model)
+button = |shot|
+	el(
+		"button",
+		[
+			attr("id", shot.name),
+			on_click_with(
+				|m, ctx| {
+					ctx.run!(|io| shot!(io, shot))
+					m
+				},
+			),
+		],
+		[text(shot.name)],
+	)
+
+view : View(Model)
+view =
+	el(
+		"main",
+		[],
+		[
+			el("canvas", [attr("data-gpu", "pic"), attr("style", "display: block; width: 48px; height: 32px")], []),
+			button(direct),
+			button(shallow),
+			button(deep),
+			el(
+				"button",
+				[
+					attr("id", "present"),
+					on_click_with(
+						|m, ctx| {
+							ctx.run!(present!)
+							m
+						},
+					),
+				],
+				[text("present")],
+			),
+			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, " | "))]),
+		],
+	)

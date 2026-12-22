@@ -1,0 +1,11 @@
+test "GPU Mandelbrot: the states of the GPU kernels equal the CPU twins"
+ok 1 click css "#direct"
+ok 2 wait 3000
+ok 3 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail"
+ok 4 click css "#perturb"
+ok 5 wait 3000
+ok 6 click css "#deep"
+ok 7 wait 3000
+ok 8 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail"
+ok 9 expect-law
+passed 9 of 9
