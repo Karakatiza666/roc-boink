@@ -646,6 +646,21 @@ fn screenshot(back: *Sdl, path: []const u8) void {
     say("screenshot {s}: {d}x{d}\n", .{ path, w, h });
 }
 
+/// Dev mode: the main window's place for the state file. Wayland gives no position.
+fn windowPlace() devmod.Place {
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var x: c_int = 0;
+    var y: c_int = 0;
+    _ = c.SDL_GetWindowSize(st.back.window, &w, &h);
+    var p: devmod.Place = .{ .w = w, .h = h };
+    if (!std.mem.eql(u8, cstr(c.SDL_GetCurrentVideoDriver()), "wayland") and c.SDL_GetWindowPosition(st.back.window, &x, &y)) {
+        p.x = x;
+        p.y = y;
+    }
+    return p;
+}
+
 /// µs from `now` to `deadline` (ns), rounded up; never "forever".
 fn usUntil(deadline: u64, now: u64) u32 {
     return @intCast(@min((deadline -| now + 999) / 1000, std.math.maxInt(u32) - 1));
@@ -691,6 +706,8 @@ pub fn run(args_in: []const []const u8) u8 {
     }
     // The app-drawn title bar and frame come on top of the content's size (`decor.zig`).
     size = decor.grow(size);
+    // Dev mode: the size the window had before the rebuild (it has the frame already).
+    if (devmod.window_place) |p| size = .{ .w = @floatFromInt(p.w), .h = @floatFromInt(p.h) };
 
     st.threaded = .init_single_threaded;
     // A close request of the last window is not a quit: the main window's `on_close`
@@ -710,6 +727,9 @@ pub fn run(args_in: []const []const u8) u8 {
     }) catch |err| {
         std.debug.print("[host] cannot open a window ({s}): {s}\n", .{ video, @errorName(err) });
         return 1;
+    };
+    if (devmod.window_place) |p| if (p.x != null and p.y != null) {
+        _ = c.SDL_SetWindowPosition(st.back.window, p.x.?, p.y.?);
     };
     st.win = dvui.Window.init(@src(), gpa, st.back.backend(), .{}) catch fatal("DVUI window init failed");
     st.win.open_flag = &st.open;
@@ -757,8 +777,9 @@ pub fn run(args_in: []const []const u8) u8 {
         // The dev warning of an each that is not lazy: the spec hosts only (`COUNTERS`), so the release host has no scan.
         if (E.Core.COUNTERS and devmod.on()) E.Core.devBigEach();
         if (devmod.on()) switch (devmod.poll(&E.devSwap)) {
-            1 => dvui_at = 0,
+            1, 3 => dvui_at = 0,
             2 => {
+                devmod.window_place = windowPlace();
                 devmod.save(E.Core.MODEL);
                 break;
             },

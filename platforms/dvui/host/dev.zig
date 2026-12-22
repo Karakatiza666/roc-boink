@@ -23,8 +23,12 @@
 //!   app's `ops`, boink's `dvui-dev` schema) and mounts it with the model it holds. The
 //!   render law stops after a swap (the static render is the build's).
 //!
-//! The window's place is not kept (SDL places a new window), and there is no overlay: a
-//! failed build's report goes to boink's terminal.
+//! - **Build errors.** Each poll reads `dev-error` next to the state file into `report` ("" when
+//!   empty or not there); `windows.devOverlay` draws it over the main window. "Model not kept"
+//!   is `notice`, shown in the same window for 5 s from the first poll.
+//! - **Window place.** The state file has `window main X Y W H` (`- -` for X Y where the system
+//!   gives no position: Wayland). The start reads it into `window_place`, the window host places
+//!   its main window from it and sets it again before `save`.
 const std = @import("std");
 const os = @import("os.zig");
 const sys = os.sys;
@@ -47,6 +51,23 @@ pub export var boink_dev_table: ?*const Table = null;
 
 /// A swap ran: the render law no longer holds (the static render is the build's).
 pub var swapped = false;
+
+/// The report of a failed build, without its last newlines ("" none): the dev overlay.
+pub var report: []const u8 = "";
+/// "Model not kept: REASON" while it is shown ("" none).
+pub var notice: []const u8 = "";
+/// `window main X Y W H`: the main window's place (null: none yet).
+pub var window_place: ?Place = null;
+
+pub const Place = struct { x: ?i32 = null, y: ?i32 = null, w: i32, h: i32 };
+
+const NOTICE_NS = 5 * std.time.ns_per_s;
+var NOTICE_BUF: [300]u8 = undefined;
+var NOTICE_END: u64 = 0;
+var ERROR_FILE: [:0]const u8 = "";
+/// The text of `dev-error` at the last poll (owned), and `report`'s bytes (`drawable`, owned).
+var ERROR: []u8 = &.{};
+var SHOWN: []u8 = &.{};
 
 var STATE: [:0]const u8 = "";
 var MODEL: [:0]const u8 = "";
@@ -73,7 +94,8 @@ pub fn kept(fresh: abi.RocBox) abi.RocBox {
     return t.kept(fresh);
 }
 
-/// 0 nothing; 1 new markup swapped in through `swap`; 2 SIGTERM or the quit file: `save`, then end.
+/// 0 nothing; 1 new markup swapped in through `swap`; 2 SIGTERM or the quit file: `save`, then
+/// end; 3 `report` or `notice` changed: draw a frame.
 pub fn poll(swap: *const fn ([]const u8) bool) u32 {
     const t = boink_dev_table orelse return 0;
     return t.poll(swap);
@@ -98,11 +120,13 @@ export fn roc_dev() callconv(.c) void {
     SPECS = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-specs" }, 0) catch return;
     QUIT = std.mem.concatWithSentinel(gpa, u8, &.{ state, ".quit" }, 0) catch return;
     _ = sys.unlinkat(sys.AT.FDCWD, QUIT.ptr, 0);
+    ERROR_FILE = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-error" }, 0) catch return;
     if (std.c.getenv("BOINK_DEV_BUILD")) |b| BUILD = std.fmt.parseInt(u32, std.mem.span(b), 10) catch null;
     if (readFile(STATE)) |text| {
         defer gpa.free(text);
         var lines = std.mem.splitScalar(u8, text, '\n');
         while (lines.next()) |line| {
+            if (std.mem.startsWith(u8, line, "window main ")) window_place = parsePlace(line["window main ".len..]);
             if (std.mem.startsWith(u8, line, "model ")) MODEL_LEN = std.fmt.parseInt(usize, line["model ".len..], 10) catch null;
         }
     }
@@ -111,6 +135,26 @@ export fn roc_dev() callconv(.c) void {
     os.onSignal(.TERM, &onTerm);
     boink_dev_table = &IMPL;
     say("on (state {s}, build {d})", .{ state, BUILD orelse 0 });
+    if (window_place) |p| {
+        var buf: [64]u8 = undefined;
+        say("place {s}", .{placeText(&buf, p)});
+    }
+}
+
+/// `X Y W H`, X and Y both `-` when unknown; null when the size is not a window's.
+fn parsePlace(text: []const u8) ?Place {
+    var it = std.mem.tokenizeScalar(u8, text, ' ');
+    const x = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch null;
+    const y = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch null;
+    const w = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
+    const h = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
+    if (w <= 0 or h <= 0 or w > 100_000 or h > 100_000) return null;
+    return .{ .x = x, .y = y, .w = w, .h = h };
+}
+
+fn placeText(buf: *[64]u8, p: Place) []const u8 {
+    if (p.x != null and p.y != null) return std.fmt.bufPrint(buf, "{d} {d} {d} {d}", .{ p.x.?, p.y.?, p.w, p.h }) catch "";
+    return std.fmt.bufPrint(buf, "- - {d} {d}", .{ p.w, p.h }) catch "";
 }
 
 fn onTerm(_: os.SIG) callconv(.c) void {
@@ -168,7 +212,10 @@ fn keptModel(fresh: abi.RocBox) abi.RocBox {
     const text = readFile(MODEL) orelse return fresh;
     defer gpa.free(text);
     if (MODEL_LEN) |n| if (n != text.len) {
-        say("model not kept: the model file has {d} bytes, the state file says {d}", .{ text.len, n });
+        var buf: [128]u8 = undefined;
+        const why = std.fmt.bufPrint(&buf, "the model file has {d} bytes, the state file says {d}", .{ text.len, n }) catch "";
+        say("model not kept: {s}", .{why});
+        setNotice(why);
         return fresh;
     };
     // The call consumes the box: one more reference keeps `fresh` for an `Err`.
@@ -182,7 +229,72 @@ fn keptModel(fresh: abi.RocBox) abi.RocBox {
     const why = r.payload_err();
     defer why.decref(&roc.host);
     say("model not kept: {s}", .{why.asSlice()});
+    setNotice(why.asSlice());
     return fresh;
+}
+
+/// One line: the first line of `why`, cut to the buffer.
+fn setNotice(why: []const u8) void {
+    const head = "Model not kept: ";
+    const line = why[0 .. std.mem.indexOfScalar(u8, why, '\n') orelse why.len];
+    var n = @min(line.len, NOTICE_BUF.len - head.len);
+    // Not inside a UTF-8 sequence.
+    while (n > 0 and n < line.len and line[n] & 0xc0 == 0x80) n -= 1;
+    @memcpy(NOTICE_BUF[0..head.len], head);
+    @memcpy(NOTICE_BUF[head.len..][0..n], line[0..n]);
+    notice = NOTICE_BUF[0 .. head.len + n];
+    NOTICE_END = 0;
+}
+
+/// `text` with what DVUI's fonts have no glyph for in ASCII (owned): tabs, box lines, the dot
+/// of a report's headline.
+fn drawable(text: []const u8) []u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < text.len) {
+        const rest = text[i..];
+        var with: []const u8 = rest[0..1];
+        var n: usize = 1;
+        if (rest[0] == '\t') {
+            with = "    ";
+        } else if (rest.len >= 3 and rest[0] == 0xe2 and (rest[1] == 0x94 or rest[1] == 0x95)) {
+            // U+2500..U+257F
+            with = if (rest[1] == 0x94 and (rest[2] == 0x82 or rest[2] == 0x83)) "|" else "-";
+            n = 3;
+        } else if (std.mem.startsWith(u8, rest, "\u{25cf}")) {
+            with = "*";
+            n = 3;
+        }
+        out.appendSlice(gpa, with) catch return out.toOwnedSlice(gpa) catch &.{};
+        i += n;
+    }
+    return out.toOwnedSlice(gpa) catch &.{};
+}
+
+/// Read `dev-error` and end the notice after its time: true when the overlay changed.
+fn pollOverlay() bool {
+    var changed = false;
+    if (notice.len > 0) {
+        const now = os.monoNs();
+        if (NOTICE_END == 0) {
+            NOTICE_END = now + NOTICE_NS;
+        } else if (now >= NOTICE_END) {
+            notice = "";
+            changed = true;
+        }
+    }
+    const text: []u8 = readFile(ERROR_FILE) orelse &.{};
+    if (std.mem.eql(u8, text, ERROR)) {
+        gpa.free(text);
+        return changed;
+    }
+    gpa.free(ERROR);
+    ERROR = text;
+    gpa.free(SHOWN);
+    SHOWN = drawable(std.mem.trimEnd(u8, text, " \r\n"));
+    report = SHOWN;
+    if (report.len == 0) say("error cleared", .{}) else say("error shown ({d} lines)", .{std.mem.countScalar(u8, report, '\n') + 1});
+    return true;
 }
 
 /// The quit file is there: remove it (true).
@@ -195,32 +307,39 @@ fn pollImpl(swap: *const fn ([]const u8) bool) u32 {
         TERM.store(true, .release);
         return 2;
     }
+    const changed = pollOverlay();
+    if (pollSpecs(swap)) return 1;
+    return if (changed) 3 else 0;
+}
+
+/// New markup in `dev-specs`: swapped in (true).
+fn pollSpecs(swap: *const fn ([]const u8) bool) bool {
     var buf: [64]u8 = undefined;
-    const key = firstLine(&buf) orelse return 0;
-    if (std.mem.eql(u8, key, LAST_KEY)) return 0;
+    const key = firstLine(&buf) orelse return false;
+    if (std.mem.eql(u8, key, LAST_KEY)) return false;
     @memcpy(LAST_KEY_BUF[0..key.len], key);
     LAST_KEY = LAST_KEY_BUF[0..key.len];
     var it = std.mem.tokenizeScalar(u8, key, ' ');
-    if (!std.mem.eql(u8, it.next() orelse "", "specs")) return 0;
-    const build = std.fmt.parseInt(u32, it.next() orelse "", 10) catch return 0;
-    const seq = std.fmt.parseInt(u32, it.next() orelse "", 10) catch return 0;
+    if (!std.mem.eql(u8, it.next() orelse "", "specs")) return false;
+    const build = std.fmt.parseInt(u32, it.next() orelse "", 10) catch return false;
+    const seq = std.fmt.parseInt(u32, it.next() orelse "", 10) catch return false;
     if (BUILD) |b| if (b != build) {
         say("markup {d} is for build {d}, this is build {d}", .{ seq, build, b });
-        return 0;
+        return false;
     };
-    const text = readFile(SPECS) orelse return 0;
+    const text = readFile(SPECS) orelse return false;
     defer gpa.free(text);
     if (text.len < key.len + 1 or !std.mem.eql(u8, text[0..key.len], key)) {
         LAST_KEY = "";
-        return 0;
+        return false;
     }
     if (!swap(text[key.len + 1 ..])) {
         say("markup {d} does not fit build {d}", .{ seq, build });
-        return 0;
+        return false;
     }
     swapped = true;
     say("markup {d} swapped (from {s}, build {d})", .{ seq, SPECS, build });
-    return 1;
+    return true;
 }
 
 fn saveImpl(model: abi.RocBox) void {
@@ -238,8 +357,11 @@ fn saveImpl(model: abi.RocBox) void {
             say("model not saved: {s}", .{s.asSlice()});
         }
     }
-    var buf: [64]u8 = undefined;
-    const line = if (len) |n| std.fmt.bufPrint(&buf, "model {d}\n", .{n}) catch "" else "";
-    _ = writeFile(STATE, line);
+    var buf: [160]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    var pbuf: [64]u8 = undefined;
+    if (window_place) |p| w.print("window main {s}\n", .{placeText(&pbuf, p)}) catch {};
+    if (len) |n| w.print("model {d}\n", .{n}) catch {};
+    _ = writeFile(STATE, w.buffered());
     say("state saved ({s})", .{if (len != null) "with the model" else "no model"});
 }

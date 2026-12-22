@@ -1,0 +1,15 @@
+# The dev overlay (platforms/dvui/host/dev.zig, windows.devOverlay); build.zig writes the
+# state file and a model file, so the start says "Model not kept".
+expect overlay "Model not kept: no keep"
+dev 5500
+expect overlay none
+dev_error "-- UNDEFINED VARIABLE ----\nCounter.boink:3: error: no_such_name is not defined\nhelp: spell it\n"
+dev 200
+expect overlay "no_such_name"
+dev_error "another report\n"
+dev 200
+expect overlay "another report"
+dev_error ""
+dev 200
+expect overlay none
+click button#add

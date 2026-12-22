@@ -2855,6 +2855,27 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
             }
         }
     }
+    // Dev mode's overlay and "Model not kept" line (platforms/dvui/host/dev.zig).
+    if (only == null or std.mem.eql(u8, only.?, "devoverlay")) {
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "dvui-devoverlay.a");
+        build_app.addFileArg(b.path("tests/dvui/apps/devoverlay.roc"));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
+        build_app.has_side_effects = true;
+        build_app.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        const exe = link.addOutputFileArg("devoverlay");
+        link.addFileArg(host_lib.getEmittedBin());
+        link.addFileArg(app_a);
+        link.addArg("-lm");
+        const run = b.addSystemCommand(&.{ "sh", "-c", "echo '[dvui-test-walk] devoverlay'; d=$(mktemp -d); printf 'window main 40 50 500 300\\n' >$d/dev-state; printf x >$d/dev-state.model; BOINK_DEV_STATE=$d/dev-state timeout 120 \"$1\" --boink-test \"$2\"; c=$?; rm -rf $d; exit $c", "sh" });
+        run.addFileArg(exe);
+        run.addFileArg(b.path("tests/dvui/apps/devoverlay.txt"));
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        run.step.dependOn(last);
+        last = &run.step;
+    }
     step.dependOn(last);
 }
 /// `dvui-test-walk`: the examples/dvui apps whose scripts have `dvui` lines

@@ -41,6 +41,8 @@ const decor = @import("decor.zig");
 const assets = @import("assets.zig");
 /// The leave guards and the close question they ask.
 const navhost = @import("nav.zig");
+/// Dev mode: the report and the notice of the overlay (read only: no code of dev mode).
+const devmod = @import("dev.zig");
 
 const Walker = walk.Walker;
 const NONE = tree_mod.NONE;
@@ -82,6 +84,8 @@ pub const State = struct {
     /// `font_face` specs that failed (reported once).
     failed: std.ArrayList([]u8) = .empty,
     frame: u32 = 0,
+    /// The dev overlay's place while a report is shown (zero: centered at the next one).
+    dev_rect: dvui.Rect = .{},
     /// Child windows opened (OS windows created) and their user close requests.
     opened: u64 = 0,
     closes: u64 = 0,
@@ -348,6 +352,42 @@ pub fn leaveQuestion(w: *Walker) void {
         }
     }
     if (!open) navhost.answer(false);
+}
+
+/// Dev mode (`dev.zig`): over the main window, "Build failed" with the first error line and the
+/// report of the last build, and the "Model not kept" line. Not modal: the old app runs on.
+pub fn devOverlay(w: *Walker) void {
+    const report = devmod.report;
+    const note = devmod.notice;
+    if (report.len == 0) w.win.dev_rect = .{};
+    if (report.len == 0 and note.len == 0) return;
+    const screen = dvui.windowRect();
+    if (report.len > 0 and w.win.dev_rect.w == 0) w.win.dev_rect = .{ .x = screen.w * 0.05, .y = screen.h * 0.1, .w = screen.w * 0.9, .h = screen.h * 0.8 };
+    var fw = dvui.floatingWindow(@src(), .{ .rect = if (report.len > 0) &w.win.dev_rect else null }, .{ .id_extra = @intFromBool(report.len > 0), .tag = "boink-dev-overlay" });
+    defer fw.deinit();
+    fw.dragAreaSet(dvui.windowHeader(.{ .title = if (report.len > 0) "Build failed" else "boink dev" }));
+    if (note.len > 0) dvui.labelNoFmt(@src(), note, .{}, .{ .margin = .all(4) });
+    if (report.len == 0) return;
+    {
+        var head = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .font = .theme(.heading) });
+        defer head.deinit();
+        head.addText(errorLine(report), .{ .color_text = .{ .color = dvui.themeGet().color(.err, .fill) } });
+    }
+    var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both });
+    defer scroll.deinit();
+    var body = dvui.textLayout(@src(), .{}, .{ .expand = .horizontal, .background = false, .font = .theme(.mono) });
+    defer body.deinit();
+    body.addText(report, .{});
+}
+
+/// The report's first line with text: roc's and boink's headline (kind, file, line).
+fn errorLine(report: []const u8) []const u8 {
+    var lines = std.mem.splitScalar(u8, report, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \r");
+        if (line.len > 0) return line;
+    }
+    return "";
 }
 
 /// The DVUI window that draws node `h`: its nearest window ancestor's child OS

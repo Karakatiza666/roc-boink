@@ -464,6 +464,7 @@ pub const Walker = struct {
         while (c != NONE) : (c = w.node(c).next) w.walkNode(c, .{});
         windows.walkChildren(w);
         windows.leaveQuestion(w);
+        windows.devOverlay(w);
         widgets.afterWalk(w);
         widgets3.afterWalk(w);
         pointer.end(w);

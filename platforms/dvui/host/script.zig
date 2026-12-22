@@ -101,6 +101,7 @@
 //!     monkey SEED STEPS [MS]       (batch 3C) STEPS random events (click, input, change, submit on
 //!                                  random elements with that handler, random data), the clock
 //!                                  0 to MS ms on after each in the simulation; checks after each
+//!     dev_error "TEXT"             write `dev-error` of dev mode, as boink does
 //!     dev MS                       dev mode (`boink dev`, dev.zig) for at most MS ms: `dev start`
 //!                                  and the canonical dump, then a poll every 25 ms; a markup swap prints `dev swap` and the canonical dump
 //!                                  (the render law stops: the static render is the build's);
@@ -719,6 +720,7 @@ pub const Run = struct {
         }
         if (eq(u8, cmd, "until")) return r.until(w, t.nth);
         if (eq(u8, cmd, "dev")) return r.devLoop(w);
+        if (eq(u8, cmd, "dev_error")) return r.devError(w);
         if (eq(u8, cmd, "monkey")) return r.monkey(w);
         // `expect-calls` after an `advance` counts that advance's handlers only (as the walk).
         if (!use_dvui and eq(u8, cmd, "advance")) E.Core.STAT_CALLS = 0;
@@ -821,7 +823,13 @@ pub const Run = struct {
                     r.afterStep();
                     flush();
                 },
+                3 => if (use_dvui) Dv.redraw(r),
                 2 => {
+                    // No window here: the place read at the start, else the window node's size.
+                    if (devmod.window_place == null) {
+                        const m = firstWindowSize(r.tree);
+                        devmod.window_place = .{ .w = @intFromFloat(m[0]), .h = @intFromFloat(m[1]) };
+                    }
                     devmod.save(E.Core.MODEL);
                     print("dev end\n", .{});
                     r.dev_end = true;
@@ -831,6 +839,36 @@ pub const Run = struct {
             }
             os.sleepNs(25 * std.time.ns_per_ms);
         }
+    }
+
+    fn firstWindowSize(t: *Tree) [2]f32 {
+        var c = t.node(0).first;
+        while (c != NONE) : (c = t.node(c).next) if (t.node(c).kind == .window) return t.node(c).style.size orelse break;
+        return .{ 640, 480 };
+    }
+
+    /// `dev_error "TEXT"`: write `dev-error` next to the state file, as boink does ("" empties it).
+    fn devError(r: *Run, w: []const []const u8) void {
+        if (w.len != 2) return r.fail("usage: dev_error \"text\"", .{});
+        const state = std.mem.span(std.c.getenv("BOINK_DEV_STATE") orelse return r.fail("dev_error needs BOINK_DEV_STATE", .{}));
+        const path = std.fmt.allocPrintSentinel(gpa, "{s}/dev-error", .{std.fs.path.dirname(state) orelse "."}, 0) catch roc.guard.fatal("out of memory");
+        defer gpa.free(path);
+        const rc = sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
+        if (sys.errno(rc) != .SUCCESS) return r.fail("dev_error: cannot write {s}", .{path});
+        const fd: i32 = @intCast(rc);
+        defer _ = sys.close(fd);
+        if (w[1].len > 0 and sys.write(fd, w[1].ptr, w[1].len) != w[1].len) r.fail("dev_error: short write", .{});
+    }
+
+    /// `expect overlay "TEXT"` (the report or the notice has TEXT) or `expect overlay none`; on
+    /// the DVUI walk the overlay window must also be drawn, or not.
+    fn expectOverlay(r: *Run, want: []const u8) void {
+        const none = std.mem.eql(u8, want, "none");
+        const shown = devmod.report.len > 0 or devmod.notice.len > 0;
+        if (none and shown) return r.fail("overlay: expected none, got \"{s}\" \"{s}\"", .{ devmod.report, devmod.notice });
+        if (!none and std.mem.find(u8, devmod.report, want) == null and std.mem.find(u8, devmod.notice, want) == null)
+            return r.fail("overlay: expected \"{s}\", got \"{s}\" \"{s}\"", .{ want, devmod.report, devmod.notice });
+        if (use_dvui) if (Dv.overlayDrawn() == none) r.fail("overlay: the window is {s}", .{if (none) "still drawn" else "not drawn"});
     }
 
     /// `until MS expect ...` (real host): run the loop until the expectation holds,
@@ -896,6 +934,7 @@ pub const Run = struct {
         if (w.len == 0) return r.fail("expect what?", .{});
         const what = w[0];
         if (eq(u8, what, "law")) return r.law();
+        if (eq(u8, what, "overlay") and w.len == 2) return r.expectOverlay(w[1]);
         if (eq(u8, what, "text") and w.len == 3) {
             const h = r.pick(w[1], nth) orelse return;
             var txt: std.ArrayList(u8) = .empty;
@@ -1245,6 +1284,10 @@ pub const Dv = if (!use_dvui) struct {
     fn expect(_: *Run, _: []const []const u8, _: usize) bool {
         return false;
     }
+    fn redraw(_: *Run) void {}
+    fn overlayDrawn() bool {
+        return false;
+    }
 } else struct {
     var walker: walk.Walker = undefined;
     var backend: dvui.backend = undefined;
@@ -1263,6 +1306,17 @@ pub const Dv = if (!use_dvui) struct {
 
     fn settle(r: *Run) void {
         dvui.testing.settle(frame) catch |err| r.fail("DVUI did not settle: {s}", .{@errorName(err)});
+    }
+
+    /// Dev mode changed the overlay: draw frames until DVUI is at rest.
+    fn redraw(r: *Run) void {
+        dvui.refresh(&window, @src(), null);
+        settle(r);
+    }
+
+    fn overlayDrawn() bool {
+        const td = window.tags.get("boink-dev-overlay") orelse return false;
+        return td.visible;
     }
 
     /// E8: a step other than `advance`, `frames` and `bench` takes no time for the tween

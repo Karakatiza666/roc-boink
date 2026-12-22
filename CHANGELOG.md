@@ -2,6 +2,7 @@
 
 ### New
 
+- `boink dev` on a DVUI app: a failed build shows its report in a "Build failed" window over the app until the source is good again, "Model not kept" shows there for 5 seconds, and the main window keeps its size and place over a rebuild (on Wayland its size only).
 - `boink new --routes --platform=dvui` makes a routed DVUI app: a `routes/` tree with a layout, a page, an about page and a not-found page, and buttons that call `Router.push!`.
 - iOS is part of the release: `roc-boink-ios` has the unsigned libraries for the arm64 simulator and arm64 devices (the Swift host is prebuilt), and `ios/ios.sh link`, which makes an app from the archive of `boink build --target=arm64mac`. It needs a Mac with Xcode 26 or newer, and no Apple account for the simulator. `header-ios.roc` is its app header.
 - `boink new --platform=ios` writes a counter app for iOS, and its next step is `boink dev --host=ios app.roc`.
