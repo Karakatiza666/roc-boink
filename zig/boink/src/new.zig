@@ -178,15 +178,15 @@ fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8
     return true;
 }
 
-/// The command after `cd <dir>`: `boink dev` on each platform that runs it, else `boink build`.
+/// The command after `cd <dir>`: `boink dev`, with `--host` for a phone app.
 fn nextStep(platform: []const u8) []const u8 {
     if (std.mem.eql(u8, platform, "ios")) return "boink dev --host=ios app.roc";
-    return if (std.mem.eql(u8, platform, "android")) "boink build app.roc" else "boink dev app.roc";
+    return if (std.mem.eql(u8, platform, "android")) "boink dev --host=android app.roc" else "boink dev app.roc";
 }
 
 test nextStep {
     for ([_][]const u8{ "web", "blitz", "dvui", "macos" }) |p| try std.testing.expectEqualStrings("boink dev app.roc", nextStep(p));
-    try std.testing.expectEqualStrings("boink build app.roc", nextStep("android"));
+    try std.testing.expectEqualStrings("boink dev --host=android app.roc", nextStep("android"));
     try std.testing.expectEqualStrings("boink dev --host=ios app.roc", nextStep("ios"));
 }
 

@@ -100,7 +100,7 @@ def notes(version, dist):
         "## Install",
         "",
         f"- Install boink: `tln tool install {owner_repo}/boink@{version}` (tln 0.0.5 or later), or take the `boink` archive of your system (below).",
-        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android|ios`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
+        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android|ios`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept; `boink dev --host=android app.roc` and `--host=ios` do the same for a phone app on an emulator, a phone or the iOS simulator.",
         f"- Android: an app needs the Android SDK, the NDK {ANDROID_NDK} and a JDK 21 to become an APK ([the steps]({repo}/blob/{version}/docs/DEVELOPING.md#an-android-app)).",
         "",
         "## App headers",
