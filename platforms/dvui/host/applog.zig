@@ -2,7 +2,8 @@
 //! DESIGN.md "Batch 3C"). An app started from a launcher has no visible standard
 //! error, so every line the host writes there for the user (task failures, task
 //! crashes, the watchdog, busy tasks, fatal errors) also goes to
-//! `$XDG_STATE_HOME/<app>/log` (default `~/.local/state/<app>/log`; macOS `~/Library/Logs/<app>/log`), each line with
+//! `$XDG_STATE_HOME/<app>/log` (default `~/.local/state/<app>/log`; macOS `~/Library/Logs/<app>/log`;
+//! Windows `%LOCALAPPDATA%\<app>\Logs\log`), each line with
 //! the wall time. Over 1 MiB at the start, the log is renamed to `log.1` (one old file
 //! is kept). `<app>` is `BOINK_APP_NAME` or the executable's name.
 //!
@@ -44,13 +45,14 @@ fn envValue(name: [*:0]const u8) ?[]const u8 {
 pub fn appName(buf: []u8) []const u8 {
     if (envValue("BOINK_APP_NAME")) |n| return n;
     const full = os.selfExe(buf) orelse return "boink-app";
-    return full[(std.mem.lastIndexOfScalar(u8, full, '/') orelse 0) + 1 ..];
+    return os.baseName(full);
 }
 
 /// The log's directory, or null when there is no home.
 fn stateDir(buf: []u8) ?[:0]const u8 {
-    var nbuf: [256]u8 = undefined;
+    var nbuf: [1024]u8 = undefined;
     const app = appName(&nbuf);
+    if (os.is_windows) return os.appDir(buf, app, true);
     if (os.xdg) if (envValue("XDG_STATE_HOME")) |x| return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) catch null;
     if (envValue("HOME")) |h| return std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.state_home ++ "/{s}", .{ h, app }, 0) catch null;
     return null;
@@ -68,11 +70,11 @@ pub fn open() void {
     dir_len = dir.len;
     if (@import("jobs.zig").mkdirAll(dir)) |_| return;
     var pbuf: [4200]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&pbuf, "{s}/log", .{dir}, 0) catch return;
+    const path = std.fmt.bufPrintSentinel(&pbuf, "{s}" ++ os.sep ++ "log", .{dir}, 0) catch return;
     var st: os.Stat = undefined;
     if (sys.errno(os.statAt(sys.AT.FDCWD, path.ptr, true, &st)) == .SUCCESS and st.size > ROTATE_AT) {
         var obuf: [4200]u8 = undefined;
-        const old = std.fmt.bufPrintSentinel(&obuf, "{s}/log.1", .{dir}, 0) catch return;
+        const old = std.fmt.bufPrintSentinel(&obuf, "{s}" ++ os.sep ++ "log.1", .{dir}, 0) catch return;
         _ = sys.renameat(sys.AT.FDCWD, path.ptr, sys.AT.FDCWD, old.ptr);
     }
     const rc = sys.openat(sys.AT.FDCWD, path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true, .CLOEXEC = true }, 0o644);
@@ -143,13 +145,13 @@ pub fn crash(msg: []const u8) void {
     const ts = os.wallClock();
     const now_ms = @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, std.time.ns_per_ms);
     var pbuf: [4200]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&pbuf, "{s}/crash-{d}.txt", .{ dir_buf[0..dir_len], now_ms }, 0) catch return;
+    const path = std.fmt.bufPrintSentinel(&pbuf, "{s}" ++ os.sep ++ "crash-{d}.txt", .{ dir_buf[0..dir_len], now_ms }, 0) catch return;
     const rc = sys.openat(sys.AT.FDCWD, path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
     if (sys.errno(rc) != .SUCCESS) return;
     const f: i32 = @intCast(rc);
     defer _ = sys.close(f);
     var sbuf: [64]u8 = undefined;
-    var nbuf: [256]u8 = undefined;
+    var nbuf: [1024]u8 = undefined;
     writeAll(f, "boink-dvui crash report\napp: ");
     writeAll(f, appName(&nbuf));
     writeAll(f, "\ntime: ");

@@ -1,7 +1,8 @@
 //! The OS reduced-motion setting of the window host: GNOME's `enable-animations`
 //! (`gsettings get org.gnome.desktop.interface enable-animations`; `false` asks for less
 //! motion). `BOINK_REDUCED_MOTION` overrides it: any value but "" and "0" reduces, "0"
-//! does not. No `gsettings`, no schema, an error or no answer in 500 ms: full motion.
+//! does not. No `gsettings`, no schema, an error or no answer in 500 ms: full motion. Windows:
+//! `SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION)` (false asks for less motion).
 //! The host reads it at start and when the app gets the focus again (loop.zig).
 const std = @import("std");
 const os = @import("os.zig");
@@ -19,8 +20,15 @@ pub fn fromEnv(value: ?[]const u8) ?bool {
 
 /// True when the desktop asks for less motion.
 pub fn fromSystem() bool {
+    if (os.is_windows) {
+        var on: std.os.windows.BOOL = .TRUE;
+        if (!SystemParametersInfoW(0x1042, 0, &on, 0).toBool()) return false;
+        return !on.toBool();
+    }
     return query(&gsettings, std.mem.span(std.c.environ));
 }
+
+extern "user32" fn SystemParametersInfoW(action: u32, param: u32, value: ?*anyopaque, flags: u32) callconv(.winapi) std.os.windows.BOOL;
 
 /// Run `argv` (found on PATH) and read its answer: true only for `false`.
 fn query(argv: [*:null]const ?[*:0]const u8, env: []const ?[*:0]u8) bool {

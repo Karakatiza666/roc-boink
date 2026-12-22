@@ -216,7 +216,14 @@ pub fn deinit() void {
 }
 
 /// `xdg-open URL` (macOS `open URL`), not waited for: a double fork, so no child is left to reap.
+/// Windows: `os.open_argv` started and forgotten (`winsys.spawnDetached`).
 fn openUrl(url: []const u8) void {
+    if (os.is_windows) {
+        var argv: [3][]const u8 = undefined;
+        for (os.open_argv, 0..) |a, k| argv[k] = a;
+        argv[os.open_argv.len] = url;
+        return os.winsys.spawnDetached(gpa, argv[0 .. os.open_argv.len + 1]);
+    }
     const z = gpa.dupeSentinel(u8, url, 0) catch oom();
     defer gpa.free(z);
     const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", "exec " ++ os.open_cmd ++ " \"$1\" >/dev/null 2>&1", "sh", z.ptr };

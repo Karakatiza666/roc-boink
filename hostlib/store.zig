@@ -23,14 +23,86 @@ pub const MAX_FILES = 64;
 pub const MAX_READ: u64 = 256 * 1024 * 1024;
 
 // libc, declared by name (the macOS library does not link libc by name). `open` takes no
-// mode here: a read never creates.
-extern fn open(path: [*:0]const u8, flags: c_int) c_int;
-extern fn pread(fd: c_int, buf: [*]u8, n: usize, off: i64) isize;
-extern fn close(fd: c_int) c_int;
+// mode here: a read never creates. Windows: `winc` (the C runtime has no `pread`).
+const is_windows = @import("builtin").os.tag == .windows;
+const open = if (is_windows) winc.openRead else libc.open;
+const pread = if (is_windows) winc.pread else libc.pread;
+const close = if (is_windows) winc.close else libc.close;
+const libc = struct {
+    extern fn open(path: [*:0]const u8, flags: c_int) c_int;
+    extern fn pread(fd: c_int, buf: [*]u8, n: usize, off: i64) isize;
+    extern fn close(fd: c_int) c_int;
+};
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 extern fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
 extern fn fwrite(p: [*]const u8, size: usize, n: usize, f: *anyopaque) usize;
 extern fn fclose(f: *anyopaque) c_int;
+
+/// The few file calls of the store and of `locks.zig` over kernel32 (Windows). An fd is the
+/// handle's value: a kernel handle is significant in its low 32 bits (Win32 handles are shared
+/// with 32-bit processes), so it fits a `c_int`.
+pub const winc = struct {
+    const win = std.os.windows;
+    extern "kernel32" fn CreateFileW(path: [*:0]const u16, access: u32, share: u32, sa: ?*anyopaque, disposition: u32, flags: u32, template: ?win.HANDLE) callconv(.winapi) win.HANDLE;
+    extern "kernel32" fn ReadFile(h: win.HANDLE, buf: [*]u8, len: u32, got: ?*u32, overlapped: ?*anyopaque) callconv(.winapi) win.BOOL;
+    extern "kernel32" fn CloseHandle(h: win.HANDLE) callconv(.winapi) win.BOOL;
+    extern "kernel32" fn CreateDirectoryW(path: [*:0]const u16, sa: ?*anyopaque) callconv(.winapi) win.BOOL;
+
+    const Overlapped = extern struct { internal: usize = 0, internal_high: usize = 0, offset: u32, offset_high: u32, event: ?win.HANDLE = null };
+
+    /// The last error of a failed `open` (`ERROR_SHARING_VIOLATION`: another open holds it).
+    pub threadlocal var last_error: u32 = 0;
+    pub const sharing_violation: u32 = 32;
+
+    fn wide(path: [*:0]const u8, buf: *[4096]u16) ?[*:0]const u16 {
+        const n = win.wtf8ToWtf16Le(buf[0 .. buf.len - 1], std.mem.span(path)) catch return null;
+        buf[n] = 0;
+        return buf[0..n :0].ptr;
+    }
+
+    /// Open for reading (shared), or with `exclusive` for reading and writing, made when
+    /// missing, shared with no other open (a lock file). -1 on an error (`last_error`).
+    pub fn openAs(path: [*:0]const u8, exclusive: bool) c_int {
+        var buf: [4096]u16 = undefined;
+        const w = wide(path, &buf) orelse return -1;
+        const h = CreateFileW(w, if (exclusive) 0xC0000000 else 0x80000000, if (exclusive) 0 else 7, null, if (exclusive) 4 else 3, 0x80, null);
+        if (h == win.INVALID_HANDLE_VALUE) {
+            last_error = @intFromEnum(win.GetLastError());
+            return -1;
+        }
+        return @truncate(@as(isize, @bitCast(@intFromPtr(h))));
+    }
+
+    pub fn openRead(path: [*:0]const u8, flags: c_int) c_int {
+        _ = flags;
+        return openAs(path, false);
+    }
+
+    fn handle(fd: c_int) win.HANDLE {
+        return @ptrFromInt(@as(usize, @bitCast(@as(isize, fd))));
+    }
+
+    pub fn pread(fd: c_int, buf: [*]u8, n: usize, off: i64) isize {
+        const o: u64 = @bitCast(off);
+        var ov: Overlapped = .{ .offset = @truncate(o), .offset_high = @truncate(o >> 32) };
+        var got: u32 = 0;
+        if (!ReadFile(handle(fd), buf, @intCast(@min(n, 1 << 30)), &got, &ov).toBool()) {
+            return if (@intFromEnum(win.GetLastError()) == 38) 0 else -1; // ERROR_HANDLE_EOF
+        }
+        return got;
+    }
+
+    pub fn close(fd: c_int) c_int {
+        return if (CloseHandle(handle(fd)).toBool()) 0 else -1;
+    }
+
+    pub fn mkdir(path: [*:0]const u8, mode: c_uint) c_int {
+        _ = mode;
+        var buf: [4096]u16 = undefined;
+        const w = wide(path, &buf) orelse return -1;
+        return if (CreateDirectoryW(w, null).toBool()) 0 else -1;
+    }
+};
 
 /// What a host gives its store.
 pub const Hooks = struct {

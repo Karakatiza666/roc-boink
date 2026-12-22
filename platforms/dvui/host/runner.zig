@@ -24,6 +24,7 @@ const sys = os.sys;
 const roc = @import("roc.zig");
 const script = @import("script.zig");
 const tasks = @import("tasks.zig");
+const jobs = @import("jobs.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -57,6 +58,9 @@ const Run = struct {
 };
 
 var stdout_buf: std.ArrayList(u8) = .empty;
+
+/// Each run starts the host again in place of a fork (always on Windows; `BOINK_RUNNER_EXEC=1`).
+var exec_runs = false;
 
 fn say(comptime fmt: []const u8, args: anytype) void {
     stdout_buf.print(gpa, fmt, args) catch return;
@@ -148,9 +152,51 @@ fn argsLine(path: []const u8) ?[]const u8 {
     return v.items;
 }
 
+/// The body of one run in its child process (the fork's child; on Windows the host started
+/// again with `--boink-run-child`): its exit code.
+fn childBody(path: []const u8, mode: Mode, seed: ?u64, monkey: ?[2]u64, app_args: []const []const u8) u8 {
+    tasks.seed_override = seed;
+    if (monkey) |m| script.monkey_after = m;
+    return switch (mode) {
+        .window => blk: {
+            const root = @import("root");
+            if (comptime @hasDecl(root, "has_window") and root.has_window) {
+                var args: std.ArrayList([]const u8) = .empty;
+                args.appendSlice(gpa, &.{ "--input", path }) catch break :blk 2;
+                // The `args "..."` line first, then the arguments after `--`.
+                if (argsLine(path)) |flags| args.append(gpa, flags) catch break :blk 2;
+                args.appendSlice(gpa, app_args) catch break :blk 2;
+                break :blk root.loop.run(args.items);
+            }
+            const msg = "FAIL line 0: (window)\n  this script has window steps (screenshot, idle, close, focus, expect title): run it with the window build (`zig build dvui-test -Ddvui ...`)\n";
+            _ = sys.write(1, msg.ptr, msg.len);
+            break :blk 1;
+        },
+        else => script.run(path),
+    };
+}
+
+/// `--boink-run-child PATH MODE SEED MONKEY [-- app args]` (Windows: the run's child process,
+/// started by `runChildExec`; SEED and MONKEY `-` when none, MONKEY `SEED,STEPS`).
+pub fn childMain(args: []const []const u8) u8 {
+    if (args.len < 4) return 2;
+    const mode = std.meta.stringToEnum(Mode, args[1]) orelse return 2;
+    const seed: ?u64 = if (std.mem.eql(u8, args[2], "-")) null else std.fmt.parseInt(u64, args[2], 10) catch return 2;
+    var monkey: ?[2]u64 = null;
+    if (!std.mem.eql(u8, args[3], "-")) {
+        var it = std.mem.splitScalar(u8, args[3], ',');
+        const a = std.fmt.parseInt(u64, it.next() orelse "", 10) catch return 2;
+        const b = std.fmt.parseInt(u64, it.next() orelse "", 10) catch return 2;
+        monkey = .{ a, b };
+    }
+    const app_args = if (args.len > 5 and std.mem.eql(u8, args[4], "--")) args[5..] else &.{};
+    return childBody(args[0], mode, seed, monkey, app_args);
+}
+
 /// One run in a child process; its standard output is collected, standard error is
 /// passed through. Killed after `timeout_s`.
 fn runChild(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
+    if (os.is_windows or exec_runs) return runChildExec(path, mode, seed, o);
     var fds: [2]i32 = undefined;
     if (sys.pipe2(&fds, .{ .CLOEXEC = true }) != 0) roc.guard.fatal("pipe failed");
     const pid_rc = sys.fork();
@@ -160,26 +206,7 @@ fn runChild(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
         _ = sys.dup2(fds[1], 1);
         _ = sys.close(fds[0]);
         _ = sys.close(fds[1]);
-        tasks.seed_override = seed;
-        if (o.monkey) |m| script.monkey_after = m;
-        const code: u8 = switch (mode) {
-            .window => blk: {
-                const root = @import("root");
-                if (comptime @hasDecl(root, "has_window") and root.has_window) {
-                    var args: std.ArrayList([]const u8) = .empty;
-                    args.appendSlice(gpa, &.{ "--input", path }) catch break :blk 2;
-                    // The `args "..."` line first, then the arguments after `--`.
-                    if (argsLine(path)) |flags| args.append(gpa, flags) catch break :blk 2;
-                    args.appendSlice(gpa, o.app_args) catch break :blk 2;
-                    break :blk root.loop.run(args.items);
-                }
-                const msg = "FAIL line 0: (window)\n  this script has window steps (screenshot, idle, close, focus, expect title): run it with the window build (`zig build dvui-test -Ddvui ...`)\n";
-                _ = sys.write(1, msg.ptr, msg.len);
-                break :blk 1;
-            },
-            else => script.run(path),
-        };
-        os.exitNow(code);
+        os.exitNow(childBody(path, mode, seed, o.monkey, o.app_args));
     }
     const pid: sys.pid_t = @intCast(pid_rc);
     _ = sys.close(fds[1]);
@@ -218,6 +245,64 @@ fn runChild(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
         .code = code,
         .timed_out = timed_out,
         .signal = if (exited) 0 else status & 0x7f,
+    };
+}
+
+/// Windows: no fork, so the host starts itself again (`--boink-run-child`) with its stdout
+/// in a pipe (`jobs.Child`), and kills the child (its job) at the limit. Other systems run
+/// this path with `BOINK_RUNNER_EXEC=1` (the test of the Windows runner on Linux).
+fn runChildExec(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
+    var ebuf: [4096]u8 = undefined;
+    const exe = os.selfExe(&ebuf) orelse roc.guard.fatal("cannot find the host's executable");
+    var sbuf: [24]u8 = undefined;
+    var mbuf: [48]u8 = undefined;
+    var argv: std.ArrayList([:0]u8) = .empty;
+    defer {
+        for (argv.items) |a| gpa.free(a);
+        argv.deinit(gpa);
+    }
+    const fixed = [_][]const u8{
+        exe,
+        "--boink-run-child",
+        path,
+        @tagName(mode),
+        if (seed) |sd| std.fmt.bufPrint(&sbuf, "{d}", .{sd}) catch "-" else "-",
+        if (o.monkey) |m| std.fmt.bufPrint(&mbuf, "{d},{d}", .{ m[0], m[1] }) catch "-" else "-",
+        "--",
+    };
+    for (fixed) |a| argv.append(gpa, gpa.dupeSentinel(u8, a, 0) catch roc.guard.fatal("out of memory")) catch roc.guard.fatal("out of memory");
+    for (o.app_args) |a| argv.append(gpa, gpa.dupeSentinel(u8, a, 0) catch roc.guard.fatal("out of memory")) catch roc.guard.fatal("out of memory");
+    var child = jobs.Child.start(gpa, argv.items, "", false) catch |e| {
+        std.debug.print("[host] cannot start a test run ({s})\n", .{@errorName(e)});
+        roc.guard.fatal("cannot start a test run");
+    };
+    defer child.closeAll();
+    child.closeFd(&child.stdin);
+    var out: std.ArrayList(u8) = .empty;
+    const deadline = roc.sched.now() + o.timeout_s * std.time.ns_per_s;
+    var timed_out = false;
+    var chunk: [8192]u8 = undefined;
+    while (child.stdout >= 0) {
+        const now = roc.sched.now();
+        if (now >= deadline) {
+            timed_out = true;
+            break;
+        }
+        var pfd = [_]sys.pollfd{.{ .fd = child.stdout, .events = sys.POLL.IN, .revents = 0 }};
+        const wait_ms: i32 = @intCast(@min((deadline - now) / std.time.ns_per_ms + 1, 1000));
+        if (sys.poll(&pfd, 1, wait_ms) == 0) continue;
+        const n = sys.read(child.stdout, &chunk, chunk.len);
+        if (sys.errno(n) == .AGAIN) continue;
+        if (sys.errno(n) != .SUCCESS or n == 0) break;
+        out.appendSlice(gpa, chunk[0..n]) catch roc.guard.fatal("out of memory");
+    }
+    if (timed_out) child.kill() else child.reap(true);
+    return .{
+        .seed = seed,
+        .out = out.toOwnedSlice(gpa) catch roc.guard.fatal("out of memory"),
+        .code = if (timed_out) 1 else @truncate(@as(u32, @bitCast(child.code))),
+        .timed_out = timed_out,
+        .signal = if (timed_out) 9 else 0,
     };
 }
 
@@ -323,6 +408,7 @@ fn lastLine(out: []const u8) []const u8 {
 // ---------------------------------------------------------------- the runner
 
 pub fn run(o: Opts) u8 {
+    if (std.c.getenv("BOINK_RUNNER_EXEC")) |v| exec_runs = std.mem.eql(u8, std.mem.span(v), "1");
     if (o.files.len == 0) {
         say("--boink-test needs at least one script file\n", .{});
         return 2;

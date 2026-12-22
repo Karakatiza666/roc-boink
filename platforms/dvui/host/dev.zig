@@ -10,9 +10,12 @@
 //!   on a fresh start and `roc_keep_load(text, fresh)` gives the model the view mounts with
 //!   (`kept`, between `roc_init` and the mount). stderr: `[host] dev: model kept (N bytes)`
 //!   or `[host] dev: model not kept: <reason>`.
-//! - **SIGTERM.** The handler only sets a flag; the host's next poll gives 2: it saves the
-//!   state (`save`: the model through `roc_keep_save` to `<state>.model`, then the state
-//!   file) and ends through its normal shutdown, exit 0. No Roc runs on the signal.
+//! - **SIGTERM, or the quit file.** The handler only sets a flag; the host's next poll gives 2: it
+//!   saves the state (`save`: the model through `roc_keep_save` to `<state>.model`, then the
+//!   state file) and ends through its normal shutdown, exit 0. No Roc runs on the signal.
+//!   Windows has no SIGTERM: boink writes the quit file `<state>.quit` (zig/boink/src/dev.zig
+//!   `stopApp`), and a poll that finds it removes it and gives 2 too. Every OS reads it; one
+//!   there at the start is stale and is removed.
 //! - **New markup (level 2).** Each poll reads the first line of `dev-specs` next to the
 //!   state file: `specs <build> <seq>`. A new line: the rest is the bytes of
 //!   zig/boink/src/markup.zig `encode`; `<build>` must equal `BOINK_DEV_BUILD` (any build
@@ -48,6 +51,7 @@ pub var swapped = false;
 var STATE: [:0]const u8 = "";
 var MODEL: [:0]const u8 = "";
 var SPECS: [:0]const u8 = "";
+var QUIT: [:0]const u8 = "";
 var BUILD: ?u32 = null;
 var MODEL_LEN: ?usize = null;
 var LAST_KEY_BUF: [64]u8 = undefined;
@@ -69,7 +73,7 @@ pub fn kept(fresh: abi.RocBox) abi.RocBox {
     return t.kept(fresh);
 }
 
-/// 0 nothing; 1 new markup swapped in through `swap`; 2 SIGTERM: `save`, then end.
+/// 0 nothing; 1 new markup swapped in through `swap`; 2 SIGTERM or the quit file: `save`, then end.
 pub fn poll(swap: *const fn ([]const u8) bool) u32 {
     const t = boink_dev_table orelse return 0;
     return t.poll(swap);
@@ -92,6 +96,8 @@ export fn roc_dev() callconv(.c) void {
     MODEL = std.mem.concatWithSentinel(gpa, u8, &.{ state, ".model" }, 0) catch return;
     const dir = std.fs.path.dirname(state) orelse ".";
     SPECS = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-specs" }, 0) catch return;
+    QUIT = std.mem.concatWithSentinel(gpa, u8, &.{ state, ".quit" }, 0) catch return;
+    _ = sys.unlinkat(sys.AT.FDCWD, QUIT.ptr, 0);
     if (std.c.getenv("BOINK_DEV_BUILD")) |b| BUILD = std.fmt.parseInt(u32, std.mem.span(b), 10) catch null;
     if (readFile(STATE)) |text| {
         defer gpa.free(text);
@@ -179,8 +185,16 @@ fn keptModel(fresh: abi.RocBox) abi.RocBox {
     return fresh;
 }
 
+/// The quit file is there: remove it (true).
+fn quitAsked() bool {
+    return sys.errno(sys.unlinkat(sys.AT.FDCWD, QUIT.ptr, 0)) == .SUCCESS;
+}
+
 fn pollImpl(swap: *const fn ([]const u8) bool) u32 {
-    if (TERM.load(.acquire)) return 2;
+    if (TERM.load(.acquire) or quitAsked()) {
+        TERM.store(true, .release);
+        return 2;
+    }
     var buf: [64]u8 = undefined;
     const key = firstLine(&buf) orelse return 0;
     if (std.mem.eql(u8, key, LAST_KEY)) return 0;

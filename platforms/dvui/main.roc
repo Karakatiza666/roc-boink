@@ -64,6 +64,10 @@ platform ""
 			inputs: [app],
 			output: Archive,
 		},
+		x64mingw: {
+			inputs: [app],
+			output: Archive,
+		},
 	}
 
 import core.App

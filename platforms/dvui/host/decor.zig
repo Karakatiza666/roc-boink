@@ -25,6 +25,8 @@
 //!   started from there aborts the same way; so in this mode the host first restores
 //!   the variables the snap saved as `*_VSCODE_SNAP_ORIG`.
 //!
+//! - **Windows**: the system (`system`); `BOINK_DECOR` and `BOINK_VIDEO` do nothing there.
+//!
 //! `BOINK_DECOR=auto|server|app|libdecor|none` overrides the choice (`app` also works
 //! under X11 and over a compositor that offers xdg-decoration: the window is made
 //! borderless; `none`: no decorations at all).
@@ -194,6 +196,8 @@ pub fn probeXdgDecoration() ?bool {
 /// Pick the video driver and the decorations before SDL starts. Returns what was chosen,
 /// for the log line.
 pub fn chooseVideo() []const u8 {
+    // Windows: the system draws the frame (no X11, no Wayland, no setenv or dlopen).
+    if (comptime builtin.os.tag == .windows) return "default";
     const want_decor = env("BOINK_DECOR") orelse "auto";
     const want = env("BOINK_VIDEO") orelse "auto";
     const wayland_display = env("WAYLAND_DISPLAY") != null;

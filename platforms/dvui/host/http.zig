@@ -550,7 +550,7 @@ var ca_path_buf: [4096]u8 = undefined;
 
 /// `path` made absolute against the working directory (`BOINK_CA_FILE`).
 fn absolutePath(path: []const u8) []const u8 {
-    if (path.len > 0 and path[0] == '/') return path;
+    if (std.fs.path.isAbsolute(path)) return path;
     var cwd: [4096]u8 = undefined;
     const rc = sys.getcwd(&cwd, cwd.len);
     if (sys.errno(rc) != .SUCCESS) {

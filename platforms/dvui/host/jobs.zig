@@ -468,7 +468,7 @@ pub fn mkdirAll(path: [:0]const u8) ?sys.E {
     if (path.len >= buf.len) return .NAMETOOLONG;
     var i: usize = 1;
     while (i <= path.len) : (i += 1) {
-        if (i == path.len or path[i] == '/') {
+        if (i == path.len or path[i] == '/' or (os.is_windows and path[i] == '\\')) {
             @memcpy(buf[0..i], path[0..i]);
             buf[i] = 0;
             const rc = sys.mkdirat(sys.AT.FDCWD, @ptrCast(&buf), 0o755);
@@ -486,7 +486,7 @@ pub const WriteResult = union(enum) { ok: u64, canceled, failed: sys.E, name_too
 /// before the rename (or an error) removes the temp file and leaves the old one. Any thread
 /// (a pool job; the storage file's flush at the exit, `tasks.zig`).
 pub fn writeAtomic(path: [:0]const u8, tag: u64, body: []const u8, src: [:0]const u8, cancel: ?*const std.atomic.Value(bool)) WriteResult {
-    const dir_end = std.mem.lastIndexOfScalar(u8, path, '/');
+    const dir_end = if (os.is_windows) std.mem.lastIndexOfAny(u8, path, "/\\") else std.mem.lastIndexOfScalar(u8, path, '/');
     var tmp_buf: [4096 + 64]u8 = undefined;
     const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.boink-tmp-{d}-{d}", .{ path, sys.getpid(), tag }, 0) catch return .name_too_long;
     var in_fd: i32 = -1;
@@ -564,13 +564,16 @@ extern "c" var environ: [*:null]?[*:0]u8;
 
 /// A child process with pipes: fork, then in the child only raw syscalls (dup2,
 /// close_range, setpgid, chdir, execve). An exec failure comes back through a CLOEXEC
-/// status pipe as the errno.
+/// status pipe as the errno. Windows: `os.winsys.spawn` (`CreateProcessW`, the child in its
+/// own job object as in its own process group here); `pidfd` is the process handle's fd.
 pub const Child = struct {
     pid: i32 = 0,
     pidfd: i32 = -1,
     stdin: i32 = -1,
     stdout: i32 = -1,
     stderr: i32 = -1,
+    /// Windows: the fd of the child's job object (-1: none).
+    job: i32 = -1,
     exited: bool = false,
     code: i32 = 0,
 
@@ -579,6 +582,15 @@ pub const Child = struct {
         if (argv.len == 0) return error.NotFound;
         const exe = try findProgram(gpa, argv[0]);
         defer gpa.free(exe);
+        if (os.is_windows) {
+            const args = try gpa.alloc([]const u8, argv.len);
+            defer gpa.free(args);
+            for (argv, 0..) |a, k| args[k] = a;
+            const s = try os.winsys.spawn(gpa, exe, args, cwd, true, capture_err);
+            for ([_]i32{ s.stdout, s.stderr }) |fd| if (fd >= 0) setNonblock(fd);
+            if (s.stdin >= 0) setNonblock(s.stdin);
+            return .{ .pid = s.pid, .pidfd = s.proc, .job = s.job, .stdin = s.stdin, .stdout = s.stdout, .stderr = s.stderr };
+        }
         const cargv = try gpa.alloc(?[*:0]const u8, argv.len + 1);
         defer gpa.free(cargv);
         for (argv, 0..) |a, k| cargv[k] = a.ptr;
@@ -664,11 +676,17 @@ pub const Child = struct {
         c.closeFd(&c.stdout);
         c.closeFd(&c.stderr);
         c.closeFd(&c.pidfd);
+        c.closeFd(&c.job);
     }
 
     /// Reap the child if it has exited (`block`: wait for it).
     pub fn reap(c: *Child, block: bool) void {
         if (c.exited) return;
+        if (os.is_windows) {
+            c.code = os.winsys.exitCode(c.pidfd, block) orelse return;
+            c.exited = true;
+            return;
+        }
         var st: i32 = 0;
         const rc = sys.wait4(c.pid, &st, if (block) 0 else sys.W.NOHANG, null);
         if (sys.errno(rc) != .SUCCESS or rc == 0) {
@@ -680,9 +698,22 @@ pub const Child = struct {
         c.code = if (s & 0x7f == 0) @intCast(sys.W.EXITSTATUS(s)) else 128 + @as(i32, @intCast(s & 0x7f));
     }
 
-    /// SIGTERM to the process group, SIGKILL after `KILL_GRACE_NS`, then reap.
+    /// SIGTERM to the process group (`Process.signal!`). Windows: the job ends now, exit code
+    /// 143 (128 + SIGTERM, as a child that SIGTERM ended gives here).
+    pub fn term(c: *Child) void {
+        if (os.is_windows) return os.winsys.terminate(c.pidfd, c.job, 143);
+        _ = sys.kill(-c.pid, .TERM);
+    }
+
+    /// SIGTERM to the process group, SIGKILL after `KILL_GRACE_NS`, then reap. Windows: the job
+    /// ends at once (no signals), then reap.
     pub fn kill(c: *Child) void {
         if (c.exited) return;
+        if (os.is_windows) {
+            c.term();
+            c.reap(true);
+            return;
+        }
         _ = sys.kill(-c.pid, .TERM);
         const until = nowNs() + KILL_GRACE_NS;
         while (!c.exited) {
@@ -709,8 +740,10 @@ pub fn nowNs() u64 {
     return os.monoNs();
 }
 
-/// The program's path: as given when it has a `/`, else the first executable in `PATH`.
+/// The program's path: as given when it has a `/`, else the first executable in `PATH`
+/// (Windows: `os.winsys.findProgram`, `.exe` and `.com`).
 pub fn findProgram(gpa: std.mem.Allocator, name: []const u8) ![:0]u8 {
+    if (os.is_windows) return os.winsys.findProgram(gpa, name);
     if (std.mem.indexOfScalar(u8, name, '/') != null) return gpa.dupeSentinel(u8, name, 0);
     const path = if (std.c.getenv("PATH")) |p| std.mem.span(p) else "/usr/local/bin:/usr/bin:/bin";
     var it = std.mem.splitScalar(u8, path, ':');

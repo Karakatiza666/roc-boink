@@ -2846,17 +2846,18 @@ fn envValue(name: []const u8) ?[]const u8 {
     return if (std.c.getenv(z.ptr)) |v| std.mem.span(v) else null;
 }
 
-/// `$XDG_DATA_HOME/<app>` (or `~/.local/share/<app>`; macOS `~/Library/Application Support/<app>`); `<app>` is `BOINK_APP_NAME` or the
+/// `$XDG_DATA_HOME/<app>` (or `~/.local/share/<app>`; macOS `~/Library/Application Support/<app>`; Windows
+/// `%LOCALAPPDATA%\<app>`); `<app>` is `BOINK_APP_NAME` or the
 /// executable's name.
 fn dataDir(buf: []u8) ![]const u8 {
     if (mode == .sim) return "/sim/data";
-    var nbuf: [256]u8 = undefined;
+    var nbuf: [1024]u8 = undefined;
     const app = if (envValue("BOINK_APP_NAME")) |n| n else blk: {
         const full = os.selfExe(&nbuf) orelse break :blk "boink-app";
-        break :blk full[(std.mem.lastIndexOfScalar(u8, full, '/') orelse 0) + 1 ..];
+        break :blk os.baseName(full);
     };
     const xdg_dir = if (os.xdg) envValue("XDG_DATA_HOME") else null;
-    const dir = if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (envValue("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.data_home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
+    const dir = if (os.is_windows) os.appDir(buf, app, false) orelse return error.NoHome else if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (envValue("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.data_home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
     if (jobs_mod.mkdirAll(dir)) |_| return error.CannotCreate;
     return dir;
 }
@@ -3913,33 +3914,35 @@ pub const spec_run = struct {
     }
 };
 
-/// The command of kind 45 (`xdg-open TARGET`; macOS `open TARGET`) or 46 (`notify-send -- TITLE
-/// BODY`; macOS `osascript`, `os.notifyArgv`), each text one argument, no shell. A target with a
-/// leading `-` is refused (the reason is the error): xdg-open 1.2.1 reads any leading `-` as an
-/// option and refuses `--`. `notify-send` takes `--`.
-fn launchArgv(kind: u32, f: []const []const u8, out: *[6][]const u8) error{LeadingDash}![]const []const u8 {
+/// The command of kind 45 (`xdg-open TARGET`; macOS `open TARGET`; Windows `rundll32
+/// url.dll,FileProtocolHandler TARGET`) or 46 (`notify-send -- TITLE BODY`; macOS `osascript`,
+/// `os.notifyArgv`), each text one argument, no shell. A target with a leading `-` is refused (the
+/// reason is the error): xdg-open 1.2.1 reads any leading `-` as an option and refuses `--`.
+/// `notify-send` takes `--`. Windows has no notify program: `NoNotify`.
+fn launchArgv(kind: u32, f: []const []const u8, out: *[6][]const u8) error{ LeadingDash, NoNotify }![]const []const u8 {
     if (kind == 45) {
         if (f[0].len > 0 and f[0][0] == '-') return error.LeadingDash;
-        out[0] = os.open_cmd;
-        out[1] = f[0];
-        return out[0..2];
+        for (os.open_argv, 0..) |a, k| out[k] = a;
+        out[os.open_argv.len] = f[0];
+        return out[0 .. os.open_argv.len + 1];
     }
-    return os.notifyArgv(f[0], if (f.len > 1) f[1] else "", out);
+    return os.notifyArgv(f[0], if (f.len > 1) f[1] else "", out) orelse error.NoNotify;
 }
 
 const dash_why = "a target with a leading - is not opened (xdg-open reads it as an option)";
 
 /// Kinds 45 (open) and 46 (notify): `xdg-open URL`, `notify-send -- TITLE BODY` (a `run`).
 /// An open of a target with a leading `-` starts nothing: status 6 with the reason (`OpenFailed`),
-/// in the simulation too.
+/// in the simulation too. A notify on Windows (real mode): status 6 with `os.notify_why`.
 fn launch(i: *Info, kind: u32, a: *Args) Answer {
     var fb: [3][]const u8 = undefined;
     const f = fields(a.text(), &fb);
     var ab: [6][]const u8 = undefined;
-    const argv = launchArgv(kind, f, &ab) catch {
+    const argv_or = launchArgv(kind, f, &ab);
+    if (argv_or) |_| {} else |e| if (e == error.LeadingDash) {
         a.release();
         return answer(6, 0, dash_why, "");
-    };
+    }
     if (mode == .sim) {
         note("t{d} {s} {s}", .{ i.serial, if (kind == 45) "open" else "notify", a.text() });
         a.release();
@@ -3949,6 +3952,10 @@ fn launch(i: *Info, kind: u32, a: *Args) Answer {
         a.release();
         return canceledAnswer();
     }
+    const argv = argv_or catch {
+        a.release();
+        return answer(6, 0, os.notify_why, "");
+    };
     const j = newJob(.run, "", "", 64 * 1024);
     j.argv = gpa.alloc([:0]u8, argv.len) catch oom();
     for (argv, 0..) |s, k| j.argv[k] = gpa.dupeSentinel(u8, s, 0) catch oom();
@@ -4130,7 +4137,7 @@ fn procCtl(i: *Info, kind: u32, id: u64, a: *Args) Answer {
     switch (kind) {
         53 => pr.write(a.body()) catch return answer(3, 0, "", ""),
         54 => pr.closeStdin(),
-        else => _ = sys.kill(-pr.child.pid, .TERM),
+        else => pr.child.term(),
     }
     return answer(200, 0, "", "");
 }

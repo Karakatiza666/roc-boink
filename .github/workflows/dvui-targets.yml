@@ -4,8 +4,22 @@
 #                   cross-builds the fiber, guard and scheduler tests (the sched.zig unit tests at
 #                   debug and safe, the fiber test platform's host at --opt speed and dev) into
 #                   zig-out/dvui-test/x64mingw/ with run-fiber.sh and run-sched.sh (build.zig CrossRun).
+#                   run-sched.sh also runs os-unit.exe (the OS layer's tests) and four apps on the
+#                   headless host (main.zig): search and lookup with --boink-test (each run starts
+#                   the app again: Windows has no fork), counter --smoke and stdio --run (goldens).
+#                   Then `zig build dvui-release -Ddvui -Ddvui-target=x86_64-windows-gnu`: both hosts.
 #   x64mingw-tasks  windows-latest (Git Bash): runs the two scripts. Each prints one line per run and a
-#                   last line `[dvui-test] NAME: N runs, 0 failed`; it exits 1 when a run fails.
+#                   last line `[dvui-test] NAME: N runs, 0 failed`; it exits 1 when a run fails. The
+#                   step checks the lines below too:
+#                     [dvui-test] fiber: 34 runs, 0 failed
+#                     [dvui-test] ok os-unit
+#                     PASS search.test.txt: seeds 0 to 20, the same driver lines, golden equal
+#                     PASS route.txt
+#                     PASS lookup.test.txt: seeds 0 to 20, the same driver lines
+#                     [dvui-test] ok counter-speed --smoke (output equals counter.ops)
+#                     [dvui-test] ok stdio-speed --run (output equals stdio.expected)
+#                     [host] exit check: code 0, live 0, ... (stdio; no line `[host] exit check FAILED`)
+#                     [dvui-test] sched: 7 runs, 0 failed
 # Later rows add the other jobs of the design (the headless bundle, the window smoke run, arm64glibc, arm64mac).
 name: dvui-targets
 on:
@@ -33,6 +47,11 @@ jobs:
           mkdir -p .tmp/ci-logs
           tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched -Ddvui-target=x86_64-windows-gnu --summary all 2>&1 | tee .tmp/ci-logs/build.log
           ls -l zig-out/dvui-test/x64mingw
+      - name: Build the Windows hosts (headless and window)
+        run: |
+          set -o pipefail
+          tools/zig/zig build -Droc=tools/roc/roc dvui-release -Ddvui -Ddvui-target=x86_64-windows-gnu --summary all 2>&1 | tee .tmp/ci-logs/release.log
+          ls -l zig-out/dvui-release/x86_64-windows/*
       - uses: actions/upload-artifact@v7
         with:
           name: dvui-test-x64mingw
@@ -69,6 +88,22 @@ jobs:
           set -o pipefail
           mkdir -p ci-logs
           sh dvui-test/run-sched.sh 2>&1 | tee ci-logs/sched.log
+      - name: The lines the runs must print
+        if: ${{ !cancelled() }}
+        run: |
+          fails=0
+          need() { grep -qF "$2" "ci-logs/$1.log" || { echo "missing in $1.log: $2"; fails=$((fails + 1)); }; }
+          need fiber '[dvui-test] fiber: 34 runs, 0 failed'
+          need sched '[dvui-test] ok os-unit'
+          need sched 'PASS search.test.txt: seeds 0 to 20, the same driver lines, golden equal'
+          need sched 'PASS route.txt'
+          need sched 'PASS lookup.test.txt: seeds 0 to 20, the same driver lines'
+          need sched '[dvui-test] ok counter-speed --smoke (output equals counter.ops)'
+          need sched '[dvui-test] ok stdio-speed --run (output equals stdio.expected)'
+          need sched '[dvui-test] sched: 7 runs, 0 failed'
+          grep -q '^\[host\] exit check: code 0, live 0,' ci-logs/sched.log || { echo "missing in sched.log: [host] exit check: code 0, live 0, ..."; fails=$((fails + 1)); }
+          if grep -q 'exit check FAILED' ci-logs/sched.log; then echo "sched.log: an exit check failed"; fails=$((fails + 1)); fi
+          [ "$fails" = 0 ]
       - uses: actions/upload-artifact@v7
         if: always()
         with:

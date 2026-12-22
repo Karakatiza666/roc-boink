@@ -24,12 +24,14 @@
 #       exit check) and counter with `--smoke`, check that the window binary links SDL
 #       statically and carries no debug info, and (with a display) run widgets from /
 #       with its assets folder moved away: its embedded image must be on screen.
-#   scripts/package-dvui.sh platform DIR window|headless CORE
+#   scripts/package-dvui.sh platform DIR window|headless CORE [TARGET...]
 #       One platform directory from the built hosts (zig-out/dvui-release/): the Roc modules,
-#       main.roc with `core: "CORE"` and the x64glibc target of release path B, and
-#       targets/x64glibc/ and targets/arm64glibc/ with the host and the C runtime files (with
-#       the window host also libSDL3.a, and on x86_64 libaccesskit.a and libunwind.a).
-#       The SDK takes x64glibc only; the platform bundle (scripts/release-dvui.sh) both.
+#       main.roc with `core: "CORE"` and the targets of release path B, and targets/TARGET/
+#       with the host and the C runtime files (with the window host also libSDL3.a, and on
+#       x86_64 libaccesskit.a and libunwind.a). TARGET: x64glibc, arm64glibc (the default:
+#       both) and x64mingw (Windows: the MinGW start file, runtime and import libraries
+#       from Zig; zig build dvui-release -Ddvui-target=x86_64-windows-gnu). The SDK takes
+#       x64glibc only.
 #   scripts/package-dvui.sh license-files DIR
 #       LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (the code inside an
 #       executable: the host's parts, the C runtime files and the Rust crates of
@@ -89,7 +91,35 @@ unwind_lib() {
 # The window host was built with AccessKit (-Daccesskit, the default) when it calls it.
 has_accesskit() { # libhost.a
 	# (grep without -q: an early exit would kill nm with SIGPIPE, a failure under pipefail.)
-	command -v nm > /dev/null && nm "$1" 2>/dev/null | grep ' U accesskit_unix_adapter_new' > /dev/null
+	command -v nm > /dev/null && nm "$1" 2>/dev/null | grep -E ' U accesskit_(unix|windows)_' > /dev/null
+}
+
+# The system DLLs the Windows window host calls (its Zig code, SDL3 and AccessKit), and the
+# headless host's.
+WIN_LIBS_WINDOW="kernel32 user32 shell32 gdi32 advapi32 ntdll crypt32 winmm imm32 version setupapi ole32 oleaut32 api-ms-win-core-synch-l1-2-0"
+WIN_LIBS_HEADLESS="kernel32 ntdll crypt32 api-ms-win-core-synch-l1-2-0"
+
+# mingw_files DIR LIB...: the MinGW start file crt2.obj, the C runtime, compiler-rt, the
+# unwinder and the import libraries of LIB and of the UCRT, as Zig links an empty program
+# for x86_64-windows-gnu, into DIR. Sets mingw_inputs to their names as Roc's inputs list
+# (in the order of Zig's link line, crt2.obj first).
+mingw_files() {
+	local dir=$1 work="$root/.tmp/dvui-mingw" line f args=()
+	shift
+	rm -rf "$work"
+	mkdir -p "$work" "$dir"
+	printf 'int main(void){return 0;}\n' > "$work/t.c"
+	for f in "$@"; do args+=("-l$f"); done
+	line=$(cd "$work" && cap "$zig" cc -target x86_64-windows-gnu t.c -o t.exe "${args[@]}" -lunwind --verbose 2>&1 | grep '^lld-link' | tr ' ' '\n')
+	mingw_inputs=
+	for f in $(printf '%s\n' "$line" | grep -E '/(crt2\.obj|[^/]*\.lib)$' | grep -v '/ubsan_rt\.lib$' | grep -v '/t\.lib$'); do
+		case $f in /*) ;; *) f=$work/$f ;; esac
+		[ -f "$f" ] || { echo "package-dvui: $f not found (zig's link line)" >&2; exit 1; }
+		cp "$f" "$dir/"
+		[ "${f##*/}" = crt2.obj ] || mingw_inputs+=" \"${f##*/}\","
+	done
+	[ -f "$dir/crt2.obj" ] && [ -f "$dir/libmingw32.lib" ] || { echo "package-dvui: no MinGW runtime in zig's link line" >&2; exit 1; }
+	rm -rf "$work"
 }
 
 # Normalize the staged link inputs in place (scripts/release-normalize.py): Zig and SDL build them
@@ -205,15 +235,37 @@ license_files() {
 }
 
 # target_dir DIR/targets/T window|headless ARCH BUILD: the host of zig-out/dvui-release BUILD
-# (empty, or "aarch64-linux/") and the C runtime of ARCH into the target directory, and in
-# `libs` the archives of its link line.
+# (empty, "aarch64-linux/" or "x86_64-windows/") and the C runtime of ARCH into the target
+# directory, and in `libs` the archives of its link line (Windows: in `entry` the whole inputs
+# list).
 target_dir() {
 	local dir=$1 flavor=$2 arch=$3 from=zig-out/dvui-release/$4 f
 	for f in "$flavor/libhost.a" window/libSDL3.a; do
 		[ "$flavor" = window ] || [ "$f" != window/libSDL3.a ] || continue
-		[ -f "$from$f" ] || { echo "package-dvui: $from$f missing (zig build dvui-release -Ddvui, and -Ddvui-target=aarch64-linux-gnu for arm64)" >&2; exit 1; }
+		[ -f "$from$f" ] || { echo "package-dvui: $from$f missing (zig build dvui-release -Ddvui, and -Ddvui-target=aarch64-linux-gnu for arm64, -Ddvui-target=x86_64-windows-gnu for x64mingw)" >&2; exit 1; }
 	done
 	mkdir -p "$dir"
+	if [ "$4" = x86_64-windows/ ]; then
+		cp "${from}$flavor/libhost.a" "$dir/"
+		libs='"libhost.a", app,'
+		if [ "$flavor" = window ]; then
+			cp "${from}window/libSDL3.a" "$dir/"
+			libs='"libhost.a", app, "libSDL3.a",'
+			if has_accesskit "${from}window/libhost.a"; then
+				[ -f "${from}window/libaccesskit.a" ] || { echo "package-dvui: the window host uses AccessKit but ${from}window/libaccesskit.a is missing" >&2; exit 1; }
+				cp "${from}window/libaccesskit.a" "$dir/"
+				libs='"libhost.a", app, "libSDL3.a", "libaccesskit.a",'
+			fi
+			mingw_files "$dir" $WIN_LIBS_WINDOW
+		else
+			mingw_files "$dir" $WIN_LIBS_HEADLESS
+		fi
+		entry="[\"crt2.obj\", $libs$mingw_inputs]"
+		entry=${entry%,]}]
+		chmod -R u+w "$dir"
+		normalize "$dir"
+		return
+	fi
 	crt_files "$dir" "$arch"
 	libs='"libhost.a", app,'
 	if [ "$flavor" = window ]; then
@@ -238,10 +290,10 @@ target_dir() {
 
 # platform_dir DIR window|headless CORE [TARGET...]: a platform with the prebuilt hosts of
 # release path B in DIR: the Roc modules, `core: "CORE"`, and targets/TARGET/ (x64glibc,
-# arm64glibc; default x64glibc) with the host and the C runtime. Other targets of the
-# source main.roc are left out.
+# arm64glibc, x64mingw; default x64glibc) with the host and the C runtime. Other targets of
+# the source main.roc are left out.
 platform_dir() {
-	local dir=$1 flavor=$2 core=$3 t libs arch build
+	local dir=$1 flavor=$2 core=$3 t libs arch build entry mingw_inputs
 	shift 3
 	[ $# -gt 0 ] || set -- x64glibc
 	case $flavor in window | headless) ;; *) echo "package-dvui: platform_dir: flavor $flavor (window or headless)" >&2; exit 2 ;; esac
@@ -253,9 +305,17 @@ platform_dir() {
 		case $t in
 		x64glibc) arch=x86_64 build= ;;
 		arm64glibc) arch=aarch64 build=aarch64-linux/ ;;
-		*) echo "package-dvui: platform_dir: target $t (x64glibc or arm64glibc)" >&2; exit 2 ;;
+		x64mingw) arch=x86_64 build=x86_64-windows/ ;;
+		*) echo "package-dvui: platform_dir: target $t (x64glibc, arm64glibc or x64mingw)" >&2; exit 2 ;;
 		esac
 		target_dir "$dir/targets/$t" "$flavor" "$arch" "$build"
+		if [ "$t" = x64mingw ]; then
+			entries+="		$t: {
+			inputs: $entry,
+		},
+"
+			continue
+		fi
 		entries+="		$t: {
 			inputs: [\"crt1.o\", $libs \"libc_nonshared.a\", \"libm.so.6\", \"libpthread.so.0\", \"libdl.so.2\", \"libc.so.6\"],
 		},
@@ -266,6 +326,10 @@ platform_dir() {
 			output: Archive,
 		},
 		arm64glibc: {
+			inputs: [app],
+			output: Archive,
+		},
+		x64mingw: {
 			inputs: [app],
 			output: Archive,
 		},
@@ -548,16 +612,17 @@ sdk) sdk "$@" ;;
 smoke) smoke "$@" ;;
 app) app "$@" ;;
 platform)
-	[ $# -eq 3 ] || { echo "usage: package-dvui.sh platform DIR window|headless CORE" >&2; exit 2; }
-	# The release bundle carries both Linux architectures; the SDK archive is x86_64 only.
-	platform_dir "$@" x64glibc arm64glibc
+	[ $# -ge 3 ] || { echo "usage: package-dvui.sh platform DIR window|headless CORE [TARGET...]" >&2; exit 2; }
+	# The release bundle carries both Linux architectures by default; the SDK archive is x86_64 only.
+	[ $# -gt 3 ] || set -- "$@" x64glibc arm64glibc
+	platform_dir "$@"
 	;;
 license-files)
 	[ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: package-dvui.sh license-files DIR (an existing directory)" >&2; exit 2; }
 	license_files "$1"
 	;;
 *)
-	sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac

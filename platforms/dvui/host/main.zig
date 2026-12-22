@@ -286,7 +286,9 @@ fn runHeadless(args: []const []const u8) u8 {
         st.started,                                     st.applied,
         st.stale,                                       st.misuse,
     });
-    const ok = failure == null and live_ok and clean and tree_live == 0 and threads == 1 and fds == fds0 and st.misuse == 0;
+    // Threads and fds are counted in /proc: Linux only.
+    const proc_ok = !os.is_linux or (threads == 1 and fds == fds0);
+    const ok = failure == null and live_ok and clean and tree_live == 0 and proc_ok and st.misuse == 0;
     if (!ok) {
         std.debug.print("[host] exit check FAILED\n", .{});
         return 70;
@@ -323,14 +325,13 @@ const help =
     \\
     \\Older spellings: --smoke [args], --script FILE, --run [args], --input FILE [args] (window).
     \\Environment: BOINK_SIM_SEED, BOINK_CHECK, BOINK_TRACE, BOINK_GOLDEN_WRITE, BOINK_CA_FILE,
-    \\BOINK_VIDEO, BOINK_DECOR (app|server|libdecor|none), BOINK_LOG_DISPATCH, BOINK_LOG (0: no log file), BOINK_APP_NAME, BOINK_CHOOSER.
-    \\Log file: $XDG_STATE_HOME/<app>/log (crash-<ms>.txt next to it on a fatal error).
+    \\BOINK_VIDEO, BOINK_DECOR (app|server|libdecor|none), BOINK_LOG_DISPATCH, BOINK_LOG (0: no log file), BOINK_APP_NAME, BOINK_CHOOSER,
+    \\BOINK_RUNNER_EXEC (1: each --boink-test run starts the app again, as on Windows, in place of a fork).
+    \\Log file: $XDG_STATE_HOME/<app>/log (Windows: %LOCALAPPDATA%\<app>\Logs\log; crash-<ms>.txt next to it on a fatal error).
     \\Exit code of --boink-test: 0 all passed, 1 a failure, 2 usage.
     \\Script language: docs/dvui/TESTING.md.
     \\
 ;
-
-extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 
 fn usageError(comptime fmt: []const u8, args: anytype) u8 {
     var buf: [512]u8 = undefined;
@@ -392,7 +393,7 @@ fn runBoink(args: []const []const u8) u8 {
             o.golden = value(args, &i, flag) orelse return 2;
         } else if (eq(u8, flag, "update")) {
             o.update = true;
-            _ = setenv("BOINK_GOLDEN_WRITE", "1", 1);
+            os.setEnv("BOINK_GOLDEN_WRITE", "1");
         } else if (eq(u8, flag, "report")) {
             o.report = value(args, &i, flag) orelse return 2;
         } else if (eq(u8, flag, "timeout")) {
@@ -410,9 +411,9 @@ fn runBoink(args: []const []const u8) u8 {
         } else if (eq(u8, flag, "run")) {
             run_mode = true;
         } else if (eq(u8, flag, "check")) {
-            _ = setenv("BOINK_CHECK", "1", 1);
+            os.setEnv("BOINK_CHECK", "1");
         } else if (eq(u8, flag, "trace")) {
-            _ = setenv("BOINK_TRACE", "1", 1);
+            os.setEnv("BOINK_TRACE", "1");
             tasks.trace_flag = true;
         } else if (std.mem.startsWith(u8, flag, "trace=")) {
             // Batch 3C: the real host's trace as Chrome trace events (Perfetto).
@@ -430,7 +431,7 @@ fn runBoink(args: []const []const u8) u8 {
     if (testing and run_mode) return usageError("--boink-test and --boink-run are two modes: pick one", .{});
     if (testing) {
         // Tests write no log file (applog.zig).
-        _ = setenv("BOINK_LOG", "0", 1);
+        os.setEnv("BOINK_LOG", "0");
         o.files = files.items;
         o.app_args = app.items;
         return runner.run(o);
@@ -450,11 +451,13 @@ fn runWindow(args: []const []const u8) u8 {
 
 /// The command line after the program name.
 pub fn run(args: []const []const u8) u8 {
+    // One run of `--boink-test` started by the runner itself (no fork: Windows, BOINK_RUNNER_EXEC).
+    if (args.len > 0 and std.mem.eql(u8, args[0], "--boink-run-child")) return runner.childMain(args[1..]);
     // The spec driver (docs/BOINK_SPECS.md 6.2, 6.4): only the spec hosts (`main_spec.zig`,
     // `main_walk_spec.zig`) have it.
     if (comptime @hasDecl(@import("root"), "spec_steps")) {
         if (args.len == 2 and std.mem.eql(u8, args[0], "--boink-spec")) {
-            _ = setenv("BOINK_LOG", "0", 1);
+            os.setEnv("BOINK_LOG", "0");
             return @import("specsteps.zig").run(args[1]);
         }
     }
@@ -464,7 +467,7 @@ pub fn run(args: []const []const u8) u8 {
     }
     // Test modes write no log file (applog.zig).
     for (args) |a| if (std.mem.eql(u8, a, "--script") or std.mem.eql(u8, a, "--input")) {
-        _ = setenv("BOINK_LOG", "0", 1);
+        os.setEnv("BOINK_LOG", "0");
     };
     if (args.len > 0 and std.mem.eql(u8, args[0], "--smoke")) return smoke(args[1..]);
     if (args.len == 2 and std.mem.eql(u8, args[0], "--script")) return script.run(args[1]);
@@ -475,7 +478,13 @@ pub fn run(args: []const []const u8) u8 {
 pub fn main(init: std.process.Init.Minimal) !u8 {
     var args: std.ArrayList([]const u8) = .empty;
     defer args.deinit(gpa);
-    var it = init.args.iterate();
+    if (os.is_windows) {
+        // UTF-8 on the console (the console beside the window, and a terminal's).
+        _ = os.kernel32.SetConsoleOutputCP(65001);
+        _ = os.kernel32.SetConsoleCP(65001);
+    }
+    // Windows: the command line is UTF-16; the iterator converts each argument (kept until the exit).
+    var it = if (os.is_windows) try init.args.iterateAllocator(gpa) else init.args.iterate();
     _ = it.next();
     while (it.next()) |a| try args.append(gpa, a);
     return run(args.items);

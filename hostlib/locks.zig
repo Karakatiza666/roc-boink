@@ -13,14 +13,22 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-// libc, declared by name (the macOS library does not link libc by name).
-extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
-extern fn close(fd: c_int) c_int;
-extern fn flock(fd: c_int, op: c_int) c_int;
-extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
-extern fn __error() *c_int; // macOS and iOS
-extern fn __errno_location() *c_int; // Linux (glibc, musl)
-extern fn __errno() *c_int; // Android (bionic)
+// libc, declared by name (the macOS library does not link libc by name). Windows: the lock
+// file is opened with no sharing (`store.winc`), so a second open, here or in another process,
+// fails with a sharing violation as a second `flock` would.
+const windows = builtin.os.tag == .windows;
+const winc = @import("store.zig").winc;
+const close = if (windows) winc.close else libc.close;
+const mkdir = if (windows) winc.mkdir else libc.mkdir;
+const libc = struct {
+    extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+    extern fn close(fd: c_int) c_int;
+    extern fn flock(fd: c_int, op: c_int) c_int;
+    extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
+    extern fn __error() *c_int; // macOS and iOS
+    extern fn __errno_location() *c_int; // Linux (glibc, musl)
+    extern fn __errno() *c_int; // Android (bionic)
+};
 
 // Darwin (macOS and iOS): the same libSystem flag and errno values.
 const darwin = builtin.os.tag.isDarwin();
@@ -34,7 +42,7 @@ const LOCK_NB: c_int = 4;
 const EWOULDBLOCK: c_int = if (darwin) 35 else 11;
 
 fn errno() c_int {
-    return if (darwin) __error().* else if (android) __errno().* else __errno_location().*;
+    return if (darwin) libc.__error().* else if (android) libc.__errno().* else libc.__errno_location().*;
 }
 
 /// How long a task that waits sleeps between two tries, in milliseconds.
@@ -98,10 +106,11 @@ pub fn path(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) std.mem.A
 fn makeDirs(dir: [:0]u8) void {
     var k: usize = 1;
     while (k < dir.len) : (k += 1) {
-        if (dir[k] != '/') continue;
+        const sep = dir[k];
+        if (sep != '/' and !(windows and sep == '\\')) continue;
         dir[k] = 0;
         _ = mkdir(dir.ptr, 0o755);
-        dir[k] = '/';
+        dir[k] = sep;
     }
     _ = mkdir(dir.ptr, 0o755);
 }
@@ -121,11 +130,16 @@ pub fn tryTake(l: *Locks, dir: ?[]const u8, task: u64, name: []const u8) Take {
         const dz = l.gpa.dupeSentinel(u8, d, 0) catch return .{ .failed = "out of memory" };
         defer l.gpa.free(dz);
         makeDirs(dz);
-        fd = open(p.ptr, O_RDWR | O_CREAT | O_CLOEXEC, @as(c_uint, 0o644));
-        if (fd < 0) return .{ .failed = "cannot open the lock file" };
-        if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            _ = close(fd);
-            return if (errno() == EWOULDBLOCK) .busy else .{ .failed = "cannot lock the lock file" };
+        if (windows) {
+            fd = winc.openAs(p.ptr, true);
+            if (fd < 0) return if (winc.last_error == winc.sharing_violation) .busy else .{ .failed = "cannot open the lock file" };
+        } else {
+            fd = libc.open(p.ptr, O_RDWR | O_CREAT | O_CLOEXEC, @as(c_uint, 0o644));
+            if (fd < 0) return .{ .failed = "cannot open the lock file" };
+            if (libc.flock(fd, LOCK_EX | LOCK_NB) != 0) {
+                _ = close(fd);
+                return if (errno() == EWOULDBLOCK) .busy else .{ .failed = "cannot lock the lock file" };
+            }
         }
     }
     const copy = l.gpa.dupe(u8, name) catch {

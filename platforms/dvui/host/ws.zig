@@ -582,7 +582,7 @@ const Conn = struct {
         const io = c.w.net.io();
         const stream = try c.tcpConnect(io, host, port);
         c.lock.lock();
-        c.fd = stream.socket.handle;
+        c.fd = if (os.is_windows) os.winsys.socketFd(stream.socket.handle) else stream.socket.handle;
         const aborted = c.abort;
         c.lock.unlock();
         if (aborted) return error.Aborted;
