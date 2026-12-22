@@ -327,7 +327,8 @@ def main(mode, serial, roc):
     for name in ("app.roc", "Counter.boink"):
         shutil.copy(os.path.join(ROOT, "examples/android/counter", name), os.path.join(WORK, "app", name))
 
-    night = "yes" if "yes" in dev.sh("cmd uimode night") else "no"
+    # "Night mode: yes" (or no, auto, custom_schedule, custom_bedtime): the word that restores it.
+    night = dev.sh("cmd uimode night").split(":")[-1].strip() or "no"
     dev.sh("input keyevent KEYCODE_WAKEUP")
     dev.sh("wm dismiss-keyguard", check=False)
     dev.run("uninstall", PKG, check=False)
