@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# EF1: `on=` with another body: the message names `run` and `do`.
+Model : { query : Str, lang : Str, hits : Str }
+
+search! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+search! = |q, _io, w| {
+	w.write!(|_| q)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "", lang: "", hits: "" }
+</script>
+
+<main>
+	<boink:effect on={|_, ctx| ctx.log!(query)} />
+</main>

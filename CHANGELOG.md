@@ -1,9 +1,15 @@
 ## Unreleased
 
+### Breaking
+
+- `<boink:effect>` has a new form: `at={places}` names what the task writes and `run={task}` is the task, as in `<boink:effect at={hits} run={|io, w| search!(query, io, w)} />`. `on={|_, ctx| ...}` is an error, and the message gives the new form of your own text when the handler is one `ctx.at(...).run!(...)`. With no `at`, the task gets an `Io({})` and writes nothing. A task that took an `Io(Model)` takes `at={model}` and the writer of the model.
+
 ### New
 
 - `boink dev` on a DVUI app: a failed build shows its report in a "Build failed" window over the app until the source is good again, "Model not kept" shows there for 5 seconds, and the main window keeps its size and place over a rebuild (on Wayland its size only).
 - `boink new --routes --platform=dvui` makes a routed DVUI app: a `routes/` tree with a layout, a page, an about page and a not-found page, and buttons that call `Router.push!`.
+- The key of `<boink:effect>` comes from what `run` reads, at the paths it reads (`feed.url`, not all of `feed`), also through the script functions it calls. A write that changes one of them cancels the task and starts it again, and `key={e}` replaces the key. A key from all of `model`, or from an opaque type with no `to_inspect`, is the error EFFECT KEY. An effect that writes what its key reads is the error EFFECT CYCLE (a warning under a written `key`). `boink explain` shows the key, and under a written `key` what the task reads that the key does not (`not tracked: lang`). A Roc error in `run` or `at` points at your text in the `.boink` file. The default key of `{#await}` has the opaque type check too (the error AWAIT KEY).
+
 - iOS is part of the release: `roc-boink-ios` has the unsigned libraries for the arm64 simulator and arm64 devices (the Swift host is prebuilt), and `ios/ios.sh link`, which makes an app from the archive of `boink build --target=arm64mac`. It needs a Mac with Xcode 26 or newer, and no Apple account for the simulator. `header-ios.roc` is its app header.
 - `boink new --platform=ios` writes a counter app for iOS, and its next step is `boink dev --host=ios app.roc`.
 - `boink dev --host=android` runs an app on an Android phone or emulator, and `boink dev --host=ios` runs it in the iOS simulator (a Mac with Xcode). A markup edit sends no build, a rebuild keeps the model, a compile error shows in a banner, and Ctrl-C ends the app with its model saved (guide: "Run a phone app in dev mode").

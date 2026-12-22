@@ -1,20 +1,21 @@
 <script lang="roc">
 import core.Ctx
 import core.Io
+import core.Writer
 
 Item : { id : U64, n : I64 }
 
 Model : { items : List(Item), now : I64, resizes : U64, url : Str, query : Str, polls : U64, found : Str }
 
-poll! : Io(Model) => Try({}, [Canceled])
-poll! = |io| {
-	io.write!(|mo| { ..mo, polls: mo.polls + 1 })
+poll! : Io({}), Writer(Model) => Try({}, [Canceled])
+poll! = |_io, w| {
+	w.write!(|mo| { ..mo, polls: mo.polls + 1 })
 	Ok({})
 }
 
-search! : Str, Io(Model) => Try({}, [Canceled])
-search! = |q, io| {
-	io.write!(|mo| { ..mo, found: "results for ${q}" })
+search! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+search! = |q, _io, w| {
+	w.write!(|_| "results for ${q}")
 	Ok({})
 }
 </script>
@@ -27,8 +28,8 @@ init! = |_flags, _ctx| { items: [{ id: 1, n: 0 }, { id: 2, n: 10 }], now: 0, res
 <main>
 	<boink:every ms="1000" on={|e| now = I64.from_str(e) ?? now} />
 	<boink:window event="resize" on={|_| resizes = resizes + 1} />
-	<boink:effect name="poll" on={|_, ctx| ctx.run!(poll!)} />
-	<boink:effect key={query} on={|_, ctx| ctx.run!(|io| search!(query, io))} />
+	<boink:effect name="poll" at={model} run={poll!} />
+	<boink:effect at={found} run={|io, w| search!(query, io, w)} />
 	<p>{now} {resizes} {url} {polls} {found}</p>
 	<ul>
 		{#each items as it (it.id)}

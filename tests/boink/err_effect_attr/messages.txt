@@ -1,0 +1,7 @@
+── ● EFFECT FORM ── Bad.boink:22:62
+
+22 | 	<boink:effect at={hits} run={|io, w| search!(query, io, w)} every={1} />
+     	                                                            ^
+
+`every` on `<boink:effect>`: it takes `at={places}`, `run={task}`, `do={|ctx| ...}`, `key={e}` and `name="..."`.
+

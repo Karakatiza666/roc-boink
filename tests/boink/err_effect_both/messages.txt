@@ -1,0 +1,7 @@
+── ● EFFECT FORM ── Bad.boink:22:40
+
+22 | 	<boink:effect run={|io| io.sleep!(1)} do={|ctx| ctx.log!(query)} />
+     	                                      ^
+
+`<boink:effect>` takes `run` or `do`, not both: `run` starts a task, `do` runs commands. Write two effects.
+

@@ -1,0 +1,49 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# The template of tests/spec/specs/effect_keys.scm (EF2): the derived key of `<boink:effect>`.
+# The search reads `query` and `lang`, so a write of either one cancels it and starts it again.
+# The load reads `feed.url`, not all of `feed`, so a write of `feed.items` does not start it.
+Feed : { url : Str, items : List(Str) }
+
+Model : { query : Str, lang : Str, seen : Str, starts : U64, ends : U64, feed : Feed, loads : U64 }
+
+Search : { seen : Writer(Str), starts : Writer(U64), ends : Writer(U64) }
+
+# It counts its starts, and its ends with a `defer!` (a cancel ends it). It waits after its
+# writes, so it is running when the key changes.
+search! : Str, Str, Io({}), Search => Try({}, [Canceled])
+search! = |q, l, io, w| {
+	w.ends.defer!(|n| n + 1)
+	w.starts.write!(|n| n + 1)
+	w.seen.write!(|_| "${q} ${l}")
+	io.sleep!(600000)
+}
+
+load! : Str, Io({}), Writer(U64) => Try({}, [Canceled])
+load! = |_url, io, w| {
+	w.write!(|n| n + 1)
+	io.sleep!(600000)
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "a", lang: "en", seen: "", starts: 0, ends: 0, feed: { url: "u", items: [] }, loads: 0 }
+</script>
+
+<main>
+	<button id="query" onclick={|_| query = "${query}q"}>query</button>
+	<button id="lang" onclick={|_| lang = "fr"}>lang</button>
+	<button id="items" onclick={|_| feed.items = feed.items.append("x")}>items</button>
+	<button id="url" onclick={|_| feed.url = "${feed.url}u"}>url</button>
+	<boink:effect at={seen, starts, ends} run={|io, w| search!(query, lang, io, w)} />
+	<boink:effect at={loads} run={|io, w| load!(feed.url, io, w)} />
+	<p id="seen">{seen}</p>
+	<p id="starts">{starts}</p>
+	<p id="ends">{ends}</p>
+	<p id="loads">{loads}</p>
+	<p id="count">{feed.items.len()}</p>
+</main>

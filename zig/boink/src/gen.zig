@@ -1025,6 +1025,28 @@ const Body = struct {
     /// For each token: the start of its statement, where boink may write lines before it
     /// (a statement of a statement group; for a `match` branch, the `match`).
     hoist: []const u32 = &.{},
+    /// A body boink made of pieces of the file (`spliceCode`): the runs of those pieces.
+    src: []const Run = &.{},
+
+    /// The position in the file of `buf[at]`, or null when boink made it.
+    fn srcAt(b: *const Body, at: u32) ?u32 {
+        if (b.mapped) return at;
+        for (b.src) |r| if (at >= r.at and at < r.at + r.len) return r.src + (at - r.at);
+        return null;
+    }
+
+    /// `srcAt`, or for text boink made the place of the next piece of the file, else `fallback`.
+    fn posAt(b: *const Body, at: u32, fallback: u32) u32 {
+        if (b.srcAt(at)) |p| return p;
+        for (b.src) |r| if (r.at >= at) return r.src;
+        return fallback;
+    }
+
+    /// Copy `buf[start..end]` to `o`, with the line map of its file text.
+    fn copyTo(b: *const Body, o: *Buf, a: Allocator, start: u32, end: u32) !void {
+        if (b.src.len == 0) return o.copy(a, b.buf, start, end, b.mapped);
+        return o.code(a, .{ .buf = b.buf, .start = start, .end = end, .toks = &.{}, .mapped = false, .runs = b.src }, start, end);
+    }
 };
 
 // ---- scopes (5.4) ----
@@ -1582,6 +1604,8 @@ pub const Options = struct {
     /// A route file (docs/TEMPLATES_DESIGN.md 4.6, "Pages and layouts", RT2): `routes/.../Page.boink` or
     /// `Layout.boink`, as the route scan gives it. Null: a template or a component.
     route: ?Route = null,
+    /// The router template (`Routes.boink`, routes.zig): until EF3 its `<boink:effect on={...}>` compiles.
+    router: bool = false,
     /// Tests of report notes (D9): a note on the first line of the generated module.
     probe_note: bool = false,
     /// Tests of SR1: the recursive parts of the analysis go here.
@@ -1893,6 +1917,8 @@ pub const Gen = struct {
     cur_at: []const AtSite = &.{},
     /// The `ctx.at` call that boink makes for `<boink:query>` starts a task of the root.
     at_root: bool = false,
+    /// EF1: the runs of the pieces of the file in the text that `classify` reads (`classifySrc`).
+    classify_src: []const Run = &.{},
     texts: std.ArrayList(Arm) = .empty,
     keys: std.ArrayList(Arm) = .empty,
     acts: std.ArrayList(Arm) = .empty,
@@ -3008,7 +3034,11 @@ pub const Gen = struct {
         // No Roc binder names a template name (4.4): it would read the binder where the
         // reader expects the template's name, and boink substitutes template names.
         for (binders.items) |b| {
-            const pos = if (mapped) b.start else start;
+            const tmp: Body = .{ .buf = buf, .toks = &.{}, .mapped = mapped, .start = start, .end = end, .leaves = &.{}, .runs = &.{}, .uses = &.{}, .src = g.classify_src };
+            // A binder boink made (EF1: `|boink_io| ...` around an effect's task) is no clash.
+            const at_src = tmp.srcAt(b.start);
+            if (at_src == null and g.classify_src.len > 0) continue;
+            const pos = at_src orelse start;
             const what = g.clashWhat(b.name) orelse continue;
             return g.fail(pos, "NAME CLASH", "`{s}` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is {s}: rename it.", .{ b.name, what });
         }
@@ -7077,6 +7107,11 @@ pub const Gen = struct {
                     try g.analyseComponent(el);
                     continue;
                 }
+                // EF1: the form of `<boink:effect>` first; its `at`, `run` and `key` are read below.
+                if (g.isEffect(el)) {
+                    _ = try g.effectForm(el, el.tag.text(g.src));
+                    if (g.pureComponent()) return g.fail(el.open, "COMPONENT", "`<{s}>` in a component: not yet. Put it in the template that uses the component.", .{el.tag.text(g.src)});
+                }
                 for (el.attrs) |*at| {
                     switch (g.attrKind(at.*)) {
                         .on, .bind => {
@@ -7692,6 +7727,21 @@ pub const Gen = struct {
                 },
                 else => {},
             };
+            // EF2: a value whose `Str.inspect` text is one for all its values gives a key that never changes.
+            for (keep.items) |b| {
+                const ps: []const []const []const u8 = if (b.paths.items.len == 0) &.{&.{}} else b.paths.items;
+                for (ps) |q| {
+                    const ty = switch (b.kind) {
+                        .model => if (q.len == 0) g.model else try g.useType(.{ .bind = b.kind }, q),
+                        .field, .item, .alias => try g.useType(.{ .bind = b.kind }, q),
+                        else => null,
+                    } orelse continue;
+                    if (try g.keyType(ty)) |kt| if (kt == .opaque_) {
+                        const v = try g.joinPath(b.name, q);
+                        return g.fail(g.usePosOf(tc, b.name), "AWAIT KEY", "The task of `{{#await}}` reads `{s}`, of the opaque type `{s}` with no `to_inspect`: `Str.inspect` gives one text for all its values, so a change would not start the task again. Read a plain field, give `{s}` a `to_inspect`, or write `key={{...}}`.", .{ v, kt.opaque_, kt.opaque_ });
+                    };
+                }
+            }
             var r: Buf = .{};
             if (vals.items.len == 0) {
                 try r.s(g.a, "\"\"");
@@ -8307,6 +8357,8 @@ pub const Gen = struct {
         if (sub.persist) return g.lowerPersist(el, tag);
         if (sub.query) return g.lowerQuery(el, tag);
         if (sub.key_names.len > 0) return g.lowerKey(el, tag, sub);
+        // EF1: the router template keeps the `on=` form until EF3.
+        if (sub.task and !g.opts.router) return g.lowerEffect(el, tag, sub);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -8373,6 +8425,306 @@ pub const Gen = struct {
             return .{ .sub = .{ .kind = kind, .arg = try g.strLit(try g.print("{s} ", .{name})), .on = h, .key = null } };
         }
         return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
+    }
+
+    /// `el` is a `<boink:effect>` of the second form (all but the router template's, until EF3).
+    fn isEffect(g: *const Gen, el: *const parse.Element) bool {
+        const tag = el.tag.text(g.src);
+        if (g.opts.router or !std.mem.startsWith(u8, tag, "boink:")) return false;
+        const sub = g.opts.schema.sub(tag["boink:".len..]) orelse return false;
+        return sub.task;
+    }
+
+    /// The parts of a `<boink:effect>` (docs/EFFECT_DESIGN.md 4): `at`, `run`, `key`, `name`.
+    const EffectForm = struct { at: ?parse.Expr = null, run: parse.Expr, key: ?parse.Expr = null, name: []const u8 = "" };
+
+    /// EF1, EFFECT FORM: the attributes of `<boink:effect>`, or the error that names the missing or extra part.
+    fn effectForm(g: *Gen, el: *const parse.Element, tag: []const u8) E!EffectForm {
+        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
+            return g.fail(el.open, "EFFECT FORM", "`<{s}>` has no children: write `<{s} at={{...}} run={{...}} />`.", .{ tag, tag });
+        var at: ?parse.Expr = null;
+        var run: ?parse.Expr = null;
+        var do_: ?*const parse.Attr = null;
+        var key: ?parse.Expr = null;
+        var name: []const u8 = "";
+        for (el.attrs) |*x| {
+            const an = x.name.text(g.src);
+            const kind = g.attrKind(x.*);
+            if (kind == .on and x.arg.text(g.src).len == 0) return g.effectOnFail(el, tag, x);
+            const val: ?parse.Expr = switch (x.value) {
+                .expr => |e| e,
+                else => null,
+            };
+            if (kind == .plain and std.mem.eql(u8, an, "at")) {
+                at = val orelse return g.fail(x.name.start, "EFFECT FORM", "`at` of `<{s}>` names the places the task writes, in braces: `at={{hits, busy}}`.", .{tag});
+            } else if (kind == .plain and std.mem.eql(u8, an, "run")) {
+                run = val orelse return g.fail(x.name.start, "EFFECT FORM", "`run` of `<{s}>` is a task in braces: `run={{|io, w| ...}}` or `run={{clock!}}`.", .{tag});
+            } else if (kind == .plain and std.mem.eql(u8, an, "do")) {
+                do_ = x;
+            } else if (kind == .plain and std.mem.eql(u8, an, "key")) {
+                key = val orelse return g.fail(x.name.start, "EFFECT FORM", "`key={{e}}` takes an expression: the task starts again when it changes.", .{});
+            } else if (kind == .plain and std.mem.eql(u8, an, "name")) {
+                name = switch (x.value) {
+                    .text => |t| t.text(g.src),
+                    else => return g.fail(x.name.start, "EFFECT FORM", "`name` of `<{s}>` is static text: `name=\"...\"`.", .{tag}),
+                };
+            } else return g.fail(x.name.start, "EFFECT FORM", "`{s}` on `<{s}>`: it takes `at={{places}}`, `run={{task}}`, `do={{|ctx| ...}}`, `key={{e}}` and `name=\"...\"`.", .{ an, tag });
+        }
+        if (do_) |d| {
+            if (run != null) return g.fail(d.name.start, "EFFECT FORM", "`<{s}>` takes `run` or `do`, not both: `run` starts a task, `do` runs commands. Write two effects.", .{tag});
+            if (at) |a| return g.fail(a.span.start, "EFFECT FORM", "`at` goes with `run`: `do` writes nothing.", .{});
+            return g.fail(d.name.start, "EFFECT FORM", "`do` of `<{s}>` is not in this version of boink: start a task with `run={{...}}`.", .{tag});
+        }
+        const r = run orelse return g.fail(el.open, "EFFECT FORM", "`<{s}>` needs `run={{task}}`, with `at={{places}}` for the places it writes: `<{s} at={{hits}} run={{|io, w| search!(query, io, w)}} />`.", .{ tag, tag });
+        return .{ .at = at, .run = r, .key = key, .name = name };
+    }
+
+    /// EFFECT FORM for `on=`: the rewrite of the user's own text when its body is one
+    /// `ctx.at(...).run!(...)`, else the names of `run` and `do`.
+    fn effectOnFail(g: *Gen, el: *const parse.Element, tag: []const u8, on: *const parse.Attr) E {
+        const pos = on.name.start;
+        const generic = "`on` is gone: start a task with `run` (`<{s} at={{hits}} run={{|io, w| search!(query, io, w)}} />`), or run commands with `do`.";
+        if (on.value != .expr) return g.fail(pos, "EFFECT FORM", generic, .{tag});
+        const cn = if (on.ctx) |c| c.text(g.src) else return g.fail(pos, "EFFECT FORM", generic, .{tag});
+        var t = on.value.expr.toks;
+        if (t.len >= 2 and t[0].kind == .lbrace and lex.matching(t, 0) == t.len - 1) t = t[1 .. t.len - 1];
+        const ok = t.len >= 9 and isWord(g.src, t[0], cn) and t[1].kind == .dot and isWord(g.src, t[2], "at") and t[3].kind == .lparen;
+        const close = if (ok) lex.matching(t, 3) else null;
+        const c = close orelse return g.fail(pos, "EFFECT FORM", generic, .{tag});
+        if (c + 4 >= t.len or t[c + 1].kind != .dot or !isWord(g.src, t[c + 2], "run!") or t[c + 3].kind != .lparen or lex.matching(t, c + 3) != t.len - 1 or c == 4)
+            return g.fail(pos, "EFFECT FORM", generic, .{tag});
+        var o: std.ArrayList(u8) = .empty;
+        try o.print(g.a, "<{s}", .{tag});
+        for (el.attrs) |*x| if (x != on) try o.print(g.a, " {s}", .{g.src[x.name.start..g.attrEnd(x)]});
+        try o.print(g.a, " at={{{s}}} run={{{s}}} />", .{ g.src[t[4].start..t[c - 1].end], g.src[t[c + 4].start..t[t.len - 2].end] });
+        return g.fail(pos, "EFFECT FORM", "`on` is gone: write `{s}`.", .{try collapse(g.a, o.items)});
+    }
+
+    /// The end of attribute `x` in the file: after its value.
+    fn attrEnd(g: *const Gen, x: *const parse.Attr) u32 {
+        return switch (x.value) {
+            .none => x.name.end,
+            .text => |t| @min(t.end + 1, @as(u32, @intCast(g.src.len))),
+            .expr => |e| @min(e.span.end + 1, @as(u32, @intCast(g.src.len))),
+            else => x.name.end,
+        };
+    }
+
+    /// A value that the key of an effect reads (EF2): its text in the key, the name whose
+    /// use it is, and its place (null: an index, a const, a prop).
+    const KeyRead = struct { val: []const u8, name: []const u8, place: ?Place = null, ty: ?[]const u8 = null };
+
+    /// The reads of code `c` for a key (docs/EFFECT_DESIGN.md 4.2): each path it reads, with
+    /// script functions followed (`argReads`). `keep`: the bindings for the key's prelude.
+    /// `strict`: a read of all of `model` is EFFECT KEY (a derived key).
+    fn keyReads(g: *Gen, c: Code, strict: bool, keep: *std.ArrayList(Bound)) E![]KeyRead {
+        const bs = try g.bindings(&.{c}, null);
+        var out: std.ArrayList(KeyRead) = .empty;
+        for (try g.flatBound(bs)) |b| {
+            const paths: []const []const []const u8 = if (b.paths.items.len == 0) &.{&.{}} else b.paths.items;
+            switch (b.kind) {
+                .field, .model, .item, .alias, .index, .selected, .prop => {},
+                else => continue,
+            }
+            var kb: Bound = .{ .name = b.name, .kind = b.kind, .why = b.why };
+            if (b.kind == .field or b.kind == .model or b.kind == .item or b.kind == .alias) try kb.paths.appendSlice(g.a, paths);
+            try keep.append(g.a, kb);
+            for (paths) |q| {
+                const whole = q.len == 0;
+                if (b.kind == .model and whole and strict) {
+                    const pos = g.usePosOf(c, b.name);
+                    if (b.why.len > 0) return g.fail(pos, "EFFECT KEY", "The task reads all of `model` ({s}): every write would start it again. Pass the fields it needs, or write `key={{...}}`.", .{b.why});
+                    return g.fail(pos, "EFFECT KEY", "The task reads all of `model`: every write would start it again. Pass the fields it needs, or write `key={{...}}`.", .{});
+                }
+                const pathed = b.kind == .field or b.kind == .model or b.kind == .item or b.kind == .alias;
+                const val = if (pathed) try g.joinPath(b.name, q) else b.name;
+                var r: KeyRead = .{ .val = val, .name = b.name };
+                switch (b.kind) {
+                    .field => |f| {
+                        r.place = .{ .root = .{ .field = f }, .path = q };
+                        r.ty = try g.useType(.{ .bind = b.kind }, q);
+                    },
+                    .model => if (!whole) {
+                        r.place = .{ .root = .{ .field = q[0] }, .path = q[1..] };
+                        r.ty = try g.useType(.{ .bind = b.kind }, q);
+                    },
+                    .item, .alias => {
+                        r.place = try g.place(b.name, q);
+                        r.ty = try g.useType(.{ .bind = b.kind }, q);
+                    },
+                    else => {},
+                }
+                for (out.items) |x| {
+                    if (std.mem.eql(u8, x.val, r.val)) break;
+                } else try out.append(g.a, r);
+                if (!pathed) break;
+            }
+        }
+        return out.items;
+    }
+
+    /// The position of the first use of `name` in `c`, or its start.
+    fn usePosOf(g: *Gen, c: Code, name: []const u8) u32 {
+        const us = g.uses(c) catch return c.start;
+        for (us) |u| if (std.mem.eql(u8, u.name, name)) return usePos(c, u, c.start);
+        return c.start;
+    }
+
+    /// What `Str.inspect` cannot show in a key of type `ty` (EF2): an opaque type of the
+    /// script (`Op :: ...`) with no `to_inspect`, or a type boink cannot find (a note).
+    const KeyType = union(enum) { opaque_: []const u8, unknown: []const u8 };
+
+    fn keyType(g: *Gen, ty: []const u8) E!?KeyType {
+        var w = try g.typeWalk();
+        var unknown: ?[]const u8 = null;
+        if (try g.keyTypeAt(&w, .{ .text = ty, .mod = g.script_mod.? }, 0, &unknown)) |o| return .{ .opaque_ = o };
+        if (unknown) |u| return .{ .unknown = u };
+        return null;
+    }
+
+    fn keyTypeAt(g: *Gen, w: *typewalk.Walker, t: typewalk.TypeRef, depth: u32, unknown: *?[]const u8) E!?[]const u8 {
+        if (depth > 16) return null;
+        switch (w.shape(t)) {
+            .scalar => return null,
+            .record => |r| {
+                for (r.fields) |f| if (try g.keyTypeAt(w, .{ .text = f.field.ty, .mod = f.mod }, depth + 1, unknown)) |o| return o;
+                return null;
+            },
+            .list => |it| return g.keyTypeAt(w, it, depth + 1, unknown),
+            .leaf => |l| {
+                const parts = switch (l.why) {
+                    .nominal => {
+                        const name = std.mem.trim(u8, if (std.mem.indexOfScalar(u8, l.text, '(')) |p| l.text[0..p] else l.text, " ");
+                        return if (g.opaqueNoInspect(name)) name else null;
+                    },
+                    .unknown_type, .unknown_module => {
+                        if (unknown.* == null) unknown.* = l.text;
+                        return null;
+                    },
+                    .tags => try g.tagPayloads(l.text),
+                    .tuple => try g.typeParts(l.text, false),
+                    else => return null,
+                } orelse return null;
+                for (parts) |p| if (try g.keyTypeAt(w, .{ .text = p, .mod = l.mod orelse t.mod }, depth + 1, unknown)) |o| return o;
+                return null;
+            },
+        }
+    }
+
+    /// `name` is an opaque type of the script (`Name :: ...`, `::` not `:=`) whose method
+    /// block has no `to_inspect`: `Str.inspect` gives one text for all its values.
+    fn opaqueNoInspect(g: *Gen, name: []const u8) bool {
+        var p: usize = 0;
+        while (std.mem.indexOfPos(u8, g.src, p, name)) |k| {
+            p = k + name.len;
+            if (k > 0 and g.src[k - 1] != '\n' and !(g.src[k - 1] == '\t' and (k < 2 or g.src[k - 2] == '\n'))) continue;
+            var q = k + name.len;
+            if (q < g.src.len and g.src[q] == '(') q = (std.mem.indexOfScalarPos(u8, g.src, q, ')') orelse continue) + 1;
+            const rest = std.mem.trimStart(u8, g.src[q..], " ");
+            if (!std.mem.startsWith(u8, rest, "::")) continue;
+            // The method block `.{ ... }` after the type: the line ends with `.{`.
+            const start = g.src.len - rest.len;
+            const nl = std.mem.indexOfScalarPos(u8, g.src, start, '\n') orelse g.src.len;
+            const line = std.mem.trimEnd(u8, g.src[start..nl], " \t\r");
+            if (!std.mem.endsWith(u8, line, ".{")) return true;
+            var depth: usize = 1;
+            var i = nl;
+            while (i < g.src.len and depth > 0) : (i += 1) switch (g.src[i]) {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                else => {},
+            };
+            return std.mem.indexOf(u8, g.src[nl..i], "to_inspect") == null;
+        }
+        return false;
+    }
+
+    /// The key text of reads `rs`: `Str.inspect(a)`, `Str.inspect((a, b))`.
+    fn inspectKey(g: *Gen, rs: []const KeyRead) E!Buf {
+        var r: Buf = .{};
+        try r.s(g.a, "Str.inspect(");
+        if (rs.len > 1) try r.s(g.a, "(");
+        for (rs, 0..) |x, i| try r.f(g.a, "{s}{s}", .{ if (i > 0) ", " else "", x.val });
+        if (rs.len > 1) try r.s(g.a, ")");
+        try r.s(g.a, ")");
+        return r;
+    }
+
+    /// EF1 and EF2, `<boink:effect at={P} run={T} key={e} name="n" />` (docs/EFFECT_DESIGN.md
+    /// 4, 6): the act `boink_c.at(P).run!(T)` (with no `at`, `boink_c.run!(|io| T(Io.effects(io)))`),
+    /// made of the user's pieces with their line map. Its key: `key`, or the paths `T` reads.
+    /// A key node keeps one template for all keys (`Switch(2, ...)`); no key, a plain task node.
+    fn lowerEffect(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub) E!VNode {
+        const ef = try g.effectForm(el, tag);
+        if (g.pureComponent()) return g.fail(el.open, "COMPONENT", "`<{s}>` in a component: not yet. Put it in the template that uses the component.", .{tag});
+        const rc = g.exprCode(ef.run);
+        const code = if (ef.at) |ae|
+            try g.spliceCode(syn_ctx ++ ".at({at}).run!({run})", &.{ .{ .key = "at", .code = g.exprCode(ae) }, .{ .key = "run", .code = rc } })
+        else
+            try g.spliceCode(syn_ctx ++ ".run!(|boink_io| ({run})(Io.effects(boink_io)))", &.{.{ .key = "run", .code = rc }});
+        if (ef.at == null) try g.addImport("import core.Io");
+        g.classify_src = code.runs;
+        var body = try g.classify(code.buf, code.toks, false, 0, code.end);
+        g.classify_src = &.{};
+        body.src = code.runs;
+        const h = try g.handler(null, el, "task", sub.value, null, .{ .body = body, .pos = ef.run.span.start, .what = "task", .ctx = true });
+        // The places of `at` (`handler` checked them), for EFFECT CYCLE.
+        var writes: []AtWriter = &.{};
+        if (ef.at != null) {
+            const close = lex.matching(body.toks, 3).?;
+            writes = try g.atWriters(&body, 4, close, ef.at.?.span.start);
+        }
+        var keep: std.ArrayList(Bound) = .empty;
+        const reads = try g.keyReads(rc, ef.key == null, &keep);
+        var kh: ?u32 = null;
+        if (ef.key) |ke| {
+            var kkeep: std.ArrayList(Bound) = .empty;
+            const kreads = try g.keyReads(g.exprCode(ke), false, &kkeep);
+            kh = try g.simpleHole(ke.span.start, try g.print("<{s}> key", .{tag}), "boink_str", ke);
+            // What the task reads and the key does not (`boink explain`).
+            var missed: std.ArrayList([]const u8) = .empty;
+            for (reads) |r| {
+                for (kreads) |k| {
+                    if (overlap(r.val, k.val) and k.val.len <= r.val.len) break;
+                } else try missed.append(g.a, r.val);
+            }
+            if (missed.items.len > 0) try g.ex_scopes.append(g.a, .{ .pos = ef.run.span.start, .what = try g.print("<{s}> run", .{tag}), .deps = try g.readSet(keep.items), .verb = "reads", .note = try g.print("not tracked: {s}", .{try std.mem.join(g.a, " ", missed.items)}) });
+            if (try g.effectCycle(writes, kreads)) |c|
+                try g.diag.warn(c.pos, "EFFECT CYCLE", "This effect writes `{s}` and its `key` reads `{s}`: each write of it can start the task again. Make sure the key stops changing, or read the value with `{s}.read!`.", .{ c.wrote, c.read, c.writer });
+        } else if (reads.len > 0) {
+            var tnote: []const u8 = "";
+            for (reads) |r| if (r.ty) |ty| if (try g.keyType(ty)) |kt| switch (kt) {
+                .opaque_ => |o| return g.fail(g.usePosOf(rc, r.name), "EFFECT KEY", "The task reads `{s}`, of the opaque type `{s}` with no `to_inspect`: `Str.inspect` gives one text for all its values, so a change would not start the task again. Read a plain field, give `{s}` a `to_inspect`, or write `key={{...}}`.", .{ r.val, o, o }),
+                .unknown => |u| if (tnote.len == 0) {
+                    tnote = try g.print("`{s}` is a type boink cannot find: the key is its `Str.inspect` text", .{u});
+                },
+            };
+            if (try g.effectCycle(writes, reads)) |c|
+                return g.fail(c.pos, "EFFECT CYCLE", "This effect writes `{s}` and starts again when `{s}` changes. Read it with `{s}.read!`, or write a `key`.", .{ c.wrote, c.read, c.writer });
+            g.table = .texts;
+            const lines = try g.prelude(keep.items, "boink_m");
+            g.next_deps = try g.readSet(keep.items);
+            kh = try g.addArm(&g.texts, true, ef.run.span.start, try g.print("<{s}> key (the paths the task reads)", .{tag}), lines, try g.inspectKey(reads));
+            if (tnote.len > 0) g.texts.items[kh.?].note = tnote;
+        }
+        const name = if (h.writers.len > 0) try g.print("{s} {s}", .{ h.writers, ef.name }) else ef.name;
+        // The node of one template has no key in its argument: no space after the name.
+        if (kh) |k| return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(std.mem.trimEnd(u8, name, " ")), .on = h, .key = k, .one = true } };
+        return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(try g.print("{s} ", .{name})), .on = h, .key = null } };
+    }
+
+    /// EFFECT CYCLE (docs/EFFECT_DESIGN.md 4.3): a place of `at` that overlaps a read of the key.
+    fn effectCycle(g: *Gen, writes: []const AtWriter, reads: []const KeyRead) E!?struct { pos: u32, wrote: []const u8, read: []const u8, writer: []const u8 } {
+        for (writes) |w| for (w.places) |p| {
+            const x = try g.placePath(p);
+            for (reads) |r| {
+                const rp = r.place orelse continue;
+                const y = try g.placePath(rp);
+                if (x == null or y == null or overlap(x.?, y.?))
+                    return .{ .pos = w.pos, .wrote = w.text, .read = r.val, .writer = if (writes.len == 1 and !w.named) "w" else try g.print("w.{s}", .{w.name}) };
+            }
+        };
+        return null;
     }
 
     /// DV9, `<boink:key event="keydown" on={...} />` or `event="shortcut" keys="ctrl+s"`: the
@@ -8679,7 +9031,15 @@ pub const Gen = struct {
         }
         if (std.mem.eql(u8, x.kind, "leave")) return g.print("Sub(\"leave\", {s}, On(\"leave\", 0, Pure(|boink_m, _, _, _| boink_m)))", .{x.arg});
         const h = try g.hrefText(x.on);
-        if (x.key != null and x.one) return g.print("Switch(2, {s}, |_| Sub(\"{s}\", {s}, {s}))", .{ try g.tRef(x.key.?), x.kind, x.arg, h });
+        if (x.key != null and x.one) {
+            // The view lowering: the write set of the task is a scope around it, as below (EF1).
+            const ws: ?[]const u8 = if (g.viewLabels() and !g.component) try g.scopeLit(x.on.deps) else null;
+            if (ws) |w| if (!std.mem.eql(u8, w, "/")) {
+                g.used_scope = true;
+                return g.print("Switch(2, {s}, |_| boink_scope(\"{s}\", Sub(\"{s}\", {s}, {s})))", .{ try g.tRef(x.key.?), w, x.kind, x.arg, h });
+            };
+            return g.print("Switch(2, {s}, |_| Sub(\"{s}\", {s}, {s}))", .{ try g.tRef(x.key.?), x.kind, x.arg, h });
+        }
         if (x.key) |kh| {
             // `"name ${boink_key}"`: the literal of the name, then the key.
             const name_lit = x.arg[0 .. x.arg.len - 1];
@@ -11583,7 +11943,7 @@ pub const Gen = struct {
 
         fn flush(s: *Splice, comment: ?[]const u8) !void {
             const a = s.g.a;
-            if (s.span) |sp| try s.line.copy(a, s.body.buf, sp, s.prev_end, s.body.mapped);
+            if (s.span) |sp| try s.body.copyTo(&s.line, a, sp, s.prev_end);
             s.span = null;
             if (comment) |c| {
                 if (s.line.text.items.len > 0) try s.line.s(a, " ");
@@ -11639,7 +11999,7 @@ pub const Gen = struct {
             var brk = force or t.semi or t.nl_before or leaf != null or has_pre;
             if (brk and !force and leaf == null and !has_pre and t.nl_before and !t.semi and isWord(buf, t, "else") and trailing == null and full.items.len == 0) {
                 // `}` then `else` on the next line: one line, as Roc writes it.
-                if (s.span) |sp| try s.line.copy(g.a, buf, sp, s.prev_end, body.mapped);
+                if (s.span) |sp| try body.copyTo(&s.line, g.a, sp, s.prev_end);
                 try s.line.s(g.a, " ");
                 s.span = t.start;
                 brk = false;
@@ -11673,7 +12033,7 @@ pub const Gen = struct {
             } else if (s.span == null) s.span = s.prev_end;
             // `ctx.at(...).run!(t)`: `t` goes to its wrapper, `boink_at_N(t)` (X2).
             for (g.cur_at) |site| if (site.arg == i or site.end == i) {
-                if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
+                if (s.span) |sp| try body.copyTo(&s.line, g.a, sp, t.start);
                 if (site.arg == i and g.component) {
                     // RT2: the binds' `Scope`s and the place of the call (`bindWriterOf`).
                     g.markProps();
@@ -11688,7 +12048,7 @@ pub const Gen = struct {
                 if (site.late and site.close + 2 == i) break true;
             } else false;
             if (late) {
-                if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
+                if (s.span) |sp| try body.copyTo(&s.line, g.a, sp, t.start);
                 try s.line.s(g.a, "latest!");
                 s.prev_end = t.end;
                 s.span = t.end;
@@ -11697,13 +12057,13 @@ pub const Gen = struct {
                 continue;
             }
             if (use_at[i]) |u| if (g.resolve(body.uses[u].name)) |k| {
-                if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
+                if (s.span) |sp| try body.copyTo(&s.line, g.a, sp, t.start);
                 // A `{@const}` (or a payload) outside the leaves was read before its statement,
                 // into `pre` (MH1): the same local, not a fresh one that no line binds.
                 var h: Hoist = .{};
                 const hp = if (k == .const_) &pre[body.hoist[i]] else &h;
                 const rep = try g.readOf(body.uses[u].name, k, false, hp);
-                if (body.mapped) try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = t.start, .len = @intCast(@min(rep.len, t.end - t.start)) });
+                if (body.srcAt(t.start)) |sp| try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = sp, .len = @intCast(@min(rep.len, t.end - t.start)) });
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));
             };
@@ -11966,7 +12326,7 @@ pub const Gen = struct {
             if (u >= body.uses.len or body.uses[u].start != t.start) continue;
             const k = g.resolve(body.uses[u].name) orelse continue;
             if (k != .ctx) continue;
-            const pos = if (body.mapped) t.start else body.start;
+            const pos = body.posAt(t.start, body.start);
             const method: []const u8 = if (i + 2 < tk.len and tk[i + 1].kind == .dot and tk[i + 2].kind == .lower) buf[tk[i + 2].start..tk[i + 2].end] else "";
             // E3: the root's `Ctx` changes the root model, whose type a route file cannot name.
             if (g.opts.route) |r| if (std.mem.eql(u8, method, "debounce!"))
@@ -12001,7 +12361,8 @@ pub const Gen = struct {
                 // The update is of the path itself, so the helper gives its writer, not a record.
                 ws[0].named = false;
             }
-            const what = try g.shortText(buf[t.start..tk[close].end]);
+            // An effect's act (EF1) is made by boink: its comment shows the user's `at`.
+            const what = if (body.src.len > 0) try g.shortText(try g.print("at={{{s}}}", .{buf[tk[i + 4].start..tk[close - 1].end]})) else try g.shortText(buf[t.start..tk[close].end]);
             const helper = try g.atHelper(ws, base, pos, what);
             for (ws) |w| {
                 var m: u64 = 0;
@@ -12045,7 +12406,7 @@ pub const Gen = struct {
                 if (comma == to) break;
                 return g.fail(pos, "PLACE", "`ctx.at(...)` has an empty argument.", .{});
             }
-            const ipos = if (body.mapped) item[0].start else pos;
+            const ipos = body.posAt(item[0].start, pos);
             const text = try g.shortText(buf[item[0].start..item[item.len - 1].end]);
             var name: ?[]const u8 = null;
             var rest = item;
@@ -12063,7 +12424,7 @@ pub const Gen = struct {
                 while (q < rest.len - 1) {
                     const c2 = lex.findTop(rest[0 .. rest.len - 1], q, .comma) orelse rest.len - 1;
                     if (c2 == q) return g.fail(ipos, "PLACE", "The group `{s}` has an empty path.", .{gname});
-                    const ap = try g.atPlace(body, rest[q..c2], if (body.mapped) rest[q].start else pos);
+                    const ap = try g.atPlace(body, rest[q..c2], body.posAt(rest[q].start, pos));
                     for (segs.items, fields.items) |sg, f| {
                         if (isPrefix(sg, ap.segs) or isPrefix(ap.segs, sg))
                             return g.fail(ipos, "PLACE", "The group `{s}` has overlapping paths: `{s}` and `{s}`. One write of a group writes each path one time.", .{ gname, try g.segText(sg), try g.segText(ap.segs) });
@@ -12078,7 +12439,7 @@ pub const Gen = struct {
                 if (places.items.len == 0) return g.fail(ipos, "PLACE", "The group `{s}` names no path.", .{gname});
                 try out.append(g.a, .{ .name = gname, .places = places.items, .segs = segs.items, .fields = fields.items, .group = true, .named = true, .pos = ipos, .text = text });
             } else {
-                const ap = try g.atPlace(body, rest, if (body.mapped) rest[0].start else ipos);
+                const ap = try g.atPlace(body, rest, body.posAt(rest[0].start, ipos));
                 const places = try g.a.alloc(Place, 1);
                 places[0] = ap.place;
                 const segs = try g.a.alloc([]const []const u8, 1);

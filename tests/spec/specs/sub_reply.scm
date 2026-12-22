@@ -1,6 +1,6 @@
-; A task and a reply that a subscription starts without `ctx.at` refresh the holes of the
-; fields they write, also those the handler does not write (EF0, tests/spec/sub_reply_tpl):
-; a task node writes `late`, a keyed one `keyed`, and the reply of an `every` writes `status`.
+; A task and a reply that a subscription starts refresh the holes of the fields they write,
+; also those the handler does not write (EF0, tests/spec/sub_reply_tpl): a task node writes
+; `late` through the root writer, a keyed one `keyed`, and the reply of an `every` writes `status`.
 (test "a reply of a subscription refreshes what it writes"
   (setup
     (app "tests/spec/sub_reply_tpl/app.roc")

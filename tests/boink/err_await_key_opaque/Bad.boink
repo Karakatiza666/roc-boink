@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# EF2: the default key of `{#await}` has the check of the effect key: an opaque type with no `to_inspect`.
+Op :: [Add, Remove]
+
+Model : { op : Op }
+
+apply! : Op, Io(Model) => Try(Str, [Canceled])
+apply! = |_op, _io| Ok("done")
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { op: Op.Add }
+</script>
+
+<main>
+	{#await |io| apply!(op, io) then v}<p>{v}</p>{/await}
+</main>

@@ -69,7 +69,7 @@ init! = |_flags, _ctx| { hits: "", busy: "", error: "", other: "", step: 0, load
 	<button id="next" onclick={|_| step = step + 1}>next</button>
 	<button id="load" onclick={|_| load = load + 1}>load</button>
 	{#if load > 0}
-		<boink:effect key={load} on={|_, ctx| ctx.at(loaded).run!(|io, w| load!(load, io, w))} />
+		<boink:effect at={loaded} run={|io, w| load!(load, io, w)} />
 	{/if}
 	<p id="hits">{hits}</p>
 	<p id="busy">{busy}</p>

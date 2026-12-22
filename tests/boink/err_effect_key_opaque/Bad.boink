@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# EF2: `Str.inspect` gives one text for every value of an opaque type with no `to_inspect`.
+Op :: [Add, Remove]
+
+Model : { op : Op, hits : Str }
+
+apply! : Op, Io({}), Writer(Str) => Try({}, [Canceled])
+apply! = |_op, _io, w| {
+	w.write!(|_| "done")
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { op: Op.Add, hits: "" }
+</script>
+
+<main>
+	<boink:effect at={hits} run={|io, w| apply!(op, io, w)} />
+</main>

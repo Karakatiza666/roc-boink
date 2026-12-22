@@ -34,5 +34,5 @@ tick! = |io, w| {
 		<text>{Str.inspect(err)}</text>
 	{/await}
 	<text>{ticks}</text>
-	<boink:effect key={query} on={|_, ctx| ctx.at(ticks).run!(tick!)} />
+	<boink:effect key={query} at={ticks} run={tick!} />
 </column>

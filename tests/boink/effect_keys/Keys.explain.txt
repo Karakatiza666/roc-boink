@@ -1,0 +1,49 @@
+Keys.boink:36:1  function  request  m reads query
+Keys.boink:76:21  hole  bind:value  reads query
+Keys.boink:76:21  handler  bind:value (input), no list  writes query
+Keys.boink:77:20  writer  hits  writes hits
+Keys.boink:77:31  hole  <boink:effect> key (the paths the task reads)  reads query lang
+Keys.boink:77:31  handler  task, no list  writes nothing
+Keys.boink:78:20  writer  feed.items  writes feed.items
+Keys.boink:78:37  hole  <boink:effect> key (the paths the task reads)  reads feed.url
+Keys.boink:78:37  handler  task, no list  writes nothing
+Keys.boink:79:20  writer  sent  writes sent
+Keys.boink:79:31  hole  <boink:effect> key (the paths the task reads)  reads query
+Keys.boink:79:31  handler  task, no list  writes nothing
+Keys.boink:80:20  writer  now  writes now
+Keys.boink:80:30  handler  task, no list  writes nothing
+Keys.boink:81:20  writer  total  writes total
+Keys.boink:81:32  hole  <boink:effect> key (the paths the task reads)  reads rows
+Keys.boink:81:32  handler  task, no list  writes nothing
+Keys.boink:82:20  writer  sent  writes sent
+Keys.boink:82:31  hole  <boink:effect> key (the paths the task reads)  reads method (`Http.Method` is a type boink cannot find: the key is its `Str.inspect` text)
+Keys.boink:82:31  handler  task, no list  writes nothing
+Keys.boink:83:36  hole  bind:value  reads query
+Keys.boink:83:47  writer  late  writes late
+Keys.boink:83:58  handler  task, no list  writes nothing
+Keys.boink:83:58  scope  <boink:effect> run  reads query lang (not tracked: lang)
+Keys.boink:84:21  hole  <boink:effect> key  reads nothing
+Keys.boink:84:29  writer  once  writes once
+Keys.boink:84:40  handler  task, no list  writes nothing
+Keys.boink:84:40  scope  <boink:effect> run  reads query lang (not tracked: query lang)
+Keys.boink:85:20  writer  a  writes a
+Keys.boink:85:28  hole  <boink:effect> key (the paths the task reads)  reads b
+Keys.boink:85:28  handler  task, no list  writes nothing
+Keys.boink:86:20  writer  b  writes b
+Keys.boink:86:28  hole  <boink:effect> key (the paths the task reads)  reads a
+Keys.boink:86:28  handler  task, no list  writes nothing
+Keys.boink:87:21  handler  task, no list  writes nothing
+Keys.boink:88:6  hole  text  reads hits
+Keys.boink:88:13  hole  text  reads feed.items
+Keys.boink:88:32  hole  text  reads sent
+Keys.boink:88:39  hole  text  reads now
+Keys.boink:88:45  hole  text  reads total
+Keys.boink:88:53  hole  text  reads late
+Keys.boink:88:60  hole  text  reads once
+Keys.boink:88:67  hole  text  reads a
+Keys.boink:88:71  hole  text  reads b
+Keys.boink:90:3  keys  {#each rows as row (row.id)}  reads rows
+Keys.boink:92:6  hole  text  reads rows.a
+Keys.boink:93:23  writer  row.a  writes rows[].a
+Keys.boink:93:35  hole  <boink:effect> key (the paths the task reads)  reads rows.q
+Keys.boink:93:35  handler  task, item  writes nothing

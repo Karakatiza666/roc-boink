@@ -1,0 +1,7 @@
+── ● EFFECT FORM ── Bad.boink:22:20
+
+22 | 	<boink:effect at={hits} do={|ctx| ctx.log!(query)} />
+     	                  ^
+
+`at` goes with `run`: `do` writes nothing.
+

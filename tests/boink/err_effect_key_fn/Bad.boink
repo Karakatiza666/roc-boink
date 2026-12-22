@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# EF2 (design 10): boink cannot follow `request` (it calls itself), so the task reads all of `model`.
+Model : { query : Str, hits : Str }
+
+request : Model -> Str
+request = |m| if (m.query == "") request({ ..m, query: "all" }) else "/search?q=${m.query}"
+
+go! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+go! = |path, _io, w| {
+	w.write!(|_| path)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "", hits: "" }
+</script>
+
+<main>
+	<boink:effect at={hits} run={|io, w| go!(request(model), io, w)} />
+</main>

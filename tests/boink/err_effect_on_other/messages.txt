@@ -1,0 +1,7 @@
+── ● EFFECT FORM ── Bad.boink:22:16
+
+22 | 	<boink:effect on={|_, ctx| ctx.log!(query)} />
+     	              ^
+
+`on` is gone: start a task with `run` (`<boink:effect at={hits} run={|io, w| search!(query, io, w)} />`), or run commands with `do`.
+

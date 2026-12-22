@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+Model : { query : Str, hits : Str }
+
+search! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+search! = |q, _io, w| {
+	w.write!(|_| q)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "", hits: "" }
+</script>
+
+<main>
+	<input bind:value={query} />
+	<boink:effect at={hits} run={|io, w| search!(query.count_utf8_bytes(), io, w)} />
+	<boink:effect run={|io| io.sleep!("one")} />
+	<p>{hits}</p>
+</main>

@@ -1,0 +1,32 @@
+── ✗ type mismatch ────────────────────────────────────────── Search.boink:22:47
+
+The first argument being passed to this function has the wrong type.
+
+<boink:effect at={hits} run={|io, w| search!(query.count_utf8_bytes(), io, w)} />
+                                             ^^^^^
+
+This argument has the type:
+
+    U64
+
+But search! needs the first argument to be:
+
+    Str
+
+Hint: Convert it to a Str with .to_str().
+
+── ✗ type mismatch ────────────────────────────────────────── Search.boink:23:36
+
+This string literal is being used where a non-string type is needed.
+
+<boink:effect run={|io| io.sleep!("one")} />
+                                  ^^^^^
+
+Other code expects this to have the type:
+
+    U64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
+
+── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc

@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# EF2: a task that reads all of `model` (here it passes it to an effect): every write would start it again.
+Model : { query : Str, hits : Str }
+
+go! : Model, Io({}), Writer(Str) => Try({}, [Canceled])
+go! = |m, _io, w| {
+	w.write!(|_| m.query)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "", hits: "" }
+</script>
+
+<main>
+	<boink:effect at={hits} run={|io, w| go!(model, io, w)} />
+</main>

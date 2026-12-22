@@ -1,0 +1,97 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Writer
+
+# The keys of `<boink:effect>` (docs/EFFECT_DESIGN.md 4.2, 4.3): with no `key`, the paths that
+# `run` reads, through script functions; with `key`, the key alone, and `boink explain` names
+# what the task reads and the key does not.
+Feed : { url : Str, items : List(Str) }
+
+Row : { id : U64, q : Str, a : Str, n : U64 }
+
+Model : { query : Str, lang : Str, hits : Str, feed : Feed, rows : List(Row), now : I64, total : U64, method : Http.Method, sent : Str, a : Str, b : Str, once : Str, late : Str }
+
+search! : Str, Str, Io({}), Writer(Str) => Try({}, [Canceled])
+search! = |q, l, _io, w| {
+	w.write!(|_| "${q} ${l}")
+	Ok({})
+}
+
+load! : Str, Io({}), Writer(List(Str)) => Try({}, [Canceled])
+load! = |url, _io, w| {
+	w.write!(|xs| xs.append(url))
+	Ok({})
+}
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |q, _io, w| {
+	w.write!(|_| q)
+	Ok({})
+}
+
+# A pure function of the model: the key reads what it reads, `query`.
+request : Model -> Str
+request = |m| "/search?q=${m.query}"
+
+go! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+go! = |path, _io, w| {
+	w.write!(|_| path)
+	Ok({})
+}
+
+clock! : Io({}), Writer(I64) => Try({}, [Canceled])
+clock! = |io, w| {
+	t = io.now!()
+	w.write!(|_| t)
+	Ok({})
+}
+
+sum! : List(Row), Io({}), Writer(U64) => Try({}, [Canceled])
+sum! = |rs, _io, w| {
+	w.write!(|_| rs.len())
+	Ok({})
+}
+
+send! : Http.Method, Io({}), Writer(Str) => Try({}, [Canceled])
+send! = |m, _io, w| {
+	w.write!(|_| Str.inspect(m))
+	Ok({})
+}
+
+copy! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+copy! = |x, _io, w| {
+	w.write!(|_| x)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "", lang: "en", hits: "", feed: { url: "", items: [] }, rows: [{ id: 1, q: "x", a: "", n: 0 }], now: 0, total: 0, method: Get, sent: "", a: "", b: "", once: "", late: "" }
+</script>
+
+<main>
+	<input bind:value={query} />
+	<boink:effect at={hits} run={|io, w| search!(query, lang, io, w)} />
+	<boink:effect at={feed.items} run={|io, w| load!(feed.url, io, w)} />
+	<boink:effect at={sent} run={|io, w| go!(request(model), io, w)} />
+	<boink:effect at={now} run={clock!} />
+	<boink:effect at={total} run={|io, w| sum!(rows, io, w)} />
+	<boink:effect at={sent} run={|io, w| send!(method, io, w)} />
+	<boink:effect name="tracked" key={query} at={late} run={|io, w| search!(query, lang, io, w)} />
+	<boink:effect key={""} at={once} run={|io, w| search!(query, lang, io, w)} />
+	<boink:effect at={a} run={|io, w| copy!(b, io, w)} />
+	<boink:effect at={b} run={|io, w| copy!(a, io, w)} />
+	<boink:effect run={|io| io.sleep!(1)} />
+	<p>{hits} {feed.items.len()} {sent} {now} {total} {late} {once} {a} {b}</p>
+	<ul>
+		{#each rows as row (row.id)}
+			<li>
+				{row.a}
+				<boink:effect at={row.a} run={|io, w| look!(row.q, io, w)} />
+			</li>
+		{/each}
+	</ul>
+</main>

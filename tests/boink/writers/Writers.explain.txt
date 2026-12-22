@@ -2,18 +2,19 @@ Writers.boink:61:21  hole  bind:value  reads query
 Writers.boink:61:21  handler  bind:value (input), no list  writes query
 Writers.boink:62:23  handler  click, no list  writes retry
 Writers.boink:63:21  hole  <boink:effect> key  reads query retry
-Writers.boink:64:16  handler  task, no list  writes nothing
-Writers.boink:64:23  writer  hits  writes hits
-Writers.boink:64:29  writer  busy  writes busy
-Writers.boink:64:35  writer  error  writes error
-Writers.boink:64:42  writer  start: (busy, error)  writes busy error
-Writers.boink:64:64  writer  shown: (hits, error)  writes hits error
-Writers.boink:65:41  handler  task, no list  writes nothing
-Writers.boink:65:48  writer  items: feed.items  writes feed.items
-Writers.boink:65:67  writer  progress: feed.progress  writes feed.progress
-Writers.boink:65:92  writer  page: (feed.items, feed.progress)  writes feed.items feed.progress
-Writers.boink:66:29  handler  task, no list  writes nothing
-Writers.boink:66:36  writer  now  writes now
+Writers.boink:64:7  writer  hits  writes hits
+Writers.boink:64:13  writer  busy  writes busy
+Writers.boink:64:19  writer  error  writes error
+Writers.boink:64:26  writer  start: (busy, error)  writes busy error
+Writers.boink:64:48  writer  shown: (hits, error)  writes hits error
+Writers.boink:64:75  handler  task, no list  writes nothing
+Writers.boink:65:32  writer  items: feed.items  writes feed.items
+Writers.boink:65:51  writer  progress: feed.progress  writes feed.progress
+Writers.boink:65:76  writer  page: (feed.items, feed.progress)  writes feed.items feed.progress
+Writers.boink:65:116  hole  <boink:effect> key (the paths the task reads)  reads query
+Writers.boink:65:116  handler  task, no list  writes nothing
+Writers.boink:66:20  writer  now  writes now
+Writers.boink:66:30  handler  task, no list  writes nothing
 Writers.boink:68:3  handler  click, no list  writes busy
 Writers.boink:69:10  writer  runs  writes runs
 Writers.boink:69:16  writer  model  writes all (it writes `model`, or a place boink cannot follow)
