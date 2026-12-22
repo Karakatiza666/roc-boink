@@ -215,7 +215,8 @@ struct StackContainer: UIViewControllerRepresentable {
         }
         moving += 1
         view.window?.endEditing(true)
-        by.dismiss(animated: view.window != nil) { [weak self] in
+        // A cover takes the views under it out of the window: its own window tells whether the dismissal can animate.
+        by.dismiss(animated: going.viewIfLoaded?.window != nil) { [weak self] in
             self?.moving -= 1
             self?.later()
         }
@@ -230,6 +231,9 @@ struct StackContainer: UIViewControllerRepresentable {
         if let first { Render.host?.closeModal(first) }
         later()
     }
+
+    /// The stack shows: its view, or the view of its top sheet or cover (a cover takes the views under it out of the window).
+    var showing: Bool { viewIfLoaded?.window != nil || modals.last?.viewIfLoaded?.window != nil }
 
     /// One line for the probe of the live app: the screens of each group and the kind of each modal.
     var describe: String {

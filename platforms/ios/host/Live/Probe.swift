@@ -38,7 +38,7 @@ import UIKit
         let step = steps[k - 1]
         let word = step.split(separator: " ", maxSplits: 1).map(String.init)
         let arg = word.count > 1 ? word[1] : ""
-        let shown = Navigation.stacks.first { $0.viewIfLoaded?.window != nil }
+        let shown = Navigation.stacks.first { $0.showing }
         let group = shown.map { $0.modals.last ?? $0.root }
         var did = true
         switch word.first ?? "" {
@@ -76,7 +76,7 @@ import UIKit
     private static func state(_ host: LiveHost) -> String {
         var len = 0
         let url = Bytes.text(boink_engine_nav_url(&len), len)
-        let shown = Navigation.stacks.first { $0.viewIfLoaded?.window != nil }
+        let shown = Navigation.stacks.first { $0.showing }
         let texts = top(host).map { s in host.mirror.subtree(s).filter { $0.kind == Wire.textNode || $0.kind == Wire.holeText }.map(\.name).joined() } ?? ""
         return "leaving=\(leaving(host)) back=\(host.backState) tab=\(Screens.selected(host.mirror)) stacks=\(Navigation.stacks.count) "
             + "\(shown?.describe ?? "no container") url=\(url) alert=\(Alerts.title ?? "-") texts=\(texts)"

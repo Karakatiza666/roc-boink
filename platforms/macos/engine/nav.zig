@@ -11,7 +11,7 @@
 //! made: the event is `held\nKIND\nINDEX\nURL`, and the command waits for `proceed` or `stay` (as the
 //! Blitz host does, platforms/blitz/host/src/nav.rs). A navigation that is made ends a hold.
 //!
-//! The mobile mode (a root that declares `boink_nav_mobile`: the Android engine): a pop drops the
+//! The mobile mode (a root that declares `boink_nav_mobile`: the Android engine; and the iOS engine): a pop drops the
 //! entries after it, as there is no Forward, and `go` with N above 0 does nothing. `back` tells
 //! the host before a system Back if it is free, held or at the root (docs/MOBILE_NAVIGATION_DESIGN.md 6.2).
 //!
@@ -30,8 +30,14 @@
 //! Pure state and text, so the Linux unit tests run it; no AppKit.
 const std = @import("std");
 
-/// The mobile mode: on when the root of the Android engine declares it (a test can turn it on).
-pub var mobile: bool = @hasDecl(@import("root"), "boink_nav_mobile");
+/// The mobile mode: on when the root of the Android engine declares it, and in each iOS build of this engine
+/// (ios-engine: the live iOS host shows a stack too); a test can turn it on.
+pub var mobile: bool = mobileMode(@import("builtin").os.tag, @hasDecl(@import("root"), "boink_nav_mobile"));
+
+/// The mobile mode of an engine for `os` whose root does or does not declare `boink_nav_mobile`.
+pub fn mobileMode(os: std.Target.Os.Tag, declared: bool) bool {
+    return declared or os == .ios;
+}
 
 /// The allocator of the engine (`root.zig` sets it at the start); page-backed until then.
 pub var gpa: std.mem.Allocator = std.heap.page_allocator;
@@ -1129,4 +1135,17 @@ test "each load of a turn is asked, in order (two phone effects both happen)" {
         try std.testing.expectEqualStrings(want, a.text);
     }
     try std.testing.expectEqual(@as(u32, 0), ask().kind);
+}
+
+test "the mobile mode: the Android root declares it, an iOS build has it, macOS and Linux do not (NV12)" {
+    try std.testing.expect(mobileMode(.ios, false));
+    try std.testing.expect(mobileMode(.linux, true));
+    try std.testing.expect(!mobileMode(.macos, false));
+    try std.testing.expect(!mobileMode(.linux, false));
+    // The iOS engine starts with no flags: `start` gives its first entry `/`, not "" (the root of the stack has a URL).
+    mobile = mobileMode(.ios, false);
+    defer mobile = false;
+    reset("");
+    command("start\n/\nfalse\nPath");
+    try std.testing.expectEqualStrings("/", current());
 }
