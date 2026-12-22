@@ -62,6 +62,7 @@ function fuzz(n) {
   return steps;
 }
 
+// The template apps (todomvc, jsbench, stress) take the steps of their L3 twins (todomvc_l3 and so on).
 const apps = {
   todomvc_l3: ['.new-todo', [
     type('.new-todo', 'one'), type('.new-todo', 'two'), type('.new-todo', ' three '),
@@ -85,6 +86,7 @@ const apps = {
   ]],
 };
 
+for (const n of ['todomvc', 'jsbench', 'stress']) apps[n] = apps[`${n}_l3`];
 const browser = await chromium.launch({ env: browserEnv() });
 let bad = 0;
 // BOINK_DIFF_APPS: the apps to step (default all); BOINK_DIFF_MAX: `name=calls ...`, the most hole

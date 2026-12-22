@@ -14,7 +14,19 @@ Browser :: [].{
 	## The URL of the dev server.
 	base! = |{}| Env.var_str!("JOY_E2E_URL") ?? "http://127.0.0.1:8788"
 
-	open! = |app_name, ready| Browser.open_at!("${app_name}/", ready)
+	## BOINK_PAGE_AS holds `NAME=SERVED` pairs, space apart: the build serves the app NAME under SERVED
+	## (the template build of a test written for an L3 app, scripts/boink-e2e.sh).
+	open! = |app_name, ready| {
+		pairs = (Env.var_str!("BOINK_PAGE_AS") ?? "").split_on(" ")
+		name = pairs.fold(
+			app_name,
+			|acc, kv| match kv.split_on("=") {
+				[k, v] if k == app_name => v
+				_ => acc
+			},
+		)
+		Browser.open_at!("${name}/", ready)
+	}
 
 	## The environment of the Playwright driver, and so of the browser it starts: this
 	## program's, without DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY and

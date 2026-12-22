@@ -24,11 +24,13 @@ const headers = (type) => ({ 'content-type': type, 'cache-control': 'no-store' }
 
 function routeFor(app, rest) {
   const ex = `examples/${app}`;
+  // A template app has no page files of its own: it takes those of its L3 twin (examples/todomvc, examples/todomvc_l3).
+  const l3 = `${ex}_l3`;
   switch (rest) {
     case '/':
-      return { files: [`${ex}/www/test-page.html`, `${ex}/www/index.html`, 'platforms/web/www/index.html'], type: 'text/html' };
+      return { files: [`${ex}/www/test-page.html`, `${ex}/www/index.html`, `${l3}/www/test-page.html`, `${l3}/www/index.html`, 'platforms/web/www/index.html'], type: 'text/html' };
     case '/style.css':
-      return { files: [`${ex}/www/style.css`], type: 'text/css' };
+      return { files: [`${ex}/www/style.css`, `${l3}/www/style.css`], type: 'text/css' };
     case '/runtime.js':
       return { files: ['platforms/web/www/runtime.js'], type: 'text/javascript' };
     case '/router.js':

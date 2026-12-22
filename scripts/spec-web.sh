@@ -305,6 +305,8 @@ fi
 if [ -n "$serve" ] || [ $apps = 1 ]; then
 	for src in $(for s in "${specs[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of "$s"; done | sort -u); do
 		app=$(basename "${src%/app.roc}" .roc)
+		# BOINK_PAGE_AS (NAME=SERVED ...): the build serves the app of a spec under another name.
+		for kv in ${BOINK_PAGE_AS:-}; do [ "${kv%%=*}" = "$app" ] && app=${kv#*=}; done
 		[ -f "build/$opt/$app.wasm" ] && continue
 		if [ -n "$serve" ]; then
 			echo "spec-web: $serve has no $app.wasm (for $src)" >&2

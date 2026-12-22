@@ -221,7 +221,9 @@ run! = |page, base, source, k| {
 		Ok(path) => ("${base}${path}", location)
 		Err(NoPage) =>
 			match app_of(spec.setup) {
-				Ok(name) => {
+				Ok(name0) => {
+					# BOINK_PAGE_AS (NAME=SERVED ...): the build serves this app under another name.
+					name = served_name!(name0)
 					# `(bare)`: the page without its stylesheets (serve.mjs's `bare`, BOINK_SPECS 6.11).
 					bare = if (spec.setup.contains(Bare)) "&bare" else ""
 					# The web host line `resub` needs its hook in the page (platforms/web/www/test-resub.js).
@@ -455,6 +457,18 @@ app_of = |setup| {
 		Ok(name) if !name.is_empty() => Ok(name.drop_suffix(".roc"))
 		_ => Err("no app name in ${Emit.quote(path)}")
 	}
+}
+
+## The name the build serves an app under: BOINK_PAGE_AS holds `NAME=SERVED` pairs, space apart.
+served_name! = |name| {
+	pairs = (Env.var_str!("BOINK_PAGE_AS") ?? "").split_on(" ")
+	pairs.fold(
+		name,
+		|acc, kv| match kv.split_on("=") {
+			[k, v] if k == name => v
+			_ => acc
+		},
+	)
 }
 
 ## Load the app's page and wait for the mount. The navigation ends when the page's

@@ -24,9 +24,9 @@
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc_l3,jsbench_l3,stress_l3,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md}.wasm and
-# served under /todomvc_l3/, ... (the TodoMVC, jsbench and stress templates under the names
-# of their L3 twins, so the L3 tests and specs run on them)
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md}.wasm and
+# served under /todomvc/, ... The tests and specs of the L3 twins (todomvc_l3, jsbench_l3, stress_l3)
+# run on the three templates: BOINK_PAGE_AS (below) makes them open the template's page.
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part (zig build e2e-templates-1 to -4). Each part builds only its
 # own apps:
@@ -42,10 +42,10 @@ case $part in
   *) echo "BOINK_E2E_PART must be 1 to 4 or empty, not '$part'" >&2; exit 2 ;;
 esac
 # APPS: part, the app's wasm name (its name as `zig build web-apps` gives it, so e2e-web runs
-# the tests too; jsbench_l3 and stress_l3 are the templates examples/jsbench and examples/stress), its
+# the tests too; jsbench and stress are the templates examples/jsbench and examples/stress), its
 # directory under examples/, its test.
-APPS="2 jsbench_l3 jsbench tests/e2e/jsbench_l3_test.roc
-2 stress_l3 stress tests/e2e/stress_l3_test.roc
+APPS="2 jsbench jsbench tests/e2e/jsbench_l3_test.roc
+2 stress stress tests/e2e/stress_l3_test.roc
 2 outer outer tests/e2e/outer_test.roc
 2 parts parts tests/e2e/parts_test.roc
 2 writers writers tests/e2e/writers_test.roc
@@ -78,7 +78,7 @@ if [ ! -x "$pw/playwright" ]; then
 fi
 out=build/$dir
 if [ -z "$part" ] || [ "$part" = 1 ]; then
-  scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc/app.roc "$out/todomvc_l3.wasm" || exit 1
+  scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc/app.roc "$out/todomvc.wasm" || exit 1
 fi
 while read -r _ name src _; do
   [ -n "$name" ] || continue
@@ -87,6 +87,8 @@ while read -r _ name src _; do
   echo "built $name.wasm ($((SECONDS - t0)) s)"
 done <<< "$mine"
 
+# The L3 twins' tests and specs name their own app; here they open the template's page.
+export BOINK_PAGE_AS="todomvc_l3=todomvc jsbench_l3=jsbench stress_l3=stress"
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The counts that differ from the L3 apps' (the tests' defaults). outer_test and parts_test
@@ -138,7 +140,7 @@ node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 9>&- &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 100); do
-  curl -sf -o /dev/null "$JOY_E2E_URL/todomvc_l3/" && break
+  curl -sf -o /dev/null "$JOY_E2E_URL/todomvc/" && break
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
   sleep 0.1
 done

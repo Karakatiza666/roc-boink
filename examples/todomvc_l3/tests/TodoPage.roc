@@ -37,7 +37,15 @@ TodoPage :: [].{
 		)?
 		watch_port = Env.var_str!("JOY_WATCH_PORT") ?? "8000"
 		base = Env.var_str!("JOY_E2E_URL") ?? "http://localhost:${watch_port}"
-		page.navigate!("${base}/todomvc_l3/")?
+		# BOINK_PAGE_AS holds `NAME=SERVED` pairs, space apart (scripts/boink-e2e.sh serves the template as todomvc).
+		name = (Env.var_str!("BOINK_PAGE_AS") ?? "").split_on(" ").fold(
+			"todomvc_l3",
+			|acc, kv| match kv.split_on("=") {
+				[k, v] if k == "todomvc_l3" => v
+				_ => acc
+			},
+		)
+		page.navigate!("${base}/${name}/")?
 		assert!(page.find(".new-todo").is_visible())?
 		Ok({ browser, page })
 	}
