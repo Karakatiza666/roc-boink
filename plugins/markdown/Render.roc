@@ -16,19 +16,23 @@ Render :: [].{
 	## ids, tables); `Bool.False` gives the CommonMark spec's form, for its tests.
 	Opts : { holes : Bool, soft : Str, page : Bool }
 
+	## A renderer of the fenced code blocks of one language: from the text of a block it gives
+	## `.boink` markup, or errors at a line and column of that text (1-based, in bytes).
+	Fence : { lang : Str, draw : Str -> Try(Str, List({ line : U64, col : U64, title : Str, text : Str })) }
+
 	## The markup of the blocks of `src`. boink's markup has one root element, so the
 	## blocks go in an `<article>`; a `<script>` block of the top level goes before it, as
 	## boink wants scripts at the top level of the file. With `page`, a file with no
 	## instance script (a `<script>` without `module`) is a component with no bindable
 	## props, and the fields of the front matter are `meta`, in the module script.
-	doc : List(U8), List(Node), Front.Read, Opts -> W
-	doc = |src, nodes, front, opts| {
+	doc : List(U8), List(Node), Front.Read, Opts, List(Fence) -> W
+	doc = |src, nodes, front, opts, fences| {
 		scripts = nodes.keep_if(|n| is_script(src, n))
 		body = nodes.drop_if(|n| is_script(src, n))
 		at = (body.first() |> Try.map_ok(|n| n.at)) ?? 0
 		refs = Src.collect(src, nodes, Dict.empty())
 		ids = if (opts.page) heading_ids(src, nodes, refs, opts.holes) else Dict.empty()
-		ctx = { holes: opts.holes, soft: opts.soft, page: opts.page, refs, ids }
+		ctx = { holes: opts.holes, soft: opts.soft, page: opts.page, refs, ids, fences }
 		component = opts.page and !scripts.any(|n| !is_module(src, n))
 		has_module = scripts.any(|n| is_module(src, n))
 		w0 = if (component) Out.put(Out.empty, "<script lang=\"roc\" component>\nBinds : {}\n</script>\n") else Out.empty
@@ -103,7 +107,7 @@ is_module = |src, n|
 
 ## The context of the blocks: the options, the link reference definitions of the document
 ## and the id of each heading (by its offset).
-Ctx : { holes : Bool, soft : Str, page : Bool, refs : Inline.Refs, ids : Dict(U64, Str) }
+Ctx : { holes : Bool, soft : Str, page : Bool, refs : Inline.Refs, ids : Dict(U64, Str), fences : List(Render.Fence) }
 
 # ---- heading ids ----
 
@@ -330,10 +334,10 @@ block = |w, src, n, opts, tight|
 		Rule => Out.cr(w) |> Out.put_at("<hr />", n.at) |> Out.cr
 		Code(info, segs) => {
 			lang = Src.info_word(src, info)
-			open = if (lang.bytes.is_empty()) "<pre><code>" else "<pre><code class=\"language-"
-			w1 = Out.cr(w) |> Out.put_at(open, n.at)
-			w2 = if (lang.bytes.is_empty()) w1 else Out.all(w1, lang, Text) |> Out.put("\">")
-			segs.fold(w2, |acc, s| Out.all(acc, Src.seg_piece(src, s), Text) |> Out.put("\n")) |> Out.put("</code></pre>") |> Out.cr
+			match opts.fences.find_first(|f| f.lang.to_utf8() == lang.bytes) {
+				Ok(f) => fenced(w, src, n, segs, f)
+				Err(_) => code(w, src, n, lang, segs)
+			}
 		}
 		Html(segs) => segs.fold(Out.cr(w), |acc, s| Out.all(acc, Src.seg_piece(src, s), Verbatim) |> Out.put("\n"))
 		Line(segs) => segs.fold(Out.cr(w), |acc, s| Out.all(acc, Src.seg_piece(src, s), Verbatim) |> Out.put("\n"))
@@ -353,6 +357,33 @@ block = |w, src, n, opts, tight|
 		}
 		Item(kids) => blocks(w, src, kids, opts, tight)
 	}
+
+## A code block as `<pre><code>`, with the class of its language.
+code : W, List(U8), Node, Piece, List(Seg) -> W
+code = |w, src, n, lang, segs| {
+	open = if (lang.bytes.is_empty()) "<pre><code>" else "<pre><code class=\"language-"
+	w1 = Out.cr(w) |> Out.put_at(open, n.at)
+	w2 = if (lang.bytes.is_empty()) w1 else Out.all(w1, lang, Text) |> Out.put("\">")
+	segs.fold(w2, |acc, s| Out.all(acc, Src.seg_piece(src, s), Text) |> Out.put("\n")) |> Out.put("</code></pre>") |> Out.cr
+}
+
+## A code block that a `Fence` draws. Its errors are at their places in the block.
+fenced : W, List(U8), Node, List(Seg), Render.Fence -> W
+fenced = |w, src, n, segs, f| {
+	lines = segs.map(|s| Src.seg_piece(src, s))
+	text = Str.join_with(lines.map(|p| Str.from_utf8_lossy(p.bytes)), "\n")
+	match (f.draw)(text) {
+		Ok(markup) => Out.cr(w) |> Out.put_at(markup, n.at) |> Out.cr
+		Err(errs) =>
+			errs.fold(
+				w,
+				|acc, e| {
+					at = (lines.get(e.line - 1) |> Try.map_ok(|p| p.pos.get(e.col - 1) ?? (p.pos.first() ?? n.at))) ?? n.at
+					Out.err(acc, at, e.title, e.text)
+				},
+			)
+	}
+}
 
 item : W, List(U8), Node, Ctx, Bool -> W
 item = |w, src, n, opts, tight|

@@ -14,21 +14,37 @@ Markdown :: [].{
 	## block lines (`Bool.False`: a plain document, every brace is text).
 	Options : { holes : Bool }
 
+	## A renderer of the fenced code blocks of one language (`Render.Fence`).
+	Fence : Render.Fence
+
 	plugin : Plugin(Options, Options)
-	plugin = {
+	plugin = Markdown.plugin_with([])
+
+	## The plugin with renderers for fenced code blocks, for a plugin that adds them
+	## (plugins/markdown-mermaid). Other code blocks stay `<pre><code>`.
+	plugin_with : List(Fence) -> Plugin(Options, Options)
+	plugin_with = |fences| {
 		name: "markdown",
 		version: "0.1.0",
 		configure: configure,
-		transform: transform,
+		transform: |opts, input| transform(fences, opts, input),
 	}
+
+	## Text as `.boink` markup: `< > & " { }` as entities.
+	escape : Str -> Str
+	escape = |text| Out.text(Out.all(Out.empty, { bytes: text.to_utf8(), pos: text.to_utf8().map(|_| Out.gen) }, Text))
 
 	## The `.boink` text of a markdown text, its map (the runs of copied text and the anchors
 	## of written text), and its errors.
 	convert : Str, Render.Opts -> { text : Str, runs : List(Run), anchors : List(Anchor), diags : List(Diag) }
-	convert = |text, opts| {
+	convert = |text, opts| Markdown.convert_with(text, opts, [])
+
+	## `convert` with renderers for fenced code blocks.
+	convert_with : Str, Render.Opts, List(Fence) -> { text : Str, runs : List(Run), anchors : List(Anchor), diags : List(Diag) }
+	convert_with = |text, opts, fences| {
 		src = text.to_utf8()
 		front = if (opts.page) Front.read(src) else { found: Bool.False, fields: [], end: 0, errs: [] }
-		w = Render.doc(src, Block.parse(src, front.end, opts.holes, opts.page), front, opts)
+		w = Render.doc(src, Block.parse(src, front.end, opts.holes, opts.page), front, opts, fences)
 		starts = line_starts(src)
 		runs = w.runs.map(
 			|r| {
@@ -55,9 +71,9 @@ Markdown :: [].{
 configure : Markdown.Options, Env -> Try((Config, Markdown.Options), Str)
 configure = |opts, _env| Ok(({ claims: [".md"], virtual: [] }, opts))
 
-transform : Markdown.Options, Input -> Try(Output, List(Diag))
-transform = |opts, input| {
-	got = Markdown.convert(input.text, { holes: opts.holes, soft: " ", page: Bool.True })
+transform : List(Markdown.Fence), Markdown.Options, Input -> Try(Output, List(Diag))
+transform = |fences, opts, input| {
+	got = Markdown.convert_with(input.text, { holes: opts.holes, soft: " ", page: Bool.True }, fences)
 	if (got.diags.is_empty()) Ok({ kind: Boink, text: got.text, runs: got.runs, anchors: got.anchors, deps: [] }) else Err(got.diags)
 }
 

@@ -35,6 +35,8 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 
 A web app that you ship contains the platform, so ship these notices and `licenses/` with it. The Roc compiler also links its builtins into your app (Roc, below), and Roc downloads roc-websocket and any other package that an app header names.
 
+`packages/diagram` and `plugins/markdown-mermaid` (source only, in no release bundle) name the `mermaid` package of https://github.com/lukewilliamboswell/roc-graph-layout (UPL 1.0), which holds metrics of the Inter typeface (SIL Open Font License 1.1) and names its `layout` package and roc-font. Roc downloads them. A plugin runner or an app built with them contains that code and those metrics, so ship their license texts with it.
+
 ## Public Suffix List (Mozilla Public License 2.0)
 
 https://publicsuffix.org, https://github.com/publicsuffix/list. The Blitz and DVUI hosts refuse a cookie whose `Domain` is a public suffix (`co.uk`, `github.io`). `hostlib/psl/public_suffix_list.dat` is the list unchanged (its header has the version, 2026-12-13_18-26-49_UTC), `hostlib/psl/test_psl.txt` is the list's own test file (public domain, CC0), and `hostlib/psl_gen.zig` turns the list into the trie that `hostlib/psl.zig` embeds in `libhost.a`. The license is the MPL 2.0 (`hostlib/psl/LICENSE-MPL-2.0`; `licenses/MPL-2.0.txt` in the Blitz bundle, `THIRD_PARTY_LICENSES.md` in the DVUI one). The source of the list is at the addresses above and in this repository.

@@ -36,6 +36,9 @@
 # | md-meta | as md, a control character in a front matter value | roc's error at its line and column in Page.md (4:9; golden md_meta_report.txt) |
 # | md-block | as md, `{#if n}` in a table cell    | BLOCK LINE IN TABLE CELL at Page.md:43:10 (golden md_block_report.txt) |
 # | md-hole | as md, a `{` with no `}` in a paragraph | the plugin's error UNCLOSED HOLE at Page.md:46:3 |
+# | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 5 SVG diagrams with names, labels as text, no `id`; other code blocks as before |
+# | mmd-off | as mmd with the markdown plugin     | the `mermaid` block stays a code block        |
+# | mmd-syntax, mmd-kind | a diagram that does not parse; a `pie` | MERMAID at its line in Page.md |
 # | md-parts | `emit --stdin --no-build --parts` of md's Page.md | one JSON object: the plugin's `.boink` text (the stage's Page.boink) and its map |
 # | md-explain | `boink explain --app=` of md's Page.md; `emit --stdin --no-build` of a buffer with an unclosed hole | rows at Page.md:25:18; UNCLOSED HOLE at Page.md:46:3, the stage unchanged |
 set -u
@@ -307,6 +310,50 @@ md_copy md-block
 sed -i 's/{n + 1}/{#if n}/' "$out/md-block/Page.md"
 check md-block
 expect md-block $? "BLOCK LINE IN TABLE CELL" "$out/md-block/Page.md:43:10" "cannot be in a table cell"
+
+# mmd: plugins/markdown-mermaid draws the `mermaid` blocks of Diagrams.md, one of each
+# kind, as inline SVG; labels with `{`, `<`, `"` and `&` are text; other blocks stay code.
+mmd_copy() { # CASE: the md case with plugins/markdown-mermaid, Diagrams.md after Page.md
+	md_copy "$1"
+	sed -i 's|^\tmd: "../../../plugins/markdown/main.roc",|\tmd: "../../../plugins/markdown-mermaid/main.roc",|; s|^import md.Markdown|import md.MarkdownMermaid|; s|BoinkPlugin.use(Markdown.plugin, |BoinkPlugin.use(MarkdownMermaid.plugin, |' "$out/$1/Build.roc"
+	cat tests/plugin/markdown/Diagrams.md >> "$out/$1/Page.md"
+}
+mmd_copy mmd
+page=$out/mmd/.boink/app/Page.boink
+if ! build mmd || [ ! -s "$out/mmd.wasm" ]; then
+	bad "mmd: boink build failed" mmd
+elif [ "$(grep -c '^<svg viewBox=' "$page")" != 5 ] || [ "$(grep -c '^<figure class="mermaid" style="margin: 1em 0">$' "$page")" != 5 ]; then
+	bad "mmd: Page.boink has not 5 diagrams" mmd
+elif ! grep -qF 'aria-label="Sign in"' "$page" || ! grep -qF '<desc>How a user signs in.</desc>' "$page" || ! grep -qF 'aria-label="State diagram"' "$page"; then
+	bad "mmd: no name or description of a diagram" mmd
+elif ! grep -qF '>&#123;a&#125; &lt; b &amp; &quot;c&quot;</text>' "$page" || ! grep -qF '>&#123;hi&#125; &lt; &amp; &quot;you&quot;</text>' "$page"; then
+	bad "mmd: a label is not escaped" mmd
+elif grep -qE ' id="|<style|<marker' <(sed -n '/<figure class="mermaid"/,/<\/figure>/p' "$page"); then
+	bad "mmd: an id, a style or a marker in a diagram" mmd
+elif ! grep -qF '<pre><code class="language-text">flowchart LR' "$page" || ! grep -qF '<pre><code class="language-roc">x = &#123; a: 1 &#125;' "$page"; then
+	bad "mmd: another code block changed" mmd
+else
+	say "mmd ok (5 diagrams, escaped labels, other code blocks as before)"
+fi
+# The plugin without diagrams leaves a mermaid block as code.
+md_copy mmd-off
+cat tests/plugin/markdown/Diagrams.md >> "$out/mmd-off/Page.md"
+if ! check mmd-off || ! grep -qF '<pre><code class="language-mermaid">' "$out/mmd-off/.boink/app/Page.boink"; then
+	bad "mmd-off: the markdown plugin did not keep the mermaid block as code" mmd-off
+else
+	say "mmd-off ok"
+fi
+# A syntax error and an unsupported kind are the plugin's error MERMAID at the line.
+mmd_copy mmd-syntax
+line=$(($(wc -l < "$out/mmd-syntax/Page.md") + 5))
+printf '\n```mermaid\nflowchart TD\n  A --> B\n  C[unfinished\n```\n' >> "$out/mmd-syntax/Page.md"
+check mmd-syntax
+expect mmd-syntax $? "── ● MERMAID ── $out/mmd-syntax/Page.md:$line:3" "not valid in this diagram"
+mmd_copy mmd-kind
+line=$(($(wc -l < "$out/mmd-kind/Page.md") + 3))
+printf '\n```mermaid\npie\n  title Pets\n```\n' >> "$out/mmd-kind/Page.md"
+check mmd-kind
+expect mmd-kind $? "── ● MERMAID ── $out/mmd-kind/Page.md:$line:1" "Not supported: diagram type: pie."
 
 # md-explain (PL1b): `boink explain --app=` of Page.md in the md copy, each row at Page.md
 # through the plugin's map; `--stdin --no-build` (the language server) on a buffer with an
