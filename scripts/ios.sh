@@ -27,7 +27,6 @@ if [ -f "$SELF/app/Info.plist" ]; then
 	[ "${1:-}" = link ] || { echo "ios: usage: sh ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME]" >&2; exit 2; }
 	WORK=$(mktemp -d "${TMPDIR:-/tmp}/boink-ios.XXXXXX")
 	trap 'rm -rf "$WORK"' EXIT
-	BOINK=${BOINK:-$(command -v boink || true)}
 	BOINK=${BOINK:-boink}
 	PLIST=$KIT/app/Info.plist
 	ASSETS=$KIT/app/Assets.xcassets
