@@ -603,8 +603,20 @@ test "x86_64: xmm6 to xmm15 have their values again after a switch away and back
     var in: [10][16]u8 = undefined;
     for (&in, 0..) |*v, k| @memset(v, @intCast(0x40 + k));
     var out: [10][16]u8 = @splat(@splat(0));
+    // The caller's xmm6 to xmm15 (Windows: callee-saved, so this test gives them back).
+    var keep: [10][16]u8 = undefined;
     // Set the registers, switch out and back, read them: no code of this function in between.
     asm volatile (
+        \\ movdqu %%xmm6, 0(%[k])
+        \\ movdqu %%xmm7, 16(%[k])
+        \\ movdqu %%xmm8, 32(%[k])
+        \\ movdqu %%xmm9, 48(%[k])
+        \\ movdqu %%xmm10, 64(%[k])
+        \\ movdqu %%xmm11, 80(%[k])
+        \\ movdqu %%xmm12, 96(%[k])
+        \\ movdqu %%xmm13, 112(%[k])
+        \\ movdqu %%xmm14, 128(%[k])
+        \\ movdqu %%xmm15, 144(%[k])
         \\ movdqu 0(%[p]), %%xmm6
         \\ movdqu 16(%[p]), %%xmm7
         \\ movdqu 32(%[p]), %%xmm8
@@ -617,6 +629,7 @@ test "x86_64: xmm6 to xmm15 have their values again after a switch away and back
         \\ movdqu 144(%[p]), %%xmm15
         :
         : [p] "r" (&in),
+          [k] "r" (&keep),
         : .{ .memory = true });
     switchTo(&xmm_probe.main, &xmm_probe.f.ctx);
     asm volatile (
@@ -630,8 +643,19 @@ test "x86_64: xmm6 to xmm15 have their values again after a switch away and back
         \\ movdqu %%xmm13, 112(%[p])
         \\ movdqu %%xmm14, 128(%[p])
         \\ movdqu %%xmm15, 144(%[p])
+        \\ movdqu 0(%[k]), %%xmm6
+        \\ movdqu 16(%[k]), %%xmm7
+        \\ movdqu 32(%[k]), %%xmm8
+        \\ movdqu 48(%[k]), %%xmm9
+        \\ movdqu 64(%[k]), %%xmm10
+        \\ movdqu 80(%[k]), %%xmm11
+        \\ movdqu 96(%[k]), %%xmm12
+        \\ movdqu 112(%[k]), %%xmm13
+        \\ movdqu 128(%[k]), %%xmm14
+        \\ movdqu 144(%[k]), %%xmm15
         :
         : [p] "r" (&out),
+          [k] "r" (&keep),
         : .{ .memory = true });
     for (in, out) |a, b| try testing.expectEqualSlices(u8, &a, &b);
     pool.release(xmm_probe.f.stack);
