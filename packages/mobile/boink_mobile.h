@@ -116,7 +116,7 @@
  * text-field   value(PROP) placeholder enabled                          input
  * checkbox     title checked enabled                                    change
  * picker       choices value(PROP) enabled                              change
- * image        asset [ios-symbol: iOS]                                  -
+ * image        asset [ios-symbol: iOS] src placeholder                  -
  * progress     value max indeterminate                                  -
  * stack        -                                                        -
  * screen       present                                                  -
@@ -127,6 +127,8 @@
  * screen: one page of a stack; the native container ends its exit (data-boink-out="screen"). present opens it as a
  *   sheet or a cover (docs/MOBILE_NAVIGATION_DESIGN.md 4.6).
  * bar: the bar of its screen. It shows the title of the screen; its button children are the bar buttons. Not void.
+ * image: src is the URL (http or https) of a remote image, drawn in place of asset; placeholder is an asset that
+ *   shows while it loads. The host keeps the bytes in memory and on disk; a load that fails shows a broken-image mark.
  * tabs: the native tabs, made by the route scan. Each tab child is one tab; the host shows the selected one and a tab bar.
  * tab: one tab: its title, its icon (an image child) and its own stack child. A tap on another tab calls boink_engine_nav_tab.
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
@@ -178,6 +180,7 @@
 #define BOINK_MOBILE_ATTR_HIDDEN "hidden"
 #define BOINK_MOBILE_ATTR_PRESENT "present"
 #define BOINK_MOBILE_ATTR_SELECTED "selected"
+#define BOINK_MOBILE_ATTR_SRC "src"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full

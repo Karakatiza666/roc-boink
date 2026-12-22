@@ -55,7 +55,7 @@ object Wire {
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
     val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab")
-    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected")
+    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src")
     val EVENT = listOf("click", "input", "change", "submit")
     val LENGTH = listOf("wrap", "fill", "fixed:", "min:", "max:")
     val HALIGN = listOf("start", "center", "end")
@@ -97,7 +97,7 @@ object Wire {
         "text-field" to (listOf("value", "placeholder", "enabled") to listOf("input")),
         "checkbox" to (listOf("title", "checked", "enabled") to listOf("change")),
         "picker" to (listOf("choices", "value", "enabled") to listOf("change")),
-        "image" to (listOf("asset", "ios-symbol") to listOf()),
+        "image" to (listOf("asset", "ios-symbol", "src", "placeholder") to listOf()),
         "progress" to (listOf("value", "max", "indeterminate") to listOf()),
         "stack" to (listOf<String>() to listOf()),
         "screen" to (listOf("present") to listOf()),

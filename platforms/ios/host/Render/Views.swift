@@ -22,7 +22,8 @@ struct NodeView: View {
             case "text-field": FieldView(node: node)
             case "checkbox": CheckboxView(node: node)
             case "picker": PickerView(node: node)
-            case "image": ImageView(node: node)
+            // `src`: a remote image (Remote.swift).
+            case "image": if let src = node.attrs["src"] { RemoteImageView(node: node, src: src) } else { ImageView(node: node) }
             case "progress": progress
             case "list": ListView(node: node)
             // The native stack and the tabs (Stack.swift, Navigation.swift). A `bar` and a `tab` are drawn by their screen and their tabs.

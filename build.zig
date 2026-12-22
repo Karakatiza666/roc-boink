@@ -1150,6 +1150,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "sheets", .dir = "examples/android/sheets", .module = "" },
         // NV11: tabs of a routed app (tests/android/tabs.py).
         .{ .name = "tabs", .dir = "examples/android/tabs", .module = "" },
+        // `<image src>`: the items image-* (tests/android/images.py).
+        .{ .name = "images", .dir = "tests/android/images", .module = "Images" },
         // `{@render e}`: the item value.
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },

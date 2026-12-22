@@ -54,7 +54,7 @@ public enum Wire {
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
     public static let tag = ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab"]
-    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected"]
+    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src"]
     public static let event = ["click", "input", "change", "submit"]
     public static let length = ["wrap", "fill", "fixed:", "min:", "max:"]
     public static let halign = ["start", "center", "end"]
@@ -95,7 +95,7 @@ public enum Wire {
         ("text-field", ["value", "placeholder", "enabled"], ["input"]),
         ("checkbox", ["title", "checked", "enabled"], ["change"]),
         ("picker", ["choices", "value", "enabled"], ["change"]),
-        ("image", ["asset", "ios-symbol"], []),
+        ("image", ["asset", "ios-symbol", "src", "placeholder"], []),
         ("progress", ["value", "max", "indeterminate"], []),
         ("stack", [], []),
         ("screen", ["present"], []),

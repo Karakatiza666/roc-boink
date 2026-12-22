@@ -39,7 +39,7 @@
         .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled" }, .doc = "a checkbox with an optional title; sends change (true or false)" },
         .{ .name = "picker", .attrs = .{ "choices", "values", "value", "enabled" }, .doc = "a drop-down menu of titles; sends change with the selected title; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
         // `ios-symbol`: iOS only (the `android` target refuses it).
-        .{ .name = "image", .attrs = .{ "asset", "ios-symbol" }, .doc = "an image of the app's assets" },
+        .{ .name = "image", .attrs = .{ "asset", "ios-symbol", "src", "placeholder" }, .doc = "an image of the app's assets, or with `src` a remote image of an https URL, cached in memory and on disk; `placeholder` is the asset that shows while it loads" },
         .{ .name = "progress", .attrs = .{ "value", "max", "indeterminate" }, .doc = "a bar of `value` out of `max` (100): LinearProgressIndicator, ProgressView(value:); with `indeterminate` a busy spinner: CircularProgressIndicator, ProgressView()" },
         // NV4: the native navigation stack (docs/MOBILE_NAVIGATION_DESIGN.md 3.3, 4.1).
         .{ .name = "stack", .attrs = .{}, .doc = "the native stack of screens, made by the route scan; each `screen` child is an open page, the last one is on top; the host shows the top one with the native transition and Back" },

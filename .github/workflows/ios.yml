@@ -5,6 +5,7 @@
 # (scripts/ios.sh link), and the simulator app installed and launched; the probe presses + three times (docs/MOBILE_DEV_DESIGN.md MI3).
 # Then examples/android/sheets and tabs built for iOS: the probe pushes, pops, opens and closes sheets and a cover, holds a close with
 # a guard, changes tabs and opens a link of the app's scheme; tests/ios/nav_check.py checks the log (NV12, the native stack).
+# Then the app of tests/android/images: remote images, their cache and their failure (tests/ios/images_check.py).
 # Job dev: `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 name: ios
@@ -157,6 +158,21 @@ jobs:
             python3 -I tests/ios/nav_check.py check $n out/live/$n.txt || fail=1
           done
           exit $fail
+      - name: remote images in the simulator
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # The app of the Android images test, built for iOS: the platform and the address of the server differ.
+          cp -R tests/android/images examples/ios/images
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/images/app.roc
+          sed -i '' 's|10.0.2.2|127.0.0.1|' examples/ios/images/Images.boink
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/images.a examples/ios/images/app.roc
+          scripts/ios.sh link sim .tmp/ios/images.a .tmp/ios/sim/images.app --bundle-id dev.boink.images
+          # The test server has no TLS.
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" .tmp/ios/sim/images.app/Info.plist
+          codesign --force --sign - .tmp/ios/sim/images.app
+          xcrun simctl install booted .tmp/ios/sim/images.app
+          python3 -I tests/ios/images_check.py dev.boink.images out/live/images
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

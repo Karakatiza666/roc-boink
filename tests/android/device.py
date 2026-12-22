@@ -53,6 +53,8 @@ NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "rest
 SHEET_ITEMS = ["open", "back", "drag", "scrim", "close", "guard", "inner", "expand", "cover", "rotation"]
 # The items of tests/android/tabs.py.
 TAB_ITEMS = ["bar", "switch", "back", "other", "guard", "again", "rotation", "kill"]
+# The items of tests/android/images.py.
+IMAGE_ITEMS = ["placeholder", "show", "size", "failure", "change", "cache"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
@@ -74,6 +76,8 @@ ITEMS = [
     *[("sheet-" + i, "sheets") for i in SHEET_ITEMS],
     # NV11: tabs of a routed app (tests/android/tabs.py, on tabs.apk).
     *[("tab-" + i, "tabs") for i in TAB_ITEMS],
+    # `<image src>`: remote images (tests/android/images.py, on images.apk; emulator only).
+    *[("image-" + i, "images") for i in IMAGE_ITEMS],
     # The element `progress` (tests/android/progress.py, on progress.apk).
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
@@ -97,6 +101,7 @@ GROUPS = {
     "nav": ["nav-" + i for i in NAV_ITEMS],
     "sheet": ["sheet-" + i for i in SHEET_ITEMS],
     "tabs": ["tab-" + i for i in TAB_ITEMS],
+    "images": ["image-" + i for i in IMAGE_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
@@ -383,6 +388,7 @@ class Run:
         self.router = None
         self.sheets = None
         self.tabs = None
+        self.images = None
         self.bars = None
         self.loops = None
         # The titles that `delete` leaves, for `filter`.
@@ -1016,6 +1022,19 @@ class Run:
             spec.loader.exec_module(tabs)
             self.tabs = tabs.Run(self.d, self)
         return self.tabs.item(name)
+
+    # ------------------------------------------------------------ images.apk
+
+    def image_item(self, name):
+        """One item of tests/android/images.py (remote images) on images.apk."""
+        if self.images is None:
+            sys.modules.setdefault("device", sys.modules[__name__])
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("images", os.path.join(ROOT, "tests/android/images.py"))
+            images = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(images)
+            self.images = images.Run(self.d, self)
+        return self.images.item(name)
 
     # ------------------------------------------------------------ tasks.apk
 
@@ -1667,6 +1686,8 @@ for _name in SHEET_ITEMS:
     setattr(Run, "t_sheet_" + _name, (lambda n: lambda self: self.sheet_item(n))(_name))
 for _name in TAB_ITEMS:
     setattr(Run, "t_tab_" + _name, (lambda n: lambda self: self.tab_item(n))(_name))
+for _name in IMAGE_ITEMS:
+    setattr(Run, "t_image_" + _name, (lambda n: lambda self: self.image_item(n))(_name))
 for _name in PLAY_ITEMS:
     setattr(Run, "t_play_" + _name, (lambda n: lambda self: self.play_item(n))(_name))
 for _name in PROGRESS_ITEMS:
@@ -1699,6 +1720,10 @@ def main():
         if i not in names:
             print(f"device.py: no item {i} (items: {' '.join(names)})", file=sys.stderr)
             return 2
+    # The images items load from this machine at 10.0.2.2, which only an emulator has: the whole list on a phone leaves them out.
+    if sys.argv[1] == "phone" and not sys.argv[4:]:
+        items = [i for i in items or names if not i.startswith("image-")]
+        print("[android-device] images: left out, they need an emulator")
     return Run(sys.argv[1], sys.argv[2], sys.argv[3], items).run()
 
 

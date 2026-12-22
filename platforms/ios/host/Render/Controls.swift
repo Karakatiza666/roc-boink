@@ -349,6 +349,12 @@ struct ImageView: View {
         let asset = node.attrs["asset"] ?? ""
         if !asset.isEmpty, let own = UIImage(named: asset) { return Image(uiImage: own) }
         if let symbol = node.attrs["ios-symbol"], !symbol.isEmpty { return Image(systemName: symbol) }
+        return named(asset)
+    }
+
+    /// The image of an asset name with no `ios-symbol`; also the placeholder of a remote image (Remote.swift).
+    static func named(_ asset: String) -> Image? {
+        if !asset.isEmpty, let own = UIImage(named: asset) { return Image(uiImage: own) }
         if let symbol = Self.symbols[asset] { return Image(systemName: symbol) }
         if UIImage(systemName: asset) != nil { return Image(systemName: asset) }
         return nil

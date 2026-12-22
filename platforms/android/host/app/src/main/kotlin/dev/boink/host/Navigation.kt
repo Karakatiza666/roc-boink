@@ -193,10 +193,15 @@ internal fun TabsView(host: Host, n: Node, mod: Modifier) {
 @Composable
 internal fun AssetImage(n: Node, mod: Modifier, tint: Boolean = false) {
     val name = n.attr("asset") ?: return
+    NamedImage(name, n.attr("aria-label"), mod, tint)
+}
+
+/** The image of an asset name; also the placeholder of a remote image (Images.kt). */
+@Composable
+internal fun NamedImage(name: String, label: String?, mod: Modifier, tint: Boolean = false) {
     val ctx = LocalContext.current
     @Suppress("DiscouragedApi")
     val id = remember(name) { ctx.resources.getIdentifier(name, "drawable", ctx.packageName) }
-    val label = n.attr("aria-label")
     when {
         id != 0 && tint -> Icon(painterResource(id), label, mod)
         id != 0 -> androidx.compose.foundation.Image(painterResource(id), label, mod)
@@ -206,6 +211,11 @@ internal fun AssetImage(n: Node, mod: Modifier, tint: Boolean = false) {
 
 private fun symbol(name: String, d: String): Pair<String, ImageVector> =
     name to ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(addPathNodes(d), fill = SolidColor(Color.Black)).build()
+
+/** The mark of a remote image that did not load (Material "broken_image", Apache-2.0). */
+internal val BROKEN_IMAGE: ImageVector by lazy {
+    symbol("broken_image", "M21,5v6.59l-3,-3.01 -4,4.01 -4,-4 -4,4 -3,-3.01L3,5c0,-1.1 0.9,-2 2,-2h14c1.1,0 2,0.9 2,2zM18,11.42l3,3.01L21,19c0,1.1 -0.9,2 -2,2L5,21c-1.1,0 -2,-0.9 -2,-2v-6.58l3,2.99 4,-4 4,4 4,-3.99z").second
+}
 
 /**
  * The Material symbols of the host for an `image` with no drawable of its name (Material Icons, Apache-2.0), by the Material

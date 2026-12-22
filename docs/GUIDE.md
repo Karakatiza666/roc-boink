@@ -758,6 +758,32 @@ After the system ends the process in the background, the app comes back with the
 
 A name that is not in the table and is not an image of the app shows no icon. `<image asset="name" />` in a page follows the same rule on Android.
 
+### Images on a phone
+
+`<image>` on `android` and `ios` draws an image of the app (`asset`, see [Tab icons](#tab-icons) for the names) or a remote image (`src`):
+
+```
+<image asset="logo" />
+<image src={post.photo} placeholder="star" width={Fixed(120)} aria-label="Photo of the post" />
+```
+
+| Attribute | What |
+|---|---|
+| `src` | The URL of the image, `https`. It takes the place of `asset`. An empty `src` shows the placeholder |
+| `placeholder` | An asset name. It shows while the image loads. With no `placeholder` the place is empty |
+| `width`, `height` | With no size the image has its natural size (one pixel is one dp or point), and it is never wider or higher than its place. With one of them the image keeps its shape |
+| `aria-label` | The name of the image for a screen reader |
+
+| State | What shows |
+|---|---|
+| Loading | The placeholder |
+| Loaded | The image |
+| Failed (no network, a status that is not 200, more than 16 MB, not an image) | A broken-image mark. The next time that the element is mounted, it loads again |
+
+The host keeps each image in memory and on disk (at most 50 MB, the image with the oldest use goes first, and the system can empty it). The URL is the key: a later load of the same URL, also after a restart of the app, does not ask the server. So give a changed image a new URL. A response with `Cache-Control: no-store` is not written to the disk. A large image is decoded at the size that its box needs. Cookies are not sent.
+
+A phone refuses `http` without TLS. Only a debug build of Android permits it, for `127.0.0.1`, `localhost` and `10.0.2.2` (the development computer, seen from the emulator).
+
 ### Search, title, deep links
 
 `Router.search(nav, Codec.form({}))` reads the query as a typed record when it is needed, so it is never stale. A repeated key is a `List`, a missing key is `Try(_, [Missing])`, and a value that does not decode is `Err(Invalid(why))`. `Router.with_search(href, codec, record)` writes it back. A navigation that changes only the query keeps the page state and the scroll, and an `{#await}` that reads the search restarts on it.

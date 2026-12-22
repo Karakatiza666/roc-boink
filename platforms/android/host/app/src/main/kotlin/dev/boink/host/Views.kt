@@ -339,8 +339,11 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         Screens.SCREEN -> ScreenView(host, n)
         // NV11: tabs, each with its own stack (Navigation.kt); a `tab` draws in its `tabs`.
         Screens.TABS -> TabsView(host, n, mod.fillMaxSize())
-        // A drawable of the app, else a Material symbol of the host.
-        "image" -> AssetImage(n, mod)
+        // `src`: a remote image (Images.kt). Else a drawable of the app, else a Material symbol of the host.
+        "image" -> {
+            val src = n.attr("src")
+            if (src != null) RemoteImage(n, src, mod) else AssetImage(n, mod)
+        }
         else -> {}
     }
 }
