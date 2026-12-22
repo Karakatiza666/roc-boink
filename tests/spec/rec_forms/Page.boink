@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import Tree
+import Mark
 
 Model : { tree : Tree, selected : U64, mut : Tree, level : U64 }
 </script>
@@ -28,6 +29,7 @@ init! = |_flags, _ctx| {
 {#snippet node(n : Tree)}
 	<li class:selected={selected == n.id} data-id={n.id}>
 		<button onclick={|_| selected = n.id}>{n.name}</button>
+		{#if n.id == 1}<Mark bind:v={n.name} />{/if}
 		<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>
 	</li>
 {/snippet}

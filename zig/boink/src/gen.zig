@@ -10245,7 +10245,7 @@ pub const Gen = struct {
         var o: std.ArrayList(u8) = .empty;
         for (binds, 0..) |b, k| {
             const path = (try g.itemLabel(b.place)) orelse (try g.placePath(b.place)) orelse return null;
-            try o.print(g.a, "{s}{s}:{s}{s}", .{ if (k == 0) "" else " ", b.name, if (g.component) "" else "/", path });
+            try o.print(g.a, "{s}{s}:{s}{s}", .{ if (k == 0) "" else " ", b.name, if (g.component) "" else g.rootMark(), path });
         }
         return o.items;
     }
@@ -11232,7 +11232,7 @@ pub const Gen = struct {
                 const ls = try g.labelsOf(m);
                 // In a route file (RT2) the labels are relative: the engine joins them to the
                 // write base of the use, as the handler's own labels (`underScope`).
-                const root: []const u8 = if (g.component) "" else "/";
+                const root: []const u8 = if (g.component) "" else g.rootMark();
                 if (ls.len == 0) try tokens.append(g.a, '/') else {
                     var it = std.mem.splitScalar(u8, ls, ' ');
                     var first = true;
