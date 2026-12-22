@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { likes : U64 }
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { likes: 0 }
+</script>
+<column>
+	<boink:title>Profile</boink:title>
+	<text>profile likes {likes} url {nav.url} at {nav.at}</text>
+	<button id="like" onclick={|_| likes = likes + 1}>like</button>
+</column>

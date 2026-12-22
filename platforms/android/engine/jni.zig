@@ -288,7 +288,8 @@ fn jLazyFind(env: [*c]c.JNIEnv, _: c.jclass, block: c.jlong, slot: c.jint, key: 
 
 /// The next ask of the last turn (boink_engine_ask): the kind in the first byte, then its text; empty when
 /// there is none. The text of a navigation (kinds 1 to 3) is the index of the entry after it, a newline and its
-/// URL. The host answers the navigations, 4 (`Router.load!`) and 6 (`ctx.scroll_to!`) and drops the others.
+/// URL; of a tab change (7, NV11) the new tab, a newline and the URL of its top entry. The host answers the
+/// navigations, the tab changes, 4 (`Router.load!`) and 6 (`ctx.scroll_to!`) and drops the others.
 fn jAsk(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
     var from: u32 = 0;
     var to: u32 = 0;
@@ -297,7 +298,7 @@ fn jAsk(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
     const kind = c.boink_engine_ask(&from, &to, &text, &len);
     if (kind == 0) return bytesOut(env, &.{});
     var head: [16]u8 = undefined;
-    const lead: []const u8 = if (kind >= 1 and kind <= 3) std.fmt.bufPrint(&head, "{d}\n", .{to}) catch unreachable else "";
+    const lead: []const u8 = if ((kind >= 1 and kind <= 3) or kind == 7) std.fmt.bufPrint(&head, "{d}\n", .{to}) catch unreachable else "";
     const m = malloc(len + lead.len + 1) orelse oom();
     defer free(m);
     m[0] = @intCast(kind);
@@ -339,6 +340,14 @@ fn jNavLink(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray) callconv(.c) void
     enter();
     c.boink_engine_nav_link(u.ptr, u.len);
     leave(env);
+}
+
+/// NV11: the host's own selection of tab k (the tab bar): 1 when the active tab changed.
+fn jNavTab(env: [*c]c.JNIEnv, _: c.jclass, k: c.jint) callconv(.c) c.jint {
+    enter();
+    const r = c.boink_engine_nav_tab(@bitCast(k));
+    leave(env);
+    return @bitCast(r);
 }
 
 /// What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. Read only.
@@ -613,6 +622,7 @@ pub const methods = [_]c.JNINativeMethod{
     native("navPush", "([B)V", &jNavPush),
     native("navReplace", "([B)V", &jNavReplace),
     native("navLink", "([B)V", &jNavLink),
+    native("navTab", "(I)I", &jNavTab),
     native("navBack", "()I", &jNavBack),
     native("ask", "()[B", &jAsk),
     native("ops", "()[B", &jOps),

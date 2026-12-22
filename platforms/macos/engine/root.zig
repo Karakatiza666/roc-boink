@@ -411,6 +411,9 @@ export fn boink_engine_nav_replace(url: ?[*]const u8, len: usize) callconv(.c) v
 export fn boink_engine_nav_link(url: ?[*]const u8, len: usize) callconv(.c) void {
     A.navLink(bytes(url, len));
 }
+export fn boink_engine_nav_tab(k: u32) callconv(.c) u32 {
+    return @intFromBool(A.navTab(k));
+}
 export fn boink_engine_nav_state(at: *u32, count: *u32) callconv(.c) void {
     const s = nav.state();
     at.* = s[0];

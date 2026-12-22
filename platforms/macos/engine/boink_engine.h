@@ -217,11 +217,16 @@ uint32_t boink_engine_fire(uint64_t block, uint32_t sub, const uint8_t *data, si
  * 0 at the first entry (the app leaves), 1 one entry back is free, 2 a leave guard holds it
  * (boink_engine_nav_go(-1) then gives the app the event `held`). A leave guard (`<boink:leave>`)
  * holds a push, a replace or a go that changes the URL at or above its level; the app answers
- * with `Router.proceed!` or `Router.stay!`. */
+ * with `Router.proceed!` or `Router.stay!`. With tabs (a router whose root layout has `tabs`), each
+ * tab has its own history and these entries act on the active tab; boink_engine_nav_back is 1 at the
+ * first entry of a tab that is not the first (the Back selects the first tab).
+ * boink_engine_nav_tab: the host's own selection of tab `k` (the tab bar); 1 when the active tab
+ * changed (the app gets a `tab`), 0 for the active tab, a tab that does not exist or no tabs. */
 uint32_t boink_engine_nav_go(int32_t n);
 void boink_engine_nav_push(const uint8_t *url, size_t len);
 void boink_engine_nav_replace(const uint8_t *url, size_t len);
 void boink_engine_nav_link(const uint8_t *url, size_t len);
+uint32_t boink_engine_nav_tab(uint32_t k);
 void boink_engine_nav_state(uint32_t *at, uint32_t *count);
 const uint8_t *boink_engine_nav_url(size_t *len);
 uint32_t boink_engine_nav_back(void);
@@ -234,7 +239,9 @@ uint32_t boink_engine_nav_back(void);
  * responder; 6: `ctx.scroll_to!`, `text` "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN" (ALIGN
  * `start`, `center`, `end` or `nearest`): the first lazy list at or in the first element that
  * SELECTOR (`#id`) matches scrolls so that the row shows (boink_engine_lazy_find gives the place
- * of a key). `text` is valid until the next call. */
+ * of a key); 7: the active tab changed to tab `to` from tab `from` (equal when the router starts its
+ * tabs: the entries so far are of that tab), `text` the URL of its top entry, and the entries of 1 to 3
+ * are of that tab from now. `text` is valid until the next call. */
 uint32_t boink_engine_ask(uint32_t *from, uint32_t *to, const uint8_t **text, size_t *len);
 
 /* A lazy each (a LAZY record): mount the places [start, end) of slot `slot` of block `block`, as a

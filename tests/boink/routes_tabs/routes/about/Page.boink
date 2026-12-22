@@ -1,0 +1,8 @@
+<script module lang="roc">
+import mobile.Mobile
+screen : Mobile.Screen
+screen = { present: Sheet }
+</script>
+<column>
+	<text>about url {nav.url}</text>
+</column>

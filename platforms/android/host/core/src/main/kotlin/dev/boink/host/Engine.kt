@@ -35,6 +35,9 @@ interface Engine {
     /** The system opened the app with a link: a route. The app's router sets its stack. */
     fun navLink(url: ByteArray) {}
 
+    /** NV11: the host's own selection of tab [k] (the tab bar): 1 when the active tab changed (the app gets a `tab`). */
+    fun navTab(k: Int): Int = 0
+
     /** What a system Back does now: 0 the app leaves (the first entry, or no router), 1 one entry back is free, 2 a leave guard holds it. */
     fun navBack(): Int = 0
 
@@ -70,6 +73,7 @@ class JniEngine : Engine {
     override fun navPush(url: ByteArray) = BoinkEngine.navPush(url)
     override fun navReplace(url: ByteArray) = BoinkEngine.navReplace(url)
     override fun navLink(url: ByteArray) = BoinkEngine.navLink(url)
+    override fun navTab(k: Int) = BoinkEngine.navTab(k)
     override fun navBack() = BoinkEngine.navBack()
     override fun ask() = BoinkEngine.ask()
     override fun ops() = BoinkEngine.ops()

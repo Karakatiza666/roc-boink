@@ -67,6 +67,9 @@ object BoinkEngine {
     @JvmStatic external fun navReplace(url: ByteArray)
     @JvmStatic external fun navLink(url: ByteArray)
 
+    /** NV11: the host's own selection of tab [k] (the tab bar): 1 when the active tab changed. */
+    @JvmStatic external fun navTab(k: Int): Int
+
     /** What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. */
     @JvmStatic external fun navBack(): Int
 

@@ -1,0 +1,13 @@
+<script lang="roc">
+Model : { draft : Str }
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { draft: "" }
+</script>
+<column>
+	<boink:title>Edit</boink:title>
+	<boink:leave when={draft != ""} />
+	<text-field bind:value={draft} />
+	<text>edit url {nav.url} at {nav.at}</text>
+</column>

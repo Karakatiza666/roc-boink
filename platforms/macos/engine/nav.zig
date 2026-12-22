@@ -20,6 +20,13 @@
 //! holds when a screen that it drops has one, and a pop of several goes back to the topmost guarded screen
 //! first; a replace holds by a guard of the top screen, by its level. A push of the URL on top is dropped.
 //!
+//! Tabs (NV11, docs/MOBILE_NAVIGATION_DESIGN.md 4.3): the command `tabs\nROOT0\nROOT1...` of a router with tabs gives
+//! each tab its own list. `urls` and `at` are the list of the active tab; the others wait in `parked`. A tab mounts at its
+//! first selection (its root URL) and then stays. The event `tab\nK\nINDEX\nURL` tells the app the active tab. A push of
+//! a URL that another tab owns (the longest root that is a prefix of its path; `/` owns only itself) selects that tab
+//! and pushes there. Back at the root of a tab that is not the first selects the first tab. A guard of a screen belongs
+//! to its tab and its screen.
+//!
 //! Pure state and text, so the Linux unit tests run it; no AppKit.
 const std = @import("std");
 
@@ -35,7 +42,9 @@ var at: usize = 0;
 /// The events waiting for delivery (owned texts), oldest first.
 var events: std.ArrayList([]u8) = .empty;
 /// What the host is told (`takeNote`): the kind, the entries before and after, and the URL of the entry after (owned).
-pub const Note = struct { kind: enum { push, replace, pop }, from: usize, to: usize, url: []u8 };
+/// A `tab` note (NV11): `from` and `to` are the tabs before and after (the same tab at the `tabs` command), and the URL is
+/// the one of the top entry of the tab after.
+pub const Note = struct { kind: enum { push, replace, pop, tab }, from: usize, to: usize, url: []u8 };
 var notes: std.ArrayList(Note) = .empty;
 /// A URL for the system to open (`load`, or a push to another origin), owned; null: none.
 var load_url: ?[]u8 = null;
@@ -44,8 +53,8 @@ var load_url: ?[]u8 = null;
 var leaves: [3]u32 = .{ 0, 0, 0 };
 var held: ?[]u8 = null;
 /// The mounted leave guards in a screen of a stack (the mobile mode): the guard's block handle and
-/// subscription index, the index of its screen (its entry), and its level.
-const ScreenGuard = struct { bh: u64, k: u32, screen: usize, level: usize };
+/// subscription index, its tab (0 with no tabs), the index of its screen (its entry in the list of its tab), and its level.
+const ScreenGuard = struct { bh: u64, k: u32, tab: usize = 0, screen: usize, level: usize };
 var screen_guards: std.ArrayList(ScreenGuard) = .empty;
 
 fn oom() noreturn {
@@ -74,6 +83,7 @@ pub fn reset(first: []const u8) void {
     focus_sel = null;
     for (scrolls.items) |t| gpa.free(t);
     scrolls.clearRetainingCapacity();
+    dropTabs();
     at = 0;
     urls.append(gpa, dupe(first)) catch oom();
 }
@@ -138,9 +148,9 @@ fn levelOf(level: []const u8) usize {
     return @min(std.fmt.parseInt(usize, level, 10) catch 0, 2);
 }
 
-/// A leave guard (`bh`, `k`: its block handle and subscription index) was mounted in the screen of entry `screen`.
-pub fn screenLeave(bh: u64, k: u32, screen: usize, level: []const u8) void {
-    screen_guards.append(gpa, .{ .bh = bh, .k = k, .screen = screen, .level = levelOf(level) }) catch oom();
+/// A leave guard (`bh`, `k`: its block handle and subscription index) was mounted in the screen of entry `screen` of tab `tab`.
+pub fn screenLeave(bh: u64, k: u32, tab: usize, screen: usize, level: []const u8) void {
+    screen_guards.append(gpa, .{ .bh = bh, .k = k, .tab = tab, .screen = screen, .level = levelOf(level) }) catch oom();
 }
 
 /// A leave guard was unmounted: true when it was a guard of a screen (`screenLeave`).
@@ -156,14 +166,14 @@ pub fn screenLeaveGone(bh: u64, k: u32) bool {
 fn topHolds(to: []const u8) bool {
     if (urls.items.len == 0) return false;
     const p = part(urls.items[at], to);
-    for (screen_guards.items) |g| if (g.screen == at and g.level >= p) return true;
+    for (screen_guards.items) |g| if (g.tab == active and g.screen == at and g.level >= p) return true;
     return false;
 }
 
 /// The topmost screen above entry `target`, up to the current one, with a guard: a pop to `target` drops it.
 fn guardedAbove(target: usize) ?usize {
     var top: ?usize = null;
-    for (screen_guards.items) |g| if (g.screen > target and g.screen <= at and (top == null or g.screen > top.?)) {
+    for (screen_guards.items) |g| if (g.tab == active and g.screen > target and g.screen <= at and (top == null or g.screen > top.?)) {
         top = g.screen;
     };
     return top;
@@ -195,6 +205,12 @@ fn push(url: []const u8, free_of_guard: bool) void {
         text.print(gpa, "push\n{s}", .{url}) catch oom();
         return hold(text.items, "push", at + 1, url);
     }
+    // NV11: a URL that another tab owns: that tab first, then the push there (dropped when it is the top already). The
+    // pushes of a reset stay in its tab.
+    if (if (resetting) null else owner(url)) |k| if (k != active) {
+        switchTo(k);
+        if (std.mem.eql(u8, urls.items[at], url)) return;
+    };
     made();
     const from = at;
     // A push drops the entries after the current one.
@@ -239,6 +255,18 @@ fn resetTo(command_text: []const u8, list: []const u8, free_of_guard: bool) void
     if (new.items.len == 0) return;
     if (urls.items.len == 0) reset("");
     const last = new.items[new.items.len - 1];
+    // NV11: with tabs the list is the stack of the tab that owns its last URL (else the active tab); that tab is
+    // selected first, and the pages of the list that another tab owns are left out (the parents of a link).
+    if (tab_roots.items.len > 0) {
+        const k = owner(last) orelse active;
+        if (k != active) switchTo(k);
+        var n: usize = 0;
+        for (new.items) |u| if (owner(u) == null or owner(u).? == k) {
+            new.items[n] = u;
+            n += 1;
+        };
+        new.shrinkRetainingCapacity(n);
+    }
     // `same`: the count of entries from the first that stay. The entries after the current one go.
     const old = at + 1;
     var same: usize = 0;
@@ -263,6 +291,8 @@ fn resetTo(command_text: []const u8, list: []const u8, free_of_guard: bool) void
     if (same < new.items.len) {
         // The first entry that differs is replaced, the ones after it are pushed.
         if (at == same) replace(new.items[same], true);
+        resetting = true;
+        defer resetting = false;
         for (new.items[at + 1 ..]) |u| push(u, true);
     }
     while (urls.items.len > at + 1) gpa.free(urls.pop().?);
@@ -274,7 +304,7 @@ fn resetTo(command_text: []const u8, list: []const u8, free_of_guard: bool) void
 fn goneGuard(new: []const []const u8, same: usize) ?usize {
     var top: ?usize = null;
     for (screen_guards.items) |g| {
-        if (g.screen < same or g.screen > at) continue;
+        if (g.tab != active or g.screen < same or g.screen > at) continue;
         if (g.screen == same and new.len > same and g.level < part(urls.items[same], new[same])) continue;
         if (top == null or g.screen > top.?) top = g.screen;
     }
@@ -297,6 +327,11 @@ pub fn go(n: i64) bool {
 fn goFrom(n: i64, free_of_guard: bool) bool {
     // The mobile history has no Forward.
     if (n == 0 or (mobile and n > 0)) return false;
+    // NV11 (6.4): Back at the root of a tab that is not the first selects the first tab. It drops no screen.
+    if (n < 0 and at == 0 and active != 0 and tab_roots.items.len > 0) {
+        switchTo(0);
+        return true;
+    }
     const target = @as(i64, @intCast(at)) + n;
     if (target < 0 or target >= urls.items.len) return false;
     const t: usize = @intCast(target);
@@ -336,6 +371,7 @@ fn popTo(target: usize) void {
 /// What a system Back does now: 0 at the root (the app leaves; a guard never holds that), 1 one entry back is
 /// free, 2 a leave guard holds it. Read only.
 pub fn back() u32 {
+    if (at == 0 and active != 0 and tab_roots.items.len > 0) return 1;
     if (at == 0 or urls.items.len == 0) return 0;
     return if (holds(urls.items[at - 1]) or guardedAbove(at - 1) != null) 2 else 1;
 }
@@ -376,6 +412,8 @@ fn run(text: []const u8, free_of_guard: bool) void {
         if (held) |h| gpa.free(h);
         held = null;
         events.append(gpa, dupe("stay")) catch oom();
+    } else if (std.mem.eql(u8, verb, "tabs")) {
+        setTabs(arg);
     } else if (mobile and std.mem.eql(u8, verb, "start")) {
         if (urls.items.len == 1 and urls.items[0].len == 0 and at == 0) {
             gpa.free(urls.items[0]);
@@ -395,6 +433,110 @@ pub fn hostPush(url: []const u8) void {
 pub fn hostReplace(url: []const u8) void {
     if (urls.items.len > 0 and std.mem.eql(u8, urls.items[at], url)) return;
     replace(url, true);
+}
+
+// ---------------------------------------------------------------------------
+// Tabs (NV11, docs/MOBILE_NAVIGATION_DESIGN.md 4.3): one list for each tab
+// ---------------------------------------------------------------------------
+
+/// The root URL of each tab (the `tabs` command), owned; empty: the app has no tabs.
+var tab_roots: std.ArrayList([]u8) = .empty;
+/// The tab whose list is `urls` and `at`.
+var active: usize = 0;
+/// The list of each tab that is not active, by tab (the slot of the active tab is empty). An empty list: the tab is not
+/// mounted yet.
+const Parked = struct { urls: std.ArrayList([]u8) = .empty, at: usize = 0 };
+var parked: std.ArrayList(Parked) = .empty;
+/// A reset pushes its list: the pushes stay in the tab of the reset.
+var resetting = false;
+
+fn dropTabs() void {
+    for (tab_roots.items) |r| gpa.free(r);
+    tab_roots.clearRetainingCapacity();
+    for (parked.items) |*p| {
+        for (p.urls.items) |u| gpa.free(u);
+        p.urls.deinit(gpa);
+    }
+    parked.clearRetainingCapacity();
+    active = 0;
+}
+
+/// The command `tabs\nROOT0\nROOT1...`: the root URL of each tab. The entries so far belong to the tab that owns the current
+/// URL (the first tab when none does); that tab is active, and its event and note tell the app and the host.
+fn setTabs(arg: []const u8) void {
+    if (urls.items.len == 0) reset("");
+    dropTabs();
+    if (arg.len == 0) return;
+    var it = std.mem.splitScalar(u8, arg, '\n');
+    while (it.next()) |r| {
+        tab_roots.append(gpa, dupe(r)) catch oom();
+        parked.append(gpa, .{}) catch oom();
+    }
+    active = owner(urls.items[at]) orelse 0;
+    told(active);
+}
+
+/// The tab that owns `url`: the tab whose root is the longest prefix of its path, at a `/`. The root `/` owns only
+/// itself. Null: no tab owns it (it stays in the active tab).
+fn owner(url: []const u8) ?usize {
+    const p = pathOnly(url);
+    var best: ?usize = null;
+    var best_len: usize = 0;
+    for (tab_roots.items, 0..) |root, k| {
+        var r = pathOnly(root);
+        while (r.len > 1 and r[r.len - 1] == '/') r = r[0 .. r.len - 1];
+        const hit = if (std.mem.eql(u8, r, "/"))
+            std.mem.eql(u8, p, "/")
+        else
+            std.mem.startsWith(u8, p, r) and (p.len == r.len or p[r.len] == '/');
+        if (hit and (best == null or r.len > best_len)) {
+            best = k;
+            best_len = r.len;
+        }
+    }
+    return best;
+}
+
+fn pathOnly(u: []const u8) []const u8 {
+    return u[0 .. std.mem.indexOfAny(u8, u, "?#") orelse u.len];
+}
+
+/// Tab `k` is active now: its list moves into `urls` and `at`, and at its first selection it gets its root URL. The tab
+/// that it leaves drops nothing, and a held navigation ends (its question was on a screen of that tab).
+fn switchTo(k: usize) void {
+    made();
+    const from = active;
+    parked.items[from] = .{ .urls = urls, .at = at };
+    urls = parked.items[k].urls;
+    at = parked.items[k].at;
+    parked.items[k] = .{};
+    active = k;
+    if (urls.items.len == 0) {
+        urls.append(gpa, dupe(tab_roots.items[k])) catch oom();
+        at = 0;
+    }
+    told(from);
+}
+
+/// The event `tab\nK\nINDEX\nURL` of the active tab, and its note (from tab `from`).
+fn told(from: usize) void {
+    var buf: std.ArrayList(u8) = .empty;
+    buf.print(gpa, "tab\n{d}\n{d}\n{s}", .{ active, at, urls.items[at] }) catch oom();
+    events.append(gpa, buf.toOwnedSlice(gpa) catch oom()) catch oom();
+    notes.append(gpa, .{ .kind = .tab, .from = from, .to = active, .url = dupe(urls.items[at]) }) catch oom();
+}
+
+/// The host's own selection of tab `k` (a tap on the tab bar, `boink_engine_nav_tab`): true when the active tab changed.
+/// Nothing happens for the active tab, a tab that does not exist and an app with no tabs. No guard holds it.
+pub fn selectTab(k: usize) bool {
+    if (k >= tab_roots.items.len or k == active) return false;
+    switchTo(k);
+    return true;
+}
+
+/// The active tab and the count of tabs (0: no tabs).
+pub fn tabState() [2]u32 {
+    return .{ @intCast(active), @intCast(tab_roots.items.len) };
 }
 
 /// The next event for the port, or null. The caller frees it with `free`.
@@ -449,7 +591,9 @@ pub fn askScroll(request: []const u8) void {
 
 /// One ask: `kind` 1, 2, 3 a navigation (push, replace, pop) with the entries before and after, and the URL of the entry after as `text`;
 /// 4 a URL for the system to open (`text`); 5 a focus request (`text` `first\nSELECTOR` or `last\nSELECTOR`);
-/// 6 a scroll request (`text` `SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`); 0 nothing.
+/// 6 a scroll request (`text` `SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`); 7 the active tab (NV11): `from` and `to`
+/// the tabs before and after (equal at the `tabs` command: the entries so far are of that tab), `text` the URL of its top entry;
+/// 0 nothing.
 pub const Ask = struct { kind: u32 = 0, from: u32 = 0, to: u32 = 0, text: []const u8 = "" };
 
 var ask_buf: ?[]u8 = null;
@@ -465,6 +609,7 @@ pub fn ask() Ask {
             .push => 1,
             .replace => 2,
             .pop => 3,
+            .tab => 7,
         }, .from = @intCast(n.from), .to = @intCast(n.to), .text = n.url };
     }
     if (takeLoad()) |l| {
@@ -664,7 +809,7 @@ test "stack guards (NV4, 6.3): a push is free, a pop holds by a dropped screen, 
     command("push\n/b");
     while (take()) |e| free(e);
     // A draft in the screen of /a (entry 1), covered by /b: the Back from /b drops no guarded screen.
-    screenLeave(7, 0, 1, "0");
+    screenLeave(7, 0, 0, 1, "0");
     try std.testing.expectEqual(@as(u32, 1), back());
     // A push over a guarded page is free: the page stays below.
     command("push\n/c");
@@ -684,7 +829,7 @@ test "stack guards (NV4, 6.3): a push is free, a pop holds by a dropped screen, 
     try std.testing.expect(!screenLeaveGone(7, 0));
     // A replace holds by a guard of the top screen, by its level: a Query guard holds a change of the query only.
     reset("/p?x=1");
-    screenLeave(9, 2, 0, "1");
+    screenLeave(9, 2, 0, 0, "1");
     command("replace\n/p?x=2");
     try expectEvent("held\nreplace\n0\n/p?x=2");
     command("stay");
@@ -804,7 +949,7 @@ test "reset (NV10): a guard of a screen that goes holds it, a guard of a screen 
     command("push\n/c");
     while (take()) |e| free(e);
     // A draft in /a, which stays: free.
-    screenLeave(1, 0, 1, "0");
+    screenLeave(1, 0, 0, 1, "0");
     command("reset\n/\n/a\n/z");
     try expectUrls(&.{ "/", "/a", "/z" });
     while (take()) |e| free(e);
@@ -819,7 +964,7 @@ test "reset (NV10): a guard of a screen that goes holds it, a guard of a screen 
     try expectEvents(&.{ "replace\n1\n/q", "push\n2\n/r" });
     try std.testing.expect(screenLeaveGone(1, 0));
     // A draft in the top screen: held where it is, with the kind of a shorter list; `stay` drops it.
-    screenLeave(2, 0, 2, "0");
+    screenLeave(2, 0, 0, 2, "0");
     command("reset\n/");
     try expectEvents(&.{"held\npop\n0\n/"});
     command("stay");
@@ -827,7 +972,7 @@ test "reset (NV10): a guard of a screen that goes holds it, a guard of a screen 
     try expectUrls(&.{ "/", "/q", "/r" });
     try std.testing.expect(screenLeaveGone(2, 0));
     // A change of the query of the top passes a Path guard of its screen, a change of the path does not.
-    screenLeave(3, 0, 2, "0");
+    screenLeave(3, 0, 0, 2, "0");
     command("reset\n/\n/q\n/r?x=1");
     try expectEvents(&.{"replace\n2\n/r?x=1"});
     command("reset\n/\n/q\n/s");
@@ -846,4 +991,119 @@ test "link (NV10): the app hears it" {
     reset("/");
     link("/posts/7?x=1");
     try expectEvents(&.{"link\n/posts/7?x=1"});
+}
+
+test "tabs (NV11): one list for each tab, a tab mounts at its first selection, a push of another tab's URL goes there" {
+    mobile = true;
+    defer mobile = false;
+    reset("/");
+    defer reset("");
+    command("tabs\n/\n/profile\n/settings/");
+    try expectEvent("tab\n0\n0\n/");
+    try std.testing.expectEqual([2]u32{ 0, 3 }, tabState());
+    command("push\n/posts/3");
+    try expectEvent("push\n1\n/posts/3");
+    // The first selection of a tab: its root.
+    try std.testing.expect(selectTab(1));
+    try expectEvent("tab\n1\n0\n/profile");
+    try std.testing.expectEqualStrings("/profile", current());
+    try std.testing.expectEqual(@as(u32, 1), back());
+    command("push\n/profile/edit?x=1");
+    try expectEvent("push\n1\n/profile/edit?x=1");
+    // Back to the first tab: its list is as it was.
+    try std.testing.expect(selectTab(0));
+    try expectEvent("tab\n0\n1\n/posts/3");
+    try std.testing.expect(!selectTab(0));
+    try std.testing.expect(!selectTab(3));
+    try std.testing.expect(take() == null);
+    // A push of a URL that the tab /profile owns selects it and pushes there; `/` owns only itself; a URL that no tab
+    // owns stays in the active tab.
+    command("push\n/profile/photo");
+    try expectEvent("tab\n1\n1\n/profile/edit?x=1");
+    try expectEvent("push\n2\n/profile/photo");
+    command("push\n/profiles");
+    try expectEvent("push\n3\n/profiles");
+    command("push\n/settings/a");
+    try expectEvent("tab\n2\n0\n/settings/");
+    try expectEvent("push\n1\n/settings/a");
+    // `/`: the first tab and a push there; a push of the URL on top of the tab that owns it only selects the tab.
+    command("push\n/");
+    try expectEvent("tab\n0\n1\n/posts/3");
+    try expectEvent("push\n2\n/");
+    command("push\n/settings/a");
+    try expectEvent("tab\n2\n1\n/settings/a");
+    try std.testing.expect(take() == null);
+    // Back at the root of a tab that is not the first selects the first tab.
+    command("go\n-1");
+    try expectEvent("pop\n0\n/settings/");
+    try std.testing.expectEqual(@as(u32, 1), back());
+    try std.testing.expect(go(-1));
+    try expectEvent("tab\n0\n2\n/");
+    // The notes for the host: the moves of the active tab and each change of the tab.
+    var tabs: usize = 0;
+    var moves: usize = 0;
+    while (takeNote()) |n| {
+        defer gpa.free(n.url);
+        if (n.kind == .tab) tabs += 1 else moves += 1;
+    }
+    try std.testing.expectEqual([2]usize{ 8, 7 }, [2]usize{ tabs, moves });
+}
+
+test "tabs (NV11): the start tab owns the first URL; a guard belongs to its tab; a tab change ends a hold" {
+    mobile = true;
+    defer mobile = false;
+    reset("/profile/edit");
+    defer reset("");
+    command("tabs\n/\n/profile");
+    try expectEvent("tab\n1\n0\n/profile/edit");
+    const n = takeNote().?;
+    defer gpa.free(n.url);
+    try std.testing.expect(n.kind == .tab and n.from == 1 and n.to == 1);
+    // At the root of the start tab, which is not the first: Back selects the first tab, which mounts at its root.
+    try std.testing.expectEqual(@as(u32, 1), back());
+    command("go\n-1");
+    try expectEvent("tab\n0\n0\n/");
+    command("push\n/a");
+    try expectEvent("push\n1\n/a");
+    // A guard in screen 1 of tab 1 holds nothing in tab 0; in tab 1 it holds the pop that drops its screen.
+    screenLeave(5, 0, 1, 0, "0");
+    screenLeave(6, 0, 0, 1, "0");
+    try std.testing.expectEqual(@as(u32, 2), back());
+    command("go\n-1");
+    try expectEvent("held\npop\n0\n/");
+    // A tab change ends the hold: `proceed` does nothing then.
+    try std.testing.expect(selectTab(1));
+    try expectEvent("tab\n1\n0\n/profile/edit");
+    command("proceed");
+    try std.testing.expect(take() == null);
+    try std.testing.expect(screenLeaveGone(6, 0));
+    command("push\n/profile/x");
+    try expectEvent("push\n1\n/profile/x");
+    try std.testing.expectEqual(@as(u32, 1), back());
+    screenLeave(7, 0, 1, 1, "0");
+    try std.testing.expectEqual(@as(u32, 2), back());
+    try std.testing.expect(screenLeaveGone(5, 0) and screenLeaveGone(7, 0));
+    // No tabs: the command with no roots, and an app that never sends it, keep one list.
+    reset("/");
+    command("tabs");
+    try std.testing.expectEqual([2]u32{ 0, 0 }, tabState());
+    try std.testing.expect(!selectTab(0));
+    while (take()) |e| free(e);
+    while (takeNote()) |x| gpa.free(x.url);
+}
+
+test "tabs and reset (NV11, NV10): the tab of the last URL is selected, the list is its stack" {
+    mobile = true;
+    defer mobile = false;
+    reset("/");
+    defer reset("");
+    command("tabs\n/\n/profile");
+    while (take()) |e| free(e);
+    command("reset\n/profile\n/profile/edit");
+    try expectEvents(&.{ "tab\n1\n0\n/profile", "push\n1\n/profile/edit" });
+    // A last URL that no tab owns: the active tab. The pages that another tab owns are left out (`/`, a parent of the link).
+    command("reset\n/\n/profile\n/a");
+    try expectUrls(&.{ "/profile", "/a" });
+    try std.testing.expectEqual([2]u32{ 1, 2 }, tabState());
+    while (take()) |e| free(e);
 }

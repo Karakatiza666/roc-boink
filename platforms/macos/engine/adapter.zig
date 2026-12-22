@@ -239,7 +239,7 @@ pub fn Adapter(comptime R: type) type {
                 if (isNav(sb)) NAV_SUBS.append(R.gpa, .{ .bh = E.handleOf(i), .k = k }) catch A.oom();
                 if (isLeave(sb)) {
                     // NV4: a guard in a screen of a stack belongs to its screen (nav.zig `screenLeave`).
-                    if (if (nav.mobile) screenOf(i) else null) |sc| nav.screenLeave(E.handleOf(i), k, sc, R.slice(sb.arg)) else nav.leaveChanged(R.slice(sb.arg), true);
+                    if (if (nav.mobile) screenOf(i) else null) |sc| nav.screenLeave(E.handleOf(i), k, sc.tab, sc.screen, R.slice(sb.arg)) else nav.leaveChanged(R.slice(sb.arg), true);
                 }
                 _ = emitBlock(ops.SUB, .{ E.blk(i).base + sb.ref, 0, k, 0 }, E.handleOf(i), bstr(R.slice(sb.kind)), bstr(R.slice(sb.arg)));
             }
@@ -365,18 +365,22 @@ pub fn Adapter(comptime R: type) type {
         }
 
         /// NV4: the index of the `<screen>` of a stack that holds block `i` (an `{#each}` item whose root is
-        /// a `screen` element: its index is its entry), or null.
-        fn screenOf(i: u32) ?usize {
+        /// a `screen` element: its index is its entry), or null. NV11: with tabs, the index of the `<tab>` item
+        /// around it (its tab); 0 with none.
+        fn screenOf(i: u32) ?struct { tab: usize, screen: usize } {
             var b = i;
+            var screen: ?usize = null;
             while (b != NONE) : (b = E.blk(b).parent) {
                 const x = E.blk(b);
                 if (x.kind != .item) continue;
                 const t = E.tmpl(x.tmpl);
                 if (t.lead != 0 or t.first >= t.protos.len) continue;
                 const p = t.protos[t.first];
-                if (p.kind == .element and std.mem.eql(u8, R.slice(p.name), "screen")) return x.index;
+                if (p.kind != .element) continue;
+                if (screen == null and std.mem.eql(u8, R.slice(p.name), "screen")) screen = x.index;
+                if (screen != null and std.mem.eql(u8, R.slice(p.name), "tab")) return .{ .tab = x.index, .screen = screen.? };
             }
-            return null;
+            return if (screen) |sc| .{ .tab = 0, .screen = sc } else null;
         }
 
         /// The mounted `boink.nav` subscriptions (block handle, subscription index).
@@ -433,6 +437,13 @@ pub fn Adapter(comptime R: type) type {
             enter("boink_engine_nav_replace");
             defer finish();
             nav.hostReplace(url);
+        }
+
+        /// NV11: the host's own selection of tab `k` (the tab bar). True when the active tab changed; the app gets a `tab`.
+        pub fn navTab(k: u32) bool {
+            enter("boink_engine_nav_tab");
+            defer finish();
+            return nav.selectTab(k);
         }
 
         /// The task nodes mounted in this entry whose task has not started (block handle,

@@ -40,6 +40,8 @@
 //!     back                       the system Back of a mobile host: `boink_engine_nav_back` is 0 at the first
 //!                                entry (prints `back: the app leaves`), else one entry back (`boink_engine_nav_go(-1)`)
 //!     navigate "URL"             a push of the host's own (`boink_engine_nav_push`), as a restored entry: no leave guard holds it
+//!     tab K                      a tap on tab K of the tab bar (NV11, `boink_engine_nav_tab`); prints `tab: no change` when
+//!                                the active tab stays
 //!     expect-back N              `boink_engine_nav_back` is N (0 the app leaves, 1 free, 2 held by a leave guard)
 //!     expect-current-location "URL"  the router's current entry
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
@@ -165,6 +167,7 @@ extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_nav_back() u32;
+extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
 extern fn boink_engine_live_blocks() u32;
@@ -2961,6 +2964,18 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
         s.resetCounts();
         boink_engine_nav_push(w[1][1..].ptr, w[1][1..].len);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        return afterTurn(s);
+    } else if (eq(u8, verb, "tab")) {
+        // NV11: a tap on a tab of the tab bar.
+        if (w.len != 2) return error.BadStep;
+        const k = std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep;
+        s.resetCounts();
+        if (boink_engine_nav_tab(k) == 0) {
+            put("tab: no change\n");
+            return;
+        }
         s.calls += boink_engine_test_calls();
         s.sync();
         return afterTurn(s);

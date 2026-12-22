@@ -277,9 +277,9 @@ const Seg = struct { kind: Kind, name: []const u8, ty: []const u8 = "" };
 
 const Param = struct { name: []const u8, kind: Kind, ty: []const u8 };
 
-/// What a route file declares: its `Model` fields (null: no `Model`), `guard`, and `screen` (NV8: how a
-/// page opens on the native stack).
-const Info = struct { fields: ?[]const parse.Field = null, guard: bool = false, screen: bool = false };
+/// What a route file declares: its `Model` fields (null: no `Model`), `guard`, `screen` (NV8: how a
+/// page opens on the native stack) and `tabs` (NV11: the tabs of the root layout).
+const Info = struct { fields: ?[]const parse.Field = null, guard: bool = false, screen: bool = false, tabs: bool = false };
 
 const FileX = struct {
     rel: []const u8,
@@ -539,6 +539,7 @@ fn infoOf(a: Allocator, src: []const u8) !Info {
         } else for (si.names) |n| {
             if (std.mem.eql(u8, n.text(src), "guard")) info.guard = true;
             if (std.mem.eql(u8, n.text(src), "screen")) info.screen = true;
+            if (std.mem.eql(u8, n.text(src), "tabs")) info.tabs = true;
         }
     }
     return info;
@@ -967,6 +968,11 @@ const stack_fns = "\n" ++
     "top : Model -> Entry\n" ++
     "top = |m| m.stack.last() ?? { id: 0, nav: m.nav, route: m.route, page: page_of(m.route) }\n" ++
     "\n" ++
+    stack_shared ++
+    stack_moves;
+
+/// The functions of the stack form and of the tabs form: the guard effect on the top entry, and a covered entry.
+const stack_shared =
     "# The page of an entry shows when its guards, root layout down, let it.\n" ++
     "is_shown : Entry, Layouts -> Bool\n" ++
     "is_shown = |e, layouts|\n" ++
@@ -996,7 +1002,10 @@ const stack_fns = "\n" ++
     "\tmatch e.nav.held {\n" ++
     "\t\tNone => e\n" ++
     "\t\tHeld(_) => { ..e, nav: { ..e.nav, held: None } }\n" ++
-    "\t}\n" ++
+    "\t}\n";
+
+/// The stack form after each event of `boink.nav`.
+const stack_moves =
     "\n" ++
     "# The stack after a move to the entry `nav.at` of route `r`: the entries below it stay, the entries\n" ++
     "# above it go. The entry keeps its page when its route is `r` (a pop, a change of the query), else it\n" ++
@@ -1048,6 +1057,114 @@ const stack_fns = "\n" ++
     "screen_exit : {} -> MobileAnim\n" ++
     "screen_exit = |_| MobileAnim.screen({})\n";
 
+
+/// The functions of the tabs form (NV11, docs/MOBILE_NAVIGATION_DESIGN.md 4.3) after `verdict_of`: each tab has
+/// its own stack; the events of `boink.nav` move the stack of the active tab, and `tab` selects a tab.
+const tabs_fns = "\n" ++
+    "# The stack of the active tab.\n" ++
+    "stack_of : Model -> List(Entry)\n" ++
+    "stack_of = |m|\n" ++
+    "\tmatch m.tabs.get(m.tab) {\n" ++
+    "\t\tOk(t) => t.stack\n" ++
+    "\t\tErr(_) => []\n" ++
+    "\t}\n" ++
+    "\n" ++
+    "# The tabs with `s` as the stack of the active one.\n" ++
+    "with_stack : Model, List(Entry) -> List(TabStack)\n" ++
+    "with_stack = |m, s| m.tabs.map(|t| if (t.n == m.tab) { ..t, stack: s } else t)\n" ++
+    "\n" ++
+    "# The top entry of the active tab: the page that shows.\n" ++
+    "top : Model -> Entry\n" ++
+    "top = |m| stack_of(m).last() ?? { id: 0, nav: m.nav, route: m.route, page: page_of(m.route) }\n" ++
+    "\n" ++
+    stack_shared ++
+    "\n" ++
+    "# The stack of the active tab after a move to the entry `nav.at` of route `r`: the entries below it stay, the\n" ++
+    "# entries above it go. The entry keeps its page when its route is `r`, else it is a new entry with a new `id`.\n" ++
+    "moved : Model, Router.Nav, Route -> { tabs : List(TabStack), made : U64 }\n" ++
+    "moved = |m, nav, r| {\n" ++
+    "\ts = stack_of(m)\n" ++
+    "\tbelow = s.sublist({ start: 0, len: nav.at }).map(covered)\n" ++
+    "\tmatch s.get(nav.at) {\n" ++
+    "\t\tOk(e) if e.route == r => { tabs: with_stack(m, below.append({ ..e, nav })), made: m.made }\n" ++
+    "\t\t_ => { tabs: with_stack(m, below.append({ id: m.made, nav, route: r, page: page_of(r) })), made: m.made + 1 }\n" ++
+    "\t}\n" ++
+    "}\n" ++
+    "\n" ++
+    "# The tabs with `nav` in the top entry of the active tab: a held navigation, or its end.\n" ++
+    "on_top : Model, Router.Nav -> List(TabStack)\n" ++
+    "on_top = |m, nav| with_stack(m, stack_of(m).drop_last(1).append({ ..top(m), nav }))\n" ++
+    "\n" ++
+    "# The text `tab\\nK\\nINDEX\\nURL` of the host: tab `k` is active, at the entry `at` of URL `url`.\n" ++
+    "tab_event : Str -> Try({ k : U64, at : U64, url : Str }, [NotTab])\n" ++
+    "tab_event = |e|\n" ++
+    "\tmatch e.split_on(\"\\n\") {\n" ++
+    "\t\t[\"tab\", k, i, .. as rest] =>\n" ++
+    "\t\t\tmatch (U64.from_str(k), U64.from_str(i)) {\n" ++
+    "\t\t\t\t(Ok(kn), Ok(at)) => Ok({ k: kn, at, url: Str.join_with(rest, \"\\n\") })\n" ++
+    "\t\t\t\t_ => Err(NotTab)\n" ++
+    "\t\t\t}\n" ++
+    "\t\t_ => Err(NotTab)\n" ++
+    "\t}\n" ++
+    "\n" ++
+    "# Tab `k` is active: its top entry shows, and at its first selection it gets its first entry. The tab that it\n" ++
+    "# leaves asks nothing (the host ended its held navigation).\n" ++
+    "selected : Model, U64, U64, Str -> { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64 }\n" ++
+    "selected = |m, k, at, url| {\n" ++
+    "\tleft = with_stack(m, stack_of(m).map(covered))\n" ++
+    "\tmatch left.get(k) {\n" ++
+    "\t\tOk(t) =>\n" ++
+    "\t\t\tmatch t.stack.last() {\n" ++
+    "\t\t\t\tOk(e) => { nav: e.nav, route: e.route, tab: k, tabs: left, made: m.made }\n" ++
+    "\t\t\t\tErr(_) => {\n" ++
+    "\t\t\t\t\tnav = Router.start(url, at)\n" ++
+    "\t\t\t\t\tr = Route.parse(url)\n" ++
+    "\t\t\t\t\tfirst = { id: m.made, nav, route: r, page: page_of(r) }\n" ++
+    "\t\t\t\t\t{ nav, route: r, tab: k, tabs: left.set(k, { ..t, stack: [first] }) ?? left, made: m.made + 1 }\n" ++
+    "\t\t\t\t}\n" ++
+    "\t\t\t}\n" ++
+    "\t\tErr(_) => { nav: m.nav, route: m.route, tab: m.tab, tabs: m.tabs, made: m.made }\n" ++
+    "\t}\n" ++
+    "}\n" ++
+    "\n" ++
+    "# A navigation the host reports on `boink.nav`: the new `nav`, its route, the active tab and the tabs.\n" ++
+    "next : Model, Str -> { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64 }\n" ++
+    "next = |m, e|\n" ++
+    "\tmatch tab_event(e) {\n" ++
+    "\t\tOk(t) => selected(m, t.k, t.at, t.url)\n" ++
+    "\t\tErr(NotTab) =>\n" ++
+    "\t\t\tmatch Router.event(e) {\n" ++
+    "\t\t\t\tOk(Nav(ev)) => {\n" ++
+    "\t\t\t\t\tnav = Router.apply(m.nav, ev)\n" ++
+    "\t\t\t\t\tr = Route.parse(nav.url)\n" ++
+    "\t\t\t\t\ts = moved(m, nav, r)\n" ++
+    "\t\t\t\t\t{ nav, route: r, tab: m.tab, tabs: s.tabs, made: s.made }\n" ++
+    "\t\t\t\t}\n" ++
+    "\t\t\t\tOk(Held(ev)) => {\n" ++
+    "\t\t\t\t\tnav = { ..m.nav, held: Held(ev) }\n" ++
+    "\t\t\t\t\t{ nav, route: m.route, tab: m.tab, tabs: on_top(m, nav), made: m.made }\n" ++
+    "\t\t\t\t}\n" ++
+    "\t\t\t\tOk(Stay) => {\n" ++
+    "\t\t\t\t\tnav = { ..m.nav, held: None }\n" ++
+    "\t\t\t\t\t{ nav, route: m.route, tab: m.tab, tabs: on_top(m, nav), made: m.made }\n" ++
+    "\t\t\t\t}\n" ++
+    "\t\t\t\tErr(BadEvent) => { nav: m.nav, route: m.route, tab: m.tab, tabs: m.tabs, made: m.made }\n" ++
+    "\t\t\t}\n" ++
+    "\t}\n" ++
+    "\n" ++
+    "# A link from outside (`link` on `boink.nav`): the stack becomes the page of its URL, with the pages\n" ++
+    "# above it below; the host selects the tab of the URL and keeps the pages of that tab.\n" ++
+    "linked! : Str, Ctx(Model) => {}\n" ++
+    "linked! = |e, ctx|\n" ++
+    "\tmatch Router.link(e) {\n" ++
+    "\t\tOk(url) => Router.reset!(ctx, parents(Route.parse(url)).map(Route.href).append(url))\n" ++
+    "\t\tErr(NotLink) => {}\n" ++
+    "\t}\n" ++
+    "\n" ++
+    "# The exit of a screen: the native container plays it and tells its end.\n" ++
+    "screen_exit : {} -> MobileAnim\n" ++
+    "screen_exit = |_| MobileAnim.screen({})\n";
+
 const Gen = struct {
     s: *Scan,
     pages: []const PageX,
@@ -1065,6 +1182,13 @@ const Gen = struct {
         if (!g.stack()) return false;
         for (g.pages) |p| if (g.fileOf(p).info.screen) return true;
         return false;
+    }
+
+    /// NV11: the root layout of the stack form declares `tabs` (docs/MOBILE_NAVIGATION_DESIGN.md 4.3): each tab
+    /// has its own stack. With none, the text is that of NV4.
+    fn tabbed(g: *const Gen) bool {
+        if (!g.stack() or g.s.nodes.items.len == 0 or g.s.nodes.items[0].layout == null) return false;
+        return g.layoutFile(0).info.tabs;
     }
 
     /// The route and the `nav` that a page or a layout below the root gets: in the stack form
@@ -1633,7 +1757,7 @@ const Gen = struct {
         for (g.pages) |p| try o.print(a, "import {s}\n", .{g.fileOf(p).module});
         for (types.items) |t| try o.print(a, "import {s}\n", .{t});
         if (g.stack()) try o.appendSlice(a, "import mobile.MobileAnim\n");
-        if (g.presents()) try o.appendSlice(a, "import mobile.Mobile\n");
+        if (g.presents() or g.tabbed()) try o.appendSlice(a, "import mobile.Mobile\n");
         try o.print(a, "\n# Generated by boink from {s}/: the router of the app (docs/TEMPLATES_DESIGN.md 4.6). Do not\n# edit: the pages and layouts are the files under {s}/.\n", .{ dir_name, dir_name });
         // The page union, level by level.
         try o.appendSlice(a, try g.unionType(0));
@@ -1654,7 +1778,14 @@ const Gen = struct {
             nl += 1;
         };
         try o.appendSlice(a, if (nl > 0) " }\n" else "}\n");
-        if (g.stack()) {
+        if (g.tabbed()) {
+            try o.appendSlice(a, "\n# An open page of the native stack: its own `nav` (the URL of its entry), route and state.\n" ++
+                "Entry : { id : U64, nav : Router.Nav, route : Route, page : Page }\n" ++
+                "\n# A tab of the root layout's `tabs` with its own stack, the last on top (docs/MOBILE_NAVIGATION_DESIGN.md 4.3); no entry before its first selection.\n" ++
+                "TabStack : { n : U64, title : Str, icon : Mobile.Icon, stack : List(Entry) }\n" ++
+                "\n# The tabs; `tab` is the active one, `nav` and `route` those of its top entry; `made` is the `id` of the next entry.\n" ++
+                "Model : { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64, layouts : Layouts }\n");
+        } else if (g.stack()) {
             try o.appendSlice(a, "\n# An open page of the native stack: its own `nav` (the URL of its entry), route and state.\n" ++
                 "Entry : { id : U64, nav : Router.Nav, route : Route, page : Page }\n" ++
                 "\n# The open pages, the last on top (docs/MOBILE_NAVIGATION_DESIGN.md 3.1); `made` is the `id` of the next entry.\n" ++
@@ -1680,7 +1811,7 @@ const Gen = struct {
         try g.verdictFn(&o);
         if (g.stack()) {
             try g.parentsFn(&o);
-            try o.appendSlice(a, stack_fns);
+            try o.appendSlice(a, if (g.tabbed()) tabs_fns else stack_fns);
         } else try o.appendSlice(a, "\n" ++
             "is_shown : Model -> Bool\n" ++
             "is_shown = |m|\n" ++
@@ -1750,7 +1881,11 @@ const Gen = struct {
                 "\t\t}\n" ++
                 "\tr = Route.parse(url)\n");
         }
-        if (g.stack()) {
+        if (g.tabbed()) {
+            // NV11: no tab has an entry before the host's first `tab` event (the answer of the command `tabs`).
+            try o.print(a, "\tnav = Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0)\n" ++
+                "\t{{ nav, route: r, tab: 0, tabs: {s}.tabs.map_with_index(|t, n| {{ n, title: t.title, icon: t.icon, stack: [] }}), made: 0, layouts: ", .{g.layoutFile(0).module});
+        } else if (g.stack()) {
             try o.appendSlice(a, "\tnav = Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0)\n" ++
                 "\t{ nav, route: r, stack: [{ id: 0, nav, route: r, page: page_of(r) }], made: 1, layouts: ");
         } else try o.appendSlice(a, if (blitz) "\t{ nav: Router.start(url, 0), route: r, page: page_of(r), layouts: " else "\t{ nav: Router.start(url, U64.from_str(lines.get(1) ?? \"0\") ?? 0), route: r, page: page_of(r), layouts: ");
@@ -1774,10 +1909,11 @@ const Gen = struct {
             "init! : Str, Ctx(Model) => Model\n" ++
             "init! = |flags, ctx| {{\n" ++
             "\tRouter.start!(ctx, {{ base: \"{s}\", transitions: Bool.False, urls: {s} }})\n" ++
+            "{s}" ++
             "\tstart(flags)\n" ++
             "}}\n" ++
             "</script>\n" ++
-            "\n", .{ if (g.stack()) "verdict_of({ page: top(m).page, layouts: m.layouts })" else "verdict_of(m)", w.base, if (w.urls == .hash) "Hash" else "Path" });
+            "\n", .{ if (g.stack()) "verdict_of({ page: top(m).page, layouts: m.layouts })" else "verdict_of(m)", w.base, if (w.urls == .hash) "Hash" else "Path", if (g.tabbed()) try std.fmt.allocPrint(a, "\t# The root URL of each tab: the host keeps one history for each tab.\n\tctx.port_send!(\"boink.nav\", Str.join_with([\"tabs\"].concat({s}.tabs.map(|t| Route.href(t.route))), \"\\n\"))\n", .{g.layoutFile(0).module}) else "" });
         // The template.
         const grp = g.s.opts.schema.group;
         try o.print(a, "<{s}{s}{s}>\n", .{ grp.tag, if (grp.attrs.len > 0) " " else "", grp.attrs });
@@ -1785,7 +1921,7 @@ const Gen = struct {
             "\t\tn = next(model, e)\n" ++
             "\t\tnav = n.nav\n" ++
             "\t\troute = n.route\n");
-        try o.appendSlice(a, if (g.stack()) "\t\tstack = n.stack\n\t\tmade = n.made\n" else "\t\tpage = n.page\n");
+        try o.appendSlice(a, if (g.tabbed()) "\t\ttab = n.tab\n\t\ttabs = n.tabs\n\t\tmade = n.made\n" else if (g.stack()) "\t\tstack = n.stack\n\t\tmade = n.made\n" else "\t\tpage = n.page\n");
         try o.appendSlice(a, "\t}} />\n");
         // After the port of the navigations: that one stays port 0 (a test drives it with `fire_on("port", 0, ...)`).
         if (g.stack()) try o.appendSlice(a, "\t<boink:port name=\"boink.nav\" on={|e, ctx| linked!(e, ctx)} />\n");
@@ -1798,7 +1934,19 @@ const Gen = struct {
             try o.print(a, "<{s}{s} route={{route}} nav={{nav}}>\n", .{ g.layoutFile(0).module, try g.fieldBinds(0, "layouts.root") });
             ind += 1;
         }
-        if (g.stack()) {
+        if (g.tabbed()) {
+            // NV11: a `tab` for each tab of the root layout, with its icon (an `image`) and its own `stack`.
+            const ios = std.mem.eql(u8, g.s.opts.schema.name, "ios");
+            for ([_][]const u8{ "<tabs>\n", "\t{#each tabs as t (t.n)}\n", "\t\t<tab title={t.title} selected={t.n == tab}>\n", if (ios) "\t\t\t<image asset={t.icon.asset} ios-symbol={t.icon.ios_symbol} />\n" else "\t\t\t<image asset={t.icon.asset} />\n", "\t\t\t<stack>\n", "\t\t\t\t{#each t.stack as e (e.id)}\n", if (g.presents()) "\t\t\t\t\t<screen out:screen_exit present={present_of(e.route)}>\n" else "\t\t\t\t\t<screen out:screen_exit>\n", "\t\t\t\t\t\t{#if is_shown(e, layouts)}\n" }) |line| {
+                try o.appendNTimes(a, '\t', ind);
+                try o.appendSlice(a, line);
+            }
+            try g.matchLevel(&o, 0, "e.page", ind + 7, 0);
+            for ([_][]const u8{ "\t\t\t\t\t\t{/if}\n", "\t\t\t\t\t</screen>\n", "\t\t\t\t{/each}\n", "\t\t\t</stack>\n", "\t\t</tab>\n", "\t{/each}\n", "</tabs>\n" }) |line| {
+                try o.appendNTimes(a, '\t', ind);
+                try o.appendSlice(a, line);
+            }
+        } else if (g.stack()) {
             // NV4: one `screen` for each open page; its exit is the container's (rule O6).
             for ([_][]const u8{ "<stack>\n", "\t{#each stack as e (e.id)}\n", if (g.presents()) "\t\t<screen out:screen_exit present={present_of(e.route)}>\n" else "\t\t<screen out:screen_exit>\n", "\t\t\t{#if is_shown(e, layouts)}\n" }) |line| {
                 try o.appendNTimes(a, '\t', ind);
@@ -2298,4 +2446,36 @@ test "routes: file variants (NV9): the target of the editor, and the files a bui
     try std.testing.expect(leftOut(&t, "routes/a/Page.web.boink"));
     try std.testing.expect(!leftOut(&t, "routes/Card.boink"));
     try std.testing.expect(!leftOut(&t, "routes/b/Page.boink"));
+}
+
+test "routes: the root layout's `tabs` gives each tab its own stack (NV11), only in the stack form" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const layout = "<script module lang=\"roc\">\nimport mobile.Mobile\nimport Route\ntabs : List(Mobile.Tab(Route))\ntabs = [{ route: Index, title: \"Home\", icon: { asset: \"home\", ios_symbol: \"house\" } }]\n</script>\n{@render children()}\n";
+    const es = [_]Entry{
+        .{ .rel = "routes/Layout.boink", .text = layout },
+        .{ .rel = "routes/Page.boink", .text = "<text>x</text>\n" },
+        .{ .rel = "routes/profile/Page.boink", .text = "<text>p</text>\n" },
+    };
+    for ([_]*const schemam.Schema{ &schemam.android, &schemam.ios }) |sc| {
+        const t = try scan(a, &es, .{ .schema = sc });
+        try std.testing.expectEqual(@as(u32, 0), t.errors);
+        for ([_][]const u8{ "import mobile.Mobile\n", "TabStack : { n : U64, title : Str, icon : Mobile.Icon, stack : List(Entry) }\n", "Model : { nav : Router.Nav, route : Route, tab : U64, tabs : List(TabStack), made : U64, layouts : Layouts }\n", "tabs: RoutesLayout.tabs.map_with_index(|t, n| { n, title: t.title, icon: t.icon, stack: [] }), made: 0,", "ctx.port_send!(\"boink.nav\", Str.join_with([\"tabs\"].concat(RoutesLayout.tabs.map(|t| Route.href(t.route))), \"\\n\"))\n", "\t\ttab = n.tab\n\t\ttabs = n.tabs\n", "<tabs>\n", "{#each tabs as t (t.n)}\n", "<tab title={t.title} selected={t.n == tab}>\n", "{#each t.stack as e (e.id)}\n", "tab_event : Str -> Try(", "Ok(t) => selected(m, t.k, t.at, t.url)" }) |x| {
+            std.testing.expect(std.mem.indexOf(u8, t.routes_boink, x) != null) catch |e| {
+                std.debug.print("{s}: no {s} in\n{s}\n", .{ sc.name, x, t.routes_boink });
+                return e;
+            };
+        }
+        const ios = std.mem.indexOf(u8, t.routes_boink, "<image asset={t.icon.asset} ios-symbol={t.icon.ios_symbol} />") != null;
+        try std.testing.expect(ios == (sc == &schemam.ios) and std.mem.indexOf(u8, t.routes_boink, "<image asset={t.icon.asset}") != null);
+        try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, "stack : List(Entry), made") == null);
+    }
+    // A root layout with no `tabs`: the text of NV4. Another target: no tabs.
+    const plain = try scan(a, es[1..], .{ .schema = &schemam.android });
+    try std.testing.expect(std.mem.indexOf(u8, plain.routes_boink, "tab") == null);
+    for ([_]*const schemam.Schema{ &schemam.html, &schemam.blitz, &schemam.macos, &schemam.dvui }) |sc| {
+        const t = try scan(a, &es, .{ .schema = sc });
+        try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, "<tabs>") == null and std.mem.indexOf(u8, t.routes_boink, "TabStack") == null and std.mem.indexOf(u8, t.routes_boink, "\"tabs\"") == null);
+    }
 }

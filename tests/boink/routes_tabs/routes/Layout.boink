@@ -1,0 +1,19 @@
+<script lang="roc">
+Model : { user : Str }
+</script>
+<script module lang="roc">
+import mobile.Mobile
+import Route
+
+init : Str -> Model
+init = |flags| { user: flags }
+
+tabs : List(Mobile.Tab(Route))
+tabs = [
+	{ route: Index, title: "Home", icon: { asset: "home", ios_symbol: "house" } },
+	{ route: Profile, title: "Profile", icon: { asset: "person", ios_symbol: "person" } },
+]
+</script>
+<column>
+	{@render children()}
+</column>

@@ -45,12 +45,15 @@
         .{ .name = "stack", .attrs = .{}, .doc = "the native stack of screens, made by the route scan; each `screen` child is an open page, the last one is on top; the host shows the top one with the native transition and Back" },
         .{ .name = "screen", .attrs = .{"present"}, .doc = "one page of a `stack`; its exit (`data-boink-out=\"screen\"`) is ended by the native container; `present` opens it as a sheet or a cover" },
         .{ .name = "bar", .attrs = .{ "size", "hidden" }, .doc = "the bar of its screen; it shows the title of `<boink:title>`; its `button` children are the bar buttons" },
+        // NV11: tabs, each with its own stack (docs/MOBILE_NAVIGATION_DESIGN.md 4.3).
+        .{ .name = "tabs", .attrs = .{}, .doc = "the native tabs, made by the route scan from the root layout's `tabs`; each `tab` child is one tab; the host shows the selected one and a tab bar" },
+        .{ .name = "tab", .attrs = .{ "title", "selected" }, .doc = "one tab of `tabs`: its title, its icon (an `image` child) and its own `stack`; `selected` is the active tab; a tap on another tab selects it (`boink_engine_nav_tab`)" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
     .attributes = .{ "id", "width", "height", "aria-label", "pose" },
     .void_elements = .{ "text-field", "picker", "image", "progress" },
     // Presence: `indeterminate`, or `indeterminate={bool}` for a length that is not known yet; `hidden` the same.
-    .flag_attrs = .{ "indeterminate", "hidden" },
+    .flag_attrs = .{ "indeterminate", "hidden", "selected" },
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
     .live_value = .{
         .{ .tag = "text-field", .attr = "value" },
@@ -198,6 +201,7 @@
         .{ .name = "indeterminate", .words = .{""}, .doc = "no value, or a Bool in braces: a busy spinner; `value` and `max` are ignored" },
         .{ .name = "size", .tag = "bar", .value = "Mobile.bar_size_word({value})", .module = "mobile.Mobile", .words = .{ "small", "large" }, .doc = "Mobile.BarSize: Small, Large (default Small)" },
         .{ .name = "hidden", .words = .{""}, .doc = "no value, or a Bool in braces: the bar of the screen is hidden" },
+        .{ .name = "selected", .words = .{""}, .doc = "no value, or a Bool in braces: the tab is the active one" },
         // NV8: the route scan gives each screen the `present` of its page (`screen : Mobile.Screen`).
         .{ .name = "present", .tag = "screen", .value = "Mobile.present_word({value})", .module = "mobile.Mobile", .words = .{ "push", "sheet", "half-sheet", "cover" }, .doc = "Mobile.Present: Push, Sheet, HalfSheet, Cover (default Push)" },
     },
