@@ -17,6 +17,10 @@
 # | 5    | a compile error in the handler   | build 3 fails; `dev-error` on the app, which runs on        |
 # | 6    | the handler fixed (+100)         | build 4; the model kept (33, then 333); no error any more   |
 # | 7    | a touch of app.roc               | boink ends (--max-builds=4), the app ends on the quit file  |
+# | 8    | the app started by hand, then    | the app ends on the quit file before `adb install -r`, so   |
+# |      | boink dev with a new host APK    | the model is kept (fake Gradle: GRADLE=)                    |
+# | 9    | Ctrl-C (SIGINT to the group)     | the app ends on the quit file, `adb logcat` ends, exit 0    |
+# | 10   | SIGTERM to boink alone           | the same                                                    |
 # The fake records a call that a device would refuse or boink must not make (a writable
 # library, a write in place, an unknown adb call). Exit 0 when every check holds. Run from
 # anywhere, after `zig build boink` (BOINK: another boink).
@@ -53,6 +57,7 @@ unset ANDROID_SERIAL
 pid=
 cleanup() {
 	[ -n "$pid" ] && kill "$pid" 2>/dev/null
+	[ -f "$dev/logcats" ] && while read -r p; do kill -KILL "$p" 2>/dev/null; done <"$dev/logcats"
 	# The apps the fake started (each a process group of its own) and their logcat end with them.
 	[ -f "$dev/pids" ] && while read -r p; do kill -KILL -- "-$p" 2>/dev/null; done <"$dev/pids"
 }
@@ -88,7 +93,7 @@ finish() {
 	if [ -f "$dev/violations" ]; then bad "the fake device saw: $(sort -u "$dev/violations" | head -5)"; else ok "no refused and no unknown adb call"; fi
 	if [ $fails -ne 0 ]; then
 		echo "--- boink dev"
-		sed 's/^/  /' "$log"
+		for f in "$w"/dev*.log; do sed 's/^/  /' "$f"; done
 		for f in "$dev"/app-*.log; do echo "--- ${f#"$w"/}" && tail -n 30 "$f" | sed 's/^/  /'; done
 		echo "dev-android: $fails failed (files in $w)"
 		exit 1
@@ -169,4 +174,62 @@ check "7: the app ends on the quit file" grep -q 'boink dev: build 4 ended on th
 check "7: the app exits 0" grep -qx 'fake-adb: exit 0' "$a3"
 check "7: no forced stop" [ "$(grep -c 'am force-stop' "$dev/calls")" = 0 ]
 check "no dev-specs file of another build" [ "$(cat "$dev"/app-*.log | grep -c 'is for build')" = 0 ]
+
+# The logcat processes of the fake that still live.
+logcats() {
+	local p n=0
+	while read -r p; do
+		case $(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null) in "" | Z*) ;; *) n=$((n + 1)) ;; esac
+	done <"$dev/logcats"
+	echo $n
+}
+check "7: no adb logcat is left" [ "$(logcats)" = 0 ]
+
+# Step 8: the app runs (started from the launcher) when boink installs a new host APK.
+a4=$dev/app-4.log a5=$dev/app-5.log a6=$dev/app-6.log
+rm -f "$files/dev-state.quit"
+"$ADB" -s emulator-5554 shell am start -W -n dev.boink.host/.MainActivity --es boink.dev.build 0 >/dev/null
+pid=$$
+step 30 "$a4" '^> dev 400000' "8: the app runs before boink dev"
+pid=
+kept=$(count "$a4" | awk '{ print $2 }')
+printf '#!/bin/sh\nfor x; do case $x in -PbuildDir=*) d=${x#-PbuildDir=} ;; esac; done\nmkdir -p "$d/outputs/apk/debug" && echo apk >"$d/outputs/apk/debug/app-debug.apk"\n' >"$w/gradle.sh"
+chmod +x "$w/gradle.sh"
+# A shell with job control: boink has its own process group, and SIGINT is not ignored.
+set -m
+log=$w/dev2.log
+GRADLE=$w/gradle.sh ZIG=true "$boink" dev --roc="$roc" --max-seconds=400 "$app" >"$log" 2>&1 &
+pid=$!
+step 300 "$log" 'boink dev: started build 1 on emulator-5554' "8: build 1 starts after the install"
+check "8: the running app ended on the quit file" grep -q 'boink dev: the running app ended on the quit file' "$log"
+check "8: it ended before the install" [ "$(grep -nE 'the running app ended|adb install -r' "$log" | head -n 1 | grep -c 'running app')" = 1 ]
+check "8: the app saved its model" grep -q '\[host\] dev: state saved (with the model)' "$a4"
+step 30 "$a5" '^> dev 400000' "8: build 1 runs its steps"
+check "8: the count $kept is kept" [ -n "$kept" -a "$(count "$a5" | awk '{ print $1 }')" = "$kept" ]
+
+# Step 9: Ctrl-C in a terminal: SIGINT to the whole process group.
+kill -INT -- "-$pid"
+code=0
+wait "$pid" || code=$?
+pid=
+check "9: SIGINT ends boink dev (exit 0, was $code)" [ $code -eq 0 ]
+check "9: the app ends on the quit file" grep -q 'boink dev: build 1 ended on the quit file' "$log"
+check "9: the app exits 0, its model saved" grep -qx 'fake-adb: exit 0' "$a5"
+check "9: no adb logcat is left" [ "$(logcats)" = 0 ]
+
+# Step 10: a `kill` of boink alone.
+log=$w/dev3.log
+"$boink" dev --roc="$roc" --no-host-build --max-seconds=400 "$app" >"$log" 2>&1 &
+pid=$!
+step 300 "$log" 'boink dev: started build 1 on emulator-5554' "10: build 1 starts"
+step 30 "$a6" '^> dev 400000' "10: build 1 runs its steps"
+kill -TERM "$pid"
+code=0
+wait "$pid" || code=$?
+pid=
+set +m
+check "10: SIGTERM ends boink dev (exit 0, was $code)" [ $code -eq 0 ]
+check "10: the app ends on the quit file" grep -q 'boink dev: build 1 ended on the quit file' "$log"
+check "10: the app exits 0" grep -qx 'fake-adb: exit 0' "$a6"
+check "10: no adb logcat is left" [ "$(logcats)" = 0 ]
 finish

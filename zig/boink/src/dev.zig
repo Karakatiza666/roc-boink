@@ -289,16 +289,17 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         try env.put("BOINK_DEV_STATE", dev.desk.state);
         try say(io, "boink dev: {s}, level {s} (watching {s}; state {s})\n", .{ @tagName(host), if (level2) "2" else "1", app_dir, dev.desk.state });
     }
+    interrupt.install();
     defer dev.end();
 
     dev.build() catch |e| {
-        if (e == error.DevStop) return dev.rem.?.code;
+        if (e == error.DevStop) return if (interrupt.hit()) 0 else dev.rem.?.code;
         return e;
     };
     var app_stamp = stamp(io, app_dir, &dev.watch);
     var www_stamp = stamp(io, www, &.{});
     const start = now(io);
-    while (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s) {
+    while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
         var s = stamp(io, app_dir, &dev.watch);
         if (!std.meta.eql(s, app_stamp)) {
@@ -320,7 +321,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     return 0;
                 }
                 dev.build() catch |e| {
-                    if (e == error.DevStop) return dev.rem.?.code;
+                    if (e == error.DevStop) return if (interrupt.hit()) 0 else dev.rem.?.code;
                     return e;
                 };
                 // The build may name other claims, deps or plugin code.
@@ -344,9 +345,36 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             }
         }
     }
-    try say(io, "boink dev: stopped after {d} s (--max-seconds)\n", .{o.max_seconds});
+    if (interrupt.hit()) {
+        try say(io, "boink dev: interrupted: the session ends\n", .{});
+    } else try say(io, "boink dev: stopped after {d} s (--max-seconds)\n", .{o.max_seconds});
     return 0;
 }
+
+/// SIGINT and SIGTERM (not on Windows): the loop ends, so `Dev.end` stops the app and boink's
+/// children. A second signal of the same kind ends boink at once. An ignored signal stays ignored.
+const interrupt = struct {
+    var flag: std.atomic.Value(bool) = .init(false);
+
+    fn hit() bool {
+        return flag.load(.seq_cst);
+    }
+
+    fn install() void {
+        if (builtin.os.tag == .windows) return;
+        for ([_]std.posix.SIG{ .INT, .TERM }) |sig| {
+            var old: std.posix.Sigaction = undefined;
+            std.posix.sigaction(sig, null, &old);
+            if (old.handler.handler == std.posix.SIG.IGN) continue;
+            const act: std.posix.Sigaction = .{ .handler = .{ .handler = on }, .mask = std.posix.sigemptyset(), .flags = std.posix.SA.RESTART | std.posix.SA.RESETHAND };
+            std.posix.sigaction(sig, &act, null);
+        }
+    }
+
+    fn on(_: std.posix.SIG) callconv(.c) void {
+        flag.store(true, .seq_cst);
+    }
+};
 
 /// What boink tells the host (docs/TEMPLATES_DESIGN.md 12.1, "Dev channel"). `Dev.post`
 /// writes it: a JSON line to dev.mjs (web), files and a restart (blitz).
@@ -517,6 +545,7 @@ const Dev = struct {
             try say(io, "boink dev: build {d} did not run: {s}\n", .{ d.builds, @errorName(e) });
             return d.post(.{ .fail = @errorName(e) });
         };
+        if (interrupt.hit()) return;
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
         const ms = now(io) - t0;
         const made = if (Io.Dir.cwd().statFile(io, d.next, .{})) |_| true else |_| false;

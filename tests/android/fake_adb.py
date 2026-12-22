@@ -4,7 +4,7 @@
 The device is the directory FAKE_ADB_DIR: `data/` is the app's data directory (where
 `run-as` starts), `am start` runs the pushed `files/boink-dev/libboink_app.so` as a Linux
 program (the Android recording sink) with the step list FAKE_ADB_STEPS, and `logcat` follows
-its output (`app-<start>.log`). Each call goes to `calls`; a call that a device would refuse,
+its output (`app-<start>.log`, the pid of each in `logcats`). Each call goes to `calls`; a call that a device would refuse,
 or that boink must not make, goes to `violations`.
 """
 import os
@@ -87,6 +87,8 @@ def start(build):
 
 
 def logcat(pid):
+    with open(os.path.join(DEV, "logcats"), "a") as f:
+        f.write(f"{os.getpid()}\n")
     running = app()
     if not running or running[0] != pid:
         return 0
@@ -98,8 +100,11 @@ def logcat(pid):
                 sys.stdout.buffer.write(data)
                 sys.stdout.flush()
             if not more:
-                return 0
+                break
             time.sleep(0.02)
+    # As `adb logcat --pid`: it goes on after the app until its owner ends it.
+    time.sleep(600)
+    return 0
 
 
 def main(args):
@@ -132,6 +137,11 @@ def main(args):
     elif len(args) == 6 and args[:3] == ["logcat", "-v", "brief"] and args[3].startswith("--pid="):
         return logcat(int(args[3][6:]))
     elif len(args) == 3 and args[:2] == ["install", "-r"]:
+        # As a device: the install ends a running app at once, so its model is not saved.
+        running = app()
+        if running:
+            violation("install while the app runs")
+            os.killpg(running[0], signal.SIGKILL)
         print("Success")
     else:
         violation("unknown call: " + " ".join(args))

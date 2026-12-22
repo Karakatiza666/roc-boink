@@ -19,6 +19,8 @@
 
 - On Android, a routed app that was left with Back on its first screen and opened again keeps the transition of a pop.
 - On Android, a routed app that the system restores after it ended the process gets the URL of its first page back, also when the app had replaced it with `Router.replace!`.
+- Ctrl-C (SIGINT) and `kill` (SIGTERM) end a `boink dev` session as its normal end does: the app stops and saves its model, and no child process is left (not on Windows).
+- On Android 15 and later, the status bar and navigation bar icons are dark in the light theme. Before, they were white on white.
 
 ### Changed
 
@@ -35,7 +37,8 @@
 - The tests of `boink new` check the `roc:` entry in the header of each platform.
 - The Kotlin and Swift cores run the rules of the native stack from `tests/mobile/nav/stack.cases`: live screens, the gesture of a covered screen, the end of a pop and dropped events.
 - The Swift core of iOS runs the cases of `tests/mobile/anim/play.cases`, and the `plays.jsonl` of the recording `motion` has the line of its `play:` for both cores. The iOS replay app has the case `loop`.
-- `zig build dev-android` runs `boink dev` on an Android app with a fake adb on Linux, with no device: a markup swap, a rebuild with the model kept, a compile error on the app and the end.
+- `zig build dev-android` runs `boink dev` on an Android app with a fake adb on Linux, with no device: a markup swap, a rebuild with the model kept, a compile error on the app, the end, a new host APK over a running app, SIGINT and SIGTERM.
+- `zig build android-dev-device -Dandroid-serial=S` runs a `boink dev` session on a device or emulator, checks each step on the screen and in the logs, and prints the times.
 
 ## 0.0.7 (2026-12-21)
 

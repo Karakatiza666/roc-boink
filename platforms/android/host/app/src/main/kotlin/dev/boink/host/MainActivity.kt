@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.WindowInsetsController
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -111,6 +113,13 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawableResource(R.color.boink_splash_background)
         setContent {
             BoinkRoot(host)
+        }
+        // API 35 and later draw the app behind the system bars: their icons must be dark on the light surface.
+        // A change of the theme makes a new Activity.
+        if (Build.VERSION.SDK_INT >= 35) {
+            val light = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+            val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) bars else 0, bars)
         }
         // After setContent, which replaces the views of the window.
         Dev.attach(this)

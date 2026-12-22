@@ -291,7 +291,9 @@ pub const Remote = struct {
     state_dir: []const u8 = "",
     /// Android: `logcat --pid`; iOS: `simctl launch --console-pty` (the app's output).
     child: ?std.process.Child = null,
-    /// The build that runs, and the number of starts.
+    /// A start was tried: the app can run, so the session's end stops it.
+    launched: bool = false,
+    /// The build that runs (0: none of this session), and the number of starts.
     running: u32 = 0,
     starts: u32 = 0,
     /// The exit code of the session after `error.DevStop`.
@@ -475,6 +477,7 @@ pub const Remote = struct {
             r.host_ready = true;
         }
         r.stopApp();
+        r.launched = true;
         const ok = switch (r.kind) {
             .android => try r.startAndroid(a, n),
             .ios => try r.startIos(a, n),
@@ -540,6 +543,8 @@ pub const Remote = struct {
             .argv = &.{ r.tool, "simctl", "launch", "--console-pty", "--terminate-running-process", r.serial, ios_id },
             .environ_map = &env,
             .stdin = .ignore,
+            // Its own process group: a Ctrl-C in the terminal reaches boink only, which ends the app.
+            .pgid = if (builtin.os.tag == .windows) null else 0,
         }) catch |e| {
             try say(r.io, "boink dev: the app did not start on {s} (simctl launch: {s})\n", .{ r.serial, @errorName(e) });
             return false;
@@ -582,6 +587,8 @@ pub const Remote = struct {
                 return 1;
             }
         }
+        // The install kills a running app: it ends first, on the quit file, so its model is saved.
+        r.stopApp();
         try say(r.io, "boink dev: adb install -r (the host APK) on {s}\n", .{r.serial});
         const res = try r.adb(a, &.{ "install", "-r", apk }, null, 300);
         if (res == null or !res.?.ok or std.mem.indexOf(u8, res.?.out, "Success") == null) {
@@ -622,7 +629,9 @@ pub const Remote = struct {
                 var k: u32 = 0;
                 while (k < 100) : (k += 1) {
                     if (try r.pid(a) == null) {
-                        try say(io, "boink dev: build {d} ended on the quit file\n", .{r.running});
+                        if (r.running == 0) {
+                            try say(io, "boink dev: the running app ended on the quit file\n", .{});
+                        } else try say(io, "boink dev: build {d} ended on the quit file\n", .{r.running});
                         return;
                     }
                     try io.sleep(.fromMilliseconds(50), .awake);
@@ -679,7 +688,7 @@ pub const Remote = struct {
 
     /// The end of the session: the app ends.
     pub fn end(r: *Remote) void {
-        if (r.starts > 0) r.stopApp();
+        if (r.launched) r.stopApp();
     }
 };
 

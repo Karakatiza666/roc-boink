@@ -44,6 +44,7 @@
 //!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
 //!   zig build android-apk  counter linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
+//!   zig build android-dev-device -Dandroid-serial=S  a full `boink dev` session on a device or emulator, each step checked, with times (tests/android/dev.py; not in CI)
 //!   zig build android-device -Dandroid-serial=S  the A9 checklist on a device or emulator, one group with ANDROID_DEVICE_GROUP (scripts/android-device.sh; not in CI)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dprebuilt-apps (the e2e-web-N parts and spec-web-apps skip the apps build: ci.sh's step apps ran),
@@ -1078,10 +1079,19 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
     const env = &b.graph.environ_map;
     const ndk = env.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
     const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
+    const dev_step = b.step("android-dev-device", "A full boink dev session on a device: build, markup edit, code edit, compile error, fix, Ctrl-C, launcher start, with times (tests/android/dev.py): -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
     const s = serial orelse {
         step.dependOn(&b.addFail("android-device: give the device: -Dandroid-serial=S (adb devices)").step);
+        dev_step.dependOn(&b.addFail("android-dev-device: give the device: -Dandroid-serial=S (adb devices)").step);
         return;
     };
+    const dev = b.addSystemCommand(&.{ "python3", "-I", "tests/android/dev.py", @tagName(mode), s, roc });
+    dev.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+    dev.setEnvironmentVariable("BOINK", boink_path);
+    dev.has_side_effects = true;
+    dev.stdio = .inherit;
+    if (boink_step) |bs| dev.step.dependOn(bs);
+    dev_step.dependOn(&dev.step);
     std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
         step.dependOn(&b.addFail(b.fmt("android-device: no NDK sysroot at {s} (set ANDROID_NDK_HOME)", .{sysroot})).step);
         return;
