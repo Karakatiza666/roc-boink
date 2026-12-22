@@ -21,7 +21,7 @@
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
-//!   boink dev [dev options] [build options] app.roc   build and reload on the web or Blitz host (dev.zig, 12.1)
+//!   boink dev [dev options] [build options] app.roc   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -68,7 +68,7 @@ const usage =
     \\       boink plugin pin [app.roc]
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
-    \\       boink dev [--host=web|blitz|macos|dvui] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
+    \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
     ;
 

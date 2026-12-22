@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DV1, D3: `boink dev` with a desktop `--host` that is not the app's platform (by a path or by a
 # release URL) stops with exit 2 and names the platform the host needs; it builds nothing and
-# starts no server. (Every platform has dev mode: web, Blitz, macOS and DVUI.)
+# starts no server. (Every platform has dev mode: web, Blitz, macOS, DVUI, Android and iOS.)
 # Usage: run.sh <boink> <roc> <work dir>.
 set -u
 boink=$1 work=$3
@@ -24,4 +24,7 @@ check dvui_blitz ../../platforms/dvui/main.roc --host=blitz
 check dvui_url_macos https://github.com/Karakatiza666/roc-boink/releases/download/$version/roc-boink-dvui-platform-8vNncThTCkyHU5F8PNVx9Z5mevMZyPGcy4Fe8e5mmzkf.tar.zst --host=macos
 check macos_blitz ../../platforms/macos/main.roc --host=blitz
 check macos_dvui ../../platforms/macos/main.roc --host=dvui
+check macos_android ../../platforms/macos/main.roc --host=android
+check android_ios ../../platforms/android/main.roc --host=ios
+check web_android ../../platforms/web/main.roc --host=android
 exit $fail

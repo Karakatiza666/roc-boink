@@ -1,8 +1,9 @@
-//! `boink dev` on the web host and the desktop hosts (Blitz, macOS, DVUI), levels 1 to 3
-//! (docs/TEMPLATES_DESIGN.md 12.1, D1 to D3; docs/DEV-MODEL-KEEP.md 7).
+//! `boink dev` on the web host, the desktop hosts (Blitz, macOS, DVUI) and the mobile hosts
+//! (Android, the iOS simulator), levels 1 to 3 (docs/TEMPLATES_DESIGN.md 12.1, D1 to D3;
+//! docs/DEV-MODEL-KEEP.md 7; docs/MOBILE_DEV_DESIGN.md).
 //!
-//!   boink dev [--host=web|blitz|macos|dvui] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
-//!             [--no-host-build] [boink build options] app.roc [-- app arguments]
+//!   boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N]
+//!             [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
@@ -49,8 +50,13 @@
 //! DVUI (`--host=dvui`, also the default for an app on `platforms/dvui/`): the same, with the
 //! host's `dev.zig`; the exe is `<app dir>/.boink/<app>/dvui/<app>`, no host build. Its dev
 //! build has `ops` too (the `dvui-dev` schema, main.zig), so level 2 swaps them.
+//! Android (`--host=android`, also the default for an app on `platforms/android/`) and the iOS
+//! simulator (`--host=ios`): the same messages and files, on the device (devremote.zig `Remote`).
+//! The build is the app archive (`--target=` from the device, `--opt=dev` by default); the
+//! platform's link script makes the program, which goes to the device at each `reload`.
 //! `BOINK_DEV_LINK=SCRIPT` (tests only): after each good build, `SCRIPT <output> <exe>` makes the
-//! program from the build's output (the macOS platform's Linux test host links the app's archive with it).
+//! program from the build's output (the macOS platform's Linux test host links the app's archive
+//! with it; on Android and iOS it replaces the platform's link).
 
 const std = @import("std");
 const Io = std.Io;
@@ -62,6 +68,7 @@ const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
 const mainm = @import("main.zig");
 const sitem = @import("site.zig");
+const devremote = @import("devremote.zig");
 
 const Opts = struct {
     port: []const u8 = "8788",
@@ -73,19 +80,29 @@ const Opts = struct {
     max_builds: u32 = 0,
     server: ?[]const u8 = null,
     host: ?Host = null,
-    /// Blitz: do not run `scripts/blitz.sh host` first.
+    /// Blitz: do not run `scripts/blitz.sh host` first. Android, iOS: no host libraries, no host APK.
     no_host_build: bool = false,
+    /// Android: the adb serial; iOS: the simulator's UDID or name.
+    device: ?[]const u8 = null,
 };
 
-/// web: the page; blitz and macos: a desktop app that restarts (`Desk`).
+/// web: the page; blitz, macos, dvui: a desktop app that restarts (`Desk`); android, ios: an app
+/// on a device that restarts (devremote.zig `Remote`).
 const Host = enum {
     web,
     blitz,
     macos,
     dvui,
+    android,
+    ios,
 
+    /// The files and the restarts of the dev channel (every host but the web).
     fn desk(h: Host) bool {
         return h != .web;
+    }
+
+    fn remote(h: Host) bool {
+        return h == .android or h == .ios;
     }
 };
 
@@ -111,6 +128,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             o.max_builds = std.fmt.parseInt(u32, x[13..], 10) catch return usage(io);
         } else if (std.mem.startsWith(u8, x, "--host=")) {
             o.host = std.meta.stringToEnum(Host, x[7..]) orelse return usage(io);
+        } else if (std.mem.startsWith(u8, x, "--device=")) {
+            o.device = x[9..];
         } else if (std.mem.eql(u8, x, "--no-host-build")) {
             o.no_host_build = true;
         } else if (std.mem.eql(u8, x, "--")) {
@@ -137,12 +156,23 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const app_host: Host = if (isDvui(app_src)) .dvui else if (plat) |p| switch (p.platform) {
         .blitz => .blitz,
         .macos => .macos,
+        .android => .android,
+        .ios => .ios,
         else => .web,
     } else .web;
     const host: Host = o.host orelse app_host;
     if (host.desk() and host != app_host) {
         try say(io, "boink dev: --host={s} needs an app on platforms/{s}/main.roc\n", .{ @tagName(host), @tagName(host) });
         return 2;
+    }
+    if (o.device != null and !host.remote()) return usage(io);
+    // The device and its target, before any build (a message and exit 2 when there is none).
+    var rem: devremote.Remote = undefined;
+    if (host.remote()) {
+        rem = try devremote.Remote.open(a, io, env, if (host == .android) .android else .ios, o.device) orelse return 2;
+        // A dev build is fast (0.28 s for the counter, against 1.7 s at the default).
+        if (!has_opt) try pass.append(a, "--opt=dev");
+        try pass.append(a, try std.fmt.allocPrint(a, "--target={s}", .{rem.target()}));
     }
     if (host == .web) {
         // A dev build is fast (about 0.3 s for TodoMVC, against 1.5 to 2.2 s with --opt=speed).
@@ -167,7 +197,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const out_abs = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, out_dir });
     const www = try std.fs.path.join(a, &.{ app_dir, "www" });
     const www_abs = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, www });
-    const next = try std.fs.path.join(a, &.{ out_abs, if (host == .web) "next.wasm" else "next" });
+    const next = try std.fs.path.join(a, &.{ out_abs, if (host == .web) "next.wasm" else if (host.remote()) "next.a" else "next" });
     const self = try std.process.executablePathAlloc(io, a);
 
     // Level 2 needs the app's op list: a template app. On the web it builds on the platform's
@@ -213,6 +243,15 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         };
         try say(io, "boink dev: {s} (watching {s})\n", .{ url, app_dir });
         dev.server = &server;
+    } else if (host.remote()) {
+        rem.out = out_abs;
+        rem.made = try std.fs.path.join(a, &.{ out_abs, if (host == .android) "next.so" else "next.app" });
+        rem.platform = stage.platformString(app_src) orelse "";
+        rem.app_dir = app_dir;
+        rem.no_host_build = o.no_host_build;
+        if (try rem.prepare()) |code| return code;
+        dev.rem = &rem;
+        try say(io, "boink dev: {s} {s} ({s}), level {s} (watching {s})\n", .{ @tagName(host), rem.serial, rem.target(), if (level2) "2" else "1", app_dir });
     } else {
         // A URL platform (a release bundle) carries its built host, whose dev mode the dev
         // build links; a path platform is a checkout's, whose host scripts/blitz.sh builds.
@@ -252,7 +291,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     }
     defer dev.end();
 
-    try dev.build();
+    dev.build() catch |e| {
+        if (e == error.DevStop) return dev.rem.?.code;
+        return e;
+    };
     var app_stamp = stamp(io, app_dir, &dev.watch);
     var www_stamp = stamp(io, www, &.{});
     const start = now(io);
@@ -277,7 +319,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     try say(io, "boink dev: stopped at a change after {d} builds (--max-builds)\n", .{dev.builds});
                     return 0;
                 }
-                try dev.build();
+                dev.build() catch |e| {
+                    if (e == error.DevStop) return dev.rem.?.code;
+                    return e;
+                };
                 // The build may name other claims, deps or plugin code.
                 app_stamp = stamp(io, app_dir, &dev.watch);
             }
@@ -336,6 +381,8 @@ const Dev = struct {
     server: ?*std.process.Child = null,
     /// Blitz, macOS: the app and its files.
     desk: Desk = .{},
+    /// Android, iOS: the device.
+    rem: ?*devremote.Remote = null,
     /// `BOINK_DEV_LINK`: the script that makes the program from the build's output.
     link: ?[]const u8 = null,
     self: []const u8,
@@ -476,9 +523,16 @@ const Dev = struct {
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
         if (made and errorsIn(report) == 0) {
-            // BOINK_DEV_LINK: the program from the build's output, in its place.
-            if (d.link) |script| if (!try d.linkOutput(a, script)) {
-                const text = "boink dev: the BOINK_DEV_LINK script failed";
+            // BOINK_DEV_LINK: the program from the build's output, in its place (a device: in
+            // the place of the program it gets).
+            if (d.link) |script| {
+                if (!try d.linkOutput(a, script, if (d.rem) |r| r.made else d.next)) {
+                    const text = "boink dev: the BOINK_DEV_LINK script failed";
+                    try say(io, "{s} (build {d})\n", .{ text, d.builds });
+                    return d.post(.{ .fail = text });
+                }
+            } else if (d.rem) |r| if (!try r.link(a, d.next)) {
+                const text = "boink dev: the link of the app failed";
                 try say(io, "{s} (build {d})\n", .{ text, d.builds });
                 return d.post(.{ .fail = text });
             };
@@ -533,16 +587,19 @@ const Dev = struct {
         return if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "boink dev: the page could not be written";
     }
 
-    /// `SCRIPT <next> <next>.link`, then the program in the place of the output. True when it ran.
-    fn linkOutput(d: *Dev, a: std.mem.Allocator, script: []const u8) !bool {
-        const linked = try std.fmt.allocPrint(a, "{s}.link", .{d.next});
+    /// `SCRIPT <next> <into>.link`, then the program in the place of `into` (the output, or the
+    /// program a device gets). True when it ran.
+    fn linkOutput(d: *Dev, a: std.mem.Allocator, script: []const u8, into: []const u8) !bool {
+        const linked = try std.fmt.allocPrint(a, "{s}.link", .{into});
         const res = std.process.run(a, d.io, .{
             .argv = &.{ script, d.next, linked },
             .timeout = .{ .duration = .{ .raw = .fromSeconds(120), .clock = .awake } },
         }) catch return false;
         if (res.stderr.len > 0) try say(d.io, "{s}", .{res.stderr});
         if (!(res.term == .exited and res.term.exited == 0)) return false;
-        Io.Dir.cwd().rename(linked, Io.Dir.cwd(), d.next, d.io) catch return false;
+        // An iOS program is a directory (`.app`): the old one goes first.
+        if (d.rem != null) Io.Dir.cwd().deleteTree(d.io, into) catch {};
+        Io.Dir.cwd().rename(linked, Io.Dir.cwd(), into, d.io) catch return false;
         return true;
     }
 
@@ -598,6 +655,15 @@ const Dev = struct {
                     var head_buf: [64]u8 = undefined;
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try writeFileAtomic(d.io, d.desk.specs, &.{ head, x.data });
+                },
+            },
+            .android, .ios => switch (m) {
+                .reload => |r| try d.rem.?.reload(r.build),
+                .fail => |t| try d.rem.?.put("dev-error", &.{noColours(t)}),
+                .specs => |x| {
+                    var head_buf: [64]u8 = undefined;
+                    const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
+                    try d.rem.?.put("dev-specs", &.{ head, x.data });
                 },
             },
         }
@@ -663,7 +729,7 @@ const Dev = struct {
 
     /// The end of the session: the app ends; the server's stdin ends (so it ends too).
     fn end(d: *Dev) void {
-        if (d.host.desk()) d.stopApp();
+        if (d.rem) |r| r.end() else if (d.host.desk()) d.stopApp();
         if (d.server) |s| s.kill(d.io);
     }
 
@@ -1048,12 +1114,13 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
     return 2;
 }
 
 test {
     _ = markup;
+    _ = devremote;
 }
 
 test "rootModule finds the module of the app's ops" {
