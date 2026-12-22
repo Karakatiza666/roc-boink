@@ -54,7 +54,7 @@
         // crate list of the license text (scripts/wgpu-licenses.py, zig build wgpu-licenses).
         .wgpu_native_src = .{
             .url = "https://github.com/gfx-rs/wgpu-native/archive/6aed50955d934ac36049ba8d002034841633ae02.tar.gz",
-            .hash = "N-V-__8AAGZgCQCIyiH5mEeE8AzZoch5r3Q_4RtN7ZtDfe5G",
+            .hash = "N-V-__8AAGZgCQDUAOUHz64elg-OuzXi_mnfrRl5JrrRr_P5",
             .lazy = true,
         },
         // In this repo (no fetch): the TLS record layer of the desktop host's wss://

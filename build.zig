@@ -1054,13 +1054,12 @@ fn addGpu(b: *std.Build) void {
     }
     if (b.lazyDependency("wgpu_native_src", .{})) |src| {
         const run = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
-        // The archive keeps its top directory (a pax header beside it).
-        run.addDirectoryArg(src.path("wgpu-native-29.0.1.1"));
+        run.addDirectoryArg(src.path("."));
         run.addArg("--new");
         const out = run.addOutputDirectoryArg("wgpu");
         run.has_side_effects = true;
         const check = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
-        check.addDirectoryArg(src.path("wgpu-native-29.0.1.1"));
+        check.addDirectoryArg(src.path("."));
         check.addArg("--verify");
         check.addDirectoryArg(out);
         check.has_side_effects = true;
