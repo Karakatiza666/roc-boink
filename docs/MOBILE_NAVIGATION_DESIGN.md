@@ -1,6 +1,6 @@
 # Shared navigation for Android and iOS: design
 
-Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6), NV7 (section 8.7) and NV8 (sections 4.6, 8.8) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6), NV7 (section 8.7), NV8 (sections 4.6, 8.8) and NV10 (section 6.1) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [measured, NV2] run in Apple's simulator, iOS 18.5, 26.2 and 27.2, swipes from XCUITest (section 7.3). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
 
@@ -363,7 +363,8 @@ NavDisplay | UINavigationController -+   native: gesture, transition, bar
 | `start\nBASE\nTRANSITIONS\nURLS` | ignored, as on Blitz |
 | `push`, `replace`, `go\nN`, `proceed`, `stay`, `load` | as today. `go` with N above 0 does nothing. `load` opens the system browser |
 | Events `push`, `replace`, `pop`, `held`, `stay` | as today, same texts |
-| `reset\nURL0\nURL1...` and event `reset\nINDEX\nURL0...` (later) | Sets the whole stack: deep link, log-out. Entries with the same URL at the same place stay. Web: a `replace` with the last URL |
+| `reset\nURL0\nURL1...` (NV10) | Sets the whole stack: deep link, log-out. The entries at the start with the same URL stay. No event of its own: the host answers with `pop`, `replace` and `push` up to the last URL, so no app has a new case to match. A held reset is `held` with the kind `pop` or `replace`. Web: a `replace` with the last URL |
+| event `link\nURL` (NV10) | The system opened the app with a link. `Router.link` reads it; the generated router of a stack answers with `reset`: the pages above the link's page in `routes/`, then its URL |
 | event `tab\nK\nINDEX\nURL` (later) | The active tab changed |
 
 ### 6.2 C entries and wire
@@ -375,7 +376,7 @@ NavDisplay | UINavigationController -+   native: gesture, transition, bar
 | Tags `stack`, `screen`, `bar`; attributes `size`, `hidden` | section 4 | NV4 |
 | `data-boink-out="screen"`: the exit that the container ends | O6 | word reserved now (section 8.1) |
 | `present` on `screen` (`PRESENT`: `push`, `sheet`, `half-sheet`, `cover`) | sheets and covers (4.6) | NV8 |
-| `transition` on `screen`; tags `tabs`, `tab`; `boink_engine_nav_tab(k)`, `_nav_reset(urls)` | transitions, tabs | later |
+| `transition` on `screen`; tags `tabs`, `tab`; `boink_engine_nav_tab(k)` (`boink_engine_nav_link` came with NV10) | transitions, tabs | later |
 
 No new op code, no new field in a record. The wire version stays 1; the lock is refreshed in place. `boink_engine.h` grows, so macOS compiles the new declarations.
 
