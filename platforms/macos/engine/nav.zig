@@ -1039,6 +1039,10 @@ test "tabs (NV11): one list for each tab, a tab mounts at its first selection, a
     try std.testing.expectEqual(@as(u32, 1), back());
     try std.testing.expect(go(-1));
     try expectEvent("tab\n0\n2\n/");
+    // `/profiles` is no page of the tab `/profile` (a root owns its path and the paths below it only).
+    command("push\n/profiles");
+    try expectEvent("push\n3\n/profiles");
+    try std.testing.expect(take() == null);
     // The notes for the host: the moves of the active tab and each change of the tab.
     var tabs: usize = 0;
     var moves: usize = 0;
@@ -1046,7 +1050,7 @@ test "tabs (NV11): one list for each tab, a tab mounts at its first selection, a
         defer gpa.free(n.url);
         if (n.kind == .tab) tabs += 1 else moves += 1;
     }
-    try std.testing.expectEqual([2]usize{ 8, 7 }, [2]usize{ tabs, moves });
+    try std.testing.expectEqual([2]usize{ 8, 8 }, [2]usize{ tabs, moves });
 }
 
 test "tabs (NV11): the start tab owns the first URL; a guard belongs to its tab; a tab change ends a hold" {
@@ -1067,6 +1071,14 @@ test "tabs (NV11): the start tab owns the first URL; a guard belongs to its tab;
     try expectEvent("push\n1\n/a");
     // A guard in screen 1 of tab 1 holds nothing in tab 0; in tab 1 it holds the pop that drops its screen.
     screenLeave(5, 0, 1, 0, "0");
+    // A guard of screen 1 of tab 1 does not hold the top (screen 1) of tab 0.
+    screenLeave(8, 0, 1, 1, "0");
+    try std.testing.expectEqual(@as(u32, 1), back());
+    command("replace\n/b");
+    try expectEvent("replace\n1\n/b");
+    command("replace\n/a");
+    try expectEvent("replace\n1\n/a");
+    try std.testing.expect(screenLeaveGone(8, 0));
     screenLeave(6, 0, 0, 1, "0");
     try std.testing.expectEqual(@as(u32, 2), back());
     command("go\n-1");

@@ -692,6 +692,65 @@ A sheet or a cover is an entry of the stack with its own URL, so `Router.push!` 
 
 A push from a sheet or a cover opens the new page in it, with the push transition. A `<boink:leave>` in a sheet holds each close as it holds a Back: the sheet moves back to its place, and the page asks its question. The first page of the app is always a plain screen, also when its route has a `screen` value. Declare `screen` in a mobile file (`Page.mobile.boink`): the web targets have no `Mobile` module. The example is `examples/android/sheets`.
 
+### Tabs
+
+A routed app for `android` or `ios` gets native tabs when the root layout, `routes/Layout.boink`, has a `tabs` value in its `<script module>`. Each entry is the route of the first page of the tab, the title and the icon (`Mobile.Tab(Route)`):
+
+```
+<!-- routes/Layout.boink -->
+<script module lang="roc">
+import mobile.Mobile
+import Route
+
+tabs : List(Mobile.Tab(Route))
+tabs = [
+	{ route: Index, title: "Home", icon: "house" },
+	{ route: Search, title: "Search", icon: "magnifyingglass" },
+	{ route: Profile, title: "Profile", icon: "person" },
+]
+</script>
+<column>
+	{@render children()}
+</column>
+```
+
+The pages do not change. On Android the app shows a Material navigation bar below the pages. Each tab has its own stack, with all the rules of the native stack above. If the app also builds for the web, declare `tabs` in `Layout.mobile.boink`: the web targets have no `Mobile` module. The example is `examples/android/tabs`.
+
+A tab owns its root URL and the URLs below it, at a `/`. When two tabs match, the longest root wins. The root `/` owns only itself. With the tabs above, `/profile/edit` is a page of Profile, and `/posts/3` has no owner.
+
+| Move | What happens |
+|---|---|
+| A tap on another tab | That tab shows, with its pages, their state and their scroll. The first time, it opens its root page |
+| A tap on the tab that shows | Nothing |
+| A push of a URL that no tab owns | The page opens in the tab that shows |
+| A push of a URL of another tab | That tab is selected, and the page is pushed there. If it is on top there already, the tab is only selected |
+| Back, or `Router.go!(ctx, -1)`, on the first screen of a tab that is not the first tab | The first tab is selected |
+| Back on the first screen of the first tab | The app is left |
+| `Router.reset!` and a link into the app | The tab of the last URL of the list is selected, and the list becomes its stack. Pages of other tabs are left out of the list. If no tab owns the last URL, the list goes to the tab that shows |
+
+A `<boink:leave>` belongs to the tab of its page. A change of tab is not held, because the page stays. If a page waits with its question and the tab changes, the held move ends.
+
+After the system ends the process in the background, the app comes back with the stack of each tab and with the same tab selected.
+
+#### Tab icons
+
+`icon` is the `asset` of an `image`. An image of the app with that name is used first (on Android a drawable). Otherwise it is a system symbol: on iOS the SF Symbol of that name, on Android a Material symbol, by its Material name or by the SF Symbol name. Android has these symbols:
+
+| Material name | SF Symbol name |
+|---|---|
+| `home` | `house` |
+| `person` | `person` |
+| `search` | `magnifyingglass` |
+| `favorite` | `heart` |
+| `star` | `star` |
+| `list` | `list.bullet` |
+| `add` | `plus` |
+| `info` | `info.circle` |
+| `notifications` | `bell` |
+| `settings` | `gearshape` |
+
+A name that is not in the table and is not an image of the app shows no icon. `<image asset="name" />` in a page follows the same rule on Android.
+
 ### Search, title, deep links
 
 `Router.search(nav, Codec.form({}))` reads the query as a typed record when it is needed, so it is never stale. A repeated key is a `List`, a missing key is `Try(_, [Missing])`, and a value that does not decode is `Err(Invalid(why))`. `Router.with_search(href, codec, record)` writes it back. A navigation that changes only the query keeps the page state and the scroll, and an `{#await}` that reads the search restarts on it.

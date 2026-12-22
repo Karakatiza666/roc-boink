@@ -1,6 +1,6 @@
 # Shared navigation for Android and iOS: design
 
-Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6), NV7 (section 8.7), NV8 (sections 4.6, 8.8) and NV10 (section 6.1) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6), NV7 (section 8.7), NV8 (sections 4.6, 8.8), NV10 (section 6.1) and NV11 (section 8.9) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [measured, NV2] run in Apple's simulator, iOS 18.5, 26.2 and 27.2, swipes from XCUITest (section 7.3). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
 
@@ -181,7 +181,7 @@ Warning from others: React Native Screens owns its stack outside the main thread
 | `<boink:title>` | as today | The title in the bar of its own screen | NV4 |
 | `<boink:leave>` | as today | 6.3 | NV3 |
 | `screen : Mobile.Screen` | `<script module>` of a page, beside `init` and `guard` | `present`: `Push` (default), `Sheet`, `HalfSheet`, `Cover` (section 4.6); `transition`: `Native` (default), `None` | NV8 (`present`); `transition` later |
-| `tabs : List(Mobile.Tab(Route))` | `<script module>` of the root layout | Native tabs, each with its own stack | later |
+| `tabs : List(Mobile.Tab(Route))` | `<script module>` of the root layout | Native tabs, each with its own stack | NV11 (Android; iOS is NV12) |
 | `Page.mobile.boink`, `.ios`, `.android`, `.web` | `routes/` | The page for that frontend or OS; `Page.boink` is the fallback. Also `Layout.<name>`. `web` is the HTML elements (web and Blitz); macOS takes the plain file; a directory with pages for other targets only is ROUTE VARIANT | NV9 |
 
 `<stack>`, `<screen>` and `<tabs>` are made by the route scan. An author who writes a router by hand uses them too.
@@ -240,8 +240,8 @@ init = |_| { likes: 0 }
 <script module lang="roc">
 tabs : List(Mobile.Tab(Route))
 tabs = [
-	{ route: Index, title: "Home", icon: { android: "home", ios: "house" } },
-	{ route: Profile, title: "Profile", icon: { android: "person", ios: "person" } },
+	{ route: Index, title: "Home", icon: "house" },
+	{ route: Profile, title: "Profile", icon: "person" },
 ]
 </script>
 {@render children()}
@@ -274,7 +274,7 @@ screen = { present: Sheet }
 | Native parts | Android: an overlay scene of Navigation 3 with `ModalBottomSheet`; iOS: [`sheet(item:)`](https://developer.apple.com/documentation/swiftui/view/sheet(item:ondismiss:content:)), and [`interactiveDismissDisabled`](https://developer.apple.com/documentation/swiftui/view/interactivedismissdisabled(_:)) for a guard, which is documented [docs] |
 | Dialog | Not a route. It is state of a page (`{#if}`). A native `<dialog>` element is a row of its own |
 | Tabs | `nav.zig` keeps one list for each tab. A tab mounts at its first selection and then stays. `Nav` is the one of the active tab |
-| A push of a route that another tab owns | Selects that tab and pushes there. A route belongs to the tab with the longest static prefix; `/` owns only itself |
+| A push of a route that another tab owns | Selects that tab and pushes there. A URL belongs to the tab whose root path is the longest prefix of its path at a `/`; `/` owns only itself; a URL that no tab owns stays in the active tab |
 | Web | `tabs` does not exist there: the web layout draws its own links |
 | Dependency | Tab icons need the `image` element (V2 of the vocabulary) |
 
@@ -365,7 +365,8 @@ NavDisplay | UINavigationController -+   native: gesture, transition, bar
 | Events `push`, `replace`, `pop`, `held`, `stay` | as today, same texts |
 | `reset\nURL0\nURL1...` (NV10) | Sets the whole stack: deep link, log-out. The entries at the start with the same URL stay. No event of its own: the host answers with `pop`, `replace` and `push` up to the last URL, so no app has a new case to match. A held reset is `held` with the kind `pop` or `replace`. Web: a `replace` with the last URL |
 | event `link\nURL` (NV10) | The system opened the app with a link. `Router.link` reads it; the generated router of a stack answers with `reset`: the pages above the link's page in `routes/`, then its URL |
-| event `tab\nK\nINDEX\nURL` (later) | The active tab changed |
+| `tabs\nROOT0\nROOT1...` (NV11) | The root URL of each tab, sent by `init!` of the generated router. The host keeps one history for each tab |
+| event `tab\nK\nINDEX\nURL` (NV11) | Tab K is active, at entry INDEX with that URL |
 
 ### 6.2 C entries and wire
 
@@ -376,7 +377,8 @@ NavDisplay | UINavigationController -+   native: gesture, transition, bar
 | Tags `stack`, `screen`, `bar`; attributes `size`, `hidden` | section 4 | NV4 |
 | `data-boink-out="screen"`: the exit that the container ends | O6 | word reserved now (section 8.1) |
 | `present` on `screen` (`PRESENT`: `push`, `sheet`, `half-sheet`, `cover`) | sheets and covers (4.6) | NV8 |
-| `transition` on `screen`; tags `tabs`, `tab`; `boink_engine_nav_tab(k)` (`boink_engine_nav_link` came with NV10) | transitions, tabs | later |
+| Tags `tabs`, `tab` (`title`), flag attribute `selected`; `boink_engine_nav_tab(k)`: 1 when the active tab changed; ask kind 7 (`from`, `to`: the tabs; text `K\nURL`, see 8.9) | tabs | NV11 |
+| `transition` on `screen` (`boink_engine_nav_link` came with NV10) | transitions | later |
 
 No new op code, no new field in a record. The wire version stays 1; the lock is refreshed in place. `boink_engine.h` grows, so macOS compiles the new declarations.
 
@@ -581,6 +583,37 @@ A write costs the same calls at both depths, and its time differs by less than t
 | Bar | The first screen of a sheet or a cover has a close (Material Symbols `close`) in place of the arrow; a cover has its bar also with no title |
 | Checked on the emulator (Android 16, headless) | Group `sheet` of `android-device`, 10 items: a half sheet opens at half the height and goes up with a drag; a full sheet at the top; Back, a drag down, a tap on the scrim, the X and `Router.go!(-1)` close; a push in a sheet and its pop; a draft holds Back and a drag (the sheet stays and asks), `leave` closes; a cover closes with its button and with Back; a rotation keeps the sheet and the draft |
 | Not done | iOS (NV12: `sheet(item:)`, `fullScreenCover`, `presentationDetents`, `interactiveDismissDisabled`). The predictive Back preview of a sheet (Material's own) is off, because the sheet's Back is the router's. TalkBack reading of a sheet |
+
+### 8.9 NV11 as built
+
+| Point | Design said | Built | Why |
+|---|---|---|---|
+| Icon | `icon : { android, ios }` | One `icon : Str`, the `asset` of an `image`: an image of the app with that name (Android drawable), else a system symbol (iOS: the SF Symbol; Android: a Material symbol of the host, by the Material name or the SF Symbol name) | One router text and one op stream for both OSes; the host finds the image |
+| `image` | Needed for tab icons (V2) | The Android host draws it (`AssetImage` in `Navigation.kt`); a tab icon takes the color of its place. A name that the host does not know draws nothing | |
+| `Router.roc` | In the files of the router | Not changed. The generated code parses the `tab` event, and its `init!` sends `tabs` | Only the tabs form needs them |
+| Generated router | Not said | The tabs form when the root layout has `tabs`: `<tabs>`, one `<tab title selected>` for each, its `<image>` and its own `<stack>`. `Model` has `tab` and `tabs`; a tab has no entry before its first selection. Other targets ignore `tabs` | |
+| Engine | One list for each tab | `nav.zig` keeps the list of the active tab and parks the others. A guard of a screen belongs to its tab. A tab change ends a held navigation. `selectTab` is not held by a guard | |
+| Host (Kotlin) | `Nav` is the one of the active tab | `Screens` reads the stack of the selected tab; events of the other tabs are dropped. `TabsView`: a Material `NavigationBar` below the stack, and a saved state for each tab. A tap on the active tab does nothing | |
+| Process death | Not said for tabs | The saved stack has the entries of each tab and the active tab. A new process selects each tab, restores its entries, then selects the active tab | |
+| Swift core | | The same tab rules (stack of the selected tab, events of the other tabs dropped). The iOS container is not built (NV12) | |
+| Tests | As NV4 to NV7 | `tests/boink/routes_tabs`, `tests/android/tabs.steps` (step `tab K`), stack cases, typing cases N29 and O7, corpus `tabs` of `mobile-parity`, group `tabs` of `android-device` (`tests/android/tabs.py`) | |
+
+The ownership rule. A tab owns the URLs whose path is its root path or begins with its root path and a `/`. The longest root wins. `/` owns only itself. The query and the fragment are not read. A URL that no tab owns stays in the active tab.
+
+| Move | With tabs |
+|---|---|
+| Start | The tab that owns the first URL is active, else the first tab |
+| A push of a URL of another tab | That tab is selected (it mounts at its root if new), then the push. Dropped when it is the top of that tab already |
+| A replace | Stays in the active tab |
+| Back or `go(-1)` at the root of a tab that is not the first | Selects the first tab. No screen is dropped |
+| `reset`, link | The tab of the last URL (else the active tab) is selected. The pages of the list that another tab owns are left out, also the parents of a link. The list is the stack of that tab; the other tabs do not change |
+
+Open items:
+
+| Item | Note |
+|---|---|
+| iOS container | NV12: the tab bar and the containers of each tab |
+| Restore after process death | The host pushes the saved URLs again. An entry that `Router.replace!` changed to a URL of another tab selects that tab at the push, so the restore can switch tabs and put the pages above it in that tab |
 
 ## 9. Questions for the user
 
