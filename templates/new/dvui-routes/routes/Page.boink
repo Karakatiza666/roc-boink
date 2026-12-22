@@ -1,0 +1,4 @@
+<column gap="8">
+	<label font_size="24" weight="700">Home</label>
+	<label id="page">The page of the URL /: routes/Page.boink.</label>
+</column>

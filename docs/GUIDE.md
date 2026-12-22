@@ -474,7 +474,7 @@ A refused pair is a compile error that names the fix ([docs/BOINK_SCHEMA.md](BOI
 
 ## Routing
 
-A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app. Example: `examples/routes` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz and macOS; DVUI has no router in this release.
+A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app; add `--platform=blitz` or `--platform=dvui` for a routed desktop app. Example: `examples/routes` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz, DVUI, macOS, Android and iOS. DVUI has no `<a href>` links: move with `Router.push!`.
 
 ```
 app.roc

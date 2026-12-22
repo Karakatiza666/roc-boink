@@ -1,0 +1,9 @@
+<window title="Routes" size="480 320">
+	<column pad="16" gap="8">
+		<row gap="8">
+			<button id="home" disabled={route == Index} onclick={|_, ctx| Router.push!(ctx, Route.href(Index))}>Home</button>
+			<button id="about" disabled={route == About} onclick={|_, ctx| Router.push!(ctx, Route.href(About))}>About</button>
+		</row>
+		{@render children()}
+	</column>
+</window>

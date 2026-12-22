@@ -7,11 +7,13 @@
 #    strings, 2 no roc: entry, 3 keys are rows of the lists, 5 no filled URL), and each app.roc
 #    parses (roc fmt of a copy); mutants: a placeholder in Counter.boink, one in the app.roc
 #    body, a roc: entry, an https:// URL, a key that is no row, each fails.
-# 2. (--routes: the web-routes and blitz-routes templates, subdirectories, not a --platform value, web and Blitz only.) For each platform: `boink new --urls` writes the template with only its placeholders
+# 2. (--routes: the web-routes, blitz-routes and dvui-routes templates, subdirectories, not a --platform value, web, Blitz and DVUI only.) For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
 # 2b. (A3) The android app of `boink new`, with a list of local paths into this checkout, passes
 #    `boink check` (roc check on platforms/android); mutant: a type error in its Counter.boink fails.
 # 2c. The ios app, likewise, on platforms/ios; mutant likewise.
+# 2d. The routed DVUI app, likewise, on platforms/dvui: `boink check` and `boink build`; mutant: a
+#    type error in its routes/Layout.boink fails.
 # 3. The messages: a dir that is not empty (names the dir), a dev build without --urls (a
 #    versioned boink: no server on the base, and no curl on PATH), a row
 #    missing from the list (names the bundle and the list, writes nothing), an unknown platform
@@ -26,7 +28,7 @@ rm -rf "$work"; mkdir -p "$work"
 fail=0
 bad() { echo "FAIL new_cmd: $*"; fail=1; }
 templates=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
-[ "$templates" = "android|blitz|blitz-routes|dvui|ios|macos|web|web-routes" ] || bad "templates/new has $templates"
+[ "$templates" = "android|blitz|blitz-routes|dvui|dvui-routes|ios|macos|web|web-routes" ] || bad "templates/new has $templates"
 platforms="android|blitz|dvui|ios|macos|web"
 $chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" "$here/manifest-ios.json" || bad "resolve"
 cp -r "$root/templates/new" "$work/tpl-mut"
@@ -37,7 +39,7 @@ lists="$here/urls.txt $here/manifest-macos.json $here/manifest-ios.json"
 # The URL list that `boink new` takes for a platform.
 list_of() { case $1 in macos|ios) echo "$here/manifest-$1.json" ;; *) echo "$here/urls.txt" ;; esac; }
 $chk rules "$root/templates/new" $lists || bad "rules"
-for p in web web-routes blitz blitz-routes dvui macos android ios; do
+for p in web web-routes blitz blitz-routes dvui dvui-routes macos android ios; do
   cp "$root/templates/new/$p/app.roc" "$work/parse-$p.roc"
   "$2" fmt "$work/parse-$p.roc" > "$work/parse-$p.log" 2>&1 || bad "$p/app.roc does not parse: $(cat "$work/parse-$p.log")"
 done
@@ -79,11 +81,21 @@ else
   [ ! -e "$work/routed-blitz/www" ] && [ ! -e "$work/routed-blitz/Build.roc" ] || bad "routes blitz: www/ or Build.roc"
   ! grep -qF 'dist/' <<< "$out" || bad "routes blitz: the next step names a site: $out"
 fi
-# DVUI and macOS have no routed template: the error names the platforms that have one.
-for p in dvui macos android ios; do
+# --routes on DVUI: the dvui-routes template, the same route files as the web one, no www/.
+if ! out=$(timeout 20 "$boink" new "$work/routed-dvui" --routes --platform=dvui --urls="$here/urls.txt" 2>&1); then bad "boink new --routes --platform=dvui: $out"
+else
+  grep -qF "cd $work/routed-dvui && boink dev app.roc" <<< "$out" || bad "routes dvui: no next step in: $out"
+  $chk compare "$root/templates/new/dvui-routes" "$work/routed-dvui" "$here/urls.txt" || bad "compare routes dvui"
+  [ "$(cd "$work/routed-dvui" && find routes -type f | LC_ALL=C sort)" = "$(cd "$root/templates/new/web-routes" && find routes -type f | LC_ALL=C sort)" ] || bad "routes dvui: the route files are not the web one's"
+  grep -qF 'platform "https://example.invalid/0.0.0/roc-boink-dvui-platform-' "$work/routed-dvui/app.roc" || bad "routes dvui: the platform is not DVUI"
+  [ ! -e "$work/routed-dvui/www" ] && [ ! -e "$work/routed-dvui/Build.roc" ] || bad "routes dvui: www/ or Build.roc"
+  ! grep -qF 'dist/' <<< "$out" || bad "routes dvui: the next step names a site: $out"
+fi
+# macOS and the phones have no routed template: the error names the platforms that have one.
+for p in macos android ios; do
   u=$(list_of $p)
   msg=$(timeout 20 "$boink" new "$work/r2-$p" --routes --platform=$p --urls="$u" 2>&1) && bad "--routes with $p was taken"
-  grep -qF -- "--routes makes a routed app on --platform=blitz|web, not a $p app" <<< "$msg" || bad "routes $p: $msg"
+  grep -qF -- "--routes makes a routed app on --platform=blitz|dvui|web, not a $p app" <<< "$msg" || bad "routes $p: $msg"
   [ ! -e "$work/r2-$p" ] || bad "--routes with $p wrote $work/r2-$p"
 done
 msg=$(timeout 20 "$boink" new "$work/r4" --routes --platform=foo --urls="$here/urls.txt" 2>&1) && bad "--routes with an unknown platform was taken"
@@ -115,6 +127,17 @@ else
   out=$(cd "$loci" && timeout 300 "$aboink" check --roc="$aroc" app.roc 2>&1) || bad "boink check of the ios app: $out"
   sed -i 's/variant={Filled}/variant={Filld}/' "$loci/Counter.boink"
   (cd "$loci" && timeout 300 "$aboink" check --roc="$aroc" app.roc > /dev/null 2>&1) && bad "mutant: a type error in the ios Counter.boink passed boink check"
+fi
+# The routed DVUI template is an app of this checkout's DVUI platform: it checks and builds (the archive; no host is linked).
+locd=$work/dvui-local
+reld=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$locd")
+printf 'roc-boink-dvui-platform %s\nroc-boink-core %s\nroc-boink-dvui %s\n' "$reld/platforms/dvui/main.roc" "$reld/packages/core/main.roc" "$reld/packages/dvui/main.roc" > "$work/local-dvui.txt"
+if ! out=$(timeout 20 "$boink" new "$locd" --routes --platform=dvui --urls="$work/local-dvui.txt" 2>&1); then bad "boink new --routes --platform=dvui (local): $out"
+else
+  out=$(cd "$locd" && timeout 300 "$aboink" check --roc="$aroc" app.roc 2>&1) || bad "boink check of the routed dvui app: $out"
+  out=$(cd "$locd" && timeout 400 "$aboink" build --roc="$aroc" --target=x64glibc --output="$(abs "$work")/dvui-routes.a" app.roc 2>&1) && [ -s "$work/dvui-routes.a" ] || bad "boink build of the routed dvui app: $out"
+  sed -i 's/Route.href(About)/Route.href(Abut)/' "$locd/routes/Layout.boink"
+  (cd "$locd" && timeout 300 "$aboink" check --roc="$aroc" app.roc > /dev/null 2>&1) && bad "mutant: a type error in the dvui routes/Layout.boink passed boink check"
 fi
 # The messages.
 msg=$(timeout 20 "$boink" new "$work/web" --urls="$here/urls.txt" 2>&1) && bad "a non-empty dir was taken"

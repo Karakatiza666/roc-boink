@@ -2440,7 +2440,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// checks it equals `boink emit --out`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index, routes, keys, plugin) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media, frame, leave, select) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index, routes, keys, plugin) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media, frame, leave, select) with roc, the app of `boink new --routes --platform=dvui`, and run their scripts on the headless host");
     // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
     // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
@@ -2564,7 +2564,15 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         run.stdio = .inherit;
         last = &run.step;
     }
-    step.dependOn(last);
+    // DV2: the app of `boink new --routes --platform=dvui`, built from local paths.
+    const new_app = b.addSystemCommand(&.{ "tests/boink/new_cmd/dvui-routes.sh", boink_path, roc, dvuiRocTarget(target), b.graph.zig_exe });
+    new_app.addFileArg(host_obj.getEmittedBin());
+    new_app.addArg(".tmp/dvui-new-routes");
+    new_app.has_side_effects = true;
+    new_app.stdio = .inherit;
+    if (boink_step) |s| new_app.step.dependOn(s);
+    new_app.step.dependOn(last);
+    step.dependOn(&new_app.step);
 }
 
 fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {

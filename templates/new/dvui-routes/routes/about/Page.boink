@@ -1,0 +1,5 @@
+<column gap="8">
+	<boink:title>About</boink:title>
+	<label font_size="24" weight="700">About</label>
+	<label id="page">The page of the URL /about: routes/about/Page.boink.</label>
+</column>

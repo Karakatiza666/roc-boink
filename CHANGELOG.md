@@ -2,6 +2,7 @@
 
 ### New
 
+- `boink new --routes --platform=dvui` makes a routed DVUI app: a `routes/` tree with a layout, a page, an about page and a not-found page, and buttons that call `Router.push!`.
 - iOS is part of the release: `roc-boink-ios` has the unsigned libraries for the arm64 simulator and arm64 devices (the Swift host is prebuilt), and `ios/ios.sh link`, which makes an app from the archive of `boink build --target=arm64mac`. It needs a Mac with Xcode 26 or newer, and no Apple account for the simulator. `header-ios.roc` is its app header.
 - `boink new --platform=ios` writes a counter app for iOS, and its next step is `boink dev --host=ios app.roc`.
 - `boink dev --host=android` runs an app on an Android phone or emulator, and `boink dev --host=ios` runs it in the iOS simulator (a Mac with Xcode). A markup edit sends no build, a rebuild keeps the model, a compile error shows in a banner, and Ctrl-C ends the app with its model saved (guide: "Run a phone app in dev mode").

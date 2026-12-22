@@ -3,7 +3,8 @@
 # names a directory where VERSION/urls.txt and VERSION/manifest-macos.json are the fixtures of
 # tests/boink/new_cmd with their URLs moved under the GitHub download URL of VERSION. For each
 # PLATFORM: `boink new` must pass, and the app must be the template with only its placeholders
-# replaced (scripts/boink-new-check.py compare). Then an HTML page served with 200 as urls.txt
+# replaced (scripts/boink-new-check.py compare). A PLATFORM of the form P-routes is
+# `boink new --platform=P --routes`. Then an HTML page served with 200 as urls.txt
 # (base .../html/) must fail with a clear message and write nothing.
 # Usage: tests/release/boink_new_smoke.sh BOINK VERSION WORK [PLATFORM...] (default: web).
 # MACOS_MANIFEST=FILE serves FILE (the run's manifest-macos.json) in place of the fixture.
@@ -44,7 +45,9 @@ fail=0
 for p in $platforms; do
   list=$w/serve/$version/urls.txt
   [ "$p" != macos ] || list=$w/serve/$version/manifest-macos.json
-  if BOINK_RELEASE_BASE=http://127.0.0.1:$port/ lim 120 "$boink" new "$w/app-$p" --platform="$p"; then
+  args=(--platform="${p%-routes}")
+  [ "$p" = "${p%-routes}" ] || args+=(--routes)
+  if BOINK_RELEASE_BASE=http://127.0.0.1:$port/ lim 120 "$boink" new "$w/app-$p" "${args[@]}"; then
     "$py" -I "$root/scripts/boink-new-check.py" compare "$root/templates/new/$p" "$w/app-$p" "$list" || fail=1
     head -5 "$w/app-$p/app.roc"
   else

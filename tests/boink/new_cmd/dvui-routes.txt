@@ -1,0 +1,13 @@
+# The app of `boink new --routes --platform=dvui` (templates/new/dvui-routes) on the headless host.
+expect location "/"
+expect text #page "The page of the URL /: routes/Page.boink."
+click #about
+expect location "/about"
+expect text #page "The page of the URL /about: routes/about/Page.boink."
+click #home
+expect location "/"
+back
+expect location "/about"
+navigate "/no/where"
+expect text #page "Nothing at /no/where"
+expect law

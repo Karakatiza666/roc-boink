@@ -1,0 +1,4 @@
+<column gap="8">
+	<label font_size="24" weight="700">Not found</label>
+	<label id="page">Nothing at /{Str.join_with(params.path, "/")}</label>
+</column>

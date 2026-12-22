@@ -12,12 +12,12 @@
 //! `--urls FILE` reads the list from a file instead: a urls.txt (`name url` lines) or a
 //! manifest.json (`files`: `name`, `url`). A dev build has no release and needs `--urls`.
 //!
-//! `--routes` (RT4) makes a routed app on a platform that runs one, web or Blitz: the template
-//! `<platform>-routes` (a `routes/` tree of a layout, a page, an `about` page and a not-found
-//! page, the same on each, and no Build.roc: the defaults are a site in dist/ at / on the web).
-//! It is not a `--platform` value. DVUI and macOS have no `<a href>` links, and their routed
-//! apps navigate with `Router.push!`: they have no routed template, and `--routes` names the
-//! platforms that do.
+//! `--routes` (RT4) makes a routed app on a platform that has a routed template, web, Blitz or
+//! DVUI: the template `<platform>-routes` (a `routes/` tree of a layout, a page, an `about` page
+//! and a not-found page, and no Build.roc: the defaults are a site in dist/ at / on the web).
+//! It is not a `--platform` value. The web and Blitz trees are the same; DVUI has no `<a href>`
+//! links, so its tree has buttons that call `Router.push!`. For the other platforms `--routes`
+//! names the ones that have a template.
 
 const std = @import("std");
 const Io = std.Io;
@@ -371,19 +371,21 @@ test "every template keeps the template rules (RELEASING.md, template/ in a plat
     };
 }
 
-test "a routed template has the platform's template and the routes of the web one; the platform lists leave -routes out" {
-    try std.testing.expectEqualStrings("blitz|web", routed_platforms);
+test "a routed template has the platform's template and the route files of the web one; the platform lists leave -routes out" {
+    try std.testing.expectEqualStrings("blitz|dvui|web", routed_platforms);
     try std.testing.expect(std.mem.indexOf(u8, platforms, "routes") == null);
     for (files.templates) |t| {
         if (!std.mem.endsWith(u8, t.platform, routes_suffix)) continue;
         try std.testing.expect(hasTemplate(t.platform[0 .. t.platform.len - routes_suffix.len]));
-        // The routes tree is the same on each platform (only app.roc and .gitignore differ).
+        // The same route files on each platform; the same text too where there are links (not DVUI).
         for (files.templates) |w| {
             if (!std.mem.eql(u8, w.platform, "web-routes")) continue;
             for (t.files) |f| {
                 if (!std.mem.startsWith(u8, f.name, "routes/")) continue;
+                // DVUI has no `<a href>`: its pages have their own elements, so only the name counts.
+                const text_too = !std.mem.eql(u8, t.platform, "dvui-routes");
                 const same = for (w.files) |g| {
-                    if (std.mem.eql(u8, g.name, f.name)) break std.mem.eql(u8, g.text, f.text);
+                    if (std.mem.eql(u8, g.name, f.name)) break !text_too or std.mem.eql(u8, g.text, f.text);
                 } else false;
                 try std.testing.expect(same);
             }
