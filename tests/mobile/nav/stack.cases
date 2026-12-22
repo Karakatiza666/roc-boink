@@ -123,6 +123,8 @@ queued 1
 turn
 queued 0
 ended 11
+batch
+commit
 queued 0
 > {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
 > {"turn":1,"left":2}
