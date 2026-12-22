@@ -1,0 +1,14 @@
+test "a reply of a subscription refreshes what it writes"
+ok 1 expect-text css "#late" "none"
+ok 2 advance 20
+ok 3 expect-text css "#late" "late"
+ok 4 advance 10
+ok 5 expect-text css "#keyed" "keyed"
+ok 6 expect-law
+ok 7 advance 70
+ok 8 expect-text css "#ticks" "1"
+ok 9 expect-text css "#status" "idle"
+ok 10 advance 10
+ok 11 expect-text css "#status" "replied"
+ok 12 expect-law
+passed 12 of 12

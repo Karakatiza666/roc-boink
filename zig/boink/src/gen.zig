@@ -12255,12 +12255,19 @@ pub const Gen = struct {
         return g.texts.items[idx].deps;
     }
 
+    /// A subscription's handler that may reply or start a task outside a writer list. The
+    /// view flavor has one set for a subscription, the label scope around it, so that scope
+    /// must not be the set of the handler's own statements (EF0).
+    fn repliesAll(h: HRef) bool {
+        return h.with and h.writers.len == 0;
+    }
+
     /// The scope node `n` needs in the view lowering: the union of the read sets of an
     /// element's attribute holes, and of its direct text holes when they share it (`ownTexts`
     /// false), the read set of a text hole,
     /// show or switch, the keys set of an each (a pair `keys|hole` for an each with a
-    /// watched hole), the write set of a subscription, the place of a component or plain
-    /// view, the read set of an await's key (AW6.1a). null: none (no hole). A direct text
+    /// watched hole), the write set of a subscription (all with a `ctx`, `repliesAll`), the
+    /// place of a component or plain view, the read set of an await's key (AW6.1a). null: none (no hole). A direct text
     /// hole with its own scope (`ownTexts`: a part tree, AW5; holes that read different sets,
     /// SC1) is not in the element's union.
     fn viewScope(g: *Gen, n: VNode) E!?[]const u8 {
@@ -12307,7 +12314,7 @@ pub const Gen = struct {
             },
             // A keyed task: its key hole's set; the task under the key is a branch (`subText`).
             // In a component none: its handler writes the use's place (`readsUse`).
-            .sub => |x| if (g.component) null else if (x.key) |kh| g.scopeLit(g.holeDeps(kh)) else g.scopeLit(x.on.deps),
+            .sub => |x| if (g.component) null else if (x.key) |kh| g.scopeLit(g.holeDeps(kh)) else if (repliesAll(x.on)) "/" else g.scopeLit(x.on.deps),
             .raw => |b| try g.placeLit(b.labels),
             // A nested use in a component has `labels all`: no scope, its holes read the
             // outer use's scope (`readsUse`).
@@ -14976,8 +14983,10 @@ pub const Gen = struct {
                 // A write set past bit 27 does not fit in `n`: a label scope of its paths
                 // gives it (the op's `n` is then its mode alone, so its set is the scope's;
                 // W3). A keyed task keeps the fallback (all): its key hole has a mask, which
-                // a scope would make relative.
-                const wide = !g.component and x.on.deps != ALL_FIELDS and x.on.deps >> 28 != 0;
+                // a scope would make relative. A handler with a `ctx` gets none: the label
+                // scope is also the set of its replies and tasks, so its `n` is the mode
+                // alone and both are all.
+                const wide = !g.component and !x.on.with and x.on.deps != ALL_FIELDS and x.on.deps >> 28 != 0;
                 const labels = if (wide) try g.labelsOf(x.on.deps) else "";
                 if (labels.len > 0) try out.append(g.a, try g.spec(7, 1, try g.strLit(labels), e, 0, 0));
                 try out.append(g.a, try g.spec(8, if (labels.len > 0) x.on.mode else g.subN(x.on), try g.print("\"{s}\"", .{x.kind}), x.arg, x.on.idx, if (x.on.with) 1 else 0));

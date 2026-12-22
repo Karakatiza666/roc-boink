@@ -631,11 +631,9 @@ fn writeDeps(writes: u64) void {
 }
 
 /// The write set (paths, not read bits) that a reply or task started now keeps (WRITES
-/// W2, 3.5): while a handler's acts run, the labels of the label scope around it, its
-/// zoom (`Handler.reply`; not its own `.writes`, which cover its statements only); for a
-/// subscription (a task node) its own set (`Sub.deps`: its label scope, e.g. `@local`
-/// in an item; the engine's `runActs` does the same, 6a6a386); ALL outside an act or
-/// without sets. The host stores it with the task and gives it back to
+/// W2, 3.5): while a handler's or subscription's acts run, the labels of the label scope
+/// around it, its zoom, or its writer list (`Handler.reply`, `Sub.reply`; not its own
+/// write set, which covers its statements only); ALL outside an act or without sets. The host stores it with the task and gives it back to
 /// `boink_engine_write_commit` and `boink_engine_defer_apply`. A read entry.
 export fn boink_engine_act_writes() u64 {
     if (!Native.sets) return compile.ALL;
@@ -644,7 +642,7 @@ export fn boink_engine_act_writes() u64 {
     if (!a.sub and a.index == NONE) return 0;
     const i = liveBlock(a.block) orelse return compile.ALL;
     const t = E.tmpl(blk(i).tmpl);
-    if (a.sub) return if (a.index < t.subs.len) t.subs[a.index].deps else compile.ALL;
+    if (a.sub) return if (a.index < t.subs.len) t.subs[a.index].reply else compile.ALL;
     if (a.index >= t.handlers.len) return compile.ALL;
     return t.handlers[a.index].reply;
 }

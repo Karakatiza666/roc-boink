@@ -1,0 +1,54 @@
+<script lang="roc">
+import core.Ctx
+
+# 33 fields, each read by a hole: the write of `f31` is past the 28 bits a subscription's
+# `n` holds. The handler has a `ctx`, so boink puts no label scope around the subscription
+# (that scope would be the set of its reply too, which writes `f00`): the `n` is the mode
+# alone, and both are all (docs/BOINK_WRITES.md W7, EF0).
+Model : { f00 : I64, f01 : I64, f02 : I64, f03 : I64, f04 : I64, f05 : I64, f06 : I64, f07 : I64, f08 : I64, f09 : I64, f10 : I64, f11 : I64, f12 : I64, f13 : I64, f14 : I64, f15 : I64, f16 : I64, f17 : I64, f18 : I64, f19 : I64, f20 : I64, f21 : I64, f22 : I64, f23 : I64, f24 : I64, f25 : I64, f26 : I64, f27 : I64, f28 : I64, f29 : I64, f30 : I64, f31 : I64, f32 : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { f00: 0, f01: 0, f02: 0, f03: 0, f04: 0, f05: 0, f06: 0, f07: 0, f08: 0, f09: 0, f10: 0, f11: 0, f12: 0, f13: 0, f14: 0, f15: 0, f16: 0, f17: 0, f18: 0, f19: 0, f20: 0, f21: 0, f22: 0, f23: 0, f24: 0, f25: 0, f26: 0, f27: 0, f28: 0, f29: 0, f30: 0, f31: 0, f32: 0 }
+</script>
+
+<main>
+	<i>{f00}</i>
+	<i>{f01}</i>
+	<i>{f02}</i>
+	<i>{f03}</i>
+	<i>{f04}</i>
+	<i>{f05}</i>
+	<i>{f06}</i>
+	<i>{f07}</i>
+	<i>{f08}</i>
+	<i>{f09}</i>
+	<i>{f10}</i>
+	<i>{f11}</i>
+	<i>{f12}</i>
+	<i>{f13}</i>
+	<i>{f14}</i>
+	<i>{f15}</i>
+	<i>{f16}</i>
+	<i>{f17}</i>
+	<i>{f18}</i>
+	<i>{f19}</i>
+	<i>{f20}</i>
+	<i>{f21}</i>
+	<i>{f22}</i>
+	<i>{f23}</i>
+	<i>{f24}</i>
+	<i>{f25}</i>
+	<i>{f26}</i>
+	<i>{f27}</i>
+	<i>{f28}</i>
+	<i>{f29}</i>
+	<i>{f30}</i>
+	<i>{f31}</i>
+	<i>{f32}</i>
+	<boink:every ms="100" on={|_, ctx| {
+		f31 = f31 + 1
+		ctx.after!(10, |m| { ..m, f00: m.f00 + 1 })
+	}} />
+</main>

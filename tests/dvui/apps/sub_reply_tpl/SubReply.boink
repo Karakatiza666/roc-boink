@@ -1,0 +1,42 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# The template of tests/spec/specs/sub_reply.scm in the DVUI vocabulary (EF0): a task and a reply that a
+# subscription starts without `ctx.at` write fields that the handler itself does not.
+Model : { gen : U64, ticks : U64, status : Str, late : Str, keyed : Str }
+
+keyed! : Io(Model) => Try({}, [Canceled])
+keyed! = |io| {
+	io.sleep!(30)?
+	io.write!(|m| { ..m, keyed: "keyed" })
+	Ok({})
+}
+
+late! : Io(Model) => Try({}, [Canceled])
+late! = |io| {
+	io.sleep!(20)?
+	io.write!(|m| { ..m, late: "late" })
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { gen: 0, ticks: 0, status: "idle", late: "none", keyed: "none" }
+</script>
+
+<window title="Sub reply" size="320 200">
+	<column>
+		<label id="ticks">{ticks.to_str()}</label>
+		<label id="status">{status}</label>
+		<label id="late">{late}</label>
+		<label id="keyed">{keyed}</label>
+		<boink:effect key={gen} on={|_, ctx| ctx.run!(keyed!)} />
+		<boink:effect on={|_, ctx| ctx.run!(late!)} />
+		<boink:every ms="100" on={|_, ctx| {
+			ticks = ticks + 1
+			ctx.after!(10, |m| { ..m, status: "replied" })
+		}} />
+	</column>
+</window>

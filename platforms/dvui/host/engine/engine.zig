@@ -521,8 +521,8 @@ pub fn Engine(comptime Sink: type) type {
         }
 
         /// The write set (paths) that a task or write started now keeps (WRITES W2, 3.5):
-        /// in a handler's acts its label scope (`Handler.reply`), in a subscription's its
-        /// own set; ALL outside an act. The scheduler keeps it with the task.
+        /// in a handler's or subscription's acts its label scope or writer list
+        /// (`Handler.reply`, `Sub.reply`); ALL outside an act. The scheduler keeps it.
         pub fn actWrites() u64 {
             return Core.ACT_DEPS;
         }

@@ -690,10 +690,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
         /// bit 3 set: the write set in bits 4 and up), as for a handler (E2). A task node
         /// with writer tokens leading its `b`: their writer list, as `Handler.reply`.
+        /// `reply`: the write set of its replies and tasks, as `Handler.reply`: that writer
+        /// list, else the label scope (all at the root), never the narrower `deps`.
         pub const Sub = if (html)
-            struct { kind: *const S, arg: *const S, act: F, mode: u8 = 0, deps: Deps = all_deps }
+            struct { kind: *const S, arg: *const S, act: F, mode: u8 = 0, deps: Deps = all_deps, reply: Deps = all_deps }
         else
-            struct { ref: u32, kind: *const S, arg: *const S, act: F, mode: u8 = 0, deps: Deps = all_deps };
+            struct { ref: u32, kind: *const S, arg: *const S, act: F, mode: u8 = 0, deps: Deps = all_deps, reply: Deps = all_deps };
 
         /// A node prototype (tree). `name`: the tag of an element, the text of a static text,
         /// the kind of a subscription; `arg`: the argument of a subscription.
@@ -1080,7 +1082,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return maskOf(w, true);
         }
 
-        /// The write set of one write of a task that keeps `w` (`Handler.reply`, `Sub.deps`)
+        /// The write set of one write of a task that keeps `w` (`Handler.reply`, `Sub.reply`)
         /// through writer tag `tag` (`mode >> 8` of an `Io` write: writer `tag - 1`; 0 no
         /// writer). For a writer list: the set of that writer, 0 for tag 0 (the own set), ALL
         /// past its end. For any other `w`: `w`, whatever the tag (a writer that the start site
@@ -1923,11 +1925,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     // its writer list (X2b).
                     const wl: u64 = if (use_sets and !c.opaque_ and sameStr(c.str(i, "a"), "task")) c.writersOf(c.str(i, "b"), true) else 0;
                     const deps: Deps = if (!use_sets) {} else if (wl != 0) wl else c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false));
+                    // A reply or task may write more than the handler's own statements.
+                    const reply: Deps = if (!use_sets) {} else if (wl != 0) wl else c.writeSet(c.setOf("", ALL, false));
                     if (html) {
-                        try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
+                        try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps, .reply = reply });
                     } else {
                         const r = try c.proto(b, .{ .kind = .sub, .parent = w.parent, .name = &o.a, .arg = &o.b });
-                        try b.subs.append(gpa, .{ .ref = r, .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
+                        try b.subs.append(gpa, .{ .ref = r, .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps, .reply = reply });
                     }
                 },
                 else => {},

@@ -2614,9 +2614,9 @@ pub fn Engine(comptime H: type) type {
             const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
             // The replies of the Ctx go to the scope of the handler, not to a `show` or `switch` part.
             const scope = handleOf(scopeOf(i));
-            // Its replies and task writes write in its label scope (its zoom), or all. A
-            // subscription's (a task node's) set is its scope's already, `@local` too.
-            if (SETS) ACT_DEPS = if (sub) t.subs[n].deps else t.handlers[n].reply;
+            // Its replies and task writes write in its label scope (its zoom), or all, or
+            // through its writer list; not only what its own statements write.
+            if (SETS) ACT_DEPS = if (sub) t.subs[n].reply else t.handlers[n].reply;
             // Its edit reports arrive while it runs (`addEdit`); the refresh applies them.
             if (SETS) {
                 EDIT_NUMS.clearRetainingCapacity();

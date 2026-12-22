@@ -176,6 +176,24 @@ fn taskWrite(w: u64, tag: u32) u32 {
     return got;
 }
 
+fn reset() void {
+    E.removeRoot();
+    E.devDeinit();
+    E.Compiler.freePaths(A);
+    E.BLOCKS.deinit(A);
+    E.BLOCKS = .empty;
+    E.FREE_BLOCKS.deinit(A);
+    E.FREE_BLOCKS = .empty;
+    E.ENV.deinit(A);
+    E.ENV = .empty;
+    E.STEPS.deinit(A);
+    E.STEPS = .empty;
+    E.STEP_BYTES.deinit(A);
+    E.STEP_BYTES = .empty;
+    E.SEL_OLD.deinit(A);
+    E.SEL_OLD = .empty;
+}
+
 fn bits(fs: []const u32) u32 {
     var m: u32 = 0;
     for (fs) |f| m |= @as(u32, 1) << @intCast(f);
@@ -215,19 +233,36 @@ test "writers: a `busy` write calls no `hits` hole; a group write is one refresh
     // A tag past its writers: all.
     try tt.expectEqual(bits(&.{ 1, 2, 3, 4 }), taskWrite(s, 3));
 
-    E.removeRoot();
-    E.devDeinit();
-    E.Compiler.freePaths(A);
-    E.BLOCKS.deinit(A);
-    E.BLOCKS = .empty;
-    E.FREE_BLOCKS.deinit(A);
-    E.FREE_BLOCKS = .empty;
-    E.ENV.deinit(A);
-    E.ENV = .empty;
-    E.STEPS.deinit(A);
-    E.STEPS = .empty;
-    E.STEP_BYTES.deinit(A);
-    E.STEP_BYTES = .empty;
-    E.SEL_OLD.deinit(A);
-    E.SEL_OLD = .empty;
+    reset();
+}
+
+/// Label table "hits busy error other" around <div> [hole per label] and one subscription
+/// of `n` (bit 3 and the own write set, E2): the act keeps the scope's set for its replies.
+fn replyOfSub(n: u32) !u32 {
+    var ops = [_]TOp{
+        .{ .code = compile.KEYED, .n = compile.LABEL_TABLE, .a = .{ .s = "hits busy error other" } },
+        .{ .code = compile.EL, .n = 5, .a = .{ .s = "div" } },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+        .{ .code = compile.TEXT_OF, .b = .{ .s = "hits" }, .text = 1 },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+        .{ .code = compile.TEXT_OF, .b = .{ .s = "busy" }, .text = 2 },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+        .{ .code = compile.TEXT_OF, .b = .{ .s = "error" }, .text = 3 },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+        .{ .code = compile.TEXT_OF, .b = .{ .s = "other" }, .text = 4 },
+        .{ .code = compile.SUB, .n = n, .a = .{ .s = "every" }, .b = .{ .s = "100" }, .act = F_ACT },
+    };
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    const root = E.addTemplates(view);
+    try tt.expectEqual(@as(u32, 0), E.mountBlock(root, NONE, .root, "", 0, NONE));
+    defer reset();
+    E.runActs(0, 0, .{}, true);
+    return taskWrite(ACT_SEEN, 0);
+}
+
+test "writers: a reply of a subscription writes its label scope, not the handler's own set (EF0)" {
+    // Its own write is `hits` (n = 8 | 1 << 4): the reply may write any field.
+    try tt.expectEqual(bits(&.{ 1, 2, 3, 4 }), try replyOfSub(8 | 1 << 4));
+    // Its own write is nothing (n = 8), as a task node without writers.
+    try tt.expectEqual(bits(&.{ 1, 2, 3, 4 }), try replyOfSub(8));
 }
