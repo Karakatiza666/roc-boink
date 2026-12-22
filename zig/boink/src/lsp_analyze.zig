@@ -2035,6 +2035,8 @@ test "lsp_analyze: a route file that the app's build leaves out is checked for i
     const droid = "<column>\n\t<text>x</text>\n</column>\n";
     try tmp.dir.writeFile(io, .{ .sub_path = "routes/Page.android.boink", .data = droid });
     try tmp.dir.writeFile(io, .{ .sub_path = "routes/Page.boink", .data = "<main></main>\n" });
+    try tmp.dir.createDirPath(io, "routes/[...p]");
+    try tmp.dir.writeFile(io, .{ .sub_path = "routes/[...p]/Page.boink", .data = "<column></column>\n" });
     const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "routes/Page.android.boink" });
     const json = try answer(a, io, .{ .op = "diagnose", .path = path, .text = droid });
     // No element of another target, and no FILE NAME of the dot.
