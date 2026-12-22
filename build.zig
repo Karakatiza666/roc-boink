@@ -409,6 +409,21 @@ pub fn build(b: *std.Build) void {
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
+    // The numeric packages (packages/floatexp, packages/bigfloat): their expects, also part of
+    // test-roc; gpu-packages-test adds their mutants and the timing of a 10000-digit product (tests/numeric).
+    const gpu_packages = b.step("gpu-packages-test", "roc test of packages/floatexp and packages/bigfloat, their mutants, and the time of a 10000-digit BigFloat product at --opt=speed");
+    for ([_][]const u8{ "packages/floatexp/main.roc", "packages/bigfloat/main.roc" }) |f| {
+        const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
+        t.has_side_effects = true;
+        test_roc.dependOn(&t.step);
+        gpu_packages.dependOn(&t.step);
+    }
+    const numeric_timing = b.addSystemCommand(&.{ "tests/numeric/timing.sh", roc, b.graph.zig_exe, "build/numeric" });
+    numeric_timing.has_side_effects = true;
+    gpu_packages.dependOn(&numeric_timing.step);
+    const numeric_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/numeric/mutants.py", roc });
+    numeric_mutants.has_side_effects = true;
+    numeric_timing.step.dependOn(&numeric_mutants.step);
     // The counter spec (examples/counter_l3/specs/counter.scm) runs on the app itself in
     // spec-native below (examples/counter_l3/app.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.

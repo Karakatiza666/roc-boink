@@ -6,6 +6,7 @@
 
 ### New
 
+- Two pure Roc numeric packages that an app can import (by path from a checkout; no release bundle yet), with no dependency, not even on core: `floatexp` (`FloatExp` and `Complex`, an `F32` mantissa with an `I32` exponent, for magnitudes beyond `F64`) and `bigfloat` (`BigFloat`, a binary floating point of any set precision, read from and printed as decimal text).
 - One DVUI release bundle for four targets: `roc-boink-dvui-platform` has x86_64 Linux, Linux arm64, Windows x64 and Apple silicon, window and headless, so one app header builds on every one (`roc build --target=x64mingw`, `--target=arm64mac`). Its license files cover the parts of each target.
 - `boink dev` on a DVUI app: a failed build shows its report in a "Build failed" window over the app until the source is good again, "Model not kept" shows there for 5 seconds, and the main window keeps its size and place over a rebuild (on Wayland its size only).
 - `boink new --routes --platform=dvui` makes a routed DVUI app: a `routes/` tree with a layout, a page, an about page and a not-found page, and buttons that call `Router.push!`.
@@ -72,6 +73,7 @@
 
 ### Tests and tools
 
+- `zig build gpu-packages-test` runs `roc test` on `floatexp` and `bigfloat`, checks their mutants and prints the time of a 10000-digit product; `test-roc` runs the same expects.
 - `scripts/release-normalize.py` no longer damages Zig's `compiler_rt` object in a macOS static library (an app then failed to link), and it removes the bitcode in AccessKit's macOS library, which Xcode's `nm` cannot read.
 - The workflow `dvui-targets` checks the DVUI bundle on an arm64 Linux, a Windows and a macOS runner (`scripts/dvui-target-smoke.sh`). A release needs the Mac job first: `DVUI_MAC_TARGETS=DIR scripts/release-platforms.sh VERSION`.
 - The macOS release job builds the DVUI hosts for Apple silicon (with SDL3, AccessKit and their link stubs), builds apps from them and runs them, the window app included.
