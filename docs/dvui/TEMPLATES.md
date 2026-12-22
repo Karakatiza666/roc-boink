@@ -54,6 +54,7 @@ The engine of the DVUI schema is `dvui.Tween` (`packages/dvui/Tween.roc`, `docs/
 | `in:custom={{ frame: \|t, _u\| { alpha: t } }}` | `Tween.intro(Tween.custom({ frame: ... }))` | 26 samples of `frame` |
 | `in:spin`, with `spin : {} -> Tween` in the `<script>` | `Tween.intro(spin({}))` | a user kind; a script name comes before a built-in |
 | `animate:flip` on the root element of a keyed `{#each}` item | `Tween.animate(Tween.flip({}))` | `data-boink-animate`; elsewhere the boink error `PLACE` |
+| `play:fade\|forever\|alternate={{ duration: 800 }}` | `Tween.play(Tween.fade({ duration: 800 }).forever().alternate())` | `data-boink-play`; a loop while the node is there (guide: "A loop on the desktop with DVUI is `play:`") |
 
 | Kind | Options (default) |
 |---|---|

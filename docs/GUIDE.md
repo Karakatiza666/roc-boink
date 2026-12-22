@@ -674,7 +674,7 @@ An animation runs in the host. The app only marks an element, and Boink makes no
 | `transition:kind` | both, and the play can turn back |
 | `animate:flip` | plays when an item of a keyed `{#each}` moves |
 | `pose={...}` | gives the drawn state of an element; the host plays each change (mobile) |
-| `play:kind` | plays while the element is there, as a loop if you want one (Android, macOS) |
+| `play:kind` | plays while the element is there, as a loop if you want one (DVUI, macOS, Android, iOS) |
 | `\|always`, `\|global` | after a word: also play under reduced motion; also play when a parent block comes or goes |
 
 A play only draws. It never changes the size of an element.
@@ -952,7 +952,6 @@ shake = |{}| Anim.keyframes({ duration: 300, frames: [(0.2, "transform: translat
 | Target | Text of the error |
 |---|---|
 | Web, Blitz | Use `animate-*` in `class`, or `@keyframes` in your stylesheet |
-| DVUI | The target has no repeated keyframes. Use `in:` for a play that happens once |
 
 ### A time line in the model
 
@@ -1053,6 +1052,34 @@ blink = |{}| MacAnim.fade({ duration: 100, delay: 20 }).repeat(3).alternate()
 
 Use `<progress indeterminate>` for a busy state: it has the look of the system.
 
+### A loop on the desktop with DVUI is `play:`
+
+On DVUI `play:kind` plays from the moment the element is made until it is removed. The kinds and the options are those of `in:`, from `dvui.Tween`. `|forever`, `|alternate`, `|always`, `.forever()`, `.repeat(n)` and `.alternate()` mean what they mean on a phone.
+
+```html
+<script lang="roc">
+Model : { busy : Bool }
+</script>
+
+<column>
+	<button onclick={|_| busy = !busy}>Sync</button>
+	{#if busy}
+		<label play:fade|forever|alternate={{ duration: 800 }}>Working</label>
+	{/if}
+</column>
+```
+
+| Case | What happens |
+|---|---|
+| Start | With the first frame of the element, also at the start of the app, where `in:` does not play |
+| Delay and end | The delay comes once, before the first pass. In the delay and after the last pass the element has its own look |
+| With `in:` and `out:` | The loop is a layer on top: opacities and sizes multiply, offsets add. No play stops another. An `out:` play does not wait for the loop |
+| Reduced motion | The element has its own look, unless `always`. When the setting goes off, an endless loop starts at its first pass |
+| A duration of 0 | Does not play. The app writes one check line |
+| Cost | While a loop is there the window draws each frame. A loop with an end, and a removed element, ask for no frame |
+
+In Roc code (layer 3) the same loop is `Dvui.play(Tween.fade({}).forever().alternate())`.
+
 ### Which word works on which target
 
 | Word | Web | Blitz | DVUI | macOS | Android | iOS |
@@ -1069,10 +1096,10 @@ Use `<progress indeterminate>` for a busy state: it has the look of the system.
 | `stagger` | no | no | no | no | yes | yes |
 | `per_os` | no | no | no | no | yes | yes |
 | `pose` | error | error | error | error | yes | yes |
-| `play:` (a loop) | error: use CSS | error: use CSS | error | yes | yes | yes |
+| `play:` (a loop) | error: use CSS | error: use CSS | yes | yes | yes | yes |
 | Own kind (`between`, `keyframes`, `custom`) | yes | yes | yes | yes | yes | yes |
 
-A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. On macOS, Android and iOS it is `play:`. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
+A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. On DVUI, macOS, Android and iOS it is `play:`. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
 
 The word `error` is a compile error that names a word to use instead. The web and Blitz kinds are in `html.Anim`, the DVUI kinds in `dvui.Tween`, the macOS kinds in `MacAnim` and the mobile kinds in `MobileAnim`. A value of one engine in a view of another target is a type error. macOS has more kinds for its table rows and stacks (`row_fade`, `row_slide`, `row_gap`, `swap`, `disclose`).
 

@@ -1619,6 +1619,11 @@ Dvui :: [].{
 	in_out : Tween -> Prop(s, w)
 	in_out = |t| Prop.one(t.transition())
 
+	## The node plays `t` from the moment it is made until it goes (`Tween.repeat`, `forever`,
+	## `alternate`): a layer of its own, beside `intro` and `outro`.
+	play : Tween -> Prop(s, w)
+	play = |t| Prop.one(t.play())
+
 	## On the root node of a keyed `each` item: when a refresh of the list inserts,
 	## removes or moves items, the item plays `t` (`Tween.flip({})`) from the place it
 	## was drawn at to its new one (FLIP; moved again during the play, it starts from

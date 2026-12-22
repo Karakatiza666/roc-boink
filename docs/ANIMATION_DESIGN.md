@@ -1105,7 +1105,7 @@ An animation has a holder and a trigger. There are two holders and three trigger
 | `Motion` | core | A value in the model that moves: `tween`, `spring`; `to`, `set`, `step`, `moving`, `value` | built |
 | `Timeline` | core | A play head in the model, with `repeat` and `alternate`: `play`, `reverse`, `seek`, `stop`, and the `step`, `moving` and `value` of `Motion`. Its keys are in the view. Not a kind of `Motion`: each app with a tween would pay 1.9 KB | KT1, row K4, after 0.0.6 |
 | `in:`, `out:`, `transition:`, `animate:` | every engine | Plays at a change of the tree | built |
-| `play:` | mobile | A `keyframes` spec that begins when its element mounts and ends with it. `repeat` (a count, or forever) and `alternate`. The other targets refuse it | KT1, rows K2 and K3 |
+| `play:` | mobile | A `keyframes` spec that begins when its element mounts and ends with it. `repeat` (a count, or forever) and `alternate`. DVUI (`dvui.Tween`) and macOS (`MacAnim`) have it too. The web and Blitz refuse it | KT1, rows K2, K3, K5 and K6 |
 | `pose` | mobile | The drawn state of an element (opacity, offset, scale, rotation) with a timing. The host plays each change | 0.0.6 |
 
 The word "motion" always means the model-held value. That is why the mobile attribute is `pose`. DVUI has an older attribute `motion` (`Style.Motion`: the kind of a dvui transition); it keeps its meaning.
@@ -1122,7 +1122,7 @@ The word "motion" always means the model-held value. That is why the mobile attr
 | `animate:flip` | built | built | built | built | 0.0.6 | started in the replay app; a live app: later |
 | Spring timing in a spec | later (a CSS `linear()` easing can carry it) | later | later | built (MAA4b) | 0.0.6 | 0.0.6, replay app |
 | A state: host-held | CSS transition, the main path. `pose` is refused (REFUSED ATTRIBUTE, `<tag pose>`: ...): "the html targets a state with CSS. Put the values in `class` or `style` and add a transition." | as the web | later. `pose` is refused: "the dvui target has no state animation. Hold a `Motion.tween` in the model." | later. `pose` is refused: "the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." | 0.0.6: `pose` | 0.0.6, replay app |
-| `play:` | refused (K1): "the html targets play keyframes with CSS. Use `animate-*` in `class`, or `@keyframes` in your stylesheet." | as the web | refused (K1); later K6 | refused (K1); later K5 | built (K2) | built (K3), in the Swift core and the replay app |
+| `play:` | refused (K1): "the html targets play keyframes with CSS. Use `animate-*` in `class`, or `@keyframes` in your stylesheet." | as the web | built (K6) | built (K5) | built (K2) | built (K3), in the Swift core and the replay app |
 | `Motion.tween`, `Motion.spring` with a frame subscription | built | built | later: no `frame` subscription | later | later. `<boink:frame>` is refused: "the mobile targets have no frame subscription. Use `pose` for a state." | as Android |
 | `Timeline` | K4 | K4 | later, with the subscription | later | later | later |
 | Kinds of one platform | `css`, `blur`, `draw`, `crossfade`, `slide` | as the web | `slide` by size | `row_fade`, `row_slide`, `row_gap`, `swap`, `disclose` | `per_os`; extension attributes | `per_os`; extension attributes |
@@ -1144,11 +1144,11 @@ Each engine keeps its own type (`Anim`, `Tween`, `MacAnim`, `MobileAnim`), as `d
 
 ### 11.5 The design of KT1
 
-The first design file of KT1 is lost. The new design is `docs/KEYFRAMES_DESIGN.md` (2026-12-20). Its section 6 lists each point where it differs from the first text of this section, and its section 5 has the questions. The user decided them on 2026-12-20 as recommended (Q1 to Q4), so the tables above are decided. The row K1 is built: `play:` is refused on the web, Blitz, DVUI and macOS with the texts of 11.3 (`refused_directives` of each schema). Android and iOS know no `play:` until K2 adds it to the mobile schema.
+The first design file of KT1 is lost. The new design is `docs/KEYFRAMES_DESIGN.md` (2026-12-20). Its section 6 lists each point where it differs from the first text of this section, and its section 5 has the questions. The user decided them on 2026-12-20 as recommended (Q1 to Q4), so the tables above are decided. The rows K1 to K6 are built: `play:` is refused on the web and Blitz with the texts of 11.3 (`refused_directives` of the schema). DVUI, macOS, Android and iOS play it.
 
 | Item of the row KT1 | Now |
 |---|---|
-| `play:` on every engine | on mobile only; the other targets refuse it and name the way to use |
+| `play:` on every engine | on DVUI, macOS, Android and iOS; the web and Blitz refuse it and name the way to use |
 | `Motion.keys` (pure in keys and time; `play`, `reverse`, `seek`, `stop`) | the same calls on `core.Timeline`, after 0.0.6 |
 | `Html.motion` | dropped |
 | Reduced motion: the end state, or no play for forever, unless `always` | `play:` shows the own state unless `always`. A `Timeline` is the app's choice, as `Motion.tween` |

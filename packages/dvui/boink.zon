@@ -359,6 +359,20 @@
             .place = .each_item_root,
             .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
         },
+        .{
+            .prefix = "play",
+            .form = .static,
+            .call = "Tween.play",
+            .arg = "Tween.{arg}",
+            .attr = "data-boink-play",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "forever", .method = "forever", .doc = "passes until the element goes" },
+                .{ .name = "alternate", .method = "alternate", .doc = "each second pass plays back" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "keyframes while the element is there: play:kind|forever|alternate={options}",
+        },
     },
     // The kinds that the language server completes (functions of `dvui.Tween`; `roc check`
     // finds a wrong one; a `<script>` name or an import comes first). No `fold`: DVUI has no
@@ -366,10 +380,6 @@
     // attributes. No `scale` and no `blur`: `in:scale` is a `roc check` error at the arg.
     // The macOS table row kinds (MAA2), swap (MAA3) and disclose (MAA4a): a boink error here, with the kinds of this target.
     // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
-    // `play:` plays keyframes in a loop on a phone (docs/KEYFRAMES_DESIGN.md): this target refuses it.
-    .refused_directives = .{
-        .{ .prefix = "play", .doc = "the dvui target has no repeated keyframes. Use `in:` for a play that happens once." },
-    },
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the dvui target has no state animation. Hold a `Motion.tween` in the model." },
     },

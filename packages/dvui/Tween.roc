@@ -8,7 +8,7 @@ import core.AnimSpec
 ## `Tween.intro` is a type error.
 ##
 ## Wire (the shared grammar of `AnimSpec`):
-## `tween duration=D delay=D easing=WORD frames=F [always] [global]`, `F` encoded by
+## `tween duration=D delay=D easing=WORD [repeat=N|forever] [alternate=1] frames=F [always] [global]`, `F` encoded by
 ## `AnimSpec.encode`. `Tween.fade({})` is
 ## `tween duration=400 delay=0 easing=linear frames=0%25{alpha:0}`.
 Tween :: { spec : Str }.{
@@ -113,6 +113,19 @@ Tween :: { spec : Str }.{
 	flip : Flip -> Tween
 	flip = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { mx: 1, my: 1 } })
 
+	## For `play:`: `n` passes, at least 1. A pass back (`alternate`) counts one. It replaces an
+	## earlier `repeat` or `forever`.
+	repeat : Tween, U64 -> Tween
+	repeat = |a, n| { spec: with_word(a.spec, "repeat", if (n == 1) "" else n.to_str()) }
+
+	## For `play:`: passes until the node goes.
+	forever : Tween -> Tween
+	forever = |a| { spec: with_word(a.spec, "repeat", "forever") }
+
+	## For `play:`: each second pass plays back.
+	alternate : Tween -> Tween
+	alternate = |a| { spec: with_word(a.spec, "alternate", "1") }
+
 	## The spec also plays under reduced motion. Once; before `global`.
 	always : Tween -> Tween
 	always = |a| { spec: AnimSpec.always(a.spec) }
@@ -140,6 +153,26 @@ Tween :: { spec : Str }.{
 	## The play when a keyed item moves (`animate:`, FLIP): `data-boink-animate`.
 	animate : Tween -> Attr(s)
 	animate = |a| Static("data-boink-animate", a.spec)
+
+	## The play that begins with the node and ends with it (`play:`): `data-boink-play`. It also
+	## plays at the first mount of the app, where `in:` does not.
+	play : Tween -> Attr(s)
+	play = |a| Static("data-boink-play", a.spec)
+
+	# The spec with the field `name` (empty value: without it). The fields that a call sets are
+	# before `frames=`, in one order for any order of the calls.
+	with_word : Str, Str, Str -> Str
+	with_word = |spec, name, value| {
+		toks = spec.split_on(" ")
+		words = ["repeat", "alternate"].map(
+			|w|
+				if (w != name) Str.join_with(toks.keep_if(|t| t.starts_with("${w}=")), "")
+				else if (value == "") ""
+				else "${w}=${value}",
+		).keep_if(|w| w != "")
+		rest = toks.keep_if(|t| !(t.starts_with("repeat=") or t.starts_with("alternate=")))
+		Str.join_with(rest.map(|t| if (t.starts_with("frames=")) Str.join_with(words.append(t), " ") else t), " ")
+	}
 
 	wire : U64, U64, Easing, List((Dec, Str)) -> Str
 	wire = |duration, delay, easing, frames| "tween duration=${duration.to_str()} delay=${delay.to_str()} easing=${easing_wire(easing)} frames=${AnimSpec.encode(AnimSpec.frames(frames))}"
@@ -181,6 +214,14 @@ expect Tween.fade({}).global().always().text() == "tween duration=400 delay=0 ea
 expect Tween.fade({}).global().global().always().always().text() == "tween duration=400 delay=0 easing=linear frames=0%25{alpha:0} always global"
 expect Tween.flip({}).global().text() == "tween duration=400 delay=0 easing=outCubic frames=0%25{mx:1;my:1} global"
 
+# repeat, forever, alternate: before `frames=`, in one order; a second call replaces the first; `repeat(1)` writes nothing.
+expect Tween.fade({ duration: 800 }).forever().alternate().text() == "tween duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{alpha:0}"
+expect Tween.fade({ duration: 800 }).always().alternate().repeat(3).text() == "tween duration=800 delay=0 easing=linear repeat=3 alternate=1 frames=0%25{alpha:0} always"
+expect Tween.fade({}).forever().repeat(2).text() == Tween.fade({}).repeat(2).text()
+expect Tween.fade({}).repeat(2).forever().text() == Tween.fade({}).forever().text()
+expect Tween.fade({}).forever().repeat(1).text() == Tween.fade({}).text()
+expect Tween.fade({}).alternate().alternate().text() == Tween.fade({}).alternate().text()
+
 # The attach functions: a static attribute with the spec.
 static_of : Attr({}) -> Try((Str, Str), [NotStatic])
 static_of = |a|
@@ -191,6 +232,6 @@ static_of = |a|
 
 expect {
 	spec = Tween.fade({}).text()
-	got = [Tween.transition(Tween.fade({})), Tween.intro(Tween.fade({})), Tween.outro(Tween.fade({})), Tween.animate(Tween.fade({}))].map(static_of)
-	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec))]
+	got = [Tween.transition(Tween.fade({})), Tween.intro(Tween.fade({})), Tween.outro(Tween.fade({})), Tween.animate(Tween.fade({})), Tween.play(Tween.fade({}))].map(static_of)
+	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec)), Ok(("data-boink-play", spec))]
 }

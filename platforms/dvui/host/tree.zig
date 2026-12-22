@@ -223,6 +223,8 @@ pub const Proto = struct {
     anim: bool = false,
     /// E8e: a `data-boink-animate` attribute (FLIP).
     flip: bool = false,
+    /// K6: the spec of its `data-boink-play` (`tween.NONE`: none).
+    play: u32 = tween.NONE,
 };
 
 const Tmpl = struct { protos: []Proto, descs: []compile.ProtoDesc, attrs: []compile.AttrDesc };
@@ -415,7 +417,15 @@ pub const Tree = struct {
                 if (isAnimAttr(a.name)) {
                     p.anim = true;
                     if (std.mem.eql(u8, a.name, "data-boink-animate")) p.flip = true;
-                    if (a.code == compile.STATIC) _ = t.animSpec(d.name, a.name, a.value);
+                    if (a.code != compile.STATIC) continue;
+                    const si = t.animSpec(d.name, a.name, a.value) orelse continue;
+                    const s = t.tween.spec(si);
+                    if (std.mem.eql(u8, a.name, "data-boink-play")) {
+                        p.play = si;
+                        if (s.duration_ns <= 0) t.check("<{s}> {s}: a play of 0 ms is not played (\"{s}\")", .{ d.name, a.name, a.value });
+                    } else if (s.repeat != 1 or s.alternate) {
+                        t.check("<{s}> {s}: repeat and alternate are not played here (\"{s}\")", .{ d.name, a.name, a.value });
+                    }
                     continue;
                 }
                 if (a.code != compile.STATIC) continue;
@@ -460,6 +470,8 @@ pub const Tree = struct {
                 t.insert(@intCast(base + p.parent), h, NONE);
             }
             if (t.styler) |st| st.cloned(h);
+            // `play:`: from the node's clone to its free, also where no `intro` runs.
+            if (p.play != NONE) t.tween.loop(h, n.gen, p.play);
         }
         if (t.styler) |st| st.structure(parent);
         t.markDirty(parent, .{ .layout = true });
@@ -819,7 +831,7 @@ pub const Tree = struct {
     /// The clock is `now` (ns; DVUI's frame time in the walk, the simulation's in the
     /// headless host): plays begin and end, and the blocks whose outros ended go.
     pub fn tweenTick(t: *Tree, now: i64) void {
-        if (t.tween.plays.items.len == 0 and t.tween.due.items.len == 0) {
+        if (t.tween.idle()) {
             t.tween.now = now;
             return;
         }
@@ -866,7 +878,10 @@ pub const Tree = struct {
 
     /// E8e, the walk: node `h` was drawn at `at` (logical px, with its play's offset).
     pub fn placed(t: *Tree, h: u32, at: [2]f32) void {
-        t.places.put(t.gpa, h, .{ .gen = t.node(h).gen, .x = at[0], .y = at[1] }) catch oom();
+        // The offset of a `play:` is not a place: a FLIP from it would add it two times.
+        const gen = t.node(h).gen;
+        const l = t.tween.loopValues(h, gen) orelse tween.Values{};
+        t.places.put(t.gpa, h, .{ .gen = gen, .x = at[0] - l.dx, .y = at[1] - l.dy }) catch oom();
     }
 
     /// Node `h` is in a leaving range (it or a node around it is a leaving top node).
@@ -927,7 +942,7 @@ pub const Tree = struct {
             c = next;
         }
         const n = t.node(h);
-        if (n.flags.anim) t.tween.drop(h);
+        if (n.flags.anim) t.tween.free(h);
         freeStorage(t.gpa, n);
         n.* = .{ .gen = n.gen };
     }
@@ -1395,4 +1410,27 @@ test "E8e: flip keeps the places of the marked nodes before the anchor; the next
     try tt.expect(!t.flipTo(4, .{ 0, 0 }));
     try tt.expectApproxEqAbs(@as(f32, -20), t.tweenAt(3).?.dy, 1e-4);
     try tt.expectApproxEqAbs(@as(f32, 20), t.tweenAt(4).?.dy, 1e-4);
+}
+
+test "K6: play: from the clone to the free; its offset is not a FLIP place; a check line for 0 ms" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    const attrs = [_]compile.AttrDesc{
+        .{ .code = compile.STATIC, .name = "data-boink-play", .value = "tween duration=200 delay=0 easing=linear repeat=forever frames=0%25{dy:8}100%25{dy:8}" },
+        .{ .code = compile.STATIC, .name = "data-boink-animate", .value = "tween duration=200 delay=0 easing=linear frames=0%25{mx:1;my:1}" },
+    };
+    tmpl(&t, 0, &.{ desc(.element, NONE, "column", &.{}), desc(.anchor, 0, "", &.{}) });
+    tmpl(&t, 1, &.{desc(.element, NONE, "column", &attrs)});
+    t.clone(0, 1, NONE);
+    try tt.expect(t.tween.idle());
+    t.clone(1, 3, 2);
+    t.tweenTick(0);
+    try tt.expectApproxEqAbs(@as(f32, 8), t.tweenAt(3).?.dy, 1e-4);
+    // Drawn at its place 0 with the offset 8; moved to 20: the FLIP is from 0, the loop on top.
+    t.placed(3, .{ 0, 8 });
+    t.flip(2);
+    try tt.expect(t.flipTo(3, .{ 0, 20 }));
+    try tt.expectApproxEqAbs(@as(f32, -12), t.tweenAt(3).?.dy, 1e-4);
+    t.remove(3, 3);
+    try tt.expect(t.tween.idle());
 }

@@ -1,0 +1,55 @@
+test "DVUI scripts/play"
+ok 1 expect-count css "#first" 1
+ok 2 host "expect" "transitions" "1"
+ok 3 click css "#both_btn"
+ok 4 host "expect" "tween" "#both" "alpha=0 dx=8"
+ok 5 host "expect" "transitions" "3"
+ok 6 advance 100
+ok 7 host "expect" "tween" "#both" "alpha=0.5 dx=6"
+ok 8 advance 100
+ok 9 host "expect" "tween" "#both" "alpha=1 dx=4"
+ok 10 host "expect" "transitions" "2"
+ok 11 advance 300
+ok 12 host "expect" "tween" "#both" "alpha=1 dx=6"
+ok 13 click css "#both_btn"
+ok 14 host "expect" "leaving" "1"
+ok 15 host "expect" "tween" "#both" "alpha=1 dx=6"
+ok 16 advance 100
+ok 17 host "expect" "tween" "#both" "alpha=0.5 dx=4"
+ok 18 expect-law
+ok 19 advance 100
+ok 20 expect-count css "#both" 0
+ok 21 host "expect" "leaving" "0"
+ok 22 host "expect" "transitions" "1"
+ok 23 click css "#finite_btn"
+ok 24 host "expect" "tween" "#finite" "alpha=1"
+ok 25 host "expect" "transitions" "2"
+ok 26 advance 200
+ok 27 host "expect" "tween" "#finite" "alpha=0.5"
+ok 28 advance 200
+ok 29 host "expect" "tween" "#finite" "alpha=0.5"
+ok 30 advance 200
+ok 31 host "expect" "tween" "#finite" "alpha=0.5"
+ok 32 advance 100
+ok 33 host "expect" "tween" "#finite" "alpha=1"
+ok 34 host "expect" "transitions" "1"
+ok 35 advance 100
+ok 36 host "expect" "tween" "#finite" "alpha=1"
+ok 37 host "expect" "transitions" "1"
+ok 38 host "motion" "reduce"
+ok 39 click css "#calm_btn"
+ok 40 host "expect" "tween" "#first" "alpha=1"
+ok 41 host "expect" "tween" "#calm" "alpha=0"
+ok 42 host "expect" "transitions" "1"
+ok 43 advance 100
+ok 44 host "expect" "tween" "#calm" "alpha=0.5"
+ok 45 host "motion" "full"
+ok 46 host "expect" "transitions" "2"
+ok 47 click css "#calm_btn"
+ok 48 expect-count css "#calm" 0
+ok 49 host "expect" "transitions" "1"
+ok 50 host "checks" "<label> data-boink-play: a play of 0 ms is not played (\"tween duration=0 delay=0 easing=linear repeat=forever frames=0%25{alpha:0}\")"
+ok 51 click css "#zero_btn"
+ok 52 host "expect" "transitions" "1"
+ok 53 expect-law
+passed 53 of 53

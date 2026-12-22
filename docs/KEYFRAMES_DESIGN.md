@@ -1,6 +1,6 @@
 # Keyframes on a time line: design (row KT1)
 
-Status: accepted by the user on 2026-12-20 (Q1 to Q4 as recommended). In 0.0.6: native `<progress>` on mobile, then K1 (built: the refusals) and K2 (built: `play:` on Android). K3 to K6 and `core.Timeline` come later. Designed against 6e5dc8d5; K1 and K2 are built. The general model is `docs/ANIMATION_DESIGN.md` 11. The first design file of KT1 is lost, so this is a new design; section 6 lists what was decided anew.
+Status: accepted by the user on 2026-12-20 (Q1 to Q4 as recommended). In 0.0.6: native `<progress>` on mobile, then K1 (built: the refusals) and K2 (built: `play:` on Android). K3 to K6 (`core.Timeline` is K4) are built too. Designed against 6e5dc8d5. The general model is `docs/ANIMATION_DESIGN.md` 11. The first design file of KT1 is lost, so this is a new design; section 6 lists what was decided anew.
 
 Labels: [measured] built or run in a prototype for this design. [source] read in this repository. [docs] read in vendor pages for `docs/MOBILE_ANIMATION_DESIGN.md`. [inferred] not checked.
 
@@ -10,7 +10,7 @@ Labels: [measured] built or run in a prototype for this design. [source] read in
 |---|---|
 | `play:` on the web and Blitz | No. CSS does all of it: start, end, repeat, alternate, reduced motion, server render. In `runtime.js` it costs every app 641 B raw and 115 B Brotli [measured]. It is refused, with a text that names the CSS way |
 | `play:` on Android and iOS | Yes, small. There is no CSS, no repeated animation and no `progress` element there. The wire and the parser are built |
-| `play:` on macOS and DVUI | Not now. macOS has `<progress indeterminate>` for a busy state. DVUI has only a bar with a value, so a loop there has no replacement. Refused, with a text. Build it when an app asks |
+| `play:` on macOS and DVUI | Not in 0.0.6 (refused then, with a text). Built later (K5, K6) |
 | A time line in the model (`core.Timeline`) | A little. Only a view that reads, seeks or reverses the time needs it. It is cheap: pure Roc, no host code, 0 B for other apps, 2.0 KB of wasm in an app that uses it [measured] |
 | `Html.motion` | No. It saves part of one line. It is dropped |
 
@@ -203,8 +203,8 @@ A `Forever` time line costs one Roc call for each frame as long as it is mounted
 |---|---|---|---|---|
 | Web | refused | "the html targets play keyframes with CSS. Use `animate-*` in `class`, or `@keyframes` in your stylesheet." | built-in way: `<boink:frame>` | JS 0 B. With `play:` it would be 95,773 to 96,414 B raw (budget 96,512) and 24,752 to 24,867 B Brotli (budget 24,960), for every app [measured] |
 | Blitz | refused | as the web | as the web | 0. Stylo plays infinite and alternating keyframes; `anim_mix.scm` has an infinite one [source] |
-| DVUI | refused | "the dvui target has no repeated keyframes. Use `in:` for a play that happens once." | later: no frame subscription | If built: about 120 lines in `tween.zig` and `tree.zig`. The player has one play for each node, so it needs a second list. A forever play redraws the window at each frame |
-| macOS | additive layer animations of their own keys, `repeatCount` and `autoreverses` [built, K5] | a spring with `repeat`, a duration 0, a row, swap or disclose kind: one log line; `play:row_*`, `swap`, `disclose`, `flip`: a boink error | later, as DVUI | If built: about 100 lines in `Anim.swift` and `anim_eval.zig`. The render server draws it, so the app has no frame work. Trap: with `autoreverses`, a `repeatCount` of Core Animation is a pass and its pass back, so it is n / 2 |
+| DVUI | built (K6): a second list beside the plays of the player (`Loop` in `tween.zig`), started at the node's clone and ended at its free. `.repeat(n)`, `.forever()`, `.alternate()` on a `dvui.Tween` | a duration 0: one check line; DVUI has no spring | later: no frame subscription | A forever play redraws the window at each frame; a finished or parked one asks for none. No stop in the background |
+| macOS | additive layer animations of their own keys, `repeatCount` and `autoreverses` [built, K5] | a spring with `repeat`, a duration 0, a row, swap or disclose kind: one log line; `play:row_*`, `swap`, `disclose`, `flip`: a boink error | later, as DVUI | In `Anim.swift` and `anim_eval.zig`. The render server draws it, so the app has no frame work. Trap: with `autoreverses`, a `repeatCount` of Core Animation is a pass and its pass back, so it is n / 2 |
 | Android | Compose: a fourth layer `play` in `Player.kt`. Its own clock on the frame clock of the player, and no `repeatable` of Compose: there the delay of a `tween` comes back in each pass, and a new duration scale does not reach a play that runs. One job steps all loops [built] | a spring with `repeat`, a duration 0: one log line | later; `<boink:frame>` is refused with the text that is there | About 160 lines of Kotlin. The `.so` does not change. Frame cost: in a release build on the emulator 1 loop takes 0.4 to 0.6 ms of the UI thread for a frame and 100 loops 1.4 to 1.6 ms; in a debug build 1.3 and 13 to 15 ms [measured, `cost` of `play.py`] |
 | iOS | SwiftUI: a layer `play` with its own clock, as Android: a `TimelineView(.animation(paused:))`, the passes of the Core (`AnimSpec.pass`), eased with `UnitCurve` or `Spring`. No `repeatCount` or `repeatForever`: there `.delay` can come back in each pass, and a forever animation has no call that ends it [built] | as Android | later | About 170 lines of Swift in the core and the replay app |
 
@@ -232,7 +232,7 @@ Each row needs the `fmt` gate. Size: S is below 150 lines with tests, M below 50
 | K3 (done) | `play:` in the Swift core and the replay app, with the same `play.cases` | `platforms/ios/host/{Core,App}`, `tests/ios/` | `ios-core-test`, the workflow `ios.yml` | as K2 | Opus, M, after AN10 is merged | Nothing that a user sees: there is no released iOS host. The text type-checks and the core writes one log line |
 | K4 | `core.Timeline`, a recipe, one spec | `packages/core/{Timeline,main}.roc`, `tests/parity/timeline/`, `tests/parity/specs/timeline.scm`, `docs/RECIPES.md` | `test-roc`, `spec-web`, `spec-blitz-*`, `sizes` (no change) | `reverse` starts at the end and not at the head; `alternate` ignored; the last pass ends at 0; it moves on after the end | Sonnet, S (the prototype is about 120 lines of Roc) | Seek, reverse and repeat in the model. One pass forward works today: a linear `Motion.tween` and your own function of its value |
 | K5 (done) | `play:` on macOS | `packages/macos/{MacAnim.roc,boink.zon}`, `platforms/macos/host/Anim.swift`, `engine/anim_eval.zig` | `macos-engine-test`, `macos-linux-spec`, the Mac CI | `repeatCount` not halved; reduced motion ignored | Opus, M | A pulse on macOS |
-| K6 | `play:` on DVUI | `packages/dvui/{Tween.roc,boink.zon}`, `platforms/dvui/host/{tween,tree}.zig` | `dvui-test-engine`, `spec-dvui-*` | an intro replaces the play; a window that stays awake after the end | Opus, M | A pulse or a busy mark on DVUI |
+| K6 (done) | `play:` on DVUI | `packages/dvui/{Tween.roc,Dvui.roc,boink.zon}`, `platforms/dvui/host/{tween,tree}.zig`, `tests/dvui/{apps/play.roc,scripts/play.scm}` | `dvui-test-engine`, `spec-dvui-*` | an intro replaces the play; a window that stays awake after the end | Opus, M | A pulse or a busy mark on DVUI |
 
 | Order | Reason |
 |---|---|
@@ -248,7 +248,7 @@ Each row needs the `fmt` gate. Size: S is below 150 lines with tests, M below 50
 |---|---|---|---|
 | Q1 | May the web and Blitz refuse `play:` and point to CSS, as they do for `pose`? | Yes. It saves 641 B of JS in every app, and the CSS way also starts before the script and follows the browser's rules | Decided 2026-12-20: as recommended |
 | Q2 | May keys in the model be a type of their own, `core.Timeline`, in place of `Motion.keys`, and come after 0.0.6? | Yes to both. As a kind of `Motion` they cost 1.9 KB in each app with a tween. No example in the repository needs them now | Decided 2026-12-20: as recommended |
-| Q3 | Do macOS and DVUI get `play:` at all? | Not before an app asks. They refuse it with a text | Decided 2026-12-20: as recommended |
+| Q3 | Do macOS and DVUI get `play:` at all? | Not before an app asks. They refuse it with a text | Decided 2026-12-20: as recommended. Changed for 0.0.8: both have `play:` (K5, K6) |
 | Q4 | Phones have no busy indicator. Is a native `<progress>` element wanted, and is it before K2? | Yes, as its own row. If only one of the two fits in 0.0.6, take `<progress>`: a busy state is the most frequent loop, and the native one is better than a turning image | Decided 2026-12-20: as recommended. Built in 0.0.6 |
 
 ## 6. What was decided anew, and dead ends

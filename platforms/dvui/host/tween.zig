@@ -5,7 +5,8 @@
 //! clock.
 //!
 //! - **Spec** (`parse`): the wire of `packages/dvui/Tween.roc`,
-//!   `tween duration=D delay=D easing=WORD frames=F [always] [global]`, values encoded as
+//!   `tween duration=D delay=D easing=WORD [repeat=N|forever] [alternate=1] frames=F [always]
+//!   [global]`, values encoded as
 //!   `AnimSpec.encode` does (`%XX`). `F` is `T%{name:value;...}...`, `T` 0 to 100; a frame
 //!   names only the properties that differ from the node's own state. Any other kind (`css`),
 //!   no `frames=`, an unknown property or easing word: the spec does not play, and the tree
@@ -32,6 +33,12 @@
 //!   was the last outro play of its leaving block, the block is given back (`left`), so the
 //!   engine removes its nodes. A leaving block with no play (no spec, reduced motion) is
 //!   given back at the next tick.
+//! - **Loop** (`play:`, `loop`; docs/KEYFRAMES_DESIGN.md 2): a list of its own beside the plays,
+//!   one per node, from the node's clone to its free. `delay` once, then `repeat` passes of the
+//!   frames (`alternate`: each second one back), then it goes: the own state. No hook of `in:`,
+//!   `out:` or FLIP touches it; the values multiply (alpha, height, width) and add (dx, dy) with
+//!   the play's. Reduced motion without `always`: a finite loop ends, a forever one is parked and
+//!   starts at pass 1 when the setting goes off.
 //! - **Reversal**: an outro over a running intro, or a revival over a running outro, goes on
 //!   from the drawn position (`turn`, D3): the progress `p0` where the new spec's easing gives
 //!   `1 - e` of the old one's. It is `1 - p` for a symmetric easing only.
@@ -120,6 +127,10 @@ pub const Spec = struct {
     always: bool,
     /// Also plays when a block around the node mounts or leaves.
     global: bool,
+    /// The passes of a `play:`; 0: forever.
+    repeat: u32 = 1,
+    /// Each second pass of a `play:` plays back.
+    alternate: bool = false,
 };
 
 pub const Parsed = union(enum) { ok: Spec, bad: []const u8 };
@@ -200,6 +211,13 @@ pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
             const ms = std.fmt.parseInt(u32, v, 10) catch return .{ .bad = "a bad duration or delay" };
             const ns = @as(i64, ms) * std.time.ns_per_ms;
             if (name[1] == 'u') spec.duration_ns = ns else spec.delay_ns = ns;
+        } else if (std.mem.eql(u8, name, "repeat")) {
+            const n: u32 = if (std.mem.eql(u8, v, "forever")) 0 else std.fmt.parseInt(u32, v, 10) catch 0;
+            if (n == 0 and !std.mem.eql(u8, v, "forever")) return .{ .bad = "a bad repeat (repeat=N or forever)" };
+            spec.repeat = n;
+        } else if (std.mem.eql(u8, name, "alternate")) {
+            if (!std.mem.eql(u8, v, "1")) return .{ .bad = "a bad alternate (alternate=1)" };
+            spec.alternate = true;
         } else if (std.mem.eql(u8, name, "easing")) {
             spec.ease = easeOf(v) orelse return .{ .bad = "an unknown easing word" };
         } else if (std.mem.eql(u8, name, "frames")) {
@@ -293,6 +311,16 @@ pub const Play = struct {
     flip: bool = false,
 };
 
+/// The `play:` of a node.
+pub const Loop = struct {
+    node: u32,
+    gen: u32,
+    spec: u32,
+    /// The clock time of its start (the delay comes after it); null until the first tick, and
+    /// while reduced motion parks it.
+    t0: ?i64 = null,
+};
+
 /// A node's state this frame: the factor of its alpha, its paint offset (logical px) and the
 /// fractions of its min size.
 pub const Values = struct { alpha: f32 = 1, dx: f32 = 0, dy: f32 = 0, height: f32 = 1, width: f32 = 1 };
@@ -305,6 +333,7 @@ pub const Player = struct {
     /// Spec text (owned) to its index in `specs`, or BAD.
     texts: std.StringHashMapUnmanaged(u32) = .empty,
     plays: std.ArrayList(Play) = .empty,
+    loops: std.ArrayList(Loop) = .empty,
     /// Leaving blocks with no play to wait for: given back at the next tick.
     due: std.ArrayList(u64) = .empty,
     /// The clock at the last tick (ns; the caller's clock).
@@ -323,6 +352,7 @@ pub const Player = struct {
         while (it.next()) |k| p.gpa.free(k.*);
         p.texts.deinit(p.gpa);
         p.plays.deinit(p.gpa);
+        p.loops.deinit(p.gpa);
         p.due.deinit(p.gpa);
     }
 
@@ -382,22 +412,71 @@ pub const Player = struct {
     pub fn valuesOf(p: *const Player, pl: *const Play) Values {
         const s = p.spec(pl.spec);
         const e = s.ease(p.progress(pl));
-        const pos = if (pl.side == .in) e else 1 - e;
+        return at(s, if (pl.side == .in) e else 1 - e, pl.fx, pl.fy);
+    }
+
+    /// The values of the frames of `s` at position `pos`, with the FLIP delta `fx`, `fy`.
+    fn at(s: *const Spec, pos: f32, fx: f32, fy: f32) Values {
         var v: [N_PROPS]f32 = undefined;
         for (&v, 0..) |*x, k| x.* = sample(s.frames, k, pos);
         return .{
             .alpha = v[@intFromEnum(Prop.alpha)],
-            .dx = v[@intFromEnum(Prop.dx)] + v[@intFromEnum(Prop.mx)] * pl.fx,
-            .dy = v[@intFromEnum(Prop.dy)] + v[@intFromEnum(Prop.my)] * pl.fy,
+            .dx = v[@intFromEnum(Prop.dx)] + v[@intFromEnum(Prop.mx)] * fx,
+            .dy = v[@intFromEnum(Prop.dy)] + v[@intFromEnum(Prop.my)] * fy,
             .height = v[@intFromEnum(Prop.height)],
             .width = v[@intFromEnum(Prop.width)],
         };
     }
 
-    /// The values of `node` now: its play's, else null (the own state).
+    /// The values of `node` now: its play's and its loop's together, else null (the own state).
     pub fn values(p: *const Player, node: u32, gen: u32) ?Values {
-        const pl = p.playOf(node, gen) orelse return null;
-        return p.valuesOf(pl);
+        const own: ?Values = if (p.playOf(node, gen)) |pl| p.valuesOf(pl) else null;
+        const l = p.loopValues(node, gen) orelse return own;
+        var v = own orelse return l;
+        v.alpha *= l.alpha;
+        v.dx += l.dx;
+        v.dy += l.dy;
+        v.height *= l.height;
+        v.width *= l.width;
+        return v;
+    }
+
+    fn findLoop(p: *const Player, node: u32) ?usize {
+        for (p.loops.items, 0..) |l, k| if (l.node == node) return k;
+        return null;
+    }
+
+    /// Reduced motion stops a loop of this spec.
+    fn parked(p: *const Player, s: *const Spec) bool {
+        return p.reduced and !s.always;
+    }
+
+    /// Ns since the delay of `l` ended (below 0: in the delay).
+    fn elapsed(p: *const Player, l: *const Loop, s: *const Spec) i64 {
+        return (if (l.t0) |t0| p.now - t0 else 0) - s.delay_ns;
+    }
+
+    /// All passes of `l` are over.
+    fn over(p: *const Player, l: *const Loop, s: *const Spec) bool {
+        return s.repeat != 0 and p.elapsed(l, s) >= s.duration_ns *| s.repeat;
+    }
+
+    /// The values of the loop of `node` now; null: the own state (no loop, parked, in its delay, over).
+    pub fn loopValues(p: *const Player, node: u32, gen: u32) ?Values {
+        const l = &p.loops.items[p.findLoop(node) orelse return null];
+        if (l.gen != gen) return null;
+        const s = p.spec(l.spec);
+        const t = p.elapsed(l, s);
+        if (p.parked(s) or t < 0 or p.over(l, s)) return null;
+        var x: f32 = @floatCast(@as(f64, @floatFromInt(@rem(t, s.duration_ns))) / @as(f64, @floatFromInt(s.duration_ns)));
+        if (s.alternate and @rem(@divTrunc(t, s.duration_ns), 2) == 1) x = 1 - x;
+        return at(s, s.ease(x), 0, 0);
+    }
+
+    /// The node `node` is made with the `play:` spec `si`. A spec of 0 ms does not play.
+    pub fn loop(p: *Player, node: u32, gen: u32, si: u32) void {
+        if (p.spec(si).duration_ns <= 0) return;
+        p.loops.append(p.gpa, .{ .node = node, .gen = gen, .spec = si }) catch oom();
     }
 
     fn put(p: *Player, pl: Play) void {
@@ -468,14 +547,27 @@ pub const Player = struct {
         }
     }
 
-    /// The play of `node` ends without an end (its node is freed).
+    /// The play of `node` ends without an end. Its loop goes on.
     pub fn drop(p: *Player, node: u32) void {
         if (p.find(node)) |k| _ = p.plays.swapRemove(k);
     }
 
-    /// Plays now.
+    /// The node `node` is freed: its play and its loop end.
+    pub fn free(p: *Player, node: u32) void {
+        p.drop(node);
+        if (p.findLoop(node)) |k| _ = p.loops.swapRemove(k);
+    }
+
+    /// Plays now, and loops that are not parked: each needs the next frame.
     pub fn running(p: *const Player) usize {
-        return p.plays.items.len;
+        var n = p.plays.items.len;
+        for (p.loops.items) |l| n += @intFromBool(!p.parked(p.spec(l.spec)));
+        return n;
+    }
+
+    /// Nothing for `tick` to do.
+    pub fn idle(p: *const Player) bool {
+        return p.plays.items.len == 0 and p.loops.items.len == 0 and p.due.items.len == 0;
     }
 
     /// The clock is `now`: plays begin and end. The leaving blocks to give back go to `left`.
@@ -498,6 +590,25 @@ pub const Player = struct {
             }
             if (pl.side == .out) ended.append(p.gpa, pl.block) catch oom();
             _ = p.plays.swapRemove(k);
+        }
+        var j: usize = 0;
+        while (j < p.loops.items.len) {
+            const l = &p.loops.items[j];
+            const s = p.spec(l.spec);
+            if (p.parked(s)) {
+                l.t0 = null;
+                if (s.repeat != 0) {
+                    _ = p.loops.swapRemove(j);
+                    continue;
+                }
+            } else {
+                if (l.t0 == null) l.t0 = now;
+                if (p.over(l, s)) {
+                    _ = p.loops.swapRemove(j);
+                    continue;
+                }
+            }
+            j += 1;
         }
         for (ended.items) |b| {
             const waits = for (p.plays.items) |pl| {
@@ -692,4 +803,82 @@ test "turn: the drawn value goes on at an interrupt, for OutCubic and three fram
     try near(b2, pl.values(2, 0).?.alpha);
     // A symmetric (linear) turn keeps the old rule, 1 - p.
     try near(0.75, turn(pl.spec(lin), 0.25, pl.spec(lin)));
+}
+
+test "loop: passes, delay once, alternate, its own layer beside the plays, the end" {
+    var pl = Player.init(tt.allocator);
+    defer pl.deinit();
+    var bad: ?[]const u8 = null;
+    const ms = std.time.ns_per_ms;
+    const thrice = pl.specOf("tween duration=100 delay=30 easing=linear repeat=3 alternate=1 frames=0%25{alpha:0;dx:10}", &bad).?;
+    const fade = pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{alpha:0;dx:4}", &bad).?;
+    try tt.expect(pl.specOf("tween repeat=0 frames=0%25{}", &bad) == null and bad != null);
+    try tt.expect(pl.specOf("tween repeat=x frames=0%25{}", &bad) == null);
+    try tt.expect(pl.specOf("tween alternate=0 frames=0%25{}", &bad) == null);
+    var left: std.ArrayList(u64) = .empty;
+    defer left.deinit(tt.allocator);
+    pl.loop(1, 0, thrice);
+    try tt.expectEqual(@as(?Values, null), pl.values(1, 0));
+    pl.tick(0, &left);
+    pl.tick(29 * ms, &left);
+    try tt.expectEqual(@as(?Values, null), pl.values(1, 0));
+    pl.tick(55 * ms, &left);
+    try near(0.25, pl.values(1, 0).?.alpha);
+    // The second pass goes back, with no delay of its own.
+    pl.tick(155 * ms, &left);
+    try near(0.75, pl.values(1, 0).?.alpha);
+    pl.tick(255 * ms, &left);
+    try near(0.25, pl.values(1, 0).?.alpha);
+    // An intro and an outro of the node run beside it: alphas multiply, offsets add.
+    pl.intro(1, 0, fade);
+    pl.tick(255 * ms, &left);
+    pl.tick(280 * ms, &left);
+    try near(0.5 * 0.125, pl.values(1, 0).?.alpha);
+    try near(5 + 3.5, pl.values(1, 0).?.dx);
+    try tt.expectEqual(@as(usize, 2), pl.running());
+    _ = pl.outro(1, 0, fade, 3);
+    try tt.expectEqual(@as(usize, 2), pl.running());
+    pl.drop(1);
+    pl.tick(329 * ms, &left);
+    try tt.expectEqual(@as(usize, 1), pl.running());
+    // The end of the third pass: the own state, and nothing that asks for a frame.
+    pl.tick(330 * ms, &left);
+    try tt.expectEqual(@as(?Values, null), pl.values(1, 0));
+    try tt.expectEqual(@as(usize, 0), pl.running());
+    try tt.expect(pl.idle());
+}
+
+test "loop: reduced motion, always, 0 ms, free" {
+    var pl = Player.init(tt.allocator);
+    defer pl.deinit();
+    var bad: ?[]const u8 = null;
+    const ms = std.time.ns_per_ms;
+    const ever = pl.specOf("tween duration=100 delay=0 easing=linear repeat=forever frames=0%25{alpha:0}", &bad).?;
+    const keep = pl.specOf("tween duration=100 delay=0 easing=linear repeat=forever frames=0%25{alpha:0} always", &bad).?;
+    const twice = pl.specOf("tween duration=100 delay=0 easing=linear repeat=2 frames=0%25{alpha:0}", &bad).?;
+    const zero = pl.specOf("tween duration=0 delay=0 easing=linear repeat=forever frames=0%25{alpha:0}", &bad).?;
+    var left: std.ArrayList(u64) = .empty;
+    defer left.deinit(tt.allocator);
+    pl.loop(4, 0, zero);
+    try tt.expectEqual(@as(usize, 0), pl.running());
+    pl.loop(1, 0, ever);
+    pl.loop(2, 0, keep);
+    pl.loop(3, 0, twice);
+    pl.tick(0, &left);
+    pl.tick(150 * ms, &left);
+    pl.reduced = true;
+    pl.tick(150 * ms, &left);
+    try tt.expectEqual(@as(?Values, null), pl.values(1, 0));
+    try near(0.5, pl.values(2, 0).?.alpha);
+    try tt.expectEqual(@as(usize, 1), pl.running());
+    pl.reduced = false;
+    pl.tick(170 * ms, &left);
+    // The forever one starts at pass 1; the finite one does not come back.
+    try near(0, pl.values(1, 0).?.alpha);
+    try tt.expectEqual(@as(?Values, null), pl.values(3, 0));
+    try tt.expectEqual(@as(usize, 2), pl.running());
+    try tt.expectEqual(@as(?Values, null), pl.values(1, 1));
+    pl.free(1);
+    pl.free(2);
+    try tt.expect(pl.idle());
 }

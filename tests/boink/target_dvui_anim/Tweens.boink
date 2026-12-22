@@ -30,6 +30,8 @@ init! = |_args, _ctx| { open: Bool.False, items: [{ id: "a" }, { id: "b" }] }
 			</column>
 			<label id="custom" in:custom={{ frame: |t, _u| { alpha: t } }}>custom</label>
 			<label id="spin" in:spin>spin</label>
+			<label id="pulse" play:spin|forever|alternate>pulse</label>
+			<label id="blink" play:fade|forever|always={{ duration: 800 }}>blink</label>
 		{/if}
 		<button id="rev" onclick={|_| items = items.rev()}>rev</button>
 		{#each items as t (t.id)}

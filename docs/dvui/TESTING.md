@@ -332,7 +332,7 @@ must match, unless `@n` is given.
 | `expect edit SEL "text"`, `expect focused SEL`, `expect splices N`, `expect disabled N`, `expect restyled N`, `expect themes N` | (DVUI) widget state |
 | `expect rects "FILE"`, `expect styles "FILE"` | (DVUI) layout and style goldens next to the script (`--boink-update` writes them). A rect is a widget's border box from the CSS layout; under `BOINK_LAYOUT=dvui` (the deprecated DVUI layout) rect goldens are read from a `dvui/` folder next to `FILE` |
 | `checks "line\nline"` | the tree check lines the next step must report (a negative test) |
-| `expect tween SEL "alpha=A dx=X dy=Y height=H width=W" [@n]` | (E8, `dvui.Tween`) the values the node is drawn with now, any of them, within 0.001; with no play its own state (`alpha=1 dx=0 dy=0 height=1 width=1`) |
+| `expect tween SEL "alpha=A dx=X dy=Y height=H width=W" [@n]` | (E8, `dvui.Tween`) the values the node is drawn with now, any of them, within 0.001; with no play its own state (`alpha=1 dx=0 dy=0 height=1 width=1`). A `play:` loop counts in the values, and each one that runs counts in `expect transitions N` |
 | `expect leaving N` | (E8) N top nodes of leaving blocks: drawn while their outro plays, not hit, not in the render law |
 | `expect transitions N` | headless: N tween plays running; DVUI: transitions, enter animations and tween plays unfinished in the last frame |
 | `motion reduce\|full` | reduced motion: a tween without `.always()` does not play, a leaving node goes at once (DVUI: transitions too) |
