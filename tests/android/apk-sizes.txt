@@ -24,7 +24,10 @@
 # NV6: the container of the native stack (Navigation 3 1.0.1 with navigationevent, Material's top app bars, Navigation.kt; Compose 1.9.4 to 1.9.5),
 #   measured on counter against 6fd17053: so +0 B, apk 29451150 to 29664527 (+213377 B), release-apk 4692657 to 4824122 (+131465 B).
 #   The design measured +82 KB for Navigation 3 alone in a small app; the rest is the bar. New limits of apk and release-apk: measured + 1 %, rounded up to 64 B.
+# NV8: sheets and covers (Material ModalBottomSheet, a Compose Dialog for the cover, Navigation.kt), measured on counter against
+#   a09bd0f0: so +0 B, apk 29680911 to 29713679 (+32768 B), release-apk 4824122 to 4944170 (+120048 B). New limit of release-apk:
+#   measured + 1 %, rounded up to 64 B; the apk limit holds.
 so-arm64-v8a 1167872
 so-x86_64 1306240
 apk 29961216
-release-apk 4872384
+release-apk 4993664
