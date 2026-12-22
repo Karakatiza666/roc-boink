@@ -279,7 +279,6 @@ pub fn useCycle(a: Allocator, sc: *const schemam.Schema, module: []const u8, src
             error.Reported => continue,
         };
         for (try componentsUsed(a, text, file.nodes)) |u| {
-            if (std.mem.eql(u8, u.name, name)) continue;
             const use: CycleUse = .{ .from = name, .to = u.name, .src = text, .at = u.at };
             if (!std.mem.eql(u8, u.name, module)) {
                 try found.append(a, .{ .use = use, .up = i });
