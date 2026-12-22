@@ -62,7 +62,7 @@ export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(
 /// A task start recorded by the phase-7 stub: its block, key and box (owned), and the act
 /// that started it with its write set (an await's task: its pending block; the event
 /// owned).
-pub const Start = struct { block: u64, key: []u8, task: abi.RocErasedCallable, act: ?tasks.RecordedAct };
+pub const Start = struct { block: u64, key: []u8, task: abi.RocErasedCallable, act: ?tasks.RecordedAct, top: bool = false };
 pub var started: std.ArrayList(Start) = .empty;
 pub var canceled: u32 = 0;
 
@@ -98,7 +98,7 @@ export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
 export fn roc_env(block: u64) callconv(.c) abi.RocListWith(u64, false) {
     enter();
     defer guard.leaveHost();
-    return tasks.env(block);
+    return tasks.env(tasks.topBlock(block));
 }
 export fn roc_first(ids: abi.RocListWith(u64, false)) callconv(.c) u64 {
     enter();
@@ -120,7 +120,7 @@ export fn roc_join(id: u64) callconv(.c) u16 {
 export fn roc_model(block: u64) callconv(.c) abi.RocBox {
     enter();
     defer guard.leaveHost();
-    return tasks.model(block);
+    return tasks.model(tasks.topBlock(block));
 }
 export fn roc_scope_close(id: u64) callconv(.c) void {
     enter();
@@ -146,7 +146,8 @@ export fn roc_start(block: u64, key: abi.RocStr, task: abi.RocErasedCallable) ca
     }
     const k = std.heap.c_allocator.dupe(u8, key.asSlice()) catch guard.fatal("out of memory");
     key.decref(&roc.host);
-    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = if (tasks.takeRoot()) null else tasks.recordAct() }) catch guard.fatal("out of memory");
+    const top = tasks.takeTop();
+    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = if (tasks.takeRoot()) null else tasks.recordAct(), .top = top }) catch guard.fatal("out of memory");
 }
 /// `Host.settle!`: the end of an await's task, with the table of its settled part (owned).
 export fn roc_settle(block: u64, table: @typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].?) callconv(.c) void {
@@ -163,7 +164,7 @@ export fn roc_take(id: u64) callconv(.c) abi.RocErasedCallable {
 export fn roc_write(block: u64, mode: u32, write: abi.RocErasedCallable) callconv(.c) void {
     enter();
     defer guard.leaveHost();
-    tasks.write(block, mode, write);
+    tasks.write(tasks.topBlock(block), mode, write);
 }
 export fn roc_ws(kind: u32, conn: u64, num: u64, bytes: abi.RocListWith(u8, false)) callconv(.c) Answer {
     enter();

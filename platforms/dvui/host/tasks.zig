@@ -170,6 +170,8 @@ const Info = struct {
     path: []u8,
     /// Canceled (set by the scheduler's `on_cancel`, also for a cascade).
     canceled: bool = false,
+    /// `Ctx.top`: reads and writes at the root block (`env_block` 0); its children too.
+    top: bool = false,
     /// The busy `when!` detector (R10): turns that ended in a `yield!` without
     /// budget after a write, with no other wait between.
     busy_turns: u32 = 0,
@@ -196,10 +198,27 @@ var keys: std.ArrayList(KeyEntry) = .empty;
 /// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
 var root_next: bool = false;
 
+/// Kind 65 with a text (`Ctx.top`): the next `Host.start!` also reads and writes at the root.
+var top_next: bool = false;
+
 /// Read and clear the root flag of kind 65 (a recorded start with no act is the root's).
 pub fn takeRoot() bool {
     defer root_next = false;
     return root_next;
+}
+
+/// Read and clear the top flag of kind 65.
+pub fn takeTop() bool {
+    defer top_next = false;
+    return top_next;
+}
+
+/// `Ctx.top`: the block that the running task reads and writes at (its `write`, the tag of
+/// its defers, `model`, `env` and `partGone`): the root for a top task, else `block`.
+pub fn topBlock(block: u64) u64 {
+    if (mode == .record) return block;
+    const i = currentInfo() orelse return block;
+    return if (i.top) 0 else block;
 }
 
 /// R9: the model and env of a freed block, while tasks that read through it run.
@@ -467,7 +486,7 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTaskAs(r.block, r.key, r.task, r.act, false);
+        startTaskAs(r.block, r.key, r.task, r.act, r.top, r.top);
         gpa.free(r.key);
         if (r.act) |x| gpa.free(x.act.event);
     }
@@ -556,7 +575,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTaskAs(r.block, r.key, r.task, r.act, false);
+        startTaskAs(r.block, r.key, r.task, r.act, r.top, r.top);
         gpa.free(r.key);
         if (r.act) |x| gpa.free(x.act.event);
     }
@@ -1314,8 +1333,9 @@ fn nearestId(block: u64, index: u32) ?[]const u8 {
 
 /// Start a task (`Host.start!`). Takes the key and the box.
 pub fn startTask(block: u64, key: []const u8, box: Callable) void {
+    const top = takeTop();
     const root = takeRoot();
-    startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null, root);
+    startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null, root, top);
 }
 
 /// The act a start had (record mode keeps it until `sim` or `real`), with its write set.
@@ -1330,8 +1350,10 @@ pub fn recordAct() ?RecordedAct {
 }
 
 /// `startTask` with the act that started the task (null: a task or `init!` did); `root`:
-/// owned by the root block, which keeps its key table (`Ctx.root`).
-fn startTaskAs(block: u64, key: []const u8, box: Callable, act: ?RecordedAct, root: bool) void {
+/// owned by the root block, which keeps its key table (`Ctx.root`); `top`: it also reads
+/// and writes at the root block (`Ctx.top`; a top task starts its tasks through its top `Ctx`,
+/// so they come with kind 65 too).
+fn startTaskAs(block_: u64, key: []const u8, box: Callable, act: ?RecordedAct, root: bool, top: bool) void {
     var owner: Owner = .{ .block = 0, .sub = NONE };
     var path: std.ArrayList(u8) = .empty;
     var writes: u64 = E.actWrites();
@@ -1357,6 +1379,7 @@ fn startTaskAs(block: u64, key: []const u8, box: Callable, act: ?RecordedAct, ro
     } else {
         path.appendSlice(gpa, "init") catch oom();
     }
+    const block: u64 = if (top) 0 else block_;
     if (root) owner = .{ .block = 0, .sub = NONE };
     if (live.items.len >= max_tasks) {
         // R15: a refused start is a task canceled at once.
@@ -1376,7 +1399,7 @@ fn startTaskAs(block: u64, key: []const u8, box: Callable, act: ?RecordedAct, ro
     serial += 1;
     started_count += 1;
     const i = gpa.create(Info) catch oom();
-    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .env_block = block, .path = path.toOwnedSlice(gpa) catch oom(), .writes = writes };
+    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .env_block = block, .path = path.toOwnedSlice(gpa) catch oom(), .writes = writes, .top = top };
     live.append(gpa, i) catch oom();
     if (block != 0) {
         item_tasks += 1;
@@ -1384,7 +1407,7 @@ fn startTaskAs(block: u64, key: []const u8, box: Callable, act: ?RecordedAct, ro
     }
     i.id = sched.spawnDetached(.{ .unit = box }, i);
     sched.get(i.id).?.label = i.serial;
-    note("t{d} start [{s}]{s}{s}{s}", .{ i.serial, i.path, if (key.len > 0) " key " else "", key, if (root) " root" else "" });
+    note("t{d} start [{s}]{s}{s}{s}", .{ i.serial, i.path, if (key.len > 0) " key " else "", key, if (top) " top" else if (root) " root" else "" });
     jsonStart(i);
     if (key.len > 0) enterKey(i, key);
 }
@@ -1419,6 +1442,7 @@ pub fn spawnChild(box: Callable) u64 {
         .owner = cur.owner,
         .anchor = cur.anchor,
         .env_block = cur.env_block,
+        .top = cur.top,
         .path = std.fmt.allocPrint(gpa, "{s} > spawn", .{cur.path}) catch oom(),
     };
     live.append(gpa, i) catch oom();
@@ -1778,6 +1802,7 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     // `Ctx.root` (F4): the next `Host.start!` is owned by the root block; any mode.
     if (kind == 65) {
         root_next = true;
+        top_next = a.text().len > 0;
         return answer(200, 0, "", "");
     }
     // EV8: a pointer effect of a handler (`Ctx.release_pointer!`, `Ctx.unlock_pointer!`): any

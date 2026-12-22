@@ -249,9 +249,10 @@ ctx_for = |block| {
 			# applies it to the stored eaches of the list the handler names with `=`.
 			10 => Host.edit!(a, b)
 			# `Ctx.root` (F4): kind 65 makes the root block the owner of the next task this
-			# handler starts; a key is canceled in the root's key table (block 0).
+			# handler starts (text "top", `Ctx.top`: it also reads and writes at the root block);
+			# a key is canceled in the root's key table (block 0).
 			11 => {
-				_ = Host.call!(65, 0, "", [])
+				_ = Host.call!(65, 0, a, [])
 				{}
 			}
 			12 => Host.cancel_key!(0, a)

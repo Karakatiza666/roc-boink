@@ -22,7 +22,7 @@ Ctx(s) := {
 	## The effects without a reply. Kinds: 1 cancel (`a` key), 2 log, 6
 	## port (`a` name, `b` value; the router's commands are sends on `boink.nav`, see `Router`),
 	## 7 show modal, 8 close modal (`a` selector), 9 focus, 10 edit report, 11 the
-	## next task start is owned by the app's root block (`root`), 12 cancel (`a` key)
+	## next task start is owned by the app's root block (`root`; `a` "top" for `top`), 12 cancel (`a` key)
 	## in the root block's key table, 13 release a captured pointer (`a` its id), 14 end
 	## the pointer lock. 3 to 5 are free since the router.
 	say! : U8, Str, Str => {},
@@ -148,6 +148,22 @@ Ctx(s) := {
 		send!: |q| {
 			match q {
 				Task(_) => say!(ctx, 11, "", "")
+				Reply(_, _) => {}
+			}
+			(ctx.send!)(q)
+		},
+		say!: |kind, a, b| (ctx.say!)(if (kind == 1) 12 else kind, a, b),
+		access!: ctx.access!,
+	}
+
+	## `root`, and the task also reads and writes at the root block, so it lives on when
+	## the block that started it goes: for a task on a cache of the root model
+	## (`ctx.top().at(users).run!(..)`). A task on an item must not use it.
+	top : Ctx(s) -> Ctx(s)
+	top = |ctx| {
+		send!: |q| {
+			match q {
+				Task(_) => say!(ctx, 11, "top", "")
 				Reply(_, _) => {}
 			}
 			(ctx.send!)(q)

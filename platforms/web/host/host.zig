@@ -809,8 +809,12 @@ var IO_TASKS: u32 = 0;
 
 /// `Ctx.root` (F4, `Io` kind 65): the next task started is a root task.
 var ROOT_NEXT: bool = false;
+/// `Ctx.top` (kind 65 with a text): the next task also reads and writes at the root block.
+var TOP_NEXT: bool = false;
 
-export fn roc_task(block: u64, f: Callable) callconv(.c) void {
+export fn roc_task(block_: u64, f: Callable) callconv(.c) void {
+    const block: u64 = if (TOP_NEXT) 0 else block_;
+    TOP_NEXT = false;
     var owner = CUR_OWNER;
     var root = ROOT_NEXT;
     ROOT_NEXT = false;
@@ -963,7 +967,10 @@ export fn roc_wait(kind: u32, num: u64, a: RocStr, b: RocStr, c: abi.RocListWith
     const cs = c.items();
     const task = CUR_TASK;
     if (noWait(kind)) {
-        if (kind == 165) ROOT_NEXT = true;
+        if (kind == 165) {
+            ROOT_NEXT = true;
+            TOP_NEXT = as.len > 0;
+        }
         // `Fut.cancel!` (kind 64): the child is canceled here; the next update (a WROTE effect
         // asks for one) aborts its wait, and its scopes cancel its own children as it unwinds.
         if (kind == 164) {
