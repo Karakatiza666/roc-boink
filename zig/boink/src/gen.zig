@@ -15471,7 +15471,8 @@ pub const Gen = struct {
         try o.ln(a, 1, "boink_code = boink_o.c");
         try o.ln(a, 1, "match boink_code {");
         // One box function for each table, so each table has one call site (no inlined copies).
-        const tb = try g.print("boink_tb({s}boink_o.i{s})", .{ sp, lp });
+        // With no text hole there is no `boink_tb`, and no op reads its `text` (a layout of only `{@render children()}`).
+        const tb = if (mainArms(g.texts.items) > 0) try g.print("boink_tb({s}boink_o.i{s})", .{ sp, lp }) else "boink_st.text";
         // IT2: a reader mark is in `n` (`itMark`); with no derive, `n` 0 makes less code.
         const it_n = if (g.it_derives.items.len > 0) "boink_o.n" else "0";
         if (mainArms(g.texts.items) > 0) {

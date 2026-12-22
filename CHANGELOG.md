@@ -28,6 +28,7 @@
 - Web: hydration of a large server-rendered page could leave it with no event handlers and with empty new nodes, when the memory of the app grew while the page was adopted.
 - On Android, a routed app that was left with Back on its first screen and opened again keeps the transition of a pop.
 - On Android, a routed app that the system restores after it ended the process gets the URL of its first page back, also when the app had replaced it with `Router.replace!`.
+- A root `Layout.boink` of a routed app that shows no text of its own, such as one of only `{@render children()}`, builds. Before, the generated `RoutesLayout.roc` stopped with "Nothing is named boink_tb".
 - Ctrl-C (SIGINT) and `kill` (SIGTERM) end a `boink dev` session as its normal end does: the app stops and saves its model, and no child process is left (not on Windows).
 - On Android 15 and later, the status bar and navigation bar icons are dark in the light theme. Before, they were white on white.
 
