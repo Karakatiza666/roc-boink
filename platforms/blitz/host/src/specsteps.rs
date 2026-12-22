@@ -401,9 +401,12 @@ impl Spec {
     /// `advance MS` for the `every` subscriptions: each ticks at the multiples of its period
     /// up to the new time, in time order (ties in subscription order), with the virtual time
     /// as its data; one a tick mounts starts at the next multiple after it. At most 100,000
-    /// ticks.
-    fn tick_every(&mut self, ms: u64) {
+    /// ticks. In a simulation the tasks' clock moves to each tick's time first, so what a tick
+    /// starts (`ctx.after!`) counts from that time; returns the ms it still has to move.
+    fn tick_every(&mut self, ms: u64) -> u64 {
         let target = self.vnow + ms;
+        let sim = tasks::mode() == tasks::Mode::Sim;
+        let mut moved = self.vnow;
         for _ in 0..100_000 {
             view::flush();
             let live: Vec<((u64, u32), u64)> = view::v().every.iter().map(|(&k, t)| (k, (t.0.as_millis() as u64).max(1))).collect();
@@ -415,11 +418,17 @@ impl Spec {
             let next = self.every_next.iter().filter(|&(_, &t)| t <= target).map(|(&k, &t)| (t, k)).min();
             let Some((t, k)) = next else { break };
             let p = live.iter().find(|(l, _)| *l == k).map_or(1, |x| x.1);
+            if sim && t > moved {
+                tasks::command(&["advance".to_string(), (t - moved).to_string()]);
+                tasks::after_event();
+                moved = t;
+            }
             self.vnow = t;
             self.every_next.insert(k, t + p);
             ui::run(0, vec![Pending::Fire { kind: "every".into(), block: k.0, sub: k.1, data: t.to_string() }], &mut self.r.log);
         }
         self.vnow = target;
+        target - moved
     }
 
     /// `reload` (BOINK_SPECS 6.13; an in-process restart, as the macOS and native runners):
@@ -1043,9 +1052,9 @@ impl Spec {
                 // The `every` subscriptions on the spec's clock, the simulation's clock (its
                 // timers, `ctx.after!`), then the harness's animation clock and its frames; in
                 // real mode the task layer's clock does not move.
-                self.tick_every(num(ms)?);
+                let left = self.tick_every(num(ms)?);
                 if tasks::mode() == tasks::Mode::Sim {
-                    tasks::command(&["advance".to_string(), ms.clone()]);
+                    tasks::command(&["advance".to_string(), left.to_string()]);
                     tasks::after_event();
                     if ui::run_after(&mut self.r.log) {
                         tasks::after_event();
