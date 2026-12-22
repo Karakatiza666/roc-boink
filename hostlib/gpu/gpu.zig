@@ -11,8 +11,8 @@
 //! surface events are queued in order with the requests, so the handle table, the owners and the
 //! pipeline cache (`table.zig`) belong to the GPU thread alone.
 //!
-//! Statuses (6.3): 200 done, 2 canceled, 3 not on this host or this stage, 6 no adapter (6.13),
-//! 8 out of memory, 9 invalid (`text`), 11 device lost (`text`).
+//! Statuses (6.3): 200 done, 2 canceled, 3 not on this host or this stage, 6 no adapter or no
+//! surface (6.13, `text`), 8 out of memory, 9 invalid (`text`), 11 device lost (`text`).
 const std = @import("std");
 const builtin = @import("builtin");
 const table = @import("table.zig");
@@ -26,10 +26,17 @@ pub const Native = union(enum) {
     none,
     metal_layer: *anyopaque,
     android_window: *anyopaque,
-    xlib: struct { display: *anyopaque, window: u64 },
+    /// X11. Vulkan takes XCB where the driver has it, OpenGL takes Xlib. `xcb`: the connection of
+    /// `display`; null: gpu.zig asks libX11-xcb for it.
+    xlib: struct { display: *anyopaque, window: u64, xcb: ?*anyopaque = null },
     wayland: struct { display: *anyopaque, surface: *anyopaque },
     win32: struct { hinstance: ?*anyopaque, hwnd: *anyopaque },
 };
+
+/// The window system connection of the host. OpenGL presents only on an instance that has it, so a
+/// host gives it at `start` when the device can be made before its first surface. It must live
+/// until `stop`.
+pub const Display = union(enum) { xlib: *anyopaque, wayland: *anyopaque };
 
 /// The backends that the host allows (6.13). `os`: the backends of this OS.
 pub const Backends = enum { os, vulkan, gl, metal, dx12 };
@@ -39,6 +46,7 @@ pub const Options = struct {
     wake: *const fn (ctx: ?*anyopaque, ticket: u64) void,
     ctx: ?*anyopaque = null,
     backends: Backends = .os,
+    display: ?Display = null,
     /// The host's name for `Unsupported` texts.
     host: []const u8 = "this host",
 };
@@ -406,6 +414,11 @@ const Gpu = struct {
     device: c.WGPUDevice = null,
     queue: c.WGPUQueue = null,
     limits: c.WGPULimits = std.mem.zeroes(c.WGPULimits),
+    backend: c.WGPUBackendType = c.WGPUBackendType_Undefined,
+    /// The display that the instance has.
+    display: ?Display = null,
+    why_buf: [256]u8 = undefined,
+    why_len: usize = 0,
     adapter_text: [256]u8 = undefined,
     adapter_len: usize = 0,
     handles: table.Table(Obj) = undefined,
@@ -599,30 +612,17 @@ const Gpu = struct {
     fn open(g: *Gpu) void {
         g.opened = true;
         const bits = g.backendBits();
-        var extras = std.mem.zeroes(c.WGPUInstanceExtras);
-        extras.chain.sType = c.WGPUSType_InstanceExtras;
-        extras.backends = bits;
-        var idesc = std.mem.zeroes(c.WGPUInstanceDescriptor);
-        idesc.nextInChain = @ptrCast(&extras);
-        g.instance = c.wgpuCreateInstance(&idesc);
-        if (g.instance == null) return g.setFail(6, "no GPU: wgpu-native made no instance (backends: {s})", .{backendNames(bits)});
-
-        var areq: AdapterReq = .{};
-        var aopts = std.mem.zeroes(c.WGPURequestAdapterOptions);
-        aopts.featureLevel = c.WGPUFeatureLevel_Core;
-        aopts.powerPreference = c.WGPUPowerPreference_HighPerformance;
-        g.requestAdapter(&aopts, &areq);
-        // Windows: WARP, the software adapter, when no hardware adapter answers (6.13).
-        if (areq.adapter == null and bits == c.WGPUInstanceBackend_DX12) {
-            areq = .{};
-            aopts.forceFallbackAdapter = 1;
-            g.requestAdapter(&aopts, &areq);
-        }
-        if (areq.adapter == null) {
-            const why = lastLine(areq.msg[0..areq.len]);
+        const want = g.knownNative();
+        // Linux: Vulkan, then OpenGL, each in its own instance. Only OpenGL's gets the display, and
+        // an instance with an Xlib display aborts on an XCB surface, which Vulkan takes.
+        const order: []const c.WGPUInstanceBackend = if (bits == c.WGPUInstanceBackend_Vulkan | c.WGPUInstanceBackend_GL) &.{ c.WGPUInstanceBackend_Vulkan, c.WGPUInstanceBackend_GL } else &.{bits};
+        // First an adapter that presents to the known surface, then any, for compute.
+        if (want != null) for (order) |b| if (g.tryBackends(b, want, true)) break;
+        if (g.adapter == null) for (order) |b| if (g.tryBackends(b, want, false)) break;
+        if (g.adapter == null) {
+            const why = g.why_buf[0..g.why_len];
             return g.setFail(6, "no GPU adapter (backends: {s}){s}{s}. Install a GPU driver; on Linux without a GPU, Mesa's software Vulkan (lavapipe, package mesa-vulkan-drivers)", .{ backendNames(bits), if (why.len > 0) ": " else "", why });
         }
-        g.adapter = areq.adapter;
 
         var info = std.mem.zeroes(c.WGPUAdapterInfo);
         if (c.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
@@ -658,6 +658,94 @@ const Gpu = struct {
         g.device = dreq.device;
         g.queue = c.wgpuDeviceGetQueue(g.device);
         _ = c.wgpuDeviceGetLimits(g.device, &g.limits);
+    }
+
+    /// A native surface that the host gave before the device is made.
+    fn knownNative(g: *Gpu) ?Native {
+        var it = g.known.valueIterator();
+        while (it.next()) |k| if (k.native != .none) return k.native;
+        return null;
+    }
+
+    /// The display for OpenGL: the host's `Options.display`, else that of the surface `want`.
+    fn glDisplay(g: *Gpu, want: ?Native) ?Display {
+        if (g.s.opts.display) |d| return d;
+        return switch (want orelse return null) {
+            .xlib => |x| .{ .xlib = x.display },
+            .wayland => |x| .{ .wayland = x.display },
+            else => null,
+        };
+    }
+
+    /// Make the instance of `bits` and an adapter, one that presents to `want` when there is one.
+    /// False, with nothing kept: no adapter, or `must_present` and none presents.
+    fn tryBackends(g: *Gpu, bits: c.WGPUInstanceBackend, want: ?Native, must_present: bool) bool {
+        var extras = std.mem.zeroes(c.WGPUInstanceExtras);
+        extras.chain.sType = c.WGPUSType_InstanceExtras;
+        extras.backends = bits;
+        g.display = if (bits & c.WGPUInstanceBackend_GL != 0) g.glDisplay(want) else null;
+        if (g.display) |d| switch (d) {
+            .xlib => |display| {
+                extras.displayHandle.type = c.WGPUNativeDisplayHandleType_Xlib;
+                extras.displayHandle.data.xlib.display = display;
+            },
+            .wayland => |display| {
+                extras.displayHandle.type = c.WGPUNativeDisplayHandleType_Wayland;
+                extras.displayHandle.data.wayland.display = display;
+            },
+        };
+        var idesc = std.mem.zeroes(c.WGPUInstanceDescriptor);
+        idesc.nextInChain = @ptrCast(&extras);
+        g.instance = c.wgpuCreateInstance(&idesc);
+        if (g.instance == null) return false;
+
+        // First with no surface: without a driver, wgpuInstanceCreateSurface aborts (v29).
+        g.adapter = g.pickAdapter(bits, null);
+        if (g.adapter != null) {
+            var info = std.mem.zeroes(c.WGPUAdapterInfo);
+            if (c.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
+                g.backend = info.backendType;
+                c.wgpuAdapterInfoFreeMembers(info);
+            }
+            var presents = false;
+            if (want) |native| if (g.nativeSurface(native)) |ws| {
+                if (ws != null) {
+                    if (g.pickAdapter(bits, ws)) |a| {
+                        c.wgpuAdapterRelease(g.adapter);
+                        g.adapter = a;
+                        presents = true;
+                    }
+                    c.wgpuSurfaceRelease(ws);
+                }
+            } else |_| {};
+            if (presents or !must_present) return true;
+            c.wgpuAdapterRelease(g.adapter);
+            g.adapter = null;
+        }
+        c.wgpuInstanceRelease(g.instance);
+        g.instance = null;
+        return false;
+    }
+
+    fn pickAdapter(g: *Gpu, bits: c.WGPUInstanceBackend, surface_: c.WGPUSurface) c.WGPUAdapter {
+        var req: AdapterReq = .{};
+        var opts = std.mem.zeroes(c.WGPURequestAdapterOptions);
+        opts.featureLevel = c.WGPUFeatureLevel_Core;
+        opts.powerPreference = c.WGPUPowerPreference_HighPerformance;
+        opts.compatibleSurface = surface_;
+        g.requestAdapter(&opts, &req);
+        // Windows: WARP, the software adapter, when no hardware adapter answers (6.13).
+        if (req.adapter == null and bits == c.WGPUInstanceBackend_DX12) {
+            req = .{};
+            opts.forceFallbackAdapter = 1;
+            g.requestAdapter(&opts, &req);
+        }
+        if (req.adapter == null) {
+            const why = lastLine(req.msg[0..req.len]);
+            g.why_len = @min(why.len, g.why_buf.len);
+            @memcpy(g.why_buf[0..g.why_len], why[0..g.why_len]);
+        }
+        return req.adapter;
     }
 
     fn requestAdapter(g: *Gpu, opts: *const c.WGPURequestAdapterOptions, req: *AdapterReq) void {
@@ -1053,10 +1141,10 @@ const Gpu = struct {
         sf.* = .{ .name = n, .native = k.native, .w = @max(k.w, 1), .h = @max(k.h, 1) };
         if (g.nativeSurface(k.native)) |ws| {
             sf.wsurf = ws;
-        } else |_| {
+        } else |e| {
             g.s.gpa.free(n);
             g.s.gpa.destroy(sf);
-            return g.textAnswer(9, "no GPU surface for the element {s}", .{name});
+            return g.textAnswer(6, "no GPU surface for the element {s} on {s}: {s}", .{ name, g.adapter_text[0..g.adapter_len], surfaceWhy(e) });
         }
         if (g.sizeSurface(sf, sf.w, sf.h)) |err| {
             g.dropSurfaceTextures(sf);
@@ -1077,7 +1165,37 @@ const Gpu = struct {
         return g.sizeText(id, sf.w, sf.h);
     }
 
-    fn nativeSurface(g: *Gpu, native: Native) !c.WGPUSurface {
+    const SurfaceError = error{ WrongSystem, OtherDisplay, NoXlibSurface, NoWaylandSurface, NoSurface };
+
+    fn surfaceWhy(e: SurfaceError) []const u8 {
+        return switch (e) {
+            error.WrongSystem => "a surface of another window system",
+            error.OtherDisplay => "a surface of another display than the device's",
+            error.NoXlibSurface => "the Vulkan driver has neither VK_KHR_xcb_surface nor VK_KHR_xlib_surface",
+            error.NoWaylandSurface => "the Vulkan driver has no VK_KHR_wayland_surface",
+            error.NoSurface => "wgpu-native made no surface",
+        };
+    }
+
+    /// The surface of `native` for the adapter's backend; null for `none`. wgpu-native v29 aborts in
+    /// wgpuInstanceCreateSurface when no backend can take the kind, so the driver is asked first.
+    fn nativeSurface(g: *Gpu, native: Native) SurfaceError!c.WGPUSurface {
+        const fits = switch (native) {
+            .none => true,
+            .metal_layer => builtin.os.tag.isDarwin(),
+            .android_window => builtin.abi.isAndroid(),
+            .xlib, .wayland => x11_os,
+            .win32 => windows,
+        };
+        if (!fits) return error.WrongSystem;
+        // wgpu-native aborts on a surface whose display is not that of its instance.
+        if (g.display) |d| switch (native) {
+            .xlib => |x| if (d != .xlib or d.xlib != x.display) return error.OtherDisplay,
+            .wayland => |x| if (d != .wayland or d.wayland != x.display) return error.OtherDisplay,
+            else => {},
+        };
+        const vulkan = g.backend == c.WGPUBackendType_Vulkan;
+        var xcb = std.mem.zeroes(c.WGPUSurfaceSourceXCBWindow);
         var d = std.mem.zeroes(c.WGPUSurfaceDescriptor);
         var metal = std.mem.zeroes(c.WGPUSurfaceSourceMetalLayer);
         var android = std.mem.zeroes(c.WGPUSurfaceSourceAndroidNativeWindow);
@@ -1097,12 +1215,23 @@ const Gpu = struct {
                 d.nextInChain = @ptrCast(&android);
             },
             .xlib => |x| {
-                xlib.chain.sType = c.WGPUSType_SurfaceSourceXlibWindow;
-                xlib.display = x.display;
-                xlib.window = x.window;
-                d.nextInChain = @ptrCast(&xlib);
+                // wgpu-native's OpenGL has no XCB; a Vulkan driver may have only one of the two.
+                const connection: ?*anyopaque = if (vulkan and x11_os and vulkanHasExtension("VK_KHR_xcb_surface")) x.xcb orelse xcbConnection(x.display) else null;
+                if (connection) |conn| {
+                    xcb.chain.sType = c.WGPUSType_SurfaceSourceXCBWindow;
+                    xcb.connection = @ptrCast(conn);
+                    xcb.window = @intCast(x.window);
+                    d.nextInChain = @ptrCast(&xcb);
+                } else {
+                    if (vulkan and x11_os and !vulkanHasExtension("VK_KHR_xlib_surface")) return error.NoXlibSurface;
+                    xlib.chain.sType = c.WGPUSType_SurfaceSourceXlibWindow;
+                    xlib.display = x.display;
+                    xlib.window = x.window;
+                    d.nextInChain = @ptrCast(&xlib);
+                }
             },
             .wayland => |x| {
+                if (vulkan and x11_os and !vulkanHasExtension("VK_KHR_wayland_surface")) return error.NoWaylandSurface;
                 wl.chain.sType = c.WGPUSType_SurfaceSourceWaylandSurface;
                 wl.display = x.display;
                 wl.surface = x.surface;
@@ -1167,6 +1296,7 @@ const Gpu = struct {
             c.wgpuTextureRelease(sf.storage);
         }
         sf.storage = t;
+        var presents = true;
         if (sf.wsurf == null) {
             if (sf.screen != null) {
                 c.wgpuTextureDestroy(sf.screen);
@@ -1175,20 +1305,34 @@ const Gpu = struct {
             sf.format = c.WGPUTextureFormat_BGRA8Unorm;
             sf.screen = g.newTexture(w, h, sf.format, c.WGPUTextureUsage_RenderAttachment | c.WGPUTextureUsage_CopySrc);
         } else {
-            g.configure(sf, w, h);
+            presents = g.configure(sf, w, h);
         }
         sf.w = w;
         sf.h = h;
-        if (g.pop()) |err| return err;
+        const failed = g.pop();
+        if (!presents) {
+            if (failed) |err| {
+                var x = err;
+                x.deinit(g.s.gpa);
+            }
+            return g.cannotPresent(sf);
+        }
+        if (failed) |err| return err;
         if (t == null) return .{ .status = 8 };
         return null;
     }
 
-    fn configure(g: *Gpu, sf: *Surface, w: u32, h: u32) void {
+    fn cannotPresent(g: *Gpu, sf: *Surface) Answer {
+        return g.textAnswer(6, "the GPU adapter {s} cannot present to the element {s}", .{ g.adapter_text[0..g.adapter_len], sf.name });
+    }
+
+    /// False: the adapter cannot present to this surface, which stays unconfigured.
+    fn configure(g: *Gpu, sf: *Surface, w: u32, h: u32) bool {
+        sf.configured = false;
         var caps = std.mem.zeroes(c.WGPUSurfaceCapabilities);
-        if (c.wgpuSurfaceGetCapabilities(sf.wsurf, g.adapter, &caps) != c.WGPUStatus_Success) return;
+        if (c.wgpuSurfaceGetCapabilities(sf.wsurf, g.adapter, &caps) != c.WGPUStatus_Success) return false;
         defer c.wgpuSurfaceCapabilitiesFreeMembers(caps);
-        if (caps.formatCount == 0) return;
+        if (caps.formatCount == 0) return false;
         // A plain 8-bit format, so the picture is not encoded twice; else the first one.
         sf.format = caps.formats[0];
         for (caps.formats[0..caps.formatCount]) |f| {
@@ -1207,6 +1351,7 @@ const Gpu = struct {
         cfg.presentMode = c.WGPUPresentMode_Fifo;
         c.wgpuSurfaceConfigure(sf.wsurf, &cfg);
         sf.configured = true;
+        return true;
     }
 
     fn surfaceReady(g: *Gpu, name: []const u8, native: Native, w: u32, h: u32) void {
@@ -1359,6 +1504,8 @@ const Gpu = struct {
             _ = c.wgpuDevicePoll(g.device, 1, null);
             return .{ .status = 200 };
         }
+        // GetCurrentTexture of an unconfigured surface aborts.
+        if (!sf.configured) return g.cannotPresent(sf);
         var tries: u32 = 0;
         while (tries < 2) : (tries += 1) {
             var st = std.mem.zeroes(c.WGPUSurfaceTexture);
@@ -1372,7 +1519,7 @@ const Gpu = struct {
                 },
                 c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
                     if (st.texture != null) c.wgpuTextureRelease(st.texture);
-                    g.configure(sf, sf.w, sf.h);
+                    if (!g.configure(sf, sf.w, sf.h)) return g.cannotPresent(sf);
                 },
                 else => {
                     // Timeout or a hidden window: no picture this frame.
@@ -1418,6 +1565,38 @@ const Gpu = struct {
         return .{ .status = 200, .num = (@as(u64, sf.w) << 32) | sf.h, .body = out };
     }
 };
+
+// ------------------------------------------------------------------ X11 and the Vulkan loader
+
+/// Linux with a desktop window system (not Android).
+const x11_os = builtin.os.tag == .linux and !builtin.abi.isAndroid();
+
+const dl = struct {
+    extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
+    extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+
+    fn sym(comptime T: type, lib: [*:0]const u8, name: [*:0]const u8) ?T {
+        const h = dlopen(lib, 2) orelse return null; // RTLD_NOW
+        return @ptrCast(@alignCast(dlsym(h, name) orelse return null));
+    }
+};
+
+fn xcbConnection(display: *anyopaque) ?*anyopaque {
+    const get = dl.sym(*const fn (*anyopaque) callconv(.c) ?*anyopaque, "libX11-xcb.so.1", "XGetXCBConnection") orelse return null;
+    return get(display);
+}
+
+/// Whether the Vulkan loader of this Linux has the instance extension `name`.
+fn vulkanHasExtension(name: []const u8) bool {
+    const Ext = extern struct { name: [256]u8, version: u32 };
+    const Enumerate = *const fn (?[*:0]const u8, *u32, ?[*]Ext) callconv(.c) i32;
+    const enumerate = dl.sym(Enumerate, "libvulkan.so.1", "vkEnumerateInstanceExtensionProperties") orelse return false;
+    var exts: [128]Ext = undefined;
+    var n: u32 = exts.len;
+    if (enumerate(null, &n, &exts) < 0) return false;
+    for (exts[0..n]) |*e| if (std.mem.eql(u8, std.mem.sliceTo(&e.name, 0), name)) return true;
+    return false;
+}
 
 /// The last line with text of a wgpu message ("Validation Error\n\nCaused by:\n  WHY\n").
 fn lastLine(m: []const u8) []const u8 {

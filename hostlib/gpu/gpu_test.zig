@@ -266,3 +266,19 @@ test "no adapter: status 6 with a clear text (design 6.13)" {
     defer b.deinit(gpa);
     try expectStatus(6, &b);
 }
+
+test "a surface that cannot be made: status 6, no abort (design 6.13)" {
+    if (@import("builtin").os.tag.isDarwin()) return error.SkipZigTest;
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .backends = backend() });
+    defer s.stop();
+    (try open(s)) orelse return error.SkipZigTest;
+    // A Metal layer on a system with no Metal: the pointer is never read.
+    var none: u8 = 0;
+    s.surfaceReady("fractal", .{ .metal_layer = &none }, 8, 4);
+    for (0..2) |_| {
+        var a = call(s, 128, 0, "fractal", "", 1);
+        defer a.deinit(gpa);
+        try expectStatus(6, &a);
+        try std.testing.expect(std.mem.indexOf(u8, a.text, "fractal") != null);
+    }
+}

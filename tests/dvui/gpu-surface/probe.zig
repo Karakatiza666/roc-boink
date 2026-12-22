@@ -5,6 +5,8 @@
 //!
 //! Flags: --backend=vulkan|gl|dx12|warp|metal  --native=xlib|xcb (X11 only; default xlib)
 //!        --display-handle (give the display to the instance)  --via-gpu
+//! With --via-gpu: --backend=os (the OS's set), --late (make the device before the first surface),
+//! and --display-handle is then `Options.display`; --other-display gives a second X connection there.
 //! Last line and exit: `PASS ...` 0, `FAIL ...` 1, `ERROR ...` 2 (the clear error of 6.13).
 const std = @import("std");
 const builtin = @import("builtin");
@@ -43,6 +45,7 @@ const X = struct {
     sync: *const fn (*anyopaque, c_int) callconv(.c) c_int,
     get_image: *const fn (*anyopaque, c_ulong, c_int, c_int, c_uint, c_uint, c_ulong, c_int) callconv(.c) ?*XImage,
     xcb: *const fn (*anyopaque) callconv(.c) ?*anyopaque,
+    open_display: *const fn (?[*:0]const u8) callconv(.c) ?*anyopaque,
 
     extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
     extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
@@ -54,17 +57,20 @@ const X = struct {
             .sync = @ptrCast(@alignCast(dlsym(x11, "XSync") orelse return null)),
             .get_image = @ptrCast(@alignCast(dlsym(x11, "XGetImage") orelse return null)),
             .xcb = @ptrCast(@alignCast(dlsym(xcb, "XGetXCBConnection") orelse return null)),
+            .open_display = @ptrCast(@alignCast(dlsym(x11, "XOpenDisplay") orelse return null)),
         };
     }
 };
 
-const Backend = enum { vulkan, gl, dx12, warp, metal };
+const Backend = enum { vulkan, gl, dx12, warp, metal, os };
 
 const Opts = struct {
     backend: Backend = if (windows) .dx12 else if (macos) .metal else .vulkan,
     xcb: bool = false,
     display_handle: bool = false,
     via_gpu: bool = false,
+    late: bool = false,
+    other_display: bool = false,
 };
 
 const count = 2;
@@ -228,9 +234,13 @@ pub export fn main(argc: c_int, argv: [*][*:0]u8) c_int {
             opts.display_handle = true;
         } else if (std.mem.eql(u8, a, "--via-gpu")) {
             opts.via_gpu = true;
+        } else if (std.mem.eql(u8, a, "--late")) {
+            opts.late = true;
+        } else if (std.mem.eql(u8, a, "--other-display")) {
+            opts.other_display = true;
         } else fail("bad argument {s}", .{a});
     }
-    case = std.fmt.bufPrint(&label, "{t}{s}{s}{s}", .{ opts.backend, if (opts.xcb) " xcb" else "", if (opts.display_handle) " +display" else "", if (opts.via_gpu) " via gpu.zig" else "" }) catch "?";
+    case = std.fmt.bufPrint(&label, "{t}{s}{s}{s}{s}", .{ opts.backend, if (opts.xcb) " xcb" else "", if (opts.display_handle) " +display" else "", if (opts.late) " late" else if (opts.other_display) " other display" else "", if (opts.via_gpu) " via gpu.zig" else "" }) catch "?";
 
     if (!SDL_Init(SDL_INIT_VIDEO)) fail("SDL_Init: {s}", .{SDL_GetError()});
     defer SDL_Quit();
@@ -255,6 +265,7 @@ fn direct(wins: *[count]Win, x: ?X, opts: Opts, driver: []const u8) void {
         .gl => c.WGPUInstanceBackend_GL,
         .dx12, .warp => c.WGPUInstanceBackend_DX12,
         .metal => c.WGPUInstanceBackend_Metal,
+        .os => fail("--backend=os needs --via-gpu", .{}),
     };
     if (linux and opts.display_handle) switch (wins[0].native) {
         .wayland => |n| {
@@ -450,25 +461,33 @@ fn direct(wins: *[count]Win, x: ?X, opts: Opts, driver: []const u8) void {
 
 /// The surface path of gpu.zig as a host uses it.
 fn viaGpu(wins: *[count]Win, x: ?X, opts: Opts, driver: []const u8) void {
-    if (opts.xcb or opts.display_handle or opts.backend == .warp) fail("gpu.zig has no such option", .{});
+    if (opts.xcb or opts.backend == .warp) fail("gpu.zig has no such option", .{});
+    const display: ?gpu.Display = if (opts.other_display) .{ .xlib = (x orelse fail("no libX11", .{})).open_display(null) orelse fail("XOpenDisplay", .{}) } else if (!opts.display_handle) null else switch (wins[0].native) {
+        .xlib => |n| .{ .xlib = n.display },
+        .wayland => |n| .{ .wayland = n.display },
+        else => null,
+    };
     const S = struct {
         fn wake(_: ?*anyopaque, _: u64) void {}
     };
     const gpa = std.heap.c_allocator;
-    const s = gpu.Service.start(gpa, .{ .wake = S.wake, .host = "the probe", .backends = switch (opts.backend) {
+    const s = gpu.Service.start(gpa, .{ .wake = S.wake, .host = "the probe", .display = display, .backends = switch (opts.backend) {
         .vulkan => .vulkan,
         .gl => .gl,
         .dx12 => .dx12,
         .metal => .metal,
+        .os => .os,
         .warp => unreachable,
     } }) catch fail("no GPU thread", .{});
     defer s.stop();
     const names = [count][]const u8{ "first", "second" };
+    // Not late: the host has its surfaces before the device is made.
+    if (!opts.late) for (wins, names) |*w, name| s.surfaceReady(name, w.native, w.w, w.h);
     var adapter = s.call(120, 0, "", "", 0);
     if (adapter.status != 200) noGpu("status {d}: {s}", .{ adapter.status, adapter.text });
     var ids: [count]u64 = undefined;
     for (wins, names, &ids) |*w, name, *id| {
-        s.surfaceReady(name, w.native, w.w, w.h);
+        if (opts.late) s.surfaceReady(name, w.native, w.w, w.h);
         var a = s.call(128, 0, name, "", 0);
         if (a.status != 200) noGpu("kind 128 status {d}: {s}", .{ a.status, a.text });
         id.* = a.num;

@@ -12,12 +12,11 @@ bad=0
 limit=()
 if command -v timeout > /dev/null; then limit=(timeout 60); fi
 
-# case NAME ALLOWED FLAGS...  ALLOWED: ERE that one output line must match, with exit 0 for PASS
-# and 2 for ERROR. "KNOWN text" also allows the abort of wgpu-native that prints that text.
+# case NAME ALLOWED FLAGS...  ALLOWED: ERE that the last PASS or ERROR line must match, with exit 0
+# for PASS and 2 for ERROR. Anything else, an abort of wgpu-native too, is a failure.
 run_case() {
-  local name=$1 allowed=$2 out code line known=
+  local name=$1 allowed=$2 out code line
   shift 2
-  if [[ $allowed == *"|KNOWN "* ]]; then known=${allowed#*|KNOWN }; allowed=${allowed%%|KNOWN *}; fi
   out=$(${limit[@]+"${limit[@]}"} "$probe" "$@" 2>&1)
   code=$?
   cases=$((cases + 1))
@@ -25,8 +24,6 @@ run_case() {
   if [[ "$code $line" == "0 PASS "* || "$code $line" == "2 ERROR "* ]] && grep -qE "^($allowed)" <<< "$line"; then
     echo "ok $name: $line"
     [[ $line == PASS* ]] || sed -n '/^ERROR /,$p' <<< "$out" | sed 's/^/    /'
-  elif [ -n "$known" ] && [ "$code" != 0 ] && grep -qF "$known" <<< "$out"; then
-    echo "ok $name: KNOWN abort (exit $code): $known"
   else
     bad=$((bad + 1))
     echo "bad $name (exit $code):"
@@ -47,16 +44,23 @@ case $(uname -s) in
     echo "[gpu-surface] Xvfb :$n (pid $xvfb)"
     unset WAYLAND_DISPLAY WAYLAND_SOCKET XDG_SESSION_TYPE SDL_VIDEODRIVER
     export DISPLAY=":$n" SDL_VIDEO_DRIVER=x11
-    xlib='Vulkan driver does not support VK_KHR_xlib_surface'
+    # Not run without gpu.zig, as wgpu-native aborts: an Xlib surface where the Vulkan driver has no
+    # VK_KHR_xlib_surface (SwiftShader), and an XCB surface on OpenGL with the display.
     run_case 'x11 vulkan xcb' 'PASS' --backend=vulkan --native=xcb
-    run_case 'x11 vulkan xlib' "PASS|KNOWN $xlib" --backend=vulkan
     run_case 'x11 gl xlib, display handle' 'PASS' --backend=gl --display-handle
     run_case 'x11 gl xlib' 'PASS|ERROR' --backend=gl
     run_case 'x11 gl xcb' 'PASS|ERROR' --backend=gl --native=xcb
-    run_case 'x11 gl xcb, display handle' 'PASS|KNOWN not yet implemented: xcb' --backend=gl --native=xcb --display-handle
-    run_case 'x11 vulkan, gpu.zig' "PASS|KNOWN $xlib" --backend=vulkan --via-gpu
-    run_case 'x11 gl, gpu.zig' 'PASS|KNOWN Surface is not configured for presentation' --backend=gl --via-gpu
+    run_case 'x11 vulkan, gpu.zig' 'PASS' --backend=vulkan --via-gpu
+    run_case 'x11 vulkan, gpu.zig, late surface' 'PASS' --backend=vulkan --via-gpu --late
+    run_case 'x11 gl, gpu.zig' 'PASS' --backend=gl --via-gpu
+    run_case 'x11 gl, gpu.zig, late surface, display at start' 'PASS' --backend=gl --via-gpu --late --display-handle
+    run_case 'x11 gl, gpu.zig, late surface, no display' 'ERROR .*kind 128 status 6: .*cannot present' --backend=gl --via-gpu --late
+    run_case 'x11 os backends, gpu.zig' 'PASS' --backend=os --via-gpu
+    run_case 'x11 os backends, gpu.zig, late surface, display at start' 'PASS' --backend=os --via-gpu --late --display-handle
+    run_case 'x11 gl, gpu.zig, another display at start' 'ERROR .*kind 128 status 6: .*another display' --backend=gl --via-gpu --late --other-display
     VK_ICD_FILENAMES=/nonexistent VK_DRIVER_FILES=/nonexistent run_case 'x11 vulkan, no driver' 'ERROR' --backend=vulkan
+    VK_ICD_FILENAMES=/nonexistent VK_DRIVER_FILES=/nonexistent run_case 'x11 vulkan, gpu.zig, no driver' 'ERROR .*status 6: no GPU adapter' --backend=vulkan --via-gpu
+    VK_ICD_FILENAMES=/nonexistent VK_DRIVER_FILES=/nonexistent run_case 'x11 os backends, gpu.zig, no Vulkan driver' 'PASS .*llvmpipe' --backend=os --via-gpu
     echo "[gpu-surface] SKIP wayland: not tested here (no headless compositor in this script)"
     ;;
   Darwin)
