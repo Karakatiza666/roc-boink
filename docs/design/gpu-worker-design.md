@@ -298,7 +298,7 @@ Why a separate resource module: usage is a property of the resource, not of the 
 - Every wait (pipeline compile, dispatch completion, readback, surface layout, resize, next frame) is a cancellation point and returns `Err(Canceled)`.
 - A host with no GPU path answers status 3. The modules map it to `Err(Unsupported(text))`. A host with a GPU path but no adapter answers `NoGpu` (section 6.13). Neither is a crash.
 - Threading rule. Roc calls GPU kinds only on the UI thread: from handlers, from tasks, and (stage 2) from `roc_frame`. A `Worker` job never reaches the GPU: it is pure and gets no `Io`. On native hosts, GPU library calls never run on a fiber stack: Blitz runs them on the main stack (`call_on_main`); Android, macOS and DVUI run them on one GPU thread of the shared Zig GPU module from the start, with bytes copied into the thread's queue. On DVUI, DVUI's own drawing and the present run on the UI thread, on its main stack, as SDL's drawing does today; they use the same device as the GPU thread (section 6.11). No Roc value crosses to that thread.
-- Shared device. The host owns one device per app and makes it at the first kind 120. `GpuDevice.open!` returns the same device to every caller. Blitz uses Vello's shared device (`window.rs:213`); with `BOINK_SHARED_GPU=0`, the first window's. Web uses one `GPUDevice` per page. Android and macOS make their own. DVUI makes it at start, before the first window, because DVUI draws its UI with it (section 6.11); kind 120 then returns it. Stage 2's `Render` uses the same device and the same handle table.
+- Shared device. The host owns one device per app and makes it at the first kind 120. `GpuDevice.open!` returns the same device to every caller. Blitz uses Vello's shared device (`window.rs:213`); with `BOINK_SHARED_GPU=0`, the first window's, and a surface in another window answers 3 (6.7, D2); with no window, a device of its own. Web uses one `GPUDevice` per page. Android and macOS make their own. DVUI makes it at start, before the first window, because DVUI draws its UI with it (section 6.11); kind 120 then returns it. Stage 2's `Render` uses the same device and the same handle table.
 
 ### 6.3 Status codes, errors and handles
 
@@ -459,6 +459,24 @@ The HTML templates of web and Blitz share the spelling `<canvas data-gpu>`. The 
 | Texture rules | Vello needs `Rgba8Unorm` and `COPY_SRC`, and copies the texture into its atlas each frame (`vello-0.12.0/src/lib.rs:564`). |
 
 Host steps: turn on `custom-widget`; when the DOM layer (`blitz/host/src/blitzview.rs`, `apply_run`) sets `data-gpu` on an element, call `set_custom_widget` with a `GpuSurfaceWidget`; the widget keeps the texture, registers it once per size and returns one rectangle with `Paint::Resource`; `requires_redraw` is true only while the surface is dirty.
+
+M1 (GPU7, `blitz/host/src/gpu_compute.rs`, implemented and run): the rules of the Blitz GPU kinds.
+
+| Item | Rule | Why |
+| --- | --- | --- |
+| D1: the device | One device per app. A window app: the device of the first window whose renderer is active (Vello's shared device; with `BOINK_SHARED_GPU=0`, the first window's). Kind 120 waits until that window has a device. No window (the spec host, `--boink-run`, `--boink-screenshot`): a device of the GPU module's own, made at the first kind 120 (section 7 item 8). No adapter: 6, `NoGpu` | The handle table, the owners and the pipeline cache stay on one device, as on the other hosts. Vello's device is the one that paints the canvas, so a surface texture needs no copy |
+| D2: a surface on another device | Only with `BOINK_SHARED_GPU=0`: a `<canvas data-gpu>` in a window whose device is not the app's is refused, kind 128 answers 3 with the text "the canvas NAME is in window K, which has a GPU device of its own (BOINK_SHARED_GPU=0)" | A copy between two devices goes through the CPU each frame: slow and much code, for a switch that is a fallback for drivers. A clear status is the simplest sound rule. The default (one shared device) has no such case |
+| Device identity | A device is its instance and its device: wgpu compares devices by their id in the instance, and two instances give the same first id | found when the D2 check passed with two devices |
+| Limits | The adapter's `max_buffer_size` and `max_storage_buffer_binding_size`, as gpu.js and gpu.zig ask: on the module's device, and on the windows' device through anyrender patch 0005 | The states of a 4K kernel are over the default 128 MiB a binding |
+| Registry | The surfaces are in a host registry keyed by the `data-gpu` name; the widget reads its name from `attribute_changed` and paints the registry's texture, scaled to its box | The widget is a `Box<dyn Widget>` with no downcast |
+| Device outside paint | `window.rs` gives each window's `current_device_handle()` to the module at each frame | Paint is the only place that gets the device from Blitz |
+| Resize | Paint, or the end of a task turn with no window, sees a box of another size and wakes `resized!` with a completion. Kind 129 makes the new texture (the old picture copied where it fits) on the main stack of the turn. Paint calls no Roc and makes no texture | Roc runs only in turns |
+| Frame | A window: kind 130 asks the canvas's window for a redraw and answers after the canvas painted (Vello copies the texture each frame). No window: one frame of 16 ms | A write to the texture shows only at a redraw |
+| Errors | Each call of the module is in a validation, internal and out-of-memory error scope: 9 or 8 with wgpu's text | wgpu panics on an uncaptured error, and the host aborts on a panic |
+| Main stack | Every wgpu call is in `call_on_main`. A free from a fiber (kind 127, the end of a task's scope for owner `Task`) moves the object to a list that the main stack drops | Section 6.2 |
+| Waits | A dispatch and a read wait on a poll thread (`device.poll` until the submission ended), which pushes a completion; a cancellation point. A canceled wait leaves the GPU work to end; its completion is dropped as stale | The main loop does not block on the GPU |
+| Headless paint | `vello_cpu` paints the canvas blank: the texture is on a wgpu device that `vello_cpu` does not have | Screenshots and goldens do not need a GPU |
+| Focus (GPU6 finding 7) | A custom widget canvas takes the focus on pointerdown. Not changed; note only | |
 
 ### 6.8 Host implementations
 

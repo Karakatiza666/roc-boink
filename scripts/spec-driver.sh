@@ -148,6 +148,13 @@ pf= boink=
 if [ "$host" = blitz ]; then
 	pf=$(scripts/blitz.sh spec-host) || { echo "spec-blitz: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
+	# The GPU specs (tests/spec/specs/gpu_*.scm) need a Vulkan driver with no window: the
+	# SwiftShader ICD of the Playwright shell (as gpu-zig-test), unless one is set.
+	if [ -z "${VK_ICD_FILENAMES:-}${VK_DRIVER_FILES:-}" ]; then
+		for icd in tools/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/vk_swiftshader_icd.json; do
+			[ -f "$icd" ] && export VK_ICD_FILENAMES=$root/$icd
+		done
+	fi
 fi
 
 # templated DIR SRC: SRC is built by boink: a routed app (a routes/ tree, RT3), or an app of a

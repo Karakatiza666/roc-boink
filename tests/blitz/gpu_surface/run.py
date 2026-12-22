@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-# `<canvas data-gpu>` in real windows (scripts/blitz.sh gpu-surface; spike S2, design 10.3):
-# surface.roc under an Xvfb of this script's own, its pixels read from the X server's
-# framebuffer (-fbdir, an XWD file). The frame times with and without the canvas are printed.
+# `<canvas data-gpu>` in real windows (scripts/blitz.sh gpu-surface; spike S2, design 10.3) and
+# the surface kinds 128 to 130 (M1): surface.roc draws a gradient with a kernel, under an Xvfb of
+# this script's own, its pixels read from the X server's framebuffer (-fbdir, an XWD file). With
+# BOINK_SHARED_GPU=0 the second window has a device of its own: its surface is refused (design
+# 6.7) and its canvas stays blank. The frame times with and without the canvas are printed.
 #
 #   python3 -I tests/blitz/gpu_surface/run.py APP_BIN
 #
@@ -83,11 +85,14 @@ def screen():
 RED, GREEN, WHITE = (255, 0, 0), (0, 255, 0), (255, 255, 255)
 
 
-def page(x0, w, h, canvas=True):
-    """(where, colour) checks of one window at x0: the bands and the canvas between them."""
+def page(x0, w, h, canvas=True, blank=False):
+    """(where, colour) checks of one window at x0: the bands and the canvas between them (a
+    blank canvas: white)."""
     c = [((x0 + w // 2, 20), RED), ((x0 + w - 1, 39), RED)]
     if not canvas:
         return c + [((x0 + w // 2, 60), GREEN), ((x0 + w // 2, 120), WHITE)]
+    if blank:
+        return c + [((x0 + w // 2, h - 20), GREEN), ((x0 + w // 2, 40 + (h - 80) // 2), WHITE), ((x0 + 1, 41), WHITE)]
     ch = h - 80
     c += [((x0 + w // 2, h - 20), GREEN), ((x0, h - 1), GREEN), ((x0 + w - 1, h - 40), GREEN)]
     for x, y in ((0, 0), (w - 1, 0), (0, ch - 1), (w - 1, ch - 1), (w // 3, ch // 4), (w // 2, ch // 2), (3 * w // 4, 3 * ch // 4)):
@@ -109,7 +114,7 @@ def fail(msg):
     print(f"[gpu-surface] FAIL {msg}")
 
 
-def run(name, args, stages, ms, shared=True, textures=None, timing=True):
+def run(name, args, stages, ms, shared=True, textures=None, timing=True, says=None):
     """Run the app; each stage (name, checks) must be on the screen, in order, before it ends."""
     log = f"{work}/{name}.log"
     e = dict(env, **({"BOINK_LOG_TIMING": "1"} if timing else {}), **({} if shared else {"BOINK_SHARED_GPU": "0"}))
@@ -137,8 +142,8 @@ def run(name, args, stages, ms, shared=True, textures=None, timing=True):
     devices = 1 if shared else windows
     want = f"gpu: {devices} devices, {devices} vello renderers for {windows} windows"
     made = re.findall(r"gpu surface: new (\d+x\d+) texture", text)
-    if code != 0 or want not in text or re.search(r"panicked|FATAL|live Roc|cannot|\[host\] check:", text) or (textures is not None and sorted(made) != sorted(textures)):
-        fail(f"{name}: exit {code}, textures {made} (want {textures}), want {want!r}:")
+    if code != 0 or want not in text or re.search(r"panicked|FATAL|live Roc|cannot|\[host\] check:", text) or (textures is not None and sorted(made) != sorted(textures)) or (says is not None and says not in text):
+        fail(f"{name}: exit {code}, textures {made} (want {textures}), want {want!r} and {says!r}:")
         print("\n".join(l for l in text.splitlines() if "[host]" in l or "panicked" in l))
     return text
 
@@ -148,10 +153,12 @@ xvfb, env["DISPLAY"] = start_xvfb()
 try:
     one = page(0, 300, 240)
     both = one + page(400, 300, 240)
-    for shared in (True, False):
-        tag = "shared" if shared else "BOINK_SHARED_GPU=0"
-        run(f"two windows, {tag}", ["two"], [("HTML above and below the gradient in both", both)], 2000, shared=shared, textures=["300x160"] * 2)
-        run(f"resize, {tag}", ["two", "grows"], [("300x240", both), ("360x300 after the resize", page(0, 360, 300) + page(400, 360, 300))], 5000, shared=shared, textures=["300x160"] * 2 + ["360x220"] * 2)
+    refused = "surface second: unsupported: the canvas \"second\" is in window 1, which has a GPU device of its own (BOINK_SHARED_GPU=0)"
+    run("two windows, shared", ["two"], [("HTML above and below the gradient in both", both)], 2000, textures=["300x160"] * 2)
+    run("resize, shared", ["two", "grows"], [("300x240", both), ("360x300 after the resize", page(0, 360, 300) + page(400, 360, 300))], 5000, textures=["300x160"] * 2 + ["360x220"] * 2)
+    # One device per app (design 6.7): the second window's surface is refused, its HTML is drawn.
+    run("two windows, BOINK_SHARED_GPU=0", ["two"], [("the gradient in the first, a blank canvas in the second", one + page(400, 300, 240, blank=True))], 2000, shared=False, textures=["300x160"], says=refused)
+    run("resize, BOINK_SHARED_GPU=0", ["two", "grows"], [("300x240", one), ("360x300 after the resize", page(0, 360, 300) + page(400, 360, 300, blank=True))], 5000, shared=False, textures=["300x160", "360x220"], says=refused)
     run("attribute op", ["dyn"], [("gradient", one)], 2000, textures=["300x160"])
     run("canvas leaves and comes back", ["drops"], [("gradient", one), ("canvas gone", page(0, 300, 240, canvas=False)), ("a new one", one)], 7000, textures=["300x160"] * 2)
     # The frame time: the same page with a small animation, so every frame is drawn.

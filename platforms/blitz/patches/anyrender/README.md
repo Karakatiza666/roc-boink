@@ -183,3 +183,19 @@ upstream's API, and run step 5. (`scripts/blitz.sh` touches the unpacked files, 
 rebuilds the crate when the series shrinks; before 2026-11-23 it did not, the crate's own file
 times being older than any build, and a build without a patch kept the patched one.) When `series` is empty, delete the host's
 `[patch.crates-io]` entry for `anyrender_vello`.
+
+## 0005 A window's device asks for the adapter's buffer limits
+
+- **File:** `0005-A-window-s-device-asks-for-the-adapter-s-buffer-limi.patch` (+18 −1, 1 file).
+- **Milestone:** GPU7 (docs/design/gpu-worker-design.md 6.7, M1: the GPU kinds on Vello's device).
+- **What / why:** with no limits in the options, `new_device` asks for wgpu_context's defaults
+  (`max_inter_stage_shader_variables` 15, as wgpu_context) with the adapter's `max_buffer_size`
+  and `max_storage_buffer_binding_size`. The GPU kinds (`host/src/gpu_compute.rs`) run on the
+  window's device, and a 4K kernel's states are over the default 128 MiB a binding. gpu.js and
+  `hostlib/gpu` ask for the same two limits on their devices.
+- **Without it:** the host builds; a dispatch with a buffer over 128 MiB answers 9 in a window.
+- **Touches:** `src/window_renderer.rs`: `new_device`.
+- **Covered by:** `scripts/blitz.sh gpu-surface` (the windows open and draw with these limits) and
+  the unit test `limits_take_the_adapters_buffer_limits` of `gpu_compute.rs` (the same rule).
+- **Rebase risk:** low; its context is the `WGPU_ADAPTER_NAME` check of 0003.
+- **Drop when:** the host passes limits through `VelloRendererOptions` after an adapter query.

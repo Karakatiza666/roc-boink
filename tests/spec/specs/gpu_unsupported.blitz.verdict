@@ -1,7 +1,0 @@
-test "GPU unsupported: a host with no GPU path answers status 3 with its name"
-ok 1 click css "#kinds"
-ok 2 advance 100
-ok 3 expect-text css "#log" "unsupported: not on blitz"
-ok 4 advance 100
-ok 5 expect-law
-passed 5 of 5

@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 22 Dec 2026 12:00:00 +0400
+Subject: [PATCH] A window's device asks for the adapter's buffer limits
+
+With no limits in the options, new_device asks for wgpu_context's defaults (with
+max_inter_stage_shader_variables 15, as wgpu_context) and the adapter's max_buffer_size and
+max_storage_buffer_binding_size. GPU compute on the window's device (the Boink GPU kinds) can
+then bind buffers over the default 128 MiB, as gpu.js and hostlib/gpu ask on their devices.
+---
+ src/window_renderer.rs | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/src/window_renderer.rs b/src/window_renderer.rs
+index 7c1ce6f..bad797a 100644
+--- a/src/window_renderer.rs
++++ b/src/window_renderer.rs
+@@ -124,7 +124,24 @@ async fn new_device(
+             )));
+         }
+     }
+-    DeviceHandle::new_from_compatible_surface(instance, Some(surface), features, limits)
++    // No limits in the options: wgpu_context's defaults with the adapter's buffer limits, so
++    // that GPU compute on the window's device can bind large buffers (as WebGPU apps ask).
++    let limits = match limits {
++        Some(l) => l,
++        None => {
++            let adapter = wgpu::util::initialize_adapter_from_env_or_default(&instance, Some(surface))
++                .await
++                .map_err(|e| ResumeError::Adapter(e.to_string()))?;
++            let a = adapter.limits();
++            Limits {
++                max_inter_stage_shader_variables: 15,
++                max_buffer_size: a.max_buffer_size,
++                max_storage_buffer_binding_size: a.max_storage_buffer_binding_size,
++                ..Limits::default()
++            }
++        }
++    };
++    DeviceHandle::new_from_compatible_surface(instance, Some(surface), features, Some(limits))
+         .await
+         .map_err(|e| match e {
+             WgpuContextError::RequestAdapterError(e) => ResumeError::Adapter(e.to_string()),

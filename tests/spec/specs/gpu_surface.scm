@@ -4,7 +4,7 @@
 (test "GPU surface: one surface per name, its size, a frame"
   (setup
     (app "tests/spec/gpu.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (click (css "#surface"))
     (wait 500)

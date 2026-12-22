@@ -619,6 +619,7 @@ impl App {
             w.ask();
             return;
         }
+        crate::gpu_compute::note_window(k, w.renderer.current_device_handle());
         let Some(b) = ui::win(k) else { return };
         // This frame shows the ops and Blitz's changes up to now: the turn must not ask
         // for one more frame for them (Q16: the second frame at the start was such a one).
@@ -1292,6 +1293,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
     // The system clipboard and file dialogs; prints through the writer thread (R16).
     crate::hostio::desktop::use_system_clipboard();
     tasks::enable_real_as(Waker::Func(Arc::new(move || proxy.wake_up())), true, true);
+    crate::gpu_compute::set_windowed();
     let code = Arc::new(std::sync::Mutex::new(0));
     let app = App {
         opts,

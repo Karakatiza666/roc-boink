@@ -2,3 +2,4 @@
 0002-Count-the-wgpu-devices-and-vello-renderers-that-wind.patch
 0003-A-resume-that-fails-is-an-error-not-a-panic.patch
 0004-A-resize-whose-configure-fails-is-an-error-not-a-pan.patch
+0005-A-window-s-device-asks-for-the-adapter-s-buffer-limi.patch

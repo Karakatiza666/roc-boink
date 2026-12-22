@@ -1,0 +1,968 @@
+//! The GPU kinds 120 to 131 on Blitz (docs/design/gpu-worker-design.md 6.5 to 6.8, milestone
+//! M1): the port of platforms/web/www/gpu.js and hostlib/gpu/gpu.zig on `wgpu`. The wire forms,
+//! the statuses, the handle table, the owners and the pipeline cache key (the whole kind 121
+//! `body` and the source) are theirs.
+//!
+//! | Rule | How |
+//! | --- | --- |
+//! | Main stack | every wgpu call runs in `on_main` (`sched::call_on_main`), never on a fiber; a free from a fiber (kind 127, a scope's end) only moves the object to `dead`, dropped on the main stack |
+//! | Device (design 6.7, rule D1) | one per app: in a window app the device of the first window that has one (Vello's shared device; with `BOINK_SHARED_GPU=0` the first window's); with no window (the spec host, `--boink-run`, screenshots) a device of this module's own; no adapter: 6, `NoGpu` |
+//! | Surface on another device | `BOINK_SHARED_GPU=0` only: a canvas in a window with its own device answers 3 (no copy between devices) |
+//! | Limits | the adapter's `max_buffer_size` and `max_storage_buffer_binding_size`, as gpu.js and gpu.zig ask (patches/anyrender 0005 for the windows' device) |
+//! | Errors | each call in a validation, internal and out-of-memory error scope: 9 or 8 with wgpu's text, never wgpu's panic |
+//! | Waits | a dispatch and a read wait for the GPU on the poll thread (`boink-gpu-poll`), which pushes a completion (`completion.rs`); a cancellation point |
+//! | Surfaces | `<canvas data-gpu=NAME>` (`gpu_surface.rs`): the widget paints the texture of NAME, scaled to its box; the size is the box in device pixels, as blitz-paint gives it to the widget |
+//! | Resize | paint (a window) or the end of a turn (no window) sees a new size and wakes `resized!` with a completion; the new texture is made by kind 129, on the main stack of the turn: no Roc and no new texture in paint |
+//! | Frame | a window: a redraw of the canvas's window, the answer after the canvas painted; no window: one frame of 16 ms |
+//! | Gone | a surface whose element left the document is freed at the end of the turn, with what it owns |
+
+use crate::completion::{Completion, Queue, Waiter};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, mpsc};
+use blitz_dom::NodeId;
+use wgpu_context::DeviceHandle;
+
+/// An answer of a GPU kind.
+pub struct Reply {
+    pub status: u16,
+    pub num: u64,
+    pub text: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+fn done(num: u64, text: impl Into<Vec<u8>>) -> Reply {
+    Reply { status: 200, num, text: text.into(), body: Vec::new() }
+}
+
+fn fail(status: u16, text: impl Into<String>) -> Reply {
+    Reply { status, num: 0, text: text.into().into_bytes(), body: Vec::new() }
+}
+
+fn stale(id: u64) -> Reply {
+    fail(9, format!("stale or wrong handle {id}"))
+}
+
+fn canceled() -> Reply {
+    fail(2, "")
+}
+
+/// One frame of the display with no window, ms.
+const FRAME_MS: u64 = 16;
+
+/// The texture usages of a surface (design 6.6), so that stage 2's `Target` mode reuses it.
+const SURFACE_USAGES: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
+    .union(wgpu::TextureUsages::RENDER_ATTACHMENT)
+    .union(wgpu::TextureUsages::TEXTURE_BINDING)
+    .union(wgpu::TextureUsages::COPY_SRC)
+    .union(wgpu::TextureUsages::COPY_DST);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Task,
+    App,
+    Surface(u64),
+}
+
+struct Surf {
+    name: String,
+    win: usize,
+    node: NodeId,
+    tex: wgpu::Texture,
+    w: u32,
+    h: u32,
+    /// A new texture (kind 128, a resize) makes a new number; the widget registers it again.
+    version: u64,
+    /// The size paint saw last, when it differs from the texture's.
+    seen: Option<(u32, u32)>,
+    owned: Vec<u64>,
+    resize: Vec<(Waiter, Queue)>,
+    frames: Vec<(Waiter, Queue)>,
+}
+
+enum Obj {
+    Buffer { buf: wgpu::Buffer, len: u64 },
+    Texture { _tex: wgpu::Texture },
+    Pipeline { p: wgpu::ComputePipeline, key: String, wg: u32, binds: Vec<(u32, String, u64)> },
+    Surface(Box<Surf>),
+    /// A read's mapping buffer, dropped on the main stack.
+    Staging { _buf: wgpu::Buffer },
+}
+
+/// A device and its instance: wgpu compares devices by their id in their instance, and with
+/// `BOINK_SHARED_GPU=0` each window's instance has a device of the same id.
+struct Dev {
+    instance: wgpu::Instance,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    adapter: String,
+    lost: Arc<Mutex<Option<String>>>,
+}
+
+struct Job {
+    device: wgpu::Device,
+    index: wgpu::SubmissionIndex,
+    /// The completion to push after the wait; None when a map callback pushes it.
+    then: Option<(Waiter, Queue)>,
+}
+
+#[derive(Default)]
+struct Gpu {
+    /// A window app (`window.rs`): the device is a window's, never one of this module's.
+    windowed: bool,
+    /// Each window's instance and device, once its renderer is active.
+    windows: HashMap<usize, (wgpu::Instance, wgpu::Device)>,
+    windows_seen: Vec<(usize, DeviceHandle)>,
+    dev: Option<Result<Dev, String>>,
+    h: HashMap<u64, (Obj, Owner)>,
+    next: u64,
+    /// Pipelines by the whole kind 121 body and the source.
+    cache: HashMap<String, u64>,
+    /// Surfaces by element name.
+    names: HashMap<String, u64>,
+    dead: Vec<Obj>,
+    poll: Option<mpsc::Sender<Job>>,
+    version: u64,
+}
+
+thread_local! {
+    static G: RefCell<Gpu> = RefCell::new(Gpu { next: 1, ..Gpu::default() });
+}
+
+fn with<T>(f: impl FnOnce(&mut Gpu) -> T) -> T {
+    G.with(|g| f(&mut g.borrow_mut()))
+}
+
+/// Run `f` on the main stack (from a task's fiber: `sched::call_on_main`).
+fn on_main<T>(f: impl FnOnce() -> T) -> T {
+    let mut f = Some(f);
+    let mut out = None;
+    boink_sched::sched::call_on_main(&mut || out = f.take().map(|f| f()));
+    out.unwrap_or_else(|| crate::roc::fatal("gpu: the main stack did not run"))
+}
+
+/// A future of wgpu that is ready at once on native (error scopes, adapter and device requests).
+fn ready<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::yield_now();
+    }
+}
+
+/// Run `f` with the device's errors caught: its value, or the status and wgpu's text (8 out of
+/// memory, 9 invalid).
+fn scoped<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, Reply> {
+    let memory = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = d.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = d.push_error_scope(wgpu::ErrorFilter::Validation);
+    let v = f();
+    let validation = ready(validation.pop());
+    let internal = ready(internal.pop());
+    let memory = ready(memory.pop());
+    if let Some(e) = memory {
+        return Err(fail(8, e.to_string()));
+    }
+    match validation.or(internal) {
+        Some(e) => Err(fail(9, e.to_string())),
+        None => Ok(v),
+    }
+}
+
+/// The limits a GPU device asks for: wgpu's defaults with the adapter's buffer limits (a 4K
+/// kernel's states are over the default 128 MiB a binding), as gpu.js and gpu.zig ask.
+pub fn limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits {
+        max_buffer_size: adapter.max_buffer_size,
+        max_storage_buffer_binding_size: adapter.max_storage_buffer_binding_size,
+        ..wgpu::Limits::default()
+    }
+}
+
+fn adapter_text(a: &wgpu::AdapterInfo) -> String {
+    format!("{} ({:?})", a.name, a.backend)
+}
+
+/// The device of this module, with no window: the adapter of `WGPU_ADAPTER_NAME` or the default.
+fn service() -> Result<Dev, String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = ready(wgpu::util::initialize_adapter_from_env_or_default(&instance, None)).map_err(|e| format!("no GPU adapter: {e}"))?;
+    let (device, queue) = ready(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("boink gpu"),
+        required_limits: limits(&adapter.limits()),
+        ..Default::default()
+    }))
+    .map_err(|e| format!("no GPU device: {e}"))?;
+    let lost = Arc::new(Mutex::new(None));
+    let l = lost.clone();
+    device.set_device_lost_callback(move |_, why| *l.lock().unwrap_or_else(|e| e.into_inner()) = Some(if why.is_empty() { "device lost".into() } else { why }));
+    Ok(Dev { instance, device, queue, adapter: adapter_text(&adapter.get_info()), lost })
+}
+
+impl Gpu {
+    fn add(&mut self, obj: Obj, owner: Owner) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        if let Owner::Surface(s) = owner {
+            match self.h.get_mut(&s) {
+                Some((Obj::Surface(sf), _)) => sf.owned.push(id),
+                _ => return self.add(obj, Owner::App),
+            }
+        }
+        self.h.insert(id, (obj, owner));
+        id
+    }
+
+    /// Free `id` and what it owns: the objects go to `dead` (no wgpu call here, a fiber may
+    /// call it); the waiters of a surface are woken (their kinds then answer 9).
+    fn free(&mut self, id: u64) {
+        let Some((obj, _)) = self.h.remove(&id) else { return };
+        match obj {
+            Obj::Pipeline { ref key, .. } => {
+                self.cache.remove(key);
+                self.dead.push(obj);
+            }
+            Obj::Surface(mut s) => {
+                self.names.remove(&s.name);
+                for (w, q) in s.resize.drain(..).chain(s.frames.drain(..)) {
+                    q.push(Completion::new(w, 9, 0, Vec::new(), Vec::new()));
+                }
+                for o in std::mem::take(&mut s.owned) {
+                    self.free(o);
+                }
+                self.dead.push(Obj::Surface(s));
+            }
+            o => self.dead.push(o),
+        }
+    }
+
+    fn dev(&self) -> Option<&Dev> {
+        self.dev.as_ref().and_then(|d| d.as_ref().ok())
+    }
+}
+
+impl Dev {
+    fn is(&self, instance: &wgpu::Instance, device: &wgpu::Device) -> bool {
+        self.instance == *instance && self.device == *device
+    }
+}
+
+/// The owner text of the wire: "task", "app" or "surface ID".
+fn owner_of(t: &str) -> Owner {
+    let mut w = t.split(' ');
+    match (w.next(), w.next().and_then(|n| n.parse().ok())) {
+        (Some("task"), _) => Owner::Task,
+        (Some("surface"), Some(s)) => Owner::Surface(s),
+        _ => Owner::App,
+    }
+}
+
+fn pad4(n: u64) -> u64 {
+    n.max(4).div_ceil(4) * 4
+}
+
+fn buffer_usage(bits: u64) -> wgpu::BufferUsages {
+    use wgpu::BufferUsages as U;
+    let table = [U::STORAGE, U::UNIFORM, U::VERTEX, U::INDEX, U::COPY_SRC, U::COPY_DST];
+    table.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).fold(U::COPY_DST | U::COPY_SRC, |u, (_, f)| u | *f)
+}
+
+fn texture_usage(bits: u64) -> wgpu::TextureUsages {
+    use wgpu::TextureUsages as U;
+    let table = [U::TEXTURE_BINDING, U::STORAGE_BINDING, U::RENDER_ATTACHMENT, U::COPY_SRC, U::COPY_DST];
+    table.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).fold(U::empty(), |u, (_, f)| u | *f)
+}
+
+/// The format of the wire and its bytes per pixel.
+fn format_of(t: &str) -> Option<(wgpu::TextureFormat, u32)> {
+    use wgpu::TextureFormat as F;
+    Some(match t {
+        "rgba8unorm" => (F::Rgba8Unorm, 4),
+        "rgba8unorm-srgb" => (F::Rgba8UnormSrgb, 4),
+        "rgba16float" => (F::Rgba16Float, 8),
+        "r32float" => (F::R32Float, 4),
+        "depth32float" => (F::Depth32Float, 4),
+        _ => return None,
+    })
+}
+
+fn poller(g: &mut Gpu) -> mpsc::Sender<Job> {
+    g.poll
+        .get_or_insert_with(|| {
+            let (tx, rx) = mpsc::channel::<Job>();
+            let spawned = std::thread::Builder::new().name("boink-gpu-poll".into()).spawn(move || {
+                for j in rx {
+                    let _ = j.device.poll(wgpu::PollType::Wait { submission_index: Some(j.index), timeout: None });
+                    if let Some((w, q)) = j.then {
+                        q.push(Completion::new(w, 200, 0, Vec::new(), Vec::new()));
+                    }
+                }
+            });
+            if let Err(e) = spawned {
+                crate::roc::fatal(&format!("gpu: cannot start the poll thread: {e}"));
+            }
+            tx
+        })
+        .clone()
+}
+
+// ---------------------------------------------------------------- the window side
+
+/// A window app (`window.rs`, before its first window): kind 120 waits for a window's device.
+pub fn set_windowed() {
+    with(|g| g.windowed = true);
+}
+
+/// Window `k`'s renderer is active on `d` (each frame; `window.rs` `redraw`).
+pub fn note_window(k: usize, d: Option<&DeviceHandle>) {
+    let Some(d) = d else { return };
+    with(|g| {
+        if !g.windows.contains_key(&k) {
+            g.windows.insert(k, (d.instance.clone(), d.device.clone()));
+            g.windows_seen.push((k, d.clone()));
+        }
+    });
+}
+
+/// What the widget of `name` paints in a box of `w` by `h` device pixels on `device`: the
+/// surface's texture, its number and size; None when no surface has the name or it is on
+/// another device. A size other than the texture's wakes `resized!`; a frame waiter is
+/// answered (the canvas is in this frame).
+pub fn paint(name: &str, on: &DeviceHandle, w: u32, h: u32) -> Option<(wgpu::Texture, u64, u32, u32)> {
+    with(|g| {
+        if !g.dev()?.is(&on.instance, &on.device) {
+            return None;
+        }
+        let id = *g.names.get(name)?;
+        let Some((Obj::Surface(s), _)) = g.h.get_mut(&id) else { return None };
+        if (w, h) != (s.w, s.h) && s.seen != Some((w, h)) {
+            s.seen = Some((w, h));
+            for (wt, q) in s.resize.drain(..) {
+                q.push(Completion::new(wt, 200, 0, Vec::new(), Vec::new()));
+            }
+        }
+        for (wt, q) in s.frames.drain(..) {
+            q.push(Completion::new(wt, 200, 0, Vec::new(), Vec::new()));
+        }
+        Some((s.tex.clone(), s.version, s.w, s.h))
+    })
+}
+
+// ---------------------------------------------------------------- the DOM
+
+/// The `<canvas data-gpu=NAME>` of an open window: its window and node.
+fn find(name: &str) -> Option<(usize, NodeId)> {
+    let b = crate::ui::all();
+    for k in b.open() {
+        let Some(v) = crate::ui::win(k) else { continue };
+        let Ok(ns) = v.doc.query_selector_all("canvas[data-gpu]") else { continue };
+        if let Some(n) = ns.iter().find(|&&n| v.base().get_node(n).and_then(|x| x.attr(blitz_dom::LocalName::from("data-gpu"))) == Some(name)) {
+            return Some((k, *n));
+        }
+    }
+    None
+}
+
+/// The size of the canvas in device pixels, as blitz-paint gives it to the widget; None when
+/// it is not laid out or left the document.
+fn size_of(k: usize, node: NodeId, name: &str) -> Option<(u32, u32)> {
+    let v = crate::ui::win(k)?;
+    let d = v.base();
+    let n = d.get_node(node)?;
+    if !n.flags.is_in_document() || n.attr(blitz_dom::LocalName::from("data-gpu")) != Some(name) {
+        return None;
+    }
+    let scale = d.viewport().scale_f64();
+    let l = n.final_layout().size;
+    let (w, h) = ((l.width as f64 * scale) as u32, (l.height as f64 * scale) as u32);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// The end of a task turn, on the main stack: drop the freed objects; free the surfaces whose
+/// element left; wake `resized!` when the box has another size (no window: nothing paints).
+pub fn end_turn() {
+    let dead = with(|g| std::mem::take(&mut g.dead));
+    drop(dead);
+    let surfaces: Vec<(u64, usize, NodeId, String, (u32, u32), bool)> = with(|g| {
+        g.h.iter()
+            .filter_map(|(id, (o, _))| match o {
+                Obj::Surface(s) => Some((*id, s.win, s.node, s.name.clone(), (s.w, s.h), !s.resize.is_empty())),
+                _ => None,
+            })
+            .collect()
+    });
+    for (id, k, node, name, size, waits) in surfaces {
+        match size_of(k, node, &name) {
+            None if !node_alive(k, node, &name) => with(|g| g.free(id)),
+            Some(now) if waits && now != size => with(|g| {
+                if let Some((Obj::Surface(s), _)) = g.h.get_mut(&id) {
+                    for (w, q) in s.resize.drain(..) {
+                        q.push(Completion::new(w, 200, 0, Vec::new(), Vec::new()));
+                    }
+                }
+            }),
+            _ => {}
+        }
+    }
+    let dead = with(|g| std::mem::take(&mut g.dead));
+    drop(dead);
+}
+
+/// The canvas is still in its window's document with its name.
+fn node_alive(k: usize, node: NodeId, name: &str) -> bool {
+    crate::ui::win(k).and_then(|v| v.base().get_node(node).map(|n| n.flags.is_in_document() && n.attr(blitz_dom::LocalName::from("data-gpu")) == Some(name))).unwrap_or(false)
+}
+
+/// A handle that a task's scope ends with (`tasks.rs`, owner `Task`): freed, from any stack.
+pub fn release(id: u64) {
+    with(|g| g.free(id));
+}
+
+/// The end of the run: every handle goes, on the main stack.
+pub fn shutdown() {
+    let all = with(|g| {
+        g.names.clear();
+        g.cache.clear();
+        let mut out: Vec<Obj> = g.h.drain().map(|(_, (o, _))| o).collect();
+        out.append(&mut g.dead);
+        out
+    });
+    drop(all);
+}
+
+// ---------------------------------------------------------------- the kinds
+
+/// What a task's GPU kind needs of the task layer (`tasks.rs`).
+pub trait TaskIo {
+    /// Sleep `ms` on the task layer's clock; false when canceled.
+    fn sleep(&mut self, ms: u64) -> bool;
+    /// Start an operation that ends with one completion and wait for it; None when canceled.
+    fn wait(&mut self, start: &mut dyn FnMut(Waiter, Queue)) -> Option<Completion>;
+    /// The handle belongs to the innermost scope of the running task.
+    fn own(&mut self, id: u64);
+}
+
+/// Kind `kind` (120 to 131) from a task.
+pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -> Reply {
+    if !(120..=131).contains(&kind) {
+        return fail(3, format!("not in this stage of the GPU kinds: kind {kind}"));
+    }
+    if kind == 127 {
+        with(|g| g.free(num));
+        return done(0, "");
+    }
+    // The device: kind 120 waits for a window's; every other kind needs it open.
+    loop {
+        match on_main(|| with(open)) {
+            Open::Ready => break,
+            Open::Wait => {
+                if !io.sleep(FRAME_MS) {
+                    return canceled();
+                }
+            }
+            Open::Answer(r) => return r,
+        }
+    }
+    match kind {
+        120 => on_main(|| with(|g| g.dev().map_or_else(|| fail(6, "no GPU"), |d| done(1, d.adapter.clone())))),
+        121 => on_main(|| with(|g| pipeline(g, num, text, body))),
+        122 | 123 => {
+            let r = on_main(|| with(|g| buffer(g, kind, num, text, body)));
+            own(r, text, kind, io)
+        }
+        124 => on_main(|| with(|g| write(g, num, text, body))),
+        125 => dispatch(num, text, io),
+        126 => read(num, text, io),
+        128 => surface(text, io),
+        129 => resized(num, text, io),
+        130 => frame(num, io),
+        131 => {
+            let r = on_main(|| with(|g| texture(g, num, text, body)));
+            own(r, text.rsplit('\t').next().unwrap_or(""), 131, io)
+        }
+        _ => fail(3, format!("not on this host: GPU kind {kind}")),
+    }
+}
+
+/// A new handle of owner `Task` goes to the running task's scope.
+fn own(r: Reply, text: &str, kind: u32, io: &mut dyn TaskIo) -> Reply {
+    let o = if kind == 123 { text.split('\t').nth(1).unwrap_or("") } else { text };
+    if r.status == 200 && owner_of(o) == Owner::Task {
+        io.own(r.num);
+    }
+    r
+}
+
+enum Open {
+    Ready,
+    Wait,
+    Answer(Reply),
+}
+
+fn open(g: &mut Gpu) -> Open {
+    std::mem::take(&mut g.dead);
+    if g.dev.is_none() {
+        if g.windowed {
+            // The first window with an active renderer: Vello's shared device, or the first
+            // window's with BOINK_SHARED_GPU=0.
+            let Some((_, h)) = g.windows_seen.first() else { return Open::Wait };
+            let adapter = adapter_text(&h.adapter.get_info());
+            g.dev = Some(Ok(Dev { instance: h.instance.clone(), device: h.device.clone(), queue: h.queue.clone(), adapter, lost: Arc::new(Mutex::new(None)) }));
+        } else {
+            g.dev = Some(service());
+        }
+    }
+    match &g.dev {
+        Some(Err(why)) => Open::Answer(fail(6, why.clone())),
+        Some(Ok(d)) => match d.lost.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            Some(why) => Open::Answer(fail(11, why)),
+            None => Open::Ready,
+        },
+        None => Open::Wait,
+    }
+}
+
+fn pipeline(g: &mut Gpu, contract: u64, source: &str, layout: &[u8]) -> Reply {
+    if contract != 1 {
+        return fail(9, format!("kernel contract {contract}: this host knows contract 1"));
+    }
+    let text = String::from_utf8_lossy(layout).into_owned();
+    let key = format!("{text}\0{source}");
+    if let Some(id) = g.cache.get(&key) {
+        return done(*id, "");
+    }
+    let mut lines = text.split('\n');
+    let entry = lines.next().unwrap_or("").to_string();
+    let wg = lines.next().and_then(|w| w.parse().ok()).unwrap_or(1u32).max(1);
+    let binds: Vec<(u32, String, u64)> = lines
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let w: Vec<&str> = l.split(' ').collect();
+            (w.first().and_then(|s| s.parse().ok()).unwrap_or(0), w.get(1).unwrap_or(&"r").to_string(), w.get(2).and_then(|s| s.parse().ok()).unwrap_or(0))
+        })
+        .collect();
+    let d = g.dev().map(|d| d.device.clone()).expect("open");
+    let made = scoped(&d, || {
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("boink kernel"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("boink kernel"),
+            layout: None,
+            module: &module,
+            entry_point: Some(&entry),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+    });
+    match made {
+        Ok(p) => {
+            let id = g.add(Obj::Pipeline { p, key: key.clone(), wg, binds }, Owner::App);
+            g.cache.insert(key, id);
+            done(id, "")
+        }
+        Err(r) => r,
+    }
+}
+
+fn buffer(g: &mut Gpu, kind: u32, num: u64, text: &str, body: &[u8]) -> Reply {
+    let (size, usage, owner) = if kind == 122 {
+        (body.len() as u64, num, owner_of(text))
+    } else {
+        let mut w = text.split('\t');
+        (num, w.next().and_then(|u| u.parse().ok()).unwrap_or(0), owner_of(w.next().unwrap_or("")))
+    };
+    let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+    let made = scoped(&d, || {
+        let buf = d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink buffer"), size: pad4(size), usage: buffer_usage(usage), mapped_at_creation: false });
+        if !body.is_empty() {
+            let mut data = body.to_vec();
+            data.resize(pad4(size) as usize, 0);
+            q.write_buffer(&buf, 0, &data);
+        }
+        buf
+    });
+    match made {
+        Ok(buf) => done(g.add(Obj::Buffer { buf, len: size }, owner), ""),
+        Err(r) => r,
+    }
+}
+
+fn write(g: &mut Gpu, id: u64, text: &str, body: &[u8]) -> Reply {
+    let off: u64 = text.trim().parse().unwrap_or(u64::MAX);
+    let Some((Obj::Buffer { buf, len }, _)) = g.h.get(&id) else { return stale(id) };
+    if off % 4 != 0 || off.saturating_add(body.len() as u64) > *len {
+        return fail(9, format!("write {off}+{} of {len} bytes (offset: a multiple of 4)", body.len()));
+    }
+    let mut data = body.to_vec();
+    data.resize((pad4(body.len() as u64).min(buf.size() - off)) as usize, 0);
+    let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+    match scoped(&d, || q.write_buffer(buf, off, &data)) {
+        Ok(()) => done(0, ""),
+        Err(r) => r,
+    }
+}
+
+fn texture(g: &mut Gpu, num: u64, text: &str, body: &[u8]) -> Reply {
+    let w: Vec<&str> = text.split('\t').collect();
+    let (width, height) = ((num >> 32) as u32, num as u32);
+    let Some((format, px)) = w.first().and_then(|f| format_of(f)) else { return fail(9, format!("texture format {:?}", w.first().unwrap_or(&""))) };
+    let usage = w.get(1).and_then(|u| u.parse().ok()).unwrap_or(0);
+    let mips = if w.get(2) == Some(&"1") { 32 - width.max(height).max(1).leading_zeros() } else { 1 };
+    let owner = owner_of(w.get(3).unwrap_or(&""));
+    if !body.is_empty() && body.len() as u64 != width as u64 * height as u64 * px as u64 {
+        return fail(9, format!("{} bytes for a {width}x{height} {} texture", body.len(), w[0]));
+    }
+    let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+    let made = scoped(&d, || {
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let tex = d.create_texture(&wgpu::TextureDescriptor {
+            label: Some("boink texture"),
+            size,
+            mip_level_count: mips,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: texture_usage(usage) | if body.is_empty() { wgpu::TextureUsages::empty() } else { wgpu::TextureUsages::COPY_DST },
+            view_formats: &[],
+        });
+        if !body.is_empty() {
+            q.write_texture(tex.as_image_copy(), body, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * px), rows_per_image: None }, size);
+        }
+        tex
+    });
+    match made {
+        Ok(tex) => done(g.add(Obj::Texture { _tex: tex }, owner), ""),
+        Err(r) => r,
+    }
+}
+
+/// Kind 125: check the bindings, record and submit the pass, then wait for the GPU.
+fn dispatch(pid: u64, text: &str, io: &mut dyn TaskIo) -> Reply {
+    let submitted = on_main(|| {
+        with(|g| -> Result<(wgpu::Device, wgpu::SubmissionIndex), Reply> {
+            let Some((Obj::Pipeline { p, wg, binds, .. }, _)) = g.h.get(&pid) else { return Err(stale(pid)) };
+            let (list, n) = text.split_once('\t').unwrap_or((text, "1"));
+            let ids: Vec<u64> = if list.is_empty() { Vec::new() } else { list.split(',').map(|s| s.parse().unwrap_or(0)).collect() };
+            let items: Vec<u64> = n.split(' ').map(|s| s.parse().unwrap_or(0)).collect();
+            if ids.len() != binds.len() {
+                return Err(fail(9, format!("{} resources for {} bindings", ids.len(), binds.len())));
+            }
+            let mut views = Vec::new();
+            for (id, (slot, access, stride)) in ids.iter().zip(binds) {
+                let Some((x, _)) = g.h.get(id) else { return Err(stale(*id)) };
+                match (x, access.as_str()) {
+                    (Obj::Buffer { len, .. }, "r" | "rw") if *stride > 0 && len % stride != 0 => {
+                        return Err(fail(9, format!("binding {slot}: {len} bytes is not a multiple of the stride {stride}")));
+                    }
+                    (Obj::Buffer { .. }, "r" | "rw") => views.push(None),
+                    (Obj::Texture { _tex: t }, "s") => views.push(Some(t.create_view(&Default::default()))),
+                    (Obj::Surface(s), "s") => views.push(Some(s.tex.create_view(&Default::default()))),
+                    (Obj::Buffer { .. } | Obj::Texture { .. } | Obj::Surface(_), _) => return Err(fail(9, format!("binding {slot}: a resource of the wrong kind for access {access}"))),
+                    _ => return Err(stale(*id)),
+                }
+            }
+            let groups = [items.first().copied().unwrap_or(1).div_ceil(*wg as u64), items.get(1).copied().unwrap_or(1), items.get(2).copied().unwrap_or(1)];
+            let d = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+            let max = d.0.limits().max_compute_workgroups_per_dimension as u64;
+            if groups.iter().any(|x| *x > max) {
+                return Err(fail(9, format!("{n} items need {} by {} by {} workgroups, over {max} in one dimension", groups[0], groups[1], groups[2])));
+            }
+            let entries: Vec<wgpu::BindGroupEntry> = ids
+                .iter()
+                .zip(binds)
+                .zip(&views)
+                .map(|((id, (slot, ..)), v)| wgpu::BindGroupEntry {
+                    binding: *slot,
+                    resource: match (v, g.h.get(id)) {
+                        (Some(v), _) => wgpu::BindingResource::TextureView(v),
+                        (None, Some((Obj::Buffer { buf, .. }, _))) => buf.as_entire_binding(),
+                        _ => unreachable!("checked above"),
+                    },
+                })
+                .collect();
+            let (dev, q) = d;
+            let index = scoped(&dev, || {
+                let group = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.get_bind_group_layout(0), entries: &entries });
+                let mut e = dev.create_command_encoder(&Default::default());
+                {
+                    let mut pass = e.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(p);
+                    pass.set_bind_group(0, &group, &[]);
+                    if groups.iter().all(|x| *x > 0) {
+                        pass.dispatch_workgroups(groups[0] as u32, groups[1] as u32, groups[2] as u32);
+                    }
+                }
+                q.submit([e.finish()])
+            })?;
+            Ok((dev, index))
+        })
+    });
+    let (device, index) = match submitted {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let tx = on_main(|| with(poller));
+    let mut job = Some((device, index));
+    let r = io.wait(&mut |w, q| {
+        if let Some((device, index)) = job.take() {
+            let _ = tx.send(Job { device, index, then: Some((w, q)) });
+        }
+    });
+    match r {
+        None => canceled(),
+        Some(_) => done(0, ""),
+    }
+}
+
+/// Kind 126: copy the range into a mapping buffer, wait for its mapping, copy the bytes out.
+fn read(id: u64, text: &str, io: &mut dyn TaskIo) -> Reply {
+    let mut w = text.split('\t').map(|s| s.trim().parse::<u64>().unwrap_or(u64::MAX));
+    let (off, len) = (w.next().unwrap_or(0), w.next().unwrap_or(0));
+    let made = on_main(|| {
+        with(|g| -> Result<(wgpu::Buffer, wgpu::Device, wgpu::SubmissionIndex), Reply> {
+            let Some((Obj::Buffer { buf, len: blen }, _)) = g.h.get(&id) else { return Err(stale(id)) };
+            if off % 4 != 0 || off.saturating_add(len) > *blen {
+                return Err(fail(9, format!("read {off}+{len} of {blen} bytes (offset: a multiple of 4)")));
+            }
+            let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+            let size = pad4(len);
+            scoped(&d, || {
+                let tmp = d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink read"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                let mut e = d.create_command_encoder(&Default::default());
+                e.copy_buffer_to_buffer(buf, off, &tmp, 0, size.min(buf.size() - off));
+                let index = q.submit([e.finish()]);
+                (tmp, d.clone(), index)
+            })
+        })
+    });
+    let (tmp, device, index) = match made {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let tx = on_main(|| with(poller));
+    let mut job = Some((device, index));
+    let map = tmp.clone();
+    let r = io.wait(&mut |w, q| {
+        let Some((device, index)) = job.take() else { return };
+        let q2 = q.clone();
+        on_main(|| {
+            map.map_async(wgpu::MapMode::Read, .., move |res| {
+                let status = if res.is_ok() { 200 } else { 11 };
+                q2.push(Completion::new(w, status, 0, Vec::new(), Vec::new()));
+            })
+        });
+        let _ = tx.send(Job { device, index, then: None });
+    });
+    let out = on_main(|| match &r {
+        Some(c) if c.status == 200 => {
+            let bytes = tmp.get_mapped_range(..).map(|v| v[..len as usize].to_vec());
+            tmp.unmap();
+            with(|g| g.dead.push(Obj::Staging { _buf: tmp.clone() }));
+            match bytes {
+                Ok(b) => Reply { status: 200, num: 0, text: Vec::new(), body: b },
+                Err(e) => fail(11, e.to_string()),
+            }
+        }
+        _ => {
+            with(|g| g.dead.push(Obj::Staging { _buf: tmp.clone() }));
+            if r.is_none() { canceled() } else { fail(11, "the read's mapping failed") }
+        }
+    });
+    drop(map);
+    drop(tmp);
+    out
+}
+
+fn surface_reply(id: u64, s: &Surf) -> Reply {
+    done(id, format!("{}\t{}", s.w, s.h))
+}
+
+/// A surface texture of `w` by `h` on `d`, with the old picture where it fits.
+fn surface_texture(d: &wgpu::Device, q: &wgpu::Queue, w: u32, h: u32, old: Option<(&wgpu::Texture, u32, u32)>) -> Result<wgpu::Texture, Reply> {
+    if std::env::var_os("BOINK_LOG_TIMING").is_some() {
+        eprintln!("[host] gpu surface: new {w}x{h} texture");
+    }
+    scoped(d, || {
+        let tex = d.create_texture(&wgpu::TextureDescriptor {
+            label: Some("boink gpu surface"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: SURFACE_USAGES,
+            view_formats: &[],
+        });
+        if let Some((o, ow, oh)) = old {
+            let mut e = d.create_command_encoder(&Default::default());
+            e.copy_texture_to_texture(o.as_image_copy(), tex.as_image_copy(), wgpu::Extent3d { width: ow.min(w), height: oh.min(h), depth_or_array_layers: 1 });
+            q.submit([e.finish()]);
+        }
+        tex
+    })
+}
+
+/// Kind 128: the surface of `name`; waits until its canvas is laid out.
+fn surface(name: &str, io: &mut dyn TaskIo) -> Reply {
+    loop {
+        let r = on_main(|| {
+            if let Some(r) = with(|g| g.names.get(name).copied().and_then(|id| match g.h.get(&id) {
+                Some((Obj::Surface(s), _)) => Some(surface_reply(id, s)),
+                _ => None,
+            })) {
+                return Some(r);
+            }
+            let (k, node) = find(name)?;
+            let (w, h) = size_of(k, node, name)?;
+            with(|g| {
+                if g.windowed {
+                    let Some((wi, wd)) = g.windows.get(&k) else { return None };
+                    if g.dev().is_some_and(|d| !d.is(wi, wd)) {
+                        return Some(fail(3, format!("the canvas \"{name}\" is in window {k}, which has a GPU device of its own (BOINK_SHARED_GPU=0): a GPU surface must be on the app's device")));
+                    }
+                }
+                let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+                let tex = match surface_texture(&d, &q, w, h, None) {
+                    Ok(t) => t,
+                    Err(r) => return Some(r),
+                };
+                g.version += 1;
+                let s = Surf { name: name.to_string(), win: k, node, tex, w, h, version: g.version, seen: None, owned: Vec::new(), resize: Vec::new(), frames: Vec::new() };
+                let r = surface_reply(g.next, &s);
+                let id = g.add(Obj::Surface(Box::new(s)), Owner::App);
+                g.names.insert(name.to_string(), id);
+                if let Some(v) = crate::ui::win(k) {
+                    use blitz_traits::shell::ShellProvider;
+                    v.shell.request_redraw();
+                }
+                Some(r)
+            })
+        });
+        if let Some(r) = r {
+            return r;
+        }
+        if !io.sleep(FRAME_MS) {
+            return canceled();
+        }
+    }
+}
+
+/// Kind 129: wait until the size of surface `id` is not `known` ("W\tH"); a new texture then.
+fn resized(id: u64, known: &str, io: &mut dyn TaskIo) -> Reply {
+    let mut k = known.split('\t').map(|s| s.trim().parse::<u32>().unwrap_or(0));
+    let known = (k.next().unwrap_or(0), k.next().unwrap_or(0));
+    loop {
+        let now = on_main(|| {
+            let (k, node, name) = with(|g| match g.h.get(&id) {
+                Some((Obj::Surface(s), _)) => Ok((s.win, s.node, s.name.clone())),
+                _ => Err(stale(id)),
+            })?;
+            let size = size_of(k, node, &name);
+            with(|g| {
+                let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+                let Some((Obj::Surface(s), _)) = g.h.get_mut(&id) else { return Err(stale(id)) };
+                match size {
+                    Some((w, h)) if (w, h) != (s.w, s.h) => {
+                        s.tex = surface_texture(&d, &q, w, h, Some((&s.tex, s.w, s.h)))?;
+                        (s.w, s.h, s.seen) = (w, h, None);
+                        g.version += 1;
+                        s.version = g.version;
+                        if let Some(v) = crate::ui::win(k) {
+                            use blitz_traits::shell::ShellProvider;
+                            v.shell.request_redraw();
+                        }
+                        Ok(Some(surface_reply(id, s)))
+                    }
+                    _ if (s.w, s.h) != known => Ok(Some(surface_reply(id, s))),
+                    _ => Ok(None),
+                }
+            })
+        });
+        match now {
+            Err(r) => return r,
+            Ok(Some(r)) => return r,
+            Ok(None) => {}
+        }
+        let r = io.wait(&mut |w, q| {
+            on_main(|| {
+                with(|g| match g.h.get_mut(&id) {
+                    Some((Obj::Surface(s), _)) => s.resize.push((w, q.clone())),
+                    _ => q.push(Completion::new(w, 9, 0, Vec::new(), Vec::new())),
+                })
+            })
+        });
+        if r.is_none() {
+            return canceled();
+        }
+    }
+}
+
+/// Kind 130: a window: redraw the canvas's window and answer after it painted; no window:
+/// one frame.
+fn frame(id: u64, io: &mut dyn TaskIo) -> Reply {
+    let windowed = on_main(|| {
+        with(|g| match g.h.get(&id) {
+            Some((Obj::Surface(_), _)) => Ok(g.windowed),
+            _ => Err(stale(id)),
+        })
+    });
+    match windowed {
+        Err(r) => r,
+        Ok(false) => {
+            if io.sleep(FRAME_MS) {
+                done(0, "")
+            } else {
+                canceled()
+            }
+        }
+        Ok(true) => {
+            let r = io.wait(&mut |w, q| {
+                on_main(|| {
+                    with(|g| match g.h.get_mut(&id) {
+                        Some((Obj::Surface(s), _)) => {
+                            s.frames.push((w, q.clone()));
+                            if let Some(v) = crate::ui::win(s.win) {
+                                use blitz_traits::shell::ShellProvider;
+                                v.shell.request_redraw();
+                            }
+                        }
+                        _ => q.push(Completion::new(w, 9, 0, Vec::new(), Vec::new())),
+                    })
+                })
+            });
+            match r {
+                None => canceled(),
+                Some(c) if c.status == 200 => done(0, ""),
+                Some(_) => stale(id),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owners_usages_and_formats_follow_the_wire() {
+        assert!(owner_of("task") == Owner::Task);
+        assert!(owner_of("app") == Owner::App);
+        assert!(owner_of("surface 7") == Owner::Surface(7));
+        assert!(owner_of("") == Owner::App);
+        assert_eq!(buffer_usage(1 | 32), wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC);
+        assert_eq!(texture_usage(2 | 8), wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC);
+        assert_eq!(format_of("rgba16float"), Some((wgpu::TextureFormat::Rgba16Float, 8)));
+        assert_eq!(format_of("bgra8unorm"), None);
+        assert_eq!((pad4(0), pad4(5), pad4(8)), (4, 8, 8));
+    }
+
+    #[test]
+    fn limits_take_the_adapters_buffer_limits() {
+        let a = wgpu::Limits { max_buffer_size: 1 << 33, max_storage_buffer_binding_size: 1 << 31, ..wgpu::Limits::default() };
+        let l = limits(&a);
+        assert_eq!((l.max_buffer_size, l.max_storage_buffer_binding_size), (1 << 33, 1 << 31));
+        assert_eq!(l.max_compute_workgroups_per_dimension, wgpu::Limits::default().max_compute_workgroups_per_dimension);
+    }
+}

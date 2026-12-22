@@ -289,7 +289,9 @@ const TAG_PROC: u64 = 1 << 61;
 const TAG_XFER: u64 = 1 << 60;
 /// An exclusive section's hold (`io.exclusive!`, `locks.rs`).
 const TAG_LOCK: u64 = 1 << 59;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK;
+/// A GPU handle of owner `Task` (kinds 122, 123, 131; `gpu_compute.rs`).
+const TAG_GPU: u64 = 1 << 58;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK | TAG_GPU;
 
 /// The counters of the run (cumulative).
 #[derive(Default, Clone, Copy)]
@@ -764,6 +766,7 @@ pub fn real_turn(max_ns: u64) {
     fire_delays(sched::now());
     sched::turn();
     ts().turn_no += 1;
+    crate::gpu_compute::end_turn();
     law();
     store::end_turn();
 }
@@ -1155,6 +1158,7 @@ pub fn deinit() {
     if sched::running() {
         sched::deinit();
     }
+    crate::gpu_compute::shutdown();
     let s = ts();
     for sn in std::mem::take(&mut s.snaps) {
         unsafe { roc_drop_model(sn.model) };
@@ -2309,12 +2313,45 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         80..=82 => picked_call(i, kind, num, a),
         105..=109 => xfer_call(i, kind, num, a),
-        // GPU and Worker kinds (GPU2): no GPU path on this host yet (status 3).
+        120..=131 => gpu_call(i, kind, num, a),
+        // The other GPU kinds and the Worker kinds (GPU2): not on this host yet (status 3).
         120..=149 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
         }
+    }
+}
+
+/// The GPU kinds 120 to 131 (`gpu_compute.rs`) in the real task layer; the simulation has no
+/// GPU.
+fn gpu_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    if mode() != Mode::Real {
+        return answer(3, 0, b"the GPU kinds need the real task layer (a spec with no seed)", b"");
+    }
+    let r = crate::gpu_compute::call(kind, num, &text, &body, &mut GpuIo(i));
+    answer(r.status, r.num, &r.text, &r.body)
+}
+
+struct GpuIo(*mut Info);
+
+impl crate::gpu_compute::TaskIo for GpuIo {
+    fn sleep(&mut self, ms: u64) -> bool {
+        inf(self.0).busy_turns = 0;
+        sched::sleep_for(ms * MS)
+    }
+    fn wait(&mut self, start: &mut dyn FnMut(completion::Waiter, completion::Queue)) -> Option<Completion> {
+        let Some(q) = ts().queue.clone() else { return None };
+        inf(self.0).busy_turns = 0;
+        io_wait(self.0, |w| {
+            start(w, q);
+            hostio::Cancel::new()
+        })
+    }
+    fn own(&mut self, id: u64) {
+        sched::add_conn(TAG_GPU | id);
     }
 }
 
@@ -2596,6 +2633,11 @@ fn expect_sent(url: &str, w: &[String]) {
 /// A scope ended (`sched` `release_conn`): Close 1001 (R6, 5.1).
 fn release_conn(t: *mut Task, id: u64) {
     let label = unsafe { (*t).label };
+    if id & TAG_GPU != 0 {
+        note(format!("t{label} gpu g{} released (scope end)", id & !TAG_MASK));
+        crate::gpu_compute::release(id & !TAG_MASK);
+        return;
+    }
     if mode() == Mode::Real {
         if id & TAG_WATCH != 0 {
             note(format!("t{label} watch w{} released (scope end)", id & !TAG_MASK));

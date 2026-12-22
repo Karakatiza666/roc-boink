@@ -68,6 +68,8 @@ pub mod fragment;
 pub mod goldens;
 /// No usable GPU (GP1): the line the app ends with.
 pub mod gpu;
+/// The GPU kinds 120 to 131 (`GpuDevice`, `Gpu`; M1).
+pub mod gpu_compute;
 pub mod gpu_surface;
 pub mod headless;
 pub mod hosted;
