@@ -245,6 +245,12 @@ ctx_for = |block| {
 				{}
 			}
 			12 => Host.cancel_key!(0, a)
+			# `Cmd` (the `do` of `<boink:effect>`): kind 66 makes the next reply quiet; the host
+			# drops its write, with no refresh.
+			15 => {
+				_ = Host.call!(66, 0, "", [])
+				{}
+			}
 			# EV8: `ctx.release_pointer!(id)` and `ctx.unlock_pointer!()`, applied by the walk at
 			# its next frame (call kind 85: 1 the release of pointer `a`, 2 the unlock).
 			13 => {

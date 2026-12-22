@@ -1,0 +1,30 @@
+── ✗ missing method ────────────────────────────────────────── Notify.boink:11:4
+
+This run! method is being called on a value whose type doesn't have that method.
+
+c.run!(|_io| Ok({}))
+  ^^^^
+
+The value's type, which does not have a method named run!, is:
+
+    Cmd
+
+Hint: For this to work, the type would need to have a method named run!
+associated with it in the type's declaration.
+
+── ✗ type mismatch ────────────────────────────────────────── Notify.boink:26:47
+
+The first argument being passed to this function has the wrong type.
+
+<boink:effect key={""} do={|ctx| spawn_late!(ctx)} />
+                                             ^^^
+
+This argument has the type:
+
+    Cmd
+
+But spawn_late! needs the first argument to be:
+
+    Ctx(Model)
+
+── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc

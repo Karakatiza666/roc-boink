@@ -15,7 +15,7 @@ Evidence labels: [source] read in the named function; [checked] run on 2026-12-2
 | Place | An element in the markup, not a part of the script. Its lifetime is its block: the page, the `{#if}` branch, the item |
 | `run={task}` | A task that is canceled and started again when a value it reads changes |
 | `at={places}` | The only places the task can write. The grammar of `ctx.at(...)` |
-| `do={\|ctx\| ...}` | Commands that end at once (focus, port, log, navigation). By its type it cannot write the model |
+| `do={\|ctx\| ...}` | Commands that end at once (focus, port, log, navigation). Its `ctx` is a `Cmd`: by its type it cannot write the model or start a task. Its replies cause no refresh |
 | Key | Derived from what `run` or `do` reads, as for `{#await}`. `key={...}` replaces it |
 | Loops | An effect that writes what its derived key reads is a compile error |
 | Components | `run` and `do` work in a component |
@@ -82,7 +82,8 @@ places := as in ctx.at(...): p | a, b | name: path | name: (a, b) | model
 | `run` or `do` | Exactly one |
 | Type of `run` | With `at`: `Io({}), W => Try({}, [Canceled, ..e])`. One unnamed path gives `W = Writer(T)`; else `W` is the record of writers. With no `at`: `Io({}) => Try({}, [Canceled, ..e])` |
 | `run` is an expression | A lambda or a name (`run={clock!}`). It is evaluated at each start, so its names have the values of that start |
-| `do` | One parameter, a `Ctx({})`. Its body is a handler body with no write: `path = e`, `model = e`, `drop` and `select` are the error EFFECT DO. Local names, `if`, `match` and `for` are allowed |
+| `do` | One parameter, a `Cmd` (section 6). Its body is a handler body with no write: `path = e`, `model = e`, `drop` and `select` are the error EFFECT DO. Local names, `if`, `match` and `for` are allowed |
+| Tasks in `do` | `Cmd` has no task functions, so `roc check` refuses a task in `do` and in each script function that gets the `Cmd` (EF3b). boink also refuses the calls it sees in the body (EFFECT DO): that message names `run` |
 | `at` with `do` | Error. `do` writes nothing |
 | `name` | Static text for task traces, as today |
 | Children | None, as today |
@@ -144,7 +145,7 @@ boink knows the paths of `at` and the paths of the key, so it compares them (`ov
 | EFFECT FORM | None or both of `run` and `do`; `at` with `do`; children | Names the missing or extra part |
 | EFFECT KEY | 4.2 | Names the read, its place and the reason |
 | EFFECT CYCLE | 4.3 | `` This effect writes `hits` and starts again when `hits` changes. Read it with `w.hits.read!`, or write a `key`. `` |
-| EFFECT DO | A write in `do`, or `ctx.run!`, `latest!`, `first!`, `spawn!` | `` `do` runs commands. Start a task with `run`. `` |
+| EFFECT DO | A write in `do`, or `ctx.run!`, `latest!`, `first!`, `spawn!`, `at` in its body | `` `do` runs commands. Start a task with `run`. `` A task in a script function that gets the `Cmd` is a Roc error: `This run! method is being called on a value whose type doesn't have that method` (golden `tests/boink/check_do_task`) |
 | PLACE | A bad path in `at` | The messages of `ctx.at` |
 
 ## 5. What an effect is for
@@ -166,13 +167,13 @@ Svelte's documentation says the same: effects are "an escape hatch" and state sh
 
 ## 6. Lowering
 
-boink writes the handler that the user writes today, so the engine and the hosts do not change after EF0.
+boink writes the handler that the user writes today, so the engine does not change after EF0. The hosts change once more for the quiet replies of `do` (EF3b, below).
 
 | Source | Act |
 |---|---|
 | `at={P} run={T}` | `boink_c.at(P).run!(T)` |
 | `run={T}` | `boink_ctx.run!(\|boink_io\| (T)(Io.effects(boink_io)))`: an `Io({})` writes nothing, so the empty own set is right |
-| `do={\|c\| B}` | `c = Ctx.effects(boink_ctx)`, then `B` |
+| `do={\|c\| B}` | `c = Cmd.of(boink_ctx)`, then `B` |
 
 | Step | How |
 |---|---|
@@ -186,16 +187,29 @@ New in core [checked: both pass `roc check` in a copy of `packages/core`]:
 
 | Name | Type | For |
 |---|---|---|
-| `Ctx.effects` | `Ctx(s) -> Ctx({})` | `do`. Commands pass through. A reply runs on `{}` and leaves the model as it is |
+| `Cmd.of` | `Ctx(s) -> Cmd` | `do` (EF3b; EF3 had `Ctx.effects : Ctx(s) -> Ctx({})`, which still had the task functions) |
 | `Writer.placed` | `Io(s), U32, (s, List(U64) -> a), (s, List(U64), (a -> a) -> s) -> Writer(a)` | Components (section 7) |
 
-`Router.push!`, `replace!` and `reset!` take a `Ctx(s)` for any `s`, so they work in `do`.
+`Cmd` (`packages/core/Cmd.roc`) is opaque. It holds a `Ctx({})` and has only the commands of `Ctx`: `after!`, `debounce!`, `cancel!`, `log!`, `port_send!`, `show_modal!`, `close_modal!`, `focus!`, `focus_last!`, `scroll_to!`, `release_pointer!`, `unlock_pointer!`. A reply of `after!` and `debounce!` is `{} -> {}`. There is no `run!`, `latest!`, `first!`, `spawn!`, `root`, `at`, no storage or file call, and no way back to a `Ctx`, so a task is a type error at every place the `Cmd` goes.
+
+The router commands (`Router.start!`, `push!`, `replace!`, `reset!`, `go!`, `load!`, `proceed!`, `stay!`, `send!`) take any `c` with `c.port_send! : c, Str, Str => {}`, so a `Ctx(s)` and a `Cmd` both work. The generated `enforce!` of the router is `Model, Cmd => {}`.
+
+A reply of `do` must not refresh (user, 2026-12-22). `Cmd.of` sends each reply with `|_| \|s, _, _\| s` (the user's reply is never called), and before it `say!` kind 15. Each platform turns kind 15 into the host operation 66, "the next reply is quiet". The host keeps the flag with the next reply it keeps and drops that reply when it is due: no call, no write, no refresh.
+
+| Host | Kind 66 | The quiet reply |
+|---|---|---|
+| Web (`platforms/web/host/host.zig`) | `roc_wait(166)` sets `QUIET_NEXT` and answers 200 with no JavaScript call | `eReply` gives `Reply.quiet`; `takeReply` drops it, so `reply_time` returns 0 and `runtime.js` applies nothing |
+| macOS, Android, iOS (`platforms/macos/engine`) | `tasks.zig` `callInner` sets `A.QUIET_NEXT` | `hostTimer` and `hostFail` give `Reply.quiet`; `runReply` drops it |
+| DVUI (`platforms/dvui/host`) | `tasks.zig` `callInner` sets `quiet_next` | A timer is a task here: `Host.start!` (also a recorded start) gives `Info.quiet`; `write` drops the task's writes |
+| Blitz (`platforms/blitz/host/src/tasks.rs`) | `call` sets `quiet_next` | As DVUI: `start_task` gives `Info.quiet`; `write` drops the task's writes |
+
+The engine and its op list do not change: the flag comes from the type, not from the element, so every reply of a `Cmd` is quiet, also one from Roc code that calls `Cmd.of`.
 
 JSPI: `do` starts no task, so it needs no JSPI. `run` needs it, as every task does.
 
 ## 7. Components
 
-`pureComponent()` refuses every `Ctx` handler in a component, because a component does not know the model type. An effect does not need that type: `run` gets an `Io({})` and writers of the component's own `Binds`, and `do` gets a `Ctx({})`. So the ban is lifted for `<boink:effect>` only. Handlers in a component stay pure.
+`pureComponent()` refuses every `Ctx` handler in a component, because a component does not know the model type. An effect does not need that type: `run` gets an `Io({})` and writers of the component's own `Binds`, and `do` gets a `Cmd`. So the ban is lifted for `<boink:effect>` only. Handlers in a component stay pure.
 
 ```
 <script lang="roc" component>
@@ -263,6 +277,7 @@ Not in this version: an effect in the body of a recursive part (error EFFECT FOR
 | EF2 | The derived key, EFFECT KEY, EFFECT CYCLE, the explain rows; the opaque check for `{#await}` too | EF1 | A golden for each row of 4.2 and 4.3; a spec where a change of `lang` alone starts the task again |
 | EF3 | `do`, `Ctx.effects`, EFFECT DO, the router template | EF1 | The route specs pass, also in a browser with JSPI off |
 | EF4 | Components, `Writer.placed`, the check at the use | EF2, EF3 | The specs of section 10 |
+| EF3b | `Cmd` for `do`, quiet replies on every host (section 6) | EF3, EF4 | `tests/boink/check_do_task`; `effect_do_quiet.scm` and `tests/macos/do_quiet.steps` fail before and pass after |
 | EF5 | GUIDE, RECIPES, the language server | EF2 to EF4 | `boink-lsp-test` |
 
 EF1 and EF2 ship together: `run` with no derived key would keep P1.
@@ -278,7 +293,8 @@ EF1 and EF2 ship together: `run` with no derived key would keep P1.
 | A component effect in each row; start, reverse the rows, then let the tasks write | Writers with the env of the start. The mutant is `Writer.of` in place of `Writer.placed` |
 | The same, and a row is removed while its task waits | A write after the block went |
 | `bind:state={x} url={x}` on a component whose effect reads `url` and writes `state` | The loop check at the use |
-| `do` calls `ctx.after!` with a reply | It must not refresh or write the model |
+| `do` calls `ctx.after!` with a reply | It must not refresh or write the model. `tests/spec/specs/effect_do_quiet.scm` (web, Blitz, DVUI): the checkpoint after the reply is due counts 0 updates and 0 calls. `tests/macos/do_quiet.steps` (`macos-linux-test`): the `advance` has no record and 0 calls, a plain reply after it refreshes. The mutant that calls the quiet reply and refreshes is killed on each host |
+| A script function that gets the `Cmd` of `do` starts a task | `roc check` refuses it (`tests/boink/check_do_task`) |
 
 ## 11. Checks made for this design
 
@@ -299,3 +315,5 @@ Not checked: the wasm size of `Ctx.effects` and `Writer.placed`; a component eff
 | Q2 | EF0 as a fix on its own? | Yes (user, 2026-12-22). It is in released code. It takes back a part of W7 |
 | Q3 | A written `key` that `at` overlaps: warning or error? | Warning (4.3). The default of this design; the user did not object |
 | Q4 | Effects in components | In 0.0.8, after EF1 to EF3 (user, 2026-12-22: all rows are part of 0.0.8) |
+| Q5 | A reply of `do` (`ctx.after!`) still refreshed after EF3 | It must not refresh and must not write: an engine change on every host in 0.0.8 (user, 2026-12-22; row EF3b) |
+| Q6 | EFFECT DO is a check of the text: a script function that gets the `ctx` of `do` can start a task | Close it with types: `do` gets a type with no task functions (user, 2026-12-22; row EF3b: `Cmd`) |

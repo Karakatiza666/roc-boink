@@ -1,0 +1,6 @@
+test "effect do: a reply does not refresh"
+ok 1 expect-text css "#theme" "a"
+ok 2 advance 20
+ok 3 expect-react "due" :skip starts cancels ends running holes
+ok 4 expect-text css "#theme" "a"
+passed 4 of 4

@@ -1,4 +1,5 @@
 <script lang="roc">
+import core.Cmd
 import core.Router
 import Route
 import RoutesLayout
@@ -71,7 +72,7 @@ verdict_key = |m|
 		Redirect(r) => Route.href(r)
 	}
 
-enforce! : Model, Ctx(s) => {}
+enforce! : Model, Cmd => {}
 enforce! = |m, ctx|
 	match verdict_of({ page: top(m).page, layouts: m.layouts }) {
 		Redirect(r) => Router.replace!(ctx, Route.href(r))

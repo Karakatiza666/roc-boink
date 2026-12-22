@@ -930,6 +930,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
+        .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
         // FL1 F5: an app without `ops` stops in `roc_view`, before a view is made (the
         // host's fatal exit is 3); boink refuses to build it, so roc builds it.
         .{ .name = "no_ops", .module = "", .dir = "tests/boink/macos_no_ops", .roc = true, .code = 3 },

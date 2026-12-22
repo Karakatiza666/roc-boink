@@ -1344,9 +1344,10 @@ task_list = |live|
 	match live {
 		LSub(_, "task", label, _) => [label]
 		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
-		# A keyed task node (`View.effect`): one template for all keys, so its node's name
-		# is " "; it shows the key it runs with, as "name key".
-		LSwitch(_, _, _, key, LSub(_, "task", " ", _)) => [" ${key}"]
+		# A keyed task node: one template for all keys, so its node's name has no key: " "
+		# (`View.effect`) or "" (an unnamed `<boink:effect key>`, EF3); it shows the key it
+		# runs with, as "name key".
+		LSwitch(_, _, _, key, LSub(_, "task", " ", _)) | LSwitch(_, _, _, key, LSub(_, "task", "", _)) => [" ${key}"]
 		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
@@ -1563,6 +1564,14 @@ expect {
 	h = TestHost.start(view, { q: "a", on: Bool.True })
 	h2 = h.write(|m| { ..m, q: "b", on: Bool.False })
 	h.tasks() == [" a", "sock "] and h2.tasks() == [" b"] and h2.lawful()
+}
+
+# An unnamed `<boink:effect key>` (EF3): its task node is "" in a switch of kind 2, and it lists its key too.
+expect {
+	view : View({ q : Str })
+	view = View.el("div", [], [Switch(2, View.str_fn(|m| m.q), |_| Sub("task", "", On("task", 0, Pure(|m, _, _, _| m))))])
+	h = TestHost.start(view, { q: "a" })
+	h.tasks() == [" a"] and h.write(|_| { q: "b" }).tasks() == [" b"]
 }
 
 # A `Keyed` that is no label scope is a plain scope (C1): a write in scope "a" refreshes scope "b".

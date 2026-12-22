@@ -1,5 +1,5 @@
 ## Boink core (layer 2): the view IR (`View`) and its meaning (the
-## static render), typed lifting (`Lift`, `Lens`), effects (`Ctx`, `Await`),
+## static render), typed lifting (`Lift`, `Lens`), effects (`Ctx`, `Cmd`, `Await`),
 ## the model kept over a rebuild in dev mode (`Ctx.Keep`),
 ## jobs off the UI thread (`Worker`), tasks (`Io`, `Remote`, task nodes in `View`, the writers of a task `Writer`),
 ## the hole and handler shapes (`Out`, `Attr`), the spec text all animation engines share (`AnimSpec`), values that move (`Motion`), a play head on a time line (`Timeline`), the lowering of a view to flat
@@ -8,7 +8,7 @@
 ## and an app uses the same URL, so all see one nominal `View` type.
 ## Release name `roc-boink-core`; apps import it as `core`.
 package
-	[AnimSpec, App, Attr, Await, Bind, Codec, Ctx, Form, FormUrl, Gpu, GpuDevice, Http, Input, Io, Lazy, Lens, Lift, Loaded, Motion, MsgPack, Out, Query, Remote, Router, Stored, Template, TestHost, Timeline, View, Worker, Writer]
+	[AnimSpec, App, Attr, Await, Bind, Cmd, Codec, Ctx, Form, FormUrl, Gpu, GpuDevice, Http, Input, Io, Lazy, Lens, Lift, Loaded, Motion, MsgPack, Out, Query, Remote, Router, Stored, Template, TestHost, Timeline, View, Worker, Writer]
 	{
 		roc: "nightly-2026-12-16-0107675",
 	}

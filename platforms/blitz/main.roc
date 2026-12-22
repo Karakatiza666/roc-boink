@@ -268,6 +268,12 @@ ctx_for = |block| {
 				{}
 			}
 			12 => Host.cancel_key!(0, a)
+			# `Cmd` (the `do` of `<boink:effect>`): kind 66 makes the next reply quiet; the host
+			# drops its write, with no refresh.
+			15 => {
+				_ = Host.call!(66, 0, "", [])
+				{}
+			}
 			# `port_send!` (RT5): the port `boink.nav` is the router's; the host answers its
 			# commands with events (`nav.rs`). Any other port: the host logs the first call (NV1).
 			6 => {

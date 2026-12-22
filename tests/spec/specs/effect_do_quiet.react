@@ -1,0 +1,14 @@
+# react record of tests/spec/specs/effect_do_quiet.scm: the counts of its expect-react checkpoints on each runner (docs/BOINK_SPECS.md 17.5)
+# written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
+# kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
+# columns: checkpoint kind native web blitz dvui dvui-walk
+due	calls	-	0	0	0	-
+due	keys	-	0	0	0	-
+due	ix	-	0	0	0	-
+due	awaits	-	0	0	0	-
+due	settles	-	0	0	0	-
+due	updates	-	0	0	0	-
+due	writes	-	0	0	0	-
+due	blocks	-	1	1	1	-
+due	law	-	ok	ok	ok	-
+due	check	-	ok	ok	ok	-

@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/effect_do_quiet.scm in the DVUI vocabulary (EF3b): the `do`
+# of an effect starts a timer at mount (`c.after!`). Its reply runs on nothing, so the host
+# drops it with no refresh.
+Model : { theme : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { theme: "a" }
+</script>
+
+<window title="Do quiet" size="320 200">
+	<column>
+		<label id="theme">{theme}</label>
+		<boink:effect do={|c| c.after!(10, |m| m)} />
+	</column>
+</window>

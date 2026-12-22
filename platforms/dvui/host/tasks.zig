@@ -189,6 +189,8 @@ const Info = struct {
     /// The write set (paths) of its writes (C4b): the label scope of the handler or task
     /// node that started it (`E.actWrites`), its parent task's, or all.
     writes: u64 = std.math.maxInt(u64),
+    /// The task of a `Cmd` reply (kind 66): its writes are dropped, with no refresh.
+    quiet: bool = false,
 };
 
 /// R15: at most this many live tasks (`max_tasks N` in a script lowers it).
@@ -228,6 +230,15 @@ pub fn topBlock(block: u64) u64 {
     if (mode == .record) return block;
     const i = currentInfo() orelse return block;
     return if (i.top) 0 else block;
+}
+
+/// Kind 66 (`Cmd`, the `do` of `<boink:effect>`): the next `Host.start!` is a quiet reply.
+var quiet_next: bool = false;
+
+/// Read and clear the quiet flag of kind 66.
+pub fn takeQuiet() bool {
+    defer quiet_next = false;
+    return quiet_next;
 }
 
 /// R9: the model and env of a freed block, while tasks that read through it run.
@@ -506,7 +517,7 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTaskAs(r.block, r.key, r.task, r.act, r.top, r.top);
+        startTaskAs(r.block, r.key, r.task, r.act, r.top, r.top, r.quiet);
         gpa.free(r.key);
         if (r.act) |x| gpa.free(x.act.event);
     }
@@ -597,7 +608,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTaskAs(r.block, r.key, r.task, r.act, r.top, r.top);
+        startTaskAs(r.block, r.key, r.task, r.act, r.top, r.top, r.quiet);
         gpa.free(r.key);
         if (r.act) |x| gpa.free(x.act.event);
     }
@@ -1372,7 +1383,7 @@ fn nearestId(block: u64, index: u32) ?[]const u8 {
 pub fn startTask(block: u64, key: []const u8, box: Callable) void {
     const top = takeTop();
     const root = takeRoot();
-    startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null, root, top);
+    startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null, root, top, takeQuiet());
 }
 
 /// The act a start had (record mode keeps it until `sim` or `real`), with its write set.
@@ -1389,8 +1400,8 @@ pub fn recordAct() ?RecordedAct {
 /// `startTask` with the act that started the task (null: a task or `init!` did); `root`:
 /// owned by the root block, which keeps its key table (`Ctx.root`); `top`: it also reads
 /// and writes at the root block (`Ctx.top`; a top task starts its tasks through its top `Ctx`,
-/// so they come with kind 65 too).
-fn startTaskAs(block_: u64, key: []const u8, box: Callable, act: ?RecordedAct, root: bool, top: bool) void {
+/// so they come with kind 65 too); `quiet`: a `Cmd` reply.
+fn startTaskAs(block_: u64, key: []const u8, box: Callable, act: ?RecordedAct, root: bool, top: bool, quiet: bool) void {
     var owner: Owner = .{ .block = 0, .sub = NONE };
     var path: std.ArrayList(u8) = .empty;
     var writes: u64 = E.actWrites();
@@ -1436,7 +1447,7 @@ fn startTaskAs(block_: u64, key: []const u8, box: Callable, act: ?RecordedAct, r
     serial += 1;
     started_count += 1;
     const i = gpa.create(Info) catch oom();
-    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .env_block = block, .path = path.toOwnedSlice(gpa) catch oom(), .writes = writes, .top = top };
+    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .env_block = block, .path = path.toOwnedSlice(gpa) catch oom(), .writes = writes, .top = top, .quiet = quiet };
     live.append(gpa, i) catch oom();
     if (block != 0) {
         item_tasks += 1;
@@ -1685,6 +1696,12 @@ pub fn write(block: u64, tagged: u32, box: Callable) void {
     partGone(block);
     const cur = currentInfo();
     const wmode = tagged & 0xff;
+    // The reply of a `Cmd` writes nothing: no write, no refresh.
+    if (cur) |i| if (i.quiet) {
+        note("t{d} write dropped (quiet)", .{i.serial});
+        roc.decref(box);
+        return;
+    };
     // The running task's set; else a handler's (its label scope) while its acts run; else all.
     const writes = E.writerSet(if (cur) |i| i.writes else E.actWrites(), tagged >> 8);
     if (wmode == 1 and sched.current != null) {
@@ -1841,6 +1858,11 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 65) {
         root_next = true;
         top_next = a.text().len > 0;
+        return answer(200, 0, "", "");
+    }
+    // `Cmd` (say kind 15): the next `Host.start!` is a quiet reply; any mode.
+    if (kind == 66) {
+        quiet_next = true;
         return answer(200, 0, "", "");
     }
     // EV8: a pointer effect of a handler (`Ctx.release_pointer!`, `Ctx.unlock_pointer!`): any

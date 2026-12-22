@@ -708,7 +708,8 @@ pub fn Adapter(comptime R: type) type {
         const Kind = enum(u8) { timer, fail, delay };
         /// `gen` counts the uses of a table entry: a reply id is `index | gen << ID_BITS`,
         /// so the id of a canceled or replaced timer never names the entry's next reply.
-        const Reply = struct { block: Handle, f: R.Callable, kind: Kind, key: []u8 = &.{}, deps: u64, gen: u32 = 0, live: bool = true };
+        /// `quiet`: a reply of a `Cmd` (`QUIET_NEXT`): when due it is dropped, with no refresh.
+        const Reply = struct { block: Handle, f: R.Callable, kind: Kind, key: []u8 = &.{}, deps: u64, gen: u32 = 0, live: bool = true, quiet: bool = false };
         const ID_BITS = 20;
         const ID_MASK: u32 = (1 << ID_BITS) - 1;
         const GEN_MASK: u32 = (1 << (32 - ID_BITS)) - 1;
@@ -717,6 +718,9 @@ pub fn Adapter(comptime R: type) type {
         var FAILS: std.ArrayList(u32) = .empty;
         /// Replies dropped because their block went.
         pub var STAT_DROPPED: u32 = 0;
+        /// `Cmd` (the `do` of `<boink:effect>`; `Host.call!` kind 66, `say!` kind 15): the next
+        /// reply kept is quiet (docs/EFFECT_DESIGN.md 6).
+        pub var QUIET_NEXT = false;
 
         fn keep(r: Reply) u32 {
             var x = r;
@@ -758,7 +762,8 @@ pub fn Adapter(comptime R: type) type {
         /// `Host.timer!`: block, key ("": none), delay, reply (owned).
         pub fn hostTimer(block: Handle, key: []const u8, ms: u64, f: R.Callable) void {
             if (key.len > 0) cancelKey(key);
-            const id = keep(.{ .block = block, .f = f, .kind = .timer, .key = gpa.dupe(u8, key) catch oom(), .deps = E.ACT_DEPS });
+            const id = keep(.{ .block = block, .f = f, .kind = .timer, .key = gpa.dupe(u8, key) catch oom(), .deps = E.ACT_DEPS, .quiet = QUIET_NEXT });
+            QUIET_NEXT = false;
             _ = emit(TIMER, .{ id, @truncate(ms), @truncate(ms >> 32), 0 }, .{}, .{});
         }
 
@@ -780,13 +785,19 @@ pub fn Adapter(comptime R: type) type {
 
         /// `Host.fail!`: an effect this stage does not run. Its reply runs at the end of the entry.
         pub fn hostFail(block: Handle, f: R.Callable) void {
-            const id = keep(.{ .block = block, .f = f, .kind = .fail, .deps = E.ACT_DEPS });
+            const id = keep(.{ .block = block, .f = f, .kind = .fail, .deps = E.ACT_DEPS, .quiet = QUIET_NEXT });
+            QUIET_NEXT = false;
             FAILS.append(gpa, id & ID_MASK) catch oom();
         }
 
         /// Call reply entry `i` and refresh, as the web host does (`applyReply`).
         fn runReply(i_reply: u32, time: i64) bool {
             const r = take(i_reply);
+            // A reply of a `Cmd` writes nothing: no call, no refresh.
+            if (r.quiet) {
+                R.dropCallable(r.f);
+                return false;
+            }
             const i = E.liveBlock(r.block) orelse {
                 STAT_DROPPED += 1;
                 R.dropCallable(r.f);

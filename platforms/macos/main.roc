@@ -231,6 +231,12 @@ ctx_for = |block| {
 				{}
 			}
 			12 => Host.cancel_key!(0, a)
+			# `Cmd` (the `do` of `<boink:effect>`): kind 66 makes the next reply quiet; the host
+			# drops it when it is due, with no call and no refresh.
+			15 => {
+				_ = Host.call!(66, 0, "", [])
+				{}
+			}
 			# A captured pointer lets go (`a` its id) and the pointer lock ends: the host's state
 			# (`Host.call!` kinds 90 and 91, answered at once).
 			13 => pointer!(90, a)

@@ -8768,7 +8768,8 @@ pub const Gen = struct {
     }
 
     /// EF3, EFFECT DO (docs/EFFECT_DESIGN.md 4): `do` is a handler body with one parameter, a
-    /// `Ctx({})`, with no write and no task.
+    /// `Cmd` (`Cmd.of`, EF3b), with no write and no task. The type refuses a task in a script
+    /// function too; this text check gives the message in `do` that names `run`.
     fn effectDo(g: *Gen, tag: []const u8, d: *const parse.Attr) E!DoForm {
         const form = "`do` of `<{s}>` is a function of the `Ctx`: `do={{|ctx| ctx.focus!(\"#q\")}}`.";
         if (d.value != .expr) return g.fail(d.name.start, "EFFECT FORM", form, .{tag});
@@ -8980,7 +8981,7 @@ pub const Gen = struct {
 
     /// EF1 to EF3, `<boink:effect at={P} run={T} key={e} name="n" />` (docs/EFFECT_DESIGN.md
     /// 4, 6): the act `boink_c.at(P).run!(T)` (with no `at`, `boink_c.run!(|io| T(Io.effects(io)))`;
-    /// for `do={|c| B}`, `c = Ctx.effects(boink_c)` then `B`), made of the user's pieces with their
+    /// for `do={|c| B}`, `c = Cmd.of(boink_c)` then `B`), made of the user's pieces with their
     /// line map. Its key: `key`, or the paths `T` or `B` reads.
     /// A key node keeps one template for all keys (`Switch(2, ...)`); no key, a plain task node.
     fn lowerEffect(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub) E!VNode {
@@ -8993,9 +8994,9 @@ pub const Gen = struct {
         const code = if (ef.do_) |d| blk: {
             // A body that does not name the parameter gets no binding (Roc: unused name).
             if (!d.used) break :blk try g.spliceCode("{body}", &.{.{ .key = "body", .code = d.body }});
-            try g.addImport("import core.Ctx");
+            try g.addImport("import core.Cmd");
             const param: Code = .{ .buf = g.src, .start = d.param.start, .end = d.param.end, .toks = &.{}, .mapped = true };
-            break :blk try g.spliceCode("{c} = Ctx.effects(" ++ syn_ctx ++ ")\n{body}", &.{ .{ .key = "c", .code = param }, .{ .key = "body", .code = d.body } });
+            break :blk try g.spliceCode("{c} = Cmd.of(" ++ syn_ctx ++ ")\n{body}", &.{ .{ .key = "c", .code = param }, .{ .key = "body", .code = d.body } });
         } else if (ef.at) |ae|
             try g.spliceCode(syn_ctx ++ ".at({at}).run!({run})", &.{ .{ .key = "at", .code = g.exprCode(ae) }, .{ .key = "run", .code = rc } })
         else
@@ -19407,7 +19408,7 @@ test "component effects (EF4): writers with the env of each write, relative toke
         // An item under a bind: through the item's accessors, from the root `Ctx` (no zoom).
         "Writer.placed(boink_io, 0, |boink_m, boink_env| boink_item_0(boink_step, boink_props, boink_m, boink_env, boink_d).a, |boink_m, boink_env, boink_f| boink_over_0(boink_step, boink_props, boink_m, boink_env, boink_d, |r| { ..r, a: boink_f(r.a) }))",
         "boink_ctx.run!(boink_at_0(boink_step, boink_props, boink_d, |io, w| look!(",
-        "ctx = Ctx.effects(boink_ctx)",
+        "ctx = Cmd.of(boink_ctx)",
         // Relative tokens: the engine joins them to the write base of the use.
         "Sub(\"task\", \">state\"",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {

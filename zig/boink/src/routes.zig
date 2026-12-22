@@ -888,7 +888,7 @@ const stack_shared =
     "\t\tRedirect(r) => Route.href(r)\n" ++
     "\t}\n" ++
     "\n" ++
-    "enforce! : Model, Ctx(s) => {}\n" ++
+    "enforce! : Model, Cmd => {}\n" ++
     "enforce! = |m, ctx|\n" ++
     "\tmatch verdict_of({ page: top(m).page, layouts: m.layouts }) {\n" ++
     "\t\tRedirect(r) => Router.replace!(ctx, Route.href(r))\n" ++
@@ -1647,7 +1647,7 @@ const Gen = struct {
     fn routesBoink(g: *Gen) ![]const u8 {
         const a = g.s.a;
         var o: std.ArrayList(u8) = .empty;
-        try o.appendSlice(a, "<script lang=\"roc\">\nimport core.Router\nimport Route\n");
+        try o.appendSlice(a, "<script lang=\"roc\">\nimport core.Cmd\nimport core.Router\nimport Route\n");
         var types: std.ArrayList([]const u8) = .empty;
         for (g.pages) |p| try appTypes(a, p.params, &types);
         for (g.s.nodes.items) |n| if (!n.bad) if (n.layout) |lf| {
@@ -1727,7 +1727,7 @@ const Gen = struct {
             "\t\tRedirect(r) => Route.href(r)\n" ++
             "\t}\n" ++
             "\n" ++
-            "enforce! : Model, Ctx(s) => {}\n" ++
+            "enforce! : Model, Cmd => {}\n" ++
             "enforce! = |m, ctx|\n" ++
             "\tmatch verdict_of(m) {\n" ++
             "\t\tRedirect(r) => Router.replace!(ctx, Route.href(r))\n" ++

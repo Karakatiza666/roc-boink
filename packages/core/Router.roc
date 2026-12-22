@@ -170,7 +170,7 @@ Router := [Router].{
 	## transition, and the URL form: history URLs (`Path`, `/posts/3` under the base) or hash
 	## URLs (`Hash`, `#/posts/3`). The first command of a routed app (the generated `Routes`
 	## sends it from `Build.roc`'s `Web`); a host that keeps no URLs ignores it.
-	start! : Ctx(s), { base : Str, transitions : Bool, urls : [Path, Hash] } => {}
+	start! : c, { base : Str, transitions : Bool, urls : [Path, Hash] } => {} where [c.port_send! : c, Str, Str => {}]
 	start! = |ctx, { base, transitions, urls }|
 		Router.send!(
 			ctx,
@@ -183,31 +183,31 @@ Router := [Router].{
 		)
 
 	## A new history entry. `href` of another origin is a full load.
-	push! : Ctx(s), Str => {}
+	push! : c, Str => {} where [c.port_send! : c, Str, Str => {}]
 	push! = |ctx, href| Router.send!(ctx, "push\n${href}")
 
 	## The URL of the current entry, in place.
-	replace! : Ctx(s), Str => {}
+	replace! : c, Str => {} where [c.port_send! : c, Str, Str => {}]
 	replace! = |ctx, href| Router.send!(ctx, "replace\n${href}")
 
 	## The whole history, the first entry first, and the app at the last: for a log-out or a
 	## link from outside. The entries at the start with the same URL stay (on a phone, their
 	## screens keep their state); the others are made new. The web cannot write its history:
 	## it replaces the current entry with the last URL. No URL does nothing.
-	reset! : Ctx(s), List(Str) => {}
+	reset! : c, List(Str) => {} where [c.port_send! : c, Str, Str => {}]
 	reset! = |ctx, urls|
 		if (urls.is_empty()) {} else Router.send!(ctx, "reset\n${Str.join_with(urls, "\n")}")
 
 	## `n` entries along the history: -1 is Back, 1 is Forward. Past either end nothing happens.
-	go! : Ctx(s), I64 => {}
+	go! : c, I64 => {} where [c.port_send! : c, Str, Str => {}]
 	go! = |ctx, n| Router.send!(ctx, "go\n${n.to_str()}")
 
 	## A full document load (a reload, a same-origin page that is not the app's).
-	load! : Ctx(s), Str => {}
+	load! : c, Str => {} where [c.port_send! : c, Str, Str => {}]
 	load! = |ctx, href| Router.send!(ctx, "load\n${href}")
 
 	## Run the held navigation, ignoring the leave guard once. Nothing when none is held.
-	proceed! : Ctx(s), Router.Nav => {}
+	proceed! : c, Router.Nav => {} where [c.port_send! : c, Str, Str => {}]
 	proceed! = |ctx, nav|
 		match nav.held {
 			Held(_) => Router.send!(ctx, "proceed")
@@ -215,14 +215,14 @@ Router := [Router].{
 		}
 
 	## Drop the held navigation (a held Back was already undone by the host).
-	stay! : Ctx(s), Router.Nav => {}
+	stay! : c, Router.Nav => {} where [c.port_send! : c, Str, Str => {}]
 	stay! = |ctx, nav|
 		match nav.held {
 			Held(_) => Router.send!(ctx, "stay")
 			None => {}
 		}
 
-	send! : Ctx(s), Str => {}
+	send! : c, Str => {} where [c.port_send! : c, Str, Str => {}]
 	send! = |ctx, text| ctx.port_send!("boink.nav", text)
 }
 

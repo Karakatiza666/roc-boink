@@ -588,10 +588,11 @@ const ReplyKind = enum(u8) { time, call, task_fn, task, deferred, delay };
 /// sets; nothing on the others). A task's child keeps its parent's. `root`: a task of
 /// `Ctx.root` (F4): the root block owns it, its key table is the root's (anchor 0), and
 /// it runs when its block went before it started; its children and the tasks it starts
-/// are root tasks too.
+/// are root tasks too. `quiet`: a reply of a `Cmd` (`Io` kind 66, `QUIET_NEXT`): when it is
+/// due the host drops it, with no call and no refresh (docs/EFFECT_DESIGN.md 6).
 const Deps = if (SETS) u64 else void;
 const ALL_DEPS: Deps = if (SETS) std.math.maxInt(u64) else {};
-const Reply = struct { block: E.Handle, f: Callable, kind: ReplyKind, owner: E.Handle = E.NO_HANDLE, io: bool = false, root: bool = false, deps: Deps = ALL_DEPS };
+const Reply = struct { block: E.Handle, f: Callable, kind: ReplyKind, owner: E.Handle = E.NO_HANDLE, io: bool = false, root: bool = false, quiet: bool = false, deps: Deps = ALL_DEPS };
 var REPLIES: std.ArrayList(Reply) = .empty;
 var FREE_REPLIES: std.ArrayList(u32) = .empty;
 var EFFECTS = lib.wordbuf.WordBuf{};
@@ -622,7 +623,8 @@ fn eU64(v: u64) void {
 fn eReply(code: u32, block: E.Handle, f: Callable, kind: ReplyKind) u32 {
     // A reply or task started while a task runs (a child) keeps the task's set: the writers
     // it captures name the task's writer list (docs/BOINK_TASK_WRITES.md R5).
-    const r = Reply{ .block = block, .f = f, .kind = kind, .deps = if (SETS) (if (CUR_TASK != NONE) REPLIES.items[CUR_TASK].deps else E.ACT_DEPS) else {} };
+    const r = Reply{ .block = block, .f = f, .kind = kind, .quiet = QUIET_NEXT, .deps = if (SETS) (if (CUR_TASK != NONE) REPLIES.items[CUR_TASK].deps else E.ACT_DEPS) else {} };
+    QUIET_NEXT = false;
     const id: u32 = if (FREE_REPLIES.pop()) |free| blk: {
         REPLIES.items[free] = r;
         break :blk free;
@@ -811,6 +813,8 @@ var IO_TASKS: u32 = 0;
 var ROOT_NEXT: bool = false;
 /// `Ctx.top` (kind 65 with a text): the next task also reads and writes at the root block.
 var TOP_NEXT: bool = false;
+/// `Cmd` (`Io` kind 66, `say!` kind 15): the next reply kept is quiet (`Reply.quiet`).
+var QUIET_NEXT: bool = false;
 
 export fn roc_task(block_: u64, f: Callable) callconv(.c) void {
     const block: u64 = if (TOP_NEXT) 0 else block_;
@@ -966,6 +970,13 @@ export fn roc_wait(kind: u32, num: u64, a: RocStr, b: RocStr, c: abi.RocListWith
     const bs = slice(&b);
     const cs = c.items();
     const task = CUR_TASK;
+    if (kind == 166) {
+        QUIET_NEXT = true;
+        a.decref(ROC_HOST);
+        b.decref(ROC_HOST);
+        c.decref(ROC_HOST);
+        return .{ .status = 200, .body = bytesFrom(0, 0) };
+    }
     if (noWait(kind)) {
         if (kind == 165) {
             ROOT_NEXT = true;
@@ -1145,6 +1156,11 @@ fn takeReply(id: u32, kind: ReplyKind) ?struct { f: Callable, deps: Deps } {
     if (r.f == null or r.kind != kind) trap();
     REPLIES.items[id].f = null;
     FREE_REPLIES.append(gpa, id) catch trap();
+    // A reply of a `Cmd` writes nothing: no call, no refresh.
+    if (r.quiet) {
+        abi.decrefErasedCallable(r.f, ROC_HOST);
+        return null;
+    }
     const i = liveBlock(r.block) orelse {
         STAT_DROPPED += 1;
         abi.decrefErasedCallable(r.f, ROC_HOST);

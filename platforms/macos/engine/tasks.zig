@@ -682,6 +682,11 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             top_next = text.len > 0;
             return answer(200, 0, "");
         },
+        // `Cmd` (say kind 15): the next reply (`Host.timer!`) is quiet.
+        66 => {
+            A.QUIET_NEXT = true;
+            return answer(200, 0, "");
+        },
         else => {},
     }
     const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");

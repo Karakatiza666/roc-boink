@@ -61,8 +61,8 @@ export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(
 }
 /// A task start recorded by the phase-7 stub: its block, key and box (owned), and the act
 /// that started it with its write set (an await's task: its pending block; the event
-/// owned).
-pub const Start = struct { block: u64, key: []u8, task: abi.RocErasedCallable, act: ?tasks.RecordedAct, top: bool = false };
+/// owned). `quiet`: a reply of a `Cmd` (`tasks.takeQuiet`).
+pub const Start = struct { block: u64, key: []u8, task: abi.RocErasedCallable, act: ?tasks.RecordedAct, top: bool = false, quiet: bool = false };
 pub var started: std.ArrayList(Start) = .empty;
 pub var canceled: u32 = 0;
 
@@ -147,7 +147,7 @@ export fn roc_start(block: u64, key: abi.RocStr, task: abi.RocErasedCallable) ca
     const k = std.heap.c_allocator.dupe(u8, key.asSlice()) catch guard.fatal("out of memory");
     key.decref(&roc.host);
     const top = tasks.takeTop();
-    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = if (tasks.takeRoot()) null else tasks.recordAct(), .top = top }) catch guard.fatal("out of memory");
+    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = if (tasks.takeRoot()) null else tasks.recordAct(), .top = top, .quiet = tasks.takeQuiet() }) catch guard.fatal("out of memory");
 }
 /// `Host.settle!`: the end of an await's task, with the table of its settled part (owned).
 export fn roc_settle(block: u64, table: @typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].?) callconv(.c) void {

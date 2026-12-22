@@ -112,9 +112,11 @@ ctx_for = |block| {
 			# `Ctx.root` (F4): kind 65 makes the root block the owner of the next task this
 			# handler starts (`a` "top", `Ctx.top`: it also reads and writes there); kind 12
 			# outside a task cancels key `a` in the root's key table. One call site: every app
-			# with a handler links this match.
-			11 | 12 => {
-				_ = Host.wait!(if (kind == 11) 165 else 112, 0, a, "", [])
+			# with a handler links this match. `Cmd` (the `do` of `<boink:effect>`, 15): kind 66
+			# makes the next reply quiet, so the host drops it when it is due, with no call and
+			# no refresh.
+			11 | 12 | 15 => {
+				_ = Host.wait!(if (kind == 11) 165 else if (kind == 15) 166 else 112, 0, a, "", [])
 				{}
 			}
 			# `Ctx.release_pointer!` (13, `a` the pointer id) and `unlock_pointer!` (14, `a` ""):

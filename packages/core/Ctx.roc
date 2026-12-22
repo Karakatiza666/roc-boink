@@ -24,7 +24,8 @@ Ctx(s) := {
 	## 7 show modal, 8 close modal (`a` selector), 9 focus, 10 edit report, 11 the
 	## next task start is owned by the app's root block (`root`; `a` "top" for `top`), 12 cancel (`a` key)
 	## in the root block's key table, 13 release a captured pointer (`a` its id), 14 end
-	## the pointer lock. 3 to 5 are free since the router.
+	## the pointer lock, 15 the next reply is quiet (`Cmd`: the host drops it, with no
+	## refresh). 3 to 5 are free since the router.
 	say! : U8, Str, Str => {},
 
 	## For `Io` tasks: `access!(mode, reply)` applies `reply` to the part
@@ -473,18 +474,6 @@ Ctx(s) := {
 	## A Ctx with no host. It drops each request.
 	none : {} -> Ctx(s)
 	none = |{}| { send!: |_| {}, say!: |_, _, _| {}, access!: |_, _| crash "Ctx.none runs no tasks" }
-
-	## The `Ctx` of the `do` of a `<boink:effect>`: commands pass through, a reply runs on
-	## `{}` and leaves the model as it is. A `Ctx({})` cannot write the model.
-	effects : Ctx(s) -> Ctx({})
-	effects = |ctx| {
-		send!: |q| (ctx.send!)(lift_send(q, |s, _, _, _| s, 0)),
-		say!: ctx.say!,
-		access!: |mode, r| {
-			(_, env) = (ctx.access!)(mode, lift_reply(r, |s, _, _, _| s, 0))
-			({}, env)
-		},
-	}
 
 	## The Ctx of a part at depth `d`, made from the Ctx of the whole with the
 	## zoom that lifts its holes and handlers. Replies and task writes are

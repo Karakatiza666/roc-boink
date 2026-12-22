@@ -6,6 +6,7 @@ import core.Io
 import core.Writer
 import core.Lens
 import core.Ctx
+import core.Cmd
 import core.Template
 
 # ---- <script lang="roc">, Look.boink:5 (verbatim) ----
@@ -158,7 +159,7 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		# Look.boink:31:26 do, no list
 		1 => {
 			var $boink_m = boink_m
-			ctx = Ctx.effects(boink_ctx)
+			ctx = Cmd.of(boink_ctx)
 			ctx.log!((boink_props.value.get)($boink_m, boink_env, boink_d))
 			$boink_m
 		}

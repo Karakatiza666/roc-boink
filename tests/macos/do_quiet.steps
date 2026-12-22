@@ -1,0 +1,7 @@
+# tests/macos/do_quiet/app.roc on the Linux test host (zig build macos-linux-test, EF3b): the
+# quiet reply of `do` is due at the first `advance`, which has no record and 0 calls; the plain
+# reply of the button refreshes its text at the second.
+start
+advance 20
+click button "Plain"
+advance 20

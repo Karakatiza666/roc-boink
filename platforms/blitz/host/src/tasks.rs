@@ -169,6 +169,8 @@ struct Info {
     writes: u64,
     /// `Ctx.top`: reads and writes at the root block (`env_block` 0); its children too.
     top: bool,
+    /// The task of a `Cmd` reply (kind 66): its writes are dropped, with no refresh.
+    quiet: bool,
 }
 
 struct KeyEntry {
@@ -328,6 +330,8 @@ struct State {
     root_next: bool,
     /// Kind 65 with a text (`Ctx.top`): the next `Host.start!` also reads and writes at the root.
     top_next: bool,
+    /// Kind 66 (`Cmd`, the `do` of `<boink:effect>`): the next `Host.start!` is a quiet reply.
+    quiet_next: bool,
     snaps: Vec<Snap>,
     /// Live tasks whose env block is not the root (`engine::keep_before` while > 0).
     item_tasks: usize,
@@ -341,8 +345,8 @@ struct State {
     /// The anchor of each block a defer was registered for (the block may go first).
     defer_anchors: Vec<(u64, u64)>,
     /// Tasks `Host.start!` gave before `sim`/`real` (record mode): block, key, box, and
-    /// the act that started it with its write set (an await's task: its pending block), top.
-    recorded: Vec<(u64, String, RocErasedCallable, Option<(engine::Act, u64)>, bool)>,
+    /// the act that started it with its write set (an await's task: its pending block), top, quiet.
+    recorded: Vec<(u64, String, RocErasedCallable, Option<(engine::Act, u64)>, bool, bool)>,
     /// Main-stack writes made while the engine ran: block, box, writer's serial (0: none),
     /// write set (`engine::act_writes`).
     queued: Vec<(u64, RocErasedCallable, u32, u64)>,
@@ -406,6 +410,7 @@ impl State {
             keys: Vec::new(),
             root_next: false,
             top_next: false,
+            quiet_next: false,
             snaps: Vec::new(),
             item_tasks: 0,
             parked: Vec::new(),
@@ -662,8 +667,8 @@ fn enable_sim(seed: u64) {
 /// the act that started them (an await mounted before `sim`: its pending block).
 fn start_recorded() {
     let rec = std::mem::take(&mut ts().recorded);
-    for (block, key, task, act, top) in rec {
-        start_task_as(block, &key, task, act, false, top);
+    for (block, key, task, act, top, quiet) in rec {
+        start_task_as(block, &key, task, act, false, top, quiet);
     }
 }
 
@@ -1360,19 +1365,21 @@ pub fn start_task(block: u64, key: &str, task: RocErasedCallable) {
     // `Ctx.root` (kind 65 just before): the root block owns the task.
     let root = std::mem::take(&mut ts().root_next);
     let top = std::mem::take(&mut ts().top_next);
+    // `Cmd` (kind 66 just before): a quiet reply.
+    let quiet = std::mem::take(&mut ts().quiet_next);
     let act = engine::act().map(|a| (a, engine::act_writes()));
     if mode() == Mode::Record {
         // Started with no act, a recorded task is the root's.
-        ts().recorded.push((block, key.to_string(), task, if root { None } else { act }, top));
+        ts().recorded.push((block, key.to_string(), task, if root { None } else { act }, top, quiet));
         return;
     }
-    start_task_as(block, key, task, act, root, top);
+    start_task_as(block, key, task, act, root, top, quiet);
 }
 
 /// `start_task` with the act that started the task (None: a task or `init!` did); `root`:
 /// owned by the root block, which keeps its key table (`Ctx.root`); `top`: it also reads and
-/// writes at the root block (`Ctx.top`; the tasks it starts come with kind 65 too).
-fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>, root: bool, top: bool) {
+/// writes at the root block (`Ctx.top`; the tasks it starts come with kind 65 too); `quiet`: a `Cmd` reply.
+fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>, root: bool, top: bool, quiet: bool) {
     let block = if top { 0 } else { block };
     let mut owner = Owner { block: 0, sub: NONE };
     let mut path = String::new();
@@ -1442,6 +1449,7 @@ fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(en
         busy_named: false,
         writes,
         top,
+        quiet,
     }));
     s.live.push(i);
     if block != 0 {
@@ -1505,6 +1513,7 @@ pub fn spawn_child(task: RocErasedCallable) -> u64 {
         busy_named: false,
         writes: c.writes,
         top: c.top,
+        quiet: false,
     }));
     s.live.push(i);
     if inf(i).env_block != 0 {
@@ -1727,6 +1736,14 @@ pub fn write(block: u64, tagged: u32, f: RocErasedCallable) {
     part_gone(block);
     let cur = current_info();
     let wmode = tagged & 0xff;
+    // The reply of a `Cmd` writes nothing: no write, no refresh.
+    if let Some(i) = cur {
+        if inf(i).quiet {
+            note(format!("t{} write dropped (quiet)", inf(i).serial));
+            roc::decref_fn(f);
+            return;
+        }
+    }
     // The running task's set; else a handler's (its label scope) while its acts run; else all.
     let writes = engine::writer_set(
         match cur {
@@ -2142,6 +2159,11 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
     if kind == 65 {
         ts().root_next = true;
         ts().top_next = !a.text().is_empty();
+        return answer(200, 0, b"", b"");
+    }
+    // `Cmd` (say kind 15): the next `Host.start!` is a quiet reply; any mode.
+    if kind == 66 {
+        ts().quiet_next = true;
         return answer(200, 0, b"", b"");
     }
     // `Window.focus!` (M6): raise the window showing the first match of a selector.
