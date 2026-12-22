@@ -179,7 +179,7 @@ Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths ar
 
 ## Release
 
-Release path B: the platform carries prebuilt, stripped hosts, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The executable needs only the system's glibc (2.31 or newer, x86_64); SDL3 and DVUI are inside it. X11 or Wayland libraries are loaded at run time.
+Release path B: the platform carries prebuilt, stripped hosts, so **`roc build app.roc` alone makes the executable** (no Zig and no checkout). The platform has a host for Linux x86_64 and for Linux arm64 (`roc build --target=arm64glibc` builds for arm64 from an x86_64 machine). The executable needs only the system's glibc (2.31 or newer); SDL3 and DVUI are inside it. On Linux arm64, screen readers do not work: AccessKit has no library for it. X11 or Wayland libraries are loaded at run time.
 
 A release has one DVUI platform URL, `roc-boink-dvui-platform`, and the vocabulary package `roc-boink-dvui`. An app names both, with core (the release's `header-dvui.roc`):
 
@@ -191,13 +191,13 @@ app [Model, main] {
 }
 ```
 
-- **The window app:** `roc build app.roc`. The bundle's root is the window platform (`libhost.a`, `libSDL3.a`, `libaccesskit.a`, Zig's `libunwind.a`, the C start file and glibc stub libraries in `targets/x64glibc/`). It also runs headless: `./app --boink-run`.
+- **The window app:** `roc build app.roc`. The bundle's root is the window platform (`libhost.a`, `libSDL3.a`, `libaccesskit.a`, Zig's `libunwind.a`, the C start file and glibc stub libraries in `targets/x64glibc/`; `targets/arm64glibc/` has the same without AccessKit and `libunwind.a`). It also runs headless: `./app --boink-run`.
 - **A command-line tool:** the same bundle has the headless platform in `headless/` (no window, no SDL, no AccessKit). `boink build --headless app.roc` builds on it: boink passes `--replace-dep <the platform URL> ${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages/<HASH>/headless/main.roc` to roc, after downloading the bundle when it is not in roc's cache yet. That roc line by hand does the same without boink. A headless counter is 2.4 MB, the window one 13.6 MB. `--headless` on another platform is an error.
 - **Licenses:** `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/` at the bundle's root cover the code in an executable (DVUI, SDL3, stb, AccessKit with each Rust crate in `libaccesskit.a` and Rust's standard library (`licenses/rust/`), Taffy, tls-records, Zig's runtime, glibc's start files, LLVM's libunwind, the Roc builtins). Ship them with your app.
 - **Tailwind:** the theme preset `packages/dvui/boink.css` that `scripts/tailwind.sh` imports (COOKBOOK.md, "Styling with Tailwind") is not in the `roc-boink-dvui` package bundle, and `tailwind.sh` does not resolve a URL: styling an app with Tailwind needs a checkout of the repository (`@import "<checkout>/packages/dvui/boink.css"`). The generated `tw.css` is plain text that the app compiles in, so the app itself builds from the URLs as any other.
 
 ```sh
-scripts/release-dvui.sh build                # the two hosts, each its own capped job
+scripts/release-dvui.sh build                # the hosts of both architectures, each build its own capped job
 scripts/release-dvui.sh VERSION              # after scripts/release.sh VERSION: the two bundles into dist/VERSION/
 scripts/release-dvui.sh check dist/VERSION   # apps on the URL from a fresh Roc cache, window and headless
 scripts/package-dvui.sh app examples/dvui/notes_l3/notes.roc   # one app as a tarball
