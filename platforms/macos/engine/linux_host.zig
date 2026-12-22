@@ -78,7 +78,7 @@
 //! step lines of `packages/spec` (`Emit.driver`, host `macos`: `tests/spec/emit.roc --host
 //! macos --driver`), which the other runners read too. The host runs the spec and prints its
 //! verdict lines (docs/BOINK_SPECS.md 3.4) on stdout, the `dump` step's tree and the engine's
-//! log on stderr. Locators: `role R "NAME"`, `label "T"`, `text "T"`, `css "TAG"`, each with
+//! log on stderr. Locators: `role R "NAME"`, `label "T"`, `text "T"`, `css "TAG"` or `css "#ID"`, each with
 //! an optional `@N`; the steps are listed at `specStep`. The fake clock fires TIMER records
 //! and `every` subscriptions (SUB records) on `advance`, in time order.
 //!
@@ -3443,6 +3443,15 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const g = boink_engine_test_saved(name.ptr, name.len, &n) orelse return failf("no save to \"{s}\"", .{name});
         if (!std.mem.eql(u8, g[0..n], try text1(rest, 1))) return failf("\"{s}\" has \"{s}\"", .{ name, g[0..n] });
         return;
+    }
+    if (eq(u8, verb, "host")) {
+        // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
+        if (rest.len == 1 and eq(u8, try text1(rest, 0), "sim")) return;
+        if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "running")) {
+            const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
+            return expectNum("running tasks", boink_engine_test_tasks(), want);
+        }
+        return error.BadStep;
     }
     if (eq(u8, verb, "expect-law")) {
         if (rest.len != 0) return error.BadStep;

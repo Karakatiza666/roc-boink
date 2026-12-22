@@ -6,7 +6,7 @@
 //
 // It is the Swift twin of the spec mode of platforms/macos/engine/linux_host.zig (read the
 // two side by side): the same locators, the same steps, the same reasons. Locators:
-// `role R "NAME"`, `label "T"`, `text "T"`, `css "TAG"`, each with an optional `@N`. The fake
+// `role R "NAME"`, `label "T"`, `text "T"`, `css "TAG"` or `css "#ID"`, each with an optional `@N`. The fake
 // clock fires TIMER records and `every` subscriptions (SUB records) on `advance`.
 //
 // Test only, as Steps.swift.
@@ -154,6 +154,8 @@ extension StepRun {
         guard n.name != nil, n !== host.root else { return false }
         switch l.by {
         case .css:
+            // A tag, or `#ID`: the element whose `id` is ID.
+            if l.arg.count > 1, l.arg.hasPrefix("#") { return n.attrs["id"] == String(l.arg.dropFirst()) }
             return StepRun.tag(n) == l.arg
         case .role:
             guard let tags = StepRun.roleTags(l.name), tags.contains(StepRun.tag(n)) else { return false }
@@ -392,6 +394,13 @@ extension StepRun {
             var n = 0
             let got = boink_engine_nav_url(&n).map { String(decoding: UnsafeBufferPointer(start: $0, count: n), as: UTF8.self) } ?? ""
             try expectStr(got, try text1(rest, 0))
+            return
+        case "host":
+            // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
+            let words = try (0..<rest.count).map { try text1(rest, $0) }
+            if words == ["sim"] { return }
+            guard words.count == 3, words[0] == "expect", words[1] == "running", let want = UInt64(words[2]) else { throw Stop.bad }
+            try expectNum("running tasks", Int(boink_engine_test_tasks()), want)
             return
         case "expect-law":
             guard rest.isEmpty else { throw Stop.bad }

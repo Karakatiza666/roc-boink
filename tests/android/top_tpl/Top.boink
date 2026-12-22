@@ -1,0 +1,70 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# The template of tests/spec/specs/top.scm in the Android vocabulary (LD3M, `Ctx.top`). The rows come from a
+# computed list, so a handler of a row has the `ctx` of the whole model, in the block of its row.
+# `Drop` frees that block. A task of `ctx.top()` reads and writes at the root block: its write
+# after the row went lands. A task of `ctx.root()` writes at its row: that write cancels it
+# ("part gone"). The tasks that a top task starts (`io.run!`) write at the root block too. The
+# Android platform has no `Task.spawn!`: the second child is a second `io.run!`.
+Model : { rows : List(U64), next : U64, top : Str, root : Str, run : Str, spawned : Str }
+
+top_task! : Io(Model) => Try({}, [Canceled])
+top_task! = |io| {
+	io.sleep!(100)?
+	io.write!(|m| { ..m, top: "landed" })
+	# Its second write reads the model at the root again: a read at the row would cancel it.
+	io.write!(|m| { ..m, top: "${m.top} twice" })
+	Ok({})
+}
+
+root_task! : Io(Model) => Try({}, [Canceled])
+root_task! = |io| {
+	io.sleep!(100)?
+	io.write!(|m| { ..m, root: "landed" })
+	Ok({})
+}
+
+parent_task! : Io(Model) => Try({}, [Canceled])
+parent_task! = |io| {
+	io.sleep!(100)?
+	io.run!(
+		|c| {
+			c.write!(|m| { ..m, run: "landed" })
+			Ok({})
+		},
+	)
+	io.run!(
+		|c| {
+			c.write!(|m| { ..m, spawned: "landed" })
+			Ok({})
+		},
+	)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [1], next: 2, top: "idle", root: "idle", run: "idle", spawned: "idle" }
+</script>
+
+<column spacing={8} padding={All(20)}>
+	<button onclick={|_| {
+		rows = rows.append(next)
+		next = next + 1
+	}}>Add</button>
+	{#each rows.sublist({ start: 0, len: 10 }) as row (row)}
+		<row spacing={8}>
+			<button onclick={|_, ctx| ctx.top().run!(top_task!)}>Top</button>
+			<button onclick={|_, ctx| ctx.root().run!(root_task!)}>Root</button>
+			<button onclick={|_, ctx| ctx.top().run!(parent_task!)}>Parent</button>
+			<button onclick={|_| rows = rows.drop_if(|r| r == row)}>Drop</button>
+		</row>
+	{/each}
+	<text>{top}</text>
+	<text>{root}</text>
+	<text>{run}</text>
+	<text>{spawned}</text>
+</column>

@@ -271,6 +271,7 @@ sysroot() {
 app_src() {
 	if [ -d "examples/macos/$1" ]; then echo "examples/macos/$1/app.roc"
 	elif [ -f "tests/boink/$1/app.roc" ]; then echo "tests/boink/$1/app.roc"
+	elif [ -f "tests/macos/$1/app.roc" ]; then echo "tests/macos/$1/app.roc"
 	else echo "tests/spec/$1.roc"; fi
 }
 

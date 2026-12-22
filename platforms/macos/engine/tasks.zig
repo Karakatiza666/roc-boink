@@ -9,6 +9,8 @@
 //!   or the root at init. Its anchor (the owner's nearest `each` item block, or the root)
 //!   holds the key table. A block that goes (`A.on_free`, also a leaving block) cancels
 //!   every task it owns (R6, R7) and drops its key table.
+//!   A start after kind 65 with a text (`Ctx.top`) is also a top task: its writes, its
+//!   defers, `model`, `env` and `partGone` use the root block, not its own (`topBlock`).
 //! - **Writes** (`Host.write!`): mode 0 now, 1 when the running task's current scope
 //!   ends (`Io.defer!`), the bits from 8 up a writer tag (docs/BOINK_TASK_WRITES.md 3.3):
 //!   the write has that writer's set (`A.writerSet` of the task's kept set). On a fiber
@@ -124,6 +126,8 @@ const Info = struct {
     anchor: Handle,
     key: ?[]u8 = null,
     canceled: bool = false,
+    /// `Ctx.top`: it reads and writes at the root block (`topBlock`).
+    top: bool = false,
     /// The write set its writes keep (`A.actWrites` at its start, or its parent's).
     writes: u64,
 };
@@ -137,6 +141,8 @@ const KeyEntry = struct { anchor: Handle, key: []u8, id: TaskId };
 var keys: std.ArrayList(KeyEntry) = .empty;
 /// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
 var root_next = false;
+/// Kind 65 with a text (`Ctx.top`): the next `Host.start!` also reads and writes at the root.
+var top_next = false;
 /// Tasks parked until the next model write (kind 13).
 var parked: std.ArrayList(S.Waker) = .empty;
 
@@ -381,6 +387,8 @@ pub fn start(block: Handle, key: []const u8, box: Callable) void {
     // `Ctx.root` (kind 65 just before): the root block owns it and keeps its key.
     const root = root_next;
     root_next = false;
+    const top = top_next;
+    top_next = false;
     var owner: Handle = 0;
     var writes: u64 = A.actWrites();
     if (A.ACT_BLOCK != NO_HANDLE) {
@@ -403,11 +411,11 @@ pub fn start(block: Handle, key: []const u8, box: Callable) void {
     };
     serial += 1;
     const i = gpa.create(Info) catch oom();
-    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .writes = writes };
+    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .writes = writes, .top = top };
     live.append(gpa, i) catch oom();
     i.id = sched.spawnDetached(.{ .unit = box }, i);
     sched.get(i.id).?.label = i.serial;
-    note("t{d} start{s}{s}{s}", .{ i.serial, if (key.len > 0) " key " else "", key, if (root) " root" else "" });
+    note("t{d} start{s}{s}{s}", .{ i.serial, if (key.len > 0) " key " else "", key, if (top) " top" else if (root) " root" else "" });
     if (key.len > 0) enterKey(i, key);
 }
 
@@ -449,7 +457,8 @@ fn afterWrite() void {
 }
 
 /// `Host.write!`. Takes the box.
-pub fn write(block: Handle, tagged: u32, box: Callable) void {
+pub fn write(block_: Handle, tagged: u32, box: Callable) void {
+    const block = topBlock(block_);
     partGone(block);
     const cur = current();
     const wmode = tagged & 0xff;
@@ -505,6 +514,13 @@ fn doSettle(ctx: *anyopaque) void {
     } else note("t{d} settle dropped (not a pending block)", .{who});
 }
 
+/// `Ctx.top`: the block that the running task reads and writes at (its writes, the tag of its
+/// defers, `model`, `env` and `partGone`): the root for a top task, else `block`.
+fn topBlock(block: Handle) Handle {
+    const i = current() orelse return block;
+    return if (i.top) 0 else block;
+}
+
 /// F4: a task of `Ctx.root` (owned by the root block) that reads or writes its part after
 /// the part went is canceled at that touch: the write is dropped, its next wait gives
 /// `Canceled` (as on the web and the other desktop hosts).
@@ -515,12 +531,13 @@ fn partGone(block: Handle) void {
 
 /// `Host.model!`: the model now, one reference for Roc.
 pub fn model(block: Handle) abi.RocBox {
-    partGone(block);
+    partGone(topBlock(block));
     return A.modelRef();
 }
 
 /// `Host.env!`: the block's env now (empty when it went).
-pub fn env(block: Handle) EnvList {
+pub fn env(block_: Handle) EnvList {
+    const block = topBlock(block_);
     partGone(block);
     var e: std.ArrayList(u64) = .empty;
     defer e.deinit(gpa);
@@ -638,6 +655,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // `Ctx.root` (F4): the next `Host.start!` is owned by the root block.
         65 => {
             root_next = true;
+            top_next = text.len > 0;
             return answer(200, 0, "");
         },
         else => {},

@@ -1,0 +1,72 @@
+> start
+= TEMPLATE 2 PROTO 22 ATTRDEF 3 HANDLER 5 SLOT 2 CLONE 2 TEXT 4 ATTR 3 | views 11 calls 8 blocks 2
+> click button "Top"
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+  @0 t1 start top
+  @0 t1 sleep 100
+> click button "Drop"
+= REMOVE 1 | views 0 calls 1 blocks 1 tasks 1
+> advance 200
+= TEXT 2 | views 0 calls 15 blocks 1
+  @100 t1 write (calls 5)
+  @100 t1 write (calls 5)
+  @100 t1 write (calls 5)
+  @100 t1 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (button "Add")
+    (text "landed twice")
+    (text "idle")
+    (text "idle")
+    (text "idle")))
+> click button "Add"
+= CLONE 1 ATTR 1 | views 5 calls 2 blocks 2
+> click button "Root"
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+  @200 t2 start root
+  @200 t2 sleep 100
+> click button "Drop"
+= REMOVE 1 | views 0 calls 1 blocks 1 tasks 1
+> advance 200
+= | views 0 calls 0 blocks 1
+  @300 t2 cancel (part gone)
+  @300 t2 write dropped (canceled)
+  @300 t2 write dropped (canceled)
+  @300 t2 end (canceled)
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (button "Add")
+    (text "landed twice")
+    (text "idle")
+    (text "idle")
+    (text "idle")))
+> click button "Add"
+= CLONE 1 ATTR 1 | views 5 calls 2 blocks 2
+> click button "Parent"
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+  @400 t3 start top
+  @400 t3 sleep 100
+> click button "Drop"
+= REMOVE 1 | views 0 calls 1 blocks 1 tasks 1
+> advance 200
+= TEXT 2 | views 0 calls 25 blocks 1
+  @500 t4 start top
+  @500 t5 start top
+  @500 t3 write (calls 5)
+  @500 t3 end
+  @500 t4 write (calls 5)
+  @500 t4 write (calls 5)
+  @500 t4 end
+  @500 t5 write (calls 5)
+  @500 t5 write (calls 5)
+  @500 t5 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (button "Add")
+    (text "landed twice")
+    (text "idle")
+    (text "landed")
+    (text "landed")))

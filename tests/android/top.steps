@@ -1,0 +1,19 @@
+# tests/android/top_tpl on the Android recording sink (LD3M, `Ctx.top`), the steps of
+# tests/spec/specs/top.scm: a top task of a row that went writes at the root ("landed twice"),
+# a root task of a row that went is canceled at its write ("part gone"), and the children of
+# a top task (two `io.run!`) write at the root after the row went.
+start
+click button "Top"
+click button "Drop"
+advance 200
+dump
+click button "Add"
+click button "Root"
+click button "Drop"
+advance 200
+dump
+click button "Add"
+click button "Parent"
+click button "Drop"
+advance 200
+dump

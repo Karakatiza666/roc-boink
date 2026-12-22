@@ -1749,6 +1749,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "rec", .module = "Rec", .twin = "rec" },
         // GPU4: `core.Worker` jobs on job threads (hostlib/jobs): a sum, a timeout, a cancel, a stack overflow.
         .{ .name = "worker", .module = "", .app = "tests/spec/worker/app_android.roc" },
+        // LD3M: `Ctx.top` (tests/spec/specs/top.scm): a top task of a row that went writes at the root.
+        .{ .name = "top", .module = "Top", .in = "tests" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {

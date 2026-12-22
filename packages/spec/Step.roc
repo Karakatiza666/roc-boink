@@ -720,6 +720,17 @@ Step := [
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			# The router's history (RT6): the host keeps its stack (`engine/nav.zig`).
 			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
+			Host({ words, .. }) => Step.macos_host(words)
+			_ => Bool.False
+		}
+
+	## The host lines the macOS runner reads (LD3M): `sim` (no record mode: nothing to do) and
+	## `expect running N` (the running tasks), the task layer's lines of DVUI.
+	macos_host : List(Str) -> Bool
+	macos_host = |words|
+		match words {
+			["sim"] => Bool.True
+			["expect", "running", n] => U64.from_str(n).is_ok()
 			_ => Bool.False
 		}
 
@@ -3405,6 +3416,14 @@ expect {
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:59: host does not run on web: a host step of another runner")
 		and Step.for_host(resub, Web).map_ok(|ps| ps.map(|p| p.step)) == Ok([Host({ words: ["resub"], nth: Unique })])
 		and Step.for_host(resub, Native).map_err(Scm.describe) == Err("1:35: host does not run on native: a host step of another runner")
+}
+
+## The macOS host lines (LD3M): `sim` and `expect running N` run in an `only macos` block; another does not.
+expect {
+	ok = Step.parse("(test \"m\" (steps (only macos (host sim) (host expect running 0))))") ?? { name: "", setup: [], steps: [] }
+	bad = Step.parse("(test \"m\" (steps (only macos (host resub))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(ok, Macos).map_ok(|ps| ps.len()) == Ok(2)
+		and Step.for_host(bad, Macos).is_err()
 }
 
 ## The field lines (JF1): `type`, `clipboard` and `expect selection` run on the web in an
