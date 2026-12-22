@@ -18,10 +18,12 @@
 //! **x86_64 Windows** (docs/DVUI_PARITY_DESIGN.md 8.2): the same switch (its clobber list also
 //! makes the compiler keep the Windows callee-saved rsi, rdi and xmm6 to xmm15), plus the
 //! thread's stack bounds in the TEB (`StackBase`, `StackLimit`, `DeallocationStack`), which
-//! `switchTo` saves and loads as `SwitchToFiber` does. A stack is reserved, its usable part
-//! committed read-write, and the top page of the guard is `PAGE_GUARD`: as on a thread stack,
-//! the kernel moves that page down on each touch and raises `STATUS_STACK_OVERFLOW` near the
-//! bottom of the guard (`guard.zig` handles it). `trim` decommits and arms the stack again.
+//! `switchTo` saves and loads as `SwitchToFiber` does. A stack is reserved, its top `win_commit`
+//! bytes committed read-write and the page below them `PAGE_GUARD`: as on a thread stack, the
+//! kernel moves that page down on each touch and raises `STATUS_STACK_OVERFLOW` near the
+//! bottom of the guard (`guard.zig` handles it). `trim` asks for the protection of that page
+//! (one `VirtualQuery`); only when the fiber went below it does it decommit and arm the stack
+//! again. A decommit and a commit of the whole stack at each release cost about 40 us a task.
 //! `entry` passes the slot in `rcx` and leaves the 32-byte home area of `begin` free.
 //!
 //! This file knows nothing of Roc or of the scheduler.
@@ -139,17 +141,21 @@ pub const Stack = struct {
         if (win.ntdll.NtAllocateVirtualMemory(win.current_process, @ptrCast(&addr), 0, &len, .{ .RESERVE = true }, .{ .NOACCESS = true }) != .SUCCESS)
             return error.OutOfMemory;
         const s: Stack = .{ .base = @ptrCast(@alignCast(addr.?)), .len = sz + gd, .guard = gd };
-        s.winArm(sz) catch {
+        const w = winLayout(s.top(), sz, gd);
+        winCommit(w.rw_lo, s.top() - w.rw_lo, .{ .READWRITE = true }) catch {
+            s.unmap();
+            return error.OutOfMemory;
+        };
+        if (w.guard_page) |g| winCommit(g, page, .{ .READWRITE = true, .GUARD = true }) catch {
             s.unmap();
             return error.OutOfMemory;
         };
         return s;
     }
 
-    /// Windows: commit the top `usable` bytes read-write and the page below the stack as `PAGE_GUARD`.
-    fn winArm(s: Stack, usable: usize) error{OutOfMemory}!void {
-        try winCommit(s.limit(), usable, .{ .READWRITE = true });
-        if (s.guard >= page) try winCommit(s.limit() - page, page, .{ .READWRITE = true, .GUARD = true });
+    /// The lowest committed byte of a Windows stack (`StackLimit` of a fresh fiber).
+    pub fn winLow(s: Stack) usize {
+        return winLayout(s.top(), s.len - s.guard, s.guard).rw_lo;
     }
 
     fn winCommit(at: usize, n: usize, prot: win.PAGE) error{OutOfMemory}!void {
@@ -163,12 +169,15 @@ pub const Stack = struct {
         const k = std.mem.alignForward(usize, keep, page);
         const usable = s.len - s.guard;
         if (is_windows) {
-            // The guard may have been used (a guard hit commits it): decommit all below `keep`, then arm again.
-            const low = s.len - @min(k, usable);
+            // `keep` is `win_commit` here. The guard page still armed: the fiber stayed above it, nothing to give back.
+            const w = winLayout(s.top(), usable, s.guard);
+            const g = w.guard_page orelse return;
+            var prot: win.PAGE = .{};
+            if (winQueryProt(g, &prot) and prot.GUARD) return;
             var addr: ?*anyopaque = s.base;
-            var len = low;
+            var len = w.rw_lo - @intFromPtr(s.base);
             _ = win.ntdll.NtFreeVirtualMemory(win.current_process, @ptrCast(&addr), &len, .{ .DECOMMIT = true });
-            s.winArm(usable) catch {};
+            winCommit(g, page, .{ .READWRITE = true, .GUARD = true }) catch {};
             return;
         }
         if (usable <= k) return;
@@ -257,7 +266,7 @@ pub const Fiber = struct {
                 f.ctx = .{ .rsp = e.rsp, .rbp = 0, .rip = @intFromPtr(&entry) };
                 if (is_windows) {
                     f.ctx.stack_base = stack.top();
-                    f.ctx.stack_limit = stack.limit();
+                    f.ctx.stack_limit = stack.winLow();
                     f.ctx.dealloc = @intFromPtr(stack.base);
                 }
             },
@@ -272,6 +281,28 @@ pub const Fiber = struct {
         }
     }
 };
+
+/// Windows: bytes committed at the top of a stack when it is mapped and after a `trim` (`Config.keep`).
+pub const win_commit: usize = 64 * 1024;
+
+/// Windows stack layout: `[rw_lo, top)` committed read-write, the `PAGE_GUARD` page right below
+/// it (none when the stack and its guard are all committed).
+pub fn winLayout(top: usize, usable: usize, guard: usize) struct { rw_lo: usize, guard_page: ?usize } {
+    const rw_lo = top - @min(win_commit, usable);
+    return .{ .rw_lo = rw_lo, .guard_page = if (rw_lo - page >= top - usable - guard) rw_lo - page else null };
+}
+
+/// Windows: the protection of the page at `addr` (false when the query fails).
+fn winQueryProt(addr: usize, out: *win.PAGE) bool {
+    const Info = extern struct { base: usize, alloc_base: usize, alloc_prot: u32, partition: u16, size: usize, state: u32, protect: win.PAGE, type: u32 };
+    const Q = struct {
+        extern "kernel32" fn VirtualQuery(addr: usize, info: *Info, len: usize) callconv(.winapi) usize;
+    };
+    var info: Info = undefined;
+    if (Q.VirtualQuery(addr, &info, @sizeOf(Info)) == 0) return false;
+    out.* = info.protect;
+    return true;
+}
 
 /// x86_64: where `entry` starts (`rsp`, 8 mod 16 as right after a `call`) and the fiber slot.
 /// Windows: the slot is above the 32-byte home area that `begin` may write at `rsp + 8`.
@@ -534,7 +565,7 @@ test "Windows: a fiber runs with its own TEB stack bounds; the switch back resto
     p.f.prepare(s, &TebProbe.body);
     switchTo(&p.main, &p.f.ctx);
     try testing.expectEqual(s.top(), p.seen[0]);
-    try testing.expectEqual(s.limit(), p.seen[1]);
+    try testing.expectEqual(s.winLow(), p.seen[1]);
     try testing.expectEqual(@intFromPtr(s.base), p.seen[2]);
     var after: WinContext = undefined;
     teb_stack.save(&after);
@@ -543,36 +574,43 @@ test "Windows: a fiber runs with its own TEB stack bounds; the switch back resto
     try testing.expect(before.stack_base > @intFromPtr(&after) and before.dealloc < @intFromPtr(&after));
 }
 
-test "Windows: trim after a use of the guard arms the guard page again" {
-    if (!is_windows) return error.SkipZigTest;
-    const s = try Stack.map(64 * 1024, 16 * 1024);
-    defer s.unmap();
-    var prot: win.PAGE = .{};
-    try testing.expect(queryProt(s.limit() - 1, &prot));
-    try testing.expect(prot.GUARD and prot.READWRITE);
-    try testing.expect(queryProt(s.limit() - 2 * page, &prot));
-    try testing.expect(!prot.READWRITE);
-    // As a guard hit leaves it: the whole guard committed read-write, no PAGE_GUARD.
-    try Stack.winCommit(@intFromPtr(s.base), s.guard, .{ .READWRITE = true });
-    try testing.expect(queryProt(s.limit() - 1, &prot));
-    try testing.expect(!prot.GUARD);
-    s.trim(16 * 1024);
-    try testing.expect(queryProt(s.limit() - 1, &prot));
-    try testing.expect(prot.GUARD and prot.READWRITE);
-    try testing.expect(queryProt(s.limit(), &prot));
-    try testing.expect(prot.READWRITE and !prot.GUARD);
-    try testing.expect(queryProt(s.limit() - 2 * page, &prot));
-    try testing.expect(!prot.READWRITE);
+test "Windows layout (pure, run on every OS): 64 KiB read-write at the top, the guard page right below" {
+    const top: usize = 0x100_0000;
+    const a = winLayout(top, 8 * 1024 * 1024, 256 * 1024);
+    try testing.expectEqual(top - 64 * 1024, a.rw_lo);
+    try testing.expectEqual(top - 64 * 1024 - page, a.guard_page.?);
+    // A stack smaller than win_commit: all of it read-write, the guard page is the top page of the guard.
+    const b = winLayout(top, 32 * 1024, 16 * 1024);
+    try testing.expectEqual(top - 32 * 1024, b.rw_lo);
+    try testing.expectEqual(top - 32 * 1024 - page, b.guard_page.?);
+    // No guard: no guard page below the base.
+    try testing.expectEqual(@as(?usize, null), winLayout(top, 32 * 1024, 0).guard_page);
 }
 
-/// Windows: the protection of the page at `addr` (false when the query fails).
-fn queryProt(addr: usize, out: *win.PAGE) bool {
-    const Info = extern struct { base: usize, alloc_base: usize, alloc_prot: u32, partition: u16, size: usize, state: u32, protect: win.PAGE, type: u32 };
-    const Q = struct {
-        extern "kernel32" fn VirtualQuery(addr: usize, info: *Info, len: usize) callconv(.winapi) usize;
-    };
-    var info: Info = undefined;
-    if (Q.VirtualQuery(addr, &info, @sizeOf(Info)) == 0) return false;
-    out.* = info.protect;
-    return true;
+test "Windows: trim does nothing while the guard page is armed, and arms it again after a deep run" {
+    if (!is_windows) return error.SkipZigTest;
+    const s = try Stack.map(256 * 1024, 16 * 1024);
+    defer s.unmap();
+    const g = s.top() - win_commit - page;
+    var prot: win.PAGE = .{};
+    try testing.expect(winQueryProt(g, &prot));
+    try testing.expect(prot.GUARD and prot.READWRITE);
+    try testing.expect(winQueryProt(g - page, &prot));
+    try testing.expect(!prot.READWRITE);
+    s.trim(win_commit);
+    try testing.expect(winQueryProt(g, &prot));
+    try testing.expect(prot.GUARD);
+    // As a deep run or a guard hit leaves it: all committed read-write, no PAGE_GUARD.
+    try Stack.winCommit(@intFromPtr(s.base), s.len, .{ .READWRITE = true });
+    try testing.expect(winQueryProt(g, &prot));
+    try testing.expect(!prot.GUARD);
+    s.trim(win_commit);
+    try testing.expect(winQueryProt(g, &prot));
+    try testing.expect(prot.GUARD and prot.READWRITE);
+    try testing.expect(winQueryProt(g + page, &prot));
+    try testing.expect(prot.READWRITE and !prot.GUARD);
+    try testing.expect(winQueryProt(g - page, &prot));
+    try testing.expect(!prot.READWRITE);
+    try testing.expect(winQueryProt(@intFromPtr(s.base), &prot));
+    try testing.expect(!prot.READWRITE);
 }
