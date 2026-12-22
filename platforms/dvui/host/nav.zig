@@ -4,7 +4,7 @@
 //! `pop\n...`). This file is the glue: the mounted `<boink:port name="boink.nav">`
 //! subscriptions, the start URL from the flags, the Back and Forward gestures of the window
 //! (Alt+Left, Alt+Right, mouse buttons 4 and 5, as on Blitz), and `Router.load!` of an
-//! `http(s)` URL, which opens the system browser (`xdg-open`) in a real run.
+//! `http(s)` URL, which opens the system browser (`xdg-open`; macOS `open`) in a real run.
 //!
 //! The engine (`engine/engine.zig`) calls `mounted` and `unmounted` for each subscription,
 //! sends each command of a handler here (`Host.call!` kind 92, `tasks.zig`), and after the
@@ -14,7 +14,8 @@
 //! DV4 (leave guards): `mounted` and `unmounted` get every subscription with its kind and
 //! argument; a `leave` subscription goes to `core.leaveChanged(arg, up)` there.
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 extern "c" var environ: [*:null]?[*:0]u8;
 /// The history and its texts (pure Zig state; the macOS and Android engines use the same file).
 pub const core = @import("boink_nav");
@@ -128,26 +129,26 @@ pub fn deinit() void {
     core.reset("");
 }
 
-/// `xdg-open URL`, not waited for: a double fork, so no child is left to reap.
+/// `xdg-open URL` (macOS `open URL`), not waited for: a double fork, so no child is left to reap.
 fn openUrl(url: []const u8) void {
     const z = gpa.dupeSentinel(u8, url, 0) catch oom();
     defer gpa.free(z);
-    const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", "exec xdg-open \"$1\" >/dev/null 2>&1", "sh", z.ptr };
+    const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", "exec " ++ os.open_cmd ++ " \"$1\" >/dev/null 2>&1", "sh", z.ptr };
     const envp: [*:null]const ?[*:0]const u8 = @ptrCast(environ);
-    const rc = linux.fork();
-    if (linux.errno(rc) != .SUCCESS) return;
+    const rc = sys.fork();
+    if (sys.errno(rc) != .SUCCESS) return;
     if (rc == 0) {
         // Only raw syscalls in the child.
-        const rc2 = linux.fork();
+        const rc2 = sys.fork();
         if (rc2 == 0) {
-            _ = linux.setsid();
-            _ = linux.execve("/bin/sh", &argv, envp);
-            linux.exit(127);
+            _ = sys.setsid();
+            _ = sys.execve("/bin/sh", &argv, envp);
+            os.exitNow(127);
         }
-        linux.exit(0);
+        os.exitNow(0);
     }
     var st: i32 = 0;
-    _ = linux.wait4(@intCast(rc), &st, 0, null);
+    _ = sys.wait4(@intCast(rc), &st, 0, null);
 }
 
 // ---------------------------------------------------------------- gestures

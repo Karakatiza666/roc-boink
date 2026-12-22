@@ -14,4 +14,5 @@ test {
     _ = transport;
     _ = ws;
     _ = stdio;
+    _ = @import("os.zig");
 }

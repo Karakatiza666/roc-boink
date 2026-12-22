@@ -10,7 +10,7 @@
 //! - `Cancel` is a cancellation token for in-flight work; `Lock` a small futex mutex (Zig 0.17
 //!   has no `std.Thread.Mutex`); `Waiter` names the wait a completion answers.
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
 
 /// The wait a completion answers: the task and the sequence number of its current wait.
 /// The scheduler drops a completion whose `seq` no longer matches the task's wait.
@@ -174,13 +174,13 @@ pub const Lock = struct {
     pub fn lock(m: *Lock) void {
         if (m.state.cmpxchgStrong(unlocked, locked, .acquire, .monotonic) == null) return;
         while (m.state.swap(contended, .acquire) != unlocked) {
-            _ = linux.futex_4arg(&m.state.raw, .{ .cmd = .WAIT, .private = true }, contended, null);
+            os.futexWait(&m.state.raw, contended, null);
         }
     }
 
     pub fn unlock(m: *Lock) void {
         if (m.state.swap(unlocked, .release) == contended) {
-            _ = linux.futex_3arg(&m.state.raw, .{ .cmd = .WAKE, .private = true }, 1);
+            os.futexWake(&m.state.raw, false);
         }
     }
 };
@@ -191,7 +191,7 @@ pub const Signal = struct {
 
     pub fn notify(s: *Signal) void {
         _ = s.seq.fetchAdd(1, .release);
-        _ = linux.futex_3arg(&s.seq.raw, .{ .cmd = .WAKE, .private = true }, std.math.maxInt(i32));
+        os.futexWake(&s.seq.raw, true);
     }
 
     pub fn current(s: *const Signal) u32 {
@@ -200,65 +200,28 @@ pub const Signal = struct {
 
     /// Sleep while the counter is still `seen`, at most `timeout_ns` (null: no limit).
     pub fn wait(s: *Signal, seen: u32, timeout_ns: ?u64) void {
-        var ts: linux.timespec = undefined;
-        const tp: ?*const linux.timespec = if (timeout_ns) |ns| blk: {
-            ts = .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
-            break :blk &ts;
-        } else null;
-        _ = linux.futex_4arg(&s.seq.raw, .{ .cmd = .WAIT, .private = true }, seen, tp);
+        os.futexWait(&s.seq.raw, seen, timeout_ns);
     }
 };
 
-/// An eventfd: the waker of the headless loop and the tests, and the wake-up of IO threads.
-pub const EventFd = struct {
-    fd: i32,
+/// The waker of the headless loop and the tests, and the wake-up of IO threads (`os.EventFd`).
+pub const EventFd = os.EventFd;
 
-    pub fn init() error{SystemResources}!EventFd {
-        const rc = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
-        if (linux.errno(rc) != .SUCCESS) return error.SystemResources;
-        return .{ .fd = @intCast(rc) };
-    }
+/// A `Waker` that signals `e`.
+pub fn eventWaker(e: *EventFd) Waker {
+    return .{ .ctx = e, .wake = &eventWake };
+}
 
-    pub fn deinit(e: *EventFd) void {
-        _ = linux.close(e.fd);
-        e.fd = -1;
-    }
-
-    pub fn signal(e: *const EventFd) void {
-        const one: u64 = 1;
-        _ = linux.write(e.fd, std.mem.asBytes(&one), 8);
-    }
-
-    /// Reset the counter (nonblocking).
-    pub fn consume(e: *const EventFd) void {
-        var n: u64 = 0;
-        _ = linux.read(e.fd, std.mem.asBytes(&n), 8);
-    }
-
-    /// Wait until signaled or `timeout_ms` passes (-1: no limit). True if signaled.
-    pub fn wait(e: *const EventFd, timeout_ms: i32) bool {
-        var fds = [_]linux.pollfd{.{ .fd = e.fd, .events = linux.POLL.IN, .revents = 0 }};
-        const rc = linux.poll(&fds, 1, timeout_ms);
-        if (linux.errno(rc) != .SUCCESS or rc == 0) return false;
-        e.consume();
-        return true;
-    }
-
-    pub fn waker(e: *EventFd) Waker {
-        return .{ .ctx = e, .wake = &wakeFn };
-    }
-
-    fn wakeFn(ctx: ?*anyopaque) void {
-        const e: *EventFd = @ptrCast(@alignCast(ctx.?));
-        e.signal();
-    }
-};
+fn eventWake(ctx: ?*anyopaque) void {
+    const e: *EventFd = @ptrCast(@alignCast(ctx.?));
+    e.signal();
+}
 
 test "FIFO across producers, payloads owned, waker called" {
     const gpa = std.testing.allocator;
     var ev = try EventFd.init();
     defer ev.deinit();
-    var q = Queue.init(gpa, ev.waker());
+    var q = Queue.init(gpa, eventWaker(&ev));
     defer q.deinit();
 
     const per = 2000;

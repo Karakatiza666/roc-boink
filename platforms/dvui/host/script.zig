@@ -147,7 +147,8 @@
 //! A subscription node is an element whose tag is its kind, with that kind as its one
 //! event (`fire task task ""` calls a task node's starter, as the scheduler will).
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const roc = @import("roc.zig");
 const hosted = @import("hosted.zig");
 const devmod = @import("dev.zig");
@@ -197,7 +198,7 @@ pub fn lastCalls() u32 {
 pub fn flush() void {
     var rest = out.items;
     while (rest.len > 0) {
-        const n = linux.write(1, rest.ptr, rest.len);
+        const n = sys.write(1, rest.ptr, rest.len);
         if (@as(isize, @bitCast(n)) <= 0) break;
         rest = rest[n..];
     }
@@ -207,14 +208,14 @@ pub fn flush() void {
 pub fn readFile(path: []const u8) ?[]u8 {
     const z = gpa.dupeSentinel(u8, path, 0) catch return null;
     defer gpa.free(z);
-    const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
+    const rc = sys.open(z, .{ .ACCMODE = .RDONLY }, 0);
     if (@as(isize, @bitCast(rc)) < 0) return null;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
+    defer _ = sys.close(fd);
     var buf: std.ArrayList(u8) = .empty;
     var chunk: [4096]u8 = undefined;
     while (true) {
-        const n = linux.read(fd, &chunk, chunk.len);
+        const n = sys.read(fd, &chunk, chunk.len);
         if (@as(isize, @bitCast(n)) < 0) {
             buf.deinit(gpa);
             return null;
@@ -760,8 +761,7 @@ pub const Run = struct {
                 },
                 else => {},
             }
-            const ts = linux.timespec{ .sec = 0, .nsec = 25 * std.time.ns_per_ms };
-            _ = linux.nanosleep(&ts, null);
+            os.sleepNs(25 * std.time.ns_per_ms);
         }
     }
 
@@ -968,8 +968,7 @@ pub fn exitIoCheck(r: *Run, fds0: usize) void {
     var fds = host_main.countDir("/proc/self/fd");
     var waited: usize = 0;
     while ((threads > 1 or fds != fds0) and waited < 300) : (waited += 1) {
-        const ts = linux.timespec{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
-        _ = linux.nanosleep(&ts, null);
+        os.sleepNs(10 * std.time.ns_per_ms);
         threads = host_main.countDir("/proc/self/task");
         fds = host_main.countDir("/proc/self/fd");
     }
@@ -1393,13 +1392,13 @@ pub const Dv = if (!use_dvui) struct {
         if (std.c.getenv("BOINK_GOLDEN_WRITE") != null and (walker.place.default != .dvui or dvui_rects)) {
             const z = gpa.dupeSentinel(u8, path, 0) catch roc.guard.fatal("out of memory");
             defer gpa.free(z);
-            const rc = linux.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
+            const rc = sys.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
             if (@as(isize, @bitCast(rc)) < 0) return r.fail("cannot write {s}", .{path});
             const fd: i32 = @intCast(rc);
-            defer _ = linux.close(fd);
+            defer _ = sys.close(fd);
             var rest = got;
             while (rest.len > 0) {
-                const n = linux.write(fd, rest.ptr, rest.len);
+                const n = sys.write(fd, rest.ptr, rest.len);
                 if (@as(isize, @bitCast(n)) <= 0) return r.fail("cannot write {s}", .{path});
                 rest = rest[n..];
             }

@@ -19,7 +19,8 @@
 //!
 //! Exit code: 0 when every run of every file passed, 1 when one failed, 2 on a usage error.
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const roc = @import("roc.zig");
 const script = @import("script.zig");
 const tasks = @import("tasks.zig");
@@ -61,7 +62,7 @@ fn say(comptime fmt: []const u8, args: anytype) void {
     stdout_buf.print(gpa, fmt, args) catch return;
     var rest = stdout_buf.items;
     while (rest.len > 0) {
-        const n = linux.write(1, rest.ptr, rest.len);
+        const n = sys.write(1, rest.ptr, rest.len);
         if (@as(isize, @bitCast(n)) <= 0) break;
         rest = rest[n..];
     }
@@ -71,10 +72,10 @@ fn say(comptime fmt: []const u8, args: anytype) void {
 fn readFile(path: []const u8) ?[]u8 {
     const z = gpa.dupeSentinel(u8, path, 0) catch return null;
     defer gpa.free(z);
-    const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
+    const rc = sys.open(z, .{ .ACCMODE = .RDONLY }, 0);
     if (@as(isize, @bitCast(rc)) < 0) return null;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
+    defer _ = sys.close(fd);
     return readAll(fd);
 }
 
@@ -82,7 +83,7 @@ fn readAll(fd: i32) ?[]u8 {
     var buf: std.ArrayList(u8) = .empty;
     var chunk: [4096]u8 = undefined;
     while (true) {
-        const n = linux.read(fd, &chunk, chunk.len);
+        const n = sys.read(fd, &chunk, chunk.len);
         if (@as(isize, @bitCast(n)) < 0) {
             buf.deinit(gpa);
             return null;
@@ -96,13 +97,13 @@ fn readAll(fd: i32) ?[]u8 {
 fn writeFile(path: []const u8, bytes: []const u8) bool {
     const z = gpa.dupeSentinel(u8, path, 0) catch return false;
     defer gpa.free(z);
-    const rc = linux.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
+    const rc = sys.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
     if (@as(isize, @bitCast(rc)) < 0) return false;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
+    defer _ = sys.close(fd);
     var rest = bytes;
     while (rest.len > 0) {
-        const n = linux.write(fd, rest.ptr, rest.len);
+        const n = sys.write(fd, rest.ptr, rest.len);
         if (@as(isize, @bitCast(n)) <= 0) return false;
         rest = rest[n..];
     }
@@ -151,14 +152,14 @@ fn argsLine(path: []const u8) ?[]const u8 {
 /// passed through. Killed after `timeout_s`.
 fn runChild(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
     var fds: [2]i32 = undefined;
-    if (linux.pipe2(&fds, .{ .CLOEXEC = true }) != 0) roc.guard.fatal("pipe failed");
-    const pid_rc = linux.fork();
+    if (sys.pipe2(&fds, .{ .CLOEXEC = true }) != 0) roc.guard.fatal("pipe failed");
+    const pid_rc = sys.fork();
     if (@as(isize, @bitCast(pid_rc)) < 0) roc.guard.fatal("fork failed");
     if (pid_rc == 0) {
         // The child: standard output into the pipe, then the run.
-        _ = linux.dup2(fds[1], 1);
-        _ = linux.close(fds[0]);
-        _ = linux.close(fds[1]);
+        _ = sys.dup2(fds[1], 1);
+        _ = sys.close(fds[0]);
+        _ = sys.close(fds[1]);
         tasks.seed_override = seed;
         if (o.monkey) |m| script.monkey_after = m;
         const code: u8 = switch (mode) {
@@ -173,15 +174,15 @@ fn runChild(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
                     break :blk root.loop.run(args.items);
                 }
                 const msg = "FAIL line 0: (window)\n  this script has window steps (screenshot, idle, close, focus, expect title): run it with the window build (`zig build dvui-test -Ddvui ...`)\n";
-                _ = linux.write(1, msg.ptr, msg.len);
+                _ = sys.write(1, msg.ptr, msg.len);
                 break :blk 1;
             },
             else => script.run(path),
         };
-        linux.exit_group(code);
+        os.exitNow(code);
     }
-    const pid: linux.pid_t = @intCast(pid_rc);
-    _ = linux.close(fds[1]);
+    const pid: sys.pid_t = @intCast(pid_rc);
+    _ = sys.close(fds[1]);
     var out: std.ArrayList(u8) = .empty;
     const deadline = roc.sched.now() + o.timeout_s * std.time.ns_per_s;
     var timed_out = false;
@@ -190,23 +191,23 @@ fn runChild(path: []const u8, mode: Mode, seed: ?u64, o: Opts) Run {
         const now = roc.sched.now();
         if (now >= deadline) {
             timed_out = true;
-            _ = linux.kill(pid, .KILL);
+            _ = sys.kill(pid, .KILL);
             break;
         }
-        var pfd = [_]linux.pollfd{.{ .fd = fds[0], .events = linux.POLL.IN, .revents = 0 }};
+        var pfd = [_]sys.pollfd{.{ .fd = fds[0], .events = sys.POLL.IN, .revents = 0 }};
         const wait_ms: i32 = @intCast(@min((deadline - now) / std.time.ns_per_ms + 1, 1000));
-        const prc = linux.poll(&pfd, 1, wait_ms);
+        const prc = sys.poll(&pfd, 1, wait_ms);
         if (@as(isize, @bitCast(prc)) <= 0) continue;
-        const n = linux.read(fds[0], &chunk, chunk.len);
+        const n = sys.read(fds[0], &chunk, chunk.len);
         if (@as(isize, @bitCast(n)) < 0) continue;
         if (n == 0) break;
         out.appendSlice(gpa, chunk[0..n]) catch roc.guard.fatal("out of memory");
     }
-    _ = linux.close(fds[0]);
+    _ = sys.close(fds[0]);
     var st: i32 = 0;
     while (true) {
-        const rc = linux.wait4(pid, &st, 0, null);
-        if (@as(isize, @bitCast(rc)) >= 0 or linux.errno(rc) != .INTR) break;
+        const rc = sys.wait4(pid, &st, 0, null);
+        if (@as(isize, @bitCast(rc)) >= 0 or sys.errno(rc) != .INTR) break;
     }
     const status: u32 = @bitCast(st);
     const exited = (status & 0x7f) == 0;

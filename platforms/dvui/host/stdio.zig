@@ -11,7 +11,8 @@
 //!   stalls only the writer thread. `deinit` gives the writer `flush_timeout_ms` to finish.
 const std = @import("std");
 const completion = @import("completion.zig");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const Waiter = completion.Waiter;
 
 pub const Options = struct {
@@ -164,16 +165,16 @@ pub const Stdio = struct {
             s.in_paused = full;
             s.in_lock.unlock();
             if (stop) return;
-            var fds = [_]linux.pollfd{
-                .{ .fd = s.opts.stdin_fd, .events = if (full) 0 else linux.POLL.IN, .revents = 0 },
-                .{ .fd = s.in_efd.fd, .events = linux.POLL.IN, .revents = 0 },
+            var fds = [_]sys.pollfd{
+                .{ .fd = s.opts.stdin_fd, .events = if (full) 0 else sys.POLL.IN, .revents = 0 },
+                .{ .fd = s.in_efd.fd, .events = sys.POLL.IN, .revents = 0 },
             };
-            const prc = linux.poll(&fds, 2, -1);
-            if (linux.errno(prc) != .SUCCESS) continue;
+            const prc = sys.poll(&fds, 2, -1);
+            if (sys.errno(prc) != .SUCCESS) continue;
             if (fds[1].revents != 0) s.in_efd.consume();
             if (full or fds[0].revents == 0) continue;
-            const rc = linux.read(s.opts.stdin_fd, &buf, buf.len);
-            const e = linux.errno(rc);
+            const rc = sys.read(s.opts.stdin_fd, &buf, buf.len);
+            const e = sys.errno(rc);
             if (e == .INTR or e == .AGAIN) continue;
             if (e != .SUCCESS or rc == 0) break; // the end (or an error: the same for the app)
             var rest: []const u8 = buf[0..rc];
@@ -245,13 +246,13 @@ pub const Stdio = struct {
 fn writeAll(fd: i32, bytes: []const u8) !void {
     var off: usize = 0;
     while (off < bytes.len) {
-        const rc = linux.write(fd, bytes[off..].ptr, bytes.len - off);
-        switch (linux.errno(rc)) {
+        const rc = sys.write(fd, bytes[off..].ptr, bytes.len - off);
+        switch (sys.errno(rc)) {
             .SUCCESS => off += rc,
             .INTR => continue,
             .AGAIN => {
-                var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.OUT, .revents = 0 }};
-                _ = linux.poll(&fds, 1, 1000);
+                var fds = [_]sys.pollfd{.{ .fd = fd, .events = sys.POLL.OUT, .revents = 0 }};
+                _ = sys.poll(&fds, 1, 1000);
             },
             else => return error.WriteFailed,
         }
@@ -259,24 +260,22 @@ fn writeAll(fd: i32, bytes: []const u8) !void {
 }
 
 fn nowMs() u64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1000 + @as(u64, @intCast(ts.nsec)) / std.time.ns_per_ms;
+    return os.monoNs() / std.time.ns_per_ms;
 }
 
 test "stdin lines through a pipe, backpressure, cancel keeps the line; prints keep order" {
     const gpa = std.testing.allocator;
     var ev = try completion.EventFd.init();
     defer ev.deinit();
-    var q = completion.Queue.init(gpa, ev.waker());
+    var q = completion.Queue.init(gpa, completion.eventWaker(&ev));
     defer q.deinit();
 
     var in_pipe: [2]i32 = undefined;
     var out_pipe: [2]i32 = undefined;
-    try std.testing.expectEqual(@as(usize, 0), linux.pipe2(&in_pipe, .{ .CLOEXEC = true }));
-    try std.testing.expectEqual(@as(usize, 0), linux.pipe2(&out_pipe, .{ .CLOEXEC = true }));
-    defer _ = linux.close(in_pipe[0]);
-    defer _ = linux.close(out_pipe[0]);
+    try std.testing.expectEqual(@as(usize, 0), sys.pipe2(&in_pipe, .{ .CLOEXEC = true }));
+    try std.testing.expectEqual(@as(usize, 0), sys.pipe2(&out_pipe, .{ .CLOEXEC = true }));
+    defer _ = sys.close(in_pipe[0]);
+    defer _ = sys.close(out_pipe[0]);
 
     var s: Stdio = undefined;
     try s.init(gpa, &q, .{ .stdin_fd = in_pipe[0], .stdout_fd = out_pipe[1], .stderr_fd = out_pipe[1], .max_lines = 3 });
@@ -284,8 +283,8 @@ test "stdin lines through a pipe, backpressure, cancel keeps the line; prints ke
     // Nothing yet: wait. Then a canceled wait: the line stays.
     try std.testing.expect(try s.readLine(.{ .task = 1, .seq = 1 }) == .wait);
     s.cancelRead();
-    _ = linux.write(in_pipe[1], "a\r\nb\nc\nd\ne\nlast", 15);
-    _ = linux.close(in_pipe[1]);
+    _ = sys.write(in_pipe[1], "a\r\nb\nc\nd\ne\nlast", 15);
+    _ = sys.close(in_pipe[1]);
     var got: std.ArrayList(u8) = .empty;
     defer got.deinit(gpa);
     var steps: usize = 0;
@@ -312,12 +311,12 @@ test "stdin lines through a pipe, backpressure, cancel keeps the line; prints ke
         try s.print(if (i % 2 == 0) .stdout else .stderr, try std.fmt.bufPrint(&buf, "{d}", .{i}));
     }
     s.deinit();
-    _ = linux.close(out_pipe[1]);
+    _ = sys.close(out_pipe[1]);
     var out: [1024]u8 = undefined;
     var n: usize = 0;
     while (true) {
-        const rc = linux.read(out_pipe[0], out[n..].ptr, out.len - n);
-        if (rc == 0 or linux.errno(rc) != .SUCCESS) break;
+        const rc = sys.read(out_pipe[0], out[n..].ptr, out.len - n);
+        if (rc == 0 or sys.errno(rc) != .SUCCESS) break;
         n += rc;
     }
     var want: std.ArrayList(u8) = .empty;

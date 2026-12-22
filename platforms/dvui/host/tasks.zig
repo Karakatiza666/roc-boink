@@ -99,6 +99,8 @@
 //! open|closed`, `await tM: done|canceled|crashed`, `first of N: tM|canceled`, `spawn
 //! dropped|refused`, `busy: ...`, `frame (turn N)` when a step needs more than one turn.
 const std = @import("std");
+const os = @import("os.zig");
+const sys = os.sys;
 const roc = @import("roc.zig");
 const abi = roc.abi;
 const guard = roc.guard;
@@ -537,7 +539,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     // The pure-loop stop, in check runs only (guard.zig).
     if (check_wanted) guard.startPureLoopStop(5);
     real.efd = completion.EventFd.init() catch guard.fatal("eventfd failed");
-    real.queue = completion.Queue.init(gpa, window_waker orelse real.efd.waker());
+    real.queue = completion.Queue.init(gpa, window_waker orelse completion.eventWaker(&real.efd));
     sched.init(gpa, .{});
     sched.budget_units = 0;
     sched.busy_ns = REAL_BUSY_NS;
@@ -1924,8 +1926,7 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
 
 /// Milliseconds since the Unix epoch (kind 5 in the real host).
 fn wallMs() u64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.REALTIME, &ts);
+    const ts = os.wallClock();
     const v: i64 = @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), std.time.ns_per_ms);
     return @bitCast(v);
 }
@@ -2818,23 +2819,20 @@ fn envValue(name: []const u8) ?[]const u8 {
     return if (std.c.getenv(z.ptr)) |v| std.mem.span(v) else null;
 }
 
-/// `$XDG_DATA_HOME/<app>` (or `~/.local/share/<app>`); `<app>` is `BOINK_APP_NAME` or the
+/// `$XDG_DATA_HOME/<app>` (or `~/.local/share/<app>`; macOS `~/Library/Application Support/<app>`); `<app>` is `BOINK_APP_NAME` or the
 /// executable's name.
 fn dataDir(buf: []u8) ![]const u8 {
     if (mode == .sim) return "/sim/data";
     var nbuf: [256]u8 = undefined;
     const app = if (envValue("BOINK_APP_NAME")) |n| n else blk: {
-        const n = linux.readlink("/proc/self/exe", &nbuf, nbuf.len);
-        if (linux.errno(n) != .SUCCESS) break :blk "boink-app";
-        const full = nbuf[0..n];
+        const full = os.selfExe(&nbuf) orelse break :blk "boink-app";
         break :blk full[(std.mem.lastIndexOfScalar(u8, full, '/') orelse 0) + 1 ..];
     };
-    const dir = if (envValue("XDG_DATA_HOME")) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (envValue("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/.local/share/{s}", .{ h, app }, 0) else return error.NoHome;
+    const xdg_dir = if (os.xdg) envValue("XDG_DATA_HOME") else null;
+    const dir = if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (envValue("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.data_home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
     if (jobs_mod.mkdirAll(dir)) |_| return error.CannotCreate;
     return dir;
 }
-
-const linux = std.os.linux;
 
 /// Fields of a `\0`-separated argument text.
 fn fields(text: []const u8, buf: [][]const u8) [][]const u8 {
@@ -2903,8 +2901,7 @@ fn jobWaitAs(i: *Info, j: *jobs_mod.Job, a: *Args, what: []const u8, ok_text: ?[
         return answer(6, 0, @errorName(e), "");
     };
     if (j.kind == .run) {
-        const efd = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
-        if (linux.errno(efd) == .SUCCESS) j.wake_fd = @intCast(efd);
+        j.wake = os.EventFd.init() catch null;
     }
     const seq = sched.beginWait() orelse {
         p.freeJob(j);
@@ -3252,7 +3249,7 @@ const StoreFile = struct {
 };
 var store_file: StoreFile = .{};
 
-/// ST9: how often the watcher looks at the file (ms): one `statx` each.
+/// ST9: how often the watcher looks at the file (ms): one `stat` each.
 const STORE_WATCH_MS = 200;
 
 /// The completion waiters of the storage file's writes and of a file button's chooser
@@ -3291,23 +3288,23 @@ fn storeLoad() void {
     // read and the thread's first look is not missed.
     const first = storeSig(path);
     defer storeWatchStart(first);
-    const rc = linux.openat(linux.AT.FDCWD, path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    if (linux.errno(rc) == .NOENT) return;
-    if (linux.errno(rc) != .SUCCESS) return storeLog("cannot read {s} ({s})", .{ path, @tagName(linux.errno(rc)) });
+    const rc = sys.openat(sys.AT.FDCWD, path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (sys.errno(rc) == .NOENT) return;
+    if (sys.errno(rc) != .SUCCESS) return storeLog("cannot read {s} ({s})", .{ path, @tagName(sys.errno(rc)) });
     const fd: i32 = @intCast(rc);
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(gpa);
     var chunk: [64 * 1024]u8 = undefined;
     while (true) {
-        const n = linux.read(fd, &chunk, chunk.len);
-        if (linux.errno(n) != .SUCCESS or n == 0) break;
+        const n = sys.read(fd, &chunk, chunk.len);
+        if (sys.errno(n) != .SUCCESS or n == 0) break;
         text.appendSlice(gpa, chunk[0..n]) catch oom();
     }
-    _ = linux.close(fd);
+    _ = sys.close(fd);
     var parsed = std.json.parseFromSlice(std.json.ArrayHashMap([]const u8), gpa, text.items, .{}) catch {
         var bad_buf: [4200]u8 = undefined;
         const bad = std.fmt.bufPrintSentinel(&bad_buf, "{s}.bad", .{path}, 0) catch return;
-        _ = linux.renameat(linux.AT.FDCWD, path.ptr, linux.AT.FDCWD, bad.ptr);
+        _ = sys.renameat(sys.AT.FDCWD, path.ptr, sys.AT.FDCWD, bad.ptr);
         return storeLog("{s} is not a JSON object of strings: renamed to {s}; the local storage starts empty", .{ path, bad });
     };
     defer parsed.deinit();
@@ -3329,10 +3326,10 @@ fn storeLoad() void {
 const StoreSig = struct { exists: bool = false, ino: u64 = 0, size: u64 = 0, mtime_ns: i128 = 0 };
 
 fn storeSig(path: [:0]const u8) StoreSig {
-    var sx: linux.Statx = undefined;
-    const rc = linux.statx(linux.AT.FDCWD, path.ptr, 0, .{ .SIZE = true, .MTIME = true, .INO = true }, &sx);
-    if (linux.errno(rc) != .SUCCESS) return .{};
-    return .{ .exists = true, .ino = sx.ino, .size = sx.size, .mtime_ns = @as(i128, sx.mtime.sec) * std.time.ns_per_s + sx.mtime.nsec };
+    var st: os.Stat = undefined;
+    const rc = os.statAt(sys.AT.FDCWD, path.ptr, true, &st);
+    if (sys.errno(rc) != .SUCCESS) return .{};
+    return .{ .exists = true, .ino = st.ino, .size = st.size, .mtime_ns = st.mtime_ns };
 }
 
 fn storeWatchMain() void {
@@ -3383,18 +3380,18 @@ fn storeCompare() void {
     store_file.check = false;
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(gpa);
-    const rc = linux.openat(linux.AT.FDCWD, path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    if (linux.errno(rc) == .SUCCESS) {
+    const rc = sys.openat(sys.AT.FDCWD, path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (sys.errno(rc) == .SUCCESS) {
         const fd: i32 = @intCast(rc);
         var chunk: [64 * 1024]u8 = undefined;
         while (true) {
-            const n = linux.read(fd, &chunk, chunk.len);
-            if (linux.errno(n) != .SUCCESS or n == 0) break;
+            const n = sys.read(fd, &chunk, chunk.len);
+            if (sys.errno(n) != .SUCCESS or n == 0) break;
             text.appendSlice(gpa, chunk[0..n]) catch oom();
         }
-        _ = linux.close(fd);
-    } else if (linux.errno(rc) != .NOENT) return;
-    const body: []const u8 = if (text.items.len == 0 and linux.errno(rc) == .NOENT) "{}" else text.items;
+        _ = sys.close(fd);
+    } else if (sys.errno(rc) != .NOENT) return;
+    const body: []const u8 = if (text.items.len == 0 and sys.errno(rc) == .NOENT) "{}" else text.items;
     var parsed = std.json.parseFromSlice(std.json.ArrayHashMap([]const u8), gpa, body, .{}) catch return;
     defer parsed.deinit();
     store.adopt(parsed.value.map.keys(), parsed.value.map.values(), &store_file.external);
@@ -3777,9 +3774,9 @@ pub fn pickPaths(paths: []const u8) []u8 {
         if (p.len == 0) continue;
         const z = gpa.dupeSentinel(u8, p, 0) catch oom();
         defer gpa.free(z);
-        var sx: linux.Statx = undefined;
-        const rc = linux.statx(linux.AT.FDCWD, z.ptr, 0, .{ .SIZE = true }, &sx);
-        const size: u64 = if (linux.errno(rc) == .SUCCESS) sx.size else 0;
+        var st: os.Stat = undefined;
+        const rc = os.statAt(sys.AT.FDCWD, z.ptr, true, &st);
+        const size: u64 = if (sys.errno(rc) == .SUCCESS) st.size else 0;
         const name = if (std.mem.lastIndexOfScalar(u8, p, '/')) |sl| p[sl + 1 ..] else p;
         const mime = mimeOf(name);
         const id = store.addPath(p, name, mime, size);
@@ -3889,21 +3886,18 @@ pub const spec_run = struct {
     }
 };
 
-/// The command of kind 45 (`xdg-open TARGET`) or 46 (`notify-send -- TITLE BODY`), each text one
-/// argument, no shell. A target with a leading `-` is refused (the reason is the error): xdg-open
-/// 1.2.1 reads any leading `-` as an option and refuses `--`. `notify-send` takes `--`.
-fn launchArgv(kind: u32, f: []const []const u8, out: *[4][]const u8) error{LeadingDash}![]const []const u8 {
+/// The command of kind 45 (`xdg-open TARGET`; macOS `open TARGET`) or 46 (`notify-send -- TITLE
+/// BODY`; macOS `osascript`, `os.notifyArgv`), each text one argument, no shell. A target with a
+/// leading `-` is refused (the reason is the error): xdg-open 1.2.1 reads any leading `-` as an
+/// option and refuses `--`. `notify-send` takes `--`.
+fn launchArgv(kind: u32, f: []const []const u8, out: *[6][]const u8) error{LeadingDash}![]const []const u8 {
     if (kind == 45) {
         if (f[0].len > 0 and f[0][0] == '-') return error.LeadingDash;
-        out[0] = "xdg-open";
+        out[0] = os.open_cmd;
         out[1] = f[0];
         return out[0..2];
     }
-    out[0] = "notify-send";
-    out[1] = "--";
-    out[2] = f[0];
-    out[3] = if (f.len > 1) f[1] else "";
-    return out[0..4];
+    return os.notifyArgv(f[0], if (f.len > 1) f[1] else "", out);
 }
 
 const dash_why = "a target with a leading - is not opened (xdg-open reads it as an option)";
@@ -3914,7 +3908,7 @@ const dash_why = "a target with a leading - is not opened (xdg-open reads it as 
 fn launch(i: *Info, kind: u32, a: *Args) Answer {
     var fb: [3][]const u8 = undefined;
     const f = fields(a.text(), &fb);
-    var ab: [4][]const u8 = undefined;
+    var ab: [6][]const u8 = undefined;
     const argv = launchArgv(kind, f, &ab) catch {
         a.release();
         return answer(6, 0, dash_why, "");
@@ -4109,7 +4103,7 @@ fn procCtl(i: *Info, kind: u32, id: u64, a: *Args) Answer {
     switch (kind) {
         53 => pr.write(a.body()) catch return answer(3, 0, "", ""),
         54 => pr.closeStdin(),
-        else => _ = linux.kill(-pr.child.pid, .TERM),
+        else => _ = sys.kill(-pr.child.pid, .TERM),
     }
     return answer(200, 0, "", "");
 }
@@ -4183,9 +4177,9 @@ fn jsonTraceOpen() void {
     if (json_trace != null) return;
     const z = gpa.dupeSentinel(u8, path, 0) catch oom();
     defer gpa.free(z);
-    const rc = linux.openat(linux.AT.FDCWD, z.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-    if (linux.errno(rc) != .SUCCESS) {
-        std.debug.print("[host] --boink-trace={s}: cannot open ({s})\n", .{ path, @tagName(linux.errno(rc)) });
+    const rc = sys.openat(sys.AT.FDCWD, z.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    if (sys.errno(rc) != .SUCCESS) {
+        std.debug.print("[host] --boink-trace={s}: cannot open ({s})\n", .{ path, @tagName(sys.errno(rc)) });
         return;
     }
     json_trace = @intCast(rc);
@@ -4198,7 +4192,7 @@ fn jsonTraceOpen() void {
 fn jsonTraceClose() void {
     const f = json_trace orelse return;
     jsonRaw("\n],\"displayTimeUnit\":\"ms\"}\n");
-    _ = linux.close(f);
+    _ = sys.close(f);
     json_trace = null;
 }
 
@@ -4206,8 +4200,8 @@ fn jsonRaw(bytes: []const u8) void {
     const f = json_trace orelse return;
     var rest = bytes;
     while (rest.len > 0) {
-        const n = linux.write(f, rest.ptr, rest.len);
-        if (linux.errno(n) != .SUCCESS or n == 0) return;
+        const n = sys.write(f, rest.ptr, rest.len);
+        if (sys.errno(n) != .SUCCESS or n == 0) return;
         rest = rest[n..];
     }
 }

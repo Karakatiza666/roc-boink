@@ -4,7 +4,8 @@
 //! does not. No `gsettings`, no schema, an error or no answer in 500 ms: full motion.
 //! The host reads it at start and when the app gets the focus again (loop.zig).
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 
 const gsettings = [_:null]?[*:0]const u8{ "gsettings", "get", "org.gnome.desktop.interface", "enable-animations" };
 const TIMEOUT_MS = 500;
@@ -24,8 +25,8 @@ pub fn fromSystem() bool {
 /// Run `argv` (found on PATH) and read its answer: true only for `false`.
 fn query(argv: [*:null]const ?[*:0]const u8, env: []const ?[*:0]u8) bool {
     var fds: [2]i32 = undefined;
-    if (linux.errno(linux.pipe2(&fds, .{ .CLOEXEC = true })) != .SUCCESS) return false;
-    defer _ = linux.close(fds[0]);
+    if (sys.errno(sys.pipe2(&fds, .{ .CLOEXEC = true })) != .SUCCESS) return false;
+    defer _ = sys.close(fds[0]);
     // The PATH search is done before the fork: the child only makes system calls.
     var path: []const u8 = "/usr/local/bin:/usr/bin:/bin";
     for (env) |e| {
@@ -38,39 +39,39 @@ fn query(argv: [*:null]const ?[*:0]const u8, env: []const ?[*:0]u8) bool {
         var dirs = std.mem.tokenizeScalar(u8, path, ':');
         while (dirs.next()) |d| {
             const full = std.fmt.bufPrintSentinel(&exe_buf, "{s}/{s}", .{ d, name }, 0) catch continue;
-            if (linux.errno(linux.access(full, linux.X_OK)) == .SUCCESS) break :blk full.ptr;
+            if (sys.errno(sys.access(full, sys.X_OK)) == .SUCCESS) break :blk full.ptr;
         }
-        _ = linux.close(fds[1]);
+        _ = sys.close(fds[1]);
         return false;
     };
-    const rc = linux.fork();
-    if (linux.errno(rc) != .SUCCESS) {
-        _ = linux.close(fds[1]);
+    const rc = sys.fork();
+    if (sys.errno(rc) != .SUCCESS) {
+        _ = sys.close(fds[1]);
         return false;
     }
     if (rc == 0) {
-        _ = linux.dup2(fds[1], 1);
-        const nul = linux.open("/dev/null", .{ .ACCMODE = .WRONLY }, 0);
-        if (linux.errno(nul) == .SUCCESS) _ = linux.dup2(@intCast(nul), 2);
+        _ = sys.dup2(fds[1], 1);
+        const nul = sys.open("/dev/null", .{ .ACCMODE = .WRONLY }, 0);
+        if (sys.errno(nul) == .SUCCESS) _ = sys.dup2(@intCast(nul), 2);
         const envp: [*:null]const ?[*:0]const u8 = @ptrCast(std.c.environ);
-        _ = linux.execve(exe, argv, envp);
-        linux.exit_group(127);
+        _ = sys.execve(exe, argv, envp);
+        os.exitNow(127);
     }
-    _ = linux.close(fds[1]);
+    _ = sys.close(fds[1]);
     const pid: i32 = @intCast(rc);
     var buf: [16]u8 = undefined;
     var n: usize = 0;
-    var p = [_]linux.pollfd{.{ .fd = fds[0], .events = linux.POLL.IN, .revents = 0 }};
+    var p = [_]sys.pollfd{.{ .fd = fds[0], .events = sys.POLL.IN, .revents = 0 }};
     const ended = while (n < buf.len) {
-        if (linux.poll(&p, 1, TIMEOUT_MS) != 1) break false;
-        const got = linux.read(fds[0], buf[n..].ptr, buf.len - n);
-        if (linux.errno(got) != .SUCCESS) break false;
+        if (sys.poll(&p, 1, TIMEOUT_MS) != 1) break false;
+        const got = sys.read(fds[0], buf[n..].ptr, buf.len - n);
+        if (sys.errno(got) != .SUCCESS) break false;
         if (got == 0) break true;
         n += got;
     } else false;
-    if (!ended) _ = linux.kill(pid, .KILL);
+    if (!ended) _ = sys.kill(pid, .KILL);
     var status: i32 = 0;
-    while (linux.errno(linux.waitpid(pid, &status, 0)) == .INTR) {}
+    while (sys.errno(sys.waitpid(pid, &status, 0)) == .INTR) {}
     return ended and std.mem.eql(u8, std.mem.trim(u8, buf[0..n], " \r\n"), "false");
 }
 

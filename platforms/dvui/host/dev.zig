@@ -23,7 +23,8 @@
 //! The window's place is not kept (SDL places a new window), and there is no overlay: a
 //! failed build's report goes to boink's terminal.
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const roc = @import("roc.zig");
 const abi = roc.abi;
 
@@ -101,26 +102,25 @@ export fn roc_dev() callconv(.c) void {
     }
     // A `dev-specs` there at the start is stale: boink deletes it before it starts a build.
     LAST_KEY = firstLine(&LAST_KEY_BUF) orelse "";
-    const act: linux.Sigaction = .{ .handler = .{ .handler = &onTerm }, .mask = linux.sigemptyset(), .flags = 0 };
-    _ = linux.sigaction(.TERM, &act, null);
+    os.onSignal(.TERM, &onTerm);
     boink_dev_table = &IMPL;
     say("on (state {s}, build {d})", .{ state, BUILD orelse 0 });
 }
 
-fn onTerm(_: linux.SIG) callconv(.c) void {
+fn onTerm(_: os.SIG) callconv(.c) void {
     TERM.store(true, .release);
 }
 
 fn readFile(path: [*:0]const u8) ?[]u8 {
-    const rc = linux.open(path, .{ .ACCMODE = .RDONLY }, 0);
-    if (linux.errno(rc) != .SUCCESS) return null;
+    const rc = sys.open(path, .{ .ACCMODE = .RDONLY }, 0);
+    if (sys.errno(rc) != .SUCCESS) return null;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
+    defer _ = sys.close(fd);
     var out: std.ArrayList(u8) = .empty;
     var buf: [16384]u8 = undefined;
     while (true) {
-        const n = linux.pread(fd, &buf, buf.len, @intCast(out.items.len));
-        if (linux.errno(n) != .SUCCESS) {
+        const n = sys.pread(fd, &buf, buf.len, @intCast(out.items.len));
+        if (sys.errno(n) != .SUCCESS) {
             out.deinit(gpa);
             return null;
         }
@@ -134,25 +134,25 @@ fn readFile(path: [*:0]const u8) ?[]u8 {
 }
 
 fn firstLine(buf: *[64]u8) ?[]const u8 {
-    const rc = linux.open(SPECS, .{ .ACCMODE = .RDONLY }, 0);
-    if (linux.errno(rc) != .SUCCESS) return null;
+    const rc = sys.open(SPECS, .{ .ACCMODE = .RDONLY }, 0);
+    if (sys.errno(rc) != .SUCCESS) return null;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    const n = linux.pread(fd, buf, buf.len, 0);
-    if (linux.errno(n) != .SUCCESS or n == 0) return null;
+    defer _ = sys.close(fd);
+    const n = sys.pread(fd, buf, buf.len, 0);
+    if (sys.errno(n) != .SUCCESS or n == 0) return null;
     const got = buf[0..n];
     return got[0 .. std.mem.indexOfScalar(u8, got, '\n') orelse return null];
 }
 
 fn writeFile(path: [*:0]const u8, data: []const u8) bool {
-    const rc = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-    if (linux.errno(rc) != .SUCCESS) return false;
+    const rc = sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    if (sys.errno(rc) != .SUCCESS) return false;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
+    defer _ = sys.close(fd);
     var off: usize = 0;
     while (off < data.len) {
-        const n = linux.write(fd, data[off..].ptr, data.len - off);
-        if (linux.errno(n) != .SUCCESS or n == 0) return false;
+        const n = sys.write(fd, data[off..].ptr, data.len - off);
+        if (sys.errno(n) != .SUCCESS or n == 0) return false;
         off += n;
     }
     return true;

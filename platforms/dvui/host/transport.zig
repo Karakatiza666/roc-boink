@@ -31,7 +31,8 @@
 //! the handshake and the certificate checks, then the `tls-records` package
 //! (`zig/tls-records`) takes over the record layer (docs/gpu/DESIGN.md 6.9).
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const Io = std.Io;
 const tls_records = @import("tls_records");
 
@@ -95,8 +96,8 @@ pub const Blocker = struct {
 fn recvInto(fd: i32, buf: []u8) RecvResult {
     if (buf.len == 0) return .again;
     while (true) {
-        const rc = linux.recvfrom(fd, buf.ptr, buf.len, linux.MSG.DONTWAIT, null, null);
-        switch (linux.errno(rc)) {
+        const rc = sys.recvfrom(fd, buf.ptr, buf.len, sys.MSG.DONTWAIT, null, null);
+        switch (sys.errno(rc)) {
             .SUCCESS => return if (rc == 0) .eof else .{ .data = rc },
             .INTR => continue,
             .AGAIN => return .again,
@@ -113,8 +114,8 @@ const Wire = struct {
     fn send(w: *Wire, fd: i32) error{BrokenPipe}!void {
         while (w.off < w.bytes.items.len) {
             const rest = w.bytes.items[w.off..];
-            const rc = linux.sendto(fd, rest.ptr, rest.len, linux.MSG.DONTWAIT | linux.MSG.NOSIGNAL, null, 0);
-            switch (linux.errno(rc)) {
+            const rc = sys.sendto(fd, rest.ptr, rest.len, sys.MSG.DONTWAIT | sys.MSG.NOSIGNAL, null, 0);
+            switch (sys.errno(rc)) {
                 .SUCCESS => w.off += rc,
                 .INTR => continue,
                 .AGAIN => break,
@@ -432,7 +433,7 @@ pub const RecordsTls = struct {
             while (true) {
                 try t.wire.send(t.sock);
                 if (t.wire.pendingLen() == 0) return;
-                h.blocker.wait(h.blocker.ctx, linux.POLL.OUT) catch |e| {
+                h.blocker.wait(h.blocker.ctx, sys.POLL.OUT) catch |e| {
                     h.err = e;
                     return e;
                 };
@@ -473,7 +474,7 @@ pub const RecordsTls = struct {
                         return;
                     },
                     .eof => return error.EndOfStream,
-                    .again => h.blocker.wait(h.blocker.ctx, linux.POLL.IN) catch |e| {
+                    .again => h.blocker.wait(h.blocker.ctx, sys.POLL.IN) catch |e| {
                         h.err = e;
                         return error.ReadFailed;
                     },
@@ -505,9 +506,9 @@ pub const RecordsTls = struct {
 test "plain transport over a socketpair" {
     const gpa = std.testing.allocator;
     var sv: [2]i32 = undefined;
-    try std.testing.expectEqual(@as(usize, 0), linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &sv));
+    try std.testing.expectEqual(@as(usize, 0), sys.socketpair(sys.AF.UNIX, sys.SOCK.STREAM | sys.SOCK.CLOEXEC, 0, &sv));
     defer for (sv) |s| {
-        _ = linux.close(s);
+        _ = sys.close(s);
     };
     const p = try Plain.create(gpa, sv[0]);
     const t = p.transport();
@@ -517,9 +518,9 @@ test "plain transport over a socketpair" {
     try t.send();
     try std.testing.expect(!t.wantWrite());
     var buf: [16]u8 = undefined;
-    const n = linux.read(sv[1], &buf, buf.len);
+    const n = sys.read(sv[1], &buf, buf.len);
     try std.testing.expectEqualStrings("hello", buf[0..n]);
-    _ = linux.write(sv[1], "back", 4);
+    _ = sys.write(sv[1], "back", 4);
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
     try std.testing.expectEqual(RecvResult{ .data = 4 }, t.recv(&out));

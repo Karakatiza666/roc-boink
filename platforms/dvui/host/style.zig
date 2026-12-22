@@ -34,6 +34,8 @@
 //!   unsupported CSS and approximations only when they win on a node (once per
 //!   declaration); a Tailwind-like class no sheet of the window mentions.
 const std = @import("std");
+const os = @import("os.zig");
+const sys = os.sys;
 const css = @import("css/root.zig");
 const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
@@ -749,9 +751,7 @@ pub const Styler = struct {
     }
 
     fn now() u64 {
-        var ts: std.os.linux.timespec = undefined;
-        _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-        return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+        return os.monoNs();
     }
 
     /// Restyle all cascaded nodes into a fresh arena when the old one has grown (the

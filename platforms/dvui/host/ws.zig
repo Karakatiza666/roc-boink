@@ -35,7 +35,8 @@ const completion = @import("completion.zig");
 const http = @import("http.zig");
 const transport = @import("transport.zig");
 const Transport = transport.Transport;
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const Io = std.Io;
 const Waiter = completion.Waiter;
 const Lock = completion.Lock;
@@ -176,7 +177,7 @@ pub const Ws = struct {
         switch (c.phase) {
             .connecting => {
                 c.abort = true;
-                if (c.fd >= 0) _ = linux.shutdown(c.fd, linux.SHUT.RDWR);
+                if (c.fd >= 0) _ = sys.shutdown(c.fd, sys.SHUT.RDWR);
             },
             .open => c.queueCloseLocked(1001, "") catch {
                 c.abort = true;
@@ -265,7 +266,7 @@ pub const Ws = struct {
             .closed => return .{ .closed = c.closure.? },
             .connecting => {
                 c.abort = true;
-                if (c.fd >= 0) _ = linux.shutdown(c.fd, linux.SHUT.RDWR);
+                if (c.fd >= 0) _ = sys.shutdown(c.fd, sys.SHUT.RDWR);
             },
         }
         c.efd.signal();
@@ -564,8 +565,8 @@ const Conn = struct {
         if (c.phase != .closed) c.setClosureLocked(1006, "", false, .transport);
         c.lock.unlock();
         if (fd >= 0) {
-            _ = linux.shutdown(fd, linux.SHUT.RDWR);
-            _ = linux.close(fd);
+            _ = sys.shutdown(fd, sys.SHUT.RDWR);
+            _ = sys.close(fd);
         }
     }
 
@@ -586,7 +587,7 @@ const Conn = struct {
         c.lock.unlock();
         if (aborted) return error.Aborted;
         const one: c_int = 1;
-        _ = linux.setsockopt(c.fd, linux.IPPROTO.TCP, linux.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));
+        _ = sys.setsockopt(c.fd, sys.IPPROTO.TCP, sys.TCP.NODELAY, std.mem.asBytes(&one), @sizeOf(c_int));
 
         if (secure) {
             try c.w.net.ensureCa();
@@ -676,8 +677,8 @@ const Conn = struct {
                 if (fut.cancel(io)) |s| s.close(io) else |_| {}
                 return if (aborted) error.Aborted else error.Timeout;
             }
-            var fds = [_]linux.pollfd{.{ .fd = c.efd.fd, .events = linux.POLL.IN, .revents = 0 }};
-            _ = linux.poll(&fds, 1, @intCast(@min((c.deadline_ns - now) / std.time.ns_per_ms + 1, 60_000)));
+            var fds = [_]sys.pollfd{.{ .fd = c.efd.fd, .events = sys.POLL.IN, .revents = 0 }};
+            _ = sys.poll(&fds, 1, @intCast(@min((c.deadline_ns - now) / std.time.ns_per_ms + 1, 60_000)));
             if (fds[0].revents != 0) c.efd.consume();
         }
         return fut.await(io);
@@ -754,7 +755,7 @@ const Conn = struct {
         while (true) {
             try t.send();
             if (!t.wantWrite()) return;
-            try c.waitFd(linux.POLL.OUT);
+            try c.waitFd(sys.POLL.OUT);
         }
     }
 
@@ -768,11 +769,11 @@ const Conn = struct {
             const now = http.nowNs();
             if (now >= c.deadline_ns) return error.Timeout;
             const ms: i32 = @intCast(@min((c.deadline_ns - now) / std.time.ns_per_ms + 1, 60_000));
-            var fds = [_]linux.pollfd{
+            var fds = [_]sys.pollfd{
                 .{ .fd = c.fd, .events = events, .revents = 0 },
-                .{ .fd = c.efd.fd, .events = linux.POLL.IN, .revents = 0 },
+                .{ .fd = c.efd.fd, .events = sys.POLL.IN, .revents = 0 },
             };
-            _ = linux.poll(&fds, 2, ms);
+            _ = sys.poll(&fds, 2, ms);
             if (fds[1].revents != 0) c.efd.consume();
             if (fds[0].revents != 0) return;
         }
@@ -783,8 +784,8 @@ const Conn = struct {
         const t = c.tr.?;
         while (true) {
             switch (t.recv(&c.inbuf)) {
-                .data => |n| if (n != 0) return else if (!t.pending()) try c.waitFd(linux.POLL.IN),
-                .again => try c.waitFd(linux.POLL.IN),
+                .data => |n| if (n != 0) return else if (!t.pending()) try c.waitFd(sys.POLL.IN),
+                .again => try c.waitFd(sys.POLL.IN),
                 .eof => return error.ConnectionResetByPeer,
                 .err => return error.ConnectionResetByPeer,
             }
@@ -866,18 +867,18 @@ const Conn = struct {
             if (reading and !full_now and (tr.pending() or c.frameReady())) continue;
 
             var events: i16 = 0;
-            if (reading and !full_now) events |= linux.POLL.IN;
-            if (tr.wantWrite()) events |= linux.POLL.OUT;
-            var fds = [_]linux.pollfd{
+            if (reading and !full_now) events |= sys.POLL.IN;
+            if (tr.wantWrite()) events |= sys.POLL.OUT;
+            var fds = [_]sys.pollfd{
                 .{ .fd = c.fd, .events = events, .revents = 0 },
-                .{ .fd = c.efd.fd, .events = linux.POLL.IN, .revents = 0 },
+                .{ .fd = c.efd.fd, .events = sys.POLL.IN, .revents = 0 },
             };
             const ms: i32 = if (deadline == std.math.maxInt(u64)) -1 else @intCast(@min((deadline -| now) / std.time.ns_per_ms + 1, 3_600_000));
-            const rc = linux.poll(&fds, 2, ms);
-            if (linux.errno(rc) != .SUCCESS) continue;
+            const rc = sys.poll(&fds, 2, ms);
+            if (sys.errno(rc) != .SUCCESS) continue;
             if (fds[1].revents != 0) c.efd.consume();
-            if (fds[0].revents & (linux.POLL.ERR | linux.POLL.NVAL) != 0) return c.endTransport("socket error");
-            if (fds[0].revents & (linux.POLL.IN | linux.POLL.HUP) != 0 and reading) {
+            if (fds[0].revents & (sys.POLL.ERR | sys.POLL.NVAL) != 0) return c.endTransport("socket error");
+            if (fds[0].revents & (sys.POLL.IN | sys.POLL.HUP) != 0 and reading) {
                 c.handleRecv(tr.recv(&c.inbuf));
                 try c.parseFrames();
             }

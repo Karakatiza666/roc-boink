@@ -18,7 +18,8 @@
 //! waiter is kept and the thread posts `ready` (200) when a change comes, so a canceled
 //! wait loses nothing. `remove` (the scope ended) drops the watch.
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const completion = @import("completion.zig");
 const Waiter = completion.Waiter;
 
@@ -48,24 +49,25 @@ pub const Next = union(enum) { change: Change, overflow, wait, gone };
 pub const Watcher = struct {
     gpa: std.mem.Allocator,
     queue: *completion.Queue,
-    /// -1: the polling fallback.
+    /// -1: the polling fallback (always on macOS: no inotify).
     ifd: i32,
-    efd: i32,
+    efd: os.EventFd,
     thread: std.Thread,
     lock: completion.Lock = .{},
     watches: std.ArrayList(*W) = .empty,
     stopping: bool = false,
 
     pub fn init(w: *Watcher, gpa: std.mem.Allocator, queue: *completion.Queue) !void {
-        const irc = linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK);
-        const ifd: i32 = if (linux.errno(irc) == .SUCCESS) @intCast(irc) else -1;
+        const ifd: i32 = if (os.is_linux) blk: {
+            const irc = sys.inotify_init1(sys.IN.CLOEXEC | sys.IN.NONBLOCK);
+            break :blk if (sys.errno(irc) == .SUCCESS) @intCast(irc) else -1;
+        } else -1;
         errdefer if (ifd >= 0) {
-            _ = linux.close(ifd);
+            _ = sys.close(ifd);
         };
-        const efd = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
-        if (linux.errno(efd) != .SUCCESS) return error.SystemResources;
-        errdefer _ = linux.close(@intCast(efd));
-        w.* = .{ .gpa = gpa, .queue = queue, .ifd = ifd, .efd = @intCast(efd), .thread = undefined };
+        var efd = try os.EventFd.init();
+        errdefer efd.deinit();
+        w.* = .{ .gpa = gpa, .queue = queue, .ifd = ifd, .efd = efd, .thread = undefined };
         w.thread = try std.Thread.spawn(.{ .stack_size = 1 << 20 }, threadMain, .{w});
     }
 
@@ -78,23 +80,21 @@ pub const Watcher = struct {
         w.lock.lock();
         w.stopping = true;
         w.lock.unlock();
-        const one: u64 = 1;
-        _ = linux.write(w.efd, std.mem.asBytes(&one), 8);
+        w.efd.signal();
         w.thread.join();
         for (w.watches.items) |x| freeW(w.gpa, x);
         w.watches.deinit(w.gpa);
-        if (w.ifd >= 0) _ = linux.close(w.ifd);
-        _ = linux.close(w.efd);
+        if (w.ifd >= 0) _ = sys.close(w.ifd);
+        w.efd.deinit();
     }
 
     /// Watch `path` (a directory, or a file through its directory). The kernel's errno on
     /// failure (`NOENT`, `ACCES`, ...), null when it watches.
-    pub fn add(w: *Watcher, id: u64, path: [:0]const u8) ?linux.E {
-        const mask = linux.IN.CREATE | linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO | linux.IN.DELETE | linux.IN.MOVED_FROM;
-        var sx: linux.Statx = undefined;
-        const src = linux.statx(linux.AT.FDCWD, path.ptr, 0, .{ .TYPE = true }, &sx);
-        if (linux.errno(src) != .SUCCESS) return linux.errno(src);
-        const is_dir = sx.mode & linux.S.IFMT == linux.S.IFDIR;
+    pub fn add(w: *Watcher, id: u64, path: [:0]const u8) ?sys.E {
+        var st: os.Stat = undefined;
+        const src = os.statAt(sys.AT.FDCWD, path.ptr, true, &st);
+        if (sys.errno(src) != .SUCCESS) return sys.errno(src);
+        const is_dir = st.kind == .dir;
         var only: []const u8 = "";
         var dir: []const u8 = path;
         if (!is_dir) {
@@ -104,11 +104,12 @@ pub const Watcher = struct {
         }
         const x = w.gpa.create(W) catch return .NOMEM;
         x.* = .{ .id = id, .wd = -1, .dir = w.gpa.dupeSentinel(u8, dir, 0) catch return .NOMEM, .only = w.gpa.dupe(u8, only) catch return .NOMEM };
-        if (w.ifd >= 0) {
-            const rc = linux.inotify_add_watch(w.ifd, x.dir.ptr, mask | linux.IN.MASK_ADD);
-            if (linux.errno(rc) != .SUCCESS) {
+        if (os.is_linux and w.ifd >= 0) {
+            const mask = sys.IN.CREATE | sys.IN.CLOSE_WRITE | sys.IN.MOVED_TO | sys.IN.DELETE | sys.IN.MOVED_FROM;
+            const rc = sys.inotify_add_watch(w.ifd, x.dir.ptr, mask | sys.IN.MASK_ADD);
+            if (sys.errno(rc) != .SUCCESS) {
                 freeW(w.gpa, x);
-                return linux.errno(rc);
+                return sys.errno(rc);
             }
             x.wd = @intCast(rc);
         }
@@ -126,12 +127,12 @@ pub const Watcher = struct {
         defer w.lock.unlock();
         for (w.watches.items, 0..) |x, n| if (x.id == id) {
             _ = w.watches.swapRemove(n);
-            if (x.wd >= 0) {
+            if (os.is_linux and x.wd >= 0) {
                 var shared = false;
                 for (w.watches.items) |y| if (y.wd == x.wd) {
                     shared = true;
                 };
-                if (!shared) _ = linux.inotify_rm_watch(w.ifd, x.wd);
+                if (!shared) _ = sys.inotify_rm_watch(w.ifd, x.wd);
             }
             freeW(w.gpa, x);
             return;
@@ -179,72 +180,60 @@ pub const Watcher = struct {
 
     /// The entries of `x.dir` (only `x.only` when set) with their stamps.
     fn scan(gpa: std.mem.Allocator, x: *const W, out: *Names) !void {
-        const rc = linux.openat(linux.AT.FDCWD, x.dir.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-        if (linux.errno(rc) != .SUCCESS) return error.CannotList;
+        const rc = sys.openat(sys.AT.FDCWD, x.dir.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+        if (sys.errno(rc) != .SUCCESS) return error.CannotList;
         const fd: i32 = @intCast(rc);
-        defer _ = linux.close(fd);
-        var buf: [8192]u8 align(8) = undefined;
-        while (true) {
-            const got = linux.getdents64(fd, &buf, buf.len);
-            if (linux.errno(got) != .SUCCESS or got == 0) break;
-            var at: usize = 0;
-            while (at < got) {
-                const d: *align(1) linux.dirent64 = @ptrCast(&buf[at]);
-                const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&buf[at + @offsetOf(linux.dirent64, "name")])), 0);
-                at += d.reclen;
-                if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-                if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
-                if (x.only.len > 0 and !std.mem.eql(u8, x.only, name)) continue;
-                var sx: linux.Statx = undefined;
-                var namez: [256]u8 = undefined;
-                if (name.len >= namez.len) continue;
-                @memcpy(namez[0..name.len], name);
-                namez[name.len] = 0;
-                const src = linux.statx(fd, @ptrCast(&namez), linux.AT.SYMLINK_NOFOLLOW, .{ .SIZE = true, .MTIME = true, .INO = true }, &sx);
-                const stamp: Stamp = if (linux.errno(src) == .SUCCESS) .{ .size = sx.size, .mtime_ns = @as(i128, sx.mtime.sec) * std.time.ns_per_s + sx.mtime.nsec, .ino = sx.ino } else .{ .size = 0, .mtime_ns = 0, .ino = 0 };
-                const key = try gpa.dupe(u8, name);
-                const gop = out.getOrPut(gpa, key) catch |e| {
-                    gpa.free(key);
-                    return e;
-                };
-                if (gop.found_existing) gpa.free(key);
-                gop.value_ptr.* = stamp;
-            }
+        defer _ = sys.close(fd);
+        var it: os.DirIter = .init(fd);
+        while (it.next()) |name| {
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
+            if (x.only.len > 0 and !std.mem.eql(u8, x.only, name)) continue;
+            var st: os.Stat = undefined;
+            const src = os.statAt(fd, name.ptr, false, &st);
+            const stamp: Stamp = if (sys.errno(src) == .SUCCESS) .{ .size = st.size, .mtime_ns = st.mtime_ns, .ino = st.ino } else .{ .size = 0, .mtime_ns = 0, .ino = 0 };
+            const key = try gpa.dupe(u8, name);
+            const gop = out.getOrPut(gpa, key) catch |e| {
+                gpa.free(key);
+                return e;
+            };
+            if (gop.found_existing) gpa.free(key);
+            gop.value_ptr.* = stamp;
         }
     }
 
     fn threadMain(w: *Watcher) void {
-        var buf: [16 * 1024]u8 align(@alignOf(linux.inotify_event)) = undefined;
+        var buf: [16 * 1024]u8 align(8) = undefined;
         while (true) {
-            var fds = [_]linux.pollfd{
-                .{ .fd = w.efd, .events = linux.POLL.IN, .revents = 0 },
-                .{ .fd = w.ifd, .events = linux.POLL.IN, .revents = 0 },
+            var fds = [_]sys.pollfd{
+                .{ .fd = w.efd.fd, .events = sys.POLL.IN, .revents = 0 },
+                .{ .fd = w.ifd, .events = sys.POLL.IN, .revents = 0 },
             };
-            _ = linux.poll(&fds, 2, if (w.ifd < 0) POLL_MS else -1);
+            _ = sys.poll(&fds, 2, if (w.ifd < 0) POLL_MS else -1);
             w.lock.lock();
             const stop = w.stopping;
             w.lock.unlock();
             if (stop) return;
-            if (w.ifd < 0) {
+            if (!os.is_linux or w.ifd < 0) {
                 w.pollAll();
                 continue;
             }
             if (fds[1].revents == 0) continue;
-            const n = linux.read(w.ifd, &buf, buf.len);
-            if (linux.errno(n) != .SUCCESS or n == 0) continue;
+            const n = sys.read(w.ifd, &buf, buf.len);
+            if (sys.errno(n) != .SUCCESS or n == 0) continue;
             w.lock.lock();
             var at: usize = 0;
-            while (at + @sizeOf(linux.inotify_event) <= n) {
-                const ev: *align(1) const linux.inotify_event = @ptrCast(&buf[at]);
-                const name_ptr: [*]const u8 = @ptrCast(&buf[at + @sizeOf(linux.inotify_event)]);
+            while (at + @sizeOf(sys.inotify_event) <= n) {
+                const ev: *align(1) const sys.inotify_event = @ptrCast(&buf[at]);
+                const name_ptr: [*]const u8 = @ptrCast(&buf[at + @sizeOf(sys.inotify_event)]);
                 const name = std.mem.sliceTo(name_ptr[0..ev.len], 0);
-                at += @sizeOf(linux.inotify_event) + ev.len;
-                if (ev.mask & linux.IN.Q_OVERFLOW != 0) {
+                at += @sizeOf(sys.inotify_event) + ev.len;
+                if (ev.mask & sys.IN.Q_OVERFLOW != 0) {
                     for (w.watches.items) |x| w.push(x, null, 0);
                     continue;
                 }
-                const removed = ev.mask & (linux.IN.DELETE | linux.IN.MOVED_FROM) != 0;
-                const written = ev.mask & (linux.IN.CREATE | linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO) != 0;
+                const removed = ev.mask & (sys.IN.DELETE | sys.IN.MOVED_FROM) != 0;
+                const written = ev.mask & (sys.IN.CREATE | sys.IN.CLOSE_WRITE | sys.IN.MOVED_TO) != 0;
                 if (!removed and !written) continue;
                 if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
                 for (w.watches.items) |x| {

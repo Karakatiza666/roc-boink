@@ -119,7 +119,7 @@ const H = struct {
 
     fn init(h: *H, opts: net.http.Options) !void {
         h.ev = try .init();
-        h.q = .init(gpa, h.ev.waker());
+        h.q = .init(gpa, completion.eventWaker(&h.ev));
         h.held = .empty;
         h.ws = null;
         h.next_task = 1;

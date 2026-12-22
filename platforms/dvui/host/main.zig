@@ -40,7 +40,8 @@
 //! and links each app with `zig cc host.o app.a` (about 0.1 s instead of an 11 s host
 //! compile per app).
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const roc = @import("roc.zig");
 const abi = roc.abi;
 
@@ -186,7 +187,7 @@ fn template(t: abi.Template, depth: usize) void {
 fn writeAll(fd: i32, bytes: []const u8) void {
     var rest = bytes;
     while (rest.len > 0) {
-        const n = linux.write(fd, rest.ptr, rest.len);
+        const n = sys.write(fd, rest.ptr, rest.len);
         if (@as(isize, @bitCast(n)) <= 0) return;
         rest = rest[n..];
     }
@@ -213,22 +214,14 @@ fn smoke(args: []const []const u8) u8 {
 
 /// Entries of a /proc directory (threads of `/proc/self/task`, fds of `/proc/self/fd`).
 pub fn countDir(path: [*:0]const u8) usize {
-    const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
+    const rc = sys.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
     if (@as(isize, @bitCast(rc)) < 0) return 0;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    var buf: [8192]u8 align(8) = undefined;
+    defer _ = sys.close(fd);
+    var it: os.DirIter = .init(fd);
     var n: usize = 0;
-    while (true) {
-        const got = linux.getdents64(fd, &buf, buf.len);
-        if (@as(isize, @bitCast(got)) <= 0) break;
-        var off: usize = 0;
-        while (off < got) {
-            const d: *align(1) linux.dirent64 = @ptrCast(&buf[off]);
-            const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&buf[off + @offsetOf(linux.dirent64, "name")])), 0);
-            if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) n += 1;
-            off += d.reclen;
-        }
+    while (it.next()) |name| {
+        if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) n += 1;
     }
     // The directory's own fd is counted under /proc/self/fd.
     return n;
@@ -280,8 +273,7 @@ fn runHeadless(args: []const []const u8) u8 {
     var threads = countDir("/proc/self/task");
     var waited: usize = 0;
     while (threads > 1 and waited < 300) : (waited += 1) {
-        const ts = linux.timespec{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
-        _ = linux.nanosleep(&ts, null);
+        os.sleepNs(10 * std.time.ns_per_ms);
         threads = countDir("/proc/self/task");
     }
     const fds = countDir("/proc/self/fd");

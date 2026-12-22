@@ -19,6 +19,8 @@
 //! changes). `boink-credentials` `include` makes a request send and keep cookies: the run's
 //! jar (`hostlib/jar.zig`), on every hop of a redirect.
 const std = @import("std");
+const os = @import("os.zig");
+const sys = os.sys;
 const completion = @import("completion.zig");
 const jar = @import("jar");
 const Io = std.Io;
@@ -525,9 +527,7 @@ fn resolveUrl(a: std.mem.Allocator, base: []const u8, loc: []const u8) ![]const 
 
 /// The wall clock, Unix seconds (cookie expiry).
 fn unixNow() i64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.REALTIME, &ts);
-    return @intCast(ts.sec);
+    return os.wallClock().sec;
 }
 
 /// The headers `std.http.Client` writes itself: a request's value overrides the default.
@@ -552,8 +552,8 @@ var ca_path_buf: [4096]u8 = undefined;
 fn absolutePath(path: []const u8) []const u8 {
     if (path.len > 0 and path[0] == '/') return path;
     var cwd: [4096]u8 = undefined;
-    const rc = std.os.linux.getcwd(&cwd, cwd.len);
-    if (std.os.linux.errno(rc) != .SUCCESS) {
+    const rc = sys.getcwd(&cwd, cwd.len);
+    if (sys.errno(rc) != .SUCCESS) {
         std.debug.print("[host] BOINK_CA_FILE={s}: relative, and the working directory is unknown\n", .{path});
         return path;
     }
@@ -563,15 +563,13 @@ fn absolutePath(path: []const u8) []const u8 {
         return path;
     };
     const z = std.fmt.bufPrintSentinel(&cwd, "{s}", .{full}, 0) catch return full;
-    if (std.os.linux.errno(std.os.linux.faccessat(std.os.linux.AT.FDCWD, z.ptr, std.os.linux.R_OK, 0)) != .SUCCESS)
+    if (sys.errno(sys.faccessat(sys.AT.FDCWD, z.ptr, sys.R_OK, 0)) != .SUCCESS)
         std.debug.print("[host] BOINK_CA_FILE={s}: cannot read {s}\n", .{ path, full });
     return full;
 }
 
 pub fn nowNs() u64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    return os.monoNs();
 }
 
 test "parse the kind-1 request text" {

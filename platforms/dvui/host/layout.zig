@@ -32,6 +32,8 @@
 //!   ancestors' are cleared (Taffy's `mark_dirty`); a container whose inherited font
 //!   changed clears its subtree. A clean root is one cache lookup.
 const std = @import("std");
+const os = @import("os.zig");
+const sys = os.sys;
 const taffy = @import("taffy");
 const tree_mod = @import("tree.zig");
 const props = @import("props.zig");
@@ -1092,9 +1094,7 @@ fn clearCache(ln: *LNode, gpa: std.mem.Allocator) void {
 }
 
 fn now() u64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    return os.monoNs();
 }
 
 // ------------------------------------------------------------ values

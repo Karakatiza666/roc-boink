@@ -95,7 +95,8 @@
 //! exactly-one rule for interaction selectors (else `@n`), the nearest-match hint on a miss,
 //! and `expect model|requests|counters`.
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const dvui = @import("dvui");
 const roc = @import("roc.zig");
 const tasks = @import("tasks.zig");
@@ -157,7 +158,7 @@ fn oom() noreturn {
 fn writeOut(bytes: []const u8) void {
     var rest = bytes;
     while (rest.len > 0) {
-        const n = linux.write(1, rest.ptr, rest.len);
+        const n = sys.write(1, rest.ptr, rest.len);
         if (@as(isize, @bitCast(n)) <= 0) return;
         rest = rest[n..];
     }
@@ -185,12 +186,12 @@ fn chooseVideo() []const u8 {
 
 /// utime + stime of this process in clock ticks (`/proc/self/stat`, fields 14 and 15).
 fn procTicks() u64 {
-    const rc = linux.open("/proc/self/stat", .{ .ACCMODE = .RDONLY }, 0);
+    const rc = sys.open("/proc/self/stat", .{ .ACCMODE = .RDONLY }, 0);
     if (@as(isize, @bitCast(rc)) < 0) return 0;
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
+    defer _ = sys.close(fd);
     var buf: [1024]u8 = undefined;
-    const n = linux.read(fd, &buf, buf.len);
+    const n = sys.read(fd, &buf, buf.len);
     if (@as(isize, @bitCast(n)) <= 0) return 0;
     const s = buf[0..n];
     const close_paren = std.mem.lastIndexOfScalar(u8, s, ')') orelse return 0;
@@ -207,8 +208,8 @@ fn procTicks() u64 {
 
 /// User + system CPU time of this process, in µs (getrusage).
 fn cpuMicros() u64 {
-    var ru: linux.rusage = undefined;
-    _ = linux.getrusage(linux.rusage.SELF, &ru);
+    var ru: sys.rusage = undefined;
+    _ = sys.getrusage(sys.rusage.SELF, &ru);
     const u: u64 = @intCast(ru.utime.sec * 1_000_000 + ru.utime.usec);
     const s: u64 = @intCast(ru.stime.sec * 1_000_000 + ru.stime.usec);
     return u + s;
@@ -605,16 +606,16 @@ fn screenshot(back: *Sdl, path: []const u8) void {
     };
     const z = gpa.dupeSentinel(u8, path, 0) catch oom();
     defer gpa.free(z);
-    const rc = linux.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
+    const rc = sys.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
     if (@as(isize, @bitCast(rc)) < 0) {
         std.debug.print("[host] screenshot: cannot write {s}\n", .{path});
         return;
     }
     const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
+    defer _ = sys.close(fd);
     var rest = aw.written();
     while (rest.len > 0) {
-        const n = linux.write(fd, rest.ptr, rest.len);
+        const n = sys.write(fd, rest.ptr, rest.len);
         if (@as(isize, @bitCast(n)) <= 0) break;
         rest = rest[n..];
     }
@@ -959,17 +960,17 @@ const Input = struct {
     fn load(path: []const u8) ?Input {
         const z = gpa.dupeSentinel(u8, path, 0) catch oom();
         defer gpa.free(z);
-        const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
+        const rc = sys.open(z, .{ .ACCMODE = .RDONLY }, 0);
         if (@as(isize, @bitCast(rc)) < 0) {
             std.debug.print("[host] cannot read {s}\n", .{path});
             return null;
         }
         const fd: i32 = @intCast(rc);
-        defer _ = linux.close(fd);
+        defer _ = sys.close(fd);
         var buf: std.ArrayList(u8) = .empty;
         var chunk: [4096]u8 = undefined;
         while (true) {
-            const n = linux.read(fd, &chunk, chunk.len);
+            const n = sys.read(fd, &chunk, chunk.len);
             if (@as(isize, @bitCast(n)) <= 0) break;
             buf.appendSlice(gpa, chunk[0..n]) catch oom();
         }

@@ -30,7 +30,8 @@
 //! 4 not found (`text` the path or program), 5 denied, 6 any other error (`text` the
 //! errno name), 8 too large.
 const std = @import("std");
-const linux = std.os.linux;
+const os = @import("os.zig");
+const sys = os.sys;
 const completion = @import("completion.zig");
 const Waiter = completion.Waiter;
 const Store = @import("store");
@@ -66,8 +67,8 @@ pub const Job = struct {
     waiter: Waiter,
     kind: Kind,
     cancel: std.atomic.Value(bool) = .init(false),
-    /// An eventfd the worker polls while a child runs (cancel writes it); -1 for files.
-    wake_fd: i32 = -1,
+    /// A wake fd the worker polls while a child runs (cancel signals it); null for files.
+    wake: ?os.EventFd = null,
     /// Owned (the pool's allocator).
     path: [:0]u8 = @constCast(""),
     body: []u8 = &.{},
@@ -164,10 +165,7 @@ pub const Pool = struct {
 
     fn wakeJob(j: *Job) void {
         j.cancel.store(true, .release);
-        if (j.wake_fd >= 0) {
-            const one: u64 = 1;
-            _ = linux.write(j.wake_fd, std.mem.asBytes(&one), 8);
-        }
+        if (j.wake) |*e| e.signal();
     }
 
     fn workerMain(p: *Pool) void {
@@ -217,7 +215,7 @@ pub const Pool = struct {
     }
 
     pub fn freeJob(p: *Pool, j: *Job) void {
-        if (j.wake_fd >= 0) _ = linux.close(j.wake_fd);
+        if (j.wake) |*e| e.deinit();
         if (j.path.len > 0) p.gpa.free(j.path);
         if (j.cwd.len > 0) p.gpa.free(j.cwd);
         if (j.src.len > 0) p.gpa.free(j.src);
@@ -245,9 +243,9 @@ pub const Pool = struct {
             .write => p.doWrite(j),
             .list => p.doList(j),
             .delete => {
-                var rc = linux.unlinkat(linux.AT.FDCWD, j.path.ptr, 0);
-                if (linux.errno(rc) == .ISDIR) rc = linux.unlinkat(linux.AT.FDCWD, j.path.ptr, linux.AT.REMOVEDIR);
-                if (linux.errno(rc) != .SUCCESS) return p.errnoFinish(j, linux.errno(rc));
+                var rc = sys.unlinkat(sys.AT.FDCWD, j.path.ptr, 0);
+                if (sys.errno(rc) == .ISDIR) rc = sys.unlinkat(sys.AT.FDCWD, j.path.ptr, sys.AT.REMOVEDIR);
+                if (sys.errno(rc) != .SUCCESS) return p.errnoFinish(j, sys.errno(rc));
                 p.finish(j, status.ok, 0, "", &.{});
             },
             .mkdir => {
@@ -262,7 +260,7 @@ pub const Pool = struct {
         }
     }
 
-    fn errnoFinish(p: *Pool, j: *Job, e: linux.E) void {
+    fn errnoFinish(p: *Pool, j: *Job, e: sys.E) void {
         // A picked file's read or a save: any error is a failure (4 is a released handle).
         if (j.kind == .read_at or j.kind == .digest or j.kind == .copy) return p.finish(j, status.failed, 0, @tagName(e), &.{});
         const st: u16 = switch (e) {
@@ -275,17 +273,17 @@ pub const Pool = struct {
 
     fn doRead(p: *Pool, j: *Job) void {
         const max = if (j.max == 0) READ_MAX else j.max;
-        const rc = linux.openat(linux.AT.FDCWD, j.path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-        if (linux.errno(rc) != .SUCCESS) return p.errnoFinish(j, linux.errno(rc));
+        const rc = sys.openat(sys.AT.FDCWD, j.path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        if (sys.errno(rc) != .SUCCESS) return p.errnoFinish(j, sys.errno(rc));
         const fd: i32 = @intCast(rc);
-        defer _ = linux.close(fd);
+        defer _ = sys.close(fd);
         var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(p.gpa);
         var chunk: [64 * 1024]u8 = undefined;
         while (true) {
             if (j.cancel.load(.acquire)) return p.finish(j, status.canceled, 0, "", &.{});
-            const n = linux.read(fd, &chunk, chunk.len);
-            if (linux.errno(n) != .SUCCESS) return p.errnoFinish(j, linux.errno(n));
+            const n = sys.read(fd, &chunk, chunk.len);
+            if (sys.errno(n) != .SUCCESS) return p.errnoFinish(j, sys.errno(n));
             if (n == 0) break;
             if (buf.items.len + n > max) return p.finish(j, status.too_large, max, "", &.{});
             buf.appendSlice(p.gpa, chunk[0..n]) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{});
@@ -304,10 +302,10 @@ pub const Pool = struct {
 
     /// `read_at`: at most `max` bytes from byte `at` (fewer at the end of the file).
     fn doReadAt(p: *Pool, j: *Job) void {
-        const rc = linux.openat(linux.AT.FDCWD, j.path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-        if (linux.errno(rc) != .SUCCESS) return p.errnoFinish(j, linux.errno(rc));
+        const rc = sys.openat(sys.AT.FDCWD, j.path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        if (sys.errno(rc) != .SUCCESS) return p.errnoFinish(j, sys.errno(rc));
         const fd: i32 = @intCast(rc);
-        defer _ = linux.close(fd);
+        defer _ = sys.close(fd);
         const want: usize = @intCast(@min(j.max, READ_MAX));
         const buf = p.queue.gpa.alloc(u8, want) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{});
         var got: usize = 0;
@@ -316,10 +314,10 @@ pub const Pool = struct {
                 p.queue.gpa.free(buf);
                 return p.finish(j, status.canceled, 0, "", &.{});
             }
-            const n = linux.pread(fd, buf[got..].ptr, @min(want - got, 1 << 20), @intCast(j.at + got));
-            if (linux.errno(n) != .SUCCESS) {
+            const n = sys.pread(fd, buf[got..].ptr, @min(want - got, 1 << 20), @intCast(j.at + got));
+            if (sys.errno(n) != .SUCCESS) {
                 p.queue.gpa.free(buf);
-                return p.errnoFinish(j, linux.errno(n));
+                return p.errnoFinish(j, sys.errno(n));
             }
             if (n == 0) break;
             got += n;
@@ -347,30 +345,22 @@ pub const Pool = struct {
     /// The entries of a directory, sorted by name: one line per entry,
     /// `KIND\tSIZE\tMTIME_MS\tNAME` (KIND f, d, l or o), in the body (names are bytes).
     fn doList(p: *Pool, j: *Job) void {
-        const rc = linux.openat(linux.AT.FDCWD, j.path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-        if (linux.errno(rc) != .SUCCESS) return p.errnoFinish(j, linux.errno(rc));
+        const rc = sys.openat(sys.AT.FDCWD, j.path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+        if (sys.errno(rc) != .SUCCESS) return p.errnoFinish(j, sys.errno(rc));
         const fd: i32 = @intCast(rc);
-        defer _ = linux.close(fd);
+        defer _ = sys.close(fd);
         var names: std.ArrayList([:0]u8) = .empty;
         defer {
             for (names.items) |n| p.gpa.free(n);
             names.deinit(p.gpa);
         }
-        var buf: [8192]u8 align(8) = undefined;
-        while (true) {
-            const got = linux.getdents64(fd, &buf, buf.len);
-            if (linux.errno(got) != .SUCCESS) return p.errnoFinish(j, linux.errno(got));
-            if (got == 0) break;
-            var at: usize = 0;
-            while (at < got) {
-                const d: *align(1) linux.dirent64 = @ptrCast(&buf[at]);
-                const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&buf[at + @offsetOf(linux.dirent64, "name")])), 0);
-                at += d.reclen;
-                if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-                if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
-                names.append(p.gpa, p.gpa.dupeSentinel(u8, name, 0) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{})) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{});
-            }
+        var it: os.DirIter = .init(fd);
+        while (it.next()) |name| {
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            if (std.mem.indexOf(u8, name, ".boink-tmp-") != null) continue;
+            names.append(p.gpa, p.gpa.dupeSentinel(u8, name, 0) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{})) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{});
         }
+        if (it.err != .SUCCESS) return p.errnoFinish(j, it.err);
         std.mem.sort([:0]u8, names.items, {}, struct {
             fn lt(_: void, a: [:0]u8, b: [:0]u8) bool {
                 return std.mem.order(u8, a, b) == .lt;
@@ -379,20 +369,20 @@ pub const Pool = struct {
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(p.gpa);
         for (names.items) |n| {
-            var sx: linux.Statx = undefined;
-            const src = linux.statx(fd, n.ptr, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .SIZE = true, .MTIME = true }, &sx);
+            var st: os.Stat = undefined;
+            const src = os.statAt(fd, n.ptr, false, &st);
             var kind: u8 = 'o';
             var size: u64 = 0;
             var mtime: i64 = 0;
-            if (linux.errno(src) == .SUCCESS) {
-                kind = switch (sx.mode & linux.S.IFMT) {
-                    linux.S.IFREG => 'f',
-                    linux.S.IFDIR => 'd',
-                    linux.S.IFLNK => 'l',
-                    else => 'o',
+            if (sys.errno(src) == .SUCCESS) {
+                kind = switch (st.kind) {
+                    .file => 'f',
+                    .dir => 'd',
+                    .link => 'l',
+                    .other => 'o',
                 };
-                size = sx.size;
-                mtime = sx.mtime.sec * 1000 + @divTrunc(@as(i64, sx.mtime.nsec), std.time.ns_per_ms);
+                size = st.size;
+                mtime = @intCast(@divFloor(st.mtime_ns, std.time.ns_per_ms));
             }
             out.print(p.gpa, "{c}\t{d}\t{d}\t{s}\n", .{ kind, size, mtime, n }) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{});
         }
@@ -415,38 +405,38 @@ pub const Pool = struct {
         var too_large = false;
         while (true) {
             if (j.cancel.load(.acquire) or too_large) break;
-            var fds: [5]linux.pollfd = undefined;
+            var fds: [5]sys.pollfd = undefined;
             var n: usize = 0;
             const i_out = n;
-            fds[n] = .{ .fd = child.stdout, .events = linux.POLL.IN, .revents = 0 };
+            fds[n] = .{ .fd = child.stdout, .events = sys.POLL.IN, .revents = 0 };
             n += 1;
             const i_err = n;
-            fds[n] = .{ .fd = child.stderr, .events = linux.POLL.IN, .revents = 0 };
+            fds[n] = .{ .fd = child.stderr, .events = sys.POLL.IN, .revents = 0 };
             n += 1;
             const i_in = n;
-            fds[n] = .{ .fd = child.stdin, .events = linux.POLL.OUT, .revents = 0 };
+            fds[n] = .{ .fd = child.stdin, .events = sys.POLL.OUT, .revents = 0 };
             n += 1;
             const i_pid = n;
-            fds[n] = .{ .fd = if (child.exited) -1 else child.pidfd, .events = linux.POLL.IN, .revents = 0 };
+            fds[n] = .{ .fd = if (child.exited) -1 else child.pidfd, .events = sys.POLL.IN, .revents = 0 };
             n += 1;
-            fds[n] = .{ .fd = j.wake_fd, .events = linux.POLL.IN, .revents = 0 };
+            fds[n] = .{ .fd = if (j.wake) |e| e.fd else -1, .events = sys.POLL.IN, .revents = 0 };
             n += 1;
             if (child.stdout < 0 and child.stderr < 0 and child.exited) break;
-            _ = linux.poll(&fds, n, -1);
+            _ = sys.poll(&fds, n, if (child.pidfd < 0 and !child.exited) 50 else -1);
             if (fds[i_out].revents != 0) if (!readInto(p.gpa, &child.stdout, &out)) child.closeFd(&child.stdout);
             if (fds[i_err].revents != 0) if (!readInto(p.gpa, &child.stderr, &err_out)) child.closeFd(&child.stderr);
             if (out.items.len + err_out.items.len > max) too_large = true;
             if (fds[i_in].revents != 0 and child.stdin >= 0) {
-                const w = linux.write(child.stdin, j.body[in_off..].ptr, @min(j.body.len - in_off, 64 * 1024));
-                if (linux.errno(w) != .SUCCESS) child.closeFd(&child.stdin) else {
+                const w = sys.write(child.stdin, j.body[in_off..].ptr, @min(j.body.len - in_off, 64 * 1024));
+                if (sys.errno(w) != .SUCCESS) child.closeFd(&child.stdin) else {
                     in_off += w;
                     if (in_off >= j.body.len) child.closeFd(&child.stdin);
                 }
             }
-            if (fds[i_pid].revents != 0) child.reap(false);
+            if (fds[i_pid].revents != 0 or child.pidfd < 0) child.reap(false);
         }
         if (!child.exited) {
-            child.kill(j.wake_fd);
+            child.kill();
             if (too_large) return p.finish(j, status.too_large, max, "", &.{});
             return p.finish(j, status.canceled, 0, "", &.{});
         }
@@ -465,15 +455,15 @@ pub const Pool = struct {
 /// Read what the pipe has; false at the end (or an error).
 fn readInto(gpa: std.mem.Allocator, fd: *i32, buf: *std.ArrayList(u8)) bool {
     var chunk: [64 * 1024]u8 = undefined;
-    const n = linux.read(fd.*, &chunk, chunk.len);
-    if (linux.errno(n) == .AGAIN) return true;
-    if (linux.errno(n) != .SUCCESS or n == 0) return false;
+    const n = sys.read(fd.*, &chunk, chunk.len);
+    if (sys.errno(n) == .AGAIN) return true;
+    if (sys.errno(n) != .SUCCESS or n == 0) return false;
     buf.appendSlice(gpa, chunk[0..n]) catch return false;
     return true;
 }
 
 /// `mkdir -p`: null on success.
-pub fn mkdirAll(path: [:0]const u8) ?linux.E {
+pub fn mkdirAll(path: [:0]const u8) ?sys.E {
     var buf: [4096]u8 = undefined;
     if (path.len >= buf.len) return .NAMETOOLONG;
     var i: usize = 1;
@@ -481,15 +471,15 @@ pub fn mkdirAll(path: [:0]const u8) ?linux.E {
         if (i == path.len or path[i] == '/') {
             @memcpy(buf[0..i], path[0..i]);
             buf[i] = 0;
-            const rc = linux.mkdirat(linux.AT.FDCWD, @ptrCast(&buf), 0o755);
-            const e = linux.errno(rc);
+            const rc = sys.mkdirat(sys.AT.FDCWD, @ptrCast(&buf), 0o755);
+            const e = sys.errno(rc);
             if (e != .SUCCESS and e != .EXIST) return e;
         }
     }
     return null;
 }
 
-pub const WriteResult = union(enum) { ok: u64, canceled, failed: linux.E, name_too_long };
+pub const WriteResult = union(enum) { ok: u64, canceled, failed: sys.E, name_too_long };
 
 /// Write `body`, or the file `src` when it is not "", to `path` atomically: a temp file
 /// beside it (named by `tag`), `fsync`, `rename`, an `fsync` of the directory. A `cancel`
@@ -498,21 +488,21 @@ pub const WriteResult = union(enum) { ok: u64, canceled, failed: linux.E, name_t
 pub fn writeAtomic(path: [:0]const u8, tag: u64, body: []const u8, src: [:0]const u8, cancel: ?*const std.atomic.Value(bool)) WriteResult {
     const dir_end = std.mem.lastIndexOfScalar(u8, path, '/');
     var tmp_buf: [4096 + 64]u8 = undefined;
-    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.boink-tmp-{d}-{d}", .{ path, linux.getpid(), tag }, 0) catch return .name_too_long;
+    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.boink-tmp-{d}-{d}", .{ path, sys.getpid(), tag }, 0) catch return .name_too_long;
     var in_fd: i32 = -1;
     if (src.len > 0) {
-        const irc = linux.openat(linux.AT.FDCWD, src.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-        if (linux.errno(irc) != .SUCCESS) return .{ .failed = linux.errno(irc) };
+        const irc = sys.openat(sys.AT.FDCWD, src.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        if (sys.errno(irc) != .SUCCESS) return .{ .failed = sys.errno(irc) };
         in_fd = @intCast(irc);
     }
     defer if (in_fd >= 0) {
-        _ = linux.close(in_fd);
+        _ = sys.close(in_fd);
     };
-    const rc = linux.openat(linux.AT.FDCWD, tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
-    if (linux.errno(rc) != .SUCCESS) return .{ .failed = linux.errno(rc) };
+    const rc = sys.openat(sys.AT.FDCWD, tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    if (sys.errno(rc) != .SUCCESS) return .{ .failed = sys.errno(rc) };
     const fd: i32 = @intCast(rc);
     var total: u64 = 0;
-    var err: ?linux.E = null;
+    var err: ?sys.E = null;
     var chunk: [64 * 1024]u8 = undefined;
     var off: usize = 0;
     while (true) {
@@ -520,9 +510,9 @@ pub fn writeAtomic(path: [:0]const u8, tag: u64, body: []const u8, src: [:0]cons
         // The next piece: from the body, or read from `src`.
         var piece: []const u8 = undefined;
         if (in_fd >= 0) {
-            const n = linux.read(in_fd, &chunk, chunk.len);
-            if (linux.errno(n) != .SUCCESS) {
-                err = linux.errno(n);
+            const n = sys.read(in_fd, &chunk, chunk.len);
+            if (sys.errno(n) != .SUCCESS) {
+                err = sys.errno(n);
                 break;
             }
             if (n == 0) break;
@@ -534,9 +524,9 @@ pub fn writeAtomic(path: [:0]const u8, tag: u64, body: []const u8, src: [:0]cons
         }
         var w_off: usize = 0;
         while (w_off < piece.len) {
-            const n = linux.write(fd, piece[w_off..].ptr, piece.len - w_off);
-            if (linux.errno(n) != .SUCCESS) {
-                err = linux.errno(n);
+            const n = sys.write(fd, piece[w_off..].ptr, piece.len - w_off);
+            if (sys.errno(n) != .SUCCESS) {
+                err = sys.errno(n);
                 break;
             }
             w_off += n;
@@ -544,26 +534,26 @@ pub fn writeAtomic(path: [:0]const u8, tag: u64, body: []const u8, src: [:0]cons
         if (err != null) break;
         total += piece.len;
     }
-    if (err == null and linux.errno(linux.fsync(fd)) != .SUCCESS) err = .IO;
-    _ = linux.close(fd);
+    if (err == null and sys.errno(sys.fsync(fd)) != .SUCCESS) err = .IO;
+    _ = sys.close(fd);
     const canceled = if (cancel) |c| c.load(.acquire) else false;
     if (err != null or canceled) {
-        _ = linux.unlinkat(linux.AT.FDCWD, tmp.ptr, 0);
+        _ = sys.unlinkat(sys.AT.FDCWD, tmp.ptr, 0);
         if (err) |e| return .{ .failed = e };
         return .canceled;
     }
-    const mv = linux.renameat(linux.AT.FDCWD, tmp.ptr, linux.AT.FDCWD, path.ptr);
-    if (linux.errno(mv) != .SUCCESS) {
-        _ = linux.unlinkat(linux.AT.FDCWD, tmp.ptr, 0);
-        return .{ .failed = linux.errno(mv) };
+    const mv = sys.renameat(sys.AT.FDCWD, tmp.ptr, sys.AT.FDCWD, path.ptr);
+    if (sys.errno(mv) != .SUCCESS) {
+        _ = sys.unlinkat(sys.AT.FDCWD, tmp.ptr, 0);
+        return .{ .failed = sys.errno(mv) };
     }
     // The rename is durable once the directory is synced.
     var dbuf: [4096]u8 = undefined;
     const dir = if (dir_end) |e| (std.fmt.bufPrintSentinel(&dbuf, "{s}", .{if (e == 0) "/" else path[0..e]}, 0) catch null) else @as(?[:0]u8, null);
-    const drc = linux.openat(linux.AT.FDCWD, if (dir) |d| d.ptr else ".", .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-    if (linux.errno(drc) == .SUCCESS) {
-        _ = linux.fsync(@intCast(drc));
-        _ = linux.close(@intCast(drc));
+    const drc = sys.openat(sys.AT.FDCWD, if (dir) |d| d.ptr else ".", .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+    if (sys.errno(drc) == .SUCCESS) {
+        _ = sys.fsync(@intCast(drc));
+        _ = sys.close(@intCast(drc));
     }
     return .{ .ok = total };
 }
@@ -598,67 +588,66 @@ pub const Child = struct {
         var perr: [2]i32 = .{ -1, -1 };
         var pst: [2]i32 = .{ -1, -1 };
         errdefer for ([_]*[2]i32{ &pin, &pout, &perr, &pst }) |pp| for (pp) |fd| if (fd >= 0) {
-            _ = linux.close(fd);
+            _ = sys.close(fd);
         };
-        if (linux.errno(linux.pipe2(&pin, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
-        if (linux.errno(linux.pipe2(&pout, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
-        if (capture_err and linux.errno(linux.pipe2(&perr, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
-        if (linux.errno(linux.pipe2(&pst, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
+        if (sys.errno(sys.pipe2(&pin, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
+        if (sys.errno(sys.pipe2(&pout, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
+        if (capture_err and sys.errno(sys.pipe2(&perr, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
+        if (sys.errno(sys.pipe2(&pst, .{ .CLOEXEC = true })) != .SUCCESS) return error.SystemResources;
         const envp: [*:null]const ?[*:0]const u8 = @ptrCast(environ);
-        const rc = linux.fork();
-        if (linux.errno(rc) != .SUCCESS) return error.SystemResources;
+        const rc = sys.fork();
+        if (sys.errno(rc) != .SUCCESS) return error.SystemResources;
         if (rc == 0) {
             // The child: only raw syscalls until execve.
-            _ = linux.setpgid(0, 0);
-            _ = linux.dup2(pin[0], 0);
-            _ = linux.dup2(pout[1], 1);
-            if (capture_err) _ = linux.dup2(perr[1], 2);
+            _ = sys.setpgid(0, 0);
+            _ = sys.dup2(pin[0], 0);
+            _ = sys.dup2(pout[1], 1);
+            if (capture_err) _ = sys.dup2(perr[1], 2);
             // Keep the status pipe (CLOEXEC): move it to fd 3, close everything above.
-            _ = linux.dup2(pst[1], 3);
-            _ = linux.fcntl(3, linux.F.SETFD, linux.FD_CLOEXEC);
-            _ = linux.close_range(4, std.math.maxInt(i32), .{ .UNSHARE = false, .CLOEXEC = false });
-            if (cwd.len > 0 and linux.errno(linux.chdir(cwd.ptr)) != .SUCCESS) {
-                const e: u32 = @intFromEnum(linux.E.NOENT);
-                _ = linux.write(3, std.mem.asBytes(&e), 4);
-                linux.exit(127);
+            _ = sys.dup2(pst[1], 3);
+            _ = sys.fcntl(3, sys.F.SETFD, sys.FD_CLOEXEC);
+            os.closeFrom(4);
+            if (cwd.len > 0 and sys.errno(sys.chdir(cwd.ptr)) != .SUCCESS) {
+                const e: u32 = @intFromEnum(sys.E.NOENT);
+                _ = sys.write(3, std.mem.asBytes(&e), 4);
+                os.exitNow(127);
             }
-            const r = linux.execve(exe.ptr, @ptrCast(cargv.ptr), envp);
-            const e: u32 = @intFromEnum(linux.errno(r));
-            _ = linux.write(3, std.mem.asBytes(&e), 4);
-            linux.exit(127);
+            const r = sys.execve(exe.ptr, @ptrCast(cargv.ptr), envp);
+            const e: u32 = @intFromEnum(sys.errno(r));
+            _ = sys.write(3, std.mem.asBytes(&e), 4);
+            os.exitNow(127);
         }
         const pid: i32 = @intCast(rc);
-        _ = linux.close(pin[0]);
-        _ = linux.close(pout[1]);
-        if (capture_err) _ = linux.close(perr[1]);
-        _ = linux.close(pst[1]);
+        _ = sys.close(pin[0]);
+        _ = sys.close(pout[1]);
+        if (capture_err) _ = sys.close(perr[1]);
+        _ = sys.close(pst[1]);
         var e: u32 = 0;
-        const got = linux.read(pst[0], std.mem.asBytes(&e), 4);
-        _ = linux.close(pst[0]);
-        if (linux.errno(got) == .SUCCESS and got == 4) {
+        const got = sys.read(pst[0], std.mem.asBytes(&e), 4);
+        _ = sys.close(pst[0]);
+        if (sys.errno(got) == .SUCCESS and got == 4) {
             var st: i32 = 0;
-            _ = linux.wait4(pid, &st, 0, null);
-            _ = linux.close(pin[1]);
-            _ = linux.close(pout[0]);
-            if (capture_err) _ = linux.close(perr[0]);
+            _ = sys.wait4(pid, &st, 0, null);
+            _ = sys.close(pin[1]);
+            _ = sys.close(pout[0]);
+            if (capture_err) _ = sys.close(perr[0]);
             pin = .{ -1, -1 };
             pout = .{ -1, -1 };
             perr = .{ -1, -1 };
             pst = .{ -1, -1 };
-            const errno_: linux.E = @enumFromInt(e);
+            const errno_: sys.E = @enumFromInt(e);
             return switch (errno_) {
                 .NOENT, .NOTDIR => error.NotFound,
                 .ACCES, .PERM => error.Denied,
                 else => error.ExecFailed,
             };
         }
-        const pfd = linux.pidfd_open(pid, 0);
         setNonblock(pout[0]);
         setNonblock(pin[1]);
         if (capture_err) setNonblock(perr[0]);
         return .{
             .pid = pid,
-            .pidfd = if (linux.errno(pfd) == .SUCCESS) @intCast(pfd) else -1,
+            .pidfd = os.pidfdOpen(pid),
             .stdin = pin[1],
             .stdout = pout[0],
             .stderr = if (capture_err) perr[0] else -1,
@@ -666,7 +655,7 @@ pub const Child = struct {
     }
 
     pub fn closeFd(_: *Child, fd: *i32) void {
-        if (fd.* >= 0) _ = linux.close(fd.*);
+        if (fd.* >= 0) _ = sys.close(fd.*);
         fd.* = -1;
     }
 
@@ -681,48 +670,43 @@ pub const Child = struct {
     pub fn reap(c: *Child, block: bool) void {
         if (c.exited) return;
         var st: i32 = 0;
-        const rc = linux.wait4(c.pid, &st, if (block) 0 else linux.W.NOHANG, null);
-        if (linux.errno(rc) != .SUCCESS or rc == 0) {
-            if (linux.errno(rc) == .CHILD) c.exited = true;
+        const rc = sys.wait4(c.pid, &st, if (block) 0 else sys.W.NOHANG, null);
+        if (sys.errno(rc) != .SUCCESS or rc == 0) {
+            if (sys.errno(rc) == .CHILD) c.exited = true;
             return;
         }
         c.exited = true;
         const s: u32 = @bitCast(st);
-        c.code = if (s & 0x7f == 0) @intCast(linux.W.EXITSTATUS(s)) else 128 + @as(i32, @intCast(s & 0x7f));
+        c.code = if (s & 0x7f == 0) @intCast(sys.W.EXITSTATUS(s)) else 128 + @as(i32, @intCast(s & 0x7f));
     }
 
     /// SIGTERM to the process group, SIGKILL after `KILL_GRACE_NS`, then reap.
-    pub fn kill(c: *Child, wake_fd: i32) void {
-        _ = wake_fd;
+    pub fn kill(c: *Child) void {
         if (c.exited) return;
-        _ = linux.kill(-c.pid, .TERM);
+        _ = sys.kill(-c.pid, .TERM);
         const until = nowNs() + KILL_GRACE_NS;
         while (!c.exited) {
             const left = until -| nowNs();
             if (left == 0) break;
-            var fds = [_]linux.pollfd{.{ .fd = c.pidfd, .events = linux.POLL.IN, .revents = 0 }};
-            if (c.pidfd >= 0) _ = linux.poll(&fds, 1, @intCast(@max(1, left / std.time.ns_per_ms))) else {
-                const ts = linux.timespec{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
-                _ = linux.nanosleep(&ts, null);
-            }
+            var fds = [_]sys.pollfd{.{ .fd = c.pidfd, .events = sys.POLL.IN, .revents = 0 }};
+            // No pidfd (macOS, old Linux): look every 1 ms, so the child is reaped as soon as it ends.
+            if (c.pidfd >= 0) _ = sys.poll(&fds, 1, @intCast(@max(1, left / std.time.ns_per_ms))) else os.sleepNs(std.time.ns_per_ms);
             c.reap(false);
         }
         if (!c.exited) {
-            _ = linux.kill(-c.pid, .KILL);
+            _ = sys.kill(-c.pid, .KILL);
             c.reap(true);
         }
     }
 };
 
 fn setNonblock(fd: i32) void {
-    const fl = linux.fcntl(fd, linux.F.GETFL, 0);
-    _ = linux.fcntl(fd, linux.F.SETFL, fl | (1 << @bitOffsetOf(linux.O, "NONBLOCK")));
+    const fl = sys.fcntl(fd, sys.F.GETFL, 0);
+    _ = sys.fcntl(fd, sys.F.SETFL, fl | (1 << @bitOffsetOf(sys.O, "NONBLOCK")));
 }
 
 pub fn nowNs() u64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    return os.monoNs();
 }
 
 /// The program's path: as given when it has a `/`, else the first executable in `PATH`.
@@ -733,7 +717,7 @@ pub fn findProgram(gpa: std.mem.Allocator, name: []const u8) ![:0]u8 {
     while (it.next()) |dir| {
         if (dir.len == 0) continue;
         const full = try std.fmt.allocPrintSentinel(gpa, "{s}/{s}", .{ dir, name }, 0);
-        if (linux.errno(linux.faccessat(linux.AT.FDCWD, full.ptr, linux.X_OK, 0)) == .SUCCESS) return full;
+        if (sys.errno(sys.faccessat(sys.AT.FDCWD, full.ptr, sys.X_OK, 0)) == .SUCCESS) return full;
         gpa.free(full);
     }
     return error.NotFound;
@@ -745,7 +729,7 @@ pub const Proc = struct {
     queue: *completion.Queue,
     id: u64,
     child: Child,
-    wake_fd: i32,
+    efd: os.EventFd,
     lock: completion.Lock = .{},
     /// Stdout bytes not yet read (under `lock`).
     out: std.ArrayList(u8) = .empty,
@@ -764,8 +748,7 @@ pub const Proc = struct {
     pub const Line = union(enum) { line: []u8, eof, wait };
 
     pub fn wake(pr: *Proc) void {
-        const one: u64 = 1;
-        _ = linux.write(pr.wake_fd, std.mem.asBytes(&one), 8);
+        pr.efd.signal();
     }
 
     /// The next stdout line (owned by the caller, `gpa`), the end, or wait (the waiter is
@@ -837,7 +820,7 @@ pub const Proc = struct {
 
     fn free(pr: *Proc) void {
         pr.child.closeAll();
-        _ = linux.close(pr.wake_fd);
+        pr.efd.deinit();
         pr.out.deinit(pr.gpa);
         pr.in.deinit(pr.gpa);
         pr.gpa.destroy(pr);
@@ -858,17 +841,16 @@ pub const Proc = struct {
 
 /// Start a spawned child (UI thread): the `Proc` and its pump job.
 pub fn spawnProc(p: *Pool, id: u64, argv: []const [:0]u8, cwd: [:0]const u8) !*Proc {
-    const efd = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
-    if (linux.errno(efd) != .SUCCESS) return error.SystemResources;
-    errdefer _ = linux.close(@intCast(efd));
+    var efd = try os.EventFd.init();
+    errdefer efd.deinit();
     const child = try Child.start(p.gpa, argv, cwd, false);
     const pr = try p.gpa.create(Proc);
-    pr.* = .{ .gpa = p.gpa, .queue = p.queue, .id = id, .child = child, .wake_fd = @intCast(efd) };
+    pr.* = .{ .gpa = p.gpa, .queue = p.queue, .id = id, .child = child, .efd = efd };
     const j = try p.gpa.create(Job);
     j.* = .{ .waiter = .{ .task = 0, .seq = 0 }, .kind = .pump, .proc = pr };
     _ = p.submit(j) catch |e| {
         p.gpa.destroy(j);
-        pr.child.kill(-1);
+        pr.child.kill();
         pr.free();
         return e;
     };
@@ -897,32 +879,28 @@ fn pump(pr: *Proc, j: *Job) void {
             pr.post();
             pr.lock.unlock();
             // Wait for the release (or the pool's cancel); nothing more to pump.
-            var fds = [_]linux.pollfd{.{ .fd = pr.wake_fd, .events = linux.POLL.IN, .revents = 0 }};
+            var fds = [_]sys.pollfd{.{ .fd = pr.efd.fd, .events = sys.POLL.IN, .revents = 0 }};
             pr.lock.lock();
             const rel = pr.released;
             pr.lock.unlock();
             if (rel or j.cancel.load(.acquire)) break;
-            _ = linux.poll(&fds, 1, -1);
-            var v: u64 = 0;
-            _ = linux.read(pr.wake_fd, std.mem.asBytes(&v), 8);
+            _ = sys.poll(&fds, 1, -1);
+            pr.efd.consume();
             continue;
         }
-        var fds = [_]linux.pollfd{
-            .{ .fd = if (want_out) c.stdout else -1, .events = linux.POLL.IN, .revents = 0 },
-            .{ .fd = if (has_in and c.stdin >= 0) c.stdin else -1, .events = linux.POLL.OUT, .revents = 0 },
-            .{ .fd = if (c.exited) -1 else c.pidfd, .events = linux.POLL.IN, .revents = 0 },
-            .{ .fd = pr.wake_fd, .events = linux.POLL.IN, .revents = 0 },
+        var fds = [_]sys.pollfd{
+            .{ .fd = if (want_out) c.stdout else -1, .events = sys.POLL.IN, .revents = 0 },
+            .{ .fd = if (has_in and c.stdin >= 0) c.stdin else -1, .events = sys.POLL.OUT, .revents = 0 },
+            .{ .fd = if (c.exited) -1 else c.pidfd, .events = sys.POLL.IN, .revents = 0 },
+            .{ .fd = pr.efd.fd, .events = sys.POLL.IN, .revents = 0 },
         };
-        _ = linux.poll(&fds, fds.len, if (c.pidfd < 0 and !c.exited) 50 else -1);
-        if (fds[3].revents != 0) {
-            var v: u64 = 0;
-            _ = linux.read(pr.wake_fd, std.mem.asBytes(&v), 8);
-        }
+        _ = sys.poll(&fds, fds.len, if (c.pidfd < 0 and !c.exited) 50 else -1);
+        if (fds[3].revents != 0) pr.efd.consume();
         if (fds[0].revents != 0) {
             var chunk: [16 * 1024]u8 = undefined;
-            const n = linux.read(c.stdout, &chunk, chunk.len);
+            const n = sys.read(c.stdout, &chunk, chunk.len);
             pr.lock.lock();
-            if (linux.errno(n) == .AGAIN) {} else if (linux.errno(n) != .SUCCESS or n == 0) {
+            if (sys.errno(n) == .AGAIN) {} else if (sys.errno(n) != .SUCCESS or n == 0) {
                 c.closeFd(&c.stdout);
                 if (c.exited) pr.eof = true;
             } else pr.out.appendSlice(pr.gpa, chunk[0..n]) catch {};
@@ -931,12 +909,12 @@ fn pump(pr: *Proc, j: *Job) void {
         }
         if (fds[1].revents != 0) {
             pr.lock.lock();
-            const w = linux.write(c.stdin, pr.in.items.ptr, pr.in.items.len);
-            if (linux.errno(w) == .SUCCESS) {
+            const w = sys.write(c.stdin, pr.in.items.ptr, pr.in.items.len);
+            if (sys.errno(w) == .SUCCESS) {
                 const rest = pr.in.items.len - w;
                 std.mem.copyForwards(u8, pr.in.items[0..rest], pr.in.items[w..]);
                 pr.in.shrinkRetainingCapacity(rest);
-            } else if (linux.errno(w) != .AGAIN) {
+            } else if (sys.errno(w) != .AGAIN) {
                 pr.in.clearRetainingCapacity();
                 pr.close_in = true;
             }
@@ -944,7 +922,7 @@ fn pump(pr: *Proc, j: *Job) void {
         }
         if (fds[2].revents != 0 or c.pidfd < 0) c.reap(false);
     }
-    c.kill(-1);
+    c.kill();
     pr.lock.lock();
     pr.eof = true;
     pr.exited = true;
