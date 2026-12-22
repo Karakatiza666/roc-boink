@@ -2039,9 +2039,22 @@ test "lsp_analyze: a route file that the app's build leaves out is checked for i
     try tmp.dir.writeFile(io, .{ .sub_path = "routes/[...p]/Page.boink", .data = "<column></column>\n" });
     const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "routes/Page.android.boink" });
     const json = try answer(a, io, .{ .op = "diagnose", .path = path, .text = droid });
-    // No element of another target, and no FILE NAME of the dot.
+    // No element of another target.
     std.testing.expect(std.mem.indexOf(u8, json, "\"diagnostics\":[]") != null) catch |e| {
         std.debug.print("{s}\n", .{json});
+        return e;
+    };
+    // The file is compiled, for Android: an HTML element is an error there.
+    const html = try answer(a, io, .{ .op = "diagnose", .path = path, .text = "<div></div>\n" });
+    std.testing.expect(std.mem.indexOf(u8, html, "\"diagnostics\":[{") != null) catch |e| {
+        std.debug.print("{s}\n", .{html});
+        return e;
+    };
+    // With an error in the tree the scan names no module: the dot is no FILE NAME.
+    try tmp.dir.writeFile(io, .{ .sub_path = "routes/Card.boink", .data = droid });
+    const broken = try answer(a, io, .{ .op = "diagnose", .path = path, .text = droid });
+    std.testing.expect(std.mem.indexOf(u8, broken, "FILE NAME") == null) catch |e| {
+        std.debug.print("{s}\n", .{broken});
         return e;
     };
 }
