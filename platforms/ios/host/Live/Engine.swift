@@ -54,16 +54,7 @@ public func boinkHostLog(_ level: UInt32, _ msg: UnsafePointer<UInt8>?, _ len: I
 @_cdecl("boink_host_now")
 public func boinkHostNow() -> Int64 { nowMs() }
 
-/// Request `id` (`Http.send!`): main thread, from a task's fiber. Live/Http.swift does the transfer.
-@_cdecl("boink_host_http_start")
-public func boinkHostHttpStart(_ id: UInt32, _ req: UnsafePointer<UInt8>?, _ reqLen: Int, _ body: UnsafePointer<UInt8>?, _ bodyLen: Int) {
-    http.start(id: id, HttpRequest(text: Bytes.text(req, reqLen), body: Data(Bytes.copy(body, bodyLen))))
-}
-
-@_cdecl("boink_host_http_cancel")
-public func boinkHostHttpCancel(_ id: UInt32) {
-    http.cancel(id: id)
-}
+/// `boink_host_http_start` and `boink_host_http_cancel` are in Live/Http.swift.
 
 /// Worker answers wait (any thread): the main thread delivers them in a turn of their own.
 @_cdecl("boink_host_work_wake")

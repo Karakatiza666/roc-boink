@@ -6,9 +6,10 @@
 Checks: Info.plist parses; UILaunchScreen names UIImageName and UIColorName; CFBundleIconName is AppIcon;
 Assets.xcassets has the image set, the colour set and the app icon set that those names point to; every
 file named in a Contents.json exists and is a PNG of the size its scale says (LaunchLogo 128 pt, icon 1024 px);
-no two Swift files of one module (Core+Render+Live, Core+Render+Replay) have the same name.
+no two Swift files of one module (Core+Render+Live, Core+Render+Replay) have the same name;
+no @_cdecl symbol is declared twice in one module.
 Exit 1 with a message for each problem."""
-import json, os, plistlib, struct, sys
+import json, os, plistlib, re, struct, sys
 
 def png_size(path):
     with open(path, "rb") as f:
@@ -60,13 +61,18 @@ def main():
         bad.append("LaunchBackground.colorset: no colour")
     # swiftc refuses two files of one name in one module: the live app is Core+Render+Live, the replay app Core+Render+Replay.
     for mod in (("Core", "Render", "Live"), ("Core", "Render", "Replay")):
-        seen = {}
+        seen, syms = {}, {}
         for d in mod:
             for f in sorted(os.listdir(os.path.join(app, d))):
                 if f.endswith(".swift"):
                     if f in seen:
                         bad.append(f"{d}/{f} and {seen[f]}/{f}: one file name twice in the module {'+'.join(mod)}")
                     seen[f] = d
+                    # swiftc also refuses one @_cdecl symbol in two files of a module.
+                    for sym in re.findall(r'@_cdecl\("([^"]+)"\)', open(os.path.join(app, d, f)).read()):
+                        if sym in syms:
+                            bad.append(f"{d}/{f} and {syms[sym]}: @_cdecl {sym} twice in the module {'+'.join(mod)}")
+                        syms.setdefault(sym, f"{d}/{f}")
     for b in bad:
         print("launch_check.py:", b, file=sys.stderr)
     sys.exit(1 if bad else 0)

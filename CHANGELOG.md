@@ -49,6 +49,7 @@
 
 ### Tests and tools
 
+- `zig build ios-core-test` also runs tests/ios/launch_check.py, which now finds a `@_cdecl` symbol declared twice in one Swift module.
 - The iOS animation checks on slow machines: a late frame after a stall is not judged when an on-time frame is near, and the screenshot test of a fade runs once more when it misses the fade.
 - The DVUI spec drivers build an app with `.boink` templates with boink; the DVUI counter and todo list templates have specs.
 - `zig build ios-engine` builds the engine for the iOS simulator and iOS devices on Linux, and `zig build ios-archive` checks the app archive of `platforms/ios` and `boink ios-retag sim|device`, which marks it for iOS.

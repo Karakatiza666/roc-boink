@@ -989,7 +989,8 @@ fn addAnim(b: *std.Build) void {
 //   zig build ios-core-test  scripts/ios-core.sh test: swiftc compiles platforms/ios/host/Core and its tests
 //                            against libboink_anim.a of the host (the one parser: hostlib/anim/c.zig), then runs
 //                            them: the recordings of tests/mobile/parity that name ios, the vectors of
-//                            tests/mobile/anim, the registry cases. No swiftc: skipped, IOS_CORE_REQUIRED=1 fails it
+//                            tests/mobile/anim, the registry cases. No swiftc: skipped, IOS_CORE_REQUIRED=1 fails it.
+//                            Also tests/ios/launch_check.py (bundle assets, Swift file names and @_cdecl symbols)
 fn addIosCore(b: *std.Build) void {
     const step = b.step("ios-core-test", "The Swift core of the iOS host (no SwiftUI) on Linux: mirror replay of the ios recordings, the animation vectors, the plan and registry cases, against the shared Zig parser");
     const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_anim", .root_module = b.createModule(.{
@@ -1004,6 +1005,10 @@ fn addIosCore(b: *std.Build) void {
     run.has_side_effects = true;
     run.stdio = .inherit;
     step.dependOn(&run.step);
+    // Duplicate Swift file names and @_cdecl symbols fail here on Linux, not first on the Mac runner.
+    const names = b.addSystemCommand(&.{ "python3", "-I", "tests/ios/launch_check.py" });
+    names.has_side_effects = true;
+    step.dependOn(&names.step);
 }
 
 //   zig build android-engine       zig-out/android/<abi>/lib/libboink_engine.a (arm64-v8a, x86_64)
