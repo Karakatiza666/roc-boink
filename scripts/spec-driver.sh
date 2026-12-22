@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The gates of the Blitz and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
 # walk, runner dvui-walk: 6.4, SP3c): every
-# spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm,
+# spec (examples/*/specs/*.scm, examples/dvui/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm,
 # tests/dvui/scripts/*.scm, tests/dvui/sched/*.scm, tests/blitz/*/*.scm and
 # tests/parity/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
@@ -51,7 +51,9 @@
 # backend; zig build spec-dvui-walk -Ddvui passes it). Each app is linked with it (`zig cc`).
 # Each run has 60 s at most (the walk 120 s). The DVUI drivers build and run every spec at
 # --opt speed and dev, the walk also with the variants of VARIANTS (below; docs/BOINK_SPECS.md
-# 6.8); the Blitz host at dev, tests/blitz's specs at speed (opts_of). Work files:
+# 6.8); the Blitz host at dev, tests/blitz's specs at speed (opts_of). An app in a directory of
+# .boink templates (or a routes/ tree) is built by boink, on every driver (examples/dvui/*/specs
+# are such apps). Work files:
 # .tmp/spec-HOST/ (the lines and outputs of a spec under lines/DIR and out/DIR;
 # .tmp/spec-HOST-KofN/ with --no-mutant K/N, .tmp/spec-HOST-mutants/ with --mutants,
 # .tmp/spec-HOST-mutants-KofN/ with --mutants K/N, so the parts can run at the same time). The
@@ -98,7 +100,7 @@ work=$root/.tmp/spec-$host
 work=$work${part:+-${part%/*}of${part#*/}}
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
+specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
@@ -153,24 +155,38 @@ fi
 build_app() {
 	local dir=$1 src=$2 exe=$3 opt=${4:-dev} log=$3.build
 	rm -f "$exe" "$exe.a"
+	# An app in a directory of .boink templates is built by boink, and so is a routed app (a
+	# routes/ tree, RT3): plain roc does not compile the templates.
+	local templates=0
+	if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null || [ -d "$dir/$(dirname "$src")/routes" ]; then
+		templates=1
+		# Blitz: scripts/blitz.sh's choice. DVUI: BOINK (zig build's), else zig-out/bin/boink
+		# (scripts/blitz.sh needs the Blitz toolchain).
+		if [ -z "$boink" ]; then
+			if [ "$host" = blitz ]; then
+				boink=$(abs "$(scripts/blitz.sh boink-bin)")
+			else
+				boink=$(abs "${BOINK:-zig-out/bin/boink}")
+			fi
+			[ -x "$boink" ] || { echo "spec-$host: no boink (BOINK, or zig build installs it)" >&2; boink=; return 1; }
+		fi
+	fi
 	if [ "$host" = blitz ]; then
 		# An html app linked with the spec host (spec.roc's inputs): a Blitz one (tests/blitz,
 		# examples/blitz; SP4c) or a web app (the parity and spec apps), by the platform its
 		# header names. Both take `main : App(Model)` (FL1), which says whether the app has
-		# `ops`, so a web app links spec.roc in place of the web platform. An app in a
-		# directory of .boink templates is built by boink (as scripts/blitz.sh build does with
-		# the plain host), and so is a routed app (a routes/ tree, RT3).
+		# `ops`, so a web app links spec.roc in place of the web platform. A template app is
+		# built by boink, as scripts/blitz.sh build does with the plain host.
 		local dep=./platforms/web/main.roc with=$pf cmd=("$roc" build $ROC_LOWER --opt="$opt")
 		if grep -q 'platform "[./]*platforms/blitz/main\.roc"' "$dir/$src"; then
 			dep=./platforms/blitz/main.roc
 		fi
-		if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null || [ -d "$dir/$(dirname "$src")/routes" ]; then
-			[ -n "$boink" ] || boink=$(scripts/blitz.sh boink-bin) || { echo "spec-blitz: no boink" >&2; return 1; }
-			cmd=("$boink" build --roc="$roc" --opt="$opt")
-		fi
+		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --opt="$opt")
 		(cd "$dir" && "${cmd[@]}" --replace-dep "$dep" "$with" --output="$exe" "$src") >"$log" 2>&1
 	else
-		(cd "$dir" && "$roc" build $ROC_LOWER --opt="$opt" --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
+		local cmd=("$roc" build $ROC_LOWER)
+		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc")
+		(cd "$dir" && "${cmd[@]}" --opt="$opt" --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
 	fi
 	[ -x "$exe" ] || { cat "$log" >&2; echo "spec-$host: $src did not build" >&2; return 1; }
@@ -348,19 +364,21 @@ pick() {
 
 # build_mutant SPEC OLD NEW: the spec's app of this runner with OLD made NEW (once), in a copy
 # of the tree's layout (the packages and platforms linked), built into $work/bin/mutant-NAME.
+# With `mutant_of` set (kill_template_mutant), OLD is in that file of the app, not in app.roc.
 build_mutant() {
 	local s=$1 old=$2 new=$3 name lines app m
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$(key "$s").txt
 	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
+	local file=${mutant_of:-$app}
 	m=$work/mutant-$name
 	rm -rf "$m"
 	mkdir -p "$m/$(dirname "$app")"
 	# The app's own files beside it (an imported stylesheet, its modules).
-	for f in "$(dirname "$app")"/*; do [ "$f" = "$app" ] || ln -s "$root/$f" "$m/$f"; done
+	for f in "$(dirname "$app")"/*; do [ "$f" = "$file" ] || ln -s "$root/$f" "$m/$f"; done
 	ln -s "$root/platforms" "$m/platforms"
 	ln -s "$root/packages" "$m/packages"
-	python3 -I - "$app" "$m/$app" "$old" "$new" <<-'PY' || return 1
+	python3 -I - "$file" "$m/$file" "$old" "$new" <<-'PY' || return 1
 		import sys
 		src, dst, old, new = sys.argv[1:]
 		s = open(src).read()
@@ -398,6 +416,13 @@ kill_mutant() {
 	fi
 	[ -n "$why" ] || why=$(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')
 	echo "spec-$host: mutant ($what) killed: $why"
+}
+
+# kill_template_mutant SPEC FILE OLD NEW WHAT (DV14): kill_mutant with OLD in FILE, a template of
+# the spec's app. It is killed only if the runner builds the templates with boink.
+kill_template_mutant() {
+	local mutant_of=$2
+	kill_mutant "$1" "$3" "$4" "$5"
 }
 
 # kill_host_mutant SPEC MUTANT WHAT FIRST AT (ST1c, blitz; EV8, dvui-walk): the spec's own app on the spec
@@ -493,6 +518,10 @@ if [ $mutant = 1 ]; then
 	# (SP3b: `advance` moves the simulation's clock, the seed starts it).
 	kill_mutant examples/counter_l3/specs/counter.scm "count: m.count + 1" "count: m.count + 0" "the counter without +1" || exit 1
 	kill_mutant tests/spec/specs/timers.scm "ctx.after!(500," "ctx.after!(5000," "the timer of 5 s" || exit 1
+	# DV14: the counter template without its +1 (the DVUI drivers build it with boink).
+	if [ "$host" != blitz ]; then
+		kill_template_mutant examples/dvui/counter/specs/counter.scm examples/dvui/counter/Counter.boink "count = count + 1" "count = count + 0" "the counter template without +1" || exit 1
+	fi
 	# SP3c: the walk's keys (a key handler that logs another key).
 	if [ "$host" = dvui-walk ]; then
 		kill_mutant tests/dvui/specs/walk.scm 'log: "key ${e.key}"' 'log: "key ${e.key}?"' "the key handler logging another key" || exit 1

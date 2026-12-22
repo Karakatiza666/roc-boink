@@ -2093,6 +2093,7 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
     run.addFileArg(host_obj.getEmittedBin());
     run.has_side_effects = true;
+    useBoink(run);
     b.step("spec-dvui", "Run the specs on the DVUI spec driver (engine only) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
     // In parts, one CI step each: spec-dvui-1 to -3 the specs of every third app (`--no-mutant
     // 1/3` to `3/3`), spec-dvui-mutants the mutants. In one job the step ran past the 600 s cap
@@ -2102,12 +2103,14 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
         r.addFileArg(host_obj.getEmittedBin());
         r.addArgs(&.{ "--no-mutant", b.fmt("{s}/3", .{part}) });
         r.has_side_effects = true;
+        useBoink(r);
         b.step(b.fmt("spec-dvui-{s}", .{part}), b.fmt("Run part {s} of the specs on the DVUI spec driver (scripts/spec-driver.sh dvui --no-mutant {s}/3)", .{ part, part })).dependOn(&r.step);
     }
     const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
     mutants.addFileArg(host_obj.getEmittedBin());
     mutants.addArg("--mutants");
     mutants.has_side_effects = true;
+    useBoink(mutants);
     b.step("spec-dvui-mutants", "Run the DVUI spec driver's mutants (scripts/spec-driver.sh dvui --mutants): each must fail its spec").dependOn(&mutants.step);
 }
 
@@ -2142,7 +2145,14 @@ fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui-walk", roc, b.graph.zig_exe });
     run.addFileArg(host_lib.getEmittedBin());
     run.has_side_effects = true;
+    useBoink(run);
     step.dependOn(&run.step);
+}
+
+/// The boink of this build for a spec driver run: it builds the specs' template apps.
+fn useBoink(run: *std.Build.Step.Run) void {
+    if (boink_step) |s| run.step.dependOn(s);
+    run.setEnvironmentVariable("BOINK", boink_path);
 }
 
 /// The public-suffix lookup (hostlib/psl.zig) with its trie: `psl_gen.zig`, built for the build
