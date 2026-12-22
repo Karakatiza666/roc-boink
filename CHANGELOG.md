@@ -27,6 +27,7 @@
 - The tests of `boink new` check the `roc:` entry in the header of each platform.
 - The Kotlin and Swift cores run the rules of the native stack from `tests/mobile/nav/stack.cases`: live screens, the gesture of a covered screen, the end of a pop and dropped events.
 - The Swift core of iOS runs the cases of `tests/mobile/anim/play.cases`, and the `plays.jsonl` of the recording `motion` has the line of its `play:` for both cores. The iOS replay app has the case `loop`.
+- `zig build dev-android` runs `boink dev` on an Android app with a fake adb on Linux, with no device: a markup swap, a rebuild with the model kept, a compile error on the app and the end.
 
 ## 0.0.7 (2026-12-21)
 

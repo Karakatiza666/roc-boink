@@ -38,6 +38,7 @@
 //!   zig build android-archive  examples/android/counter as the x64glibc and arm64glibc app archives, checked (A3)
 //!   zig build android-engine, android-engine-test  the Android engine adapter (staged macOS adapter, A4) and its tests
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
+//!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
@@ -1440,6 +1441,17 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         last = &run.step;
     }
     step.dependOn(last);
+
+    // MD5: `boink dev --host=android` with a fake adb (tests/android/fake_adb.py); the program it
+    // starts is the dev build linked with this sink.
+    const dev = b.addSystemCommand(&.{ "scripts/dev-android.sh", roc });
+    dev.addFileArg(host.getEmittedBin());
+    dev.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+    dev.setEnvironmentVariable("BOINK", boink_path);
+    dev.has_side_effects = true;
+    dev.stdio = .inherit;
+    if (boink_step) |s| dev.step.dependOn(s);
+    b.step("dev-android", "boink dev on an Android app with a fake adb: a build, a markup swap, a rebuild with the model kept, a compile error on the app, the quit file (scripts/dev-android.sh)").dependOn(&dev.step);
     addMobileParity(b, roc, dir, host);
 }
 
