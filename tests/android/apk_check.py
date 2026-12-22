@@ -18,7 +18,7 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
   5c. assets/licenses/bionic-crt-BSD-2-Clause.txt (the BSD-2-Clause duty of the bionic crt objects in
      libboink_app.so) and assets/licenses/apache-2.0-androidx.txt are in the APK (debug and release);
   5d. HTTP (AD4): the manifest has the INTERNET permission; only the debug APK has a networkSecurityConfig, and
-     its XML permits cleartext for 127.0.0.1 and localhost only; no APK sets usesCleartextTraffic;
+     its XML permits cleartext for 127.0.0.1, localhost and 10.0.2.2 only; no APK sets usesCleartextTraffic;
   5e. the default launch screen (LG3): the application theme is style/Theme.Boink.Splash, the application has an icon,
      and the resources hold drawable/splash_icon, the Android 12 splash style and mipmap/ic_launcher;
   6. the device profiles of A9 can install it: the Pixel 8 Pro (SDK 36, arm64-v8a) and the
@@ -156,8 +156,8 @@ def network_checks(bad, apk, tools, badging, tree, release):
     if len(re.findall(r"E: domain-config", xml)) != 1 or "A: cleartextTrafficPermitted=true" not in xml:
         bad.append("debug: the network config must have one domain-config with cleartextTrafficPermitted=true")
     domains = re.findall(r"T: '([^']*)'", xml)
-    if sorted(domains) != ["127.0.0.1", "localhost"]:
-        bad.append(f"debug: the network config names {domains}, not 127.0.0.1 and localhost only")
+    if sorted(domains) != ["10.0.2.2", "127.0.0.1", "localhost"]:
+        bad.append(f"debug: the network config names {domains}, not 127.0.0.1, localhost and 10.0.2.2 only")
 
 
 def splash_checks(bad, apk, tools, tree):
