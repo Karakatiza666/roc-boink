@@ -2,10 +2,11 @@
 # build time. The expects compare a direct call with `Interp` on the same description (the
 # differential test) and check the refusals. `main!` prints each kernel for
 # tests/wgsl/run.sh, which compares it with its golden and validates it with naga.
-app [main!] { wgsl: "../../packages/wgsl/main.roc" }
+app [main!] { fe: "../../packages/floatexp/main.roc", wgsl: "../../packages/wgsl/main.roc" }
 
 import wgsl.Wgsl
 import wgsl.Interp
+import fe.Complex
 
 Value : Interp.Value
 
@@ -295,6 +296,42 @@ sums = |id, inputs| pair_sum(inputs.xs, id.index) + pair_sum(inputs.xs, id.index
 
 # ---- floatexp's Complex in a kernel ----
 
+Parts : { re : F32, im : F32, e : I32 }
+
+FeIn : { zs : Wgsl.Buffer(Parts), cs : Wgsl.Buffer(Parts) }
+
+## One step `z^2 + c` in floatexp, with its checked I32 exponent math as it is.
+fe_step : Wgsl.Id, FeIn -> Parts
+fe_step = |id, inputs| {
+	z = Complex.from_parts(inputs.zs.at(id.index))
+	c = Complex.from_parts(inputs.cs.at(id.index))
+	w = z.square().add(c)
+	{ re: w.re, im: w.im, e: w.e }
+}
+
+fe_zs : List(Parts)
+fe_zs = [{ re: 1.5, im: 0.25, e: 3 }, { re: 0, im: 0, e: 0 }, { re: 1, im: -1, e: -40 }, { re: 1.25, im: 1.75, e: 100 }, { re: -1.5, im: 0.5, e: -3 }, { re: 3, im: 0, e: -70 }]
+
+fe_cs : List(Parts)
+fe_cs = [{ re: 1, im: 1, e: 0 }, { re: 1.5, im: 0, e: 2 }, { re: 1, im: 1, e: -1 }, { re: 1, im: 0, e: -10 }, { re: 0, im: 0, e: 0 }, { re: -1, im: 0.5, e: -139 }]
+
+parts_value : Parts -> Value
+parts_value = |p| Value.Fields([{ name: "e", value: Value.I32(p.e) }, { name: "im", value: Value.F32(p.im) }, { name: "re", value: Value.F32(p.re) }])
+
+expect {
+	inputs = { zs: Wgsl.Buffer.from_list(fe_zs), cs: Wgsl.Buffer.from_list(fe_cs) }
+	direct = ids(fe_zs.len()).map(|i| parts_value(fe_step(Wgsl.Id.at(i), inputs)))
+	buffers = [{ name: "cs", items: fe_cs.map(parts_value) }, { name: "zs", items: fe_zs.map(parts_value) }]
+	Interp.dispatch(Wgsl.describe(fe_step), buffers, 6) == Ok(direct)
+}
+
+# The CPU result itself: (1.5 + 0.25i)^2 * 2^6 + (1 + i) = 141 + 49i.
+expect {
+	inputs = { zs: Wgsl.Buffer.from_list(fe_zs), cs: Wgsl.Buffer.from_list(fe_cs) }
+	w = fe_step(Wgsl.Id.at(0), inputs)
+	w.re * 128 == 141 and w.im * 128 == 49 and w.e == 7
+}
+
 # ---- refusals ----
 
 fact : U32 -> U32
@@ -338,7 +375,12 @@ refusal = |result| match result {
 
 expect refusal(Wgsl.compile(recursive)).contains("WGSL has no recursion")
 expect refusal(Wgsl.compile(wide)).contains("F64")
-expect refusal(Wgsl.compile(checked)).contains("use `plus_wrap`")
+# Checked integer math translates to WGSL's wrapping operators.
+expect
+	match Wgsl.compile(checked) {
+		Ok(compiled) => compiled.kernel.source.contains(" + ")
+		Err(_) => Bool.False
+	}
 expect refusal(Wgsl.compile(tagged)).contains("tag union")
 expect refusal(Wgsl.compile(listed)).contains("Wgsl.Buffer")
 expect refusal(Wgsl.compile(no_id)).contains("Wgsl.Id")
@@ -389,6 +431,7 @@ kernels = [
 	("colour", Wgsl.compile(colour)),
 	("counted", Wgsl.compile(counted)),
 	("sums_inline", Wgsl.compile_inline(sums)),
+	("fe_step", Wgsl.compile(fe_step)),
 ]
 
 main! = |_args| {

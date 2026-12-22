@@ -11,6 +11,10 @@
 # The emitter walks the rows and regions of the description, not a tree: each node is one
 # WGSL `let`, a loop is a WGSL `loop` with one `var` per slot, an exiting `match` or `if`
 # is an `if` chain, and a helper row of the `graph` view is a WGSL function.
+#
+# Integer `+`, `-` and `*` wrap in WGSL. On the CPU, Roc's checked `+`, `-` and `*` crash on
+# overflow, so a kernel gives the same result on both only where no such operation
+# overflows; use `plus_wrap`, `minus_wrap` and `times_wrap` where wrapping is the intent.
 Wgsl :: {}.{
 
 	## The index of one invocation: `gid.x` in WGSL, the item a kernel computes.
@@ -1104,16 +1108,11 @@ Wgsl :: {}.{
 				_ => Err(Unsupported("`${owner}.${method}` has no WGSL form; a kernel calls builtins of F32, I32, U32 and Bool, and functions with bodies"))
 			}
 		}
-		checked = |sym|
-			if float or node.speculatable {
-				infix(sym)
-			} else {
-				Err(Unsupported("`${owner}.${method}` crashes on overflow in Roc and wraps in WGSL; use `${method}_wrap`"))
-			}
 		match method {
-			"plus" => checked("+")
-			"minus" => checked("-")
-			"times" => checked("*")
+			# Checked integer math wraps in WGSL, where Roc on the CPU crashes on overflow.
+			"plus" => infix("+")
+			"minus" => infix("-")
+			"times" => infix("*")
 			"plus_wrap" => infix("+")
 			"minus_wrap" => infix("-")
 			"times_wrap" => infix("*")

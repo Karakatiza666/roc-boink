@@ -2,9 +2,9 @@
 #
 # A kernel is ordinary Roc, so an `expect` can call it. This runs the description of it
 # instead, with the semantics the translator gives each node, so that comparing the two
-# checks the description and the WGSL rules: `F32` math stays `F32`, a checked integer
-# operation that overflows is an error (the translator refuses it unless the compiler
-# proves it safe), and a wrapping one wraps. `pack` and `unpack` turn values into the
+# checks the description: `F32` math stays `F32`, a checked integer operation that
+# overflows is an `Overflow` error as Roc crashes there (the WGSL kernel wraps), and a
+# wrapping one wraps. `pack` and `unpack` turn values into the
 # bytes of a buffer and back, by the kernel's layout.
 import Wgsl
 

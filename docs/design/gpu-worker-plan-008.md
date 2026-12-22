@@ -168,7 +168,7 @@ Recommendation: R3. D1 is a separate decision for 0.0.9, with the spike's findin
 | 3 | Fresh wasm instance, static state | Mostly settled. The allocator starts itself at the first allocation (`hostlib/alloc.zig:248` to `:254`, `poolInit`). The stack canary is off until `writeStackCanary` runs (`canary.zig:9` to `:21`; only `start` calls it, `host.zig:448`), so the job entry must call it first. `roc_crashed` traps and keeps the message only with `LOG_CRASH` (`hostlib/roc.zig:47` to `:52`), so the entry sets it. A pure job reaches no engine state (`REPLIES`, `CUR_TASK`, the tasks): it calls no hosted function. The new instance needs a stub for every `env` import (`runtime.js:293` to `:305`). Left for S1: whether compiled Roc code grows memory or keeps state of its own before its first call (`alloc.zig:56`, `KIND_FOREIGN`, "grown by other code (Roc's boxy runtime)") | read; S1 runs one job |
 | 4 | One device per app on low-end phones | spike: GPU14 on the emulator and the Pixel | spike |
 | 5 | WGSL loop form | needs the translator (GPU12) | spike |
-| 6 | Integer overflow | decision: kernels use wrapping operations (`plus_wrap`); hand-written WGSL kernels wrap, and the CPU twin uses `*_wrap` | rule for GPU10 |
+| 6 | Integer overflow | settled (user, 2026-12-22): the translator translates checked integer `+`, `-`, `*` as wrapping WGSL operators; the CPU crashes on an overflow where the GPU wraps. Hand-written WGSL kernels wrap | rule for GPU10, GPU12 |
 | 7 | F32 semantics | tolerances from measurement in GPU10 | measure |
 | 8 | BLA on the GPU | kept in a Worker job (design) | none |
 | 9 | GL surfaces under X11 and Wayland | spike S3 (GPU16) | spike |
@@ -184,7 +184,7 @@ Recommendation: R3. D1 is a separate decision for 0.0.9, with the spike's findin
 | U2 | The DVUI render module on `wgpu-native` (design 6.11) is XL and makes every DVUI window need a GPU adapter. In 0.0.8? | No: R3, the spike S3 only; DVUI answers `Unsupported` for GPU kinds and gets the Worker. Decide D1 for 0.0.9 |
 | U3 | The WGSL translator needs the reify compiler (not the pin, not here). Ship hand-written WGSL kernels with CPU twins in 0.0.8? | Yes; the translator later, as its own row with the reify nightly |
 | U4 | Add `wgpu-native` v29.0.1.1 (MIT or Apache-2.0; 14 to 16 MB zipped per target) as a lazy, hash-pinned download for Android, macOS and DVUI? | Yes, pinned in `build.zig.zon`; license list by `cargo` in the release job |
-| U5 | Is all of stage 1 a gate for 0.0.8, or does 0.0.8 ship what passes? | Gate: GPU1 to GPU5, GPU9 to GPU11 and the Blitz rows (GPU6 to GPU8) if U1 gives a runner. Android and macOS GPU (GPU13 to GPU15) ship if green at the gate, else 0.0.9 (as Q-B4) |
+| U5 | Is all of stage 1 a gate for 0.0.8, or does 0.0.8 ship what passes? | Gate: GPU1 to GPU5, GPU9 to GPU11 and the Blitz rows (GPU6 to GPU8) if U1 gives a runner. Android and macOS GPU (GPU13 to GPU15) ship if green at the gate, else 0.0.9 (as Q-B4). `wgsl-test` (GPU12) is optional and not in the gate: it needs the reify compiler and is run by hand with `-Dreify-roc`. Mandelbrot uses generated `.wgsl` files (two stages, design 8.1) |
 | U6 | Pixel runs for a new `android-device` group `gpu` (Vulkan in the headless emulator is unverified)? | Yes |
 | U7 | The design keeps iOS out, but iOS is now a platform (`platforms/ios/main.roc`). In 0.0.8: iOS gets `core.Worker` (same engine, same glue as macOS) and answers `Unsupported` for GPU kinds? | Yes |
 

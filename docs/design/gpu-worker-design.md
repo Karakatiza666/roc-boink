@@ -637,9 +637,12 @@ DVUI can reuse the macOS pool's design and most of its code, because both run on
 | --- | --- | --- | --- |
 | `bigfloat` | builtins | `BigFloat` (sign, `List(U64)` limbs, I64 exponent) and its arithmetic | no |
 | `floatexp` | builtins | `FloatExp : { m : F32, e : I32 }` and its arithmetic | no |
-| `wgsl` | builtins | `Wgsl.map : Code(f) -> Try(Kernel, Error)`, `Wgsl.Buffer(a)`, `Wgsl.Rgba`, `Wgsl.Id`, the std430 packer, `Interp` | yes |
-| `mandelbrot` | `bigfloat`, `floatexp`, `wgsl` | `reference_orbit`, `bla_table` (pure, bytes out), the kernels as `Kernel` values, `render!` generic over `g.Compute(p, b, e)`, `View` math | yes |
-| app | `mandelbrot`, `core`, platform | template, handlers, `jobs`, one call to `render!` | yes |
+| `wgsl` | builtins | `Wgsl.map : Code(f) -> Try(Kernel, Error)`, `Wgsl.Buffer(a)`, `Wgsl.Rgba`, `Wgsl.Id`, the std430 packer, `Interp` | yes (an optional package; no Boink package, host or step needs it) |
+| `mandelbrot` | `bigfloat`, `floatexp` | `reference_orbit`, `bla_table` (pure, bytes out), the kernels as `Kernel` values over generated `.wgsl` text, `render!` generic over `g.Compute(p, b, e)`, `View` math | no |
+| kernel generator | `mandelbrot`'s kernel functions, `wgsl` | an app that writes each kernel's WGSL text and layout to a `.wgsl` file | yes |
+| app | `mandelbrot`, `core`, platform | template, handlers, `jobs`, one call to `render!` | no |
+
+The kernels reach the pinned compiler as text, in two stages (user decision, 2026-12-22). The generator app, built with the reify compiler, translates each kernel and writes `step.wgsl` and the others into the `mandelbrot` package, where they are committed. The package imports the text (`import "step.wgsl" as step_source : Str`) into a `Kernel` record, and the pinned compiler builds it and every app. Only a developer who changes a kernel runs the generator. `zig build wgsl-test` is optional and run by hand with `-Dreify-roc`; it is in no gate.
 
 No package imports `core` or a platform. The same `mandelbrot` release runs on web, Blitz and Android.
 
@@ -669,13 +672,17 @@ Inputs : {
 ## Run at most `chunk` iterations for one pixel, with rebasing.
 step : Wgsl.Id, Inputs -> Pixel
 
+# In the generator app (reify compiler): a compile-time constant, written to step.wgsl.
 step_kernel : Try(Kernel, Wgsl.Error)
-step_kernel = Wgsl.map(step)       # a compile-time constant
+step_kernel = Wgsl.map(step)
+
+# In the mandelbrot package (pinned compiler): the committed text.
+import "step.wgsl" as step_source : Str
 ```
 
 The orbit and the BLA table are buffer parameters, not `Code.Bound` captures. A captured value arrives as `List(Code.Value)`, and an orbit of 1e6 points would become 1e6 boxed records (`roc-reify-proposal.md`, 10.1). `Code.Bound` stays useful for small scalars later.
 
-CPU testing: `step` is an ordinary function. An `expect` calls it on a few pixels and compares with a direct F64 iteration. A second `expect` runs `Interp` on `Code.graph(step)` and compares with `step`. A third runs `render!` with a CPU fake handle that runs `Interp` (section 5.4), so the whole loop is tested with `roc test` and no GPU.
+CPU testing: `step` is an ordinary function. An `expect` calls it on a few pixels and compares with a direct F64 iteration. A second `expect`, in the generator app, runs `Interp` on `Code.graph(step)` and compares with `step`. A third runs `render!` with a CPU fake handle that runs `Interp` (section 5.4), so the whole loop is tested with `roc test` and no GPU.
 
 ### 8.4 The render loop
 
@@ -780,7 +787,7 @@ The first step of D1. Make a `wgpu-native` surface on an SDL window and clear it
 3. **Fresh wasm instance.** Does `roc_job` run in an instance that never ran `roc_init`? Is there static state in `host.zig` that a job reaches?
 4. **One device per app.** Blitz shares Vello's device. Is a second device on Android and macOS (beside Compose's or AppKit's renderer) a problem on low-end phones?
 5. **WGSL loop form.** Confirm that described loops map to WGSL `loop { }` with `var`s and no extra copies. Unverified.
-6. **Integer overflow.** Roc's `+` on `I32` crashes on overflow; WGSL wraps. Requiring `plus_wrap` in kernels is the simplest rule.
+6. **Integer overflow.** Settled (user, 2026-12-22): the translator translates Roc's checked integer `+`, `-` and `*` as WGSL's wrapping operators, so `floatexp` works in a kernel as it is. The CPU crashes on an overflow where the GPU wraps; they agree wherever no checked operation overflows. `plus_wrap` and the other `*_wrap` operations say that wrapping is the intent.
 7. **F32 semantics.** WGSL allows fused multiply-add and flushed subnormals. Set test tolerances from measurement.
 8. **BLA on the GPU.** This design builds the table in a Worker job. A GPU build can come later.
 9. **GL surfaces.** Can `wgpu-native`'s OpenGL backend make a surface on an SDL window under both X11 and Wayland (section 6.13, spike S3)? If not, a Linux machine with no Vulkan driver gets only the error.
