@@ -1,0 +1,20 @@
+test "Ctx.top: a task of a row that went writes at the root"
+ok 1 click css "button.go-top"
+ok 2 click css "button.drop"
+ok 3 host "sim"
+ok 4 advance 200
+ok 5 expect-text css "#top" "landed twice"
+ok 6 click css "#add"
+ok 7 click css "button.go-root"
+ok 8 click css "button.drop"
+ok 9 advance 200
+ok 10 expect-text css "#root" "idle"
+ok 11 click css "#add"
+ok 12 click css "button.go-parent"
+ok 13 click css "button.drop"
+ok 14 advance 200
+ok 15 expect-text css "#run" "landed"
+ok 16 expect-text css "#spawned" "landed"
+ok 17 host "expect" "running" "0"
+ok 18 expect-law
+passed 18 of 18

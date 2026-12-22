@@ -40,7 +40,7 @@ pub extern "C" fn roc_call(kind: u32, num: u64, text: RocStr, body: RocListWith<
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_write(block: u64, mode: u32, f: RocErasedCallable) {
     enter();
-    tasks::write(block, mode, f);
+    tasks::write(tasks::top_block(block), mode, f);
     leave();
 }
 
@@ -48,6 +48,7 @@ pub extern "C" fn roc_write(block: u64, mode: u32, f: RocErasedCallable) {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_model(block: u64) -> RocBox {
     enter();
+    let block = tasks::top_block(block);
     let m = if tasks::mode() == Mode::Record { engine::model_ref(block) } else { tasks::model(block) };
     leave();
     m
@@ -57,6 +58,7 @@ pub extern "C" fn roc_model(block: u64) -> RocBox {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_env(block: u64) -> RocListWith<u64, false> {
     enter();
+    let block = tasks::top_block(block);
     let e = if tasks::mode() == Mode::Record { engine::env_of(block) } else { tasks::env(block) };
     leave();
     e

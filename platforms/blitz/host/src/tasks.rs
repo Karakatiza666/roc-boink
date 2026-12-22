@@ -161,6 +161,8 @@ struct Info {
     /// The write set of its writes (WRITES W2, 3.5): the label scope of the handler that
     /// started it, its starter's for a task a task started, else all (`engine::ALL_WRITES`).
     writes: u64,
+    /// `Ctx.top`: reads and writes at the root block (`env_block` 0); its children too.
+    top: bool,
 }
 
 struct KeyEntry {
@@ -316,6 +318,8 @@ struct State {
     keys: Vec<KeyEntry>,
     /// Kind 65 (`Ctx.root`, F4): the next `Host.start!` is owned by the root block.
     root_next: bool,
+    /// Kind 65 with a text (`Ctx.top`): the next `Host.start!` also reads and writes at the root.
+    top_next: bool,
     snaps: Vec<Snap>,
     /// Live tasks whose env block is not the root (`engine::keep_before` while > 0).
     item_tasks: usize,
@@ -329,8 +333,8 @@ struct State {
     /// The anchor of each block a defer was registered for (the block may go first).
     defer_anchors: Vec<(u64, u64)>,
     /// Tasks `Host.start!` gave before `sim`/`real` (record mode): block, key, box, and
-    /// the act that started it with its write set (an await's task: its pending block).
-    recorded: Vec<(u64, String, RocErasedCallable, Option<(engine::Act, u64)>)>,
+    /// the act that started it with its write set (an await's task: its pending block), top.
+    recorded: Vec<(u64, String, RocErasedCallable, Option<(engine::Act, u64)>, bool)>,
     /// Main-stack writes made while the engine ran: block, box, writer's serial (0: none),
     /// write set (`engine::act_writes`).
     queued: Vec<(u64, RocErasedCallable, u32, u64)>,
@@ -393,6 +397,7 @@ impl State {
             serial: 0,
             keys: Vec::new(),
             root_next: false,
+            top_next: false,
             snaps: Vec::new(),
             item_tasks: 0,
             parked: Vec::new(),
@@ -649,8 +654,8 @@ fn enable_sim(seed: u64) {
 /// the act that started them (an await mounted before `sim`: its pending block).
 fn start_recorded() {
     let rec = std::mem::take(&mut ts().recorded);
-    for (block, key, task, act) in rec {
-        start_task_as(block, &key, task, act, false);
+    for (block, key, task, act, top) in rec {
+        start_task_as(block, &key, task, act, false, top);
     }
 }
 
@@ -1102,7 +1107,7 @@ pub fn shutdown() -> bool {
 #[cfg(feature = "spec")]
 pub fn reset() -> bool {
     let s = ts();
-    for (_, _, task, _) in std::mem::take(&mut s.recorded) {
+    for (_, _, task, ..) in std::mem::take(&mut s.recorded) {
         roc::decref_fn(task);
     }
     for (_, f, _, _) in std::mem::take(&mut ts().queued) {
@@ -1137,7 +1142,7 @@ pub fn abandoned() -> usize {
 /// After the engine is torn down: drop what is left (recorded boxes, snapshots).
 pub fn deinit() {
     let s = ts();
-    for (_, _, task, _) in std::mem::take(&mut s.recorded) {
+    for (_, _, task, ..) in std::mem::take(&mut s.recorded) {
         roc::decref_fn(task);
     }
     for (_, f, _, _) in std::mem::take(&mut s.queued) {
@@ -1332,18 +1337,21 @@ fn snap_of(bh: u64) -> Option<usize> {
 pub fn start_task(block: u64, key: &str, task: RocErasedCallable) {
     // `Ctx.root` (kind 65 just before): the root block owns the task.
     let root = std::mem::take(&mut ts().root_next);
+    let top = std::mem::take(&mut ts().top_next);
     let act = engine::act().map(|a| (a, engine::act_writes()));
     if mode() == Mode::Record {
         // Started with no act, a recorded task is the root's.
-        ts().recorded.push((block, key.to_string(), task, if root { None } else { act }));
+        ts().recorded.push((block, key.to_string(), task, if root { None } else { act }, top));
         return;
     }
-    start_task_as(block, key, task, act, root);
+    start_task_as(block, key, task, act, root, top);
 }
 
 /// `start_task` with the act that started the task (None: a task or `init!` did); `root`:
-/// owned by the root block, which keeps its key table (`Ctx.root`).
-fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>, root: bool) {
+/// owned by the root block, which keeps its key table (`Ctx.root`); `top`: it also reads and
+/// writes at the root block (`Ctx.top`; the tasks it starts come with kind 65 too).
+fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>, root: bool, top: bool) {
+    let block = if top { 0 } else { block };
     let mut owner = Owner { block: 0, sub: NONE };
     let mut path = String::new();
     let mut writes = engine::ALL_WRITES;
@@ -1411,6 +1419,7 @@ fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(en
         wrote: false,
         busy_named: false,
         writes,
+        top,
     }));
     s.live.push(i);
     if block != 0 {
@@ -1420,7 +1429,7 @@ fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(en
     let id = sched::spawn_detached(Body::Unit(task), i as *mut c_void);
     inf(i).id = id;
     unsafe { (*sched::get(id).unwrap()).label = inf(i).serial };
-    note(format!("t{} start [{}]{}{}{}", inf(i).serial, inf(i).path, if key.is_empty() { "" } else { " key " }, key, if root { " root" } else { "" }));
+    note(format!("t{} start [{}]{}{}{}", inf(i).serial, inf(i).path, if key.is_empty() { "" } else { " key " }, key, if top { " top" } else if root { " root" } else { "" }));
     if !key.is_empty() {
         enter_key(i, key);
     }
@@ -1473,6 +1482,7 @@ pub fn spawn_child(task: RocErasedCallable) -> u64 {
         wrote: false,
         busy_named: false,
         writes: c.writes,
+        top: c.top,
     }));
     s.live.push(i);
     if inf(i).env_block != 0 {
@@ -1671,6 +1681,15 @@ fn after_write() {
     let ps = std::mem::take(&mut s.parked);
     for (id, seq) in ps {
         sched::wake_if(id, seq);
+    }
+}
+
+/// `Ctx.top`: the block that the running task reads and writes at (its `write`, the tag of
+/// its defers, `model`, `env` and `part_gone`): the root for a top task, else `block`.
+pub fn top_block(block: u64) -> u64 {
+    match current_info() {
+        Some(i) if inf(i).top => 0,
+        _ => block,
     }
 }
 
@@ -2098,6 +2117,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
     // `Ctx.root` (F4): the next `Host.start!` is owned by the root block; any mode.
     if kind == 65 {
         ts().root_next = true;
+        ts().top_next = !a.text().is_empty();
         return answer(200, 0, b"", b"");
     }
     // `Window.focus!` (M6): raise the window showing the first match of a selector.
