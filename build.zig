@@ -683,6 +683,8 @@ pub fn build(b: *std.Build) void {
             const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "blitz", roc, b.graph.zig_exe, "--no-mutant" });
             if (part.len > 0) run.addArg(b.fmt("{s}/3", .{part}));
             run.has_side_effects = true;
+            // examples/routes has a Build.roc: boink runs its plugin on the plugin platform's host.
+            run.step.dependOn(plugin_host_step);
             if (part.len == 0) {
                 b.step("spec-blitz", "Run the specs on the Blitz spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
             } else {
