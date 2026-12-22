@@ -878,6 +878,7 @@ EOF
 	served_mutant 'a popstate ignores the index of its entry' tests/spec/specs/router.scm expect-text platforms/web/www/router.js 'at = i ?? at;' 'at = at;'
 	served_mutant 'a Back restores no scroll' tests/spec/specs/router.scm expect-scroll platforms/web/www/router.js "if (kind === 'pop' && restore()) {" 'if (false) {'
 	served_mutant 'a javascript: URL is followed' tests/spec/specs/router.scm click platforms/web/www/router.js 'if (/^https?:$/.test(t.protocol) || t.protocol === location.protocol) return t;' 'return t;'
+	served_mutant 'a reset replaces with the first URL' tests/spec/specs/router.scm expect-text platforms/web/www/router.js "move('replace', rest.at(-1))" "move('replace', rest[0])"
 	served_mutant 'a command before the add-on is ready is dropped' tests/spec/specs/router.scm expect-current-location platforms/web/www/runtime.js 'const nav = (v) => (nav.f ??= addon('"'"'router'"'"').then((m) => m.router(sendPort, root))).then((f) => f(v));' 'const nav = (v) => ((nav.f ??= addon('"'"'router'"'"').then((m) => ((nav.ready = 1), m.router(sendPort, root)))), nav.ready ? nav.f.then((f) => f(v)) : 0);'
 	# F1, router.js. B1 (router_fragment.scm): a fragment move of the browser that is taken for the
 	# Back of the old entry (the app hears `pop` with the old index), a fragment link that saves no

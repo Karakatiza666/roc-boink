@@ -763,6 +763,12 @@ test "reset (NV10): the entries at the start that are the same stay, the usual e
     command("reset\n/\n/a\n/a\n\nhttps://x.test/\n/c");
     try expectUrls(&.{ "/", "/a", "/c" });
     try expectEvents(&.{"push\n2\n/c"});
+    // Another origin in a list is no page to open.
+    try std.testing.expect(takeLoad() == null);
+    // A URL twice at the end does not replace the entry above with a copy.
+    command("reset\n/\n/a\n/a");
+    try expectUrls(&.{ "/", "/a" });
+    try expectEvents(&.{"pop\n1\n/a"});
     // The first entry differs: all of them are new.
     command("reset\n/login");
     try expectUrls(&.{"/login"});
