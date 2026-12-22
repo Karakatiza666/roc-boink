@@ -31,6 +31,11 @@
 //! The setup: `args`, `seed N` (the simulation, the old `sim N`), `file NAME TYPE TEXT`,
 //! `local-storage KEY VALUE` and `session-storage KEY VALUE` (the store before the start).
 //!
+//! The router (DV3, `nav.zig`): `initial-location URL` in the setup (the flags become
+//! `URL\n0\nARGS`), `navigate` (a push of the host's own), `back` and `forward` (the window's
+//! gestures: the walk presses Alt+Left and Alt+Right, the engine runs their move) and
+//! `expect-current-location`.
+//!
 //! The store and picked files (ST1b, docs/BOINK_SPECS.md 6.13): `files LOC NAME...` and
 //! `drop LOC NAME...` give the setup's files handles (`tasks.spec_run.addFile`, their
 //! bytes) and fire the node's `picked` handler (`Dvui.on_picked`; a file button's or a
@@ -65,6 +70,7 @@ const tree_mod = @import("tree.zig");
 const style = @import("style.zig");
 const css = @import("css/root.zig");
 const engine_mod = @import("engine/engine.zig");
+const navhost = @import("nav.zig");
 
 const Tree = tree_mod.Tree;
 const Kind = tree_mod.Kind;
@@ -666,6 +672,25 @@ const Spec = struct {
             return;
         }
         if (eq(u8, cmd, "reload") and w.len == 1) return s.reload();
+        // DV3: the router's history (`nav.zig`). `navigate` is a push of the host's own (a link
+        // opened while the app runs); `back` and `forward` are the window's gestures: the walk
+        // presses Alt+Left and Alt+Right (`widgets.zig`), the engine runs the same gesture's move.
+        // Past either end the history stays. The app hears each on its `boink.nav` port.
+        if (eq(u8, cmd, "navigate") and w.len == 2) {
+            E.navPush(w[1]);
+            return s.r.afterStep();
+        }
+        if ((eq(u8, cmd, "back") or eq(u8, cmd, "forward")) and w.len == 1) {
+            const back = eq(u8, cmd, "back");
+            if (walking) return W.press(s.r, if (back) "Alt+ArrowLeft" else "Alt+ArrowRight");
+            _ = E.navGo(navhost.keyGesture(true, false, if (back) .left else .right) orelse 0);
+            return s.r.afterStep();
+        }
+        if (eq(u8, cmd, "expect-current-location") and w.len == 2) {
+            const got = navhost.core.current();
+            if (!eq(u8, got, w[1])) s.fail("the location is \"{s}\"", .{got});
+            return;
+        }
         // A line of the script driver's own vocabulary (`(host ...)`, BOINK_SPECS 6.3), the
         // task layer's verbs included; on the walk spec host the walk's verbs too.
         if (eq(u8, cmd, "host")) {
@@ -984,6 +1009,9 @@ pub fn run(path: []const u8) u8 {
     // of its simulated file system (the old `file PATH "text"`).
     var seed_toks = script.Tokens{};
     defer seed_toks.deinit();
+    // DV3: `initial-location URL`: the start route (the flags become `URL\n0\nARGS`, as on macOS).
+    var route_toks = script.Tokens{};
+    defer route_toks.deinit();
     var files: std.ArrayList(script.Tokens) = .empty;
     defer {
         for (files.items) |*f| f.deinit();
@@ -1033,6 +1061,11 @@ pub fn run(path: []const u8) u8 {
                 files.append(gpa, t) catch oom();
                 continue;
             }
+            if (eq(u8, w[0], "initial-location") and t.n == 2) {
+                route_toks.deinit();
+                route_toks = t;
+                continue;
+            }
             defer t.deinit();
             if (eq(u8, w[0], "app")) continue;
             // The store before the start: the app's `init!` reads it.
@@ -1052,6 +1085,9 @@ pub fn run(path: []const u8) u8 {
     }
     print("{s}\n", .{head});
 
+    const routed: ?[]u8 = if (route_toks.n == 2) std.fmt.allocPrint(gpa, "{s}\n0\n{s}", .{ route_toks.items[1], flags }) catch oom() else null;
+    defer if (routed) |x| gpa.free(x);
+    if (routed) |x| flags = x;
     var tree = Tree.init(gpa) catch oom();
     // A real run must give back its IO threads and fds (`script.exitIoCheck`, as `--script`).
     const fds0 = @import("main.zig").countDir("/proc/self/fd");

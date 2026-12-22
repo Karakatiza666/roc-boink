@@ -1,0 +1,33 @@
+<script lang="roc">
+# The root layout: the window and the navigation buttons. Its state lives as long as the app.
+Model : { count : I64 }
+</script>
+
+<script module lang="roc">
+# The argument is the text of the flags after the URL and the history index (not used here).
+init : Str -> Model
+init = |_rest| { count: 0 }
+</script>
+
+<window title="Routes" size="480 320">
+	<column pad="16" gap="8">
+		<row gap="8">
+			<button id="to-home" onclick={|_, ctx| Router.push!(ctx, Route.href(Index))}>Home</button>
+			<button id="to-about" onclick={|_, ctx| Router.push!(ctx, Route.href(About))}>About</button>
+			<button id="to-post" onclick={|_, ctx| Router.push!(ctx, Route.href(PostsId({ id: 7 })))}>Post 7</button>
+			<button id="to-missing" onclick={|_, ctx| Router.push!(ctx, "/nowhere")}>Missing</button>
+		</row>
+		<row gap="8">
+			<button id="replace" onclick={|_, ctx| Router.replace!(ctx, Route.href(About))}>Replace</button>
+			<button id="back" onclick={|_, ctx| Router.go!(ctx, -1)}>Back</button>
+			<button id="forward" onclick={|_, ctx| Router.go!(ctx, 1)}>Forward</button>
+			<button id="reset" onclick={|_, ctx| Router.reset!(ctx, [Route.href(Index), Route.href(About)])}>Reset</button>
+			<button id="load" onclick={|_, ctx| Router.load!(ctx, "https://example.com/")}>Website</button>
+		</row>
+		<row gap="8" align="center">
+			<label id="where">{Route.href(route)}</label>
+			<button id="inc" onclick={|_| count = count + 1}>{count}</button>
+		</row>
+		{@render children()}
+	</column>
+</window>

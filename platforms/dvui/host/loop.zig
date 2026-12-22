@@ -620,6 +620,8 @@ pub fn run(args_in: []const []const u8) u8 {
     defer gpa.free(flags);
     // Without --boink-check nobody takes the engine's report: it prints new lines itself.
     E.print_reports = !st.check;
+    // DV3: `Router.load!` of an http(s) URL opens the system browser.
+    @import("nav.zig").open_urls = true;
     E.start(&st.tree, flags);
 
     var size: dvui.Size = .{ .w = 640, .h = 480 };

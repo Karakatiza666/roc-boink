@@ -2029,16 +2029,16 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law: unit tests and the hosted-function check (the app scripts are specs: spec-dvui)");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{
             .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}),
             .root_module = b.createModule(.{
                 .root_source_file = b.path(f),
                 .target = target,
                 .optimize = dvui_optimize,
-                // motion.zig reads the environment of libc.
-                .link_libc = std.mem.endsWith(u8, f, "motion.zig"),
-                .imports = &.{ .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") } },
+                // motion.zig reads the environment of libc; nav.zig (the router's glue) uses the C allocator.
+                .link_libc = std.mem.endsWith(u8, f, "motion.zig") or std.mem.endsWith(u8, f, "/nav.zig"),
+                .imports = &.{ .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") }, .{ .name = "boink_nav", .module = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }) } },
             }),
         }));
         t.has_side_effects = true;
@@ -2298,6 +2298,8 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("store", b.createModule(.{ .root_source_file = b.path("hostlib/store.zig") }));
     // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
+    // DV3: the router's history (the macOS host's nav.zig, used as it is; docs/DVUI_PARITY_DESIGN.md 4.1).
+    m.addImport("boink_nav", b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }));
 }
 
 /// `dvui-tpl`: examples/dvui/<app>/ (counter, todos, fade, lazy, search, rows, swap and cards as `.boink`
@@ -2309,7 +2311,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// checks it equals `boink emit --out`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index, routes) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media) with roc, and run their scripts on the headless host");
     // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
     // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
@@ -2339,6 +2341,8 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         // IX1: index holes (`{i}` in the item and in a part) after a drop self, edit reports,
         // a plain write and a shape write that reorder.
         .{ .name = "index", .module = "Index" },
+        // DV3: a routed app (routes/: a layout, typed and rest segments) on the router's history.
+        .{ .name = "routes", .module = "routes/Layout" },
     };
     // D3: the headless host as an object (zig-out/dvui-dev/host.o), which scripts/dev-dvui.sh
     // links each dev build with (BOINK_DEV_LINK), as the steps here link the apps.

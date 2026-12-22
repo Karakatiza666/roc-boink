@@ -65,6 +65,7 @@ const widgets3 = @import("widgets3.zig");
 /// Window decorations drawn by the host (Wayland without server-side decorations).
 const decor = @import("decor.zig");
 const tasks = @import("tasks.zig");
+const navhost = @import("nav.zig");
 /// EV8: pointer events of every node with a handler (`core.Input`).
 pub const pointer = @import("pointer.zig");
 /// CSS M1: the cascade on the tree (stylesheets, inline CSS), run before each walk.
@@ -1406,6 +1407,15 @@ pub const Walker = struct {
             }
         }
         w.queue.clearRetainingCapacity();
+        // DV3: the Back and Forward gestures of the frame (`widgets.zig` `navGestures`).
+        const gestures = navhost.takeGestures();
+        defer navhost.freeGestures(gestures);
+        for (gestures) |n| {
+            if (!E.navGo(n)) continue;
+            ran += 1;
+            w.calls += E.Core.STAT_CALLS;
+            w.log.print(w.gpa, "nav go {d}\n", .{n}) catch oom();
+        }
         return ran + w.dispatchLazy(E);
     }
 

@@ -251,6 +251,8 @@ fn runHeadless(args: []const []const u8) u8 {
     var tree = Tree.init(gpa) catch roc.guard.fatal("out of memory");
     // Nothing takes the engine's report here: it prints new lines itself.
     E.print_reports = true;
+    // DV3: `Router.load!` of an http(s) URL opens the system browser.
+    @import("nav.zig").open_urls = true;
     E.start(&tree, flags);
     tasks.setCheckLaw(check);
     tasks.enableReal(&tree);

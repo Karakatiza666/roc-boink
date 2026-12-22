@@ -245,7 +245,11 @@ ctx_for = |block| {
 				_ = Host.call!(86, 0, a, b.to_utf8())
 				{}
 			}
-			# Navigation, ports and modals have no desktop meaning.
+			# `ctx.port_send!`: only the router's port has a host here (DV3, host `nav.zig`); its
+			# command (`a` the port, `b` the text) moves the history, and the event comes back on
+			# the app's `<boink:port name="boink.nav">` after the handler (`Host.call!` kind 92).
+			6 => if (a == "boink.nav") nav!(b)
+			# Modals, focus and the other ports have no desktop meaning yet.
 			_ => {}
 		},
 	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up
@@ -257,6 +261,14 @@ ctx_for = |block| {
 		}
 		(Box.unbox(Host.model!(block)), Host.env!(block))
 	},
+}
+
+# A command of the router's port `boink.nav` (DV3): `Host.call!` of kind 92, answered at once;
+# the host fires its event after the handler.
+nav! : Str => {}
+nav! = |text| {
+	_answer = Host.call!(92, 0, text, [])
+	{}
 }
 
 send_effect! : Block, Ctx.Effect, (Ctx.Payload -> Out.Reply(Model)) => {}

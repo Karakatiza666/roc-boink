@@ -1,0 +1,65 @@
+# The routed example (examples/dvui/routes): the router of routes/ and the host's history.
+# The law is checked after every event.
+expect location "/"
+expect text #page "Home"
+expect text #where "/"
+click #to-about
+expect location "/about"
+expect text #page "About"
+expect text #where "/about"
+# The layout's count stays over each move.
+click #inc
+click #inc
+click #to-home
+expect location "/"
+expect text #page "Home"
+expect text #inc "2"
+click #to-post
+expect location "/posts/7"
+expect text #page "Post 7"
+click #post-inc
+expect text #post-inc "1"
+# Back and Forward of the window (Alt+Left, Alt+Right).
+back
+expect location "/"
+expect text #page "Home"
+forward
+expect location "/posts/7"
+expect text #page "Post 7"
+# The page's state starts again, the layout's state stays.
+expect text #post-inc "0"
+expect text #inc "2"
+click #back
+expect location "/"
+click #forward
+expect location "/posts/7"
+navigate "/posts/3"
+expect location "/posts/3"
+expect text #page "Post 3"
+click #to-missing
+expect location "/nowhere"
+expect text #page "Not found: /nowhere"
+# Replace: the entry of the missing page becomes About, so Back goes to the post.
+click #replace
+expect location "/about"
+expect text #page "About"
+back
+expect location "/posts/3"
+# Reset: the history is Home, then About.
+click #reset
+expect location "/about"
+expect text #page "About"
+click #back
+expect location "/"
+expect text #page "Home"
+# Nothing past the first entry.
+click #back
+expect location "/"
+forward
+expect location "/about"
+# A full load asks the system for the URL; the app does not move.
+click #load
+expect load "https://example.com/"
+expect location "/about"
+expect text #inc "2"
+expect law

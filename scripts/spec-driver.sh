@@ -200,7 +200,7 @@ build_app() {
 		(cd "$dir" && "${cmd[@]}" --replace-dep "$dep" "$with" --output="$exe" "$src") >"$log" 2>&1
 	else
 		local cmd=("$roc" build $ROC_LOWER)
-		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc")
+		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --no-cache -j1)
 		(cd "$dir" && "${cmd[@]}" --opt="$opt" --target="${DVUI_ROC_TARGET:-x64glibc}" --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
 	fi
@@ -536,6 +536,12 @@ if [ $mutant = 1 ]; then
 	# DV14: the counter template without its +1 (the DVUI drivers build it with boink).
 	if [ "$host" != blitz ]; then
 		kill_template_mutant examples/dvui/counter/specs/counter.scm examples/dvui/counter/Counter.boink "count = count + 1" "count = count + 0" "the counter template without +1" || exit 1
+	fi
+	# DV3: the router on DVUI (nav.zig, BOINK_SPEC_MUTANT on the spec host): events of the history that
+	# reach no `boink.nav` port, and Back and Forward gestures that move nothing.
+	if [ "$host" = dvui ]; then
+		kill_host_mutant examples/dvui/routes/specs/routes.scm dvui-nav-events-dropped "router events that reach no port" '^fail [0-9]* expect-document-title "About"' "at the title of the first push" || exit 1
+		kill_host_mutant examples/dvui/routes/specs/routes.scm dvui-nav-gestures-ignored "Back and Forward gestures that move nothing" '^fail [0-9]* expect-current-location "/"' "at the location after the first back" || exit 1
 	fi
 	# SP3c: the walk's keys (a key handler that logs another key).
 	if [ "$host" = dvui-walk ]; then

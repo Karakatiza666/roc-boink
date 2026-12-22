@@ -41,6 +41,7 @@ const roc = @import("../roc.zig");
 const abi = roc.abi;
 const shared = @import("boink_engine");
 const devmod = @import("../dev.zig");
+const navhost = @import("../nav.zig");
 pub const compile = shared.compile;
 
 const RocStr = abi.RocStr;
@@ -197,9 +198,13 @@ pub fn Engine(comptime Sink: type) type {
             }
             pub fn sub(i: u32, sb: *const Core.Compiler.Sub, k: u32) void {
                 SINK.sub(blk(i).base + sb.ref, handleOf(i), k, sb.kind.asSlice(), sb.arg.asSlice());
+                // DV3: the router's port (`nav.zig`); DV4's leave guards go there too.
+                navhost.mounted(handleOf(i), k, sb.kind.asSlice(), sb.arg.asSlice());
             }
             pub fn unsub(i: u32, k: u32) void {
                 SINK.unsub(handleOf(i), k);
+                const sb = &Core.tmpl(blk(i).tmpl).subs[k];
+                navhost.unmounted(handleOf(i), k, sb.kind.asSlice(), sb.arg.asSlice());
             }
             pub fn move(id: u32, before: u32) void {
                 SINK.move(Core.firstNode(id), Core.lastNode(id), before);
@@ -321,6 +326,8 @@ pub fn Engine(comptime Sink: type) type {
             compile.misplaced = &misplaced;
             compile.refused = &refused;
             Core.DBG_EVENT = "init";
+            // DV3: the history before `init!` (its `Router.start!` is a command of the port).
+            navhost.start(flags);
             // A dev build: the model kept over a rebuild in place of `init!`'s (host `dev.zig`).
             Core.MODEL = devmod.kept(abi.roc_init(roc.str(flags)));
             const root = Core.addTemplates(abi.roc_view());
@@ -328,6 +335,7 @@ pub fn Engine(comptime Sink: type) type {
             Core.STAT_CALLS = 0;
             _ = Core.mountBlock(root, NONE, .root, "", 0, NONE);
             flushReport();
+            deliverNav();
         }
 
         /// E8: the outro of leaving block `bh` ended (the sink's player): its nodes go and
@@ -340,12 +348,63 @@ pub fn Engine(comptime Sink: type) type {
         /// Run handler `hi` of block handle `bh` with event data `ev`. False when the
         /// block is gone (the event is dropped).
         pub fn dispatch(bh: u64, hi: u32, ev: []const u8) bool {
-            return runAct(bh, hi, ev, false);
+            return outerAct(bh, hi, ev, false);
         }
 
         /// Run subscription `si` of block handle `bh` (a task node's starter, a timer, a key).
         pub fn fire(bh: u64, si: u32, ev: []const u8) bool {
-            return runAct(bh, si, ev, true);
+            return outerAct(bh, si, ev, true);
+        }
+
+        /// The acts that run now (an act inside an act: the router's events after the outer one).
+        var ACT_DEPTH: u32 = 0;
+
+        fn outerAct(bh: u64, n: u32, ev: []const u8, sub: bool) bool {
+            ACT_DEPTH += 1;
+            const ok = runAct(bh, n, ev, sub);
+            ACT_DEPTH -= 1;
+            if (ACT_DEPTH == 0) deliverNav();
+            return ok;
+        }
+
+        /// DV3 (`nav.zig`): the events of the router's history go to each mounted
+        /// `<boink:port name="boink.nav">`, in mount order, after the outermost act that sent the
+        /// command (never inside its handler), until none is left. `STAT_CALLS` is the sum of
+        /// the act's calls and the events' calls.
+        fn deliverNav() void {
+            var calls = Core.STAT_CALLS;
+            var any = false;
+            var rounds: u32 = 0;
+            while (navhost.next()) |e| : (rounds += 1) {
+                defer navhost.free(e.ev, e.subs);
+                if (rounds == 10_000) trap("engine: router events do not end (a port handler that navigates at each event)");
+                for (e.subs) |s| {
+                    ACT_DEPTH += 1;
+                    defer ACT_DEPTH -= 1;
+                    if (runAct(s.block, s.index, e.ev, true)) {
+                        calls += Core.STAT_CALLS;
+                        any = true;
+                    }
+                }
+            }
+            if (any) Core.STAT_CALLS = calls;
+            navhost.afterTurn();
+        }
+
+        /// DV3: the host's own Back and Forward (`n` entries along the history: the gestures,
+        /// the spec steps `back` and `forward`). True when the history moved (the app gets a `pop`).
+        pub fn navGo(n: i64) bool {
+            Core.STAT_CALLS = 0;
+            const moved = navhost.core.go(n);
+            deliverNav();
+            return moved;
+        }
+
+        /// DV3: the host's own push (the spec step `navigate`: a link opened while the app runs).
+        pub fn navPush(url: []const u8) void {
+            Core.STAT_CALLS = 0;
+            navhost.core.hostPush(url);
+            deliverNav();
         }
 
         fn runAct(bh: u64, n: u32, ev_bytes: []const u8, sub: bool) bool {
@@ -711,6 +770,7 @@ pub fn Engine(comptime Sink: type) type {
             Core.STEP_BYTES = .empty;
             Core.SEL_OLD = .empty;
             Core.REPORT = .empty;
+            navhost.deinit();
         }
 
         // -------------------------------------------------------------------

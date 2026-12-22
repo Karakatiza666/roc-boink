@@ -502,24 +502,6 @@ Step := [
 		}
 	}
 
-	## Why a runner cannot take a spec's setup: the DVUI platform has no location for
-	## `initial-location` (Blitz has the router's history, RT5). Every runner
-	## seeds the store (`local-storage`, `session-storage`; ST1b, ST1c).
-	setup_refusal : Spec, Host -> Try({}, Str)
-	setup_refusal = |spec, host| {
-		has_location = spec.setup.any(
-			|s|
-				match s {
-					InitialLocation(_) => Bool.True
-					_ => Bool.False
-				},
-		)
-		match host {
-			Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the DVUI platform has no location")
-			_ => Ok({})
-		}
-	}
-
 	## Why the web runner cannot run a step of a spec that opens a served page
 	## (`(page PATH)`, docs/BOINK_SPECS.md 6.6): the page is the server's, so it
 	## has no test clock (serve.mjs adds test-clock.js only to its own `/NAME/`
@@ -635,8 +617,6 @@ Step := [
 			(Native, s) if Step.rendered(s) => Ok("TestHost has no layout, style or animation clock (the web and Blitz runners have)")
 			(Native, ExpectEntry(_, _)) => Ok("the native runner does not read it yet")
 			(Native, s) if Step.is_host(s) => Ok("a host step of another runner")
-			(Dvui, Navigate(_)) | (Dvui, Back) | (Dvui, Forward) | (Dvui, ExpectLocation(_)) => Ok("the DVUI platform has no location")
-			(DvuiWalk, Navigate(_)) | (DvuiWalk, Back) | (DvuiWalk, Forward) | (DvuiWalk, ExpectLocation(_)) => Ok("the DVUI platform has no location")
 			(Blitz, EmitPort(_)) | (Blitz, AnswerPort(_)) | (Blitz, ExpectPortSent(_)) => Ok("the Blitz platform has no ports")
 			(Dvui, EmitPort(_)) | (Dvui, AnswerPort(_)) | (Dvui, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
 			(DvuiWalk, EmitPort(_)) | (DvuiWalk, AnswerPort(_)) | (DvuiWalk, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
@@ -706,6 +686,8 @@ Step := [
 			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) | ExpectSubs(_) | ExpectTitle(_) => Bool.True
 			Scheme(_) | Motion(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
+			# The router's history (DV3): the host keeps its stack (`platforms/dvui/host/nav.zig`).
+			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
 		}
@@ -3150,12 +3132,9 @@ expect {
 	spec = Step.parse("(test \"s\" (setup (local-storage \"k\" \"v\") (session-storage \"t\" \"1\")) (steps (reload) (expect-storage \"k\" \"v\") (expect-no-storage \"x\")))") ?? { name: "", setup: [], steps: [] }
 	saved = Step.parse("(test \"s\" (setup (file \"a.txt\" \"text/plain\" \"hi\")) (steps (files (css \"#f\") \"a.txt\") (drop (css \"#f\") \"a.txt\") (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).map_ok(|ps| ps.len()) == Ok(3)
-		and Step.setup_refusal(spec, Web) == Ok({})
-		and Step.setup_refusal(spec, Blitz) == Ok({})
 		and Step.for_host(spec, Blitz).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, Web).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, Blitz).map_ok(|ps| ps.len()) == Ok(3)
-		and Step.setup_refusal(spec, Dvui) == Ok({})
 		and Step.for_host(spec, Dvui).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, DvuiWalk).map_ok(|ps| ps.len()) == Ok(3)
 }

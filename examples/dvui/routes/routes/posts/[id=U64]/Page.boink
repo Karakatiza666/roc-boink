@@ -1,0 +1,14 @@
+<script lang="roc">
+# A post: `/posts/N`. The count is the state of this page: a new id starts it again.
+Model : { likes : I64 }
+</script>
+
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_params| { likes: 0 }
+</script>
+
+<column gap="8">
+	<label id="page">Post {params.id}</label>
+	<button id="post-inc" onclick={|_| likes = likes + 1}>{likes}</button>
+</column>

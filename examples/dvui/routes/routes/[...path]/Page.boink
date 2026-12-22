@@ -1,0 +1,1 @@
+<label id="page">Not found: /{Str.join_with(params.path, "/")}</label>

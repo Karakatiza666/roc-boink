@@ -47,6 +47,7 @@ const assets = @import("assets.zig");
 /// Widgets 3: enter animations (`transition` on dialog and expander), table columns.
 const widgets3 = @import("widgets3.zig");
 const tasks = @import("tasks.zig");
+const navhost = @import("nav.zig");
 
 const Walker = walk_mod.Walker;
 const Ctx = walk_mod.Ctx;
@@ -814,14 +815,49 @@ const KeySub = struct { node: u32, block: u64, index: u32, spec: ?Spec, text: []
 /// After the walk: key presses that no widget took go to the shortcuts.
 pub fn afterWalk(w: *Walker) void {
     keySubs(w, .after, NONE);
+    navGestures();
     schemeSubs(w);
     mediaSubs(w);
+}
+
+/// DV3: the Back and Forward gestures of the router (Blitz's rule): Alt+Left and Alt+Right that no
+/// widget and no key subscription took, and mouse buttons 4 and 5. The walk moves the history
+/// after the frame's records (`nav.takeGestures`, `walk.zig` `dispatchQueued`).
+fn navGestures() void {
+    const win_wd = dvui.currentWindow().data();
+    for (dvui.events()) |*e| {
+        if (e.handled) continue;
+        const n: ?i64 = switch (e.evt) {
+            .key => |ke| blk: {
+                if (ke.action != .down and ke.action != .repeat) break :blk null;
+                const m = ke.mod;
+                const alt = m.has(.lalt) or m.has(.ralt);
+                const other = m.has(.lcontrol) or m.has(.rcontrol) or m.has(.lshift) or m.has(.rshift) or m.has(.lcommand) or m.has(.rcommand);
+                break :blk navhost.keyGesture(alt, other, switch (ke.code) {
+                    .left => .left,
+                    .right => .right,
+                    else => .other,
+                });
+            },
+            .mouse => |me| if (me.action == .press) navhost.buttonGesture(switch (me.button) {
+                .four => 4,
+                .five => 5,
+                else => 0,
+            }) else null,
+            else => null,
+        };
+        if (n) |go| {
+            navhost.gesture(go);
+            e.handle(@src(), win_wd);
+        }
+    }
 }
 
 /// Batch 3B: the key subscriptions of child OS window `win`, in its own frame
 /// (windows.zig, around the child's walk).
 pub fn childKeys(w: *Walker, win: u32, before: bool) void {
     keySubs(w, if (before) .before else .after, win);
+    if (!before) navGestures();
 }
 
 /// The window whose key events a subscription node gets: its nearest window when

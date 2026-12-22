@@ -104,6 +104,7 @@ const abi = roc.abi;
 const guard = roc.guard;
 const applog = @import("applog.zig");
 const tree_mod = @import("tree.zig");
+const nav = @import("nav.zig");
 const engine_mod = @import("engine/engine.zig");
 
 const completion = @import("completion.zig");
@@ -1787,6 +1788,12 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     // "i <index> <align>"; the walk takes it at its next frame (`cull.zig`). Any mode.
     if (kind == 86) {
         scrollToCall(a.text(), a.body());
+        return answer(200, 0, "", "");
+    }
+    // DV3: a command of the router's port `boink.nav` (`Ctx.port_send!`, say kind 6): the history
+    // moves now, its event goes to the app after the act (`nav.zig`, `engine.zig` `deliverNav`). Any mode.
+    if (kind == 92) {
+        nav.core.command(a.text());
         return answer(200, 0, "", "");
     }
     // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): DVUI has no HTTP transfers

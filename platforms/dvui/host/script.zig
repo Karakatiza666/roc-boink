@@ -42,6 +42,9 @@
 //!     expect count SEL N           elements that match
 //!     expect calls N               holes and keys holes called by the last step (`TestHost.evals`)
 //!     expect law                   the render law now (also checked after every step)
+//!     navigate "URL" / back / forward   (DV3) a push of the host's own / the window's Alt+Left and
+//!                                  Alt+Right; the app hears each on its `boink.nav` port
+//!     expect location "URL"        the router's current entry; `expect load "URL"` the last URL of `Router.load!`
 //!     expect html "..."            the canonical dump
 //!     expect tasks ["name key" ...]   live task nodes in document order (`TestHost.tasks`)
 //!     expect started N             tasks started (`Host.start!`) so far
@@ -154,6 +157,7 @@ const tasks = @import("tasks.zig");
 const checks = @import("checks.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
+const navhost = @import("nav.zig");
 
 /// Built with DVUI: the root module (`main_dvui.zig`) declares `use_dvui`.
 /// Phase 14: only on DVUI's testing backend; the window host (SDL3) runs scripts on the
@@ -556,6 +560,17 @@ pub const Run = struct {
             r.want_checks = gpa.dupe(u8, w[1]) catch roc.guard.fatal("out of memory");
             return;
         }
+        // DV3: the router's history (`nav.zig`): `navigate "URL"` a push of the host's own, `back`
+        // and `forward` the window's gestures (Alt+Left, Alt+Right), each heard on the app's
+        // `boink.nav` port; `expect location "URL"` the current entry, `expect load "URL"` the
+        // last URL that `Router.load!` asked the system to open.
+        if (eq(u8, cmd, "navigate") or eq(u8, cmd, "back") or eq(u8, cmd, "forward")) {
+            const push = eq(u8, cmd, "navigate");
+            if (w.len != @as(usize, if (push) 2 else 1)) return r.fail("usage: navigate \"URL\" | back | forward", .{});
+            if (push) E.navPush(w[1]) else _ = E.navGo(navhost.keyGesture(true, false, if (eq(u8, cmd, "back")) .left else .right) orelse 0);
+            r.events += 1;
+            return r.afterStep();
+        }
         if (use_dvui and Dv.step(r, w, t.nth)) return;
         if (eq(u8, cmd, "click") or eq(u8, cmd, "submit")) {
             if (w.len != 2) return r.fail("usage: {s} SEL [@n]", .{cmd});
@@ -853,6 +868,11 @@ pub const Run = struct {
                 got.append(gpa, '|') catch roc.guard.fatal("out of memory");
             }
             if (!same) r.fail("task_log: got {s}", .{got.items});
+            return;
+        }
+        if ((eq(u8, what, "location") or eq(u8, what, "load")) and w.len == 2) {
+            const got = if (eq(u8, what, "location")) navhost.core.current() else navhost.lastLoad() orelse "";
+            if (!eq(u8, got, w[1])) r.fail("{s}: got \"{s}\"", .{ what, got });
             return;
         }
         if (eq(u8, what, "count") and w.len == 3) {

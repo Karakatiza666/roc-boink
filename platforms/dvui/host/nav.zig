@@ -1,0 +1,233 @@
+//! The router on DVUI (DV3, docs/DVUI_PARITY_DESIGN.md 4.1): the port `boink.nav`. The history
+//! is the macOS host's (`platforms/macos/engine/nav.zig`, module `boink_nav`, used as it is:
+//! the commands of `Router`, the stack, the events `push\nINDEX\nURL`, `replace\n...`,
+//! `pop\n...`). This file is the glue: the mounted `<boink:port name="boink.nav">`
+//! subscriptions, the start URL from the flags, the Back and Forward gestures of the window
+//! (Alt+Left, Alt+Right, mouse buttons 4 and 5, as on Blitz), and `Router.load!` of an
+//! `http(s)` URL, which opens the system browser (`xdg-open`) in a real run.
+//!
+//! The engine (`engine/engine.zig`) calls `mounted` and `unmounted` for each subscription,
+//! sends each command of a handler here (`Host.call!` kind 92, `tasks.zig`), and after the
+//! outermost act fires each event on the subscriptions (`deliver` there), never inside the
+//! handler that sent the command.
+//!
+//! DV4 (leave guards): `mounted` and `unmounted` get every subscription with its kind and
+//! argument; a `leave` subscription goes to `core.leaveChanged(arg, up)` there.
+const std = @import("std");
+const linux = std.os.linux;
+extern "c" var environ: [*:null]?[*:0]u8;
+/// The history and its texts (pure Zig state; the macOS and Android engines use the same file).
+pub const core = @import("boink_nav");
+
+const gpa = std.heap.c_allocator;
+const eq = std.mem.eql;
+
+/// A subscription: its block handle and index in the block.
+pub const Sub = struct { block: u64, index: u32 };
+
+/// The mounted `boink.nav` subscriptions, in mount order.
+var subs: std.ArrayList(Sub) = .empty;
+
+/// A real run (the window loop, `--run`): `Router.load!` opens the system browser. A test run
+/// (`--script`, `--boink-test`, `--boink-spec`) opens nothing.
+pub var open_urls = false;
+
+/// The URLs the app asked the system to open in a test run, last first (`expect load`), owned.
+var loads: std.ArrayList([]u8) = .empty;
+
+/// A test-only host mutant of the spec hosts (`BOINK_SPEC_MUTANT`, `scripts/spec-driver.sh`):
+/// `dvui-nav-events-dropped` delivers no event, `dvui-nav-gestures-ignored` maps no gesture.
+const Mutant = enum { none, events_dropped, gestures_ignored };
+const spec_host = @hasDecl(@import("root"), "spec_steps");
+var mutant_read = false;
+var mutant_v: Mutant = .none;
+
+fn mutant(m: Mutant) bool {
+    if (!spec_host) return false;
+    if (!mutant_read) {
+        mutant_read = true;
+        const v = std.mem.span(std.c.getenv("BOINK_SPEC_MUTANT") orelse "");
+        if (eq(u8, v, "dvui-nav-events-dropped")) mutant_v = .events_dropped;
+        if (eq(u8, v, "dvui-nav-gestures-ignored")) mutant_v = .gestures_ignored;
+    }
+    return mutant_v == m;
+}
+
+fn oom() noreturn {
+    @panic("nav: out of memory");
+}
+
+/// The start of the engine (before `init!`): the history is one entry, the route of the flags'
+/// first line when it is a path (`/...`), else `/`.
+pub fn start(flags: []const u8) void {
+    core.gpa = gpa;
+    const first = core.fromFlags(flags);
+    core.reset(if (first.len == 0) "/" else first);
+    subs.clearRetainingCapacity();
+}
+
+fn isNav(kind: []const u8, arg: []const u8) bool {
+    return eq(u8, kind, "port") and eq(u8, arg, "boink.nav");
+}
+
+/// Subscription `index` of block `block` was mounted.
+pub fn mounted(block: u64, index: u32, kind: []const u8, arg: []const u8) void {
+    if (isNav(kind, arg)) subs.append(gpa, .{ .block = block, .index = index }) catch oom();
+    // DV4: `if (eq(u8, kind, "leave")) core.leaveChanged(arg, true);`
+}
+
+/// Subscription `index` of block `block` stopped (its block is freed).
+pub fn unmounted(block: u64, index: u32, kind: []const u8, arg: []const u8) void {
+    if (isNav(kind, arg)) {
+        for (subs.items, 0..) |s, n| if (s.block == block and s.index == index) {
+            _ = subs.orderedRemove(n);
+            break;
+        };
+    }
+    // DV4: `if (eq(u8, kind, "leave")) core.leaveChanged(arg, false);`
+}
+
+/// The next event for the port and a copy of the subscriptions that hear it (both owned: free
+/// them with `free`), or null when no event waits. With no subscription the event is dropped.
+pub fn next() ?struct { ev: []u8, subs: []Sub } {
+    const ev = core.take() orelse return null;
+    if (mutant(.events_dropped)) return .{ .ev = ev, .subs = gpa.alloc(Sub, 0) catch oom() };
+    return .{ .ev = ev, .subs = gpa.dupe(Sub, subs.items) catch oom() };
+}
+
+pub fn free(ev: []u8, s: []Sub) void {
+    core.free(ev);
+    gpa.free(s);
+}
+
+/// After the events of a turn: the notes for a native host (DVUI has no history UI) are
+/// dropped, and a URL to open goes to the system browser (a real run) or to `loads` (a test).
+pub fn afterTurn() void {
+    while (core.takeNote()) |n| core.free(n.url);
+    const url = core.takeLoad() orelse return;
+    if (open_urls) {
+        defer core.free(url);
+        if (std.mem.startsWith(u8, url, "http://") or std.mem.startsWith(u8, url, "https://")) openUrl(url);
+        return;
+    }
+    loads.append(gpa, url) catch oom();
+}
+
+/// The last URL the app asked to open in a test run, or null.
+pub fn lastLoad() ?[]const u8 {
+    return if (loads.items.len == 0) null else loads.items[loads.items.len - 1];
+}
+
+/// At the end of a run: nothing is left.
+pub fn deinit() void {
+    for (loads.items) |l| core.free(l);
+    loads.deinit(gpa);
+    loads = .empty;
+    subs.deinit(gpa);
+    subs = .empty;
+    core.reset("");
+}
+
+/// `xdg-open URL`, not waited for: a double fork, so no child is left to reap.
+fn openUrl(url: []const u8) void {
+    const z = gpa.dupeSentinel(u8, url, 0) catch oom();
+    defer gpa.free(z);
+    const argv = [_:null]?[*:0]const u8{ "/bin/sh", "-c", "exec xdg-open \"$1\" >/dev/null 2>&1", "sh", z.ptr };
+    const envp: [*:null]const ?[*:0]const u8 = @ptrCast(environ);
+    const rc = linux.fork();
+    if (linux.errno(rc) != .SUCCESS) return;
+    if (rc == 0) {
+        // Only raw syscalls in the child.
+        const rc2 = linux.fork();
+        if (rc2 == 0) {
+            _ = linux.setsid();
+            _ = linux.execve("/bin/sh", &argv, envp);
+            linux.exit(127);
+        }
+        linux.exit(0);
+    }
+    var st: i32 = 0;
+    _ = linux.wait4(@intCast(rc), &st, 0, null);
+}
+
+// ---------------------------------------------------------------- gestures
+
+/// A key of a Back or Forward gesture.
+pub const Arrow = enum { left, right, other };
+
+/// The entries a key press moves along the history (Blitz's rule, `nav.rs`): Alt+Left is
+/// Back (-1), Alt+Right Forward (1), with no other modifier; else null.
+pub fn keyGesture(alt: bool, other_mods: bool, key: Arrow) ?i64 {
+    if (mutant(.gestures_ignored)) return null;
+    if (!alt or other_mods) return null;
+    return switch (key) {
+        .left => -1,
+        .right => 1,
+        .other => null,
+    };
+}
+
+/// The entries a mouse button press moves: button 4 is Back, 5 Forward; else null.
+pub fn buttonGesture(button: u8) ?i64 {
+    if (mutant(.gestures_ignored)) return null;
+    return switch (button) {
+        4 => -1,
+        5 => 1,
+        else => null,
+    };
+}
+
+/// The gestures of the last frame, for the walk to run after its records (`take`).
+var gestures: std.ArrayList(i64) = .empty;
+
+pub fn gesture(n: i64) void {
+    gestures.append(gpa, n) catch oom();
+}
+
+/// The gestures since the last call (owned by the caller: free with `freeGestures`).
+pub fn takeGestures() []i64 {
+    if (gestures.items.len == 0) return &.{};
+    return gestures.toOwnedSlice(gpa) catch oom();
+}
+
+pub fn freeGestures(g: []i64) void {
+    if (g.len > 0) gpa.free(g);
+}
+
+test "gestures: Alt+Left and Alt+Right, mouse buttons 4 and 5" {
+    try std.testing.expectEqual(@as(?i64, -1), keyGesture(true, false, .left));
+    try std.testing.expectEqual(@as(?i64, 1), keyGesture(true, false, .right));
+    try std.testing.expectEqual(@as(?i64, null), keyGesture(false, false, .left));
+    try std.testing.expectEqual(@as(?i64, null), keyGesture(true, true, .left));
+    try std.testing.expectEqual(@as(?i64, null), keyGesture(true, false, .other));
+    try std.testing.expectEqual(@as(?i64, -1), buttonGesture(4));
+    try std.testing.expectEqual(@as(?i64, 1), buttonGesture(5));
+    try std.testing.expectEqual(@as(?i64, null), buttonGesture(1));
+}
+
+test "the port: commands, events to the mounted subscriptions, the start URL" {
+    start("/start\n0\nrest");
+    defer deinit();
+    try std.testing.expectEqualStrings("/start", core.current());
+    mounted(7, 0, "port", "boink.nav");
+    mounted(7, 1, "port", "other");
+    core.command("push\n/a");
+    const e = next().?;
+    try std.testing.expectEqualStrings("push\n1\n/a", e.ev);
+    try std.testing.expectEqual(@as(usize, 1), e.subs.len);
+    try std.testing.expectEqual(@as(u32, 0), e.subs[0].index);
+    free(e.ev, e.subs);
+    try std.testing.expect(next() == null);
+    try std.testing.expect(core.go(-1));
+    const p = next().?;
+    try std.testing.expectEqualStrings("pop\n0\n/start", p.ev);
+    free(p.ev, p.subs);
+    unmounted(7, 0, "port", "boink.nav");
+    core.command("push\n/b");
+    const q = next().?;
+    try std.testing.expectEqual(@as(usize, 0), q.subs.len);
+    free(q.ev, q.subs);
+    core.command("load\nhttps://example.org/");
+    afterTurn();
+    try std.testing.expectEqualStrings("https://example.org/", lastLoad().?);
+}

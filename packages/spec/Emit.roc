@@ -87,11 +87,7 @@ Emit := [].{
 			Ok(ps) => ps
 			Err(p) => return refused(p)
 		}
-		ready = match Step.app_for(spec, host) {
-			Ok(_) => Step.setup_refusal(spec, host)
-			Err(why) => Err(why)
-		}
-		match ready {
+		match Step.app_for(spec, host) {
 			Err(why) => refused({ pos: { line: 1, column: 1 }, message: why })
 			Ok(_) => {
 				want = Step.view_of(host)
@@ -596,10 +592,10 @@ expect {
 ## A runner that runs nothing gets its verdict lines: a refused step, no app of
 ## its vocabulary, a spec that does not parse.
 expect {
-	refused = Emit.driver("(test \"r\" (setup (app \"a.roc\" dvui)) (steps\n  (navigate \"/a\")))", Dvui)
+	refused = Emit.driver("(test \"r\" (setup (app \"a.roc\" dvui)) (steps\n  (expect-port-sent \"p\" 1 \"v\")))", Dvui)
 	no_app = Emit.driver("(test \"n\" (setup (app \"a.roc\")) (steps (expect-law)))", Dvui)
 	bad = Emit.driver("(test \"b\" (steps (clik)))", Dvui)
-	refused == Verdict("test \"r\"\nerror 2:3: navigate does not run on dvui: the DVUI platform has no location; put it in (only ...) for the other hosts\n")
+	refused == Verdict("test \"r\"\nerror 2:3: expect-port-sent does not run on dvui: the DVUI platform has no ports; put it in (only ...) for the other hosts\n")
 		and no_app == Verdict("test \"n\"\nerror 1:1: the dvui runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))\n")
 		and bad == Verdict("error 1:18: unknown step clik\n")
 }
@@ -661,7 +657,7 @@ expect {
 }
 
 ## A verb with a spec step is not a host line; a host step is in `only`; the walk's
-## steps are refused on the engine; a location is refused on the drivers.
+## steps are refused on the engine; the drivers take a location (DV3).
 expect {
 	typed = Step.parse("(test \"t\" (steps (only blitz (host expect text \"#a\" \"1\"))))").map_err(Scm.describe)
 	bare = Step.parse("(test \"t\" (steps (host route GET \"/x\" 200 \"\")))").map_err(Scm.describe)
@@ -672,7 +668,7 @@ expect {
 		and bare == Err("1:18: host is a host step; put it in (only HOST ...)")
 		and walk == Verdict("test \"w\"\nerror 1:45: pointer-move does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts\n")
 		and walked == Lines("test \"w\"\napp \"a.roc\" dvui\npointer-move label \"a\" # 1:45\n")
-		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on dvui: the DVUI platform has no location\n")
+		and place == Lines("test \"l\"\napp \"a.roc\" dvui\ninitial-location \"/a\"\nexpect-law # 1:69\n")
 }
 
 ## The checkpoint (RT1b): its canonical line, the kinds in their order; read back the same.
