@@ -40,6 +40,35 @@ public enum Screens {
     /// O5: the gesture that started on `screen` completed: true when the host must send the Back; false when another screen is on top now.
     public static func gestureEnd(_ m: Mirror, _ screen: NodeKey?) -> Bool { screen != nil && live(m).last?.key == screen }
 
+    public static let presentAttr = "present"
+    public static let push = "push"
+    public static let modals = ["sheet", "half-sheet", "cover"]
+
+    /// NV8: how the screen `n` opens: `push`, `sheet`, `half-sheet` or `cover` (attribute `present`; M5: the container reads it at the mount).
+    public static func present(_ n: Node) -> String {
+        if let p = n.attr(presentAttr), modals.contains(p) { return p }
+        return push
+    }
+
+    /// M1: the live screens cut before each screen that opens as a sheet or a cover, except the first one. The first group is the
+    /// stack; each next group is one sheet or cover, with its own stack.
+    public static func groups(_ m: Mirror) -> [[Node]] {
+        var out: [[Node]] = []
+        for (i, s) in live(m).enumerated() {
+            if i == 0 || present(s) != push { out.append([]) }
+            out[out.count - 1].append(s)
+        }
+        return out
+    }
+
+    /// M2, M3: the close of the modal `screen` (a drag down, the close of the host) goes back this many entries: from the screen to the
+    /// top. 0 when the screen is not live (it left already), is the first one or is a push.
+    public static func closeCount(_ m: Mirror, _ screen: NodeKey) -> Int {
+        let s = live(m)
+        guard let i = s.firstIndex(where: { $0.key == screen }), i > 0, present(s[i]) != push else { return 0 }
+        return s.count - i
+    }
+
     /// D2: the live screens and the `entries` of the history must be the same number; the text of the log line when they are not.
     public static func disagreement(_ m: Mirror, entries: Int) -> String? {
         guard let s = stack(m, m.root) else { return nil }

@@ -42,6 +42,7 @@ private class StackRun(val name: String, val specs: Map<String, String>) {
                 "block" -> block = v.toLong()
                 "parent" -> parent = nodes.getValue(v.toInt())
                 "out" -> marks[Anim.OUT] = specs[v] ?: v
+                "present" -> marks[Screens.PRESENT] = v
                 else -> throw IllegalArgumentException("node: $w")
             }
         }
@@ -87,6 +88,8 @@ private class StackRun(val name: String, val specs: Map<String, String>) {
             }
             "gone" -> gone(nodes.getValue(w[1].toInt()))
             "screens" -> expect(screens.live().map { it.id }, w.drop(1).map { it.toInt() })
+            "groups" -> expect(screens.groups().joinToString(" | ") { g -> g.joinToString(" ") { it.id.toString() } }, w.drop(1).joinToString(" "))
+            "close" -> expect(screens.closeCount(nodes.getValue(w[1].toInt()).key), w[2].toInt())
             "gesture" -> if (w[1] == "start") gesture = screens.gestureStart() else expect(if (screens.gestureEnd(gesture)) "sent" else "ignored", w[2])
             "event" -> expect(if (screens.blocked(nodes.getValue(w[1].toInt()))) "dropped" else "sent", w[2])
             "ended" -> screens.ended(nodes.getValue(w[1].toInt()).key)

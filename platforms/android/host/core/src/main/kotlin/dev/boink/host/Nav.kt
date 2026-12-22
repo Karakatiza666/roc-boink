@@ -77,6 +77,32 @@ class Screens(private val root: StackNode, private val anim: Anim) {
     /** O6: the container says that the transition of the leaving screen [screen] ended (`onPop`). Again, or for another node, it does nothing. */
     fun ended(screen: NodeKey) = anim.screenEnded(screen)
 
+    /** NV8: how the screen [n] opens: `push`, `sheet`, `half-sheet` or `cover` (attribute `present`; M5: the container reads it at the mount). */
+    fun present(n: StackNode): String = n.attr(PRESENT)?.takeIf { it in MODALS } ?: PUSH
+
+    /**
+     * M1: the live screens cut before each screen that opens as a sheet or a cover, except the first one. The first group is
+     * the stack; each next group is one sheet or cover, with its own stack.
+     */
+    fun groups(): List<List<StackNode>> {
+        val out = ArrayList<ArrayList<StackNode>>()
+        for ((i, s) in live().withIndex()) {
+            if (i == 0 || present(s) != PUSH) out.add(ArrayList())
+            out.last().add(s)
+        }
+        return out
+    }
+
+    /**
+     * M2, M3: the close of the modal [screen] (a drag down, a tap on the scrim, the close of the host) goes back this many
+     * entries: from the screen to the top. 0 when the screen is not live (it left already), is the first one or is a push.
+     */
+    fun closeCount(screen: NodeKey): Int {
+        val s = live()
+        val i = s.indexOfFirst { it.key == screen }
+        return if (i <= 0 || present(s[i]) == PUSH) 0 else s.size - i
+    }
+
     /** D2: the live screens and the [entries] of the history must be the same number; the text of the log line when they are not. */
     fun disagreement(entries: Int): String? {
         val n = stack(root)?.let { live(it).size } ?: return null
@@ -86,6 +112,9 @@ class Screens(private val root: StackNode, private val anim: Anim) {
     companion object {
         const val STACK = "stack"
         const val SCREEN = "screen"
+        const val PRESENT = "present"
+        const val PUSH = "push"
+        val MODALS = listOf("sheet", "half-sheet", "cover")
 
         /** The default transition of Navigation 3. */
         const val TRANSITION_MS = 700L

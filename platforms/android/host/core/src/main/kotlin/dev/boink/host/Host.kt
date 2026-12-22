@@ -548,6 +548,20 @@ class Host(
         return screens.gestureEnd(screen) && systemBack()
     }
 
+    /**
+     * M2, M3: the user closes the sheet or the cover that starts at [screen] (a drag down, a tap on the scrim): the Back of all
+     * its entries, in this call (O4). True when the screen leaves now (or left before): the container lets it go. False when a
+     * leave guard held the Back: the modal stays, and the app asks its question.
+     */
+    fun closeModal(screen: NodeKey): Boolean {
+        checkMain()
+        val n = screens.closeCount(screen)
+        if (n == 0) return true
+        if (terminated || halted != null) return false
+        call("nav-close") { it.navGo(-n) }
+        return screens.closeCount(screen) == 0
+    }
+
     /** A new process, before the first frame: put the saved URL of the first entry back and push the ones above it. */
     fun restore(saved: List<String>) {
         checkMain()

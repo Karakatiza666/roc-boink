@@ -1,11 +1,13 @@
 # The host rules of the native stack with no container (docs/MOBILE_NAVIGATION_DESIGN.md 2.2, 6.4): O1, O5, O6, O7, D2.
 # The Kotlin host (StackCasesTest.kt) and the Swift core (Core/Tests/Cases.swift) read this file; the container is the case itself.
 #
-#   node ID TAG [parent=ID] [block=N] [out=WORD|SPEC] mount a node, the last child of parent (none: the root)
+#   node ID TAG [parent=ID] [block=N] [out=WORD|SPEC] [present=WORD]   mount a node, the last child of parent (none: the root)
 #   container on [MS] / container off                 a container attaches (MS: its longest transition) or goes
 #   batch ... commit                                  one applied batch
 #   leave BLOCK FIRST LAST / revive / gone ID         records of the batch
 #   screens ID...                                     the live screens, in order (O1)
+#   groups ID... | ID...                              the live screens cut into the stack and each sheet or cover (M1, NV8)
+#   close ID N                                        the close of the modal ID goes back N entries; 0: it sends nothing (M2, M3)
 #   gesture start / gesture end sent|ignored          a Back gesture, and whether the host sends the Back (O5)
 #   event ID sent|dropped                             a user event on the node (O7)
 #   ended ID                                          the container: the transition of this screen ended (O6)
@@ -311,3 +313,53 @@ screens 20 21
 event 10 dropped
 event 20 dropped
 event 21 sent
+
+# Sheets and covers (NV8, docs/MOBILE_NAVIGATION_DESIGN.md 4.6).
+case modal-groups
+node 1 stack
+node 10 screen parent=1 block=1 out=screen present=sheet
+node 11 screen parent=1 block=2 out=screen
+node 12 screen parent=1 block=3 out=screen present=half-sheet
+node 13 screen parent=1 block=4 out=screen present=push
+node 14 screen parent=1 block=5 out=screen present=cover
+node 15 screen parent=1 block=6 out=screen present=sheet
+groups 10 11 | 12 13 | 14 | 15
+close 10 0
+close 11 0
+close 13 0
+close 12 4
+close 14 2
+close 15 1
+
+case modal-unknown-word-is-a-push
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen present=popover
+groups 10 11
+
+case modal-close-after-it-left
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen present=sheet
+node 12 screen parent=1 block=3 out=screen
+groups 10 | 11 12
+event 10 dropped
+event 11 dropped
+event 12 sent
+container on
+batch
+leave 2 11 11
+leave 3 12 12
+commit
+screens 10
+groups 10
+close 11 0
+ended 11
+ended 12
+queued 2
+turn
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":0,"id":2,"node":12,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":2}
+> {"turn":2,"left":3}

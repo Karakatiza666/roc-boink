@@ -217,6 +217,7 @@ func runStackCases(_ path: String) -> [CaseResult] {
                 case "block": block = UInt64(kv[1])!
                 case "parent": parent = Int(kv[1])!
                 case "out": attrs.append(("data-boink-out", aliases[kv[1]] ?? kv[1]))
+                case "present": attrs.append((Screens.presentAttr, kv[1]))
                 default: r.fail("`\(line)`: unknown field \(kv[0])")
                 }
             }
@@ -231,6 +232,8 @@ func runStackCases(_ path: String) -> [CaseResult] {
             r.events.append(w[0] == "leave" ? .leave(block: UInt64(w[1])!, range: range) : .revive(block: UInt64(w[1])!, range: range))
         case "gone": r.events += r.mirror.removeForTest(Int(w[1])!)
         case "screens": expect(Screens.live(r.mirror).map(\.id), w.dropFirst().map { Int($0)! })
+        case "groups": expect(Screens.groups(r.mirror).map { $0.map { String($0.id) }.joined(separator: " ") }.joined(separator: " | "), rest(1))
+        case "close": expect(Screens.closeCount(r.mirror, node(w[1]).key), Int(w[2])!)
         case "gesture":
             if w[1] == "start" { gesture = Screens.gestureStart(r.mirror) } else { expect(Screens.gestureEnd(r.mirror, gesture) ? "sent" : "ignored", w[2]) }
         case "event": expect(Screens.blocked(r.mirror, node(w[1])) ? "dropped" : "sent", w[2])
