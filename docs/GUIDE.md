@@ -700,7 +700,7 @@ A sheet or a cover is an entry of the stack with its own URL, so `Router.push!` 
 | The close (X) of the bar | Shows in place of the Back arrow on the first screen of a sheet or a cover. A cover always has its bar; `<bar hidden />` removes it, and the page then gives its own way out |
 | A drag down, a tap above the sheet | Close the sheet with all the pages pushed in it. On iOS a draft keeps the sheet in place, and the page asks |
 
-A push from a sheet or a cover opens the new page in it, with the push transition. A `<boink:leave>` in a sheet holds each close as it holds a Back: the sheet moves back to its place, and the page asks its question. The first page of the app is always a plain screen, also when its route has a `screen` value. Declare `screen` in a mobile file (`Page.mobile.boink`): the web targets have no `Mobile` module. The example is `examples/android/sheets`.
+A push from a sheet or a cover opens the new page in it, with the push transition. A `<boink:leave>` in a sheet holds each close as it holds a Back: the sheet moves back to its place, and the page asks its question. The first page of the app is always a plain screen, also when its route has a `screen` value. Declare `screen` only in the pages of a phone app: the web targets have no `Mobile` module, and an app for several element sets has one app directory for each ("One app on several element sets"). The example is `examples/android/sheets`.
 
 ### Tabs
 
@@ -1452,7 +1452,7 @@ A lazy list mounts only the rows in view of its scroll box, plus a few rows past
 | Dev build | A web dev build logs one line for each `{#each}` that is not lazy and mounts 1,000 rows or more. The DVUI and macOS test hosts log the same line from their dev poll (a release host has no scan) |
 | Cost | Every web host carries the lazy slot (one host, no flavor): an app that has no lazy each pays its bytes too. [perf/feature-costs.tsv](../perf/feature-costs.tsv) has the cost of the feature for each host |
 
-Scroll from code with `ctx.scroll_to!(selector, target, align)`. `selector` is a CSS selector (`#contacts`, or an element name on macOS and Android): the first lazy list at or inside the first element that matches. `target` is `Key(k)` (the key of a shown row) or `Index(i)` (the place `i`, at most `len - 1`). `align` is `Start`, `Center`, `End` (the row at the top, middle or bottom of the box) or `Nearest` (the smallest scroll that shows the whole row). A key that is not shown, or a selector with no list, does nothing. The call does not move the focus; `ctx.focus!` after it can. To keep the scroll position of a list, save `r.start` from `onrange` and call `ctx.scroll_to!(box, Index(saved), Start)` after the load.
+Scroll from code with `ctx.scroll_to!(selector, target, align)`. `selector` is a CSS selector (`#contacts`, or an element name on macOS and Android): the first lazy list (on Android and iOS also the first `<scroll>`, see "Phone elements") at or inside the first element that matches. `target` is `Key(k)` (the key of a shown row) or `Index(i)` (the place `i`, at most `len - 1`). `align` is `Start`, `Center`, `End` (the row at the top, middle or bottom of the box) or `Nearest` (the smallest scroll that shows the whole row). A key that is not shown, or a selector with no list, does nothing. The call does not move the focus; `ctx.focus!` after it can. To keep the scroll position of a list, save `r.start` from `onrange` and call `ctx.scroll_to!(box, Index(saved), Start)` after the load.
 
 | Target | What the host does |
 |---|---|
@@ -1557,6 +1557,38 @@ The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`), an
 | Reduced motion | What the system does: with no animations in the Android settings the spinner stands still |
 
 `examples/android/fetch` shows a spinner while a page loads.
+
+## Phone elements: `<scroll>`, `<switch>`, `<slider>` and `<text-field>`
+
+A `column` does not scroll: what is past the end of the screen is cut off. Use `<scroll>` for a page that can be higher than the screen, and `<list>` for many rows of one kind.
+
+```html
+<scroll id="settings" spacing={12} padding={All(16)}>
+	<switch title="Wi-Fi" bind:checked={wifi} />
+	<slider min={0} max={10} bind:value={volume} />
+	<text-field bind:value={email} keyboard={Email} autofill={Email} placeholder="Email" />
+	<text-field bind:value={password} secure={!show} autofill={Password} placeholder="Password" />
+	<text-field bind:value={notes} lines={4} placeholder="Notes" />
+	<button onclick={|_, ctx| ctx.scroll_to!("#settings", Index(0), Start)}>Back to top</button>
+</scroll>
+```
+
+| Element | Rule |
+|---|---|
+| `<scroll>` | A column that scrolls up and down. It has `spacing`, `padding`, `align` and `palette`, as `<column>`. In a column it takes the room that the other children leave, so a button after it stays on the screen. In it, `height={Fill}` is the natural height, as there is no limit. A `<list>` or a second `<scroll>` in it is at most as high as the window |
+| `<switch>` | On or off, with an optional `title`. It sends `change` (`"true"` or `"false"`), and `bind:checked` takes a `Bool`, as for `<checkbox>`. On iOS, `<checkbox>` and `<switch>` look the same |
+| `<slider>` | A number from `min` (0) to `max` (100) in steps of `step` (1). It sends `input` at each step of a move. `bind:value` takes a number field. A field of whole numbers needs a whole `min` and `step`. With `step={0}` the slider moves freely |
+
+`<text-field>` also has these attributes:
+
+| Attribute | Value | Meaning |
+|---|---|---|
+| `secure` | none, or a `Bool` in braces | The text is hidden, for a password. A secure field has one line |
+| `keyboard` | `Text` (default), `Number`, `Decimal`, `Email`, `Phone`, `Url` | The keyboard that the system shows. It does not check the text |
+| `lines` | a `U32` in braces (default 1) | The rows of the field. With more than 1 the field takes line breaks |
+| `autofill` | `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` | What the system can fill in (a saved password, a one-time code) |
+
+`ctx.scroll_to!` also scrolls a `<scroll>`. The selector names the `<scroll>` or an element around it. `Key(id)` brings the element with that `id` into view, and `Index(i)` the child element `i` of the `<scroll>`. In Roc code without a template, the builders are `Mobile.scroll`, `Mobile.switch` and `Mobile.slider`, and the props `Mobile.secure`, `Mobile.keyboard`, `Mobile.lines`, `Mobile.autofill`, `Mobile.step`, `Mobile.number_of` and `Mobile.on_number`. `examples/android/controls` has each of them.
 
 ## Lists of any value: `{#each}` over `iter`
 

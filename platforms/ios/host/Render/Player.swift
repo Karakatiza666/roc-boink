@@ -72,6 +72,8 @@ struct PlayLoop: Equatable {
     var lazy: LazyRecord?
     /// A lazy `list`: the scroll that the app asked for, until the view ran it.
     var scroll: LazyScroll?
+    /// A `scroll`: the element that the app asked to bring into view, until the view ran it.
+    var reveal: Reveal?
     /// A move (FLIP): the epoch changes in the same update as the new order.
     var epoch = 0
     var moveTiming: Animation?

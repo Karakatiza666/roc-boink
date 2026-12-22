@@ -4,17 +4,19 @@ import core.Ctx
 # The V1 controls on the Android platform (A1-SPEC.md 2.2), with no macOS twin: `enabled` as a
 # hole, a checkbox with a `checked` hole and its own handler, a typed `bind:value` of
 # a picker (`values`), a picker with `value` and a handler, a text field that is off until
-# the checkbox is on, a hex color and a palette.
-Model : { count : I64, name : Str, level : U8, size : Str, open : Bool }
+# the checkbox is on, a hex color and a palette. The page is a `scroll`: a `switch` that
+# shows the password, two sliders, the kinds of a text field, and a button that scrolls
+# back to the top.
+Model : { count : I64, name : Str, level : U8, size : Str, open : Bool, show : Bool, secret : Str, email : Str, notes : Str, volume : U8, ratio : F64 }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { count: 0, name: "", level: 1, size: "S", open: Bool.False }
+init! = |_args, _ctx| { count: 0, name: "", level: 1, size: "S", open: Bool.False, show: Bool.False, secret: "", email: "", notes: "", volume: 3, ratio: 0.5 }
 </script>
 
-<column spacing={12} padding={All(20)} align={Center} palette={{ primary: Set(Same(0x006a6a)) }}>
-	<text text-style={TitleLarge} color={Hex(0x6750a4)}>{count}</text>
+<scroll id="page" spacing={12} padding={All(20)} align={Center} palette={{ primary: Set(Same(0x006a6a)) }}>
+	<text id="top" text-style={TitleLarge} color={Hex(0x6750a4)}>{count}</text>
 	<row spacing={8} align={Center}>
 		<button variant={Outlined} enabled={count > 0} onclick={|_| count = count - 1}>-</button>
 		<button variant={Filled} enabled={count < 2} onclick={|_| count = count + 1}>+</button>
@@ -24,4 +26,13 @@ init! = |_args, _ctx| { count: 0, name: "", level: 1, size: "S", open: Bool.Fals
 	<picker choices={["Low", "High"]} values={[1, 2]} bind:value={level} />
 	<picker choices={["S", "M", "L"]} value={size} onchange={|p| size = p} />
 	<text color={Secondary}>{name} {level.to_str()} {size}</text>
-</column>
+	<text-field bind:value={secret} secure={!show} placeholder="Password" autofill={Password} />
+	<switch title="Show password" bind:checked={show} />
+	<slider min={0} max={10} bind:value={volume} />
+	<slider min={0} max={1} step={0.25} bind:value={ratio} />
+	<text>{volume.to_str()} {ratio.to_str()}</text>
+	<text-field bind:value={email} keyboard={Email} autofill={Email} placeholder="Email" />
+	<text-field bind:value={notes} keyboard="number" lines={3} placeholder="Notes" />
+	<column height={Fixed(600)} />
+	<button onclick={|_, ctx| ctx.scroll_to!("#page", Key("top"), Start)}>Back to top</button>
+</scroll>

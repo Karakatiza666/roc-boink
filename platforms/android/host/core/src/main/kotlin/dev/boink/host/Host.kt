@@ -518,7 +518,7 @@ class Host(
 
     /**
      * The asks of the last turn: a navigation (kinds 1 to 3, the text is the index of the entry after it, a newline and its URL),
-     * `Router.load!` (4) and `ctx.scroll_to!` (6, for a lazy list); the others are not for this host.
+     * `Router.load!` (4) and `ctx.scroll_to!` (6, for a lazy list or a `scroll`); the others are not for this host.
      */
     private fun asks() {
         while (true) {
@@ -686,23 +686,42 @@ class Host(
         val nl = text.indexOf('\n')
         if (nl < 0) return
         val first = firstMatch(mirror.root, text.substring(0, nl)) ?: return
-        val list = firstLazy(first) ?: return
-        val lz = list.lazy ?: return
-        if (lz.len == 0) return
+        val box = firstScroller(first) ?: return
         val req = text.substring(nl + 1)
         val sp = req.lastIndexOf(' ')
         if (req.length < 5 || sp < 3) return
         val what = req.substring(2, sp)
+        val align = req.substring(sp + 1)
+        val lz = box.lazy
+        if (lz == null) {
+            // A `scroll`: the element of the id `what`, or its element child at the place `what`.
+            val target = when (req[0]) {
+                'i' -> box.kids.filter { it.kind == Wire.ELEMENT }.let { kids -> kids.getOrNull((what.toLongOrNull() ?: return).coerceIn(0L, maxOf(kids.size - 1, 0).toLong()).toInt()) }
+                'k' -> byId(box, what)
+                else -> return
+            } ?: return
+            target.reveal = Reveal(box.key, align)
+            return
+        }
+        if (lz.len == 0) return
         val place = when (req[0]) {
             'i' -> (what.toLongOrNull() ?: return).coerceIn(0L, (lz.len - 1).toLong()).toInt()
             'k' -> engine.lazyFind(lz.block, lz.slot, what.toByteArray())
             else -> return
         }
         if (place == Wire.NONE) return
-        lz.ask(LazyScroll(place, req.substring(sp + 1)))
+        lz.ask(LazyScroll(place, align))
     }
 
-    // The first element of the tree that [selector] matches (`#id`, else a tag name), and the first lazy list at or in it.
+    private fun byId(n: Node, id: String): Node? {
+        for (k in n.kids) {
+            if (k.kind == Wire.ELEMENT && k.attr("id") == id) return k
+            byId(k, id)?.let { return it }
+        }
+        return null
+    }
+
+    // The first element of the tree that [selector] matches (`#id`, else a tag name), and the first lazy list or `scroll` at or in it.
     private fun firstMatch(n: Node, selector: String): Node? {
         if (n !== mirror.root && n.kind == Wire.ELEMENT) {
             val hit = if (selector.startsWith("#")) n.attr("id") == selector.substring(1) else n.tag == selector
@@ -712,9 +731,9 @@ class Host(
         return null
     }
 
-    private fun firstLazy(n: Node): Node? {
-        if (n.lazy != null) return n
-        for (k in n.kids) firstLazy(k)?.let { return it }
+    private fun firstScroller(n: Node): Node? {
+        if (n.lazy != null || (n.kind == Wire.ELEMENT && n.tag == "scroll")) return n
+        for (k in n.kids) firstScroller(k)?.let { return it }
         return null
     }
 

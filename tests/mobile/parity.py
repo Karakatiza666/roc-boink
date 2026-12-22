@@ -106,6 +106,14 @@ def decode(wire, tag, attr, w):
     if attr == "variant":
         need(w in g["VARIANT"], "not a button variant")
         return w
+    if attr == "keyboard":
+        need(w in g["KEYBOARD"], "not a keyboard")
+        return w
+    if attr == "autofill":
+        need(w in g["AUTOFILL"], "not an autofill hint")
+        return w
+    if attr == "lines":
+        return number(w)
     if attr in ("enabled", "checked"):
         need(w in g["BOOL"], "not true or false")
         return w == "true"
@@ -121,7 +129,7 @@ def decode(wire, tag, attr, w):
     if attr == "role":
         need(w in g["ROLE"], "not a button role")
         return w
-    if attr in ("submit", "indeterminate", "hidden", "selected"):
+    if attr in ("submit", "indeterminate", "hidden", "selected", "secure"):
         need(w == "", f"{attr} has no value")
         return True
     if attr == "choices":
@@ -141,6 +149,28 @@ def fraction(value, most):
     """The part of a progress bar that is drawn, 0 to 1 (None: the attribute is not given)."""
     v, m = finite("0" if value is None else value), finite("100" if most is None else most)
     return min(v / m, 1.0) if v is not None and m is not None and v > 0 and m > 0 else 0.0
+
+
+def slider(value, least, most, step):
+    """The text a slider sends for the drawn value of `value` (the rules of boink_mobile.h)."""
+    def num(w, default):
+        n = None if w is None else finite(w)
+        return default if n is None else n
+    lo = num(least, 0.0)
+    hi = max(num(most, 100.0), lo)
+    st = num(step, 1.0)
+    v = min(max(num(value, lo), lo), hi)
+    if st > 0:
+        v = lo + math.floor((v - lo) / st + 0.5) * st
+        if v > hi + st * 1e-9:
+            v -= st
+    def places(n):
+        t = f"{n:.10f}".rstrip("0")
+        return len(t) - t.index(".") - 1
+    d = max(places(st), places(lo)) if st > 0 else 10
+    t = f"{v:.{d}f}"
+    t = t.rstrip("0").rstrip(".") if "." in t else t
+    return "0" if t == "-0" else t
 
 
 def luminance(h):
@@ -209,6 +239,10 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
     for k, v in enumerate(wire["progress"]):
         if round(fraction(v["value"], v["max"]) * 1000) != v["permille"]:
             errors.append(f"progress {k} ({v['value']!r} of {v['max']!r}): {fraction(v['value'], v['max'])}, the table has {v['permille']} / 1000")
+    for k, v in enumerate(wire["slider"]):
+        got = slider(v["value"], v["min"], v["max"], v["step"])
+        if got != v["sent"]:
+            errors.append(f"slider {k} ({v}): sends {got!r}, the table has {v['sent']!r}")
     # Each word group has a valid and an invalid vector of each attribute.
     seen = {(v["attr"], "error" in v) for v in wire["vectors"]}
     for e in wire["elements"]:
@@ -239,7 +273,7 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
     zglob = re.findall(r'"([\w-]+)"', re.search(r"\.attributes = \.\{([^}]*)\}", z).group(1))
     if zglob != wire["globals"]:
         errors.append(f"globals: boink.zon has {zglob}")
-    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BARSIZE", "size"), ("PRESENT", "present"), ("ROLE", "role"), ("BOOL", "enabled")):
+    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BARSIZE", "size"), ("PRESENT", "present"), ("ROLE", "role"), ("KEYBOARD", "keyboard"), ("AUTOFILL", "autofill"), ("BOOL", "enabled")):
         m = re.search(r'\.name = "' + attr + r'",[^\n]*\.words = \.\{ ([^}]*) \}', z)
         words = re.findall(r'"([^"]*)"', m.group(1)) if m else []
         if not set(words) <= set(g[group]):

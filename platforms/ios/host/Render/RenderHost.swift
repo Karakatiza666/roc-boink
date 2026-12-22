@@ -45,6 +45,14 @@ struct LazyScroll: Equatable {
     let serial: Int
 }
 
+/// A `ctx.scroll_to!` in a `scroll`: the element to bring into view and the alignment word.
+struct Reveal: Equatable {
+    let target: NodeKey
+    let align: String
+    /// A new request for the same element is another request.
+    let serial: Int
+}
+
 enum Render {
     /// The host of the controls; nil in the replay app.
     @MainActor static weak var host: RenderHost?

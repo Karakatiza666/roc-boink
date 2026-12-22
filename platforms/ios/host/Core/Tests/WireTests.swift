@@ -50,6 +50,8 @@ func wireTests() {
         same(Wire.barSize, group(mobile, "BARSIZE"), "BARSIZE")
         same(Wire.present, group(mobile, "PRESENT"), "PRESENT")
         same(Wire.role, group(mobile, "ROLE"), "ROLE")
+        same(Wire.keyboard, group(mobile, "KEYBOARD"), "KEYBOARD")
+        same(Wire.autofill, group(mobile, "AUTOFILL"), "AUTOFILL")
         same(Wire.boolWords, group(mobile, "BOOL"), "BOOL")
         same(Wire.sep, group(mobile, "SEP"), "SEP")
         same([Wire.corpusMagic], group(mobile, "CORPUS"), "CORPUS")
@@ -93,6 +95,15 @@ func wireTests() {
             } catch let e as WireError {
                 same(e.message, v["error"]?.string ?? "(no error)", what)
             }
+        }
+    }
+
+    test("wire: the values of a slider are the Python reference's") {
+        let rows = try J.parse(readText("tests/mobile/wire-v1.json"))["slider"]!.array
+        check(rows.count > 15, "slider rows: \(rows.count)")
+        for r in rows {
+            let range = Props.SliderRange(min: r["min"]?.string, max: r["max"]?.string, step: r["step"]?.string)
+            same(range.text(range.of(r["value"]?.string)), r["sent"]!.string!, J.write(r))
         }
     }
 

@@ -6,7 +6,7 @@
   device.py --list-groups
 
 MODE: emulator (x86_64) or phone (arm64-v8a). APK_DIR holds counter.apk, rows.apk, fade.apk,
-motion.apk, anim.apk, routes.apk, progress.apk, play.apk, value.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
+motion.apk, controls.apk, anim.apk, routes.apk, progress.apk, play.apk, value.apk, tasks.apk, lazy.apk, crash.apk, persist.apk and net.apk (scripts/android-device.sh). ITEM: one of
 ITEMS (default: all). The whole list takes more than 600 s on a phone, so a run that has a time
 limit uses one group at a time: `--group GROUP` (or ANDROID_DEVICE_GROUP=GROUP in
 scripts/android-device.sh) runs the items of GROUPS[GROUP], and each group fits in 600 s.
@@ -67,6 +67,8 @@ ITEMS = [
     ("back", "counter"), ("teardown", "counter"),
     ("ime", "rows"), ("focus-scroll", "rows"), ("delete", "rows"), ("filter", "rows"), ("rotation-field", "rows"), ("gboard", "rows"),
     ("anims", "fade"), ("motion", "motion"),
+    # GP2, GP3: `scroll`, `switch`, `slider` and the kinds of a text field (examples/android/controls).
+    ("inputs-scroll", "controls"), ("inputs-values", "controls"), ("inputs-field", "controls"),
     ("tasks", "tasks"), ("art-signals", "tasks"),
     ("lazy-range", "lazy"), ("lazy-scroll", "lazy"), ("lazy-pin", "lazy"),
     ("fatal", "crash"),
@@ -99,6 +101,7 @@ GROUPS = {
     "rows": ["ime", "focus-scroll", "delete", "filter", "rotation-field", "gboard"],
     "tasks-lazy": ["anims", "tasks", "art-signals", "lazy-range", "lazy-scroll", "lazy-pin", "fatal"],
     "motion": ["motion"],
+    "controls": ["inputs-scroll", "inputs-values", "inputs-field"],
     "anim-play": ["anim-" + i for i in ANIM_ITEMS[:8]],
     "anim-system": ["anim-" + i for i in ANIM_ITEMS[8:]],
     "anim-moves": ["anim-" + i for i in MOVE_ITEMS],
@@ -869,6 +872,125 @@ class Run:
         finally:
             self.restore_rotation()
         return "'par' kept, 'part' after typing in landscape"
+
+    # ------------------------------------------------------------ controls.apk
+
+    def shown_node(self, what, pred, up=True):
+        """The first node on screen that `pred` takes; the page is dragged (up: towards its end) until one is."""
+        for _ in range(12):
+            root = self.d.ui()
+            found = [n for n in root.iter("node") if pred(n)]
+            if found:
+                return found[0]
+            x, h = 40, self.d.box(root.find("node"))[3]
+            a, b = (int(h * 0.7), int(h * 0.3)) if up else (int(h * 0.3), int(h * 0.7))
+            self.d.sh(f"input swipe {x} {a} {x} {b} 400")
+            time.sleep(0.8)
+        raise Fail(f"{what}: not on screen after 12 drags")
+
+    def values(self, tag, attr="value"):
+        return [a.get(attr) for a in attrs(self.d.state()["tree"], tag)]
+
+    def until_values(self, tag, want, attr="value"):
+        end = time.time() + 8
+        while True:
+            got = self.values(tag, attr)
+            if got == want:
+                return
+            if time.time() > end:
+                raise Fail(f"{tag} {attr}: {got}, not {want}")
+            time.sleep(0.3)
+
+    def tap_at(self, n, part):
+        """A tap at `part` (0 to 1) of the width of the node `n`, in the middle of its height."""
+        x1, y1, x2, y2 = self.d.box(n)
+        self.d.sh(f"input tap {min(x1 + int((x2 - x1) * part), x2 - 2)} {(y1 + y2) // 2}")
+        time.sleep(0.5)
+
+    def t_inputs_scroll(self):
+        """The page is higher than the screen: a drag brings its end into view, and `ctx.scroll_to!` its top again."""
+        self.d.launch(cold=True)
+        if not self.d.nodes(text="Open"):
+            raise Fail("no checkbox at the start")
+        if self.d.nodes(text="Back to top"):
+            raise Fail("the end of the page is on screen at the start: the page does not test a scroll")
+        end = self.shown_node("the button at the end", lambda n: n.get("text") == "Back to top")
+        if self.d.nodes(text="Open"):
+            raise Fail("the top is still on screen at the end of the page")
+        x, y = self.d.center(end)
+        self.d.sh(f"input tap {x} {y}")
+        time.sleep(1)
+        if not self.d.nodes(text="Open") or self.d.nodes(text="Back to top"):
+            raise Fail("scroll_to did not bring the top into view")
+        return "a drag shows the end; scroll_to shows the top"
+
+    def t_inputs_values(self):
+        """A switch and two sliders send their values, and the engine writes them back."""
+        self.d.launch(cold=True)
+        sliders = lambda: self.d.nodes(cls="android.widget.SeekBar")
+        if len(sliders()) != 2:
+            raise Fail(f"{len(sliders())} sliders on screen, not 2")
+        self.until_values("slider", ["3", "0.5"])
+        for part, want in ((0.5, "5"), (1.0, "10"), (0.0, "0")):
+            self.tap_at(sliders()[0], part)
+            self.until_values("slider", [want, "0.5"])
+        self.tap_at(sliders()[1], 1.0)
+        self.until_values("slider", ["0", "1"])
+        self.d.wait_texts(lambda t: "0 1" in "".join(t), "the text of the two values")
+        self.d.tap("Show password")
+        self.until_values("switch", ["true"], "checked")
+        self.d.tap("Show password")
+        self.until_values("switch", ["false"], "checked")
+        return "slider 3 to 5, 10, 0; step 0.25 to 1; switch on and off"
+
+    def hide_ime(self):
+        """Back closes the keyboard; with no keyboard on screen it would leave the app."""
+        if self.d.ime_shown():
+            self.d.key("KEYCODE_BACK")
+            time.sleep(0.8)
+
+    def input_type(self):
+        m = re.findall(r"inputType=0x([0-9a-f]+)", self.d.sh("dumpsys input_method"))
+        return int(m[-1], 16) if m else None
+
+    def t_inputs_field(self):
+        """A secure field hides its text until the switch shows it; `keyboard` and `secure` set the input type; `lines` the height."""
+        self.d.launch(cold=True)
+        edits = lambda: self.d.nodes(cls="android.widget.EditText")
+        name, secret = edits()[0], edits()[1]
+        x, y = self.d.center(secret)
+        self.d.sh(f"input tap {x} {y}")
+        time.sleep(1.5)
+        kind = self.input_type()
+        # TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_PASSWORD
+        if kind is None or kind & 0xFFF != 0x81:
+            raise Fail(f"input type of the secure field: {kind and hex(kind)}, not a password")
+        self.d.text("hunter2")
+        self.until_values("text-field", ["", "hunter2", "", ""])
+        shown = [n for n in edits() if n.get("password") == "true"]
+        if len(shown) != 1 or "hunter2" in shown[0].get("text", ""):
+            raise Fail(f"the secure field shows {[n.get('text') for n in edits()]}")
+        self.hide_ime()
+        self.d.tap("Show password")
+        self.until_values("switch", ["true"], "checked")
+        if not any(n.get("text") == "hunter2" for n in edits()):
+            raise Fail(f"the field does not show its text after the switch: {[n.get('text') for n in edits()]}")
+        kinds = {}
+        # TYPE_TEXT_VARIATION_EMAIL_ADDRESS, TYPE_CLASS_NUMBER.
+        for label, mask, want in (("Email", 0xFFF, 0x21), ("Notes", 0xF, 0x2)):
+            hint = self.shown_node(f"the field {label}", lambda n: n.get("text") == label)
+            x, y = self.d.center(hint)
+            self.d.sh(f"input tap {x} {y}")
+            time.sleep(1.5)
+            kinds[label] = self.input_type()
+            if kinds[label] is None or kinds[label] & mask != want:
+                raise Fail(f"input type of {label}: {kinds[label] and hex(kinds[label])}, not {hex(want)}")
+            self.hide_ime()
+        tall = self.shown_node("Notes", lambda n: n.get("class") == "android.widget.EditText" and any(c.get("text") == "Notes" for c in n.iter("node")))
+        one = self.d.box(name)
+        if self.d.box(tall)[3] - self.d.box(tall)[1] < 1.5 * (one[3] - one[1]):
+            raise Fail(f"the field of 3 lines is {self.d.box(tall)}, the field of one {one}")
+        return "password hidden then shown; input types password, email " + hex(kinds["Email"]) + ", number " + hex(kinds["Notes"]) + "; 3 lines higher than 1"
 
     # ------------------------------------------------------------ fade.apk
 

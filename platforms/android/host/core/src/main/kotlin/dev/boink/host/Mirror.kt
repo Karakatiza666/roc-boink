@@ -43,6 +43,9 @@ class Node internal constructor(
     var lazy: LazyList? by mutableStateOf(null)
         internal set
 
+    /** A `ctx.scroll_to!` that brings this node into view in a `scroll` around it, until the view ran it. */
+    var reveal: Reveal? by mutableStateOf(null)
+
     /** A top node of a leaving block: it stays on screen for its outro. */
     override var leaving: Boolean by mutableStateOf(false)
         internal set
@@ -78,6 +81,9 @@ class Node internal constructor(
     /** The decoded value of [attr] (Props), or null when absent. */
     fun prop(attr: String): Any? = attr(attr)?.let { Props.decode(tag, attr, it) }
 }
+
+/** A `ctx.scroll_to!` in a `scroll`: the `scroll` node and the alignment word (`start`, `center`, `end`, `nearest`). */
+class Reveal(val scroll: NodeKey, val align: String)
 
 /** The records of a batch that the animation plan reads, in record order. */
 sealed interface Ev {

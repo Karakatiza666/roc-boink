@@ -74,7 +74,10 @@ object Props {
             "size" -> w.also { need(w in Wire.BARSIZE) { "not a bar size" } }
             "present" -> w.also { need(w in Wire.PRESENT) { "not a presentation" } }
             "role" -> w.also { need(w in Wire.ROLE) { "not a button role" } }
-            "submit", "indeterminate", "hidden", "selected" -> {
+            "keyboard" -> w.also { need(w in Wire.KEYBOARD) { "not a keyboard" } }
+            "autofill" -> w.also { need(w in Wire.AUTOFILL) { "not an autofill hint" } }
+            "lines" -> number(w)
+            "submit", "indeterminate", "hidden", "selected", "secure" -> {
                 need(w.isEmpty()) { "$attr has no value" }
                 true
             }
@@ -95,6 +98,34 @@ object Props {
         val v = finite(value ?: "0")
         val m = finite(max ?: "100")
         return if (v != null && m != null && v > 0 && m > 0) minOf(v / m, 1.0) else 0.0
+    }
+
+    /** The range of a `slider` and the steps of its value (the rules are in boink_mobile.h). */
+    class Range(min: String?, max: String?, step: String?) {
+        val min: Double = finite(min ?: "0") ?: 0.0
+        val max: Double = maxOf(finite(max ?: "100") ?: 100.0, this.min)
+        val step: Double = finite(step ?: "1") ?: 1.0
+        private val digits = if (this.step > 0) maxOf(places(this.step), places(this.min)) else 10
+
+        /** [v] in the range, at a whole number of steps from [min]. */
+        fun snap(v: Double): Double {
+            val x = v.coerceIn(min, max)
+            if (step <= 0) return x
+            val at = min + kotlin.math.floor((x - min) / step + 0.5) * step
+            return if (at > max + step * 1e-9) at - step else at
+        }
+
+        /** The snapped value of the wire text [value] (absent or no number: [min]). */
+        fun of(value: String?): Double = snap(value?.let(::finite) ?: min)
+
+        /** The text of a drawn value: as many decimals as the step and the minimum have. */
+        fun text(v: Double): String {
+            val t = trim(String.format(java.util.Locale.ROOT, "%.${digits}f", v))
+            return if (t == "-0") "0" else t
+        }
+
+        private fun trim(t: String) = if ('.' in t) t.trimEnd('0').trimEnd('.') else t
+        private fun places(n: Double): Int = trim(String.format(java.util.Locale.ROOT, "%.10f", n)).let { if ('.' in it) it.length - it.indexOf('.') - 1 else 0 }
     }
 
     // Typed views for the Compose factory; absent means the default of boink_mobile.h.

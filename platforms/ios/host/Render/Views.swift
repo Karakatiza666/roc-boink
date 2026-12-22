@@ -20,7 +20,10 @@ struct NodeView: View {
             case "text": TextView(node: node)
             case "button": ButtonView(node: node)
             case "text-field": FieldView(node: node)
-            case "checkbox": CheckboxView(node: node)
+            // The `checkbox` of iOS is a switch already.
+            case "checkbox", "switch": CheckboxView(node: node)
+            case "slider": SliderView(node: node)
+            case "scroll": ScrollBox(node: node)
             case "picker": PickerView(node: node)
             // `src`: a remote image (Remote.swift).
             case "image": if let src = node.attrs["src"] { RemoteImageView(node: node, src: src) } else { ImageView(node: node) }
@@ -64,6 +67,45 @@ struct NodeView: View {
     private var insets: EdgeInsets { node.insets }
     private var horizontal: HorizontalAlignment { node.word("align") == "center" ? .center : (node.word("align") == "end" ? .trailing : .leading) }
     private var vertical: VerticalAlignment { node.word("align") == "top" ? .top : (node.word("align") == "bottom" ? .bottom : .center) }
+}
+
+/// `scroll`: a column that scrolls, and runs the `ctx.scroll_to!` of the app.
+struct ScrollBox: View {
+    let node: NodeModel
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: alignment, spacing: CGFloat(node.number("spacing") ?? 0)) {
+                    ForEach(node.kids) { NodeView(node: $0) }
+                }
+                .padding(node.insets)
+                .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .top))
+            }
+            // `initial` also runs a request that was there before the view.
+            .onChange(of: node.reveal, initial: true) { _, request in
+                // The next turn of the main queue: the element has its layout then.
+                if request != nil { DispatchQueue.main.async { run(proxy) } }
+            }
+        }
+        .modifier(PaletteScope(node: node))
+    }
+
+    private var alignment: HorizontalAlignment { node.word("align") == "center" ? .center : (node.word("align") == "end" ? .trailing : .leading) }
+
+    @MainActor private func run(_ proxy: ScrollViewProxy) {
+        guard let request = node.reveal else { return }
+        let anchor: UnitPoint?
+        switch request.align {
+        case "start": anchor = .top
+        case "center": anchor = .center
+        case "end": anchor = .bottom
+        // "nearest": no anchor, the smallest move that shows it.
+        default: anchor = nil
+        }
+        proxy.scrollTo(request.target, anchor: anchor)
+        Render.host?.scrolled(node.key)
+    }
 }
 
 /// `text`: the joined text of its children, in its `text-style` and `color` (the palette in effect).

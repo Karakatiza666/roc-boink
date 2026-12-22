@@ -1135,6 +1135,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "rows", .dir = "examples/android/rows", .module = "Rows" },
         .{ .name = "fade", .dir = "examples/android/fade", .module = "Fade" },
         .{ .name = "motion", .dir = "examples/android/motion", .module = "Motion" },
+        // `scroll`, `switch`, `slider` and the kinds of a text field.
+        .{ .name = "controls", .dir = "examples/android/controls", .module = "Controls" },
         .{ .name = "tasks", .dir = "examples/android/tasks", .module = "Tasks" },
         .{ .name = "lazy", .dir = "tests/android/lazy_tpl", .module = "Notes" },
         // AN6: the cases of the player (tests/android/anim.py).

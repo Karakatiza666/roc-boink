@@ -22,6 +22,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +45,8 @@ import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +54,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.layout
@@ -78,6 +95,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** The screen: the default palette for the system mode, then the root's children. */
 @Composable
@@ -108,10 +126,10 @@ private val Node.seen get() = kind == Wire.ELEMENT || kind == Wire.TEXT_NODE || 
 
 private fun fills(n: Node, axis: String) = n.kind == Wire.ELEMENT && Props.length(n.prop(axis)) == Props.Fill
 
-/** False in an item of a list: the height there has no limit, and `fill` is `wrap`. */
+/** False in an item of a list or in a `scroll`: the height there has no limit, and `fill` is `wrap`. */
 private fun heightHasLimit(n: Node): Boolean {
     var p: Node? = n
-    while (p != null && p.tag != "list") {
+    while (p != null && p.tag != "list" && p.tag != "scroll") {
         val h = Props.length(p.prop("height"))
         if (h is Props.Fixed || h is Props.AtMost) return true
         p = p.parent
@@ -152,7 +170,15 @@ private fun loose(host: Host, n: Node) = n.kids.any { it.seen && spotOf(host, it
 /** The children of a column: those with `height={Fill}` share the room that the others leave. */
 @Composable
 internal fun ColumnScope.ColumnKids(host: Host, n: Node, gap: Dp = 0.dp) =
-    Kids(host, n, gap, { Modifier.height(it) }) { if ((fills(it, "height") || it.tag == Screens.STACK) && heightHasLimit(n)) Modifier.weight(1f) else Modifier }
+    Kids(host, n, gap, { Modifier.height(it) }) {
+        when {
+            !heightHasLimit(n) -> Modifier
+            fills(it, "height") || it.tag == Screens.STACK -> Modifier.weight(1f)
+            // A `scroll` takes what the others leave, so the children after it stay on the screen.
+            it.tag == "scroll" && it.prop("height") == null -> Modifier.weight(1f, fill = false)
+            else -> Modifier
+        }
+    }
 
 /** No touch and no accessibility for the whole subtree of a leaving node (6.4). Its look does not change. */
 internal fun Modifier.leaving(): Modifier = clearAndSetSemantics {}.pointerInput(Unit) {
@@ -229,25 +255,86 @@ private fun Modifier.insets(n: Node): Modifier = Props.insets(n.prop("padding"))
 
 private fun spacing(n: Node) = ((n.prop("spacing") as Long?) ?: 0L).toInt().dp
 
+private fun columnAlign(n: Node): Alignment.Horizontal = when (n.prop("align")) {
+    "center" -> Alignment.CenterHorizontally
+    "end" -> Alignment.End
+    else -> Alignment.Start
+}
+
+/** The keyboard of a `text-field`: `keyboard` and `secure`. */
+private fun keyboard(n: Node, secure: Boolean): KeyboardOptions {
+    val type = when (n.prop("keyboard")) {
+        "number" -> if (secure) KeyboardType.NumberPassword else KeyboardType.Number
+        "decimal" -> KeyboardType.Decimal
+        "email" -> KeyboardType.Email
+        "phone" -> KeyboardType.Phone
+        "url" -> KeyboardType.Uri
+        else -> if (secure) KeyboardType.Password else return KeyboardOptions.Default
+    }
+    return KeyboardOptions(keyboardType = type, autoCorrectEnabled = false)
+}
+
+/** What autofill may put in a `text-field` with the `autofill` word [word]. */
+private fun contentTypeOf(word: Any?): ContentType? = when (word) {
+    "username" -> ContentType.Username
+    "password" -> ContentType.Password
+    "new-password" -> ContentType.NewPassword
+    "one-time-code" -> ContentType.SmsOtpCode
+    "email" -> ContentType.EmailAddress
+    "name" -> ContentType.PersonFullName
+    "phone" -> ContentType.PhoneNumber
+    else -> null
+}
+
 /** The joined text of a node's text children. */
 internal fun textOf(n: Node): String = n.kids.filter { it.kind == Wire.TEXT_NODE || it.kind == Wire.HOLE_TEXT }.joinToString("") { it.name }
 
 private fun enabled(n: Node) = n.prop("enabled") != false
 
+/** A `scroll` around the views that are composed: its state and the layout of its box. */
+private class ScrollBox(val key: NodeKey, val state: ScrollState, val up: ScrollBox?) {
+    var box: LayoutCoordinates? = null
+}
+
+private val LocalScrollBox = compositionLocalOf<ScrollBox?> { null }
+
+/** `ctx.scroll_to!` for this node: after its layout, its `scroll` moves so that it shows as `align` says. */
+@Composable
+private fun Modifier.revealed(n: Node): Modifier {
+    val ask = n.reveal ?: return this
+    var box = LocalScrollBox.current
+    while (box != null && box.key != ask.scroll) box = box.up
+    val scroll = box ?: return this
+    val scope = rememberCoroutineScope()
+    return onGloballyPositioned { at ->
+        val view = scroll.box
+        if (n.reveal !== ask || view == null || !view.isAttached) return@onGloballyPositioned
+        n.reveal = null
+        val top = view.localPositionOf(at, Offset.Zero).y
+        val free = (view.size.height - at.size.height).toFloat()
+        val by = when (ask.align) {
+            "start" -> top
+            "center" -> top - free / 2
+            "end" -> top - free
+            // "nearest": as little as shows the whole node, or its top when it is higher than the box.
+            else -> if (top < 0) top else if (top > free) minOf(top, top - free) else 0f
+        }
+        scope.launch { scroll.state.scrollTo(scroll.state.value + by.toInt()) }
+    }
+}
+
 @Composable
 private fun Element(host: Host, n: Node, place: Modifier) {
-    val mod = place.common(host, n)
+    var mod = place.common(host, n).revealed(n)
+    // A list or a `scroll` in a `scroll` or a list item has no limit of its own: it takes the window at most.
+    if ((n.tag == "list" || n.tag == "scroll") && n.parent?.let(::heightHasLimit) == false) mod = mod.heightIn(max = LocalConfiguration.current.screenHeightDp.dp)
     when (n.tag) {
         "column", "form" -> PaletteScope(n) {
             val loose = loose(host, n)
             Column(
                 mod.insets(n),
                 verticalArrangement = if (loose) Arrangement.Top else Arrangement.spacedBy(spacing(n)),
-                horizontalAlignment = when (n.prop("align")) {
-                    "center" -> Alignment.CenterHorizontally
-                    "end" -> Alignment.End
-                    else -> Alignment.Start
-                },
+                horizontalAlignment = columnAlign(n),
             ) { ColumnKids(host, n, if (loose) spacing(n) else 0.dp) }
         }
         "row" -> PaletteScope(n) {
@@ -262,6 +349,19 @@ private fun Element(host: Host, n: Node, place: Modifier) {
                 },
                 // Those with `width={Fill}` share the room that the others leave.
             ) { Kids(host, n, if (loose) spacing(n) else 0.dp, { Modifier.width(it) }) { if (fills(it, "width")) Modifier.weight(1f) else Modifier } }
+        }
+        "scroll" -> PaletteScope(n) {
+            val loose = loose(host, n)
+            val state = rememberScrollState()
+            val up = LocalScrollBox.current
+            val box = remember(n.key, up) { ScrollBox(n.key, state, up) }
+            CompositionLocalProvider(LocalScrollBox provides box) {
+                Column(
+                    mod.onGloballyPositioned { box.box = it }.verticalScroll(state).insets(n),
+                    verticalArrangement = if (loose) Arrangement.Top else Arrangement.spacedBy(spacing(n)),
+                    horizontalAlignment = columnAlign(n),
+                ) { ColumnKids(host, n, if (loose) spacing(n) else 0.dp) }
+            }
         }
         // Rows are lazy items keyed by identity; offscreen writes stay in the mirror.
         "list" -> PaletteScope(n) {
@@ -284,18 +384,26 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         }
         "text-field" -> {
             val edit = rememberEdit(host, n)
+            val secure = n.prop("secure") != null
+            val lines = if (secure) 1 else ((n.prop("lines") as Long?) ?: 1L).coerceIn(1L, 1000L).toInt()
+            var field = mod.focus(host, n)
+            contentTypeOf(n.prop("autofill"))?.let { type -> field = field.semantics { contentType = type } }
             TextField(
                 value = TextFieldValue(edit.text, TextRange(edit.selStart, edit.selEnd)),
                 onValueChange = { v ->
                     if (v.text != edit.text) host.userEdit(n, v.text, v.selection.start, v.selection.end) else host.selection(n, v.selection.start, v.selection.end)
                 },
-                modifier = mod.focus(host, n).onFocusChanged {
+                modifier = field.onFocusChanged {
                     host.focused(n, it.isFocused)
                     if (!it.isFocused) deadKeys.focusLeft(n.key)
                     // Before the IME: Gboard drops a key it takes while its input restarts after our edit.
-                }.onInterceptKeyBeforeSoftKeyboard { editKey(host, n, it) },
+                }.onInterceptKeyBeforeSoftKeyboard { editKey(host, n, it, lines > 1) },
                 enabled = enabled(n),
-                singleLine = true,
+                singleLine = lines == 1,
+                minLines = lines,
+                maxLines = lines,
+                keyboardOptions = keyboard(n, secure),
+                visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
                 placeholder = n.attr("placeholder")?.let { p -> { Text(p) } },
             )
         }
@@ -308,6 +416,39 @@ private fun Element(host: Host, n: Node, place: Modifier) {
                 Checkbox(checked, null, enabled = enabled(n))
                 Text(n.attr("title") ?: "")
             }
+        }
+        "switch" -> {
+            val checked = n.prop("checked") == true
+            val wide = fills(n, "width")
+            Row(
+                mod.focus(host, n).toggleable(checked, enabled(n), Role.Switch) { host.event(n, "change", it.toString().toByteArray()) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val title = n.attr("title") ?: ""
+                if (title.isNotEmpty()) {
+                    Text(title, if (wide) Modifier.weight(1f) else Modifier)
+                    Spacer(Modifier.width(12.dp))
+                }
+                Switch(checked, null, enabled = enabled(n))
+            }
+        }
+        "slider" -> {
+            val range = remember(n.attr("min"), n.attr("max"), n.attr("step")) { Props.Range(n.attr("min"), n.attr("max"), n.attr("step")) }
+            // The value of a slider with no `value`: what the user set.
+            var own by remember { mutableStateOf<String?>(null) }
+            Slider(
+                value = range.of(n.attr("value") ?: own).toFloat(),
+                onValueChange = { x ->
+                    val next = range.text(range.snap(x.toDouble()))
+                    if (next != range.text(range.of(n.attr("value") ?: own))) {
+                        own = next
+                        host.event(n, "input", next.toByteArray())
+                    }
+                },
+                modifier = mod.focus(host, n),
+                enabled = enabled(n),
+                valueRange = range.min.toFloat()..range.max.toFloat(),
+            )
         }
         // The selected title (not an index); the open menu is transient state under the node's key.
         "picker" -> {
@@ -421,13 +562,14 @@ private fun LazyRows(host: Host, n: Node, mod: Modifier) {
 private val deadKeys = DeadKeys(KeyCharacterMap::getDeadChar)
 
 // Hardware keys act on the host's edit state: Compose's key input reads its value from the last composition.
-private fun editKey(host: Host, n: Node, ev: KeyEvent): Boolean {
+private fun editKey(host: Host, n: Node, ev: KeyEvent, multiline: Boolean): Boolean {
     if (ev.type != KeyEventType.KeyDown || ev.isCtrlPressed || ev.isAltPressed || ev.isMetaPressed) return false
     val k = when (ev.key) {
         Key.DirectionLeft -> Host.EditKey.Left
         Key.DirectionRight -> Host.EditKey.Right
-        Key.MoveHome -> Host.EditKey.Home
-        Key.MoveEnd -> Host.EditKey.End
+        // In a field of several lines, Compose moves to the ends of the line.
+        Key.MoveHome -> Host.EditKey.Home.takeUnless { multiline }
+        Key.MoveEnd -> Host.EditKey.End.takeUnless { multiline }
         Key.Backspace -> Host.EditKey.Backspace
         Key.Delete -> Host.EditKey.Delete
         else -> null

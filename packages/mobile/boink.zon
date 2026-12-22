@@ -34,7 +34,7 @@
         .{ .name = "text", .attrs = .{ "text-style", "color" }, .doc = "the text of its children: Text" },
         // `compose-ripple-color`: Android only (the `ios` target refuses it).
         .{ .name = "button", .attrs = .{ "variant", "enabled", "submit", "compose-ripple-color", "role" }, .doc = "a button titled by its children; sends click; in a `dialog`, one of its actions with its `role`" },
-        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled" }, .doc = "a single-line text field; sends input with the full text" },
+        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "secure", "keyboard", "lines", "autofill" }, .doc = "a text field, one line or `lines` lines; sends input with the full text" },
         // Not void (A1-SPEC.md 1.6, D3): styled title children come in V2.
         .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled" }, .doc = "a checkbox with an optional title; sends change (true or false)" },
         .{ .name = "picker", .attrs = .{ "choices", "values", "value", "enabled" }, .doc = "a drop-down menu of titles; sends change with the selected title; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
@@ -50,20 +50,27 @@
         .{ .name = "tab", .attrs = .{ "title", "selected" }, .doc = "one tab of `tabs`: its title, its icon (an `image` child) and its own `stack`; `selected` is the active tab; a tap on another tab selects it (`boink_engine_nav_tab`)" },
         // GP4: an alert while it is mounted (docs/MOBILE_GAPS_SKIP.md 3).
         .{ .name = "dialog", .attrs = .{"title"}, .doc = "an alert while it is mounted: its `title`, the text of its `text` children and its `button` children as the actions; Back or a tap outside sends close; it shows over all screens and sheets: AlertDialog, UIAlertController" },
+        // GP2 and GP3 (docs/MOBILE_GAPS_SKIP.md): a column that scrolls, and the controls of a value.
+        .{ .name = "scroll", .attrs = .{ "spacing", "padding", "align", "palette" }, .doc = "a column that scrolls: Column with verticalScroll, ScrollView; a `ctx.scroll_to!` scrolls to an `id` in it" },
+        .{ .name = "switch", .attrs = .{ "title", "checked", "enabled" }, .doc = "an on/off switch with an optional title; sends change (true or false)" },
+        .{ .name = "slider", .attrs = .{ "value", "min", "max", "step", "enabled" }, .doc = "a slider from `min` (0) to `max` (100) in steps of `step` (1); sends input with the number" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
     .attributes = .{ "id", "width", "height", "aria-label", "pose" },
-    .void_elements = .{ "text-field", "picker", "image", "progress" },
-    // Presence: `indeterminate`, or `indeterminate={bool}` for a length that is not known yet; `hidden` the same.
-    .flag_attrs = .{ "indeterminate", "hidden", "selected" },
+    .void_elements = .{ "text-field", "picker", "image", "progress", "slider" },
+    // Presence: `indeterminate`, or `indeterminate={bool}` for a length that is not known yet; `hidden` and `secure` the same.
+    .flag_attrs = .{ "indeterminate", "hidden", "selected", "secure" },
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
     .live_value = .{
         .{ .tag = "text-field", .attr = "value" },
         .{ .tag = "picker", .attr = "value" },
+        .{ .tag = "slider", .attr = "value" },
     },
     .events = .{ "click", "input", "change", "submit", "close" },
     .value_events = .{
         .{ .tag = "checkbox", .events = .{"click"}, .doc = "`onclick` on a `<checkbox>` is never sent: it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`." },
+        .{ .tag = "switch", .events = .{"click"}, .doc = "`onclick` on a `<switch>` is never sent: it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`." },
+        .{ .tag = "slider", .events = .{ "click", "change" }, .doc = "`onclick` and `onchange` on a `<slider>` are never sent: it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`." },
         .{ .tag = "text-field", .events = .{"click"}, .doc = "`onclick` on a `<text-field>` is never sent: it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`." },
         .{ .tag = "picker", .events = .{"click"}, .doc = "`onclick` on a `<picker>` is never sent: it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`." },
         .{ .tag = "dialog", .events = .{"click"}, .doc = "`onclick` on a `<dialog>` is never sent: it sends `close` (Back, a tap outside). Give each `<button>` child its own `onclick`, and `onclose={...}` to the dialog." },
@@ -74,6 +81,9 @@
         .{ .name = "value", .tag = "picker", .types = .{ .value, .number, .bool }, .hole = 12, .attr = "values", .options_attr = "choices", .import = "import core.Bind", .value = "Bind.choice_title({options}, {attr}, {value})", .event = "change", .decode = "Bind.choice({ev}, {options}, {attr}, {value})", .doc = "two-way, typed: the title of the choice at the place of the field's value in `values`" },
         .{ .name = "value", .tag = "picker", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<picker>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
+        .{ .name = "checked", .tag = "switch", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: on (Bool) and a change handler" },
+        .{ .name = "value", .tag = "slider", .types = .{.number}, .hole = 12, .import = "import core.Bind", .value = "{value}.to_str()", .event = "input", .decode = "Bind.value({ev}, {value})", .doc = "two-way, typed: the value, a number of the field's type, and an input handler" },
+        .{ .name = "value", .tag = "slider", .types = .{ .str, .entry, .value, .bool, .list }, .refuse = "`bind:value` of a `{type}` field on a `<slider>`: a slider always gives a number. Declare the field a number type (`U8`, `I64`, `F64`, `Dec`, ...)." },
         .{ .name = "group", .refuse = "`bind:group`: the mobile targets have no radio inputs. For one choice of several, use `<picker bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`." },
     },
     .directives = .{
@@ -188,6 +198,7 @@
         .{ .name = "align", .tag = "column", .value = "Mobile.horizontal_align_word({value})", .module = "mobile.Mobile", .words = .{ "start", "center", "end" }, .doc = "Mobile.HorizontalAlign: Start, Center, End" },
         .{ .name = "align", .tag = "form", .value = "Mobile.horizontal_align_word({value})", .module = "mobile.Mobile", .words = .{ "start", "center", "end" }, .doc = "Mobile.HorizontalAlign: Start, Center, End" },
         .{ .name = "align", .tag = "row", .value = "Mobile.vertical_align_word({value})", .module = "mobile.Mobile", .words = .{ "top", "center", "bottom" }, .doc = "Mobile.VerticalAlign: Top, Center, Bottom" },
+        .{ .name = "align", .tag = "scroll", .value = "Mobile.horizontal_align_word({value})", .module = "mobile.Mobile", .words = .{ "start", "center", "end" }, .doc = "Mobile.HorizontalAlign: Start, Center, End" },
         .{ .name = "color", .value = "Mobile.color_word({value})", .module = "mobile.Mobile", .words = .{ "primary", "on-primary", "surface", "on-surface", "secondary", "error", "outline", "transparent" }, .doc = "Mobile.Color: Primary, OnPrimary, Surface, OnSurface, Secondary, Error, Outline, Transparent, Hex(0xrrggbb)" },
         .{ .name = "compose-ripple-color", .tag = "button", .value = "Mobile.color_word({value})", .module = "mobile.Mobile", .words = .{ "primary", "on-primary", "surface", "on-surface", "secondary", "error", "outline", "transparent" }, .doc = "Mobile.Color: the Material ripple of the button (Android only)" },
         // Slice S7 adds `Mobile.palette_word`; until then a template that uses `palette` fails roc check.
@@ -197,6 +208,14 @@
         .{ .name = "choices", .value = "Mobile.choices_word({value})", .module = "mobile.Mobile", .doc = "List(Str): the titles" },
         .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
+        .{ .name = "min", .tag = "slider", .value = "Mobile.amount_word({value})", .module = "mobile.Mobile", .static = false, .doc = "number of any type (default 0)" },
+        .{ .name = "max", .tag = "slider", .value = "Mobile.amount_word({value})", .module = "mobile.Mobile", .static = false, .doc = "number of any type (default 100)" },
+        .{ .name = "step", .tag = "slider", .value = "Mobile.amount_word({value})", .module = "mobile.Mobile", .static = false, .doc = "number of any type (default 1)" },
+        // GP3: the text field.
+        .{ .name = "secure", .words = .{""}, .doc = "no value, or a Bool in braces: the text is hidden, for a password" },
+        .{ .name = "keyboard", .value = "Mobile.keyboard_word({value})", .module = "mobile.Mobile", .words = .{ "text", "number", "decimal", "email", "phone", "url" }, .doc = "Mobile.Keyboard: Text, Number, Decimal, Email, Phone, Url (default Text)" },
+        .{ .name = "lines", .value = "U32.to_str({value})", .doc = "U32: the rows of the field (default 1)" },
+        .{ .name = "autofill", .value = "Mobile.autofill_word({value})", .module = "mobile.Mobile", .words = .{ "username", "password", "new-password", "one-time-code", "email", "name", "phone" }, .doc = "Mobile.Autofill: Username, Password, NewPassword, OneTimeCode, Email, Name, Phone" },
         .{ .name = "submit", .words = .{""}, .doc = "no value: the button submits its form" },
         // Out of range, a NaN and a `max` of 0 have a drawn result (boink_mobile.h "progress"): no error at run time.
         .{ .name = "value", .tag = "progress", .value = "Mobile.amount_word({value})", .module = "mobile.Mobile", .static = false, .doc = "number of any type" },

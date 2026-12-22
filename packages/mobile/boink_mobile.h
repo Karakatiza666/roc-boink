@@ -113,7 +113,7 @@
  * form         spacing padding align(horizontal) palette                submit
  * text         text-style color                                         -
  * button       variant enabled submit role [compose-ripple-color: Android]   click
- * text-field   value(PROP) placeholder enabled                          input
+ * text-field   value(PROP) placeholder enabled secure keyboard lines autofill  input
  * checkbox     title checked enabled                                    change
  * picker       choices value(PROP) enabled                              change
  * image        asset [ios-symbol: iOS] src placeholder                  -
@@ -124,6 +124,11 @@
  * tabs         -                                                        -
  * tab          title selected                                           -
  * dialog       title                                                    close
+ * scroll       spacing padding align(horizontal) palette                -
+ * switch       title checked enabled                                    change
+ * slider       value(PROP) min max step enabled                         input
+ * scroll: a column that scrolls. The host scrolls it for a scroll_to (ask kind 6), to a child element by its id
+ *   (target k) or by its place among the element children (target i).
  * stack: the native stack of screens, made by the route scan. Each screen child is an open page; the last one is on top.
  * screen: one page of a stack; the native container ends its exit (data-boink-out="screen"). present opens it as a
  *   sheet or a cover (docs/MOBILE_NAVIGATION_DESIGN.md 4.6).
@@ -156,6 +161,9 @@
 #define BOINK_MOBILE_TAG_TABS "tabs"
 #define BOINK_MOBILE_TAG_TAB "tab"
 #define BOINK_MOBILE_TAG_DIALOG "dialog"
+#define BOINK_MOBILE_TAG_SCROLL "scroll"
+#define BOINK_MOBILE_TAG_SWITCH "switch"
+#define BOINK_MOBILE_TAG_SLIDER "slider"
 
 #define BOINK_MOBILE_ATTR_ID "id"
 #define BOINK_MOBILE_ATTR_WIDTH "width"
@@ -187,11 +195,18 @@
 #define BOINK_MOBILE_ATTR_SELECTED "selected"
 #define BOINK_MOBILE_ATTR_SRC "src"
 #define BOINK_MOBILE_ATTR_ROLE "role"
+#define BOINK_MOBILE_ATTR_SECURE "secure"
+#define BOINK_MOBILE_ATTR_KEYBOARD "keyboard"
+#define BOINK_MOBILE_ATTR_LINES "lines"
+#define BOINK_MOBILE_ATTR_AUTOFILL "autofill"
+#define BOINK_MOBILE_ATTR_MIN "min"
+#define BOINK_MOBILE_ATTR_STEP "step"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full
- * text; change sends "true" or "false" (checkbox) or the selected title (picker); close
- * (dialog) sends no bytes.
+ * text, or the number of a slider (as many decimals as its step and min have); change sends
+ * "true" or "false" (checkbox, switch) or the selected title (picker); close (dialog) sends
+ * no bytes.
  */
 #define BOINK_MOBILE_EVENT_CLICK "click"
 #define BOINK_MOBILE_EVENT_INPUT "input"
@@ -323,6 +338,30 @@
 #define BOINK_MOBILE_ROLE_DEFAULT "default"
 #define BOINK_MOBILE_ROLE_CANCEL "cancel"
 #define BOINK_MOBILE_ROLE_DESTRUCTIVE "destructive"
+ *
+ * text-field: secure (presence: the static value "", or BOOL) hides the text. keyboard: a word of KEYBOARD
+ * (default text). lines: a number, the rows of the field (0 and 1: one line; secure is always one line).
+ * autofill: a word of AUTOFILL, what the system may fill in.
+ */
+#define BOINK_MOBILE_KEYBOARD_TEXT "text"
+#define BOINK_MOBILE_KEYBOARD_NUMBER "number"
+#define BOINK_MOBILE_KEYBOARD_DECIMAL "decimal"
+#define BOINK_MOBILE_KEYBOARD_EMAIL "email"
+#define BOINK_MOBILE_KEYBOARD_PHONE "phone"
+#define BOINK_MOBILE_KEYBOARD_URL "url"
+#define BOINK_MOBILE_AUTOFILL_USERNAME "username"
+#define BOINK_MOBILE_AUTOFILL_PASSWORD "password"
+#define BOINK_MOBILE_AUTOFILL_NEW_PASSWORD "new-password"
+#define BOINK_MOBILE_AUTOFILL_ONE_TIME_CODE "one-time-code"
+#define BOINK_MOBILE_AUTOFILL_EMAIL "email"
+#define BOINK_MOBILE_AUTOFILL_NAME "name"
+#define BOINK_MOBILE_AUTOFILL_PHONE "phone"
+
+/*
+ * slider: value, min (default 0), max (default 100) and step (default 1) are the text of an F64, as for
+ * progress. The drawn value is value in [min, max], at a whole number of steps from min (the table
+ * `slider` of wire-v1.json); a step of 0 or less moves freely. A max under min is min.
+ */
 
 /* enabled (default true), checked (default false): ATTR strings, not BOOL presence. */
 #define BOINK_MOBILE_BOOL_TRUE "true"

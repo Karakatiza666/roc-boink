@@ -8,7 +8,7 @@
 3 step "dump"
 3 step "toggle checkbox \"Open\""
 3 dispatch 0 2 "true" -> 1
-4 step "fill text-field \"Ada\""
+4 step "fill text-field@0 \"Ada\""
 4 dispatch 0 3 "Ada" -> 1
 5 step "choose picker@0 \"High\""
 5 dispatch 0 4 "High" -> 1
@@ -20,4 +20,19 @@
 8 step "click button \"-\""
 8 dispatch 0 0 "" -> 1
 9 step "dump"
-9 step "render"
+9 step "fill text-field@1 \"hunter2\""
+9 dispatch 0 6 "hunter2" -> 1
+10 step "toggle switch \"Show password\""
+10 dispatch 0 7 "true" -> 1
+11 step "fill slider@0 \"7\""
+11 dispatch 0 8 "7" -> 1
+12 step "fill slider@1 \"0.75\""
+12 dispatch 0 9 "0.75" -> 1
+13 step "fill text-field@2 \"ada@example.org\""
+13 dispatch 0 10 "ada@example.org" -> 1
+14 step "fill text-field@3 \"12\""
+14 dispatch 0 11 "12" -> 1
+15 step "click button \"Back to top\""
+15 dispatch 0 12 "" -> 1
+16 step "dump"
+16 step "render"

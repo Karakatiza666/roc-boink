@@ -1,9 +1,9 @@
 > start
-= TEMPLATE 1 PROTO 18 ATTRDEF 22 HANDLER 6 CLONE 1 TEXT 4 ATTR 17 PROP 3 | views 10 calls 24 blocks 1
+= TEMPLATE 1 PROTO 31 ATTRDEF 46 HANDLER 13 CLONE 1 TEXT 6 ATTR 28 PROP 8 BOOL 1 | views 19 calls 43 blocks 1
 > dump
 (window
-  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
-    (text :text-style "title-large" :color "#6750a4" "0")
+  (scroll :id "page" :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :id "top" :text-style "title-large" :color "#6750a4" "0")
     (row :spacing "8" :align "center"
       (button :variant "outlined" :enabled "false" "-")
       (button :variant "filled" :enabled "true" "+"))
@@ -11,15 +11,24 @@
     (text-field :value "" :placeholder "Name" :enabled "false")
     (picker :choices "Low\nHigh" :value "Low")
     (picker :choices "S\nM\nL" :value "S")
-    (text :color "secondary" "" " " "1" " " "S")))
+    (text :color "secondary" "" " " "1" " " "S")
+    (text-field :value "" :secure :placeholder "Password" :autofill "password")
+    (switch :title "Show password" :checked "false")
+    (slider :min "0" :max "10" :value "3")
+    (slider :min "0" :max "1" :step "0.25" :value "0.5")
+    (text "3" " " "0.5")
+    (text-field :value "" :keyboard "email" :autofill "email" :placeholder "Email")
+    (text-field :value "" :keyboard "number" :lines "3" :placeholder "Notes")
+    (column :height "fixed:600")
+    (button "Back to top")))
 > click button "+"
 = TEXT 1 ATTR 1 | views 0 calls 3 blocks 1
 > click button "+"
 = TEXT 1 ATTR 1 | views 0 calls 3 blocks 1
 > dump
 (window
-  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
-    (text :text-style "title-large" :color "#6750a4" "2")
+  (scroll :id "page" :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :id "top" :text-style "title-large" :color "#6750a4" "2")
     (row :spacing "8" :align "center"
       (button :variant "outlined" :enabled "true" "-")
       (button :variant "filled" :enabled "false" "+"))
@@ -27,10 +36,19 @@
     (text-field :value "" :placeholder "Name" :enabled "false")
     (picker :choices "Low\nHigh" :value "Low")
     (picker :choices "S\nM\nL" :value "S")
-    (text :color "secondary" "" " " "1" " " "S")))
+    (text :color "secondary" "" " " "1" " " "S")
+    (text-field :value "" :secure :placeholder "Password" :autofill "password")
+    (switch :title "Show password" :checked "false")
+    (slider :min "0" :max "10" :value "3")
+    (slider :min "0" :max "1" :step "0.25" :value "0.5")
+    (text "3" " " "0.5")
+    (text-field :value "" :keyboard "email" :autofill "email" :placeholder "Email")
+    (text-field :value "" :keyboard "number" :lines "3" :placeholder "Notes")
+    (column :height "fixed:600")
+    (button "Back to top")))
 > toggle checkbox "Open"
 = ATTR 2 | views 0 calls 2 blocks 1
-> fill text-field "Ada"
+> fill text-field@0 "Ada"
 = TEXT 1 PROP 1 | views 0 calls 2 blocks 1
 > choose picker@0 "High"
 = TEXT 1 PROP 1 | views 0 calls 2 blocks 1
@@ -38,8 +56,8 @@
 = TEXT 1 PROP 1 | views 0 calls 2 blocks 1
 > dump
 (window
-  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
-    (text :text-style "title-large" :color "#6750a4" "2")
+  (scroll :id "page" :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :id "top" :text-style "title-large" :color "#6750a4" "2")
     (row :spacing "8" :align "center"
       (button :variant "outlined" :enabled "true" "-")
       (button :variant "filled" :enabled "false" "+"))
@@ -47,15 +65,24 @@
     (text-field :value "Ada" :placeholder "Name" :enabled "true")
     (picker :choices "Low\nHigh" :value "High")
     (picker :choices "S\nM\nL" :value "L")
-    (text :color "secondary" "Ada" " " "2" " " "L")))
+    (text :color "secondary" "Ada" " " "2" " " "L")
+    (text-field :value "" :secure :placeholder "Password" :autofill "password")
+    (switch :title "Show password" :checked "false")
+    (slider :min "0" :max "10" :value "3")
+    (slider :min "0" :max "1" :step "0.25" :value "0.5")
+    (text "3" " " "0.5")
+    (text-field :value "" :keyboard "email" :autofill "email" :placeholder "Email")
+    (text-field :value "" :keyboard "number" :lines "3" :placeholder "Notes")
+    (column :height "fixed:600")
+    (button "Back to top")))
 > toggle checkbox "Open"
 = ATTR 2 | views 0 calls 2 blocks 1
 > click button "-"
 = TEXT 1 ATTR 1 | views 0 calls 3 blocks 1
 > dump
 (window
-  (column :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
-    (text :text-style "title-large" :color "#6750a4" "1")
+  (scroll :id "page" :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :id "top" :text-style "title-large" :color "#6750a4" "1")
     (row :spacing "8" :align "center"
       (button :variant "outlined" :enabled "true" "-")
       (button :variant "filled" :enabled "true" "+"))
@@ -63,9 +90,53 @@
     (text-field :value "Ada" :placeholder "Name" :enabled "false")
     (picker :choices "Low\nHigh" :value "High")
     (picker :choices "S\nM\nL" :value "L")
-    (text :color "secondary" "Ada" " " "2" " " "L")))
+    (text :color "secondary" "Ada" " " "2" " " "L")
+    (text-field :value "" :secure :placeholder "Password" :autofill "password")
+    (switch :title "Show password" :checked "false")
+    (slider :min "0" :max "10" :value "3")
+    (slider :min "0" :max "1" :step "0.25" :value "0.5")
+    (text "3" " " "0.5")
+    (text-field :value "" :keyboard "email" :autofill "email" :placeholder "Email")
+    (text-field :value "" :keyboard "number" :lines "3" :placeholder "Notes")
+    (column :height "fixed:600")
+    (button "Back to top")))
+> fill text-field@1 "hunter2"
+= PROP 1 | views 0 calls 1 blocks 1
+> toggle switch "Show password"
+= ATTR 1 BOOL 1 | views 0 calls 2 blocks 1
+> fill slider@0 "7"
+= TEXT 1 PROP 1 | views 0 calls 2 blocks 1
+> fill slider@1 "0.75"
+= TEXT 1 PROP 1 | views 0 calls 2 blocks 1
+> fill text-field@2 "ada@example.org"
+= PROP 1 | views 0 calls 1 blocks 1
+> fill text-field@3 "12"
+= PROP 1 | views 0 calls 1 blocks 1
+> click button "Back to top"
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (scroll :id "page" :spacing "12" :padding "20 20 20 20" :align "center" :palette "primary=#006a6a"
+    (text :id "top" :text-style "title-large" :color "#6750a4" "1")
+    (row :spacing "8" :align "center"
+      (button :variant "outlined" :enabled "true" "-")
+      (button :variant "filled" :enabled "true" "+"))
+    (checkbox :title "Open" :checked "false")
+    (text-field :value "Ada" :placeholder "Name" :enabled "false")
+    (picker :choices "Low\nHigh" :value "High")
+    (picker :choices "S\nM\nL" :value "L")
+    (text :color "secondary" "Ada" " " "2" " " "L")
+    (text-field :value "hunter2" :placeholder "Password" :autofill "password")
+    (switch :title "Show password" :checked "true")
+    (slider :min "0" :max "10" :value "7")
+    (slider :min "0" :max "1" :step "0.25" :value "0.75")
+    (text "7" " " "0.75")
+    (text-field :value "ada@example.org" :keyboard "email" :autofill "email" :placeholder "Email")
+    (text-field :value "12" :keyboard "number" :lines "3" :placeholder "Notes")
+    (column :height "fixed:600")
+    (button "Back to top")))
 > render
-<column spacing="12" padding="20 20 20 20" align="center" palette="primary=#006a6a"><text text-style="title-large" color="#6750a4">1</text><row spacing="8" align="center"><button variant="outlined" enabled="true">-</button><button variant="filled" enabled="true">+</button></row><checkbox title="Open" checked="false"></checkbox><text-field value="Ada" placeholder="Name" enabled="false"></text-field><picker choices="Low
+<scroll id="page" spacing="12" padding="20 20 20 20" align="center" palette="primary=#006a6a"><text id="top" text-style="title-large" color="#6750a4">1</text><row spacing="8" align="center"><button variant="outlined" enabled="true">-</button><button variant="filled" enabled="true">+</button></row><checkbox title="Open" checked="false"></checkbox><text-field value="Ada" placeholder="Name" enabled="false"></text-field><picker choices="Low
 High" value="High"></picker><picker choices="S
 M
-L" value="L"></picker><text color="secondary">Ada 2 L</text></column>
+L" value="L"></picker><text color="secondary">Ada 2 L</text><text-field value="hunter2" placeholder="Password" autofill="password"></text-field><switch title="Show password" checked="true"></switch><slider min="0" max="10" value="7"></slider><slider min="0" max="1" step="0.25" value="0.75"></slider><text>7 0.75</text><text-field value="ada@example.org" keyboard="email" autofill="email" placeholder="Email"></text-field><text-field value="12" keyboard="number" lines="3" placeholder="Notes"></text-field><column height="fixed:600"></column><button>Back to top</button></scroll>

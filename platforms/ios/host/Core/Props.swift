@@ -92,6 +92,62 @@ public enum Props {
         return min(v / m, 1)
     }
 
+    /// The range of a `slider` and the steps of its value (the rules are in boink_mobile.h).
+    public struct SliderRange {
+        public let min: Double
+        public let max: Double
+        public let step: Double
+        private let digits: Int
+
+        public init(min: String?, max: String?, step: String?) {
+            let lo = Props.finite(min ?? "0") ?? 0
+            self.min = lo
+            self.max = Swift.max(Props.finite(max ?? "100") ?? 100, lo)
+            let st = Props.finite(step ?? "1") ?? 1
+            self.step = st
+            digits = st > 0 ? Swift.max(Self.places(st), Self.places(lo)) : 10
+        }
+
+        /// `v` in the range, at a whole number of steps from `min`.
+        public func snap(_ v: Double) -> Double {
+            let x = Swift.min(Swift.max(v, min), max)
+            if step <= 0 { return x }
+            let at = min + ((x - min) / step + 0.5).rounded(.down) * step
+            return at > max + step * 1e-9 ? at - step : at
+        }
+
+        /// The snapped value of the wire text `value` (absent or no number: `min`).
+        public func of(_ value: String?) -> Double { snap(value.flatMap(Props.finite) ?? min) }
+
+        /// The text of a drawn value: as many decimals as the step and the minimum have.
+        public func text(_ v: Double) -> String { Self.fixed(v, digits) }
+
+        /// `v` with at most `digits` decimals and no zero at the end. No Foundation: the Core builds on Linux alone.
+        private static func fixed(_ v: Double, _ digits: Int) -> String {
+            var d = digits
+            var scale = 1.0
+            for _ in 0..<d { scale *= 10 }
+            while d > 0 && abs(v) * scale >= 9e18 {
+                d -= 1
+                scale /= 10
+            }
+            guard abs(v) * scale < 9e18 else { return String(v) }
+            let n = UInt64((abs(v) * scale).rounded())
+            let s = UInt64(scale)
+            var frac = String(n % s)
+            frac = String(repeating: "0", count: Swift.max(0, d - frac.count)) + frac
+            while frac.last == "0" { frac.removeLast() }
+            let sign = v < 0 && n != 0 ? "-" : ""
+            return sign + String(n / s) + (d == 0 || frac.isEmpty ? "" : "." + frac)
+        }
+
+        private static func places(_ n: Double) -> Int {
+            let t = fixed(n, 10)
+            guard let dot = t.firstIndex(of: ".") else { return 0 }
+            return t.distance(from: dot, to: t.endIndex) - 1
+        }
+    }
+
     /// The value of attribute `attr` of `tag` with wire text `w`; a WireError when the word is not V1.
     public static func decode(tag: String, attr: String, _ w: String) throws -> Prop {
         guard let local = Wire.localAttrs(tag) else { throw WireError("not a tag") }
@@ -155,7 +211,14 @@ public enum Props {
         case "role":
             try need(Wire.role.contains(w), "not a button role")
             return .word(w)
-        case "submit", "indeterminate", "hidden", "selected":
+        case "keyboard":
+            try need(Wire.keyboard.contains(w), "not a keyboard")
+            return .word(w)
+        case "autofill":
+            try need(Wire.autofill.contains(w), "not an autofill hint")
+            return .word(w)
+        case "lines": return .number(try number(w))
+        case "submit", "indeterminate", "hidden", "selected", "secure":
             try need(w.isEmpty, "\(attr) has no value")
             return .flag(true)
         case "choices":

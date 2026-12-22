@@ -26,6 +26,8 @@ class WireTest {
         assertEquals(Wire.BARSIZE, group("BARSIZE"))
         assertEquals(Wire.PRESENT, group("PRESENT"))
         assertEquals(Wire.ROLE, group("ROLE"))
+        assertEquals(Wire.KEYBOARD, group("KEYBOARD"))
+        assertEquals(Wire.AUTOFILL, group("AUTOFILL"))
         assertEquals(Wire.BOOL_WORDS, group("BOOL"))
         assertEquals(Wire.SEP, group("SEP"))
         assertEquals(listOf(Wire.CORPUS_MAGIC), group("CORPUS"))
@@ -70,6 +72,16 @@ class WireTest {
             }
             assertEquals(what, null, v["error"])
             assertEquals(what, v["value"], got)
+        }
+    }
+
+    @Test fun sliderValuesAreThePythonReferences() {
+        val wire = MiniJson(File(REPO, "tests/mobile/wire-v1.json").readText()).parse() as Map<*, *>
+        val rows = (wire["slider"] as List<*>).map { it as Map<*, *> }
+        assertEquals(true, rows.size > 15)
+        for (r in rows) {
+            val range = Props.Range(r["min"] as String?, r["max"] as String?, r["step"] as String?)
+            assertEquals("$r", r["sent"], range.text(range.of(r["value"] as String?)))
         }
     }
 

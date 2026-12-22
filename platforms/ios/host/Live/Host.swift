@@ -260,7 +260,10 @@ import UIKit
         lazy[list] = st
     }
 
-    func scrolled(_ list: NodeKey) { screen.nodes[list]?.scroll = nil }
+    func scrolled(_ list: NodeKey) {
+        screen.nodes[list]?.scroll = nil
+        screen.nodes[list]?.reveal = nil
+    }
 
     /// A control in a row of a lazy list took or lost the focus: the row is the engine's pin while the control holds the focus.
     private func pinRow(_ key: NodeKey, _ has: Bool) {
@@ -402,15 +405,32 @@ import UIKit
         UIApplication.shared.open(u)
     }
 
-    /// `ctx.scroll_to!`: "SELECTOR\ni INDEX ALIGN" or "SELECTOR\nk KEY ALIGN"; the first lazy list at or in the first match scrolls.
+    /// `ctx.scroll_to!`: "SELECTOR\ni INDEX ALIGN" or "SELECTOR\nk KEY ALIGN"; the first lazy list or `scroll` at or in the first match scrolls.
     private func scrollAsk(_ text: String) {
         guard let nl = text.firstIndex(of: "\n") else { return }
         let selector = String(text[..<nl])
         let req = String(text[text.index(after: nl)...])
-        guard let first = firstMatch(mirror.root, selector), let list = firstLazy(first), let lz = list.lazy, lz.len > 0 else { return }
+        guard let first = firstMatch(mirror.root, selector), let box = firstScroller(first) else { return }
         guard req.count >= 5, let sp = req.lastIndex(of: " "), req.distance(from: req.startIndex, to: sp) >= 3 else { return }
         let what = String(req[req.index(req.startIndex, offsetBy: 2)..<sp])
         let align = String(req[req.index(after: sp)...])
+        guard let lz = box.lazy else {
+            // A `scroll`: the element of the id `what`, or its element child at the place `what`.
+            let target: Node?
+            switch req.first {
+            case "i":
+                guard let i = Int(what) else { return }
+                let kids = mirror.kids(box).filter { $0.kind == Wire.element }
+                target = kids.isEmpty ? nil : kids[min(max(i, 0), kids.count - 1)]
+            case "k": target = mirror.subtree(box).dropFirst().first { $0.kind == Wire.element && $0.attr("id") == what }
+            default: return
+            }
+            guard let target else { return }
+            scrolls += 1
+            screen.nodes[box.key]?.reveal = Reveal(target: target.key, align: align, serial: scrolls)
+            return
+        }
+        guard lz.len > 0 else { return }
         let place: Int
         switch req.first {
         case "i":
@@ -423,7 +443,7 @@ import UIKit
         default: return
         }
         scrolls += 1
-        screen.nodes[list.key]?.scroll = LazyScroll(place: place, align: align, serial: scrolls)
+        screen.nodes[box.key]?.scroll = LazyScroll(place: place, align: align, serial: scrolls)
     }
 
     private func firstMatch(_ n: Node, _ selector: String) -> Node? {
@@ -435,9 +455,9 @@ import UIKit
         return nil
     }
 
-    private func firstLazy(_ n: Node) -> Node? {
-        if n.lazy != nil { return n }
-        for k in mirror.kids(n) { if let m = firstLazy(k) { return m } }
+    private func firstScroller(_ n: Node) -> Node? {
+        if n.lazy != nil || n.tag == "scroll" { return n }
+        for k in mirror.kids(n) { if let m = firstScroller(k) { return m } }
         return nil
     }
 }

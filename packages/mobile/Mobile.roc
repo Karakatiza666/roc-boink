@@ -81,6 +81,18 @@ Mobile :: [].{
 		accepts_submit = |_| {}
 	}
 
+	## The marker of `scroll`.
+	Scroll := [].{
+		accepts_palette : Scroll -> {}
+		accepts_palette = |_| {}
+		accepts_spacing : Scroll -> {}
+		accepts_spacing = |_| {}
+		accepts_padding : Scroll -> {}
+		accepts_padding = |_| {}
+		accepts_align_x : Scroll -> {}
+		accepts_align_x = |_| {}
+	}
+
 	## The marker of `text`.
 	Text := [].{
 		accepts_text : Text -> {}
@@ -103,6 +115,8 @@ Mobile :: [].{
 		accepts_control = |_| {}
 		accepts_field : TextField -> {}
 		accepts_field = |_| {}
+		accepts_entry : TextField -> {}
+		accepts_entry = |_| {}
 		accepts_edit : TextField -> {}
 		accepts_edit = |_| {}
 	}
@@ -113,6 +127,22 @@ Mobile :: [].{
 		accepts_control = |_| {}
 		accepts_check : Checkbox -> {}
 		accepts_check = |_| {}
+	}
+
+	## The marker of `switch`.
+	Switch := [].{
+		accepts_control : Switch -> {}
+		accepts_control = |_| {}
+		accepts_check : Switch -> {}
+		accepts_check = |_| {}
+	}
+
+	## The marker of `slider`.
+	Slider := [].{
+		accepts_control : Slider -> {}
+		accepts_control = |_| {}
+		accepts_range : Slider -> {}
+		accepts_range = |_| {}
 	}
 
 	## The marker of `picker`.
@@ -168,6 +198,12 @@ Mobile :: [].{
 
 	## The feel of `Mobile.haptic!`: a light tap, or the answer to an action.
 	Haptic : [Tap, Success, Warning, Error]
+
+	## The keyboard of a text field: `Text` is the default.
+	Keyboard : [Text, Number, Decimal, Email, Phone, Url]
+
+	## What the system can fill into a text field (a saved password, a one-time code).
+	Autofill : [Username, Password, NewPassword, OneTimeCode, Email, Name, Phone]
 
 	## The size of a `<bar>`: `Small` is the default.
 	BarSize : [Small, Large]
@@ -299,6 +335,31 @@ Mobile :: [].{
 			Elevated => "elevated"
 		}
 
+	## The wire word of a keyboard.
+	keyboard_word : Mobile.Keyboard -> Str
+	keyboard_word = |v|
+		match v {
+			Text => "text"
+			Number => "number"
+			Decimal => "decimal"
+			Email => "email"
+			Phone => "phone"
+			Url => "url"
+		}
+
+	## The wire word of an autofill hint.
+	autofill_word : Mobile.Autofill -> Str
+	autofill_word = |v|
+		match v {
+			Username => "username"
+			Password => "password"
+			NewPassword => "new-password"
+			OneTimeCode => "one-time-code"
+			Email => "email"
+			Name => "name"
+			Phone => "phone"
+		}
+
 	## The wire word of a presentation.
 	present_word : Mobile.Present -> Str
 	present_word = |v|
@@ -371,6 +432,11 @@ Mobile :: [].{
 	row : List(Mobile.Prop(s, Mobile.Row)), List(View(s)) -> View(s)
 	row = |props, children| View.node("row", flat(props), children)
 
+	## A column that scrolls when its children are higher than its room. `ctx.scroll_to!` brings a
+	## child with an `id` into view.
+	scroll : List(Mobile.Prop(s, Mobile.Scroll)), List(View(s)) -> View(s)
+	scroll = |props, children| View.node("scroll", flat(props), children)
+
 	## A scrolling list; each child is one row.
 	list : List(Mobile.Prop(s, Mobile.ListBox)), List(View(s)) -> View(s)
 	list = |props, rows| View.node("list", flat(props), rows)
@@ -415,6 +481,14 @@ Mobile :: [].{
 	## A checkbox; set its title with `title` or `title_of`.
 	checkbox : List(Mobile.Prop(s, Mobile.Checkbox)) -> View(s)
 	checkbox = |props| View.node("checkbox", flat(props), [])
+
+	## An on/off switch; set its title with `title` or `title_of`, its state with `checked_of`.
+	switch : List(Mobile.Prop(s, Mobile.Switch)) -> View(s)
+	switch = |props| View.node("switch", flat(props), [])
+
+	## A slider from `min` to `max`; `number_of` gives the value: `Mobile.slider(0, 10, [Mobile.number_of(|m| m.volume)])`.
+	slider : n, n, List(Mobile.Prop(s, Mobile.Slider)) -> View(s) where [n.to_f64 : n -> F64]
+	slider = |min, max, props| View.node("slider", [Static("min", Mobile.amount_word(min)), Static("max", Mobile.amount_word(max))].concat(flat(props)), [])
 
 	## A picker of `choices`; `selected_of` gives the selected title.
 	picker : List(Str), List(Mobile.Prop(s, Mobile.Choice)) -> View(s)
@@ -522,6 +596,46 @@ Mobile :: [].{
 	## The done part of a `progress`, any number type. Under 0 is an empty bar, over the `max` a full one.
 	progress_of : (s -> n) -> Mobile.Prop(s, w) where [w.accepts_meter : w -> {}, n.to_f64 : n -> F64]
 	progress_of = |f| Mobile.Prop.one(Hole(11, "value", View.str_fn(|s| Mobile.amount_word(f(s)))))
+
+	# --- Props: text field and slider ---
+
+	## With `Bool.True` the text is hidden (a password).
+	secure : Bool -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
+	secure = |on| if (on) Mobile.Prop.static("secure", "") else Mobile.Prop.([])
+
+	keyboard : Mobile.Keyboard -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
+	keyboard = |k| Mobile.Prop.static("keyboard", Mobile.keyboard_word(k))
+
+	## The rows of the field; more than 1 takes line breaks.
+	lines : U32 -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
+	lines = |n| Mobile.Prop.static("lines", n.to_str())
+
+	autofill : Mobile.Autofill -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
+	autofill = |a| Mobile.Prop.static("autofill", Mobile.autofill_word(a))
+
+	## The step of a slider (default 1).
+	step : n -> Mobile.Prop(s, w) where [w.accepts_range : w -> {}, n.to_f64 : n -> F64]
+	step = |n| Mobile.Prop.static("step", Mobile.amount_word(n))
+
+	## The value of a slider (kind 12, live).
+	number_of : (s -> n) -> Mobile.Prop(s, w) where [w.accepts_range : w -> {}, n.to_f64 : n -> F64]
+	number_of = |f| Mobile.Prop.one(Hole(12, "value", View.str_fn(|s| Mobile.amount_word(f(s)))))
+
+	## The value of a slider after each move.
+	on_number : (F64, s -> s) -> Mobile.Prop(s, w) where [w.accepts_range : w -> {}]
+	on_number = |k| Mobile.Prop.one(
+		On(
+			"input",
+			0,
+			Pure(
+				|s, _, _, ev|
+					match F64.from_str(ev) {
+						Ok(n) => k(n, s)
+						Err(_) => s
+					},
+			),
+		),
+	)
 
 	# --- Props: events ---
 

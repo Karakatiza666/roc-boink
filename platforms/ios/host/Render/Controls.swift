@@ -125,7 +125,7 @@ struct Named: ViewModifier {
         // A `progress` names itself (Views.swift).
         if node.tag != "progress", let name = node.attrs["aria-label"], !name.isEmpty {
             // A named container stays a group, so its children keep their own names.
-            if ["column", "row", "form", "list"].contains(node.tag) {
+            if ["column", "row", "form", "list", "scroll"].contains(node.tag) {
                 content.accessibilityElement(children: .contain).accessibilityLabel(Text(verbatim: name))
             } else {
                 content.accessibilityLabel(Text(verbatim: name))
@@ -216,7 +216,7 @@ private struct OutlinedButtonStyle: ButtonStyle {
     }
 }
 
-/// `text-field`: one line. The view holds the text, and the engine writes `value` over it.
+/// `text-field`: one line, or `lines` lines; a `secure` one hides its text. The view holds the text, and the engine writes `value` over it.
 struct FieldView: View {
     let node: NodeModel
     @State private var text: String
@@ -240,8 +240,12 @@ struct FieldView: View {
                 let value = node.attrs["value"]
                 if value == nil || new != value { Render.host?.event(node.key, "input", new) }
             })
-        TextField("", text: edit, prompt: node.attrs["placeholder"].map { Text(verbatim: $0) })
+        field(edit)
             .textFieldStyle(.roundedBorder)
+            .keyboardType(keyboard)
+            .textContentType(contentType)
+            .textInputAutocapitalization(exact ? .never : nil)
+            .autocorrectionDisabled(exact)
             .focused($focused)
             .tint(Style.token("primary", palette, dark: scheme == .dark))
             .disabled(!node.enabled)
@@ -256,9 +260,76 @@ struct FieldView: View {
                 Render.host?.focused(node.key, has)
             }
     }
+
+    @ViewBuilder private func field(_ edit: Binding<String>) -> some View {
+        let prompt = node.attrs["placeholder"].map { Text(verbatim: $0) }
+        let lines = max(node.number("lines") ?? 1, 1)
+        if secure {
+            SecureField("", text: edit, prompt: prompt)
+        } else if lines > 1 {
+            TextField("", text: edit, prompt: prompt, axis: .vertical).lineLimit(lines, reservesSpace: true)
+        } else {
+            TextField("", text: edit, prompt: prompt)
+        }
+    }
+
+    private var secure: Bool { node.flag("secure") ?? false }
+
+    /// The text is taken as typed: no capital at the start and no correction.
+    private var exact: Bool { secure || node.word("keyboard") == "email" || node.word("keyboard") == "url" }
+
+    private var keyboard: UIKeyboardType {
+        switch node.word("keyboard") {
+        case "number": return .numberPad
+        case "decimal": return .decimalPad
+        case "email": return .emailAddress
+        case "phone": return .phonePad
+        case "url": return .URL
+        default: return .default
+        }
+    }
+
+    private var contentType: UITextContentType? {
+        switch node.word("autofill") {
+        case "username": return .username
+        case "password": return .password
+        case "new-password": return .newPassword
+        case "one-time-code": return .oneTimeCode
+        case "email": return .emailAddress
+        case "name": return .name
+        case "phone": return .telephoneNumber
+        default: return nil
+        }
+    }
 }
 
-/// `checkbox`: a switch. The engine holds the state.
+/// `slider`: the engine holds the value of a slider with `value`; else the view holds what the user set.
+struct SliderView: View {
+    let node: NodeModel
+    @State private var own: String?
+    @Environment(\.boinkPalette) private var palette
+    @Environment(\.colorScheme) private var scheme
+
+    init(node: NodeModel) { self.node = node }
+
+    var body: some View {
+        let range = Props.SliderRange(min: node.attrs["min"], max: node.attrs["max"], step: node.attrs["step"])
+        let value = Binding<Double>(
+            get: { range.of(node.attrs["value"] ?? own) },
+            set: { x in
+                let next = range.text(range.snap(x))
+                guard next != range.text(range.of(node.attrs["value"] ?? own)) else { return }
+                own = next
+                Render.host?.event(node.key, "input", next)
+            })
+        // SwiftUI takes no empty range.
+        Slider(value: value, in: range.min...max(range.max, range.min + 1))
+            .tint(Style.token("primary", palette, dark: scheme == .dark))
+            .disabled(!node.enabled || range.max <= range.min)
+    }
+}
+
+/// `checkbox` and `switch`: a switch. The engine holds the state.
 struct CheckboxView: View {
     let node: NodeModel
     @Environment(\.boinkPalette) private var palette
