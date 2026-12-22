@@ -12,6 +12,9 @@ directory (every *.a, *.lib, *.o, *.obj and *.so* under it). The files are chang
 - An object (a member, or a loose .o/.obj) loses its debug info with rustup's llvm-strip, in every
   format (ELF, COFF, Mach-O); a COFF object also loses .llvm_addrsig. A short import member,
   and an object that stripping does not make smaller (it has no debug info), is kept as it is.
+  A Mach-O object also loses its embedded bitcode (the sections __LLVM,__bitcode and
+  __LLVM,__cmdline): AccessKit's prebuilt macOS library has Rust's, from a newer LLVM than
+  Xcode's, and Apple's nm then fails on the member ("Unknown attribute kind"). Nothing links it.
 - A shared object (the glibc stubs: libc.so.6, ...) loses its debug info (`--strip-debug` keeps
   .dynsym, so it still links).
 
@@ -107,8 +110,10 @@ def strip_object(path, k):
     address-significant, which only makes identical code folding more careful."""
     if k == "import":
         return
-    if k in ("elf-x86_64", "elf-aarch64", "elf-other", "macho"):
+    if k in ("elf-x86_64", "elf-aarch64", "elf-other"):
         cmd = [tool("llvm-strip"), "--strip-debug"]
+    elif k == "macho":
+        cmd = [tool("llvm-strip"), "--strip-debug", "--remove-section=__LLVM,__bitcode", "--remove-section=__LLVM,__cmdline"]
     elif k == "coff":
         cmd = [tool("llvm-strip"), "--strip-debug", "--remove-section=.llvm_addrsig"]
     else:
@@ -185,12 +190,15 @@ def renumber_anon(path):
     __anon_<N> (local symbols, and on ELF and COFF the sections .rodata..L__anon_<N> or
     .rdata$__anon_<N>), and N differs from one cold build to the next; the code is the same. Every
     __anon_<N> is renamed __anon_<I>, I its index in order of appearance (the sections, then the
-    symbol table). On ELF and Mach-O the local symbols that no relocation uses go first
-    (--discard-all). Not on COFF: it also drops locals that lld-link needs, and a Zig host's
-    weak symbols (___chkstk_ms, __stack_chk_guard, ...) are then undefined at the app's link."""
+    symbol table). On ELF the local symbols that no relocation uses go first (--discard-all).
+    Not on COFF: it also drops locals that lld-link needs, and a Zig host's weak symbols
+    (___chkstk_ms, __stack_chk_guard, ...) are then undefined at the app's link. Not on Mach-O:
+    llvm-objcopy (19 and 21) drops local symbols that relocations use, and the object is then
+    malformed (lld: "PC-relative ARM64_RELOC_GOT_LOAD_PAGEOFF12 relocation")."""
     run = lambda *a: subprocess.run(list(a), check=True, stdout=subprocess.PIPE, text=True).stdout
-    coff = kind(open(path, "rb").read(64)) == "coff"
-    if not coff:
+    k = kind(open(path, "rb").read(64))
+    coff = k == "coff"
+    if not coff and k != "macho":
         run(tool("llvm-objcopy"), "--discard-all", path)
     ids = {}
     new = lambda n: ANON.sub(lambda m: "__anon_%d" % ids.setdefault(m.group(1), len(ids)), n)

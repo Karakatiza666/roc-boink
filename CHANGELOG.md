@@ -72,6 +72,7 @@
 
 ### Tests and tools
 
+- `scripts/release-normalize.py` no longer damages Zig's `compiler_rt` object in a macOS static library (an app then failed to link), and it removes the bitcode in AccessKit's macOS library, which Xcode's `nm` cannot read.
 - The workflow `dvui-targets` checks the DVUI bundle on an arm64 Linux, a Windows and a macOS runner (`scripts/dvui-target-smoke.sh`). A release needs the Mac job first: `DVUI_MAC_TARGETS=DIR scripts/release-platforms.sh VERSION`.
 - The macOS release job builds the DVUI hosts for Apple silicon (with SDL3, AccessKit and their link stubs), builds apps from them and runs them, the window app included.
 - `zig build ios-release-test` makes the `roc-boink-ios` bundle on Linux with fake host libraries, checks it and its mutants, and runs a user's `boink new`, `boink build` and `ios.sh link` from it with a fake xcrun. The macOS release job makes the real bundle and runs it in the simulator (`scripts/release-ios.sh`).
