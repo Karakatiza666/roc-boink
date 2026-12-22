@@ -180,7 +180,7 @@ Warning from others: React Native Screens owns its stack outside the main thread
 | `<bar>` | anywhere in a page | The bar of this screen: its `<button>` children are the bar buttons; `size={Large}`, `hidden` | NV4 |
 | `<boink:title>` | as today | The title in the bar of its own screen | NV4 |
 | `<boink:leave>` | as today | 6.3 | NV3 |
-| `screen : Mobile.Screen` | `<script module>` of a page, beside `init` and `guard` | `present`: `Push` (default), `Sheet`, `Cover`; `transition`: `Native` (default), `None` | later |
+| `screen : Mobile.Screen` | `<script module>` of a page, beside `init` and `guard` | `present`: `Push` (default), `Sheet`, `HalfSheet`, `Cover` (section 4.6); `transition`: `Native` (default), `None` | NV8 (`present`); `transition` later |
 | `tabs : List(Mobile.Tab(Route))` | `<script module>` of the root layout | Native tabs, each with its own stack | later |
 | `Page.mobile.boink`, `.ios`, `.android`, `.web` | `routes/` | The page for that frontend or OS; `Page.boink` is the fallback. Also `Layout.<name>`. `web` is the HTML elements (web and Blitz); macOS takes the plain file; a directory with pages for other targets only is ROUTE VARIANT | NV9 |
 
@@ -302,6 +302,44 @@ screen = { present: Sheet }
 
 Tablets (list and detail side by side): later. Both OSes can do it from the same flat list (Navigation 3 scenes, [`NavigationSplitView`](https://developer.apple.com/documentation/swiftui/navigationsplitview) [docs]), but a split shows two screens as "current". That changes `nav`, the title, the focus and O7, and no device or test here covers it. The flat list does not block it.
 
+### 4.6 Sheets and covers (NV8)
+
+Section 4.3 gives the model: a sheet or a cover is an entry of the stack with a URL. This section fixes what the author writes and what each OS does.
+
+| Point | Choice | Reason |
+|---|---|---|
+| Where | `screen : Mobile.Screen` in the `<script module>` of the page, beside `init` and `guard`: `screen = { present: Sheet }` | One place for each route, as `guard`. The route scan reads the name, as it reads `guard`. A page with no `screen` is a push |
+| Type | `Mobile.Screen : { present : Mobile.Present }`, `Mobile.Present : [Push, Sheet, HalfSheet, Cover]` | A record, so `transition` can come later in the same value |
+| Detents | `Sheet` opens at the full height. `HalfSheet` opens at half the height; the user can drag it to the full height | The two detents that both OSes have: Android `ModalBottomSheet` (partly or fully expanded), iOS `presentationDetents([.medium, .large])` and `[.large]` [docs]. More detents are more words (D3) |
+| Cover | The full window, from the bottom. No drag closes it | iOS `fullScreenCover` has no dismiss gesture [docs]. Android shows it in the window, over the stack, with a slide from the bottom |
+| Close | Back (key, gesture), a drag down or a tap on the scrim (sheets only), the close button of the bar, `Router.go!(ctx, -1)`. All are one pop: `nav_go(-n)` | Section 4.3: the router owns the stack (O1 to O4). The drag down of a sheet that holds n screens is `nav_go(-n)`: the whole sheet goes |
+| Bar | The first screen of a sheet or a cover has a close button (an X) in place of the Back arrow. A cover always has its bar; `<bar hidden>` removes it. A sheet has a bar only with a title or bar buttons, as the first screen of the stack | Material and iOS show a close action on a modal. A cover with no bar has no way out on iOS |
+| Guard | `<boink:leave>` in a sheet or a cover holds its close as it holds a pop (6.3). The sheet does not go; it moves back to its place, and the page asks. On iOS: `interactiveDismissDisabled` while `nav_back` is 2 | The rule of a pop. The host asks before the sheet animates away (M2) |
+| Screens pushed in a sheet | They are in the sheet, with the push transition (section 4.3: the host cuts the list at each modal entry) | Both OSes: a stack inside the sheet |
+| The first entry | Its `present` is ignored: it is the bottom of the stack | Nothing is under it to cover. A deep link to a sheet route shows a plain screen |
+| Web, Blitz, DVUI, macOS | No change. `screen` is a value of a mobile page; the route scan reads it only for the stack form | `Mobile` is not in the web packages; a shared page uses the file variants (NV9) |
+
+```html
+<!-- routes/compose/Page.mobile.boink -->
+<script module lang="roc">
+import mobile.Mobile
+screen : Mobile.Screen
+screen = { present: HalfSheet }
+</script>
+```
+
+The route scan makes `present_of : Route -> Mobile.Present` and puts `present={present_of(e.route)}` on each `<screen>`. With no page that declares `screen`, it makes neither, and the generated text is the same as before.
+
+Host rules, after O1 to O7:
+
+| # | Rule | Reason |
+|---|---|---|
+| M1 | The live screens are cut into groups before each screen whose `present` is not `push`, except the first screen. Group 0 is the stack; each next group is one sheet or cover, with its own stack | Section 4.3 |
+| M2 | A close of a modal (drag, scrim, the close of the host) sends `nav_go(-n)`, n = the live screens from the modal screen to the top, in the same call (O4). The host then reads the live screens: when the modal screen is not live, the close goes on; else a guard held it and the modal stays | The router owns the stack. No modal state in the host that must be undone |
+| M3 | A close belongs to its modal screen (O5): when the screen is no longer live, the close sends nothing | A pop during a drag |
+| M4 | A modal screen that leaves stays shown until its hide transition ends; then `ended` for it and for each screen of its group (O6) | One `left` for each screen, also for the screens pushed in the sheet |
+| M5 | `present` of a screen is read at its mount; a later change does nothing | An entry keeps its route; only a replace with another route makes a new screen |
+
 ## 5. Layers
 
 ```
@@ -336,7 +374,8 @@ NavDisplay | UINavigationController -+   native: gesture, transition, bar
 | JNI: `nav_go`, `nav_push`, `nav_back` (`nav_state` and `nav_url` are not needed: the URLs come in the text of the asks 1 to 3, see 8.4) | Android | NV3 |
 | Tags `stack`, `screen`, `bar`; attributes `size`, `hidden` | section 4 | NV4 |
 | `data-boink-out="screen"`: the exit that the container ends | O6 | word reserved now (section 8.1) |
-| `present`, `transition` on `screen`; tags `tabs`, `tab`; `boink_engine_nav_tab(k)`, `_nav_reset(urls)` | modals, tabs | later |
+| `present` on `screen` (`PRESENT`: `push`, `sheet`, `half-sheet`, `cover`) | sheets and covers (4.6) | NV8 |
+| `transition` on `screen`; tags `tabs`, `tab`; `boink_engine_nav_tab(k)`, `_nav_reset(urls)` | transitions, tabs | later |
 
 No new op code, no new field in a record. The wire version stays 1; the lock is refreshed in place. `boink_engine.h` grows, so macOS compiles the new declarations.
 
