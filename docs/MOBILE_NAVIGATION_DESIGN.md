@@ -1,6 +1,6 @@
 # Shared navigation for Android and iOS: design
 
-Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5) and NV6 (section 8.6) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [measured, NV2] run in Apple's simulator, iOS 18.5, 26.2 and 27.2, swipes from XCUITest (section 7.3). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
 
@@ -488,6 +488,23 @@ For NV4: the mobile mode of `nav.zig`, `nav_back` and the asks stay. The contain
 | D2 | In a check build the host logs a line when live screens and history entries differ. The host counts the entries from the asks 1 to 3 |
 | First entry after a restore (8.4) | C entry `boink_engine_nav_replace`: the host puts the saved URL back before it pushes the rest. No guard holds it |
 
+### 8.6 NV6 as built
+
+| Point | Built |
+|---|---|
+| Where | `host/app/.../Navigation.kt`: `StackView` (the `NavDisplay`), `ScreenView`, the bar, `StackBack` (O5 for each Back). `Views.kt` sends `stack` and `screen` there; a `bar` draws nothing in its place |
+| Version | Navigation 3 1.0.1. 1.2.2 needs Compose 1.10; 1.0.1 keeps the app on Compose 1.9 (1.9.4 to 1.9.5). The API that we use is the same in both |
+| Input of the container | The live screens of `Screens.live()` (O1), the content key `id:generation` (a String, so the saved state lives through a rotation) |
+| End of a pop | The `onPop` of an entry decorator calls `screens.ended(key)`. `attach` at the first composition with 700 ms times the duration scale, `detach` when the container goes |
+| Back | Three handlers, the last one first: the guard `BackHandler(enabled = back == 2)` (no preview), the handler of `NavDisplay`, the Activity callback (it takes the Back in the frame before the container shows a new screen, and in an app with no stack). All three call `StackBack.completed()`: the screen on top at the start of the gesture (`transitionState` of the dispatcher, or `handleOnBackStarted`) must still be on top. When nothing is under the top screen the system takes the Back; inside Compose that is `moveTaskToBack` |
+| Bar | Material `TopAppBar`, `LargeTopAppBar` for `size={Large}`, none for `hidden`. Title: the last `<boink:title>` of the screen. The Back arrow on each screen but the first; it is a Back of its own screen (O5). Buttons of the bar with no `variant` are text buttons. A first screen with no title and no buttons has no bar. No insets: the root keeps the safe area |
+| Replace | The same number of screens and a new top one: the entry has no transition |
+| Focus | A push and the start of a gesture clear the focus and close the keyboard. A control in a covered screen cannot take the focus (O7) |
+| Pane title | The title of the screen, as `paneTitle` of its root |
+| Size | counter: apk +213 377 B, release-apk +131 465 B (`tests/android/apk-sizes.txt`) |
+| Checked on the emulator (Android 16, headless) | routes: draws the home with its bar; a push shows only the new screen; Back key, the bar arrow and a full edge swipe pop; a cancelled swipe shows the page below and brings the top back with its state; under a guard a swipe shows no preview and the page asks; rotation keeps the screen and its draft; a push closes the keyboard; Back at the first entry leaves the app. No made-up `left` and no D2 line in the log |
+| Not done | `tests/android/nav.py` still expects one mounted page (NV7). TalkBack reading of the pane title, O5 with a real finger, process death (NV7) |
+
 ## 9. Questions for the user
 
 | # | Question | Recommendation |
@@ -509,4 +526,4 @@ For NV4: the mobile mode of `nav.zig`, `nav_back` and the asks stay. The contain
 | Scroll and gesture after a rotation; TalkBack with pane titles | NV7 |
 | Memory and time of 20 screens | NV7 |
 | A `<boink:leave>` in a stack: NV3 allows the word on one page; the probes of the stack form have none | NV4 |
-| Size of Navigation 3 in the real APK (the number is from a small test app) | NV6 |
+| Size of Navigation 3 in the real APK (the number is from a small test app) | NV6: section 8.6 |

@@ -21,7 +21,10 @@
 # PIN16 (Roc nightly-2026-12-16-0107675, measured 2026-12-20, counter): the pin is back on 12-16, so the E5 gain is gone. so-arm64-v8a 1153632 (+1056 B over the old limit), so-x86_64 1289136 (+112 B), apk 29340993, release-apk 4599097. The so limits are the measured sizes; the apk limits hold.
 # LG3: the default launch screen and icon (splash_icon.png and five launcher foreground PNGs, about 80 KB of resources): release-apk measured 4684697 (the so files were already 1156224 / 1291760 B, not from this change); new limit measured + 1 %, rounded up to 64 B. The debug apk (29426806 B) stays inside its limit.
 # 0.0.7 size pass: so-arm64-v8a 1153632 to 1156304 (+2672 B), so-x86_64 1289136 to 1293248 (+4112 B), counter, measured on 0.0.6 (54258d4c), 5378eeea^ (unchanged), 5378eeea (RV6 cap of 512: +656 / +480 B), ead1c02e (RV13 D15 name check: 1156224 / 1291760 B) and 3fa60c53 (FX3 script drop and depth cap in core View.stateless: +80 / +1488 B). New limits: measured + 1 %, rounded up to 64 B.
+# NV6: the container of the native stack (Navigation 3 1.0.1 with navigationevent, Material's top app bars, Navigation.kt; Compose 1.9.4 to 1.9.5),
+#   measured on counter against 6fd17053: so +0 B, apk 29451150 to 29664527 (+213377 B), release-apk 4692657 to 4824122 (+131465 B).
+#   The design measured +82 KB for Navigation 3 alone in a small app; the rest is the bar. New limits of apk and release-apk: measured + 1 %, rounded up to 64 B.
 so-arm64-v8a 1167872
 so-x86_64 1306240
-apk 29489024
-release-apk 4731584
+apk 29961216
+release-apk 4872384
