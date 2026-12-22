@@ -195,13 +195,13 @@ ty("O8 button_role_word renamed", "ok_o8_dialog_role", [(M, "button_role_word : 
 ty("O6 Screen has no present", "ok_o6_screen_present", [(M, "Screen : { present : Mobile.Present }", "Screen : { presents : Mobile.Present }")])
 ty("N29 a tab icon is any record", "bad_n29_tab_icon_record", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, icon : { asset : Str } }")])
 ty("O7 Tab has no icon", "ok_o7_tabs_value", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, image : Str }")])
-ty("N30 Button accepts entry", "bad_n30_secure_on_button", add_method("Button", "entry", "control"))
+ty("N33 Button accepts entry", "bad_n33_secure_on_button", add_method("Button", "entry", "control"))
 ty("N31 Keyboard has Search", "bad_n31_keyboard_unknown", [
     (M, "Keyboard : [Text, Number, Decimal, Email, Phone, Url]", "Keyboard : [Text, Number, Decimal, Email, Phone, Url, Search]"),
     (M, 'Url => "url"', 'Url => "url"\n' + T * 3 + 'Search => "search"'),
 ])
 ty("N32 Switch accepts range", "bad_n32_step_on_switch", add_method("Switch", "range", "control"))
-ty("O8 slider renamed", "ok_o8_new_elements", [(M, "slider : n, n, List(Mobile.Prop(s, Mobile.Slider)) -> View(s) where [n.to_f64 : n -> F64]\n\tslider = |min", "slider_x : n, n, List(Mobile.Prop(s, Mobile.Slider)) -> View(s) where [n.to_f64 : n -> F64]\n\tslider_x = |min")])
+ty("O9 slider renamed", "ok_o9_new_elements", [(M, "slider : n, n, List(Mobile.Prop(s, Mobile.Slider)) -> View(s) where [n.to_f64 : n -> F64]\n\tslider = |min", "slider_x : n, n, List(Mobile.Prop(s, Mobile.Slider)) -> View(s) where [n.to_f64 : n -> F64]\n\tslider_x = |min")])
 ty("O5 bar_size_word renamed", "ok_o5_bar_size_and_hidden", [(M, "bar_size_word : Mobile.BarSize -> Str\n\tbar_size_word = |v|", "bar_size_x : Mobile.BarSize -> Str\n\tbar_size_x = |v|")])
 ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 
