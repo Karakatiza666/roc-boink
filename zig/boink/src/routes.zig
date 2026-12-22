@@ -2272,8 +2272,7 @@ test "routes: a route file name with a dot is ROUTE FILE on each target" {
             const t = try testScan(a, &.{ "routes/Page.boink", bad }, .{ .schema = sc });
             try std.testing.expectEqual(@as(u32, 1), t.errors);
             try std.testing.expectEqualStrings("ROUTE FILE", t.messages[0].title);
-            try std.testing.expectEqual(@as(usize, 1), t.files.len);
-            try std.testing.expectEqualStrings("routes/Page.boink", t.files[0].rel);
+            try std.testing.expectEqualStrings(bad, t.messages[0].rel);
         }
     }
 }
