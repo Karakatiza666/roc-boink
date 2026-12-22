@@ -2506,12 +2506,11 @@ build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.
 | Item | Rule |
 |---|---|
 | Kinds | `flowchart` (`graph`), `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`. The syntax is what the [`mermaid` package of roc-graph-layout](https://github.com/lukewilliamboswell/roc-graph-layout) reads |
-| Not supported | Other kinds (`pie`, `gantt`, ...), `click` and links, HTML in labels, braces as holes |
-| Errors | MERMAID at the line in the `.md` file. To show the source, give the block another language, such as `text` |
+| Not supported | Other kinds (`pie`, `gantt`, ...), `click` and links, HTML in labels, `%%{...}%%` directives, braces as holes |
+| Errors | MERMAID at the line in the `.md` file. When no one line is the cause (two faults), it is at the first line of the block, and the message says so. To show the source, give the block another language, such as `text` |
 | Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
 | Look | A white background with the default Mermaid colors, also on a dark page. A wide diagram shrinks to the width of the page |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
-| Build cost | The plugin runner of an app with diagrams takes about a minute to build (once), and is about 5 MB. An app that names `plugins/markdown` has no added cost |
-| Known fault | With the pinned compiler, some flowcharts that join the same nodes more than once end in PLUGIN CRASH (the build fails) |
+| Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 13 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
 
-The package `packages/diagram` gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. It adds about 2.4 MB (900 KB gzip) to a web app. Do not use it on text from strangers: the known fault above ends the program, and a very long word or deep `loop` blocks take much time or memory.
+The package `packages/diagram` gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. It adds about 2.4 MB (900 KB gzip) to a web app. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and a very long word or deep `loop` blocks take much time or memory.

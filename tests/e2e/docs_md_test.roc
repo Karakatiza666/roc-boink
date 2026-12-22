@@ -31,7 +31,6 @@ main! = |_args| {
 	expect_eq!(page, "[...document.querySelectorAll('article tbody tr')].map(r => [...r.children].map(c => c.textContent).join('/')).join(',')", "*a*/emphasis/inline,{e}/a hole/prose,a | b/a pipe/escaped", Rows)?
 	expect_eq!(page, "document.querySelector('article pre code').className + '|' + document.querySelector('article pre code').textContent", "language-roc|main = |_| { x: 1 }\n", Code)?
 
-	# The counter: a hole in prose, a write of the bound prop, a block line.
 	# Two diagrams: SVG elements with a role and a name, their labels as text, no ids.
 	expect_eq!(page, "[...document.querySelectorAll('article figure.mermaid > svg')].map(s => s.namespaceURI.slice(-3) + ':' + s.getAttribute('role') + ':' + s.getAttribute('aria-label')).join(',')", "svg:img:From a page to HTML,svg:img:Sequence diagram", Diagrams)?
 	expect_eq!(page, "[...document.querySelector('figure.mermaid svg').querySelectorAll('text')].map(t => t.textContent).sort().join(',') + '|' + document.querySelectorAll('figure.mermaid [id]').length", "Guide.md,Page,Plugin,boink|0", Labels)?
@@ -40,6 +39,7 @@ main! = |_args| {
 		Err(RenderLaw(guide_law))
 	}?
 
+	# The counter: a hole in prose, a write of the bound prop, a block line.
 	page.find("#to-counter").click!()?
 	expect_eq!(page, "${text_of("article p")} + '|' + ${text_of("#total")}", "The count is 0.|Clicks: 0", Count0)?
 	page.find("#add").click!()?

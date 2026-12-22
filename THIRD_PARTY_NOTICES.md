@@ -35,7 +35,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 
 A web app that you ship contains the platform, so ship these notices and `licenses/` with it. The Roc compiler also links its builtins into your app (Roc, below), and Roc downloads roc-websocket and any other package that an app header names.
 
-`packages/diagram` and `plugins/markdown-mermaid` (source only, in no release bundle) name the `mermaid` package of https://github.com/lukewilliamboswell/roc-graph-layout (UPL 1.0), which holds metrics of the Inter typeface (SIL Open Font License 1.1) and names its `layout` package and roc-font. Roc downloads them. A plugin runner or an app built with them contains that code and those metrics, so ship their license texts with it.
+`packages/diagram` and `plugins/markdown-mermaid` (source only, in no release bundle) name the `mermaid` package of https://github.com/lukewilliamboswell/roc-graph-layout (UPL 1.0), which holds metrics of the Inter typeface (SIL Open Font License 1.1) and names its `layout` package (UPL 1.0) and roc-font (https://github.com/lukewilliamboswell/roc-font, UPL 1.0; it has Inter, Fira Code and Merriweather font files, each under the SIL Open Font License 1.1). Roc downloads them. A plugin runner or an app built with them contains that code and those metrics, so ship their license texts with it.
 
 ## Public Suffix List (Mozilla Public License 2.0)
 
