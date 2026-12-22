@@ -49,7 +49,9 @@ export function gpu(files, prefix, root) {
     if (!navigator.gpu) return [3, 'WebGPU: this browser has no navigator.gpu'];
     const a = await navigator.gpu.requestAdapter().catch(() => null);
     if (!a) return [6, 'WebGPU: no adapter'];
-    const d = await a.requestDevice();
+    // The adapter's buffer limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
+    const { maxBufferSize, maxStorageBufferBindingSize } = a.limits;
+    const d = await a.requestDevice({ requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
     // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
     const i = a.info || {};
     adapter = [i.vendor, i.architecture, i.description].filter(Boolean).join(' ') || 'WebGPU';

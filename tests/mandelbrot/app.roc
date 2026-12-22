@@ -1,8 +1,11 @@
 # `mandelbrot.Render.render!` on the CPU fake GPU (scripts/gpu-packages-test.sh): the picture
 # of each view against the twin kernel run to the end, and against a direct iteration in F64
-# or BigFloat (an implementation that shares no code with the kernels).
+# or BigFloat (an implementation that shares no code with the kernels). With a table, the
+# bilinear approximation table is built by a `core.Worker` job (run here as `roc_job` runs
+# it), and the picture is also compared with the one without the table.
 app [run!] {
 	bigfloat: "../../packages/bigfloat/main.roc",
+	core: "../../packages/core/main.roc",
 	floatexp: "../../packages/floatexp/main.roc",
 	mandelbrot: "../../packages/mandelbrot/main.roc",
 	pf: platform "platform/main.roc",
@@ -10,8 +13,12 @@ app [run!] {
 
 import pf.Host
 import bigfloat.BigFloat
+import core.Codec
+import core.Worker
 import floatexp.FloatExp
+import mandelbrot.Bla
 import mandelbrot.Cpu
+import mandelbrot.Math
 import mandelbrot.Orbit
 import mandelbrot.Render
 import Fake
@@ -31,15 +38,22 @@ Case : {
 	# Pixels of the picture that may differ from the reference.
 	allowed : U64,
 	reference : [Double, Big],
+	# With a table: the pixels that may differ from the picture without it; the render must
+	# take fewer passes.
+	bla : [NoTable, Table(U64)],
 }
 
 cases : List(Case)
 cases = [
-	{ name: "direct", width: 48, height: 32, re: -0.5, im: 0.0, step: 0.06, limit: 200, method: Auto, coarse: 4, chunk: 37, allowed: 8, reference: Double },
-	{ name: "perturb shallow", width: 48, height: 32, re: -0.75, im: 0.1, step: 0.004, limit: 300, method: Perturb, coarse: 2, chunk: 64, allowed: 6, reference: Double },
-	{ name: "perturb wide", width: 48, height: 32, re: -0.5, im: 0.0, step: 0.06, limit: 200, method: Perturb, coarse: 1, chunk: 200, allowed: 6, reference: Double },
-	{ name: "perturb escaping center", width: 32, height: 24, re: 0.3, im: 0.55, step: 0.01, limit: 300, method: Perturb, coarse: 1, chunk: 300, allowed: 14, reference: Double },
-	{ name: "perturb deep", width: 8, height: 6, re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, method: Auto, coarse: 1, chunk: 50, allowed: 0, reference: Big },
+	{ name: "direct", width: 48, height: 32, re: -0.5, im: 0.0, step: 0.06, limit: 200, method: Auto, coarse: 4, chunk: 37, allowed: 8, reference: Double, bla: NoTable },
+	{ name: "perturb shallow", width: 48, height: 32, re: -0.75, im: 0.1, step: 0.004, limit: 300, method: Perturb, coarse: 2, chunk: 64, allowed: 6, reference: Double, bla: NoTable },
+	{ name: "perturb wide", width: 48, height: 32, re: -0.5, im: 0.0, step: 0.06, limit: 200, method: Perturb, coarse: 1, chunk: 200, allowed: 6, reference: Double, bla: NoTable },
+	{ name: "perturb escaping center", width: 32, height: 24, re: 0.3, im: 0.55, step: 0.01, limit: 300, method: Perturb, coarse: 1, chunk: 300, allowed: 14, reference: Double, bla: NoTable },
+	{ name: "perturb deep", width: 8, height: 6, re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, method: Auto, coarse: 1, chunk: 50, allowed: 0, reference: Big, bla: NoTable },
+	{ name: "bla deep", width: 8, height: 6, re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, method: Auto, coarse: 1, chunk: 5, allowed: 0, reference: Big, bla: Table(0) },
+	{ name: "bla 1e-12", width: 48, height: 32, re: 0.0, im: 1.0, step: 1.0e-12, limit: 300, method: Perturb, coarse: 2, chunk: 5, allowed: 0, reference: Double, bla: Table(0) },
+	{ name: "bla elephant", width: 48, height: 32, re: 0.001643721971153, im: -0.822467633298876, step: 1.0e-11, limit: 3000, method: Perturb, coarse: 4, chunk: 5, allowed: 18, reference: Double, bla: Table(14) },
+	{ name: "bla seahorse", width: 48, height: 32, re: -0.743643887037151, im: 0.13182590420533, step: 1.0e-11, limit: 3000, method: Perturb, coarse: 1, chunk: 5, allowed: 115, reference: Double, bla: Table(100) },
 ]
 
 run! : () => Str
@@ -50,7 +64,19 @@ run! = || {
 		$report = $report.append(check!(c))
 	}
 	$report = $report.append(too_large!())
+	$report = $report.append(four_k!())
 	Str.join_with($report, "")
+}
+
+bla_job : Worker.Job(List(U8), List(U8))
+bla_job = Worker.job("bla", Codec.bytes("application/octet-stream"), Codec.bytes("application/octet-stream"), Bla.job)
+
+# The table of an orbit, as the worker answers: 1 and the output of the job.
+table! : Case, Orbit.View, List(U8) => List(U8)
+table! = |c, view, orbit| {
+	dc = Bla.radius(view.scale, c.width, c.height, c.coarse)
+	answer = Worker.run_message([Worker.entry(bla_job)], "bla\u(0)".to_utf8().concat(Bla.input(orbit, dc)))
+	if (answer.first() == Ok(1)) answer.drop_first(1) else []
 }
 
 view_of : Case -> Orbit.View
@@ -73,15 +99,51 @@ check! = |c| {
 		Auto => view.scale.e < -16
 	}
 	orbit = if (perturb) Orbit.reference(view) else []
+	table = match c.bla {
+		NoTable => []
+		Table(_) => table!(c, view, orbit)
+	}
+	(plain_shown, plain_passes) = match c.bla {
+		NoTable => ([], 0)
+		Table(_) => {
+			(plain_gpu, plain_surface) = Fake.start!(c.width, c.height)
+			plain = Render.render!(plain_gpu, { surface: plain_surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, table: [] })
+			shown = Fake.state!({}).surfaces.get(0) ?? []
+			(
+				shown,
+				match plain {
+					Ok(done) => done.passes
+					Err(_) => 0
+				},
+			)
+		}
+	}
 	(gpu, surface) = Fake.start!(c.width, c.height)
-	result = Render.render!(gpu, { surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method })
+	result = Render.render!(gpu, { surface, width: c.width, height: c.height }, view, orbit, { chunk: c.chunk, coarse: c.coarse, method: c.method, table })
 	state = Fake.state!({})
 	passes = match result {
 		Ok(done) => done.passes
 		Err(_) => 0
 	}
 	shown = state.surfaces.get(0) ?? []
-	twin = twin_picture(c, view, orbit, perturb)
+	twin = twin_picture(c, view, orbit, perturb, table)
+	from_plain = match c.bla {
+		NoTable => 0
+		Table(_) => differing(shown, plain_shown)
+	}
+	table_problem = match c.bla {
+		NoTable => ""
+		Table(bound) =>
+			if table.is_empty() {
+				"the job built no table"
+			} else if from_plain > bound {
+				"picture differs from the one without a table in ${from_plain.to_str()} pixels"
+			} else if passes >= plain_passes {
+				"${passes.to_str()} passes, ${plain_passes.to_str()} without the table"
+			} else {
+				""
+			}
+	}
 	reference = reference_picture(c)
 	differ = differing(shown, reference)
 	kind = if (perturb) "perturb" else "direct"
@@ -92,35 +154,76 @@ check! = |c| {
 		if (differ <= c.allowed) "" else "picture differs from the reference in ${differ.to_str()} pixels",
 		if (state.frames == passes and passes > 0) "" else "${state.frames.to_str()} frames for ${passes.to_str()} passes",
 		if (distinct(reference) > 2) "" else "the reference picture has no detail",
+		table_problem,
 	].keep_if(|p| !p.is_empty())
 	verdict = if (problems.is_empty()) "ok" else "FAIL ${Str.join_with(problems, "; ")}"
-	"${c.name}: ${verdict} (${passes.to_str()} passes, ${state.dispatches.to_str()} dispatches, ${differ.to_str()} of ${(c.width * c.height).to_str()} pixels differ from the reference)\n"
+	without = match c.bla {
+		NoTable => ""
+		Table(_) => "; without the table ${plain_passes.to_str()} passes, ${from_plain.to_str()} pixels differ between the two, ${differing(plain_shown, reference).to_str()} from the reference"
+	}
+	"${c.name}: ${verdict} (${passes.to_str()} passes, ${state.dispatches.to_str()} dispatches, ${differ.to_str()} of ${(c.width * c.height).to_str()} pixels differ from the reference${without})\n"
 }
 
 too_large! : () => Str
 too_large! = || {
 	(gpu, surface) = Fake.start!(1, 1)
-	view = view_of({ name: "", width: 1, height: 1, re: 0.0, im: 0.0, step: 0.01, limit: 1, method: Auto, coarse: 1, chunk: 1, allowed: 0, reference: Double })
-	result = Render.render!(gpu, { surface, width: 4096, height: 2048 }, view, [], Render.options)
+	view = view_of({ name: "", width: 1, height: 1, re: 0.0, im: 0.0, step: 0.01, limit: 1, method: Auto, coarse: 1, chunk: 1, allowed: 0, reference: Double, bla: NoTable })
+	result = Render.render!(gpu, { surface, width: 16384, height: 16384 }, view, [], Render.options)
 	match result {
 		Err(Invalid(_)) => "too large: ok\n"
 		_ => "too large: FAIL not Invalid\n"
 	}
 }
 
+# The state of a pixel before the first pass.
+Fresh := { tag : {} }.{
+	at : Fresh, U32 -> Math.DirectState
+	at = |_, _| { done: 0, n: 0, zi: 0, zr: 0 }
+}
+
+# A 4K surface, more pixels than one dispatch of 65535 workgroups: every pixel is drawn, and
+# pixels past that count have the colour of the twin kernel at their index.
+four_k! : () => Str
+four_k! = || {
+	width = 3840.U32
+	height = 2160.U32
+	view = view_of({ name: "", width, height, re: -0.5, im: 0.0, step: 0.0008, limit: 3, method: Direct, coarse: 4, chunk: 3, allowed: 0, reference: Double, bla: NoTable })
+	(gpu, surface) = Fake.start!(width, height)
+	result = Render.render!(gpu, { surface, width, height }, view, [], { chunk: 3, coarse: 4, method: Direct, table: [] })
+	shown = Fake.state!({}).surfaces.get(0) ?? []
+	params = { chunk: 3, ci: 0, cr: -0.5, height, limit: 3, step: 0.0008, width }
+	colour = { grid_width: width, limit: 3, n_word: 1, scale: 1, stride: 4, width }
+	var $wrong = 0.U64
+	for index in [0, 4194239, 4194240, 6000000, 8294399, 7000123, 5000001] {
+		pixel = index.to_u32_wrap()
+		s = Math.direct(pixel, { params: Cpu.Buf.from_list([params]), state: Fresh.({ tag: {} }) })
+		words = [s.done, s.n, 0, 0]
+		# The colour kernel for a grid of one pixel.
+		want = Cpu.colour(Cpu.colour_params_bytes({ ..colour, grid_width: 1, width: 1 }), Cpu.word_bytes(words), 1).take_first(4)
+		if shown.sublist({ start: index * 4, len: 4 }) != want {
+			$wrong = $wrong + 1
+		}
+	}
+	if result.is_ok() and shown.len() == 3840 * 2160 * 4 and $wrong == 0 {
+		"4K surface: ok\n"
+	} else {
+		"4K surface: FAIL ${$wrong.to_str()} of 7 pixels wrong\n"
+	}
+}
+
 # The twin kernel over the whole grid, run until every pixel is done, then coloured.
-twin_picture : Case, Orbit.View, List(U8), Bool -> List(U8)
-twin_picture = |c, view, orbit, perturb| {
+twin_picture : Case, Orbit.View, List(U8), Bool, List(U8) -> List(U8)
+twin_picture = |c, view, orbit, perturb, table| {
 	count = (c.width * c.height).to_u64()
 	stride = if (perturb) 6 else 4
 	var $state = List.repeat(0, count * stride * 4)
 	params =
 		if perturb {
-			Cpu.perturb_params_bytes({ chunk: c.limit, height: c.height, limit: c.limit, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
+			Cpu.perturb_params_bytes({ bla: if (table.is_empty()) 0 else Bla.starts(orbit.len() // 12).to_u32_wrap(), chunk: c.limit, height: c.height, limit: c.limit, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: view.scale.e, step_m: view.scale.m, width: c.width })
 		} else {
 			Cpu.direct_params_bytes({ chunk: c.limit, ci: c.im.to_f32_wrap(), cr: c.re.to_f32_wrap(), height: c.height, limit: c.limit, step: c.step.to_f32_wrap(), width: c.width })
 		}
-	$state = if (perturb) Cpu.perturb(orbit, params, $state, count) else Cpu.direct(params, $state, count)
+	$state = if (perturb) Cpu.perturb(orbit, params, $state, table, count) else Cpu.direct(params, $state, count)
 	colour = Cpu.colour_params_bytes({ grid_width: c.width, limit: c.limit, n_word: if (perturb) 5 else 1, scale: 1, stride: stride.to_u32_wrap(), width: c.width })
 	Cpu.colour(colour, $state, count)
 }

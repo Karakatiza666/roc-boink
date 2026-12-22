@@ -51,8 +51,8 @@ web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 web/locks.js.raw	901	960
 web/locks.js.br	414	448
-web/gpu.js.raw	12556	12736
-web/gpu.js.br	3840	3904
+web/gpu.js.raw	12691	12736
+web/gpu.js.br	3883	3904
 dvui/headless/libhost.a	4263480	-
 dvui/window/libhost.a	9820042	-
 dvui/arm64glibc/headless/libhost.a	3774608	-

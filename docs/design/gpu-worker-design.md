@@ -391,7 +391,7 @@ Notes from the code (GPUS0, GPU1):
 | `:=` for `Buffer`, `Texture`, `Sampler`, `Surface`, `Pipeline` | the fields are readable outside the module (`b.id`, `sf.width`); `GpuDevice(s)` and `Gpu(s)` stay `::` | a nested `::` type is opaque outside its file: `Gpu.roc` cannot read `x.id` of a `Buffer`, and an app cannot read `sf.width` |
 | `message` | kept | an app shows the error in one line (examples/gpu_l3, tests/spec/gpu.roc) |
 | `op!` | replaces the spike's `io_of` and `error_of` | `Gpu` (and stage 2 `Render`) send their kinds on the device's io and map the status with the same table, without access to the io field |
-| `dispatch_grid!` | `global_invocation_id` covers x by y by z; workgroups `ceil(x / workgroup)` by `y` by `z` | one dimension stops at 65535 workgroups (4.19 M items at 64): a 4K surface (8.3 M pixels) needs two dimensions |
+| `dispatch_grid!` | `global_invocation_id` covers x by y by z; workgroups `ceil(x / workgroup)` by `y` by `z` | one dimension stops at 65535 workgroups (4.19 M items at 64): a 4K surface (8.3 M pixels) needs two dimensions. A translated kernel counts a grid row by row, so its `Wgsl.Id` is the same in both (8.2) |
 | Pipeline cache key | the whole kind 121 `body` (entry, workgroup, bindings) and the source; the same on every host (gpu.js, `hostlib/gpu/table.zig` `pipelineKey`) | one source with two layouts is two pipelines, each checked against its own bindings |
 | The kind 120 mark | `open!` sends `text` `boink:core.GpuDevice.open!`; `boink build` puts gpu.js in a site only when the wasm holds that text (section 6.8) | an app with no GPU gets no byte of gpu.js |
 
@@ -671,6 +671,7 @@ No package imports `core` or a platform. The same `mandelbrot` release runs on w
 - Input: `Code(f)` where `f : Wgsl.Id, Inputs -> Out`. Use the `graph` view, so helpers become WGSL functions. Recursion is refused.
 - `Inputs` is a record. Each field is a `Wgsl.Buffer(T)` and becomes one read-only binding, in field order. `T` is a record of `F32`, `I32` and `U32` fields, or one of those scalars. With 4-byte fields only, std430 has no padding.
 - `Out` is a record of the same kind (one `read_write` buffer, written at `id`) or `Wgsl.Rgba` (the surface).
+- Grid form: the `Wgsl.Id` of an invocation is `gid.x + gid.y * (num_workgroups.x * 64)`, so a kernel runs under `dispatch!` and, for more than 65535 * 64 items, under `dispatch_grid!` with `x` of 4096 and `y` rows.
 - The cut: `Wgsl.Buffer.at`, the `Rgba` constructor. Builtins arrive as `Prim`s and map by a table.
 - Structure: a front end (description to kernel IR and layout) and a WGSL emitter (section 4.4). Stage 2 adds a render front end (`Wgsl.render`) on the same IR.
 - `Interp` extends the GLSL example with loops and gives the differential test.
@@ -716,11 +717,12 @@ As built (M5, `packages/mandelbrot`):
 
 | Item | Built |
 | --- | --- |
-| Kernels | `direct` (F32), `perturb` (floatexp, Zhuoran rebasing), `colour`, `reduce` (blocks of 16, chained to one word). Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
+| Kernels | `direct` (F32), `perturb` (floatexp, Zhuoran rebasing, bilinear approximation), `colour`, `reduce` (blocks of 16, chained to one word). Functions in `Math`, WGSL in `*.wgsl`, records in `Kernels`, CPU twins in `Cpu` |
 | Generator | `tests/mandelbrot/gen.roc` and `zig build mandelbrot-kernels`. `perturb` uses the graph view (`Wgsl.compile`): the inline view of floatexp code crashes the reify compiler; the single call of `Math.perturb` is inlined, so its buffer reads are in `main` |
 | Orbit | `Orbit.reference(view)` in `BigFloat`, stored as `floatexp.Complex` (12 bytes: `e`, `im`, `re`) |
-| `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method })`, at most 65535 * 64 pixels (the kernels index by `gid.x`); `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer |
-| BLA | not built |
+| `render!` | `render!(gpu, { surface, width, height }, view, orbit, { chunk, coarse, method, table })`; every dispatch is a grid with rows of 4096 (8.2), so a surface holds up to 4096 * 65535 pixels; `Auto` takes `perturb` below a pixel of `2^-16`; returns the passes and the final state buffer |
+| Buffer limits | the perturbation states of 3840 by 2160 are 199 MB, over the default 128 MiB of a binding, so `gpu.js` and `hostlib/gpu/gpu.zig` ask the device for the adapter's buffer limits |
+| BLA | `Bla.table(orbit, dc)` (bytes in, bytes out; `Bla.job` for a `core.Worker` job): level `v` holds the `2^v` iterations from index `1 + j * 2^v`, 32 bytes an entry (`A`, `B` as floatexp complex, `r^2`); a level 0 step has `r = 2^-24 |2 Z|`; a merge has `A = Ay Ax`, `B = Ay Bx + By`, `r = min(rx, (ry - |Bx| dc) / |Ax|)`. `Math.perturb` takes the longest entry that starts at its orbit index and holds (2 iterations or more), else one iteration. An empty `table` turns it off |
 
 Tolerances, measured (48 by 32 pixels; a pixel differs when its iteration count or colour differs):
 
@@ -730,6 +732,17 @@ Tolerances, measured (48 by 32 pixels; a pixel differs when its iteration count 
 | CPU twin against a direct F64 iteration: F32 direct | 8 of 1536 | 4 |
 | CPU twin against F64: perturbation, three views | 6, 6 of 1536; 14 of 768 | 3, 2, 9 |
 | CPU twin against a BigFloat iteration at `1e-50` | 0 of 48 | 0 |
+
+With a table (CPU twin, 48 by 32 pixels, chunk 5; a pixel differs when its colour differs):
+
+| View | Passes, plain and with the table | Differ from the plain twin | Differ from F64 (plain; table) |
+| --- | --- | --- | --- |
+| `i`, pixel `1e-50` (8 by 6, against BigFloat) | 29; 7 | 0 | 0; 0 |
+| `i`, pixel `1e-12` | 23; 19 | 0 | 0; 0 |
+| 3000 iterations, pixel `1e-11` | 122; 91 | 11 | 15; 15 |
+| 3000 iterations near a seahorse, pixel `1e-11` | 450; 324 | 89 | 106; 104 |
+
+The differences with the plain twin are pixels at the boundary, and the table adds no difference from F64. A step of `2^-20 |2 Z|` gives 157 pixels in the last view, and the test refuses it. The table saves nothing where `dz` is large against `2^-24 |Z|` (a pixel above about `1e-9`), and an orbit point near 0 ends every entry.
 
 The differences with F64 are pixels at the boundary of the set, where the count is chaotic. A real GPU may contract `a * b + c` to one rounding, so the first row holds for SwiftShader only; measure it on hardware before a bound is used there.
 
@@ -830,7 +843,7 @@ The first step of D1. Make a `wgpu-native` surface on an SDL window and clear it
 5. **WGSL loop form.** Confirm that described loops map to WGSL `loop { }` with `var`s and no extra copies. Unverified.
 6. **Integer overflow.** Settled (user, 2026-12-22): the translator translates Roc's checked integer `+`, `-` and `*` as WGSL's wrapping operators, so `floatexp` works in a kernel as it is. The CPU crashes on an overflow where the GPU wraps; they agree wherever no checked operation overflows. `plus_wrap` and the other `*_wrap` operations say that wrapping is the intent.
 7. **F32 semantics.** WGSL allows fused multiply-add and flushed subnormals. Set test tolerances from measurement.
-8. **BLA on the GPU.** This design builds the table in a Worker job. A GPU build can come later.
+8. **BLA on the GPU.** Built as designed (M5): the table is made on the CPU (`Bla.job`, a Worker job) and read by the kernel. A GPU build can come later.
 9. **GL surfaces.** Can `wgpu-native`'s OpenGL backend make a surface on an SDL window under both X11 and Wayland (section 6.13, spike S3)? If not, a Linux machine with no Vulkan driver gets only the error.
 10. **Vulkan handles from `wgpu-native`.** Would the gfx-rs project take a `wgpu-native` call that exports or wraps Vulkan handles, as it has for Metal? That would open option (e2) of section 6.11: DVUI's upstream `vulkan_external` renderer on wgpu's device, with no Boink render module.
 11. **Upstream the DVUI render module.** Would the DVUI project take a `render/wgpu.zig` and render-module support in `sdl.zig`? Then Boink keeps its upstream DVUI pin and drops its `.custom` copy (section 6.11).

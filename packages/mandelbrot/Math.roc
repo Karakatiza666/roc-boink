@@ -21,8 +21,13 @@ Math :: [].{
 	PerturbState : { done : U32, dze : I32, dzi : F32, dzr : F32, k : U32, n : U32 }
 
 	## The view of the perturbation kernel: the pixel step is `step_m * 2^step_e`, the
-	## center is the center of the reference orbit of `orbit_len` points.
-	PerturbParams : { chunk : U32, height : U32, limit : U32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
+	## center is the center of the reference orbit of `orbit_len` points. `bla` is the number of
+	## level 0 entries of the table (`Bla.starts`), 0 for no table.
+	PerturbParams : { bla : U32, chunk : U32, height : U32, limit : U32, orbit_len : U32, step_e : I32, step_m : F32, width : U32 }
+
+	## One entry of the bilinear approximation table (`Bla`): `A = (are + i aim) * 2^ae`, `B`
+	## likewise, and `r^2 = r2m * 2^r2e`.
+	BlaEntry : { ae : I32, aim : F32, are : F32, be : I32, bim : F32, bre : F32, r2e : I32, r2m : F32 }
 
 	## The view of the colour kernel: the state words of a grid `grid_width` wide, `stride`
 	## words per pixel, the count at word `n_word`; a pixel of the surface (`width` wide)
@@ -77,9 +82,11 @@ Math :: [].{
 
 	## Perturbation against the reference orbit `Z`: `dz' = (2 Z + dz) dz + dc`, with
 	## Zhuoran rebasing (restart at `Z_0` when `|Z + dz| < |dz|` or the orbit ends), in
-	## floatexp, so `dz` may be far below the range of F32.
-	perturb : U32, { orbit : o, params : q, state : p } -> Math.PerturbState
-		where [o.at : o, U32 -> Complex, q.at : q, U32 -> Math.PerturbParams, p.at : p, U32 -> Math.PerturbState]
+	## floatexp, so `dz` may be far below the range of F32. With a table, a turn takes the
+	## longest entry that starts at the orbit index and holds for `dz` (2 iterations or more),
+	## else one iteration.
+	perturb : U32, { orbit : o, params : q, state : p, table : t } -> Math.PerturbState
+		where [o.at : o, U32 -> Complex, q.at : q, U32 -> Math.PerturbParams, p.at : p, U32 -> Math.PerturbState, t.at : t, U32 -> Math.BlaEntry]
 	perturb = |index, inputs| {
 		params = inputs.params.at(0)
 		start = inputs.state.at(index)
@@ -103,10 +110,44 @@ Math :: [].{
 				$done = 1
 				break
 			}
-			z = inputs.orbit.at($k)
-			$dz = z.double().add($dz).mul($dz).add(dc)
-			$k = $k.plus_wrap(1)
-			$n = $n.plus_wrap(1)
+			# The longest entry from `k`: up the levels while the next one still holds.
+			var $skip = 0.U32
+			var $entry = 0.U32
+			if params.bla > 0 and $k > 0 {
+				size = $dz.norm_sq()
+				from = $k.minus_wrap(1)
+				var $len = 1.U32
+				var $offset = 0.U32
+				var $count = params.bla
+				while $count > 0 {
+					if from.rem_by($len) != 0 or from.div_trunc_by($len) >= $count or $n.plus_wrap($len) > params.limit {
+						break
+					}
+					at = $offset.plus_wrap(from.div_trunc_by($len))
+					held = inputs.table.at(at)
+					if !Math.below(size, { m: held.r2m, e: held.r2e }) {
+						break
+					}
+					$skip = $len
+					$entry = at
+					$offset = $offset.plus_wrap($count)
+					$count = $count.div_trunc_by(2)
+					$len = $len.times_wrap(2)
+				}
+			}
+			if $skip > 1 {
+				taken = inputs.table.at($entry)
+				a = Complex.from_parts({ re: taken.are, im: taken.aim, e: taken.ae })
+				b = Complex.from_parts({ re: taken.bre, im: taken.bim, e: taken.be })
+				$dz = a.mul($dz).add(b.mul(dc))
+				$k = $k.plus_wrap($skip)
+				$n = $n.plus_wrap($skip)
+			} else {
+				z = inputs.orbit.at($k)
+				$dz = z.double().add($dz).mul($dz).add(dc)
+				$k = $k.plus_wrap(1)
+				$n = $n.plus_wrap(1)
+			}
 			full = inputs.orbit.at($k).add($dz)
 			size = full.norm_sq()
 			if size.e > 2 or (size.e == 2 and size.m > 1) {

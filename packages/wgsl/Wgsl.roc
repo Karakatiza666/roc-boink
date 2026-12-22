@@ -2,8 +2,10 @@
 # `map` expects a `Code(f)` reifies it: the compiler describes the function, and this module
 # emits one WGSL compute kernel and its layout, as a compile-time constant.
 #
-# The kernel shape is contract 1 of the Boink GPU design: WGSL text, one bind group, a 1-D
-# dispatch. Each field of `Inputs` is one `Wgsl.Buffer(T)`, a read-only storage binding in
+# The kernel shape is contract 1 of the Boink GPU design: WGSL text, one bind group. A
+# dispatch is 1-D, or a grid of `x` by `y` (`Gpu.dispatch_grid!`, for more than 65535 * 64
+# invocations): the `Wgsl.Id` counts the grid row by row, a row being `x` rounded up to whole
+# workgroups, so a kernel is the same for both. Each field of `Inputs` is one `Wgsl.Buffer(T)`, a read-only storage binding in
 # field order. `Out` is a record or a scalar (one read_write buffer, written at the
 # invocation index) or `Wgsl.Rgba` (a storage texture). A buffer item has only `F32`, `I32`
 # and `U32` fields, so std430 has no padding.
@@ -17,7 +19,8 @@
 # overflows; use `plus_wrap`, `minus_wrap` and `times_wrap` where wrapping is the intent.
 Wgsl :: {}.{
 
-	## The index of one invocation: `gid.x` in WGSL, the item a kernel computes.
+	## The index of one invocation, the item a kernel computes: in WGSL
+	## `gid.x + gid.y * (num_workgroups.x * 64)`, so `gid.x` in a 1-D dispatch.
 	Id := { index : U32 }.{
 		at : U32 -> Id
 		at = |index| { index: index }
@@ -583,6 +586,8 @@ Wgsl :: {}.{
 			"yield",
 			"main",
 			"gid",
+			"groups",
+			"item",
 			"size",
 			"surface",
 			"result",
@@ -642,12 +647,13 @@ Wgsl :: {}.{
 		kind = if (output.access == Surface) Surface else Buffer
 		ctx = { graph, row: root, structs, root: Bool.True, output: kind, indent: "\t", on_value: Output, loop: NoLoop, join: NoJoin }
 		guard = match kind {
-			Surface => ["\tlet size = textureDimensions(surface);", "\tif (gid.x >= size.x * size.y) {", "\t\treturn;", "\t}"]
-			Buffer => ["\tif (gid.x >= arrayLength(&result)) {", "\t\treturn;", "\t}"]
+			Surface => ["\tlet size = textureDimensions(surface);", "\tif (item >= size.x * size.y) {", "\t\treturn;", "\t}"]
+			Buffer => ["\tif (item >= arrayLength(&result)) {", "\t\treturn;", "\t}"]
 		}
+		grid = "\tlet item = gid.x + gid.y * (groups.x * ${Wgsl.workgroup_size.to_str()}u);"
 		body = Wgsl.emit_region(ctx, root.body)?
-		lines = List.concat(List.concat(guard, ["\tlet p0 = ${id_type}(gid.x);"]), body)
-		Ok("@compute @workgroup_size(${Wgsl.workgroup_size.to_str()})\nfn main(@builtin(global_invocation_id) gid : vec3<u32>) {\n${Str.join_with(lines, "\n")}\n}")
+		lines = List.concat(List.concat([grid].concat(guard), ["\tlet p0 = ${id_type}(item);"]), body)
+		Ok("@compute @workgroup_size(${Wgsl.workgroup_size.to_str()})\nfn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {\n${Str.join_with(lines, "\n")}\n}")
 	}
 
 	## A helper row as a WGSL function `r<id>`.
@@ -1000,8 +1006,8 @@ Wgsl :: {}.{
 	emit_output = |ctx, value| {
 		i = ctx.indent
 		match ctx.output {
-			Buffer => Ok(["${i}result[gid.x] = ${value};", "${i}return;"])
-			Surface => Ok(["${i}let px = ${value};", "${i}textureStore(surface, vec2<u32>(gid.x % size.x, gid.x / size.x), vec4<f32>(px.r, px.g, px.b, px.a));", "${i}return;"])
+			Buffer => Ok(["${i}result[item] = ${value};", "${i}return;"])
+			Surface => Ok(["${i}let px = ${value};", "${i}textureStore(surface, vec2<u32>(item % size.x, item / size.x), vec4<f32>(px.r, px.g, px.b, px.a));", "${i}return;"])
 		}
 	}
 

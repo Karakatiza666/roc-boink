@@ -52,9 +52,16 @@ Fake := { tag : {} }.{
 		Ok(kernel)
 	}
 
-	dispatch! : Fake, Kernels.Kernel, List([Buf(Fake.Buffer), Tex({}), Surf(Fake.Surface)]), U32 => Try({}, [Canceled, Invalid(Str)])
-	dispatch! = |_, kernel, binds, items| {
+	dispatch_grid! : Fake, Kernels.Kernel, List([Buf(Fake.Buffer), Tex({}), Surf(Fake.Surface)]), { x : U32, y : U32, z : U32 } => Try({}, [Canceled, Invalid(Str)])
+	dispatch_grid! = |_, kernel, binds, n| {
 		state = take!({})
+		# The workgroups of each dimension, and the items as the kernel counts them.
+		groups = (n.x + 63).div_trunc_by(64)
+		if groups > 65535 or n.y > 65535 or n.z != 1 {
+			put!(state)
+			return Err(Invalid("more than 65535 workgroups in one dimension"))
+		}
+		items = groups.to_u64() * 64 * n.y.to_u64()
 		if binds.len() != kernel.bindings.len() {
 			put!(state)
 			return Err(Invalid("binding count"))
@@ -97,7 +104,7 @@ Fake := { tag : {} }.{
 			}
 			$slot = $slot + 1
 		}
-		out = Cpu.dispatch(kernel, $inputs, items.to_u64(), $out_len)
+		out = Cpu.dispatch(kernel, $inputs, items, $out_len)
 		new_state =
 			if $to_surface {
 				old = state.surfaces.get($out_surface) ?? []

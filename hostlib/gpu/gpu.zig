@@ -647,6 +647,9 @@ const Gpu = struct {
         ddesc.deviceLostCallbackInfo.callback = onLost;
         ddesc.deviceLostCallbackInfo.userdata1 = g;
         ddesc.uncapturedErrorCallbackInfo.callback = onUncaptured;
+        // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
+        var most = std.mem.zeroes(c.WGPULimits);
+        if (c.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
         var info2 = std.mem.zeroes(c.WGPURequestDeviceCallbackInfo);
         info2.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info2.callback = onDevice;

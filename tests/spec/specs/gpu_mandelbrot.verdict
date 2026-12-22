@@ -7,5 +7,10 @@ ok 5 wait 3000
 ok 6 click css "#deep"
 ok 7 wait 3000
 ok 8 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail"
-ok 9 expect-law
-passed 9 of 9
+ok 9 click css "#bla"
+ok 10 wait 5000
+ok 11 click css "#four-k"
+ok 12 wait 15000
+ok 13 expect-text css "#log" "direct ok: 48x32, 0 counts differ, 0 of 6144 state words differ, 0 unfinished, detail | perturb ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | deep ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | bla ok: 48x32, 0 counts differ, 0 of 9216 state words differ, 0 unfinished, detail | 4k ok: 3840x2160, 0 of 7 states differ, detail"
+ok 14 expect-law
+passed 14 of 14

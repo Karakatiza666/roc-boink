@@ -618,7 +618,7 @@ pub fn build(b: *std.Build) void {
     }
     {
         // The shared GPU specs (docs/design/gpu-worker-design.md 9.1: tests/spec/specs/gpu_*.scm) on
-        // the web runner with WebGPU, and four gpu.js mutants (scripts/spec-web-gpu.sh).
+        // the web runner with WebGPU, and its gpu.js mutants (scripts/spec-web-gpu.sh).
         const run = b.addSystemCommand(&.{ "scripts/spec-web-gpu.sh", roc, opt, e2e_web_port });
         run.has_side_effects = true;
         run.step.dependOn(host_step);

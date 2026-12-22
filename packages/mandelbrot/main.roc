@@ -1,8 +1,8 @@
 ## A deep-zoom Mandelbrot in pure Roc: the reference orbit, the GPU kernels and their CPU
-## twins, and the render loop. It imports neither core nor a platform, so it runs on every
+## twins, the bilinear approximation table, and the render loop. It imports neither core nor a platform, so it runs on every
 ## platform that has a GPU handle (`core.Gpu`, or a fake).
 package
-	[Cpu, Kernels, Math, Orbit, Render]
+	[Bla, Cpu, Kernels, Math, Orbit, Render]
 	{
 		bigfloat: "../bigfloat/main.roc",
 		floatexp: "../floatexp/main.roc",

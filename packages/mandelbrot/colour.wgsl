@@ -23,12 +23,13 @@ struct S2 {
 @group(0) @binding(2) var surface : texture_storage_2d<rgba8unorm, write>;
 
 @compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
+fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {
+	let item = gid.x + gid.y * (groups.x * 64u);
 	let size = textureDimensions(surface);
-	if (gid.x >= size.x * size.y) {
+	if (item >= size.x * size.y) {
 		return;
 	}
-	let p0 = S0(gid.x);
+	let p0 = S0(item);
 	let n1 = p0;
 	let n2 = n1.index;
 	let n4 = 0u;
@@ -96,6 +97,6 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 	let n55 = S2(n51, n52, n53, n54);
 	let n56 = n55;
 	let px = n56;
-	textureStore(surface, vec2<u32>(gid.x % size.x, gid.x / size.x), vec4<f32>(px.r, px.g, px.b, px.a));
+	textureStore(surface, vec2<u32>(item % size.x, item / size.x), vec4<f32>(px.r, px.g, px.b, px.a));
 	return;
 }

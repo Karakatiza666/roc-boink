@@ -79,6 +79,8 @@ mutants=(
 	'a stage 2 kind answers 9' gpu_kinds "if (k > 131) return [3, " "if (k > 131) return [9, "
 	'a grid dispatch of one workgroup' gpu_mandelbrot 'pass.dispatchWorkgroups(...groups);' 'pass.dispatchWorkgroups(1);'
 	'a kernel reads the other shift' gpu_mandelbrot 'code: source' "code: source.replaceAll(' >> u32(', ' << u32(')"
+	'the index of a kernel ignores the grid row' gpu_mandelbrot 'code: source' "code: source.replaceAll('gid.y * (groups.x', '0u * (groups.x')"
+	'the device keeps the default buffer limits' gpu_mandelbrot 'requiredLimits: { maxBufferSize, maxStorageBufferBindingSize }' 'requiredLimits: {}'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	name=${mutants[i]} spec=tests/spec/specs/${mutants[i + 1]}.scm from=${mutants[i + 2]} to=${mutants[i + 3]}

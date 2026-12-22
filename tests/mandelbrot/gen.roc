@@ -9,7 +9,7 @@ import fe.Complex
 direct : Wgsl.Id, { params : Wgsl.Buffer(Math.DirectParams), state : Wgsl.Buffer(Math.DirectState) } -> Math.DirectState
 direct = |id, inputs| Math.direct(id.index, inputs)
 
-perturb : Wgsl.Id, { orbit : Wgsl.Buffer(Complex), params : Wgsl.Buffer(Math.PerturbParams), state : Wgsl.Buffer(Math.PerturbState) } -> Math.PerturbState
+perturb : Wgsl.Id, { orbit : Wgsl.Buffer(Complex), params : Wgsl.Buffer(Math.PerturbParams), state : Wgsl.Buffer(Math.PerturbState), table : Wgsl.Buffer(Math.BlaEntry) } -> Math.PerturbState
 perturb = |id, inputs| Math.perturb(id.index, inputs)
 
 colour : Wgsl.Id, { params : Wgsl.Buffer(Math.ColourParams), words : Wgsl.Buffer(U32) } -> Wgsl.Rgba

@@ -24,11 +24,12 @@ struct S2 {
 @group(0) @binding(2) var<storage, read_write> result : array<S1>;
 
 @compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
-	if (gid.x >= arrayLength(&result)) {
+fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {
+	let item = gid.x + gid.y * (groups.x * 64u);
+	if (item >= arrayLength(&result)) {
 		return;
 	}
-	let p0 = S0(gid.x);
+	let p0 = S0(item);
 	let n1 = p0;
 	let n2 = n1.index;
 	let n3 = in_state[n2];
@@ -153,6 +154,6 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 		let n60_t0 = n59;
 		n60_0 = n60_t0;
 	}
-	result[gid.x] = n60_0;
+	result[item] = n60_0;
 	return;
 }

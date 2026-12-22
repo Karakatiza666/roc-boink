@@ -183,11 +183,12 @@ fn r5(p0 : S1, p1 : S1) -> S1 {
 }
 
 @compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
-	if (gid.x >= arrayLength(&result)) {
+fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {
+	let item = gid.x + gid.y * (groups.x * 64u);
+	if (item >= arrayLength(&result)) {
 		return;
 	}
-	let p0 = S0(gid.x);
+	let p0 = S0(item);
 	let n1 = p0;
 	let n2 = n1.index;
 	let n3 = in_zs[n2];
@@ -252,6 +253,6 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 	let n42 = n40.im;
 	let n43 = n40.re;
 	let n44 = S1(n41, n42, n43);
-	result[gid.x] = n44;
+	result[item] = n44;
 	return;
 }

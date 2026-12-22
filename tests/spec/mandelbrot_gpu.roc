@@ -8,15 +8,19 @@ app [Model, main] {
 }
 
 import core.App
+import core.Codec
 import core.Ctx
 import core.Gpu
 import core.GpuDevice
 import core.Io
 import core.View
+import core.Worker
 import html.Html exposing [attr, el, on_click_with, text, text_of]
 import bigfloat.BigFloat
 import floatexp.FloatExp
+import mandelbrot.Bla
 import mandelbrot.Cpu
+import mandelbrot.Math
 import mandelbrot.Orbit
 import mandelbrot.Render
 
@@ -24,10 +28,15 @@ import mandelbrot.Render
 # per view draws it with `render!` on the device's `Gpu` handle into a 48 by 32 canvas, reads the
 # final states back, and compares them with the CPU twin of the same kernel run to the end. A
 # line per view: the pixels whose iteration count differs, against a bound that
-# docs/design/gpu-worker-design.md 8.3 records.
+# docs/design/gpu-worker-design.md 8.3 records. A view with a table builds it with a
+# `core.Worker` job. The `4k` button draws a 3840 by 2160 surface, more pixels than one 1-D
+# dispatch, and compares the states of a few pixels with `Math.perturb` at their index.
 Model : { log : List(Str) }
 
-main = App.{ init!, view }
+main = App.{ init!, view, jobs: [Worker.entry(bla_job)] }
+
+bla_job : Worker.Job(List(U8), List(U8))
+bla_job = Worker.job("bla", Codec.bytes("application/octet-stream"), Codec.bytes("application/octet-stream"), Bla.job)
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { log: [] }
@@ -46,8 +55,8 @@ Quiet(s) := { gpu : Gpu(s) }.{
 	pipeline! : Quiet(s), Gpu.Kernel => Try(Gpu.Pipeline, GpuDevice.Error)
 	pipeline! = |q, k| q.gpu.pipeline!(k)
 
-	dispatch! : Quiet(s), Gpu.Pipeline, List(Gpu.Bind), U32 => Try({}, GpuDevice.Error)
-	dispatch! = |q, p, binds, items| q.gpu.dispatch!(p, binds, items)
+	dispatch_grid! : Quiet(s), Gpu.Pipeline, List(Gpu.Bind), { x : U32, y : U32, z : U32 } => Try({}, GpuDevice.Error)
+	dispatch_grid! = |q, p, binds, n| q.gpu.dispatch_grid!(p, binds, n)
 
 	read! : Quiet(s), GpuDevice.Buffer, U64, U64 => Try(List(U8), GpuDevice.Error)
 	read! = |q, b, offset, len| q.gpu.read!(b, offset, len)
@@ -57,16 +66,19 @@ Quiet(s) := { gpu : Gpu(s) }.{
 }
 
 # A view of the test: its name, its center, the size of a pixel, the method and the bound.
-Shot : { name : Str, re : F64, im : F64, step : F64, limit : U32, perturb : Bool, bound : U64 }
+Shot : { name : Str, re : F64, im : F64, step : F64, limit : U32, perturb : Bool, table : Bool, bound : U64 }
 
 direct : Shot
-direct = { name: "direct", re: -0.5, im: 0.0, step: 0.06, limit: 200, perturb: Bool.False, bound: 0 }
+direct = { name: "direct", re: -0.5, im: 0.0, step: 0.06, limit: 200, perturb: Bool.False, table: Bool.False, bound: 0 }
 
 shallow : Shot
-shallow = { name: "perturb", re: -0.75, im: 0.1, step: 0.004, limit: 300, perturb: Bool.True, bound: 0 }
+shallow = { name: "perturb", re: -0.75, im: 0.1, step: 0.004, limit: 300, perturb: Bool.True, table: Bool.False, bound: 0 }
 
 deep : Shot
-deep = { name: "deep", re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, perturb: Bool.True, bound: 0 }
+deep = { name: "deep", re: 0.0, im: 1.0, step: 1.0e-50, limit: 300, perturb: Bool.True, table: Bool.False, bound: 0 }
+
+bla : Shot
+bla = { name: "bla", re: 0.001643721971153, im: -0.822467633298876, step: 1.0e-11, limit: 3000, perturb: Bool.True, table: Bool.True, bound: 0 }
 
 number : F64 -> BigFloat
 number = |x| BigFloat.from_f64(x, 5) ?? BigFloat.zero(5)
@@ -79,7 +91,18 @@ shoot! = |io, shot| {
 	area = { center_re: number(shot.re), center_im: number(shot.im), limit: shot.limit, scale: FloatExp.from_f64(shot.step) }
 	orbit = if (shot.perturb) Orbit.reference(area) else []
 	method = if (shot.perturb) Perturb else Direct
-	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, method })?
+	table =
+		if shot.table {
+			match Worker.ask!(io, {}, bla_job, Bla.input(orbit, Bla.radius(area.scale, surface.width, surface.height, 2))) {
+				Ok(bytes) => bytes
+				Err(Canceled) => return Err(Canceled)
+				Err(e) => return Err(Invalid(Worker.message(e)))
+			}
+		} else {
+			[]
+		}
+	starts = if (shot.table) Bla.starts(orbit.len() // 12).to_u32_wrap() else 0
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 60, coarse: 2, method, table })?
 	count = surface.width.to_u64() * surface.height.to_u64()
 	stride = if (shot.perturb) 6 else 4
 	got =
@@ -90,8 +113,8 @@ shoot! = |io, shot| {
 	zeros = List.repeat(0, count * stride * 4)
 	want =
 		if shot.perturb {
-			params = Cpu.perturb_params_bytes({ chunk: shot.limit, height: surface.height, limit: shot.limit, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
-			Cpu.perturb(orbit, params, zeros, count)
+			params = Cpu.perturb_params_bytes({ bla: starts, chunk: shot.limit, height: surface.height, limit: shot.limit, orbit_len: (orbit.len() // 12).to_u32_wrap(), step_e: area.scale.e, step_m: area.scale.m, width: surface.width })
+			Cpu.perturb(orbit, params, zeros, table, count)
 		} else {
 			params = Cpu.direct_params_bytes({ chunk: shot.limit, ci: shot.im.to_f32_wrap(), cr: shot.re.to_f32_wrap(), height: surface.height, limit: shot.limit, step: shot.step.to_f32_wrap(), width: surface.width })
 			Cpu.direct(params, zeros, count)
@@ -131,6 +154,67 @@ shoot! = |io, shot| {
 	}
 	verdict = if ($differ <= shot.bound and $unfinished == 0 and a.len() == count) "ok" else "FAIL"
 	Ok("${shot.name} ${verdict}: ${surface.width.to_str()}x${surface.height.to_str()}, ${$differ.to_str()} counts differ, ${$words.to_str()} of ${words_want.len().to_str()} state words differ, ${$unfinished.to_str()} unfinished, ${detail}")
+}
+
+# The state of a pixel before the first pass.
+Fresh := { tag : {} }.{
+	at : Fresh, U32 -> Math.PerturbState
+	at = |_, _| { done: 0, dze: 0, dzi: 0, dzr: 0, k: 0, n: 0 }
+}
+
+# A 3840 by 2160 surface: 8294400 pixels, past the 4194240 of one 1-D dispatch, and states of
+# 199 MB, past the default binding limit of a device.
+four_k! : Io(Model) => Try(Str, GpuDevice.Error)
+four_k! = |io| {
+	device = GpuDevice.open!(io)?
+	surface = device.surface!("big")?
+	gpu = Gpu.on(device)
+	area = { center_re: number(-0.75), center_im: number(0.1), limit: 40, scale: FloatExp.from_f64(0.0008) }
+	orbit = Orbit.reference(area)
+	drawn = Render.render!(Quiet.({ gpu: gpu }), { surface, width: surface.width, height: surface.height }, area, orbit, { chunk: 40, coarse: 4, method: Perturb, table: [] })?
+	params : Math.PerturbParams
+	params = {
+		bla: 0,
+		chunk: 40,
+		height: surface.height,
+		limit: 40,
+		orbit_len: (orbit.len() // 12).to_u32_wrap(),
+		step_e: area.scale.e,
+		step_m: area.scale.m,
+		width: surface.width,
+	}
+	inputs = { orbit: Cpu.Buf.from_list(Cpu.orbit_points(orbit)), params: Cpu.Buf.from_list([params]), state: Fresh.({ tag: {} }), table: Cpu.Buf.from_list([]) }
+	var $differ = 0.U64
+	var $values = []
+	for index in [0, 4194239, 4194240, 5000001, 6000000, 7000123, 8294399] {
+		want = Math.perturb(index.to_u32_wrap(), inputs)
+		got =
+			match drawn.state {
+				[buffer] => gpu.read!(buffer, index * 24, 24)?
+				_ => []
+			}
+		if got != Cpu.perturb_bytes(want) {
+			$differ = $differ + 1
+		}
+		if !$values.contains(want.n) {
+			$values = $values.append(want.n)
+		}
+	}
+	detail = if ($values.len() > 3) "detail" else "no detail"
+	verdict = if ($differ == 0) "ok" else "FAIL"
+	Ok("4k ${verdict}: ${surface.width.to_str()}x${surface.height.to_str()}, ${$differ.to_str()} of 7 states differ, ${detail}")
+}
+
+big! : Io(Model) => Try({}, [Canceled])
+big! = |io| {
+	line =
+		match four_k!(io) {
+			Ok(done) => Ok(done)
+			Err(Canceled) => Err(Canceled)
+			Err(e) => Ok("4k FAIL: ${GpuDevice.message(e)}")
+		}?
+	io.write!(|m| { ..m, log: m.log.append(line) })
+	Ok({})
 }
 
 present! : Io(Model) => Try({}, [Canceled])
@@ -192,9 +276,24 @@ view =
 		[],
 		[
 			el("canvas", [attr("data-gpu", "pic"), attr("style", "display: block; width: 48px; height: 32px")], []),
+			el("canvas", [attr("data-gpu", "big"), attr("style", "display: block; width: 3840px; height: 2160px")], []),
 			button(direct),
 			button(shallow),
 			button(deep),
+			button(bla),
+			el(
+				"button",
+				[
+					attr("id", "four-k"),
+					on_click_with(
+						|m, ctx| {
+							ctx.run!(big!)
+							m
+						},
+					),
+				],
+				[text("4k")],
+			),
 			el(
 				"button",
 				[

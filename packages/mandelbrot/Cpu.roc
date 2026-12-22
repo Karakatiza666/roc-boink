@@ -30,10 +30,11 @@ Cpu :: [].{
 		first = inputs.get(0) ?? []
 		second = inputs.get(1) ?? []
 		third = inputs.get(2) ?? []
+		fourth = inputs.get(3) ?? []
 		if kernel.source == Kernels.direct.source {
 			Cpu.direct(first, second, rounded.min(out_len // 16))
 		} else if kernel.source == Kernels.perturb.source {
-			Cpu.perturb(first, second, third, rounded.min(out_len // 24))
+			Cpu.perturb(first, second, third, fourth, rounded.min(out_len // 24))
 		} else if kernel.source == Kernels.colour.source {
 			Cpu.colour(first, second, rounded.min(out_len // 4))
 		} else if kernel.source == Kernels.reduce.source {
@@ -50,13 +51,15 @@ Cpu :: [].{
 		each(count, |i| direct_bytes(Math.direct(i, inputs)))
 	}
 
-	## `Math.perturb`, over the orbit bytes of `Orbit.reference`.
-	perturb : List(U8), List(U8), List(U8), U64 -> List(U8)
-	perturb = |orbit, params, state, count| {
+	## `Math.perturb`, over the orbit bytes of `Orbit.reference` and the table bytes of
+	## `Bla.table` (empty when the params have `bla` 0).
+	perturb : List(U8), List(U8), List(U8), List(U8), U64 -> List(U8)
+	perturb = |orbit, params, state, table, count| {
 		inputs = {
 			orbit: Cpu.Buf.from_list(orbit_points(orbit)),
 			params: Cpu.Buf.from_list([perturb_params(params)]),
 			state: Cpu.Buf.from_list(perturb_states(state)),
+			table: Cpu.Buf.from_list(bla_entries(table)),
 		}
 		each(count, |i| perturb_bytes(Math.perturb(i, inputs)))
 	}
@@ -124,6 +127,20 @@ Cpu :: [].{
 		$out
 	}
 
+	## The entries of table bytes, 8 words each.
+	bla_entries : List(U8) -> List(Math.BlaEntry)
+	bla_entries = |bytes| {
+		w = Cpu.words_of(bytes)
+		var $out = []
+		for i in 0.U64..<(w.len() // 8) {
+			at = |k| w.get(i * 8 + k) ?? 0
+			int = |k| at(k).to_i32_wrap()
+			num = |k| F32.from_bits(at(k))
+			$out = $out.append({ ae: int(0), aim: num(1), are: num(2), be: int(3), bim: num(4), bre: num(5), r2e: int(6), r2m: num(7) })
+		}
+		$out
+	}
+
 	## The orbit points of orbit bytes.
 	orbit_points : List(U8) -> List(Complex)
 	orbit_points = |bytes| {
@@ -155,13 +172,13 @@ Cpu :: [].{
 	}
 
 	perturb_params_bytes : Math.PerturbParams -> List(U8)
-	perturb_params_bytes = |p| Cpu.word_bytes([p.chunk, p.height, p.limit, p.orbit_len, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
+	perturb_params_bytes = |p| Cpu.word_bytes([p.bla, p.chunk, p.height, p.limit, p.orbit_len, p.step_e.to_u32_wrap(), p.step_m.to_bits(), p.width])
 
 	perturb_params : List(U8) -> Math.PerturbParams
 	perturb_params = |bytes| {
 		w = Cpu.words_of(bytes)
 		at = |k| w.get(k) ?? 0
-		{ chunk: at(0), height: at(1), limit: at(2), orbit_len: at(3), step_e: at(4).to_i32_wrap(), step_m: F32.from_bits(at(5)), width: at(6) }
+		{ bla: at(0), chunk: at(1), height: at(2), limit: at(3), orbit_len: at(4), step_e: at(5).to_i32_wrap(), step_m: F32.from_bits(at(6)), width: at(7) }
 	}
 
 	colour_params_bytes : Math.ColourParams -> List(U8)
@@ -209,7 +226,7 @@ expect {
 }
 
 expect {
-	p = { chunk: 1, height: 2, limit: 3, orbit_len: 4, step_e: -100, step_m: 1.5, width: 7 }
+	p = { bla: 9, chunk: 1, height: 2, limit: 3, orbit_len: 4, step_e: -100, step_m: 1.5, width: 7 }
 	Cpu.perturb_params(Cpu.perturb_params_bytes(p)) == p
 }
 
@@ -224,8 +241,9 @@ one_turn = |dzr| {
 	point = |re| Complex.from_parts({ re, im: 0, e: 0 })
 	inputs = {
 		orbit: Cpu.Buf.from_list([point(0), point(1), point(1), point(1)]),
-		params: Cpu.Buf.from_list([{ chunk: 1, height: 1, limit: 100, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
+		params: Cpu.Buf.from_list([{ bla: 0, chunk: 1, height: 1, limit: 100, orbit_len: 4, step_e: -100, step_m: 1, width: 1 }]),
 		state: Cpu.Buf.from_list([{ done: 0, dze: 0, dzi: 0, dzr, k: 1, n: 0 }]),
+		table: Cpu.Buf.from_list([]),
 	}
 	Math.perturb(0, inputs)
 }
