@@ -62,6 +62,11 @@ def negatives(script):
     edit(h, "platform ", "")
     r = run(script, "9.9.9", d, out)
     check("a header without a platform entry fails", r.returncode != 0 and "header-dvui.roc" in r.stderr and "no platform entry" in r.stderr, r.stderr.strip())
+    d, rel = dist_copy("neg-pin")
+    h = os.path.join(rel, "header-blitz.roc")
+    edit(h, '\troc: "nightly-2000-01-01-abcdef0",\n', "")
+    r = run(script, "9.9.9", d, out)
+    check("a header without the roc pin fails", r.returncode != 0 and "header-blitz.roc" in r.stderr and "no roc entry" in r.stderr, r.stderr.strip())
 
 
 def suite(script):

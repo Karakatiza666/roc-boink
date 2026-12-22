@@ -59,7 +59,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
 | `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |
 | `SHA256SUMS`: the checksum of every other file | `scripts/release.sh`; each later step makes it again |
-| `header.roc`: the header of a web app, hand-written or with templates | `scripts/release.sh` |
+| `header.roc`: the header of a web app, hand-written or with templates (each header file ends with `roc: "<.roc-version>"`; `scripts/release.sh` fails when the compiler is another nightly) | `scripts/release.sh` |
 | `header-blitz.roc`: the header of a Blitz app | `scripts/release-platforms.sh VERSION` |
 | `header-dvui.roc`: the header of a DVUI app | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `header-android.roc`: the header of an Android app (platform `roc-boink-android`, with core and `roc-boink-mobile`) | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` |

@@ -147,6 +147,7 @@ print(m["base_url"].rstrip("/"))
 		${ANDROID_TAB}pf: platform "$base/$pf",
 		${ANDROID_TAB}core: "$core_url",
 		${ANDROID_TAB}mobile: "$base/$pkg",
+		${ANDROID_TAB}roc: "$(tr -d ' \n' < .roc-version)",
 		}
 	ROC
 	! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$new/header-android.roc" >&2 || die "release_android: header-android.roc has a path dependency"

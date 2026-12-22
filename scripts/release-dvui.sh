@@ -97,6 +97,7 @@ print(m["base_url"].rstrip("/"))
 		${DVUI_TAB}pf: platform "$base/$pf",
 		${DVUI_TAB}core: "$core_url",
 		${DVUI_TAB}dvui: "$base/$pkg",
+		${DVUI_TAB}roc: "$(tr -d ' \n' < .roc-version)",
 		}
 	ROC
 	! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$new/header-dvui.roc" >&2 || die "release_dvui: header-dvui.roc has a path dependency"

@@ -430,6 +430,7 @@ release() { # VERSION [RELEASE_DIR]
 			${TAB}pf: platform "$base/$file",
 			${TAB}core: "$core_url",
 			${TAB}html: "$(sed -n 3p <<< "$urls")",
+			${TAB}roc: "$(tr -d ' \n' < .roc-version)",
 			}
 		ROC
 		one_core_header "$rel/header-$p.roc" "$core_url"

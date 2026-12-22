@@ -213,6 +213,12 @@ roc-boink-markdown $markdown_url
 roc-boink-appkit $base/$appkit_file
 roc-boink-web $base/$web
 TXT
+# The compiler and the pin of .roc-version are one: a header pins the Roc that the release was checked with.
+nightly=$("$roc" version) || die "$roc version failed"
+[[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
+nightly=${BASH_REMATCH[0]}
+roc_pin=$(tr -d ' \n' <.roc-version)
+[ "$roc_pin" = "$nightly" ] || die ".roc-version is $roc_pin, but $roc is $nightly: the headers pin .roc-version"
 cat >"$new/header.roc" <<ROC
 # An app on Boink $version: \`main = App.{ init!, view }\`; an app with .boink templates adds
 # \`ops\`: \`main = App.{ init!, view, ops }\`. \`roc build\` makes the production build; \`boink dev\`
@@ -223,6 +229,7 @@ app [Model, main] {
 	pf: platform "$base/$web",
 	core: "$core_url",
 	html: "$html_url",
+	roc: "$roc_pin",
 }
 ROC
 # One core: every header of the release (but core's own) names core by its release URL, and no
@@ -236,9 +243,6 @@ commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
 if [ "$commit" != unknown ]; then
   commit+=$(release_guard) || die "the tree is dirty"
 fi
-nightly=$("$roc" version) || die "$roc version failed"
-[[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
-nightly=${BASH_REMATCH[0]}
 python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" <<'PY'
 import hashlib, json, os, re, sys
 new, version, commit, run, roc, base, stage = sys.argv[1:]
