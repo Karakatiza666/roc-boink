@@ -1,0 +1,5 @@
+test "recursion: the work of a toggle at depth"
+ok 1 click css "#mutual [data-n='r00000']"
+ok 2 expect-react "deep" :skip awaits settles starts cancels ends running
+ok 3 expect-count css "#mutual [data-n='r000000']" 0
+passed 3 of 3
