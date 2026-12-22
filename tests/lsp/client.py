@@ -620,6 +620,16 @@ def check_define(srv):
     expect_def("define: a slot (its render in the component)", srv.at("textDocument/definition", page, *L("{#snippet ro")), items, itext[:itext.index("{@render row(")].count("\n"))
     expect_def("define: a slot argument", srv.at("textDocument/definition", page, *L('<b class="nm">{ite')), page, lno("{#snippet row(item)"))
     srv.close(page)
+    # SR7: go to definition of a site of a recursive part: the snippet, or the component's file.
+    rec = os.path.join(ROOT, "tests/boink/rec_mutual/Mutual.boink")
+    text = srv.open(rec)
+    lno = lambda needle: text[:text.index(needle)].count("\n")
+    expect_def("define: a site of a recursive part (the other snippet)", srv.at("textDocument/definition", rec, *pos_of(text, "{@render odd(j", -5)), rec, lno("{#snippet odd"))
+    srv.close(rec)
+    node = os.path.join(ROOT, "tests/boink/rec_component_tree/TreeNode.boink")
+    text = srv.open(node)
+    expect_def("define: a self-use of a component", srv.at("textDocument/definition", node, *pos_of(text, "<TreeNode bind", -10)), node, 0)
+    srv.close(node)
 
 
 def hover_text(r):
@@ -690,6 +700,23 @@ def check_hover(srv):
     # A hole of a settled part has its own read set (AW5: labels in the part view).
     expect_hover("hover: a hole of a settled part reads its fields", A("has {cou"), ["**hole** `text` reads `count`"])
     srv.close(users)
+    # SR7: the site of a recursive part says what it renders, with the cap; the root render is
+    # not a site.
+    rec = os.path.join(ROOT, "tests/boink/rec_snippet_tree/RecTree.boink")
+    text = srv.open(rec)
+    R = lambda needle, after=0: srv.at("textDocument/hover", rec, *pos_of(text, needle, after))
+    expect_hover("hover: a site of a recursive part", R("{@render node(k", -5), ["renders the next level of `node` (recursive part, cap 64)"], ["expanded in place"])
+    expect_hover("hover: the root render of a recursive part is no site", R("{@render node(tree", -6), ["node(n : Tree)", "a recursive part"], ["next level", "expanded in place"])
+    expect_hover("hover: the snippet of a recursive part shows its explain row", R("{#snippet node", -2), ["**recursive part** `n`: edge n.kids (1 entry per level), cap 64"], ["all of the model"])
+    srv.close(rec)
+    rec = os.path.join(ROOT, "tests/boink/rec_mutual/Mutual.boink")
+    text = srv.open(rec)
+    expect_hover("hover: a site of a mutual recursive part", srv.at("textDocument/hover", rec, *pos_of(text, "{@render even(k", -5)), ["renders the next level of `even` (recursive part, cap 64)"])
+    srv.close(rec)
+    node = os.path.join(ROOT, "tests/boink/rec_component_tree/TreeNode.boink")
+    text = srv.open(node)
+    expect_hover("hover: a self-use of a component", srv.at("textDocument/hover", node, *pos_of(text, "<TreeNode bind", -10)), ["renders the next level of `TreeNode` (recursive part, cap 64)", "edge node.kids"])
+    srv.close(node)
 
 
 # ---- robustness, debounce, and a save check that does not block ----

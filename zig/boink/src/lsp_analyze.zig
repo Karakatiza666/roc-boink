@@ -1538,6 +1538,8 @@ const Explained = struct {
     len: ?u32 = null,
     /// A `function` row: what the function reads of each parameter (DS3).
     params: ?[]const FnParam = null,
+    /// A row with no set (`snippet`, `render`, `recursive part`): its text.
+    text: ?[]const u8 = null,
 };
 
 const FnParam = struct { name: []const u8, reads: ?[]const []const u8 = null, why: ?[]const u8 = null };
@@ -1555,9 +1557,16 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     while (we < src.len and isWord(src[we])) we += 1;
     const word = src[ws..we];
     const ctx = contextAt(req.schema, src, off);
+    const rf = if (an.route) |h| h.file else null;
+    const rows = try explainRows(a, req, src, rf);
+    // A site of a recursive part (SR7): the render of the next level, or the self-use.
+    if (try siteHover(a, req, src, off, ws, we, ctx, rows)) |h| {
+        try md.appendSlice(a, h);
+        range = rangeOf(src, ws, we);
+    }
     // A handler's parameter (`|t|`): the event text, or a subscription's type from the schema (A9).
     const param = if (ctx == .expr and ctx.expr.owner == .attr and std.mem.startsWith(u8, ctx.expr.word, "on")) paramAt(src, ctx.expr.start, we) else null;
-    if (param != null and std.mem.eql(u8, word, param.?) and pathBefore(a, src, ctx.expr.start, ws).path.len == 0) {
+    if (md.items.len == 0 and param != null and std.mem.eql(u8, word, param.?) and pathBefore(a, src, ctx.expr.start, ws).path.len == 0) {
         const ty = eventType(req.schema, ctx.expr.tag, ctx.expr.ty, ctx.expr.word);
         try md.print(a, "```roc\n{s} : {s}\n```\n{s}\n", .{ word, ty, try eventDetail(a, req.schema, ctx.expr.tag, ctx.expr.ty, ctx.expr.word) });
         range = rangeOf(src, ws, we);
@@ -1599,7 +1608,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
                     if (b.kind == .pattern) try md.print(a, "`{s}`: {s}\n", .{ word, b.detail });
                     if (b.kind == .payload) try md.appendSlice(a, try payloadHover(a, &scope, word, b));
                     if (b.kind == .param) try md.appendSlice(a, try paramHover(a, io, &an, req, word, b));
-                } else if (try snippetHover(a, tree, x, word, src[we..])) |h| {
+                } else if (try snippetHover(a, tree, x, word, src[we..], rows)) |h| {
                     try md.appendSlice(a, h);
                 } else if (try slotHover(a, &an, tree, x, word, src[we..])) |h| {
                     try md.appendSlice(a, h);
@@ -1645,7 +1654,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         range = rangeOf(src, ctx.attr_name.start, h.end);
     };
     // The read or write set of the hole, handler, keys or label scope around the point.
-    if (try explainAt(a, req, src, off, if (an.route) |h| h.file else null)) |text| {
+    if (try explainAt(a, src, off, rows)) |text| {
         if (md.items.len > 0) try md.appendSlice(a, "\n---\n\n");
         try md.appendSlice(a, text);
     }
@@ -1706,7 +1715,7 @@ fn paramHover(a: Allocator, io: Io, an: *Analyzer, req: Request, word: []const u
 /// the template): how a use gives its content.
 /// The name of a snippet of the template in its `{@render name(` (P3a, TS5): the snippet with
 /// its parameter types.
-fn snippetHover(a: Allocator, tree: ?Tree, x: anytype, word: []const u8, after: []const u8) Allocator.Error!?[]const u8 {
+fn snippetHover(a: Allocator, tree: ?Tree, x: anytype, word: []const u8, after: []const u8, rows: []const Explained) Allocator.Error!?[]const u8 {
     if (x.owner != .block or !std.mem.eql(u8, x.word, "render") or !std.mem.startsWith(u8, after, "(")) return null;
     const t = tree orelse return null;
     var snips: std.ArrayList(parse.Snippet) = .empty;
@@ -1719,7 +1728,10 @@ fn snippetHover(a: Allocator, tree: ?Tree, x: anytype, word: []const u8, after: 
             try o.appendSlice(a, pm.text(t.src));
             if (k < sn.types.len) if (sn.types[k]) |ts| try o.print(a, " : {s}", .{ts.text(t.src)});
         }
-        try o.appendSlice(a, ")\n```\na snippet of this template, expanded in place\n");
+        const recursive = for (rows) |r| {
+            if (std.mem.eql(u8, r.kind, "recursive part") and offsetOf(t.src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1) == sn.open) break true;
+        } else false;
+        try o.print(a, ")\n```\na snippet of this template, {s}\n", .{if (recursive) "a recursive part" else "expanded in place"});
         return o.items;
     };
     return null;
@@ -1819,17 +1831,78 @@ fn directiveHover(a: Allocator, sc: *const schemam.Schema, src: []const u8, star
     return .{ .md = md.items, .end = e };
 }
 
-/// The `boink explain` rows of the innermost part around `off`, as Markdown.
-/// `rf`: the file is a route file (RT3), compiled with its names.
-fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32, rf: ?routesm.File) Allocator.Error!?[]const u8 {
+/// The rows of `boink explain` of the template; empty when boink rejects it (its diagnostic
+/// says why). `rf`: the file is a route file (RT3), compiled with its names.
+fn explainRows(a: Allocator, req: Request, src: []const u8, rf: ?routesm.File) Allocator.Error![]const Explained {
     const base = std.fs.path.basename(req.path);
     const module = if (rf) |f| f.module else if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
     const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json, .schema = req.schema, .route = if (rf) |f| f.route else null }, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.Reported => return null, // boink rejects the text: its diagnostic says why
+        error.Reported => return &.{},
     };
-    const rows = std.json.parseFromSliceLeaky([]const Explained, a, out.explain, .{ .ignore_unknown_fields = true }) catch return null;
+    return std.json.parseFromSliceLeaky([]const Explained, a, out.explain, .{ .ignore_unknown_fields = true }) catch &.{};
+}
+
+/// SR7: on a site of a recursive part (the render of a snippet of it in a snippet of it, or the
+/// component that uses itself), what it renders. The `recursive part` rows of `boink explain`
+/// are at the snippets of the part, or at the self-use.
+fn siteHover(a: Allocator, req: Request, src: []const u8, off: u32, ws: u32, we: u32, ctx: Context, rows: []const Explained) Allocator.Error!?[]const u8 {
+    const word = src[ws..we];
+    if (word.len == 0) return null;
+    var target: ?Explained = null;
+    if (ctx == .tag_name) {
+        const base = std.fs.path.basename(req.path);
+        if (ws == 0 or src[ws - 1] != '<' or !std.mem.eql(u8, word, std.fs.path.stem(base))) return null;
+        for (rows) |r| {
+            if (!std.mem.eql(u8, r.kind, "recursive part")) continue;
+            const at = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
+            if (at < src.len and src[at] == '<') target = r;
+        }
+    } else if (ctx == .expr and ctx.expr.owner == .block and std.mem.eql(u8, ctx.expr.word, "render") and std.mem.startsWith(u8, src[we..], "(")) {
+        const open: u32 = @intCast(std.mem.lastIndexOf(u8, src[0..off], "{@render") orelse return null);
+        const file = parseTree(a, src) orelse return null;
+        var snips: std.ArrayList(parse.Snippet) = .empty;
+        try collectSnippets(a, file.nodes, &snips);
+        var inside = false;
+        var to: ?Explained = null;
+        for (snips.items) |sn| for (rows) |r| {
+            if (!std.mem.eql(u8, r.kind, "recursive part") or offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1) != sn.open) continue;
+            if (std.mem.eql(u8, sn.name.text(src), word)) to = r;
+            if (try holdsRender(a, sn.body, open)) inside = true;
+        };
+        if (inside) target = to;
+    }
+    const r = target orelse return null;
+    const text = r.text orelse return null;
+    const cap = std.mem.indexOf(u8, text, "cap ") orelse return null;
+    const end = std.mem.indexOfScalarPos(u8, text, cap, ',') orelse text.len;
+    return try std.fmt.allocPrint(a, "renders the next level of `{s}` (recursive part, {s})\n", .{ word, text[cap..end] });
+}
+
+/// Is the `{@render}` at `open` in `nodes`, outside a nested `{#snippet}`?
+fn holdsRender(a: Allocator, nodes: []const parse.Node, open: u32) Allocator.Error!bool {
+    for (nodes) |n| if (switch (n) {
+        .render => |r| r.open == open or (if (r.fallback) |f| try holdsRender(a, f, open) else false),
+        .element => |e| try holdsRender(a, e.kids, open),
+        .if_ => |x| found: {
+            for (x.arms) |arm| if (try holdsRender(a, arm.body, open)) break :found true;
+            break :found if (x.else_) |e| try holdsRender(a, e, open) else false;
+        },
+        .each => |x| try holdsRender(a, x.body, open) or (if (x.else_) |e| try holdsRender(a, e, open) else false),
+        .key => |x| try holdsRender(a, x.body, open),
+        .await_ => |x| try holdsRender(a, x.pending, open) or (if (x.then_) |pt| try holdsRender(a, pt.body, open) else false) or (if (x.catch_) |pt| try holdsRender(a, pt.body, open) else false),
+        .match_ => |x| found: {
+            for (x.cases) |cs| if (try holdsRender(a, cs.body, open)) break :found true;
+            break :found false;
+        },
+        else => false,
+    }) return true;
+    return false;
+}
+
+/// The `boink explain` rows of the innermost part around `off`, as Markdown.
+fn explainAt(a: Allocator, src: []const u8, off: u32, rows: []const Explained) Allocator.Error!?[]const u8 {
     // DS3: on the name of a script function (in `<script>` or `<script module>`), its `function`
     // row: what it reads of each parameter.
     for (rows) |r| {
@@ -1898,6 +1971,12 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32, rf: ?routesm
         // PV11: the value form is a `View({})` built from data, built again when its reads change.
         if (std.mem.eql(u8, r.kind, "view")) try line.appendSlice(a, "a view value (`View({})`), built again when its reads change\n\n");
         const name = if (std.mem.eql(u8, r.kind, "keys")) "keys of" else if (std.mem.eql(u8, r.kind, "scope")) "label scope of" else r.kind;
+        if (r.text) |t| {
+            // A `snippet`, `render` or `recursive part` row has a text and no set.
+            try line.print(a, "**{s}** `{s}`: {s}\n\n", .{ r.kind, r.what, t });
+            if (!(try seen.getOrPut(a, line.items)).found_existing) try md.appendSlice(a, line.items);
+            continue;
+        }
         if (std.mem.eql(u8, r.kind, "arm"))
             try line.print(a, "**arm {s}** {s} ", .{ r.what, verb })
         else if (r.what.len == 0)
