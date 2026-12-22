@@ -1,0 +1,16 @@
+test "route guard without JSPI: a navigation and a sign-out redirect to the login"
+ok 1 host "expect" "jspi" "absent"
+ok 2 expect-text css "#page" "home"
+ok 3 click css "#secret"
+ok 4 expect-current-location "/route_guard/login"
+ok 5 expect-text css "#page" "login"
+ok 6 click css "#login"
+ok 7 expect-text css "#user" "ann"
+ok 8 click css "#secret"
+ok 9 expect-current-location "/route_guard/secret"
+ok 10 expect-text css "#page" "secret"
+ok 11 click css "#logout"
+ok 12 expect-current-location "/route_guard/login"
+ok 13 expect-text css "#page" "login"
+ok 14 expect-law
+passed 14 of 14

@@ -94,7 +94,7 @@ verdict_key = |m|
 		Redirect(r) => Route.href(r)
 	}
 
-enforce! : Model, Ctx(Model) => {}
+enforce! : Model, Ctx(s) => {}
 enforce! = |m, ctx|
 	match verdict_of({ page: top(m).page, layouts: m.layouts }) {
 		Redirect(r) => Router.replace!(ctx, Route.href(r))
@@ -236,7 +236,7 @@ init! = |flags, ctx| {
 		made = n.made
 	}} />
 	<boink:port name="boink.nav" on={|e, ctx| linked!(e, ctx)} />
-	<boink:effect key={verdict_key(model)} on={|_, ctx| enforce!(model, ctx)} />
+	<boink:effect key={verdict_key(model)} do={|ctx| enforce!(model, ctx)} />
 	<RoutesLayout bind:user={layouts.root.user} route={route} nav={nav}>
 		<tabs>
 			{#each tabs as t (t.n)}

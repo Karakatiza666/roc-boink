@@ -1,0 +1,4 @@
+<div>
+	<button id="login" onclick={|_| root.user = "ann"}>Log in</button>
+	<p id="page">login</p>
+</div>

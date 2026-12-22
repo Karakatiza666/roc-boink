@@ -1,0 +1,41 @@
+<script lang="roc">
+import core.Ctx
+
+# EF3: `<boink:effect do>` runs commands on mount and when what it reads changes.
+Row : { id : U64, q : Str }
+
+Model : { theme : Str, other : Str, open : Bool, rows : List(Row), sent : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { theme: "a", other: "", open: Bool.False, rows: [{ id: 1, q: "x" }], sent: 0 }
+</script>
+
+<main>
+	<button id="theme" onclick={|_| theme = theme.concat("b")}>theme</button>
+	<button id="other" onclick={|_| other = other.concat("o")}>other</button>
+	<button id="open" onclick={|_| open = !open}>open</button>
+	<button id="row" onclick={|_| rows = rows.append({ id: rows.len() + 1, q: "y" })}>row</button>
+	<boink:effect do={|ctx| {
+		msg = "t ${theme}"
+		ctx.port_send!("theme", msg)
+	}} />
+	<boink:effect key={""} do={|ctx| ctx.port_send!("once", theme)} />
+	{#if open}
+		<boink:effect do={|c| c.after!(10, |m| m)} />
+		<boink:effect name="shown" do={|c| c.port_send!("shown", "yes")} />
+	{/if}
+	<p id="seen">{theme} {other} {sent}</p>
+	<ul>
+		{#each rows as r (r.id)}
+			<li>
+				{r.q}
+				<boink:effect do={|ctx| {
+					ctx.port_send!("row", r.q)
+					ctx.after!(10, |m| m)
+				}} />
+			</li>
+		{/each}
+	</ul>
+</main>

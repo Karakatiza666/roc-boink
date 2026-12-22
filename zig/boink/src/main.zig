@@ -117,7 +117,7 @@ const Ctx = struct {
     routes: ?routesm.Tree = null,
     routes_app: []const u8 = "",
     /// The module and source name of the next `compileText`, when not its file's (RT3).
-    compile_as: ?struct { module: []const u8, file: []const u8, router: bool = false } = null,
+    compile_as: ?struct { module: []const u8, file: []const u8 } = null,
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
@@ -326,7 +326,7 @@ fn compileRoute(ctx: *Ctx, f: routesm.File, explain: @FieldType(gen.Options, "ex
 /// in the stage).
 fn compileRoutes(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
     const t = ctx.routes orelse return null;
-    ctx.compile_as = .{ .module = routesm.routes_module, .file = routesm.routes_module ++ ".boink", .router = true };
+    ctx.compile_as = .{ .module = routesm.routes_module, .file = routesm.routes_module ++ ".boink" };
     return compileText(ctx, t.routes_boink, path, ctx.routes_app, explain, null);
 }
 
@@ -603,7 +603,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     };
     var sib: Siblings = .{ .ctx = ctx, .dir = dir };
     const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .router = if (named) |n| n.router else false }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;

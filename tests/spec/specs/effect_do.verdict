@@ -1,0 +1,23 @@
+test "effect do: commands on mount and on a change of what it reads"
+ok 1 expect-port-sent "theme" 1 "t a"
+ok 2 expect-port-sent "once" 1 "a"
+ok 3 expect-port-sent "row" 1 "x"
+ok 4 click css "#other"
+ok 5 expect-port-sent "theme" 1 "t a"
+ok 6 click css "#theme"
+ok 7 expect-port-sent "theme" 2 "t ab"
+ok 8 click css "#open"
+ok 9 expect-port-sent "shown" 1 "yes"
+ok 10 click css "#row"
+ok 11 expect-port-sent "row" 2 "y"
+ok 12 advance 20
+ok 13 expect-text css "#seen" "ab o 0"
+ok 14 expect-law
+ok 15 click css "#open"
+ok 16 click css "#open"
+ok 17 expect-port-sent "shown" 2 "yes"
+ok 18 click css "#theme"
+ok 19 expect-port-sent "theme" 3 "t abb"
+ok 20 expect-port-sent "once" 1 "a"
+ok 21 expect-port-sent "row" 2 "y"
+passed 21 of 21

@@ -1,0 +1,7 @@
+── ● EFFECT DO ── Bad.boink:24:3
+
+24 | 		hits = query
+     		^
+
+`do` runs commands. Start a task with `run`.
+

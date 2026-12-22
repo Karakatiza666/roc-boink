@@ -455,6 +455,18 @@ Ctx(s) := {
 	none : {} -> Ctx(s)
 	none = |{}| { send!: |_| {}, say!: |_, _, _| {}, access!: |_, _| crash "Ctx.none runs no tasks" }
 
+	## The `Ctx` of the `do` of a `<boink:effect>`: commands pass through, a reply runs on
+	## `{}` and leaves the model as it is. A `Ctx({})` cannot write the model.
+	effects : Ctx(s) -> Ctx({})
+	effects = |ctx| {
+		send!: |q| (ctx.send!)(lift_send(q, |s, _, _, _| s, 0)),
+		say!: ctx.say!,
+		access!: |mode, r| {
+			(_, env) = (ctx.access!)(mode, lift_reply(r, |s, _, _, _| s, 0))
+			({}, env)
+		},
+	}
+
 	## The Ctx of a part at depth `d`, made from the Ctx of the whole with the
 	## zoom that lifts its holes and handlers. Replies and task writes are
 	## lifted with `z.over`, task reads with `z.get`.

@@ -883,7 +883,7 @@ const stack_shared =
     "\t\tRedirect(r) => Route.href(r)\n" ++
     "\t}\n" ++
     "\n" ++
-    "enforce! : Model, Ctx(Model) => {}\n" ++
+    "enforce! : Model, Ctx(s) => {}\n" ++
     "enforce! = |m, ctx|\n" ++
     "\tmatch verdict_of({ page: top(m).page, layouts: m.layouts }) {\n" ++
     "\t\tRedirect(r) => Router.replace!(ctx, Route.href(r))\n" ++
@@ -1722,7 +1722,7 @@ const Gen = struct {
             "\t\tRedirect(r) => Route.href(r)\n" ++
             "\t}\n" ++
             "\n" ++
-            "enforce! : Model, Ctx(Model) => {}\n" ++
+            "enforce! : Model, Ctx(s) => {}\n" ++
             "enforce! = |m, ctx|\n" ++
             "\tmatch verdict_of(m) {\n" ++
             "\t\tRedirect(r) => Router.replace!(ctx, Route.href(r))\n" ++
@@ -1820,7 +1820,7 @@ const Gen = struct {
         // After the port of the navigations: that one stays port 0 (a test drives it with `fire_on("port", 0, ...)`).
         if (g.stack()) try o.appendSlice(a, "\t<boink:port name=\"boink.nav\" on={|e, ctx| linked!(e, ctx)} />\n");
         try o.appendSlice(a, "" ++
-            "\t<boink:effect key={verdict_key(model)} on={|_, ctx| enforce!(model, ctx)} />\n");
+            "\t<boink:effect key={verdict_key(model)} do={|ctx| enforce!(model, ctx)} />\n");
         var ind: usize = 1;
         const root_layout = g.s.nodes.items[0].layout != null;
         if (root_layout) {
