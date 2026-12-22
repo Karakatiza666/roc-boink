@@ -1137,7 +1137,7 @@ save! = |id, old, name| |io, w| {
 
 | # | Unproven | If it is wrong | Earliest row and command that shows it |
 |---|---|---|---|
-| K1 | `Ctx.top` on macOS, iOS, Android and Blitz. Only web and DVUI were built | A load that a row or a page started is lost, and nodes that joined it wait for ever | LD3M: `macos-linux-test` and `android-linux-test` on Linux. They cover the engine that iOS shares; iOS itself shows only in `ios.yml`. LD3B: `spec-blitz` in the CI workflow of row GPU19, since this machine has no Rust |
+| K1 | `Ctx.top` on macOS, iOS, Android and Blitz. Only web and DVUI were built | A load that a row or a page started is lost, and nodes that joined it wait for ever | LD3M: `macos-linux-test` and `android-linux-test` on Linux. They cover the engine that iOS shares; iOS itself shows only in `ios.yml`. LD3B: `spec-blitz-1` to `-3` on this machine, after row BLZ (the first local Blitz gate) |
 | K2 | The marker that mounts a node again, the sweep, and `defer!` of the task on those hosts. An earlier form of the sweep was wrong on native hosts only | Requests without end, or a shown entry that goes | LD4, with an L3 app (`View.load`) on each host. It needs no change in `gen.zig` |
 | K3 | A load node beside or in native elements (`box`, `text`, a list) | A layout with one child too many, or a build error | LD5, its native spec |
 | K4 | Loads together with the known names and `<script public>`. Both rewrite script text and the source map | Wrong names or wrong places of errors | LD5, step 7. Its branch can stand on PU1 as soon as PU1 is merged |
@@ -1220,7 +1220,7 @@ Another agent read the final text as the implementer, as an app author and as th
 | A canceled first load at the root of a component starts again at once | Confirmed in Chromium. 3.4: `held`. Built and run, with a control |
 | By the table, `update` in a first load left the entry waiting for ever; `stale` at `finished` and `cancel` of a reload were not stated | 3.4. The prototype was right for the first two |
 | LD4 told the implementer to run `View.load` on `Ctx.top` | Repaired: `Ctx.root` |
-| No Blitz test can run without GPU19. `ios-core-test` runs no task. Android and iOS run no `.scm` | 12, 15 |
+| No Blitz test could run at the time of the review (Rust came to this machine later; row BLZ). `ios-core-test` runs no task. Android and iOS run no `.scm` | 12, 15 |
 | `Loaded.Load` in a module of its own is an import cycle | 3.2: two types in one file |
 | boink has no level under a warning, and a warning fails `boink check` | LOAD WATERFALL is a note of `boink explain` and the editor |
 | No test for loads with the known names | LD5 step 7 |
@@ -1230,7 +1230,7 @@ It did not run a browser, a native host or a CI job. After its report the change
 
 ## 15. Work items
 
-All rows are for 0.0.8. Each is one worktree and one merge. Line numbers move: search by the function name. Files are in `zig/boink/src/` unless a path is given. There is no LD1: the repairs of the cache are in LD4. GPU19 is a row of the GPU plan, not of this document.
+All rows are for 0.0.8. Each is one worktree and one merge. Line numbers move: search by the function name. Files are in `zig/boink/src/` unless a path is given. There is no LD1: the repairs of the cache are in LD4. BLZ is a row of the release plan, not of this document: it runs the first local Blitz gate.
 
 | Row | Depends on | Files that can conflict | Size | Suggested model |
 |---|---|---|---|---|
@@ -1238,8 +1238,8 @@ All rows are for 0.0.8. Each is one worktree and one merge. Line numbers move: s
 | LD2 | - | `packages/core/Remote.roc` | small | Haiku or Sonnet |
 | LD3 | build any time, merge after EF3 | `packages/core/Ctx.roc`, `platforms/web/host/host.zig`, `platforms/dvui/host/{tasks,hosted}.zig`, the five native `main.roc` | medium | Opus |
 | LD3M | LD3 | `platforms/macos/engine/tasks.zig` (macOS, iOS and Android use it) | medium | Opus |
-| LD3B | LD3; GPU19 for its proof | `platforms/blitz/host/src/tasks.rs` | medium | Sonnet |
-| LD4 (core) | LD2, LD3; LD3M, LD3B and GPU19 for its gate | `packages/core/{Loaded,Writer,View,main}.roc`; for the tests `build.zig`, `scripts/spec-macos.sh`, `tests/android`, `tests/ios` | large | Opus |
+| LD3B | LD3; BLZ for its proof | `platforms/blitz/host/src/tasks.rs` | medium | Sonnet |
+| LD4 (core) | LD2, LD3; LD3M, LD3B and BLZ for its gate | `packages/core/{Loaded,Writer,View,main}.roc`; for the tests `build.zig`, `scripts/spec-macos.sh`, `tests/android`, `tests/ios` | large | Opus |
 | LD5 (templates) | LD4, PU1, PU2 | `gen.zig` (`compile`, `lowerAwait`, `pushMatch`, `payMatch`, the source map), `parse.zig`, `scope.zig`, `diag.zig`, new `loads.zig` | large | Opus |
 | LD6 (checks) | LD5 | `gen.zig` (`calleeAt`, `argReads`, component uses, writes of handlers), `loads.zig` | medium | Opus |
 | LD7 (editor) | LD5, PU6 | `lsp_analyze.zig`, `gen.zig` (the loads for the editor), editor grammars | medium | Sonnet |
@@ -1271,7 +1271,7 @@ The order for `gen.zig`: EF3, PU0, PU1, PU2, PU6 (one new function), LD5, LD6, L
 | PU7 | GUIDE, RECIPES, TEMPLATES_DESIGN, CHANGELOG, before LD9 |
 | GPU1 | `platforms/web/host/host.zig` with LD3, beside the code of kind 165 |
 | GPU2, GPU4, GPU5, GPU7 | The `tasks.zig` files, `tasks.rs` and, for GPU4 and GPU5, `main.roc`: with LD3, LD3M, LD3B. LD3 to LD3B are small there, so merge them first |
-| GPU19 (`docs/design/gpu-worker-plan-008.md` on `next-008`) | It brings `blitz-ci.yml`, without which no Blitz test of LD3B, LD4 and LD5 can run. It depends on nothing: start it with LD0 |
+| BLZ | It runs the first local Blitz gate, with the Rust 1.100.1 that is now on this machine (user, 2026-12-22). The Blitz tests of LD3B, LD4 and LD5 run locally after it. No `blitz-ci.yml` is needed |
 
 Where the tests of a target run:
 
@@ -1282,7 +1282,7 @@ Where the tests of a target run:
 | macOS | `macos-linux-test`, `macos-linux-spec` | The manager starts `macos.yml` on a macOS runner after LD3M, LD4 and LD5 |
 | iOS | Nothing that runs a task: `ios-core-test` has only the Swift core. The shared engine runs in `macos-linux-test` | `ios.yml`: simulator on a macOS runner, after LD3M, LD4 and LD5 |
 | Android | `android-linux-test` (`.steps` files and a list of apps in `build.zig`, no `.scm`) | Emulator for LD4 and LD5, `examples/android/net` for LD8. A phone one time, after LD8 |
-| Blitz | Nothing: this machine has no Rust | `spec-blitz-1` to `-3` in `blitz-ci.yml` (GPU19), after LD3B, LD4 and LD5 |
+| Blitz | `spec-blitz-1` to `-3`, after LD3B, LD4 and LD5 | Nothing |
 
 The prototype is a patch over `d4576534` (`prototype.patch`, with `loads.zig`). The release manager has it from the author of this document. It shows that each step works. It is no code to merge: it has parts of the older header form, and no tests.
 
@@ -1314,7 +1314,7 @@ Gate: those two, then `macos.yml` and `ios.yml` once by the manager.
 ### LD3B: `Ctx.top` on Blitz (section 6). Risk K1
 1. The same in `platforms/blitz/host/src/tasks.rs`, also for snapshots, item tables and the record mode.
 2. The tests and the mutant of LD3 as a spec of `spec-blitz`.
-Gate: `spec-blitz-1` to `-3` and `spec-blitz-mutants` in `blitz-ci.yml`.
+Gate: `spec-blitz-1` to `-3` and `spec-blitz-mutants`, on this machine.
 
 ### LD4: `Loaded` in core, with L3 (sections 3, 4). Risk K2
 1. `Loaded(k, a, e)`: the entry, `empty`, `at` and the functions of 3.2. `due`, `started`, `finished`, `stopped` of 3.4. The sweep of 3.5. `marker`.
@@ -1323,7 +1323,7 @@ Gate: `spec-blitz-1` to `-3` and `spec-blitz-mutants` in `blitz-ci.yml`.
 4. `roc test`: each row of the tables of 3.4, `invalidate` and then `cancel` or `finished` in a load, `update` in a first load, a new cache during a load, the sweep, NaN, `max_age` of 0 and of `U64.highest`, a key type with its own `is_eq` and `to_inspect`.
 5. One L3 app with `View.load`. One `.scm` spec for web, DVUI, Blitz and macOS, a `.steps` twin for Android, and a case in `tests/ios` for the simulator, since those two run no `.scm`: a chain; `keep: 1` with three shown keys sends three requests (B3); cancel, then `invalidate`, loads (B1); a `set` during a load stays, and one `invalidate` after it loads one time (B4); two caches with one key (B2); a failed reload keeps the value (B6); an eviction.
 6. Mutants: `started` clears the error (the endless loop of 3.4); no `stopped`; no run number; no `held`.
-Gate: the tests of step 5 pass on web, DVUI, macOS (Linux build and runner), Android (Linux build and emulator), iOS simulator and Blitz (GPU19). LD4 can merge when the Linux steps pass, since nothing uses it yet. The whole gate decides K2. LD5 can be built before the whole gate has passed. LD8 cannot merge before it.
+Gate: the tests of step 5 pass on web, DVUI, macOS (Linux build and runner), Android (Linux build and emulator), iOS simulator and Blitz (this machine). LD4 can merge when the Linux steps pass, since nothing uses it yet. The whole gate decides K2. LD5 can be built before the whole gate has passed. LD8 cannot merge before it.
 
 ### LD5: loads in templates (sections 2, 5)
 1. `loads.zig`: find the loads (2.1), names (2.2), the key (2.3), the graph and LOAD CYCLE. Use the split into definitions of PU1 and the rewriting of names of PU2.
