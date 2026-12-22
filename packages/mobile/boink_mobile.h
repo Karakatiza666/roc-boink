@@ -338,7 +338,8 @@
 #define BOINK_MOBILE_ROLE_DEFAULT "default"
 #define BOINK_MOBILE_ROLE_CANCEL "cancel"
 #define BOINK_MOBILE_ROLE_DESTRUCTIVE "destructive"
- *
+
+/*
  * text-field: secure (presence: the static value "", or BOOL) hides the text. keyboard: a word of KEYBOARD
  * (default text). lines: a number, the rows of the field (0 and 1: one line; secure is always one line).
  * autofill: a word of AUTOFILL, what the system may fill in.
