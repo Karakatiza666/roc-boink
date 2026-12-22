@@ -28,7 +28,8 @@ if [ $# -gt 0 ]; then
 	files=("$@")
 else
 	mapfile -t files < <(git ls-files -co --exclude-standard platforms/web hostlib packages/core packages/html |
-		grep -Ev '^platforms/web/www/(test-[^/]*\.js|serve\.mjs|dev\.mjs|dev-client\.js|index\.html)$')
+		grep -Ev '^platforms/web/www/(test-[^/]*\.js|serve\.mjs|dev\.mjs|dev-client\.js|index\.html)$' |
+		grep -Ev '^hostlib/[^ ]*/licenses/')  # upstream license texts, kept byte for byte
 fi
 bad=0
 for f in "${files[@]}"; do
