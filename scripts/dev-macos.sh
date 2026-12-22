@@ -19,7 +19,8 @@
 # |      |                                      | `[host] dev: model kept`; (linux) count 3 at the start,    |
 # |      |                                      | 33 after 3 clicks of the new +10                           |
 # | 4    | the label again (markup)             | `specs 2 2` against build 2's own spec; the host swaps     |
-# | 5    | a touch of app.roc                   | boink ends (--max-builds=2), which ends the app (exit 0)   |
+# | 4b   | a compile error, then undone         | build 3 fails; no build to undo; `dev-error` empty         |
+# | 5    | a touch of app.roc                   | boink ends (--max-builds=3), which ends the app (exit 0)   |
 # The host never prints `markup N is for build M` (a stale or wrong build number).
 # Runs under BSD tools (macOS) as under Linux. Exit 0 when every check holds. Run from anywhere, after `zig build boink` (BOINK: another boink).
 set -u
@@ -75,7 +76,7 @@ step() { # seconds regex message
 t0=$(date +%s)
 # boink's --max-seconds bounds the run; timeout (gtimeout on a Mac with coreutils) is a second bound.
 to=$(command -v timeout || command -v gtimeout || true)
-${to:+$to 500} "$boink" dev --roc="$roc" --max-builds=2 --max-seconds=400 "$app" ${args[@]+"${args[@]}"} >"$log" 2>&1 &
+${to:+$to 500} "$boink" dev --roc="$roc" --max-builds=3 --max-seconds=400 "$app" ${args[@]+"${args[@]}"} >"$log" 2>&1 &
 pid=$!
 step 300 'boink dev: started build 1' "1: build 1 starts"
 step 30 '\[host\] dev: on \(state .*, build 1\)' "1: the app is the dev build with BOINK_DEV_BUILD=1"
@@ -121,7 +122,19 @@ step 30 'boink dev: markup 2 with no build' "4: a markup edit after the build ru
 head -1 "$sdir/dev-specs" 2>/dev/null | grep -qx 'specs 2 2' && ok "4: dev-specs starts with 'specs 2 2'" || bad "4: dev-specs head: $(head -c 40 "$sdir/dev-specs" 2>&1 | head -1)"
 step 30 '\[host\] dev: markup 2 swapped' "4: the host swaps the markup of build 2"
 
-# The end: one more change after 2 builds ends boink, which ends the app.
+# Step 4b: a compile error, then the code of the running build again: the error goes, no build.
+cp "$tpl" "$w/Counter.good"
+perl -pi -e 's#count = count \+ 10#count = count + no_such_name#' "$tpl"
+step 300 'boink dev: build 3 failed' "4b: a compile error fails the build"
+[ -s "$sdir/dev-error" ] && ok "4b: the report is in dev-error" || bad "4b: dev-error is empty"
+[ "$mode" = linux ] && step 30 '^dev error \[.' "4b: the report reaches the app"
+cp "$w/Counter.good" "$tpl"
+step 30 'boink dev: markup 3 with no build' "4b: the running build's code runs no build"
+step 30 '\[host\] dev: markup 3 swapped' "4b: the host swaps the markup"
+[ "$mode" = linux ] && step 10 '^dev error \[\]' "4b: the app's error is cleared"
+[ ! -s "$sdir/dev-error" ] && ok "4b: dev-error is empty" || bad "4b: the error stays after the fix"
+
+# The end: one more change after 3 builds ends boink, which ends the app.
 touch "$app"
 code=0
 wait "$pid" || code=$?

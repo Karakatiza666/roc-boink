@@ -54,6 +54,7 @@
 - A root `Layout.boink` of a routed app that shows no text of its own, such as one of only `{@render children()}`, builds. Before, the generated `RoutesLayout.roc` stopped with "Nothing is named boink_tb".
 - Ctrl-C (SIGINT) and `kill` (SIGTERM) end a `boink dev` session as its normal end does: the app stops and saves its model, and no child process is left (not on Windows).
 - On Android 15 and later, the status bar and navigation bar icons are dark in the light theme. Before, they were white on white.
+- `boink dev` on Blitz, macOS, DVUI, Android and iOS: the build error leaves the app when a later change is applied with no build. Before, the report stayed on the app after a fix or an undo of the code. After a failed build, a change of a template now builds when other files differ from the running build.
 
 ### Tests and tools
 

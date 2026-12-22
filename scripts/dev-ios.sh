@@ -25,7 +25,9 @@
 # | 4    | the label again                  | `specs 2 2` against build 2's own spec; the app swaps       |
 # | 5    | a compile error in the handler   | build 3 fails; `dev-error` on the app, which runs on        |
 # | 6    | the handler fixed (+100)         | build 4; the model kept (33, then 333); no error any more   |
-# | 7    | a touch of app.roc               | boink ends (--max-builds=4), the app ends on the quit file  |
+# | 6b   | a compile error, then undone     | build 5 fails; no build to undo; the error goes             |
+# | 6c   | app.roc broken, then a label     | builds 6 and 7 fail; no swap; the error stays               |
+# | 7    | app.roc as before                | boink ends (--max-builds=7), the app ends on the quit file  |
 # | 8    | a launch that fails on a rebuild | the message; the loop goes on; the next build starts        |
 # | 9    | Ctrl-C (SIGINT to the group)     | the app ends on the quit file, exit 0                       |
 # | 10   | the app runs by hand; a session  | it ends on the quit file before the install, its model is   |
@@ -240,7 +242,7 @@ a1=$sim/app-1.log a2=$sim/app-2.log a3=$sim/app-3.log
 S=0FAKE000-0000-0000-0000-000000000001
 
 t0=$(date +%s)
-"$boink" dev --roc="$roc" --max-builds=4 --max-seconds=400 "$app" >"$log" 2>&1 &
+"$boink" dev --roc="$roc" --max-builds=7 --max-seconds=400 "$app" >"$log" 2>&1 &
 pid=$!
 step 300 "$log" "boink dev: started build 1 on $S" "1: build 1 starts on the simulator"
 check "1: ios, arm64mac, level 2" grep -q "boink dev: ios $S (arm64mac), level 2" "$log"
@@ -302,8 +304,31 @@ sleep 0.5
 check "6: dev-error is empty" [ ! -s "$(files)/dev-error" ]
 check "6: the new app shows no error" [ "$(grep -c '^dev error \[.' "$a3")" = 0 ]
 
+# Step 6b: a compile error, then the code of the running build again: the error goes, no build.
+cp "$tpl" "$w/Counter.good"
+perl -pi -e 's#count = count \+ 100\}#count = count + no_such_name}#' "$tpl"
+step 300 "$log" 'boink dev: build 5 failed' "6b: a compile error fails the build"
+step 30 "$a3" '^dev error \[.' "6b: the report reaches the app"
+cp "$w/Counter.good" "$tpl"
+step 30 "$log" 'boink dev: markup 3 with no build' "6b: the running build's code runs no build"
+step 30 "$a3" '\[host\] dev: markup 3 swapped' "6b: the app swaps the markup"
+step 10 "$a3" '^dev error \[\]' "6b: the app's error is cleared"
+check "6b: dev-error is empty" [ ! -s "$(files)/dev-error" ]
+
+# Step 6c: a compile error outside the templates, then a markup edit: a build, the error stays.
+cp "$app" "$w/app.good"
+echo 'this is not roc' >>"$app"
+step 300 "$log" 'boink dev: build 6 failed' "6c: a broken app.roc fails the build"
+step 30 "$a3" 'this is not roc' "6c: the report reaches the app"
+# boink takes its file stamp after a build: an edit before that is not seen.
+sleep 1
+perl -pi -e 's#>Clear</button>#>Back</button>#' "$tpl"
+step 300 "$log" 'boink dev: build 7 failed' "6c: a markup edit over a broken app.roc builds"
+check "6c: no markup swap" [ "$(grep -c 'boink dev: markup 4' "$log")" = 0 ]
+check "6c: dev-error stays" [ -s "$(files)/dev-error" ]
+
 # Step 7: the end.
-touch "$app"
+cp "$w/app.good" "$app"
 code=0
 wait "$pid" || code=$?
 pid=

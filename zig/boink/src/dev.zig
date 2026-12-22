@@ -16,6 +16,7 @@
 //! |          | (the page loads the new wasm)               | to the app; delete `dev-specs`; start the new exe  |
 //! | `fail`   | `{"type":"fail","text"}`                    | the report in `dev-error` (the overlay)            |
 //! | `specs`  | `{"type":"specs","build","seq","data"}`     | `dev-specs`: `specs <build> <seq>\n` + the data     |
+//! |          |                                              | after a failed build: empty `dev-error`           |
 //!
 //! When roc crashes in a build (a signal, or exit 128 + N: boink build's `crash_prefix` line),
 //! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
@@ -297,6 +298,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         return e;
     };
     var app_stamp = stamp(io, app_dir, &dev.watch);
+    // The other files of the last good build: after a failed build, templates alone do not decide.
+    var good_other = app_stamp.other;
     var www_stamp = stamp(io, www, &.{});
     const start = now(io);
     while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
@@ -313,7 +316,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             // Only templates changed (.boink files, files a plugin claims, their deps): level 2
             // when the code is the same, else a build. Build.roc or a plugin's code: a build,
             // which builds the plugin runner again (level 1).
-            const only_boink = s.other == app_stamp.other;
+            const only_boink = s.other == good_other;
             app_stamp = s;
             if (!(only_boink and try dev.markupOnly())) {
                 if (o.max_builds > 0 and dev.builds >= o.max_builds) {
@@ -326,6 +329,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 };
                 // The build may name other claims, deps or plugin code.
                 app_stamp = stamp(io, app_dir, &dev.watch);
+                if (dev.good == dev.builds) good_other = app_stamp.other;
             }
         }
         if (host == .web) {
@@ -433,6 +437,8 @@ const Dev = struct {
     /// Builds started, and the number of the last good one (0: none yet).
     builds: u32 = 0,
     good: u32 = 0,
+    /// The host shows a failed build's report.
+    failed: bool = false,
     /// Level-2 changes sent.
     markups: u32 = 0,
     /// Why the last good build has no `keep` (`readNokeep`).
@@ -498,6 +504,8 @@ const Dev = struct {
         d.markups += 1;
         try say(io, "boink dev: markup {d} with no build (level 2) in {d} ms\n", .{ d.markups, now(io) - t0 });
         try d.post(.{ .specs = .{ .build = d.good, .seq = d.markups, .data = text } });
+        // The source is the running build's code again, so the report goes.
+        if (d.failed) try d.clearError();
         return true;
     }
 
@@ -674,8 +682,20 @@ const Dev = struct {
         return d.nokeep_buf[0..d.nokeep_len];
     }
 
+    /// Empty `dev-error` (web: dev.mjs drops its report at `specs` and `reload`).
+    fn clearError(d: *Dev) !void {
+        d.failed = false;
+        switch (d.host) {
+            .web => {},
+            .blitz, .macos, .dvui => try writeFileAtomic(d.io, d.desk.err, &.{""}),
+            .android, .ios => try d.rem.?.put("dev-error", &.{""}),
+        }
+    }
+
     /// Tell the host: the one writer of `Msg` per host.
     fn post(d: *Dev, m: Msg) !void {
+        // `reload` empties `dev-error` itself (`restart`, `Remote.reload`).
+        if (m != .specs) d.failed = m == .fail;
         switch (d.host) {
             .web => switch (m) {
                 .reload => |r| try d.send("{{\"type\":\"reload\",\"build\":{d},\"nokeep\":{f}}}\n", .{ r.build, std.json.fmt(r.nokeep, .{}) }),
