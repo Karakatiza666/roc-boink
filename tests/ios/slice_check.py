@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""slice_check.py sim|device ARCHIVE...: every object of each ar archive is an arm64 Mach-O, and every LC_BUILD_VERSION names
-the slice (iOS simulator 7, iOS 2), with at least one object that has it. Exit 1 with a message on the first problem."""
+"""slice_check.py sim|device FILE...: every object of each ar archive (or the one Mach-O file, such as a linked app) is arm64,
+and every LC_BUILD_VERSION names the slice (iOS simulator 7, iOS 2), with at least one object that has it. Exit 1 with a message on the first problem."""
 import importlib.util, os, struct, sys
 
 spec = importlib.util.spec_from_file_location("normalize", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "release-normalize.py"))
@@ -23,7 +23,8 @@ def main():
     want = {"sim": 7, "device": 2}[sys.argv[1]]
     for path in sys.argv[2:]:
         seen = 0
-        for name, body in normalize.ar_members(open(path, "rb").read()):
+        data = open(path, "rb").read()
+        for name, body in normalize.ar_members(data) if data[:8] == b"!<arch>\n" else [(os.path.basename(path), data)]:
             if body[:4] != b"\xcf\xfa\xed\xfe" or struct.unpack_from("<I", body, 4)[0] != 0x0100000C:
                 sys.exit(f"slice_check: {path}({name}) is not an arm64 Mach-O object")
             got = build_platform(body)

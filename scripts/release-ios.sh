@@ -297,7 +297,7 @@ check() {
 	for s in sim device; do
 		(cd "$APP" && BOINK="$BOINK" bash "$KIT/ios/ios.sh" link $s app.a $s/Counter.app --bundle-id dev.boink.check) >&2 || die "check: ios.sh link $s of the bundle failed"
 		platform=$([ $s = sim ] && echo 7 || echo 2)
-		otool -l "$APP/$s/Counter.app/Counter" | grep -A4 LC_BUILD_VERSION | grep "platform $platform\$" > /dev/null || die "check: the $s app is not for platform $platform"
+		python3 -I tests/ios/slice_check.py $s "$APP/$s/Counter.app/Counter" || die "check: the $s app is not for platform $platform"
 		echo "release-ios: check: ios.sh link $s of the bundle passed (platform $platform)" >&2
 	done
 	codesign --verify "$APP/sim/Counter.app" || die "check: the simulator app is not signed ad hoc"
