@@ -1,0 +1,9 @@
+test "recursion: a toggle deep in a component calls no keys hole of the levels above"
+ok 1 click css "#chain li[data-depth='10'] > button.t"
+ok 2 expect-react "toggle10" :skip awaits settles starts cancels ends running
+ok 3 expect-count css "#chain li" 11
+ok 4 click css "#chain li[data-depth='10'] > button.t"
+ok 5 click css "#chain li[data-depth='30'] > button.t"
+ok 6 expect-react "toggle30" :skip awaits settles starts cancels ends running
+ok 7 expect-count css "#chain li" 31
+passed 7 of 7

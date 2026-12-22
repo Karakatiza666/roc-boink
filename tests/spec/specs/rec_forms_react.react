@@ -2,18 +2,15 @@
 # written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
 # kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
 # columns: checkpoint kind native web blitz dvui dvui-walk
-deep	calls	-	10	-	-	-
-deep	keys	-	10	-	-	-
+deep	calls	-	7	-	-	-
+deep	keys	-	4	-	-	-
 deep	ix	-	0	-	-	-
 deep	updates	-	1	-	-	-
 deep	writes	-	1	-	-	-
-deep	blocks	-	346	-	-	-
+deep	blocks	-	390	-	-	-
 deep	law	-	ok	-	-	-
 deep	check	-	ok	-	-	-
 deep	hole attr all	-	4	-	-	-
-deep	hole keys mut.kids	-	1	-	-	-
 deep	hole keys mut.kids mut.kids.kids	-	1	-	-	-
-deep	hole keys mut.kids[].kids[].kids	-	1	-	-	-
-deep	hole keys mut.kids[].kids[].kids[].kids	-	1	-	-	-
 deep	hole keys mut.kids[].kids[].kids[].kids mut.kids[].kids[].kids[].kids.kids	-	1	-	-	-
 deep	hole show mut.kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-

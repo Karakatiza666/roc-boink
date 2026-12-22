@@ -13059,7 +13059,11 @@ pub const Gen = struct {
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
         // The stored mark (W5): a root field (or a payload, JF5) shown index for index, whose
         // keys read only it, so an edit report of another list cannot match this each.
-        const stored = g.markedEach(info.*) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
+        // SR5B (design S3, probe E1): an each in a body of a recursive part over a list of the node
+        // (an edge) shows it index for index too, so a write in a node below it (`n.kids[].open`)
+        // keeps the list (W6) and calls no keys hole of the levels above.
+        const node_list = g.sr_cur != null and info.src.root == .rec and info.keep == null and info.iter == null;
+        const stored = (g.markedEach(info.*) or node_list) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
         // Item.
         const before = try g.pushItemScope(id);
         const body = try g.lower(ea.body, pre);
@@ -19776,19 +19780,25 @@ test "SR5B: a use of another component in a recursive body takes the level in it
             "X.ops(boink_l + 1, { v: boink_bind_1_v(boink_l) }, boink_cx, boink_st, boink_settle!)",
             "boink_comp(boink_o.i, boink_cx, boink_st, boink_l, boink_settle!)",
         } },
-        .{ .src = comp ++ "<li><X bind:v={node.name} />{#each node.kids as k (k.id)}<M bind:node={k} />{/each}</li>", .want = &.{
-            "X.view(boink_step, { v: boink_bind_0_v(boink_step, boink_props, 0) })",
-            "X.view(boink_step + boink_l, { v: boink_bind_0_v(boink_step, boink_props, boink_l) })",
-            "boink_bind_0_v = |boink_step, boink_props, boink_d| { get: |boink_m, boink_env, _| ",
-            "X.ops(boink_step + boink_l, { v: boink_bind_0_v(boink_step, boink_props, boink_l) }",
-            "boink_labels = \"node.name node.kids\"",
-            "{ c: 4, n: 0, a: \"\", b: \"2\"",
-        } },
+        .{
+            .src = comp ++ "<li><X bind:v={node.name} />{#each node.kids as k (k.id)}<M bind:node={k} />{/each}</li>",
+            .want = &.{
+                "X.view(boink_step, { v: boink_bind_0_v(boink_step, boink_props, 0) })",
+                "X.view(boink_step + boink_l, { v: boink_bind_0_v(boink_step, boink_props, boink_l) })",
+                "boink_bind_0_v = |boink_step, boink_props, boink_d| { get: |boink_m, boink_env, _| ",
+                "X.ops(boink_step + boink_l, { v: boink_bind_0_v(boink_step, boink_props, boink_l) }",
+                "boink_labels = \"node.name node.kids\"",
+                // The edge each: the stored mark, keys of `node.kids` (S3: a write below keeps the list).
+                "{ c: 7, n: 1, a: \"=\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"2\"",
+                // The nested use: the label scope of its place, relative to the node.
+                "{ c: 7, n: 1, a: \"node.name\", b: \"\", i: 0, j: 0 },",
+            },
+        },
         // Out of a recursive part: as before.
         .{ .src = snip ++ "<main>{#each tree.kids as c (c.id)}<X bind:v={c.name} />{/each}</main>", .want = &.{
             "X.view(1, { v: boink_bind_0_v })",
             "boink_comp = |boink_n, boink_cx, boink_st, boink_settle!|",
-        }, .not = &.{ "boink_l,", "boink_l)", "boink_l +" } },
+        }, .not = &.{ "boink_l,", "boink_l)", "boink_l +", "a: \"=\"" } },
     }) |cs| {
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = cs.src };
         const out = compile(a, cs.src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {

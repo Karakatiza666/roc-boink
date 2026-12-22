@@ -1,20 +1,46 @@
 test "recursion: an outer read at every level, two snippets that render each other"
-ok 1 expect-count css "#outer li" 4
+ok 1 expect-count css "#outer li" 5
 ok 2 expect-count css "#outer li.selected" 0
-ok 3 click css "#outer li[data-id='1'] > span > button"
-ok 4 expect-text css "#outer li[data-id='1'] > button" "root!"
-ok 5 expect-law
-ok 6 click css "#outer li[data-id='4'] > button"
-ok 7 expect-count css "#outer li.selected" 1
-ok 8 expect-attr css "#outer li[data-id='4']" "class" "selected"
+ok 3 expect-text css "#outer li[data-id='4'] > span > i" "c"
+ok 4 expect-text css "#outer li[data-id='5'] > span > i" "d"
+ok 5 expect-text css "#outer li[data-id='5'] > span > b:nth-of-type(1)" "d"
+ok 6 expect-text css "#outer li[data-id='5'] > span > b:nth-of-type(2)" "x"
+ok 7 click css "#outer li[data-id='1'] > span > button"
+ok 8 expect-text css "#outer li[data-id='1'] > button" "root!"
 ok 9 expect-law
-ok 10 click css "#outer li[data-id='1'] > button"
-ok 11 expect-count css "#outer li[data-id='4'].selected" 0
-ok 12 expect-count css "#outer li[data-id='1'].selected" 1
-ok 13 expect-law
-ok 14 expect-count css "#mutual [data-n='r0']" 0
-ok 15 expect-count css "#mutual [data-n='r00000']" 1
-ok 16 click css "#mutual [data-n='r00000']"
-ok 17 expect-count css "#mutual [data-n='r000000']" 0
-ok 18 expect-law
-passed 18 of 18
+ok 10 click css "#outer li[data-id='5'] > span > button"
+ok 11 expect-text css "#outer li[data-id='5'] > button" "d!"
+ok 12 expect-text css "#outer li[data-id='5'] > span > b:nth-of-type(1)" "d!"
+ok 13 expect-text css "#outer li[data-id='1'] > button" "root!"
+ok 14 click css "#outer li[data-id='4'] > span > button"
+ok 15 expect-text css "#outer li[data-id='4'] > button" "c!"
+ok 16 expect-text css "#outer li[data-id='5'] > button" "d!"
+ok 17 expect-law
+ok 18 expect-text css "#comp li[data-id='4'] > span > b:nth-of-type(1)" "c"
+ok 19 expect-text css "#comp li[data-id='5'] > span > i" "d"
+ok 20 expect-text css "#comp li[data-id='5'] > span > b:nth-of-type(2)" "z"
+ok 21 expect-text css "#comp div[data-kid='5'] > span > b:nth-of-type(1)" "d"
+ok 22 expect-text css "#comp div[data-kid='5'] > span > b:nth-of-type(2)" "y"
+ok 23 click css "#comp li[data-id='5'] > span > button"
+ok 24 expect-text css "#comp li[data-id='5'] > button" "d!"
+ok 25 expect-text css "#comp div[data-kid='5'] > span > i" "d!"
+ok 26 expect-text css "#comp li[data-id='1'] > button" "root"
+ok 27 click css "#comp div[data-kid='4'] > span > button"
+ok 28 expect-text css "#comp li[data-id='4'] > button" "c!"
+ok 29 expect-text css "#comp li[data-id='4'] > span > b:nth-of-type(1)" "c!"
+ok 30 expect-text css "#comp li[data-id='3'] > button" "b"
+ok 31 expect-law
+ok 32 click css "#outer li[data-id='4'] > button"
+ok 33 expect-count css "#outer li.selected" 1
+ok 34 expect-attr css "#outer li[data-id='4']" "class" "selected"
+ok 35 expect-law
+ok 36 click css "#outer li[data-id='1'] > button"
+ok 37 expect-count css "#outer li[data-id='4'].selected" 0
+ok 38 expect-count css "#outer li[data-id='1'].selected" 1
+ok 39 expect-law
+ok 40 expect-count css "#mutual [data-n='r0']" 0
+ok 41 expect-count css "#mutual [data-n='r00000']" 1
+ok 42 click css "#mutual [data-n='r00000']"
+ok 43 expect-count css "#mutual [data-n='r000000']" 0
+ok 44 expect-law
+passed 44 of 44

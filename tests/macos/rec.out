@@ -47,7 +47,7 @@
             (text "c")
             (text "x")))))))
 > click button "b 1"
-= REMOVE 1 | views 0 calls 2 blocks 13
+= REMOVE 1 | views 0 calls 1 blocks 13
 > dump
 (window
   (vstack :spacing "8" :padding "12 12 12 12"
@@ -85,9 +85,9 @@
           (text "b")
           (text "x"))))))
 > click button "b 1"
-= CLONE 6 TEXT 8 ATTR 3 | views 10 calls 18 blocks 19
+= CLONE 6 TEXT 8 ATTR 3 | views 10 calls 17 blocks 19
 > click button "add c"
-= TEMPLATE 4 PROTO 24 ATTRDEF 3 HANDLER 4 SLOT 4 CLONE 5 TEXT 8 ATTR 3 | views 10 calls 18 blocks 24
+= TEMPLATE 4 PROTO 24 ATTRDEF 3 HANDLER 4 SLOT 4 CLONE 5 TEXT 8 ATTR 3 | views 10 calls 16 blocks 24
 > dump
 (window
   (vstack :spacing "8" :padding "12 12 12 12"
@@ -203,7 +203,7 @@
               (text "new")
               (text "x"))))))))
 > click button "mark new"
-= CLONE 1 TEXT 5 REMOVE 1 | views 1 calls 10 blocks 24
+= CLONE 1 TEXT 5 REMOVE 1 | views 1 calls 7 blocks 24
 > dump
 (window
   (vstack :spacing "8" :padding "12 12 12 12"
@@ -261,7 +261,7 @@
               (text "new!")
               (text "x"))))))))
 > click button "add new!"
-= TEMPLATE 4 PROTO 24 ATTRDEF 3 HANDLER 4 SLOT 4 CLONE 5 TEXT 8 ATTR 3 | views 10 calls 19 blocks 29
+= TEMPLATE 4 PROTO 24 ATTRDEF 3 HANDLER 4 SLOT 4 CLONE 5 TEXT 8 ATTR 3 | views 10 calls 16 blocks 29
 > dump
 (window
   (vstack :spacing "8" :padding "12 12 12 12"
@@ -329,7 +329,7 @@
                 (text "new")
                 (text "x")))))))))
 > click button "mark c"
-= CLONE 1 TEXT 5 REMOVE 1 | views 1 calls 9 blocks 29
+= CLONE 1 TEXT 5 REMOVE 1 | views 1 calls 7 blocks 29
 > dump
 (window
   (vstack :spacing "8" :padding "12 12 12 12"

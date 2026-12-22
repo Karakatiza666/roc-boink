@@ -1,4 +1,4 @@
-test "recursion: hydration, a toggle at depth 30 calls one hole, add and drop at depth 12"
+test "recursion: hydration, a toggle at depth 30, add and drop at depth 12"
 ok 1 host "release-boot"
 ok 2 expect-hydrated
 ok 3 host "expect-repairs" "0"

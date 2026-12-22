@@ -235,19 +235,22 @@ boink_rec_0_view = |boink_l|
 					boink_tv(3, boink_l),
 					boink_scope(
 						"n.kids",
-						Each(
-							boink_kv(0, boink_l),
-							Keyed(
-								"\u(2)n:n.kids[]",
-								Switch(
-									0,
-									boink_tv(4, boink_l),
-									|boink_key|
-										if boink_key == "" {
-											View.node("column", [], [])
-										} else {
-											boink_rec_0_view(boink_l + 1)
-										},
+						boink_scope(
+							"=",
+							Each(
+								boink_kv(0, boink_l),
+								Keyed(
+									"\u(2)n:n.kids[]",
+									Switch(
+										0,
+										boink_tv(4, boink_l),
+										|boink_key|
+											if boink_key == "" {
+												View.node("column", [], [])
+											} else {
+												boink_rec_0_view(boink_l + 1)
+											},
+									),
 								),
 							),
 						),

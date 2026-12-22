@@ -1,7 +1,7 @@
 ; H1 (docs/STATEFUL_RECURSION_DESIGN.md), server rendered: the browser adopts every server node of
 ; a chain 32 levels deep and of a wide tree of 5,000 nodes with no repair. A toggle at depth 30
-; calls the one hole of that node (`expect-react`), and an add and a drop at depth 12 work.
-(test "recursion: hydration, a toggle at depth 30 calls one hole, add and drop at depth 12"
+; calls no keys hole of a level above (`expect-react`), and an add and a drop at depth 12 work.
+(test "recursion: hydration, a toggle at depth 30, add and drop at depth 12"
   (setup
     (page "/rec_tree/?hold")
     (hosts web))
