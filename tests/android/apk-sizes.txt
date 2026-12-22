@@ -33,7 +33,10 @@
 # Dialogs: Material's AlertDialog (Dialog.kt), measured on counter with GP5 and GP6 against the GP5 sizes: so +16 / +48 B,
 #   apk 29800971 to 29833787 (+32816 B), release-apk 4998674 to 5018430 (+19756 B). New limit of release-apk: measured + 1 %,
 #   rounded up to 64 B; the apk limit holds.
-so-arm64-v8a 1167872
-so-x86_64 1306240
+# GPU4: core.Worker jobs (hostlib/jobs: the job thread pool, the stop signal of guard.zig; roc_job of main.roc), measured on counter
+#   against 1a894f2b: so-arm64-v8a 1167752 to 1181064 (+13312 B), so-x86_64 1305408 to 1319904 (+14496 B), apk +30880 B,
+#   release-apk 5051486 to 5082366 (+30880 B). New limits of so: the measured sizes; release-apk: measured + 1 %, rounded up to 64 B; the apk limit holds.
+so-arm64-v8a 1181064
+so-x86_64 1319904
 apk 29961216
-release-apk 5068672
+release-apk 5133248

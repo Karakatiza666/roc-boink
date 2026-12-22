@@ -54,7 +54,7 @@ pub const Config = struct {
     clock: *const fn () u64,
     /// The asking task waits no more (`setWaiter`): wake it.
     notify: *const fn (w: Waiter) void,
-    /// A trace line (test builds), or null.
+    /// A trace line, or null. Only a root that declares `boink_test_entries` traces.
     note: ?*const fn (msg: []const u8) void = null,
     /// Fatal: no memory on the main thread.
     fatal: *const fn (msg: []const u8) noreturn,
@@ -179,7 +179,11 @@ fn unlock() void {
     _ = pthread_mutex_unlock(&M);
 }
 
+/// Trace lines only in a test build (a root that declares `boink_test_entries`): 0 B in a release.
+const TRACE = @hasDecl(@import("root"), "boink_test_entries");
+
 fn trace(comptime f: []const u8, args: anytype) void {
+    if (!TRACE) return;
     const n = cfg.note orelse return;
     var buf: [300]u8 = undefined;
     n(std.fmt.bufPrint(&buf, f, args) catch "job: (trace too long)");
