@@ -95,9 +95,11 @@
 //! exactly-one rule for interaction selectors (else `@n`), the nearest-match hint on a miss,
 //! and `expect model|requests|counters`.
 const std = @import("std");
+const builtin = @import("builtin");
 const os = @import("os.zig");
 const sys = os.sys;
 const dvui = @import("dvui");
+const navhost = @import("nav.zig");
 const roc = @import("roc.zig");
 const tasks = @import("tasks.zig");
 const walk_mod = @import("walk.zig");
@@ -261,6 +263,8 @@ const State = struct {
     /// The OS setting as last read, and whether an OS window had the focus then.
     os_reduced: bool = false,
     had_focus: bool = true,
+    /// The user answered Discard to a leave guard's question: the close goes through.
+    discarded: bool = false,
     /// `on_quit` already ran.
     quit_sent: bool = false,
     /// Main-window close requests given to `on_close`.
@@ -494,6 +498,20 @@ fn frame() u32 {
     for (dvui.events()) |*e| if (e.evt == .app and e.evt.app.action == .quit) {
         st.quit = true;
     };
+    // A leave guard's question was answered (`windows.leaveQuestion`): Discard ends the app.
+    if (navhost.takeAnswer()) |discard| {
+        if (discard) {
+            st.discarded = true;
+            st.open = false;
+        }
+        dvui.refresh(&st.win, @src(), null);
+    }
+    // On macOS a quit is the user's Cmd+Q, not a signal: a leave guard asks, as for a close.
+    if (builtin.os.tag == .macos and st.quit and !st.discarded and navhost.guarded()) {
+        st.quit = false;
+        navhost.ask();
+        dvui.refresh(&st.win, @src(), null);
+    }
     // Widgets 3: an SDL quit (SIGTERM, SIGINT, the session): `on_quit` runs, then the exit.
     if (st.quit) quitSubs("system");
     // The main window's title, only when it changed (6.13).
@@ -530,6 +548,12 @@ fn frame() u32 {
             st.open = true;
             st.main_closes += 1;
             st.walker.inject(m, "close", "");
+            dvui.refresh(&st.win, @src(), null);
+            st.wants_frame = true;
+        } else if (!st.discarded and navhost.guarded()) {
+            // A leave guard is mounted: the window stays and asks.
+            st.open = true;
+            navhost.ask();
             dvui.refresh(&st.win, @src(), null);
             st.wants_frame = true;
         } else quitSubs("window");
@@ -655,7 +679,7 @@ pub fn run(args_in: []const []const u8) u8 {
     // Without --boink-check nobody takes the engine's report: it prints new lines itself.
     E.print_reports = !st.check;
     // DV3: `Router.load!` of an http(s) URL opens the system browser.
-    @import("nav.zig").open_urls = true;
+    navhost.open_urls = true;
     E.start(&st.tree, flags);
 
     var size: dvui.Size = .{ .w = 640, .h = 480 };
@@ -1006,6 +1030,8 @@ const Input = struct {
     /// `on_close`: the model could keep it open).
     fn stop(in: *Input) void {
         in.done = true;
+        // The end of the script closes past a leave guard: no one answers its question.
+        st.discarded = true;
         in.n_actions = 1;
         in.at = 0;
         const m = windows.mainWindow(&st.tree);

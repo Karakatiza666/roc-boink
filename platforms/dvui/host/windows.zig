@@ -39,6 +39,8 @@ const widgets = @import("widgets.zig");
 /// Wayland decorations drawn by the host (a child window's size grows by its title bar).
 const decor = @import("decor.zig");
 const assets = @import("assets.zig");
+/// The leave guards and the close question they ask.
+const navhost = @import("nav.zig");
 
 const Walker = walk.Walker;
 const NONE = tree_mod.NONE;
@@ -319,6 +321,33 @@ fn walkChild(w: *Walker, h: u32) void {
         } else w.tree.check("<window> {s}: closed by the user without on_close; it stays open while mounted", .{title});
         dvui.refresh(null, @src(), null);
     }
+}
+
+/// The close question of a leave guard (`<boink:leave>`, `nav.ask`): a modal box over the main
+/// window with Discard and Cancel (tags `boink-leave-discard`, `boink-leave-cancel`). Escape and
+/// the box's close are Cancel. The host reads the answer (`nav.takeAnswer`).
+pub fn leaveQuestion(w: *Walker) void {
+    if (!navhost.isAsking()) return;
+    const title = if (w.win.main != NONE) w.tree.title() orelse w.tree.node(w.win.main).style.title orelse "Boink" else "Boink";
+    var open = true;
+    var fw = dvui.floatingWindow(@src(), .{ .modal = true, .resize = .none, .open_flag = &open }, .{});
+    defer fw.deinit();
+    fw.dragAreaSet(dvui.windowHeader(.{ .title = title, .open_flag = &open }));
+    dvui.labelNoFmt(@src(), "Discard unsaved changes?", .{}, .{ .margin = .all(8) });
+    {
+        var row = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1.0, .margin = .all(4) });
+        defer row.deinit();
+        if (dvui.button(@src(), "Cancel", .{}, .{ .tag = "boink-leave-cancel" })) navhost.answer(false);
+        if (dvui.button(@src(), "Discard", .{}, .{ .tag = "boink-leave-discard", .style = .err })) navhost.answer(true);
+    }
+    for (dvui.events()) |*e| {
+        if (e.handled or e.evt != .key) continue;
+        if (e.evt.key.action == .down and e.evt.key.code == .escape) {
+            e.handle(@src(), fw.data());
+            navhost.answer(false);
+        }
+    }
+    if (!open) navhost.answer(false);
 }
 
 /// The DVUI window that draws node `h`: its nearest window ancestor's child OS

@@ -11,8 +11,10 @@
 //! outermost act fires each event on the subscriptions (`deliver` there), never inside the
 //! handler that sent the command.
 //!
-//! DV4 (leave guards): `mounted` and `unmounted` get every subscription with its kind and
-//! argument; a `leave` subscription goes to `core.leaveChanged(arg, up)` there.
+//! Leave guards (`<boink:leave>`): each mounted `leave` subscription is counted by its level
+//! (`core.leaveChanged`), so the history holds a navigation as on the web and Blitz. While one
+//! is mounted, a close of the main window that has no `on_close` asks first ("Discard unsaved
+//! changes?", `windows.leaveQuestion`): `ask`, then `answer`, read once by `takeAnswer`.
 const std = @import("std");
 const os = @import("os.zig");
 const sys = os.sys;
@@ -36,9 +38,19 @@ pub var open_urls = false;
 /// The URLs the app asked the system to open in a test run, last first (`expect load`), owned.
 var loads: std.ArrayList([]u8) = .empty;
 
+/// The mounted leave guards by level (0 Path, 1 Query, 2 Fragment).
+var guards: [3]u32 = .{ 0, 0, 0 };
+/// The close question is on screen; its answer (true: Discard) until `takeAnswer` reads it.
+var asking = false;
+var answered: ?bool = null;
+/// The close questions asked since the start (`expect asked`).
+var asked: u64 = 0;
+
 /// A test-only host mutant of the spec hosts (`BOINK_SPEC_MUTANT`, `scripts/spec-driver.sh`):
-/// `dvui-nav-events-dropped` delivers no event, `dvui-nav-gestures-ignored` maps no gesture.
-const Mutant = enum { none, events_dropped, gestures_ignored };
+/// `dvui-nav-events-dropped` delivers no event, `dvui-nav-gestures-ignored` maps no gesture,
+/// `dvui-leave-back-ignored` and `dvui-leave-navigate-ignored` let the host's own Back and
+/// push pass a leave guard.
+const Mutant = enum { none, events_dropped, gestures_ignored, back_unguarded, navigate_unguarded };
 const spec_host = @hasDecl(@import("root"), "spec_steps");
 var mutant_read = false;
 var mutant_v: Mutant = .none;
@@ -50,6 +62,8 @@ fn mutant(m: Mutant) bool {
         const v = std.mem.span(std.c.getenv("BOINK_SPEC_MUTANT") orelse "");
         if (eq(u8, v, "dvui-nav-events-dropped")) mutant_v = .events_dropped;
         if (eq(u8, v, "dvui-nav-gestures-ignored")) mutant_v = .gestures_ignored;
+        if (eq(u8, v, "dvui-leave-back-ignored")) mutant_v = .back_unguarded;
+        if (eq(u8, v, "dvui-leave-navigate-ignored")) mutant_v = .navigate_unguarded;
     }
     return mutant_v == m;
 }
@@ -65,6 +79,10 @@ pub fn start(flags: []const u8) void {
     const first = core.fromFlags(flags);
     core.reset(if (first.len == 0) "/" else first);
     subs.clearRetainingCapacity();
+    guards = .{ 0, 0, 0 };
+    asking = false;
+    answered = null;
+    asked = 0;
 }
 
 fn isNav(kind: []const u8, arg: []const u8) bool {
@@ -74,7 +92,10 @@ fn isNav(kind: []const u8, arg: []const u8) bool {
 /// Subscription `index` of block `block` was mounted.
 pub fn mounted(block: u64, index: u32, kind: []const u8, arg: []const u8) void {
     if (isNav(kind, arg)) subs.append(gpa, .{ .block = block, .index = index }) catch oom();
-    // DV4: `if (eq(u8, kind, "leave")) core.leaveChanged(arg, true);`
+    if (eq(u8, kind, "leave")) {
+        core.leaveChanged(arg, true);
+        guards[level(arg)] += 1;
+    }
 }
 
 /// Subscription `index` of block `block` stopped (its block is freed).
@@ -85,7 +106,72 @@ pub fn unmounted(block: u64, index: u32, kind: []const u8, arg: []const u8) void
             break;
         };
     }
-    // DV4: `if (eq(u8, kind, "leave")) core.leaveChanged(arg, false);`
+    if (eq(u8, kind, "leave")) {
+        core.leaveChanged(arg, false);
+        guards[level(arg)] -|= 1;
+    }
+}
+
+fn level(arg: []const u8) usize {
+    return @min(std.fmt.parseInt(usize, arg, 10) catch 0, 2);
+}
+
+/// A leave guard is mounted: a close of the main window asks first.
+pub fn guarded() bool {
+    return guards[0] + guards[1] + guards[2] > 0;
+}
+
+/// Put the close question on screen. No-op while it is there.
+pub fn ask() void {
+    if (asking) return;
+    asking = true;
+    asked += 1;
+}
+
+pub fn isAsking() bool {
+    return asking;
+}
+
+pub fn askedCount() u64 {
+    return asked;
+}
+
+/// The user's answer to the question (true: Discard).
+pub fn answer(discard: bool) void {
+    if (!asking) return;
+    asking = false;
+    answered = discard;
+}
+
+/// The answer since the last call, or null.
+pub fn takeAnswer() ?bool {
+    defer answered = null;
+    return answered;
+}
+
+/// The host's own Back and Forward (`core.go`), held by a guard.
+pub fn go(n: i64) bool {
+    if (mutant(.back_unguarded)) return unguarded(.{ .go = n });
+    return core.go(n);
+}
+
+/// The host's own push (`core.hostPush`), held by a guard.
+pub fn push(url: []const u8) void {
+    if (mutant(.navigate_unguarded)) _ = unguarded(.{ .push = url }) else core.hostPush(url);
+}
+
+/// The mutants' move: the guards are uncounted while it is made.
+fn unguarded(move: union(enum) { go: i64, push: []const u8 }) bool {
+    const names = [3][]const u8{ "0", "1", "2" };
+    for (guards, names) |n, l| for (0..n) |_| core.leaveChanged(l, false);
+    defer for (guards, names) |n, l| for (0..n) |_| core.leaveChanged(l, true);
+    switch (move) {
+        .go => |n| return core.go(n),
+        .push => |u| {
+            core.hostPush(u);
+            return true;
+        },
+    }
 }
 
 /// The next event for the port and a copy of the subscriptions that hear it (both owned: free
@@ -204,6 +290,32 @@ test "gestures: Alt+Left and Alt+Right, mouse buttons 4 and 5" {
     try std.testing.expectEqual(@as(?i64, -1), buttonGesture(4));
     try std.testing.expectEqual(@as(?i64, 1), buttonGesture(5));
     try std.testing.expectEqual(@as(?i64, null), buttonGesture(1));
+}
+
+test "leave guards: the history holds, the close question answers once" {
+    start("/a");
+    defer deinit();
+    try std.testing.expect(!guarded());
+    mounted(1, 0, "leave", "0");
+    try std.testing.expect(guarded());
+    push("/b");
+    const held = next().?;
+    try std.testing.expectEqualStrings("held\npush\n1\n/b", held.ev);
+    free(held.ev, held.subs);
+    try std.testing.expectEqualStrings("/a", core.current());
+    ask();
+    ask();
+    try std.testing.expectEqual(@as(u64, 1), askedCount());
+    try std.testing.expect(takeAnswer() == null);
+    answer(false);
+    try std.testing.expectEqual(@as(?bool, false), takeAnswer());
+    try std.testing.expect(takeAnswer() == null);
+    unmounted(1, 0, "leave", "0");
+    try std.testing.expect(!guarded());
+    push("/b");
+    const made = next().?;
+    free(made.ev, made.subs);
+    try std.testing.expectEqualStrings("/b", core.current());
 }
 
 test "the port: commands, events to the mounted subscriptions, the start URL" {

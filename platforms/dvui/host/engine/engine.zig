@@ -198,7 +198,7 @@ pub fn Engine(comptime Sink: type) type {
             }
             pub fn sub(i: u32, sb: *const Core.Compiler.Sub, k: u32) void {
                 SINK.sub(blk(i).base + sb.ref, handleOf(i), k, sb.kind.asSlice(), sb.arg.asSlice());
-                // DV3: the router's port (`nav.zig`); DV4's leave guards go there too.
+                // DV3: the router's port and the leave guards (`nav.zig`).
                 navhost.mounted(handleOf(i), k, sb.kind.asSlice(), sb.arg.asSlice());
             }
             pub fn unsub(i: u32, k: u32) void {
@@ -395,7 +395,7 @@ pub fn Engine(comptime Sink: type) type {
         /// the spec steps `back` and `forward`). True when the history moved (the app gets a `pop`).
         pub fn navGo(n: i64) bool {
             Core.STAT_CALLS = 0;
-            const moved = navhost.core.go(n);
+            const moved = navhost.go(n);
             deliverNav();
             return moved;
         }
@@ -403,7 +403,7 @@ pub fn Engine(comptime Sink: type) type {
         /// DV3: the host's own push (the spec step `navigate`: a link opened while the app runs).
         pub fn navPush(url: []const u8) void {
             Core.STAT_CALLS = 0;
-            navhost.core.hostPush(url);
+            navhost.push(url);
             deliverNav();
         }
 

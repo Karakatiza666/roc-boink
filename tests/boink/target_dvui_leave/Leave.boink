@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+# `<boink:leave>` on the DVUI target: a guard of each level. leave.txt is its scripted run: the
+# history of the host holds a move while a guard of its level is mounted.
+Model : { draft : Str, log : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { draft: "", log: "" }
+</script>
+
+<window title="Leave">
+	<column gap="4">
+		<boink:port name="boink.nav" on={|e| log = "${log}|${Str.replace_each(e, "\n", " ")}"} />
+		<boink:leave when={draft != ""} />
+		<text_input id="draft" bind:value={draft} />
+		<label id="log">{log}</label>
+	</column>
+</window>

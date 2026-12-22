@@ -2434,11 +2434,11 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// `roc build`), linked with the headless host and run on its script with `--boink-test`
 /// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
 /// form, target_dvui_typed typed, target_dvui_labels labels; AW6.1b: target_dvui_await
-/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match; JF7: target_dvui_slots slots; T2: target_dvui_value value; SR6: target_dvui_rec rec; DV6: target_dvui_media media; DV7: target_dvui_frame frame): their app.roc imports the generated module that the test dir keeps (its run.sh
+/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match; JF7: target_dvui_slots slots; T2: target_dvui_value value; SR6: target_dvui_rec rec; DV6: target_dvui_media media; DV7: target_dvui_frame frame; DV4: target_dvui_leave leave): their app.roc imports the generated module that the test dir keeps (its run.sh
 /// checks it equals `boink emit --out`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index, routes) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index, routes) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media, leave) with roc, and run their scripts on the headless host");
     // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
     // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
@@ -2531,6 +2531,7 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "media", .dir = "tests/boink/target_dvui_media", .module = "Media" },
         // DV7: `<boink:frame>`: a time line stepped by the frame subscription.
         .{ .name = "frame", .dir = "tests/boink/target_dvui_frame", .module = "Frame" },
+        .{ .name = "leave", .dir = "tests/boink/target_dvui_leave", .module = "Leave" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });

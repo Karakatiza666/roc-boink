@@ -688,6 +688,8 @@ Step := [
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
 			# The router's history (DV3): the host keeps its stack (`platforms/dvui/host/nav.zig`).
 			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
+			# The leave guard's close question (`<boink:leave>`).
+			CloseWindow | ExpectHeld(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
 		}

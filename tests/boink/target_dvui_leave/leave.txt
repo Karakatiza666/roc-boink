@@ -1,0 +1,17 @@
+# `<boink:leave>` on the headless host (zig build dvui-tpl): a guard holds a push and a Back,
+# and with no guard they are made.
+sim
+navigate "/a"
+expect location "/a"
+type #draft "x"
+navigate "/b"
+expect location "/a"
+expect text #log "|push 1 /a|held push 2 /b"
+back
+expect location "/a"
+expect text #log "|push 1 /a|held push 2 /b|held pop 0 /"
+type #draft ""
+back
+expect location "/"
+expect text #log "|push 1 /a|held push 2 /b|held pop 0 /|pop 0 /"
+expect law

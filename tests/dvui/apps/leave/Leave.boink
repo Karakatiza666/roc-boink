@@ -1,0 +1,57 @@
+<script lang="roc">
+import core.Ctx
+import core.Router
+
+# The DVUI app of tests/dvui/scripts/leave.scm: `<boink:leave>` of each level with the
+# programmatic `Router` (no routes/). A draft guards the path (`Path`, the default), `tabs` the
+# query (`Query`), `anchors` the fragment (`Fragment`); the component Note guards its own text. The
+# host's held navigation shows in `held`; `proceed` and `stay` answer it.
+Model : { nav : Router.Nav, draft : Str, tabs : Bool, anchors : Bool, note : Str }
+
+## What the host reports on `boink.nav`: a navigation it made, one it holds, or a dropped one.
+arrived : Router.Nav, Str -> Router.Nav
+arrived = |nav, text|
+	match Router.event(text) {
+		Ok(Nav(e)) => Router.apply(nav, e)
+		Ok(Held(e)) => { ..nav, held: Held(e) }
+		Ok(Stay) => { ..nav, held: None }
+		Err(_) => nav
+	}
+
+## The held navigation, as the page shows it.
+held_text : Router.Nav -> Str
+held_text = |nav|
+	match nav.held {
+		Held(Push(_, u)) => "push ${u}"
+		Held(Replace(_, u)) => "replace ${u}"
+		Held(Pop(_, u)) => "pop ${u}"
+		None => "none"
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { nav: Router.start("/", 0), draft: "", tabs: Bool.False, anchors: Bool.False, note: "" }
+</script>
+
+<window title="Leave">
+	<column gap="4">
+		<boink:port name="boink.nav" on={|e| nav = arrived(nav, e)} />
+		<boink:leave when={draft != ""} />
+		<boink:leave when={note != ""} />
+		{#if tabs}
+			<boink:leave when={Bool.True} holds={Query} />
+		{/if}
+		<boink:leave when={anchors} holds={Fragment} />
+		<label id="held">{held_text(nav)}</label>
+		<text_input id="draft" bind:value={draft} />
+		<text_input id="note" bind:value={note} />
+		<button id="home" onclick={|_, ctx| Router.replace!(ctx, "/")}>home</button>
+		<button id="about" onclick={|_, ctx| Router.push!(ctx, "/about")}>about</button>
+		<button id="tab" onclick={|_, ctx| Router.push!(ctx, "${Router.path(nav.url)}?tab=2")}>tab</button>
+		<button id="tabs" onclick={|_| tabs = !tabs}>tabs</button>
+		<button id="anchors" onclick={|_| anchors = !anchors}>anchors</button>
+		<button id="proceed" onclick={|_, ctx| Router.proceed!(ctx, nav)}>proceed</button>
+		<button id="stay" onclick={|_, ctx| Router.stay!(ctx, nav)}>stay</button>
+	</column>
+</window>

@@ -537,6 +537,11 @@ if [ $mutant = 1 ]; then
 	if [ "$host" != blitz ]; then
 		kill_template_mutant examples/dvui/counter/specs/counter.scm examples/dvui/counter/Counter.boink "count = count + 1" "count = count + 0" "the counter template without +1" || exit 1
 	fi
+	# The leave guard on DVUI (nav.zig): a host Back and a host push that pass a mounted guard.
+	if [ "$host" != blitz ]; then
+		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-navigate-ignored "a push that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "push /link"' "at the held push of navigate" || exit 1
+		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-back-ignored "a Back that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "pop /"' "at the held Back" || exit 1
+	fi
 	# DV3: the router on DVUI (nav.zig, BOINK_SPEC_MUTANT on the spec host): events of the history that
 	# reach no `boink.nav` port, and Back and Forward gestures that move nothing.
 	if [ "$host" = dvui ]; then

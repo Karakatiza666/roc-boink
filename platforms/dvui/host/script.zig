@@ -1787,6 +1787,27 @@ pub const Dv = if (!use_dvui) struct {
             typeOver(r, h, text);
         }
 
+        /// A close of the main window under a leave guard: the question opens, and a click on
+        /// its Discard or Cancel button answers it.
+        pub fn answerLeave(r: *Run, discard: bool) void {
+            begin(r);
+            navhost.ask();
+            dvui.refresh(null, @src(), null);
+            settle(r);
+            const tag = if (discard) "boink-leave-discard" else "boink-leave-cancel";
+            if (!r.failed) if (dvui.tagGet(tag)) |td| {
+                _ = dvui.currentWindow().addEventMouseMotion(.{ .pt = td.rect.center() }) catch {};
+                dvui.testing.click(.left) catch {};
+                settle(r);
+            } else r.fail("no DVUI widget tagged {s} (the leave question is not shown)", .{tag});
+            if (!r.failed) {
+                const got = navhost.takeAnswer();
+                if (got == null) r.fail("the leave question got no answer", .{}) else if (got.? != discard) r.fail("the leave question answered the other button", .{});
+                settle(r);
+            }
+            finish(r);
+        }
+
         /// `toggle`: a click that must run `change`.
         pub fn toggle(r: *Run, h: u32) void {
             clickFor(r, h, "change");

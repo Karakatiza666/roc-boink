@@ -1,0 +1,8 @@
+test "DVUI leave: onclose runs in place of the question"
+ok 1 fill css "#draft" "x"
+ok 2 close-window
+ok 3 expect-held "none"
+ok 4 expect-text css "#closes" "1"
+ok 5 host "expect" "asked" "0"
+ok 6 expect-law
+passed 6 of 6

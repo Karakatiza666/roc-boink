@@ -1,7 +1,0 @@
-<script lang="roc">
-Model : { draft : Str }
-</script>
-
-<column>
-	<boink:leave when={draft != ""} />
-</column>

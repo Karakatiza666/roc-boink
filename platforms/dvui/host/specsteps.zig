@@ -164,6 +164,9 @@ fn quoteInto(text: []const u8, out: *std.ArrayList(u8)) void {
 
 /// The driver's state beside `script.Run`: the `mark-node` marks and the failure of a step.
 const Spec = struct {
+    /// The outcome of the last `close-window`, and the answer of `(host dialog ...)`.
+    close_held: []const u8 = "none",
+    discard: bool = false,
     r: *script.Run,
     marks: std.ArrayList(struct { name: []const u8, h: u32, gen: u32 }) = .empty,
     /// The reason of the step's failure (owned).
@@ -672,6 +675,25 @@ const Spec = struct {
             return;
         }
         if (eq(u8, cmd, "reload") and w.len == 1) return s.reload();
+        // A close of the main window, as the window manager asks it: its `on_close` runs;
+        // else, under a leave guard, the question (Cancel, unless `(host dialog discard)`; the
+        // walk clicks its button). `expect-held` is `close` when the question kept the window.
+        // The app runs on.
+        if (eq(u8, cmd, "close-window") and w.len == 1) return s.closeWindow();
+        if (eq(u8, cmd, "expect-held") and w.len == 2) {
+            if (!eq(u8, s.close_held, w[1])) s.fail("the close is \"{s}\"", .{s.close_held});
+            return;
+        }
+        if (eq(u8, cmd, "host") and w.len == 3 and eq(u8, w[1], "dialog")) {
+            if (!(eq(u8, w[2], "discard") or eq(u8, w[2], "cancel"))) return s.fail("usage: host dialog discard|cancel", .{});
+            s.discard = eq(u8, w[2], "discard");
+            return;
+        }
+        if (eq(u8, cmd, "host") and w.len == 4 and eq(u8, w[1], "expect") and eq(u8, w[2], "asked")) {
+            const want = s.num(w[3]) orelse return;
+            if (navhost.askedCount() != want) s.fail("asked {d} times", .{navhost.askedCount()});
+            return;
+        }
         // DV3: the router's history (`nav.zig`). `navigate` is a push of the host's own (a link
         // opened while the app runs); `back` and `forward` are the window's gestures: the walk
         // presses Alt+Left and Alt+Right (`widgets.zig`), the engine runs the same gesture's move.
@@ -834,6 +856,23 @@ const Spec = struct {
         tasks.spec_run.reloadEnd();
         s.r.afterStep();
         if (walking and !s.r.failed) W.start(s.r);
+    }
+
+    fn closeWindow(s: *Spec) void {
+        s.close_held = "none";
+        var m = s.r.tree.node(0).first;
+        while (m != NONE and s.r.tree.node(m).kind != .window) m = s.r.tree.node(m).next;
+        if (m == NONE) return s.fail("no window is mounted", .{});
+        if (s.r.tree.handlerOf(m, "close") != null) {
+            if (walking) W.inject(s.r, m, "close", "") else s.r.fire(m, "close", "");
+            return;
+        }
+        if (!navhost.guarded()) return;
+        if (!s.discard) s.close_held = "close";
+        if (walking) return W.answerLeave(s.r, s.discard);
+        navhost.ask();
+        navhost.answer(s.discard);
+        _ = navhost.takeAnswer();
     }
 
     /// Run words as a line of the script driver (`script.Run.step`), with the step's pick.

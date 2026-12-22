@@ -580,8 +580,9 @@ guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Sho
 | Closing the tab, a reload, another origin, `Router.load!` (web) | The browser's own `beforeunload` question (its text cannot be changed) |
 | The system Back, the back gesture and the bar arrow of a phone | A guarded page holds it: the app shows its own question and answers it with `Router.proceed!` or `Router.stay!`. See "The native stack on a phone" |
 | Closing the window, quitting (Blitz) | A "Discard unsaved changes?" dialog with Discard and Cancel, once for each guarded window. A window with an `on_close` handler runs the handler instead: the app decides there |
+| Closing the window (DVUI) | A "Discard unsaved changes?" box over the main window with Discard and Cancel (Escape is Cancel); Discard ends the app. A window with an `onclose` handler runs the handler instead. On macOS, Cmd+Q asks too. A signal (`SIGTERM`, `SIGINT`) ends the app |
 
-`holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. `<boink:leave>` is not on macOS or DVUI in this release: a template that uses it is the error SUBSCRIPTION with that reason, and an L3 `View.leave` does nothing there.
+`holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. On DVUI the guard holds the router's moves (`Router.push!`, `replace!`, `go!`, `reset!`, Back and Forward) and the close of the window. `<boink:leave>` is not on macOS in this release: a template that uses it is the error SUBSCRIPTION with that reason, and an L3 `View.leave` does nothing there.
 
 ### The native stack on a phone
 
