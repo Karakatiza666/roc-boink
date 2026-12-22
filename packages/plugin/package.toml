@@ -1,4 +1,4 @@
-description = "The API of Boink build plugins: the BoinkPlugin hook record and the Build value of an app's Build.roc. A plugin turns another source format, such as markdown, into .boink markup"
+description = "API for Boink build plugins and for the Build.roc of an app that uses them"
 tags = ["boink", "plugins", "build", "codegen", "markdown"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#plugins"

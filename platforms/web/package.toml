@@ -1,4 +1,4 @@
-description = "The Boink platform for the browser: an app builds to WebAssembly and runs with a small JavaScript runtime. One bundle holds the release, check and dev platforms and the starter app"
+description = "Boink platform for browser apps, built to WebAssembly"
 tags = ["boink", "web", "wasm", "browser", "spa", "ssr", "ui"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#1-spa-on-the-web-platform"

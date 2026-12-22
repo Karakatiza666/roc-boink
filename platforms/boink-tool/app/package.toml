@@ -1,4 +1,4 @@
-description = "The boink command as an app for Talon: tln tool install Karakatiza666/roc-boink/boink. boink compiles .boink templates and runs builds, dev servers, tests and the language server"
+description = "The boink command for Talon: compile templates, build, serve and test Boink apps"
 tags = ["boink", "cli", "compiler", "templates", "dev-server", "lsp"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/README.md#the-boink-command"

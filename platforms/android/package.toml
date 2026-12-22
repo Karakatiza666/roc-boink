@@ -1,4 +1,4 @@
-description = "The Boink platform for native Android apps: a Kotlin and Compose host draws the views of .boink templates. It holds the engine libraries for arm64-v8a and x86_64 and apk.sh, which makes the APK"
+description = "Boink platform for native Android apps with views drawn by Compose"
 tags = ["boink", "android", "mobile", "compose", "kotlin", "native", "apk"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/tree/master/templates/new/android"

@@ -1,4 +1,4 @@
-description = "The platform whose host is the boink command, so that Talon can build boink: roc build of an empty app gives the boink executable. Hosts for Linux x64 and arm64, macOS x64 and arm64, and Windows x64"
+description = "Boink platform whose host is the boink command, so that Talon can build boink"
 tags = ["boink", "cli", "talon", "tooling", "compiler"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/README.md#install"

@@ -1,4 +1,4 @@
-description = "The platform that runs an app's Build.roc and its Roc plugins for boink. Its host has no C library, so roc links the plugin runner as one static x86_64 Linux executable"
+description = "Boink platform that runs an app's Build.roc and its Roc build plugins"
 tags = ["boink", "plugins", "build", "linux", "static"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#plugins"

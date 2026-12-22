@@ -1,4 +1,4 @@
-description = "Validation rules that give a typed output, a path for each issue and a hint for each field. It depends on nothing, not even on core, so a Roc server and a Boink client can share one schema"
+description = "Validation rules with typed output and field errors, usable with or without Boink"
 tags = ["boink", "validation", "forms", "schema", "parsing"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#rules-valid"

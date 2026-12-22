@@ -1,4 +1,4 @@
-description = "HTML elements, attributes and events for Boink views (Html.el, Html.on_click, Html.each) and Anim, the CSS animation engine. The web and Blitz platforms render these views"
+description = "HTML elements, events and CSS animation for Boink views on the web and on Blitz"
 tags = ["boink", "ui", "html", "css", "animation", "web", "desktop"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md"

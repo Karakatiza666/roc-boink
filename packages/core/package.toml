@@ -1,4 +1,4 @@
-description = "The shared core of Boink: the View type, Ctx effects, Io tasks, lenses, routing, forms, the template ops of the hosts and TestHost. Every Boink platform and package uses the same core URL"
+description = "Shared core of Boink (views, effects, tasks), used by all Boink platforms and packages"
 tags = ["boink", "ui", "view", "tasks", "lenses", "testing"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md"

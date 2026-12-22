@@ -1,4 +1,4 @@
-description = "The mobile view vocabulary of Boink for the Android Compose host: typed builders (column, row, text, button, text field, checkbox, picker), the look types and animation specs"
+description = "View builders for Boink Android and iOS apps: columns, rows, text, buttons and inputs"
 tags = ["boink", "mobile", "android", "compose", "ui"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/packages/mobile/Mobile.roc"

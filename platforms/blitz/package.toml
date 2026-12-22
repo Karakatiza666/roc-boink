@@ -1,4 +1,4 @@
-description = "The Boink platform for native desktop windows: it renders the same HTML and CSS views as the web with Blitz (Vello on wgpu). Hosts for Linux x64, Linux arm64 and Windows x64"
+description = "Boink platform for native desktop apps that render HTML and CSS with Blitz"
 tags = ["boink", "desktop", "native", "gui", "html", "css", "linux", "windows"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#5-desktop-on-blitz"

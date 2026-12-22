@@ -1,4 +1,4 @@
-description = "The macOS view vocabulary of Boink: typed builders of AppKit views (stacks, text, buttons, fields, lists), shortcut keys and animation specs, for the macOS platform and its .boink templates"
+description = "View builders for Boink macOS apps: AppKit stacks, text, buttons, fields and lists"
 tags = ["boink", "macos", "appkit", "native", "ui", "desktop"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#7-macos"

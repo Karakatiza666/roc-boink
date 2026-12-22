@@ -1,4 +1,4 @@
-description = "Markdown as a plain tree: Md.parse reads CommonMark 0.31.2 with GFM tables and gives the blocks as values with text, no offsets. The types have == and JSON methods. No dependencies"
+description = "Markdown parser (CommonMark with GFM tables) that gives a plain tree of blocks"
 tags = ["boink", "markdown", "commonmark", "parser", "text"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#the-markdown-package"

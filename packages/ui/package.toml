@@ -1,4 +1,4 @@
-description = "Boink UI controls in Roc and plain CSS: select, menu, dialog, toasts, slider, colour picker, tree view and table, with keyboard access and ARIA roles. The same on the web and on Blitz"
+description = "Boink UI controls (menu, dialog, table and more) for web and Blitz apps"
 tags = ["boink", "ui", "widgets", "components", "accessibility", "css"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/examples/widgets_l3/Widgets.roc"

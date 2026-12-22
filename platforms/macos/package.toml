@@ -1,4 +1,4 @@
-description = "The Boink platform for native macOS apps on Apple silicon: a Swift host shows AppKit views from .boink templates. Apps build on macOS 15 or later with no Xcode and no SDK"
+description = "Boink platform for native macOS apps with AppKit views, on Apple silicon"
 tags = ["boink", "macos", "appkit", "swift", "native", "desktop", "gui"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#7-macos"
