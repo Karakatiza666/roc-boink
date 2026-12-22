@@ -71,6 +71,15 @@ expect {
 	h.lawful() and !h.html().contains("<button>a</button>")
 }
 
+# The writes at level 2 reach `c` and nothing above it: the model after a toggle and an add.
+expect {
+	c = Tree.leaf(4, "c")
+	at_c = |x| { ..Tree.sample, kids: [Tree.leaf(2, "a"), { ..Tree.leaf(3, "b"), kids: [x] }] }
+	toggled = TestHost.start(view, start).fire(12, "").model()
+	added = TestHost.start(view, start).fire(13, "").model()
+	toggled.tree == at_c({ ..c, open: Bool.False }) and added.tree == at_c({ ..c, kids: [Tree.leaf(40, "new")] })
+}
+
 # The op list: the op shape of `Template.lower` of the view.
 expect {
 	cx = |_| Ctx.none({})
