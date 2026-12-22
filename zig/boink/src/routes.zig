@@ -1781,13 +1781,14 @@ const Gen = struct {
         // The template.
         const grp = g.s.opts.schema.group;
         try o.print(a, "<{s}{s}{s}>\n", .{ grp.tag, if (grp.attrs.len > 0) " " else "", grp.attrs });
+        // Before the port of the navigations: an event runs both handlers, and the engine's counts are of the last one.
+        if (g.stack()) try o.appendSlice(a, "\t<boink:port name=\"boink.nav\" on={|e, ctx| linked!(e, ctx)} />\n");
         try o.appendSlice(a, "\t<boink:port name=\"boink.nav\" on={|e| {\n" ++
             "\t\tn = next(model, e)\n" ++
             "\t\tnav = n.nav\n" ++
             "\t\troute = n.route\n");
         try o.appendSlice(a, if (g.stack()) "\t\tstack = n.stack\n\t\tmade = n.made\n" else "\t\tpage = n.page\n");
         try o.appendSlice(a, "\t}} />\n");
-        if (g.stack()) try o.appendSlice(a, "\t<boink:port name=\"boink.nav\" on={|e, ctx| linked!(e, ctx)} />\n");
         try o.appendSlice(a, "" ++
             "\t<boink:effect key={verdict_key(model)} on={|_, ctx| enforce!(model, ctx)} />\n");
         var ind: usize = 1;

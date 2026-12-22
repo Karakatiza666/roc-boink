@@ -38,5 +38,9 @@ ok 36 expect-text css "#where" "/h1#intro at 4"
 ok 37 expect-current-location "/router/slash#/h1#intro"
 ok 38 back
 ok 39 expect-text css "#where" "/h1 at 3"
-ok 40 expect-law
-passed 40 of 40
+ok 40 click css "#reset"
+ok 41 expect-text css "#where" "/last at 3"
+ok 42 back
+ok 43 expect-text css "#where" "/ at 2"
+ok 44 expect-law
+passed 44 of 44

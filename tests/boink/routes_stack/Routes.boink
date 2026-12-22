@@ -166,6 +166,7 @@ init! = |flags, ctx| {
 </script>
 
 <column>
+	<boink:port name="boink.nav" on={|e, ctx| linked!(e, ctx)} />
 	<boink:port name="boink.nav" on={|e| {
 		n = next(model, e)
 		nav = n.nav
@@ -173,7 +174,6 @@ init! = |flags, ctx| {
 		stack = n.stack
 		made = n.made
 	}} />
-	<boink:port name="boink.nav" on={|e, ctx| linked!(e, ctx)} />
 	<boink:effect key={verdict_key(model)} on={|_, ctx| enforce!(model, ctx)} />
 	<RoutesLayout bind:user={layouts.root.user} route={route} nav={nav}>
 		<stack>

@@ -53,4 +53,10 @@
     (expect-current-location "/router/slash#/h1#intro")
     (back)
     (expect-text (css "#where") "/h1 at 3")
+    ; NV10: a browser cannot write its history, so a reset replaces the entry with the last URL.
+    (click (css "#reset"))
+    (expect-text (css "#where") "/last at 3")
+    ; The entry before has no fragment: in Hash mode that is the route "/".
+    (back)
+    (expect-text (css "#where") "/ at 2")
     (expect-law)))

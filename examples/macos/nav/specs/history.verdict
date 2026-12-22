@@ -22,5 +22,14 @@ ok 20 expect-current-location "/deep"
 ok 21 expect-visible text "/deep at 1 seen 6"
 ok 22 forward
 ok 23 expect-visible text "/deep at 1 seen 6"
-ok 24 expect-law
-passed 24 of 24
+ok 24 click role button "Reset"
+ok 25 expect-current-location "/r2"
+ok 26 expect-visible text "/r2 at 2 seen 10"
+ok 27 back
+ok 28 expect-visible text "/r1 at 1 seen 11"
+ok 29 back
+ok 30 expect-visible text "/ at 0 seen 12"
+ok 31 back
+ok 32 expect-visible text "/ at 0 seen 12"
+ok 33 expect-law
+passed 33 of 33

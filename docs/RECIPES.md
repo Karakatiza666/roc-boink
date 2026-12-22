@@ -1092,6 +1092,8 @@ The order is the same on every host. In one action (a click, a key, a choice) th
 
 ## Deep links
 
+An Android app gets its scheme from `apk.sh` (GUIDE "Links into the app"): `URL_SCHEME=notes sh <platform>/android/apk.sh apk out arm64-v8a=app.a`. `boink dev` uses the same variable.
+
 A desktop app can open `notes://posts/3` links from other programs. Build it with the scheme:
 
 ```sh

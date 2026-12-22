@@ -901,7 +901,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
         return 2;
     }
     if (which != &schemam.blitz and which != &schemam.macos) {
-        try ctx.err.print(ctx.a, "boink: --url-scheme: the {s} platform has no URL schemes (Blitz and macOS apps do)\n", .{which.name});
+        try ctx.err.print(ctx.a, "boink: --url-scheme: the {s} platform has no --url-scheme (Blitz and macOS apps have it; an Android app gets its scheme from URL_SCHEME=NAME with apk.sh)\n", .{which.name});
         return 2;
     }
     // The executable's place is certain when boink names it.

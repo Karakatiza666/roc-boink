@@ -528,6 +528,8 @@ Data has no router loader. A page loads with `{#await}` and `Http`, and the awai
 
 Work that must outlive the page (save on leave) starts on `ctx.root()` (see Tasks). A layout's await keeps running while a child page changes.
 
+`Router.reset!(ctx, urls)` sets the whole history, the first URL first, and shows the last one: a log-out (`Router.reset!(ctx, [Route.href(Login)])`) or a jump with pages below it. The entries at the start that have the same URL stay; on a phone their screens keep their state. The browser cannot write its history: on the web it is a `Router.replace!` with the last URL.
+
 ### A file for one target
 
 The web and mobile have different elements, so one `.boink` file cannot serve both. A page or a layout can have a file for one target, named `Page.<name>.boink` or `Layout.<name>.boink`. The URLs, `Route`, the Roc modules and the guards of the app stay the same for all targets.
@@ -637,7 +639,28 @@ A `<boink:leave>` on a stack holds only what drops its page:
 | The screen turns | The stack, the drafts and the scroll stay |
 | The system ended the process in the background | The new process pushes the saved URLs before the first frame, so Back goes through them. Page state is made by `init`; keep what must live in `<boink:persist>` |
 | A screen reader | It reads only the screen on top, and gets its title as the name of the screen |
-| A link from outside | `Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system |
+| A link to another app | `Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system |
+
+#### Links into the app
+
+An Android app can open `notes://posts/3` links. Give the scheme when the APK is made:
+
+```sh
+URL_SCHEME=notes sh <platform>/android/apk.sh apk out arm64-v8a=app-arm64.a
+adb shell am start -a android.intent.action.VIEW -d notes://posts/3
+```
+
+The URL after `NAME://` is the app's URL: `notes://posts/3?x=1` is `/posts/3?x=1`. A link is untrusted input, so one with a user, a port, a space, a control character or a backslash, or over 2 KB, is dropped. An unknown URL shows the not-found page, and a page guard applies as always.
+
+A link opens its page with the pages above it in `routes/` below it, so Back goes up through the app. `notes://posts/3` of `routes/Page.boink`, `routes/posts/Page.boink` and `routes/posts/[id=U64]/Page.boink` gives the screens `/`, `/posts`, `/posts/3`. A directory with no page adds no screen.
+
+| The app | What happens |
+|---|---|
+| Not running | It starts with these screens, on its first frame |
+| Running | The stack becomes these screens, as `Router.reset!`: the screens at the start with the same URL stay, with their state |
+| A screen that goes has a `<boink:leave>` draft | The link is held. The stack goes back to that screen, and its page asks |
+
+A router that you write by hand gets a link as the text `link\nURL` on `boink.nav`: `Router.link(e)` reads the URL. Send `Router.reset!` with the URLs you want.
 
 #### Sheets and covers
 
@@ -683,7 +706,7 @@ search_href = |s| Router.with_search(Route.href(Posts), Codec.form({}), s) ?? Ro
 
 A link to a `#fragment` of the page that is open scrolls to the element with that `id`, as in any page: the browser does the move, and the router gives the new entry an index and tells the app (`push`). Back goes to the entry before it with its scroll, Forward comes back to the fragment. A fragment with no element changes the URL only. Under a `<boink:leave holds={Fragment}>` guard the router takes the link itself, so that it can be held. In Hash mode, `#/route` links are routes and any other `#name` keeps the route and adds the fragment. A Back restores the scroll of its entry, and once more one frame later for content that lays out late; a scroll that the visitor makes in between stays.
 
-A deep link is the URL at the start. Web: the page URL, with the base removed. Blitz: `--route=URL` in the arguments, and a link of the app's URL scheme (`boink build --url-scheme=NAME`, RECIPES "Deep links"). The Back and Forward keys (Alt+Left, Alt+Right) work on Blitz. On Blitz, a spec's staged answers come with the first step, so a page that loads data at mount shows it after that step.
+A deep link is the URL at the start. Web: the page URL, with the base removed. Blitz: `--route=URL` in the arguments, and a link of the app's URL scheme (`boink build --url-scheme=NAME`, RECIPES "Deep links"). Android: a link of the app's URL scheme (`URL_SCHEME=NAME` for `apk.sh`), see "Links into the app". The Back and Forward keys (Alt+Left, Alt+Right) work on Blitz. On Blitz, a spec's staged answers come with the first step, so a page that loads data at mount shows it after that step.
 
 ### A router without files
 

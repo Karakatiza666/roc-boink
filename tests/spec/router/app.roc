@@ -99,6 +99,19 @@ view =
 				],
 				[text("Hash URLs")],
 			),
+			el(
+				"button",
+				[
+					attr("id", "reset"),
+					on_click_with(
+						|m, ctx| {
+							Router.reset!(ctx, ["/first", "/last"])
+							m
+						},
+					),
+				],
+				[text("Reset")],
+			),
 			el("a", [attr("id", "h1"), attr("href", "#/h1")], [text("Hash route")]),
 			el("a", [attr("id", "intro"), attr("href", "#intro")], [text("Fragment")]),
 			el(

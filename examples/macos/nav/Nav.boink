@@ -34,5 +34,6 @@ init! = |flags, ctx| {
 		<button onclick={|_, ctx| Router.push!(ctx, "/a?x=1")}>Push</button>
 		<button onclick={|_, ctx| Router.replace!(ctx, "/b")}>Replace</button>
 		<button onclick={|_, ctx| Router.go!(ctx, -1)}>Back</button>
+		<button onclick={|_, ctx| Router.reset!(ctx, ["/", "/r1", "/r2"])}>Reset</button>
 	</hstack>
 </vstack>
