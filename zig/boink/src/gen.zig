@@ -22134,7 +22134,7 @@ test "PU0: an item of `<script module>` is `M.name` at its use, with no line tha
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "<script lang=\"roc\">\nModel : { n : I64, xs : List(I64) }\n\nshow : { k : I64, total : I64 } -> I64\nshow = |r| r.k + r.total\n</script>\n<script module lang=\"roc\">\ninit! = |_| { n: 0, xs: [] }\n\nleft : Model -> I64\nleft = |m| m.n\n\ntotal : I64\ntotal = 3\n\na : I64\na = 1\n</script>\n<main><p>{left(model) + xs.map(|left| left).len().to_i64()}</p><p>{show({ k: 1, total })}</p><p>{n + a}</p></main>";
+    const src = "<script lang=\"roc\">\nModel : { n : I64, xs : List(I64) }\n\nshow : { k : I64, total : I64 } -> I64\nshow = |r| r.k + r.total\n</script>\n<script module lang=\"roc\">\ninit! = |_| { n: 0, xs: [] }\n\nleft : Model -> I64\nleft = |m| m.n\n\ntotal : I64\ntotal = 3\n\na : I64\na = 1\n</script>\n<main><p>{left(model) + xs.map(|left| left).len().to_i64()}</p><p>{show({ k: 1, total })}</p><p>{n + a}</p>{#each xs as x (x)}<i>{x}</i>{/each}</main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
     // In place; the Roc binder `left` is not the item.
@@ -22144,8 +22144,9 @@ test "PU0: an item of `<script module>` is `M.name` at its use, with no line tha
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "n + M.a") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "left = M.left") == null);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "total = M.total") == null);
-    // An annotation is not code: its type variable `a` is not the item `a`.
+    // An annotation is not code, also after a definition: its type variable `a` is not the item `a`.
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_str : a -> Str") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_range : List(a), List(U64), U64 -> List(a)") != null);
     // The run of the use starts at `left`, after `M.`, which has no run; the pun's `total` has its run too.
     const at = std.mem.indexOf(u8, out.roc, use).? + 2;
     const line_start = std.mem.lastIndexOfScalar(u8, out.roc[0..at], '\n').? + 1;
