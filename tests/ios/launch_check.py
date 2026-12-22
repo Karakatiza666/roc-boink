@@ -5,7 +5,8 @@
 
 Checks: Info.plist parses; UILaunchScreen names UIImageName and UIColorName; CFBundleIconName is AppIcon;
 Assets.xcassets has the image set, the colour set and the app icon set that those names point to; every
-file named in a Contents.json exists and is a PNG of the size its scale says (LaunchLogo 128 pt, icon 1024 px).
+file named in a Contents.json exists and is a PNG of the size its scale says (LaunchLogo 128 pt, icon 1024 px);
+no two Swift files of one module (Core+Render+Live, Core+Render+Replay) have the same name.
 Exit 1 with a message for each problem."""
 import json, os, plistlib, struct, sys
 
@@ -57,6 +58,15 @@ def main():
     c, _ = contents("LaunchBackground.colorset")
     if not c.get("colors"):
         bad.append("LaunchBackground.colorset: no colour")
+    # swiftc refuses two files of one name in one module: the live app is Core+Render+Live, the replay app Core+Render+Replay.
+    for mod in (("Core", "Render", "Live"), ("Core", "Render", "Replay")):
+        seen = {}
+        for d in mod:
+            for f in sorted(os.listdir(os.path.join(app, d))):
+                if f.endswith(".swift"):
+                    if f in seen:
+                        bad.append(f"{d}/{f} and {seen[f]}/{f}: one file name twice in the module {'+'.join(mod)}")
+                    seen[f] = d
     for b in bad:
         print("launch_check.py:", b, file=sys.stderr)
     sys.exit(1 if bad else 0)

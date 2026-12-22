@@ -104,6 +104,13 @@ struct ReplayError: Error, CustomStringConvertible {
         for line in (text("intents.txt") ?? "").split(separator: "\n").map(String.init) {
             let w = line.split(separator: " ").map(String.init)
             guard w.count >= 2, let t = Int(w[0]), w[1] != "step" else { continue }
+            // A turn of the host's own (a system Back, a tab tap: NV4, NV11) has no intent line: apply it first, as the Core test does.
+            while s.next < t, s.failure == nil {
+                print("CASE \(name) host turn \(s.next)")
+                await pause(gaps.ms[s.next] ?? 600)
+                s.applyNext()
+            }
+            if let f = s.failure { throw ReplayError(description: f) }
             if t != s.next { throw ReplayError(description: "\(line): the next turn is \(s.next)") }
             if gaps.remount == t {
                 // The page goes and comes again, as in a navigation stack, and it is a node under the root.
