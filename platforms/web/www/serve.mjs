@@ -43,6 +43,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/locks.js'], type: 'text/javascript' };
     case '/gpu.js':
       return { files: ['platforms/web/www/gpu.js'], type: 'text/javascript' };
+    case '/jobs.js':
+      return { files: ['platforms/web/www/jobs.js'], type: 'text/javascript' };
     case '/pointer.js':
       return { files: ['platforms/web/www/pointer.js'], type: 'text/javascript' };
     case '/test-clock.js':

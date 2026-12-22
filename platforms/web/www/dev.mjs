@@ -40,7 +40,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const headers = (type) => ({ 'content-type': type, 'cache-control': 'no-store' });
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain', '.wasm': 'application/wasm' };
 const site = path.join(buildDir, 'site');
-const addons = new Set(['router', 'pointer', 'stream', 'locks', 'gpu']);
+const addons = new Set(['router', 'pointer', 'stream', 'locks', 'gpu', 'jobs']);
 
 const state = { build: 0, error: '', specs: null, nokeep: '' };
 const pages = new Set();

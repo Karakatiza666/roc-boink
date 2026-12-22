@@ -451,12 +451,14 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   const files = new Map();
   let nextFile = 1;
   // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
-  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 and up):
-  // `m[name](files, storagePrefix, root)` gives the handler, `(k, num, text,
+  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 133) and of core
+  // Worker (jobs.js: 140 to 142): `m[name](files, storagePrefix, root, module, signal)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
   // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
   // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root)))).then((f) => f(...a), (e) => [name == 'gpu' ? 3 : 0, e.message]);
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  // The id of the last job of `core.Worker` this instance asked for.
+  let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
   // samples of a move, and the effects `release_pointer!` and `unlock_pointer!` (port
   // `boink.pointer`). `withPointer(f)` loads it and calls `f(hooks)`; `hooks` once it is there.
@@ -2465,9 +2467,17 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     const live = x.task_ctl(task, 0) === 1;
     const k = kind - 100;
     const text = str(ap, al);
-    // The transfer kinds 105 to 109 (stream.js) and the GPU kinds from 120 (gpu.js) wait as kind 1
-    // does; not 127 (a GPU free), 140 and 142 (Worker submit and cancel), which do not wait.
-    switch ((k > 77 && k < 80 || k > 104) && k != 127 && k != 140 && k != 142 ? 1 : k) {
+    // Worker submit (140) and cancel (142) answer at once, so the id of a job is made here;
+    // jobs.js gets them in order. Its wait (141) is one of the waits below.
+    if (k === 140 || k === 142) {
+      if (!live) return 2;
+      const id = k === 140 ? ++jobsMade : num;
+      streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
+      return answer(out, 200, '', id);
+    }
+    // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js) and the job wait
+    // 141 (jobs.js) wait as kind 1 does; not 127 (a GPU free), which does not wait.
+    switch ((k > 77 && k < 80 || k > 104) && k != 127 ? 1 : k) {
       case 0:
         return 0;
       case 5:
@@ -2587,7 +2597,7 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);

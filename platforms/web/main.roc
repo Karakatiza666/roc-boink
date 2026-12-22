@@ -24,6 +24,7 @@ platform ""
 		"roc_drop_model": drop_model_for_host,
 		"roc_drop_str": drop_str_for_host,
 		"roc_init": init_for_host!,
+		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
@@ -51,7 +52,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -62,6 +63,7 @@ import core.Out
 import core.Await
 import core.Template exposing [Block]
 import core.App
+import core.Worker
 import Host
 import Task
 import WebSocket
@@ -181,6 +183,15 @@ keep_load_for_host = |text, b|
 	match main.?keep {
 		Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))
 		Err(MissingField) => Err("no keep")
+	}
+
+# A job of `main.jobs` by name (core `Worker`). The web host calls it in a worker's own
+# instance, which never ran `roc_init`.
+job_for_host : Str, List(U8) -> Try(List(U8), Str)
+job_for_host = |name, input|
+	match main.?jobs {
+		Ok(jobs) => Worker.run_named(jobs, name, input)
+		Err(MissingField) => Err("no job ${name}")
 	}
 
 # Apply a reply. The model box is consumed, so the write is in place.

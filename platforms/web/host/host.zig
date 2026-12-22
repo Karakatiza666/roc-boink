@@ -460,6 +460,27 @@ export fn start(flags_ptr: usize, flags_len: usize, hydrate: u32) void {
     if (DEBUG and E.CHECK) dbgCapture();
 }
 
+/// The answer of `run_job`: [ok, ptr, len] of the output bytes, or of the error text.
+var JOB_OUT: [3]u32 = undefined;
+var JOB_ERR: RocStr = undefined;
+
+/// A `core.Worker` job (design 7.4), in a worker's own instance that never ran `start` (the
+/// allocator starts itself). The instance runs one job and is dropped, so nothing is freed
+/// here. The canary comes first: the allocator checks the stack against it.
+export fn run_job(name_ptr: usize, name_len: usize, ptr: usize, len: usize) *const [3]u32 {
+    lib.canary.writeStackCanary();
+    lib.roc.LOG_CRASH = true;
+    const r = abi.roc_job(StrOps.fromParts(name_ptr, name_len), bytesFrom(ptr, len));
+    const ok = r.tag == .Ok;
+    var out: []const u8 = undefined;
+    if (ok) out = r.payload_ok().items() else {
+        JOB_ERR = r.payload_err();
+        out = slice(&JOB_ERR);
+    }
+    JOB_OUT = .{ @intFromBool(ok), @intCast(@intFromPtr(out.ptr)), @intCast(out.len) };
+    return &JOB_OUT;
+}
+
 /// A block handle from JS: its low and high words (runtime.js `two`).
 inline fn handle(lo: u32, hi: u32) E.Handle {
     return @as(E.Handle, hi) << 32 | lo;

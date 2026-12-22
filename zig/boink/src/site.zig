@@ -47,18 +47,23 @@ const default_icons = @import("default_icons");
 pub const boink_dir = "_boink";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu" };
+const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
 /// app with no GPU gets no byte more.
 const gpu_mark = "boink:core.GpuDevice.open!";
 
-/// `in` with the add-ons that its wasm can ask for: `gpu` only with `gpu_mark` in the wasm.
+/// The same for `jobs` (jobs.js): the text of kind 140 (`submit_mark` in packages/core/Worker.roc).
+const jobs_mark = "boink:core.Worker.submit!";
+
+/// `in` with the add-ons that its wasm can ask for: `gpu` and `jobs` only with their mark in the wasm.
 fn usedAddons(a: Allocator, in: Input) !Input {
-    if (std.mem.indexOf(u8, in.wasm, gpu_mark) != null) return in;
     var keep: std.ArrayList(Addon) = .empty;
-    for (in.platform.addons) |ad| if (!std.mem.eql(u8, ad.name, "gpu")) try keep.append(a, ad);
+    for (in.platform.addons) |ad| {
+        const mark: []const u8 = if (std.mem.eql(u8, ad.name, "gpu")) gpu_mark else if (std.mem.eql(u8, ad.name, "jobs")) jobs_mark else "";
+        if (std.mem.indexOf(u8, in.wasm, mark) != null) try keep.append(a, ad);
+    }
     var out = in;
     out.platform.addons = keep.items;
     return out;
@@ -140,6 +145,14 @@ const Maker = struct {
     }
 };
 
+/// The policy of boink's pages lets jobs.js (core `Worker`) make its workers from a blob URL.
+fn workerSrc(platform: Platform) []const u8 {
+    for (platform.addons) |ad| {
+        if (std.mem.eql(u8, ad.name, "jobs")) return " worker-src blob:;";
+    }
+    return "";
+}
+
 /// The first 8 hex digits of the SHA-256 of `data`.
 fn hash8(a: Allocator, data: []const u8) ![]const u8 {
     var sum: [32]u8 = undefined;
@@ -181,7 +194,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     // The shell.
     const shell: []const u8 = blk: {
         const boot_url = try std.fmt.allocPrint(a, "{s}{s}/boot.js", .{ prefix, boink_dir });
-        var tags = try tagsOf(a, prefix, runtime_name, wasm_name, boot_url, template);
+        var tags = try tagsOf(a, prefix, runtime_name, wasm_name, boot_url, template, workerSrc(in.platform));
         if (!ownIcon(template, www.items)) {
             tags.links = try std.fmt.allocPrint(a, "<link rel=\"icon\" href=\"{s}favicon.svg\" type=\"image/svg+xml\">\n<link rel=\"icon\" href=\"{s}favicon.ico\" sizes=\"any\">\n{s}", .{ prefix, prefix, tags.links });
             try m.put("favicon.svg", default_icons.svg, "");
@@ -361,10 +374,10 @@ const Tags = struct {
     script: []const u8,
 };
 
-fn tagsOf(a: Allocator, prefix: []const u8, runtime_name: []const u8, wasm_name: []const u8, boot_url: []const u8, template: ?[]const u8) !Tags {
+fn tagsOf(a: Allocator, prefix: []const u8, runtime_name: []const u8, wasm_name: []const u8, boot_url: []const u8, template: ?[]const u8, workers: []const u8) !Tags {
     const own_csp = if (template) |t| hasCsp(t) else false;
     return .{
-        .csp = if (own_csp) "" else "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'\">\n",
+        .csp = if (own_csp) "" else try std.fmt.allocPrint(a, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' 'wasm-unsafe-eval';{s} object-src 'none'; base-uri 'none'\">\n", .{workers}),
         .links = try std.fmt.allocPrint(a, "<link rel=\"modulepreload\" href=\"{s}{s}/{s}\">\n<link rel=\"preload\" href=\"{s}{s}/{s}\" as=\"fetch\" crossorigin>\n", .{ prefix, boink_dir, runtime_name, prefix, boink_dir, wasm_name }),
         .script = try std.fmt.allocPrint(a, "<script type=\"module\" src=\"{s}\"></script>\n", .{boot_url}),
     };
@@ -689,7 +702,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     const enc = std.base64.standard.Encoder;
     var hb: [enc.calcSize(32)]u8 = undefined;
     const own_csp = if (template) |t| hasCsp(t) else false;
-    const csp: []const u8 = if (own_csp) "" else try std.fmt.allocPrint(a, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'sha256-{s}' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'\">\n", .{enc.encode(&hb, &sum)});
+    const csp: []const u8 = if (own_csp) "" else try std.fmt.allocPrint(a, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'sha256-{s}' 'wasm-unsafe-eval';{s} object-src 'none'; base-uri 'none'\">\n", .{ enc.encode(&hb, &sum), workerSrc(in.platform) });
     const wb = try a.alloc(u8, enc.calcSize(in.wasm.len));
     const scripts = try std.fmt.allocPrint(a, "<script type=\"application/octet-stream\" id=\"boink-wasm\">{s}</script>\n<script type=\"module\">{s}</script>\n", .{ enc.encode(wb, in.wasm), module });
 
@@ -1007,7 +1020,7 @@ test "site: the template gets boink's tags before </head>, its own CSP is kept, 
     defer arena.deinit();
     const a = arena.allocator();
     var m: Maker = .{ .a = a, .io = std.testing.io, .in = testIn(null, .{}) };
-    const tags = try tagsOf(a, "", "runtime.x.js", "app.y.wasm", "_boink/boot.js", null);
+    const tags = try tagsOf(a, "", "runtime.x.js", "app.y.wasm", "_boink/boot.js", null, "");
     const ok = (try spliceTemplate(&m, "www/index.html", "<html><head><title>T</title></head><body><div id=\"app\"></div></body></html>", tags)).?;
     try std.testing.expect(std.mem.indexOf(u8, ok, "<title>T</title><meta http-equiv=\"Content-Security-Policy\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, ok, "boot.js\"></script>\n</head>") != null);
@@ -1053,6 +1066,30 @@ test "single: the wasm is a data block, the module has no export, the CSP is the
     var b: [44]u8 = undefined;
     const want = try std.fmt.allocPrint(a, "script-src 'sha256-{s}' 'wasm-unsafe-eval'", .{std.base64.standard.Encoder.encode(&b, &sum)});
     try std.testing.expect(std.mem.indexOf(u8, html, want) != null);
+}
+
+test "site and single: the add-on jobs and its policy only when the wasm holds the mark of Worker.submit!" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.platform = .{ .runtime = "export async function mount(o) {\n  return o;\n}\n", .addons = &.{.{ .name = "jobs", .text = "export function jobs() {}\n" }} };
+    var single = in;
+    single.web = .{ .shape = .single, .path = "app.html" };
+    const plain = try make(a, std.testing.io, in);
+    const plain1 = try makeSingle(a, std.testing.io, single);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/jobs.") == null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(plain.files, "index.html"), "worker-src") == null);
+    try std.testing.expect(std.mem.indexOf(u8, plain1.files[0].data, "jobs: lazy(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, plain1.files[0].data, "worker-src") == null);
+    in.wasm = "wasm boink:core.Worker.submit! bytes";
+    single.wasm = in.wasm;
+    const used = try make(a, std.testing.io, in);
+    const used1 = try makeSingle(a, std.testing.io, single);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, used.files), "_boink/jobs.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(used.files, "index.html"), "worker-src blob:;") != null);
+    try std.testing.expect(std.mem.indexOf(u8, used1.files[0].data, "jobs: lazy(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, used1.files[0].data, "worker-src blob:;") != null);
 }
 
 test "site and single: the add-on gpu only when the wasm holds the mark of GpuDevice.open!" {

@@ -1,6 +1,7 @@
 import View
 import Ctx
 import Template
+import Worker
 
 ## An app as one value: what a platform `requires` as `main : App(model)`.
 ## An app builds it with `App.{ ... }` and names only the optional fields it has:
@@ -16,6 +17,7 @@ import Template
 ## - `ops` is the view lowered to template ops by boink; a platform uses it in place of
 ##   lowering `view` at run time.
 ## - `keep` saves and loads the model over a rebuild in dev mode (`Ctx.Keep`).
+## - `jobs` lists the jobs a worker can run (`Worker.entry`), by name.
 ## - `dev` marks a dev build (`boink dev` writes it into its copy of the app), so a platform
 ##   links its dev-mode code only when the field is there.
 ##
@@ -28,5 +30,6 @@ App(model) := {
 	view : View(model),
 	ops ?: (Template.Block -> Ctx(model)), (Template.Block, View(model) => {}) -> Template(model),
 	keep ?: Ctx.Keep(model),
+	jobs ?: List(Worker.Entry),
 	dev ?: {},
 }

@@ -449,7 +449,7 @@ Request data reaches the page only through `Html.render` and the flags element.
 
 ### CSP
 
-The example sends `Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'` with every page. `'wasm-unsafe-eval'` lets the browser compile `app.wasm`. The page has no inline script: the boot is the file `_boink/boot.js` that `boink build` writes (the test hook is a file too, in the check flavor only), and the flags element is a JSON data block, which the browser does not run. `Shell.csp` has the policy; a CSP header should match the meta tag that the shell has (a meta tag cannot carry `frame-ancestors` or `sandbox`).
+The example sends `Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'` with every page. `'wasm-unsafe-eval'` lets the browser compile `app.wasm`. The page has no inline script: the boot is the file `_boink/boot.js` that `boink build` writes (the test hook is a file too, in the check flavor only), and the flags element is a JSON data block, which the browser does not run. `Shell.csp` has the policy; a CSP header should match the meta tag that the shell has (a meta tag cannot carry `frame-ancestors` or `sandbox`). An app with `core.Worker` jobs adds `worker-src blob:` to its header.
 
 A routed app has one inline style attribute: its router root is `<div style="display: contents">`, so that the root layout's element is a child of `#app` for the app's CSS. A policy with no `style-src`, or with `style-src 'unsafe-inline'`, needs nothing. A policy with a strict `style-src` (or `default-src 'self'`) blocks an inline style attribute: add the hash of its value to the directive of the table:
 
@@ -1305,7 +1305,7 @@ build = Build.{ web: Web.single("app.html") }
 |---|---|
 | The wasm | Base64 text in `<script type="application/octet-stream" id="boink-wasm">`: the browser never runs a script of another type, and the CSP does not apply to it. The boot decodes it and gives the bytes to `mount` |
 | The module | One `<script type="module">`: the text of `runtime.js` without its `export` keywords, each add-on (`router`, `pointer`, `stream`) as a function that runs when the runtime asks for it, and the boot. A file of the platform with an `import` or an `export` of another shape is WEB SINGLE |
-| The CSP | `<meta http-equiv="Content-Security-Policy">` with `script-src 'sha256-<hash of the module>' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'`. A meta policy works on a `file:` page. No `unsafe-inline`, no `blob:` |
+| The CSP | `<meta http-equiv="Content-Security-Policy">` with `script-src 'sha256-<hash of the module>' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'`. A meta policy works on a `file:` page. No `unsafe-inline`, no `blob:` An app with `core.Worker` jobs also has `worker-src blob:`; so does its site. |
 | The CSS | The top-level `www/*.css` in one `<style>`, in name order. A `url(img/x.png)` in the CSS, and an `href` or `src` in a tag of your `www/index.html` that names a file of `www/` (`<link rel="icon" href="favicon.ico">`), become `data:` URLs |
 | `www/` files | Other files are not in the file. boink lists them in the warning WEB SINGLE ASSETS: reference them by a full URL, or use `Web.site` |
 | The shell | Your `www/index.html` as for a site (an `id="app"` element, no script of your own), else boink's own |

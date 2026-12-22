@@ -20,6 +20,7 @@
 //!   zig build e2e-templates-1 to -4  its four parts, one CI step each
 //!   zig build spec-web-gpu  the shared GPU specs on the web runner with WebGPU, and mutants (scripts/spec-web-gpu.sh)
 //!   zig build gpu-web  core GpuDevice and Gpu on the web: www, a built site, a single file, mutants (scripts/gpu-web.sh)
+//!   zig build worker-web  core Worker on the web (scripts/worker-web.sh)
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
@@ -603,6 +604,16 @@ pub fn build(b: *std.Build) void {
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         b.step("spec-web-gpu", "The shared GPU specs (tests/spec/specs/gpu_*.scm) on the web runner with WebGPU, and their gpu.js mutants (scripts/spec-web-gpu.sh)").dependOn(&run.step);
+    }
+    {
+        // `core.Worker` on the web (jobs.js, design 7.4): tests/spec/worker in headless Chromium, on
+        // the built site too, and four jobs.js mutants (scripts/worker-web.sh).
+        const run = b.addSystemCommand(&.{ "scripts/worker-web.sh", roc, opt });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        if (boink_step) |s| run.step.dependOn(s);
+        run.setEnvironmentVariable("BOINK", boink_path);
+        b.step("worker-web", "core Worker on the web (jobs.js), its browser test and mutants (scripts/worker-web.sh)").dependOn(&run.step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
     // check host. e2e-templates runs all 32 tests as one job; it can go past the 600 s cap, so
