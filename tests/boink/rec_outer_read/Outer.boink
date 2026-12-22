@@ -1,0 +1,16 @@
+<script lang="roc">
+import Tree
+
+Model : { tree : Tree, selected : U64 }
+</script>
+
+<!-- A body that reads a field outside the part (G4, REC7): the `{#each}` of the edge watches
+     `selected`, since the levels below are in its items. -->
+{#snippet node(n : Tree)}
+	<li class:selected={selected == n.id}>
+		<button onclick={|_| selected = n.id}>{n.name}</button>
+		<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>
+	</li>
+{/snippet}
+
+<main><ul>{@render node(tree)}</ul></main>

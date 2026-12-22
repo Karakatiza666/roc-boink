@@ -1,0 +1,13 @@
+<script lang="roc" component>
+# A component that uses itself (docs/STATEFUL_RECURSION_DESIGN.md G2, D9): its node is the bind
+# `node`; `sel` passes on unchanged (REC11); `depth` is a constant of each level (D6).
+import Tree
+Binds : { node : Tree, sel : U64 }
+Props : { depth : U64 }
+</script>
+
+<li class:selected={sel == node.id}>
+	<button onclick={|_| node.open = !node.open}>{node.name} {depth}</button>
+	<button onclick={|_| sel = node.id}>select</button>
+	{#if node.open}<ul>{#each node.kids as k (k.id)}<TreeNode bind:node={k} bind:sel={sel} depth={depth + 1} />{/each}</ul>{/if}
+</li>

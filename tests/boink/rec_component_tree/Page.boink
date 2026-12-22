@@ -1,0 +1,11 @@
+<script lang="roc">
+import Tree
+import TreeNode
+
+Model : { tree : Tree, selected : U64 }
+</script>
+
+<main>
+	<p>{selected}</p>
+	<ul><TreeNode bind:node={tree} bind:sel={selected} depth={0} /></ul>
+</main>

@@ -1057,6 +1057,10 @@ const BindKind = union(enum) {
     module_item: []const u8,
     /// The start of a snippet body: names below it are not visible (lexical scope).
     barrier,
+    /// SR2: the node parameter of a body of a recursive part (its body in `Gen.sr_bodies`): a place.
+    rec: u32,
+    /// SR2: a constant parameter of a body of a recursive part (a level argument, D6), read-only.
+    lvl: u32,
     /// P3b: a Roc local of the function of a recursive snippet (a parameter, an item, an index, a
     /// `{@const}`, a payload name, a `{#key as}` name): read by its name, no prelude line, no read.
     local,
@@ -1097,7 +1101,8 @@ const Place = struct {
     /// `arg`: a slot argument in the content of a use (C4, `Gen.args`).
     /// `iter`: the list that the `{#each}` with this id makes from its source (IT1: a value with
     /// `iter` that is not a List path), read-only.
-    root: union(enum) { field: []const u8, item: u32, model, part: u32, payload: u32, arg: u32, iter: u32 },
+    /// `rec`: the node of a recursive part (SR2), its body in `Gen.sr_bodies`.
+    root: union(enum) { field: []const u8, item: u32, model, part: u32, payload: u32, arg: u32, iter: u32, rec: u32 },
     path: []const []const u8,
 
     fn eql(x: Place, y: Place) bool {
@@ -1109,6 +1114,7 @@ const Place = struct {
             .payload => |k| y.root == .payload and y.root.payload == k,
             .arg => |k| y.root == .arg and y.root.arg == k,
             .iter => |k| y.root == .iter and y.root.iter == k,
+            .rec => |k| y.root == .rec and y.root.rec == k,
         };
         if (!same_root or x.path.len != y.path.len) return false;
         for (x.path, y.path) |p, q| if (!std.mem.eql(u8, p, q)) return false;
@@ -1319,6 +1325,68 @@ const RecSite = struct {
 /// parameter that is the node of each in `nodes`), or a component that uses itself (no snippet).
 const RecPart = struct { snips: []const u32, nodes: []const ?u32, sites: []const RecSite };
 
+/// SR2: a recursive part with state at one root render (an instance, docs/STATEFUL_RECURSION_DESIGN.md
+/// 6.2), or the component that uses itself (one instance). Its bodies are `first` to
+/// `first + n`, in the order of `RecPart.snips`; `root` the body the root render renders. `k0`:
+/// the each depth at the root render. `root_place` or `root_code`: the node there. `aliases`:
+/// the places of the parameters the part writes, by parameter; `lvl_codes`: the codes of the
+/// constant parameters at the root render. `cap`: the levels; `cap_t`: the env entries of the
+/// cap (`cap` times the least `E`). `fns`: its functions, written at the root render.
+const RecInst = struct {
+    part: u32,
+    pos: u32,
+    k0: u32,
+    first: u32,
+    n: u32,
+    root: u32,
+    root_place: ?Place = null,
+    root_code: ?Code = null,
+    aliases: []const ?Binding = &.{},
+    lvl_codes: []const ?Code = &.{},
+    key: u32 = 0,
+    base: []const u8 = "",
+    cap: u32 = 64,
+    cap_t: u32 = 64,
+    exact: u32 = 0,
+    fns: std.ArrayList(Buf) = .empty,
+    outer: std.ArrayList(Place) = .empty,
+    outer_pos: std.ArrayList(u32) = .empty,
+    outer_all: ?u32 = null,
+};
+
+/// SR2: what a parameter of a body of a recursive part is.
+const RecParam = enum { node, alias, lvl };
+
+/// SR2: the body of one snippet of a recursive part in one instance (or of the component).
+/// `node`: the name of the node; `ty`: its type. `params`: what each parameter is; `lvls`: the
+/// names of the constant parameters (or value props), read from `boink_rec_<body>_args`. The
+/// site: `next` the body it renders, `edge` the each ids around it (outermost first),
+/// `site_lines` and `site_args` the record of the next level's constant parameters (names
+/// `boink_n`, `boink_a`, `boink_x<k>`, `boink_p`). `deps`: the read set of a constant
+/// parameter. `spec`, `cap_spec`: its op list and the cap's.
+const RecBody = struct {
+    inst: u32,
+    snip: ?u32,
+    node: []const u8,
+    ty: ?[]const u8 = null,
+    params: []const RecParam = &.{},
+    lvls: []const []const u8 = &.{},
+    pos: u32 = 0,
+    tree: VNode = .{ .text = "\"\"" },
+    cap: VNode = .{ .text = "\"\"" },
+    next: u32 = 0,
+    site_pos: u32 = 0,
+    edge: []const u32 = &.{},
+    site_lines: []const Buf = &.{},
+    site_args: ?Buf = null,
+    deps: u64 = 0,
+    spec: ?u32 = null,
+    cap_spec: ?u32 = null,
+    bt: ?u32 = null,
+    used_over: bool = false,
+    used_args: bool = false,
+};
+
 /// A `{:then v}` or `{:catch e}` part of an await (AW3).
 const PartInfo = struct {
     await_: u32,
@@ -1406,6 +1474,10 @@ const VNode = union(enum) {
     await_: struct { id: u32, pending: *VNode },
     /// A view value (`{@render e}`, R4): its id in `Gen.values`.
     value: u32,
+    /// SR2: the site of a recursive part (or its root render): a remount switch on key hole
+    /// `key` in the write base `base`, whose branch is body `body` at the level after `step`
+    /// env entries (`boink_l + step`; 0 at the root render).
+    rec: struct { body: u32, key: u32, base: []const u8, step: u32, root: bool },
     /// FM14: the check note of a form (`View.note(...)`), in the view only: no op, no hole.
     /// `root`, `path`: the form as a model field (`boink_m.root.path`), `text` its name.
     note: struct { text: []const u8, root: []const u8, path: []const []const u8 },
@@ -1940,6 +2012,21 @@ pub const Gen = struct {
     rec_reads: std.ArrayList(Gen.Bound) = .empty,
     /// SR1: the recursive parts with state that passed the checks of REC2 to REC6, for the emit.
     rec_parts: std.ArrayList(RecPart) = .empty,
+    /// SR2: the instances of the recursive parts, their bodies, the body being analysed or
+    /// lowered (`sr_cur`), the instances made so far in this pass (`sr_counter`). `sr_view`: the
+    /// view of a body is being written (`boink_l` is its level). `sr_d0`: the code being made
+    /// reads the places outside the part at env depth 0.
+    sr_insts: std.ArrayList(RecInst) = .empty,
+    sr_bodies: std.ArrayList(RecBody) = .empty,
+    sr_cur: ?u32 = null,
+    sr_counter: u32 = 0,
+    sr_view: bool = false,
+    /// SR2: the label paths that the bodies read outside their node (REC7), for the watch of the edges.
+    sr_outer: std.ArrayList(Place) = .empty,
+    sr_outer_all: bool = false,
+    /// SR2: the body of a component that uses itself, and its markup.
+    sr_comp: ?u32 = null,
+    sr_comp_nodes: []const parse.Node = &.{},
     /// The parts the analysis has entered, numbered as `lowerAwait` numbers them.
     an_parts: u32 = 0,
     /// FM3: the form containers (`<form>`) around the node being lowered, innermost last.
@@ -2170,7 +2257,7 @@ pub const Gen = struct {
         if (!g.component) return g.print("{s}.{s}", .{ mv, f });
         g.markProps();
         g.markEnv();
-        return g.print("(boink_props.{s}.get)({s}, boink_env, boink_d)", .{ f, mv });
+        return g.print("(boink_props.{s}.get)({s}, boink_env, {s})", .{ f, mv, g.pd() });
     }
 
     fn envIdx(g: *Gen, depth: u32) ![]const u8 {
@@ -2251,10 +2338,13 @@ pub const Gen = struct {
     }
 
     fn tRef(g: *Gen, i: u32) ![]const u8 {
+        // SR2: in the view of a body, the hole reads the level's env entries (`boink_l`).
+        if (g.sr_view) return g.print("boink_tv({s}{s}{d}, boink_l)", .{ g.srSp(), g.cnArg(), i });
         if (g.texts.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_texts_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
         return if (g.component) g.print("boink_t(boink_step, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_t({s}{d})", .{ g.cnArg(), i });
     }
     fn kRef(g: *Gen, i: u32) ![]const u8 {
+        if (g.sr_view) return g.print("boink_kv({s}{s}{d}, boink_l)", .{ g.srSp(), g.cnArg(), i });
         if (g.keys.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_keys_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
         return if (g.component) g.print("boink_k(boink_step, boink_props, {s}{d})", .{ g.cnArg(), i }) else g.print("boink_k({s}{d})", .{ g.cnArg(), i });
     }
@@ -2339,6 +2429,7 @@ pub const Gen = struct {
             .model => if (path.len == 0) .{ .root = .model, .path = &.{} } else if (g.isField(path[0])) .{ .root = .{ .field = path[0] }, .path = path[1..] } else null,
             .alias => |al| try g.placeIn(al.root, try g.concatPath(al.path, path), al.scope_len),
             .const_ => |c| if (g.payPlaced(c)) .{ .root = .{ .payload = c.pay.? }, .path = path } else null,
+            .rec => |k| .{ .root = .{ .rec = k }, .path = path },
             else => null,
         };
     }
@@ -2356,6 +2447,7 @@ pub const Gen = struct {
             .field => |f| f,
             .item => |id| g.eaches.items[id].item_name,
             .payload => |k| g.pays.items[k].name,
+            .rec => |k| g.sr_bodies.items[k].node,
             .model, .part, .arg, .iter => unreachable,
         });
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
@@ -2380,7 +2472,7 @@ pub const Gen = struct {
             .part => |k| k,
             .item => |k| g.eachPart(k),
             .payload => |k| g.placePart(g.pays.items[k].place.?),
-            .field, .model, .arg, .iter => null,
+            .field, .model, .arg, .iter, .rec => null,
         };
     }
 
@@ -2536,6 +2628,7 @@ pub const Gen = struct {
             .arg => |k| try o.appendSlice(g.a, try g.argRead(k, mv)),
             // The list of an iterated each is made by its own accessors (`iterList`).
             .iter => unreachable,
+            .rec => |k| try o.appendSlice(g.a, try g.srNodeCall(k, mv)),
         }
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
         return o.items;
@@ -4196,6 +4289,7 @@ pub const Gen = struct {
     /// far. Each each that `p` does not go through watches it. A part value is constant.
     fn watchRead(g: *Gen, p: ?Place, pos: u32) E!void {
         if (p) |x| if (g.argOf(x)) |k| return g.argWatch(k, pos);
+        if (g.sr_cur != null) try g.srNoteOuter(p, pos);
         const pl = p orelse {
             for (g.each_stack.items) |id| {
                 const info = &g.eaches.items[id];
@@ -4212,7 +4306,8 @@ pub const Gen = struct {
     /// EL1: the read places of the code `c` (with the codes of its hole, `g.group`), at the
     /// paths that the hole's read set has (`bindings`, `boundBits`).
     fn watchCode(g: *Gen, c: Code, pos: u32) E!void {
-        if (g.each_stack.items.len == 0) return;
+        // SR2 (REC7): a read in a body outside any each is still an outer read of the part.
+        if (g.each_stack.items.len == 0 and g.sr_cur == null) return;
         const in_group = for (g.group) |x| {
             if (x.buf.ptr == c.buf.ptr and x.start == c.start) break true;
         } else false;
@@ -4240,6 +4335,8 @@ pub const Gen = struct {
                 // An index: the index mark (IX1). A constant's reads are in the list.
                 .index, .event, .ctx, .part, .module_item, .barrier, .local => {},
                 .arg => |k| try g.argWatch(k, pos),
+                .rec => |k| try g.watchRead(.{ .root = .{ .rec = k }, .path = q }, pos),
+                .lvl => {},
             };
         }
     }
@@ -4507,6 +4604,7 @@ pub const Gen = struct {
         var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
             .item => |j| g.eaches.items[j].item_type,
+            .rec => |j| g.sr_bodies.items[j].ty,
             .model, .part, .payload, .arg, .iter => null,
         };
         for (src.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
@@ -5027,10 +5125,25 @@ pub const Gen = struct {
                     };
                 }
                 if (g.diag.errors > before) continue;
+                // SR2: a part with state that keeps the rules is lowered with its bodies.
+                if (g.srPartOf(c) != null) continue;
                 return g.fail(st.pos, "RENDER", "{s}, so it becomes a Roc function with no state: {s} at line {d} stops it. Stateful recursion is planned for Boink 0.0.8.", .{ try g.recWho(@intCast(i)), st.what, g.diag.loc(st.pos).lc.line });
             }
         };
         if (g.diag.errors > before) return error.Reported;
+        // SR2: the snippets of a part with state are no functions; a snippet that only a part
+        // renders is expanded in its body.
+        for (g.rec_parts.items) |p| for (p.snips) |sn| {
+            g.rec[sn].cyc = false;
+            g.rec[sn].func = false;
+        };
+        if (g.rec_parts.items.len > 0) for (0..n) |j| if (g.rec[j].func and !g.rec[j].cyc) {
+            g.rec[j].func = false;
+            for (0..n) |i| if (g.rec[i].cyc and reach[i * n + j]) {
+                g.rec[j].func = true;
+                g.rec[j].by = @intCast(i);
+            };
+        };
     }
 
     /// RS3: how snippet `i` comes to be a function: "`a` renders itself", "`a` renders itself
@@ -5489,6 +5602,829 @@ pub const Gen = struct {
         }
         if (g.diag.errors > before) return error.Reported;
         try g.rec_parts.append(g.a, .{ .snips = &.{}, .nodes = &.{}, .sites = sites.items });
+    }
+
+    // ---- SR2: stateful recursion, the emit (docs/STATEFUL_RECURSION_DESIGN.md 6.2) ----
+
+    /// SR2: the recursive part with state that snippet `i` is in, or null.
+    fn srPartOf(g: *const Gen, i: u32) ?u32 {
+        for (g.rec_parts.items, 0..) |p, k| if (inList32(p.snips, i)) return @intCast(k);
+        return null;
+    }
+
+    /// SR2: the body of snippet `i` in the instance of the body being lowered, when `i` is in its part.
+    fn srSiteBody(g: *const Gen, i: u32) ?u32 {
+        const cur = g.sr_cur orelse return null;
+        const inst = g.sr_insts.items[g.sr_bodies.items[cur].inst];
+        for (inst.first..inst.first + inst.n) |b| if (g.sr_bodies.items[b].snip == i) return @intCast(b);
+        return null;
+    }
+
+    /// SR2: the `step, props, ` of a function of a recursive part in a component.
+    fn srSp(g: *const Gen) []const u8 {
+        return if (g.component) "boink_step, boink_props, " else "";
+    }
+
+    /// SR2: parameter `k` of the snippets of `part` is written in one of them (REC4: an alias place).
+    fn srAliasAt(g: *Gen, part: u32, k: usize) bool {
+        for (g.rec_parts.items[part].snips) |sn| {
+            const ps = g.snippets[sn].params;
+            if (k < ps.len and g.recWritePos(g.snippets[sn].body, ps[k].text(g.src)) != null) return true;
+        }
+        return false;
+    }
+
+    /// SR2: a new instance of part `part` rendered from snippet `s` (pass 2: the one pass 1 made).
+    fn srInst(g: *Gen, part: u32, s: ?u32, pos: u32) E!u32 {
+        const id = g.sr_counter;
+        g.sr_counter += 1;
+        if (id < g.sr_insts.items.len) return id;
+        const p = g.rec_parts.items[part];
+        const first: u32 = @intCast(g.sr_bodies.items.len);
+        var root = first;
+        for (p.snips, 0..) |sn, k| {
+            if (sn == s) root = first + @as(u32, @intCast(k));
+            const snip = g.snippets[sn];
+            const nk = p.nodes[k].?;
+            const kinds = try g.a.alloc(RecParam, snip.params.len);
+            var lvls: std.ArrayList([]const u8) = .empty;
+            for (snip.params, 0..) |pm, j| {
+                kinds[j] = if (j == nk) .node else if (g.srAliasAt(part, j)) .alias else .lvl;
+                if (kinds[j] == .lvl and !std.mem.eql(u8, pm.text(g.src), "_")) try lvls.append(g.a, pm.text(g.src));
+            }
+            const ty: ?[]const u8 = if (nk < snip.types.len) (if (snip.types[nk]) |t| try g.typeText(t.text(g.src)) else null) else null;
+            try g.sr_bodies.append(g.a, .{ .inst = id, .snip = sn, .node = snip.params[nk].text(g.src), .ty = ty, .params = kinds, .lvls = lvls.items, .pos = snip.open });
+        }
+        try g.sr_insts.append(g.a, .{ .part = part, .pos = pos, .k0 = @intCast(g.each_stack.items.len), .first = first, .n = @intCast(p.snips.len), .root = root });
+        return id;
+    }
+
+    /// SR2: the bodies of instance `id`, the root's first: both passes take them in this order.
+    fn srOrder(g: *Gen, id: u32) E![]const u32 {
+        const inst = g.sr_insts.items[id];
+        var out: std.ArrayList(u32) = .empty;
+        try out.append(g.a, inst.root);
+        for (inst.first..inst.first + inst.n) |b| if (b != inst.root) try out.append(g.a, @intCast(b));
+        return out.items;
+    }
+
+    /// SR2 (D6): the read set of a constant parameter: none when every constant argument (at the
+    /// root render and at the sites) reads no state, else all (wide, never stale).
+    fn srLvlDeps(g: *Gen, id: u32) E!u64 {
+        const inst = g.sr_insts.items[id];
+        for (inst.lvl_codes) |oc| if (oc) |c| {
+            for (try g.bindings(&.{c}, null)) |b| switch (b.kind) {
+                .module_item, .local, .barrier => {},
+                else => return ALL_FIELDS,
+            };
+        };
+        for (g.rec_parts.items[inst.part].sites) |st| {
+            const r = st.render orelse continue;
+            const from = g.snippets[st.from.?];
+            for (try g.renderArgs(r), 0..) |arg, k| {
+                if (k < st.args.len and st.args[k] != .constant) continue;
+                for (arg, 0..) |t, j| {
+                    if (t.kind != .lower or (j > 0 and arg[j - 1].kind == .dot) or (j + 1 < arg.len and arg[j + 1].kind == .colon)) continue;
+                    const name = g.src[t.start..t.end];
+                    var local = false;
+                    for (from.params) |pm| local = local or std.mem.eql(u8, pm.text(g.src), name);
+                    for (st.edge) |x| {
+                        if (x.pat == null and std.mem.eql(u8, x.item.text(g.src), name)) local = true;
+                        if (x.index) |ix| local = local or std.mem.eql(u8, ix.text(g.src), name);
+                    }
+                    if (!local and (g.isField(name) or std.mem.eql(u8, name, "model"))) return ALL_FIELDS;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /// SR2: the root render of snippet `s` of part `part` (the analysis, or the lowering).
+    fn srRoot(g: *Gen, r: parse.Render, part: u32, s: u32, args: []const []const lex.Tok, lowering: bool, pre: bool) E!?VNode {
+        const id = try g.srInst(part, s, r.open);
+        const rb = g.sr_bodies.items[g.sr_insts.items[id].root];
+        const snip = g.snippets[s];
+        if (!lowering) {
+            const aliases = try g.a.alloc(?Binding, args.len);
+            const codes = try g.a.alloc(?Code, args.len);
+            @memset(aliases, null);
+            @memset(codes, null);
+            const len0 = g.scope.items.len;
+            for (args, 0..) |arg, k| {
+                const pname = snip.params[k].text(g.src);
+                const pl: ?Place = if (try g.asPath(g.src, arg)) |pp| try g.place(pp.root, pp.path) else null;
+                switch (rb.params[k]) {
+                    .node => if (pl) |x| {
+                        g.sr_insts.items[id].root_place = x;
+                    } else {
+                        for (g.rec_parts.items[part].snips, 0..) |sn, j| {
+                            const nm = g.snippets[sn].params[g.rec_parts.items[part].nodes[j].?].text(g.src);
+                            if (g.recWritePos(g.snippets[sn].body, nm)) |wp|
+                                return g.fail(arg[0].start, "REC ARG", "The node `{s}` of the render of `{s}` is not a path of the model, and the recursive part writes through its node `{s}` (line {d}): give a path, such as `{{@render {s}(tree)}}`.", .{ try g.shortText(g.src[arg[0].start..arg[arg.len - 1].end]), snip.name.text(g.src), nm, g.diag.loc(wp).lc.line, snip.name.text(g.src) });
+                        }
+                        g.sr_insts.items[id].root_code = codeOf(g.src, arg, true);
+                    },
+                    .alias => {
+                        const pp = (try g.asPath(g.src, arg)) orelse return g.fail(arg[0].start, "REC ARG", "The recursive part writes the parameter `{s}`: give a path of the model at the render of `{s}`.", .{ pname, snip.name.text(g.src) });
+                        if (pl == null) return g.fail(arg[0].start, "REC ARG", "The recursive part writes the parameter `{s}`: give a path of the model at the render of `{s}`.", .{ pname, snip.name.text(g.src) });
+                        aliases[k] = .{ .name = pname, .kind = .{ .alias = .{ .root = pp.root, .path = pp.path, .scope_len = len0 } } };
+                    },
+                    .lvl => codes[k] = codeOf(g.src, arg, true),
+                }
+            }
+            g.sr_insts.items[id].aliases = aliases;
+            g.sr_insts.items[id].lvl_codes = codes;
+            const deps = try g.srLvlDeps(id);
+            const inst = g.sr_insts.items[id];
+            for (inst.first..inst.first + inst.n) |b| g.sr_bodies.items[b].deps = deps;
+        }
+        for (try g.srOrder(id)) |b| try g.srBody(b, lowering, pre);
+        if (!lowering) {
+            try g.srOuter(id);
+            try g.srCap(id);
+            return null;
+        }
+        return try g.srRootNode(id);
+    }
+
+    /// SR2: the analysis or the lowering of body `b`: its scope is the snippet's parameters.
+    fn srBody(g: *Gen, b: u32, lowering: bool, pre: bool) E!void {
+        const body = g.sr_bodies.items[b];
+        const inst = g.sr_insts.items[body.inst];
+        const len0 = g.scope.items.len;
+        defer g.scope.shrinkRetainingCapacity(len0);
+        const saved = g.sr_cur;
+        defer g.sr_cur = saved;
+        const saved_kids = g.kids_of;
+        defer g.kids_of = saved_kids;
+        g.kids_of = null;
+        try g.scope.append(g.a, .{ .name = "", .kind = .barrier });
+        if (body.snip) |sn| {
+            for (g.snippets[sn].params, 0..) |pm, k| {
+                const name = pm.text(g.src);
+                if (std.mem.eql(u8, name, "_")) continue;
+                switch (body.params[k]) {
+                    .node => try g.scope.append(g.a, .{ .name = name, .kind = .{ .rec = b } }),
+                    .alias => if (k < inst.aliases.len) if (inst.aliases[k]) |al| try g.scope.append(g.a, .{ .name = name, .kind = al.kind }),
+                    .lvl => try g.scope.append(g.a, .{ .name = name, .kind = .{ .lvl = b } }),
+                }
+            }
+        } else {
+            try g.scope.append(g.a, .{ .name = body.node, .kind = .{ .rec = b } });
+            for (body.lvls) |name| try g.scope.append(g.a, .{ .name = name, .kind = .{ .lvl = b } });
+        }
+        g.sr_cur = b;
+        const nodes = if (body.snip) |sn| g.snippets[sn].body else g.sr_comp_nodes;
+        if (!lowering) return g.analyse(nodes);
+        const what = if (body.snip != null) "a recursive snippet" else "a component that uses itself";
+        g.sr_bodies.items[b].tree = try g.single(try g.lower(nodes, pre), body.pos, what);
+        g.sr_bodies.items[b].cap = try g.srCapNode(b);
+    }
+
+    /// SR2 (REC7): an outer read in a body (a field, the model): every edge each of the instance
+    /// watches it, since the levels below are in its items.
+    fn srNoteOuter(g: *Gen, p: ?Place, pos: u32) E!void {
+        const cur = g.sr_cur orelse return;
+        const inst = &g.sr_insts.items[g.sr_bodies.items[cur].inst];
+        const pl = p orelse {
+            if (inst.outer_all == null) inst.outer_all = pos;
+            return;
+        };
+        var r = pl.root;
+        while (r == .item) r = g.eaches.items[r.item].src.root;
+        if (r == .rec) return;
+        for (inst.outer.items) |q| if (q.eql(pl)) return;
+        try inst.outer.append(g.a, pl);
+        try inst.outer_pos.append(g.a, pos);
+    }
+
+    fn srOuter(g: *Gen, id: u32) E!void {
+        const inst = g.sr_insts.items[id];
+        for (inst.first..inst.first + inst.n) |b| for (g.sr_bodies.items[b].edge) |e| {
+            for (inst.outer.items, inst.outer_pos.items) |pl, pos| try g.addWatch(e, pl, pos);
+            if (inst.outer_all) |pos| {
+                if (g.eaches.items[e].watch_all == null) g.eaches.items[e].watch_all = pos;
+            }
+        };
+    }
+
+    /// SR2 (D8): the cap of instance `id`: 64 levels, fewer when an env of 512 entries would not
+    /// hold them; and the depth to which the labels are exact (64 bits: the labels outside the
+    /// part, then those of each level).
+    fn srCap(g: *Gen, id: u32) E!void {
+        const inst = &g.sr_insts.items[id];
+        var e_max: u32 = 1;
+        var e_min: u32 = 512;
+        for (inst.first..inst.first + inst.n) |b| {
+            const e: u32 = @intCast(g.sr_bodies.items[b].edge.len);
+            e_max = @max(e_max, e);
+            e_min = @min(e_min, @max(e, 1));
+        }
+        var local: u32 = 0;
+        for (g.eaches.items) |x| if (x.depth >= inst.k0) {
+            local = @max(local, x.depth + 1 - inst.k0);
+        };
+        const room = 512 -| (inst.k0 + local);
+        inst.cap = @max(1, @min(64, room / e_max));
+        inst.cap_t = inst.cap * e_min;
+    }
+
+    /// SR2: the paths of the labels of the bodies (`n.open`): the labels of one level.
+    fn srLevelLabels(g: *const Gen, id: u32) u32 {
+        const inst = g.sr_insts.items[id];
+        var n: u32 = 0;
+        for (g.paths.items) |q| for (inst.first..inst.first + inst.n) |b| {
+            const node = g.sr_bodies.items[b].node;
+            if (std.mem.startsWith(u8, q, node) and (q.len == node.len or q[node.len] == '.' or q[node.len] == '#')) {
+                n += 1;
+                break;
+            }
+        };
+        return n;
+    }
+
+    /// SR2: the item path of edge each `j` of body `b` from the node: `n.kids[]`, `n.groups[].items[]`.
+    fn srItemPath(g: *Gen, b: u32, id: u32) E![]const u8 {
+        const src = g.eaches.items[id].src;
+        const base = switch (src.root) {
+            .rec => g.sr_bodies.items[b].node,
+            .item => |k| try g.srItemPath(b, k),
+            else => unreachable,
+        };
+        return g.print("{s}[]", .{try g.joinPath(base, src.path)});
+    }
+
+    /// SR2: a site in the body being analysed or lowered: the render of the body `nb` at the next level.
+    fn srSite(g: *Gen, r: parse.Render, nb: u32, lowering: bool) E!?VNode {
+        const xb = g.sr_cur.?;
+        const inst = g.sr_insts.items[g.sr_bodies.items[xb].inst];
+        var e: usize = 0;
+        for (g.rec_parts.items[inst.part].sites) |st| if (st.pos == r.open) {
+            e = st.edge.len;
+        };
+        const ids = g.each_stack.items[g.each_stack.items.len - e ..];
+        if (!lowering) {
+            g.sr_bodies.items[xb].next = nb;
+            g.sr_bodies.items[xb].edge = try g.a.dupe(u32, ids);
+            g.sr_bodies.items[xb].site_pos = r.open;
+            return null;
+        }
+        try g.srSiteArgs(xb, nb, r);
+        g.table = .texts;
+        g.markD();
+        g.next_deps = 0;
+        const key = try g.addArm(&g.texts, true, r.open, "{@render} level", &.{}, try Buf.of(g.a, try g.print("if (boink_d + {d} >= {d}) \"\" else \"r\"", .{ e, inst.cap_t })));
+        const base = try g.print("{s}:{s}", .{ g.sr_bodies.items[nb].node, try g.srItemPath(xb, ids[ids.len - 1]) });
+        return .{ .rec = .{ .body = nb, .key = key, .base = base, .step = @intCast(e), .root = false } };
+    }
+
+    /// SR2 (D6): the record of the constant parameters of the next level, from the names at the
+    /// site: the node (`boink_n`), the constant parameters (`boink_a`), the items and indexes of
+    /// the edge (`boink_x<k>`, `boink_p`), the fields of the model.
+    fn srSiteArgs(g: *Gen, xb: u32, nb: u32, r: parse.Render) E!void {
+        const next = g.sr_bodies.items[nb];
+        if (next.lvls.len == 0) return;
+        const args = try g.renderArgs(r);
+        const ps = g.snippets[next.snip.?].params;
+        var names: std.ArrayList([]const u8) = .empty;
+        var codes: std.ArrayList(Code) = .empty;
+        for (args, 0..) |arg, k| {
+            if (next.params[k] != .lvl or std.mem.eql(u8, ps[k].text(g.src), "_")) continue;
+            try names.append(g.a, ps[k].text(g.src));
+            try codes.append(g.a, codeOf(g.src, arg, true));
+        }
+        return g.srArgRecord(xb, names.items, codes.items);
+    }
+
+    /// SR2: the record of the next level's constant parameters `names` from `codes` at the site of body `xb`.
+    fn srArgRecord(g: *Gen, xb: u32, names: []const []const u8, codes: []const Code) E!void {
+        const edge = g.sr_bodies.items[xb].edge;
+        var lines: std.ArrayList(Buf) = .empty;
+        var seen: std.ArrayList([]const u8) = .empty;
+        var rec: Buf = .{};
+        try rec.s(g.a, "{ ");
+        var first = true;
+        for (names, codes) |name, c| {
+            for (try g.uses(c)) |u| {
+                if (inList(seen.items, u.name)) continue;
+                const bk = g.resolve(u.name) orelse continue;
+                var line: Buf = .{};
+                switch (bk) {
+                    .rec => try line.f(g.a, "{s} = boink_n", .{u.name}),
+                    .lvl => try line.f(g.a, "{s} = boink_a.{s}", .{ u.name, u.name }),
+                    .item => |id| if (std.mem.indexOfScalar(u32, edge, id)) |j| try line.f(g.a, "{s} = boink_x{d}", .{ u.name, j }) else return g.srArgFail(u.start, u.name),
+                    .index => |id| if (std.mem.indexOfScalar(u32, edge, id)) |j| try line.f(g.a, "{s} = boink_p.get({d}) ?? 0", .{ u.name, j }) else return g.srArgFail(u.start, u.name),
+                    .field => |f| try line.f(g.a, "{s} = {s}", .{ u.name, try g.srFieldGet(f) }),
+                    .model => try line.f(g.a, "{s} = boink_m", .{u.name}),
+                    .module_item => |mname| try line.f(g.a, "{s} = {s}{s}", .{ u.name, g.arg_names.module, mname }),
+                    else => return g.srArgFail(u.start, u.name),
+                }
+                try seen.append(g.a, u.name);
+                try lines.append(g.a, line);
+            }
+            try rec.f(g.a, "{s}{s}: ", .{ if (first) "" else ", ", name });
+            try rec.code(g.a, c, c.start, c.end);
+            first = false;
+        }
+        try rec.s(g.a, " }");
+        g.sr_bodies.items[xb].site_lines = lines.items;
+        g.sr_bodies.items[xb].site_args = rec;
+    }
+
+    fn srArgFail(g: *Gen, pos: u32, name: []const u8) E {
+        return g.fail(pos, "REC ARG", "A constant argument of the next level reads `{s}`: make it from the parameters, the items and indexes of the `{{#each}}` around the render, literals and the fields of the model.", .{name});
+    }
+
+    /// SR2: a field read in a function of the part: the model's field, or in a component the
+    /// `get` of the bindable prop at env depth 0.
+    fn srFieldGet(g: *Gen, f: []const u8) E![]const u8 {
+        if (!g.component) return g.print("boink_m.{s}", .{f});
+        return g.print("(boink_props.{s}.get)(boink_m, boink_env, 0)", .{f});
+    }
+
+    /// SR2 (D8): the cap element of body `b`: an empty element with the cap and the site.
+    fn srCapNode(g: *Gen, b: u32) E!VNode {
+        const body = g.sr_bodies.items[b];
+        const inst = g.sr_insts.items[body.inst];
+        const sc = g.opts.schema;
+        if (std.mem.eql(u8, sc.name, "html")) {
+            const attrs = try g.a.alloc(AttrIR, 1);
+            attrs[0] = .{ .static = .{ .name = "data-boink-cap", .lit = try g.print("\"depth cap {d} reached at {s}\"", .{ inst.cap, try g.locStr(body.pos) }) } };
+            return .{ .el = .{ .tag = "template", .attrs = attrs, .kids = &.{} } };
+        }
+        return .{ .el = .{ .tag = sc.group.tag, .attrs = &.{}, .kids = &.{} } };
+    }
+
+    /// SR2: the root render as a node: the write base of the root node, then the site.
+    fn srRootNode(g: *Gen, id: u32) E!VNode {
+        const inst = g.sr_insts.items[id];
+        const rb = g.sr_bodies.items[inst.root];
+        g.table = .texts;
+        g.next_deps = 0;
+        const key = try g.addArm(&g.texts, true, inst.pos, "{@render} level", &.{}, try Buf.of(g.a, "\"r\""));
+        var base: []const u8 = "";
+        if (inst.root_place) |pl| {
+            const path = (try g.itemLabel(pl)) orelse (try g.placePath(pl)) orelse "";
+            base = try g.print("{s}:{s}{s}", .{ rb.node, if (g.component) "" else "/", path });
+        }
+        g.sr_insts.items[id].key = key;
+        g.sr_insts.items[id].base = base;
+        try g.srRootFns(id);
+        return .{ .rec = .{ .body = inst.root, .key = key, .base = base, .step = 0, .root = true } };
+    }
+
+    /// SR2: the functions of the root render: the root node and its write, at env depth 0, and the
+    /// constant parameters of level 0. Written here, in the scope of the render.
+    fn srRootFns(g: *Gen, id: u32) E!void {
+        const inst = g.sr_insts.items[id];
+        const sp = g.srSp();
+        g.table = .helper;
+        g.resetHelper();
+        var read: Buf = .{};
+        if (inst.root_place) |pl| {
+            try read.s(g.a, try g.readPlace(pl, "boink_m"));
+        } else if (inst.root_code) |c| {
+            const bs = try g.bindings(&.{c}, null);
+            try read.buf(g.a, try g.constText(c, bs, "boink_m"));
+        }
+        try g.srFn(id, try g.print("boink_reci_{d}_root", .{id}), "", read);
+        if (inst.root_place) |pl| {
+            g.resetHelper();
+            try g.srFn(id, try g.print("boink_reci_{d}_root_over", .{id}), "boink_f", try Buf.of(g.a, try g.overPlace("boink_m", pl)));
+        }
+        const rb0 = g.sr_bodies.items[inst.root];
+        if (rb0.snip == null) {
+            if (rb0.lvls.len == 0) return;
+            g.resetHelper();
+            var rec: Buf = .{};
+            try rec.s(g.a, "{ ");
+            for (rb0.lvls, 0..) |name, k| try rec.f(g.a, "{s}{s}: (boink_props.{s})(boink_m, boink_env, boink_d)", .{ if (k > 0) ", " else "", name, name });
+            try rec.s(g.a, " }");
+            return g.srFn(id, try g.print("boink_reci_{d}_args0", .{id}), "", rec);
+        }
+        var any = false;
+        for (inst.lvl_codes) |c| any = any or c != null;
+        if (!any) return;
+        g.resetHelper();
+        var codes: std.ArrayList(Code) = .empty;
+        for (inst.lvl_codes) |oc| if (oc) |c| try codes.append(g.a, c);
+        const bs = try g.bindings(codes.items, null);
+        var blk: Block = .{};
+        try blk.lines.appendSlice(g.a, try g.prelude(bs, "boink_m"));
+        const rb = g.sr_bodies.items[inst.root];
+        const ps = g.snippets[rb.snip.?].params;
+        try blk.result.s(g.a, "{ ");
+        var first = true;
+        for (inst.lvl_codes, 0..) |oc, k| if (oc) |c| {
+            if (std.mem.eql(u8, ps[k].text(g.src), "_")) continue;
+            try blk.result.f(g.a, "{s}{s}: ", .{ if (first) "" else ", ", ps[k].text(g.src) });
+            try blk.result.code(g.a, c, c.start, c.end);
+            first = false;
+        };
+        try blk.result.s(g.a, " }");
+        try g.srFn(id, try g.print("boink_reci_{d}_args0", .{id}), "", try g.asExpr(blk));
+        _ = sp;
+    }
+
+    /// SR2: `name = |step, props, m, env, d(, extra)| body`, a function of instance `id`, its
+    /// parameters `_` when the body does not read them.
+    fn srFn(g: *Gen, id: u32, name: []const u8, extra: []const u8, body: Buf) E!void {
+        const t = body.text.items;
+        var b: Buf = .{};
+        try b.f(g.a, "{s} = |", .{name});
+        if (g.component) try b.f(g.a, "{s}boink_step, {s}boink_props, ", .{ if (usesWord(t, "boink_step")) "" else "_", if (usesWord(t, "boink_props")) "" else "_" });
+        try b.f(g.a, "{s}boink_m, {s}boink_env, {s}boink_d", .{ if (usesWord(t, "boink_m")) "" else "_", if (usesWord(t, "boink_env")) "" else "_", if (usesWord(t, "boink_d")) "" else "_" });
+        if (extra.len > 0) try b.f(g.a, ", {s}", .{extra});
+        try b.s(g.a, "| ");
+        try b.buf(g.a, body);
+        try g.sr_insts.items[id].fns.append(g.a, b);
+    }
+
+    /// SR2: the node of body `k` in a hole, a handler or an accessor.
+    fn srNodeCall(g: *Gen, k: u32, mv: []const u8) E![]const u8 {
+        g.markEnv();
+        if (g.component) {
+            g.markScope();
+            g.markProps();
+        }
+        return g.print("boink_rec_{d}_node({s}{s}, boink_env, boink_d)", .{ k, g.srSp(), mv });
+    }
+
+    /// SR2: constant parameter `name` of body `k`.
+    fn srLvlRead(g: *Gen, k: u32, name: []const u8, mv: []const u8) E![]const u8 {
+        g.sr_bodies.items[k].used_args = true;
+        g.markEnv();
+        if (g.component) {
+            g.markScope();
+            g.markProps();
+        }
+        return g.print("boink_rec_{d}_args({s}{s}, boink_env, boink_d).{s}", .{ k, g.srSp(), mv, name });
+    }
+
+    /// SR2: the model after writing `rhs` at `path` of the node of body `k` (REC8).
+    fn srWrite(g: *Gen, mv: []const u8, k: u32, path: []const []const u8, rhs: Buf, rhs_uses_root: bool) E!Buf {
+        const body = &g.sr_bodies.items[k];
+        if (g.sr_insts.items[body.inst].root_place == null) return g.fail(g.sr_insts.items[body.inst].pos, "REC ARG", "The recursive part writes through its node `{s}`: give a path of the model as the node of the render.", .{body.node});
+        body.used_over = true;
+        g.markEnv();
+        if (g.component) {
+            g.markScope();
+            g.markProps();
+        }
+        const x = body.node;
+        const y = if (!rhs_uses_root and usesWord(rhs.text.items, x)) "boink_x" else x;
+        const param = if (path.len > 0 or rhs_uses_root) y else "_";
+        var o: Buf = .{};
+        try o.f(g.a, "boink_rec_{d}_over({s}{s}, boink_env, boink_d, |{s}| ", .{ k, g.srSp(), mv, param });
+        try o.buf(g.a, try g.pathUpdate(y, path, rhs));
+        try o.s(g.a, ")");
+        return o;
+    }
+
+    /// SR2: the branch table of a site that renders body `b`: its op list, or the cap's for key "".
+    fn srBranch(g: *Gen, b: u32) E!u32 {
+        if (g.sr_bodies.items[b].bt) |k| return k;
+        const k: u32 = @intCast(g.branch_tables.items.len);
+        try g.branch_tables.append(g.a, .{ .rec = .{ .body = 0, .cap = 0 } });
+        g.sr_bodies.items[b].bt = k;
+        const body_spec = try g.srSpec(b);
+        const cap = g.sr_bodies.items[b].cap;
+        const cap_spec = try g.specList(&.{cap});
+        g.branch_tables.items[k] = .{ .rec = .{ .body = body_spec, .cap = cap_spec } };
+        return k;
+    }
+
+    /// SR2: the op list of body `b` (D2: one list for every level). A component's body is its root list.
+    fn srSpec(g: *Gen, b: u32) E!u32 {
+        if (g.sr_bodies.items[b].spec) |id| return id;
+        if (g.sr_bodies.items[b].snip == null) return 0;
+        const id: u32 = @intCast(g.spec_lists.items.len);
+        try g.spec_lists.append(g.a, &.{});
+        g.sr_bodies.items[b].spec = id;
+        const saved = g.cur_fold;
+        g.cur_fold = null;
+        defer g.cur_fold = saved;
+        var out: std.ArrayList([]const u8) = .empty;
+        const tree = g.sr_bodies.items[b].tree;
+        try g.itSpecIn(&out, &tree);
+        g.spec_lists.items[id] = out.items;
+        return id;
+    }
+
+    /// SR2: a site in the view: the write base, then a remount switch on the level key; its branch
+    /// is the cap for key "", else the view of the body at the next level.
+    fn srView(g: *Gen, o: *Buf, x: @FieldType(VNode, "rec")) E!void {
+        // The root view of a component that uses itself is level 0: its site gives level `E`.
+        const lvl = if (x.root) "0" else if (!g.sr_view) try g.print("{d}", .{x.step}) else try g.print("boink_l + {d}", .{x.step});
+        const vcall = try g.print("boink_rec_{d}_view({s}{s})", .{ x.body, g.srSp(), lvl });
+        const kn = try g.keyName();
+        g.key_depth += 1;
+        defer g.key_depth -= 1;
+        var sw: Buf = .{};
+        try sw.f(g.a, "Switch(\n\t1,\n\t{s},\n\t|{s}|\n\t\tif {s} == \"\" {{\n", .{ try g.tRef(x.key), kn, kn });
+        var cb: Buf = .{};
+        try g.emitBranch(&cb, g.sr_bodies.items[x.body].cap);
+        try g.indentedN(&sw, cb, 3);
+        try sw.f(g.a, "\t\t}} else {{\n\t\t\t{s}\n\t\t}},\n)", .{vcall});
+        if (x.base.len == 0) return o.buf(g.a, sw);
+        try o.f(g.a, "Keyed(\n\t\"\\u(2){s}\",\n", .{x.base});
+        try sw.s(g.a, ",");
+        try g.indentedN(o, sw, 1);
+        try o.s(g.a, ")");
+    }
+
+    /// SR2: the view functions of the bodies (`boink_rec_<b>_view`), with `boink_l` their level.
+    fn srViews(g: *Gen) E![]const Buf {
+        var out: std.ArrayList(Buf) = .empty;
+        const saved = g.sr_view;
+        defer g.sr_view = saved;
+        for (g.sr_bodies.items, 0..) |body, b| {
+            g.sr_view = true;
+            var tb: Buf = .{};
+            try g.emitBranch(&tb, body.tree);
+            g.sr_view = false;
+            var f: Buf = .{};
+            if (g.component) {
+                const t = tb.text.items;
+                try f.f(g.a, "boink_rec_{d}_view = |{s}boink_step, {s}boink_props, boink_l|\n", .{ b, if (usesWord(t, "boink_step")) "" else "_", if (usesWord(t, "boink_props")) "" else "_" });
+            } else {
+                try f.f(g.a, "boink_rec_{d}_view : U64 -> View({s})\n", .{ b, g.model });
+                try f.f(g.a, "boink_rec_{d}_view = |boink_l|\n", .{b});
+            }
+            try g.indented(&f, tb);
+            try out.append(g.a, f);
+        }
+        return out.items;
+    }
+
+    /// SR2: the wrappers of the body views: a hole, keys or handler at level `boink_l`.
+    fn srViewHelpers(g: *Gen, o: *Out, views: []const Buf) E!void {
+        const a = g.a;
+        var t: std.ArrayList(u8) = .empty;
+        for (views) |v| try t.appendSlice(a, v.text.items);
+        const sp = if (g.component) "boink_step, boink_props, " else "";
+        const cnp: []const u8 = if (g.cn) "boink_cn, " else "";
+        const M = g.model;
+        if (usesWord(t.items, "boink_tv")) {
+            if (!g.component) try o.ln(a, 0, try g.print("boink_tv : U64, U64 -> ({s}, List(U64), U64 -> Str)", .{M}));
+            try o.ln(a, 0, try g.print("boink_tv = |{s}{s}boink_i, boink_l| |boink_m, boink_env, _boink_d| boink_texts(boink_i, {s}{s}boink_m, boink_env, boink_l)", .{ sp, cnp, sp, cnp }));
+            try o.ln(a, 0, "");
+        }
+        if (usesWord(t.items, "boink_kv")) {
+            if (!g.component) try o.ln(a, 0, try g.print("boink_kv : U64, U64 -> ({s}, List(U64), U64 -> List(Str))", .{M}));
+            try o.ln(a, 0, try g.print("boink_kv = |{s}{s}boink_i, boink_l| |boink_m, boink_env, _boink_d| boink_keys(boink_i, {s}{s}boink_m, boink_env, boink_l)", .{ sp, cnp, sp, cnp }));
+            try o.ln(a, 0, "");
+        }
+        if (usesWord(t.items, "boink_onv")) {
+            if (!g.component) try o.ln(a, 0, try g.print("boink_onv : Str, U16, U64, U64 -> Attr({s})", .{M}));
+            try o.ln(a, 0, try g.print("boink_onv = |{s}{s}boink_event, boink_mode, boink_i, boink_l| On(boink_event, boink_mode, Pure(|boink_m, boink_env, _boink_d, boink_ev| boink_acts(boink_i, {s}{s}boink_m, boink_env, boink_l, boink_ev){s}))", .{ sp, cnp, sp, cnp, if (g.acts_mask) ".0" else "" }));
+            try o.ln(a, 0, "");
+        }
+        if (usesWord(t.items, "boink_onv_with")) {
+            if (!g.component) try o.ln(a, 0, try g.print("boink_onv_with : Str, U16, U64, U64 -> Attr({s})", .{M}));
+            try o.ln(a, 0, try g.print("boink_onv_with = |{s}{s}boink_event, boink_mode, boink_i, boink_l| On(boink_event, boink_mode, With(|boink_m, boink_env, _boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, {s}{s}boink_m, boink_env, boink_l, boink_ev, boink_ctx)))", .{ sp, cnp, sp, cnp }));
+            try o.ln(a, 0, "");
+        }
+    }
+
+    /// SR2 (D9): the instance of a component that uses itself: one body, the whole template; its
+    /// node the bind the self-use gives the edge item, its constant parameters the value props the
+    /// self-use gives.
+    fn srComponent(g: *Gen, part: u32, nodes: []const parse.Node) E!void {
+        const st = g.rec_parts.items[part].sites[0];
+        const el = st.el.?;
+        const node = el.attrs[st.node.?].arg.text(g.src);
+        var lvls: std.ArrayList([]const u8) = .empty;
+        var deps: u64 = 0;
+        for (el.attrs, 0..) |at, k| {
+            if (k >= st.args.len or st.args[k] != .constant or at.form != .plain or at.value != .expr) continue;
+            try lvls.append(g.a, at.name.text(g.src));
+        }
+        for (el.attrs, 0..) |at, k| {
+            if (k >= st.args.len or st.args[k] != .constant or at.form != .plain or at.value != .expr) continue;
+            for (try g.uses(g.exprCode(at.value.expr))) |u| if (!inList(lvls.items, u.name)) if (g.resolve(u.name)) |bk| switch (bk) {
+                .field, .prop, .model => deps = ALL_FIELDS,
+                else => {},
+            };
+        }
+        const b: u32 = @intCast(g.sr_bodies.items.len);
+        try g.sr_bodies.append(g.a, .{ .inst = @intCast(g.sr_insts.items.len), .snip = null, .node = node, .ty = g.fieldType(node), .lvls = lvls.items, .pos = st.pos, .deps = deps });
+        try g.sr_insts.append(g.a, .{ .part = part, .pos = st.pos, .k0 = 0, .first = b, .n = 1, .root = b, .root_place = .{ .root = .{ .field = node }, .path = &.{} } });
+        g.sr_comp = b;
+        g.sr_comp_nodes = nodes;
+    }
+
+    /// SR2: the self-use of a component in its body: the site of its part (REC11: the binds but
+    /// the node pass on unchanged, so the base gives each its own path).
+    fn srSelfSite(g: *Gen, el: *const parse.Element, lowering: bool) E!?VNode {
+        const xb = g.sr_cur.?;
+        const inst = g.sr_insts.items[g.sr_bodies.items[xb].inst];
+        const st = g.rec_parts.items[inst.part].sites[0];
+        const e = st.edge.len;
+        const ids = g.each_stack.items[g.each_stack.items.len - e ..];
+        if (!lowering) {
+            g.sr_bodies.items[xb].next = xb;
+            g.sr_bodies.items[xb].edge = try g.a.dupe(u32, ids);
+            g.sr_bodies.items[xb].site_pos = el.open;
+            return null;
+        }
+        const body = g.sr_bodies.items[xb];
+        var names: std.ArrayList([]const u8) = .empty;
+        var codes: std.ArrayList(Code) = .empty;
+        var base: std.ArrayList(u8) = .empty;
+        try base.print(g.a, "{s}:{s}", .{ body.node, try g.srItemPath(xb, ids[ids.len - 1]) });
+        for (el.attrs, 0..) |at, k| {
+            if (k < st.args.len and st.args[k] == .alias) try base.print(g.a, " {s}:{s}", .{ at.arg.text(g.src), at.arg.text(g.src) });
+            if (at.form != .plain or at.value != .expr or !inList(body.lvls, at.name.text(g.src))) continue;
+            try names.append(g.a, at.name.text(g.src));
+            try codes.append(g.a, g.exprCode(at.value.expr));
+        }
+        if (names.items.len > 0) try g.srArgRecord(xb, names.items, codes.items);
+        g.table = .texts;
+        g.markD();
+        g.next_deps = 0;
+        const key = try g.addArm(&g.texts, true, el.open, "<self> level", &.{}, try Buf.of(g.a, try g.print("if (boink_d + {d} >= {d}) \"\" else \"r\"", .{ e, inst.cap_t })));
+        return .{ .rec = .{ .body = xb, .key = key, .base = base.items, .step = @intCast(e), .root = false } };
+    }
+
+    /// SR2: the env depth of a read of a prop or a bindable prop: 0 in a body of a recursive part,
+    /// where `boink_d` is the level (the use reads its own env entries).
+    fn pd(g: *const Gen) []const u8 {
+        return if (g.sr_cur != null) "0" else "boink_d";
+    }
+
+    /// SR2: the env entries of the levels of body `b` (the levels above it): `boink_env.sublist(...)`.
+    fn srPath(g: *Gen, b: u32) E![]const u8 {
+        const inst = g.sr_insts.items[g.sr_bodies.items[b].inst];
+        const start = if (g.component) (if (inst.k0 == 0) "boink_step" else try g.print("boink_step + {d}", .{inst.k0})) else try g.print("{d}", .{inst.k0});
+        return g.print("boink_env.sublist({{ start: {s}, len: boink_d }})", .{start});
+    }
+
+    /// SR2: the edge each of body `x` whose item is the next node, and the eaches its item is in.
+    fn srChain(g: *Gen, x: u32) E![]const usize {
+        const edge = g.sr_bodies.items[x].edge;
+        var out: std.ArrayList(usize) = .empty;
+        var j: usize = edge.len - 1;
+        while (true) {
+            try out.insert(g.a, 0, j);
+            switch (g.eaches.items[edge[j]].src.root) {
+                .item => |k| j = std.mem.indexOfScalar(u32, edge, k).?,
+                else => break,
+            }
+        }
+        return out.items;
+    }
+
+    /// SR2: the lines of one walk step of body `x`: `boink_x<j>` for the items on the way to the next node.
+    fn srStepLines(g: *Gen, x: u32, var_: []const u8) E![]const u8 {
+        const edge = g.sr_bodies.items[x].edge;
+        var o: std.ArrayList(u8) = .empty;
+        for (try g.srChain(x)) |j| {
+            const info = g.eaches.items[edge[j]];
+            const from = switch (info.src.root) {
+                .item => |k| try g.print("{s}{d}", .{ var_, std.mem.indexOfScalar(u32, edge, k).? }),
+                else => "boink_n",
+            };
+            try o.print(g.a, "\t\t{s}{d} = {s}.get(boink_p.get({d}) ?? 0) ?? crash \"boink: stale each index ({s})\"\n", .{ var_, j, try g.joinPath(from, info.src.path), j, try g.locStr(info.node.open) });
+        }
+        return o.items;
+    }
+
+    /// SR2: the update of one walk step of body `x` (`{ ..boink_n, kids: boink_n.kids.update(...) }`), `inner` at the next node.
+    fn srStepUpdate(g: *Gen, x: u32, inner: []const u8) E![]const u8 {
+        const edge = g.sr_bodies.items[x].edge;
+        const chain = try g.srChain(x);
+        var cur: []const u8 = inner;
+        var k = chain.len;
+        while (k > 0) {
+            k -= 1;
+            const j = chain[k];
+            const info = g.eaches.items[edge[j]];
+            const from = if (k == 0) "boink_n" else try g.print("boink_y{d}", .{chain[k - 1]});
+            const list = try g.joinPath(from, info.src.path);
+            const upd = try g.print("{s}.update(boink_p.get({d}) ?? 0, |boink_y{d}| {s}) ?? crash \"boink: stale each index ({s})\"", .{ list, j, j, cur, try g.locStr(info.node.open) });
+            cur = (try g.pathUpdate(from, info.src.path, try Buf.of(g.a, upd))).text.items;
+        }
+        return cur;
+    }
+
+    /// `|a, b|` with `_` before each parameter `body` does not read.
+    fn srParams(g: *Gen, ps: []const []const u8, body: []const u8) E![]const u8 {
+        var o: std.ArrayList(u8) = .empty;
+        for (ps, 0..) |p, k| try o.print(g.a, "{s}{s}{s}", .{ if (k > 0) ", " else "", if (usesWord(body, p)) "" else "_", p });
+        return o.items;
+    }
+
+    /// SR2: the functions of the recursive parts (D5, D6): the root, the walks, the node, its
+    /// write and the constant parameters of each body.
+    fn srEmit(g: *Gen, o: *Out) E!void {
+        const a = g.a;
+        for (g.sr_insts.items, 0..) |inst, id| {
+            const rb = g.sr_bodies.items[inst.root];
+            var edges: std.ArrayList(u8) = .empty;
+            for (inst.first..inst.first + inst.n) |b| {
+                const body = g.sr_bodies.items[b];
+                const src = g.eaches.items[body.edge[0]].node.src.span.text(g.src);
+                try edges.print(a, "{s}{s} ({d} env {s} a level)", .{ if (edges.items.len > 0) ", " else "", src, body.edge.len, if (body.edge.len == 1) "entry" else "entries" });
+            }
+            const what = if (rb.snip) |sn| try g.print("{{#snippet {s}}}", .{g.snippets[sn].name.text(g.src)}) else try g.print("<{s}>", .{g.opts.module});
+            // `boink explain` (D8, 7.8): the edge, the cap and the depth to which the labels are exact.
+            const known = for (g.ex_snips.items) |x| {
+                if (x.pos == rb.pos and std.mem.eql(u8, x.kind, "recursive part")) break true;
+            } else false;
+            if (g.opts.explain != .none and !known) {
+                const p1 = @max(1, g.srLevelLabels(@intCast(id)));
+                const p0: u32 = @as(u32, @intCast(g.paths.items.len)) - g.srLevelLabels(@intCast(id));
+                const exact = if (p0 >= 63) 0 else (63 - p0) / p1;
+                for (inst.first..inst.first + inst.n) |b| {
+                    const body = g.sr_bodies.items[b];
+                    const src = g.eaches.items[body.edge[0]].node.src.span.text(g.src);
+                    try g.ex_snips.append(a, .{ .pos = body.pos, .kind = "recursive part", .what = body.node, .text = try g.print("edge {s} ({d} {s} per level), cap {d}, exact labels to depth {d}", .{ src, body.edge.len, if (body.edge.len == 1) "entry" else "entries", inst.cap, exact }) });
+                }
+            }
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, try g.print("# ---- recursive part {d}: {s} ({s}), edge {s}, cap {d} ----", .{ id, what, try g.locStr(rb.pos), edges.items, inst.cap }));
+            try o.ln(a, 0, "# The node of a level: the root node, then one walk step for each level above it (the env entries");
+            try o.ln(a, 0, "# from the root render: `boink_d` in a body is the env entries of the levels above it).");
+            for (inst.fns.items) |f| {
+                try o.ln(a, 0, "");
+                try o.lines(a, 0, f);
+            }
+            var over = false;
+            for (inst.first..inst.first + inst.n) |b| over = over or g.sr_bodies.items[b].used_over;
+            const sp = g.srSp();
+            const ms = if (g.component) "" else g.model;
+            for (inst.first..inst.first + inst.n) |b0| {
+                const b: u32 = @intCast(b0);
+                const body = g.sr_bodies.items[b];
+                const path = try g.srPath(b);
+                const root_call = try g.print("boink_reci_{d}_root({s}boink_m, boink_env, 0)", .{ id, sp });
+                try o.ln(a, 0, "");
+                if (body.ty != null and !g.component) try o.ln(a, 0, try g.print("boink_rec_{d}_node : {s}, List(U64), U64 -> {s}", .{ b, ms, body.ty.? }));
+                try o.ln(a, 0, try g.print("boink_rec_{d}_node = |{s}boink_m, boink_env, boink_d| boink_rec_w_{d}_{d}({s}, {s})", .{ b, sp, inst.root, b, root_call, path }));
+                if (over) {
+                    try o.ln(a, 0, "");
+                    if (body.ty != null and !g.component) try o.ln(a, 0, try g.print("boink_rec_{d}_over : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ b, ms, body.ty.?, body.ty.?, ms }));
+                    try o.ln(a, 0, try g.print("boink_rec_{d}_over = |{s}boink_m, boink_env, boink_d, boink_f| boink_reci_{d}_root_over({s}boink_m, boink_env, 0, |boink_r| boink_rec_o_{d}_{d}(boink_r, {s}, boink_f))", .{ b, sp, id, sp, inst.root, b, path }));
+                }
+                if (body.lvls.len > 0 and body.used_args) {
+                    try o.ln(a, 0, "");
+                    try o.ln(a, 0, try g.print("boink_rec_{d}_args = |{s}boink_m, boink_env, boink_d| boink_rec_a_{d}_{d}({s}boink_m, {s}, boink_reci_{d}_args0({s}boink_m, boink_env, 0), {s})", .{ b, sp, inst.root, b, sp, root_call, id, sp, path }));
+                }
+            }
+            // The walks: from the node of body `x` to the node of body `t`, one level at a time.
+            for (inst.first..inst.first + inst.n) |x0| for (inst.first..inst.first + inst.n) |t0| {
+                const x: u32 = @intCast(x0);
+                const t: u32 = @intCast(t0);
+                const bx = g.sr_bodies.items[x];
+                const bt = g.sr_bodies.items[t];
+                const e = bx.edge.len;
+                const last = bx.edge.len - 1;
+                const same = x == t;
+                // The node.
+                try o.ln(a, 0, "");
+                if (bx.ty != null and bt.ty != null) try o.ln(a, 0, try g.print("boink_rec_w_{d}_{d} : {s}, List(U64) -> {s}", .{ x, t, bx.ty.?, bt.ty.? }));
+                try o.ln(a, 0, try g.print("boink_rec_w_{d}_{d} = |boink_n, boink_p|", .{ x, t }));
+                try g.srWalkBody(o, same, "boink_n", try g.srStepLines(x, "boink_x"), try g.print("boink_rec_w_{d}_{d}(boink_x{d}, boink_p.drop_first({d}))", .{ bx.next, t, last, e }));
+                if (over) {
+                    try o.ln(a, 0, "");
+                    if (bx.ty != null and bt.ty != null) try o.ln(a, 0, try g.print("boink_rec_o_{d}_{d} : {s}, List(U64), ({s} -> {s}) -> {s}", .{ x, t, bx.ty.?, bt.ty.?, bt.ty.?, bx.ty.? }));
+                    try o.ln(a, 0, try g.print("boink_rec_o_{d}_{d} = |boink_n, boink_p, boink_f|", .{ x, t }));
+                    const inner = try g.print("boink_rec_o_{d}_{d}(boink_y{d}, boink_p.drop_first({d}), boink_f)", .{ bx.next, t, last, e });
+                    try g.srWalkBody(o, same, "boink_f(boink_n)", "", try g.srStepUpdate(x, inner));
+                }
+                if (bt.lvls.len > 0 and bt.used_args) {
+                    try o.ln(a, 0, "");
+                    var body: std.ArrayList(u8) = .empty;
+                    try body.appendSlice(a, try g.srStepLines(x, "boink_x"));
+                    for (bx.site_lines) |l| try body.print(a, "\t\t{s}\n", .{l.text.items});
+                    const rec = if (bx.site_args) |sa| sa.text.items else "{}";
+                    const res = try g.print("boink_rec_a_{d}_{d}({s}boink_m, boink_x{d}, {s}, boink_p.drop_first({d}))", .{ bx.next, t, sp, last, rec, e });
+                    const ps = try g.srParams(if (g.component) &.{ "boink_step", "boink_props", "boink_m", "boink_n", "boink_a", "boink_p" } else &.{ "boink_m", "boink_n", "boink_a", "boink_p" }, try g.print("{s} {s} {s}", .{ body.items, res, if (same) "boink_a" else "" }));
+                    try o.ln(a, 0, try g.print("boink_rec_a_{d}_{d} = |{s}|", .{ x, t, ps }));
+                    try g.srWalkBody(o, same, "boink_a", body.items, res);
+                }
+            };
+        }
+    }
+
+    /// SR2: the body of a walk function: at the target body with no entries left, `done`; else
+    /// one step, its `lines` (each a line with two tabs) then `result`.
+    fn srWalkBody(g: *Gen, o: *Out, same: bool, done: []const u8, lines: []const u8, result: []const u8) E!void {
+        const a = g.a;
+        const ls = if (lines.len > 0) lines[0 .. lines.len - 1] else "";
+        if (!same and ls.len == 0) return o.ln(a, 1, result);
+        if (same) {
+            try o.ln(a, 1, "if boink_p.is_empty() {");
+            try o.ln(a, 2, done);
+            try o.ln(a, 1, "} else {");
+        } else try o.ln(a, 1, "{");
+        if (ls.len > 0) {
+            var it = std.mem.splitScalar(u8, ls, '\n');
+            while (it.next()) |l| try o.ln(a, 0, l);
+        }
+        try o.ln(a, 2, result);
+        try o.ln(a, 1, "}");
     }
 
     /// A parameter, item, index, constant or payload name of a recursive snippet's function.
@@ -6095,6 +7031,11 @@ pub const Gen = struct {
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
                 if (isComponentTag(el.tag.text(g.src))) {
+                    // SR2: the self-use of a component that uses itself is the site of its part.
+                    if (g.sr_cur != null and std.mem.eql(u8, el.tag.text(g.src), g.opts.module)) {
+                        _ = try g.srSelfSite(el, false);
+                        continue;
+                    }
                     try g.analyseComponent(el);
                     continue;
                 }
@@ -6233,6 +7174,17 @@ pub const Gen = struct {
                     g.group = args.items;
                     for (sn.args) |arg| try g.note(codeOf(g.src, arg, true), arg[0].start);
                     g.group = &.{};
+                    // SR2: a site of a recursive part, or its root render.
+                    if (g.renderSnip(r)) |i| {
+                        if (g.srSiteBody(i)) |nb| {
+                            _ = try g.srSite(r, nb, false);
+                            continue;
+                        }
+                        if (g.srPartOf(i)) |pt| {
+                            _ = try g.srRoot(r, pt, i, sn.args, false, false);
+                            continue;
+                        }
+                    }
                     // P3b: a snippet of a cycle is a function; this render is a view value (RS2).
                     if (g.renderSnip(r)) |i| if (g.rec[i].cyc) {
                         try g.recNoteAll(i);
@@ -6650,7 +7602,7 @@ pub const Gen = struct {
             .alias => |al| if ((try g.placeIn(al.root, al.path, al.scope_len)).?.root == .item) {
                 item = true;
             },
-            .item, .index, .selected => item = true,
+            .item, .index, .selected, .rec, .lvl => item = true,
             .prop => {},
             .event, .ctx, .barrier => return g.awaitTaskFail(tc, b.name, "a name of a handler"),
         };
@@ -6927,6 +7879,7 @@ pub const Gen = struct {
             .field => |f| f,
             .item => |k| g.rootField(g.eaches.items[k].src),
             .payload => |k| if (g.pays.items[k].place) |pl| g.rootField(pl) else null,
+            .rec => |k| if (g.component) g.sr_bodies.items[k].node else null,
             .model, .part, .arg, .iter => null,
         };
     }
@@ -6979,7 +7932,7 @@ pub const Gen = struct {
                     modes = 5;
                 },
                 .model, .payload => modes = 5,
-                .item, .part, .arg, .iter => modes = 1,
+                .item, .part, .arg, .iter, .rec => modes = 1,
             }
             var t: Buf = .{};
             g.table = .helper;
@@ -8420,7 +9373,7 @@ pub const Gen = struct {
                 .prop => |name| {
                     g.markProps();
                     g.markEnv();
-                    try line.f(g.a, "(boink_props.{s})({s}, boink_env, boink_d)", .{ name, mv });
+                    try line.f(g.a, "(boink_props.{s})({s}, boink_env, {s})", .{ name, mv, g.pd() });
                 },
                 .const_ => |c| if (b.own != null)
                     try line.f(g.a, "boink_c{d}_{s}", .{ g.own_depth, b.name })
@@ -8443,6 +9396,8 @@ pub const Gen = struct {
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
                 .arg => |k| try line.s(g.a, try g.argRead(k, mv)),
                 .module_item => |name| try line.f(g.a, "{s}{s}", .{ g.arg_names.module, name }),
+                .rec => |k| try line.s(g.a, try g.srNodeCall(k, mv)),
+                .lvl => |k| try line.s(g.a, try g.srLvlRead(k, b.name, mv)),
                 .barrier, .local => unreachable,
             }
             try out.append(g.a, line);
@@ -8549,6 +9504,8 @@ pub const Gen = struct {
                 .barrier => break,
                 // The hidden item of an each with a pattern (IT1) is no name of the template.
                 .item, .index, .selected, .const_, .alias, .part, .arg => if (!inList(mine.items, b.name) and !std.mem.startsWith(u8, b.name, "boink_ei")) try mine.append(g.a, b.name),
+                // SR2: a parameter of a recursive snippet (a component's node and props are its fields).
+                .rec, .lvl => if (!g.component and !inList(mine.items, b.name)) try mine.append(g.a, b.name),
                 else => {},
             }
         }
@@ -8567,7 +9524,18 @@ pub const Gen = struct {
     /// if that has one, else all (coarser, never wrong; the host overlaps paths at a dot).
     /// An index path (`rows#`, IX1) past 64 is all: with its root's bit the hole would miss
     /// the each's index mark, which narrows to the index bit; a hole of all meets any mask.
-    fn pathBit(g: *Gen, path: []const u8) E!u64 {
+    /// SR2 (D3): in a body of a recursive part in an app, a label that is not under the node is
+    /// from the root (`/selected`): under the write base of the level a relative name joins the base.
+    fn srLabel(g: *Gen, path: []const u8) E![]const u8 {
+        const cur = g.sr_cur orelse return path;
+        if (g.component or path.len == 0 or path[0] == '/') return path;
+        const node = g.sr_bodies.items[cur].node;
+        if (std.mem.startsWith(u8, path, node) and (path.len == node.len or path[node.len] == '.' or path[node.len] == '#' or path[node.len] == '[')) return path;
+        return g.print("/{s}", .{path});
+    }
+
+    fn pathBit(g: *Gen, path0: []const u8) E!u64 {
+        const path = try g.srLabel(path0);
         for (g.paths.items, 0..) |q, k| if (std.mem.eql(u8, q, path)) return @as(u64, 1) << @intCast(k);
         if (g.paths.items.len < 64) {
             try g.paths.append(g.a, path);
@@ -8735,6 +9703,8 @@ pub const Gen = struct {
             .item => |k| if (try g.placePath(g.eaches.items[k].src)) |list| try g.joinPath(list, p.path) else null,
             // The label of a payload: the path of the match value, the tag, the argument.
             .payload => |k| if (try g.placePath(g.pays.items[k].place.?)) |base| try g.joinPath(try g.joinPath(base, g.pays.items[k].tags), p.path) else null,
+            // SR2: relative to the node (D3): the write base of the level joins it.
+            .rec => |k| try g.joinPath(g.sr_bodies.items[k].node, p.path),
             .model, .part, .arg, .iter => null,
         };
     }
@@ -9182,7 +10152,7 @@ pub const Gen = struct {
             // slot argument, which has its `/` (`indexBits`). No label: all.
             var it = std.mem.tokenizeScalar(u8, try g.labelsOf(bits), ' ');
             if (it.peek() == null) try o.appendSlice(g.a, " /");
-            while (it.next()) |l| try o.print(g.a, " {s}{s}", .{ if (g.component) "" else "/", l });
+            while (it.next()) |l| try o.print(g.a, " {s}{s}", .{ if (g.component or g.sr_cur != null) "" else "/", l });
         }
         if (info.ix_outer) try o.appendSlice(g.a, " ^");
         return o.items;
@@ -9211,6 +10181,8 @@ pub const Gen = struct {
                 // a call of it carry the reads.
                 .event, .ctx, .part, .module_item, .barrier, .local => 0,
                 .arg => |k| try g.argBits(k),
+                .rec => |k| try g.placeBits(.{ .root = .{ .rec = k }, .path = q }),
+                .lvl => |k| g.sr_bodies.items[k].deps,
             };
         }
         return m;
@@ -9292,7 +10264,7 @@ pub const Gen = struct {
         const base = switch (info.src.root) {
             .field => |f| try g.joinPath(f, info.src.path),
             .item => |k2| (try g.itemPathOf(k2, info.src.path)) orelse return null,
-            .payload => (try g.placePath(info.src)) orelse return null,
+            .payload, .rec => (try g.placePath(info.src)) orelse return null,
             .model, .part, .arg, .iter => return null,
         };
         return try g.joinPath(try g.print("{s}[]", .{base}), tail);
@@ -9406,7 +10378,7 @@ pub const Gen = struct {
         if (g.component) {
             g.markProps();
             g.markEnv();
-            try o.f(g.a, "(boink_props.{s}.over)({s}, boink_env, boink_d, |_| ", .{ field, mv });
+            try o.f(g.a, "(boink_props.{s}.over)({s}, boink_env, {s}, |_| ", .{ field, mv, g.pd() });
             try o.buf(g.a, rhs);
             try o.s(g.a, ")");
         } else {
@@ -9424,7 +10396,7 @@ pub const Gen = struct {
         if (g.component) {
             g.markProps();
             g.markEnv();
-            try o.f(g.a, "(boink_props.{s}.over)({s}, boink_env, boink_d, ", .{ field, mv });
+            try o.f(g.a, "(boink_props.{s}.over)({s}, boink_env, {s}, ", .{ field, mv, g.pd() });
         } else {
             if (!inList(g.over_fields.items, field)) try g.over_fields.append(g.a, field);
             try o.f(g.a, "boink_over_{s}({s}, ", .{ field, mv });
@@ -9463,6 +10435,7 @@ pub const Gen = struct {
                 try fun.buf(g.a, try g.pathUpdate(fname, p.path, rhs));
                 return g.overField(mv, fname, fun);
             },
+            .rec => |k| return g.srWrite(mv, k, p.path, rhs, rhs_uses_root),
             .item => |id| {
                 const x = g.eaches.items[id].item_name;
                 g.eaches.items[id].used_over = true;
@@ -9491,7 +10464,7 @@ pub const Gen = struct {
             },
             .model => return g.print("boink_f({s})", .{mv}),
             .part, .arg, .iter => unreachable,
-            .payload => {},
+            .payload, .rec => {},
         }
         return (try g.writePlace(mv, p, try Buf.of(g.a, try g.print("boink_f({s})", .{try g.oldOf(p)})), true)).text.items;
     }
@@ -9527,7 +10500,7 @@ pub const Gen = struct {
             .prop => |pname| {
                 g.markProps();
                 g.markEnv();
-                return g.print("(boink_props.{s})({s}, boink_env, boink_d)", .{ pname, mv });
+                return g.print("(boink_props.{s})({s}, boink_env, {s})", .{ pname, mv, g.pd() });
             },
             .alias => |al| {
                 const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
@@ -9545,6 +10518,8 @@ pub const Gen = struct {
             .part => |p| return g.print("boink_v{d}", .{p}),
             .arg => |ai| return g.argRead(ai, mv),
             .module_item => |mname| return g.print("{s}{s}", .{ g.arg_names.module, mname }),
+            .rec => |bk| return g.srNodeCall(bk, mv),
+            .lvl => |bk| return g.srLvlRead(bk, name, mv),
             .const_, .barrier, .local => unreachable,
         }
     }
@@ -9553,7 +10528,7 @@ pub const Gen = struct {
     /// a `{@const}`, a fresh local read before (`h`).
     fn readOf(g: *Gen, name: []const u8, k: BindKind, hoist: bool, h: *Hoist) E![]const u8 {
         const reads_model = switch (k) {
-            .field, .model, .item, .selected, .prop, .alias, .const_ => true,
+            .field, .model, .item, .selected, .prop, .alias, .const_, .rec, .lvl => true,
             else => false,
         };
         if (!reads_model or !(hoist or k == .const_)) return g.inplaceRead(name, k);
@@ -9679,7 +10654,7 @@ pub const Gen = struct {
                 // A closure (`boink_over_*`, a component's scope) is given the right side.
                 const closure = g.component or switch (p.root) {
                     .field => p.path.len > 0 or rhs_uses,
-                    .item, .part, .payload, .arg, .iter => true,
+                    .item, .part, .payload, .arg, .iter, .rec => true,
                     .model => false,
                 };
                 const rhs = try g.subst(w.rhs, luses, exclude, closure, &h);
@@ -10358,7 +11333,7 @@ pub const Gen = struct {
                 break :blk try g.concatPath(head, pl.path);
             },
             .model => &.{},
-            .item, .part, .arg, .iter => pl.path,
+            .item, .part, .arg, .iter, .rec => pl.path,
             .payload => return g.fail(pos, "PLACE", "`{s}` is a payload name of a `{{#match}}` case: `ctx.at` names paths of the model. Name the path of the match value.", .{try g.shortText(text)}),
         };
         // RT2: the `Ctx` of a page or layout is the root's, also in an item: `ctx.at` names
@@ -11117,6 +12092,11 @@ pub const Gen = struct {
             return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p{d}({d}, {s}, boink_m, boink_env, boink_d, boink_ev){s}))", .{ event, masked, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
         }
         const cn = g.cnArg();
+        if (g.sr_view) {
+            const w = if (h.with) "_with" else "";
+            if (g.component) return g.print("boink_onv{s}(boink_step, boink_props, {s}\"{s}\", {s}, {d}, boink_l)", .{ w, cn, event, masked, h.idx });
+            return g.print("boink_onv{s}({s}\"{s}\", {d}, {d}, boink_l)", .{ w, cn, event, @as(u16, mode) | flags, h.idx });
+        }
         if (h.with and g.component) return g.print("boink_on_with(boink_step, boink_props, {s}\"{s}\", {s}, {d})", .{ cn, event, masked, h.idx });
         if (h.with) return g.print("boink_on_with({s}\"{s}\", {d}, {d})", .{ cn, event, @as(u16, mode) | flags, h.idx });
         if (g.component) return g.print("boink_on(boink_step, boink_props, {s}\"{s}\", {s}, {d})", .{ cn, event, masked, h.idx });
@@ -11285,7 +12265,7 @@ pub const Gen = struct {
             // A nested use in a component has `labels all`: no scope, its holes read the
             // outer use's scope (`readsUse`).
             .comp => |c| if (g.component) null else try g.placeLit(c.labels),
-            .slot, .note => null,
+            .slot, .note, .rec => null,
             // An await (in a part tree, AW5; in the view lowering, AW6.1a): its key's read
             // set, so only a write of a field the key reads calls the key hole. A key that
             // reads nothing (the short form, a constant `key=`) is in `/@part`, a path no
@@ -11350,7 +12330,7 @@ pub const Gen = struct {
             },
             .sub => |x| x.on.deps != 0,
             // A slot holds the content of the use, which reads the use's scope (JF7).
-            .comp, .raw, .slot => true,
+            .comp, .raw, .slot, .rec => true,
             .note => false,
         };
     }
@@ -11734,7 +12714,9 @@ pub const Gen = struct {
             .element => |*el| {
                 const tag = el.tag.text(g.src);
                 if (isComponentTag(tag)) {
-                    try out.append(g.a, try g.lowerComponent(el));
+                    if (g.sr_cur != null and std.mem.eql(u8, el.tag.text(g.src), g.opts.module)) {
+                        try out.append(g.a, (try g.srSelfSite(el, true)).?);
+                    } else try out.append(g.a, try g.lowerComponent(el));
                     continue;
                 }
                 if (std.mem.startsWith(u8, tag, "boink:")) {
@@ -11857,6 +12839,17 @@ pub const Gen = struct {
             },
             .render => |r| switch (try g.renderKind(r)) {
                 .snippet => |sn| {
+                    // SR2: a site of a recursive part, or its root render.
+                    if (g.renderSnip(r)) |i| {
+                        if (g.srSiteBody(i)) |nb| {
+                            try out.append(g.a, (try g.srSite(r, nb, true)).?);
+                            continue;
+                        }
+                        if (g.srPartOf(i)) |pt| {
+                            try out.append(g.a, (try g.srRoot(r, pt, i, sn.args, true, pre)).?);
+                            continue;
+                        }
+                    }
                     // P3b (RS2): a render of a snippet of a cycle from outside it: a view value.
                     if (g.renderSnip(r)) |i| if (g.rec[i].cyc) {
                         try out.append(g.a, try g.lowerRec(r, i, sn.args));
@@ -12422,6 +13415,7 @@ pub const Gen = struct {
                 try g.indentedN(o, kb, 1);
                 try o.f(g.a, "\t{s},\n)", .{try g.awaitStart(x.id)});
             },
+            .rec => |x| try g.srView(o, x),
             .text, .text_of, .raw, .value, .comp, .sub, .slot, .note => unreachable,
         }
     }
@@ -12721,7 +13715,7 @@ pub const Gen = struct {
             .note => |nt| try g.noteView(o, nt.text, nt.root, nt.path),
             // Not flat (`isFlat`): `emitTree` gives them to `emitBare`, which writes the
             // `Switch` and the `Await` (AW6.1a: in the view lowering too, in its key scope).
-            .switch_, .await_ => unreachable,
+            .switch_, .await_, .rec => unreachable,
         }
     }
 
@@ -13429,6 +14423,8 @@ pub const Gen = struct {
             }
         }
 
+        try g.srEmit(&o);
+
         if (g.over_fields.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- root field writes that read the old value ----");
@@ -13541,6 +14537,8 @@ pub const Gen = struct {
         // The tree first: it says if the view has a label scope (`used_scope`).
         var tb: Buf = .{};
         try g.emitTree(&tb, root);
+        // SR2: the view of each body of a recursive part, a function of its level.
+        const sr_views = try g.srViews();
 
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- tree ----");
@@ -13564,6 +14562,7 @@ pub const Gen = struct {
                 try o.ln(a, 0, try g.print("boink_on_with = |boink_step, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
+            try g.srViewHelpers(&o, sr_views);
             if (g.used_scope) {
                 try o.ln(a, 0, "# A label scope (AW14b): relative labels, which the engine joins to the use's write");
                 try o.ln(a, 0, "# base; `/@part` for a node that reads only part values.");
@@ -13579,6 +14578,7 @@ pub const Gen = struct {
             if (try g.scopeSig("boink_view", try g.print("boink_step, boink_props{s}", .{slp}))) |sg| try o.ln(a, 0, try g.print("boink_view : {s}", .{sg}));
             try o.ln(a, 0, try g.print("boink_view = |{s}, {s}{s}|", .{ step_p, props_p, slp }));
         } else {
+            try g.srViewHelpers(&o, sr_views);
             if (mainArms(g.texts.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_t : {s}U64 -> ({s}, List(U64), U64 -> Str)", .{ cs, g.model }));
                 try o.ln(a, 0, try g.print("boink_t = |{s}boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, {s}boink_m, boink_env, boink_d)", .{ cnp, cnp }));
@@ -13611,6 +14611,10 @@ pub const Gen = struct {
             try o.ln(a, 0, "boink_view =");
         }
         try g.treeLines(&o, tb);
+        for (sr_views) |v| {
+            try o.ln(a, 0, "");
+            try o.lines(a, 0, v);
+        }
         if (g.cn) try g.emitCn0(&o);
 
         // The view lowering (DVUI, D7) lowers `view` at run time: no op list.
@@ -13654,6 +14658,7 @@ pub const Gen = struct {
         keyed: u32, // spec list id, for any key (`{#key}`)
         arms: []const u32, // spec list ids for keys "0", "1", ...
         task: struct { name_lit: []const u8, act: u32, n: u64, title: bool = false, one: bool = false }, // `<boink:effect key>`, `<boink:title>`
+        rec: struct { body: u32, cap: u32 }, // SR2: a site, the cap for key ""
     };
 
     /// A new spec list; its id is taken before its branches', so the root list is 0.
@@ -13992,6 +14997,13 @@ pub const Gen = struct {
             },
             // FM14: a note is in the view only.
             .note => {},
+            // SR2: the site of a recursive part: its write base, then op 105 (op 6 with `n` 1, the
+            // remount switch, the next level `n` env entries on), its branch the body or the cap.
+            .rec => |x| {
+                const bt = try g.srBranch(x.body);
+                if (x.base.len > 0) try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(2){s}\"", .{x.base}), e, 0, 0));
+                try out.append(g.a, try g.spec(105, x.step, e, try g.print("\"{s}.@rec\"", .{g.sr_bodies.items[x.body].node}), x.key, bt));
+            },
             // A view value (5.2): op 16, the child form (`n` 0), the place in `a` (D14), the
             // read set in `b` (F3), `i` its arm of `boink_value`.
             .value => |v| {
@@ -14224,6 +15236,14 @@ pub const Gen = struct {
         // `ops` takes the settle, AW6.3a): `ops` takes the platform's settle, and each op gets it.
         const settles = g.op_settle or g.raw_ops.items.len > 0 or g.comp_ops.items.len > 0;
         const sx = if (settles) ", boink_settle!" else "";
+        // SR2: a module with a recursive part passes the level (`boink_l`, the env entries of
+        // the levels above a body) from the op of a site to the functions of its branch.
+        const R = g.sr_insts.items.len > 0;
+        const lp: []const u8 = if (R) ", boink_l" else "";
+        const l0: []const u8 = if (R) "boink_l" else "0";
+        const lt: []const u8 = if (R) "U64, " else "";
+        if (R and (g.raw_ops.items.len > 0 or slotted or g.folds.items.len > 0 or g.cn))
+            return g.fail(g.sr_insts.items[0].pos, "REC PLACE", "A recursive part in a module with a plain view, slots or slot content is not supported yet.", .{});
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----");
         try o.ln(a, 0, "# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as");
@@ -14285,6 +15305,7 @@ pub const Gen = struct {
                     }
                     try o.ln(a, 2, line.items);
                 },
+                .rec => |x| try o.ln(a, 2, try g.print("{d} => if (boink_key == \"\") boink_spec_{d} else boink_spec_{d}", .{ k, x.cap, x.body })),
                 .task => |t| if (t.title) try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"title\", b: boink_key, i: 0, j: 0 }}]", .{k})) else try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s}{s}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], if (t.one) "" else " ${boink_key}", t.act })),
             };
             try o.ln(a, 2, "_ => []");
@@ -14348,30 +15369,30 @@ pub const Gen = struct {
         // The box functions.
         if (mainArms(g.texts.items) > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("boink_tb : {s}U64 -> Box((Template.Call({s}) -> Str))", .{ cs, M }));
-            try o.ln(a, 0, try g.print("boink_tb = |{s}boink_i| Box.box(|boink_c| boink_texts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0))", .{ sp, sp }));
+            if (!C) try o.ln(a, 0, try g.print("boink_tb : {s}U64{s} -> Box((Template.Call({s}) -> Str))", .{ cs, if (R) ", U64" else "", M }));
+            try o.ln(a, 0, try g.print("boink_tb = |{s}boink_i{s}| Box.box(|boink_c| boink_texts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, {s}))", .{ sp, lp, sp, l0 }));
         }
         if (mainArms(g.keys.items) > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("boink_kb : {s}U64 -> Box((Template.Call({s}) -> List(Str)))", .{ cs, M }));
-            try o.ln(a, 0, try g.print("boink_kb = |{s}boink_i| Box.box(|boink_c| boink_keys(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0))", .{ sp, sp }));
+            if (!C) try o.ln(a, 0, try g.print("boink_kb : {s}U64{s} -> Box((Template.Call({s}) -> List(Str)))", .{ cs, if (R) ", U64" else "", M }));
+            try o.ln(a, 0, try g.print("boink_kb = |{s}boink_i{s}| Box.box(|boink_c| boink_keys(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, {s}))", .{ sp, lp, sp, l0 }));
         }
         if (mainArms(g.acts.items) > 0) {
             try o.ln(a, 0, "");
             if (g.acts_mask) {
                 // The act's arm mask goes to the host (kind 10, `arm`; BOINK_RUN_WRITES 3.3).
                 try o.ln(a, 0, "# A pure act with arms gives its arm mask; the host joins the sets of the arms that ran.");
-                try o.ln(a, 0, try g.print("boink_ab : {s}U64, (Template.Block -> Ctx({s})) -> Box((Template.Call({s}) => Box({s})))", .{ cs, M, M, M }));
-                try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i, boink_cx| Box.box(|boink_c| {{", .{cnp}));
-                try o.ln(a, 1, try g.print("(boink_m, boink_a) = boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)", .{cnp}));
+                try o.ln(a, 0, try g.print("boink_ab : {s}U64, {s}(Template.Block -> Ctx({s})) -> Box((Template.Call({s}) => Box({s})))", .{ cs, lt, M, M, M }));
+                try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i{s}, boink_cx| Box.box(|boink_c| {{", .{ cnp, lp }));
+                try o.ln(a, 1, try g.print("(boink_m, boink_a) = boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, {s}, boink_c.ev)", .{ cnp, l0 }));
                 try o.ln(a, 1, "if boink_a != 0 {");
                 try o.ln(a, 2, "Ctx.edit!(boink_cx(boink_c.block), \"arm\", boink_a.to_str())");
                 try o.ln(a, 1, "}");
                 try o.ln(a, 1, "Box.box(boink_m)");
                 try o.ln(a, 0, "})");
             } else {
-                if (!C) try o.ln(a, 0, try g.print("boink_ab : {s}U64 -> Box((Template.Call({s}) => Box({s})))", .{ cs, M, M }));
-                try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))", .{ sp, sp }));
+                if (!C) try o.ln(a, 0, try g.print("boink_ab : {s}U64{s} -> Box((Template.Call({s}) => Box({s})))", .{ cs, if (R) ", U64" else "", M, M }));
+                try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i{s}| Box.box(|boink_c| Box.box(boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, {s}, boink_c.ev)))", .{ sp, lp, sp, l0 }));
             }
         }
         // A component's write modes for each handler (CB1, `bindModes`).
@@ -14426,37 +15447,39 @@ pub const Gen = struct {
         // A component with slots (JF7): its switch branches can hold a slot, so `boink_op`
         // passes the slot record to `boink_list`.
         const op_sl = if (slotted and g.branch_tables.items.len > 0) "boink_sl, " else "";
-        try o.ln(a, 0, try g.print("boink_op = |{s}{s}boink_o, {s}, boink_st{s}| {{", .{ op_sp, op_sl, cx, ox }));
+        try o.ln(a, 0, try g.print("boink_op = |{s}{s}boink_o, {s}, boink_st{s}{s}| {{", .{ op_sp, op_sl, cx, if (R) ", boink_l" else "", ox }));
         try o.ln(a, 1, "boink_code = boink_o.c");
         try o.ln(a, 1, "match boink_code {");
         // One box function for each table, so each table has one call site (no inlined copies).
-        const tb = try g.print("boink_tb({s}boink_o.i)", .{sp});
+        const tb = try g.print("boink_tb({s}boink_o.i{s})", .{ sp, lp });
         // IT2: a reader mark is in `n` (`itMark`); with no derive, `n` 0 makes less code.
         const it_n = if (g.it_derives.items.len > 0) "boink_o.n" else "0";
         if (mainArms(g.texts.items) > 0) {
             try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: boink_code, n: {s}, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, tb }));
         }
         if (mainArms(g.keys.items) > 0) {
-            const kb = try g.print("boink_kb({s}boink_o.i)", .{sp});
+            const kb = try g.print("boink_kb({s}boink_o.i{s})", .{ sp, lp });
             try o.ln(a, 2, try g.print("4 => {{ code: 4, n: {s}, a: \"\", b: boink_o.b, text: boink_st.text, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, kb }));
             // BG3: op 9 (an each with `select=` or outer fields) always adds a text arm, so an
             // each without a text arm never gives op 9, and `boink_tb` does not exist then.
             if (mainArms(g.texts.items) > 0) {
-                try o.ln(a, 2, try g.print("9 => {{ code: 9, n: boink_o.n, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, kb }));
+                try o.ln(a, 2, try g.print("9 => {{ code: 9, n: boink_o.n, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j{s}), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, lp, kb }));
             }
             // WN2: op 18 (a lazy each) is as op 9: its keys hole and its header hole.
             if (g.op_lazy) {
-                try o.ln(a, 2, try g.print("18 => {{ code: 18, n: 0, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, kb }));
+                try o.ln(a, 2, try g.print("18 => {{ code: 18, n: 0, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j{s}), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, lp, kb }));
             }
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)
-                try g.print("Template.{{ ops: boink_list({s}{s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{ sp, op_sl, sx })
+                try g.print("Template.{{ ops: boink_list({s}{s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}{s}), gates: [] }}", .{ sp, op_sl, lp, sx })
             else if (g.raw_ops.items.len > 0)
                 try g.print("boink_tmpl({s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s})", .{ cnp, sx })
             else
-                try g.print("Template.{{ ops: boink_list({s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{ cnp, sx });
+                try g.print("Template.{{ ops: boink_list({s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}{s}), gates: [] }}", .{ cnp, lp, sx });
             try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| {s}) }}", .{ tb, br }));
+            // SR2: a site (op 105): a remount switch whose branch is the next level, `n` env entries on.
+            if (R) try o.ln(a, 2, try g.print("105 => {{ code: 6, n: 1, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{{ ops: boink_list({s}{s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l + boink_o.n.to_u64(){s}), gates: [] }}) }}", .{ tb, sp, op_sl, sx }));
         }
         if (g.op_settle) {
             try o.ln(a, 2, try g.print("17 => {{ code: 17, n: {s}, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw({s}boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{ it_n, tb, sp }));
@@ -14468,8 +15491,8 @@ pub const Gen = struct {
             if (g.op_values) try o.ln(a, 2, try g.print("16 => if (boink_o.n == 0) {s} else {s}", .{ value_op, dv })) else try o.ln(a, 2, try g.print("16 => {s}", .{dv}));
         } else if (g.op_values) try o.ln(a, 2, try g.print("16 => {s}", .{value_op}));
         if (mainArms(g.acts.items) > 0 or any_with) {
-            const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ if (g.acts_mask) cnp else sp, if (g.acts_mask) ", boink_cx" else "" });
-            const wb = try g.print("Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))", .{if (C) sp else cnp});
+            const ab = try g.print("boink_ab({s}boink_o.i{s}{s})", .{ if (g.acts_mask) cnp else sp, lp, if (g.acts_mask) ", boink_cx" else "" });
+            const wb = try g.print("Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, {s}Box.unbox(boink_c.model), boink_c.env, {s}, boink_c.ev, boink_cx(boink_c.block))))", .{ if (C) sp else cnp, l0 });
             const act = if (!any_with) ab else if (mainArms(g.acts.items) == 0) wb else try g.print("if (boink_o.j == 1) {s} else {s}", .{ wb, ab });
             const code = if (g.compModesWith())
                 "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, if (boink_o.j == 1) boink_modes_with(boink_props, boink_o.i) else boink_modes(boink_props, boink_o.i)) else boink_code"
@@ -14507,7 +15530,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "}");
             try o.ln(a, 0, "");
         } else {
-            if (!C) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Template.Block -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ cs, M, if (settles) try g.print(", (Template.Block, View({s}) => {{}})", .{M}) else "", M }));
+            if (!C) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Template.Block -> Ctx({s})), _{s}{s} -> List(Template.Op({s}))", .{ cs, M, if (R) ", U64" else "", if (settles) try g.print(", (Template.Block, View({s}) => {{}})", .{M}) else "", M }));
             if (slotted) {
                 // The slots (JF7): op 102 gives the ops of a slot, op 103 an element whose kid
                 // count adds the roots of its slots.
@@ -14524,10 +15547,10 @@ pub const Gen = struct {
                 try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| {s})", .{body.items}));
                 try g.emitSlotFns(o, sp, sx);
             } else if (has_comp) {
-                try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}|", .{ sp, sx }));
-                try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op({s}boink_o, boink_cx, boink_st{s})))", .{ sp, sp, sx }));
+                try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}{s}|", .{ sp, lp, sx }));
+                try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op({s}boink_o, boink_cx, boink_st{s}{s})))", .{ sp, sp, lp, sx }));
             } else {
-                try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}| boink_spec.map(|boink_o| boink_op({s}boink_o, boink_cx, boink_st{s}))", .{ sp, sx, sp, sx }));
+                try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}{s}| boink_spec.map(|boink_o| boink_op({s}boink_o, boink_cx, boink_st{s}{s}))", .{ sp, lp, sx, sp, lp, sx }));
             }
         }
         // The content of component uses (JF7): its own folds, one for each depth of content,
@@ -14539,13 +15562,13 @@ pub const Gen = struct {
             // A component's `ops` takes the settle of its parent's `ops` (AW6.3a, D1), `_` when
             // nothing in it settles.
             if (try g.scopeSig("boink_template", try g.print("boink_step, boink_props, {s}boink_cx, boink_st, {s}", .{ sl_p, st }))) |sg| try o.ln(a, 0, try g.print("boink_template : {s}", .{sg}));
-            try o.ln(a, 0, try g.print("boink_template = |boink_step, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_step, boink_props, {s}{s}boink_spec_0, boink_cx, boink_st{s})", .{ sl_p, st, if (g.cn) "boink_cn0({}), " else "", sl_p, sx }));
+            try o.ln(a, 0, try g.print("boink_template = |boink_step, boink_props, {s}boink_cx, boink_st, {s}| boink_list(boink_step, boink_props, {s}{s}boink_spec_0, boink_cx, boink_st{s}{s})", .{ sl_p, st, if (g.cn) "boink_cn0({}), " else "", sl_p, if (R) ", 0" else "", sx }));
         } else {
             try o.ln(a, 0, try g.print("boink_template : (Template.Block -> Ctx({s})), (Template.Block, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
             if (has_raw) {
                 try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| boink_tmpl({s}boink_spec_0, boink_cx, boink_stubs({{}}){s})", .{ st, if (g.cn) "boink_cn0({}), " else "", sx }));
             } else {
-                try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| Template.{{ ops: boink_list({s}boink_spec_0, boink_cx, boink_stubs({{}}){s}), gates: [] }}", .{ st, if (g.cn) "boink_cn0({}), " else "", sx }));
+                try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| Template.{{ ops: boink_list({s}boink_spec_0, boink_cx, boink_stubs({{}}){s}{s}), gates: [] }}", .{ st, if (g.cn) "boink_cn0({}), " else "", if (R) ", 0" else "", sx }));
             }
         }
     }
@@ -14971,7 +15994,7 @@ pub const Gen = struct {
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
                 const body = try g.print("{s}{s}{s}{s}", .{ pre.items, cur, op, post.items });
-                if (g.component) return g.print("(boink_props.{s}.over)(boink_m, boink_env, boink_d, |boink_s| {s})", .{ fname, body });
+                if (g.component) return g.print("(boink_props.{s}.over)(boink_m, boink_env, {s}, |boink_s| {s})", .{ fname, g.pd(), body });
                 return body;
             },
             .item => |j| {
@@ -14984,6 +16007,19 @@ pub const Gen = struct {
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
                 return g.print("boink_over_{d}({s}boink_m, boink_env, boink_d, |boink_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
+            },
+            // SR2: a list of the node of a recursive part: through its write.
+            .rec => |k| {
+                g.sr_bodies.items[k].used_over = true;
+                var cur: []const u8 = "boink_x";
+                var pre: std.ArrayList(u8) = .empty;
+                var post: std.ArrayList(u8) = .empty;
+                for (info.src.path) |p| {
+                    try pre.print(g.a, "{{ ..{s}, {s}: ", .{ cur, p });
+                    try post.appendSlice(g.a, " }");
+                    cur = try g.print("{s}.{s}", .{ cur, p });
+                }
+                return g.print("boink_rec_{d}_over({s}boink_m, boink_env, boink_d, |boink_x| {s}{s}{s}{s})", .{ k, sa, pre.items, cur, op, post.items });
             },
             // An each over a payload list (JF5): through the updater.
             .payload => return (try g.writePlace("boink_m", info.src, try Buf.of(g.a, try g.print("{s}{s}", .{ try g.oldOf(info.src), op })), true)).text.items,
@@ -15083,7 +16119,7 @@ fn isFlat(n: VNode) bool {
         .show => |s| isFlat(s.kid.*),
         .each => |e| isFlat(e.kid.*),
         .key => |k| isFlat(k.kid.*),
-        .switch_, .await_ => false,
+        .switch_, .await_, .rec => false,
     };
 }
 
@@ -15288,10 +16324,24 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const root_nodes = try a.alloc(parse.Node, 1);
     root_nodes[0] = roots.items[0].*;
     g.tree = file.nodes;
-    try g.analyse(root_nodes);
+    // SR2 (D9): a component that uses itself is one body, its markup.
+    if (g.component) for (g.rec_parts.items, 0..) |p, k| if (p.snips.len == 0) {
+        try g.srComponent(@intCast(k), root_nodes);
+        break;
+    };
+    if (g.sr_comp) |b| {
+        try g.srBody(b, false, false);
+        try g.srOuter(0);
+        try g.srCap(0);
+    } else try g.analyse(root_nodes);
     g.each_counter = 0;
     g.match_counter = 0;
-    const lowered = try g.lower(root_nodes, false);
+    g.sr_counter = 0;
+    const lowered = if (g.sr_comp) |b| blk: {
+        try g.srBody(b, true, false);
+        try g.srRootFns(0);
+        break :blk try a.dupe(VNode, &.{g.sr_bodies.items[b].tree});
+    } else try g.lower(root_nodes, false);
     if (lowered.len != 1) return diag.report(nodeStart(root_nodes[0]), "ONE ROOT", "The markup must have one root element (version 1).", .{});
     try g.formChecks(file.nodes);
     // A template name (item, index, constant, key, snippet parameter) that a script also defines.

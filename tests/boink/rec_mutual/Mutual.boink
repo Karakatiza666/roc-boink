@@ -1,0 +1,23 @@
+<script lang="roc">
+import Tree
+
+Model : { tree : Tree, depth : U64 }
+</script>
+
+<!-- Two snippets that render each other (G3): `even` takes two env entries a level (its kids'
+     kids), `odd` one. Each writes its own node. -->
+{#snippet even(x : Tree, level : U64)}
+	<section>
+		<button onclick={|_| x.open = !x.open}>{x.name} {level}</button>
+		{#if x.open}{#each x.kids as k (k.id)}<div>{#each k.kids as j (j.id)}<div>{@render odd(j, level + 2)}</div>{/each}</div>{/each}{/if}
+	</section>
+{/snippet}
+
+{#snippet odd(y : Tree, level : U64)}
+	<article>
+		<button onclick={|_| y.open = !y.open}>{y.name} {level}</button>
+		{#each y.kids as k (k.id)}<div>{@render even(k, level + 1)}</div>{/each}
+	</article>
+{/snippet}
+
+<main>{@render even(tree, depth)}</main>

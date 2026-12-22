@@ -1,0 +1,20 @@
+<script lang="roc">
+import Tree
+
+Model : { tree : Tree, clicks : U64 }
+</script>
+
+<!-- A recursive part with state (docs/STATEFUL_RECURSION_DESIGN.md 5.1): each level writes its node. -->
+{#snippet node(n : Tree)}
+	<li>
+		<button onclick={|_| n.open = !n.open}>{n.name}</button>
+		<button onclick={|_| n.kids = n.kids.append(Tree.leaf(n.id * 10 + n.kids.len(), "new"))}>+</button>
+		<button onclick={|_| clicks = clicks + 1}>count</button>
+		{#if n.open}<ul>{#each n.kids as k (k.id)}<span><button onclick={|_| drop(k)}>x</button>{@render node(k)}</span>{/each}</ul>{/if}
+	</li>
+{/snippet}
+
+<main>
+	<p>{clicks}</p>
+	<ul id="tree">{@render node(tree)}</ul>
+</main>
