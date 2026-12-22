@@ -1544,7 +1544,7 @@ const Explained = struct {
     text: ?[]const u8 = null,
 };
 
-const FnParam = struct { name: []const u8, reads: ?[]const []const u8 = null, why: ?[]const u8 = null };
+const FnParam = struct { name: []const u8, reads: ?[]const []const u8 = null, why: ?[]const u8 = null, changes: ?[]const []const u8 = null };
 
 pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     var an = try Analyzer.init(a, io, req);
@@ -1920,6 +1920,8 @@ fn explainAt(a: Allocator, src: []const u8, off: u32, rows: []const Explained) A
                     if (paths.len == 0) try line.appendSlice(a, "nothing of it");
                     for (paths, 0..) |q, i| try line.print(a, "{s}`{s}`", .{ if (i == 0) "" else ", ", q });
                 } else try line.print(a, "all ({s})", .{p.why orelse "no reason"});
+                // WI3: what its result changes of the parameter, when a write followed it.
+                if (p.changes) |paths| for (paths, 0..) |q, i| try line.print(a, "{s}`{s}`", .{ if (i == 0) " and changes " else ", ", q });
             }
         } else try line.print(a, ": not followed ({s})", .{r.why orelse "no reason"});
         try line.appendSlice(a, "\n\n_boink explain_");

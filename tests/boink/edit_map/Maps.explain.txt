@@ -1,4 +1,5 @@
 Maps.boink:24:1  function  show  it reads id n
+Maps.boink:33:1  function  fresh  xs reads all (`fresh` uses `xs` whole at Maps.boink:33:14)
 Maps.boink:43:33  handler  click, full, edits rows  writes rows
 Maps.boink:43:33  map  rows  reports the changed items (`patch`), compares rows.id rows.done rows.label rows.score rows.pos.x rows.kind rows.tags rows.q
 Maps.boink:45:34  handler  click, full, edits rows  writes rows

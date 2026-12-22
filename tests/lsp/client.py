@@ -586,6 +586,11 @@ def check_define(srv):
     text = srv.open(der)
     expect_hover("hover: a `<script module>` item's name shows what it reads", srv.at("textDocument/hover", der, *pos_of(text, "\nleft = ", -5)), ["**function** `Derived.left`", "`m` reads `todos.done`"])
     srv.close(der)
+    # The name of a reducer also shows what its result changes of the parameter that a write gives it.
+    red = os.path.join(ROOT, "tests/spec/reducer_tpl/Reducer.boink")
+    text = srv.open(red)
+    expect_hover("hover: a reducer's name shows what it changes", srv.at("textDocument/hover", red, *pos_of(text, "\nstep = ", -5)), ["**function** `step`", "and changes `a`, `b`, `g`, `i`, `k`, `c`, `d`, `e`, `f`, `l`"], ["`h`", "`j`"])
+    srv.close(red)
     # P3a (TS5): the declared type of a snippet parameter, "inferred at each use" for none, and the
     # parameter types at the name of the snippet in its render.
     typed = os.path.join(ROOT, "tests/boink/snippet_typed/SnippetTyped.boink")

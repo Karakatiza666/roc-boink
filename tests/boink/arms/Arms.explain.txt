@@ -1,3 +1,4 @@
+Arms.boink:7:1  function  reset  m reads all (`reset` uses `m` whole at Arms.boink:7:17) and changes count note
 Arms.boink:21:2  handler  keydown, no list  writes count note next
 Arms.boink:21:2  rest  writes next
 Arms.boink:22:12  write  count = count + 1  writes count

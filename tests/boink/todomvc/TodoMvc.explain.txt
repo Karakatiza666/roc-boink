@@ -1,5 +1,6 @@
 TodoMvc.boink:12:1  function  left  m reads todos.done
 TodoMvc.boink:15:1  function  visible  f reads all (`visible` uses `f` whole at TodoMvc.boink:15:18); t reads done
+TodoMvc.boink:18:1  function  commit  t reads all (`commit` uses `t` whole at TodoMvc.boink:18:31) and changes title editing
 TodoMvc.boink:33:76  hole  bind:value  reads draft
 TodoMvc.boink:33:76  handler  bind:value (input), no list  writes draft
 TodoMvc.boink:33:104  handler  keydown|shape  writes draft todos next_id

@@ -1,3 +1,4 @@
+Labels.boink:14:1  function  reset  m reads all (`reset` uses `m` whole at Labels.boink:14:17) and changes draft tab
 Labels.boink:17:25  hole  title  reads draft
 Labels.boink:19:38  hole  bind:value  reads draft
 Labels.boink:19:38  handler  bind:value (input), no list  writes draft

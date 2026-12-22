@@ -5,8 +5,8 @@ Model : { st : State, log : Str }
 
 Action : [IncA, DecB, SetG(Str), ToggleI, PushK(Str), ResetCd, Swap, Tick]
 
-# WI1 (docs/WRITE_INFERENCE_DESIGN.md): `st = step(st, x)` writes the fields that some branch
-# of `step` changes, not all of `st`: `h` and `j` stay out of the set.
+# Write inference (docs/WRITE_INFERENCE_DESIGN.md): `st = step(st, x)` with a known action `x`
+# writes the fields that its branch changes; with an action from data, those of all branches.
 step : State, Action -> State
 step = |s, act|
 	match act {
@@ -50,8 +50,17 @@ init! = |_flags, _ctx| { st: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: "g", h: "h
 	<button id="reset" onclick={|_| st = step(st, ResetCd)}>c</button>
 	<button id="swap" onclick={|_| st = step(st, Swap)}>e</button>
 	<button id="tick" onclick={|_| st = step(st, Tick)}>l</button>
-	<!-- The same action inline: the set of the statement (WI2 gives the reducer this set). -->
+	<!-- The same actions inline: each has the set of the reducer with that action. -->
 	<button id="inc_inline" onclick={|_| st.a = st.a + 1}>a</button>
+	<button id="dec_inline" onclick={|_| st.b = st.b - 1}>b</button>
+	<button id="setg_inline" onclick={|_| st.g = "x"}>g</button>
+	<button id="toggle_inline" onclick={|_| st.i = !st.i}>i</button>
+	<button id="push_inline" onclick={|_| st.k = st.k.append("y")}>k</button>
+	<button id="reset_inline" onclick={|_| st.c = 0; st.d = 0}>c</button>
+	<button id="swap_inline" onclick={|_| st = { ..st, e: st.f, f: st.e }}>e</button>
+	<button id="tick_inline" onclick={|_| st.l = st.l + 1}>l</button>
+	<!-- An action from data: the fields of all branches. -->
+	<button id="data" onclick={|_| st = step(st, if st.i IncA else Tick)}>d</button>
 	<!-- A write of all of `st`: every hole of `st`. -->
 	<button id="all" onclick={|_| st = { ..start, h: "all" }}>s</button>
 	<button id="note" onclick={|_| log = "n"}>n</button>

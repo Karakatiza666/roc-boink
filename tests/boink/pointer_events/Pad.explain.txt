@@ -1,3 +1,4 @@
+Pad.boink:15:1  function  Pad.stroke  k reads all (`stroke` uses `k` whole at Pad.boink:15:17); e reads samples
 Pad.boink:24:43  handler  pointerdown, no list, capture  writes at n
 Pad.boink:24:43  rest  writes nothing
 Pad.boink:24:45  write  at = e.local.x  writes at

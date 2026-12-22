@@ -8972,6 +8972,8 @@ pub const Gen = struct {
         module: bool = false,
         /// The definition is a lambda (a function, not a value): `{left}` shows nothing.
         lambda: bool = false,
+        /// WI2: `fnChanges` with a known action of it is on the stack (no second level).
+        known_busy: bool = false,
 
         const Param = struct {
             toks: []const lex.Tok,
@@ -9338,7 +9340,11 @@ pub const Gen = struct {
 
     /// The code that `changes` walks: its free names, the template names in scope for a call
     /// (0 in a script function), and the names that Roc binds in it.
-    const ChgIn = struct { c: Code, us: []const lex.Use, scope_len: usize, binders: []const lex.Use };
+    const ChgIn = struct { c: Code, us: []const lex.Use, scope_len: usize, binders: []const lex.Use, known: ?*ChgKnown = null };
+
+    /// WI2 (design 3): the parameter `name` of a script function has the value of the argument
+    /// at tokens `lo` to `hi` of `c`, a tag or a literal. `used`: a `match` left out a branch.
+    const ChgKnown = struct { name: []const u8, c: Code, lo: usize, hi: usize, used: bool = false };
 
     fn chgWhole(why: []const u8) Changes {
         return .{ .paths = whole_path, .why = why };
@@ -9634,9 +9640,14 @@ pub const Gen = struct {
             }
         }
         if (arrows.items.len == 0) return chgWhole("");
+        // WI2 (design 3): the scrutinee is a parameter with a known action.
+        const known: ?*ChgKnown = if (in.known) |kn| if (open == lo + 2 and isWord(buf, t[lo + 1], kn.name)) kn else null else null;
         var acc: ChgAcc = .{};
+        var counted = false;
+        var pat0 = open + 1;
         for (arrows.items, 0..) |ar, k| {
             const b0 = ar + 1;
+            const p0 = pat0;
             // The body ends where the pattern of the next branch starts: the last statement
             // start (or the token after a `,`) before its `=>`.
             var b1 = close;
@@ -9650,6 +9661,7 @@ pub const Gen = struct {
                     if (isCloseTok(t[j].kind) and d > 0) d -= 1;
                 }
                 b1 = start orelse return chgWhole("");
+                pat0 = b1;
             }
             if (b1 > b0 and t[b1 - 1].kind == .comma) b1 -= 1;
             if (b1 <= b0) return chgWhole("");
@@ -9660,9 +9672,105 @@ pub const Gen = struct {
                 if (isOpenTok(t[j].kind)) d += 1;
                 if (isCloseTok(t[j].kind) and d > 0) d -= 1;
             }
+            if (known) |kn| {
+                const v = chgBranch(in.c, p0, ar, kn);
+                if (!v.counts) {
+                    kn.used = true;
+                    continue;
+                }
+                counted = true;
+                try acc.add(g, &.{}, try g.changes(in, env, b0, b1, base, depth + 1));
+                if (v.must) {
+                    if (k + 1 < arrows.items.len) kn.used = true;
+                    break;
+                }
+                continue;
+            }
             try acc.add(g, &.{}, try g.changes(in, env, b0, b1, base, depth + 1));
         }
+        if (known != null and !counted) return chgWhole("");
         return acc.done();
+    }
+
+    /// WI2 (design 3): whether the branch with the pattern at tokens `lo` to `hi` (its `=>`) of
+    /// `c` can match the known action, and whether it must (no later branch counts).
+    fn chgBranch(c: Code, lo: usize, hi: usize, kn: *const ChgKnown) struct { counts: bool, must: bool } {
+        const t = c.toks;
+        const guard = chgTopWord(c.buf, t, lo, hi, "if");
+        const end = guard orelse hi;
+        var counts = false;
+        var must = false;
+        var a = lo;
+        while (a < end) {
+            const b = chgTop(t, a, end, .pipe);
+            const v = chgAlt(c, a, b, kn);
+            if (v != .no) counts = true;
+            if (v == .must) must = true;
+            a = b + 1;
+        }
+        if (lo >= end) return .{ .counts = true, .must = false };
+        return .{ .counts = counts, .must = must and guard == null };
+    }
+
+    const ChgAltV = enum { no, yes, must };
+
+    /// WI2: one side of a pattern (`a | b`) against the known action. A form boink does not
+    /// know can match.
+    fn chgAlt(c: Code, lo: usize, hi: usize, kn: *const ChgKnown) ChgAltV {
+        const t = c.toks;
+        const buf = c.buf;
+        if (lo >= hi) return .yes;
+        // A name or `_` alone: it matches all.
+        if (hi == lo + 1 and t[lo].kind == .lower and !t[lo].effect and !lex.isKeyword(buf[t[lo].start..t[lo].end])) return .must;
+        const kt = kn.c.toks;
+        const kb = kn.c.buf;
+        const k0 = kt[kn.lo];
+        // A tag, with or without a payload.
+        if (t[lo].kind == .upper and k0.kind == .upper) {
+            const plain = hi == lo + 1;
+            const payload = hi > lo + 1 and t[lo + 1].kind == .lparen and !t[lo + 1].virtual and t[lo + 1].start == t[lo].end and lex.matching(t, lo + 1) == hi - 1;
+            if (!plain and !payload) return .yes;
+            if (!std.mem.eql(u8, buf[t[lo].start..t[lo].end], kb[k0.start..k0.end])) return .no;
+            if (plain) return if (kn.hi == kn.lo + 1) .must else .yes;
+            if (kn.hi == kn.lo + 1) return .yes;
+            // `Add(n, _)`: only names or `_` in it.
+            var j = lo + 2;
+            while (j < hi - 1) {
+                const e = chgTop(t, j, hi - 1, .comma);
+                if (e != j + 1 or t[j].kind != .lower or t[j].effect or lex.isKeyword(buf[t[j].start..t[j].end])) return .yes;
+                j = e + 1;
+            }
+            return .must;
+        }
+        // A number or a string, against a known one of the same kind.
+        if (hi == lo + 1 and t[lo].kind == k0.kind and kn.hi == kn.lo + 1) {
+            const x = buf[t[lo].start..t[lo].end];
+            const y = kb[k0.start..k0.end];
+            if (k0.kind == .num and chgPlainNum(x) and chgPlainNum(y) and !std.mem.eql(u8, std.mem.trimStart(u8, x, "0"), std.mem.trimStart(u8, y, "0"))) return .no;
+            if (k0.kind == .str and chgPlainStr(x) and chgPlainStr(y) and !std.mem.eql(u8, x, y)) return .no;
+        }
+        return .yes;
+    }
+
+    /// WI2: a number of decimal digits only: two texts of them differ when their values do.
+    fn chgPlainNum(x: []const u8) bool {
+        if (x.len == 0) return false;
+        for (x) |ch| if (!std.ascii.isDigit(ch)) return false;
+        return true;
+    }
+
+    /// WI2: a one-line string with no escape: two texts of them differ when their values do.
+    fn chgPlainStr(x: []const u8) bool {
+        if (x.len < 2 or x[0] != '"' or x[x.len - 1] != '"' or std.mem.startsWith(u8, x, "\"\"\"")) return false;
+        return std.mem.indexOfScalar(u8, x, '\\') == null;
+    }
+
+    /// WI2 (design 3): the argument at tokens `lo` to `hi` of `c` is a known action: a tag
+    /// (`Next`, `Add(n)`), a number, or a string with no `${}`.
+    fn chgKnownArg(c: Code, lo: usize, hi: usize) bool {
+        const t = c.toks;
+        if (hi == lo + 1) return t[lo].kind == .upper or t[lo].kind == .num or (t[lo].kind == .str and t[lo].end - t[lo].start >= 2 and c.buf[t[lo].start] == '"' and c.buf[t[lo].end - 1] == '"');
+        return t[lo].kind == .upper and t[lo + 1].kind == .lparen and !t[lo + 1].virtual and t[lo + 1].start == t[lo].end and lex.matching(t, lo + 1) == hi - 1;
     }
 
     /// `f(.., x, ..)`, a call of a script function that boink follows (design 2, 2.1): for the
@@ -9670,7 +9778,7 @@ pub const Gen = struct {
     /// those changes and what `f` changes of that parameter.
     fn callChanges(g: *Gen, in: *const ChgIn, env: []const ChgLocal, lo: usize, hi: usize, base: ChgBase, depth: u32) E!Changes {
         const t = in.c.toks;
-        const f = try g.calleeAt(in.c, in.us, lo + 1, in.scope_len, false) orelse return chgWhole("");
+        const f = try g.calleeAt(in.c, in.us, lo + 1, in.scope_len, true) orelse return chgWhole("");
         if (f.why.len > 0) return chgWhole(try g.print("cannot follow `{s}`: {s}", .{ f.name, f.why }));
         var args: std.ArrayList([2]usize) = .empty;
         const close = hi - 1;
@@ -9686,12 +9794,27 @@ pub const Gen = struct {
         for (args.items, 0..) |arg, k| {
             const x = try g.changes(in, env, arg[0], arg[1], base, depth + 1);
             if (isWholeChg(x)) continue;
-            const fc = try g.fnChanges(f, k);
+            var fc = try g.fnChanges(f, k);
+            var via = f.name;
+            // WI2 (design 3): an argument that is a known action picks the branches.
+            if (!f.known_busy) for (args.items, 0..) |kx, j| {
+                if (j == k or !chgKnownArg(in.c, kx[0], kx[1])) continue;
+                const pj = &f.params[j];
+                if (pj.toks.len != 1 or pj.toks[0].kind != .lower) continue;
+                var kn: ChgKnown = .{ .name = pj.text(g.src), .c = in.c, .lo = kx[0], .hi = kx[1] };
+                f.known_busy = true;
+                defer f.known_busy = false;
+                const fk = try g.fnChangesOf(f, &f.params[k], &kn);
+                if (!kn.used or isWholeChg(fk)) continue;
+                fc = fk;
+                via = try g.print("{s}, {s}", .{ f.name, try collapse(g.a, in.c.buf[t[kx[0]].start..t[kx[1] - 1].end]) });
+                break;
+            };
             if (isWholeChg(fc)) {
                 if (why.len == 0) why = fc.why;
                 continue;
             }
-            var acc: ChgAcc = .{ .via = f.name };
+            var acc: ChgAcc = .{ .via = via };
             try acc.add(g, &.{}, x);
             try acc.add(g, &.{}, fc);
             return acc.done();
@@ -9709,12 +9832,12 @@ pub const Gen = struct {
             .none => {},
         }
         p.chg_state = .busy;
-        p.chg = try g.fnChangesOf(f, p);
+        p.chg = try g.fnChangesOf(f, p, null);
         p.chg_state = .done;
         return p.chg;
     }
 
-    fn fnChangesOf(g: *Gen, f: *ScriptFn, p: *const ScriptFn.Param) E!Changes {
+    fn fnChangesOf(g: *Gen, f: *ScriptFn, p: *const ScriptFn.Param, known: ?*ChgKnown) E!Changes {
         const src = g.src;
         if (p.toks.len != 1 or p.toks[0].kind != .lower) return chgWhole(try g.print("`{s}` takes `{s}` as a pattern", .{ f.name, p.text(src) }));
         const name = p.text(src);
@@ -9723,7 +9846,15 @@ pub const Gen = struct {
         if (!accounted(f.body, f.uses, name)) return chgWhole(try g.print("`{s}` uses `{s}` with two meanings", .{ f.name, name }));
         var binders: std.ArrayList(lex.Use) = .empty;
         _ = lex.freeUsesBinders(g.a, f.body.buf, f.body.toks, &binders) catch return error.OutOfMemory;
-        const in: ChgIn = .{ .c = f.body, .us = f.uses, .scope_len = 0, .binders = binders.items };
+        // WI2: a known action whose name the body binds again is not known.
+        var kn = known;
+        if (kn) |x| for (binders.items) |b| if (std.mem.eql(u8, b.name, x.name)) {
+            kn = null;
+        };
+        if (kn) |x| if (!accounted(f.body, f.uses, x.name)) {
+            kn = null;
+        };
+        const in: ChgIn = .{ .c = f.body, .us = f.uses, .scope_len = 0, .binders = binders.items, .known = kn };
         return g.changes(&in, &.{}, 0, f.body.toks.len, .{ .name = name, .path = &.{} }, 0);
     }
 
@@ -9828,7 +9959,8 @@ pub const Gen = struct {
         return f;
     }
 
-    /// The `function` row of `boink explain`: what `f` reads of each parameter.
+    /// The `function` row of `boink explain`: what `f` reads of each parameter, and what its
+    /// result changes of it when a write looked at that (WI3).
     fn explainFn(g: *Gen, o: *std.ArrayList(u8), f: *ScriptFn, at: ExplainAt, json: bool, more: bool) E!void {
         const lc = at.lc;
         if (json) {
@@ -9850,6 +9982,7 @@ pub const Gen = struct {
                 const s = try g.joinPath(q[0], q[1..]);
                 if (!inList(paths.items, s)) try paths.append(g.a, s);
             } else false;
+            const chg = try g.fnChangesShown(p);
             if (json) {
                 try o.print(g.a, "{s}{{\"name\": ", .{if (k == 0) "" else ", "});
                 try jsonStr(g.a, o, name);
@@ -9857,13 +9990,28 @@ pub const Gen = struct {
                     try o.appendSlice(g.a, ", \"reads\": null, \"why\": ");
                     try jsonStr(g.a, o, r.why);
                 } else for (paths.items, 0..) |s, i| try o.print(g.a, "{s}\"{s}\"", .{ if (i == 0) ", \"reads\": [" else ", ", s });
-                try o.appendSlice(g.a, if (all) "}" else "]}");
+                if (!all) try o.append(g.a, ']');
+                for (chg, 0..) |s, i| try o.print(g.a, "{s}\"{s}\"", .{ if (i == 0) ", \"changes\": [" else ", ", s });
+                try o.appendSlice(g.a, if (chg.len > 0) "]}" else "}");
             } else {
                 try o.print(g.a, "{s}{s} reads ", .{ if (k == 0) "" else "; ", name });
                 if (all) try o.print(g.a, "all ({s})", .{r.why}) else try o.appendSlice(g.a, try std.mem.join(g.a, " ", paths.items));
+                if (chg.len > 0) try o.print(g.a, " and changes {s}", .{try std.mem.join(g.a, " ", chg)});
             }
         }
         if (json) try o.print(g.a, "{s}, \"len\": {d}}}{s}\n", .{ if (f.why.len > 0) "" else "]", f.name.len, if (more) "," else "" }) else try o.append(g.a, '\n');
+    }
+
+    /// WI3: the paths that a write found the result of a function changes of parameter `p`
+    /// (`fnChanges`), when it is not all. A write that did not ask: none.
+    fn fnChangesShown(g: *Gen, p: ScriptFn.Param) E![]const []const u8 {
+        if (p.chg_state != .done or isWholeChg(p.chg) or !g.opts.infer_writes or g.infer_off) return &.{};
+        var out: std.ArrayList([]const u8) = .empty;
+        for (p.chg.paths) |q| {
+            const s = try g.joinPath(q[0], q[1..]);
+            if (!inList(out.items, s)) try out.append(g.a, s);
+        }
+        return out.items;
     }
 
     fn bindings(g: *Gen, codes: []const Code, exclude: ?[]const u8) E![]Bound {
@@ -20993,14 +21141,14 @@ test "write inference (WI1): handler sets, the explain note, the mode and the ed
     ;
     const src = head ++ body;
     const on = try testInfer(a, src, true);
-    try expectInfer(on, "handler  click, full  writes cart.step cart.coupon cart.items (cart_step)\n");
+    try expectInfer(on, "handler  click, full  writes cart.step (cart_step, Next)\n");
     try expectInfer(on, "handler  click, full  writes a\n");
     try expectInfer(on, "handler  click, full  writes a b (add)\n");
     try expectInfer(on, "handler  click, full  writes cart\n");
     try expectInfer(on, "handler  click, full  writes cart (`early` has a `return` at M.boink:19:9)\n");
     try expectInfer(on, "handler  click, full  writes cart.step\n");
     // In the item: the mode comes from the target `cart`, not from `cart.items` (design 4).
-    try expectInfer(on, "handler  click, item  writes cart.step cart.coupon cart.items (cart_step)\n");
+    try expectInfer(on, "handler  click, item  writes cart.coupon (cart_step, Coupon(\"x\"))\n");
     // Off: today's sets.
     const off = try testInfer(a, src, false);
     try expectInfer(off, "handler  click, full  writes cart\n");
@@ -21259,4 +21407,175 @@ test "write inference (WI1): random functions, run here: each field that a run c
     }
     // The generator makes functions that boink follows: the test is not empty.
     try std.testing.expect(narrow > runs / 4);
+}
+
+test "write inference (WI2): a known action picks its branches (design 3)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { g: []const u8, arg: []const u8, want: []const u8 };
+    for ([_]Case{
+        // A tag: its branch.
+        .{ .g = "match x {\n\t\tAdd(n) => { ..c, items: n }\n\t\tCoupon(s) => { ..c, coupon: s }\n\t\tNext => { ..c, step: 1 }\n\t}", .arg = "Next", .want = "step" },
+        .{ .g = "match x {\n\t\tAdd(n) => { ..c, items: n }\n\t\tCoupon(s) => { ..c, coupon: s }\n\t\tNext => { ..c, step: 1 }\n\t}", .arg = "Coupon(\"x\")", .want = "coupon" },
+        // An action in a variable or from data: all branches.
+        .{ .g = "match x {\n\t\tAdd(n) => { ..c, items: n }\n\t\tNext => { ..c, step: 1 }\n\t}", .arg = "c.act", .want = "items step" },
+        .{ .g = "match x {\n\t\tAdd(n) => { ..c, items: n }\n\t\tNext => { ..c, step: 1 }\n\t}", .arg = "Shop.Next", .want = "items step" },
+        // A guard does not stop: the next branch of the tag counts, then it stops.
+        .{ .g = "match x {\n\t\tNext if c.locked => { ..c, lock: 1 }\n\t\tNext => { ..c, step: 1 }\n\t\t_ => { ..c, coupon: \"\" }\n\t}", .arg = "Next", .want = "lock step" },
+        // A literal in the payload does not stop; names do.
+        .{ .g = "match x {\n\t\tAdd(0) => { ..c, coupon: \"z\" }\n\t\tAdd(n) => { ..c, items: n }\n\t\t_ => { ..c, step: 0 }\n\t}", .arg = "Add(k)", .want = "coupon items" },
+        .{ .g = "match x {\n\t\tAdd(0) => { ..c, coupon: \"z\" }\n\t\tAdd(n) => { ..c, items: n }\n\t\t_ => { ..c, step: 0 }\n\t}", .arg = "Next", .want = "step" },
+        // A name or `_` alone matches all: it stops.
+        .{ .g = "match x {\n\t\tPrev => { ..c, a: 1 }\n\t\tother => { ..c, b: 1 }\n\t\t_ => { ..c, d: 1 }\n\t}", .arg = "Next", .want = "b" },
+        // `a | b`: one side is enough.
+        .{ .g = "match x {\n\t\tPrev | Next => { ..c, a: 1 }\n\t\t_ => { ..c, b: 1 }\n\t}", .arg = "Next", .want = "a" },
+        .{ .g = "match x {\n\t\tPrev | Back => { ..c, a: 1 }\n\t\t_ => { ..c, b: 1 }\n\t}", .arg = "Next", .want = "b" },
+        // Numbers and strings: another literal is out; the same one does not stop.
+        .{ .g = "match x {\n\t\t1 => { ..c, a: 1 }\n\t\t2 => { ..c, b: 1 }\n\t\t_ => { ..c, d: 1 }\n\t}", .arg = "2", .want = "b d" },
+        .{ .g = "match x {\n\t\t\"up\" => { ..c, a: 1 }\n\t\t\"down\" => { ..c, b: 1 }\n\t\t_ => { ..c, d: 1 }\n\t}", .arg = "\"down\"", .want = "b d" },
+        // A string with `${}`, an escape, a number boink does not compare: all.
+        .{ .g = "match x {\n\t\t\"up\" => { ..c, a: 1 }\n\t\t_ => { ..c, d: 1 }\n\t}", .arg = "\"d${c.s}\"", .want = "a d" },
+        .{ .g = "match x {\n\t\t\"u\\u(70)\" => { ..c, a: 1 }\n\t\t_ => { ..c, d: 1 }\n\t}", .arg = "\"up\"", .want = "a d" },
+        .{ .g = "match x {\n\t\t0x10 => { ..c, a: 1 }\n\t\t_ => { ..c, d: 1 }\n\t}", .arg = "16", .want = "a d" },
+        // The scrutinee is not the parameter alone.
+        .{ .g = "match c.mode {\n\t\tNext => { ..c, a: 1 }\n\t\t_ => { ..c, b: 1 }\n\t}", .arg = "Next", .want = "a b" },
+        // In a branch of an `if`, and in a field of a record.
+        .{ .g = "if c.on c else match x {\n\t\tNext => { ..c, a: 1 }\n\t\t_ => { ..c, b: 1 }\n\t}", .arg = "Next", .want = "a" },
+        .{ .g = "{ ..c, pos: match x {\n\t\tNext => { ..c.pos, a: 1 }\n\t\t_ => { ..c.pos, b: 1 }\n\t} }", .arg = "Next", .want = "pos.a" },
+    }) |c| {
+        const src = try std.fmt.allocPrint(a, "g = |c, x|\n\t{s}\n\nf = |c| g(c, {s})\n", .{ c.g, c.arg });
+        const got = try testChg(a, src, "f", 0);
+        if (!std.mem.eql(u8, got, c.want)) {
+            std.debug.print("{s}\nwant {s}, got {s}\n", .{ src, c.want, got });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // The action is the first parameter, the base the second.
+    try std.testing.expectEqualStrings("b", try testChg(a, "g = |x, c|\n\tmatch x {\n\t\tA => { ..c, a: 1 }\n\t\tB => { ..c, b: 1 }\n\t}\n\nf = |c| g(B, c)\n", "f", 0));
+    // A function that calls itself with a known action: one level is followed, then it ends.
+    try std.testing.expectEqualStrings("b", try testChg(a, "g = |c, x|\n\tmatch x {\n\t\tA => g(c, B)\n\t\tB => { ..c, b: 1 }\n\t}\n\nf = |c| g(c, A)\n", "f", 0));
+    try std.testing.expectEqualStrings("*", try testChg(a, "g = |c, x|\n\tmatch x {\n\t\tA => g(c, A)\n\t\tB => { ..c, b: 1 }\n\t}\n\nf = |c| g(c, A)\n", "f", 0));
+    // The handler: the set of the branch, and the explain note names the action.
+    const src =
+        \\<script lang="roc">
+        \\Cart : { items : List(U64), coupon : Str, step : U64 }
+        \\Model : { cart : Cart }
+        \\
+        \\cart_step : Cart, [Add(U64), Coupon(Str), Next] -> Cart
+        \\cart_step = |c, x|
+        \\    match x {
+        \\        Add(n) => { ..c, items: c.items.append(n) }
+        \\        Coupon(s) => { ..c, coupon: s }
+        \\        Next => { ..c, step: c.step + 1 }
+        \\    }
+        \\</script>
+        \\<div>
+        \\<p>{cart.step} {cart.coupon}</p>
+        \\<button onclick={|_| cart = cart_step(cart, Next)}>n</button>
+        \\<button onclick={|e| cart = cart_step(cart, if e.x > 0 Next else Add(1))}>a</button>
+        \\</div>
+    ;
+    const ex = try testInfer(a, src, true);
+    try expectInfer(ex, "handler  click, no list  writes cart.step (cart_step, Next)\n");
+    try expectInfer(ex, "handler  click, no list  writes cart.step cart.coupon cart.items (cart_step)\n");
+    // WI3: the function row says what the result changes of the parameter.
+    try expectInfer(ex, "function  cart_step  c reads all (`cart_step` uses `c` whole at M.boink:8:23) and changes items coupon step; x reads all");
+}
+
+test "write inference (WI2): random known actions, run here: the branch that runs is in the set" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A pattern: a tag (0 `A`, 1 `B`, 2 `C(n)`, 3 `C(0)`, 4 `C(1)`), or a number (5 to 7: 0 to 2),
+    // or 8 `_`, 9 a name.
+    const Br = struct { alts: [2]u8, n: usize, guard: ?usize };
+    const Arg = struct { tag: u8, n: i64, any: bool };
+    const P = struct {
+        fn matches(p: u8, x: Arg, nums: bool) bool {
+            return switch (p) {
+                8, 9 => true,
+                5, 6, 7 => nums and x.n == p - 5,
+                0, 1 => !nums and x.tag == p,
+                2 => !nums and x.tag == 2,
+                3, 4 => !nums and x.tag == 2 and x.n == p - 3,
+                else => unreachable,
+            };
+        }
+        fn text(o: *std.ArrayList(u8), al: Allocator, p: u8) !void {
+            const names = [_][]const u8{ "A", "B", "C(n)", "C(0)", "C(1)", "0", "1", "2", "_", "y" };
+            try o.appendSlice(al, names[p]);
+        }
+    };
+    var prng = std.Random.DefaultPrng.init(0x5712);
+    const rng = prng.random();
+    var narrow: usize = 0;
+    const runs = 300;
+    for (0..runs) |_| {
+        const nums = rng.boolean();
+        const nb = 2 + rng.uintLessThan(usize, 4);
+        var brs: [5]Br = undefined;
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(a, "g = |c, x|\n\tmatch x {\n");
+        for (brs[0..nb], 0..) |*b, i| {
+            const pick = struct {
+                fn f(r: std.Random, ns: bool) u8 {
+                    const k = r.uintLessThan(u8, 10);
+                    if (k >= 8) return if (r.uintLessThan(u8, 3) == 0) k else (if (ns) 5 + r.uintLessThan(u8, 3) else r.uintLessThan(u8, 5));
+                    return if (ns) 5 + k % 3 else k % 5;
+                }
+            }.f;
+            b.* = .{ .alts = .{ pick(rng, nums), pick(rng, nums) }, .n = 1 + rng.uintLessThan(usize, 2), .guard = if (rng.uintLessThan(u8, 4) == 0) rng.uintLessThan(usize, 6) else null };
+            try o.appendSlice(a, "\t\t");
+            for (b.alts[0..b.n], 0..) |p, j| {
+                if (j > 0) try o.appendSlice(a, " | ");
+                try P.text(&o, a, p);
+            }
+            if (b.guard) |gd| try o.print(a, " if c.f{d} > 0", .{gd});
+            try o.print(a, " => {{ ..c, f{d}: 1 }}\n", .{i});
+        }
+        try o.appendSlice(a, "\t\t_ => { ..c, f5: 1 }\n\t}\n\n");
+        const arg: Arg = if (nums)
+            .{ .tag = 0, .n = rng.uintLessThan(u8, 3), .any = false }
+        else switch (rng.uintLessThan(u8, 5)) {
+            0 => .{ .tag = 0, .n = 0, .any = false },
+            1 => .{ .tag = 1, .n = 0, .any = false },
+            2 => .{ .tag = 2, .n = 0, .any = true },
+            else => |k| .{ .tag = 2, .n = k - 3, .any = false },
+        };
+        if (nums) try o.print(a, "f = |c| g(c, {d})\n", .{arg.n}) else switch (arg.tag) {
+            0 => try o.appendSlice(a, "f = |c| g(c, A)\n"),
+            1 => try o.appendSlice(a, "f = |c| g(c, B)\n"),
+            else => if (arg.any) try o.appendSlice(a, "f = |c| g(c, C(k))\n") else try o.print(a, "f = |c| g(c, C({d}))\n", .{arg.n}),
+        }
+        const got = try testChg(a, o.items, "f", 0);
+        if (std.mem.eql(u8, got, "*")) continue;
+        var in_set: [6]bool = @splat(false);
+        var it = std.mem.splitScalar(u8, got, ' ');
+        var count: usize = 0;
+        while (it.next()) |p| {
+            in_set[try std.fmt.parseInt(usize, p[1..], 10)] = true;
+            count += 1;
+        }
+        if (count < nb + 1) narrow += 1;
+        // Each run: the guards from `c`, the payload of `C(k)` from 0 to 2.
+        for (0..40) |r| {
+            var x = arg;
+            if (x.any) x.n = @intCast(r % 3);
+            var guards: [6]bool = undefined;
+            for (&guards) |*gd| gd.* = rng.boolean();
+            const ran = for (brs[0..nb], 0..) |b, i| {
+                const hit = for (b.alts[0..b.n]) |p| {
+                    if (P.matches(p, x, nums)) break true;
+                } else false;
+                if (hit and (if (b.guard) |gd| guards[gd] else true)) break i;
+            } else 5;
+            if (!in_set[ran]) {
+                std.debug.print("{s}\nset {s}, but a run takes the branch of f{d}\n", .{ o.items, got, ran });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
+    // The known action makes most sets smaller: the test is not empty.
+    try std.testing.expect(narrow > runs / 3);
 }

@@ -1,3 +1,5 @@
+BareHandler.boink:11:1  function  note  r reads n total
+BareHandler.boink:25:1  function  BareHandler.label  m reads todos.done
 BareHandler.boink:29:23  handler  click, no list  writes draft
 BareHandler.boink:30:23  handler  click, no list  writes todos
 BareHandler.boink:31:23  handler  click, no list  writes draft
