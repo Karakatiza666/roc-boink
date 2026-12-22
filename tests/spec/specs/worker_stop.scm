@@ -1,10 +1,15 @@
 ; `core.Worker` (tests/spec/worker/app.roc): the timeout, the cancel and a canceled task, on the test clock.
+; Each `spin` never ends and never allocates. On macOS (app_macos.roc) a pool of two threads takes the
+; last `sum` only when the two stopped threads have ended (the `latest` job never starts): a stop
+; leaves a pure loop, and `await-work` waits for both.
 (test "worker: a timeout, a cancel, and the pool works after both"
   (setup
     (app "tests/spec/worker/app.roc")
+    (app "tests/spec/worker/app_macos.roc" macos)
     (seed 1)
-    (hosts web))
+    (hosts web macos))
   (steps
+    (only macos (worker-pool 2))
     (click (css "#timeout"))
     (expect-text (css "#log") "")
     (advance 1000)
@@ -15,5 +20,6 @@
     (click (css "#latest"))
     (click (css "#stop"))
     (click (css "#sum"))
+    (only macos (await-work))
     (expect-text (css "#log") "spin: timed out, cancel: canceled, sum: 499999500000")
     (expect-law)))

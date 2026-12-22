@@ -16,7 +16,7 @@ const LIB = @embedFile("lib");
 const opts = @import("opts");
 
 /// The entry points of the Roc app the library calls.
-const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
+const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
 /// The host callbacks (Swift, T14).
 const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer" };
 /// libSystem: the heap of the Roc runtime and the engine (libsystem_malloc), the memory
@@ -25,7 +25,7 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// `__error`), the stack guard's signals and its fatal path (`sigaction`, `sigaltstack`,
 /// `write`, `_exit`), its clock (`clock_gettime`) and its thread-local state
 /// (`_tlv_bootstrap`, libdyld); for the workers (M18): their threads and their stack size,
-/// lock and pool size (`pthread_*`, `sysconf`, `getenv`); for picked files (M13): reads of
+/// lock and pool size (`pthread_*`, `sysconf`, `getenv`), and for the jobs of `core.Worker` the stop signal (`pthread_kill`, `pthread_self`); for picked files (M13): reads of
 /// a picked path (`open`, `pread`, `close`), the lock files of `io.exclusive!` (ST10: `open`, `flock`, `mkdir`, `close`) and a test run's `BOINK_SAVE_DIR` (`fopen`,
 /// `fwrite`, `fclose`); `memset_pattern16`, which LLVM may emit for a fill of a repeated
 /// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd).
@@ -34,7 +34,7 @@ const LIBSYSTEM = [_][]const u8{
     "mmap",          "mprotect",       "madvise", "munmap", "__error", "sigaction", "sigaltstack", "write",            "_exit",
     "clock_gettime", "_tlv_bootstrap", "pthread_create", "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock",
     "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal", "pthread_attr_init", "pthread_attr_destroy",
-    "pthread_attr_setstacksize", "sysconf", "getenv", "open", "pread", "close", "flock", "mkdir", "fopen", "fwrite", "fclose", "memset_pattern16",
+    "pthread_attr_setstacksize", "pthread_kill", "pthread_self", "sysconf", "getenv", "open", "pread", "close", "flock", "mkdir", "fopen", "fwrite", "fclose", "memset_pattern16",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{

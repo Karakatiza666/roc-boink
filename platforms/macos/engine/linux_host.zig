@@ -2928,6 +2928,13 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const ms = std.fmt.parseInt(i64, w[1], 10) catch return error.BadStep;
         if (ms < 0) return error.BadStep;
         try advance(s, ms);
+    } else if (eq(u8, verb, "await-work")) {
+        // Worker answers (pf.Worker and core.Worker), as the spec step.
+        if (w.len != 1) return error.BadStep;
+        try awaitWork(s);
+    } else if (eq(u8, verb, "worker-pool")) {
+        if (w.len != 2) return error.BadStep;
+        boink_engine_test_worker_pool(std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep);
     } else if (eq(u8, verb, "type")) {
         if (w.len < 3 or !isQuoted(w[w.len - 1])) return error.BadStep;
         const l = try locate(s, w[1 .. w.len - 1]);
@@ -3168,7 +3175,8 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
     const n = s.node(h);
     if (n.kind != ops.PROTO_ELEMENT or h == 0) return false;
     switch (l.by) {
-        .css => return std.mem.eql(u8, n.name, l.arg),
+        // `#id` (the `id` attribute, as the web's CSS) or a tag name.
+        .css => return if (l.arg.len > 1 and l.arg[0] == '#') std.mem.eql(u8, Sink.attrOf(n, "id") orelse "\x00", l.arg[1..]) else std.mem.eql(u8, n.name, l.arg),
         .role => {
             const tags = roleTags(l.name) orelse return false;
             for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.nameOf(h), l.arg);

@@ -42,6 +42,7 @@ platform ""
 		"roc_drop_str": drop_str_for_host,
 		"roc_init": init_for_host!,
 		"roc_inspect": inspect_for_host,
+		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
 		"roc_render": render_for_host,
@@ -91,6 +92,7 @@ import core.Ctx
 import core.Out
 import core.Await
 import core.Template exposing [Block]
+import core.Worker as CoreWorker
 import Host
 import Worker
 
@@ -168,6 +170,16 @@ settle_roots = |part| {
 ## engine puts the render of each settled part in its place (`lawPage`).
 render_for_host : Box(Model) -> Str
 render_for_host = |b| View.render_in(main.view, Box.unbox(b), [], Bool.True)
+
+# A job of `main.jobs` by name (`core.Worker`, kinds 140 to 142). The host runs it on a job thread
+# (hostlib/jobs) with a copy of the message: the name, a 0 byte, the input. The answer is 1 and the
+# output, 0 and the error text, or nothing when `main` has no jobs.
+job_for_host : List(U8) -> List(U8)
+job_for_host = |msg|
+	match main.?jobs {
+		Ok(jobs) => CoreWorker.run_message(jobs, msg)
+		Err(MissingField) => []
+	}
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts.
 inspect_for_host : Box(Model) -> Str

@@ -36,6 +36,12 @@
 //! address in the guard. The handler sets `rip` and `rsp` of the saved context to the trampoline
 //! on the abandon stack, moves the TEB stack bounds to that stack and continues the execution.
 //! With `in_host` set it goes to a trampoline that calls `fatal` there (not on the used-up stack).
+//!
+//! **Job threads** (`core.Worker`, hostlib/jobs/jobs.zig): a thread of the byte-job pool runs Roc
+//! on a fiber of its own and calls `adoptThread`. It gets its own abandon hook, abandon stack and
+//! alternate signal stack, so a guard hit, the canary or a stop leaves only its job. A stop is the
+//! signal `stop_signal` to that thread (`interrupt`): in Roc code (`stoppable`, no host code) the
+//! job is left at once as `.watchdog`; in host code it is left when the host code ends (`leaveHost`).
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
@@ -91,6 +97,7 @@ pub fn setAbandonHook(hook: *const fn (Reason) noreturn) void {
 pub fn enterFiber(s: fiber.Stack) void {
     running = s;
     in_host = 0;
+    stop_pending = false;
     fiber_entries +%= 1;
 }
 pub fn leaveFiber() void {
@@ -129,6 +136,7 @@ pub inline fn enterHost() void {
 }
 pub inline fn leaveHost() void {
     in_host -= 1;
+    if (stop_pending and in_host == 0) stopNow();
 }
 
 /// Leave the running task for good (called by `roc_crashed` on a fiber, by the
@@ -139,8 +147,131 @@ pub fn abandon(why: Reason) noreturn {
     // closure, which may free): no canary, and a fault is no longer a guard hit.
     running = null;
     in_host = 0;
-    const hook = abandon_hook orelse fatal("abandon without a scheduler");
+    const hook = thread_hook orelse abandon_hook orelse fatal("abandon without a scheduler");
     hook(why);
+}
+
+// ---------------------------------------------------------------- job threads
+
+/// A job thread's own abandon hook and the top of its abandon stack (0: the UI thread's).
+threadlocal var thread_hook: ?*const fn (Reason) noreturn = null;
+threadlocal var thread_top: usize = 0;
+/// Set by the job pool while Roc code of a job runs: a stop may leave it there.
+pub threadlocal var stoppable: bool = false;
+/// A stop came while host code ran: leave the job when the host code ends.
+threadlocal var stop_pending: bool = false;
+
+/// The signal that stops a job thread's Roc code (`interrupt`).
+pub const stop_signal: u6 = if (is_darwin) 31 else 12;
+
+/// What `interrupt` needs to reach a thread.
+pub const ThreadId = if (is_darwin) std.c.pthread_t else i32;
+
+/// The calling thread runs jobs: `hook` leaves its job, `stack` is its abandon stack and `alt` its
+/// alternate signal stack (kept when the thread has one of at least `min_altstack`: bionic).
+pub fn adoptThread(hook: *const fn (Reason) noreturn, stack: []align(16) u8, alt: []align(16) u8) ThreadId {
+    thread_hook = hook;
+    thread_top = (@intFromPtr(stack.ptr) + stack.len) & ~@as(usize, 15);
+    if (is_darwin) {
+        const ss: std.c.stack_t = .{ .sp = alt.ptr, .flags = 0, .size = @intCast(alt.len) };
+        _ = std.c.sigaltstack(&ss, null);
+        return std.c.pthread_self();
+    }
+    if (is_linux) {
+        var cur: linux.stack_t = undefined;
+        _ = linux.sigaltstack(null, &cur);
+        if (cur.flags & linux.SS.DISABLE != 0 or cur.size < min_altstack) {
+            const ss: linux.stack_t = .{ .sp = alt.ptr, .flags = 0, .size = alt.len };
+            _ = linux.sigaltstack(&ss, null);
+        }
+        return linux.gettid();
+    }
+    return 0;
+}
+
+/// The job thread ends: its alternate stack goes back to none (its memory is freed after).
+pub fn leaveThread(alt: []align(16) u8) void {
+    thread_hook = null;
+    thread_top = 0;
+    if (is_darwin) {
+        var cur: std.c.stack_t = undefined;
+        if (std.c.sigaltstack(null, &cur) == 0 and @intFromPtr(cur.sp) == @intFromPtr(alt.ptr)) {
+            const off: std.c.stack_t = .{ .sp = alt.ptr, .flags = std.c.SS.DISABLE, .size = @intCast(alt.len) };
+            _ = std.c.sigaltstack(&off, null);
+        }
+    } else if (is_linux) {
+        var cur: linux.stack_t = undefined;
+        if (linux.errno(linux.sigaltstack(null, &cur)) == .SUCCESS and @intFromPtr(cur.sp) == @intFromPtr(alt.ptr)) {
+            const off: linux.stack_t = .{ .sp = alt.ptr, .flags = linux.SS.DISABLE, .size = alt.len };
+            _ = linux.sigaltstack(&off, null);
+        }
+    }
+}
+
+extern "c" fn pthread_kill(t: std.c.pthread_t, sig: c_int) c_int;
+
+var stop_installed = false;
+
+/// The handler of `stop_signal`, once per process (the UI thread, before the first job thread).
+pub fn installStop() void {
+    if (stop_installed) return;
+    if (is_darwin) {
+        const act: std.c.Sigaction = .{
+            .handler = .{ .sigaction = &darwin.onStop },
+            .mask = std.mem.zeroes(std.c.sigset_t),
+            .flags = std.c.SA.SIGINFO | std.c.SA.ONSTACK | std.c.SA.RESTART,
+        };
+        if (std.c.sigaction(@enumFromInt(stop_signal), &act, null) != 0) return;
+    } else if (is_linux) {
+        const act: linux.Sigaction = .{
+            .handler = .{ .sigaction = &onStop },
+            .mask = linux.sigemptyset(),
+            .flags = linux.SA.SIGINFO | linux.SA.ONSTACK | linux.SA.RESTART,
+        };
+        if (linux.errno(linux.sigaction(@enumFromInt(stop_signal), &act, null)) != .SUCCESS) return;
+    } else return;
+    stop_installed = true;
+}
+
+/// Ask job thread `t` to leave its Roc code. The caller knows that `t` has not ended.
+pub fn interrupt(t: ThreadId) void {
+    if (!stop_installed) return;
+    if (is_darwin) {
+        _ = pthread_kill(t, stop_signal);
+    } else if (is_linux) {
+        _ = linux.tgkill(linux.getpid(), t, @enumFromInt(stop_signal));
+    }
+}
+
+/// In the stop handler: true when the interrupted code may be left now.
+fn stopHere() bool {
+    if (thread_hook == null or running == null) return false;
+    if (in_host != 0) {
+        stop_pending = true;
+        return false;
+    }
+    return @atomicLoad(bool, &stoppable, .seq_cst);
+}
+
+fn onStop(_: linux.SIG, _: *const linux.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
+    if (!stopHere()) return;
+    redirect(@ptrCast(@alignCast(uctx_raw.?)), thread_top, @intFromPtr(&stopTrampoline));
+}
+
+fn stopTrampoline() callconv(.c) noreturn {
+    abandon(.watchdog);
+}
+
+/// `leaveHost` of the last host frame after a stop came in host code.
+fn stopNow() void {
+    stop_pending = false;
+    if (thread_hook == null or running == null) return;
+    abandon(.watchdog);
+}
+
+/// Where a fault's trampoline runs: the job thread's abandon stack, or the UI thread's.
+fn abandonTopHere() usize {
+    return if (thread_top != 0) thread_top else abandonTop();
 }
 
 /// Called with the message before a fatal exit (batch 3C: the crash file, `applog.zig`).
@@ -254,8 +385,7 @@ fn onSegv(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) c
         if (s.inGuard(addr)) {
             if (in_host != 0) fatal("stack overflow inside host code on a task (the canary should have caught it)");
             guard_hits += 1;
-            const t = (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
-            redirect(uc, t, @intFromPtr(&abandonTrampoline));
+            redirect(uc, abandonTopHere(), @intFromPtr(&abandonTrampoline));
             return;
         }
     }
@@ -426,6 +556,13 @@ const darwin = struct {
         installed = true;
     }
 
+    fn onStop(_: std.c.SIG, _: *const std.c.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
+        if (!stopHere()) return;
+        const uc: *DarwinUContext = @ptrCast(@alignCast(uctx_raw.?));
+        uc.mcontext.sp = thread_top;
+        uc.mcontext.pc = @intFromPtr(&stopTrampoline);
+    }
+
     fn onFault(sig: std.c.SIG, info: *const std.c.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
         const addr = @intFromPtr(info.addr);
         const uc: *DarwinUContext = @ptrCast(@alignCast(uctx_raw.?));
@@ -434,7 +571,7 @@ const darwin = struct {
                 if (in_host != 0) fatal("stack overflow inside host code on a task (the canary should have caught it)");
                 guard_hits += 1;
                 // aarch64: sp 16-aligned at a call; the trampoline never returns.
-                uc.mcontext.sp = (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
+                uc.mcontext.sp = abandonTopHere();
                 uc.mcontext.pc = @intFromPtr(&abandonTrampoline);
                 return;
             }

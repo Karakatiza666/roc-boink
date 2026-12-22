@@ -1873,6 +1873,9 @@ pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
 /// Entrypoint: inspect_for_host
 pub extern fn roc_inspect(arg0: RocBox) callconv(.c) RocStr;
 
+/// Entrypoint: job_for_host
+pub extern fn roc_job(arg0: RocListWith(u8, false)) callconv(.c) RocListWith(u8, false);
+
 /// Entrypoint: keep_load_for_host
 pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_for_hostResult;
 

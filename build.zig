@@ -849,6 +849,16 @@ fn addMacosEngine(b: *std.Build) void {
         if (last) |l| t.step.dependOn(l);
         last = &t.step;
     }
+    // The byte jobs of `core.Worker` (hostlib/jobs): a sum, a crash, a timeout and a cancel of a
+    // pure loop, a stack overflow on a job thread's guard.
+    {
+        const jm = b.createModule(.{ .root_source_file = b.path("hostlib/jobs/jobs.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true });
+        jm.addImport("sched", macosSched(b, b.graph.host, .ReleaseSafe));
+        const t = b.addRunArtifact(b.addTest(.{ .name = "macos-engine-jobs", .root_module = jm }));
+        t.has_side_effects = true;
+        t.step.dependOn(last.?);
+        last = &t.step;
+    }
     // The real adapter compiles for the build machine too (the glue's 64-bit layouts).
     const native = macosEngineLib(b, b.graph.host, .safe, false);
     native.step.dependOn(last.?);
@@ -891,6 +901,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
             .{ .name = "anim_spec", .module = animSpec(b) },
         },
     }) });
+    addJobs(b, host.root_module);
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
@@ -1558,6 +1569,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
             .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
         },
     }) });
+    addJobs(b, engine.root_module);
     real.root_module.linkLibrary(engine);
     real.root_module.addObjectFile(x64_app.?);
     real.setVersionScript(b.path("platforms/android/engine/libboink_app.map"));
@@ -1675,6 +1687,7 @@ fn androidEngineLib(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.Re
             },
         }),
     });
+    addJobs(b, lib.root_module);
     // A8: --gc-sections drops the code that the app does not reach (dev mode without `roc_dev`).
     lib.link_function_sections = true;
     lib.link_data_sections = true;
@@ -1698,9 +1711,11 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
             .{ .name = "anim_spec", .module = animSpec(b) },
         },
     }) });
+    addJobs(b, host.root_module);
     const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net} and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
-    const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples" }{
+    // `app`: the app file, when it is not `<dir>/app.roc`.
+    const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples", app: []const u8 = "" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
         .{ .name = "controls", .module = "Controls" },
         // WN8: the rows list is lazy (initial 2, `scroll` steps): its op stream is not that of the macOS todos app, a plain keyed each.
@@ -1732,6 +1747,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "value", .module = "Value" },
         // SR6 (T2): a component that uses itself (the twin of tests/macos/rec.steps).
         .{ .name = "rec", .module = "Rec", .twin = "rec" },
+        // GPU4: `core.Worker` jobs on job threads (hostlib/jobs): a sum, a timeout, a cancel, a stack overflow.
+        .{ .name = "worker", .module = "", .app = "tests/spec/worker/app_android.roc" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1740,7 +1757,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         const app_dir = if (std.mem.eql(u8, app.in, "tests")) b.fmt("tests/android/{s}_tpl", .{app.name}) else b.fmt("examples/android/{s}", .{app.name});
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("android-{s}.a", .{app.name}));
-        build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));
+        build_app.addFileArg(b.path(if (app.app.len > 0) app.app else b.fmt("{s}/app.roc", .{app_dir})));
         if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
         for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
         build_app.has_side_effects = true;
@@ -1948,6 +1965,7 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
             },
         }),
     });
+    addJobs(b, lib.root_module);
     return lib;
 }
 
@@ -2047,6 +2065,18 @@ fn addIosArchive(b: *std.Build, roc: []const u8) void {
 /// guard.zig and os.zig), shared unchanged.
 fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
+}
+
+/// The byte jobs of `core.Worker` (hostlib/jobs/jobs.zig, kinds 140 to 142) for the engine module
+/// `m`: over `m`'s own scheduler module, so the job threads and the tasks share one stack guard.
+fn addJobs(b: *std.Build, m: *std.Build.Module) void {
+    const sched = m.import_table.get("sched").?;
+    m.addImport("jobs", b.createModule(.{
+        .root_source_file = b.path("hostlib/jobs/jobs.zig"),
+        .target = m.resolved_target,
+        .optimize = m.optimize,
+        .imports = &.{.{ .name = "sched", .module = sched }},
+    }));
 }
 
 /// Storage and picked files (hostlib/store.zig, M11, M13): the macOS adapter's store, shared

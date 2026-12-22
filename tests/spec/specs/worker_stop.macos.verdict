@@ -1,0 +1,16 @@
+test "worker: a timeout, a cancel, and the pool works after both"
+ok 1 worker-pool 2
+ok 2 click css "#timeout"
+ok 3 expect-text css "#log" ""
+ok 4 advance 1000
+ok 5 expect-text css "#log" "spin: timed out"
+ok 6 click css "#cancel"
+ok 7 advance 100
+ok 8 expect-text css "#log" "spin: timed out, cancel: canceled"
+ok 9 click css "#latest"
+ok 10 click css "#stop"
+ok 11 click css "#sum"
+ok 12 await-work
+ok 13 expect-text css "#log" "spin: timed out, cancel: canceled, sum: 499999500000"
+ok 14 expect-law
+passed 14 of 14

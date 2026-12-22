@@ -37,6 +37,9 @@
 //!   thread; kind 40 waits for its answer (a cancellation point), and a canceled or ended
 //!   task cancels its jobs. Job timeouts are deadlines of `workers.zig` on this clock,
 //!   merged into the wake; an answer comes through the entry `boink_engine_work_done`.
+//! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on the job threads of
+//!   `jobs.zig`, the same way: 141 waits, the asker's cancel or end cancels its jobs, the
+//!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -60,6 +63,7 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
+const jobs = @import("jobs");
 const nav = @import("nav.zig");
 const Store = @import("store");
 const store = &engine.store;
@@ -194,6 +198,7 @@ pub fn init() void {
     workers.clock = &clockNs;
     workers.wake = &workWake;
     workers.note = &workNote;
+    jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
 }
 
 /// Cancel every task, run them until they end (their defers apply), drop the rest.
@@ -203,6 +208,7 @@ pub fn deinit() void {
     var turns: usize = 0;
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
     workers.deinit();
+    jobs.deinit();
     A.on_free = null;
     A.run_tasks = null;
     sched.deinit();
@@ -251,16 +257,21 @@ fn run() adapter.Wake {
     while (turns < MAX_TURNS) : (turns += 1) {
         // Worker jobs past their timeout (M18) wake their askers first.
         workers.expire(clockNs());
+        jobs.expire(clockNs());
         sched.wakeDue(clockNs());
         if (sched.runnable() == 0 and (turns > 0 or sched.yielded() == 0)) break;
         _ = sched.turn();
     }
     if (sched.runnable() > 0 or sched.yielded() > 0) return .{ .after = .{ .at = ALL, .ms = 0 } };
     const sd = sched.nextDeadline();
-    const wd = workers.nextDeadline();
-    const d = if (sd != null and wd != null) @min(sd.?, wd.?) else sd orelse wd orelse return .none;
+    const wd = minDeadline(workers.nextDeadline(), jobs.nextDeadline());
+    const d = minDeadline(sd, wd) orelse return .none;
     const now = clockNs();
     return .{ .after = .{ .at = d, .ms = if (d <= now) 0 else (d - now + ns_per_ms - 1) / ns_per_ms } };
+}
+
+fn minDeadline(a: ?u64, b: ?u64) ?u64 {
+    return if (a != null and b != null) @min(a.?, b.?) else a orelse b;
 }
 
 // ---------------------------------------------------------------- owners and keys
@@ -283,8 +294,9 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     const i = infoOf(t);
     i.canceled = true;
     note("t{d} cancel ({s})", .{ i.serial, why });
-    // Its worker jobs go with it (M18: `on_cancel`).
+    // Its worker jobs go with it (M18 and `core.Worker`: `on_cancel`).
     workers.askerGone(t.id);
+    jobs.askerGone(t.id);
 }
 
 fn findKey(anchor: Handle, key: []const u8) ?usize {
@@ -327,6 +339,7 @@ fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
     workers.askerGone(t.id);
+    jobs.askerGone(t.id);
     if (locks.releaseTask(i.serial) > 0) note("t{d} locks released (task end)", .{i.serial});
     if (t.state == .crashed and i.canceled and (t.why orelse .crash) == .crash) {
         // R9 as on the web (this host keeps no snapshot of a freed block): a canceled task
@@ -668,8 +681,14 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         78 => return lockTake(i, text),
         82 => return save(i, num, text, body),
         40 => return workWait(i, num),
+        140 => return jobSubmit(i, text, body),
+        141 => return jobWait(i, num),
+        142 => {
+            jobs.cancel(num);
+            return answer(200, 0, "");
+        },
         // GPU and Worker kinds (GPU2): no GPU path on this host yet (status 3).
-        120...149 => return answer(3, 0, if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos"),
+        120...139, 143...149 => return answer(3, 0, if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos"),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
@@ -918,6 +937,47 @@ fn workNote(msg: []const u8) void {
 
 fn doWorkDone(_: *anyopaque) void {
     workers.deliver();
+    jobs.deliver();
+}
+
+// ---------------------------------------------------------------- core.Worker (kinds 140 to 142)
+//
+// `core.Worker` jobs are bytes (hostlib/jobs): 140 submits (`text` `NAME\tTIMEOUT_MS\tON_CANCEL`,
+// `body` the input; `num` the id), 141 waits (200 and the output; 2 canceled, 7 timed out, 11
+// lost with why), 142 cancels. The wait is a cancellation point; the asker's cancel or end
+// cancels its jobs (`onCancel`, `onEnd`).
+
+fn jobSubmit(i: *Info, text: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    return answer(200, jobs.submit(i.id, text, body), "");
+}
+
+fn jobWait(i: *Info, id: u64) Answer {
+    while (true) {
+        if (jobs.answerOf(id)) |a| {
+            const r = answerBytes(a.status, 0, a.text, a.body);
+            jobs.release(id);
+            return r;
+        }
+        const seq = sched.beginWait() orelse {
+            jobs.cancel(id);
+            return answer(2, 0, "");
+        };
+        jobs.setWaiter(id, .{ .task = i.id, .seq = seq });
+        if (!sched.endWait()) {
+            jobs.cancel(id);
+            return answer(2, 0, "");
+        }
+    }
+}
+
+fn jobNotify(w: jobs.Waiter) void {
+    sched.wakeIf(w.task, w.seq);
+}
+
+extern fn boink_host_work_wake() void;
+fn jobWake() void {
+    boink_host_work_wake();
 }
 
 /// `boink_engine_work_done`: an entry of the main thread; then the tasks run.

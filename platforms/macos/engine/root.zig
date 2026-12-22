@@ -20,7 +20,8 @@
 //!
 //! All entries are for the main thread, and so are the tasks (fibers on the main thread).
 //! Worker jobs (M18) run pure Roc code on threads of their own: there the runtime symbols
-//! check the job's stop flag and canary, and a crash loses only the job.
+//! check the job's stop flag and canary, and a crash loses only the job. So do the byte jobs of
+//! `core.Worker` (hostlib/jobs, `roc_job`), whose threads have their own stack guard.
 //! Mutating entries are not reentrant (a call from inside the engine is fatal). The Roc
 //! runtime symbols and the hosted functions start with the fiber guard's canary
 //! (`guard.enterHost`), so a task that runs out of stack is abandoned before host code
@@ -34,6 +35,7 @@ const nav = @import("nav.zig");
 const Store = @import("store");
 const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
+const jobs = @import("jobs");
 const dev = @import("dev.zig");
 const guard = tasks.guard;
 
@@ -102,6 +104,12 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
     }
     guard.enterHost();
     defer guard.leaveHost();
+    // A `core.Worker` job (hostlib/jobs): the canary ran above; a stop or no memory leaves the job.
+    if (jobs.onJob()) |t| {
+        jobs.check(t);
+        if (alignment > 16) jobs.lost(t, "roc_alloc: alignment > 16");
+        return malloc(len) orelse jobs.lost(t, "out of memory");
+    }
     if (alignment > 16) fatal("roc_alloc: alignment > 16");
     return malloc(len) orelse fatal("roc_alloc: out of memory");
 }
@@ -117,14 +125,20 @@ export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque
     }
     guard.enterHost();
     defer guard.leaveHost();
+    if (jobs.onJob()) |t| {
+        jobs.check(t);
+        return realloc(p, n) orelse jobs.lost(t, "out of memory");
+    }
     return realloc(p, n) orelse fatal("roc_realloc: out of memory");
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
     if (workers.onWorkerThread()) return workers.stderr("dbg (worker): ", b[0..l]);
+    if (jobs.onThread()) return jobs.stderr("dbg (job): ", b[0..l]);
     boink_host_log(1, b, l);
 }
 export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
     if (workers.onWorkerThread()) return workers.stderr("expect failed (worker): ", b[0..l]);
+    if (jobs.onThread()) return jobs.stderr("expect failed (job): ", b[0..l]);
     boink_host_log(2, b, l);
 }
 /// The message of the last `roc_crashed` on a fiber (the task layer logs it).
@@ -136,6 +150,8 @@ pub var crash_len: usize = 0;
 export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
     // In a worker job: the job is lost, the app goes on (M18).
     if (workers.onJob()) |w| workers.crashed(w, b[0..l]);
+    // In a `core.Worker` job: the job is lost with the message.
+    if (jobs.onJob()) |t| jobs.crashed(t, b[0..l]);
     if (guard.onFiber()) {
         crash_len = @min(l, crash_msg.len);
         @memcpy(crash_msg[0..crash_len], b[0..crash_len]);
@@ -175,6 +191,18 @@ pub var HOST = abi.RocHost{
     .roc_expect_failed = &hExpectFailed,
     .roc_crashed = &hCrashed,
 };
+
+/// `run` of the job pool (hostlib/jobs, `core.Worker`): the app's `roc_job` on a job thread, on
+/// its fiber. The message is consumed by Roc; the answer list is copied into `heap` and dropped.
+pub fn runJob(msg: []const u8) []u8 {
+    const arg = abi.RocListWith(u8, false).fromSlice(msg, &HOST);
+    jobs.roc(true);
+    const r = abi.roc_job(arg);
+    jobs.roc(false);
+    const out = heap.dupe(u8, r.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
+    r.decref(&HOST);
+    return out;
+}
 
 /// The bytes of a Roc string ("" for an empty heap string, whose pointer may be null).
 fn bytesOf(s: *const abi.RocStr) []const u8 {
@@ -654,9 +682,10 @@ fn testPendingEffects() callconv(.c) u32 {
     return tasks.simPending();
 }
 
-/// `worker-pool N` (M18): at most N worker threads (before the first job).
+/// `worker-pool N` (M18): at most N worker threads, and N job threads (before the first job).
 fn testWorkerPool(n: u32) callconv(.c) void {
     workers.setLimit(n);
+    jobs.setLimit(n);
 }
 /// `expect-workers`: limit, live, running, queued, started, answered, lost, stopped,
 /// timed out, dropped.
@@ -668,7 +697,11 @@ fn testWorkers(out: [*]u64) callconv(.c) void {
 /// `await-work`: 1 a reply is waiting (then call `boink_engine_work_done`), 0 no job in
 /// flight, 2 none came within `ms` of real time.
 fn testWorkWait(ms: u64) callconv(.c) u32 {
-    return workers.waitReply(ms);
+    // `core.Worker` jobs first (hostlib/jobs), then the closures of `pf.Worker`.
+    const j = jobs.waitReply(ms);
+    if (j == 1) return 1;
+    const w = workers.waitReply(ms);
+    return if (w != 0) w else j;
 }
 
 /// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.

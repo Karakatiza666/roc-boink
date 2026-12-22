@@ -1,0 +1,108 @@
+> start
+= TEMPLATE 1 PROTO 23 ATTRDEF 11 HANDLER 10 CLONE 1 TEXT 1 | views 12 calls 1 blocks 1
+> worker-pool 1
+= | views 0 calls 0 blocks 1
+> click button "sum"
+= | views 0 calls 1 blocks 1 tasks 1
+  @0 t1 start
+  @0 job 1 sum: asked
+  @0 job thread 1: started
+  @0 job 1 sum: on thread 1
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 job 1 sum: answered
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> click button "slow"
+= TIMER 1 | views 0 calls 1 blocks 1 tasks 1
+  @0 t2 start
+  @0 job 2 spin: asked
+  @0 job 2 spin: on thread 1
+> advance 999
+= | views 0 calls 0 blocks 1 tasks 1
+> advance 1
+= TEXT 1 | views 0 calls 2 blocks 1
+  @1000 job thread 1: stopped (timed out)
+  @1000 job 2 spin: timed out
+  @1000 t2 write (calls 1)
+  @1000 t2 write (calls 1)
+  @1000 t2 end
+> await-work
+= | views 0 calls 0 blocks 1
+  @1000 job thread 1: ended
+> click button "cancel"
+= TIMER 1 | views 0 calls 1 blocks 1 tasks 1
+  @1000 t3 start
+  @1000 job 3 spin: asked
+  @1000 job thread 2: started
+  @1000 job 3 spin: on thread 2
+  @1000 t3 sleep 100
+> advance 100
+= TEXT 1 | views 0 calls 2 blocks 1
+  @1100 job thread 2: stopped (canceled)
+  @1100 t3 write (calls 1)
+  @1100 t3 write (calls 1)
+  @1100 t3 end
+> await-work
+= | views 0 calls 0 blocks 1
+  @1100 job thread 2: ended
+> click button "deep"
+= | views 0 calls 1 blocks 1 tasks 1
+  @1100 t4 start
+  @1100 job 4 deep: asked
+  @1100 job thread 3: started
+  @1100 job 4 deep: on thread 3
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @1100 job 4 deep: lost (stack overflow (the stack guard))
+  @1100 t4 write (calls 1)
+  @1100 t4 write (calls 1)
+  @1100 t4 end
+> click button "boom"
+= | views 0 calls 1 blocks 1 tasks 1
+  @1100 t5 start
+  @1100 job 5 boom: asked
+  @1100 job 5 boom: on thread 3
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @1100 job 5 boom: lost (boom in a job)
+  @1100 t5 write (calls 1)
+  @1100 t5 write (calls 1)
+  @1100 t5 end
+> click button "missing"
+= | views 0 calls 1 blocks 1 tasks 1
+  @1100 t6 start
+  @1100 job 6 missing: asked
+  @1100 job 6 missing: on thread 3
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @1100 job 6 missing: lost (no job missing)
+  @1100 t6 write (calls 1)
+  @1100 t6 write (calls 1)
+  @1100 t6 end
+> click button "sum"
+= | views 0 calls 1 blocks 1 tasks 1
+  @1100 t7 start
+  @1100 job 7 sum: asked
+  @1100 job 7 sum: on thread 3
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @1100 job 7 sum: answered
+  @1100 t7 write (calls 1)
+  @1100 t7 write (calls 1)
+  @1100 t7 end
+> dump
+(window
+  (vstack
+    (button :id "sum" "sum")
+    (button :id "timeout" "timeout")
+    (button :id "slow" "slow")
+    (button :id "cancel" "cancel")
+    (button :id "missing" "missing")
+    (button :id "boom" "boom")
+    (button :id "deep" "deep")
+    (button :id "many" "many")
+    (button :id "latest" "latest")
+    (button :id "stop" "stop")
+    (text :id "log" "sum: 499999500000, slow: timed out, cancel: canceled, deep: lost: stack overflow (the stack guard), boom: lost: boom in a job, missing: lost: no job missing, sum: 499999500000")))

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The macOS spec runner on Linux (docs/BOINK_SPECS.md 6.13, step M3): every spec of
-# examples/macos/*/specs/*.scm (and the hidden-item specs, match.scm and slots.scm of tests/spec/specs, which the web,
+# examples/macos/*/specs/*.scm (and the hidden-item specs, match.scm, slots.scm and the worker specs of tests/spec/specs, which the web,
 # Blitz and native runners share) goes through tests/spec/emit.roc (`--host macos --driver`: the
 # canonical step lines, or the runner's verdict lines when it runs nothing), its `.boink` app
 # is built for x64glibc with boink and linked with the Linux test host
@@ -27,7 +27,7 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-macos
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/await_delay.scm tests/spec/specs/slots.scm tests/spec/specs/gpu_unsupported.scm)
+specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/await_delay.scm tests/spec/specs/slots.scm tests/spec/specs/gpu_unsupported.scm tests/spec/specs/worker.scm tests/spec/specs/worker_stop.scm)
 # SPEC_ONLY=REGEX: only the specs whose path matches (no mutants: they need every app built).
 if [ -n "${SPEC_ONLY:-}" ]; then
 	mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -E "$SPEC_ONLY")
