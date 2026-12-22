@@ -26,6 +26,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Component children: slots](#component-children-slots)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
+- [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
 - [The markdown package](#the-markdown-package)
 - [Plugins](#plugins)
@@ -1884,6 +1885,59 @@ Costs:
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
+
+## Ship a phone app to a store
+
+An app has its own identity: an application id, a name, and a version. Two apps with different ids install side by side.
+
+### Android
+
+Build the app archives as for a debug APK (`boink build --target=arm64glibc` and `x64glibc`, see DEVELOPING "An Android app"), then make the file with `apk.sh` of the platform bundle:
+
+```sh
+export APP_ID=com.example.notes APP_NAME="Field Notes" VERSION_CODE=1 VERSION_NAME=1.0
+export KEYSTORE=$HOME/keys/upload.jks KEY_ALIAS=upload
+read -rs KEYSTORE_PASSWORD && export KEYSTORE_PASSWORD
+sh <platform>/android/apk.sh bundle  out arm64-v8a=app-arm64.a x86_64=app-x64.a    # out/app-release.aab, for Google Play
+sh <platform>/android/apk.sh release out arm64-v8a=app-arm64.a x86_64=app-x64.a    # out/app-release.apk, to install by hand
+```
+
+| Variable | Value | Default |
+|---|---|---|
+| `APP_ID` | The application id, such as `com.example.notes`: two or more parts with dots. A store never lets you change it | `dev.boink.host` |
+| `APP_NAME` | The name under the icon | `Boink` |
+| `VERSION_CODE` | A whole number from 1. Google Play takes an upload only with a larger number than the last | 1 |
+| `VERSION_NAME` | The version that people see, such as `1.2.0` | `0.1` |
+| `KEYSTORE` | Your key store file. It signs the release APK and the AAB | none |
+| `KEY_ALIAS`, `KEYSTORE_PASSWORD` | The key in the key store, and the password of the store. Both are needed with `KEYSTORE` | none |
+| `KEY_PASSWORD` | The password of the key | `KEYSTORE_PASSWORD` |
+
+`bundle` and `release` need the first four. `apk.sh apk` (the debug APK) reads the same variables and signs with the debug key. `boink dev` always uses the id `dev.boink.host`, so a development run does not replace your app on the phone.
+
+Make a key once, and keep the file and its password safe: an app's updates must be signed with the same key.
+
+```sh
+keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Keep the key store and the passwords out of the repository. The identity can live in a script of your app that exports the first four variables and calls `apk.sh`. Without `KEYSTORE`, `bundle` makes an unsigned AAB and `release` makes `app-release-unsigned.apk`, for you to sign.
+
+### iOS
+
+`ios.sh link` takes the identity as options:
+
+```sh
+ios.sh link device app.a Notes.app --bundle-id com.example.notes --name "Field Notes" --version 1.0 --build 1 --scheme notes --sign "Apple Distribution: ..."
+```
+
+| Option | Value | Default |
+|---|---|---|
+| `--bundle-id` | The bundle identifier | `dev.boink.app` |
+| `--name` | The name under the icon | The name of the `.app` |
+| `--version` | The version that people see: one to three numbers with dots | `1.0` |
+| `--build` | The build number. It grows with each upload | 1 |
+| `--scheme` | The app opens `NAME://...` links, as in "Links into the app" | none |
+| `--sign` | The signing identity of your developer account. A device also needs a provisioning profile | unsigned |
 
 ## Limits of the engine: rows and block handles
 

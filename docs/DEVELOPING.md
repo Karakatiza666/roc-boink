@@ -298,6 +298,8 @@ boink build --target=x64glibc --output=app-x64.a app.roc
 sh <roc cache>/<hash>/android/apk.sh apk out arm64-v8a=app-arm64.a x86_64=app-x64.a    # out/app-debug.apk
 ```
 
+For the app's own id, name, version and release key, and for the AAB that Google Play takes, see [the guide](GUIDE.md#ship-a-phone-app-to-a-store).
+
 `<roc cache>/<hash>` is the directory of the unpacked `roc-boink-android` bundle in the Roc cache (the hash is in the platform URL of `app.roc`). `apk.sh` links each archive with the engine of the bundle and runs Gradle.
 
 ## Release bundles and using them

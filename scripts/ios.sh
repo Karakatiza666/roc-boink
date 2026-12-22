@@ -6,11 +6,13 @@
 #   scripts/ios.sh test oldest|newest OUT boots an iPhone on that runtime, plays every case, checks them with tests/ios/check.py
 #   scripts/ios.sh mutants OUT            on the booted simulator: each mutant of tests/ios/app_mutants.py must fail
 #   scripts/ios.sh live-host sim|device   swiftc builds Core, Render and Live into .tmp/ios/live/<slice>/libboink_host.a
-#   scripts/ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--sign IDENTITY] [--scheme SCHEME]
+#   scripts/ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME]
 #                                         marks the app archive APP_A for iOS (boink ios-retag, on a copy), links it with the host, the
 #                                         engine (zig build ios-engine) and the parser into OUT.app; sim: signed ad hoc; device: signed
 #                                         with IDENTITY, else unsigned (a device needs a provisioning profile of the developer);
-#                                         SCHEME: the app opens `SCHEME://...` links (CFBundleURLTypes; a-z, then a-z 0-9 + - .)
+#                                         SCHEME: the app opens `SCHEME://...` links (CFBundleURLTypes; a-z, then a-z 0-9 + - .);
+#                                         --name: the name under the icon and of the executable (default: OUT without .app); --version: the version that
+#                                         people see (default 1.0); --build: the build number, which a store wants to grow (default 1)
 # Paths are from the repository root. Build files: .tmp/ios. Environment: IOS_MIN (default 17.0), DEVELOPER_DIR, BOINK (default zig-out/bin/boink), IOS_HOST_LIB, IOS_ENGINE_LIB,
 # IOS_ANIM_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
 set -euo pipefail
@@ -155,15 +157,17 @@ live_host() {
 	echo "ios: $out/libboink_host.a ($(wc -c <"$out/libboink_host.a" | tr -d ' ') bytes)"
 }
 
-# link SLICE APP_A OUT.app [--bundle-id ID] [--name NAME] [--sign IDENTITY]: the app bundle of a Roc app.
+# link SLICE APP_A OUT.app [options]: the app bundle of a Roc app.
 link() {
-	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" scheme="" a host engine anim tmp
-	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { sed -n '9,13p' "$0" >&2; exit 2; }
+	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" a host engine anim tmp
+	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { sed -n '9,16p' "$0" >&2; exit 2; }
 	shift 3
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--bundle-id) id=$2; shift 2 ;;
 		--name) name=$2; shift 2 ;;
+		--version) version=$2; shift 2 ;;
+		--build) build=$2; shift 2 ;;
 		--sign) sign=$2; shift 2 ;;
 		--scheme) scheme=$2; shift 2 ;;
 		*) echo "ios link: unknown option $1" >&2; exit 2 ;;
@@ -175,6 +179,9 @@ link() {
 	esac
 	slice "$which"
 	name=${name:-$(basename "$out" .app)}
+	case $name in */*) echo "ios link: --name $name: the name cannot have a /" >&2; exit 2 ;; esac
+	[[ $version =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "ios link: --version $version: one to three numbers with dots (1.2.3)" >&2; exit 2; }
+	[[ $build =~ ^[1-9][0-9]*$ ]] || { echo "ios link: --build $build: a whole number from 1" >&2; exit 2; }
 	host=${IOS_HOST_LIB:-$WORK/live/$which/libboink_host.a}
 	engine=${IOS_ENGINE_LIB:-zig-out/ios/lib/$DIR/libboink_engine.a}
 	anim=${IOS_ANIM_LIB:-zig-out/anim/$ANIM/libboink_anim.a}
@@ -192,14 +199,22 @@ link() {
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/app.a" "$engine" "$anim" -Xlinker -dead_strip -o "$out/$name"
 	xcrun actool platforms/ios/host/Assets.xcassets --compile "$out" --platform "$SDK" --minimum-deployment-target "${IOS_MIN:-17.0}" \
 		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$tmp/assets-partial.plist" >/dev/null
-	sed -e "s|BUNDLE_ID|$id|" -e "s|APP_NAME|$name|g" -e "s|iPhoneSimulator|$PLATFORM|" platforms/ios/host/Live/Info.plist >"$out/Info.plist"
-	/usr/libexec/PlistBuddy -c "Merge $tmp/assets-partial.plist" "$out/Info.plist"
-	# The URL type of the scheme: onOpenURL of the live app gives its links to the router (boink_engine_nav_link).
-	if [ -n "$scheme" ]; then
-		/usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" -c "Add :CFBundleURLTypes:0 dict" \
-			-c "Add :CFBundleURLTypes:0:CFBundleURLName string $id" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" \
-			-c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $scheme" "$out/Info.plist"
-	fi
+	# Info.plist: the template, the icon keys of actool and the app's identity. The URL type of the scheme: onOpenURL of the
+	# live app gives its links to the router (boink_engine_nav_link).
+	python3 -I - platforms/ios/host/Live/Info.plist "$tmp/assets-partial.plist" "$out/Info.plist" "$id" "$name" "$version" "$build" "$scheme" "$PLATFORM" <<'PY'
+import plistlib, sys
+template, assets, out, ident, name, version, build, scheme, platform = sys.argv[1:]
+with open(template, "rb") as f:
+    info = plistlib.load(f)
+with open(assets, "rb") as f:
+    info.update(plistlib.load(f))
+info.update(CFBundleIdentifier=ident, CFBundleName=name, CFBundleDisplayName=name, CFBundleExecutable=name,
+            CFBundleShortVersionString=version, CFBundleVersion=build, CFBundleSupportedPlatforms=[platform])
+if scheme:
+    info["CFBundleURLTypes"] = [{"CFBundleURLName": ident, "CFBundleURLSchemes": [scheme]}]
+with open(out, "wb") as f:
+    plistlib.dump(info, f)
+PY
 	plutil -lint "$out/Info.plist" >/dev/null
 	if [ "$which" = sim ]; then
 		codesign --force --sign - "$out"

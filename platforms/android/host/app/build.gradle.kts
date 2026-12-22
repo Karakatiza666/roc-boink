@@ -8,18 +8,33 @@ val repo = rootDir.resolve("../..").canonicalFile
 // -PbuildDir: android/apk.sh of the bundle builds outside the Roc cache.
 layout.buildDirectory = providers.gradleProperty("buildDir").orNull?.let { file(it) } ?: repo.resolve(".tmp/android-host/app")
 
+// The app's identity and release key, from the environment: apk.sh passes -Pidentity for an app that ships. Without it
+// (the `boink dev` host APK, the checks) the id stays dev.boink.host.
+fun identity(name: String): String? =
+    if (providers.gradleProperty("identity").isPresent) providers.environmentVariable(name).orNull?.takeIf { it.isNotEmpty() } else null
+
 android {
     namespace = "dev.boink.host"
     compileSdk = 36
     ndkVersion = "27.2.12479018"
     defaultConfig {
-        applicationId = "dev.boink.host"
+        applicationId = identity("APP_ID") ?: "dev.boink.host"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = identity("VERSION_CODE")?.toInt() ?: 1
+        versionName = identity("VERSION_NAME") ?: "0.1"
+        manifestPlaceholders["appName"] = identity("APP_NAME") ?: "Boink"
         // A8: the ABIs of the APK (scripts/android-apk.sh passes -Pabis).
         ndk { abiFilters += (providers.gradleProperty("abis").orNull ?: "arm64-v8a,x86_64").split(",") }
+    }
+    // The author's own release key (APK and AAB); KEY_PASSWORD is KEYSTORE_PASSWORD when not set.
+    val store = identity("KEYSTORE")?.let { path ->
+        signingConfigs.create("store") {
+            storeFile = file(path)
+            storePassword = identity("KEYSTORE_PASSWORD")
+            keyAlias = identity("KEY_ALIAS")
+            keyPassword = identity("KEY_PASSWORD") ?: identity("KEYSTORE_PASSWORD")
+        }
     }
     buildTypes {
         release {
@@ -28,7 +43,8 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // -PreleaseDebugSign=1: sign with the debug key (checks and emulator runs; not a release key).
-            if (providers.gradleProperty("releaseDebugSign").isPresent) signingConfig = signingConfigs.getByName("debug")
+            if (store != null) signingConfig = store
+            else if (providers.gradleProperty("releaseDebugSign").isPresent) signingConfig = signingConfigs.getByName("debug")
         }
     }
     buildFeatures { compose = true }

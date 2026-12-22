@@ -2,6 +2,7 @@
 
 ### New
 
+- A phone app has its own identity. For Android, `apk.sh` reads `APP_ID`, `APP_NAME`, `VERSION_CODE`, `VERSION_NAME` and your own release key (`KEYSTORE`, `KEY_ALIAS`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`), `apk.sh release` makes a release APK, and `apk.sh bundle` makes the AAB that Google Play takes. `boink dev` keeps the id `dev.boink.host`. For iOS, `scripts/ios.sh link` takes `--version` and `--build` beside `--bundle-id`, `--name` and `--scheme` (guide: "Ship a phone app to a store").
 - DVUI apps build for Linux arm64: `roc-boink-dvui-platform` has an `arm64glibc` host beside `x64glibc`, with a window and headless (`roc build --target=arm64glibc`). From a checkout, `-Ddvui-target=aarch64-linux-gnu` builds the hosts for it. Screen readers do not work on Linux arm64 (AccessKit has no library for it).
 - `core.Timeline`: a play head in the model, for motion that the view reads. It plays, reverses, seeks and repeats (`repeat`, `alternate`), and the view reads numbers from tracks of keys, with easing. Step it with `<boink:frame>` on the web and Blitz. It adds nothing to an app that does not use it (guide: "A time line in the model").
 - `core.Timeline`: a play head in the model, for motion that the view reads. It plays, reverses, seeks and repeats (`repeat`, `alternate`), and the view reads numbers from tracks of keys, with easing. Step it with `<boink:frame>` on the web, Blitz and DVUI. It adds nothing to an app that does not use it (guide: "A time line in the model").
