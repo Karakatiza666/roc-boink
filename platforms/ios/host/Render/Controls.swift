@@ -341,7 +341,11 @@ struct ImageView: View {
         }
     }
 
-    private var image: Image? {
+    private var image: Image? { Self.resolve(node) }
+
+    /// The image of an `image` node: the app's image of the name `asset`, else the SF Symbol of `ios-symbol`, of the Material name or
+    /// of the name itself; nil for a name that the host does not know.
+    static func resolve(_ node: NodeModel) -> Image? {
         let asset = node.attrs["asset"] ?? ""
         if !asset.isEmpty, let own = UIImage(named: asset) { return Image(uiImage: own) }
         if let symbol = node.attrs["ios-symbol"], !symbol.isEmpty { return Image(systemName: symbol) }

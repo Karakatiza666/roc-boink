@@ -22,6 +22,8 @@ import UIKit
     var body: some Scene {
         WindowGroup {
             LiveRoot(host: host)
+                // A link of the app's URL scheme, also the one that started the app: after the first turn (start comes first).
+                .onOpenURL { host.link($0) }
         }
         .onChange(of: phase) { _, now in
             if now == .background { host.stop() } else if now == .active { host.resume() }

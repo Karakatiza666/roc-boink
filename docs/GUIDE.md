@@ -581,7 +581,7 @@ guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Sho
 
 ### The native stack on a phone
 
-In a routed app for `android` or `ios`, each open page is a screen of a stack, with no declaration: `routes/` is all that it takes. The pages are the same files as on the web. On Android the container is Android's own (Navigation 3): a push and a pop play the system transition, and the back gesture shows the page below while the finger moves. The example is `examples/android/routes`.
+In a routed app for `android` or `ios`, each open page is a screen of a stack, with no declaration: `routes/` is all that it takes. The pages are the same files as on the web. On Android the container is Android's own (Navigation 3): a push and a pop play the system transition, and the back gesture shows the page below while the finger moves. On iOS it is UIKit's navigation controller: the system bar, the push transition, the swipe from the left edge and the long press of the Back button (a list of the screens below). The example is `examples/android/routes`; the same `routes/` builds for `ios`.
 
 | On a phone | What |
 |---|---|
@@ -614,6 +614,8 @@ The first screen has no bar when it has no title and no bar buttons.
 
 The system Back (key, button or gesture) and the arrow of the bar go one screen back, as `Router.go!(ctx, -1)` does. On the first screen the Back leaves the app, as Android does with any app. An app with no routes keeps the system Back as it is.
 
+iOS has no system Back. The Back button of the bar, the swipe from the left edge and VoiceOver's escape gesture go one screen back; a long press of the Back button goes back to the screen that you pick, in one move. Under a `<boink:leave>` draft the swipe does not start, and the Back button asks the page.
+
 A `<boink:leave>` on a stack holds only what drops its page:
 
 | Move | Held |
@@ -633,7 +635,7 @@ A `<boink:leave>` on a stack holds only what drops its page:
 | A push | The focus goes and the keyboard closes. Back does not open it again; the text stays |
 | A second tap on a button that pushes | Dropped, as each event of a covered screen is |
 | The screen turns | The stack, the drafts and the scroll stay |
-| The system ended the process in the background | The new process pushes the saved URLs before the first frame, so Back goes through them. Page state is made by `init`; keep what must live in `<boink:persist>` |
+| The system ended the process in the background | Android: the new process pushes the saved URLs before the first frame, so Back goes through them. iOS: the app starts again at its first page. Page state is made by `init`; keep what must live in `<boink:persist>` |
 | A screen reader | It reads only the screen on top, and gets its title as the name of the screen |
 | A link to another app | `Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system |
 
@@ -644,6 +646,13 @@ An Android app can open `notes://posts/3` links. Give the scheme when the APK is
 ```sh
 URL_SCHEME=notes sh <platform>/android/apk.sh apk out arm64-v8a=app-arm64.a
 adb shell am start -a android.intent.action.VIEW -d notes://posts/3
+```
+
+An iOS app gets its scheme when it is linked, and the simulator opens a link with `simctl`:
+
+```sh
+scripts/ios.sh link sim app.a Notes.app --scheme notes
+xcrun simctl openurl booted notes://posts/3
 ```
 
 The URL after `NAME://` is the app's URL: `notes://posts/3?x=1` is `/posts/3?x=1`. A link is untrusted input, so one with a user, a port, a space, a control character or a backslash, or over 2 KB, is dropped. An unknown URL shows the not-found page, and a page guard applies as always.
@@ -671,12 +680,12 @@ screen = { present: HalfSheet }
 </script>
 ```
 
-| `present` | On Android |
-|---|---|
-| `Push` | The default: a screen of the stack |
-| `Sheet` | A bottom sheet at the full height |
-| `HalfSheet` | A bottom sheet at half the height. The user can drag it up to the full height |
-| `Cover` | It covers the window and slides in from the bottom. No drag closes it |
+| `present` | On Android | On iOS |
+|---|---|---|
+| `Push` | The default: a screen of the stack | The same |
+| `Sheet` | A bottom sheet at the full height | A sheet at the large detent |
+| `HalfSheet` | A bottom sheet at half the height. The user can drag it up to the full height | A sheet at the medium detent, with a grabber. The user can drag it to the large detent |
+| `Cover` | It covers the window and slides in from the bottom. No drag closes it | A full-screen cover. No drag closes it |
 
 A sheet or a cover is an entry of the stack with its own URL, so `Router.push!` opens it and Back closes it. The page below stays mounted, with its state.
 
@@ -684,7 +693,7 @@ A sheet or a cover is an entry of the stack with its own URL, so `Router.push!` 
 |---|---|
 | Back (key, button or gesture), `Router.go!(ctx, -1)` | One screen back. On the first screen of a sheet or a cover, it closes it |
 | The close (X) of the bar | Shows in place of the Back arrow on the first screen of a sheet or a cover. A cover always has its bar; `<bar hidden />` removes it, and the page then gives its own way out |
-| A drag down, a tap above the sheet | Close the sheet with all the pages pushed in it |
+| A drag down, a tap above the sheet | Close the sheet with all the pages pushed in it. On iOS a draft keeps the sheet in place, and the page asks |
 
 A push from a sheet or a cover opens the new page in it, with the push transition. A `<boink:leave>` in a sheet holds each close as it holds a Back: the sheet moves back to its place, and the page asks its question. The first page of the app is always a plain screen, also when its route has a `screen` value. Declare `screen` in a mobile file (`Page.mobile.boink`): the web targets have no `Mobile` module. The example is `examples/android/sheets`.
 
@@ -710,7 +719,7 @@ tabs = [
 </column>
 ```
 
-The pages do not change. On Android the app shows a Material navigation bar below the pages. Each tab has its own stack, with all the rules of the native stack above. The web targets have no `Mobile` module, so `tabs` is in the mobile app only. The example is `examples/android/tabs`.
+The pages do not change. On Android the app shows a Material navigation bar below the pages; on iOS, the system tab bar. Each tab has its own stack, with all the rules of the native stack above. The web targets have no `Mobile` module, so `tabs` is in the mobile app only. The example is `examples/android/tabs`.
 
 A tab owns its root URL and the URLs below it, at a `/`. When two tabs match, the longest root wins. The root `/` owns only itself. With the tabs above, `/profile/edit` is a page of Profile, and `/posts/3` has no owner.
 

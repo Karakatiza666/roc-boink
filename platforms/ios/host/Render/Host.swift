@@ -20,6 +20,17 @@ import SwiftUI
     func back(_ screen: NodeKey)
     /// M2, M3: the user closes the sheet or the cover that starts at `screen`. False when a leave guard holds it: the modal stays.
     @discardableResult func closeModal(_ screen: NodeKey) -> Bool
+    /// The long-press menu of the Back: `count` entries back in one navigation, while `top` is still the screen on top (O5).
+    func backMenu(_ top: NodeKey, count: Int)
+    /// What a Back does now (boink_engine_nav_back): 0 nothing is under the top, 1 one entry back is free, 2 a leave guard holds it.
+    /// Observable: the container reads it after each turn.
+    var backState: UInt32 { get }
+    /// NV12, O6: a container (Navigation.swift) shows screens. From the first one, an exit `screen` waits for `screenEnded`.
+    func containerCame()
+    /// The container went. With none left, each screen that waits gets its `left` now.
+    func containerGone()
+    /// O6: the transition that takes the leaving `screen` away ended.
+    func screenEnded(_ screen: NodeKey)
 }
 
 /// A scroll that the app asked for (`ctx.scroll_to!`): the place in the lazy list and the alignment word (`start`, `center`, `end`, `nearest`).

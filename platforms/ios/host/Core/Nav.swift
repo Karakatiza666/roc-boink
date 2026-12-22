@@ -75,9 +75,12 @@ public enum Screens {
 
     /// M1: the live screens cut before each screen that opens as a sheet or a cover, except the first one. The first group is the
     /// stack; each next group is one sheet or cover, with its own stack.
-    public static func groups(_ m: Mirror) -> [[Node]] {
-        var out: [[Node]] = []
-        for (i, s) in live(m).enumerated() {
+    public static func groups(_ m: Mirror) -> [[Node]] { cut(live(m), present) }
+
+    /// M1 on any list of screens: a new group starts at the first screen and at each screen whose `present` is not a push.
+    public static func cut<T>(_ screens: [T], _ present: (T) -> String) -> [[T]] {
+        var out: [[T]] = []
+        for (i, s) in screens.enumerated() {
             if i == 0 || present(s) != push { out.append([]) }
             out[out.count - 1].append(s)
         }

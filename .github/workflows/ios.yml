@@ -3,6 +3,8 @@
 # Job replay: the oldest and the newest iOS runtime of the image, then the mutants of the player on the newest one.
 # Job live: the live host (scripts/ios.sh live-host) for the simulator and for devices, examples/ios/counter linked for both
 # (scripts/ios.sh link), and the simulator app installed and launched; the probe presses + three times (docs/MOBILE_DEV_DESIGN.md MI3).
+# Then examples/android/sheets and tabs built for iOS: the probe pushes, pops, opens and closes sheets and a cover, holds a close with
+# a guard, changes tabs and opens a link of the app's scheme; tests/ios/nav_check.py checks the log (NV12, the native stack).
 name: ios
 on:
   push:
@@ -120,6 +122,39 @@ jobs:
           grep -q '^\[host\] ios: the first turn' <(tr -d '\r' < out/live/console.txt)
           grep -q '^\[host\] ios probe: texts 3|' <(tr -d '\r' < out/live/console.txt)
           ! grep -q 'boink-ios:' out/live/console.txt
+      - name: stack apps
+        shell: bash
+        run: |
+          # The routes of the Android examples, built for iOS: only the platform of app.roc differs.
+          for n in sheets tabs; do
+            cp -R examples/android/$n examples/ios/$n
+            sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/$n/app.roc
+            zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/$n.a examples/ios/$n/app.roc
+            scripts/ios.sh link sim .tmp/ios/$n.a .tmp/ios/sim/$n.app --bundle-id dev.boink.$n --scheme $n
+          done
+          plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw .tmp/ios/sim/sheets.app/Info.plist | grep -x sheets
+          # A bad scheme name is refused.
+          ! scripts/ios.sh link sim .tmp/ios/sheets.a .tmp/ios/bad.app --scheme https 2>/dev/null
+      - name: stack in the simulator
+        shell: bash
+        run: |
+          fail=0
+          for n in sheets tabs; do
+            xcrun simctl install booted .tmp/ios/sim/$n.app
+            SIMCTL_CHILD_BOINK_IOS_PROBE="$(python3 -I tests/ios/nav_check.py script $n)" perl -e 'alarm 120; exec @ARGV' \
+              xcrun simctl launch --console-pty --terminate-running-process booted dev.boink.$n > out/live/$n.txt 2>&1 &
+            pid=$!
+            # A screenshot after step 3 (sheets: the half sheet; tabs: the second tab) and at the end.
+            for i in $(seq 1 60); do grep -q 'ios nav 3 ' out/live/$n.txt && break; sleep 1; done
+            xcrun simctl io booted screenshot out/live/$n-3.png || true
+            for i in $(seq 1 60); do grep -q 'ios nav done' out/live/$n.txt && break; sleep 1; done
+            xcrun simctl io booted screenshot out/live/$n.png || true
+            xcrun simctl terminate booted dev.boink.$n || true
+            wait $pid || true
+            tr -d '\r' < out/live/$n.txt | grep -E 'host|boink|nav' || true
+            python3 -I tests/ios/nav_check.py check $n out/live/$n.txt || fail=1
+          done
+          exit $fail
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

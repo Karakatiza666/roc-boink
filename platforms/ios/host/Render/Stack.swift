@@ -1,42 +1,39 @@
-// The plain drawing of the native stack: no UIKit container, no transitions and no gestures.
-// NV12 replaces the bodies of StackView, ScreenPage and TabsView with Navigation.swift and keeps their names (the hook).
+// The views of the native stack: `stack` (the UIKit container of Navigation.swift), `screen` (its page; with no container also its bar)
+// and `tabs` (SwiftUI's TabView, each tab with its own stack).
 import SwiftUI
 
-/// `stack`: it shows only its top screen that does not leave.
+/// `stack`: UIKit's navigation controller and the sheets and covers that it presents (Navigation.swift). The key of the node is the
+/// identity of the container: a new stack is a new container.
 @MainActor struct StackView: View {
     let node: NodeModel
+    @Environment(\.boinkPalette) private var palette
 
     var body: some View {
-        let screens = node.kids.filter { $0.tag == Screens.screenTag && !$0.leaving }
-        ZStack(alignment: .topLeading) {
-            if let top = screens.last {
-                let first = top === screens.first
-                // A sheet or a cover shows as a plain page. Its bar has a Close in place of the Back.
-                let modal = !first && Screens.modals.contains(top.attrs[Screens.presentAttr] ?? "")
-                ScreenPage(node: top, first: first, modal: modal).id(top.key)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        StackContainer(node: node, palette: palette)
+            .id(node.key)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
-/// `screen`: the bar, then the page.
+/// `screen`: the bar, then the page. In a container (`drawsBar` false) UIKit draws the bar from the navigation item.
 @MainActor struct ScreenPage: View {
     let node: NodeModel
     let first: Bool
     let modal: Bool
+    let drawsBar: Bool
 
-    init(node: NodeModel, first: Bool = true, modal: Bool = false) {
+    init(node: NodeModel, first: Bool = true, modal: Bool = false, drawsBar: Bool = true) {
         self.node = node
         self.first = first
         self.modal = modal
+        self.drawsBar = drawsBar
     }
 
     var body: some View {
         let bar = Self.bar(of: node)
         let buttons = bar?.kids.filter { !$0.tag.isEmpty } ?? []
         // The attribute `hidden` is a flag: its presence hides the bar.
-        let shown = bar?.attrs["hidden"] == nil && (!node.title.isEmpty || !first || !buttons.isEmpty)
+        let shown = drawsBar && bar?.attrs["hidden"] == nil && (!node.title.isEmpty || !first || !buttons.isEmpty)
         VStack(spacing: 0) {
             if shown {
                 header(large: bar?.attrs["size"] == "large", buttons: buttons)
@@ -72,7 +69,7 @@ import SwiftUI
     }
 
     /// The first `bar` of the screen that does not leave, not in a nested `stack` or `list`.
-    private static func bar(of node: NodeModel) -> NodeModel? {
+    static func bar(of node: NodeModel) -> NodeModel? {
         for kid in node.kids {
             if kid.tag == "bar", !kid.leaving { return kid }
             if kid.tag != Screens.stackTag, kid.tag != "list", let found = bar(of: kid) { return found }
@@ -81,44 +78,39 @@ import SwiftUI
     }
 }
 
-/// `tabs`: the stack of the selected tab over a tab bar with one button for each `tab`.
+/// `tabs` (NV11): SwiftUI's TabView, one tab for each `tab` (its title and the icon of its `image` child), each with its own stack and
+/// its own state. A tap selects the tab through the router (T3): the tree tells which tab shows. A tab that was never selected has no
+/// stack yet.
 @MainActor struct TabsView: View {
     let node: NodeModel
 
     var body: some View {
         let tabs = node.kids.filter { $0.tag == Screens.tabTag }
-        let selected = tabs.first { $0.attrs[Screens.selectedAttr] != nil }
-        VStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                if let stack = selected?.kids.first(where: { $0.tag == Screens.stackTag && !$0.leaving }) {
-                    StackView(node: stack).id(stack.key)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Divider()
-            HStack(spacing: 0) {
-                ForEach(Array(tabs.enumerated()), id: \.element.key) { index, tab in
-                    item(tab, index: index, on: tab === selected)
-                }
+        let selected = max(0, tabs.firstIndex { $0.attrs[Screens.selectedAttr] != nil } ?? 0)
+        TabView(selection: Binding(get: { selected }, set: { k in MainActor.assumeIsolated { if k != selected { Render.host?.selectTab(k) } } })) {
+            ForEach(Array(tabs.enumerated()), id: \.element.key) { index, tab in
+                page(tab)
+                    .tabItem { item(tab) }
+                    .tag(index)
             }
         }
     }
 
-    private func item(_ tab: NodeModel, index: Int, on: Bool) -> some View {
-        Button {
-            Render.host?.selectTab(index)
-        } label: {
-            VStack(spacing: 2) {
-                if let image = tab.kids.first(where: { $0.tag == "image" }) {
-                    ImageView(node: image, tint: true).frame(width: 24, height: 24)
-                }
-                Text(verbatim: tab.attrs["title"] ?? "").font(.caption).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, minHeight: 49)
-            .contentShape(Rectangle())
+    @ViewBuilder private func page(_ tab: NodeModel) -> some View {
+        if let stack = tab.kids.first(where: { $0.tag == Screens.stackTag && !$0.leaving }) {
+            StackView(node: stack)
+        } else {
+            Color.clear
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(on ? Color.accentColor : Color.secondary)
-        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// A tab item takes only a text and an image: the image of the app, else the system symbol (ImageView.resolve).
+    @ViewBuilder private func item(_ tab: NodeModel) -> some View {
+        let title = Text(verbatim: tab.attrs["title"] ?? "")
+        if let image = tab.kids.first(where: { $0.tag == "image" }).flatMap(ImageView.resolve) {
+            Label { title } icon: { image.renderingMode(.template) }
+        } else {
+            title
+        }
     }
 }

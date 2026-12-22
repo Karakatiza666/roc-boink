@@ -622,6 +622,22 @@ Open items:
 | iOS container | NV12: the tab bar and the containers of each tab |
 | Restore after process death | The host pushes the saved URLs again. An entry that `Router.replace!` changed to a URL of another tab selects that tab at the push, so the restore can switch tabs and put the pages above it in that tab |
 
+### 8.10 NV12 as built
+
+| Point | Design said | Built | Why |
+|---|---|---|---|
+| Where | `Navigation.swift` | `host/Render/Navigation.swift` (UIKit), `Render/Stack.swift` (`StackView`, `ScreenPage`, `TabsView`, the names that MI3 gave), `Core/Container.swift` (the rules with no UIKit) | The replay app and the live app share Render |
+| Stack | `UINavigationController` in a representable, one `UIHostingController` per screen | As designed: `StackController` (the owner of one `stack`) holds a `GroupController` (a `UINavigationController`) for each group of M1, and a `ScreenController` (`UIHostingController`) for each screen, by node key. It syncs with the tree after each change (`withObservationTracking`), never during a transition | 3.3 |
+| Kind of a change | `setViewControllers(_:animated:)` | `StackMove`: push and pop animate; a replace (same count, new top) and the first screens do not; another change (reset, link) is one animated change | 6.4 |
+| End of a transition | Completion of the coordinator, then `left` | `Container.ended`: after the transition, `screenEnded` for each screen that no group shows. `containerCame`/`containerGone` count the containers (one per tab that showed); the first attaches the animator, the last detaches it | O6 |
+| Back | Gesture delegates, `navigationBar(_:shouldPop:)`, `popToViewController` | As designed, plus `popToRootViewController` and `accessibilityPerformEscape`. The swipe starts only when `nav_back` is 1. The menu sends one `nav_go(-n)` (`backMenu`, O5) | |
+| Sheets, covers | `sheet(item:)`, `fullScreenCover`, `presentationDetents`, `interactiveDismissDisabled` | UIKit presentation of the group's `GroupController`: `.pageSheet` with the detents `[.large]` or `[.medium, .large]` (grabber), `.fullScreen` for a cover, `isModalInPresentation` while `nav_back` is 2. `presentationControllerDidAttemptToDismiss` sends the close (the page asks); `presentationControllerDidDismiss` sends `closeModal` (a guard that came during the drag presents it again) | One owner for the stack and its modals: no change during a presentation, and the end of a dismissal gives the `left` of its screens (M4) |
+| Bar | Navigation item from the tree | Title, large title, bar buttons (`UIBarButtonItem`, a press of the `button`), the close (X) of the first screen of a modal; hidden by `Container.barShown` (as Android) | |
+| Tabs | The tab bar and the containers of each tab | SwiftUI `TabView`; the selection is the tree's, a tap calls `selectTab` | |
+| Links | `onOpenURL` | `onOpenURL` → `Core/DeepLink.swift` (the vectors of `tests/deeplink/cases.tsv`) → `boink_engine_nav_link`. `scripts/ios.sh link --scheme NAME` adds `CFBundleURLTypes` | |
+| Tests | | `ios-core-test` (container rules, cut, deep link), replay of the recordings `routes`, `sheets`, `tabs` in the simulator, the live probe `nav:` with `tests/ios/nav_check.py` (job `live`) | |
+| Not done | | Restore after process death (scene storage). A real swipe (XCUITest), the Back menu by a finger, iPad, rotation, Reduce Motion look | No device; the probe takes the same paths as a tap |
+
 ## 9. Questions for the user
 
 | # | Question | Recommendation |

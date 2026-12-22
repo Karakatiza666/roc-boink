@@ -6,10 +6,11 @@
 #   scripts/ios.sh test oldest|newest OUT boots an iPhone on that runtime, plays every case, checks them with tests/ios/check.py
 #   scripts/ios.sh mutants OUT            on the booted simulator: each mutant of tests/ios/app_mutants.py must fail
 #   scripts/ios.sh live-host sim|device   swiftc builds Core, Render and Live into .tmp/ios/live/<slice>/libboink_host.a
-#   scripts/ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--sign IDENTITY]
+#   scripts/ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--sign IDENTITY] [--scheme SCHEME]
 #                                         marks the app archive APP_A for iOS (boink ios-retag, on a copy), links it with the host, the
 #                                         engine (zig build ios-engine) and the parser into OUT.app; sim: signed ad hoc; device: signed
-#                                         with IDENTITY, else unsigned (a device needs a provisioning profile of the developer)
+#                                         with IDENTITY, else unsigned (a device needs a provisioning profile of the developer);
+#                                         SCHEME: the app opens `SCHEME://...` links (CFBundleURLTypes; a-z, then a-z 0-9 + - .)
 # Paths are from the repository root. Build files: .tmp/ios. Environment: IOS_MIN (default 17.0), DEVELOPER_DIR, BOINK (default zig-out/bin/boink), IOS_HOST_LIB, IOS_ENGINE_LIB,
 # IOS_ANIM_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
 set -euo pipefail
@@ -36,8 +37,8 @@ app() {
 	cp "$src/Replay/Info.plist" "$app/Info.plist"
 	/usr/libexec/PlistBuddy -c "Merge $WORK/assets-partial.plist" "$app/Info.plist"
 	python3 -I tests/ios/cases.py "$app/cases"
-	# The recordings of real apps. `motion` is played when it is there.
-	for n in fade motion; do
+	# The recordings of real apps. `motion` is played when it is there. routes, sheets and tabs: the native stack (NV12), with no engine.
+	for n in fade motion routes sheets tabs; do
 		[ -d "tests/mobile/parity/$n" ] || continue
 		mkdir "$app/cases/$n"
 		cp "tests/mobile/parity/$n/"{turns.bin,intents.txt,state.jsonl} "$app/cases/$n/"
@@ -58,7 +59,9 @@ play() {
 	rm -rf "$data/Documents/trace"
 }
 
-names() { (cd "$WORK/BoinkReplay.app/cases" && ls | grep -v '^slow$' | paste -sd, -); }
+# The cases that check.py measures: not slow (the screenshots) and not the stack recordings (NAV, played on their own).
+NAV=routes,sheets,tabs
+names() { (cd "$WORK/BoinkReplay.app/cases" && ls | grep -v -x -e slow -e routes -e sheets -e tabs | paste -sd, -); }
 
 boot() {
 	local udid
@@ -109,6 +112,15 @@ run() {
 	system_motion true
 	play "$out" system enter,reduced
 	system_motion false
+	# The stack recordings in UIKit's containers: each plays to its end (the mirror is state.jsonl at each turn, each `left` comes).
+	# Their traces have no plays to measure, so they are not in the folder of check.py. One screenshot while they play.
+	play "$out" nav "$NAV" --motion full &
+	pid=$!
+	sleep 12
+	xcrun simctl io booted screenshot "$out/shots/nav.png" >/dev/null 2>&1 || true
+	wait $pid || true
+	mv "$out/traces/nav" "$out/nav-traces"
+	for n in ${NAV//,/ }; do grep -q "^CASE $n played" "$out/nav.console" || { echo "ios: the stack recording $n did not play"; fail=1; }; done
 	echo "== played, $SECONDS s"
 	# The first screenshot of a simulator takes seconds.
 	xcrun simctl io booted screenshot --type=bmp "$WORK/first.bmp" >/dev/null 2>&1 || true
@@ -145,17 +157,22 @@ live_host() {
 
 # link SLICE APP_A OUT.app [--bundle-id ID] [--name NAME] [--sign IDENTITY]: the app bundle of a Roc app.
 link() {
-	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" a host engine anim tmp
-	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { sed -n '9,12p' "$0" >&2; exit 2; }
+	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" scheme="" a host engine anim tmp
+	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { sed -n '9,13p' "$0" >&2; exit 2; }
 	shift 3
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--bundle-id) id=$2; shift 2 ;;
 		--name) name=$2; shift 2 ;;
 		--sign) sign=$2; shift 2 ;;
+		--scheme) scheme=$2; shift 2 ;;
 		*) echo "ios link: unknown option $1" >&2; exit 2 ;;
 		esac
 	done
+	case $scheme in
+	"") ;;
+	http | https | [!a-z]* | *[!a-z0-9+.-]*) echo "ios link: --scheme $scheme: a lower-case letter, then a-z, 0-9, + - . (not http or https)" >&2; exit 2 ;;
+	esac
 	slice "$which"
 	name=${name:-$(basename "$out" .app)}
 	host=${IOS_HOST_LIB:-$WORK/live/$which/libboink_host.a}
@@ -177,6 +194,12 @@ link() {
 		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$tmp/assets-partial.plist" >/dev/null
 	sed -e "s|BUNDLE_ID|$id|" -e "s|APP_NAME|$name|g" -e "s|iPhoneSimulator|$PLATFORM|" platforms/ios/host/Live/Info.plist >"$out/Info.plist"
 	/usr/libexec/PlistBuddy -c "Merge $tmp/assets-partial.plist" "$out/Info.plist"
+	# The URL type of the scheme: onOpenURL of the live app gives its links to the router (boink_engine_nav_link).
+	if [ -n "$scheme" ]; then
+		/usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" -c "Add :CFBundleURLTypes:0 dict" \
+			-c "Add :CFBundleURLTypes:0:CFBundleURLName string $id" -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" \
+			-c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $scheme" "$out/Info.plist"
+	fi
 	plutil -lint "$out/Info.plist" >/dev/null
 	if [ "$which" = sim ]; then
 		codesign --force --sign - "$out"

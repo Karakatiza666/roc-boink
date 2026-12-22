@@ -25,7 +25,7 @@ struct NodeView: View {
             case "image": ImageView(node: node)
             case "progress": progress
             case "list": ListView(node: node)
-            // The native stack and the tabs (NV12 puts UIKit's containers here: Stack.swift). A `bar` and a `tab` are drawn by their screen and their tabs.
+            // The native stack and the tabs (Stack.swift, Navigation.swift). A `bar` and a `tab` are drawn by their screen and their tabs.
             case Screens.stackTag: StackView(node: node)
             case Screens.screenTag: ScreenPage(node: node)
             case Screens.tabsTag: TabsView(node: node)

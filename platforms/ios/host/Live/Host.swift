@@ -283,7 +283,7 @@ import UIKit
     // ---------------------------------------------------------------- navigation
 
     /// What a system Back does now (boink_engine_nav_back): 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it.
-    @ObservationIgnored private(set) var backState: UInt32 = 0
+    private(set) var backState: UInt32 = 0
 
     func selectTab(_ k: Int) {
         guard halted == nil, k >= 0, k != Screens.selected(mirror) else { return }
@@ -301,6 +301,37 @@ import UIKit
         guard halted == nil, backState != 0 else { return false }
         call("nav-back") { boink_engine_nav_go(-1) }
         return true
+    }
+
+    func backMenu(_ top: NodeKey, count: Int) {
+        guard halted == nil, count > 0, Screens.gestureEnd(mirror, top) else { return }
+        call("nav-menu") { boink_engine_nav_go(Int32(-count)) }
+    }
+
+    /// The containers that show now (tabs: one for each tab that has shown). The animator waits for the screens while one is there.
+    @ObservationIgnored private var containers = 0
+
+    func containerCame() {
+        containers += 1
+        if containers == 1 { animator.attach() }
+    }
+
+    func containerGone() {
+        containers -= 1
+        if containers == 0 { animator.detach() }
+    }
+
+    func screenEnded(_ screen: NodeKey) { animator.screenEnded(screen) }
+
+    /// A link of the app's URL scheme (`scripts/ios.sh link --scheme NAME`): the router answers (`Router.link`, `Router.reset!`).
+    func link(_ url: URL) {
+        let text = url.absoluteString
+        guard let route = DeepLink.route(text) else {
+            logLine("[host] a link was dropped: \(DeepLink.shown(text))")
+            return
+        }
+        guard halted == nil else { return }
+        call("nav-link") { Bytes.with(route) { boink_engine_nav_link($0, $1) }; return 1 }
     }
 
     @discardableResult func closeModal(_ screen: NodeKey) -> Bool {
