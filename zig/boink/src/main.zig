@@ -3091,6 +3091,7 @@ test {
     _ = @import("site.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
+    _ = @import("known.zig");
     _ = @import("retag.zig");
     _ = keepm;
     _ = @import("typewalk.zig");

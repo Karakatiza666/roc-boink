@@ -4,7 +4,7 @@
  * this grammar follows).
  *
  *   <script lang="roc"> ... </script>      Roc (editors inject the Roc grammar)
- *   <script module lang="roc"> ... </script>
+ *   <script public lang="roc"> ... </script>
  *   <li class:done={todo.done} onclick|shape={|_| todos = todos.append(x)}>
  *   <p in:fade|always out:fly|global|always={{ y: 20 }}>   (modifiers: any number)
  *   {todo.title}                            a hole: a Roc expression
@@ -75,7 +75,7 @@ module.exports = grammar({
 
     // ---- script blocks ----
 
-    // `<script lang="roc">`, `<script module lang="roc">`,
+    // `<script lang="roc">`, `<script public lang="roc">` (or `module`),
     // `<script lang="roc" component>`, `model="Name"`. Its text is raw Roc,
     // up to `</script>`.
     script_element: $ => seq(

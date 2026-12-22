@@ -165,6 +165,8 @@ pub fn handlerParam(src: []const u8, start: usize, end: usize) ?Param {
 pub const Script = struct {
     body: Span, // between `>` and `</script>`
     module: bool,
+    /// The word of a module script's tag: `public`, or the old `module`.
+    word: []const u8 = "module",
     /// The record type of the fields: `model="Name"`, else `Model`; in a component (which
     /// takes no `model=`) `Binds`, its bindable props (CB1).
     model: []const u8,
@@ -290,20 +292,25 @@ pub const Parser = struct {
         const gt = std.mem.indexOfScalarPos(u8, src, ps.p, '>') orelse return ps.fail(open, "UNCLOSED TAG", "`<script` has no `>`.", .{});
         const attrs = src[ps.p + 7 .. gt];
         var module = false;
+        var tag_word: []const u8 = "module";
         var model: ?[]const u8 = null;
         var lang_ok = false;
         var component = false;
         var it = std.mem.tokenizeAny(u8, attrs, " \t\r\n");
         while (it.next()) |a| {
-            if (std.mem.eql(u8, a, "module")) module = true else if (std.mem.eql(u8, a, "component")) component = true else if (std.mem.eql(u8, a, "lang=\"roc\"")) lang_ok = true else if (std.mem.startsWith(u8, a, "model=\"") and a.len > 8) model = a[7 .. a.len - 1] else return ps.fail(open, "SCRIPT", "Unknown attribute `{s}`: a script takes `lang=\"roc\"`, `module`, `component` and `model=\"Name\"`.", .{a});
+            if (std.mem.eql(u8, a, "module") or std.mem.eql(u8, a, "public")) {
+                module = true;
+                tag_word = a;
+            } else if (std.mem.eql(u8, a, "component")) component = true else if (std.mem.eql(u8, a, "lang=\"roc\"")) lang_ok = true else if (std.mem.startsWith(u8, a, "model=\"") and a.len > 8) model = a[7 .. a.len - 1] else return ps.fail(open, "SCRIPT", "Unknown attribute `{s}`: a script takes `lang=\"roc\"`, `public`, `module`, `component` and `model=\"Name\"`.", .{a});
         }
         if (!lang_ok) return ps.fail(open, "SCRIPT", "A script needs `lang=\"roc\"`.", .{});
+        if (module and component) return ps.fail(open, "SCRIPT", "`component` on a `<script {s}>`: it goes on the normal script. Use two blocks, `<script lang=\"roc\" component>` and `<script {s} lang=\"roc\">`.", .{ tag_word, tag_word });
         // CB1: a component keeps no state; its bindable props are the record `Binds`.
         if (component) if (model) |m| return ps.fail(open, "COMPONENT", "`model=\"{s}\"` on a component script: a component has no model. Declare its bindable props in `Binds : {{ ... }}` and read and write them by name.", .{m});
         const end = std.mem.indexOfPos(u8, src, gt, "</script>") orelse return ps.fail(open, "UNCLOSED TAG", "`<script>` has no `</script>`.", .{});
         for (ps.scripts.items) |s| if (s.module == module)
-            return ps.fail(open, "SCRIPT", "A second `<script{s}>`: one of each kind.", .{if (module) " module" else ""});
-        try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .model = model orelse if (component) "Binds" else "Model", .component = component });
+            return ps.fail(open, "SCRIPT", "A second `<script{s}{s}>`: one of each kind.", .{ if (module) " " else "", if (module) tag_word else "" });
+        try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .word = tag_word, .model = model orelse if (component) "Binds" else "Model", .component = component });
         ps.p = end + "</script>".len;
     }
 
@@ -1315,6 +1322,32 @@ test "raw content: `{`, `<` and `</styles>` inside `<style>` are text (the schem
     try std.testing.expectEqual(@as(usize, 2), kids.len);
     try std.testing.expectEqualStrings("a > b { color: red } /* </styles> */", kids[0].element.kids[0].text.text(src));
     try std.testing.expectEqualStrings("if (a < b) { f() }", kids[1].element.kids[0].text.text(src));
+}
+
+test "script tags: `public` is `module`; with `component` it is an error (SCRIPT_MODULE_DESIGN 5)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "public", "module" }) |word| {
+        const src = try std.fmt.allocPrint(a, "<script lang=\"roc\" component>\n</script>\n<script {s} lang=\"roc\">\nx = 1\n</script>\n", .{word});
+        var d: Diag = .{ .gpa = a, .file = "", .src = src };
+        var ps: Parser = .{ .src = src, .gpa = a, .diag = &d };
+        const file = try ps.parseFile();
+        try std.testing.expect(!file.scripts[0].module);
+        try std.testing.expect(file.scripts[1].module);
+        try std.testing.expectEqualStrings(word, file.scripts[1].word);
+    }
+    for ([_][2][]const u8{
+        .{ "<script public component lang=\"roc\">\n</script>", "`component` on a `<script public>`: it goes on the normal script. Use two blocks, `<script lang=\"roc\" component>` and `<script public lang=\"roc\">`." },
+        .{ "<script component module lang=\"roc\">\n</script>", "`component` on a `<script module>`: it goes on the normal script. Use two blocks, `<script lang=\"roc\" component>` and `<script module lang=\"roc\">`." },
+        .{ "<script module lang=\"roc\">\n</script><script public lang=\"roc\">\n</script>", "A second `<script public>`: one of each kind." },
+        .{ "<script lang=\"roc\">\n</script><script lang=\"roc\">\n</script>", "A second `<script>`: one of each kind." },
+    }) |c| {
+        var d: Diag = .{ .gpa = a, .file = "", .src = c[0] };
+        var ps: Parser = .{ .src = c[0], .gpa = a, .diag = &d };
+        try std.testing.expectError(error.Reported, ps.parseFile());
+        try std.testing.expectEqualStrings(c[1], d.items.items[0].body);
+    }
 }
 
 test "match: cases with patterns and guards; `{:else}` and content before a case are errors (JF5)" {

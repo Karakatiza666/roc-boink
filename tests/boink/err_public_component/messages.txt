@@ -1,0 +1,7 @@
+── ● SCRIPT ── Bad.boink:1:1
+
+1 | <script public lang="roc" component>
+    ^
+
+`component` on a `<script public>`: it goes on the normal script. Use two blocks, `<script lang="roc" component>` and `<script public lang="roc">`.
+

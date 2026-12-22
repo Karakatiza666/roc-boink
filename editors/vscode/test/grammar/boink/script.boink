@@ -53,6 +53,11 @@ main! = |_args| {
 x = 1
 #<- meta.embedded.block.roc variable.other.readwrite.roc
 </script>
+<script public lang="roc">
+#       ^^^^^^ entity.other.attribute-name.html
+y = 2
+#<- meta.embedded.block.roc variable.other.readwrite.roc
+</script>
 <p>after</p>
 #^ entity.name.tag.html
 #  ^^^^^ - meta.embedded.block.roc

@@ -217,10 +217,10 @@ export function scan(text: string): ScanResult {
         const bodyEnd = ci < 0 ? text.length : ci;
         const end = ci < 0 ? text.length : tagEnd(text, ci);
         const tag = text.slice(i, te);
-        const isModule = /\smodule\b/.test(tag);
+        const word = /\s(public|module)\b/.exec(tag)?.[1];
         const lang = /\slang\s*=\s*["']?([\w-]+)/.exec(tag)?.[1];
         const sym: Sym = {
-          name: lower === "style" ? "style" : isModule ? "script module" : "script",
+          name: lower === "style" ? "style" : word ? `script ${word}` : "script",
           detail: lang ? `lang="${lang}"` : "",
           kind: lower === "style" ? "style" : "script",
           range: { start: L.pos(i), end: L.pos(end) },

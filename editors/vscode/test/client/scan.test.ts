@@ -93,3 +93,11 @@ test("the definition on the script tag's line and indented lines are not symbols
   const r = scan(`<script lang="roc">a = 1\n  b = 2\nc : Str\nc = "x"\n</script>`);
   assert.deepEqual(r.symbols[0].children.map((s) => [s.name, s.kind, s.detail]), [["c", "value", "Str"]]);
 });
+
+test("symbols: `<script public>` is named as written", () => {
+  const { symbols } = scan(`<script lang="roc">\na = 1\n</script>\n<script public lang="roc">\nb = 2\n</script>`);
+  assert.deepEqual(outline(symbols), [
+    ["script", "script", [["a", "value"]]],
+    ["script public", "script", [["b", "value"]]],
+  ]);
+});

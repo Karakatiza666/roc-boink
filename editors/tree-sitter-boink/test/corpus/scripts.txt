@@ -38,6 +38,28 @@ init! = |_flags, _ctx| { todos: [], draft: "" }
     (script_close)))
 
 ============================================================
+a public script
+============================================================
+
+<script public lang="roc">
+x = 1
+</script>
+
+---
+
+(document
+  (script_element
+    (script_open)
+    (attribute
+      (attribute_name))
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (raw_text)
+    (script_close)))
+
+============================================================
 a component script with a model name
 ============================================================
 

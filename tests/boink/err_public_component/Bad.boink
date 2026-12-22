@@ -1,0 +1,4 @@
+<script public lang="roc" component>
+Binds : { n : U64 }
+</script>
+<p>{n}</p>

@@ -15416,7 +15416,7 @@ pub const Gen = struct {
         }
         if (module) |k| {
             const inf = infos[k];
-            try o.ln(a, 1, try g.print("# ---- <script module lang=\"roc\">, {s} (verbatim, one tab in) ----", .{try g.lineStr(inf.first_line)}));
+            try o.ln(a, 1, try g.print("# ---- <script {s} lang=\"roc\">, {s} (verbatim, one tab in) ----", .{ scripts[k].word, try g.lineStr(inf.first_line) }));
             if (inf.copy.end > inf.copy.start) try g.emitCopy(&o, inf.copy, 1);
             try o.ln(a, 0, "");
         }
@@ -19823,6 +19823,29 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     var d4: Diag = .{ .gpa = a, .file = "Q.boink", .src = plain };
     const q = try compile(a, plain, .{ .file = "Q.boink", .module = "Q", .schema = &schemam.html }, &d4);
     try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
+}
+
+test "`<script public>` is `<script module>`: the output differs in the comment line only (SCRIPT_MODULE_DESIGN 5)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n<script ";
+    const tail = " lang=\"roc\">\ninit! = |_flags, _ctx| { n: 0 }\n</script>\n<p>{n}</p>\n";
+    var out: [2]Output = undefined;
+    for ([_][]const u8{ "module", "public" }, &out) |word, *o| {
+        const src = try std.mem.concat(a, u8, &.{ head, word, tail });
+        var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+        o.* = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d);
+        try std.testing.expect(std.mem.indexOf(u8, o.roc, try std.fmt.allocPrint(a, "# ---- <script {s} lang=\"roc\">,", .{word})) != null);
+    }
+    // Also the header's hash of the source.
+    var same: [2][]const u8 = undefined;
+    for (out, &same) |o, *s| {
+        const at = std.mem.indexOf(u8, o.roc, ", source hash ").? + ", source hash ".len;
+        s.* = try std.mem.concat(a, u8, &.{ o.roc[0..at], o.roc[at + 16 ..] });
+    }
+    try std.testing.expectEqualStrings(same[0], try std.mem.replaceOwned(u8, a, same[1], "<script public ", "<script module "));
+    try std.testing.expectEqualStrings(out[0].map, out[1].map);
 }
 
 test "route files (RT2): a page or layout is a component with the router's names, its handlers may take the root's `Ctx`, and its names do not clash" {
