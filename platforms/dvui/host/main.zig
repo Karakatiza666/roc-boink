@@ -212,19 +212,14 @@ fn smoke(args: []const []const u8) u8 {
     return if (roc.live == 0) 0 else 1;
 }
 
-/// Entries of a /proc directory (threads of `/proc/self/task`, fds of `/proc/self/fd`).
-pub fn countDir(path: [*:0]const u8) usize {
-    const rc = sys.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
-    if (@as(isize, @bitCast(rc)) < 0) return 0;
-    const fd: i32 = @intCast(rc);
-    defer _ = sys.close(fd);
-    var it: os.DirIter = .init(fd);
-    var n: usize = 0;
-    while (it.next()) |name| {
-        if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) n += 1;
-    }
-    // The directory's own fd is counted under /proc/self/fd.
-    return n;
+/// The threads that run host code (`os.threadCount`; unknown, macOS: 1, so the check passes).
+pub fn threadsNow() usize {
+    return os.threadCount() orelse 1;
+}
+
+/// The open fds (`os.fdCount`; unknown, macOS: 0).
+pub fn fdsNow() usize {
+    return os.fdCount() orelse 0;
 }
 
 fn envOn(name: [*:0]const u8) bool {
@@ -236,7 +231,7 @@ fn envOn(name: [*:0]const u8) bool {
 /// `--run`: the app on the real host, headless (see the top of the file).
 fn runHeadless(args: []const []const u8) u8 {
     const check = envOn("BOINK_CHECK");
-    const fds0 = countDir("/proc/self/fd");
+    const fds0 = fdsNow();
     const flags = std.mem.join(gpa, "\n", args) catch roc.guard.fatal("out of memory");
     defer gpa.free(flags);
     const Tree = tree_mod.Tree;
@@ -270,13 +265,13 @@ fn runHeadless(args: []const []const u8) u8 {
     tree.deinit();
     if (!check) return code;
     // Pool threads end shortly after their pool's deinit: wait up to 3 s for them.
-    var threads = countDir("/proc/self/task");
+    var threads = threadsNow();
     var waited: usize = 0;
     while (threads > 1 and waited < 300) : (waited += 1) {
         os.sleepNs(10 * std.time.ns_per_ms);
-        threads = countDir("/proc/self/task");
+        threads = threadsNow();
     }
-    const fds = countDir("/proc/self/fd");
+    const fds = fdsNow();
     const live_ok = roc.live == 0 or st.abandoned > 0;
     std.debug.print("[host] exit check: code {d}, live {d}{s}, tasks {s}, tree nodes {d}, threads {d}, fds {d} (start {d}); {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused\n", .{
         code,                                           roc.live,
@@ -286,9 +281,7 @@ fn runHeadless(args: []const []const u8) u8 {
         st.started,                                     st.applied,
         st.stale,                                       st.misuse,
     });
-    // Threads and fds are counted in /proc: Linux only.
-    const proc_ok = !os.is_linux or (threads == 1 and fds == fds0);
-    const ok = failure == null and live_ok and clean and tree_live == 0 and proc_ok and st.misuse == 0;
+    const ok = failure == null and live_ok and clean and tree_live == 0 and threads == 1 and fds == fds0 and st.misuse == 0;
     if (!ok) {
         std.debug.print("[host] exit check FAILED\n", .{});
         return 70;

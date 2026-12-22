@@ -1071,13 +1071,13 @@ const host_main = @import("main.zig");
 /// have ended and the fds are those of the start (pool threads end a little after their
 /// pool's deinit: up to 3 s).
 pub fn exitIoCheck(r: *Run, fds0: usize) void {
-    var threads = host_main.countDir("/proc/self/task");
-    var fds = host_main.countDir("/proc/self/fd");
+    var threads = host_main.threadsNow();
+    var fds = host_main.fdsNow();
     var waited: usize = 0;
     while ((threads > 1 or fds != fds0) and waited < 300) : (waited += 1) {
         os.sleepNs(10 * std.time.ns_per_ms);
-        threads = host_main.countDir("/proc/self/task");
-        fds = host_main.countDir("/proc/self/fd");
+        threads = host_main.threadsNow();
+        fds = host_main.fdsNow();
     }
     std.debug.print("[host] exit check: threads {d}, fds {d} (start {d})\n", .{ threads, fds, fds0 });
     if (threads != 1 or fds != fds0) r.fail("IO threads or fds left at exit: threads {d}, fds {d} (start {d})", .{ threads, fds, fds0 });
@@ -1096,7 +1096,7 @@ pub fn run(path: []const u8) u8 {
     var tree = Tree.init(gpa) catch roc.guard.fatal("out of memory");
     var r = Run{ .tree = &tree, .dir = std.fs.path.dirname(path) orelse "." };
     // Phase 13: a `real` script must give back its IO threads and fds.
-    const fds0 = host_main.countDir("/proc/self/fd");
+    const fds0 = host_main.fdsNow();
 
     // The flags: an `args` first line, else "".
     var flags: []const u8 = "";

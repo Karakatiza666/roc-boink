@@ -328,8 +328,62 @@ pub noinline fn switchTo(from: *Context, to: *Context) void {
     const s: std.Io.fiber.Switch = .{ .old = @ptrCast(from), .new = @ptrCast(to) };
     _ = switch (builtin.cpu.arch) {
         .aarch64 => contextSwitchBti(&s),
+        // (Zig's own x86_64 backend, Debug on Linux, has no xmm operands in asm; Linux does not need them kept.)
+        .x86_64 => if (comptime xmm_asm) contextSwitchXmm(&s) else std.Io.fiber.contextSwitch(&s),
         else => std.Io.fiber.contextSwitch(&s),
     };
+}
+
+const xmm_asm = builtin.zig_backend == .stage2_llvm;
+
+// As `std.Io.fiber.contextSwitch` on x86_64, and xmm6 to xmm15 kept on the stack of the context that leaves (Windows: callee-saved, and the clobber list does not save them).
+// The 160 bytes go below the 128-byte red zone (SysV), where the compiler may keep `s`.
+inline fn contextSwitchXmm(s: *const std.Io.fiber.Switch) *const std.Io.fiber.Switch {
+    return asm volatile (
+        \\ subq $288, %%rsp
+        \\ movdqu %%xmm6, 0(%%rsp)
+        \\ movdqu %%xmm7, 16(%%rsp)
+        \\ movdqu %%xmm8, 32(%%rsp)
+        \\ movdqu %%xmm9, 48(%%rsp)
+        \\ movdqu %%xmm10, 64(%%rsp)
+        \\ movdqu %%xmm11, 80(%%rsp)
+        \\ movdqu %%xmm12, 96(%%rsp)
+        \\ movdqu %%xmm13, 112(%%rsp)
+        \\ movdqu %%xmm14, 128(%%rsp)
+        \\ movdqu %%xmm15, 144(%%rsp)
+        \\ movq 0(%%rsi), %%rax
+        \\ movq 8(%%rsi), %%rcx
+        \\ leaq 0f(%%rip), %%rdx
+        \\ movq %%rsp, 0(%%rax)
+        \\ movq %%rbp, 8(%%rax)
+        \\ movq %%rdx, 16(%%rax)
+        \\ movq 0(%%rcx), %%rsp
+        \\ movq 8(%%rcx), %%rbp
+        \\ jmpq *16(%%rcx)
+        \\0:
+        \\ movdqu 0(%%rsp), %%xmm6
+        \\ movdqu 16(%%rsp), %%xmm7
+        \\ movdqu 32(%%rsp), %%xmm8
+        \\ movdqu 48(%%rsp), %%xmm9
+        \\ movdqu 64(%%rsp), %%xmm10
+        \\ movdqu 80(%%rsp), %%xmm11
+        \\ movdqu 96(%%rsp), %%xmm12
+        \\ movdqu 112(%%rsp), %%xmm13
+        \\ movdqu 128(%%rsp), %%xmm14
+        \\ movdqu 144(%%rsp), %%xmm15
+        \\ addq $288, %%rsp
+        : [received_message] "={rsi}" (-> *const std.Io.fiber.Switch),
+        : [message_to_send] "{rsi}" (s),
+        : .{
+          .rax = true, .rcx = true, .rdx = true, .rbx = true, .rsi = true, .rdi = true, .r8 = true, .r9 = true,
+          .r10 = true, .r11 = true, .r12 = true, .r13 = true, .r14 = true, .r15 = true,
+          .mm0 = true, .mm1 = true, .mm2 = true, .mm3 = true, .mm4 = true, .mm5 = true, .mm6 = true, .mm7 = true,
+          .zmm0 = true, .zmm1 = true, .zmm2 = true, .zmm3 = true, .zmm4 = true, .zmm5 = true, .zmm6 = true, .zmm7 = true,
+          .zmm8 = true, .zmm9 = true, .zmm10 = true, .zmm11 = true, .zmm12 = true, .zmm13 = true, .zmm14 = true, .zmm15 = true,
+          .zmm16 = true, .zmm17 = true, .zmm18 = true, .zmm19 = true, .zmm20 = true, .zmm21 = true, .zmm22 = true, .zmm23 = true,
+          .zmm24 = true, .zmm25 = true, .zmm26 = true, .zmm27 = true, .zmm28 = true, .zmm29 = true, .zmm30 = true, .zmm31 = true,
+          .fpsr = true, .fpcr = true, .mxcsr = true, .rflags = true, .dirflag = true, .memory = true,
+        });
 }
 
 // As `std.Io.fiber.contextSwitch` on aarch64, but `br x16` (the compiler's `bti c` at `entry` accepts only x16/x17) and a `bti j` (hint #36) at the return label.
@@ -512,6 +566,75 @@ test "many fibers interleave; the pool reuses stacks" {
     const again = try pool.acquire();
     try testing.expectEqual(@as(usize, 16), pool.mapped);
     pool.release(again);
+}
+
+const XmmProbe = struct {
+    main: Context = undefined,
+    f: Fiber = undefined,
+};
+var xmm_probe: XmmProbe = .{};
+
+/// Writes zeros into xmm6 to xmm15 (as Roc code on another fiber may), then switches back.
+fn xmmBody(f: *Fiber) noreturn {
+    const p: *XmmProbe = @fieldParentPtr("f", f);
+    while (true) {
+        asm volatile (
+            \\ pxor %%xmm6, %%xmm6
+            \\ pxor %%xmm7, %%xmm7
+            \\ pxor %%xmm8, %%xmm8
+            \\ pxor %%xmm9, %%xmm9
+            \\ pxor %%xmm10, %%xmm10
+            \\ pxor %%xmm11, %%xmm11
+            \\ pxor %%xmm12, %%xmm12
+            \\ pxor %%xmm13, %%xmm13
+            \\ pxor %%xmm14, %%xmm14
+            \\ pxor %%xmm15, %%xmm15
+            ::: .{ .xmm6 = true, .xmm7 = true, .xmm8 = true, .xmm9 = true, .xmm10 = true, .xmm11 = true, .xmm12 = true, .xmm13 = true, .xmm14 = true, .xmm15 = true });
+        switchTo(&p.f.ctx, &p.main);
+    }
+}
+
+test "x86_64: xmm6 to xmm15 have their values again after a switch away and back (Windows keeps them across a call)" {
+    if (builtin.cpu.arch != .x86_64 or !xmm_asm) return error.SkipZigTest;
+    var pool = Pool.init(testing.allocator, .{ .stack_size = 256 * 1024, .guard_size = 16 * 1024 });
+    defer pool.deinit();
+    xmm_probe = .{};
+    xmm_probe.f.prepare(try pool.acquire(), &xmmBody);
+    var in: [10][16]u8 = undefined;
+    for (&in, 0..) |*v, k| @memset(v, @intCast(0x40 + k));
+    var out: [10][16]u8 = @splat(@splat(0));
+    // Set the registers, switch out and back, read them: no code of this function in between.
+    asm volatile (
+        \\ movdqu 0(%[p]), %%xmm6
+        \\ movdqu 16(%[p]), %%xmm7
+        \\ movdqu 32(%[p]), %%xmm8
+        \\ movdqu 48(%[p]), %%xmm9
+        \\ movdqu 64(%[p]), %%xmm10
+        \\ movdqu 80(%[p]), %%xmm11
+        \\ movdqu 96(%[p]), %%xmm12
+        \\ movdqu 112(%[p]), %%xmm13
+        \\ movdqu 128(%[p]), %%xmm14
+        \\ movdqu 144(%[p]), %%xmm15
+        :
+        : [p] "r" (&in),
+        : .{ .memory = true });
+    switchTo(&xmm_probe.main, &xmm_probe.f.ctx);
+    asm volatile (
+        \\ movdqu %%xmm6, 0(%[p])
+        \\ movdqu %%xmm7, 16(%[p])
+        \\ movdqu %%xmm8, 32(%[p])
+        \\ movdqu %%xmm9, 48(%[p])
+        \\ movdqu %%xmm10, 64(%[p])
+        \\ movdqu %%xmm11, 80(%[p])
+        \\ movdqu %%xmm12, 96(%[p])
+        \\ movdqu %%xmm13, 112(%[p])
+        \\ movdqu %%xmm14, 128(%[p])
+        \\ movdqu %%xmm15, 144(%[p])
+        :
+        : [p] "r" (&out),
+        : .{ .memory = true });
+    for (in, out) |a, b| try testing.expectEqualSlices(u8, &a, &b);
+    pool.release(xmm_probe.f.stack);
 }
 
 test "stack geometry" {

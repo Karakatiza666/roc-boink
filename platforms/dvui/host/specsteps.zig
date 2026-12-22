@@ -1141,7 +1141,7 @@ pub fn run(path: []const u8) u8 {
     if (routed) |x| flags = x;
     var tree = Tree.init(gpa) catch oom();
     // A real run must give back its IO threads and fds (`script.exitIoCheck`, as `--script`).
-    const fds0 = @import("main.zig").countDir("/proc/self/fd");
+    const fds0 = @import("main.zig").fdsNow();
     // A host line's file (`expect rects "tests/dvui/goldens/x.rects"`) is a path from the
     // directory the driver runs in (the repo root, as the spec's app path), not from FILE's
     // (a work directory of the gate).

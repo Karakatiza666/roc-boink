@@ -277,6 +277,37 @@ pub fn selfExe(buf: []u8) ?[]const u8 {
     return buf[0..n];
 }
 
+/// Entries of a /proc directory, without `.` and `..` (Linux).
+fn procCount(path: [*:0]const u8) usize {
+    const rc = sys.open(path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true }, 0);
+    if (errno(rc) != .SUCCESS) return 0;
+    const fd: i32 = @intCast(rc);
+    defer _ = sys.close(fd);
+    var it: DirIter = .init(fd);
+    var n: usize = 0;
+    while (it.next()) |name| {
+        if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) n += 1;
+    }
+    return n;
+}
+
+/// The threads that run host code: 1 when only the main thread is left (the exit checks).
+/// Linux: /proc/self/task. Windows: the threads that start in the executable (the main thread and
+/// every `std.Thread`; not the system's thread pool). Null where unknown (macOS).
+pub fn threadCount() ?usize {
+    if (is_linux) return procCount("/proc/self/task");
+    if (is_windows) return winsys.hostThreads();
+    return null;
+}
+
+/// The open fds, to compare with a count from the start. Linux: /proc/self/fd (with the fd that
+/// reads it). Windows: the OS layer's fds from 3 up. Null where unknown (macOS).
+pub fn fdCount() ?usize {
+    if (is_linux) return procCount("/proc/self/fd");
+    if (is_windows) return winsys.openFds();
+    return null;
+}
+
 /// Set an environment variable of this process (`getenv` and children see it). Windows:
 /// `_putenv_s` (the C runtime has no `setenv`).
 pub fn setEnv(name: [*:0]const u8, value: [*:0]const u8) void {
@@ -317,6 +348,11 @@ pub fn writeStderr(bytes: []const u8) void {
 pub const kernel32 = struct {
     const H = win.HANDLE;
     const B = win.BOOL;
+    pub extern "kernel32" fn CreateToolhelp32Snapshot(flags: u32, pid: u32) callconv(.winapi) H;
+    pub extern "kernel32" fn Thread32First(snap: H, entry: *anyopaque) callconv(.winapi) B;
+    pub extern "kernel32" fn Thread32Next(snap: H, entry: *anyopaque) callconv(.winapi) B;
+    pub extern "kernel32" fn OpenThread(access: u32, inherit: B, tid: u32) callconv(.winapi) ?H;
+    pub extern "kernel32" fn GetModuleHandleW(name: ?[*:0]const u16) callconv(.winapi) ?H;
     pub extern "kernel32" fn WriteFile(h: ?H, buf: [*]const u8, len: u32, written: ?*u32, overlapped: ?*anyopaque) callconv(.winapi) B;
     pub extern "kernel32" fn ReadFile(h: H, buf: [*]u8, len: u32, got: ?*u32, overlapped: ?*anyopaque) callconv(.winapi) B;
     pub extern "kernel32" fn CloseHandle(h: H) callconv(.winapi) B;
@@ -738,6 +774,48 @@ pub const winsys = struct {
             return at;
         }
         return fail(.MFILE);
+    }
+
+    /// The open fds from 3 up (`fdCount`).
+    pub fn openFds() usize {
+        lock();
+        defer unlock();
+        var n: usize = 0;
+        for (table[3..]) |e| {
+            if (e.kind != .free) n += 1;
+        }
+        return n;
+    }
+
+    const ThreadEntry = extern struct { size: u32, usage: u32, tid: u32, pid: u32, base_pri: i32, delta_pri: i32, flags: u32 };
+
+    /// The threads of this process whose start address is in the executable's image (`threadCount`).
+    /// A thread that cannot be asked counts.
+    pub fn hostThreads() usize {
+        const base = @intFromPtr(kernel32.GetModuleHandleW(null) orelse return 1);
+        // The PE header: e_lfanew at 0x3c, SizeOfImage at 24 + 56 after the signature.
+        const pe = base + std.mem.readInt(u32, @as(*const [4]u8, @ptrFromInt(base + 0x3c)), .little);
+        const size = std.mem.readInt(u32, @as(*const [4]u8, @ptrFromInt(pe + 24 + 56)), .little);
+        const snap = kernel32.CreateToolhelp32Snapshot(4, 0); // TH32CS_SNAPTHREAD
+        if (snap == win.INVALID_HANDLE_VALUE) return 1;
+        defer _ = kernel32.CloseHandle(snap);
+        const me = win.GetCurrentProcessId();
+        var te: ThreadEntry = std.mem.zeroes(ThreadEntry);
+        te.size = @sizeOf(ThreadEntry);
+        var n: usize = 0;
+        var more = kernel32.Thread32First(snap, &te).toBool();
+        while (more) : (more = kernel32.Thread32Next(snap, &te).toBool()) {
+            if (te.pid != me) continue;
+            const h = kernel32.OpenThread(0x40, .FALSE, te.tid) orelse { // THREAD_QUERY_INFORMATION
+                n += 1;
+                continue;
+            };
+            defer _ = kernel32.CloseHandle(h);
+            var start: usize = 0;
+            const st = win.ntdll.NtQueryInformationThread(h, .QuerySetWin32StartAddress, &start, @sizeOf(usize), null);
+            if (st != .SUCCESS or (start >= base and start < base + size)) n += 1;
+        }
+        return n;
     }
 
     /// The handle of `fd` (null: not open). For the callers that pass it to Win32 (the job of a child).
@@ -1822,6 +1900,31 @@ test "selfExe, notify argv" {
     };
     try testing.expectEqualStrings("B", argv[argv.len - 1]);
     try testing.expectEqualStrings("T", argv[argv.len - 2]);
+}
+
+test "threadCount and fdCount: a thread and a file are counted while they are there" {
+    if (comptime is_darwin) return error.SkipZigTest;
+    const t0 = threadCount().?;
+    const f0 = fdCount().?;
+    var ev = try EventFd.init();
+    defer ev.deinit();
+    const f1 = fdCount().?;
+    try testing.expect(f1 > f0);
+    const T = struct {
+        fn run(e: *EventFd) void {
+            _ = e.wait(10_000);
+        }
+    };
+    const th = try std.Thread.spawn(.{}, T.run, .{&ev});
+    try testing.expectEqual(t0 + 1, threadCount().?);
+    ev.signal();
+    th.join();
+    var waited: usize = 0;
+    while (threadCount().? != t0 and waited < 300) : (waited += 1) sleepNs(10 * std.time.ns_per_ms);
+    try testing.expectEqual(t0, threadCount().?);
+    ev.deinit();
+    ev = try EventFd.init();
+    try testing.expectEqual(f1, fdCount().?);
 }
 
 test "Windows command lines: each argument comes back as it was (the C runtime's rules; pure, run on every OS)" {
