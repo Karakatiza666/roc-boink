@@ -180,7 +180,7 @@ boink_view = |boink_step, boink_props|
 							Keyed(
 								"\u(2)node:node.kids[] sel:sel",
 								Switch(
-									1,
+									0,
 									boink_t(boink_step, boink_props, 5),
 									|boink_key|
 										if boink_key == "" {
@@ -217,7 +217,7 @@ boink_rec_0_view = |boink_step, boink_props, boink_l|
 							Keyed(
 								"\u(2)node:node.kids[] sel:sel",
 								Switch(
-									1,
+									0,
 									boink_tv(boink_step, boink_props, 5, boink_l),
 									|boink_key|
 										if boink_key == "" {
@@ -293,7 +293,7 @@ boink_op = |boink_step, boink_props, boink_o, boink_cx, boink_st, boink_l| {
 		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_step, boink_props, boink_o.i, boink_l), act: boink_st.act, branch: boink_st.branch }
 		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.j, boink_l), keys: boink_kb(boink_step, boink_props, boink_o.i, boink_l), act: boink_st.act, branch: boink_st.branch }
 		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i, boink_l), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_step, boink_props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l), gates: [] }) }
-		105 => { code: 6, n: 1, a: "", b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i, boink_l), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_step, boink_props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l + boink_o.n.to_u64()), gates: [] }) }
+		105 => { code: 6, n: 0, a: "", b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i, boink_l), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_step, boink_props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l + boink_o.n.to_u64()), gates: [] }) }
 		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_step, boink_props, boink_o.i, boink_l), branch: boink_st.branch }
 		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 	}

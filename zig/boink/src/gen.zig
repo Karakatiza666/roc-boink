@@ -1474,7 +1474,7 @@ const VNode = union(enum) {
     await_: struct { id: u32, pending: *VNode },
     /// A view value (`{@render e}`, R4): its id in `Gen.values`.
     value: u32,
-    /// SR2: the site of a recursive part (or its root render): a remount switch on key hole
+    /// SR2: the site of a recursive part (or its root render): a switch on key hole
     /// `key` in the write base `base`, whose branch is body `body` at the level after `step`
     /// env entries (`boink_l + step`; 0 at the root render).
     rec: struct { body: u32, key: u32, base: []const u8, step: u32, root: bool },
@@ -6119,8 +6119,9 @@ pub const Gen = struct {
         return id;
     }
 
-    /// SR2: a site in the view: the write base, then a remount switch on the level key; its branch
-    /// is the cap for key "", else the view of the body at the next level.
+    /// SR2: a site in the view: the write base, then a switch on the level key; its branch is the
+    /// cap for key "", else the view of the body at the next level. Not a remount switch: the engine
+    /// gives the branch of one the key "", which would be the cap.
     fn srView(g: *Gen, o: *Buf, x: @FieldType(VNode, "rec")) E!void {
         // The root view of a component that uses itself is level 0: its site gives level `E`.
         const lvl = if (x.root) "0" else if (!g.sr_view) try g.print("{d}", .{x.step}) else try g.print("boink_l + {d}", .{x.step});
@@ -6129,7 +6130,7 @@ pub const Gen = struct {
         g.key_depth += 1;
         defer g.key_depth -= 1;
         var sw: Buf = .{};
-        try sw.f(g.a, "Switch(\n\t1,\n\t{s},\n\t|{s}|\n\t\tif {s} == \"\" {{\n", .{ try g.tRef(x.key), kn, kn });
+        try sw.f(g.a, "Switch(\n\t0,\n\t{s},\n\t|{s}|\n\t\tif {s} == \"\" {{\n", .{ try g.tRef(x.key), kn, kn });
         var cb: Buf = .{};
         try g.emitBranch(&cb, g.sr_bodies.items[x.body].cap);
         try g.indentedN(&sw, cb, 3);
@@ -12133,7 +12134,7 @@ pub const Gen = struct {
         var o: std.ArrayList(u8) = .empty;
         try o.appendSlice(g.a, base);
         var it = std.mem.splitScalar(u8, labels, ' ');
-        while (it.next()) |l| try o.print(g.a, " {s}/{s}", .{ if (inList(edits.items, l)) "=" else "", l });
+        while (it.next()) |l| try o.print(g.a, " {s}{s}{s}", .{ if (inList(edits.items, l)) "=" else "", g.rootMark(), l });
         if (h.writers.len > 0) try o.print(g.a, " {s}", .{h.writers});
         return o.items;
     }
@@ -12191,6 +12192,12 @@ pub const Gen = struct {
         return g.scopeLit(mask);
     }
 
+    /// The "/" before a label of a view: the label is from the root. SR2 (D3): none in the body
+    /// of a recursive part, whose labels are relative to the node's write base (`srLabel`).
+    fn rootMark(g: *const Gen) []const u8 {
+        return if (g.sr_view or g.sr_cur != null) "" else "/";
+    }
+
     /// The labels of a scope of the set `mask`, absolute: `/todos /dark`; `/`: all; null:
     /// it reads nothing (no scope: the one around it is wider, never wrong). In a component
     /// (AW14b) relative: `n tags`, which the engine joins to the use's write base (rule R);
@@ -12202,7 +12209,7 @@ pub const Gen = struct {
         if (labels.len == 0) return "/";
         var o: std.ArrayList(u8) = .empty;
         var it = std.mem.splitScalar(u8, labels, ' ');
-        while (it.next()) |l| try o.print(g.a, "{s}/{s}", .{ if (o.items.len > 0) " " else "", l });
+        while (it.next()) |l| try o.print(g.a, "{s}{s}{s}", .{ if (o.items.len > 0) " " else "", g.rootMark(), l });
         return o.items;
     }
 
@@ -12211,7 +12218,7 @@ pub const Gen = struct {
         if (labels.len == 0) return "/";
         var o: std.ArrayList(u8) = .empty;
         var it = std.mem.splitScalar(u8, labels, ' ');
-        while (it.next()) |l| try o.print(g.a, "{s}/{s}", .{ if (o.items.len > 0) " " else "", l });
+        while (it.next()) |l| try o.print(g.a, "{s}{s}{s}", .{ if (o.items.len > 0) " " else "", g.rootMark(), l });
         return o.items;
     }
 
@@ -15008,8 +15015,8 @@ pub const Gen = struct {
             },
             // FM14: a note is in the view only.
             .note => {},
-            // SR2: the site of a recursive part: its write base, then op 105 (op 6 with `n` 1, the
-            // remount switch, the next level `n` env entries on), its branch the body or the cap.
+            // SR2: the site of a recursive part: its write base, then op 105 (op 6 with `n` 0, the
+            // next level `n` env entries on), its branch the body or the cap.
             .rec => |x| {
                 const bt = try g.srBranch(x.body);
                 if (x.base.len > 0) try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(2){s}\"", .{x.base}), e, 0, 0));
@@ -15489,8 +15496,8 @@ pub const Gen = struct {
             else
                 try g.print("Template.{{ ops: boink_list({s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}{s}), gates: [] }}", .{ cnp, lp, sx });
             try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| {s}) }}", .{ tb, br }));
-            // SR2: a site (op 105): a remount switch whose branch is the next level, `n` env entries on.
-            if (R) try o.ln(a, 2, try g.print("105 => {{ code: 6, n: 1, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{{ ops: boink_list({s}{s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l + boink_o.n.to_u64(){s}), gates: [] }}) }}", .{ tb, sp, op_sl, sx }));
+            // SR2: a site (op 105): a switch whose branch is the next level, `n` env entries on.
+            if (R) try o.ln(a, 2, try g.print("105 => {{ code: 6, n: 0, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{{ ops: boink_list({s}{s}boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l + boink_o.n.to_u64(){s}), gates: [] }}) }}", .{ tb, sp, op_sl, sx }));
         }
         if (g.op_settle) {
             try o.ln(a, 2, try g.print("17 => {{ code: 17, n: {s}, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw({s}boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{ it_n, tb, sp }));
