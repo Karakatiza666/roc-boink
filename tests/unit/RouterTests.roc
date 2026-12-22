@@ -22,6 +22,7 @@ expect Router.event("") == Err(BadEvent)
 expect Router.link("link\n/posts/7?x=1") == Ok("/posts/7?x=1")
 expect Router.link("push\n1\n/a") == Err(NotLink)
 expect Router.link("link") == Err(NotLink)
+expect Router.link("load\n/a") == Err(NotLink)
 expect Router.event("link\n/posts/7") == Err(BadEvent)
 
 # ------------------------------------------------------------------ history mirror

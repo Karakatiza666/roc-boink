@@ -2602,6 +2602,13 @@ expect {
 	moved.location == "/d" and moved.back == ["/", "/a"] and moved.pending.drop_first(3) == ["pop\n2\n/b", "replace\n2\n/d"] and shorter.pending.drop_first(2) == ["pop\n1\n/a"] and shorter.back == ["/"]
 }
 
+expect {
+	view : View(Str)
+	view = View.el("div", [], [View.Sub("port", "boink.nav", On("boink.nav", 0, Pure(|_, _, _, ev| ev))), View.leave(Path, |_| Bool.True)])
+	held = nav_command(start(view, "", "/"), "reset\n/\n/a")
+	held.location == "/" and held.pending == ["held\nreplace\n1\n/a"] and nav_command(held, "proceed").location == "/a"
+}
+
 # The title is the last `title` subscription in document order, "" with none.
 expect {
 	one = |t| View.title(|_| t)
