@@ -5,7 +5,7 @@
   "transcript": "tests/android/tabs.out",
   "wire_version": 1,
   "turns": 17,
-  "turns_sha256": "7ddf667895d5667a6d3d5b68e2827a7774b3faeff28b7fda568bd7054ed9887b",
+  "turns_sha256": "86dc199003bac81e17b2019f1077e442a107f35ac53c36d43f685d3a92534558",
   "intents_sha256": "2038f00440063df736bb93a1139f70399e6bfb2e4e13d4d158d9a823e60ef069",
   "state_sha256": "3e8c57a4a98ca6ab5c6bf26e80907cbc18f36f6f66a649f9d53e0f7607de3679",
   "clock_start_ms": 1700000000000,

@@ -5,7 +5,7 @@
   "transcript": "tests/android/sheets.out",
   "wire_version": 1,
   "turns": 15,
-  "turns_sha256": "6c3bab893cdeb53c154402021f9eef0e619c2549148b89cf98df4408edffeedb",
+  "turns_sha256": "45c5ce5e22d51a8628039ba0881ff919b5024b57dfde7519215b589bf53b94e3",
   "intents_sha256": "fef9d4e6dd59842b879d10bdb48542776c5a0fb19754122aec7f2a25b58e3252",
   "state_sha256": "d13603c317d36319bf138b4502dc314f7ff264bd5742d2147f832a60eaa01b53",
   "clock_start_ms": 1700000000000,
