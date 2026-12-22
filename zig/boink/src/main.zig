@@ -356,7 +356,13 @@ fn compileNamed(ctx: *Ctx, file: []const u8, explain: @FieldType(gen.Options, "e
     }
     if (ctx.route == null) if (routesm.appOf(file)) |at| {
         if (!try loadRoutes(ctx, at.app_dir)) return .failed;
-        if (ctx.routes) |t| if (t.byRel(at.rel)) |f| return if (try compileRoute(ctx, f.*, explain)) |r| .{ .out = r } else .failed;
+        if (ctx.routes) |t| {
+            if (t.byRel(at.rel)) |f| return if (try compileRoute(ctx, f.*, explain)) |r| .{ .out = r } else .failed;
+            if (routesm.leftOut(&t, at.rel)) {
+                try ctx.err.print(ctx.a, "boink: {s}: the build for `{s}` does not take this file: it takes the file of its target (`Page.<name>.boink`), else `Page.boink`\n", .{ file, t.target });
+                return .failed;
+            }
+        }
     };
     return if (try compileFileWith(ctx, file, explain)) |r| .{ .out = r } else .failed;
 }

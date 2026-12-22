@@ -490,7 +490,7 @@ routes/
 
 | Rule | Detail |
 |---|---|
-| Role files | `Page.boink` is a URL. `Layout.boink` wraps what is below it and shows its pages with `{@render children()}`. Any other file in `routes/` is the error ROUTE FILE |
+| Role files | `Page.boink` is a URL. `Layout.boink` wraps what is below it and shows its pages with `{@render children()}`. Either one can have a file for one target (below). Any other file in `routes/` is the error ROUTE FILE |
 | Segments | `about/` static. `[slug]/` a `Str`. `[id=U64]/` a typed parameter: any integer type, or a type with `from_str` and `to_str`. A segment that `from_str` refuses does not match, and the next pattern is tried. `[[lang]]/` optional, `Try(T, [Missing])`. `[...rest]/` the rest of the path, `List(Str)`, the last directory of its branch. `(group)/` a layout level with no segment |
 | Priority | Static, then typed, then `Str`, then optional, then rest. Two pages with one pattern: ROUTE CLASH |
 | Names | The tag of a page is its static segments and parameter names in UpperCamel (`posts/[id=U64]` is `PostsId`, `/` is `Index`). A bad or repeated name is ROUTE NAME. A layout's state name is its directory in snake case (`posts`, `auth` for `(auth)`, `root` for the root) |
@@ -527,6 +527,37 @@ Data has no router loader. A page loads with `{#await}` and `Http`, and the awai
 ```
 
 Work that must outlive the page (save on leave) starts on `ctx.root()` (see Tasks). A layout's await keeps running while a child page changes.
+
+### A file for one target
+
+The web and mobile have different elements, so one `.boink` file cannot serve both. A page or a layout can have a file for one target, named `Page.<name>.boink` or `Layout.<name>.boink`. The URLs, `Route`, the Roc modules and the guards of the app stay the same for all targets.
+
+| Name | Targets |
+|---|---|
+| `web` | web and Blitz |
+| `mobile` | Android and iOS |
+| `android` | Android |
+| `ios` | iOS |
+
+```
+app_web.roc  app_android.roc  app_ios.roc     one app for each target, each with its own header
+Posts.roc                                     Roc logic for all
+routes/
+  Layout.web.boink       Layout.mobile.boink
+  Page.web.boink         Page.mobile.boink
+  posts/[id=U64]/
+    Page.web.boink       Page.mobile.boink       Page.ios.boink
+```
+
+| Case | What the build does |
+|---|---|
+| Choice | The file of the target (`android`, `ios`), else the `mobile` one, else `Page.boink` or `Layout.boink`. For web and Blitz: the `web` one, else the plain one. macOS takes the plain one only |
+| Other files | They are not compiled: a web element in `Page.web.boink` is no error in the Android build |
+| No page for the target | A directory with a page for other targets only is the error ROUTE VARIANT, so each target has the same routes. `Page.boink` is the fallback |
+| No layout for the target | There is no layout at that level on that target. A page that names its state needs it on every target of the page |
+| Another name | `Page.windows.boink` is the error ROUTE FILE |
+
+In the editor a file that the build of `app.roc` does not take is checked for its own target.
 
 ### Guards
 

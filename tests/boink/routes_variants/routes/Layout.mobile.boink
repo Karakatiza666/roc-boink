@@ -1,0 +1,4 @@
+<column>
+	<text>mobile layout</text>
+	{@render children()}
+</column>

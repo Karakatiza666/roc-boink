@@ -1,0 +1,3 @@
+<column>
+	<text>android post {params.id}</text>
+</column>

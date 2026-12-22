@@ -138,7 +138,9 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
     const rf: ?routesm.File = if (hit) |h| h.file else null;
     const module = if (rf) |f| f.module else if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
-    if (fileNameProblem(module)) |why| {
+    // A route file's name is not a module name (`Page.ios.boink`): the scan names its module.
+    const route_name = hit != null and routesm.isRoleFile(base);
+    if (if (route_name) null else fileNameProblem(module)) |why| {
         try out.append(a, .{ .range = rangeOf(src, 0, 0), .severity = 1, .code = "FILE NAME", .message = why });
     }
     var d0: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
@@ -1942,6 +1944,11 @@ pub fn answer(a: Allocator, io: Io, request: Request) Allocator.Error![]const u8
     // a Blitz app has no `<boink:port>`, and a DVUI or macOS app has its closed vocabulary.
     var req = request;
     req.schema = schemam.forFile(a, io, request.path) catch &schemam.html;
+    // A route file that the app's build leaves out (NV9) is checked for a target that takes it.
+    if (routesm.appOf(request.path)) |at| {
+        const entries = routesm.readDisk(a, io, at.app_dir) catch null;
+        req.schema = routesm.targetFor(entries orelse &.{}, at.rel, req.schema);
+    }
     var w: Io.Writer.Allocating = .init(a);
     const opts: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
     const json = &w.writer;

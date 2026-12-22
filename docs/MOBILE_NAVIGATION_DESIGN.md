@@ -182,7 +182,7 @@ Warning from others: React Native Screens owns its stack outside the main thread
 | `<boink:leave>` | as today | 6.3 | NV3 |
 | `screen : Mobile.Screen` | `<script module>` of a page, beside `init` and `guard` | `present`: `Push` (default), `Sheet`, `Cover`; `transition`: `Native` (default), `None` | later |
 | `tabs : List(Mobile.Tab(Route))` | `<script module>` of the root layout | Native tabs, each with its own stack | later |
-| `Page.mobile.boink`, `.ios`, `.android`, `.web` | `routes/` | The page for that frontend or OS; `Page.boink` is the fallback | later |
+| `Page.mobile.boink`, `.ios`, `.android`, `.web` | `routes/` | The page for that frontend or OS; `Page.boink` is the fallback. Also `Layout.<name>`. `web` is the HTML elements (web and Blitz); macOS takes the plain file; a directory with pages for other targets only is ROUTE VARIANT | NV9 |
 
 `<stack>`, `<screen>` and `<tabs>` are made by the route scan. An author who writes a router by hand uses them too.
 
