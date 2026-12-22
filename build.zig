@@ -1056,6 +1056,7 @@ fn addGpu(b: *std.Build) void {
         const run = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
         // The archive keeps its top directory (a pax header beside it).
         run.addDirectoryArg(src.path("wgpu-native-29.0.1.1"));
+        run.addArg("--new");
         const out = run.addOutputDirectoryArg("wgpu");
         run.has_side_effects = true;
         const check = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });

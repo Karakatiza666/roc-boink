@@ -5,6 +5,9 @@ app that links it (hostlib/gpu/gpu.zig; docs/design/gpu-worker-plan-008.md 3.1).
     wgpu-licenses.py --src DIR [--target T]... STAGE           append the list to STAGE/THIRD_PARTY_LICENSES.md
                                                               (made when absent) and write the Rust standard
                                                               library's texts into STAGE/licenses/rust/
+    wgpu-licenses.py --src DIR [--target T]... --new STAGE     the same into a STAGE of its own: its
+                                                              THIRD_PARTY_LICENSES.md and licenses/rust/ go first
+                                                              (zig build -Dgpu wgpu-licenses)
     wgpu-licenses.py --src DIR [--target T]... --verify STAGE  write nothing; fail unless STAGE's
                                                               THIRD_PARTY_LICENSES.md ends with the list and
                                                               licenses/rust/ is exactly what is written
@@ -40,7 +43,8 @@ while args[:1] in (["--src"], ["--target"]):
         triples.append(args[1])
     args = args[2:]
 verify = args[:1] == ["--verify"]
-args = args[1:] if verify else args
+new = args[:1] == ["--new"]
+args = args[1:] if verify or new else args
 if len(args) != 1 or not src:
     sys.exit(__doc__)
 stage = args[0]
@@ -141,6 +145,10 @@ if verify:
     sys.exit(0)
 
 os.makedirs(stage, exist_ok=True)
+if new:
+    if os.path.isfile(lic):
+        os.remove(lic)
+    shutil.rmtree(f"{stage}/licenses/rust", ignore_errors=True)
 text = open(lic, encoding="utf-8").read() if os.path.isfile(lic) else ""
 if f"\n{HEAD}\n" in "\n" + text:
     sys.exit(f"wgpu-licenses: {lic} has the list already")
