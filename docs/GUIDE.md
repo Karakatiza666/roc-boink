@@ -27,6 +27,8 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
+- [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
+- [An iOS app](#an-ios-app)
 - [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
 - [The markdown package](#the-markdown-package)
@@ -1033,7 +1035,7 @@ rise = |{}| MobileAnim.per_os({
 <text in:rise>Saved</text>
 ```
 
-Boink has no released iOS app host. The words are the same for iOS, so a view that uses `per_os` is already shared.
+The iOS app host has the same words (see [An iOS app](#an-ios-app)), so a view that uses `per_os` is already shared.
 
 ### Reduced motion: `always`
 
@@ -1329,7 +1331,7 @@ In Roc code (layer 3) the same loop is `Dvui.play(Tween.fade({}).forever().alter
 | `play:` (a loop) | error: use CSS | error: use CSS | yes | yes | yes | yes |
 | Own kind (`between`, `keyframes`, `custom`) | yes | yes | yes | yes | yes | yes |
 
-A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. On DVUI, macOS, Android and iOS it is `play:`. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
+A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. On DVUI, macOS, Android and iOS it is `play:`. The iOS column is the words that the iOS app host accepts (see [An iOS app](#an-ios-app)).
 
 The word `error` is a compile error that names a word to use instead. The web and Blitz kinds are in `html.Anim`, the DVUI kinds in `dvui.Tween`, the macOS kinds in `MacAnim` and the mobile kinds in `MobileAnim`. A value of one engine in a view of another target is a type error. macOS has more kinds for its table rows and stacks (`row_fade`, `row_slide`, `row_gap`, `swap`, `disclose`).
 
@@ -1941,6 +1943,85 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
+
+## Run a phone app in dev mode
+
+`boink dev` runs an app on an Android phone or emulator, and on the iOS simulator. It builds the app, watches its files and sends each new build to the device. A markup change sends no build, and the model is kept over a build.
+
+```sh
+boink dev --host=android app.roc    # an Android phone or emulator
+boink dev --host=ios app.roc        # the iOS simulator, on a Mac with Xcode
+```
+
+| What you do | What happens |
+|---|---|
+| Start the command | boink picks the device, installs the debug host when it is missing or changed, builds the app and starts it |
+| Change the markup | The app shows the new markup. No build runs |
+| Change the code | boink builds the app. The app restarts and keeps its model |
+| Make a compile error | The report shows in a banner at the bottom of the screen. The app keeps running its last good build |
+| Fix the error | The next good build removes the banner |
+| Press Ctrl-C | The app stops and saves its model. boink ends with exit code 0 |
+
+The first run also builds the debug host. It needs the tools of an Android APK: the SDK (`ANDROID_HOME`), the NDK 27.2.12479018, JDK 21 and Gradle ([DEVELOPING](DEVELOPING.md#an-android-app)).
+
+### Android device
+
+The development app has the id `dev.boink.host`, so a development run does not replace your app on the phone. Each run uses the same development app.
+
+| Case | What boink does |
+|---|---|
+| One device is listed by `adb devices` | It uses that device |
+| Several devices are listed | Give the serial with `--device=SERIAL`, or set `ANDROID_SERIAL` |
+| The device is offline or not authorized | boink shows its state and stops |
+| No device is listed | Start an emulator (`emulator -avd NAME`), or connect a phone with USB debugging |
+
+boink finds `adb` in `ANDROID_HOME/platform-tools`, else on the `PATH`. It runs arm64-v8a and x86_64 devices.
+
+### iOS simulator
+
+`boink dev --host=ios` runs an app in a booted iOS simulator. It does not run on a device.
+
+| Need | Detail |
+|---|---|
+| A Mac with Xcode | `xcrun simctl` must run. On another system boink stops with a message |
+| A booted simulator | boink uses a booted one. It does not boot one: start it with `xcrun simctl boot NAME`. `xcrun simctl list devices available` lists the names |
+| More than one booted simulator | Give the UDID or the name with `--device=ID` |
+
+The simulator app has the bundle id `dev.boink.host`.
+
+## An iOS app
+
+An iOS app uses the platform `ios`, from the release bundle `roc-boink-ios`. The bundle has the Swift host and the engine, so the app needs no Xcode project. It needs a Mac with Xcode 26 or newer. The iOS libraries are arm64 only.
+
+```sh
+boink new my-app --platform=ios          # downloads manifest-ios.json (or --urls=FILE)
+cd my-app
+boink dev --host=ios app.roc             # run in the simulator, see above
+boink build --target=arm64mac --output=app.a app.roc
+sh <roc cache>/<hash>/ios/ios.sh link sim app.a Notes.app
+sh <roc cache>/<hash>/ios/ios.sh link device app.a Notes.app --sign "Apple Development: ..."
+```
+
+| Step | Result |
+|---|---|
+| `boink new my-app --platform=ios` | A counter app for iOS. Its next step is `boink dev --host=ios app.roc` |
+| `boink build --target=arm64mac --output=app.a app.roc` | The app archive, the input of `ios.sh link` |
+| `ios.sh link sim app.a Notes.app` | An app for the simulator, signed ad hoc, so no Apple account is needed |
+| `ios.sh link device app.a Notes.app --sign IDENTITY` | An app for a device, signed with `IDENTITY` |
+
+`<roc cache>/<hash>` is the directory of the unpacked `roc-boink-ios` bundle in the Roc cache. The hash is in the platform URL of `app.roc`. `ios.sh` finds `boink` on the `PATH`, or at the path in `BOINK`.
+
+A device app is signed with the identity that you pass with `--sign`. Xcode makes that identity from your Apple ID, and it makes the provisioning profile that a device needs. The link does not add a profile. Without `--sign`, the device app is not signed. The other options of `link` (`--bundle-id`, `--name`, `--version`, `--build`, `--scheme`) are in the iOS part of [Ship a phone app to a store](#ios).
+
+The release bundle holds:
+
+| Part | Content |
+|---|---|
+| `roc-boink-ios` | The platform: `main.roc`, `Host.roc`, `Worker.roc`, the template for `boink new`, and `ios/`: `ios.sh` (only `link`), the libraries for the simulator and for devices, the headers, the app's `Info.plist` and asset catalog |
+| `roc-boink-core`, `roc-boink-mobile` | The packages that the platform names |
+| `manifest-ios.json` | The bundle URLs and hashes that `boink new --platform=ios` reads |
+| `header-ios.roc` | The header of an iOS app |
+| `LICENSE`, `LICENSE-UPL`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` | The licenses, with the texts in `licenses/` |
 
 ## Ship a phone app to a store
 

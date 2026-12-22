@@ -10,7 +10,7 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 
 Every file goes into `dist/VERSION/`, and from there to the release page. A release page has no directories.
 
-**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are seventeen: nine packages, seven platforms and one app.
+**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are eighteen: nine packages, eight platforms and one app.
 
 | Bundle | Kind in `manifest.json` | Made by | Row in `urls.txt` |
 |---|---|---|---|
@@ -31,6 +31,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `roc-boink-tool` | platform | `scripts/release-boink-tool.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `boink` (`boink-HASH.tar.zst`, the app that Talon builds) | app | `scripts/release-boink-tool.sh`, called by `scripts/release-platforms.sh VERSION` | no: no app header names it |
 | `roc-boink-macos` | platform | `scripts/release-macos.sh bundle VERSION` on the Mac | no: it is in `manifest-macos.json` |
+| `roc-boink-ios` | platform | `scripts/release-ios.sh bundle VERSION` on the Mac | no: it is in `manifest-ios.json` |
 
 `fetch_all` fetches only the kinds platform and package. It skips the kind app.
 
@@ -313,6 +314,20 @@ scripts/release-check-macos.sh dist/VERSION/manifest.json dist/macos-VERSION/man
 ```
 
 The check passes when both halves have the same version, the same clean commit, the same roc and the same `base_url`, `roc-boink-core` and `roc-boink-appkit` have the same file, hash, sha256 and size in both manifests, and `manifest-macos.json` has the platform `roc-boink-macos`. With the third argument it also checks the files of `manifest-macos.json` in `dist/VERSION`, and it adds the platform bundle and `manifest-macos.json` to `dist/VERSION/SHA256SUMS`.
+
+### iOS
+
+`roc-boink-ios-HASH.tar.zst` is the iOS platform. Its libraries are unsigned and arm64 only, and the Swift host is prebuilt. The Mac job `release-bundle` in `.github/workflows/macos.yml` makes it with `scripts/release-ios.sh build` and `bundle VERSION`, and then runs `scripts/release-ios.sh check`: a new app from the bundle, a build, `ios.sh link` for the simulator and for a device, and a launch in the simulator. The job needs Xcode 26 or newer. With `release-bundle-upload` in `ci/macos-jobs`, it uploads the artifact `release-ios`: the platform bundle, `roc-boink-core` and `roc-boink-mobile` (the packages it names), `manifest-ios.json` and `header-ios.roc`.
+
+Download the artifact, then copy the three files that are new to the release directory. The packages are already there from the Linux half:
+
+```
+gh run download RUN -n release-ios -R Karakatiza666/roc-boink -D dist/ios-VERSION
+cp dist/ios-VERSION/roc-boink-ios-*.tar.zst dist/ios-VERSION/manifest-ios.json dist/ios-VERSION/header-ios.roc dist/VERSION/
+scripts/release-check-macos.sh dist/VERSION/manifest.json dist/VERSION/manifest-ios.json dist/VERSION
+```
+
+RUN is the id of the workflow run of the release commit. The check passes when the two halves have the same version, commit, roc and `base_url`, when `roc-boink-core` and `roc-boink-mobile` have the same file, hash, sha256 and size in both manifests, and when `manifest-ios.json` names the platform `roc-boink-ios`. With the third argument, every file of `manifest-ios.json` must be in the directory with its sha256 and size, and `header-ios.roc` joins `SHA256SUMS`. `boink new --platform=ios` reads `manifest-ios.json`, so upload it with the other files (section 5).
 
 ### Blitz on arm64 Linux and Windows
 

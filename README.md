@@ -18,8 +18,8 @@ Boink is a UI framework for [Roc](https://roc-lang.org): [the Shpadoinkle archit
 - **Lazy lists.** `{#each rows as r (r.id) lazy}` mounts only the rows in view, with rows of any height, scrolling from code (`ctx.scroll_to!`) and a handler for the rows in view; every web host carries it, and [perf/feature-costs.tsv](perf/feature-costs.tsv) has its cost ([lazy lists](docs/GUIDE.md#lazy-lists)).
 - **Server-side rendering and hydration.** Render a page per request on a server, then hydrate it in the browser ([recipe 3](docs/RECIPES.md#3-ssr-with-hydration)).
 - **Desktop and macOS.** Blitz (HTML and CSS in a native window), DVUI, and AppKit on macOS, from the same model and handlers ([platforms](#platforms)).
-- **Native mobile apps.** `boink new my-app --platform=android` makes an Android app with native views (Jetpack Compose) from the same model and handlers. The APK needs the Android SDK, the NDK 27.2.12479018 and JDK 21 ([an Android app](docs/DEVELOPING.md#an-android-app)). There is no iOS app platform: the iOS host in the repository is a test player, with no template and no release.
-- **`boink dev`.** Build, watch, a markup edit with no build, and the model kept over a rebuild, on the web, Blitz, DVUI and macOS.
+- **Native mobile apps.** `boink new my-app --platform=android` makes an Android app with native views (Jetpack Compose) from the same model and handlers. The APK needs the Android SDK, the NDK 27.2.12479018 and JDK 21 ([an Android app](docs/DEVELOPING.md#an-android-app)). An iOS app uses native SwiftUI views, with the platform `ios` ([an iOS app](docs/GUIDE.md#an-ios-app)).
+- **`boink dev`.** Build, watch, a markup edit with no build, and the model kept over a rebuild, on the web, Blitz, DVUI and macOS, and on an Android phone or emulator and the iOS simulator ([dev mode](docs/GUIDE.md#run-a-phone-app-in-dev-mode)).
 - **Editor support.** A language server (`boink lsp`) with diagnostics, completion, hover and go to definition, and extensions for VS Code and Zed ([editors](docs/GUIDE.md#editors)).
 - **Plugins.** Make a `.boink` module from another source format, such as the markdown plugin that turns `.md` files into pages ([plugins](docs/GUIDE.md#plugins)).
 - **Tests without a browser.** `TestHost` runs a view on a model in pure Roc, and `boink test` runs your `expect`s ([recipe 8](docs/RECIPES.md#8-tests-testhost-and-specs)).
@@ -104,6 +104,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 | DVUI | A native GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) | [docs/RECIPES.md](docs/RECIPES.md#6-desktop-on-dvui) |
 | macOS | Native AppKit views on Apple silicon (macOS 15 or later) | [docs/RECIPES.md](docs/RECIPES.md#7-macos) |
 | Android | Native Android views (Jetpack Compose) in an APK; `boink new my-app --platform=android` | [docs/DEVELOPING.md](docs/DEVELOPING.md#an-android-app) |
+| iOS | Native SwiftUI views for the simulator and devices (arm64, Xcode 26 or newer); `boink new my-app --platform=ios` | [docs/GUIDE.md](docs/GUIDE.md#an-ios-app) |
 
 > DVUI gets bug fixes only, no new features. For a new desktop app, use Blitz.
 
@@ -122,8 +123,8 @@ One model, one set of handlers, several targets. Each has a page with the comman
 
 | Command | What it does |
 |---|---|
-| `boink new DIR [--platform=web\|blitz\|dvui\|macos\|android] [--routes] [--urls=FILE]` | A new counter app from a template; `--routes` a routed app (web or Blitz) |
-| `boink dev [--host=web\|blitz\|macos\|dvui] [--port=N] [--no-host-build] [build options] app.roc [-- app args]` | Build, serve or run, watch, and reload; a markup change needs no build and the model is kept. `--port` is the web server's (default 8788) |
+| `boink new DIR [--platform=web\|blitz\|dvui\|macos\|android\|ios] [--routes] [--urls=FILE]` | A new counter app from a template; `--routes` a routed app (web or Blitz) |
+| `boink dev [--host=web\|blitz\|macos\|dvui\|android\|ios] [--port=N] [--no-host-build] [build options] app.roc [-- app args]` | Build, serve or run, watch, and reload; a markup change needs no build and the model is kept. `--port` is the web server's (default 8788) |
 | `boink check [options] [app.roc]` | Type-check with the templates compiled |
 | `boink build [options] [app.roc]` | Build the app. Takes the options of `roc build`; a web app with no `--output` gets a site in `dist/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)); `--check` makes the check build (render law on, for the browser tests), `--headless` builds a DVUI app on its headless platform |
 | `boink test [options] [app.roc]` | `roc test` of the app and its modules |
