@@ -87,19 +87,19 @@ object Dev {
             setPadding(pad, pad, pad, pad)
         }
         val scroll = object : ScrollView(a) {
-            // At most 60 % of the window: the app stays visible below.
+            // At most half of the window, at the bottom: an app lays out from the top and stays usable.
             override fun onMeasure(widthSpec: Int, heightSpec: Int) =
-                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightSpec) * 6 / 10, MeasureSpec.AT_MOST))
+                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightSpec) / 2, MeasureSpec.AT_MOST))
         }
         scroll.addView(report)
         scroll.setBackgroundColor(Color.rgb(0x7f, 0x1d, 0x1d))
-        // Below the status bar: the window is edge to edge.
+        // Above the navigation bar: the window is edge to edge.
         scroll.setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
-            v.setPadding(0, insets.systemWindowInsetTop, 0, 0)
+            v.setPadding(0, 0, 0, insets.systemWindowInsetBottom)
             insets
         }
-        a.addContentView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        a.addContentView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         scroll.requestApplyInsets()
         banner = scroll
     }
