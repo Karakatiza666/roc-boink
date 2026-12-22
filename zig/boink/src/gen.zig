@@ -21042,6 +21042,8 @@ test "write inference (WI1): the guards of design 5.1, the label table and the 2
         const late = try std.mem.concat(a, u8, &.{ o.items, "{#each rows as r (r.id) lazy onrange={|_| model = late(model)}}<p>{r.name}</p>{/each}</div>" });
         const ex = try testInfer(a, late, true);
         try expectInfer(ex, "handler  range, full  writes all");
+        // The guard of the handler does it, not the second run of the file.
+        try std.testing.expect(std.mem.indexOf(u8, ex, "write inference") == null);
         const direct = try std.mem.concat(a, u8, &.{ o.items, "{#each rows as r (r.id) lazy onrange={|_| f31 = 1}}<p>{r.name}</p>{/each}</div>" });
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = direct };
         try std.testing.expectError(error.Reported, compile(a, direct, .{ .file = "M.boink", .module = "M" }, &d));
