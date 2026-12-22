@@ -11,6 +11,8 @@
 #                          (the CONSOLIDATE gate word "sizes"), jsbench, todomvc, and contacts
 #                          (a lazy each, WN3)
 #   web/speed/jsbench.wasm   the same at --opt=speed (the jfb entry)
+#   web/size/tree.wasm, web/size/tree.wasm.br   examples/tree, a component that uses itself
+#                          (docs/STATEFUL_RECURSION_DESIGN.md 12): the wasm and its Brotli 11
 #   web/size/parts.wasm   release, --opt=size, recorded only (budget "-", in NOBUDGET):
 #                          the components app (BOINK_TASK_WRITES "AW6.3a result")
 #   web/size/slots_nested.wasm   the same: content in component parents, forwarded, with
@@ -104,7 +106,8 @@ web/size/routes.wasm size examples/routes/app.roc
 web/speed/jsbench.wasm speed examples/jsbench/app.roc
 web/size/parts.wasm size examples/parts/app.roc
 web/size/slots_nested.wasm size examples/slots_nested/app.roc
-web/size/render_value.wasm size examples/render_value/app.roc"
+web/size/render_value.wasm size examples/render_value/app.roc
+web/size/tree.wasm size examples/tree/app.roc"
 # Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
 NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm"
 
@@ -123,6 +126,11 @@ if ! cap "$ZIG" build -Droc="$ROC" host boink > "$WORK/zig-build.log" 2>&1; then
 fi
 export BOINK=$ROOT/zig-out/bin/boink
 
+# Brotli quality 11 size of a file.
+br11() {
+	node -e 'const z=require("zlib"),fs=require("fs");const b=fs.readFileSync(process.argv[1]);process.stdout.write(String(z.brotliCompressSync(b,{params:{[z.constants.BROTLI_PARAM_QUALITY]:11,[z.constants.BROTLI_PARAM_SIZE_HINT]:b.length}}).length))' "$1"
+}
+
 while read -r key opt src; do
 	out=$WORK/wasm/$(echo "$key" | tr / _)
 	s=$(date +%s)
@@ -130,6 +138,9 @@ while read -r key opt src; do
 		bytes=$(stat -c %s "$out")
 		printf '%s\t%s\n' "$key" "$bytes" >> "$MEASURED"
 		echo "[perf] $key $bytes B ($(($(date +%s) - s)) s)"
+		if [ "$key" = web/size/tree.wasm ]; then
+			printf '%s\t%s\n' "$key.br" "$(br11 "$out")" >> "$MEASURED"
+		fi
 	else
 		tail -n 20 "$WORK/build.log" >&2
 		echo "[perf] FAIL $key: the build of $src failed (exit or cap; MemoryMax=$MEM, timeout ${TMO}s)" >&2
@@ -145,7 +156,7 @@ for js in runtime.js router.js stream.js pointer.js locks.js; do
 		exit 1
 	fi
 	printf '%s\t%s\n' "web/$js.raw" "$(stat -c %s "$rt")" >> "$MEASURED"
-	br=$(node -e 'const z=require("zlib"),fs=require("fs");const b=fs.readFileSync(process.argv[1]);process.stdout.write(String(z.brotliCompressSync(b,{params:{[z.constants.BROTLI_PARAM_QUALITY]:11,[z.constants.BROTLI_PARAM_SIZE_HINT]:b.length}}).length))' "$rt")
+	br=$(br11 "$rt")
 	printf '%s\t%s\n' "web/$js.br" "$br" >> "$MEASURED"
 	echo "[perf] $js $(stat -c %s "$rt") B raw, $br B Brotli 11"
 done
