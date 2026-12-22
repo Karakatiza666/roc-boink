@@ -42,6 +42,12 @@ final class Session {
         for line in lines(readText("\(rec.dir)/\(rec.name)/intents.txt")) {
             let w = intentWords(line)
             guard let t = Int(w[0]), w[1] != "step" else { continue }
+            // A turn of the host's own (a system Back, a restore: NV4) has no intent line: apply it first.
+            while next < t, failure == nil {
+                runner.advance(gaps[next] ?? 600)
+                runner.drain()
+                applyNext()
+            }
             if t != next { failure = "intents.txt: \(line): next turn is \(next)"; return }
             switch w[1] {
             case "left" where w.last == "1":
