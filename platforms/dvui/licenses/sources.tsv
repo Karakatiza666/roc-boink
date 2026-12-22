@@ -1,7 +1,12 @@
-# The crates of libaccesskit.a (scripts/accesskit-licenses.py) whose published source has no license text: crate, version, and the text here (a directory or a file, relative to this directory; the Blitz ones are in ../../blitz/licenses/). scripts/accesskit-licenses.py reads this and fails without a text.
+# The crates of libaccesskit.a (scripts/accesskit-licenses.py) whose published source has no license text: crate, version, and the text here (a directory or a file, relative to this directory; the Blitz ones are in ../../blitz/licenses/). scripts/accesskit-licenses.py reads this and fails without a text. A directory OWNER-REPO-REV holds the license file of github.com/OWNER/REPO at the commit REV: madsmtm-objc2-e282618be4c3 is LICENSE.txt at e282618be4c3a3b9542957e0c8540e9588472ce8 (objc2-app-kit and objc2-foundation 0.2.2; the same file at 4fc083f1c6d6784577e38b0ee8dbd344481e2fd2 of objc-sys and objc2), madsmtm-objc2-7b1abfd750a2 is LICENSE.md, a copy of the one in ../../../hostlib/gpu/licenses/ (the same file at 8d214f5477365ffcbcbb7de058c86ed9a518efb7 of objc2-encode 4.1.0).
 accesskit	0.25.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_atspi_common	0.20.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_consumer	0.39.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_unix	0.23.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_macos	0.27.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
 accesskit_windows	0.35.0	../../blitz/licenses/accesskit-accesskit-f3026222559c
+objc-sys	0.3.5	madsmtm-objc2-e282618be4c3
+objc2	0.5.2	madsmtm-objc2-e282618be4c3
+objc2-app-kit	0.2.2	madsmtm-objc2-e282618be4c3
+objc2-encode	4.1.0	madsmtm-objc2-7b1abfd750a2
+objc2-foundation	0.2.2	madsmtm-objc2-e282618be4c3

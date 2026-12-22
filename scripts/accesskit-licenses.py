@@ -15,7 +15,9 @@ none), normal and build dependencies (the Cargo.lock of the package pins them; t
 with its license and its license texts from the sources cargo uses. A crate whose published source
 has no license file takes the texts of platforms/dvui/licenses/sources.tsv (same shape as the
 Blitz one, platforms/blitz/licenses/sources.tsv; a directory may be the Blitz one). A crate without
-a text, without a declared license, or a row of sources.tsv that no crate needs fails. The
+a text, without a declared license, or a row of sources.tsv that no crate needs fails. These
+checks take the crates of every target of the bundle (also arm64glibc, which has no AccessKit
+yet), whatever STAGE holds, so a run for one target finds a text that another one lacks. The
 Rust standard library (the library is built with it, `-Cpanic=abort`, LTO) is covered by the
 license files of the Rust distribution, written to licenses/rust/ like the Blitz SDK's."""
 import glob
@@ -29,6 +31,8 @@ from crate_licenses import block, graph, own_texts, read  # noqa: E402
 TEXTS = "platforms/dvui/licenses"
 # The Rust target of the prebuilt libaccesskit.a of each Roc target (arm64 Linux has none).
 TARGETS = {"x64glibc": "x86_64-unknown-linux-gnu", "x64mingw": "x86_64-pc-windows-gnu", "arm64mac": "aarch64-apple-darwin"}
+# The Rust targets whose crates must all have a text: every target of the DVUI bundle.
+CHECKED = [*TARGETS.values(), "aarch64-unknown-linux-gnu"]
 HEAD = "## AccessKit Rust crates"
 bad = []
 
@@ -51,11 +55,18 @@ linked = [t for t in TARGETS if os.path.isfile(os.path.join(stage, "targets", t,
 triples = [TARGETS[t] for t in linked]
 cargo = os.environ.get("CARGO") or os.path.expanduser("~/.cargo/bin/cargo")
 
-try:
-    crates = graph(cargo, pkg, triples, "accesskit-licenses")
-except SystemExit:
-    # The sources are not fetched yet: let cargo fetch them (the lock file pins them).
-    crates = graph(cargo, pkg, triples, "accesskit-licenses", offline=False)
+
+
+def crates_of(rust_targets):
+    try:
+        return graph(cargo, pkg, rust_targets, "accesskit-licenses")
+    except SystemExit:
+        # The sources are not fetched yet: let cargo fetch them (the lock file pins them).
+        return graph(cargo, pkg, rust_targets, "accesskit-licenses", offline=False)
+
+
+every = crates_of(CHECKED)
+crates = crates_of(triples)
 
 fallback = {}
 sources = f"{TEXTS}/sources.tsv"
@@ -64,33 +75,40 @@ for l in open(sources):
         n, v, t = l.rstrip("\n").split("\t")
         fallback[(n, v)] = t
 used = set()
+
+
+def crate_texts(p):
+    """The license files of a crate: its source's, else the ones sources.tsv names."""
+    key, d = (p["name"], p["version"]), os.path.dirname(p["manifest_path"])
+    files = own_texts(d)
+    if not files and key in fallback:
+        used.add(key)
+        t = os.path.normpath(f"{TEXTS}/{fallback[key]}")
+        files = [os.path.join(t, f) for f in sorted(os.listdir(t))] if os.path.isdir(t) else [t] if os.path.isfile(t) else []
+    return files
+
+
+for p, _ in every:
+    name, version, d = p["name"], p["version"], os.path.dirname(p["manifest_path"])
+    if not any(read(f) for f in crate_texts(p)):
+        bad.append(f"{name} {version} ({p.get('license')}): no license text in {d}, and none in {sources}")
+    elif not p.get("license"):
+        bad.append(f"{name} {version} declares no license")
+for k in fallback:
+    if k not in used:
+        bad.append(f"{sources}: {k[0]} {k[1]} is not in the graph, or its source has a license text now")
+
 table, texts, names = [], {}, {}
 for p, how in crates:
-    name, version, d = p["name"], p["version"], os.path.dirname(p["manifest_path"])
-    files = own_texts(d)
-    if not files and (name, version) in fallback:
-        used.add((name, version))
-        t = os.path.normpath(f"{TEXTS}/{fallback[(name, version)]}")
-        files = [os.path.join(t, f) for f in sorted(os.listdir(t))] if os.path.isdir(t) else [t] if os.path.isfile(t) else []
-    if not any(read(f) for f in files):
-        bad.append(f"{name} {version} ({p.get('license')}): no license text in {d}, and none in {sources}")
-        continue
-    if not p.get("license"):
-        bad.append(f"{name} {version} declares no license")
-        continue
+    name, version = p["name"], p["version"]
     numbers = []
-    for f in files:
+    for f in crate_texts(p):
         key = read(f)
         if key:
             texts.setdefault(key, len(texts) + 1)
             numbers.append(texts[key])
             names.setdefault(texts[key], []).append(f"{name} {version}")
-    table.append(f"| {name} | {version} | {p['license']} | {'yes' if how == 'linked' else 'no, builds it'} | {', '.join(str(n) for n in dict.fromkeys(numbers))} |")
-# A row of a crate of another target is not unused when the stage lacks that target.
-graph_names = {p["name"] for p, _ in crates}
-for k in fallback:
-    if k not in used and (len(linked) == len(TARGETS) or k[0] in graph_names):
-        bad.append(f"{sources}: {k[0]} {k[1]} is not in the graph, or its source has a license text now")
+    table.append(f"| {name} | {version} | {p.get('license')} | {'yes' if how == 'linked' else 'no, builds it'} | {', '.join(str(n) for n in dict.fromkeys(numbers))} |")
 
 rustc = os.path.join(os.path.dirname(cargo), "rustc")
 sysroot = os.popen(f"{rustc} --print sysroot").read().strip()
