@@ -3,7 +3,8 @@
 # into the view of a DVUI app (`.lowering = .view`). Each part of the view lowering is here:
 # an element with 2 holes (one shared set), an each with an item label and a drop, a show,
 # a `{#key}`, an `{#if}` with `{:else}` (a switch), an each with `select=` (a pair scope),
-# a subscription and a handler that writes all.
+# a subscription and a handler that writes through a script function (the fields it
+# changes, WI1).
 Todo : { id : Str, title : Str, done : Bool }
 
 Row : { id : Str, name : Str }

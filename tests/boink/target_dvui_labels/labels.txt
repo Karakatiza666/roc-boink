@@ -49,7 +49,7 @@ expect text #ticks "1"
 expect now 1000
 advance 2500
 expect text #ticks "3"
-# A handler that writes all (`/` in its scope).
+# A handler that writes through `reset`: the fields that `reset` changes (`/draft /tab`, WI1).
 click #reset
 expect attr window title "Labels ()"
 expect text #sw "zero"
