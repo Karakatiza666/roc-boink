@@ -1,0 +1,2 @@
+test "DVUI form: an invalid submit"
+error 1:1: the blitz runner needs an html app: (setup (app "PATH.roc"))
