@@ -3,6 +3,7 @@
 import core.View
 import core.Attr
 import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Media.boink:4 (verbatim) ----
 # `<boink:media>` on the DVUI target (docs/COLOR_SCHEME_DESIGN.md): one turn when the node
@@ -20,6 +21,10 @@ Media :: [].{
 
 	view : View(Model)
 	view = boink_view
+
+	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -124,11 +129,6 @@ boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, b
 boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
-# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
-# in another does not join; `=` alone is the stored mark of the each after it (W5).
-boink_scope : Str, View(Model) -> View(Model)
-boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
-
 boink_view : View(Model)
 boink_view =
 	View.node(
@@ -139,30 +139,24 @@ boink_view =
 				"column",
 				[Static("gap", "4")],
 				[
-					boink_scope("/scheme", View.node("label", [Static("id", "scheme")], [TextOf(boink_t(0))])),
-					boink_scope("/motion", View.node("label", [Static("id", "motion")], [TextOf(boink_t(1))])),
-					boink_scope("/log", View.node("label", [Static("id", "log")], [TextOf(boink_t(2))])),
-					View.node("button", [Static("id", "hide"), boink_on("click /shown", 0, 0)], [View.text("hide")]),
-					View.node("button", [Static("id", "renew"), boink_on("click /gen", 0, 1)], [View.text("renew")]),
-					boink_scope(
-						"/shown",
-						Show(
-							boink_t(3),
-							boink_scope(
-								"/gen|/scheme /motion /log",
-								EachBy(
-									1,
-									boink_k(0),
-									boink_t(4),
-									View.node(
-										"column",
-										[],
-										[
-											boink_scope("/scheme /log", Sub("media", "prefers-color-scheme\ndark\nlight", boink_on("media", 0, 2))),
-											boink_scope("/motion /log", Sub("media", "prefers-reduced-motion\nreduce\nno-preference", boink_on("media", 0, 3))),
-										],
-									),
-								),
+					View.node("label", [Static("id", "scheme")], [TextOf(boink_t(0))]),
+					View.node("label", [Static("id", "motion")], [TextOf(boink_t(1))]),
+					View.node("label", [Static("id", "log")], [TextOf(boink_t(2))]),
+					View.node("button", [Static("id", "hide"), boink_on("click", 0, 0)], [View.text("hide")]),
+					View.node("button", [Static("id", "renew"), boink_on("click", 0, 1)], [View.text("renew")]),
+					Show(
+						boink_t(3),
+						EachBy(
+							1,
+							boink_k(0),
+							boink_t(4),
+							View.node(
+								"column",
+								[],
+								[
+									Sub("media", "prefers-color-scheme\ndark\nlight", boink_on("media", 0, 2)),
+									Sub("media", "prefers-reduced-motion\nreduce\nno-preference", boink_on("media", 0, 3)),
+								],
 							),
 						),
 					),
@@ -170,3 +164,107 @@ boink_view =
 			),
 		],
 	)
+
+# ---- derives of the iterated eaches (op 16): each list made once for each refresh ----
+# The op 0 of a table, and the base of each reader op.
+boink_dop = |boink_st| { code: 16, n: 0, a: "", b: "", text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+
+# ---- the derive of {#each [gen] as g (g)}, Media.boink:23:4 ----
+boink_dt_0 : List(_) -> Template(Model)
+boink_dt_0 = |boink_l| {
+	_ = |boink_x, boink_e| [boink_l, boink_dl_0(boink_x, boink_e, 0)]
+	boink_st = boink_stubs({})
+	boink_o0 = boink_dop(boink_st)
+	boink_rk = |boink_j| { ..boink_o0, keys: Box.box(|boink_c| boink_dk_0(boink_j, boink_l, Box.unbox(boink_c.model), boink_c.env, 0)) }
+	Template.{ ops: [boink_o0, boink_rk(1)], gates: [] }
+}
+
+boink_dk_0 : U64, List(_), Model, List(U64), U64 -> List(Str)
+boink_dk_0 = |boink_j, boink_l, _boink_m, _boink_env, _boink_d|
+	match boink_j {
+		1 => boink_l.map(|g| boink_str(g))
+		_ => crash "boink: no reader ${boink_j.to_str()} of a derive in Media.boink"
+	}
+
+boink_dl_0 : Model, List(U64), U64 -> List(_)
+boink_dl_0 = |boink_m, _boink_env, _boink_d| {
+	gen = boink_m.gen
+	List.from_iter(([gen]).iter())
+}
+
+boink_dvb : U64 -> Box((Template.Call(Model) -> Template(Model)))
+boink_dvb = |boink_i|
+	match boink_i {
+		0 => Box.box(|boink_c| boink_dt_0(boink_dl_0(Box.unbox(boink_c.model), boink_c.env, 0)))
+		_ => Box.box(|_| Template.{ ops: [], gates: [] })
+	}
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "scheme motion log shown gen"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "window", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "title", b: "Media", i: 0, j: 0 },
+	{ c: 16, n: 3, a: "/\u(2)", b: "16", i: 0, j: 0 },
+	{ c: 1, n: 6, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "gap", b: "4", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "scheme", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "motion", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "log", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4", i: 2, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "hide", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "8", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "hide", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "renew", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "16", i: 1, j: 0 },
+	{ c: 2, n: 0, a: "renew", b: "", i: 0, j: 0 },
+	{ c: 5, n: 0, a: "", b: "8", i: 3, j: 0 },
+	{ c: 9, n: 16842753, a: "", b: "16 7", i: 0, j: 4 },
+	{ c: 1, n: 2, a: "column", b: "", i: 0, j: 0 },
+	{ c: 8, n: 88, a: "media", b: "prefers-color-scheme\ndark\nlight", i: 2, j: 0 },
+	{ c: 8, n: 104, a: "media", b: "prefers-reduced-motion\nreduce\nno-preference", i: 3, j: 0 },
+]
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb : U64 -> Box((Template.Call(Model) -> Str))
+boink_tb = |boink_i| Box.box(|boink_c| boink_texts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_kb : U64 -> Box((Template.Call(Model) -> List(Str)))
+boink_kb = |boink_i| Box.box(|boink_c| boink_keys(boink_i, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_ab : U64 -> Box((Template.Call(Model) => Box(Model)))
+boink_ab = |boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+boink_op = |boink_o, _boink_cx, boink_st| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		4 => { code: 4, n: boink_o.n, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.j), keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		16 => { code: 16, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_dvb(boink_o.i) }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _ -> List(Template.Op(Model))
+boink_list = |boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st))
+
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, _boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }

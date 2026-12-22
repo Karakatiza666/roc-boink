@@ -766,8 +766,6 @@ const KeepPlan = struct {
     /// The copy's `App.{ ... }` literal gets `dev: {}` (the dev build off the web: Blitz, macOS,
     /// DVUI, Android, iOS).
     dev: bool = false,
-    /// DVUI: the module of the root template (`view = Foo.view`): the literal gets `ops: Foo.ops`.
-    ops: []const u8 = "",
     /// `main` is an `App.{ ... }` literal: the copy is edited.
     literal: bool = false,
 };
@@ -783,6 +781,20 @@ pub fn viewModule(src: []const u8) ?[]const u8 {
         return m;
     }
     return null;
+}
+
+/// The `ops: Foo.ops` that a DVUI build adds to the `App.{ ... }` of its app copy `src`, when
+/// the literal has no `ops` and `view = Foo.view` names a template of the copy or of one of its
+/// packages; else "". Without it the platform lowers `view` at run time.
+fn dvuiOps(a: std.mem.Allocator, src: []const u8, st: *const Stage, pkgs: []const Stage) ![]const u8 {
+    if (keepm.appLiteral(src) == null or keepm.literalHas(src, "ops")) return "";
+    const mod = viewModule(src) orelse return "";
+    const file = try std.fmt.allocPrint(a, "{s}.roc", .{mod});
+    const ours = st.boink.contains(file) or for (pkgs) |p| {
+        if (p.boink.contains(file)) break true;
+    } else false;
+    if (!ours) return "";
+    return std.fmt.allocPrint(a, "ops: {s}.ops", .{mod});
 }
 
 /// The platforms whose dev build is `dev: {}` in the app copy; the web's is the dev flavor.
@@ -819,9 +831,6 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
     }
     p.literal = true;
     p.dev = dvui or devField(base);
-    // A DVUI template app gives `view = Foo.view` and no `ops` (its schema lowers the view): the
-    // dev build adds the op list of `Foo` (`schema.dvui_dev`).
-    if (dvui and !keepm.literalHas(src, "ops")) p.ops = viewModule(src) orelse "";
     if (keepm.literalHas(src, "keep")) {
         p.on = true; // the app's own `keep`
     } else if (keepm.defines(src, "keep")) {
@@ -1025,6 +1034,77 @@ test "keepPlan: an app off the web gets `dev`, and each gets `keep`" {
         try std.testing.expect(p.literal and p.gen);
         try std.testing.expectEqual(c.dev, p.dev);
     }
+}
+
+test "stage: a DVUI build's app copy gets `ops` of the template that `view` names (DV13)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(io, .{ .sub_path = "Count.boink", .data = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<window><label>{n}</label></window>\n" });
+    const head = "app [Model, main] {\n\tpf: platform \"p/platforms/dvui/main.roc\",\n}\n\n";
+    const cases = [_]struct { main: []const u8, view: []const u8, want: []const u8 }{
+        .{ .main = "App.{ init!, view }", .view = "Count.view", .want = "App.{ init!, view, ops: Count.ops }" },
+        // The app's own `ops`, and a view that no template of the copy makes, stay.
+        .{ .main = "App.{ init!, view, ops }", .view = "Count.view", .want = "App.{ init!, view, ops }" },
+        .{ .main = "App.{ init!, view }", .view = "Other.view", .want = "App.{ init!, view }" },
+    };
+    const boink_file = try std.fs.path.join(a, &.{ app_dir, "Count.boink" });
+    for (cases) |c| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = try std.fmt.allocPrint(a, "{s}main = {s}\n\nview = {s}\n", .{ head, c.main, c.view }) });
+        var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = &schemam.dvui };
+        var st = (try stage(&ctx, app_dir, "app", &.{boink_file}, &.{}, null)).?;
+        const copy = try tmp.dir.readFileAlloc(io, ".boink/app/app.roc", a, .limited(1 << 20));
+        try std.testing.expect(std.mem.indexOf(u8, copy, try std.fmt.allocPrint(a, "main = {s}\n", .{c.want})) != null);
+        _ = &st;
+    }
+}
+
+test "emit: a DVUI template gives the same bytes with --target=dvui and --target=dvui-dev, with an op list (DV13)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var count: usize = 0;
+    // The tests run from zig/boink or from the repository root.
+    const root: []const u8 = if (Io.Dir.cwd().access(io, "tests/boink", .{})) |_| "." else |_| "../..";
+    for ([_]struct { dir: []const u8, prefix: []const u8 }{
+        .{ .dir = "tests/boink", .prefix = "target_dvui" },
+        .{ .dir = "examples/dvui", .prefix = "" },
+    }) |set| {
+        const top_path = try std.fs.path.join(a, &.{ root, set.dir });
+        var top = try Io.Dir.cwd().openDir(io, top_path, .{ .iterate = true });
+        defer top.close(io);
+        var it = top.iterate();
+        while (try it.next(io)) |d| {
+            if (d.kind != .directory or !std.mem.startsWith(u8, d.name, set.prefix)) continue;
+            const dir_path = try std.fs.path.join(a, &.{ top_path, d.name });
+            var dir = try Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true });
+            defer dir.close(io);
+            var files = dir.iterate();
+            while (try files.next(io)) |f| {
+                // A build leaves the directory `.boink/` beside the templates.
+                if (f.kind == .directory or !std.mem.endsWith(u8, f.name, ".boink")) continue;
+                const path = try std.fs.path.join(a, &.{ dir_path, f.name });
+                var out: [2]gen.Output = undefined;
+                for ([_][]const u8{ "dvui", "dvui-dev" }, &out) |target, *o| {
+                    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = schemam.named(target) };
+                    o.* = (try compileFile(&ctx, path)) orelse {
+                        std.debug.print("{s}: {s}\n", .{ path, ctx.err.items });
+                        return error.TestUnexpectedResult;
+                    };
+                }
+                try std.testing.expectEqualStrings(out[0].roc, out[1].roc);
+                try std.testing.expectEqualStrings(out[0].map, out[1].map);
+                // A component module has no op list of its own.
+                if (std.mem.indexOf(u8, out[0].roc, "\tops : ") != null) count += 1;
+            }
+        }
+    }
+    try std.testing.expect(count >= 19);
 }
 
 test "appArg: the app after --replace-dep's two .roc values, not one of them (MR2)" {
@@ -1360,8 +1440,6 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         ctx.target = schemam.forApp(app_src);
     } else |_| {};
-    // A DVUI dev build has the op list (`schema.dvui_dev`): its level 2 swaps it.
-    if (dev_keep and ctx.target == &schemam.dvui) ctx.target = &schemam.dvui_dev;
     // The route tree (RT3): its files, `Route.roc` and the router template join the copy.
     if (!try loadRoutes(ctx, app_dir)) return 1;
     var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir) else null;
@@ -2010,12 +2088,19 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     };
     for (copies.items) |c| {
         var text = c.text;
+        // Every DVUI build draws from the op list: the app's copy gets `ops` (`dvuiOps`).
+        const is_app = at == null and std.mem.eql(u8, std.fs.path.stem(c.name), name);
+        const ops = if (is_app and ctx.target == &schemam.dvui) try dvuiOps(ctx.a, text, &st, pkg_stages.items) else "";
+        if (kp == null and ops.len > 0) {
+            var unused: u32 = 0;
+            text = try keepm.addDev(ctx.a, text, ops, false, &unused);
+        }
         if (kp) |p| if (std.mem.eql(u8, c.name, p.app_file)) {
             p.app_abs = try std.fs.path.join(ctx.a, &.{ st.abs, c.name });
             if (p.literal) {
                 // Blitz: `dev: {}` always; `keep` and its lines with `gen` (both platforms).
-                // DVUI: `ops` of the root template too (its dev build draws from the op list).
-                const fields: []const u8 = if (!p.dev) "" else if (p.ops.len > 0) try std.fmt.allocPrint(ctx.a, "dev: {{}}, ops: {s}.ops", .{p.ops}) else "dev: {}";
+                // DVUI: `ops` of the root template too.
+                const fields: []const u8 = if (!p.dev) "" else if (ops.len > 0) try std.fmt.allocPrint(ctx.a, "dev: {{}}, {s}", .{ops}) else "dev: {}";
                 p.plain = if (p.dev) try keepm.addDev(ctx.a, text, fields, false, &p.first) else text;
                 text = if (p.gen) try keepm.addDev(ctx.a, text, fields, true, &p.first) else p.plain;
                 if (p.gen) p.on = true;

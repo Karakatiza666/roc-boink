@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import RecTree
 import Tree
@@ -19,13 +20,16 @@ Model : RecTree.Model
 start : Model
 start = { tree: Tree.sample, next: 100 }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = RecTree.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = RecTree.ops
 
 # A toggle of `b` (id 3) closes `b` only, then an add at `c` (id 4) after it opens again.
 expect {

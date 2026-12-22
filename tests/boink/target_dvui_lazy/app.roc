@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Rows
 
@@ -20,13 +21,16 @@ Model : Rows.Model
 start : Model
 start = { rows: (0.U64..<100).iter().map(|i| { id: i, name: "r${i.to_str()}", n: 0 }).collect() }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Rows.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Rows.ops
 
 # The rows of a render, in order.
 mounted : Str -> List(Str)

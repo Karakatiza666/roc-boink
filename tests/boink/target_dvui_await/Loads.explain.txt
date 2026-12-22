@@ -17,6 +17,5 @@ Loads.boink:34:33  hole  text  reads nothing
 Loads.boink:37:3  scope  {:catch} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 Loads.boink:38:23  hole  text  reads nothing
 Loads.boink:40:3  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Loads.boink:40:3  scope  {#await} key  reads nothing (its scope `/@part`: no write calls a key that reads nothing)
 Loads.boink:40:11  hole  {#await} key (the model names the task reads)  reads nothing
 Loads.boink:41:23  hole  text  reads nothing

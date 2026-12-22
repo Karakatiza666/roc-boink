@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Page
 
@@ -15,13 +16,16 @@ import Page
 # list in a slot argument after a `|shape` write of the component.
 Model : Page.Model
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { ix: { xs: ["r", "s", "t"] } }
 
 view : View(Model)
 view = Page.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Page.ops
 
 # The `|shape` write `cut`: the items that stay show their new index (the index mark).
 expect {

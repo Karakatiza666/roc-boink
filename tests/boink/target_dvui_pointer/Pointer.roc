@@ -4,6 +4,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Input
+import core.Template
 
 # ---- <script lang="roc">, Pointer.boink:4 (verbatim) ----
 # EV5: the typed events of the DVUI schema (`.events` and `.event_values` in
@@ -22,6 +23,10 @@ Pointer :: [].{
 
 	view : View(Model)
 	view = boink_view
+
+	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -129,11 +134,63 @@ boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, 
 boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
-# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
-# in another does not join; `=` alone is the stored mark of the each after it (W5).
-boink_scope : Str, View(Model) -> View(Model)
-boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
-
 boink_view : View(Model)
 boink_view =
-	View.node("window", [Static("title", "Pointer")], [View.node("column", [Static("id", "pad"), Static("gap", "4"), boink_on("pointerdown /x", 128, 0), boink_on("pointermove /samples", 256, 1), boink_on("pointerup /x", 0, 2), boink_on("pointercancel /x", 0, 3), boink_on("click /taps", 0, 4), boink_on("auxclick /x", 0, 5), boink_on("contextmenu /x", 0, 6), boink_on("wheel /x", 0, 7), boink_on("hover /over", 0, 8), boink_on("lock /locked", 0, 9)], [View.node("row", [boink_on("pointerdown /locked", 512, 10)], [boink_scope("/x", View.node("label", [Static("id", "x")], [TextOf(boink_t(0))]))])])])
+	View.node("window", [Static("title", "Pointer")], [View.node("column", [Static("id", "pad"), Static("gap", "4"), boink_on("pointerdown", 128, 0), boink_on("pointermove", 256, 1), boink_on("pointerup", 0, 2), boink_on("pointercancel", 0, 3), boink_on("click", 0, 4), boink_on("auxclick", 0, 5), boink_on("contextmenu", 0, 6), boink_on("wheel", 0, 7), boink_on("hover", 0, 8), boink_on("lock", 0, 9)], [View.node("row", [boink_on("pointerdown", 512, 10)], [View.node("label", [Static("id", "x")], [TextOf(boink_t(0))])])])])
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "x samples taps over locked"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "window", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "title", b: "Pointer", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "pad", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "gap", b: "4", i: 0, j: 0 },
+	{ c: 20, n: 16, a: "pointerdown", b: "1", i: 0, j: 0 },
+	{ c: 20, n: 32, a: "pointermove", b: "2", i: 1, j: 0 },
+	{ c: 20, n: 0, a: "pointerup", b: "1", i: 2, j: 0 },
+	{ c: 20, n: 0, a: "pointercancel", b: "1", i: 3, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "4", i: 4, j: 0 },
+	{ c: 20, n: 0, a: "auxclick", b: "1", i: 5, j: 0 },
+	{ c: 20, n: 0, a: "contextmenu", b: "1", i: 6, j: 0 },
+	{ c: 20, n: 0, a: "wheel", b: "1", i: 7, j: 0 },
+	{ c: 20, n: 0, a: "hover", b: "8", i: 8, j: 0 },
+	{ c: 20, n: 0, a: "lock", b: "16", i: 9, j: 0 },
+	{ c: 1, n: 1, a: "row", b: "", i: 0, j: 0 },
+	{ c: 20, n: 64, a: "pointerdown", b: "16", i: 10, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "x", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
+]
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb : U64 -> Box((Template.Call(Model) -> Str))
+boink_tb = |boink_i| Box.box(|boink_c| boink_texts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_ab : U64 -> Box((Template.Call(Model) => Box(Model)))
+boink_ab = |boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+boink_op = |boink_o, _boink_cx, boink_st| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _ -> List(Template.Op(Model))
+boink_list = |boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st))
+
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, _boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }

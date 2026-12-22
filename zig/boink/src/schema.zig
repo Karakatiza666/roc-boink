@@ -1022,13 +1022,11 @@ pub const core: Schema = resolve(core_file);
 pub const html: Schema = resolve(html_file);
 /// The DVUI schema with core (`packages/dvui/boink.zon`): a closed vocabulary.
 pub const dvui: Schema = resolve(dvui_file);
-/// The DVUI schema of a dev build (`boink dev`, docs/TEMPLATES_DESIGN.md 12.1): the op list
-/// as on the web and Blitz (`lowering = .ops`, the `boink_spec_K` lists that level 2 swaps),
-/// so the dev build draws from `ops`. A production build keeps `dvui` (the view lowered at
-/// run time). Named `dvui-dev` (`named`), which is not in `targets`.
-pub const dvui_dev: Schema = blk: {
+/// The DVUI schema with the view lowering (step DL), which no shipped target uses: the unit
+/// tests of gen.zig keep that lowering compiled and tested.
+pub const dvui_view: Schema = blk: {
     var s = dvui;
-    s.lowering = .ops;
+    s.lowering = .view;
     break :blk s;
 };
 /// The macOS schema with core (`packages/macos/boink.zon`): a closed vocabulary, the op list.
@@ -1333,7 +1331,8 @@ pub const targets = [_]*const Schema{ &html, &dvui, &macos, &blitz, &android, &i
 
 /// The target named `name` (`--target=dvui`).
 pub fn named(name: []const u8) ?*const Schema {
-    if (eql(name, "dvui-dev")) return &dvui_dev;
+    // `dvui-dev`: the name `boink dev` gives its DVUI emits; every DVUI build is the same.
+    if (eql(name, "dvui-dev")) return &dvui;
     for (targets) |t| if (eql(t.name, name)) return t;
     return null;
 }
@@ -1728,8 +1727,9 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     try std.testing.expect(s.isPass("hover") and !s.isPass("xlink"));
 }
 
-test "schema: the lowering (DL): dvui lowers its view, html and core their ops" {
-    try std.testing.expect(dvui.lowering == .view and html.lowering == .ops and core.lowering == .ops);
+test "schema: the lowering (DL): every shipped schema lowers its ops; a schema can ask for the view" {
+    try std.testing.expect(dvui.lowering == .ops and html.lowering == .ops and core.lowering == .ops);
+    try std.testing.expect(named("dvui-dev").? == named("dvui").?);
     // A schema that includes core keeps its own lowering; the default is `ops`.
     const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .lowering = .view });
     try std.testing.expect(t.lowering == .view);

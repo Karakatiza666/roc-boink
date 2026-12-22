@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import Rows
 
 # Item tasks as a .boink template on the DVUI platform (docs/dvui/TEMPLATES.md, step AW9.3):
@@ -15,10 +16,13 @@ import Rows
 # and the render law on the headless host.
 Model : Rows.Model
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Rows.init!(args, ctx)
 
 view : View(Model)
 view = Rows.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Rows.ops

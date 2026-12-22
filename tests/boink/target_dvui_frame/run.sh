@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DV7: `<boink:frame>` in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# DV7: `<boink:frame>` (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Frame.roc and Frame.roc.map, each
 #      tag a `Sub("frame", "", On("frame", ...))`, as html's `Html.on_frame`;
 #   2. `roc check` of app.roc.

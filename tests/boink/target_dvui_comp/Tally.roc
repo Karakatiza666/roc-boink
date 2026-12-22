@@ -2,6 +2,8 @@
 ## boink 0.0.7, source hash 9c39b7e331c3b72a
 import core.View
 import core.Attr
+import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Tally.boink:2 (verbatim) ----
 # AW14 (docs/BOINK_TASK_WRITES.md "AW14 result"): a component with no await on the DVUI
@@ -25,6 +27,9 @@ Tally :: [].{
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
+
+	## The view as template ops, for the op list of a parent (the release-ops platform flavor).
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -94,10 +99,6 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
-# A label scope (AW14b): relative labels, which the engine joins to the use's write
-# base; `/@part` for a node that reads only part values.
-boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
-
 boink_view : _, { n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. } -> _
 boink_view = |boink_step, boink_props|
 	View.node(
@@ -105,8 +106,8 @@ boink_view = |boink_step, boink_props|
 		[Static("class", "tally")],
 		[
 			View.node("label", [Static("class", "lab")], [TextOf(boink_t(boink_step, boink_props, 0))]),
-			boink_scope("n", View.node("label", [Static("class", "n")], [TextOf(boink_t(boink_step, boink_props, 1))])),
-			boink_scope("k", View.node("label", [Static("class", "k")], [TextOf(boink_t(boink_step, boink_props, 2))])),
+			View.node("label", [Static("class", "n")], [TextOf(boink_t(boink_step, boink_props, 1))]),
+			View.node("label", [Static("class", "k")], [TextOf(boink_t(boink_step, boink_props, 2))]),
 			View.node("label", [Static("class", "ab"), Hole(11, "opacity", boink_t(boink_step, boink_props, 3))], [TextOf(boink_t(boink_step, boink_props, 0))]),
 			View.node("button", [Static("class", "inc"), boink_on(boink_step, boink_props, "click n", 0, 0)], [View.text("inc")]),
 			View.node("button", [Static("class", "both"), boink_on(boink_step, boink_props, "click n k", 0, 1)], [View.text("both")]),
@@ -129,3 +130,91 @@ boink_view = |boink_step, boink_props|
 			),
 		],
 	)
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "n k"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 7, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "tally", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "lab", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "n", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 1, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "k", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 2, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "ab", i: 0, j: 0 },
+	{ c: 11, n: 0, a: "opacity", b: "1", i: 3, j: 0 },
+	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "inc", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click n", b: "", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "inc", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "both", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click n k", b: "", i: 1, j: 0 },
+	{ c: 2, n: 0, a: "both", b: "", i: 0, j: 0 },
+	{ c: 6, n: 0, a: "", b: "1", i: 4, j: 0 },
+]
+
+boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_1 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "row", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "br", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "kb", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click k", b: "", i: 2, j: 0 },
+	{ c: 2, n: 0, a: "k", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "lb", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
+]
+
+boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_2 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "no", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "no", b: "", i: 0, j: 0 },
+]
+
+# The op list of a switch branch: table, key.
+boink_branch = |boink_bt, boink_key|
+	match boink_bt {
+		0 => if (boink_key == "0") boink_spec_1 else boink_spec_2
+		_ => []
+	}
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb = |boink_step, boink_props, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_ab = |boink_step, boink_props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+boink_op = |boink_step, boink_props, boink_o, boink_cx, boink_st| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_step, boink_props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st), gates: [] }) }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_step, boink_props, boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st))
+
+boink_template : _, { n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, k : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
+boink_template = |boink_step, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st)

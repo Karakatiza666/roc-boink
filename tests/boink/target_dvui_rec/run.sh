@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# T1: a recursive snippet with writes in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# T1: a recursive snippet with writes (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: RecTree.roc, Mark.roc and their maps,
 #      with the site as a `Switch` of the view and each use of Mark at the level of its body;
 #   2. `boink explain` (the scope check) equals RecTree.explain.txt;

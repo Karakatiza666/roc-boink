@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Board
 
@@ -19,13 +20,16 @@ Model : Board.Model
 start : Model
 start = { a: { n: 0, k: 0 }, title: "t", other: 0, rows: [{ id: 1, c: { n: 0, k: 0 }, x: 0 }, { id: 2, c: { n: 0, k: 0 }, x: 0 }, { id: 3, c: { n: 0, k: 0 }, x: 0 }] }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Board.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Board.ops
 
 # Each use writes its own state: the root use `a`, the item uses `rows[i].c`; in the
 # `{#if}` branch too.

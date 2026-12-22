@@ -49,7 +49,7 @@
 //! dev mode, reached only through `roc_dev`). The dev build has level 2 (its `ops`).
 //! DVUI (`--host=dvui`, also the default for an app on `platforms/dvui/`): the same, with the
 //! host's `dev.zig`; the exe is `<app dir>/.boink/<app>/dvui/<app>`, no host build. Its dev
-//! build has `ops` too (the `dvui-dev` schema, main.zig), so level 2 swaps them.
+//! build has `ops`, as every DVUI build, so level 2 swaps them.
 //! Android (`--host=android`, also the default for an app on `platforms/android/`) and the iOS
 //! simulator (`--host=ios`): the same messages and files, on the device (devremote.zig `Remote`).
 //! The build is the app archive (`--target=` from the device, `--opt=dev` by default); the

@@ -152,6 +152,7 @@ Other decisions:
 | D5 (Q1, 2026-11-24) | The schema is a `.zon` file per vocabulary package (`packages/dvui/boink.zon`, `packages/macos/boink.zon`), embedded in boink at build time (`@embedFile`). The HTML schema is a Zig value in boink. The encoders stay in Roc; the `.zon` names them. |
 | D6 (Q2, 2026-11-24) | The target comes from the platform line of `app.roc`: each schema lists its platform paths and release names. `--target=<name>` overrides it. No match means HTML. The language server uses the same rule. |
 | D7 (Q4, 2026-11-24) | macOS uses the `ops` export from the start. DVUI keeps `Template.lower_checked(view)`. Note (step DL, 2026-11-26): D7 stays; boink writes the labels into the view of a DVUI template (label scopes and handler labels, `.lowering = .view` in `packages/dvui/boink.zon`), and no `ops`. Inside 3.4: no change to `Dvui.roc`, `packages/core`, the engine or the platform. |
+| D9 (2026-12-22, user) | DVUI draws from `ops` in every build, as macOS does: `packages/dvui/boink.zon` has no `lowering = .view`, and boink adds `ops` to its copy of an app. D9 supersedes D7 for DVUI. |
 | D8 (2026-12-22, user) | DVUI is a full target. It is not frozen: 0.0.8 brings it to feature parity with the other targets (web, Blitz, macOS, Android, iOS), dev mode included. The plan is docs/DVUI_PARITY_DESIGN.md. D8 supersedes the scope of D2 (section 3.4): the scope table no longer limits DVUI work. The freeze note (docs/gpu/DVUI-FROZEN.md) is a record. |
 
 ## 3. Design

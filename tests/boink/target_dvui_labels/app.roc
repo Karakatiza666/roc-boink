@@ -7,13 +7,14 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import Labels
 
 # DL: Labels.roc is boink's module of Labels.boink for the DVUI target (run.sh), with
 # label scopes and handler labels in its view.
 Model : Labels.Model
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
@@ -30,3 +31,6 @@ init! = |_args, _ctx| {
 
 view : View(Model)
 view = Labels.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Labels.ops

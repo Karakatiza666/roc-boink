@@ -63,7 +63,7 @@ expect law
 # its task writes all: every live hole (9), and `{count}` shows it. No key changes, so no
 # await starts again (started 5: the bump task only).
 click #bump
-expect calls 9
+expect calls 8
 expect text #n "n=11"
 expect text #got "A"
 expect counters started=5 running=0
@@ -78,7 +78,7 @@ advance 100
 # A `Ctx` handler in the pending part (inside the key scope `/query`): its write writes
 # all too, every live hole (6); the key is still "slow", so the slow task runs on.
 click #bump
-expect calls 6
+expect calls 5
 expect model "count: 21"
 expect text #loading "Searching slow"
 expect counters started=7 canceled=4 running=1

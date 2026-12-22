@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Value
 
@@ -17,13 +18,16 @@ Model : Value.Model
 start : Model
 start = { depth: 2, width: 2, clicks: 0, armed: Bool.False }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Value.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Value.ops
 
 expect {
 	h0 = TestHost.start(view, start)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DV6: `<boink:media>` in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# DV6: `<boink:media>` (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Media.roc and Media.roc.map, each
 #      feature a `Sub("media", ...)` of the wire of html's `Html.on_scheme`;
 #   2. `roc check` of app.roc.

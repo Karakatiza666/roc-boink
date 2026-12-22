@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Loads
 
@@ -19,13 +20,16 @@ Model : Loads.Model
 start : Model
 start = { key: "a", count: 0, retry: 0, other: 0 }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Loads.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Loads.ops
 
 # Two awaits, pending: the default key (the model name `key`) and the short form's "".
 expect {

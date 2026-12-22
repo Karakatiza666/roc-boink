@@ -31,7 +31,7 @@ expect law
 # in Mid, and the Card in Mid, whose prop reads it (its fallback header and its `{#if}`,
 # which holds a slot and so reads the use), and `x2`.
 click #name
-expect calls 6
+expect calls 5
 expect texts label.h "h:N!"
 expect texts label.x1 "x:N!"
 expect texts label.az "z:N!"
@@ -43,7 +43,7 @@ expect law
 # With a mark of another kind the write is a path of the Card's state: `o:{mv}` is not
 # called, and the render law fails.
 click button.mi
-expect calls 5
+expect calls 4
 expect texts label.mm "m:1"
 expect texts label.mo "o:1"
 expect law

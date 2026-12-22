@@ -32,6 +32,7 @@
 ### Changed
 
 - On Android, iOS and macOS, two `Router.load!` calls of one handler open both URLs, in order. Before, only the last one opened.
+- DVUI release builds draw from the op list of a template, as `boink dev` and the other targets do: a write runs only the holes that read it, and `rows.map` and the other edit statements refresh the named items. A release build of a template app is smaller. Apps need no change: boink adds `ops` to its copy of an app whose `view` is a template; `boink new` and the examples name `ops`. A plain `roc build` of a `.boink` module made by an older boink, or an app with no `ops`, lowers its view at run time.
 - A snippet or a component that renders itself with a handler, a write or `bind:` is a recursive part, which is no longer an error. A cycle that breaks a rule names the rule (for example REC EDGE for a snippet that renders itself from two places).
 - Components that use each other are the error COMPONENT CYCLE, which lists the files and each use. A component can use itself; put components that use each other in one file as snippets. Before, the build stopped in Roc on an import cycle.
 - `boink new --platform=dvui` and `--platform=macos` print `cd <dir> && boink dev app.roc` as the next step, in place of `boink build app.roc`.

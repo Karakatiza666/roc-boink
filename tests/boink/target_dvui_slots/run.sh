@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# JF7 C5: component children in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# JF7 C5: component children (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Card.roc, Mid.roc, Items.roc,
 #      Page.roc and their maps;
 #   2. `boink explain` (the scope check) of each equals its .explain.txt;

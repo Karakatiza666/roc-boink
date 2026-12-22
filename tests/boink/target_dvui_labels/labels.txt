@@ -8,14 +8,14 @@ expect calls 2
 expect attr window title "Labels (x)"
 # The 2 holes of the checkbox share one set (/open /dark).
 click #dark
-expect calls 2
+expect calls 1
 # The checkbox's 2 holes and the show's hole.
 click #open
-expect calls 3
+expect calls 2
 expect count #shown 0
 # The same, and the shown label mounts.
 click #open
-expect calls 4
+expect calls 3
 expect text #shown "0"
 # The shown label, the switch hole and the mounted `{:else}` branch.
 click #tab

@@ -13,9 +13,8 @@
     .engine = "dvui.Tween",
     // `View.node`: no HTML rule (no `tbody` in a `table`).
     .builder = .{ .call = "View.node" },
-    .lowering = .view,
-    // `{#await}` (AW6.1a): the view lowering writes `Await` with its key scope and the part
-    // views with their labels; the DVUI host settles them (`lower_await_checked`).
+    // `{#await}` (AW6.1a): the op list has the await and its parts; the DVUI host settles
+    // them (`settled_await_checked`).
     .awaits = true,
     // The handler modifiers `|prevent` and `|stop` (JF4): the DVUI host sends an event to the
     // one widget that DVUI reports, with no bubbling, and its immediate-mode widgets have no

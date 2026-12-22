@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# JF5: `{#match}` in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# JF5: `{#match}` (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Lists.roc and Lists.roc.map,
 #      with the match as a `Switch` of the view and the payload accessors and updaters;
 #   2. `boink explain` (the scope check) equals Lists.explain.txt;

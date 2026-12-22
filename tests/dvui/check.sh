@@ -32,6 +32,11 @@ for t in packages/dvui/main.roc tests/unit/dvui/main.roc platforms/dvui/main.roc
   run "$roc" test $ROC_LOWER "$t" && echo "dvui-check: $t: $LAST"
 done
 run bash tests/dvui/typing/check.sh "$roc" && echo "dvui-check: $LAST"
+# One draw branch for dev and release builds (DV13): `view_for_host` reads `ops` in every build.
+if sed -n '/^view_for_host = /,/^$/p' platforms/dvui/main.roc | grep -q 'main\.?dev' || ! sed -n '/^view_for_host = /,/^$/p' platforms/dvui/main.roc | grep -q 'main\.?ops'; then
+  echo "dvui-check: failed: view_for_host must read main.?ops in every build" >&2
+  fail=1
+fi
 mkdir -p build/dvui-check
 n=0
 for src in $(ls examples/dvui/*_l3/*.roc | grep -v -e /pages_l3/ -e /tailwind_l3/) examples/dvui/pages_l3/app.roc examples/dvui/tailwind_l3/todos.roc; do

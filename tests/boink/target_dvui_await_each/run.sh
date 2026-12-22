@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AW6.4 (docs/BOINK_TASK_WRITES.md "AW6.4 result"): `{#await}` in the view lowering (the
+# AW6.4 (docs/BOINK_TASK_WRITES.md "AW6.4 result"): `{#await}` (the
 # DVUI schema), an `{#each}` over a part value. Usage: run.sh <boink> <roc> <work dir>
 #   1. Finds.roc and Finds.roc.map: the item accessor reads the part value by its env index,
 #      the keys and item holes are in the part scope `/@part`;

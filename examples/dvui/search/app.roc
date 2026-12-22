@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import Search
 
 # A search with `{#await}` as a .boink template on the DVUI platform (docs/dvui/TEMPLATES.md,
@@ -14,10 +15,13 @@ import Search
 # settles its part; search.txt checks the hole calls of each step and the render law.
 Model : Search.Model
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Search.init!(args, ctx)
 
 view : View(Model)
 view = Search.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Search.ops

@@ -4,6 +4,7 @@ import core.View
 import core.Attr
 import core.Ctx
 import core.Io
+import core.Template
 
 # ---- <script lang="roc">, Child.boink:2 (verbatim) ----
 # AW6.3d (docs/BOINK_TASK_WRITES.md "AW6.3 result"): an `{#await}` in a component on the
@@ -32,6 +33,9 @@ Child :: [].{
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
+
+	## The view as template ops, for the op list of a parent (the release-ops platform flavor).
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -199,7 +203,7 @@ boink_view = |boink_step, boink_props|
 		[Static("class", "child")],
 		[
 			View.node("button", [Static("class", "bump"), boink_on(boink_step, boink_props, "click n", 0, 0)], [View.text("bump")]),
-			boink_scope("n", View.node("label", [Static("class", "n")], [TextOf(boink_t(boink_step, boink_props, 0))])),
+			View.node("label", [Static("class", "n")], [TextOf(boink_t(boink_step, boink_props, 0))]),
 			Await(
 				boink_t(boink_step, boink_props, 1),
 				View.node("label", [Static("class", "wait")], [View.text("wait")]),
@@ -207,3 +211,69 @@ boink_view = |boink_step, boink_props|
 			),
 		],
 	)
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "n q"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 3, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "child", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "bump", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click n", b: "", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "bump", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "n", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
+	{ c: 17, n: 0, a: "", b: "", i: 1, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "wait", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "wait", b: "", i: 0, j: 0 },
+]
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb = |boink_step, boink_props, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_ab = |boink_step, boink_props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+# The start box of an await (op 17, docs/BOINK_TASK_WRITES.md 4.3): the host calls it with
+# the pending part's block (the task's owner) and the key; the settle gives the platform
+# that block and the part, and the platform lowers the part and swaps it in.
+# The start gets the model and the env of the call: a task binds the items it reads there.
+boink_aw = |boink_step, boink_props, boink_j, boink_cx, boink_settle!| {
+	boink_s = match boink_j {
+		0 => boink_await_0(boink_step, boink_props)
+		_ => crash "boink: no await ${boink_j.to_str()} in Child.boink"
+	}
+	Box.box(
+		|boink_c| {
+			boink_b = boink_c.block
+			boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_b), |boink_p| boink_settle!(boink_b, boink_p))
+			boink_c.model
+		},
+	)
+}
+
+boink_op = |boink_step, boink_props, boink_o, boink_cx, boink_st, boink_settle!| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		17 => { code: 17, n: 0, a: "", b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i), keys: boink_st.keys, act: boink_aw(boink_step, boink_props, boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_step, boink_props, boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list = |boink_step, boink_props, boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st, boink_settle!))
+
+boink_template : _, { q : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, n : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, label : _, List(U64), U64 -> Str, .. }, _, _, _ -> _
+boink_template = |boink_step, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_step, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)

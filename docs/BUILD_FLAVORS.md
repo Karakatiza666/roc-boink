@@ -74,7 +74,7 @@ A production build never names `roc_dev`, so the linker (`--gc-sections`) drops 
 
 ### 1.3 DVUI (`platforms/dvui/`)
 
-One main.roc and two hosts (the window host and the headless host, built from the same `host/main.zig`). The platform takes `main : App(Model)`, calls `main.init!` and lowers `main.view` at run time (`Template.lower_await_checked`); a production build reads none of the optional fields, so an app's `ops`, `keep` or `dev` costs nothing there. A template app on DVUI gives the view of its module (`view = Counter.view`, boink's DVUI target), not `ops`. A dev build (`boink dev`) has `dev: {}`, the generated `keep` and `ops: Counter.ops` in its copy: boink compiles the templates with the `dvui-dev` schema (the DVUI schema with the op list, `schema.zig` `dvui_dev`), and the platform draws from `ops` (level 2 swaps them) and keeps the model. The host's dev mode is `host/dev.zig`, reached only through `roc_dev`. The SDK (`scripts/package-dvui.sh`) shows the header `app [Model, main]`.
+One main.roc and two hosts (the window host and the headless host, built from the same `host/main.zig`). The platform takes `main : App(Model)`, calls `main.init!` and draws from `main.ops`, the op list of a `.boink` template; an app with no `ops` has its `main.view` lowered at run time (`Template.lower_await_checked`). A template app names `ops` (`ops = Counter.ops`), and boink adds it to its copy of an app that does not, in every build. A dev build (`boink dev`) also has `dev: {}` and the generated `keep` in its copy: level 2 swaps `ops`, and the platform keeps the model. The host's dev mode is `host/dev.zig`, reached only through `roc_dev`. The SDK (`scripts/package-dvui.sh`) shows the header `app [Model, main]`.
 
 ### 1.4 macOS (`platforms/macos/`)
 

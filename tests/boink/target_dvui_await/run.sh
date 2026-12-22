@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AW6.1a (docs/BOINK_TASK_WRITES.md "AW6.1a result"): `{#await}` in the view lowering (the
+# AW6.1a (docs/BOINK_TASK_WRITES.md "AW6.1a result"): `{#await}` (the
 # DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Loads.roc and Loads.roc.map, with
 #      `Await` in a scope of its key's read set, the part views with the labels of a settled

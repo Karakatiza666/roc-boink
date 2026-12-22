@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RT14: `{#await}` `delay={150}` in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# RT14: `{#await}` `delay={150}` (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Delay.roc and Delay.roc.map;
 #   2. `boink explain` (the scope check) equals Delay.explain.txt;
 #   3. `roc check` and `roc test` of app.roc (the writes and the law).

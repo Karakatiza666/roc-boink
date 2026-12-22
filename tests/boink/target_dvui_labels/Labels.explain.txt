@@ -1,7 +1,6 @@
 Labels.boink:17:25  hole  title  reads draft
 Labels.boink:19:38  hole  bind:value  reads draft
 Labels.boink:19:38  handler  bind:value (input), no list  writes draft
-Labels.boink:20:3  scope  <checkbox>  reads open dark (checked and disabled share it)
 Labels.boink:20:31  hole  checked  reads open
 Labels.boink:20:47  hole  disabled  reads dark
 Labels.boink:21:34  handler  click, no list  writes dark

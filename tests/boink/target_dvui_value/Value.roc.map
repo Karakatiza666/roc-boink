@@ -1,15 +1,15 @@
 # source Value.boink
 # boink map v2: Value.roc (generated line col, source line col, length)
-8 1 4 1 94
-9 1 5 1 90
-10 1 6 1 47
-11 1 7 1 64
-39 14 12 27 5
-44 14 12 42 5
-49 14 14 64 6
-61 50 13 44 9
-67 52 14 44 10
-73 36 15 41 9
-96 5 17 13 41
-n 85 8 91 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 92 4 92 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+10 1 4 1 94
+11 1 5 1 90
+12 1 6 1 47
+13 1 7 1 64
+45 14 12 27 5
+50 14 12 42 5
+55 14 14 64 6
+67 50 13 44 9
+73 52 14 44 10
+79 36 15 41 9
+102 5 17 13 41
+n 91 8 97 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 98 4 98 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`

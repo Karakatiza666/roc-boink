@@ -4,7 +4,9 @@ RecTree.boink:14:50  handler  click, full  writes n.open
 RecTree.boink:14:69  hole  text  reads n.name
 RecTree.boink:15:16  hole  id  reads n.id
 RecTree.boink:15:50  handler  click, full  writes n.kids /next
+RecTree.boink:15:50  rest  writes nothing
 RecTree.boink:16:5  write  n.kids = n.kids.append(Tree.leaf(next, "new"))  writes n.kids
+RecTree.boink:16:5  arm 0  writes n.kids /next
 RecTree.boink:17:5  write  next = next + 1  writes /next
 RecTree.boink:20:3  scope  <Mark>  labels n.id n.name
 RecTree.boink:21:8  hole  {#if}  reads n.open

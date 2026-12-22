@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import Cards
 
 # A component with an `{#await}` as .boink templates on the DVUI platform
@@ -16,10 +17,13 @@ import Cards
 # headless host.
 Model : Cards.Model
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Cards.init!(args, ctx)
 
 view : View(Model)
 view = Cards.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Cards.ops

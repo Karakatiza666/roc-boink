@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AW9.3 (docs/BOINK_TASK_WRITES.md "AW9.3 result"): an `{#await}` whose task reads an
-# `{#each}` item, in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# `{#each}` item, (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Items.roc and Items.roc.map, with
 #      each row's `Await` in a scope of its key's read set (`/rows /rows.q`, the item path
 #      the task reads), the start that binds the row from the call, and the nested await of

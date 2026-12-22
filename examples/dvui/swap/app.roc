@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import Swap
 
 # Edit statements (`rows = rows.swap(0, 1)`, `append`, ...) as a .boink template on the
@@ -14,10 +15,13 @@ import Swap
 # (`Ctx.edit!`), and the engine applies them to the each with no keys call.
 Model : Swap.Model
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Swap.init!(args, ctx)
 
 view : View(Model)
 view = Swap.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Swap.ops

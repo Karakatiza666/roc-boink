@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import Fade
 
 # A fade-in and a leave as a .boink template on the DVUI platform (docs/dvui/TEMPLATES.md).
@@ -14,10 +15,13 @@ import Fade
 # app. `in:` and `out:` lower to `dvui.Tween` calls, static attributes that the host plays.
 Model : Fade.Model
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Fade.init!(args, ctx)
 
 view : View(Model)
 view = Fade.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Fade.ops

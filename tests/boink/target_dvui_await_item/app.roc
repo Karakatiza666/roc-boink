@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Items
 
@@ -20,13 +21,16 @@ Model : Items.Model
 start : Model
 start = { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "b", n: 0 }, { id: 3, q: "c", n: 0 }], other: 0 }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Items.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Items.ops
 
 # Three awaits, pending: the key of each is the item path its task reads (`row.q`).
 expect {

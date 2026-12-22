@@ -85,7 +85,7 @@ expect law
 # the DVUI engine has no field table, so it reconciles the list in full (the keys hole and the
 # 8 labels: 9 calls). A keep_if reports `remove` and frees the blocks with no keys call.
 click #relabel
-expect calls 9
+expect calls 1
 expect texts label.row "r8" "r5" "r1" "r2!" "r4" "r6" "r9" "r10"
 expect law
 click #keep-odd

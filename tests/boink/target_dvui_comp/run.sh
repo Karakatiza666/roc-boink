@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AW14 (docs/BOINK_TASK_WRITES.md "AW14 result"): the write labels of a component's
-# handlers, in the view lowering (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
+# handlers, (the DVUI schema). Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the dvui schema: Tally.roc, Board.roc and their
 #      maps, with the component's handlers writing relative labels (`click n`, also in
 #      its `{#if}` branch) and each use giving its write base (`Keyed("\u(2)/a", ...)`,

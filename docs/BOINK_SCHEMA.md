@@ -1095,6 +1095,8 @@ The lists of `tests/lsp/client.py` do not change: `Features.boink` has no functi
 
 ## 20. The view lowering: labels in a DVUI view (DL, 2026-11-26)
 
+Since 0.0.8 (D9 of `docs/TEMPLATE_TARGETS.md`) no shipped schema uses the view lowering: DVUI draws from the op list in every build. The lowering stays in boink, tested with the schema `dvui_view`; this section records it.
+
 The DVUI platform lowers the `view` of a template at run time (`Template.lower_checked`, decision D7 of `docs/TEMPLATE_TARGETS.md`); the web and desktop platforms take the module's op list. Before DL boink wrote the read and write sets only into the op list, so each hole of a DVUI template read all. The View IR can carry the labels: a label scope is `Keyed("\u(1)labels", child)` (`Lift.scope`), and a handler's labels follow its event after a space (`Attr.writes`). The DVUI host compiles both with sets. So boink writes the labels into the view, and nothing changes in `Dvui.roc`, `packages/core`, the engine or the platform.
 
 ### 20.1 Schema field `lowering`
@@ -1102,9 +1104,9 @@ The DVUI platform lowers the `view` of a template at run time (`Template.lower_c
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `lowering` | `ops` or `view` | `ops` | what the platform lowers. `ops`: boink writes the op list with masks (`ops = boink_template`) and no labels in the view (HTML). `view`: boink writes label scopes and handler labels into the view and writes no op list, no spec lists and no `ops` (DVUI) |
-| `awaits` (AW6.5a, 2026-11-27) | bool | `true` | the platform settles an `{#await}` part. `false`: `{#await}` is the error `AWAIT TARGET`. `packages/macos/boink.zon` set `false` until macOS step M10 (2026-11-28) and sets `true` since (the adapter's `startAwait`, `Host.settle!`); `packages/dvui/boink.zon` sets `true` (AW6.1a: the view lowering writes `Await` in its key scope). A frontend's own field: an included schema cannot set it |
+| `awaits` (AW6.5a, 2026-11-27) | bool | `true` | the platform settles an `{#await}` part. `false`: `{#await}` is the error `AWAIT TARGET`. `packages/macos/boink.zon` set `false` until macOS step M10 (2026-11-28) and sets `true` since (the adapter's `startAwait`, `Host.settle!`); `packages/dvui/boink.zon` sets `true` (AW6.1a). A frontend's own field: an included schema cannot set it |
 
-`lowering` is the schema's own. An included schema cannot set it (a compile error in `resolve`). `packages/dvui/boink.zon` has `.lowering = .view` (one line, inside freeze exception 3.4 of `docs/TEMPLATE_TARGETS.md`).
+`lowering` is the schema's own. An included schema cannot set it (a compile error in `resolve`). No shipped `.zon` sets it.
 
 ### 20.2 What boink writes
 

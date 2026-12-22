@@ -3,6 +3,8 @@
 import core.View
 import core.Attr
 import Ix
+import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Page.boink:2 (verbatim) ----
 # C11, the DVUI schema: content of a slot with an argument shows the index of an each over
@@ -17,6 +19,10 @@ Page :: [].{
 
 	view : View(Model)
 	view = boink_view
+
+	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -76,7 +82,74 @@ boink_view : View(Model)
 boink_view =
 	{
 		boink_cd = boink_cn0({})
-		View.node("window", [Static("title", "slots_ix")], [View.node("column", [Static("gap", "4")], [boink_scope("/ix.xs", Keyed("\u(2)xs:/ix.xs", Ix.view(0, { xs: boink_bind_0_xs }, { list: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/ix.xs", boink_scope("# /xs@0#", Each(boink_k(boink_cf0, 0), boink_scope("/xs@0#", View.node("label", [Static("class", "xm")], [TextOf(boink_t(boink_cf0, 0))])))))))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) })))])])
+		View.node("window", [Static("title", "slots_ix")], [View.node("column", [Static("gap", "4")], [Keyed("\u(2)xs:/ix.xs", Ix.view(0, { xs: boink_bind_0_xs }, { list: |boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("# /xs@0#", Each(boink_k(boink_cf0, 0), View.node("label", [Static("class", "xm")], [TextOf(boink_t(boink_cf0, 0))])))))])({ ..boink_cd, k: boink_dk0, a0: boink_ar0 }) }))])])
 	}
 
 boink_cn0 = |_| { k: 0.U64, a0: { p0: |_, _, _| crash "boink: no slot argument" } }
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "ix.xs xs@0#"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "window", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "title", b: "slots_ix", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "gap", b: "4", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "ix.xs", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)xs:/ix.xs", b: "", i: 0, j: 0 },
+	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
+]
+
+boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_1 = [
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "# /xs@0#", b: "", i: 0, j: 0 },
+	{ c: 4, n: 0, a: "", b: "1", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "xm", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 0, j: 0 },
+]
+
+# The ops of the components used here.
+boink_comp = |boink_cn, boink_n, boink_cx, boink_st, boink_settle!|
+	match boink_n {
+		0 => Ix.ops(0, { xs: boink_bind_0_xs }, { list: { ops: |boink_ar, boink_dk| boink_kl({ ..boink_cn, k: boink_dk, a0: boink_ar }, boink_spec_1, boink_cx, boink_st, boink_settle!), n: 1.U32 } }, boink_cx, boink_st, boink_settle!)
+		_ => []
+	}
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb : _, U64 -> Box((Template.Call(Model) -> Str))
+boink_tb = |boink_cn, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_cn, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_kb : _, U64 -> Box((Template.Call(Model) -> List(Str)))
+boink_kb = |boink_cn, boink_i| Box.box(|boink_c| boink_keys(boink_i, boink_cn, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_op = |boink_cn, boink_o, _boink_cx, boink_st, _boink_settle!| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_cn, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_cn, boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_cn, boink_o.j), keys: boink_kb(boink_cn, boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list : _, List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _, (Template.Block, View(Model) => {}) -> List(Template.Op(Model))
+boink_list = |boink_cn, boink_spec, boink_cx, boink_st, boink_settle!|
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp(boink_cn, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_cn, boink_o, boink_cx, boink_st, boink_settle!)))
+
+boink_kl = |boink_cn, boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_cn, boink_o, boink_cx, boink_st, boink_settle!))
+
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, boink_settle!| Template.{ ops: boink_list(boink_cn0({}), boink_spec_0, boink_cx, boink_stubs({}), boink_settle!), gates: [] }

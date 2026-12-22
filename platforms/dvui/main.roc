@@ -1,11 +1,11 @@
 ## The desktop platform (layer 1, docs/gpu/DESIGN.md): a native Linux app
 ## that renders its `View` with DVUI and runs `Io` tasks on fibers. The app
 ## is one value, `main : App(Model)` (core `App`): `init!` gets the command-line
-## arguments (joined by newlines) and a `Ctx`, `view` is built once. This platform
-## lowers `view` at run time. Only a dev build (`boink dev` writes `dev: {}` and `ops`
-## into its copy of the app) reads the optional fields: it draws from `ops`, so new markup
-## swaps in with no build, and keeps the model over a rebuild with `keep`. A production
-## build reads none of them, so the compiler drops them.
+## arguments (joined by newlines) and a `Ctx`, `view` is built once. This platform draws
+## from the app's `ops` (the op list of a `.boink` template); an app with no `ops` has
+## its `view` lowered at run time. Only a dev build (`boink dev` writes `dev: {}` into its
+## copy of the app) reads `keep`, which holds the model over a rebuild, so the compiler
+## drops it from a production build.
 ## Release name `boink-dvui-platform`; apps import it as `pf`.
 platform ""
 	requires {
@@ -102,16 +102,12 @@ init_for_host! = |flags| {
 	Box.box(app_init!(flags, ctx_for(0)))
 }
 
-# A dev build of a template app gives `ops` (boink's op list, which level 2 swaps); any
-# other build lowers `view` at run time.
+# A template app gives `ops` (boink's op list, which dev level 2 swaps); an L3 app lowers
+# `view` at run time.
 view_for_host : {} -> Template(Model)
 view_for_host = |{}|
-	match main.?dev {
-		Ok(_) =>
-			match main.?ops {
-				Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
-				Err(MissingField) => Template.lower_await_checked(app_view, ctx_for, settle_for!, settle_roots)
-			}
+	match main.?ops {
+		Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
 		Err(MissingField) => Template.lower_await_checked(app_view, ctx_for, settle_for!, settle_roots)
 	}
 

@@ -1366,7 +1366,7 @@ The handler calls the `label` hole of the 100 changed rows (about 100 calls, no 
 | The item type | A record of numbers, strings, booleans, tags, optional fields, records and lists. A nominal or opaque type (`Cell := ...`) is a plain write; `boink explain` says why, and notes a full write of a list that a map could refresh |
 | Cost | 0 bytes for an app that does not use them. A `map` adds its function and a compare function to the app (jsbench: about 1 KB) |
 
-`boink explain` prints `map rows  reports the changed items (patch), compares rows.id rows.label` at each statement. Platforms: web, Blitz and macOS refresh the named items and holes; DVUI reconciles the list in full for a `map` (its view lowering has no field table) and applies `keep_if` and `drop_if` as removals.
+`boink explain` prints `map rows  reports the changed items (patch), compares rows.id rows.label` at each statement. Platforms: web, Blitz, macOS and DVUI refresh the named items and holes.
 
 ## Lazy lists
 

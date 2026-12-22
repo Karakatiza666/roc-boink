@@ -2,6 +2,8 @@
 ## boink 0.0.7, source hash f9e2b329f5d1813e
 import core.View
 import core.Attr
+import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Card.boink:2 (verbatim) ----
 # JF7 C5, the DVUI schema. A component with three slots: `header` with a fallback among the
@@ -19,6 +21,9 @@ Card :: [].{
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
+
+	## The view as template ops, for the op list of a parent (the release-ops platform flavor).
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -79,3 +84,101 @@ boink_view = |boink_step, boink_props, boink_sl|
 			),
 		],
 	)
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "open"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 4, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "card", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "tog", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click open", b: "", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "toggle", b: "", i: 0, j: 0 },
+	{ c: 103, n: 0, a: "row", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "head", i: 0, j: 0 },
+	{ c: 102, n: 1, a: "", b: "", i: 0, j: 0 },
+	{ c: 5, n: 0, a: "", b: "1", i: 1, j: 0 },
+	{ c: 102, n: 1, a: "", b: "", i: 1, j: 1 },
+	{ c: 103, n: 1, a: "column", b: "", i: 1, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "list", i: 0, j: 0 },
+	{ c: 102, n: 1, a: "", b: "", i: 2, j: 2 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "last", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "last", b: "", i: 0, j: 0 },
+]
+
+boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_1 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "fb", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
+]
+
+boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_2 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "none", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "none", b: "", i: 0, j: 0 },
+]
+
+boink_spec_3 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_3 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+]
+
+# The op list of a switch branch: table, key.
+boink_branch = |boink_bt, _boink_key|
+	match boink_bt {
+		0 => boink_spec_1
+		1 => boink_spec_2
+		2 => boink_spec_3
+		_ => []
+	}
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb = |boink_step, boink_props, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_ab = |boink_step, boink_props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+boink_op = |boink_step, boink_props, boink_sl, boink_o, boink_cx, boink_st| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_step, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_step, boink_props, boink_sl, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st), gates: [] }) }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_step, boink_props, boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list = |boink_step, boink_props, boink_sl, boink_spec, boink_cx, boink_st|
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 102) boink_a.concat(boink_slot(boink_step, boink_props, boink_sl, boink_o, boink_cx, boink_st)) else if (boink_o.c == 103) boink_a.append(boink_op(boink_step, boink_props, boink_sl, { ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }, boink_cx, boink_st)) else boink_a.append(boink_op(boink_step, boink_props, boink_sl, boink_o, boink_cx, boink_st)))
+
+boink_slot = |boink_step, boink_props, boink_sl, boink_o, boink_cx, boink_st| {
+	boink_s = match boink_o.i {
+		0 => boink_sl.header
+		1 => boink_sl.children
+		_ => boink_sl.extra
+	}
+	if (boink_s.n == 0 and boink_o.n == 1) boink_list(boink_step, boink_props, boink_sl, boink_branch(boink_o.j, ""), boink_cx, boink_st) else boink_s.ops
+}
+
+boink_sn = |boink_sl, boink_i|
+	match boink_i {
+		0 => (if (boink_sl.header.n == 0) 1 else boink_sl.header.n)
+		_ => boink_sl.extra.n
+	}
+
+boink_template : _, { open : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, title : _, List(U64), U64 -> Str, .. }, _, _, _, _ -> _
+boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

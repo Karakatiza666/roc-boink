@@ -2,6 +2,8 @@
 ## boink 0.0.7, source hash 738afad57a00073f
 import core.View
 import core.Attr
+import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Ix.boink:2 (verbatim) ----
 # C11, the DVUI schema: an each over a list in a slot argument. `cut` drops the first item
@@ -15,6 +17,9 @@ Ix :: [].{
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.
 	view = boink_view
+
+	## The view as template ops, for the op list of a parent (the release-ops platform flavor).
+	ops = boink_template
 }
 
 # ---- components ----
@@ -47,3 +52,50 @@ boink_view = |boink_step, boink_props, boink_sl|
 		[Static("class", "ix")],
 		(boink_sl.list)({ p0: boink_arg_0_0(boink_step, boink_props) }, boink_step + 0).concat([View.node("button", [Static("class", "cut"), boink_on(boink_step, boink_props, "click xs", U8.bitwise_and(4, boink_props.xs.modes).to_u16(), 0)], [View.text("cut")])]),
 	)
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 103, n: 1, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "ix", i: 0, j: 0 },
+	{ c: 104, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "cut", i: 0, j: 0 },
+	{ c: 24, n: 0, a: "click xs", b: "", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "cut", b: "", i: 0, j: 0 },
+]
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_ab = |boink_step, boink_props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_step, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+# The mask of each handler's write modes: the `modes` of the bindable props it writes.
+boink_modes = |boink_props, boink_i|
+	match boink_i {
+		0 => boink_props.xs.modes
+		_ => 7
+	}
+
+boink_op = |boink_step, boink_props, boink_o, _boink_cx, boink_st| {
+	boink_code = boink_o.c
+	match boink_code {
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_modes(boink_props, boink_o.i)) else boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_step, boink_props, boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list = |boink_step, boink_props, boink_sl, boink_spec, boink_cx, boink_st|
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 104) boink_a.concat(boink_dslot(boink_step, boink_props, boink_sl, boink_o, boink_cx, boink_st)) else if (boink_o.c == 103) boink_a.append(boink_op(boink_step, boink_props, { ..boink_o, c: 1, n: boink_o.n + boink_sn(boink_sl, boink_o.i) }, boink_cx, boink_st)) else boink_a.append(boink_op(boink_step, boink_props, boink_o, boink_cx, boink_st)))
+
+boink_dslot = |boink_step, boink_props, boink_sl, _boink_o, _boink_cx, _boink_st|
+	(boink_sl.list.ops)({ p0: boink_arg_0_0(boink_step, boink_props) }, boink_step + 0)
+
+boink_sn = |boink_sl, _boink_i|
+	boink_sl.list.n
+
+boink_template : _, { xs : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, .. }, _, _, _, _ -> _
+boink_template = |boink_step, boink_props, boink_sl, boink_cx, boink_st, _boink_settle!| boink_list(boink_step, boink_props, boink_sl, boink_spec_0, boink_cx, boink_st)

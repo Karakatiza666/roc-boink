@@ -5,6 +5,8 @@ import core.Attr
 import Card
 import Mid
 import Items
+import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Page.boink:2 (verbatim) ----
 # JF7 C5, the DVUI schema. Component children: Card `a` gets content for each slot, Card `b`
@@ -22,6 +24,10 @@ Page :: [].{
 
 	view : View(Model)
 	view = boink_view
+
+	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -173,11 +179,6 @@ boink_k = |boink_cn, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, 
 boink_on : _, Str, U16, U64 -> Attr(Model)
 boink_on = |boink_cn, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_cn, boink_m, boink_env, boink_d, boink_ev)))
 
-# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
-# in another does not join; `=` alone is the stored mark of the each after it (W5).
-boink_scope : Str, View(Model) -> View(Model)
-boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
-
 boink_view : View(Model)
 boink_view =
 	{
@@ -190,20 +191,20 @@ boink_view =
 					"column",
 					[Static("gap", "4")],
 					[
-						View.node("button", [Static("id", "inc"), boink_on(boink_cd, "click /n", 0, 0)], [View.text("inc")]),
-						View.node("button", [Static("id", "name"), boink_on(boink_cd, "click /name", 0, 1)], [View.text("name")]),
-						boink_scope("/n", View.node("label", [Static("id", "n")], [View.text("n:"), TextOf(boink_t(boink_cd, 0))])),
-						boink_scope("/a.open", Keyed("\u(2)open:/a.open", Card.view(0, { open: boink_bind_0_open, title: boink_prop_0_title }, { header: [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/name", View.node("label", [Static("class", "h")], [View.text("h:"), TextOf(boink_t(boink_cd, 1))]))))], children: [Keyed("\u(1)/", Keyed("\u(2)/", View.node(
+						View.node("button", [Static("id", "inc"), boink_on(boink_cd, "click", 0, 0)], [View.text("inc")]),
+						View.node("button", [Static("id", "name"), boink_on(boink_cd, "click", 0, 1)], [View.text("name")]),
+						View.node("label", [Static("id", "n")], [View.text("n:"), TextOf(boink_t(boink_cd, 0))]),
+						Keyed("\u(2)open:/a.open", Card.view(0, { open: boink_bind_0_open, title: boink_prop_0_title }, { header: [Keyed("\u(1)/", Keyed("\u(2)/", View.node("label", [Static("class", "h")], [View.text("h:"), TextOf(boink_t(boink_cd, 1))])))], children: [Keyed("\u(1)/", Keyed("\u(2)/", View.node(
 							"column",
 							[Static("class", "kid")],
 							[
-								View.node("button", [Static("class", "kinc"), boink_on(boink_cd, "click /n", 0, 2)], [View.text("k")]),
-								boink_scope("/n", View.node("label", [Static("class", "kn")], [View.text("k:"), TextOf(boink_t(boink_cd, 0))])),
+								View.node("button", [Static("class", "kinc"), boink_on(boink_cd, "click", 0, 2)], [View.text("k")]),
+								View.node("label", [Static("class", "kn")], [View.text("k:"), TextOf(boink_t(boink_cd, 0))]),
 							],
-						)))], extra: [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/name", View.node("label", [Static("class", "x1")], [View.text("x:"), TextOf(boink_t(boink_cd, 1))])))), Keyed("\u(1)/", Keyed("\u(2)/", View.node("label", [Static("class", "x2")], [View.text("a:"), TextOf(boink_t(boink_cd, 2))])))] }))),
-						boink_scope("/b.open", Keyed("\u(2)open:/b.open", Card.view(0, { open: boink_bind_1_open, title: boink_prop_1_title }, { header: [], children: [], extra: [] }))),
-						boink_scope("/name /m.mv /m.c", Keyed("\u(2)mv:/m.mv c:/m.c", Mid.view(0, { mv: boink_bind_2_mv, c: boink_bind_2_c, title: boink_prop_2_title }, { children: |_boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/name", View.node("label", [Static("class", "az")], [View.text("z:"), TextOf(boink_t(boink_cf0, 1))]))))])({ ..boink_cd, k: boink_dk0 }) }))),
-						boink_scope("/it.items", Keyed("\u(2)items:/it.items", Items.view(0, { items: boink_bind_3_items }, { row: |boink_ar1, boink_dk1| (|boink_cf1| [Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/it.items", View.node("label", [Static("class", "nm")], [TextOf(boink_t(boink_cf1, 3))])))), Keyed("\u(1)/", Keyed("\u(2)/", boink_scope("/it.items|/n /it.items", EachBy(1, boink_k(boink_cf1, 0), boink_t(boink_cf1, 4), View.node("label", [Static("class", "t")], [boink_scope("/it.items", TextOf(boink_t(boink_cf1, 5))), boink_scope("/n", TextOf(boink_t(boink_cf1, 0)))]))))), Keyed("\u(1)/", Keyed("\u(2)/", View.node("button", [Static("class", "up"), boink_on(boink_cf1, "click /n", 0, 3)], [View.text("up")])))])({ ..boink_cd, k: boink_dk1, a0: boink_ar1 }) }))),
+						)))], extra: [Keyed("\u(1)/", Keyed("\u(2)/", View.node("label", [Static("class", "x1")], [View.text("x:"), TextOf(boink_t(boink_cd, 1))]))), Keyed("\u(1)/", Keyed("\u(2)/", View.node("label", [Static("class", "x2")], [View.text("a:"), TextOf(boink_t(boink_cd, 2))])))] })),
+						Keyed("\u(2)open:/b.open", Card.view(0, { open: boink_bind_1_open, title: boink_prop_1_title }, { header: [], children: [], extra: [] })),
+						Keyed("\u(2)mv:/m.mv c:/m.c", Mid.view(0, { mv: boink_bind_2_mv, c: boink_bind_2_c, title: boink_prop_2_title }, { children: |_boink_ar0, boink_dk0| (|boink_cf0| [Keyed("\u(1)/", Keyed("\u(2)/", View.node("label", [Static("class", "az")], [View.text("z:"), TextOf(boink_t(boink_cf0, 1))])))])({ ..boink_cd, k: boink_dk0 }) })),
+						Keyed("\u(2)items:/it.items", Items.view(0, { items: boink_bind_3_items }, { row: |boink_ar1, boink_dk1| (|boink_cf1| [Keyed("\u(1)/", Keyed("\u(2)/", View.node("label", [Static("class", "nm")], [TextOf(boink_t(boink_cf1, 3))]))), Keyed("\u(1)/", Keyed("\u(2)/", EachBy(1, boink_k(boink_cf1, 0), boink_t(boink_cf1, 4), View.node("label", [Static("class", "t")], [TextOf(boink_t(boink_cf1, 5)), TextOf(boink_t(boink_cf1, 0))])))), Keyed("\u(1)/", Keyed("\u(2)/", View.node("button", [Static("class", "up"), boink_on(boink_cf1, "click", 0, 3)], [View.text("up")])))])({ ..boink_cd, k: boink_dk1, a0: boink_ar1 }) })),
 					],
 				),
 			],
@@ -211,3 +212,168 @@ boink_view =
 	}
 
 boink_cn0 = |_| { k: 0.U64, a0: { p0: |_, _, _| crash "boink: no slot argument" } }
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "n name a.open b.open m.mv m.c it.items"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "window", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "title", b: "slots", i: 0, j: 0 },
+	{ c: 1, n: 7, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "gap", b: "4", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "inc", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "1", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "inc", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "name", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "2", i: 1, j: 0 },
+	{ c: 2, n: 0, a: "name", b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "n", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "n:", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "a.open", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)open:/a.open", b: "", i: 0, j: 0 },
+	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "b.open", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)open:/b.open", b: "", i: 0, j: 0 },
+	{ c: 100, n: 0, a: "", b: "", i: 1, j: 0 },
+	{ c: 7, n: 1, a: "name m.mv m.c", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)mv:/m.mv c:/m.c", b: "", i: 0, j: 0 },
+	{ c: 100, n: 0, a: "", b: "", i: 2, j: 0 },
+	{ c: 7, n: 1, a: "it.items", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)items:/it.items", b: "", i: 0, j: 0 },
+	{ c: 100, n: 0, a: "", b: "", i: 3, j: 0 },
+]
+
+boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_1 = [
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "h", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "h:", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
+]
+
+boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_2 = [
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "kid", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "kinc", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "1", i: 2, j: 0 },
+	{ c: 2, n: 0, a: "k", b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "kn", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "k:", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
+]
+
+boink_spec_3 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_3 = [
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "x1", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "x:", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "x2", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "a:", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "", i: 2, j: 0 },
+]
+
+boink_spec_4 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_4 = [
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "az", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "z:", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
+]
+
+boink_spec_5 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_5 = [
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "nm", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "64", i: 3, j: 0 },
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 9, n: 1, a: "", b: "64 65", i: 0, j: 4 },
+	{ c: 1, n: 2, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "t", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "64", i: 5, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/", b: "", i: 0, j: 0 },
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "up", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "1", i: 3, j: 0 },
+	{ c: 2, n: 0, a: "up", b: "", i: 0, j: 0 },
+]
+
+# The ops of the components used here.
+boink_comp = |boink_cn, boink_n, boink_cx, boink_st, boink_settle!|
+	match boink_n {
+		0 => Card.ops(0, { open: boink_bind_0_open, title: boink_prop_0_title }, { header: { ops: boink_kl(boink_cn, boink_spec_1, boink_cx, boink_st, boink_settle!), n: 1.U32 }, children: { ops: boink_kl(boink_cn, boink_spec_2, boink_cx, boink_st, boink_settle!), n: 1.U32 }, extra: { ops: boink_kl(boink_cn, boink_spec_3, boink_cx, boink_st, boink_settle!), n: 2.U32 } }, boink_cx, boink_st, boink_settle!)
+		1 => Card.ops(0, { open: boink_bind_1_open, title: boink_prop_1_title }, { header: { ops: [], n: 0.U32 }, children: { ops: [], n: 0.U32 }, extra: { ops: [], n: 0.U32 } }, boink_cx, boink_st, boink_settle!)
+		2 => Mid.ops(0, { mv: boink_bind_2_mv, c: boink_bind_2_c, title: boink_prop_2_title }, { children: { ops: |_boink_ar, boink_dk| boink_kl({ ..boink_cn, k: boink_dk }, boink_spec_4, boink_cx, boink_st, boink_settle!), n: 1.U32 } }, boink_cx, boink_st, boink_settle!)
+		3 => Items.ops(0, { items: boink_bind_3_items }, { row: { ops: |boink_ar, boink_dk| boink_kl({ ..boink_cn, k: boink_dk, a0: boink_ar }, boink_spec_5, boink_cx, boink_st, boink_settle!), n: 3.U32 } }, boink_cx, boink_st, boink_settle!)
+		_ => []
+	}
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb : _, U64 -> Box((Template.Call(Model) -> Str))
+boink_tb = |boink_cn, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_cn, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_kb : _, U64 -> Box((Template.Call(Model) -> List(Str)))
+boink_kb = |boink_cn, boink_i| Box.box(|boink_c| boink_keys(boink_i, boink_cn, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_ab : _, U64 -> Box((Template.Call(Model) => Box(Model)))
+boink_ab = |boink_cn, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_cn, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+boink_op = |boink_cn, boink_o, _boink_cx, boink_st, _boink_settle!| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_cn, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_cn, boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_cn, boink_o.j), keys: boink_kb(boink_cn, boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_cn, boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list : _, List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _, (Template.Block, View(Model) => {}) -> List(Template.Op(Model))
+boink_list = |boink_cn, boink_spec, boink_cx, boink_st, boink_settle!|
+	boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp(boink_cn, boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op(boink_cn, boink_o, boink_cx, boink_st, boink_settle!)))
+
+boink_kl = |boink_cn, boink_spec, boink_cx, boink_st, boink_settle!| boink_spec.map(|boink_o| boink_op(boink_cn, boink_o, boink_cx, boink_st, boink_settle!))
+
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, boink_settle!| Template.{ ops: boink_list(boink_cn0({}), boink_spec_0, boink_cx, boink_stubs({}), boink_settle!), gates: [] }

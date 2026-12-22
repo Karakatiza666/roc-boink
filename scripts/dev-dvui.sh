@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # `boink dev` on a DVUI app (docs/TEMPLATES_DESIGN.md 12.1, "Dev mode on DVUI and macOS"),
 # headless: a copy of examples/dvui/counter in .tmp/dev-dvui/app/ (three levels deep, as
-# the example, so the header's paths hold) runs as its dev build (`dev: {}` and `ops` in the
-# copy's `App.{ ... }`), linked with the headless host (zig build dvui-dev-host) by the script
-# in BOINK_DEV_LINK, on a script (`--script`, the `dev MS` step). No window.
+# the example, so the header's paths hold) runs as its dev build (`dev: {}` and `keep` added to
+# the copy's `App.{ ... }`, which names `ops` as the example does), linked with the headless
+# host (zig build dvui-dev-host) by the script in BOINK_DEV_LINK, on a script (`--script`, the
+# `dev MS` step). No window.
 #
 # | Step | Edit                                 | Want                                                       |
 # |------|--------------------------------------|------------------------------------------------------------|
-# | 1    | none: build 1, 3 clicks on +         | the copy gets `dev`, `ops` and `keep`: `on main`; level 2  |
+# | 1    | none: build 1, 3 clicks on +         | the copy gets `dev` and `keep`: `on main`; level 2  |
 # | 2    | the + button's label (markup)        | no build; `dev-specs` starts `specs 1 1`; the host swaps;  |
 # |      |                                      | the tree has "add" and the count 3                         |
 # | 3    | the + handler (code)                 | build 2; build 1 ends (exit 0) and saves the model;        |
@@ -65,7 +66,7 @@ timeout 500 "$boink" dev --roc="$roc" --max-builds=2 --max-seconds=400 "$app" --
 pid=$!
 step 300 'boink dev: started build 1' "1: build 1 starts"
 step 30 '\[host\] dev: on \(state .*, build 1\)' "1: the app is the dev build with BOINK_DEV_BUILD=1"
-grep -qx "on main" "$w/app/.boink/app.keep" && grep -qx 'main = App.{ init!, view, dev: {}, ops: Counter.ops, keep }' "$sdir/app.roc" && ok "1: keep state on main (dev, ops and keep added to the copy)" || bad "1: keep state $(cat "$w/app/.boink/app.keep" 2>&1)"
+grep -qx "on main" "$w/app/.boink/app.keep" && grep -qx 'main = App.{ init!, view, ops, dev: {}, keep }' "$sdir/app.roc" && ok "1: keep state on main (dev and keep added to the copy)" || bad "1: keep state $(cat "$w/app/.boink/app.keep" 2>&1)"
 grep -q 'boink dev: dvui, level 2' "$log" && ok "1: level 2" || bad "1: not level 2: $(grep -m1 'boink dev: dvui' "$log")"
 step 30 '^dev start' "1: 3 clicks, then the dev loop"
 

@@ -2,6 +2,8 @@
 ## boink 0.0.7, source hash 7bdf50b45a5089ef
 import core.View
 import core.Attr
+import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Labels.boink:2 (verbatim) ----
 # DL (docs/BOINK_SCHEMA.md 20): the label scopes and the handler labels that boink writes
@@ -26,6 +28,10 @@ Labels :: [].{
 
 	view : View(Model)
 	view = boink_view
+
+	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -238,75 +244,202 @@ boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, b
 boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
-# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
-# in another does not join; `=` alone is the stored mark of the each after it (W5).
-boink_scope : Str, View(Model) -> View(Model)
-boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
-
 boink_view : View(Model)
 boink_view =
-	boink_scope(
-		"/draft",
-		View.node(
-			"window",
-			[Hole(11, "title", boink_t(0))],
-			[
-				View.node(
-					"column",
-					[Static("gap", "4")],
-					[
-						View.node("text_input", [Static("id", "draft"), Hole(12, "value", boink_t(1)), boink_on("input /draft", 0, 0)], []),
-						boink_scope("/open /dark", View.node("checkbox", [Static("id", "two"), Hole(13, "checked", boink_t(2)), Hole(13, "disabled", boink_t(3))], [])),
-						View.node("button", [Static("id", "dark"), boink_on("click /dark", 0, 1)], [View.text("dark")]),
-						View.node("button", [Static("id", "open"), boink_on("click /open", 0, 2)], [View.text("open")]),
-						View.node("button", [Static("id", "tab"), boink_on("click /tab", 0, 3)], [View.text("tab")]),
-						View.node("button", [Static("id", "key"), boink_on("click /k", 0, 4)], [View.text("key")]),
-						View.node("button", [Static("id", "reset"), boink_on("click /", 0, 5)], [View.text("reset")]),
-						View.node(
-							"column",
-							[Static("id", "list")],
-							[
-								boink_scope(
-									"/todos",
-									boink_scope(
-										"=",
-										Each(
-											boink_k(0),
-											View.node(
-												"row",
-												[Static("class", "todo")],
-												[
-													boink_scope("/todos.done", View.node("checkbox", [Hole(13, "checked", boink_t(4)), boink_on("change /todos[].done", 0, 6)], [])),
-													boink_scope("/todos.title", View.node("label", [], [TextOf(boink_t(5))])),
-													View.node("button", [Static("class", "remove"), boink_on("click /todos", 8, 7)], [View.text("x")]),
-												],
-											),
-										),
-									),
+	View.node(
+		"window",
+		[Hole(11, "title", boink_t(0))],
+		[
+			View.node(
+				"column",
+				[Static("gap", "4")],
+				[
+					View.node("text_input", [Static("id", "draft"), Hole(12, "value", boink_t(1)), boink_on("input", 0, 0)], []),
+					View.node("checkbox", [Static("id", "two"), Hole(13, "checked", boink_t(2)), Hole(13, "disabled", boink_t(3))], []),
+					View.node("button", [Static("id", "dark"), boink_on("click", 0, 1)], [View.text("dark")]),
+					View.node("button", [Static("id", "open"), boink_on("click", 0, 2)], [View.text("open")]),
+					View.node("button", [Static("id", "tab"), boink_on("click", 0, 3)], [View.text("tab")]),
+					View.node("button", [Static("id", "key"), boink_on("click", 0, 4)], [View.text("key")]),
+					View.node("button", [Static("id", "reset"), boink_on("click", 0, 5)], [View.text("reset")]),
+					View.node(
+						"column",
+						[Static("id", "list")],
+						[
+							Each(
+								boink_k(0),
+								View.node(
+									"row",
+									[Static("class", "todo")],
+									[
+										View.node("checkbox", [Hole(13, "checked", boink_t(4)), boink_on("change", 0, 6)], []),
+										View.node("label", [], [TextOf(boink_t(5))]),
+										View.node("button", [Static("class", "remove"), boink_on("click", 8, 7)], [View.text("x")]),
+									],
 								),
-							],
-						),
-						boink_scope("/open", Show(boink_t(2), boink_scope("/tab", View.node("label", [Static("id", "shown")], [TextOf(boink_t(6))])))),
-						boink_scope("/k", Switch(1, boink_t(7), |_| boink_scope("/k", View.node("label", [Static("id", "keyed")], [TextOf(boink_t(7))])))),
-						boink_scope(
-							"/tab",
-							Switch(
-								0,
-								boink_t(8),
-								|boink_key|
-									if boink_key == "0" {
-										View.node("label", [Static("id", "sw")], [View.text("zero")])
-									} else {
-										boink_scope("/tab", View.node("label", [Static("id", "sw")], [TextOf(boink_t(6))]))
-									},
 							),
-						),
-						View.node("column", [Static("id", "rows")], [boink_scope("/rows|/sel", boink_scope("=", EachBy(0, boink_k(1), boink_t(9), boink_scope("/rows.name", View.node("button", [Static("class", "row"), boink_on("click /sel", 3, 8)], [TextOf(boink_t(10))])))))]),
-						boink_scope("/sel", View.node("label", [Static("id", "sel")], [TextOf(boink_t(11))])),
-						boink_scope("/ticks", View.node("label", [Static("id", "ticks")], [TextOf(boink_t(12))])),
-						boink_scope("/ticks", Sub("every", "1000", boink_on("every", 0, 9))),
-					],
-				),
-			],
-		),
+						],
+					),
+					Show(boink_t(2), View.node("label", [Static("id", "shown")], [TextOf(boink_t(6))])),
+					Switch(1, boink_t(7), |_| View.node("label", [Static("id", "keyed")], [TextOf(boink_t(7))])),
+					Switch(
+						0,
+						boink_t(8),
+						|boink_key|
+							if boink_key == "0" {
+								View.node("label", [Static("id", "sw")], [View.text("zero")])
+							} else {
+								View.node("label", [Static("id", "sw")], [TextOf(boink_t(6))])
+							},
+					),
+					View.node("column", [Static("id", "rows")], [EachBy(0, boink_k(1), boink_t(9), View.node("button", [Static("class", "row"), boink_on("click", 3, 8)], [TextOf(boink_t(10))]))]),
+					View.node("label", [Static("id", "sel")], [TextOf(boink_t(11))]),
+					View.node("label", [Static("id", "ticks")], [TextOf(boink_t(12))]),
+					Sub("every", "1000", boink_on("every", 0, 9)),
+				],
+			),
+		],
 	)
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "draft open dark tab k todos todos.done todos[].done todos.title sel rows rows.name ticks"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "window", b: "", i: 0, j: 0 },
+	{ c: 11, n: 0, a: "title", b: "1", i: 0, j: 0 },
+	{ c: 1, n: 15, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "gap", b: "4", i: 0, j: 0 },
+	{ c: 1, n: 0, a: "text_input", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "draft", i: 0, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "1", i: 1, j: 0 },
+	{ c: 20, n: 0, a: "input", b: "1", i: 0, j: 0 },
+	{ c: 1, n: 0, a: "checkbox", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "two", i: 0, j: 0 },
+	{ c: 13, n: 0, a: "checked", b: "2", i: 2, j: 0 },
+	{ c: 13, n: 0, a: "disabled", b: "4", i: 3, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "dark", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "4", i: 1, j: 0 },
+	{ c: 2, n: 0, a: "dark", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "open", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "2", i: 2, j: 0 },
+	{ c: 2, n: 0, a: "open", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "tab", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "8", i: 3, j: 0 },
+	{ c: 2, n: 0, a: "tab", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "key", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "16", i: 4, j: 0 },
+	{ c: 2, n: 0, a: "key", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "reset", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "", i: 5, j: 0 },
+	{ c: 2, n: 0, a: "reset", b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "list", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
+	{ c: 4, n: 0, a: "", b: "32", i: 0, j: 0 },
+	{ c: 1, n: 3, a: "row", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "todo", i: 0, j: 0 },
+	{ c: 1, n: 0, a: "checkbox", b: "", i: 0, j: 0 },
+	{ c: 13, n: 0, a: "checked", b: "64", i: 4, j: 0 },
+	{ c: 20, n: 0, a: "change", b: "128", i: 6, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "256", i: 5, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "remove", i: 0, j: 0 },
+	{ c: 20, n: 1, a: "click", b: "32", i: 7, j: 0 },
+	{ c: 2, n: 0, a: "x", b: "", i: 0, j: 0 },
+	{ c: 5, n: 0, a: "", b: "2", i: 2, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "shown", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "8", i: 6, j: 0 },
+	{ c: 6, n: 1, a: "", b: "16", i: 7, j: 0 },
+	{ c: 6, n: 0, a: "", b: "8", i: 8, j: 1 },
+	{ c: 1, n: 1, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "rows", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
+	{ c: 9, n: 0, a: "", b: "1024 512", i: 1, j: 9 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "class", b: "row", i: 0, j: 0 },
+	{ c: 23, n: 0, a: "click", b: "512", i: 8, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2048", i: 10, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "sel", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "512", i: 11, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "ticks", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4096", i: 12, j: 0 },
+	{ c: 8, n: 65544, a: "every", b: "1000", i: 9, j: 0 },
+]
+
+boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_1 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "keyed", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "16", i: 7, j: 0 },
+]
+
+boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_2 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "sw", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "zero", b: "", i: 0, j: 0 },
+]
+
+boink_spec_3 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_3 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "sw", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "8", i: 6, j: 0 },
+]
+
+# The op list of a switch branch: table, key.
+boink_branch : U64, Str -> List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_branch = |boink_bt, boink_key|
+	match boink_bt {
+		0 => boink_spec_1
+		1 => if (boink_key == "0") boink_spec_2 else boink_spec_3
+		_ => []
+	}
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb : U64 -> Box((Template.Call(Model) -> Str))
+boink_tb = |boink_i| Box.box(|boink_c| boink_texts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_kb : U64 -> Box((Template.Call(Model) -> List(Str)))
+boink_kb = |boink_i| Box.box(|boink_c| boink_keys(boink_i, Box.unbox(boink_c.model), boink_c.env, 0))
+
+boink_ab : U64 -> Box((Template.Call(Model) => Box(Model)))
+boink_ab = |boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+
+boink_op = |boink_o, boink_cx, boink_st| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.j), keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st), gates: [] }) }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_o.i), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _ -> List(Template.Op(Model))
+boink_list = |boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st))
+
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, _boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }

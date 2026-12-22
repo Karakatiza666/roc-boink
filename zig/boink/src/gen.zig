@@ -17756,7 +17756,7 @@ test "targets (T6): the dvui schema gives View.node, kind 12 live values and its
     const head = "<script lang=\"roc\">\nModel : { n : Str, p : Str, f : F64, on : Bool }\n</script>\n";
     const src = head ++ "<window><column><text_input value={n} oninput={|e| n = e} /><select selected={p} onchange={|e| p = e}><option key=\"a\">A</option></select><label>{p}</label><slider bind:value={f} /><checkbox bind:checked={on} disabled={on}>x</checkbox><table><tr><th>h</th></tr></table></column></window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view }, &d);
     for ([_][]const u8{
         // The view lowering (DL): a scope of the element's holes, the handler's labels.
         "boink_scope(\"/n\", View.node(\"text_input\", [Hole(12, \"value\", boink_t(0)), boink_on(\"input /n\", 0, 0)], []))",
@@ -18053,7 +18053,7 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
     const body = "<window title={draft} theme={if dark \"d\" else \"l\"}><column><button onclick={|_| dark = !dark}>t</button><button onclick={|_| model = model}>all</button>{#each todos as t (t.id)}<checkbox bind:checked={t.done} />{/each}</column><label>{draft}</label></window>";
     const src = head ++ body;
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view, .explain = .text }, &d);
     for ([_][]const u8{
         // A window with 2 holes: one scope, the union of their sets.
         "boink_view =\n\tboink_scope(\n\t\t\"/draft /dark\",\n\t\tView.node(\n\t\t\t\"window\"",
@@ -18080,7 +18080,7 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
     // write base joins them.
     const comp = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<row><label>{n}</label><button onclick={|_| n = n + 1}>+</button></row>";
     var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
-    const oc = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui }, &dc);
+    const oc = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui_view }, &dc);
     for ([_][]const u8{ "boink_scope(\"/", "boink_template", "click /" }) |n| try std.testing.expect(std.mem.indexOf(u8, oc.roc, n) == null);
     try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_step, boink_props, 0))]))") != null);
     try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(boink_step, boink_props, \"click n\", 0, 0)") != null);
@@ -18100,7 +18100,7 @@ test "view lowering (DL): show, switch and key restart at the root; a pair scope
     const body = "<window>{#if open}<label>{tab}</label>{/if}{#key k}<label>{k}</label>{/key}<column>{#each rows as r (r.id) select={sel}}<label>{r.n}</label>{/each}</column></window>";
     const src = head ++ body;
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view }, &d);
     for ([_][]const u8{
         // A show: its hole's set; its child is in the same template.
         "boink_scope(\"/open\", Show(",
@@ -18873,7 +18873,7 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
     // function of `scope, props` in the view. The await key reads a prop: no scope around it.
     const dsrc = head ++ "<column>{#await |io| look!(q, label, io) then s}<label>{s}</label>{/await}</column>";
     var d2: Diag = .{ .gpa = a, .file = "Look.boink", .src = dsrc };
-    const dout = try compile(a, dsrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.dvui }, &d2);
+    const dout = try compile(a, dsrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.dvui_view }, &d2);
     for ([_][]const u8{ "boink_await_0 = |boink_step, boink_props| boink_start(", "boink_await_0(boink_step, boink_props),\n", "boink_part_0 = |boink_step, boink_props, boink_v0|\n" }) |n| if (std.mem.indexOf(u8, dout.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, dout.roc });
         return error.TestUnexpectedResult;
@@ -18893,7 +18893,7 @@ test "component read labels (AW14b)" {
     const body = "<column><label>{n}</label><label>{label}</label><label>{label} {n}</label>{#if n > 0}<label>{label}</label>{/if}{#await |io| look!(q, io)}<label>wait</label>{:then got}<label>{got}</label>{/await}</column>";
     const src = head ++ body;
     var d: Diag = .{ .gpa = a, .file = "C.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui, .explain = .text }, &d);
+    const out = try compile(a, src, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui_view, .explain = .text }, &d);
     for ([_][]const u8{
         // A state hole: a relative scope, which the engine joins to the use's write base.
         "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_step, boink_props, 0))])),",
@@ -18992,7 +18992,7 @@ test "await on dvui (AW6.1a, AW9.3): `Await` in the view in its key scope, part 
     const head = "<script lang=\"roc\">\nimport core.Io\nModel : { q : Str, count : U64, retry : U64, rows : List(Str) }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
     const src = head ++ "<window>{#await |io| load!(q, io)}<column><label>Loading {q}</label><button onclick={|_, ctx| ctx.log!(q)}>log</button></column>{:then s}<column><label>{s} n={count}</label><button onclick={|_| retry = retry + 1}>retry</button></column>{:catch e}<label>{Str.inspect(e)}</label>{/await}{#await |io| load!(\"x\", io) then t}<label>{t}</label>{/await}</window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view, .explain = .text }, &d);
     for ([_][]const u8{
         // The root await in the scope of its key's read set (q): a write of another field
         // does not call the key hole.
@@ -19032,7 +19032,7 @@ test "await on dvui (AW6.1a, AW9.3): `Await` in the view in its key scope, part 
     // item from the call.
     const item = head ++ "<window><column>{#each rows as row (row)}<column>{#await |io| load!(row, io) then t}<label>{t}</label>{/await}</column>{/each}</column></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = item };
-    const out2 = try compile(a, item, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
+    const out2 = try compile(a, item, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view }, &d2);
     for ([_][]const u8{"boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(\"\"))"}) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
         return error.TestUnexpectedResult;
@@ -19225,7 +19225,7 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     // hole and the key read their bound paths alone (AW13: `/rows.n`, `lang rows.q`).
     const dv = head ++ "<window><column>{#each rows as row (row.id)}<column><label>{row.n}</label>{#await |io| load!(row.q, lang, io) then t}<label>{t}</label>{/await}</column>{/each}</column></window>";
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
-    const out3 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d3);
+    const out3 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view, .explain = .text }, &d3);
     for ([_][]const u8{
         "boink_task_0 = |boink_m, boink_env, boink_d| {\n\trow = boink_item_0(boink_m, boink_env, boink_d)\n\tlang = boink_m.lang\n",
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(\"\"))",
@@ -19278,7 +19278,7 @@ test "await part in an each (AW12): a part hole is in the scope of what it reads
     // outside the part reads its path alone too (`/rows.n`, AW13).
     const dv = head ++ "<window><column>{#each rows as row, i (row.id)}<column><label>{row.n}</label>{#await |io| load!(row.q, io) then s}<column><label>{s}</label><label>{row.n}</label><label>{i}</label></column>{/await}</column>{/each}</column></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
-    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
+    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view }, &d2);
     for ([_][]const u8{
         "boink_scope(\"/rows.n\", View.node(\"label\"",
         "View.node(\"label\", [], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
@@ -19300,7 +19300,7 @@ test "item holes read their paths (AW13): an item hole reads its bound paths alo
     // `/rows.tags.x`; the inner keys keep the lists around them (`/rows /rows.tags`).
     const dv = head ++ "<window><column>{#each rows as row, i (row.id)}<column><label>{row.n}</label><label>{Str.inspect(row)}</label><label>{i}</label>{#each row.tags as t (t.x)}<label>{t.x}</label>{/each}</column>{/each}</column></window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
-    const out = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    const out = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view, .explain = .text }, &d);
     for ([_][]const u8{
         "boink_scope(\"/rows.n\", View.node(\"label\", [], [TextOf(boink_t(0))])),\n",
         "\tView.node(\"label\", [], [TextOf(boink_t(1))]),\n",
@@ -19371,7 +19371,7 @@ test "keys mask (KM1): the keys of an inner each over a root field read the list
     // outer each is `EachBy(1, ...)` (EL1): its scope is its keys `/rows` and its watch `/tags`.
     const dv = head ++ "<window><column>{#each rows as row (row.id)}<column>{#each tags as t (t)}<label>{t}</label>{/each}</column>{/each}</column></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
-    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
+    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view }, &d2);
     const n2 = "boink_scope(\"/rows|/tags\", boink_scope(\"=\", EachBy(1, boink_k(0), boink_t(0), View.node(\"column\", [], [boink_scope(\"/tags /rows\", Each(boink_k(1), ";
     if (std.mem.indexOf(u8, out2.roc, n2) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n2, out2.roc });
@@ -19390,7 +19390,7 @@ test "own text scopes (SC1): in the view lowering, the text holes of an element 
     const body = "{#each rows as row (row.id)}<button>{row.name}: {row.n}</button>{/each}";
     const dv = head ++ "<window><column>" ++ body ++ "<label>{x}</label></column></window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
-    const out = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    const out = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view, .explain = .text }, &d);
     for ([_][]const u8{
         "View.node(\"button\", [], [boink_scope(\"/rows.name\", TextOf(boink_t(0))), View.text(\": \"), boink_scope(\"/rows.n\", TextOf(boink_t(1)))])",
         "boink_scope(\"/x\", View.node(\"label\", [], [TextOf(boink_t(2))]))",
@@ -19491,7 +19491,7 @@ test "index read (IX1): a hole that reads only an item's index reads the index p
     // stored mark; an inner each that holds an outer index read gets `# ^`.
     const dv = head ++ "<window><column>{#each rows as row, i (row.id)}<column><label>{i}</label>{#each row.tags as t (t)}<label>{i} {t}</label>{/each}</column>{/each}</column></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
-    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
+    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view }, &d2);
     for ([_][]const u8{
         "\"# /rows#\",\n\t\t\t\t\t\t\tboink_scope(\n\t\t\t\t\t\t\t\t\"=\",\n\t\t\t\t\t\t\t\tEach(",
         "boink_scope(\"/rows /rows.tags\", boink_scope(\"# ^\", Each(",
@@ -19865,7 +19865,7 @@ test "PF3: reporting maps: the field table on the stored mark in the order of `b
         // A nominal type in the item: a plain write.
         .{ .body = "<main><button onclick={|_| ops = ops.map(|o| o)}>m</button><ul>{#each ops as o (o.id)}<li>{o.id}</li>{/each}</ul></main>", .want = &.{"boink_over_ops($boink_m, |ops| ops.map(|o| o))"}, .not = &.{"edit_map!"} },
         // The DVUI view lowering: the statement reports, the stored mark has no table.
-        .{ .sc = &schemam.dvui, .body = "<window><button onclick={|_| rows = rows.map(|r| r)}>m</button><column>{#each rows as r (r.id)}<label>{r.label}</label>{/each}</column></window>", .want = &.{ "boink_scope(\"=\", ", "boink_same_rows" }, .not = &.{"\"= rows"} },
+        .{ .sc = &schemam.dvui_view, .body = "<window><button onclick={|_| rows = rows.map(|r| r)}>m</button><column>{#each rows as r (r.id)}<label>{r.label}</label>{/each}</column></window>", .want = &.{ "boink_scope(\"=\", ", "boink_same_rows" }, .not = &.{"\"= rows"} },
     }) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };

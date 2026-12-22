@@ -3,6 +3,7 @@
 import core.View
 import core.Attr
 import core.Ctx
+import core.Template
 
 # ---- <script lang="roc">, Picked.boink:4 (verbatim) ----
 # PG1: the `picked` event of the DVUI schema (`.events` in packages/dvui/boink.zon). A button
@@ -20,6 +21,10 @@ Picked :: [].{
 
 	view : View(Model)
 	view = boink_view
+
+	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
+	ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+	ops = boink_template
 }
 
 # ---- helpers (later: core.Gen) ----
@@ -51,19 +56,21 @@ boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	}
 
 # ---- handlers ----
-boink_acts : U64, Model, List(U64), U64, Str -> Model
+boink_acts : U64, Model, List(U64), U64, Str -> (Model, U64)
 boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Picked.boink:17:35 picked, no list
 		0 => {
 			var $boink_m = boink_m
+			var $boink_a = 1.U64
 			e = boink_ev
 			{
 				got = Ctx.picked(e)
+				$boink_a = $boink_a.bitwise_or(2)
 				$boink_m = boink_over_names($boink_m, |names| names.concat(got.files.map(|f| f.name)))
 				$boink_m = boink_over_refused($boink_m, |refused| refused + got.refused)
 			}
-			$boink_m
+			($boink_m, $boink_a)
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Picked.boink"
 	}
@@ -73,12 +80,7 @@ boink_t : U64 -> (Model, List(U64), U64 -> Str)
 boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U16, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
-
-# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
-# in another does not join; `=` alone is the stored mark of the each after it (W5).
-boink_scope : Str, View(Model) -> View(Model)
-boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0))
 
 boink_view : View(Model)
 boink_view =
@@ -90,9 +92,67 @@ boink_view =
 				"column",
 				[Static("gap", "4")],
 				[
-					View.node("button", [Static("id", "pick"), boink_on("picked /names /refused", 0, 0)], [View.text("Choose files…")]),
-					View.node("label", [Static("id", "names")], [boink_scope("/names", TextOf(boink_t(0))), View.text(" ("), boink_scope("/refused", TextOf(boink_t(1))), View.text(" refused)")]),
+					View.node("button", [Static("id", "pick"), boink_on("picked", 0, 0)], [View.text("Choose files…")]),
+					View.node("label", [Static("id", "names")], [TextOf(boink_t(0)), View.text(" ("), TextOf(boink_t(1)), View.text(" refused)")]),
 				],
 			),
 		],
 	)
+
+# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
+# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
+# in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
+# (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
+
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "names refused"
+
+boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
+boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "window", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "title", b: "Picked", i: 0, j: 0 },
+	{ c: 1, n: 2, a: "column", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "gap", b: "4", i: 0, j: 0 },
+	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "pick", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "picked", b: "3 #b0 #3", i: 0, j: 0 },
+	{ c: 2, n: 0, a: "Choose files…", b: "", i: 0, j: 0 },
+	{ c: 1, n: 4, a: "label", b: "", i: 0, j: 0 },
+	{ c: 10, n: 0, a: "id", b: "names", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
+	{ c: 2, n: 0, a: " (", b: "", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
+	{ c: 2, n: 0, a: " refused)", b: "", i: 0, j: 0 },
+]
+
+boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
+
+boink_tb : U64 -> Box((Template.Call(Model) -> Str))
+boink_tb = |boink_i| Box.box(|boink_c| boink_texts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0))
+
+# A pure act with arms gives its arm mask; the host joins the sets of the arms that ran.
+boink_ab : U64, (Template.Block -> Ctx(Model)) -> Box((Template.Call(Model) => Box(Model)))
+boink_ab = |boink_i, boink_cx| Box.box(|boink_c| {
+	(boink_m, boink_a) = boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)
+	if boink_a != 0 {
+		Ctx.edit!(boink_cx(boink_c.block), "arm", boink_a.to_str())
+	}
+	Box.box(boink_m)
+})
+
+boink_op = |boink_o, boink_cx, boink_st| {
+	boink_code = boink_o.c
+	match boink_code {
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_o.i, boink_cx), branch: boink_st.branch }
+		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+	}
+}
+
+boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (Template.Block -> Ctx(Model)), _ -> List(Template.Op(Model))
+boink_list = |boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st))
+
+boink_template : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, _boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }

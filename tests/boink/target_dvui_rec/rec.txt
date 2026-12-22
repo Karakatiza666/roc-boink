@@ -8,13 +8,13 @@ expect law
 expect text #g4c "c"
 expect text #g1root "root"
 click #m4
-expect calls 12
+expect calls 9
 expect text #t4 "c!"
 expect text #v4 "c!"
 expect text #t1 "root"
 expect law
 click #t3
-expect calls 3
+expect calls 1
 expect count .node 3
 expect law
 click #t3

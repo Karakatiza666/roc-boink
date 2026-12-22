@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Delay
 
@@ -18,13 +19,16 @@ Model : Delay.Model
 start : Model
 start = { shown: Bool.True, load_ms: 100, n: 0 }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Delay.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Delay.ops
 
 expect {
 	h0 = TestHost.start(view, start)

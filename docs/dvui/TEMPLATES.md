@@ -1,12 +1,12 @@
 # Templates on DVUI
 
-A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` calls. boink compiles the template to a Roc module with a `view : View(Model)`, and the DVUI platform lowers that view as it lowers a `Dvui.roc` view. The examples are in `examples/dvui/` (`counter`, `todos`, `fade`); the CI step `dvui-tpl` builds the three and runs their scripts. The design is `docs/TEMPLATE_TARGETS.md` (step T8) and `docs/BOINK_SCHEMA.md` sections 17 and 18.
+A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` calls. boink compiles the template to a Roc module with a `view : View(Model)`, and an op list `ops`, which the DVUI platform draws from, as the web, Blitz and macOS platforms do. The examples are in `examples/dvui/` (`counter`, `todos`, `fade`); the CI step `dvui-tpl` builds the three and runs their scripts. The design is `docs/TEMPLATE_TARGETS.md` (step T8) and `docs/BOINK_SCHEMA.md` sections 17 and 18.
 
 ## The app
 
 | File | Content |
 |---|---|
-| `app.roc` | the header `app [Model, main]` with the platform line `pf: platform ".../platforms/dvui/main.roc"` and the package aliases `core` and `dvui`; `view = Counter.view` and `main = App.{ init!, view }` |
+| `app.roc` | the header `app [Model, main]` with the platform line `pf: platform ".../platforms/dvui/main.roc"` and the package aliases `core` and `dvui`; `view = Counter.view`, `ops = Counter.ops` and `main = App.{ init!, view, ops }`; boink adds `ops` to its copy of an app that does not name it |
 | `Counter.boink` | `<script lang="roc">` (the `Model` type and helpers), `<script module lang="roc">` (`init!`), then the markup |
 | `counter.txt` | a test script (the format of [TESTING.md](TESTING.md)) |
 
@@ -94,67 +94,52 @@ FLIP (`animate:flip` on the root element of a keyed `each` item; in L3 `Dvui.ani
 
 ## Hole calls
 
-The DVUI platform lowers the template's `view` (`Template.lower_checked`, decision D7 of `docs/TEMPLATE_TARGETS.md`). The DVUI schema has `.lowering = .view`, so boink writes the labels into that view (step DL): a label scope around each part that reads the model, and the write labels after the event of each handler. The web and desktop platforms take the same sets as masks in `ops` (`docs/BOINK_WRITES.md` 3.1); a DVUI module has no `ops`.
+The DVUI platform draws a template from the module's op list (`ops`), in a release build as in a dev build. The read and write sets are the masks of the op list, as on the web and Blitz (`docs/BOINK_WRITES.md` 3.1): a write runs only the holes that read a field it wrote, and an edit statement (`rows = rows.map(...)`, `swap`) refreshes the named items. `boink explain` shows the read set of each hole and the write set of each handler. An app with no template (`Dvui.roc` only) has no `ops`: the platform lowers its `view` at run time.
 
-| Part of the template | What boink writes in the view | Its labels |
-|---|---|---|
-| an element with holes (attributes, or `{...}` text directly in it) | `boink_scope("/todos /dark", View.node(...))` | the union of the read sets of its holes: they share one set. When its holes do not all read one set, each direct text hole has its own scope and the element's scope is the union of its attribute holes only (SC1) |
-| a direct text hole of an element whose holes read different sets (SC1) | `boink_scope("/rows.n", TextOf(...))` | its read set: `<button>{row.name}: {row.n}</button>` gives `/rows.name` and `/rows.n`, so a write of `rows[].n` does not call `{row.name}` |
-| `{#if}`, `{#if} ... {:else}`, `{#key}` | a scope around the `Show` or `Switch` | the read set of its hole; a branch starts at the root again |
-| `{#each}` | a scope around the `Each`, then the stored mark `=` | the keys set; with `select=`, a pair `/keys\|/hole` |
-| `<boink:media feature="prefers-color-scheme">` or `"prefers-reduced-motion"` | a `media` subscription, as `Dvui.on_scheme` and `Dvui.on_reduced_motion`; `on={\|v\| ...}` gets `"dark"` or `"light"`, `"reduce"` or `"no-preference"`, at the mount and on each change | its write set |
-| `<boink:frame>` | a `frame` subscription, as `Dvui.on_frame`; `on={\|t\| ...}` gets the frame time in ms (an `F64`) on each frame while mounted. Put it in `{#if v.moving()}` | its write set |
-| `<boink:every>` and the other subscriptions | a scope around the `Sub` | its write set |
-| a handler | the labels after its event: `boink_on("change /todos[].done", 0, 3)` | its write set; `/` (all) inside a scope |
-| a component | the scope of its place, in the module that uses it, and its write base | the read sets of its props and the lists around it; the base is its state's path |
-| a node in a component (AW14b) | a relative scope: `boink_scope("n", ...)`; `/@part` for a part node that reads only part values | the paths of its state that it reads; the engine joins them to the use's write base. A node that reads a prop or `model` has none (it reads the use's scope), and a node that holds one has none either (the nesting rule) |
-| the content of a component use (JF7: `<Card state={a}>...</Card>`, `{#snippet name(x)}`) | a field of the slot record, the third argument of `Card.view`: a list of views, or a function of the arguments and the each depth. In an app each root is `Keyed("\u(1)/", Keyed("\u(2)/", ...))`; in a component it is `Keyed("\u(3)Module", ...)` | the labels in content are those of the template that writes it: the marks give the label scope `/` and no write base (an app), or the scope and base of the component that writes it |
-
-A scope is written only where its labels differ from the scope around it. Each label is absolute (`/todos`), so a scope inside another does not join with it. `boink explain` shows each element whose holes share a set: `Todos.boink:31:1  scope  <window>  reads todos dark (title and theme share it)`. A text hole with its own scope is not in that row; its `hole` row gives its set.
+`<boink:media feature="prefers-color-scheme">` (or `"prefers-reduced-motion"`) is a subscription, as `Dvui.on_scheme` and `Dvui.on_reduced_motion`: `on={|v| ...}` gets `"dark"` or `"light"`, `"reduce"` or `"no-preference"`, at the mount and on each change. `<boink:frame>` is a subscription, as `Dvui.on_frame`: `on={|t| ...}` gets the frame time in ms (an `F64`) on each frame while it is mounted; put it in `{#if v.moving()}`.
 
 Hole calls per step, from the scripts (the `Dvui.roc` numbers are from `tests/dvui/scripts/counter_dvui.scm` and `todos.scm`):
 
-| App, step | `Dvui.roc` | Template, before DL | Template | Why |
-|---|---|---|---|---|
-| counter, mount | 1 | 1 | 1 | - |
-| counter, a click | 1 | 1 | 1 | the counter has one hole |
-| todos, mount | 5 | 5 | 5 | - |
-| todos, typing (5 times) | 1 | 5 + 2 n | 1 | the value hole |
-| todos, Enter adds an item (`\|shape`, 4 times) | 7 | 7 | 7 | the add writes all: the 5 holes outside the list and the new item's 2 |
-| todos, Enter with an empty title (1 time) | 5 | 5 | 5 | the same, with no new item |
-| todos, toggle an item (3 times) | 6 | 7 | 4 | the title and theme holes (they share the window's set), the footer and the item's checkbox hole; the keys hole does not run (the item label `todos[].done`). The item's `{todo.title}` reads `/todos.title` alone, so it does not run either (AW13; before AW13, 5) |
-| todos, remove an item (4 times) | 4 | 5 | 4 | the title, theme, footer and keys holes |
-| todos, the theme button (2 times) | 2 | 9 | 2 | the window's 2 holes |
-| counter, the whole script (6 events) | 6 | 6 | 6 | - |
-| todos, the whole script (19 events) | 76 | 131 | 70 | 8 % less than `Dvui.roc` (before AW13, 73) |
+| App, step | `Dvui.roc` | Template |
+|---|---|---|
+| counter, mount | 1 | 1 |
+| counter, a click | 1 | 1 |
+| todos, mount | 5 | 5 |
+| todos, typing (5 times) | 1 | 1 |
+| todos, Enter adds an item (4 times) | 7 | 7 |
+| todos, Enter with an empty title (1 time) | 5 | 5 |
+| todos, toggle an item (3 times) | 6 | 3 |
+| todos, remove an item (4 times) | 4 | 3 |
+| todos, the theme button (2 times) | 2 | 1 |
+| counter, the whole script (6 events) | 6 | 6 |
+| todos, the whole script (19 events) | 76 | 61 |
 
 Rules that follow from this:
 
 | Rule | Why |
 |---|---|
-| A helper can take the model or a field: `left : Model -> U64` and `{left(model)}`, or `left : List(Todo) -> U64` and `{left(todos)}`. Give it a type annotation | boink reads what a function of `<script>` uses of its parameter: both read `todos.done`, so the hole runs only after a write of it. With no annotation, `todos.keep_if(...)` in it reads all of `todos`. A function of the template's own `<script module>` is followed too, called as `{left(model)}` or `{T.left(model)}` (`T` is the module name). boink does not follow a function of another module: give it the field it reads, `{Todos.left(todos)}` reads `todos`, while `{Todos.left(model)}` reads all. A value of the whole template is such a function: `{@const}` stands only in a block (`{#if}`, `{#each}`, `{#await}` part, `{#key}`, `{#snippet}`, `{:case}` body, the content of a component use), and at the root it is the error CONST PLACE |
-| Put attribute holes that read different fields on different elements when one of them is costly | the attribute holes of one element share one set (a hole of the view has no set of its own): a write of one field runs every attribute hole of the element. Text holes do not need this: a text hole whose set differs from the others of its element has its own scope (SC1) |
+| A helper can take the model or a field: `left : Model -> U64` and `{left(model)}`, or `left : List(Todo) -> U64` and `{left(todos)}`. Give it a type annotation | boink reads what a function of `<script>` uses of its parameter: both read `todos.done`, so the hole runs only after a write of it. With no annotation, `todos.keep_if(...)` in it reads all of `todos`. A function of the template's own `<script module>` is followed too, called as `{left(model)}` or `{T.left(model)}` (`T` is the module name). boink does not follow a function of another module: give it the field it reads, `{Todos.left(todos)}` reads `todos`, while `{Todos.left(model)}` reads all |
 | Write a constant as a static value (`width="fill"`, `pad="8 4 8 4"`), not in braces (`width={Fill}`) | a value in braces is a hole |
 | Use braces for a value that reads the model (`width={if wide Fill else Px(320)}`) | the encoder types it; this is the reason for a typed prop |
 
 ## `{#await}` on DVUI (AW6.1a)
 
-`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`); item tasks: `tests/boink/target_dvui_await_item` (script `items.txt`, AW9.3); in a component: `tests/boink/target_dvui_await_comp` (script `comps.txt`, AW6.3d). Example: `examples/dvui/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`); item tasks: [`examples/dvui/rows`](../../examples/dvui/rows/Rows.boink) (script `rows.txt`, AW9.3: each row's task and the nested task in its `{:then}` part bound to their own row, a field the task does not read calls only its labels and starts nothing, a reorder starts nothing, a write of `q` restarts that row's task then its nested task, a drop cancels a running outer and nested task with no stale settle); in a component: [`examples/dvui/cards`](../../examples/dvui/cards/Cards.boink) (script `cards.txt`, AW6.3d: each use's task bound to its own state and prop, a `{:catch}` part's handler restarts its use only, a prop every use reads restarts all, a drop cancels).
+`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`settled_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`); item tasks: `tests/boink/target_dvui_await_item` (script `items.txt`, AW9.3); in a component: `tests/boink/target_dvui_await_comp` (script `comps.txt`, AW6.3d). Example: `examples/dvui/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`); item tasks: [`examples/dvui/rows`](../../examples/dvui/rows/Rows.boink) (script `rows.txt`, AW9.3: each row's task and the nested task in its `{:then}` part bound to their own row, a field the task does not read calls only its labels and starts nothing, a reorder starts nothing, a write of `q` restarts that row's task then its nested task, a drop cancels a running outer and nested task with no stale settle); in a component: [`examples/dvui/cards`](../../examples/dvui/cards/Cards.boink) (script `cards.txt`, AW6.3d: each use's task bound to its own state and prop, a `{:catch}` part's handler restarts its use only, a prop every use reads restarts all, a drop cancels).
 
-| Part | What boink writes into the view |
+| Part | Rule |
 |---|---|
-| The await | `Await(key, pending, start)` in a label scope of the key's read set (`/key`): only a write of a field that the key reads calls the key hole. A key that reads nothing (the short form, a constant `key=`) is in `/@part`, so no write calls it |
-| The await of an item task (AW9.3) | The default key's scope is the paths the task reads (`/rows.q`), not the list around it, so a write of another field of the item (`rows[].n`) does not call the key hole. The start binds the item from the call (the model and the env of the await's block) |
-| A settled part | The labels of AW5: the part root in `/@part`, a scope for each direct text hole that reads a field (`/count`), handler labels (`click /retry`). A hole that reads only part values is not called by a write |
-| A `Ctx` handler | Its element is in the root scope `/`, so its replies and tasks write all (in the pending part too): every live hole is called (`search.txt`: 9 in the settled part, 6 in the pending part) |
+| The await | only a write of a field that the key reads calls the key hole; a key that reads nothing (the short form, a constant `key=`) is called by no write |
+| The await of an item task (AW9.3) | the default key has the item paths the task reads (`rows.q`), so a write of another field of the item (`rows[].n`) does not call the key hole |
+| A settled part | a hole that reads only part values is not called by a write |
+| A `Ctx` handler | its replies and tasks write all (in the pending part too): every live hole is called (`search.txt`) |
 
-| Limit | Plan row |
+| Supported | Note |
 |---|---|
-| The attribute holes of one element share one read set, as in the rest of the view lowering | SC1b |
-| Supported (AW9.3, example [`examples/dvui/rows`](../../examples/dvui/rows/Rows.boink)): a task that reads an `{#each}` item, its index or `selected`, in the view and in a `{:then}`/`{:catch}` part; the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. A hole of a `{:then}` or `{:catch}` part is in the scope of what it reads (AW12): `{got}` (only the part value) in `/@part`, `{row.n}` in `/rows.n`, so a write of another field of the item does not call it; a hole that reads the index is in the index path's scope (`/rows#`, IX1), and one that reads the whole item stays in the list's scope (`/rows`). The other holes of the item, and its pending part, read their bound paths alone (AW13): `{row.n}` in the item is in `/rows.n`, so a write of `rows[].q` does not call it; a hole that reads the whole item (`{Str.inspect(row)}`) reads the list (`/rows`), so every write of the list or of an item calls it. The attribute holes of one element still share one set (row SC1b) | SC1b |
-| Supported (AW6.3d, golden `tests/boink/target_dvui_await_comp` with script `comps.txt`, example [`examples/dvui/cards`](../../examples/dvui/cards/Cards.boink)): an `{#await}` in a component. Its task may read the component's state and props, the default key has both, and each use starts its own task, bound to its own state and props. A component's holes read the paths of its state under the use's write base (AW14b: relative scopes, `/@part` for a part value), a prop through the label scope of the use's place. A component's handler writes the paths of its own state, relative; the engine joins them to the use's write base, in its parts and branches too (AW14: `comps.txt`, a write of `n` in one use calls the 4 holes of that use; the keys stay, nothing starts) | - |
-| Supported (IX1, example [`examples/dvui/index`](../../examples/dvui/index/Index.boink)): a hole that reads an item's index (`{i}`), in the item or in a part, reads the index path (`/rows#`), and the each gets the index mark (`boink_scope("# /rows#", ...)` around the stored mark): after a drop self, an edit statement (`rows.swap`, `rows.prepend`), a plain write that reorders (`rotate`, `flip`) or a shape write, the engine calls the index holes of the rows that moved and no other hole of theirs (`index.txt`: a drop self of row 0 of 4 calls the range key and 3 + 3 index holes, a swap 2 + 2). Before IX1 a drop self or an edit left `{i}` stale | - |
-| An `{#each}` over a part value is read-only (AW6.4, golden `tests/boink/target_dvui_await_each`): a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` | - |
+| A task that reads an `{#each}` item, its index or `selected`, in the view and in a `{:then}`/`{:catch}` part (example [`examples/dvui/rows`](../../examples/dvui/rows/Rows.boink)) | the start binds the item from the call |
+| An `{#await}` in a component (example [`examples/dvui/cards`](../../examples/dvui/cards/Cards.boink)) | each use starts its own task, bound to its own state and props |
+| A hole that reads an item's index (`{i}`), in the item or in a part (example [`examples/dvui/index`](../../examples/dvui/index/Index.boink)) | after a reorder or a drop, the index holes of the rows that moved run |
+
+An `{#each}` over a part value is read-only: a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH`.
 
 ## What a template cannot do on DVUI
 

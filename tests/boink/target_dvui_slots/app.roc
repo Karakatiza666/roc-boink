@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Page
 
@@ -26,13 +27,16 @@ start = {
 	name: "N",
 }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Page.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Page.ops
 
 # Content in each slot of the first Card, the fallbacks in the second, nested content and a
 # forward in Mid, an argument in each row of Items.

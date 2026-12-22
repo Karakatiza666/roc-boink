@@ -7,6 +7,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
+import core.Template
 import core.TestHost
 import Parent
 
@@ -20,13 +21,16 @@ Model : Parent.Model
 start : Model
 start = { a: { q: "a", n: 0 }, title: "t", other: 0, rows: [{ id: 1, c: { q: "r", n: 0 } }, { id: 2, c: { q: "s", n: 0 } }] }
 
-main = App.{ init!, view }
+main = App.{ init!, view, ops }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| start
 
 view : View(Model)
 view = Parent.view
+
+ops : (Template.Block -> Ctx(Model)), (Template.Block, View(Model) => {}) -> Template(Model)
+ops = Parent.ops
 
 # Each use has its own key: the prop `label` and the state field `q` its task reads.
 expect {
