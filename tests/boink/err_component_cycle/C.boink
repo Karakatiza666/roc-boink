@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Props : { n : U64 }
+</script>
+
+<div>{#if n > 0}<A n={n - 1} />{/if}</div>

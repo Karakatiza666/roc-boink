@@ -1,0 +1,9 @@
+<script lang="roc" component>
+Props : { n : U64 }
+</script>
+
+<div>
+	{#if n > 0}<B n={n - 1} />{/if}
+	{#snippet row(k : U64)}<C n={k} />{/snippet}
+	{@render row(n)}
+</div>

@@ -1,0 +1,4 @@
+<script lang="roc" component>
+</script>
+
+<div>{@render children()}</div>

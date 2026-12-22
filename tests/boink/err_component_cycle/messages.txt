@@ -1,0 +1,7 @@
+── ● COMPONENT CYCLE ── A.boink:5:13
+
+5 | <div><Card><B n={n} /></Card></div>
+                ^
+
+`A.boink`, `B.boink` and `C.boink` use each other: `A.boink` uses `<B>` (line 5), `B.boink` uses `<C>` (line 7), and `C.boink` uses `<A>` (line 5). A component can use itself; for components that use each other, put them in one file as snippets.
+

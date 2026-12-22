@@ -6945,7 +6945,8 @@ pub const Gen = struct {
         if (!inList(g.comp_tags.items, tag)) try g.comp_tags.append(g.a, tag);
         const n = g.comp_counter;
         g.comp_counter += 1;
-        try g.addImport(try g.print("import {s}", .{tag}));
+        // D9: a component that uses itself is one module: it does not import itself.
+        if (!(g.component and g.opts.route == null and std.mem.eql(u8, tag, g.opts.module))) try g.addImport(try g.print("import {s}", .{tag}));
         const binds = try g.componentBinds(el);
         const depth: u32 = @intCast(g.each_stack.items.len);
         const step = if (g.component) (if (depth == 0) "boink_step" else try g.print("boink_step + {d}", .{depth})) else try g.print("{d}", .{depth});
@@ -15163,6 +15164,20 @@ fn collectSnippets(a: Allocator, src: []const u8, nodes: []const parse.Node, out
     };
 }
 
+/// COMPONENT CYCLE (D9): the files of the cycle and each use, at this file's use.
+fn componentCycle(g: *Gen, uses: []const scopem.CycleUse) E {
+    var files: std.ArrayList(u8) = .empty;
+    var each: std.ArrayList(u8) = .empty;
+    for (uses, 0..) |u, i| {
+        // This file as it is named; a sibling by its module (a route file has no `.boink` of that name).
+        const file = if (i == 0) g.opts.file else if (g.opts.comps.?.routeOf(u.from) == null) try g.print("{s}.boink", .{u.from}) else u.from;
+        const last = i + 1 == uses.len;
+        try files.print(g.a, "{s}`{s}`", .{ if (i == 0) "" else if (last) " and " else ", ", file });
+        try each.print(g.a, "{s}`{s}` uses `<{s}>` (line {d})", .{ if (i == 0) "" else if (last) ", and " else ", ", file, u.to, diagm.lineCol(u.src, u.at).line });
+    }
+    return g.fail(uses[0].at, "COMPONENT CYCLE", "{s} use each other: {s}. A component can use itself; for components that use each other, put them in one file as snippets.", .{ files.items, each.items });
+}
+
 /// Compile one `.boink` source. Errors are in `diag`.
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag, .schema = opts.schema };
@@ -15250,6 +15265,8 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
             return diag.report(sn.name.start, "NAME CLASH", "`{s}` is a snippet and a value of the `<script>` (a definition or an import): `{{@render {s}(...)}}` could call either. Rename one.", .{ name, name });
     }
     g.snippets = snippets.items;
+    // D9: components that use each other (a Roc import cycle), before the checks that read them.
+    if (opts.comps) |cs| if (try scopem.useCycle(a, opts.schema, opts.module, src, file.nodes, cs)) |uses| return componentCycle(&g, uses);
     if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src, opts.comps, opts.route != null)) orelse &.{};
     if (opts.route) |r| try routeSlots(&g, r);
     // P3b (RS1): the cycles of snippet renders and their checks, before any expansion.
@@ -18814,4 +18831,67 @@ test "render forms (docs/RENDER_VALUE_DESIGN.md 3.2): R1 to R4, NAME CLASH, `key
             return e;
         };
     }
+}
+
+test "component cycle (D9): a cycle through the file is COMPONENT CYCLE; a self-use is no cycle and no import" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\" component>\n</script>\n";
+    const Sib = struct {
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            const map = [_][2][]const u8{
+                .{ "M", head ++ "<i><M /></i>" },
+                .{ "Leaf", head ++ "<i></i>" },
+                .{ "Self", head ++ "<i><Self /></i>" },
+                // `Back` and `Fwd` use `M`: straight, and through a `{#snippet}` of a third.
+                .{ "Back", head ++ "<i><Self /><M /></i>" },
+                .{ "Fwd", head ++ "<i><Deep /></i>" },
+                .{ "Deep", head ++ "<i>{#snippet s()}<M />{/snippet}{@render s()}</i>" },
+                // A cycle that does not pass `M`.
+                .{ "P", head ++ "<i><Q /></i>" },
+                .{ "Q", head ++ "<i><P /></i>" },
+                .{ "PageHome", head ++ "<i><M /></i>" },
+            };
+            for (map) |m| if (std.mem.eql(u8, name, m[0])) return m[1];
+            return null;
+        }
+        fn route(_: *anyopaque, name: []const u8) ?Route {
+            return if (std.mem.eql(u8, name, "PageHome")) .{ .role = .page } else null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read, .route = Sib.route };
+    const Bad = struct { use: []const u8, has: []const u8 };
+    for ([_]Bad{
+        .{ .use = "<Back />", .has = "`M.boink` and `Back.boink` use each other: `M.boink` uses `<Back>` (line 3), and `Back.boink` uses `<M>` (line 3)." },
+        // The shortest cycle, though a longer one comes first in the source.
+        .{ .use = "<Fwd /><Back />", .has = "`M.boink` and `Back.boink` use each other" },
+        .{ .use = "<Fwd />", .has = "`M.boink`, `Fwd.boink` and `Deep.boink` use each other" },
+        .{ .use = "<Leaf>{#if true}<Back />{/if}</Leaf>", .has = "`M.boink` and `Back.boink`" },
+        .{ .use = "<PageHome />", .has = "`M.boink` and `PageHome` use each other" },
+    }) |c| {
+        const src = try std.fmt.allocPrint(a, "{s}<div>{s}</div>", .{ head, c.use });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .comps = comps }, &d));
+        try std.testing.expectEqualStrings("COMPONENT CYCLE", d.items.items[0].title);
+        if (std.mem.indexOf(u8, d.out.items, c.has) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ c.has, d.out.items });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A self-use, a use of a self-using component, and a use of a cycle that does not pass the file.
+    for ([_][]const u8{ "<Self />", "<Leaf /><Leaf />", "<P />" }) |use| {
+        const src = try std.fmt.allocPrint(a, "{s}<div>{s}</div>", .{ head, use });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        _ = compile(a, src, .{ .file = "M.boink", .module = "M", .comps = comps }, &d) catch |e| {
+            std.debug.print("{s}: {s}\n", .{ use, d.out.items });
+            return e;
+        };
+    }
+    // The self-use: no `import` of its own module.
+    const self = "<script lang=\"roc\" component>\nBinds : { node : T }\n</script>\n<li>{#each node.kids as k (k.id)}<M bind:node={k} />{/each}</li>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = self };
+    const out = try compile(a, self, .{ .file = "M.boink", .module = "M", .comps = comps }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "import M\n") == null);
 }

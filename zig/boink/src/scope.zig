@@ -253,6 +253,49 @@ pub fn componentsUsed(a: Allocator, src: []const u8, nodes: []const parse.Node) 
     return out.items;
 }
 
+/// One use of a cycle of components (D9): the module `from` uses `<to>` at `at` of its text `src`.
+pub const CycleUse = struct { from: []const u8, to: []const u8, src: []const u8, at: u32 };
+
+/// The shortest cycle of component uses through the module `module`, its own use first, or null.
+/// A use of a component in its own file is no edge: that is a recursive part (D9).
+pub fn useCycle(a: Allocator, sc: *const schemam.Schema, module: []const u8, src: []const u8, nodes: []const parse.Node, comps: Components) Allocator.Error!?[]const CycleUse {
+    const diagm = @import("diag.zig");
+    // Breadth first from `module`: each use found, and the one that led to its component.
+    const Found = struct { use: CycleUse, up: ?usize };
+    var found: std.ArrayList(Found) = .empty;
+    for (try componentsUsed(a, src, nodes)) |u| if (!std.mem.eql(u8, u.name, module))
+        try found.append(a, .{ .use = .{ .from = module, .to = u.name, .src = src, .at = u.at }, .up = null });
+    var read: std.StringHashMapUnmanaged(void) = .empty;
+    var i: usize = 0;
+    while (i < found.items.len) : (i += 1) {
+        const name = found.items[i].use.to;
+        if ((try read.getOrPut(a, name)).found_existing) continue;
+        // A template boink cannot read or parse ends the path: it has its own messages.
+        const text = comps.read(comps.ctx, name) orelse continue;
+        var d: diagm.Diag = .{ .gpa = a, .file = "", .src = text };
+        var ps: parse.Parser = .{ .src = text, .gpa = a, .diag = &d, .schema = sc };
+        const file = ps.parseFile() catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Reported => continue,
+        };
+        for (try componentsUsed(a, text, file.nodes)) |u| {
+            if (std.mem.eql(u8, u.name, name)) continue;
+            const use: CycleUse = .{ .from = name, .to = u.name, .src = text, .at = u.at };
+            if (!std.mem.eql(u8, u.name, module)) {
+                try found.append(a, .{ .use = use, .up = i });
+                continue;
+            }
+            var out: std.ArrayList(CycleUse) = .empty;
+            try out.append(a, use);
+            var up: ?usize = i;
+            while (up) |k| : (up = found.items[k].up) try out.append(a, found.items[k].use);
+            std.mem.reverse(CycleUse, out.items);
+            return out.items;
+        }
+    }
+    return null;
+}
+
 /// What a component declares (`componentDecl`): its value props (`Props`) and its bindable
 /// props (`Binds`, CB1), each none when it declares no such record.
 pub const Decl = struct { props: []const parse.Field, binds: []const parse.Field };
