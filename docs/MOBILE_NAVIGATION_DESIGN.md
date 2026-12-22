@@ -523,10 +523,10 @@ D4, a stack of 20 screens:
 | Records of that write | 1 (`TEXT`) | 1 (`TEXT`) | same |
 | Live blocks | 10 | 83 | same |
 | Hole calls of one push (to this depth) | 17 | 215 | same |
-| Click to applied turn, median of 20 | 2.0 ms | 3.0 ms | emulator (Android 16, x86_64), debug build, item `deep` |
-| PSS of the process | 75 MB | 86 MB | same |
+| Click to applied turn, median of 20, two runs | 2.0, 2.0 ms | 3.0, 1.0 ms | emulator (Android 16, x86_64), debug build, item `deep` |
+| PSS of the process | 75 MB | 86, 87 MB | same |
 
-A write costs about the same at both depths. Memory grows by about 0.6 MB a screen of this small page. A push and a pop call the holes of each entry, so their cost is linear in the depth. Freezing covered blocks is not needed.
+A write costs the same calls at both depths, and its time differs by less than the two runs do. Memory grows by about 0.6 MB a screen of this small page. A push and a pop call the holes of each entry, so their cost is linear in the depth. Freezing covered blocks is not needed.
 
 ## 9. Questions for the user
 
