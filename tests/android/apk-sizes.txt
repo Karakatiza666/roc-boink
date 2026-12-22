@@ -27,7 +27,10 @@
 # NV8: sheets and covers (Material ModalBottomSheet, a Compose Dialog for the cover, Navigation.kt), measured on counter against
 #   a09bd0f0: so +0 B, apk 29680911 to 29713679 (+32768 B), release-apk 4824122 to 4944170 (+120048 B). New limit of release-apk:
 #   measured + 1 %, rounded up to 64 B; the apk limit holds.
+# GP5: remote images (Images.kt, ImageStore.kt, the broken-image vector; ImageDecoder and HttpURLConnection, no new dependency),
+#   measured on counter against 56b5d6b2: so +0 B, apk 29784567 to 29800971 (+16404 B), release-apk 4982290 to 4998674 (+16384 B).
+#   New limit of release-apk: measured + 1 %, rounded up to 64 B; the apk limit holds.
 so-arm64-v8a 1167872
 so-x86_64 1306240
 apk 29961216
-release-apk 4993664
+release-apk 5048704
