@@ -22,36 +22,108 @@ Diagram :: [].{
 	draw : Str -> Try(Svg, List(Str))
 	draw = |source| {
 		meta = access(source)
-		match Mermaid.draw(meta.source) {
-			Ok(picture) => Ok(tree(picture, if (meta.name == "") kind(meta.source) else meta.name, meta.descr))
-			Err(problems) => Err(problems.map(message))
+		if meta.bad_line != 0 {
+			Err([meta.bad])
+		} else if header(meta.source) == Err(None) {
+			Err([no_diagram])
+		} else {
+			match Mermaid.draw(meta.source) {
+				Ok(picture) => Ok(tree(picture, if (meta.name == "") kind(meta.source) else meta.name, meta.descr))
+				Err(problems) => Err(problems.map(|p| explain(message(p), meta.source)))
+			}
 		}
 	}
 
-	## The line and the column (1-based, in bytes) of `text`, a message of `draw(source)`:
-	## the first line with which the source so far gives that message. It draws the source
-	## once for each line, so it is for build tools, not for text from strangers.
+	## The line and the column (1-based, in bytes) of `text`, a message of `draw(source)`, or
+	## `Err(Unknown)` when no line is known to be its cause. For a fault of the syntax it is a
+	## line without which the diagram draws. It draws the source once for each line that it
+	## tries, so it is for build tools, not for text from strangers.
 	locate : Str, Str -> Try({ line : U64, col : U64 }, [Unknown])
 	locate = |source, text| {
-		lines = access(source).source.split_on("\n")
-		var $so_far = ""
-		var $n = 0
-		for line in lines {
-			$n = $n + 1
-			$so_far = "${$so_far}${line}\n"
-			if $n > 500 {
-				break
+		meta = access(source)
+		written = source.split_on("\n")
+		if meta.bad_line != 0 {
+			if (text == meta.bad) Ok(at(written, meta.bad_line)) else Err(Unknown)
+		} else if text == no_diagram {
+			Ok({ line: 1, col: 1 })
+		} else if text == directive or text == no_kind or text.starts_with("Not supported: diagram type:") {
+			match header(meta.source) {
+				Ok(n) => Ok(at(written, n))
+				Err(_) => Err(Unknown)
 			}
-			match draw($so_far) {
-				Err(found) if found.contains(text) => {
-					indent = line.to_utf8().find_first_index(|b| b != ' ' and b != '\t') ?? 0
-					return Ok({ line: $n, col: indent + 1 })
+		} else {
+			lines = meta.source.split_on("\n")
+			messages =
+				match draw(source) {
+					Err(found) => found
+					Ok(_) => []
 				}
-				_ => {}
+			# The lines that hold the text the message names are tried first.
+			near = (text.split_on("`").get(1) ?? "").trim()
+			numbers = lines.fold_with_index([], |acc, line, i| if (line.trim() == "") acc else acc.append(i + 1))
+			named = |n| near != "" and (lines.get(n - 1) ?? "").contains(near)
+			order = numbers.keep_if(named).concat(numbers.drop_if(named))
+			if lines.len() > 300 {
+				return Err(Unknown)
 			}
+			for n in order {
+				rest = Str.join_with(lines.map_with_index(|line, i| if (i + 1 == n) "" else line), "\n")
+				fixed =
+					match draw(rest) {
+						Ok(_) => Bool.True
+						Err(found) => !found.contains(text) and found.all(|m| messages.contains(m))
+					}
+				if fixed {
+					return Ok(at(written, n))
+				}
+			}
+			Err(Unknown)
 		}
-		Err(Unknown)
 	}
+}
+
+no_diagram : Str
+no_diagram = "The block has no diagram."
+
+directive : Str
+directive = "A `%%{...}%%` directive is not supported: remove it."
+
+no_kind : Str
+no_kind = "The block does not start with a kind of diagram, such as `flowchart`."
+
+## A clearer message for a first line in which the `mermaid` package finds no kind.
+explain : Str, Str -> Str
+explain = |text, source|
+	if text != "Not supported: diagram type: ." {
+		text
+	} else {
+		lines = source.split_on("\n")
+		first = match header(source) {
+			Ok(n) => (lines.get(n - 1) ?? "").trim()
+			Err(_) => ""
+		}
+		if (first.starts_with("%%{")) directive else no_kind
+	}
+
+## The number of the first line that is no blank line and no comment.
+header : Str -> Try(U64, [None])
+header = |source|
+	source.split_on("\n").fold_with_index(
+		Err(None),
+		|acc, line, i| {
+			t = line.trim()
+			match acc {
+				Ok(_) => acc
+				Err(_) => if (t == "" or (t.starts_with("%%") and !t.starts_with("%%{"))) acc else Ok(i + 1)
+			}
+		},
+	)
+
+## The line `n` with the column of its first byte that is no white space.
+at : List(Str), U64 -> { line : U64, col : U64 }
+at = |lines, n| {
+	indent = (lines.get(n - 1) ?? "").to_utf8().find_first_index(|b| b != ' ' and b != '\t') ?? 0
+	{ line: n, col: indent + 1 }
 }
 
 message : Mermaid.Problem -> Str
@@ -67,49 +139,66 @@ message = |problem|
 	}
 
 ## The source without its `accTitle` and `accDescr` lines (each is an empty line, so line
-## numbers stay), which the `mermaid` package does not take, and their texts.
-access : Str -> { source : Str, name : Str, descr : Str }
+## numbers stay), which the `mermaid` package does not take, their texts, and a fault of
+## `accDescr {` with its line (0: none).
+access : Str -> { source : Str, name : Str, descr : Str, bad : Str, bad_line : U64 }
 access = |source| {
 	var $out = []
 	var $name = ""
 	var $descr = []
-	var $open = Bool.False
+	var $open = 0
+	var $bad = ""
+	var $bad_line = 0
+	var $n = 0
 	for line in source.split_on("\n") {
+		$n = $n + 1
 		t = line.trim()
-		if $open {
-			match t.split_first("}") {
-				Ok({ before, .. }) => {
-					$descr = $descr.append(before.trim())
-					$open = Bool.False
-				}
-				Err(_) => {
-					$descr = $descr.append(t)
-				}
+		# The part of the line inside the braces of `accDescr`, when the line has one.
+		inside =
+			if $open != 0 {
+				Ok(t)
+			} else if t.starts_with("accDescr") and t.drop_prefix("accDescr").trim().starts_with("{") {
+				Ok(t.drop_prefix("accDescr").trim().drop_prefix("{"))
+			} else {
+				Err(None)
 			}
-			$out = $out.append("")
-		} else if t.starts_with("accTitle:") {
-			$name = clean(t.drop_prefix("accTitle:").trim())
-			$out = $out.append("")
-		} else if t.starts_with("accDescr:") {
-			$descr = $descr.append(t.drop_prefix("accDescr:").trim())
-			$out = $out.append("")
-		} else if t.starts_with("accDescr") and t.drop_prefix("accDescr").trim().starts_with("{") {
-			rest = t.drop_prefix("accDescr").trim().drop_prefix("{")
-			match rest.split_first("}") {
-				Ok({ before, .. }) => {
-					$descr = $descr.append(before.trim())
+		match inside {
+			Ok(part) => {
+				match part.split_first("}") {
+					Ok({ before, after }) => {
+						$descr = $descr.append(before.trim())
+						$open = 0
+						if after.trim() != "" and $bad_line == 0 {
+							$bad = "Text after the `}` of `accDescr`: put it on the next line."
+							$bad_line = $n
+						}
+					}
+					Err(_) => {
+						$descr = $descr.append(part.trim())
+						if $open == 0 {
+							$open = $n
+						}
+					}
 				}
-				Err(_) => {
-					$descr = $descr.append(rest.trim())
-					$open = Bool.True
-				}
+				$out = $out.append("")
 			}
-			$out = $out.append("")
-		} else {
-			$out = $out.append(line)
+			Err(_) =>
+				if t.starts_with("accTitle:") {
+					$name = clean(t.drop_prefix("accTitle:").trim())
+					$out = $out.append("")
+				} else if t.starts_with("accDescr:") {
+					$descr = $descr.append(t.drop_prefix("accDescr:").trim())
+					$out = $out.append("")
+				} else {
+					$out = $out.append(line)
+				}
 		}
 	}
-	{ source: Str.join_with($out, "\n"), name: $name, descr: clean(Str.join_with($descr.keep_if(|s| s != ""), " ")) }
+	if $open != 0 {
+		$bad = "`accDescr {` has no `}`."
+		$bad_line = $open
+	}
+	{ source: Str.join_with($out, "\n"), name: $name, descr: clean(Str.join_with($descr.keep_if(|s| s != ""), " ")), bad: $bad, bad_line: $bad_line }
 }
 
 ## The name of a diagram with no `accTitle`, from its first line.
@@ -304,3 +393,31 @@ expect {
 xml : Str -> Str
 xml = |s|
 	Str.join_with(Str.join_with(Str.join_with(Str.join_with(s.split_on("&"), "&amp;").split_on("<"), "&lt;").split_on(">"), "&gt;").split_on("\""), "&quot;")
+
+expect Diagram.draw("flowchart TD\n accDescr {\n A --> B\n") == Err(["`accDescr {` has no `}`."])
+expect Diagram.locate("flowchart TD\n accDescr {\n A --> B\n", "`accDescr {` has no `}`.") == Ok({ line: 2, col: 2 })
+expect Diagram.draw("flowchart TD\n accDescr { a } A --> B\n") == Err(["Text after the `}` of `accDescr`: put it on the next line."])
+expect Diagram.draw("flowchart TD\n accDescr {\n a\n } A --> B\n") == Err(["Text after the `}` of `accDescr`: put it on the next line."])
+
+## An open block before the bad line does not take its place.
+expect {
+	source = "flowchart TD\n subgraph s\n  A --> B\n end\n C[unfinished\n"
+	match Diagram.draw(source) {
+		Err([m, ..]) => Diagram.locate(source, m) == Ok({ line: 5, col: 2 })
+		_ => Bool.False
+	}
+}
+
+## With two bad lines no single line is the cause: the line is not known.
+expect {
+	source = "flowchart TD\n C[unfinished\n D[unfinished\n"
+	match Diagram.draw(source) {
+		Err([m, ..]) => Diagram.locate(source, m) == Err(Unknown)
+		_ => Bool.False
+	}
+}
+
+expect Diagram.draw("") == Err(["The block has no diagram."])
+expect Diagram.draw("\n%% a comment\n") == Err(["The block has no diagram."])
+expect Diagram.draw("%%{init: {}}%%\nsequenceDiagram\n A->>B: Hi\n") == Err(["A `%%{...}%%` directive is not supported: remove it."])
+expect Diagram.locate("\n%%{init: {}}%%\nsequenceDiagram\n", "A `%%{...}%%` directive is not supported: remove it.") == Ok({ line: 2, col: 1 })

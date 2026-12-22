@@ -18,8 +18,13 @@ MarkdownMermaid :: [].{
 				Err(
 					messages.map(
 						|m| {
-							at = Diagram.locate(source, m) ?? { line: 1, col: 1 }
-							{ line: at.line, col: at.col, title: "MERMAID", text: "${m} To show the block as code, give it another language, such as `text`." }
+							# A line that is not known is told as the block's, not as the error's.
+							(at, note) =
+								match Diagram.locate(source, m) {
+									Ok(found) => (found, "")
+									Err(_) => ({ line: 1, col: 1 }, " The line of the error is not known: this is the first line of the block.")
+								}
+							{ line: at.line, col: at.col, title: "MERMAID", text: "${m}${note} To show the block as code, give it another language, such as `text`." }
 						},
 					),
 				)
@@ -41,4 +46,17 @@ expect
 	match MarkdownMermaid.draw("flowchart LR\n A[\"{a} < & b\"]\n") {
 		Ok(m) => m.contains("&#123;a&#125; &lt; &amp; b</text>") and m.contains("aria-label=\"Flowchart\"")
 		Err(_) => Bool.False
+	}
+
+## A line is told only when it is known.
+expect
+	match MarkdownMermaid.draw("flowchart TD\n C[unfinished\n D[unfinished\n") {
+		Err([e, ..]) => e.line == 1 and e.text.contains("first line of the block")
+		_ => Bool.False
+	}
+
+expect
+	match MarkdownMermaid.draw("flowchart TD\n subgraph s\n  A --> B\n end\n C[unfinished\n") {
+		Err([e, ..]) => e.line == 5 and !e.text.contains("first line of the block")
+		_ => Bool.False
 	}
