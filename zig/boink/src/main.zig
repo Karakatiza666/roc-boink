@@ -760,7 +760,8 @@ const KeepPlan = struct {
     first: u32 = 0,
     plain: []const u8 = "",
     app_abs: []const u8 = "",
-    /// The copy's `App.{ ... }` literal gets `dev: {}` (the desktop dev build: Blitz, macOS, DVUI).
+    /// The copy's `App.{ ... }` literal gets `dev: {}` (the dev build off the web: Blitz, macOS,
+    /// DVUI, Android, iOS).
     dev: bool = false,
     /// DVUI: the module of the root template (`view = Foo.view`): the literal gets `ops: Foo.ops`.
     ops: []const u8 = "",
@@ -779,6 +780,14 @@ pub fn viewModule(src: []const u8) ?[]const u8 {
         return m;
     }
     return null;
+}
+
+/// The platforms whose dev build is `dev: {}` in the app copy; the web's is the dev flavor.
+fn devField(base: ?flavorm.Platform) bool {
+    return switch (base orelse return false) {
+        .web => false,
+        .blitz, .macos, .android, .ios => true,
+    };
 }
 
 fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
@@ -806,7 +815,7 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
         return p;
     }
     p.literal = true;
-    p.dev = dvui or base == .blitz or base == .macos;
+    p.dev = dvui or devField(base);
     // A DVUI template app gives `view = Foo.view` and no `ops` (its schema lowers the view): the
     // dev build adds the op list of `Foo` (`schema.dvui_dev`).
     if (dvui and !keepm.literalHas(src, "ops")) p.ops = viewModule(src) orelse "";
@@ -984,6 +993,35 @@ fn appArg(args: []const [:0]const u8) ?[]const u8 {
         if (x.len > 0 and x[0] != '-' and std.mem.endsWith(u8, x, ".roc")) return x;
     }
     return null;
+}
+
+test "keepPlan: an app off the web gets `dev`, and each gets `keep`" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const app = try std.fs.path.join(a, &.{ dir, "app.roc" });
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined };
+    const cases = [_]struct { platform: []const u8, dev: bool }{
+        .{ .platform = "../platforms/android/main.roc", .dev = true },
+        .{ .platform = "https://x/roc-boink-android-H.tar.zst", .dev = true },
+        .{ .platform = "../platforms/ios/main.roc", .dev = true },
+        .{ .platform = "https://x/roc-boink-ios-H.tar.zst", .dev = true },
+        .{ .platform = "../platforms/blitz/main.roc", .dev = true },
+        .{ .platform = "../platforms/macos/main.roc", .dev = true },
+        .{ .platform = "../platforms/web/main.roc", .dev = false },
+    };
+    for (cases) |c| {
+        const src = try std.fmt.allocPrint(a, "app [Model, main] {{\n\tpf: platform \"{s}\",\n}}\n\nModel : {{}}\n\nmain = App.{{ init!, view }}\n", .{c.platform});
+        try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = src });
+        const p = try keepPlan(&ctx, app, dir);
+        try std.testing.expectEqualStrings("", p.off);
+        try std.testing.expect(p.literal and p.gen);
+        try std.testing.expectEqual(c.dev, p.dev);
+    }
 }
 
 test "appArg: the app after --replace-dep's two .roc values, not one of them (MR2)" {

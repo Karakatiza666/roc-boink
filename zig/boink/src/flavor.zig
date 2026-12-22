@@ -2,9 +2,9 @@
 //! platform's main.roc with the edits of a set of axes. Each axis edit is defined once here;
 //! `Text` holds the text it finds. `table` maps (platform, axes) to the file name. Every
 //! platform takes `main : App(Model)` (FL1) and reads its optional fields `ops` and `keep`
-//! itself, so none has an `ops` or a `keep` flavor; the Blitz and macOS platforms have no
-//! flavors (`appPlatform` knows them for boink's checks: the Blitz dev build, the macOS app
-//! without template ops). The DVUI platform is not named here: boink has no rule for it.
+//! itself, so none has an `ops` or a `keep` flavor; the Blitz, macOS, Android and iOS
+//! platforms have no flavors (`appPlatform` knows them for boink's checks: the dev build, the
+//! macOS app without template ops). The DVUI platform is not named here: boink has no rule for it.
 //! The web keeps three, for what a platform file cannot switch on: the host (targets/), the
 //! law package and the export list.
 //!
@@ -25,7 +25,7 @@
 const std = @import("std");
 const stage = @import("stage.zig");
 
-pub const Platform = enum { web, blitz, macos };
+pub const Platform = enum { web, blitz, macos, android, ios };
 
 pub const Axes = struct {
     dev: bool = false,
@@ -68,7 +68,8 @@ pub const Axes = struct {
 pub const Row = struct { platform: Platform, axes: Axes, file: []const u8 };
 
 /// Every valid flavor. The empty axes are main.roc itself (the check platform); release
-/// excludes dev. The Blitz and macOS platforms have none but main.roc (`appPlatform`).
+/// excludes dev. The Blitz, macOS, Android and iOS platforms have none but
+/// main.roc (`appPlatform`).
 pub const table = [_]Row{
     .{ .platform = .web, .axes = .{}, .file = "main.roc" },
     .{ .platform = .web, .axes = .{ .release = true }, .file = "release.roc" },
@@ -89,25 +90,27 @@ pub fn rowOf(p: Platform, file: []const u8) ?Row {
 }
 
 /// The flavor that an app header names: its `platform "..."` path ends in
-/// `platforms/web/<file>` with a file of `table`, or `platforms/blitz/main.roc` or
-/// `platforms/macos/main.roc` (the Blitz and macOS platforms, no axes; the macOS SDK's
-/// `<SDK>/platforms/macos/main.roc` too), or the release URL of the web, Blitz or macOS
-/// bundle (stage.zig `urlPlatform`; the web bundle's stages are `check/` and `dev/`). Null:
-/// another platform (DVUI, a package or an unknown URL, a test platform).
+/// `platforms/web/<file>` with a file of `table`, or `platforms/<p>/main.roc` of the Blitz,
+/// macOS, Android or iOS platform (no axes; the macOS SDK's `<SDK>/platforms/macos/main.roc`
+/// too), or the release URL of one of these bundles (stage.zig `urlPlatform`; the web
+/// bundle's stages are `check/` and `dev/`). Null: another platform (DVUI, a package or an
+/// unknown URL, a test platform).
 pub fn appPlatform(src: []const u8) ?Row {
     const path = stage.platformString(src) orelse return null;
     if (stage.isUrl(path)) return switch (stage.urlPlatform(path) orelse return null) {
         .web => .{ .platform = .web, .axes = .{}, .file = "main.roc" },
         .blitz => .{ .platform = .blitz, .axes = .{}, .file = "main.roc" },
         .macos => .{ .platform = .macos, .axes = .{}, .file = "main.roc" },
-        .dvui, .android => null,
+        .android => .{ .platform = .android, .axes = .{}, .file = "main.roc" },
+        .ios => .{ .platform = .ios, .axes = .{}, .file = "main.roc" },
+        .dvui => null,
     };
     const file = std.fs.path.basenamePosix(path);
     const dir = std.fs.path.dirnamePosix(path) orelse return null;
     const top = std.fs.path.dirnamePosix(dir) orelse return null;
     if (!std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms")) return null;
     const p = std.meta.stringToEnum(Platform, std.fs.path.basenamePosix(dir)) orelse return null;
-    if (p == .blitz or p == .macos) return if (std.mem.eql(u8, file, "main.roc")) .{ .platform = p, .axes = .{}, .file = "main.roc" } else null;
+    if (p != .web) return if (std.mem.eql(u8, file, "main.roc")) .{ .platform = p, .axes = .{}, .file = "main.roc" } else null;
     return rowOf(p, file);
 }
 
@@ -417,6 +420,16 @@ test "pick: the table and the invalid points" {
     try std.testing.expect(mac.platform == .macos and mac.axes.eql(.{}));
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"/opt/boink-macos-0.0.2/platforms/macos/main.roc\" }").?.platform == .macos);
     try std.testing.expect(pick(.macos, .{}) == null and pick(.macos, .{ .dev = true }) == null);
+    for ([_]Platform{ .android, .ios }) |p| {
+        const name = @tagName(p);
+        var buf: [128]u8 = undefined;
+        const path = try std.fmt.bufPrint(&buf, "app [Model] {{ pf: platform \"../../platforms/{s}/main.roc\" }}", .{name});
+        try std.testing.expect(appPlatform(path).?.platform == p);
+        const url = try std.fmt.bufPrint(&buf, "app [Model] {{ pf: platform \"https://x/roc-boink-{s}-H.tar.zst\" }}", .{name});
+        try std.testing.expect(appPlatform(url).?.platform == p);
+        try std.testing.expect(pick(p, .{}) == null);
+    }
+    try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/android/ops.roc\" }") == null);
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/dvui/main.roc\" }") == null);
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/y.tar.zst\" }") == null);
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/roc-boink-blitz-H.tar.zst\" }").?.platform == .blitz);

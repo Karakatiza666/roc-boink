@@ -70,10 +70,10 @@ pub fn cacheDir(a: std.mem.Allocator, env: *const std.process.Environ.Map, hash:
 
 /// The platform of a release bundle URL, `.../roc-boink-<name>-<hash>.tar.zst`: the name is
 /// the file name less `roc-boink-`, `.tar.zst` and the hash (the text after the last `-`, never
-/// empty). `web`, `blitz`, `macos`, `dvui-platform` and `android` (A8) are the platforms an app names; any
+/// empty). `web`, `blitz`, `macos`, `dvui-platform`, `android` (A8) and `ios` are the platforms an app names; any
 /// other name (a package: core, html, html-widgets, appkit, dvui, plugin-api; the plugin
 /// platform; the 0.0.1 web bundles), a URL without a hash, or no URL: null.
-pub const UrlPlatform = enum { web, blitz, macos, dvui, android };
+pub const UrlPlatform = enum { web, blitz, macos, dvui, android, ios };
 
 pub fn urlPlatform(spec: []const u8) ?UrlPlatform {
     if (!isUrl(spec)) return null;
@@ -211,6 +211,7 @@ test "urlPlatform: the bundle name of a release URL" {
     try std.testing.expect(urlPlatform(b ++ "roc-boink-macos-Ab3.tar.zst") == .macos);
     try std.testing.expect(urlPlatform(b ++ "roc-boink-dvui-platform-Ab3.tar.zst") == .dvui);
     try std.testing.expect(urlPlatform(b ++ "roc-boink-android-Ab3.tar.zst") == .android);
+    try std.testing.expect(urlPlatform(b ++ "roc-boink-ios-Ab3.tar.zst") == .ios);
     try std.testing.expect(urlPlatform("http://127.0.0.1:8000/roc-boink-blitz-Ab3.tar.zst?x=1") == .blitz);
     inline for ([_][]const u8{
         "roc-boink-dvui-Ab3.tar.zst",      "roc-boink-core-Ab3.tar.zst",          "roc-boink-html-widgets-Ab3.tar.zst",

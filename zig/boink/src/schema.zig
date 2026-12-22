@@ -1361,6 +1361,7 @@ pub fn forPlatform(platform: []const u8) *const Schema {
         .macos => &macos,
         .dvui => &dvui,
         .android => &android,
+        .ios => &ios,
     };
     const dir = std.fs.path.dirnamePosix(platform) orelse return targets[0];
     for (targets) |t| {
@@ -1659,6 +1660,7 @@ test "schema: target selection from the platform line (D6)" {
     try std.testing.expectEqualStrings("macos", forPlatform("https://h/r/download/0.0.2/roc-boink-macos-H.tar.zst").name);
     try std.testing.expectEqualStrings("dvui", forPlatform("https://h/r/download/0.0.2/roc-boink-dvui-platform-H.tar.zst").name);
     try std.testing.expectEqualStrings("android", forPlatform("https://h/r/download/0.0.2/roc-boink-android-H.tar.zst").name);
+    try std.testing.expectEqualStrings("ios", forPlatform("https://h/r/download/0.0.8/roc-boink-ios-H.tar.zst").name);
     try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.0.2/roc-boink-web-H.tar.zst").name);
     try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.0.2/roc-boink-dvui-H.tar.zst").name);
     try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.1/EBNZjRm.tar.zst").name);
