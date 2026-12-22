@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# The shared GPU specs (docs/design/gpu-worker-design.md 9.1, the GPU part: tests/spec/specs/gpu_*.scm
+# on tests/spec/gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
+# SwiftShader in the headless shell), against their .verdict goldens (scripts/spec-verdict.sh).
+# Then the mutants below, each a change to gpu.js served by a second serve.mjs from a copy of the
+# page files: each must fail a spec's golden. zig build spec-web-gpu (after zig build host).
+# Usage: spec-web-gpu.sh <roc> <opt> <port>. Work files: .tmp/spec-web-gpu/.
+# BLESS=1 writes the goldens from the lines (no mutant).
+. "$(dirname "$0")/roc-env.sh"
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+opt=$2 base_port=$3
+cd "$root" || exit 2
+export TMPDIR=$root/.tmp/tmp
+work=$root/.tmp/spec-web-gpu
+rm -rf "$work"
+mkdir -p "$TMPDIR" "$work" "build/$opt"
+pw="$root/tools/playwright/node_modules/.bin"
+[ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
+export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm)
+
+scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
+	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
+# roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
+"$roc" build $ROC_LOWER --output="$work/web.bin" tests/spec/web.roc > "$work/web.build" 2>&1
+[ -x "$work/web.bin" ] || { cat "$work/web.build" >&2; echo "spec-web-gpu: the web runner did not build" >&2; exit 1; }
+
+# serve DIR LOG: serve.mjs in DIR on a free port from base_port; sets srv and url.
+serve() {
+	local p
+	p=$(scripts/free-port.sh 1 "$base_port") || return 1
+	(cd "$1" && exec node "$root/platforms/web/www/serve.mjs" "$p" "$opt") > "$2" 2>&1 &
+	srv=$!
+	url=http://127.0.0.1:$p
+	for _ in $(seq 100); do
+		curl -sf -o /dev/null "$url/gpu/" && return 0
+		sleep 0.1
+	done
+	return 1
+}
+# run URL OUTDIR SPEC...: one runner call per spec; 0 when every spec equals its golden.
+run() {
+	local u=$1 out=$2 s name ok=0
+	shift 2
+	mkdir -p "$out"
+	for s in "$@"; do
+		name=$(basename "$s" .scm)
+		SPEC_WEBGPU=1 JOY_E2E_URL=$u timeout 120 "$work/web.bin" "$s" > "$out/$name.web" 2> "$out/$name.err"
+		# A run with no verdict lines (the browser did not start) is a failure, also under BLESS.
+		grep -q '^\(passed\|failed at\) ' "$out/$name.web" || { cat "$out/$name.err" >&2; ok=1; continue; }
+		scripts/spec-verdict.sh web "$s" "$out/$name.web" 2> "$out/$name.diff" || ok=1
+	done
+	return $ok
+}
+
+serve "$root" "$work/serve.log" || { echo "spec-web-gpu: serve.mjs did not start" >&2; exit 1; }
+trap 'kill $srv 2> /dev/null' EXIT
+bad=0
+if run "$url" "$work/out" "${specs[@]}"; then
+	echo "spec-web-gpu: ${#specs[@]} specs equal their goldens"
+else
+	cat "$work"/out/*.diff >&2
+	echo "spec-web-gpu: a spec differs from its golden (lines in $work/out)" >&2
+	bad=1
+fi
+kill $srv 2> /dev/null
+wait $srv 2> /dev/null
+[ -n "${BLESS:-}" ] && exit $bad
+
+# Mutants: name, spec, the text of gpu.js, its replacement.
+mutants=(
+	'a grid dispatch only in its first dimension' gpu_kinds 'pass.dispatchWorkgroups(...groups);' 'pass.dispatchWorkgroups(groups[0]);'
+	'a Task buffer is not freed at the end of its task' gpu_owners 'task.scopes.at(-1)?.conns.push(() => free(id));' 'task.scopes.at(-1)?.conns.push(() => {});'
+	'a free keeps the handle' gpu_kinds '    h.delete(id);' ''
+	'a stage 2 kind answers 9' gpu_kinds "if (k > 131) return [3, " "if (k > 131) return [9, "
+)
+for ((i = 0; i < ${#mutants[@]}; i += 4)); do
+	name=${mutants[i]} spec=tests/spec/specs/${mutants[i + 1]}.scm from=${mutants[i + 2]} to=${mutants[i + 3]}
+	m=$work/mutant-$((i / 4 + 1))
+	mkdir -p "$m/platforms/web/www"
+	cp platforms/web/www/* "$m/platforms/web/www/"
+	for d in build tests examples packages; do ln -s "$root/$d" "$m/$d"; done
+	FROM=$from TO=$to node -e 'const fs = require("fs"); const f = process.argv[1]; const s = fs.readFileSync(f, "utf8"); if (!s.includes(process.env.FROM)) process.exit(1); fs.writeFileSync(f, s.replace(process.env.FROM, process.env.TO));' "$m/platforms/web/www/gpu.js" ||
+		{ echo "spec-web-gpu: mutant '$name': its text is not in gpu.js" >&2; bad=1; continue; }
+	serve "$m" "$m/serve.log" || { echo "spec-web-gpu: the mutant server did not start" >&2; bad=1; continue; }
+	if run "$url" "$m/out" "$spec"; then
+		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
+		bad=1
+	else
+		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
+	fi
+	kill $srv 2> /dev/null
+	wait $srv 2> /dev/null
+done
+exit $bad

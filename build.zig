@@ -18,7 +18,8 @@
 //!   zig build boink-lsp-test-1 to -3  its three parts, one CI step each
 //!   zig build e2e-templates  the template browser tests (scripts/boink-e2e.sh)
 //!   zig build e2e-templates-1 to -4  its four parts, one CI step each
-//!   zig build gpu-web  spike S0: core GpuDevice and Gpu on the web (scripts/gpu-web.sh)
+//!   zig build spec-web-gpu  the shared GPU specs on the web runner with WebGPU, and mutants (scripts/spec-web-gpu.sh)
+//!   zig build gpu-web  core GpuDevice and Gpu on the web: www, a built site, a single file, mutants (scripts/gpu-web.sh)
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
@@ -585,12 +586,23 @@ pub fn build(b: *std.Build) void {
             .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part).step);
     }
     {
-        // Spike S0 of docs/design/gpu-worker-design.md (10.1): examples/gpu_l3 on gpu.js in headless
-        // Chromium (WebGPU on SwiftShader), and three gpu.js mutants (scripts/gpu-web.sh).
+        // GPU compute on the web (docs/design/gpu-worker-design.md 10.1): examples/gpu_l3 on gpu.js in
+        // headless Chromium (WebGPU on SwiftShader), also as a built site and a single file, and
+        // six mutants of gpu.js and runtime.js (scripts/gpu-web.sh).
         const run = b.addSystemCommand(&.{ "scripts/gpu-web.sh", roc, opt });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
-        b.step("gpu-web", "Spike S0: core GpuDevice and Gpu on the web (gpu.js), its browser test and mutants (scripts/gpu-web.sh)").dependOn(&run.step);
+        run.step.dependOn(plugin_host_step);
+        if (boink_step) |s| run.step.dependOn(s);
+        b.step("gpu-web", "core GpuDevice and Gpu on the web (gpu.js): the browser test of examples/gpu_l3 on www, a built site and a single file, and its mutants (scripts/gpu-web.sh)").dependOn(&run.step);
+    }
+    {
+        // The shared GPU specs (docs/design/gpu-worker-design.md 9.1: tests/spec/specs/gpu_*.scm) on
+        // the web runner with WebGPU, and four gpu.js mutants (scripts/spec-web-gpu.sh).
+        const run = b.addSystemCommand(&.{ "scripts/spec-web-gpu.sh", roc, opt, e2e_web_port });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        b.step("spec-web-gpu", "The shared GPU specs (tests/spec/specs/gpu_*.scm) on the web runner with WebGPU, and their gpu.js mutants (scripts/spec-web-gpu.sh)").dependOn(&run.step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
     // check host. e2e-templates runs all 32 tests as one job; it can go past the 600 s cap, so

@@ -12,10 +12,10 @@ import core.Gpu
 import core.GpuDevice
 import html.Html exposing [attr, el, on_click_latest, text, text_of]
 
-# Spike S0 of docs/design/gpu-worker-design.md (10.1): a WGSL kernel writes a gradient into the
-# GPU surface of `<canvas data-gpu="demo">` each frame, with the frame number in the blue
-# channel. The button restarts the render task under `latest!`: the old loop is canceled and
-# its `Task` buffer freed. Without WebGPU, the status line shows the error.
+# GPU compute on the web (docs/design/gpu-worker-design.md 10.1): a WGSL kernel writes a gradient
+# into the GPU surface of `<canvas data-gpu="demo">` each frame, one invocation per pixel on a 2-D
+# grid (`dispatch_grid!`), with the frame number in the blue channel. The button restarts the
+# render task under `latest!`: the old loop is canceled and its `Task` buffer freed. Without WebGPU, the status line shows the error.
 Model : { status : Str, runs : U64, frames : U64, size : Str, check : Str }
 
 main = App.{ init!, view }
@@ -40,9 +40,9 @@ gradient = {
 			"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
 			"  let w = params[1];",
 			"  let h = params[2];",
-			"  if (id.x >= w * h) { return; }",
-			"  let x = id.x % w;",
-			"  let y = id.x / w;",
+			"  if (id.x >= w || id.y >= h) { return; }",
+			"  let x = id.x;",
+			"  let y = id.y;",
 			"  let t = f32(params[0] % 256u) / 255.0;",
 			"  textureStore(out, vec2<i32>(i32(x), i32(y)), vec4<f32>(f32(x) / f32(w), f32(y) / f32(h), t, 1.0));",
 			"}",
@@ -81,7 +81,7 @@ draw! = |io| {
 	while Bool.True {
 		sf = device.surface!("demo")?
 		gpu.write!(params, 0, u32s([$frame, sf.width, sf.height]))?
-		gpu.dispatch!(pipeline, [Buf(params), Surf(sf)], sf.width * sf.height)?
+		gpu.dispatch_grid!(pipeline, [Buf(params), Surf(sf)], { x: sf.width, y: sf.height, z: 1 })?
 		gpu.frame!(sf)?
 		$frame = $frame + 1
 		io.write!(|m| { ..m, frames: m.frames + 1 })
@@ -107,8 +107,22 @@ watch_size! = |io| {
 	}
 }
 
+# Doubles each u32 of binding 0.
+doubler : Str
+doubler = Str.join_with(
+	[
+		"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
+		"@compute @workgroup_size(64)",
+		"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
+		"  if (id.x < arrayLength(&v)) { v[id.x] = v[id.x] * 2u; }",
+		"}",
+	],
+	"\n",
+)
+
 # One round trip of the buffer and texture kinds: upload, write, read, a texture, a stale
-# handle (`Invalid`) and a stage 2 kind (`Unsupported`).
+# handle (`Invalid`), a stage 2 kind (`Unsupported`), a doubling kernel, and one source with two
+# layouts: two pipelines, each checked against its own bindings.
 self_check! : Io(Model) => Try({}, [Canceled])
 self_check! = |io| {
 	check =
@@ -140,7 +154,20 @@ check_kinds! = |io| {
 			Err(Unsupported(_)) => "unsupported"
 			_ => "not unsupported"
 		}
-	Ok("read ${Str.join_with(bytes.map(|x| x.to_str()), ",")}; stale ${stale}; sampler ${stage2}")
+	gpu = Gpu.on(device)
+	k4 = { contract: 1, source: doubler, entry: "main", workgroup: 64, bindings: [{ slot: 0, access: ReadWrite, stride: 4 }] }
+	p4 = gpu.pipeline!(k4)?
+	p8 = gpu.pipeline!({ ..k4, bindings: [{ slot: 0, access: ReadWrite, stride: 8 }] })?
+	v = gpu.upload!({ usage: [Storage], owner: App }, u32s([1, 2, 3]))?
+	gpu.dispatch!(p4, [Buf(v)], 3)?
+	doubled = gpu.read!(v, 0, 12)?
+	layout =
+		match gpu.dispatch!(p8, [Buf(v)], 3) {
+			Err(Invalid(_)) => "stride invalid"
+			_ => "stride not invalid"
+		}
+	pipelines = if (p4.id == p8.id) "one pipeline" else "two pipelines"
+	Ok("read ${Str.join_with(bytes.map(|x| x.to_str()), ",")}; stale ${stale}; sampler ${stage2}; doubled ${Str.join_with(doubled.map(|x| x.to_str()), ",")}; ${pipelines}, ${layout}")
 }
 
 view : View(Model)

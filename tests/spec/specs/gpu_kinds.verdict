@@ -1,0 +1,5 @@
+test "GPU kinds: round trips, kernels, Invalid answers, stage 2 kinds Unsupported"
+ok 1 click css "#kinds"
+ok 2 expect-text css "#log" "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported"
+ok 3 expect-law
+passed 3 of 3

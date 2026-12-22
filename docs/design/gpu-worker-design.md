@@ -212,10 +212,10 @@ So `core.GpuDevice`, `core.Gpu` and `core.Worker` are Roc modules over `Io.op!`.
 ```roc
 ## A compute kernel, ready for the GPU.
 Kernel : {
-	contract : U32,          # 1 for this shape: WGSL, one bind group, 1-D dispatch
+	contract : U32,          # 1 for this shape: WGSL, one bind group, a dispatch of 1 to 3 dimensions
 	source : Str,            # WGSL
 	entry : Str,             # the @compute entry point
-	workgroup : U32,         # @workgroup_size(x)
+	workgroup : U32,         # @workgroup_size(x): a workgroup of one dimension
 	bindings : List(Binding),
 }
 
@@ -326,10 +326,10 @@ Handles:
 
 ```roc
 GpuDevice(s) :: { io : Io(s), id : U64 }.{
-	Buffer :: { id : U64, len : U64 }
-	Texture :: { id : U64, width : U32, height : U32, format : GpuDevice.Format }
-	Sampler :: { id : U64 }
-	Surface :: { id : U64, width : U32, height : U32, mode : GpuDevice.Mode }
+	Buffer := { id : U64, len : U64 }
+	Texture := { id : U64, width : U32, height : U32, format : GpuDevice.Format }
+	Sampler := { id : U64 }
+	Surface := { id : U64, width : U32, height : U32, mode : GpuDevice.Mode }
 	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst]
 	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
 	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32]
@@ -358,19 +358,25 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	sampler! : GpuDevice(s), { filter : [Nearest, Linear], wrap : [Clamp, Repeat, Mirror] } => Try(GpuDevice.Sampler, GpuDevice.Error)        # 132, stage 2
 	## The surface of the element named `name`, in `Target` mode: draws go to the screen texture.
 	target! : GpuDevice(s), Str => Try(GpuDevice.Surface, GpuDevice.Error)                     # 133, stage 2
+	## The error as one line of text, for a status line of the app.
+	message : GpuDevice.Error -> Str
+	## For the modules over the device (`Gpu`, stage 2 `Render`): one GPU kind on the io of the device; the answer on 200, else its error.
+	op! : GpuDevice(s), U32, U64, Str, List(U8) => Try(Io.Answer, GpuDevice.Error)
 }
 
 Gpu(s) :: { device : GpuDevice(s) }.{
 	Kernel : { ... }                    # section 5.3
 	Binding : { ... }                   # section 5.3
-	Pipeline :: { id : U64 }
+	Pipeline := { id : U64 }
 	Bind : [Buf(GpuDevice.Buffer), Tex(GpuDevice.Texture), Surf(GpuDevice.Surface)]
 
 	on : GpuDevice(s) -> Gpu(s)
 	## Compile once. The host caches pipelines by a hash of the source and entry.
 	pipeline! : Gpu(s), Gpu.Kernel => Try(Gpu.Pipeline, GpuDevice.Error)                        # 121
-	## Run `items` invocations. Waits until the GPU has finished.
+	## Run `items` invocations in one dimension. Waits until the GPU has finished.
 	dispatch! : Gpu(s), Gpu.Pipeline, List(Gpu.Bind), U32 => Try({}, GpuDevice.Error)         # 125
+	## Run a grid of x by y by z invocations (a 4K surface: { x: 3840, y: 2160, z: 1 }).
+	dispatch_grid! : Gpu(s), Gpu.Pipeline, List(Gpu.Bind), { x : U32, y : U32, z : U32 } => Try({}, GpuDevice.Error) # 125
 	# Forwarders, so that `Gpu(s)` alone satisfies a package's compute alias:
 	# upload!, buffer!, write!, read!, free!, frame! (each calls the GpuDevice function).
 }
@@ -378,22 +384,33 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 
 `GpuDevice(s)` is also a method receiver: `device.surface!("fractal")` works. The stage 1 Roc module is complete. Stage 2 adds no function to it.
 
+Notes from the code (GPUS0, GPU1):
+
+| Item | Rule | Why |
+| --- | --- | --- |
+| `:=` for `Buffer`, `Texture`, `Sampler`, `Surface`, `Pipeline` | the fields are readable outside the module (`b.id`, `sf.width`); `GpuDevice(s)` and `Gpu(s)` stay `::` | a nested `::` type is opaque outside its file: `Gpu.roc` cannot read `x.id` of a `Buffer`, and an app cannot read `sf.width` |
+| `message` | kept | an app shows the error in one line (examples/gpu_l3, tests/spec/gpu.roc) |
+| `op!` | replaces the spike's `io_of` and `error_of` | `Gpu` (and stage 2 `Render`) send their kinds on the device's io and map the status with the same table, without access to the io field |
+| `dispatch_grid!` | `global_invocation_id` covers x by y by z; workgroups `ceil(x / workgroup)` by `y` by `z` | one dimension stops at 65535 workgroups (4.19 M items at 64): a 4K surface (8.3 M pixels) needs two dimensions |
+| Pipeline cache key | the whole kind 121 `body` (entry, workgroup, bindings) and the source; the same on every host (gpu.js, `hostlib/gpu/table.zig` `pipelineKey`) | one source with two layouts is two pipelines, each checked against its own bindings |
+| The kind 120 mark | `open!` sends `text` `boink:core.GpuDevice.open!`; `boink build` puts gpu.js in a site only when the wasm holds that text (section 6.8) | an app with no GPU gets no byte of gpu.js |
+
 ### 6.5 Kind registry (one table for every platform)
 
 The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. Arguments use the existing `Io.op!` fields: `num`, `text`, `body`.
 
 | Kind | Module | Operation | Arguments | Answer | Waits | Stage |
 | --- | --- | --- | --- | --- | --- | --- |
-| 120 | `GpuDevice` | open | | 200 `num` device; 3; 6 | yes | 1 |
-| 121 | `Gpu` | compute pipeline | `text` WGSL; `body` entry, workgroup, bindings (packed) | 200 `num` pipeline; 9 | yes | 1 |
+| 120 | `GpuDevice` | open | `text` `boink:core.GpuDevice.open!` (the mark of 6.4; hosts ignore it) | 200 `num` device, `text` the adapter (web: vendor, architecture, description of `GPUAdapterInfo`; native: device and backend); 3; 6 | yes | 1 |
+| 121 | `Gpu` | compute pipeline | `num` the contract (1); `text` WGSL; `body` `ENTRY\nWORKGROUP\n`, then a line `SLOT ACCESS STRIDE` per binding (ACCESS `r`, `rw` or `s`), UTF-8 | 200 `num` pipeline; 9 | yes | 1 |
 | 122 | `GpuDevice` | upload | `num` usage bits; `text` owner; `body` bytes | 200 `num` buffer; 8 | yes | 1 |
 | 123 | `GpuDevice` | buffer | `num` size; `text` `USAGE\tOWNER` | 200 `num` buffer; 8 | yes | 1 |
 | 124 | `GpuDevice` | write | `num` buffer; `text` offset; `body` | 200; 9 | yes | 1 |
-| 125 | `Gpu` | dispatch | `num` pipeline; `text` the handle list and the item count | 200; 9 | yes | 1 |
+| 125 | `Gpu` | dispatch | `num` pipeline; `text` `ID,ID,...\tX` or `ID,ID,...\tX Y Z` (the invocations in each dimension; a missing one is 1) | 200; 9 (also: more than the device's workgroups in one dimension) | yes | 1 |
 | 126 | `GpuDevice` | read | `num` buffer; `text` `OFFSET\tLEN` | 200 `body` | yes | 1 |
-| 127 | `GpuDevice` | free | `num` handle | 200 | no | 1 |
+| 127 | `GpuDevice` | free | `num` handle | 200 | no (web: `NO_WAIT` in host.zig, the plain import `js_io`) | 1 |
 | 128 | `GpuDevice` | surface (`Storage`) | `text` name | 200 `num` surface, `text` `W\tH` | yes | 1 |
-| 129 | `GpuDevice` | resized | `num` surface | as 128 | yes | 1 |
+| 129 | `GpuDevice` | resized | `num` surface; `text` `W\tH`, the size the app knows (a resize between two calls is not lost) | as 128 | yes | 1 |
 | 130 | `GpuDevice` | frame | `num` surface | 200 | yes | 1 |
 | 131 | `GpuDevice` | texture | `num` packed size; `text` `FORMAT\tUSAGE\tMIPS\tOWNER`; `body` bytes | 200 `num` texture; 8; 9 | yes | 1 |
 | 132 | `GpuDevice` | sampler | `text` `FILTER\tWRAP` | 200 `num` sampler | yes | 2 |
@@ -426,6 +443,7 @@ Rules:
 - On Blitz and DVUI, the surface texture has the usages `STORAGE_BINDING`, `RENDER_ATTACHMENT`, `TEXTURE_BINDING` and `COPY_SRC` from stage 1. So `Target` mode reuses the stage 1 texture with no change.
 - A resize makes a new texture and wakes `resized!`. The old picture stays, scaled, until the app writes the new one.
 - Resources with the owner `Surface(s)` are freed when the element goes.
+- The host sets the `width` and `height` attributes of a web `<canvas data-gpu>` (the surface size in device pixels). The render law of the check flavor (runtime.js `canon`) leaves those two attributes out on an element with `data-gpu`, as it leaves out a `details`' `open`.
 
 The HTML templates of web and Blitz share the spelling `<canvas data-gpu>`. The Android, macOS and DVUI vocabularies are not HTML, so they need their own element. DVUI's `canvas` already takes pointer handlers (`Dvui.roc:1260`), and its shapes draw over the GPU picture. Open question 3 asks for one typed helper.
 
@@ -446,7 +464,7 @@ Host steps: turn on `custom-widget`; when the DOM layer (`blitz/host/src/blitzvi
 
 | Platform | Code that implements the GPU kinds | GPU library | Device |
 | --- | --- | --- | --- |
-| web | `runtime.js` dispatch to a new add-on file `www/gpu.js`, like `stream.js` | browser WebGPU | `navigator.gpu.requestAdapter()`, one per page |
+| web | `runtime.js` dispatch to the add-on file `www/gpu.js`, like `stream.js`; kind 127 answers at once through `js_io`. `boink build` (site and `Web.single`) adds gpu.js only when the wasm holds the kind 120 mark (6.4), so other apps get 0 B more | browser WebGPU | `navigator.gpu.requestAdapter()`, one per page |
 | blitz | Rust, a new `host/src/gpu_compute.rs` | `wgpu` 30.0.2 (already linked) | Vello's shared device (`window.rs:213`) |
 | android | Zig, a new `gpu.zig` in the shared engine adapter, linked by the Android root; one GPU thread | `wgpu-native` through `webgpu.h` | its own; Kotlin passes the `ANativeWindow` |
 | macos | the same `gpu.zig` | `wgpu-native` through `webgpu.h` | its own; Swift passes the `CAMetalLayer` |
@@ -454,7 +472,7 @@ Host steps: turn on `custom-widget`; when the DOM layer (`blitz/host/src/blitzvi
 
 Why not one Rust crate for all native hosts: Blitz must use Vello's device, so its code is inside the Rust host anyway. macOS, Android and DVUI have no Rust in their build. A prebuilt `wgpu-native` with its C header fits their Zig engine, which they already share. `webgpu.h` follows the same object model as the JavaScript API, so the web and the Zig code read alike. Three implementations of one small kind table is the cost. One shared test list (section 9.1) holds them together.
 
-Each implementation keeps the handle table, the owner lists and the pipeline cache in one place, so stage 2's render kinds and command replay use them without a second table.
+Each implementation keeps the handle table, the owner lists and the pipeline cache in one place, so stage 2's render kinds and command replay use them without a second table. The pipeline cache key is the same on every host: the whole kind 121 `body` (entry, workgroup, bindings) and the WGSL source (`hostlib/gpu/table.zig` `pipelineKey`, `www/gpu.js` `pipeline`).
 
 Placement rule for `gpu.zig` (added for DVUI): it imports nothing of the macOS engine root and calls no Swift or JNI symbol. It takes its allocator, a wake function (called on the GPU thread when an answer is ready) and the native surface handle from its host. Then the macOS, Android and DVUI hosts link the same file. This changes no kind, signature or status; it fixes only where the file lives (`hostlib/gpu/`, beside `hostlib/engine/`).
 
@@ -727,7 +745,7 @@ What this means:
 
 ### 9.1 Shared test list
 
-One spec per kind group, run on each platform: open, pipeline with a bad source (expect `Invalid`), upload and read round trip, dispatch of a doubling kernel, a stride mismatch, a stale handle (expect `Invalid`), a `Task`-owned buffer freed after a cancel, cancel during a dispatch, surface resize, a second mode for one surface name (expect `Invalid`), kinds 132 and 133 (expect `Unsupported` in stage 1), a job that runs, a job that times out, a canceled job, an unknown job name. On DVUI after D0 and before D1: every kind from 120 to 149 answers `Unsupported`. After DP, the list runs on Linux, Windows and macOS. With no adapter, kind 120 answers `NoGpu` (on the DVUI testing backend). Headless Blitz screenshots use `vello_cpu` and cannot draw a wgpu texture, so GPU specs read back bytes, not pixels.
+One spec per kind group, run on each platform (GPU part: `tests/spec/specs/gpu_kinds.scm`, `gpu_owners.scm`, `gpu_surface.scm` on `tests/spec/gpu.roc`; on the web `zig build spec-web-gpu`; a host adds its name to their `hosts`): open, pipeline with a bad source (expect `Invalid`), upload and read round trip, dispatch of a doubling kernel, a stride mismatch, a stale handle (expect `Invalid`), a `Task`-owned buffer freed after a cancel, cancel during a dispatch, surface resize, a second mode for one surface name (expect `Invalid`), kinds 132 and 133 (expect `Unsupported` in stage 1), a job that runs, a job that times out, a canceled job, an unknown job name. On DVUI after D0 and before D1: every kind from 120 to 149 answers `Unsupported`. After DP, the list runs on Linux, Windows and macOS. With no adapter, kind 120 answers `NoGpu` (on the DVUI testing backend). Headless Blitz screenshots use `vello_cpu` and cannot draw a wgpu texture, so GPU specs read back bytes, not pixels.
 
 ## 10. Spikes and milestones
 
@@ -744,6 +762,8 @@ Steps:
 1. `core/GpuDevice.roc` and `core/Gpu.roc` with kinds 120 to 131 (a local `core` path in the spike app).
 2. `www/gpu.js`: the device, the handle table with owners, pipelines cached by source, buffers, textures, dispatch with `onSubmittedWorkDone`, read through `mapAsync`, canvas surfaces with a `ResizeObserver` on `devicePixelContentBoxSize`.
 3. An example app: `<canvas data-gpu="demo">` above a button. A task dispatches a gradient kernel with the frame number and calls `frame!` in a loop.
+
+Headless presentation (GPUS0, GPU1): chrome-headless-shell gets a WebGPU adapter on SwiftShader (`--enable-unsafe-webgpu`), and compute, storage textures and `mapAsync` work, but the first present of a WebGPU canvas loses the device ("Could not find SharedImageBackingFactory"). So `tests/e2e/gpu_web.mjs` puts a stand-in `webgpu` context on canvases and reads back the texture that `frame!` copied into; `GPU_PRESENT=real` reads a screenshot of the canvas instead, for a browser that can present (a CI job, not here).
 
 Pass criteria: the gradient shows; a resize does not stop it; a click that restarts the task under `latest!` cancels the old loop and frees its `Task` buffers; a browser without WebGPU answers `Unsupported` or `NoGpu`, and the app shows a message.
 

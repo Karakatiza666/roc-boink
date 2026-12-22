@@ -954,7 +954,8 @@ const Gpu = struct {
             }
         }
         const groups = table.workgroups(d.items, p.workgroup);
-        if (groups > g.limits.maxComputeWorkgroupsPerDimension) return g.textAnswer(9, "{d} items need {d} workgroups, over {d}", .{ d.items, groups, g.limits.maxComputeWorkgroupsPerDimension });
+        const max = g.limits.maxComputeWorkgroupsPerDimension;
+        if (groups > max or d.y > max or d.z > max) return g.textAnswer(9, "{d} by {d} by {d} items need {d} by {d} by {d} workgroups, over {d} in one dimension", .{ d.items, d.y, d.z, groups, d.y, d.z, max });
         g.push();
         const bgl = c.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
         var bgd = std.mem.zeroes(c.WGPUBindGroupDescriptor);
@@ -966,7 +967,7 @@ const Gpu = struct {
         const pass = c.wgpuCommandEncoderBeginComputePass(enc, null);
         c.wgpuComputePassEncoderSetPipeline(pass, p.p);
         if (bg != null) c.wgpuComputePassEncoderSetBindGroup(pass, 0, bg, 0, null);
-        if (groups > 0) c.wgpuComputePassEncoderDispatchWorkgroups(pass, groups, 1, 1);
+        if (groups > 0 and d.y > 0 and d.z > 0) c.wgpuComputePassEncoderDispatchWorkgroups(pass, groups, d.y, d.z);
         c.wgpuComputePassEncoderEnd(pass);
         c.wgpuComputePassEncoderRelease(pass);
         const cmd = c.wgpuCommandEncoderFinish(enc, null);

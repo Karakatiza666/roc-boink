@@ -1,0 +1,19 @@
+; The shared GPU spec list (docs/design/gpu-worker-design.md 9.1), the owners: a `Task` buffer is
+; freed when its task is canceled (another task then gets `Invalid` for it), a dispatch is canceled
+; while it runs (its task writes nothing more), and the device works after it.
+(test "GPU owners: a canceled task frees its buffers; a cancel during a dispatch"
+  (setup
+    (app "tests/spec/gpu.roc")
+    (hosts web))
+  (steps
+    (click (css "#hold"))
+    (expect-text (css "#log") "holding")
+    (click (css "#stop"))
+    (click (css "#probe"))
+    (expect-text (css "#log") "holding | the task buffer is freed")
+    (click (css "#long"))
+    (expect-text (css "#log") "holding | the task buffer is freed | long started")
+    (click (css "#stop-long"))
+    (click (css "#after"))
+    (expect-text (css "#log") "holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12")
+    (expect-law)))

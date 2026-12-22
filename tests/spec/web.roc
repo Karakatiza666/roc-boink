@@ -81,9 +81,14 @@ main! = |raw_args| {
 		Ok(p) if U64.from_str(p).is_ok() => ["--remote-debugging-port=${p}"]
 		_ => []
 	}
+	# SPEC_WEBGPU=1 (zig build spec-web-gpu): WebGPU in the headless shell (SwiftShader with no GPU).
+	webgpu = match Env.var_str!("SPEC_WEBGPU") {
+		Ok("1") => ["--enable-unsafe-webgpu"]
+		_ => []
+	}
 	{ browser, page } = Playwright.launch_page_with!(
 		{ new: |program| Cmd.new(program).clear_envs().envs(driver_env), os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
-		{ timeout: TimeoutMilliseconds(5000), args: cdp, permissions: ["clipboard-read", "clipboard-write"] },
+		{ timeout: TimeoutMilliseconds(5000), args: cdp.concat(webgpu), permissions: ["clipboard-read", "clipboard-write"] },
 	)?
 	match setup!(page) {
 		Ok({}) => {}

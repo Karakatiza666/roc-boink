@@ -1,15 +1,22 @@
-// Spike S0 of docs/design/gpu-worker-design.md (10.1), run by scripts/gpu-web.sh: node gpu_web.mjs
-// <www dir> <app.wasm> (examples/gpu_l3). It serves the page, runtime.js and gpu.js of the www
-// dir and the wasm, and checks in headless Chromium:
-//   - with WebGPU (`--enable-unsafe-webgpu`; SwiftShader when no GPU): the gradient shows (the
-//     pixels at the corners, the frame number in blue that changes), the buffer kinds round trip,
-//     a resize gives the new size to `resized!` and the loop goes on at that size, a click that
-//     restarts the task under `latest!` frees the old task's buffer (the handle table of gpu.js);
-//   - without an adapter (no flag) the app shows "no GPU"; without navigator.gpu, "unsupported".
+// GPU compute on the web (docs/design/gpu-worker-design.md 10.1), run by scripts/gpu-web.sh:
+//   node gpu_web.mjs www <www dir> <app.wasm>   the page, runtime.js and gpu.js of the www dir
+//   node gpu_web.mjs site <dist dir>             a site of `boink build` (Web.site)
+//   node gpu_web.mjs single <file.html>          a file of `boink build` (Web.single)
+// on examples/gpu_l3, in headless Chromium. Every mode checks, with WebGPU
+// (`--enable-unsafe-webgpu`; SwiftShader when no GPU): the gradient shows (the pixels at the
+// corners, the frame number in blue that changes), and the self check of the app (the buffer
+// kinds, a stale handle, a stage 2 kind, a doubling kernel, one source with two layouts). The www
+// mode also checks: a resize gives the new size to `resized!` and the loop goes on at that size;
+// a click that restarts the task under `latest!` frees the old task's buffer (the handle table of
+// gpu.js); a surface of more than 4.2 M device pixels (a 2-D grid past the 65535 workgroups of
+// one dimension); without an adapter (no flag) the app shows "no GPU", without navigator.gpu
+// "unsupported".
 // chrome-headless-shell cannot present a WebGPU canvas (its GPU process has no shared image for
 // the swap chain: "Could not find SharedImageBackingFactory", then the device is lost). So the
-// WebGPU run puts a stand-in `webgpu` context on canvases (`present` below): its current
+// WebGPU runs put a stand-in `webgpu` context on canvases (`present` below): its current
 // texture is a plain texture of the same device, which the test reads back. gpu.js runs as it is.
+// GPU_PRESENT=real (a browser that can present, such as a full Chromium under Xvfb) uses the real
+// context and reads the pixels from a screenshot of the canvas.
 // Exit 1 on a failed check.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -17,17 +24,26 @@ import path from 'node:path';
 import { browserEnv } from '../../scripts/browser-env.mjs';
 
 const { chromium } = await import(process.env.PW);
-const [www, wasm] = process.argv.slice(2).map((f) => path.resolve(f));
+const mode = process.argv[2];
+const [dir, wasm] = process.argv.slice(3).map((f) => path.resolve(f));
+const real = process.env.GPU_PRESENT === 'real';
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 let fails = 0;
 function check(ok, what) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
+  // GPU_FAST=1 (a mutant run): stop at the first failed check.
+  if (!ok && process.env.GPU_FAST) process.exit(1);
   if (!ok) fails++;
   return ok;
 }
 
 const server = http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
-  const [file, type] = p === '/' ? [path.join(www, 'index.html'), 'text/html'] : p === '/app.wasm' ? [wasm, 'application/wasm'] : /^\/[a-z-]+\.js$/.test(p) ? [path.join(www, p.slice(1)), 'text/javascript'] : [];
+  let file;
+  if (mode === 'single') file = p === '/' ? dir : null;
+  else if (mode === 'site') file = !p.includes('..') && path.join(dir, p === '/' ? 'index.html' : p);
+  else file = p === '/' ? path.join(dir, 'index.html') : p === '/app.wasm' ? wasm : /^\/[a-z-]+\.js$/.test(p) ? path.join(dir, p.slice(1)) : null;
+  const type = TYPES[path.extname(file || '')] ?? 'text/html';
   try {
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }).end(readFileSync(file));
   } catch {
@@ -47,9 +63,10 @@ const until = async (probe, n = 200) => {
   return false;
 };
 
-async function open(args, init) {
-  const browser = await chromium.launch({ args, env: browserEnv() });
-  const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+async function open(args, init, view = { viewport: { width: 800, height: 600 } }) {
+  // PW_CHANNEL and PW_HEADED (a CI job with a full Chromium under Xvfb, GPU_PRESENT=real): that browser, with a window.
+  const browser = await chromium.launch({ args, env: process.env.PW_HEADED ? process.env : browserEnv(), channel: process.env.PW_CHANNEL || undefined, headless: !process.env.PW_HEADED });
+  const page = await browser.newPage(view);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -101,17 +118,30 @@ function present() {
     return out;
   };
 }
-const pixels = (page, at) => page.evaluate((at) => window.boinkPresented(at), at);
+// The RGBA at fractions of the canvas: from the stand-in's texture, or (GPU_PRESENT=real) from a
+// screenshot of the canvas, decoded in the page.
+async function pixels(page, at) {
+  if (!real) return page.evaluate((at) => window.boinkPresented(at), at);
+  const png = (await page.locator('canvas[data-gpu="demo"]').screenshot()).toString('base64');
+  return page.evaluate(async ([png, at]) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+    const c = new OffscreenCanvas(img.width, img.height).getContext('2d');
+    c.drawImage(img, 0, 0);
+    return at.map(([fx, fy]) => [...c.getImageData(Math.min(img.width - 1, Math.floor(fx * img.width)), Math.min(img.height - 1, Math.floor(fy * img.height)), 1, 1).data]);
+  }, [png, at]);
+}
+const init = real ? null : present;
+const SELF_CHECK = 'read 1,2,3,4,9,9,9,9; stale invalid; sampler unsupported; doubled 2,0,0,0,4,0,0,0,6,0,0,0; two pipelines, stride invalid';
 const near = (a, b, tol = 12) => Math.abs(a - b) <= tol;
 const stats = (page) => page.evaluate(async () => (await import('/gpu.js')).gpuStats());
 
 // ---- with WebGPU
 {
-  const { browser, page, errors, text } = await open(['--enable-unsafe-webgpu'], present);
+  const { browser, page, errors, text } = await open(['--enable-unsafe-webgpu'], init);
   const frames = async () => Number(await text('frames'));
   check(await until(async () => (await text('status')) === 'running' && (await frames()) > 3), `the render loop runs (status "${await text('status')}", frames ${await frames()})`);
   check(await until(async () => (await text('check')) !== ''), 'the self check ends');
-  check((await text('check')) === 'read 1,2,3,4,9,9,9,9; stale invalid; sampler unsupported', `upload, write, read, texture, a stale handle, a stage 2 kind: "${await text('check')}"`);
+  check((await text('check')) === SELF_CHECK, `upload, write, read, texture, a stale handle, a stage 2 kind, a kernel, two layouts: "${await text('check')}"`);
   const gradient = async (what) => {
     // Some frames apart: the blue channel (the frame number) changes, red and green stay.
     const a = await pixels(page, [[0, 0], [0.999, 0], [0, 0.999], [0.999, 0.999], [0.5, 0.5]]);
@@ -123,6 +153,13 @@ const stats = (page) => page.evaluate(async () => (await import('/gpu.js')).gpuS
     check(b[0][2] !== mid[2] && near(b[0][0], mid[0]), `${what}: the frame number moves the blue channel (${mid[2]} then ${b[0][2]})`);
   };
   await gradient('first size');
+  if (mode !== 'www') {
+    check(errors.length === 0, `no console error (${JSON.stringify(errors.slice(0, 3))})`);
+    await browser.close();
+    server.close();
+    console.log(fails ? `gpu-web ${mode}: ${fails} check(s) failed` : `gpu-web ${mode}: all checks passed`);
+    process.exit(fails ? 1 : 0);
+  }
   const size0 = await text('size');
   const canvas = () => page.evaluate(() => (({ width, height }) => `${width}x${height}`)(document.querySelector('canvas[data-gpu="demo"]')));
   check(size0 === (await canvas()) && size0 !== '', `resized! starts at the canvas size (${size0}, canvas ${await canvas()})`);
@@ -147,6 +184,19 @@ const stats = (page) => page.evaluate(async () => (await import('/gpu.js')).gpuS
   const s1 = await stats(page);
   check(s1.task.length === 1 && !s1.task.includes(s0.task[0]) && s1.handles === s0.handles, `the old Task buffers are freed (before ${JSON.stringify(s0)}, after ${JSON.stringify(s1)})`);
   check(errors.length === 0, `no console error (${JSON.stringify(errors.slice(0, 3))})`);
+  await browser.close();
+}
+
+// ---- a surface of more than 4.2 M device pixels: 65535 workgroups of 64 in one dimension are
+// fewer, so only a grid dispatch fills it (the canvas is 50vw by 30vh, 3 device pixels to a CSS one)
+{
+  const { browser, page, errors, text } = await open(['--enable-unsafe-webgpu', '--force-device-scale-factor=3'], init, { viewport: { width: 1940, height: 1700 } });
+  check(await until(async () => (await text('status')) === 'running' && Number(await text('frames')) > 2, 600), `large surface: the render loop runs (status "${await text('status')}")`);
+  const [w, h] = (await text('size')).split('x').map(Number);
+  check(w * h > 65535 * 64, `large surface: ${w}x${h} = ${w * h} device pixels, over ${65535 * 64}`);
+  const [tl, tr, bl, br] = await pixels(page, [[0, 0], [0.999, 0], [0, 0.999], [0.999, 0.999]]);
+  check(near(tr[0], 255) && near(bl[1], 255) && near(br[0], 255) && near(br[1], 255) && tl[3] === 255 && br[3] === 255, `large surface: the gradient reaches the last row (corners ${JSON.stringify([tl, tr, bl, br])})`);
+  check(errors.length === 0, `large surface: no console error (${JSON.stringify(errors.slice(0, 3))})`);
   await browser.close();
 }
 

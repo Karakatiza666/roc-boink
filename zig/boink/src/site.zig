@@ -47,7 +47,22 @@ const default_icons = @import("default_icons");
 pub const boink_dir = "_boink";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks" };
+const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu" };
+
+/// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
+/// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
+/// app with no GPU gets no byte more.
+const gpu_mark = "boink:core.GpuDevice.open!";
+
+/// `in` with the add-ons that its wasm can ask for: `gpu` only with `gpu_mark` in the wasm.
+fn usedAddons(a: Allocator, in: Input) !Input {
+    if (std.mem.indexOf(u8, in.wasm, gpu_mark) != null) return in;
+    var keep: std.ArrayList(Addon) = .empty;
+    for (in.platform.addons) |ad| if (!std.mem.eql(u8, ad.name, "gpu")) try keep.append(a, ad);
+    var out = in;
+    out.platform.addons = keep.items;
+    return out;
+}
 
 pub const Addon = struct { name: []const u8, text: []const u8 };
 
@@ -145,7 +160,8 @@ fn prefixOf(a: Allocator, in: Input) ![]const u8 {
 }
 
 /// The site of `in`: the files and the messages. `.errors > 0` writes nothing.
-pub fn make(a: Allocator, io: Io, in: Input) !Made {
+pub fn make(a: Allocator, io: Io, all: Input) !Made {
+    const in = try usedAddons(a, all);
     var m: Maker = .{ .a = a, .io = io, .in = in };
     const rel = in.statics == null and std.mem.eql(u8, in.web.base, "/");
     const prefix = try prefixOf(a, in);
@@ -617,7 +633,8 @@ fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool
 /// A script of another `type` is never run and the CSP does not apply to it: the wasm is its
 /// text. The module decodes it and gives the bytes to `mount`. The add-ons are inlined as
 /// functions that run when runtime.js asks for them (the first time an op needs one).
-pub fn makeSingle(a: Allocator, io: Io, in: Input) !Made {
+pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
+    const in = try usedAddons(a, all);
     var m: Maker = .{ .a = a, .io = io, .in = in, .single = true };
     var template: ?[]const u8 = null;
     var www: std.ArrayList(File) = .empty;
@@ -1036,6 +1053,35 @@ test "single: the wasm is a data block, the module has no export, the CSP is the
     var b: [44]u8 = undefined;
     const want = try std.fmt.allocPrint(a, "script-src 'sha256-{s}' 'wasm-unsafe-eval'", .{std.base64.standard.Encoder.encode(&b, &sum)});
     try std.testing.expect(std.mem.indexOf(u8, html, want) != null);
+}
+
+test "site and single: the add-on gpu only when the wasm holds the mark of GpuDevice.open!" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{ .{ .name = "router", .text = "export function router() {}\n" }, .{ .name = "gpu", .text = "export function gpu() {}\n" } },
+    };
+    // No mark: no gpu file, no gpu in the boot or in the single file.
+    const plain = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/gpu.") == null);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/router.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(plain.files, "_boink/boot.js"), "gpu:") == null);
+    var single = in;
+    single.web = .{ .shape = .single, .path = "app.html" };
+    const plain1 = try makeSingle(a, std.testing.io, single);
+    try std.testing.expectEqual(@as(u32, 0), plain1.errors);
+    try std.testing.expect(std.mem.indexOf(u8, plain1.files[0].data, "gpu: lazy(") == null);
+    // The mark: the gpu file, its import in the boot, its function in the single file.
+    in.wasm = "wasm boink:core.GpuDevice.open! bytes";
+    const used = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, used.files), "_boink/gpu.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(used.files, "_boink/boot.js"), "gpu: () => import('./gpu.") != null);
+    single.wasm = in.wasm;
+    const used1 = try makeSingle(a, std.testing.io, single);
+    try std.testing.expect(std.mem.indexOf(u8, used1.files[0].data, "gpu: lazy(") != null);
 }
 
 test "single: an import or an export of another shape is WEB SINGLE; a </script in the text is escaped" {

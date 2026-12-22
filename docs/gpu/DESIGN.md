@@ -871,6 +871,18 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 106 | the next event of transfer `num` | `num` the id | 200 with `num` 1 sent (`text` `SENT\tTOTAL`, an empty total unknown), 2 the head (`text` the status, then `name\tvalue` lines and `boink-url`), 3 a chunk of the response body (`body`), 4 the end (again on each later read, also after 109); 0 network error (`text`, `BodyTooLarge` past `boink-max-bytes`), 1 timeout (no head in time), 2 canceled | yes |
 | 107, 108 | write a chunk of a `body_stream` body (`body`); end that body | `num` the id | 200; 0 not a `body_stream` transfer, the body ended, the request over (`text`) | 107 on web (the stream's backpressure) |
 | 109 | cancel transfer `num` (the request is aborted) | `num` the id | 200 | no |
+| 120 | GPU open (`GpuDevice.open!`; docs/design/gpu-worker-design.md 6.5) | `text` `boink:core.GpuDevice.open!` (the mark `boink build` looks for; hosts ignore it) | 200 `num` the device, `text` the adapter; 3 no GPU path on this host (`text` says what); 6 no adapter | yes |
+| 121 | compute pipeline (`Gpu.pipeline!`) | `num` the contract (1); `text` WGSL; `body` `ENTRY\nWORKGROUP\n` then `SLOT ACCESS STRIDE` lines (ACCESS `r`, `rw`, `s`). Cached by the whole `body` and the source | 200 `num` the pipeline (owner App); 9 the compiler's message or a layout mismatch | yes |
+| 122, 123 | upload (`body` the bytes, `num` the usage bits, `text` the owner); buffer (`num` the size, `text` `USAGE\tOWNER`). Owner `task`, `app` or `surface ID` | | 200 `num` the buffer; 8 out of memory | yes |
+| 124, 126 | write (`num` the buffer, `text` the offset, `body`); read (`num` the buffer, `text` `OFFSET\tLEN`) | | 200 (126: `body`); 9 out of range or a stale handle | yes |
+| 125 | dispatch (`Gpu.dispatch!`, `dispatch_grid!`) | `num` the pipeline; `text` `ID,ID,...\tX[ Y Z]` | 200 when the GPU finished; 9 a stride or binding mismatch, a stale handle, too many workgroups in one dimension | yes |
+| 127 | free any GPU handle | `num` the handle | 200 (a later use answers 9) | no |
+| 128, 129, 130 | surface of `<canvas data-gpu=NAME>` (`text` NAME); resized (`num` the surface, `text` `W\tH` the size the app knows); frame (`num` the surface) | | 128, 129: 200 `num` the surface, `text` `W\tH` in device pixels; 130: 200 at the next display frame | yes |
+| 131 | texture | `num` WIDTH * 2^32 + HEIGHT; `text` `FORMAT\tUSAGE\tMIPS\tOWNER`; `body` the first level or empty | 200 `num` the texture; 8; 9 | yes |
+| 132 to 139 | GPU stage 2 (sampler, target surface, render) and kept free | | 3 in stage 1 | |
+| 140, 141, 142 | Worker submit, wait, cancel (`core.Worker`, design 7.1) | | | 140, 142 no; 141 yes |
+
+GPU kinds 120 to 131 (statuses 2 canceled, 3, 6, 8, 9, 11 device lost) run on the web (`platforms/web/www/gpu.js`, an add-on that `boink build` puts in a site only for a wasm with the kind 120 mark) and on the native hosts of `hostlib/gpu` (wgpu-native). A host with no GPU path answers 3 for every kind from 120 to 149. Kinds 127, 140 and 142 do not wait (web: `NO_WAIT` in host.zig, the plain import `js_io`).
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
 the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:

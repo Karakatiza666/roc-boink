@@ -11,6 +11,7 @@
 # note: web/size/render_value.wasm (examples/render_value, RV3, docs/RENDER_VALUE_DESIGN.md 15) measures 104860 B (FX3: the depth cap and the script drop of View.stateless, +2261 B; it was 102599 B): a recursive tree view with `{@render e}`. The same app with a text hole in place of the value measures 83520 B (+19079 B: the tree view, its run-time lowering, View.stateless and View.value); with the same view as `{@render View.stateless(...)}` at the root (R3) 100294 B (+2305 B: the value form over R3). Recorded by hand (perf-record.sh needs systemd-run), no budget.
 # note: web/size/tree.wasm and .br (examples/tree, SR8): a component that uses itself. The twin with the same component unrolled to 3 levels by hand measures 113568 B and 41075 B (.br), so the recursion costs less (docs/STATEFUL_RECURSION_DESIGN.md 12); budgets are the measurement + 1 %, rounded up to 64 B. web/size/routes.wasm is re-recorded at 313057 (master measures the same size), web/runtime.js at +44 B raw, +10 B Brotli (the hydration fix for a large page). Recorded by hand (perf-record.sh needs systemd-run).
 # note: by hand at d1ce8405, 2026-12-22 (DV10, no systemd-run): every web wasm row is 339 to 399 B over the last record, cause not studied, all within budget (tree.wasm.br +73 B); the release check compares a web app with its row. The dvui/* rows are from the same tree (scripts/perf-record.sh sizes --hosts, its DVUI part).
+# note: GPU1 (by hand, no systemd-run): web/runtime.js +238 B raw, +92 B Brotli over the record (GPUS0 and GPU1: the gpu add-on hook, the no-wait GPU free 127 and Worker kinds 140, 142, the render law skip of a canvas[data-gpu] size); web/gpu.js is a new row, budget measured + 1 %, rounded up to 64 B; boink build puts it in a site only for a wasm that calls GpuDevice.open!.
 # commit: ae4d62e3
 # date: 2026-12-18T08:40:04Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 1.79 2.18 2.41
@@ -39,8 +40,8 @@ web/size/slots_nested.wasm	121304	-
 web/size/render_value.wasm	105199	-
 web/size/tree.wasm	106999	107776
 web/size/tree.wasm.br	40424	40768
-web/runtime.js.raw	96335	97280
-web/runtime.js.br	24868	25152
+web/runtime.js.raw	96573	97280
+web/runtime.js.br	24960	25152
 web/router.js.raw	8331	8384
 web/router.js.br	2638	2688
 web/stream.js.raw	4731	4800
@@ -49,6 +50,8 @@ web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 web/locks.js.raw	901	960
 web/locks.js.br	414	448
+web/gpu.js.raw	12556	12736
+web/gpu.js.br	3840	3904
 dvui/headless/libhost.a	4263480	-
 dvui/window/libhost.a	9820042	-
 dvui/arm64glibc/headless/libhost.a	3774608	-

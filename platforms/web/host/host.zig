@@ -938,6 +938,8 @@ const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
 fn noWait(kind: u32) bool {
     const k = kind -% 100;
     if (k < 64) return NO_WAIT >> @intCast(k) & 1 != 0;
+    // GPU free 127, Worker submit 140 and cancel 142 (docs/design/gpu-worker-design.md 6.5).
+    if (k == 127 or k == 140 or k == 142) return true;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 

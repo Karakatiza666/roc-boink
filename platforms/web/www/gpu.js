@@ -2,17 +2,22 @@
 // docs/design/gpu-worker-design.md 6.5), on browser WebGPU. An add-on: runtime.js calls the
 // page's importer, `await options.addons.gpu()`, the first time a task calls a GPU kind, then
 // `gpu(files, prefix, root)`, which returns the handler of the kinds:
-// `(k, num, text, body, task, ac)` gives a promise of [status, text, body, num], never a rejection.
-// A page without this add-on answers status 3 (runtime.js), so an app with no GPU loads none of it.
+// `(k, num, text, body, task, ac)` gives [status] for kind 127 (it does not wait: the plain
+// import js_io), else a promise of [status, text, body, num], never a rejection.
+// A page without this add-on answers status 3 (runtime.js). `boink build` puts it in a site
+// only when the wasm calls `GpuDevice.open!`, so an app with no GPU loads none of it.
 //
 //   120 open: 200 and the device (1); 3 no WebGPU in this browser; 6 no adapter.
 //   121 compute pipeline: `num` the contract (1), `text` WGSL, `body` "ENTRY\nWORKGROUP\n" then
-//       "SLOT ACCESS STRIDE\n" per binding (ACCESS r, rw or s). Cached by entry and source; App owner.
+//       "SLOT ACCESS STRIDE\n" per binding (ACCESS r, rw or s). Cached by the whole body and the
+//       source (as hostlib/gpu); App owner. 120 gives the adapter in `text`.
 //   122 upload: `num` the usage bits, `text` the owner, `body` the bytes. 123 buffer: `num` the
 //       size, `text` "USAGE\tOWNER". Owner: "task", "app" or "surface ID".
 //   124 write: `num` the buffer, `text` the offset, `body`. 126 read: `num` the buffer, `text`
 //       "OFFSET\tLEN"; the bytes come by mapAsync. Offsets and lengths are multiples of 4.
-//   125 dispatch: `num` the pipeline, `text` "ID,ID,...\tITEMS"; waits for onSubmittedWorkDone.
+//   125 dispatch: `num` the pipeline, `text` "ID,ID,...\tX[ Y Z]" (the invocations in each
+//       dimension; a missing one is 1): ceil(X / WORKGROUP) by Y by Z workgroups; waits for
+//       onSubmittedWorkDone.
 //   127 free: `num` any handle. A later use of it answers 9.
 //   128 surface: `text` the name of a `<canvas data-gpu=NAME>` under the root; waits until it is
 //       laid out. 200, `num` the surface, `text` "W\tH" in device pixels. 129 resized: `num` the
@@ -29,6 +34,7 @@ export function gpu(files, prefix, root) {
   // The device (a promise of the GPUDevice, or of an answer when there is none), its loss.
   let dev = null;
   let lost = '';
+  let adapter = '';
   // Handles: id -> { kind, obj, owner, ... }. One id space for every kind.
   const h = new Map();
   let next = 1;
@@ -44,6 +50,9 @@ export function gpu(files, prefix, root) {
     const a = await navigator.gpu.requestAdapter().catch(() => null);
     if (!a) return [6, 'WebGPU: no adapter'];
     const d = await a.requestDevice();
+    // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
+    const i = a.info || {};
+    adapter = [i.vendor, i.architecture, i.description].filter(Boolean).join(' ') || 'WebGPU';
     d.lost.then((i) => (lost = i.message || 'device lost'));
     return d;
   }
@@ -171,8 +180,10 @@ export function gpu(files, prefix, root) {
 
   async function pipeline(d, contract, source, layout) {
     if (contract !== 1) return [9, `kernel contract ${contract}: this host knows contract 1`];
-    const [entry, wg, ...lines] = new TextDecoder().decode(layout).split('\n');
-    const key = `${entry}\n${source}`;
+    const text = new TextDecoder().decode(layout);
+    const [entry, wg, ...lines] = text.split('\n');
+    // The key is the whole layout (entry, workgroup, bindings) and the source.
+    const key = `${text}\0${source}`;
     if (cache.has(key)) return [200, '', undefined, cache.get(key)];
     return scoped(d, async () => {
       const module = d.createShaderModule({ code: source });
@@ -191,7 +202,7 @@ export function gpu(files, prefix, root) {
     if (!p) return stale(pid);
     const [list, n] = text.split('\t');
     const ids = list ? list.split(',').map(Number) : [];
-    const items = +n;
+    const items = n.split(' ').map(Number);
     if (ids.length !== p.binds.length) return [9, `${ids.length} resources for ${p.binds.length} bindings`];
     const entries = [];
     for (let i = 0; i < ids.length; i++) {
@@ -202,14 +213,16 @@ export function gpu(files, prefix, root) {
       if (x.kind === 'buffer' && b.stride > 0 && x.len % b.stride) return [9, `binding ${b.slot}: ${x.len} bytes is not a multiple of the stride ${b.stride}`];
       entries.push({ binding: b.slot, resource: x.kind === 'buffer' ? { buffer: x.obj } : x.obj.createView() });
     }
-    const groups = Math.ceil(items / p.wg);
-    if (groups > d.limits.maxComputeWorkgroupsPerDimension) return [9, `${items} items need ${groups} workgroups, over ${d.limits.maxComputeWorkgroupsPerDimension}`];
+    // The workgroups in each dimension; at most the device's limit in each.
+    const groups = [Math.ceil(items[0] / p.wg), items[1] ?? 1, items[2] ?? 1];
+    const max = d.limits.maxComputeWorkgroupsPerDimension;
+    if (groups.some((g) => g > max)) return [9, `${items.join(' by ')} items need ${groups.join(' by ')} workgroups, over ${max} in one dimension`];
     const r = await scoped(d, () => {
       const e = d.createCommandEncoder();
       const pass = e.beginComputePass();
       pass.setPipeline(p.obj);
       pass.setBindGroup(0, d.createBindGroup({ layout: p.obj.getBindGroupLayout(0), entries }));
-      if (groups > 0) pass.dispatchWorkgroups(groups);
+      if (groups.every((g) => g > 0)) pass.dispatchWorkgroups(...groups);
       pass.end();
       d.queue.submit([e.finish()]);
       return [200];
@@ -271,13 +284,15 @@ export function gpu(files, prefix, root) {
     return [200, '', undefined, add({ kind: 'texture', obj }, o, task)];
   }
 
-  return async (k, num, text, body, task, ac) => {
+  // Kind 127 answers at once (no promise): runtime.js calls it from the plain import js_io.
+  return (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
+
+  async function wait(k, num, text, body, task, ac) {
     if (k > 131) return [3, `not in this stage of the GPU kinds: kind ${k}`];
     const d = await (dev ??= open().catch((e) => [11, msg(e)]));
     if (Array.isArray(d)) return d;
-    if (k === 120) return [200, '', undefined, 1];
+    if (k === 120) return [200, adapter, undefined, 1];
     if (lost) return [11, lost];
-    if (k === 127) return free(num), [200];
     if (k === 128) return surface(d, text, task, ac);
     if (k === 129) {
       const s = get(num, 'surface');
@@ -298,7 +313,7 @@ export function gpu(files, prefix, root) {
       if (k === 122 && body.length) write(d, id, 0, body);
       return [200, '', undefined, id];
     });
-  };
+  }
 }
 
 // The live handles of the page by kind and owner (a test hook: `(await import('./gpu.js')).gpuStats()`).

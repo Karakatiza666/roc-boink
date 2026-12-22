@@ -68,6 +68,34 @@ fn open(s: *gpu.Service) !?void {
     return {};
 }
 
+const rows =
+    \\@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+    \\@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    \\  if (id.x < 3u && id.y < 4u && id.z < 2u) { data[id.z * 12u + id.y * 3u + id.x] = 100u * id.z + 10u * id.y + id.x; }
+    \\}
+;
+
+test "a grid dispatch: 3 by 4 by 2 invocations reach every cell (kind 125 \"X Y Z\")" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+    defer s.stop();
+    (try open(s)) orelse return error.SkipZigTest;
+    var up = call(s, 123, 24 * 4, "1\tapp", "", 0);
+    defer up.deinit(gpa);
+    try expectStatus(200, &up);
+    var p = call(s, 121, 1, rows, "main\n64\n0 rw 4\n", 0);
+    defer p.deinit(gpa);
+    try expectStatus(200, &p);
+    var text_buf: [64]u8 = undefined;
+    var d = call(s, 125, p.num, try std.fmt.bufPrint(&text_buf, "{d}\t3 4 2", .{up.num}), "", 0);
+    defer d.deinit(gpa);
+    try expectStatus(200, &d);
+    var r = call(s, 126, up.num, "0\t96", "", 0);
+    defer r.deinit(gpa);
+    try expectStatus(200, &r);
+    for (0..2) |z| for (0..4) |y| for (0..3) |x|
+        try std.testing.expectEqual(@as(u32, @intCast(100 * z + 10 * y + x)), std.mem.readInt(u32, r.body[(z * 12 + y * 3 + x) * 4 ..][0..4], .little));
+}
+
 test "a doubling kernel: upload, pipeline, dispatch, read" {
     const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
     defer s.stop();

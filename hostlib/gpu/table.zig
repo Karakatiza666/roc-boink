@@ -61,10 +61,12 @@ pub fn parseLayout(gpa: std.mem.Allocator, body: []const u8) error{ BadLayout, O
     return .{ .entry = entry, .workgroup = if (wg == 0) 1 else wg, .bindings = try list.toOwnedSlice(gpa) };
 }
 
-/// Kind 125 `text`: "ID,ID,...\tITEMS".
+/// Kind 125 `text`: "ID,ID,...\tX[ Y Z]": the invocations in each dimension (a missing one is 1).
 pub const Dispatch = struct {
     ids: []u32,
     items: u32,
+    y: u32 = 1,
+    z: u32 = 1,
 
     pub fn deinit(d: *Dispatch, gpa: std.mem.Allocator) void {
         gpa.free(d.ids);
@@ -73,14 +75,20 @@ pub const Dispatch = struct {
 
 pub fn parseDispatch(gpa: std.mem.Allocator, text: []const u8) error{ BadDispatch, OutOfMemory }!Dispatch {
     const tab = std.mem.indexOfScalar(u8, text, '\t') orelse return error.BadDispatch;
-    const items = std.fmt.parseInt(u32, text[tab + 1 ..], 10) catch return error.BadDispatch;
+    var dims = [3]u32{ 0, 1, 1 };
+    var n: usize = 0;
+    var parts = std.mem.splitScalar(u8, text[tab + 1 ..], ' ');
+    while (parts.next()) |p| : (n += 1) {
+        if (n == 3) return error.BadDispatch;
+        dims[n] = std.fmt.parseInt(u32, p, 10) catch return error.BadDispatch;
+    }
     var list: std.ArrayList(u32) = .empty;
     errdefer list.deinit(gpa);
     if (tab > 0) {
         var it = std.mem.splitScalar(u8, text[0..tab], ',');
         while (it.next()) |p| try list.append(gpa, std.fmt.parseInt(u32, p, 10) catch return error.BadDispatch);
     }
-    return .{ .ids = try list.toOwnedSlice(gpa), .items = items };
+    return .{ .ids = try list.toOwnedSlice(gpa), .items = dims[0], .y = dims[1], .z = dims[2] };
 }
 
 /// Workgroups for `items` invocations of `workgroup` each.
@@ -334,6 +342,12 @@ test "wire forms" {
     defer e.deinit(gpa);
     try testing.expectEqual(@as(usize, 0), e.ids.len);
     try testing.expectError(error.BadDispatch, parseDispatch(gpa, "1,2"));
+    var grid = try parseDispatch(gpa, "3\t3840 2160 1");
+    defer grid.deinit(gpa);
+    try testing.expectEqual(@as(u32, 3840), grid.items);
+    try testing.expectEqual(@as(u32, 2160), grid.y);
+    try testing.expectEqual(@as(u32, 1), grid.z);
+    try testing.expectError(error.BadDispatch, parseDispatch(gpa, "3\t1 2 3 4"));
 
     try testing.expectEqual(@as(u32, 16), workgroups(1000, 64));
     try testing.expectEqual(@as(u32, 1), workgroups(64, 64));

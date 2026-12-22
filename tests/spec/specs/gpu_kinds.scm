@@ -1,0 +1,12 @@
+; The shared GPU spec list (docs/design/gpu-worker-design.md 9.1), the kinds: open, upload and
+; read, write, a doubling kernel, a grid of 3 by 4 by 2, a stride mismatch, a bad WGSL source and a
+; stale handle (each `Invalid`), and the stage 2 kinds 132 and 133 (`Unsupported`). Every host with
+; a GPU path runs it (tests/spec/gpu.roc); the web on WebGPU (zig build spec-web-gpu).
+(test "GPU kinds: round trips, kernels, Invalid answers, stage 2 kinds Unsupported"
+  (setup
+    (app "tests/spec/gpu.roc")
+    (hosts web))
+  (steps
+    (click (css "#kinds"))
+    (expect-text (css "#log") "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported")
+    (expect-law)))

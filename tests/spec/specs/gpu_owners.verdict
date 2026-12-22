@@ -1,0 +1,13 @@
+test "GPU owners: a canceled task frees its buffers; a cancel during a dispatch"
+ok 1 click css "#hold"
+ok 2 expect-text css "#log" "holding"
+ok 3 click css "#stop"
+ok 4 click css "#probe"
+ok 5 expect-text css "#log" "holding | the task buffer is freed"
+ok 6 click css "#long"
+ok 7 expect-text css "#log" "holding | the task buffer is freed | long started"
+ok 8 click css "#stop-long"
+ok 9 click css "#after"
+ok 10 expect-text css "#log" "holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12"
+ok 11 expect-law
+passed 11 of 11

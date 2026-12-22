@@ -1,10 +1,11 @@
 import Io
 
-## The GPU device of the app (docs/design/gpu-worker-design.md 6.4): buffers, textures,
-## samplers and surfaces over `Io.op!` kinds 120 and 122 to 133 (6.5). One device per app;
-## the host makes it at the first `open!`. Every wait is a cancellation point (`Canceled`).
-## A host with no GPU path answers `Unsupported`; a host with a GPU path but no adapter,
-## `NoGpu`. Calls run only from tasks on the UI thread.
+## The GPU device of the app: buffers, textures, samplers and surfaces over `Io.op!` kinds 120
+## and 122 to 133 (docs/design/gpu-worker-design.md 6.4 and 6.5). One device per app: the host
+## makes it at the first `open!`, and `open!` gives every caller the same one. Every wait is a
+## cancellation point (`Canceled`). A host with no GPU path answers `Unsupported`; a host with a
+## GPU path but no adapter, `NoGpu`. Call it only from tasks, which run on the UI thread.
+## `Gpu.on(device)` gives the compute handle (pipelines and dispatches).
 GpuDevice(s) :: { io : Io(s), id : U64 }.{
 
 	## A buffer on the device; `len` in bytes.
@@ -36,22 +37,23 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	## The device of this app. One per app; the host makes it at the first call.
 	open! : Io(s) => Try(GpuDevice(s), GpuDevice.Error)
 	open! = |io| {
-		a = io.op!(120, 0, "", [])
-		if (a.status == 200) Ok({ io, id: a.num }) else Err(GpuDevice.error_of(a))
+		# The text is the mark that `boink build` finds in the wasm: then the site gets gpu.js.
+		a = io.op!(120, 0, open_mark, [])
+		if (a.status == 200) Ok({ io, id: a.num }) else Err(error_of(a))
 	}
 
 	## A new buffer with these bytes.
 	upload! : GpuDevice(s), { usage : List(GpuDevice.Usage), owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Buffer, GpuDevice.Error)
 	upload! = |d, o, bytes| {
 		a = d.io.op!(122, usage_bits(o.usage), owner_text(o.owner), bytes)
-		if (a.status == 200) Ok({ id: a.num, len: bytes.len() }) else Err(GpuDevice.error_of(a))
+		if (a.status == 200) Ok({ id: a.num, len: bytes.len() }) else Err(error_of(a))
 	}
 
 	## A new buffer of `size` zero bytes.
 	buffer! : GpuDevice(s), { size : U64, usage : List(GpuDevice.Usage), owner : GpuDevice.Owner } => Try(GpuDevice.Buffer, GpuDevice.Error)
 	buffer! = |d, o| {
 		a = d.io.op!(123, o.size, "${usage_bits(o.usage).to_str()}\t${owner_text(o.owner)}", [])
-		if (a.status == 200) Ok({ id: a.num, len: o.size }) else Err(GpuDevice.error_of(a))
+		if (a.status == 200) Ok({ id: a.num, len: o.size }) else Err(error_of(a))
 	}
 
 	## Write `bytes` into the buffer at `offset`.
@@ -62,7 +64,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	read! : GpuDevice(s), GpuDevice.Buffer, U64, U64 => Try(List(U8), GpuDevice.Error)
 	read! = |d, b, offset, len| {
 		a = d.io.op!(126, b.id, "${offset.to_str()}\t${len.to_str()}", [])
-		if (a.status == 200) Ok(a.body) else Err(GpuDevice.error_of(a))
+		if (a.status == 200) Ok(a.body) else Err(error_of(a))
 	}
 
 	## Free any handle: a buffer, texture, sampler or pipeline id. A later use answers `Invalid`.
@@ -91,7 +93,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 		bits = o.usage.fold(0.U64, |acc, u| acc.bitwise_or(texture_usage_bit(u)))
 		text = "${format_text(o.format)}\t${bits.to_str()}\t${if (o.mips) "1" else "0"}\t${owner_text(o.owner)}"
 		a = d.io.op!(131, size, text, bytes)
-		if (a.status == 200) Ok({ id: a.num, width: o.width, height: o.height, format: o.format }) else Err(GpuDevice.error_of(a))
+		if (a.status == 200) Ok({ id: a.num, width: o.width, height: o.height, format: o.format }) else Err(error_of(a))
 	}
 
 	## A sampler. Stage 2: a stage 1 host answers `Unsupported`.
@@ -107,7 +109,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 			Mirror => "mirror"
 		}
 		a = d.io.op!(132, 0, "${f}\t${w}", [])
-		if (a.status == 200) Ok({ id: a.num }) else Err(GpuDevice.error_of(a))
+		if (a.status == 200) Ok({ id: a.num }) else Err(error_of(a))
 	}
 
 	## The surface of the element named `name`, in `Target` mode: draws go to the screen
@@ -115,7 +117,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	target! : GpuDevice(s), Str => Try(GpuDevice.Surface, GpuDevice.Error)
 	target! = |d, name| surface_of(d.io.op!(133, 0, name, []), Target)
 
-	## The error as one line of text.
+	## The error as one line of text, for a status line of the app.
 	message : GpuDevice.Error -> Str
 	message = |e|
 		match e {
@@ -127,32 +129,41 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 			Canceled => "canceled"
 		}
 
-	## For `Gpu`: an answer as an error (statuses of section 6.3).
-	error_of : Io.Answer -> GpuDevice.Error
-	error_of = |a|
-		match a.status {
-			2 => Canceled
-			3 => Unsupported(a.text)
-			6 => NoGpu
-			8 => OutOfMemory
-			9 => Invalid(a.text)
-			11 => Lost(a.text)
-			n => Lost("status ${n.to_str()}: ${a.text}")
-		}
-
-	## For `Gpu`: the io of the device.
-	io_of : GpuDevice(s) -> Io(s)
-	io_of = |d| d.io
+	## For the modules over the device (`Gpu`; `Render` in stage 2): one GPU kind on the io of
+	## the device. The answer on status 200, else its error (6.3).
+	op! : GpuDevice(s), U32, U64, Str, List(U8) => Try(Io.Answer, GpuDevice.Error)
+	op! = |d, kind, num, text, body| {
+		a = d.io.op!(kind, num, text, body)
+		if (a.status == 200) Ok(a) else Err(error_of(a))
+	}
 }
 
+# The text of kind 120: `boink build` (zig/boink/src/site.zig `gpu_mark`) puts gpu.js in a web
+# site only when the wasm holds it. Longer than 11 bytes, so that it is not a small string.
+open_mark : Str
+open_mark = "boink:core.GpuDevice.open!"
+
+# An answer as an error (the statuses of 6.3).
+error_of : Io.Answer -> GpuDevice.Error
+error_of = |a|
+	match a.status {
+		2 => Canceled
+		3 => Unsupported(a.text)
+		6 => NoGpu
+		8 => OutOfMemory
+		9 => Invalid(a.text)
+		11 => Lost(a.text)
+		n => Lost("status ${n.to_str()}: ${a.text}")
+	}
+
 done_of : Io.Answer -> Try({}, GpuDevice.Error)
-done_of = |a| if (a.status == 200) Ok({}) else Err(GpuDevice.error_of(a))
+done_of = |a| if (a.status == 200) Ok({}) else Err(error_of(a))
 
 # Kinds 128, 129, 133: 200 with `num` the surface and `text` "W\tH".
 surface_of : Io.Answer, GpuDevice.Mode -> Try(GpuDevice.Surface, GpuDevice.Error)
 surface_of = |a, mode|
 	if a.status != 200 {
-		Err(GpuDevice.error_of(a))
+		Err(error_of(a))
 	} else {
 		(w, h) = match a.text.split_first("\t") {
 			Ok({ before, after }) => (U32.from_str(before) ?? 0, U32.from_str(after) ?? 0)
@@ -220,6 +231,6 @@ expect {
 	}
 }
 
-expect GpuDevice.error_of({ status: 9, num: 0, text: "stale handle 7", body: [] }) == Invalid("stale handle 7")
+expect error_of({ status: 9, num: 0, text: "stale handle 7", body: [] }) == Invalid("stale handle 7")
 
-expect GpuDevice.error_of({ status: 3, num: 0, text: "no WebGPU", body: [] }) == Unsupported("no WebGPU")
+expect error_of({ status: 3, num: 0, text: "no WebGPU", body: [] }) == Unsupported("no WebGPU")
