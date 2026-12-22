@@ -33,7 +33,7 @@
         .{ .name = "form", .attrs = .{ "spacing", "padding", "align", "palette" }, .doc = "a vertical stack; IME Done or its submit button sends submit" },
         .{ .name = "text", .attrs = .{ "text-style", "color" }, .doc = "the text of its children: Text" },
         // `compose-ripple-color`: Android only (the `ios` target refuses it).
-        .{ .name = "button", .attrs = .{ "variant", "enabled", "submit", "compose-ripple-color" }, .doc = "a button titled by its children; sends click" },
+        .{ .name = "button", .attrs = .{ "variant", "enabled", "submit", "compose-ripple-color", "role" }, .doc = "a button titled by its children; sends click; in a `dialog`, one of its actions with its `role`" },
         .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled" }, .doc = "a single-line text field; sends input with the full text" },
         // Not void (A1-SPEC.md 1.6, D3): styled title children come in V2.
         .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled" }, .doc = "a checkbox with an optional title; sends change (true or false)" },
@@ -48,6 +48,8 @@
         // NV11: tabs, each with its own stack (docs/MOBILE_NAVIGATION_DESIGN.md 4.3).
         .{ .name = "tabs", .attrs = .{}, .doc = "the native tabs, made by the route scan from the root layout's `tabs`; each `tab` child is one tab; the host shows the selected one and a tab bar" },
         .{ .name = "tab", .attrs = .{ "title", "selected" }, .doc = "one tab of `tabs`: its title, its icon (an `image` child) and its own `stack`; `selected` is the active tab; a tap on another tab selects it (`boink_engine_nav_tab`)" },
+        // GP4: an alert while it is mounted (docs/MOBILE_GAPS_SKIP.md 3).
+        .{ .name = "dialog", .attrs = .{"title"}, .doc = "an alert while it is mounted: its `title`, the text of its `text` children and its `button` children as the actions; Back or a tap outside sends close; it shows over all screens and sheets: AlertDialog, UIAlertController" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
     .attributes = .{ "id", "width", "height", "aria-label", "pose" },
@@ -59,11 +61,12 @@
         .{ .tag = "text-field", .attr = "value" },
         .{ .tag = "picker", .attr = "value" },
     },
-    .events = .{ "click", "input", "change", "submit" },
+    .events = .{ "click", "input", "change", "submit", "close" },
     .value_events = .{
         .{ .tag = "checkbox", .events = .{"click"}, .doc = "`onclick` on a `<checkbox>` is never sent: it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`." },
         .{ .tag = "text-field", .events = .{"click"}, .doc = "`onclick` on a `<text-field>` is never sent: it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`." },
         .{ .tag = "picker", .events = .{"click"}, .doc = "`onclick` on a `<picker>` is never sent: it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`." },
+        .{ .tag = "dialog", .events = .{"click"}, .doc = "`onclick` on a `<dialog>` is never sent: it sends `close` (Back, a tap outside). Give each `<button>` child its own `onclick`, and `onclose={...}` to the dialog." },
     },
     .bind = .{
         .{ .name = "value", .tag = "text-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
@@ -203,6 +206,7 @@
         .{ .name = "hidden", .words = .{""}, .doc = "no value, or a Bool in braces: the bar of the screen is hidden" },
         .{ .name = "selected", .words = .{""}, .doc = "no value, or a Bool in braces: the tab is the active one" },
         // NV8: the route scan gives each screen the `present` of its page (`screen : Mobile.Screen`).
+        .{ .name = "role", .tag = "button", .value = "Mobile.button_role_word({value})", .module = "mobile.Mobile", .words = .{ "default", "cancel", "destructive" }, .doc = "Mobile.ButtonRole: Default, Cancel, Destructive (default Default): the role of an action of a `dialog`" },
         .{ .name = "present", .tag = "screen", .value = "Mobile.present_word({value})", .module = "mobile.Mobile", .words = .{ "push", "sheet", "half-sheet", "cover" }, .doc = "Mobile.Present: Push, Sheet, HalfSheet, Cover (default Push)" },
     },
     // The lazy list (`{#each xs as x (x.id) lazy}`, WN8): the LazyColumn of its `list` has one item for

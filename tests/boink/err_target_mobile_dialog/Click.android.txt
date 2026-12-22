@@ -1,0 +1,7 @@
+── ● VALUE EVENT ── Click.boink:7:26
+
+7 | 	<dialog title="Delete?" onclick={|_| n = n + 1}>
+    	                        ^
+
+`onclick` on a `<dialog>` is never sent: it sends `close` (Back, a tap outside). Give each `<button>` child its own `onclick`, and `onclose={...}` to the dialog.
+

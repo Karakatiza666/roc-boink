@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Router
+import Route
+Model : { asked : Bool, answer : Str, closes : U64 }
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { asked: Bool.False, answer: "none", closes: 0 }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Home</boink:title>
+	<text>home answer {answer} closes {closes} url {nav.url}</text>
+	<button onclick={|_| asked = Bool.True}>ask</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(Edit))}>edit</button>
+	<button onclick={|_, ctx| Router.push!(ctx, Route.href(Share))}>share</button>
+	{#if asked}
+		<dialog title="Keep the photo?" onclose={|_| { asked = Bool.False
+			closes = closes + 1 }}>
+			<text>The photo stays in the album.</text>
+			<button role="cancel" onclick={|_| { asked = Bool.False
+				answer = "no" }}>no</button>
+			<button onclick={|_| { asked = Bool.False
+				answer = "yes" }}>yes</button>
+		</dialog>
+	{/if}
+</column>

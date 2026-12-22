@@ -1,5 +1,6 @@
 // The host rules of the native stack with no container (docs/MOBILE_NAVIGATION_DESIGN.md 2.2: O1, O5, O6, O7; D2): which
-// screens are live, whose a gesture is, which events are dropped, and the end of a screen's exit. No Compose here: the
+// screens are live, whose a gesture is, which events are dropped, and the end of a screen's exit; and the dialog (GP4: A1 to
+// A3): which one shows, where a Back goes, which events it drops. No Compose here: the
 // container (NavDisplay) drives it. The Swift twin is platforms/ios/host/Core/Nav.swift; both run tests/mobile/nav/stack.cases.
 package dev.boink.host
 
@@ -59,6 +60,35 @@ class Screens(private val root: StackNode, private val anim: Anim) {
             n = up
         }
         return false
+    }
+
+    /**
+     * GP4 (A1): the `dialog` that shows: the last one of the tree that is not in a leaving block, a covered screen or a tab
+     * that is not selected (O7); null with none. One dialog shows at a time, over all screens, sheets and covers.
+     */
+    fun dialog(): StackNode? = lastDialog(root)
+
+    private fun lastDialog(n: StackNode): StackNode? {
+        for (k in n.kids.asReversed()) lastDialog(k as StackNode)?.let { return it }
+        return if (n.tag == DIALOG && !blocked(n)) n else null
+    }
+
+    /**
+     * GP4 (A2): where a Back goes first (the system Back, a gesture, the Back of a bar, the close of a sheet): the dialog that
+     * shows, as its `close`. Null: no dialog shows, and the Back goes to the stack rules and the router (O5, M2, the guards).
+     */
+    fun backToDialog(): NodeKey? = dialog()?.key
+
+    /** GP4 (A3): O7, and while a dialog shows, each node that is not in it: the dialog is modal. The host drops its events. */
+    fun dropped(node: StackNode): Boolean {
+        if (blocked(node)) return true
+        val d = dialog() ?: return false
+        var n: StackNode? = node
+        while (n != null) {
+            if (n.key == d.key) return false
+            n = n.up
+        }
+        return true
     }
 
     /** O5: a Back gesture (or a press of the bar's Back) starts: the screen that it belongs to, or null with nothing under the top. */
@@ -134,6 +164,7 @@ class Screens(private val root: StackNode, private val anim: Anim) {
         const val SELECTED = "selected"
         const val SCREEN = "screen"
         const val PRESENT = "present"
+        const val DIALOG = "dialog"
         const val PUSH = "push"
         val MODALS = listOf("sheet", "half-sheet", "cover")
 

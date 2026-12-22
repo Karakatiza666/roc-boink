@@ -1,0 +1,3 @@
+<column padding={All(16)}>
+	<text>no page {Str.join_with(params.path, "/")}</text>
+</column>

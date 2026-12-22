@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Router
+Model : { draft : Str, asked : Bool, closes : U64 }
+
+# The leave guard holds a navigation: the page asks.
+holds : Router.Nav -> Bool
+holds = |n|
+	match n.held {
+		Held(_) => Bool.True
+		None => Bool.False
+	}
+</script>
+<script module lang="roc">
+init : {} -> Model
+init = |_| { draft: "", asked: Bool.False, closes: 0 }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Edit</boink:title>
+	<boink:leave when={draft != ""} />
+	<text>edit closes {closes} url {nav.url}</text>
+	<text-field bind:value={draft} aria-label="draft" />
+	<button onclick={|_| asked = Bool.True}>ask</button>
+	{#if asked}
+		<dialog title="Rename the file?" onclose={|_| { asked = Bool.False
+			closes = closes + 1 }}>
+			<button onclick={|_| asked = Bool.False}>rename</button>
+		</dialog>
+	{/if}
+	{#if holds(nav)}
+		<dialog title="Discard the draft?" onclose={|_, ctx| Router.stay!(ctx, nav)}>
+			<text>The text that you wrote goes.</text>
+			<button role="cancel" onclick={|_, ctx| Router.stay!(ctx, nav)}>keep</button>
+			<button role="destructive" onclick={|_, ctx| { draft = ""
+				Router.proceed!(ctx, nav) }}>discard</button>
+		</dialog>
+	{/if}
+</column>

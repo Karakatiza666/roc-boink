@@ -91,6 +91,11 @@ class StackBack(private val host: Host) {
 
     /** The Back completed. True: the host took it (it sent it, or O5 dropped it). False: the system takes it, and the app leaves. */
     fun completed(): Boolean {
+        // GP4 (A2): a dialog that shows takes the Back first (its own window takes it too).
+        if (host.dialogBack()) {
+            cancelled()
+            return true
+        }
         val began = going
         val k = if (began) owner else host.gestureStart()
         cancelled()

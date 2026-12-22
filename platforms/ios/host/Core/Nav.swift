@@ -1,5 +1,6 @@
 // The host rules of the native stack with no container (docs/MOBILE_NAVIGATION_DESIGN.md 2.2: O1, O5, O7; D2): which screens are
-// live, whose a gesture is and which events are dropped. The end of a screen's exit (O6) is in Animator.swift. No UIKit here: the
+// live, whose a gesture is and which events are dropped; and the dialog (GP4: A1 to A3): which one shows, where a Back goes, which
+// events it drops. The end of a screen's exit (O6) is in Animator.swift. No UIKit here: the
 // container drives it. The Kotlin twin is host/core Nav.kt; both run tests/mobile/nav/stack.cases.
 
 public enum Screens {
@@ -52,6 +53,33 @@ public enum Screens {
             next = up
         }
         return false
+    }
+
+    public static let dialogTag = "dialog"
+
+    /// GP4 (A1): the `dialog` that shows: the last one of the tree that is not in a leaving block, a covered screen or a tab that is
+    /// not selected (O7); nil with none. One dialog shows at a time, over all screens, sheets and covers.
+    public static func dialog(_ m: Mirror) -> Node? { lastDialog(m, m.root) }
+
+    private static func lastDialog(_ m: Mirror, _ n: Node) -> Node? {
+        for k in m.kids(n).reversed() { if let d = lastDialog(m, k) { return d } }
+        return n.tag == dialogTag && !blocked(m, n) ? n : nil
+    }
+
+    /// GP4 (A2): where a Back goes first (the Back of a bar, a swipe, the Back menu, the close of a sheet): the dialog that shows, as
+    /// its `close`. Nil: no dialog shows, and the Back goes to the stack rules and the router (O5, M2, the guards).
+    public static func backToDialog(_ m: Mirror) -> NodeKey? { dialog(m)?.key }
+
+    /// GP4 (A3): O7, and while a dialog shows, each node that is not in it: the dialog is modal. The host drops its events.
+    public static func dropped(_ m: Mirror, _ node: Node) -> Bool {
+        if blocked(m, node) { return true }
+        guard let d = dialog(m) else { return false }
+        var next: Node? = node
+        while let n = next {
+            if n.key == d.key { return false }
+            next = n.parent.flatMap { m.node($0) }
+        }
+        return true
     }
 
     /// O5: a Back gesture (or a press of the bar's Back) starts: the screen that it belongs to, or nil with nothing under the top.

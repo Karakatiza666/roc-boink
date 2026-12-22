@@ -175,6 +175,9 @@ Mobile :: [].{
 	## How a page opens on the native stack (docs/MOBILE_NAVIGATION_DESIGN.md 4.6): `Push` is the default; `Sheet` opens at the full height, `HalfSheet` at half the height, `Cover` covers the window.
 	Present : [Push, Sheet, HalfSheet, Cover]
 
+	## The role of a `<button>` in a `<dialog>`: `Default` is the default; `Cancel` keeps things as they were (Android: the dismiss button; iOS: the cancel action); `Destructive` has the error color.
+	ButtonRole : [Default, Cancel, Destructive]
+
 	## The `screen` value of a page's `<script module>`: how the page opens.
 	Screen : { present : Mobile.Present }
 
@@ -304,6 +307,15 @@ Mobile :: [].{
 			Sheet => "sheet"
 			HalfSheet => "half-sheet"
 			Cover => "cover"
+		}
+
+	## The wire word of a button role.
+	button_role_word : Mobile.ButtonRole -> Str
+	button_role_word = |v|
+		match v {
+			Default => "default"
+			Cancel => "cancel"
+			Destructive => "destructive"
 		}
 
 	## The wire word of a bar size.
@@ -609,6 +621,19 @@ expect {
 
 expect {
 	Mobile.present_word(Cover) == "cover"
+}
+
+## Each button role has its wire word.
+expect {
+	Mobile.button_role_word(Default) == "default"
+}
+
+expect {
+	Mobile.button_role_word(Cancel) == "cancel"
+}
+
+expect {
+	Mobile.button_role_word(Destructive) == "destructive"
 }
 
 ## Each bar size has its wire word.

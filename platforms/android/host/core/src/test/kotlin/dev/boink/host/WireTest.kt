@@ -25,6 +25,7 @@ class WireTest {
         assertEquals(Wire.VARIANT, group("VARIANT"))
         assertEquals(Wire.BARSIZE, group("BARSIZE"))
         assertEquals(Wire.PRESENT, group("PRESENT"))
+        assertEquals(Wire.ROLE, group("ROLE"))
         assertEquals(Wire.BOOL_WORDS, group("BOOL"))
         assertEquals(Wire.SEP, group("SEP"))
         assertEquals(listOf(Wire.CORPUS_MAGIC), group("CORPUS"))

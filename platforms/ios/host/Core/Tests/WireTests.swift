@@ -49,6 +49,7 @@ func wireTests() {
         same(Wire.variant, group(mobile, "VARIANT"), "VARIANT")
         same(Wire.barSize, group(mobile, "BARSIZE"), "BARSIZE")
         same(Wire.present, group(mobile, "PRESENT"), "PRESENT")
+        same(Wire.role, group(mobile, "ROLE"), "ROLE")
         same(Wire.boolWords, group(mobile, "BOOL"), "BOOL")
         same(Wire.sep, group(mobile, "SEP"), "SEP")
         same([Wire.corpusMagic], group(mobile, "CORPUS"), "CORPUS")

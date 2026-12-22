@@ -30,7 +30,8 @@ struct NodeView: View {
             case Screens.stackTag: StackView(node: node)
             case Screens.screenTag: ScreenPage(node: node)
             case Screens.tabsTag: TabsView(node: node)
-            case "bar", Screens.tabTag: EmptyView()
+            // GP4: a `dialog` is an alert over all (Dialog.swift), nothing in its place.
+            case "bar", Screens.tabTag, Screens.dialogTag: EmptyView()
             case "": Text(node.text)
             // `column`, `form` and the root.
             default: VStack(alignment: horizontal, spacing: spacing) { kids }.padding(insets).modifier(PaletteScope(node: node))

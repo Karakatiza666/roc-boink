@@ -129,7 +129,7 @@ jobs:
         shell: bash
         run: |
           # The routes of the Android examples, built for iOS: only the platform of app.roc differs.
-          for n in sheets tabs; do
+          for n in sheets tabs dialog; do
             cp -R examples/android/$n examples/ios/$n
             sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/$n/app.roc
             zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/$n.a examples/ios/$n/app.roc
@@ -142,12 +142,12 @@ jobs:
         shell: bash
         run: |
           fail=0
-          for n in sheets tabs; do
+          for n in sheets tabs dialog; do
             xcrun simctl install booted .tmp/ios/sim/$n.app
             SIMCTL_CHILD_BOINK_IOS_PROBE="$(python3 -I tests/ios/nav_check.py script $n)" perl -e 'alarm 120; exec @ARGV' \
               xcrun simctl launch --console-pty --terminate-running-process booted dev.boink.$n > out/live/$n.txt 2>&1 &
             pid=$!
-            # A screenshot after step 3 (sheets: the half sheet; tabs: the second tab) and at the end.
+            # A screenshot after step 3 (sheets: the half sheet; tabs: the second tab; dialog: the alert) and at the end.
             for i in $(seq 1 60); do grep -q 'ios nav 3 ' out/live/$n.txt && break; sleep 1; done
             xcrun simctl io booted screenshot out/live/$n-3.png || true
             for i in $(seq 1 60); do grep -q 'ios nav done' out/live/$n.txt && break; sleep 1; done

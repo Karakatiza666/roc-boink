@@ -54,9 +54,9 @@ object Wire {
     val SLOT_KINDS = setOf(0, 1, 2, 4, 5, 6, 7, 16, 17)
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
-    val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab")
-    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src")
-    val EVENT = listOf("click", "input", "change", "submit")
+    val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog")
+    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role")
+    val EVENT = listOf("click", "input", "change", "submit", "close")
     val LENGTH = listOf("wrap", "fill", "fixed:", "min:", "max:")
     val HALIGN = listOf("start", "center", "end")
     val VALIGN = listOf("top", "center", "bottom")
@@ -65,6 +65,7 @@ object Wire {
     val VARIANT = listOf("filled", "tonal", "outlined", "text", "elevated")
     val BARSIZE = listOf("small", "large")
     val PRESENT = listOf("push", "sheet", "half-sheet", "cover")
+    val ROLE = listOf("default", "cancel", "destructive")
     val BOOL_WORDS = listOf("true", "false")
     val SEP = listOf("\n", ";")
     const val CORPUS_MAGIC = "BMOB"
@@ -93,7 +94,7 @@ object Wire {
         "list" to (listOf("spacing", "padding", "palette") to listOf()),
         "form" to (listOf("spacing", "padding", "align", "palette") to listOf("submit")),
         "text" to (listOf("text-style", "color") to listOf()),
-        "button" to (listOf("variant", "enabled", "submit", "compose-ripple-color") to listOf("click")),
+        "button" to (listOf("variant", "enabled", "submit", "compose-ripple-color", "role") to listOf("click")),
         "text-field" to (listOf("value", "placeholder", "enabled") to listOf("input")),
         "checkbox" to (listOf("title", "checked", "enabled") to listOf("change")),
         "picker" to (listOf("choices", "value", "enabled") to listOf("change")),
@@ -104,6 +105,7 @@ object Wire {
         "bar" to (listOf("size", "hidden") to listOf()),
         "tabs" to (listOf<String>() to listOf()),
         "tab" to (listOf("title", "selected") to listOf()),
+        "dialog" to (listOf("title") to listOf("close")),
     )
 }
 

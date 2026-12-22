@@ -1,0 +1,23 @@
+<script lang="roc">
+Model : { asked : Bool, closes : U64 }
+</script>
+<script module lang="roc">
+import mobile.Mobile
+init : {} -> Model
+init = |_| { asked: Bool.False, closes: 0 }
+
+# Opens at half the height.
+screen : Mobile.Screen
+screen = { present: HalfSheet }
+</script>
+<column spacing={8} padding={All(16)}>
+	<boink:title>Share</boink:title>
+	<text>share closes {closes} url {nav.url}</text>
+	<button onclick={|_| asked = Bool.True}>ask</button>
+	{#if asked}
+		<dialog title="Shared" onclose={|_| { asked = Bool.False
+			closes = closes + 1 }}>
+			<text>The link is on the clipboard.</text>
+		</dialog>
+	{/if}
+</column>

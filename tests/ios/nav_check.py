@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The native stack of the live iOS app in the simulator (docs/MOBILE_NAVIGATION_DESIGN.md, NV12), for the job `live` of ios.yml.
 
-    python3 -I tests/ios/nav_check.py script APP         prints BOINK_IOS_PROBE for APP (sheets, tabs)
+    python3 -I tests/ios/nav_check.py script APP         prints BOINK_IOS_PROBE for APP (sheets, tabs, dialog)
     python3 -I tests/ios/nav_check.py check APP CONSOLE  checks the console of that run; exit 1 when a line is missing or wrong
 
-The apps are examples/android/sheets and tabs, built for iOS. Live/Probe.swift runs the steps through the paths of the user and logs
+The apps are examples/android/sheets, tabs and dialog, built for iOS. In dialog (GP4) the field `alert` is the title of the alert
+that shows (`-` for none): Back goes to the dialog first (its close), not to the screen, the sheet or the leave guard under it. Live/Probe.swift runs the steps through the paths of the user and logs
 `[host] ios nav K STEP: FIELDS` 1.1 s after step K, and `[host] ios nav soon K STEP: leaving=N` 100 ms after it. A pop or a close
 that waits for UIKit's transition has leaving=1 at 100 ms (the container is attached) and leaving=0 at 1.1 s (it reported the end
 before the reserve of 1.35 s)."""
@@ -45,6 +46,31 @@ APPS = {
             10: ["leaving=0", "shown=1", "top=Me", "url=/profile"],
         },
         {5: 1, 10: 1},
+    ),
+    "dialog": (
+        ["press ask", "alert yes", "press ask", "back", "press edit", "press ask", "back", "fill x", "back", "back", "back", "alert discard",
+         "press share", "press ask", "back", "press ask", "alert OK", "close"],
+        {
+            1: ["shown=1", "alert=Keep the photo?", "url=/"],
+            2: ["alert=-", "url=/", "texts~home answer yes closes 0"],
+            3: ["alert=Keep the photo?"],
+            4: ["leaving=0", "shown=1", "alert=-", "url=/", "texts~home answer yes closes 1"],
+            5: ["shown=2", "top=Edit", "url=/edit", "alert=-"],
+            6: ["shown=2", "alert=Rename the file?"],
+            7: ["leaving=0", "shown=2", "alert=-", "url=/edit", "texts~edit closes 1"],
+            8: ["back=2"],
+            9: ["back=2", "shown=2", "url=/edit", "alert=Discard the draft?"],
+            10: ["back=2", "shown=2", "url=/edit", "alert=-"],
+            11: ["back=2", "shown=2", "url=/edit", "alert=Discard the draft?"],
+            12: ["leaving=0", "shown=1", "alert=-", "url=/"],
+            13: ["shown=1+1", "modals=half-sheet", "url=/share", "alert=-"],
+            14: ["modals=half-sheet", "alert=Shared"],
+            15: ["modals=half-sheet", "url=/share", "alert=-", "texts~share closes 1"],
+            16: ["alert=Shared"],
+            17: ["modals=half-sheet", "alert=-", "texts~share closes 2"],
+            18: ["leaving=0", "shown=1", "modals=-", "url=/", "alert=-"],
+        },
+        {4: 0, 7: 0, 10: 0, 15: 0},
     ),
 }
 

@@ -286,7 +286,7 @@ class Host(
      */
     fun event(node: Node, event: String, payload: ByteArray): Boolean {
         checkMain()
-        if (terminated || halted != null || mirror.live(node.key) == null || node.inert || screens.blocked(node)) return false
+        if (terminated || halted != null || mirror.live(node.key) == null || node.inert || screens.dropped(node)) return false
         var n: Node? = node
         while (n != null) {
             val h = mirror.handler(n, event)
@@ -380,8 +380,8 @@ class Host(
 
     /** The user changed the text: the edit state takes it at once and the engine gets `input`. */
     fun userEdit(node: Node, text: String, selStart: Int, selEnd: Int): Boolean {
-        // A leaving or covered field takes no text, also not a late commit of the keyboard.
-        if (node.inert || screens.blocked(node)) return false
+        // A leaving or covered field takes no text, also not a late commit of the keyboard; nor a field under a dialog (A3).
+        if (node.inert || screens.dropped(node)) return false
         val e = edit(node)
         e.text = text
         e.selStart = selStart
@@ -597,6 +597,7 @@ class Host(
      */
     fun systemBack(): Boolean {
         checkMain()
+        if (dialogBack()) return true
         if (terminated || halted != null || back == 0) return false
         call("nav-back") { it.navGo(-1) }
         return true
@@ -611,7 +612,19 @@ class Host(
     /** O4, O5: the gesture completed: the Back runs in this call, if the screen that it started on is still on top. */
     fun gestureEnd(screen: NodeKey?): Boolean {
         checkMain()
+        if (dialogBack()) return true
         return screens.gestureEnd(screen) && systemBack()
+    }
+
+    /**
+     * GP4 (A2): a Back while a dialog shows (the Back of its window, a tap outside it, any Back of the stack) is the `close` of
+     * the dialog, before the stack, the sheets and the leave guards. True when a dialog showed: the Back is taken.
+     */
+    fun dialogBack(): Boolean {
+        checkMain()
+        val k = screens.backToDialog() ?: return false
+        mirror.live(k)?.let { event(it, "close", ByteArray(0)) }
+        return true
     }
 
     /**
@@ -621,6 +634,8 @@ class Host(
      */
     fun closeModal(screen: NodeKey): Boolean {
         checkMain()
+        // A2: a dialog over the sheet takes the close first; the sheet stays.
+        if (dialogBack()) return false
         val n = screens.closeCount(screen)
         if (n == 0) return true
         if (terminated || halted != null) return false

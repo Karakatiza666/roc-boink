@@ -202,7 +202,7 @@ import UIKit
 
     /// The nearest node with a handler of `name` (the node first) gets it. A node in a covered, leaving or hidden screen sends nothing (O7).
     private func send(_ key: NodeKey, _ name: String, _ data: [UInt8]) -> Bool {
-        guard halted == nil, let node = mirror.live(key), !Screens.blocked(mirror, node) else { return false }
+        guard halted == nil, let node = mirror.live(key), !Screens.dropped(mirror, node) else { return false }
         var at: Node? = node
         while let n = at {
             if let h = mirror.handler(n, name) {
@@ -303,18 +303,21 @@ import UIKit
 
     /// O5: the Back of the bar of `screen`; it does nothing when another screen is on top now.
     func back(_ screen: NodeKey) {
+        if dialogBack() { return }
         guard Screens.gestureEnd(mirror, screen) else { return }
         systemBack()
     }
 
     /// One entry back through the router, as a turn: a leave guard may hold it. False at the first entry and with no router.
     @discardableResult func systemBack() -> Bool {
+        if dialogBack() { return true }
         guard halted == nil, backState != 0 else { return false }
         call("nav-back") { boink_engine_nav_go(-1) }
         return true
     }
 
     func backMenu(_ top: NodeKey, count: Int) {
+        if dialogBack() { return }
         guard halted == nil, count > 0, Screens.gestureEnd(mirror, top) else { return }
         call("nav-menu") { boink_engine_nav_go(Int32(-count)) }
     }
@@ -345,7 +348,19 @@ import UIKit
         call("nav-link") { Bytes.with(route) { boink_engine_nav_link($0, $1) }; return 1 }
     }
 
+    /// GP4: the dialog that shows (Screens.dialog), after each turn; the container presents it as an alert.
+    private(set) var dialog: NodeModel?
+
+    /// GP4 (A2): a Back while a dialog shows is its `close`, before the stack, the sheets and the leave guards. True when one showed.
+    @discardableResult func dialogBack() -> Bool {
+        guard let k = Screens.backToDialog(mirror) else { return false }
+        _ = send(k, "close", [])
+        return true
+    }
+
     @discardableResult func closeModal(_ screen: NodeKey) -> Bool {
+        // A2: a dialog over the sheet takes the close first; the sheet stays.
+        if dialogBack() { return false }
         let n = Screens.closeCount(mirror, screen)
         if n == 0 { return true }
         guard halted == nil else { return false }
@@ -369,6 +384,8 @@ import UIKit
             }
         }
         backState = boink_engine_nav_back()
+        let d = Screens.dialog(mirror).flatMap { screen.nodes[$0.key] }
+        if d !== dialog { dialog = d }
     }
 
     /// A URL that the app asked the system to open, or a `Mobile` effect in the form of one.

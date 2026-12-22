@@ -786,6 +786,52 @@ The host keeps each image in memory and on disk (at most 50 MB, the image with t
 
 A phone refuses `http` without TLS. Only a debug build of Android permits it, for `127.0.0.1`, `localhost` and `10.0.2.2` (the development computer, seen from the emulator).
 
+### Dialogs
+
+A `<dialog>` shows an alert while it is mounted, so `{#if}` opens and closes it. Its `title` is the title of the alert, the text of its `text` children is the message, and its `button` children are the actions:
+
+```
+{#if asked}
+	<dialog title="Delete the draft?" onclose={|_| asked = Bool.False}>
+		<text>The text that you wrote goes.</text>
+		<button role="cancel" onclick={|_| asked = Bool.False}>Keep</button>
+		<button role="destructive" onclick={|_| { asked = Bool.False
+			draft = "" }}>Delete</button>
+	</dialog>
+{/if}
+```
+
+| Part | On Android | On iOS |
+|---|---|---|
+| The dialog | Material's `AlertDialog`, a window over all | A `UIAlertController` alert, over all |
+| `role="cancel"` | The dismiss button, at the start of the row | The cancel action |
+| `role="destructive"` | A button in the error color | A destructive action (red) |
+| `role="default"` (the default) | A button in the row | A default action |
+| No `button` child | An OK button that sends `close` | An OK action that sends `close` |
+
+A button sends its `click`. Back and a tap outside the dialog send `close` to the dialog (iOS has no tap outside an alert). The dialog stays while it is mounted: each handler takes it away with its state. On iOS the system takes the alert away at each tap, and the host shows it again when the dialog is still mounted after the handler.
+
+| Rule | What |
+|---|---|
+| One dialog shows | The last mounted `dialog` of the tree that is not in a covered screen, a screen that goes or a tab that does not show. A dialog of a covered screen waits, and shows again when its screen is on top |
+| Back goes to the dialog first | While a dialog shows, Back (the key, the gesture, the Back of the bar, a close of a sheet) is its `close`. It never pops the screen, closes the sheet or leaves the app under it |
+| The dialog is modal | While it shows, the controls under it send no events |
+
+A dialog is also the question of a `<boink:leave>` guard: show it while the guard holds a move, and give `close` the answer "stay":
+
+```
+<boink:leave when={draft != ""} />
+{#if holds(nav)}
+	<dialog title="Discard the draft?" onclose={|_, ctx| Router.stay!(ctx, nav)}>
+		<button role="cancel" onclick={|_, ctx| Router.stay!(ctx, nav)}>Keep</button>
+		<button role="destructive" onclick={|_, ctx| { draft = ""
+			Router.proceed!(ctx, nav) }}>Discard</button>
+	</dialog>
+{/if}
+```
+
+`holds(nav)` is a function of the page's `<script>`: `Held(_)` of `nav.held` is true, `None` false. Back on the question closes it, and the next Back asks again. `onclick` on a `dialog` is the error VALUE EVENT: a dialog sends `close`, its buttons send `click`. The example is `examples/android/dialog`.
+
 ### Search, title, deep links
 
 `Router.search(nav, Codec.form({}))` reads the query as a typed record when it is needed, so it is never stale. A repeated key is a `List`, a missing key is `Try(_, [Missing])`, and a value that does not decode is `Err(Invalid(why))`. `Router.with_search(href, codec, record)` writes it back. A navigation that changes only the query keeps the page state and the scroll, and an `{#await}` that reads the search restarts on it.

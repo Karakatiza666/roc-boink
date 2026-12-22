@@ -11,10 +11,12 @@
 #   groups ID... | ID...                              the live screens cut into the stack and each sheet or cover (M1, NV8)
 #   close ID N                                        the close of the modal ID goes back N entries; 0: it sends nothing (M2, M3)
 #   gesture start / gesture end sent|ignored          a Back gesture, and whether the host sends the Back (O5)
-#   event ID sent|dropped                             a user event on the node (O7)
+#   event ID sent|dropped                             a user event on the node (O7, A3)
 #   ended ID                                          the container: the transition of this screen ended (O6)
 #   turn / queued N / time MS / background on|off     as in tests/mobile/anim/registry.cases
 #   agree N ok|differs                                N history entries against the live screens (D2)
+#   dialog ID|none                                    the dialog that shows (GP4 A1)
+#   back dialog ID|router                             where a Back goes first: the dialog's close, or the stack rules (A2)
 #   > LINE / ! LINE                                   the play log and the reason log of the case
 
 spec fade keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}
@@ -443,3 +445,106 @@ agree 2 ok
 event 10 dropped
 event 20 dropped
 event 31 sent
+
+# Dialogs (GP4, docs/MOBILE_GAPS_SKIP.md 3): A1 the dialog that shows, A2 a Back goes to it first, A3 it is modal.
+case dialog-over-the-stack
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+node 20 button parent=11 block=2
+dialog none
+back router
+node 30 dialog parent=11 block=3
+node 31 text parent=30 block=3
+node 32 button parent=30 block=3
+dialog 30
+back dialog 30
+event 30 sent
+event 32 sent
+event 20 dropped
+event 10 dropped
+batch
+leave 3 30 30
+commit
+dialog none
+back router
+event 20 sent
+gesture start
+gesture end sent
+
+case dialog-at-the-root
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 30 dialog parent=10 block=2
+gesture start
+gesture end ignored
+dialog 30
+back dialog 30
+
+case dialog-of-a-covered-screen-waits
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 30 dialog parent=10 block=1
+dialog 30
+node 11 screen parent=1 block=2 out=screen present=sheet
+node 20 button parent=11 block=2
+dialog none
+back router
+event 20 sent
+event 30 dropped
+batch
+gone 11
+commit
+dialog 30
+back dialog 30
+
+case dialog-in-a-sheet-is-over-the-sheet
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen present=half-sheet
+node 20 button parent=11 block=2
+node 30 dialog parent=11 block=3
+node 31 button parent=30 block=3
+groups 10 | 11
+close 11 1
+dialog 30
+back dialog 30
+event 20 dropped
+event 31 sent
+
+case dialog-the-last-one-shows
+node 1 column
+node 30 dialog parent=1 block=1
+node 2 column parent=1
+node 31 dialog parent=2 block=2
+node 32 button parent=30 block=1
+dialog 31
+event 32 dropped
+batch
+leave 2 31 31
+commit
+dialog 30
+event 32 sent
+
+case dialog-with-no-stack
+node 1 column
+node 2 button parent=1
+dialog none
+back router
+event 2 sent
+node 30 dialog parent=1 block=1
+dialog 30
+back dialog 30
+event 2 dropped
+
+case dialog-in-an-unselected-tab
+node 1 tabs
+node 2 tab parent=1 selected
+node 3 stack parent=2
+node 10 screen parent=3 block=1 out=screen
+node 4 tab parent=1
+node 5 stack parent=4
+node 20 screen parent=5 block=2 out=screen
+node 30 dialog parent=20 block=2
+dialog none
+back router

@@ -55,6 +55,8 @@ SHEET_ITEMS = ["open", "back", "drag", "scrim", "close", "guard", "inner", "expa
 TAB_ITEMS = ["bar", "switch", "back", "other", "guard", "again", "rotation", "kill"]
 # The items of tests/android/images.py.
 IMAGE_ITEMS = ["placeholder", "show", "size", "failure", "change", "cache"]
+# The items of tests/android/dialog.py.
+DIALOG_ITEMS = ["show", "cancel", "root", "back", "guard", "sheet"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
@@ -78,6 +80,8 @@ ITEMS = [
     *[("tab-" + i, "tabs") for i in TAB_ITEMS],
     # `<image src>`: remote images (tests/android/images.py, on images.apk; emulator only).
     *[("image-" + i, "images") for i in IMAGE_ITEMS],
+    # GP4: dialogs of a routed app (tests/android/dialog.py, on dialog.apk).
+    *[("dialog-" + i, "dialog") for i in DIALOG_ITEMS],
     # The element `progress` (tests/android/progress.py, on progress.apk).
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
@@ -102,6 +106,7 @@ GROUPS = {
     "sheet": ["sheet-" + i for i in SHEET_ITEMS],
     "tabs": ["tab-" + i for i in TAB_ITEMS],
     "images": ["image-" + i for i in IMAGE_ITEMS],
+    "dialog": ["dialog-" + i for i in DIALOG_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
@@ -389,6 +394,7 @@ class Run:
         self.sheets = None
         self.tabs = None
         self.images = None
+        self.dialogs = None
         self.bars = None
         self.loops = None
         # The titles that `delete` leaves, for `filter`.
@@ -1035,6 +1041,18 @@ class Run:
             spec.loader.exec_module(images)
             self.images = images.Run(self.d, self)
         return self.images.item(name)
+    # ------------------------------------------------------------ dialog.apk
+
+    def dialog_item(self, name):
+        """One item of tests/android/dialog.py (dialogs of a routed app) on dialog.apk."""
+        if self.dialogs is None:
+            sys.modules.setdefault("device", sys.modules[__name__])
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("dialog", os.path.join(ROOT, "tests/android/dialog.py"))
+            dialog = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(dialog)
+            self.dialogs = dialog.Run(self.d, self)
+        return self.dialogs.item(name)
 
     # ------------------------------------------------------------ tasks.apk
 
@@ -1688,6 +1706,8 @@ for _name in TAB_ITEMS:
     setattr(Run, "t_tab_" + _name, (lambda n: lambda self: self.tab_item(n))(_name))
 for _name in IMAGE_ITEMS:
     setattr(Run, "t_image_" + _name, (lambda n: lambda self: self.image_item(n))(_name))
+for _name in DIALOG_ITEMS:
+    setattr(Run, "t_dialog_" + _name, (lambda n: lambda self: self.dialog_item(n))(_name))
 for _name in PLAY_ITEMS:
     setattr(Run, "t_play_" + _name, (lambda n: lambda self: self.play_item(n))(_name))
 for _name in PROGRESS_ITEMS:

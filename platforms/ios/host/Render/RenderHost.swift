@@ -31,6 +31,10 @@ import SwiftUI
     func containerGone()
     /// O6: the transition that takes the leaving `screen` away ended.
     func screenEnded(_ screen: NodeKey)
+    /// GP4 (A1): the dialog that shows, or nil. Observable: the alert (Dialog.swift) follows it.
+    var dialog: NodeModel? { get }
+    /// GP4 (A2): a Back while a dialog shows is its `close`. True when one showed.
+    @discardableResult func dialogBack() -> Bool
 }
 
 /// A scroll that the app asked for (`ctx.scroll_to!`): the place in the lazy list and the alignment word (`start`, `center`, `end`, `nearest`).

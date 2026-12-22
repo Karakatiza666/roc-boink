@@ -98,7 +98,10 @@ private class StackRun(val name: String, val specs: Map<String, String>) {
             "selected" -> expect(screens.selected(), w[1].toInt())
             "close" -> expect(screens.closeCount(nodes.getValue(w[1].toInt()).key), w[2].toInt())
             "gesture" -> if (w[1] == "start") gesture = screens.gestureStart() else expect(if (screens.gestureEnd(gesture)) "sent" else "ignored", w[2])
-            "event" -> expect(if (screens.blocked(nodes.getValue(w[1].toInt()))) "dropped" else "sent", w[2])
+            "event" -> expect(if (screens.dropped(nodes.getValue(w[1].toInt()))) "dropped" else "sent", w[2])
+            // GP4: the dialog that shows (A1), and where a Back goes first (A2).
+            "dialog" -> expect(screens.dialog()?.let { (it as StackCaseNode).id.toString() } ?: "none", w[1])
+            "back" -> expect(screens.backToDialog()?.let { "dialog ${it.id}" } ?: "router", w.drop(1).joinToString(" "))
             "ended" -> screens.ended(nodes.getValue(w[1].toInt()).key)
             "end" -> player.end(w[1].toLong())
             "time" -> {

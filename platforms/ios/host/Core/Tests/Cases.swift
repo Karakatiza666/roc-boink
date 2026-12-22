@@ -243,7 +243,10 @@ func runStackCases(_ path: String) -> [CaseResult] {
         case "close": expect(Screens.closeCount(r.mirror, node(w[1]).key), Int(w[2])!)
         case "gesture":
             if w[1] == "start" { gesture = Screens.gestureStart(r.mirror) } else { expect(Screens.gestureEnd(r.mirror, gesture) ? "sent" : "ignored", w[2]) }
-        case "event": expect(Screens.blocked(r.mirror, node(w[1])) ? "dropped" : "sent", w[2])
+        case "event": expect(Screens.dropped(r.mirror, node(w[1])) ? "dropped" : "sent", w[2])
+        // GP4: the dialog that shows (A1), and where a Back goes first (A2).
+        case "dialog": expect(Screens.dialog(r.mirror).map { String($0.id) } ?? "none", w[1])
+        case "back": expect(Screens.backToDialog(r.mirror).map { "dialog \($0.id)" } ?? "router", rest(1))
         case "ended": r.animator.screenEnded(node(w[1]).key)
         case "end":
             r.runner.running[Int(w[1])!] = nil

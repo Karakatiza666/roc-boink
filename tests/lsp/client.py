@@ -528,6 +528,14 @@ def check_complete(srv):
         ok("complete: `selected` once, a Bool")
     expect_labels("complete: no `selected` outside the body", srv.at("textDocument/completion", sel, *pos_of(text, "<p>{")), ["sel"], ["selected", "row"])
     srv.close(sel)
+    # GP4: the mobile vocabulary of a page of an Android app (its target from app.roc): a dialog's button takes `role`,
+    # with the words of Mobile.ButtonRole, and a dialog sends `close`.
+    dlg = os.path.join(ROOT, "examples/android/dialog/routes/Page.boink")
+    text = srv.open(dlg)
+    expect_labels("complete: GP4 the attributes of a button of a dialog", srv.at("textDocument/completion", dlg, *pos_of(text, '<button ', nth=4)), ["role", "variant"], ["present", "selected"])
+    expect_labels("complete: GP4 the words of role", srv.at("textDocument/completion", dlg, *pos_of(text, 'role="')), ["default", "cancel", "destructive"])
+    expect_labels("complete: GP4 the events of a dialog", srv.at("textDocument/completion", dlg, *pos_of(text, '<dialog ')), ["title", "onclose"], ["present"])
+    srv.close(dlg)
 
 
 SELECT_TEMPLATE = """<script lang="roc">

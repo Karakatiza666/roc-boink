@@ -1,0 +1,10 @@
+<script lang="roc">
+Model : { n : I64 }
+</script>
+
+<!-- GP4: the role of a button is a word of Mobile.ButtonRole. -->
+<column>
+	<dialog title="Delete?" onclose={|_| n = 0}>
+		<button role="ok" onclick={|_| n = 0}>delete</button>
+	</dialog>
+</column>

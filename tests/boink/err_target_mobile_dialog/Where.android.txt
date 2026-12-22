@@ -1,0 +1,7 @@
+── ● UNKNOWN ATTRIBUTE ── Where.boink:7:26
+
+7 | 	<dialog title="Delete?" present="sheet" onclose={|_| n = 0}>
+    	                        ^
+
+`present` is not an attribute of `<dialog>` in the android target.
+

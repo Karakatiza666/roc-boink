@@ -254,8 +254,68 @@ private fun twoScreens(): Ops = Ops()
     .clone(2, 3, 2, 6L)
     .clone(2, 6, 2, 7L)
 
+/**
+ * GP4: a stack of two screens (blocks 6 and 7, each a button with handler 0, the handles 3 to 5 and 6 to 8); the top one has a
+ * dialog (block 9, handle 9, handler 0 close) with a button (handle 10, handler 1 click).
+ */
+private fun dialogOverScreens(): Ops = Ops()
+    .template(1, 2).proto(Wire.ELEMENT, Wire.NONE, name = "stack").proto(Wire.ANCHOR, 0)
+    .template(2, 3, 1).proto(Wire.ELEMENT, Wire.NONE, 1, "screen").attrdef(Wire.STATIC, 0, "data-boink-out", "screen")
+    .proto(Wire.ELEMENT, 0, name = "button").proto(Wire.ANCHOR, 0)
+    .handler(1, 0, "click")
+    .template(3, 2, 2).proto(Wire.ELEMENT, Wire.NONE, name = "dialog").proto(Wire.ELEMENT, 0, name = "button")
+    .handler(0, 0, "close").handler(1, 1, "click")
+    .clone(1, 1, Wire.NONE, 0)
+    .clone(2, 3, 2, 6L)
+    .clone(2, 6, 2, 7L)
+    .clone(3, 9, 8, 9L)
+
+/** The script engine with a router that has an entry back: each navigation is recorded in [gone] and gives an empty batch. */
+private class RouterScript(private val s: ScriptEngine) : Engine by s {
+    val gone = ArrayList<Int>()
+    private var nav = false
+
+    override fun navBack() = 1
+    override fun navGo(n: Int): Int {
+        gone.add(n)
+        nav = true
+        return 1
+    }
+    override fun ops() = if (nav) ByteArray(0) else s.ops()
+    override fun arena() = if (nav) ByteArray(0) else s.arena()
+    override fun clear() {
+        nav = false
+        s.clear()
+    }
+}
+
 class StackHostTest {
     private val engine = ScriptEngine()
+
+    @Test fun aBackWhileADialogShowsIsItsCloseAndNotAPop() {
+        val router = RouterScript(engine)
+        engine.batches.add(dialogOverScreens())
+        val h = Host(router, { 0L }, parser = FakeParser)
+        h.start()
+        assertEquals(9, h.screens.dialog()?.id)
+        // A3: the dialog is modal: the button of the screen under it sends nothing, its own button does.
+        assertFalse(h.event(h.at(7), "click", ByteArray(0)))
+        assertTrue(h.event(h.at(10), "click", ByteArray(0)))
+        engine.calls.clear()
+        // A2: each Back (the system's, a gesture, the close of a sheet) is the close of the dialog, and no navigation.
+        assertTrue(h.systemBack())
+        assertTrue(h.gestureEnd(h.gestureStart()))
+        assertFalse(h.closeModal(h.at(6).key))
+        assertEquals(listOf("dispatch 9 0 ", "dispatch 9 0 ", "dispatch 9 0 "), engine.calls)
+        assertEquals(emptyList<Int>(), router.gone)
+        // The app takes the dialog away in its close: the next Back is the router's.
+        engine.batches.add(Ops().remove(9, 9))
+        assertTrue(h.systemBack())
+        assertEquals(null, h.screens.dialog())
+        assertTrue(h.systemBack())
+        assertEquals(listOf(-1), router.gone)
+        assertTrue(h.event(h.at(7), "click", ByteArray(0)))
+    }
 
     private fun host(ops: Ops = twoScreens(), options: Int = 0): Host {
         engine.batches.add(ops)

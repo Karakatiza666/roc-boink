@@ -1154,6 +1154,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "tabs", .dir = "examples/android/tabs", .module = "" },
         // `<image src>`: the items image-* (tests/android/images.py).
         .{ .name = "images", .dir = "tests/android/images", .module = "Images" },
+        // GP4: dialogs of a routed app (tests/android/dialog.py).
+        .{ .name = "dialog", .dir = "examples/android/dialog", .module = "" },
         // `{@render e}`: the item value.
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },

@@ -344,6 +344,8 @@ private fun Element(host: Host, n: Node, place: Modifier) {
             val src = n.attr("src")
             if (src != null) RemoteImage(n, src, mod) else AssetImage(n, mod)
         }
+        // GP4: a window over all (Dialog.kt); nothing in its place.
+        Screens.DIALOG -> DialogView(host, n)
         else -> {}
     }
 }

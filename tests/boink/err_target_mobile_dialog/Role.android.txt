@@ -1,0 +1,7 @@
+── ● UNKNOWN VALUE ── Role.boink:8:17
+
+8 | 		<button role="ok" onclick={|_| n = 0}>delete</button>
+    		              ^
+
+`role="ok"`: the android target has no `role` value `ok`. The values are `default`, `cancel` and `destructive`. Or a typed value in braces: `role={...}` (Mobile.ButtonRole: Default, Cancel, Destructive (default Default): the role of an action of a `dialog`).
+

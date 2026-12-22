@@ -187,6 +187,11 @@ ty("N28 Present has Popover", "bad_n28_present_unknown", [
     (M, "Present : [Push, Sheet, HalfSheet, Cover]", "Present : [Push, Sheet, HalfSheet, Cover, Popover]"),
     (M, 'Cover => "cover"', 'Cover => "cover"\n' + T * 3 + 'Popover => "popover"'),
 ])
+ty("N30 ButtonRole has Ok", "bad_n30_dialog_role_unknown", [
+    (M, "ButtonRole : [Default, Cancel, Destructive]", "ButtonRole : [Default, Cancel, Destructive, Ok]"),
+    (M, 'Destructive => "destructive"', 'Destructive => "destructive"\n' + T * 3 + 'Ok => "ok"'),
+])
+ty("O8 button_role_word renamed", "ok_o8_dialog_role", [(M, "button_role_word : Mobile.ButtonRole -> Str\n\tbutton_role_word = |v|", "button_role_x : Mobile.ButtonRole -> Str\n\tbutton_role_x = |v|")])
 ty("O6 Screen has no present", "ok_o6_screen_present", [(M, "Screen : { present : Mobile.Present }", "Screen : { presents : Mobile.Present }")])
 ty("N29 a tab icon is any record", "bad_n29_tab_icon_record", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, icon : { asset : Str } }")])
 ty("O7 Tab has no icon", "ok_o7_tabs_value", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, image : Str }")])

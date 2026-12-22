@@ -3,7 +3,7 @@
 // BOINK_IOS_PROBE=nav:STEP,STEP,...: each step 1.5 s after the one before, through the paths of the user, then two log lines: the
 // state 100 ms after it (`soon`) and 1.1 s after it. Steps: `press LABEL` (a button of the top screen), `fill TEXT` (the first text
 // field of the top screen), `back` (the Back of the bar), `close` (the X of a sheet or a cover), `tab K` (a tap on a tab), `link URL`
-// (the system opens the URL: the app's own scheme comes back through onOpenURL).
+// (the system opens the URL: the app's own scheme comes back through onOpenURL), `alert LABEL` (an action of the alert of a dialog).
 import Foundation
 import UIKit
 
@@ -50,6 +50,7 @@ import UIKit
         case "close": if let group { group.userClose() } else { did = false }
         case "tab": host.selectTab(Int(arg) ?? -1)
         case "link": if let u = URL(string: arg) { UIApplication.shared.open(u) } else { did = false }
+        case "alert": did = Alerts.tap(arg)
         default: did = false
         }
         if !did { logLine("[host] ios nav \(k) \(step): not done") }
@@ -78,6 +79,6 @@ import UIKit
         let shown = Navigation.stacks.first { $0.viewIfLoaded?.window != nil }
         let texts = top(host).map { s in host.mirror.subtree(s).filter { $0.kind == Wire.textNode || $0.kind == Wire.holeText }.map(\.name).joined() } ?? ""
         return "leaving=\(leaving(host)) back=\(host.backState) tab=\(Screens.selected(host.mirror)) stacks=\(Navigation.stacks.count) "
-            + "\(shown?.describe ?? "no container") url=\(url) texts=\(texts)"
+            + "\(shown?.describe ?? "no container") url=\(url) alert=\(Alerts.title ?? "-") texts=\(texts)"
     }
 }

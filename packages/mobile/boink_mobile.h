@@ -112,7 +112,7 @@
  * list         spacing padding palette                                  -
  * form         spacing padding align(horizontal) palette                submit
  * text         text-style color                                         -
- * button       variant enabled submit [compose-ripple-color: Android]   click
+ * button       variant enabled submit role [compose-ripple-color: Android]   click
  * text-field   value(PROP) placeholder enabled                          input
  * checkbox     title checked enabled                                    change
  * picker       choices value(PROP) enabled                              change
@@ -123,6 +123,7 @@
  * bar          size hidden                                              -
  * tabs         -                                                        -
  * tab          title selected                                           -
+ * dialog       title                                                    close
  * stack: the native stack of screens, made by the route scan. Each screen child is an open page; the last one is on top.
  * screen: one page of a stack; the native container ends its exit (data-boink-out="screen"). present opens it as a
  *   sheet or a cover (docs/MOBILE_NAVIGATION_DESIGN.md 4.6).
@@ -131,6 +132,9 @@
  *   shows while it loads. The host keeps the bytes in memory and on disk; a load that fails shows a broken-image mark.
  * tabs: the native tabs, made by the route scan. Each tab child is one tab; the host shows the selected one and a tab bar.
  * tab: one tab: its title, its icon (an image child) and its own stack child. A tap on another tab calls boink_engine_nav_tab.
+ * dialog: an alert while it is mounted: its title, the text of its text children (the message) and its button children (the
+ *   actions, each with its role). Back and a tap outside send close. One dialog shows at a time: the last mounted one that is
+ *   not in a covered, leaving or hidden screen; a Back goes to it before the stack, the sheets and the leave guards.
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
  * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out,
  * -animate and -play (the MobileAnim spec text, below).
@@ -151,6 +155,7 @@
 #define BOINK_MOBILE_TAG_BAR "bar"
 #define BOINK_MOBILE_TAG_TABS "tabs"
 #define BOINK_MOBILE_TAG_TAB "tab"
+#define BOINK_MOBILE_TAG_DIALOG "dialog"
 
 #define BOINK_MOBILE_ATTR_ID "id"
 #define BOINK_MOBILE_ATTR_WIDTH "width"
@@ -181,15 +186,18 @@
 #define BOINK_MOBILE_ATTR_PRESENT "present"
 #define BOINK_MOBILE_ATTR_SELECTED "selected"
 #define BOINK_MOBILE_ATTR_SRC "src"
+#define BOINK_MOBILE_ATTR_ROLE "role"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full
- * text; change sends "true" or "false" (checkbox) or the selected title (picker).
+ * text; change sends "true" or "false" (checkbox) or the selected title (picker); close
+ * (dialog) sends no bytes.
  */
 #define BOINK_MOBILE_EVENT_CLICK "click"
 #define BOINK_MOBILE_EVENT_INPUT "input"
 #define BOINK_MOBILE_EVENT_CHANGE "change"
 #define BOINK_MOBILE_EVENT_SUBMIT "submit"
+#define BOINK_MOBILE_EVENT_CLOSE "close"
 
 /* --- Words (DESIGN-mobile-vocabulary.md 3, wire rules) ------------------------ */
 
@@ -306,6 +314,15 @@
 #define BOINK_MOBILE_PRESENT_SHEET "sheet"
 #define BOINK_MOBILE_PRESENT_HALF_SHEET "half-sheet"
 #define BOINK_MOBILE_PRESENT_COVER "cover"
+
+/*
+ * role of a button in a dialog. Default default. cancel is the action that keeps things as they were (Android: the
+ * dismiss button; iOS: UIAlertAction.Style.cancel); destructive has the error color (iOS: .destructive). A button
+ * that is not in a dialog ignores it.
+ */
+#define BOINK_MOBILE_ROLE_DEFAULT "default"
+#define BOINK_MOBILE_ROLE_CANCEL "cancel"
+#define BOINK_MOBILE_ROLE_DESTRUCTIVE "destructive"
 
 /* enabled (default true), checked (default false): ATTR strings, not BOOL presence. */
 #define BOINK_MOBILE_BOOL_TRUE "true"

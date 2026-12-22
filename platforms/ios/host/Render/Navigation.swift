@@ -124,7 +124,7 @@ struct StackContainer: UIViewControllerRepresentable {
     func later() { DispatchQueue.main.async { MainActor.assumeIsolated { self.sync() } } }
 
     /// A transition of a group, a presentation or a dismissal runs.
-    var busy: Bool { moving > 0 || root.transitionCoordinator != nil || modals.contains { $0.transitionCoordinator != nil } }
+    var busy: Bool { moving > 0 || Alerts.moving || root.transitionCoordinator != nil || modals.contains { $0.transitionCoordinator != nil } }
 
     /// Makes the container equal to the tree: the stack first, then the sheets and covers. One step that animates at a time; the end
     /// of its transition calls `later`.
@@ -164,10 +164,17 @@ struct StackContainer: UIViewControllerRepresentable {
         made = made.filter { screens[$0] != nil }
         let held = Render.host?.backState == 2
         for m in modals { m.isModalInPresentation = held }
+        // GP4: the alert of a dialog comes after the screens, over all.
+        Alerts.later()
     }
 
     private func presentModal(_ group: [NodeModel]) {
         let from: UIViewController = modals.last ?? root
+        // GP4: an alert over the stack goes first; its end syncs again.
+        if from.presentedViewController is UIAlertController {
+            Alerts.yield()
+            return
+        }
         // A stack that is not in a window (a tab that does not show) presents when it shows again (viewDidAppear).
         guard from.viewIfLoaded?.window != nil, from.presentedViewController == nil else { return }
         let present = StackTree.present(group[0])

@@ -38,7 +38,7 @@ struct LiveRoot: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Style.token("surface", .standard, dark: scheme == .dark).ignoresSafeArea()
-            if let page = host.page { ScreenView(node: page) }
+            if let page = host.page { ScreenView(node: page).onAppear { Alerts.start() } }
             if !host.devError.isEmpty { DevBanner(text: host.devError).ignoresSafeArea(edges: .bottom) }
         }
     }
