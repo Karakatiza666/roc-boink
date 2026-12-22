@@ -864,6 +864,26 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         run.stdio = .inherit;
         last = &run.step;
     }
+    // Dev mode with no signal (the quit file, `dev-error`): the counter's dev build.
+    if (only.len == 0 or std.mem.eql(u8, only, "counter")) {
+        const build_dev = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed", "--dev-keep" });
+        const app_a = build_dev.addPrefixedOutputFileArg("--output=", "macos-dev-counter.a");
+        build_dev.addFileArg(b.path("examples/macos/counter/app.roc"));
+        build_dev.addFileInput(b.path("examples/macos/counter/Counter.boink"));
+        for ([_][]const u8{ "main.roc", "Host.roc" }) |f| build_dev.addFileInput(b.path(b.fmt("platforms/macos/{s}", .{f})));
+        build_dev.has_side_effects = true;
+        if (boink_step) |s| build_dev.step.dependOn(s);
+        build_dev.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", "x86_64-linux-gnu", "-o" });
+        const exe = link.addOutputFileArg("macos-dev-counter");
+        link.addFileArg(host.getEmittedBin());
+        link.addFileArg(app_a);
+        const run = b.addSystemCommand(&.{"scripts/dev-quit.sh"});
+        run.addFileArg(exe);
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        last = &run.step;
+    }
     step.dependOn(last);
 
     // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.13): every spec of
@@ -1000,6 +1020,23 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
     const head_run = b.addRunArtifact(b.addTest(.{ .name = "android-engine-header", .root_module = head }));
     head_run.has_side_effects = true;
     test_step.dependOn(&head_run.step);
+
+    // The dev natives of jni.zig on a fake JNIEnv and the fake engine (the JDK's jni.h).
+    const jdk = b.graph.environ_map.get("JAVA_HOME") orelse "/usr/lib/jvm/default-java";
+    const jni_mod = b.createModule(.{
+        .root_source_file = b.path("platforms/android/engine/jni_test.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "jni_c", .module = jniC(b, dir, b.graph.host, &.{ b.fmt("{s}/include", .{jdk}), b.fmt("{s}/include/linux", .{jdk}) }) },
+            .{ .name = "jar", .module = jarModule(b, b.graph.host, .debug) },
+            .{ .name = "anim", .module = animModule(b, b.graph.host, .debug) },
+        },
+    });
+    const jni_run = b.addRunArtifact(b.addTest(.{ .name = "android-engine-jni", .root_module = jni_mod }));
+    jni_run.has_side_effects = true;
+    test_step.dependOn(&jni_run.step);
 
     // e_machine: EM_AARCH64 183, EM_X86_64 62.
     const abis = [_]struct { abi: []const u8, arch: std.Target.Cpu.Arch, machine: u16 }{

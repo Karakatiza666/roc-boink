@@ -540,6 +540,37 @@ fn jAnimReason(env: [*c]c.JNIEnv, _: c.jclass, code: c.jint) callconv(.c) c.jbyt
     return bytesOut(env, std.mem.span(anim.boink_anim_reason(code)));
 }
 
+// ---------------------------------------------------------------- dev mode (`boink dev`)
+
+/// 1 when dev mode is on (after `start`).
+fn jDevOn(_: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jint {
+    return @bitCast(c.boink_engine_dev_on());
+}
+
+/// 0 nothing; 1 new markup swapped in (apply the batch); 2 save (`devSave`), then quit.
+fn jDevPoll(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jint {
+    enter();
+    const r = c.boink_engine_dev_poll();
+    leave(env);
+    return @bitCast(r);
+}
+
+/// Save the model for the next build; `where` is the window's frame, empty on Android.
+fn jDevSave(env: [*c]c.JNIEnv, _: c.jclass, where: c.jbyteArray) callconv(.c) void {
+    const w = bytesIn(env, where);
+    defer release(w);
+    enter();
+    c.boink_engine_dev_save(w.ptr, w.len);
+    leave(env);
+}
+
+/// The build error to show, as the last `devPoll` read it (empty: none).
+fn jDevError(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
+    var n: usize = 0;
+    const p = c.boink_engine_dev_error(&n);
+    return bytesOut(env, if (n == 0) &.{} else p[0..n]);
+}
+
 fn jClock(_: [*c]c.JNIEnv, _: c.jclass, ms: c.jlong) callconv(.c) void {
     fixed_now = ms;
 }
@@ -548,7 +579,7 @@ fn native(comptime name: [:0]const u8, comptime sig: [:0]const u8, f: anytype) c
     return .{ .name = @constCast(name.ptr), .signature = @constCast(sig.ptr), .fnPtr = @ptrCast(@constCast(f)) };
 }
 
-const methods = [_]c.JNINativeMethod{
+pub const methods = [_]c.JNINativeMethod{
     native("start", "([BI)V", &jStart),
     native("dispatch", "(JI[B)I", &jDispatch),
     native("fire", "(JI[B)I", &jFire),
@@ -579,6 +610,15 @@ const methods = [_]c.JNINativeMethod{
     native("animReason", "(I)[B", &jAnimReason),
 };
 
+/// The natives of dev mode, registered apart: only the debug host calls them, and a class that
+/// does not declare them (or lost them to R8) still loads the others.
+pub const dev_methods = [_]c.JNINativeMethod{
+    native("devOn", "()I", &jDevOn),
+    native("devPoll", "()I", &jDevPoll),
+    native("devSave", "([B)V", &jDevSave),
+    native("devError", "()[B", &jDevError),
+};
+
 pub export fn JNI_OnLoad(jvm: [*c]c.JavaVM, _: ?*anyopaque) c.jint {
     var env: [*c]c.JNIEnv = null;
     if (jvm.*.*.GetEnv.?(jvm, @ptrCast(&env), c.JNI_VERSION_1_6) != c.JNI_OK) return c.JNI_ERR;
@@ -592,6 +632,7 @@ pub export fn JNI_OnLoad(jvm: [*c]c.JavaVM, _: ?*anyopaque) c.jint {
     m_wake = env.*.*.GetStaticMethodID.?(env, cls, "workWake", "()V");
     if (m_log == null or m_effect == null or m_wake == null) return c.JNI_ERR;
     if (env.*.*.RegisterNatives.?(env, cls, &methods, methods.len) != 0) return c.JNI_ERR;
+    if (env.*.*.RegisterNatives.?(env, cls, &dev_methods, dev_methods.len) != 0) env.*.*.ExceptionClear.?(env);
     vm = jvm;
     return c.JNI_VERSION_1_6;
 }

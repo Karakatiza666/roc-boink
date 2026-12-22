@@ -176,6 +176,7 @@ extern fn boink_engine_check_report(len: *usize) [*]const u8;
 extern fn boink_engine_deinit() void;
 extern fn boink_engine_dev_poll() u32;
 extern fn boink_engine_dev_save(where: ?[*]const u8, len: usize) void;
+extern fn boink_engine_dev_error(len: *usize) [*]const u8;
 extern fn boink_engine_test_calls() u32;
 extern fn boink_engine_test_check_ns() u64;
 extern fn boink_engine_test_trace(len: *usize) [*]const u8;
@@ -2936,8 +2937,23 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
 fn devLoop(s: *Sink, ms: i64) void {
     flushOut();
     var t: i64 = 0;
+    // The build error on show, so a change prints once.
+    var shown: [512]u8 = undefined;
+    var shown_len: usize = 0;
     while (t < ms) : (t += 25) {
-        switch (boink_engine_dev_poll()) {
+        const polled = boink_engine_dev_poll();
+        var n: usize = 0;
+        const p = boink_engine_dev_error(&n);
+        const err = p[0..@min(n, shown.len)];
+        if (!std.mem.eql(u8, err, shown[0..shown_len])) {
+            @memcpy(shown[0..err.len], err);
+            shown_len = err.len;
+            put("dev error [");
+            put(err);
+            put("]\n");
+            flushOut();
+        }
+        switch (polled) {
             1 => {
                 s.sync();
                 put("dev swap\n");

@@ -17,13 +17,18 @@
 //!   gives 2) saves the state (`boink_engine_dev_save`: the model through `roc_keep_save` to
 //!   `<state>.model`, then the state file) and ends the app through its normal shutdown,
 //!   exit 0. No Roc runs on the signal.
+//! - **Quit file.** `<state>.quit` (`dev-state.quit`): while it is there the poll gives 2,
+//!   as for SIGTERM. For Android and iOS, where boink cannot signal the app; boink removes
+//!   the file before it starts a build.
+//! - **Build errors.** Each poll reads `dev-error` next to the state file; the host shows
+//!   the text (`boink_engine_dev_error`, "" when the file is empty or not there).
 //! - **New markup (level 2).** Each poll reads the first line of `dev-specs` next to the
 //!   state file: `specs <build> <seq>`. A new line: the rest of the file is the bytes of
 //!   zig/boink/src/markup.zig `encode`; `<build>` must equal `BOINK_DEV_BUILD` (any build
 //!   when that is unset). The engine swaps the root op list and mounts it with the model it
 //!   holds (`A.devSwap`): the records of the swap are in the op buffer when the poll gives 1.
 //!
-//! Errors of a build go to boink's terminal; the running app stays as it is.
+//! On the desktop errors of a build go to boink's terminal; the running app stays as it is.
 const std = @import("std");
 const engine = @import("root.zig");
 const abi = @import("roc_platform_abi.zig");
@@ -45,9 +50,10 @@ pub const Table = struct {
     poll: *const fn () u32,
     save: *const fn ([]const u8) void,
     place: *const fn () []const u8,
+    err: *const fn () []const u8,
 };
 
-const IMPL: Table = .{ .kept = keptModel, .poll = poll, .save = save, .place = place };
+const IMPL: Table = .{ .kept = keptModel, .poll = poll, .save = save, .place = place, .err = lastError };
 
 /// Exported, so the compiler cannot tell what is stored in it: a call through it is no
 /// reference to the code of dev mode, which goes with `roc_dev` when the linker drops that.
@@ -57,6 +63,10 @@ pub export var boink_dev_table: ?*const Table = null;
 var STATE: [:0]const u8 = "";
 var MODEL: [:0]const u8 = "";
 var SPECS: [:0]const u8 = "";
+var QUIT: [:0]const u8 = "";
+var ERROR_FILE: [:0]const u8 = "";
+/// The text of `dev-error` at the last poll (owned).
+var ERROR: []u8 = &.{};
 /// `BOINK_DEV_BUILD` (null: any build).
 var BUILD: ?u32 = null;
 /// `window main X Y W H` of the state file, as `X Y W H`.
@@ -83,6 +93,8 @@ pub fn on() void {
     MODEL = std.mem.concatWithSentinel(heap, u8, &.{ state, ".model" }, 0) catch return;
     const dir = std.fs.path.dirname(state) orelse ".";
     SPECS = std.mem.concatWithSentinel(heap, u8, &.{ dir, "/dev-specs" }, 0) catch return;
+    QUIT = std.mem.concatWithSentinel(heap, u8, &.{ state, ".quit" }, 0) catch return;
+    ERROR_FILE = std.mem.concatWithSentinel(heap, u8, &.{ dir, "/dev-error" }, 0) catch return;
     if (getenv("BOINK_DEV_BUILD")) |b| BUILD = std.fmt.parseInt(u32, std.mem.span(b), 10) catch null;
     if (readFile(STATE)) |text| {
         defer heap.free(text);
@@ -134,6 +146,23 @@ fn readFile(path: [*:0]const u8) ?[]u8 {
     return out.toOwnedSlice(heap) catch null;
 }
 
+fn exists(path: [*:0]const u8) bool {
+    const fd = open(path, 0);
+    if (fd < 0) return false;
+    _ = close(fd);
+    return true;
+}
+
+fn readError() void {
+    const text: []u8 = readFile(ERROR_FILE) orelse &.{};
+    heap.free(ERROR);
+    ERROR = text;
+}
+
+fn lastError() []const u8 {
+    return ERROR;
+}
+
 /// The first line of `dev-specs` (at most 64 bytes), or null when there is none.
 fn firstLine(buf: *[64]u8) ?[]const u8 {
     const fd = open(SPECS, 0);
@@ -169,9 +198,10 @@ fn keptModel(fresh: abi.RocBox) abi.RocBox {
 }
 
 /// 0: nothing to do; 1: new markup swapped in (its records are in the op buffer); 2: the
-/// app is asked to end (SIGTERM): save (`boink_engine_dev_save`), then quit.
+/// app is asked to end (SIGTERM or the quit file): save (`boink_engine_dev_save`), then quit.
 fn poll() u32 {
-    if (TERM.load(.acquire)) return 2;
+    if (TERM.load(.acquire) or exists(QUIT)) return 2;
+    readError();
     // The dev warning of an each that is not lazy: the test hosts only, so the release archive has no scan.
     if (@hasDecl(@import("root"), "boink_test_entries")) A.devBigEach();
     var buf: [64]u8 = undefined;

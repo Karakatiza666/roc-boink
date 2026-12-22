@@ -110,6 +110,28 @@ export fn boink_engine_storage_put(area: u32, key: [*c]const u8, key_len: usize,
     c.boink_host_log(0, w.buffered().ptr, w.buffered().len);
 }
 
+// Dev mode: logged as the other entries are; the poll and the error are what a test sets.
+pub var dev_poll_result: u32 = 0;
+pub var dev_error: []const u8 = "";
+export fn boink_engine_dev_on() u32 {
+    return 1;
+}
+
+export fn boink_engine_dev_poll() u32 {
+    _ = entry("dev-poll");
+    return dev_poll_result;
+}
+
+export fn boink_engine_dev_save(where: [*c]const u8, len: usize) void {
+    var buf: [128]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "dev-save {s}", .{if (len == 0) "" else where[0..len]}) catch unreachable);
+}
+
+export fn boink_engine_dev_error(len: [*c]usize) [*c]const u8 {
+    len.* = dev_error.len;
+    return dev_error.ptr;
+}
+
 // The router's host: logged as the other entries are. `nav_back` answers 2 after a push of "/held", else 1.
 var nav_held = false;
 export fn boink_engine_nav_go(n: i32) u32 {

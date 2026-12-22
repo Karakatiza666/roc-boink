@@ -562,7 +562,7 @@ export fn roc_dev() callconv(.c) void {
 export fn boink_engine_dev_on() callconv(.c) u32 {
     return @intFromBool(dev.boink_dev_table != null);
 }
-/// 0 nothing; 1 new markup swapped in (apply the batch); 2 SIGTERM: save, then quit.
+/// 0 nothing; 1 new markup swapped in (apply the batch); 2 SIGTERM or the quit file: save, then quit.
 export fn boink_engine_dev_poll() callconv(.c) u32 {
     const t = dev.boink_dev_table orelse return 0;
     return t.poll();
@@ -577,6 +577,13 @@ export fn boink_engine_dev_place(len: *usize) callconv(.c) [*]const u8 {
     const p = if (dev.boink_dev_table) |t| t.place() else "";
     len.* = p.len;
     return p.ptr;
+}
+
+/// The build error boink wrote (`dev-error`), as the last poll read it ("" none).
+export fn boink_engine_dev_error(len: *usize) callconv(.c) [*]const u8 {
+    const e = if (dev.boink_dev_table) |t| t.err() else "";
+    len.* = e.len;
+    return e.ptr;
 }
 
 export fn boink_engine_deinit() callconv(.c) void {

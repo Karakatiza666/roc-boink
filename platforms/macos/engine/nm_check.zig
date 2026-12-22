@@ -45,7 +45,7 @@ const DEFINED = [_][]const u8{
     "roc_write",              "roc_model",               "roc_env",                   "roc_start",
     "roc_cancel_key",         "roc_settle",              "roc_work",                  "roc_work_take",
     "boink_engine_work_done", "boink_engine_storage_put", "boink_engine_storage_adopt", "boink_engine_storage_changed", "boink_engine_file_add", "boink_engine_save_done",
-    "roc_dev",                "boink_engine_dev_on",     "boink_engine_dev_poll",     "boink_engine_dev_save", "boink_engine_dev_place",
+    "roc_dev",                "boink_engine_dev_on",     "boink_engine_dev_poll",     "boink_engine_dev_save", "boink_engine_dev_place", "boink_engine_dev_error",
 };
 
 const Syms = struct {
