@@ -67,9 +67,9 @@ build_abi() { # ABI
 	[ "$a" = x86_64 ] && nsc="-fno-stack-check"
 	# The host library: the macOS adapter on its Linux test host, with the real scheduler.
 	"$ZIG" build-lib -static -OReleaseSafe -lc $nsc -target "$t.$API" --libc "$libc" --name "host-$a" \
-		-femit-bin="$OUT/libhost-$a.a" --dep boink_engine --dep sched --dep store --dep anim_spec \
+		-femit-bin="$OUT/libhost-$a.a" --dep boink_engine --dep sched --dep store --dep anim_spec --dep jobs \
 		-Mroot=platforms/macos/engine/linux_host.zig -Mboink_engine=hostlib/engine/root.zig \
-		-Msched=$SCHED -Mstore=hostlib/store.zig -Manim_spec=hostlib/anim/spec.zig
+		-Msched=$SCHED -Mstore=hostlib/store.zig -Manim_spec=hostlib/anim/spec.zig --dep sched -Mjobs=hostlib/jobs/jobs.zig
 	"$BIN/llvm-nm" -A "$OUT/libhost-$a.a" 2> /dev/null | grep -q 'abandonTrampoline' || {
 		echo "android-runtime: libhost-$a.a has no scheduler (guard.zig)" >&2
 		exit 1
