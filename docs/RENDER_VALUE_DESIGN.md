@@ -7,7 +7,7 @@ Row RV0 of the 0.0.7 release. Source: the TalonRegistry request, version 3 (2026
 | P2: `{@render e}`, a stateless plain view value in any template place | 1 | Sections 2 to 10 |
 | P3a: typed snippet parameters | 2 | Section 11 |
 | P3b: stateless recursive snippets | 2 | Section 12 |
-| Stateful recursion (0.0.8) | not in 0.0.7 | Section 13: how this design leaves room for it |
+| Stateful recursion (0.0.8) | not in 0.0.7 | Section 13: how this design leaves room for it. Built in 0.0.8: `docs/STATEFUL_RECURSION_DESIGN.md` |
 
 ## 1. Facts, checked in the code (Boink 0.0.6, base of `next-007`)
 
@@ -280,7 +280,7 @@ A report note is a line in the `.roc.map`: a generated range, a title and a hint
 | Cycle | Before lowering, a graph of snippet renders (a render in a snippet body, also in a nested block). A strongly connected part with a self edge or two or more snippets is a cycle |
 | RS1 | Each snippet of a cycle: every parameter typed (else SNIPPET TYPE); no handler, `bind:`, write, `select=`, `Ctx` parameter, `<boink:*>` node, `{#await}`, component use. The first one found is the error RENDER (RS3) |
 | RS2 | Each snippet of the cycle becomes `boink_rec_<name> : _, List(U64), U64, T1, ... -> View({})` (D13). The body lowers to `View.el`, `View.text` (a text hole is the text of its value), static attributes (an attribute hole and a `class:` or `style:` directive give a static value), `if` for `{#if}`, `List.map` for `{#each}`, `match` for `{#match}`, a local for `{@const}`, the body for `{#key}`. A render in the cycle is a call; a render of a snippet outside the cycle is expanded in place by the same lowering. The first render from outside the cycle is the value form (5.2): its key entries are its arguments and the read entries of the whole cycle |
-| RS3 | Message: "`node` renders itself, so it becomes a Roc function with no state: the handler at line 4 stops it. Stateful recursion is planned for Boink 0.0.8." |
+| RS3 | Message: "`node` renders itself, so it becomes a Roc function with no state: the handler at line 4 stops it. In 0.0.8 a cycle with state is a recursive part (`docs/STATEFUL_RECURSION_DESIGN.md`)." |
 | RS4 | The data bounds the recursion; D11 bounds the nesting |
 | RS5 | A snippet that is in no cycle is expanded as today |
 
@@ -393,7 +393,7 @@ The user answered all ten on 2026-12-21: Q1, Q3 and Q5 to Q10 as recommended; Q2
 | Q4 | The `{@render}` place in the check build's repair line (PV7) costs a few bytes in the one runtime.js of every web app. Take it, or keep the DOM path of the line of today? | user | Answered 2026-12-21: take it (D14, 6.1, row RV12) |
 | Q5 | A dropped handler gives a "refused attribute" line with the text "left out: {@render} has no state" (D8), not a line of its own | user | Yes: no host code, the line names the event |
 | Q6 | Talon asked for `View.stateless`; it is public in `View`. Is a public `View.value` (for generated code) acceptable in the stable API? | user | Yes, documented as the form that `{@render e}` writes |
-| Q7 | P3b: no component use in a recursive cycle in 0.0.7 | user | Yes: a component use needs state and props functions; it goes with stateful recursion in 0.0.8 |
+| Q7 | P3b: no component use in a recursive cycle in 0.0.7 | user | Yes: a component use needs state and props functions; it came with stateful recursion in 0.0.8 (`docs/STATEFUL_RECURSION_DESIGN.md`) |
 | Q8 | `err_snippet` changes its message (SNIPPET TYPE) when P3b lands | user | Yes, with a CHANGELOG line |
 | Q9 | The fallback `{@view e}` is not needed (D1) | TalonRegistry | Tell Talon: the spelling is `{@render e}` |
 | Q10 | Keep nodes when only the text of the value changes (`stateless` could make static texts into holes, so `sameShape` holds) | user | Not in 0.0.7: it costs a hole call for each text at each refresh; measure after Talon ships |

@@ -22,6 +22,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Variants: `{#match}`](#variants-match)
 - [Components: bindable props](#components-bindable-props)
 - [Snippets: typed parameters and recursive snippets](#snippets-typed-parameters-and-recursive-snippets)
+- [A tree that changes](#a-tree-that-changes)
 - [Component children: slots](#component-children-slots)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
@@ -1627,14 +1628,129 @@ Two or more snippets can render each other. Each of them follows the same rules.
 | Rule | What it means |
 |---|---|
 | Types | Each parameter of each snippet in the cycle has a type. Without it the error is SNIPPET TYPE, with a hint that shows the type to write |
-| No state | A snippet in the cycle has no handler, no `bind:`, no write, no `select=`, no `Ctx` parameter, no `<boink:*>` element, no `{#await}` and no component use. The error RENDER names the first part that breaks this rule, for example "the handler `onclick` at line 8 stops it", and says that stateful recursion is planned for Boink 0.0.8 |
+| No state | A snippet in the cycle has no handler, no `bind:`, no write, no `select=`, no `Ctx` parameter, no `<boink:*>` element, no `{#await}` and no component use. A cycle with one of them is a tree with state, see [A tree that changes](#a-tree-that-changes) |
 | `key=` | `key=` on a render of a snippet in the cycle is the error RENDER |
 | Outside the cycle | The first render from outside the cycle is a view value, as in "A view built from data" below. Its key is its arguments and the names that the cycle reads |
 | Depth | The data sets the depth, up to 512 nested elements. A deeper element is left out, and the check build prints a `refused` line for it. The data must end |
 
 Costs: the tree test case `tests/boink/snippet_rec_tree`, as an app in a release build, is 108,932 B. The same view written as a Roc function is 107,715 B, so the recursive snippet adds about 1.2 KB. An app with no recursive snippet gets 0 B.
 
-A component use inside a recursive snippet is not supported yet. A recursive snippet with a write, a handler or `bind:` is planned for Boink 0.0.8.
+A recursive snippet with a handler, a write, `bind:` or a component use is in [A tree that changes](#a-tree-that-changes).
+
+
+## A tree that changes
+
+A snippet or a component can render itself, and each level can have state: handlers that write the node of the level, `bind:` to a node, `{#if}`, `{#each}` and `Ctx` handlers. Use it for data of any depth where each node changes, such as a file tree that opens and closes, a comment thread with a reply box, or a nested form. A level can use other components too.
+
+### A snippet that writes its node
+
+`Tree.roc` is the tree of the earlier sections, with a field `open` for each node:
+
+```roc
+Tree := { id : U64, name : Str, open : Bool, kids : List(Tree) }.{
+	is_eq : _
+
+	leaf : U64, Str -> Tree
+	leaf = |id, name| { id, name, open: Bool.True, kids: [] }
+
+	sample : Tree
+	sample = {
+		..leaf(1, "project"),
+		kids: [
+			{ ..leaf(2, "src"), kids: [leaf(4, "main.roc"), { ..leaf(5, "views"), kids: [leaf(6, "Page.boink")] }] },
+			leaf(3, "README.md"),
+		],
+	}
+}
+```
+
+The page renders the tree with the snippet `node`. Each node has its own button, and each level writes its own node:
+
+```
+<script lang="roc">
+import core.Ctx
+import Tree
+Model : { tree : Tree }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { tree: Tree.sample }
+</script>
+
+{#snippet node(n : Tree)}
+	<li>
+		<button onclick={|_| n.open = !n.open}>{n.name}</button>
+		<button onclick={|_| n.kids = n.kids.append(Tree.leaf(n.id * 10 + n.kids.len(), "new"))}>add</button>
+		{#if n.open}<ul>{#each n.kids as k (k.id)}<span><button onclick={|_| drop(k)}>drop</button>{@render node(k)}</span>{/each}</ul>{/if}
+	</li>
+{/snippet}
+
+<main><ul>{@render node(tree)}</ul></main>
+```
+
+`n.open = !n.open` changes the node that the button is in, at any depth. `n.kids = ...` changes its list, and `drop(k)` removes a kid. The snippet renders the next level in one `{#each}` over `n.kids`. The parameter has a type (`n : Tree`), as each snippet of a recursive part must.
+
+### A component that uses itself
+
+A component can use itself. This is `TreeNode.boink`. Its bind `node` is the node of the level, and its prop `depth` is a constant of each level:
+
+```
+<script lang="roc" component>
+import Tree
+Binds : { node : Tree }
+Props : { depth : U64 }
+</script>
+
+<li style:padding-left={"${depth.to_str()}rem"}>
+	<button onclick={|_| node.open = !node.open}>{node.name}</button>
+	{#if node.open}<ul>{#each node.kids as k (k.id)}<TreeNode bind:node={k} depth={depth + 1} />{/each}</ul>{/if}
+</li>
+```
+
+A page uses it at the root with `<ul><TreeNode bind:node={tree} depth={0} /></ul>`. Each level has its own state, so a toggle at one node does not change another node.
+
+### The rules
+
+| Rule | What it means |
+|---|---|
+| Types | Each snippet of the part has every parameter typed. A component has its `Binds` and `Props` types |
+| One site | The part renders the next level in one `{#each}` over a list of the node, such as `{#each n.kids as k (k.id)}`. A second site, or a site outside such an each, is the error REC EDGE |
+| Other arguments | A constant of the next level, such as `depth + 1`, a field of the page, or a parameter that is passed on unchanged. An argument that reads a node of the tree (its parent) is the error REC ARG |
+| Writes | A handler writes through its node (`n.open = !n.open`, `n.kids = ...`, `bind:value={n.name}`) or `drop(k)` of an item of the each. A write refreshes the holes of that node only |
+| Reads | A node reads its own fields and the places under it. A field of the page that a node reads (`selected == n.id`) makes every level refresh when that field changes |
+| Inside a level | A level can use `Ctx` handlers, `{#if}`, `{#each}`, `{#match}`, `{#key}`, `{#await}`, `<boink:*>` elements, other snippets and other components. A component used in a level has the node of that level |
+| Not in 0.0.8 | The error REC PLACE for: `select=` or `lazy` on the edge each; slot content or a `{#snippet}` on a component that uses itself; a level in slot content; `drop(n)` of the node itself; `{@render Mod.view at p}` in the part. A module with a recursive part and a plain view, a slot or slot content gets REC PLACE too |
+| Two components | Components that use each other are the error COMPONENT CYCLE. It names the files and the uses. Put the components in one file as snippets |
+
+### The cap and the cost
+
+The tree stops at 64 levels, counted from the root. A level past the 64th shows nothing. The empty element has the attribute `data-boink-cap`, which names the cap and the place of the site.
+
+The cost of a recursive part is as follows:
+
+| Part | Cost |
+|---|---|
+| Code | One body for all levels. The code grows with the number of recursive parts, not with the number of nodes |
+| Compile | The body is compiled once for each depth that the data reaches. All the nodes of one depth share it |
+| A write | It refreshes the holes of its own node. A write in a deep node does not refresh the nodes above it |
+| Exact labels | A write is exact up to a depth that `boink explain` prints. Deeper, a write can refresh a few more holes. The page stays correct |
+| An app with no recursive part | No cost |
+
+`boink explain` prints one row for each recursive part. For the snippet page it prints:
+
+```
+Page.boink:12:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 21
+```
+
+In an editor, a hover on the place where the next level renders says that it renders the next level, with the cap. Go to definition goes to the snippet, or to the component file.
+
+| Error | When |
+|---|---|
+| REC EDGE | A snippet of the part has two places where it renders the next level, or a place that is not in an `{#each}` over a list of the node. The message gives the fix |
+| REC ARG | A constant argument of the next level reads a node of the tree, or an argument is not passed on unchanged |
+| REC PLACE | A form of the table above that is not in 0.0.8. The message names the form |
+| COMPONENT CYCLE | Two or more components use each other. The message lists the files and the uses |
 
 ## Component children: slots
 

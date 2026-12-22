@@ -170,7 +170,9 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `<Child bind:x={p} label="x" />` | `Child.view(step, { x: boink_bind_N_x, label: boink_prop_N_label })`: a structural `Scope` record for each bind (4.6) | 2 (done) |
 | `<Child bind:x={p}>content</Child>`, `{#snippet name(a)}` in a use, `{@render name(x)}` and `{#render name(x)}{:else}fallback{/render}` in a component | component children (JF7, 4.6 "Children"): the content of a use is the slot `children`, a `{#snippet}` in a use is the slot of that name, and the component renders a slot where it stands. `Child.view(step, props, { children: [...], name: ... })` in the view, and a slot record of op lists in the template ops | JF7 (done) |
 | `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}`, a typed parameter `name(a : T)` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6). A typed parameter is checked against each argument at each render (TS1 to TS7) | 2 (done) |
-| `{#snippet node(n : Tree)}` that renders `node` (or a cycle of snippets that render each other), `{@render node(x)}` | a Roc function with no state and the declared parameter types; the first render from outside the cycle is the value form (4.6a). Stateless only (RS1 to RS5) | 0.0.7 |
+| `{#snippet node(n : Tree)}` that renders `node` (or a cycle of snippets that render each other), `{@render node(x)}` | With no state: a Roc function with no state and the declared parameter types; the first render from outside the cycle is the value form (4.6a) (RS1 to RS5). With a handler, a write, `bind:` or a component use: a recursive part with state (4.6b, REC1 to REC12) | 0.0.7; 0.0.8 |
+| `<C bind:node={k} depth={d + 1} />` in `C.boink` (a component that uses itself) | A recursive part with state (4.6b, REC2 to REC4, REC11): one body for all levels, the site is the one use in an `{#each}` over a list of the node. Its own module is not imported | 0.0.8 |
+| `<D ... />` in `C.boink` and `<C ... />` in `D.boink` (components that use each other) | The error COMPONENT CYCLE: the files and the uses are named, and the hint says to put the components in one file as snippets (D9) | 0.0.8 |
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component. With no `at` in a component or an item, it is the value form (R4, 4.6a) | 2 (done) |
 | `{@render e}`, `{@render e key={k}}` (R4, 4.6a) | The value form: a `View({})` built from the template's values, placed where an element can stand. Refreshed when a name it reads changes (PV1 to PV12) | 0.0.7 |
 | `onclick={\|_, ctx\| ctx.after!(...); flash = "x"}` (a `Ctx` parameter, or an effect statement) at the root | `On(..., With(...))` through `boink_acts_with!`; the `Ctx` parameter reads `boink_ctx` | 2 (done) |
@@ -476,7 +478,7 @@ A use of a component can give it content, and the component renders the content 
 | Rendered zero, one or many times | Each render is its own blocks. A slot in the component's `{#each}`, or with arguments, or forwarded, is a function of the arguments and the depth of the each around it |
 | In the component's `{#each}` | The each around a slot render refreshes all its items on each write that reaches it |
 | Forwarding | `{@render children()}` in the content of another use gives this component's slot to that component. It is ordinary content of that use |
-| Component uses in content | Allowed, with content of their own. A component cannot use itself (a module cycle) |
+| Component uses in content | Allowed, with content of their own. A component can use itself as a recursive part (4.6b); a self-use in slot content is REC PLACE. Components that use each other are COMPONENT CYCLE |
 | Read sets | A hole in content reads what it reads next to the use. A hole that reads a slot argument reads the state path of the use and the paths that the props of the use read. The index of an `{#each}` over a list in a slot argument (`{#each item.tags as t, i (t)}`) has its own path (`item@0.tags#`: the argument, the number of its content, the path of the list). No write overlaps it: a hole that reads only the index is called when its item moves, and not for a write that keeps the item in its place. `boink explain` shows the path. A node of the component that holds a slot render reads the use |
 
 Which form a `{@render}` takes is decided before the types are known, in this order (R1 to R4; the value form is R4):
@@ -509,7 +511,7 @@ Which form a `{@render}` takes is decided before the types are known, in this or
 
 Tools: `boink explain` checks the scope of each hole in content against the rules of the language server. The language server gives, on hover of a slot argument, the argument in the component and its type when the argument is a path; on hover of a slot's name in its render, how a use gives the slot; and the definition of the name of a `{#snippet}` at a use is the render in the component.
 
-A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet renders itself only as a stateless recursive snippet (RS1 to RS5). A snippet body sees only its parameters and the model (lexical scope), not the names at the render site. A name of the snippet and the same name at the render site are two names, also in one hole (SN1): `{@render inner(sq.a.concat("!"), card.sub)}` in a snippet with the parameter `sq` gives `inner(sp, sq)` the `sq` of the caller in `sp`. The generated code binds the names of a constant in a block of its own when one of them is another name (or none) where the constant is read. A parameter may have any name that does not start with `boink_`, and two parameters of a snippet have two names. In a handler `ctx` is the handler's `Ctx`, also in a snippet with a parameter `ctx` (which the handler cannot read or write).
+A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet renders itself as a stateless recursive snippet (RS1 to RS5), or as a recursive part with state (4.6b, REC1 to REC12). A snippet body sees only its parameters and the model (lexical scope), not the names at the render site. A name of the snippet and the same name at the render site are two names, also in one hole (SN1): `{@render inner(sq.a.concat("!"), card.sub)}` in a snippet with the parameter `sq` gives `inner(sp, sq)` the `sq` of the caller in `sp`. The generated code binds the names of a constant in a block of its own when one of them is another name (or none) where the constant is read. A parameter may have any name that does not start with `boink_`, and two parameters of a snippet have two names. In a handler `ctx` is the handler's `Ctx`, also in a snippet with a parameter `ctx` (which the handler cannot read or write).
 
 `{@render Mod.view at p}` embeds a layer 3 view on the root field path `p` with `Lift.focus`; without `at`, the view is on the whole model. The view is built one time, so it cannot read template names.
 
@@ -554,15 +556,44 @@ A snippet may render itself. Golden: `tests/boink/snippet_rec_tree` (a tree of `
 
 | Id | Rule |
 |---|---|
-| RS1 | A snippet may render itself, or a cycle of snippets may render each other, when each snippet of the cycle has every parameter typed (TS4) and has none of: a handler, `bind:`, a write, `select=`, a `Ctx` parameter, a `<boink:*>` node, an `{#await}`, a component use. A snippet that the cycle renders and that is in no cycle is a function too, under the same rules, and its message says that the recursive snippet renders it |
+| RS1 | A snippet may render itself, or a cycle of snippets may render each other, when each snippet of the cycle has every parameter typed (TS4) and has none of: a handler, `bind:`, a write, `select=`, a `Ctx` parameter, a `<boink:*>` node, an `{#await}`, a component use. A cycle with one of them is a recursive part with state (4.6b). A snippet that the cycle renders and that is in no cycle is a function too, under the same rules, and its message says that the recursive snippet renders it |
 | RS2 | Each snippet of the cycle becomes a Roc function `boink_rec_<name>` with the declared parameter types and the result `View({})`. A render inside the cycle is a call of that function. The first render from outside the cycle is the value form (4.6a): its key entries are its arguments and the names that the cycle reads, by value. `key=` on a render of a snippet in a cycle is the error RENDER |
-| RS3 | The error names the first part that breaks RS1, for example "the handler `onclick` at line 8 stops it", and says that stateful recursion is planned for Boink 0.0.8 (golden `err_snippet_rec_write`) |
+| RS3 | A cycle that breaks RS1 is a recursive part with state (4.6b). It must keep the rules REC1 to REC12; a rule that it breaks gives the error of that rule, for example REC EDGE |
 | RS4 | The data bounds the depth of the recursion. The snippet has no depth limit of its own |
 | RS5 | A snippet in no cycle is expanded in place, as TS3 says. Its output is the output of 0.0.6 |
 
 Cost: `snippet_rec_tree` as an app is 108,932 B in a release build (`--opt=size`). The same view as a Roc function, `{@render Tree.view(tree, 0, title)}`, is 107,715 B: the recursive snippet adds 1,217 B. An app with no cycle gets 0 B.
 
-Limits in 0.0.7: no component use inside a recursive cycle (0.0.8). A write, a handler, `bind:` and `select=` in a cycle are errors (RS3). Recursive components and recursive snippets with writes are 0.0.8 work.
+#### Recursive parts with state (REC1 to REC12)
+
+A snippet or a component that renders itself, with state at each level, is a recursive part. Its design is `docs/STATEFUL_RECURSION_DESIGN.md`. Its goldens are `tests/boink/rec_snippet_tree` (the snippet form), `rec_component_tree` (a component that uses itself), `rec_mutual` (two snippets, each with its own edge), `rec_outer_read`, `rec_ctx` and `rec_comp_use`; the error goldens are `err_rec_edge`, `err_rec_arg`, `err_rec_place` and `err_component_cycle`.
+
+The body of the part is one op list and one view function, at any depth. The site is a switch whose branch gives the body again, so the engine compiles the body once for each depth and all nodes of that depth share it (D2). Labels are relative to the node under a named write base (`n:n.kids[]`, D3), so each level has exact paths (`tree.kids[].kids[].open`) and a write in one node calls the holes of that node only (S1, S3).
+
+| Id | Rule |
+|---|---|
+| REC1 | Each snippet of the part has every parameter typed (TS4). A component has its `Binds` and `Props` types |
+| REC2 | One site for each snippet of the part. In a component, the self-use is the one site |
+| REC3 | The site is in an `{#each}` over a list path of the node (`n.kids`), or in nested eaches over list paths of the node and of its items. The node argument of the site is the item of the last each. In a mutual cycle, each snippet's site gives the node to the next snippet |
+| REC4 | The other arguments of the site are constants: literals, level values (`depth + 1`), the index of an each, a `<script>` function, an outer field (EL1), or a constant that reads the kid. A parameter passed on unchanged, such as `sel` for `sel`, is an alias. A constant that reads a node of the tree (the parent) is REC ARG |
+| REC5 | A level may do what an `{#each}` item may do: handlers, `Ctx` handlers, `bind:`, `drop(k)` of an edge item, `{#if}`, `{#each}`, `{#match}`, `{#key}`, `{#await}`, `<boink:*>` nodes, uses of other components, `{@render e}` and other snippets. A use of another component takes the level of its node |
+| REC6 | Not in 0.0.8, error REC PLACE, one message for each form: `select=` or `lazy` on the edge each; content or `{#snippet}` slots on a self-use; a self-use or a site in slot content; `drop(n)` of the node parameter; `{@render Mod.view at p}` in the body. A module with a recursive part and a plain view, slots or slot content is REC PLACE too |
+| REC7 | Reads as in an item (6.4, EL1). A node reads its node and the paths under it. An outer field (`selected`) may be read: every edge each is then watched, so a write of that field refreshes every node |
+| REC8 | Writes through the node (`n.open = x`, `n.kids = ...`, `bind:value={n.name}`) or through outer fields. A write of a field of a node keeps the lists above it |
+| REC9 | Depth: a cap of 64 levels, counted from the root render. `boink explain` prints the cap and the depth to which the labels are exact |
+| REC10 | At the root render, the node argument of a snippet is a path when the part writes through the node. A constant node with a write is the error of today |
+| REC11 | A self-use passes each other bind unchanged (`bind:sel={sel}`). Each value prop is a constant (REC4) |
+| REC12 | Each error names the rule that failed (section 9 of the design) |
+
+| Error | When |
+|---|---|
+| REC EDGE | A snippet of the part has two sites, or a site that is not in an `{#each}` over a list of the node. The message names the snippet and its lines, and the fix: an `{#each}` over a list of the node |
+| REC ARG | A constant argument of the site reads a node of the tree, or an argument is not passed on unchanged |
+| REC PLACE | A form of REC6, one message for each form |
+| COMPONENT CYCLE | Two or more components use each other. The message lists the files and the uses, and says to put them in one file as snippets |
+
+At the cap, the site shows an empty element with the attribute `data-boink-cap`, which names the cap and the place of the site (`depth cap 64 reached at F:L:C`). The explain row has this form: `Tree.boink:5:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 21`. The language server gives the next level of the site on hover, with the cap, and goes to the snippet or the component file on definition. An app with no recursive part gets none of this (D10).
+
 
 ### 4.7 Subscriptions and tasks (version 3)
 

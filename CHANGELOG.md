@@ -19,8 +19,11 @@
 
 ### Changed
 
-- A cycle of snippets with state that keeps the rules of a recursive part is no longer the error RENDER ("planned for 0.0.8"). A cycle that breaks a rule names the rule (for example REC EDGE for a snippet that renders itself from two places).
+- A snippet or a component that renders itself with a handler, a write or `bind:` is a recursive part, which is no longer an error. A cycle that breaks a rule names the rule (for example REC EDGE for a snippet that renders itself from two places).
 - Components that use each other are the error COMPONENT CYCLE, which lists the files and each use. A component can use itself; put components that use each other in one file as snippets. Before, the build stopped in Roc on an import cycle.
+- `boink new` writes `roc: "<Roc version>"` as the last entry of the header of `app.roc`, on every platform. The version is the one that the release was built with (`.roc-version`, put into boink at build time), so it also works with `--urls`. A `roc` of another version prints a `roc version mismatch` warning.
+- The examples have new names. An example written with `.boink` templates loses the suffix `_tpl` (`examples/todomvc_tpl` is now `examples/todomvc`, `examples/macos/counter_tpl` is now `examples/macos/counter`). An example with no `.boink` file, whose view is written in Roc (layer 3), gets the suffix `_l3` (`examples/todomvc` is now `examples/todomvc_l3`); an example without the suffix that uses `.boink` files (`ssr`, `spa`, `docs_md`, `hydrate_deep`, `hydrate_place`, `hydrate_value`) keeps its name. Each single-file example of `examples/blitz` and `examples/dvui` has its own folder (`examples/dvui/todos.roc` is now `examples/dvui/todos_l3/todos.roc`), and the DVUI template examples of `examples/dvui_tpl` are now in `examples/dvui` (`examples/dvui_tpl/counter` is now `examples/dvui/counter`). The web dev server serves each app under its new name, for example `/todomvc_l3/`.
+- The app headers of a release (`header.roc`, `header-blitz.roc`, `header-dvui.roc`, `header-android.roc`) end with `roc: "<Roc version>"`, as the app that `boink new` writes. `scripts/release.sh` fails when `.roc-version` and the compiler are not the same nightly.
 
 ### Fixed
 
@@ -30,13 +33,6 @@
 - A root `Layout.boink` of a routed app that shows no text of its own, such as one of only `{@render children()}`, builds. Before, the generated `RoutesLayout.roc` stopped with "Nothing is named boink_tb".
 - Ctrl-C (SIGINT) and `kill` (SIGTERM) end a `boink dev` session as its normal end does: the app stops and saves its model, and no child process is left (not on Windows).
 - On Android 15 and later, the status bar and navigation bar icons are dark in the light theme. Before, they were white on white.
-
-### Changed
-
-- `boink new` writes `roc: "<Roc version>"` as the last entry of the header of `app.roc`, on every platform. The version is the one that the release was built with (`.roc-version`, put into boink at build time), so it also works with `--urls`. A `roc` of another version prints a `roc version mismatch` warning.
-- The examples have new names. An example written with `.boink` templates loses the suffix `_tpl` (`examples/todomvc_tpl` is now `examples/todomvc`, `examples/macos/counter_tpl` is now `examples/macos/counter`). An example with no `.boink` file, whose view is written in Roc (layer 3), gets the suffix `_l3` (`examples/todomvc` is now `examples/todomvc_l3`); an example without the suffix that uses `.boink` files (`ssr`, `spa`, `docs_md`, `hydrate_deep`, `hydrate_place`, `hydrate_value`) keeps its name. Each single-file example of `examples/blitz` and `examples/dvui` has its own folder (`examples/dvui/todos.roc` is now `examples/dvui/todos_l3/todos.roc`), and the DVUI template examples of `examples/dvui_tpl` are now in `examples/dvui` (`examples/dvui_tpl/counter` is now `examples/dvui/counter`). The web dev server serves each app under its new name, for example `/todomvc_l3/`.
-
-- The app headers of a release (`header.roc`, `header-blitz.roc`, `header-dvui.roc`, `header-android.roc`) end with `roc: "<Roc version>"`, as the app that `boink new` writes. `scripts/release.sh` fails when `.roc-version` and the compiler are not the same nightly.
 
 ### Tests and tools
 
