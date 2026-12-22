@@ -52,8 +52,8 @@
 # Each run has 60 s at most (the walk 120 s). The DVUI drivers build and run every spec at
 # --opt speed and dev, the walk also with the variants of VARIANTS (below; docs/BOINK_SPECS.md
 # 6.8); the Blitz host at dev, tests/blitz's specs at speed (opts_of). An app in a directory of
-# .boink templates (or a routes/ tree) is built by boink, on every driver (examples/dvui/*/specs
-# are such apps). Work files:
+# .boink templates (or a routes/ tree) is built by boink, on every driver (`templated`;
+# examples/dvui/*/specs are such apps). Work files:
 # .tmp/spec-HOST/ (the lines and outputs of a spec under lines/DIR and out/DIR;
 # .tmp/spec-HOST-KofN/ with --no-mutant K/N, .tmp/spec-HOST-mutants/ with --mutants,
 # .tmp/spec-HOST-mutants-KofN/ with --mutants K/N, so the parts can run at the same time). The
@@ -150,15 +150,30 @@ if [ "$host" = blitz ]; then
 	pf=./${pf#"$root"/}
 fi
 
+# templated DIR SRC: SRC is built by boink: a routed app (a routes/ tree, RT3), or an app of a
+# directory of .boink templates. On the DVUI drivers only if it imports one of them: such a
+# directory may hold a hand-written DVUI app beside an html template app (tests/spec/pointer_tpl).
+templated() {
+	local app=$1/$2 d t name
+	d=$(dirname "$app")
+	[ ! -d "$d/routes" ] || return 0
+	for t in "$d"/*.boink; do
+		[ -e "$t" ] || continue
+		[ "$host" != blitz ] || return 0
+		name=$(basename "$t" .boink)
+		! grep -qE "^import $name([^A-Za-z0-9_]|$)" "$app" || return 0
+	done
+	return 1
+}
+
 # build_app DIR SRC EXE [OPT]: SRC (a path from DIR) built on the spec host into EXE (--opt=OPT,
 # default dev).
 build_app() {
 	local dir=$1 src=$2 exe=$3 opt=${4:-dev} log=$3.build
 	rm -f "$exe" "$exe.a"
-	# An app in a directory of .boink templates is built by boink, and so is a routed app (a
-	# routes/ tree, RT3): plain roc does not compile the templates.
+	# A template app is built by boink: plain roc does not compile the templates.
 	local templates=0
-	if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null || [ -d "$dir/$(dirname "$src")/routes" ]; then
+	if templated "$dir" "$src"; then
 		templates=1
 		# Blitz: scripts/blitz.sh's choice. DVUI: BOINK (zig build's), else zig-out/bin/boink
 		# (scripts/blitz.sh needs the Blitz toolchain).
