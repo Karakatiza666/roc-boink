@@ -771,7 +771,8 @@ pub const Parser = struct {
         while (ps.p < ps.src.len and (ps.src[ps.p] == ' ' or ps.src[ps.p] == '\t')) ps.p += 1;
         if (ps.p < ps.src.len and ps.src[ps.p] == '}') return ps.fail(open, "AWAIT", "`{{#await}}` needs a task: `{{#await |io| load!(id, io)}}`.", .{});
         const whole = try ps.exprTo(ps.p, '}');
-        const tag_end = whole.span.end;
+        // The span is trimmed: white space (a new line) may stand before the `}`.
+        const tag_end: u32 = @intCast(std.mem.indexOfScalarPos(u8, ps.src, whole.span.end, '}').?);
         const t = whole.toks;
         // The task ends at the first `then`, `key=` or `delay=` outside brackets.
         var end: usize = t.len;

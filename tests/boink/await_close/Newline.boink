@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+Model : { q : Str }
+
+load! : Str, Io({}) => Try(List(Str), [Canceled])
+load! = |q, _io| Ok([q])
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { q: "a" }
+</script>
+
+<main>
+	<!-- White space before the `}` of the block tag belongs to the tag. -->
+	{#await |io| load!(q, io)
+	}
+		<p>Searching</p>
+	{:then hits}
+		<p>{hits.len()} hits</p>
+	{/await}
+</main>

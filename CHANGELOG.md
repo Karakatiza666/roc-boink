@@ -61,6 +61,7 @@
 
 ### Fixed
 
+- A space or a new line before the `}` of `{#await task}` is part of the tag. Before, boink read it with the `}` as text of the pending part, and refused the block with ONE ROOT.
 - A DVUI window run with `--input`: a `click` or other event step no longer fails with "did not settle" while a `<boink:frame>` (`Dvui.on_frame`) is mounted. The step waits for the tasks that can run and for its own work, not for the frame ticks.
 - A task or a reply that a subscription starts without `ctx.at` (`<boink:every>`, `<boink:effect>`, `<boink:port>` and the other subscriptions) refreshes what it writes. Before (since 0.0.7), only the holes of the fields that the handler itself writes were refreshed, so the others showed old values.
 - An app that passes a `bind:` prop down through several components (a component inside a component inside a component) builds now. Before, `roc check` of the generated code failed with a type mismatch on `bitwise_and`.
