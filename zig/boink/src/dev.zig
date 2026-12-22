@@ -351,6 +351,11 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     return 0;
 }
 
+/// SIGINT or SIGTERM arrived (devremote.zig's wait for a launch).
+pub fn interrupted() bool {
+    return interrupt.hit();
+}
+
 /// SIGINT and SIGTERM (not on Windows): the loop ends, so `Dev.end` stops the app and boink's
 /// children. A second signal of the same kind ends boink at once. An ignored signal stays ignored.
 const interrupt = struct {

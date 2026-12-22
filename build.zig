@@ -39,6 +39,7 @@
 //!   zig build android-engine, android-engine-test  the Android engine adapter (staged macOS adapter, A4) and its tests
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
+//!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
@@ -894,6 +895,17 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         last = &run.step;
     }
     step.dependOn(last);
+
+    // MI4: `boink dev --host=ios` with a fake xcrun (tests/ios/fake_simctl.py) and ios.sh; the
+    // program the fake starts is the dev build of an iOS app linked with this host.
+    const dev_ios = b.addSystemCommand(&.{ "scripts/dev-ios.sh", "linux", roc });
+    dev_ios.addFileArg(host.getEmittedBin());
+    dev_ios.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+    dev_ios.setEnvironmentVariable("BOINK", boink_path);
+    dev_ios.has_side_effects = true;
+    dev_ios.stdio = .inherit;
+    if (boink_step) |s| dev_ios.step.dependOn(s);
+    b.step("dev-ios", "boink dev on an iOS app with a fake simctl: a build, a markup swap, a rebuild with the model kept, a compile error on the app, a failed launch, the quit file (scripts/dev-ios.sh)").dependOn(&dev_ios.step);
 
     // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.13): every spec of
     // examples/macos/*/specs, on the canonical step lines, compared with its verdict golden.

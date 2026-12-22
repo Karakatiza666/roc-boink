@@ -5,29 +5,35 @@
 //! |----------------|-----------------------------------------------------------------|----------------------------------------------------|
 //! | device         | `adb devices`: `--device=SERIAL`, `ANDROID_SERIAL`, the only one | `simctl list -j devices booted`: UDID or name      |
 //! | target         | `getprop ro.product.cpu.abi`: arm64glibc or x64glibc             | arm64mac                                           |
-//! | host libraries | checkout: `tools/zig/zig build android-release`                  | checkout: `scripts/ios.sh live-host sim`           |
-//! | link           | `apk.sh link ABI ENGINE_A JNI_A APP_A DIR`: `next.so`            | `ios.sh link sim APP_A next.app`                   |
+//! | host libraries | checkout: `tools/zig/zig build android-release`                  | checkout: `zig build ios-engine anim-test`, `ios.sh live-host sim` |
+//! | link           | `apk.sh link ABI ENGINE_A JNI_A APP_A DIR`: `next.so`            | `ios.sh link sim APP_A next.app --bundle-id ...`   |
 //! | host           | debug APK, assembled and installed when `host.stamp` differs     | in the `.app`                                      |
 //! | files          | `files/boink-dev/` through `adb shell -T run-as` (stdin)         | `Library/boink-dev/` of the data container (a Mac directory) |
 //! | stop           | `dev-state.quit`, `pidof` until empty (5 s), then `am force-stop` | `dev-state.quit`, the launch ends (5 s), then `simctl terminate` |
-//! | start          | `am start -W ... --es boink.dev.build N`; `logcat --pid` to the terminal | `simctl launch --console-pty` with `SIMCTL_CHILD_BOINK_DEV_*` |
+//! | start          | `am start -W ... --es boink.dev.build N`; `logcat --pid` to the terminal | `simctl launch --console-pty` with `SIMCTL_CHILD_BOINK_DEV_*`; its output without CR; a launch that ends with no app output failed |
+//!
+//! iOS: `ios.sh link` marks a copy of the archive for the simulator with `BOINK=<this boink>`
+//! (`boink ios-retag`). The app does not delete an old quit file: each start does. `simctl
+//! install` moves the app's data container, so its path is asked again after each install.
 //!
 //! Each start removes `dev-specs` and `dev-state.quit` first (the engine never deletes the quit
 //! file). Files reach the app through a temporary name and a rename; the library is `0444`
 //! before the rename (Android refuses to load a writable file in a future version).
 //! Test hooks: `ADB=PATH` (the adb binary; a fake one in tests), `XCRUN=PATH` (also lets
-//! `--host=ios` run off macOS), and dev.zig's `BOINK_DEV_LINK` in place of the link.
+//! `--host=ios` run off macOS), `IOS_SH=PATH` (the iOS link script in place of the platform's),
+//! and dev.zig's `BOINK_DEV_LINK` in place of the link.
 
 const std = @import("std");
 const Io = std.Io;
 const builtin = @import("builtin");
 const stage = @import("stage.zig");
+const devmod = @import("dev.zig");
 
 pub const Kind = enum { android, ios };
 
 /// The application id of every Android dev app (one dev app on a device at a time).
 pub const android_id = "dev.boink.host";
-/// The bundle id of the live iOS host (MI3 gives it to `ios.sh link`).
+/// The bundle id of every iOS dev app (`ios.sh link --bundle-id`).
 pub const ios_id = "dev.boink.host";
 /// The directory of the dev files, relative to the app's data directory (`run-as` starts there).
 const android_dir = "files/boink-dev";
@@ -106,6 +112,22 @@ pub fn startArgs(a: std.mem.Allocator, n: u32) ![]const []const u8 {
     out[0..8].* = .{ "shell", "am", "start", "-W", "-n", android_id ++ "/.MainActivity", "--es", "boink.dev.build" };
     out[8] = try std.fmt.allocPrint(a, "{d}", .{n});
     return out;
+}
+
+/// `xcrun` arguments after `simctl` that start the app and show its output.
+pub fn launchArgs(udid: []const u8) [5][]const u8 {
+    return .{ "launch", "--console-pty", "--terminate-running-process", udid, ios_id };
+}
+
+/// `text` without the CRs of the pty's line ends, in place.
+pub fn stripCr(text: []u8) []u8 {
+    var n: usize = 0;
+    for (text) |c| {
+        if (c == '\r') continue;
+        text[n] = c;
+        n += 1;
+    }
+    return text[0..n];
 }
 
 /// The line of `am start` output that says it failed (`Error: ...`, `Error type 3`), or null.
@@ -233,8 +255,79 @@ pub fn adbPath(a: std.mem.Allocator, env: *const std.process.Environ.Map) ![]con
 /// The output of a tool run: its exit, and stdout then stderr.
 const Ran = struct { ok: bool, out: []const u8 };
 
+/// The output of `simctl launch --console-pty` (the app's) to boink's stdout without CR, on a
+/// thread; simctl's own messages (stderr) to stderr. Lives as long as the launch child.
+const Console = struct {
+    io: Io,
+    out: Io.File,
+    err: Io.File,
+    /// The app wrote something: the launch worked.
+    started: std.atomic.Value(bool) = .init(false),
+    stop: std.atomic.Value(bool) = .init(false),
+    thread: std.Thread = undefined,
+    /// The end of simctl's stderr, for the message when the app did not start.
+    tail: [1024]u8 = undefined,
+    tail_len: usize = 0,
+
+    fn run(c: *Console) void {
+        const posix = std.posix;
+        var fds = [_]posix.pollfd{
+            .{ .fd = c.out.handle, .events = posix.POLL.IN, .revents = 0 },
+            .{ .fd = c.err.handle, .events = posix.POLL.IN, .revents = 0 },
+        };
+        var buf: [4096]u8 = undefined;
+        // Until both pipes end; after `stop`, until nothing is left to read.
+        while (fds[0].fd >= 0 or fds[1].fd >= 0) {
+            const n = posix.poll(&fds, 50) catch break;
+            if (n == 0) {
+                if (c.stop.load(.seq_cst)) break;
+                continue;
+            }
+            for (&fds, 0..) |*f, i| {
+                if (f.fd < 0 or f.revents == 0) continue;
+                const got = posix.read(f.fd, &buf) catch 0;
+                if (got == 0) {
+                    f.fd = -1;
+                    continue;
+                }
+                const text = stripCr(buf[0..got]);
+                // The host's own lines are the app's too, on whichever stream they come.
+                if (i == 1 and std.mem.indexOf(u8, text, "[host]") != null) c.started.store(true, .seq_cst);
+                if (i == 0) {
+                    Io.File.stdout().writeStreamingAll(c.io, text) catch {};
+                    c.started.store(true, .seq_cst);
+                } else {
+                    Io.File.stderr().writeStreamingAll(c.io, text) catch {};
+                    c.remember(text);
+                }
+            }
+        }
+    }
+
+    fn remember(c: *Console, text: []const u8) void {
+        const t_ = if (text.len > c.tail.len) text[text.len - c.tail.len ..] else text;
+        const drop = (c.tail_len + t_.len) -| c.tail.len;
+        std.mem.copyForwards(u8, c.tail[0 .. c.tail_len - drop], c.tail[drop..c.tail_len]);
+        c.tail_len -= drop;
+        @memcpy(c.tail[c.tail_len..][0..t_.len], t_);
+        c.tail_len += t_.len;
+    }
+
+    /// After the child ended (or was killed): the rest of its output, then the pipes close.
+    fn end(c: *Console) void {
+        c.stop.store(true, .seq_cst);
+        c.thread.join();
+        c.out.close(c.io);
+        c.err.close(c.io);
+    }
+};
+
 /// Run `argv` with `stdin_path` (or nothing) on its stdin; null when it could not start.
 fn runTool(a: std.mem.Allocator, io: Io, argv: []const []const u8, stdin_path: ?[]const u8, seconds: i64) !?Ran {
+    return runEnv(a, io, argv, stdin_path, null, seconds);
+}
+
+fn runEnv(a: std.mem.Allocator, io: Io, argv: []const []const u8, stdin_path: ?[]const u8, environ: ?*const std.process.Environ.Map, seconds: i64) !?Ran {
     var in_file: ?Io.File = null;
     if (stdin_path) |p| in_file = Io.Dir.cwd().openFile(io, p, .{}) catch return null;
     defer if (in_file) |f| f.close(io);
@@ -243,6 +336,7 @@ fn runTool(a: std.mem.Allocator, io: Io, argv: []const []const u8, stdin_path: ?
         .stdin = if (in_file) |f| .{ .file = f } else .ignore,
         .stdout = .pipe,
         .stderr = .pipe,
+        .environ_map = environ,
     }) catch return null;
     defer child.kill(io);
     var mbuf: Io.File.MultiReader.Buffer(2) = undefined;
@@ -289,6 +383,8 @@ pub const Remote = struct {
     host_ready: bool = false,
     /// iOS: `Library/boink-dev` of the app's data container.
     state_dir: []const u8 = "",
+    /// iOS: the output of the launch child.
+    console: ?*Console = null,
     /// Android: `logcat --pid`; iOS: `simctl launch --console-pty` (the app's output).
     child: ?std.process.Child = null,
     /// A start was tried: the app can run, so the session's end stops it.
@@ -344,6 +440,8 @@ pub const Remote = struct {
                     try say(io, "{s}\n", .{try simPickMessage(a, p, if (avail) |v| v.out else "")});
                     return null;
                 }
+                // `ios.sh` calls `boink ios-retag` too: this boink.
+                try env.put("BOINK", try std.process.executablePathAlloc(io, a));
                 return .{ .kind = kind, .io = io, .env = env, .a = a, .tool = xcrun, .serial = p.ok, .abi = "arm64" };
             },
         }
@@ -389,13 +487,22 @@ pub const Remote = struct {
         const a = arena.allocator();
         const pdir = try r.checkout(a) orelse return null;
         const root = try std.fs.path.resolveAlloc(a, &.{ pdir, "..", ".." });
-        const argv: []const []const u8 = switch (r.kind) {
-            .android => &.{ r.env.get("ZIG") orelse try std.fs.path.join(a, &.{ root, "tools", "zig", "zig" }), "build", "android-release" },
-            .ios => &.{ try std.fs.path.join(a, &.{ root, "scripts", "ios.sh" }), "live-host", "sim" },
-        };
-        const what = if (r.kind == .android) "tools/zig/zig build android-release" else "scripts/ios.sh live-host sim";
+        const zig = r.env.get("ZIG") orelse try std.fs.path.join(a, &.{ root, "tools", "zig", "zig" });
+        switch (r.kind) {
+            .android => return r.hostStep(root, "tools/zig/zig build android-release", &.{ zig, "build", "android-release" }),
+            // The libraries of `ios.sh link`: the engine, the animation parser and the Swift host.
+            .ios => {
+                if (try r.hostStep(root, "tools/zig/zig build ios-engine anim-test", &.{ zig, "build", "ios-engine", "anim-test" })) |code| return code;
+                const script = r.iosScript(try std.fs.path.join(a, &.{ root, "scripts", "ios.sh" }));
+                return r.hostStep(root, "scripts/ios.sh live-host sim", &.{ "bash", script, "live-host", "sim" });
+            },
+        }
+    }
+
+    /// One build of host libraries in the checkout `root`. Null when done, else the exit code.
+    fn hostStep(r: *Remote, root: []const u8, what: []const u8, argv: []const []const u8) !?u8 {
         try say(r.io, "boink dev: {s}\n", .{what});
-        var child = std.process.spawn(r.io, .{ .argv = argv, .cwd = .{ .path = root }, .stdout = .ignore }) catch |e| {
+        var child = std.process.spawn(r.io, .{ .argv = argv, .cwd = .{ .path = root }, .stdout = .ignore, .environ_map = r.env }) catch |e| {
             try say(r.io, "boink dev: cannot run {s}: {s} (give --no-host-build)\n", .{ argv[0], @errorName(e) });
             return 2;
         };
@@ -411,12 +518,16 @@ pub const Remote = struct {
     /// (`lib`); iOS `ios.sh`. A checkout or the bundle in Roc's cache (after the first build).
     const Kit = struct { script: []const u8, dir: []const u8, lib: []const u8 };
 
+    fn iosScript(r: *const Remote, script: []const u8) []const u8 {
+        return r.env.get("IOS_SH") orelse script;
+    }
+
     fn kit(r: *const Remote, a: std.mem.Allocator) !?Kit {
         if (try r.checkout(a)) |pdir| {
             const root = try std.fs.path.resolveAlloc(a, &.{ pdir, "..", ".." });
             return switch (r.kind) {
                 .android => .{ .script = try std.fs.path.join(a, &.{ pdir, "apk.sh" }), .dir = pdir, .lib = try std.fs.path.join(a, &.{ root, "zig-out", "android", r.abi, "lib" }) },
-                .ios => .{ .script = try std.fs.path.join(a, &.{ root, "scripts", "ios.sh" }), .dir = pdir, .lib = "" },
+                .ios => .{ .script = r.iosScript(try std.fs.path.join(a, &.{ root, "scripts", "ios.sh" })), .dir = pdir, .lib = "" },
             };
         }
         const hash = stage.urlHash(r.platform) orelse return null;
@@ -424,7 +535,7 @@ pub const Remote = struct {
         const dir = try std.fs.path.join(a, &.{ top, @tagName(r.kind) });
         return switch (r.kind) {
             .android => .{ .script = try std.fs.path.join(a, &.{ dir, "apk.sh" }), .dir = dir, .lib = try std.fs.path.join(a, &.{ dir, "lib", r.abi }) },
-            .ios => .{ .script = try std.fs.path.join(a, &.{ dir, "ios.sh" }), .dir = dir, .lib = "" },
+            .ios => .{ .script = r.iosScript(try std.fs.path.join(a, &.{ dir, "ios.sh" })), .dir = dir, .lib = "" },
         };
     }
 
@@ -452,8 +563,9 @@ pub const Remote = struct {
                 try cwd.rename(try std.fs.path.join(a, &.{ dir, "stripped", "libboink_app.so" }), cwd, r.made, r.io);
             },
             .ios => {
+                // `ios.sh` marks a copy of the archive for the simulator (`boink ios-retag`).
                 cwd.deleteTree(r.io, r.made) catch {};
-                const res = try runTool(a, r.io, &.{ k.script, "link", "sim", archive, r.made }, null, 300) orelse return false;
+                const res = try runEnv(a, r.io, &.{ "bash", k.script, "link", "sim", archive, r.made, "--bundle-id", ios_id, "--name", "BoinkDev" }, null, r.env, 300) orelse return false;
                 if (!res.ok) {
                     try say(r.io, "{s}boink dev: {s} link failed\n", .{ res.out, k.script });
                     return false;
@@ -539,17 +651,55 @@ pub const Remote = struct {
         var env = try r.env.clone(a);
         try env.put("SIMCTL_CHILD_BOINK_DEV_STATE", try std.fs.path.join(a, &.{ r.state_dir, "dev-state" }));
         try env.put("SIMCTL_CHILD_BOINK_DEV_BUILD", try std.fmt.allocPrint(a, "{d}", .{n}));
+        const args = launchArgs(r.serial);
+        const piped = builtin.os.tag != .windows;
         r.child = std.process.spawn(r.io, .{
-            .argv = &.{ r.tool, "simctl", "launch", "--console-pty", "--terminate-running-process", r.serial, ios_id },
+            .argv = &.{ r.tool, "simctl", args[0], args[1], args[2], args[3], args[4] },
             .environ_map = &env,
             .stdin = .ignore,
+            .stdout = if (piped) .pipe else .inherit,
+            .stderr = if (piped) .pipe else .inherit,
             // Its own process group: a Ctrl-C in the terminal reaches boink only, which ends the app.
             .pgid = if (builtin.os.tag == .windows) null else 0,
         }) catch |e| {
             try say(r.io, "boink dev: the app did not start on {s} (simctl launch: {s})\n", .{ r.serial, @errorName(e) });
             return false;
         };
+        if (piped) return try r.watchLaunch();
         return true;
+    }
+
+    /// `simctl launch` stays while the app runs, and a failed one ends with a message and no app
+    /// output. Wait (60 s at most) for the first output or the end.
+    fn watchLaunch(r: *Remote) !bool {
+        const c = &r.child.?;
+        const console = try r.a.create(Console);
+        console.* = .{ .io = r.io, .out = c.stdout.?, .err = c.stderr.? };
+        console.thread = try std.Thread.spawn(.{}, Console.run, .{console});
+        // The thread closes the pipes: the child's kill must not.
+        c.stdout = null;
+        c.stderr = null;
+        r.console = console;
+        const id = c.id orelse return true;
+        var k: u32 = 0;
+        while (k < 1200 and !console.started.load(.seq_cst) and !devmod.interrupted()) : (k += 1) {
+            if (reap(id)) {
+                c.id = null;
+                r.child = null;
+                r.endConsole();
+                if (console.started.load(.seq_cst)) return true;
+                const why = lastLine(console.tail[0..console.tail_len]);
+                try say(r.io, "boink dev: the app did not start on {s} (simctl launch: {s})\n", .{ r.serial, if (why.len == 0) "no output" else why });
+                return false;
+            }
+            try r.io.sleep(.fromMilliseconds(50), .awake);
+        }
+        return true;
+    }
+
+    fn endConsole(r: *Remote) void {
+        if (r.console) |c| c.end();
+        r.console = null;
     }
 
     /// Once a session: the host is on the device. Null when it is, else the exit code.
@@ -619,10 +769,13 @@ pub const Remote = struct {
         defer arena.deinit();
         const a = arena.allocator();
         const io = r.io;
-        defer if (r.child) |*c| {
-            c.kill(io);
-            r.child = null;
-        };
+        defer {
+            if (r.child) |*c| {
+                c.kill(io);
+                r.child = null;
+            }
+            r.endConsole();
+        }
         switch (r.kind) {
             .android => {
                 const running = try r.pid(a) != null;
@@ -643,16 +796,16 @@ pub const Remote = struct {
             },
             .ios => {
                 if (r.state_dir.len == 0) return;
-                const cwd = Io.Dir.cwd();
-                const err_path = try std.fs.path.join(a, &.{ r.state_dir, "dev-error" });
-                try cwd.writeFile(io, .{ .sub_path = err_path, .data = "" });
+                try r.put("dev-error", &.{""});
                 const c = if (r.child) |*c| c else return;
                 const id = c.id orelse return;
-                try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ r.state_dir, "dev-state.quit" }), .data = "" });
+                try r.put("dev-state.quit", &.{""});
                 var k: u32 = 0;
                 while (k < 100) : (k += 1) {
                     if (reap(id)) {
                         c.id = null;
+                        // The app's last lines first.
+                        r.endConsole();
                         try say(io, "boink dev: build {d} ended on the quit file\n", .{r.running});
                         return;
                     }
@@ -735,6 +888,8 @@ fn hashTree(a: std.mem.Allocator, io: Io, dir: []const u8, rel: []const u8, sum:
 
 /// The child `id` has ended (and is reaped now).
 fn reap(id: std.posix.pid_t) bool {
+    // No simulator and no `waitpid` there.
+    if (builtin.os.tag == .windows) return false;
     if (builtin.os.tag == .linux) {
         var st: i32 = 0;
         const rc: isize = @bitCast(std.os.linux.waitpid(id, &st, std.os.linux.W.NOHANG));
@@ -805,6 +960,14 @@ test "putCommand, stopCommand, startArgs: the device commands" {
     try t.expectEqualStrings("shell am start -W -n dev.boink.host/.MainActivity --es boink.dev.build 7", try std.mem.join(a, " ", s));
     try t.expectEqualStrings("Error type 3", startError("Starting: Intent\nError type 3\nError: Activity class does not exist.\n").?);
     try t.expect(startError("Starting: Intent\nStatus: ok\nLaunchState: COLD\n") == null);
+}
+
+test "launchArgs, stripCr: the simctl launch and the pty's line ends" {
+    const line = try std.mem.join(t.allocator, " ", &launchArgs("U1"));
+    defer t.allocator.free(line);
+    try t.expectEqualStrings("launch --console-pty --terminate-running-process U1 dev.boink.host", line);
+    var text = "a\r\nb\r\r\nc\n".*;
+    try t.expectEqualStrings("a\nb\nc\n", stripCr(&text));
 }
 
 test "pickSim, suggestSim: booted iOS simulators, the boot hint" {
