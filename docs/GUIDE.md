@@ -2488,3 +2488,30 @@ The front matter subset:
 | `tags: [a, "b c"]`, or `tags:` and then one `- a` line for each item | `List(Str)` |
 
 A key is a lower-case Roc name. Blank lines and `#` comments are allowed. Any other form (a nested map, `null`, a block scalar, an anchor) is the error FRONT MATTER at its line. Example: `examples/docs_md`. Recipe: [docs/RECIPES.md](RECIPES.md) "Markdown pages".
+
+#### Mermaid diagrams
+
+`plugins/markdown-mermaid` is the markdown plugin with diagrams: a fenced code block with the language `mermaid` becomes an inline SVG, drawn when the app builds. Name it in `Build.roc` in place of `plugins/markdown`:
+
+```roc
+md: "../../plugins/markdown-mermaid/main.roc",
+```
+
+```roc
+import md.MarkdownMermaid
+
+build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.True })] }
+```
+
+| Item | Rule |
+|---|---|
+| Kinds | `flowchart` (`graph`), `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`. The syntax is what the [`mermaid` package of roc-graph-layout](https://github.com/lukewilliamboswell/roc-graph-layout) reads |
+| Not supported | Other kinds (`pie`, `gantt`, ...), `click` and links, HTML in labels, braces as holes |
+| Errors | MERMAID at the line in the `.md` file. To show the source, give the block another language, such as `text` |
+| Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
+| Look | A white background with the default Mermaid colors, also on a dark page. A wide diagram shrinks to the width of the page |
+| Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
+| Build cost | The plugin runner of an app with diagrams takes about a minute to build (once), and is about 5 MB. An app that names `plugins/markdown` has no added cost |
+| Known fault | With the pinned compiler, some flowcharts that join the same nodes more than once end in PLUGIN CRASH (the build fails) |
+
+The package `packages/diagram` gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. It adds about 2.4 MB (900 KB gzip) to a web app. Do not use it on text from strangers: the known fault above ends the program, and a very long word or deep `loop` blocks take much time or memory.

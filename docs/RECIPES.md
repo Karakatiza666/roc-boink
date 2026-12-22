@@ -1454,6 +1454,20 @@ The parent gives the prop: `<Counter bind:count={count} />`.
 
 boink tells each error at the `.md` file: `Intro.md:3:8` for a front matter value that is not in the subset (FRONT MATTER), the place of a `{` with no `}` (UNCLOSED HOLE), and boink's and roc's errors in a hole at its line and column. In `boink dev`, a change of prose is a markup swap with no build; a change of a hole is a build.
 
+### A diagram
+
+Name `plugins/markdown-mermaid` in `Build.roc` (with `MarkdownMermaid.plugin`), then write a `mermaid` code block:
+
+````markdown
+```mermaid
+flowchart LR
+  accTitle: From a page to HTML
+  md[Guide.md] --> plugin[Plugin] --> page[Page]
+```
+````
+
+Rules: [GUIDE.md](GUIDE.md#mermaid-diagrams).
+
 ## Outside this repo
 
 The release bundles ([Release bundles](DEVELOPING.md#release-bundles-and-using-them)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform `roc-boink-web`, one URL for hand-written and template apps: `roc build` makes the production build, and `boink check`, `boink build --check` and `boink dev` build the same app on the check platform (check host and render law) and the dev platform that the bundle holds. With them:

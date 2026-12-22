@@ -3,7 +3,8 @@
 # - The titles of the buttons come from the front matter of each page (`meta.title`).
 # - Intro: a heading with its slug id, emphasis, a code span, a literal brace.
 # - Guide: a table with alignment and an escaped pipe, a code block with its language, and
-#   two headings with the same text (`code`, `code-1`); `{#guide}` sets an id.
+#   two headings with the same text (`code`, `code-1`); `{#guide}` sets an id; two
+#   `mermaid` blocks are diagrams, and the render law holds on the page.
 # - Counter: a hole in prose reads the bound count; the button writes it, and the parent
 #   sees the write; the `{#if}` block line shows its markdown after the third click.
 # - The render law holds.
@@ -25,12 +26,20 @@ main! = |_args| {
 	# The guide: a table, a code block and the heading ids.
 	page.find("#to-guide").click!()?
 	expect_eq!(page, text_of("#title"), "Guide", GuideTitle)?
-	expect_eq!(page, "[...document.querySelectorAll('article h1, article h2')].map(h => h.id).join(',')", "guide,forms,code,code-1", Ids)?
+	expect_eq!(page, "[...document.querySelectorAll('article h1, article h2')].map(h => h.id).join(',')", "guide,forms,code,code-1,diagrams", Ids)?
 	expect_eq!(page, "[...document.querySelectorAll('article th')].map(c => c.textContent + ':' + c.style.textAlign).join(',')", "Form:left,Gives:center,Note:right", Head)?
 	expect_eq!(page, "[...document.querySelectorAll('article tbody tr')].map(r => [...r.children].map(c => c.textContent).join('/')).join(',')", "*a*/emphasis/inline,{e}/a hole/prose,a | b/a pipe/escaped", Rows)?
 	expect_eq!(page, "document.querySelector('article pre code').className + '|' + document.querySelector('article pre code').textContent", "language-roc|main = |_| { x: 1 }\n", Code)?
 
 	# The counter: a hole in prose, a write of the bound prop, a block line.
+	# Two diagrams: SVG elements with a role and a name, their labels as text, no ids.
+	expect_eq!(page, "[...document.querySelectorAll('article figure.mermaid > svg')].map(s => s.namespaceURI.slice(-3) + ':' + s.getAttribute('role') + ':' + s.getAttribute('aria-label')).join(',')", "svg:img:From a page to HTML,svg:img:Sequence diagram", Diagrams)?
+	expect_eq!(page, "[...document.querySelector('figure.mermaid svg').querySelectorAll('text')].map(t => t.textContent).sort().join(',') + '|' + document.querySelectorAll('figure.mermaid [id]').length", "Guide.md,Page,Plugin,boink|0", Labels)?
+	guide_law = Browser.law!(page)?
+	if (!(guide_law.starts_with("ok "))) {
+		Err(RenderLaw(guide_law))
+	}?
+
 	page.find("#to-counter").click!()?
 	expect_eq!(page, "${text_of("article p")} + '|' + ${text_of("#total")}", "The count is 0.|Clicks: 0", Count0)?
 	page.find("#add").click!()?
