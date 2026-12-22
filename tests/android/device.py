@@ -48,7 +48,7 @@ ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "lat
 # The items of anim.py for moves and for exits out of the flow (AN8).
 MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "blendshort", "blendmask", "blendmove"]
 # The items of tests/android/nav.py.
-NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "deep"]
+NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "link", "deep"]
 # The items of tests/android/sheets.py.
 SHEET_ITEMS = ["open", "back", "drag", "scrim", "close", "guard", "inner", "expand", "cover", "rotation"]
 # The items of tests/android/progress.py.

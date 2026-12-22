@@ -1035,6 +1035,15 @@ const stack_fns = "\n" ++
     "\t\tErr(BadEvent) => { nav: m.nav, route: m.route, stack: m.stack, made: m.made }\n" ++
     "\t}\n" ++
     "\n" ++
+    "# A link from outside (`link` on `boink.nav`): the stack becomes the page of its URL, with the pages\n" ++
+    "# above it below.\n" ++
+    "linked! : Str, Ctx(Model) => {}\n" ++
+    "linked! = |e, ctx|\n" ++
+    "\tmatch Router.link(e) {\n" ++
+    "\t\tOk(url) => Router.reset!(ctx, parents(Route.parse(url)).map(Route.href).append(url))\n" ++
+    "\t\tErr(NotLink) => {}\n" ++
+    "\t}\n" ++
+    "\n" ++
     "# The exit of a screen: the native container plays it and tells its end.\n" ++
     "screen_exit : {} -> MobileAnim\n" ++
     "screen_exit = |_| MobileAnim.screen({})\n";
@@ -1564,6 +1573,54 @@ const Gen = struct {
         return o.items;
     }
 
+    /// `parents` (the stack form): for each route, the pages above its page, the first first. A page is
+    /// above another when its path (groups left out) is a shorter start of the other's.
+    fn parentsFn(g: *const Gen, o: *std.ArrayList(u8)) !void {
+        const a = g.s.a;
+        const path = struct {
+            fn f(al: Allocator, segs: []const Seg) ![]const Seg {
+                var out: std.ArrayList(Seg) = .empty;
+                for (segs) |sg| if (sg.kind != .group) try out.append(al, sg);
+                return out.items;
+            }
+        }.f;
+        try o.appendSlice(a, "\n# The pages above the page of a route, the first first: a link opens with them below it.\nparents : Route -> List(Route)\nparents = |r|\n\tmatch r {\n");
+        for (g.pages) |p| {
+            const mine = try path(a, g.segsOf(p));
+            var list: std.ArrayList(u8) = .empty;
+            var bound = false;
+            var len: usize = 0;
+            while (len < mine.len) : (len += 1) {
+                for (g.pages) |q| {
+                    const theirs = try path(a, g.segsOf(q));
+                    if (theirs.len != len) continue;
+                    const starts = for (theirs, mine[0..len]) |x, y| {
+                        if (x.kind != y.kind or !std.mem.eql(u8, x.name, y.name) or !std.mem.eql(u8, x.ty, y.ty)) break false;
+                    } else true;
+                    if (!starts) continue;
+                    if (list.items.len > 0) try list.appendSlice(a, ", ");
+                    try list.appendSlice(a, q.tag);
+                    if (q.params.len > 0) {
+                        bound = true;
+                        try list.appendSlice(a, "({ ");
+                        for (q.params, 0..) |pr, k| try list.print(a, "{s}{s}: p.{s}", .{ if (k > 0) ", " else "", pr.name, pr.name });
+                        try list.appendSlice(a, " })");
+                    }
+                    break;
+                }
+            }
+            try o.print(a, "\t\t{s}{s} => [{s}]\n", .{ p.tag, if (p.params.len == 0) "" else if (bound) "(p)" else "(_)", list.items });
+        }
+        if (g.not_found) {
+            // No page matches: the first page below, so Back leads into the app.
+            const root: []const u8 = for (g.pages) |p| {
+                if (p.params.len == 0 and (try path(a, g.segsOf(p))).len == 0) break p.tag;
+            } else "";
+            try o.print(a, "\t\tNotFound(_) => [{s}]\n", .{root});
+        }
+        try o.appendSlice(a, "\t}\n");
+    }
+
     fn routesBoink(g: *Gen) ![]const u8 {
         const a = g.s.a;
         var o: std.ArrayList(u8) = .empty;
@@ -1621,7 +1678,10 @@ const Gen = struct {
         }
         // verdict_of
         try g.verdictFn(&o);
-        if (g.stack()) try o.appendSlice(a, stack_fns) else try o.appendSlice(a, "\n" ++
+        if (g.stack()) {
+            try g.parentsFn(&o);
+            try o.appendSlice(a, stack_fns);
+        } else try o.appendSlice(a, "\n" ++
             "is_shown : Model -> Bool\n" ++
             "is_shown = |m|\n" ++
             "\tmatch verdict_of(m) {\n" ++
@@ -1726,7 +1786,9 @@ const Gen = struct {
             "\t\tnav = n.nav\n" ++
             "\t\troute = n.route\n");
         try o.appendSlice(a, if (g.stack()) "\t\tstack = n.stack\n\t\tmade = n.made\n" else "\t\tpage = n.page\n");
-        try o.appendSlice(a, "\t}} />\n" ++
+        try o.appendSlice(a, "\t}} />\n");
+        if (g.stack()) try o.appendSlice(a, "\t<boink:port name=\"boink.nav\" on={|e, ctx| linked!(e, ctx)} />\n");
+        try o.appendSlice(a, "" ++
             "\t<boink:effect key={verdict_key(model)} on={|_, ctx| enforce!(model, ctx)} />\n");
         var ind: usize = 1;
         const root_layout = g.s.nodes.items[0].layout != null;
@@ -2126,6 +2188,37 @@ test "routes: a page's `screen` gives each screen its `present` (NV8), only in t
         const t = try scan(a, &es, .{ .schema = sc });
         try std.testing.expect(std.mem.indexOf(u8, t.routes_boink, "present") == null);
     }
+}
+
+test "routes: the parent pages of a link (NV10), by path, groups left out" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rels = &[_][]const u8{
+        "routes/Page.boink",                           "routes/(shop)/items/Page.boink",     "routes/(shop)/items/[id=U64]/Page.boink",
+        "routes/(shop)/items/[id=U64]/edit/Page.boink", "routes/other/deep/er/Page.boink", "routes/about/Page.boink",
+    };
+    const t = try testScan(a, rels, .{ .schema = &schemam.android });
+    try std.testing.expectEqual(@as(u32, 0), t.errors);
+    const r = t.routes_boink;
+    for ([_][]const u8{
+        "\t\tIndex => []\n",
+        "\t\tItems => [Index]\n",
+        // Neither the parameters of the page nor of a page above it are read.
+        "\t\tItemsId(_) => [Index, Items]\n",
+        "\t\tItemsIdEdit(p) => [Index, Items, ItemsId({ id: p.id })]\n",
+        // A directory with no page of its own is no entry of the stack.
+        "\t\tOtherDeepEr => [Index]\n",
+        "\t\tNotFound(_) => [Index]\n",
+        "on={|e, ctx| linked!(e, ctx)}",
+    }) |x| {
+        std.testing.expect(std.mem.indexOf(u8, r, x) != null) catch |e| {
+            std.debug.print("no {s} in\n{s}\n", .{ x, r });
+            return e;
+        };
+    }
+    const web = try testScan(a, rels, .{ .schema = &schemam.html });
+    try std.testing.expect(std.mem.indexOf(u8, web.routes_boink, "parents") == null and std.mem.indexOf(u8, web.routes_boink, "linked!") == null);
 }
 
 test "routes: file variants (NV9): the file of the target, then mobile, then Page.boink" {

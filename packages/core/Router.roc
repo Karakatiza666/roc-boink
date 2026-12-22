@@ -14,11 +14,15 @@ import Codec
 ## | `replace!` | `replace\nURL` | `replace\nINDEX\nURL` |
 ## | `go!` | `go\nN` | `pop\nINDEX\nURL` (nothing past either end) |
 ## | `load!` | `load\nURL` | nothing: a full document load |
+## | `reset!` | `reset\nURL0\nURL1...` | `pop`, `replace` and `push` events up to the last URL (the web: one `replace`) |
 ## | `proceed!`, `stay!` | `proceed`, `stay` | the held navigation's event, or `stay` |
 ##
 ## A host that holds a navigation (a mounted `<boink:leave>`) answers with
 ## `held\nKIND\nINDEX\nURL` instead of the event. A desktop host that keeps no URLs gives
 ## `""` for the URL of a `pop`; `Router.apply` takes it from the entries of `Nav`.
+##
+## A link from outside to a running or starting mobile app comes as `link\nURL`; `Router.link`
+## reads it (the generated router of `routes/` does it, with the pages above the link's page).
 ##
 ## ```roc
 ## nav = Router.start("/posts?page=2", 0)
@@ -80,6 +84,16 @@ Router := [Router].{
 			_ => Err(BadEvent)
 		}
 	}
+
+	## The URL of a `link\nURL` text of the port: the system opened the app with a link.
+	## `Router.event` gives `Err(BadEvent)` for that text, so an app that asks only for events
+	## ignores links.
+	link : Str -> Try(Str, [NotLink])
+	link = |text|
+		match text.split_on("\n") {
+			["link", url] => Ok(url)
+			_ => Err(NotLink)
+		}
 
 	## The path of a URL, with no query and no fragment.
 	path : Str -> Str
@@ -175,6 +189,14 @@ Router := [Router].{
 	## The URL of the current entry, in place.
 	replace! : Ctx(s), Str => {}
 	replace! = |ctx, href| Router.send!(ctx, "replace\n${href}")
+
+	## The whole history, the first entry first, and the app at the last: for a log-out or a
+	## link from outside. The entries at the start with the same URL stay (on a phone, their
+	## screens keep their state); the others are made new. The web cannot write its history:
+	## it replaces the current entry with the last URL. No URL does nothing.
+	reset! : Ctx(s), List(Str) => {}
+	reset! = |ctx, urls|
+		if (urls.is_empty()) {} else Router.send!(ctx, "reset\n${Str.join_with(urls, "\n")}")
 
 	## `n` entries along the history: -1 is Back, 1 is Forward. Past either end nothing happens.
 	go! : Ctx(s), I64 => {}

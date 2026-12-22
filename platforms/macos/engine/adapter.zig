@@ -415,6 +415,13 @@ pub fn Adapter(comptime R: type) type {
             nav.hostPush(url);
         }
 
+        /// The system opened the app with a link (`nav.zig` `link`).
+        pub fn navLink(url: []const u8) void {
+            enter("boink_engine_nav_link");
+            defer finish();
+            nav.link(url);
+        }
+
         /// The host's own replace (the first entry of a restored stack).
         pub fn navReplace(url: []const u8) void {
             enter("boink_engine_nav_replace");

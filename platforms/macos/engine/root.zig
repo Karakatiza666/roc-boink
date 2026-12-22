@@ -408,6 +408,9 @@ export fn boink_engine_nav_push(url: ?[*]const u8, len: usize) callconv(.c) void
 export fn boink_engine_nav_replace(url: ?[*]const u8, len: usize) callconv(.c) void {
     A.navReplace(bytes(url, len));
 }
+export fn boink_engine_nav_link(url: ?[*]const u8, len: usize) callconv(.c) void {
+    A.navLink(bytes(url, len));
+}
 export fn boink_engine_nav_state(at: *u32, count: *u32) callconv(.c) void {
     const s = nav.state();
     at.* = s[0];

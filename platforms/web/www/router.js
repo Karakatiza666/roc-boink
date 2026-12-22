@@ -6,7 +6,8 @@
 // events, restores scroll, moves focus and announces the new page.
 //
 // Commands (`Router.push!` ...), one text each: `start\nBASE\nTRANSITIONS\nPath|Hash`,
-// `push\nURL`, `replace\nURL`, `go\nN`, `load\nURL`, `proceed`, `stay`. Events, back to the
+// `push\nURL`, `replace\nURL`, `go\nN`, `load\nURL`, `reset\nURL...` (a browser cannot write its
+// history: a replace with the last URL), `proceed`, `stay`. Events, back to the
 // app: `push\nINDEX\nURL`, `replace\nINDEX\nURL`, `pop\nINDEX\nURL`; the URL is what the
 // address shows (in Hash mode: the part after `#`).
 //
@@ -181,6 +182,7 @@ export function router(sendPort, root) {
     const arg = rest.join('\n');
     if (verb === 'start') start(...rest);
     else if (verb === 'push' || verb === 'replace') move(verb, arg);
+    else if (verb === 'reset') move('replace', rest.at(-1));
     // `go(0)` would reload the page.
     else if (verb === 'go' && Number(arg)) history.go(Number(arg));
     else if (verb === 'load') {

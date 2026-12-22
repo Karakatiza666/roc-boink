@@ -570,6 +570,15 @@ class Host(
         for (u in saved.drop(1)) call("nav-push") { it.navPush(u.toByteArray()); 1 }
     }
 
+    /**
+     * The system opened the app with a link ([DeepLink.route] of it): the app's router answers in the same call, so a link
+     * that starts the app is on its first frame. Before [restore] it has no effect on the saved stack.
+     */
+    fun link(route: String) {
+        checkMain()
+        call("nav-link") { it.navLink(route.toByteArray()); 1 }
+    }
+
     private fun scrollAsk(text: String) {
         val nl = text.indexOf('\n')
         if (nl < 0) return

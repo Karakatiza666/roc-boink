@@ -1,4 +1,4 @@
-# Scheme URL mapping vectors (RT13), read by platforms/blitz/host/src/deeplink.rs and
+# Scheme URL mapping vectors (RT13, NV10), read by platforms/blitz/host/src/deeplink.rs, the Android DeepLinkTest.kt and
 # platforms/macos/host/test/Deeplink.swift's unit test: INPUT<TAB>RESULT. RESULT is the route,
 # or `-` for a URL that is dropped. `\n` in an input is a newline. The authority is the first
 # segment; a user, a port or an address in it, a space, a control character, a backslash or a

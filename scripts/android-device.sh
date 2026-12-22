@@ -47,6 +47,8 @@ test)
 	for x in "$@"; do
 		name=${x%%=*}
 		echo "[android-device] $name: link $a, assemble"
+		# The routed app opens `boinkroutes://` links (the item nav-link).
+		if [ "$name" = routes ]; then export URL_SCHEME=boinkroutes; else unset URL_SCHEME; fi
 		rm -rf "$out/$name"
 		platforms/android/apk.sh link "$a" "$engine" "$jni" "${x#*=}" "$out/$name"
 		mkdir -p "$out/$name/jni/$a"

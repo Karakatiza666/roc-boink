@@ -208,6 +208,8 @@ uint32_t boink_engine_fire(uint64_t block, uint32_t sub, const uint8_t *data, si
  * past either end (a mutating entry). boink_engine_nav_push: a push of the host's own (a deep
  * link while the app runs). boink_engine_nav_replace: a replace of the host's own, for the first
  * entry of a stack that a new process restores (no guard holds it; the same URL changes nothing).
+ * boink_engine_nav_link: the system opened the app with a link (`url` is the route): the app gets
+ * `link\nURL` on the port, and its router answers (`Router.link`, `Router.reset!`).
  * boink_engine_nav_state: the index of the current entry and the
  * entry count (read only: the Go menu); boink_engine_nav_url: the current entry's URL, valid
  * until the next mutating entry. The start route is the flags' first line when it begins with
@@ -219,6 +221,7 @@ uint32_t boink_engine_fire(uint64_t block, uint32_t sub, const uint8_t *data, si
 uint32_t boink_engine_nav_go(int32_t n);
 void boink_engine_nav_push(const uint8_t *url, size_t len);
 void boink_engine_nav_replace(const uint8_t *url, size_t len);
+void boink_engine_nav_link(const uint8_t *url, size_t len);
 void boink_engine_nav_state(uint32_t *at, uint32_t *count);
 const uint8_t *boink_engine_nav_url(size_t *len);
 uint32_t boink_engine_nav_back(void);

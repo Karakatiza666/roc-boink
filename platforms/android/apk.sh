@@ -8,6 +8,8 @@
 #       BUILD_DIR/outputs/apk/debug/app-debug.apk. Every APK has assets/licenses/ (bionic notice). With release: assembleRelease (R8, no Probe),
 #       BUILD_DIR/outputs/apk/release/app-release.apk signed with the debug key when
 #       BOINK_RELEASE_DEBUG_SIGN=1, else app-release-unsigned.apk (sign it with your own key).
+#       With URL_SCHEME=NAME (`assemble` and `apk`): the app opens `NAME://...` links (NAME is a
+#       lower-case letter, then letters, digits, `+`, `-`, `.`; not http or https).
 #   apk.sh apk OUT_DIR ABI=APP_A...
 #       (the bundle) link each app archive (`boink build --target=arm64glibc|x64glibc`) with
 #       lib/<abi>/, then assemble: OUT_DIR/app-debug.apk
@@ -46,17 +48,44 @@ notices() { # BUILD_DIR: prints the asset root
 	echo "$1/license-assets"
 }
 
+# The manifest that adds the intent filter of URL_SCHEME to the activity, in BUILD_DIR: prints its path.
+link_manifest() { # BUILD_DIR
+	case $URL_SCHEME in
+	http | https | [!a-z]* | *[!a-z0-9+.-]*) echo "apk.sh: URL_SCHEME=$URL_SCHEME: a lower-case letter, then a-z, 0-9, + - . (not http or https)" >&2; exit 2 ;;
+	esac
+	cat > "$1/link-manifest.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity android:name="dev.boink.host.MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="$URL_SCHEME" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
+XML
+	echo "$(cd "$1" && pwd)/link-manifest.xml"
+}
+
 assemble() { # JNI_DIR ABIS BUILD_DIR [release]
-	task=:app:assembleDebug sign=""
+	task=:app:assembleDebug sign="" links=""
 	mkdir -p "$3"
 	lic=$(notices "$3")
+	if [ -n "${URL_SCHEME:-}" ]; then
+		links=$(link_manifest "$3")
+		links=-PlinkManifest=$links
+	fi
 	if [ "${4:-}" = release ]; then
 		task=:app:assembleRelease
 		[ "${BOINK_RELEASE_DEBUG_SIGN:-0}" = 1 ] && sign=-PreleaseDebugSign=1
 	fi
 	# shellcheck disable=SC2086
 	"$GRADLE" --no-daemon -q -p "$HERE" --project-cache-dir "$3/gradle" \
-		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $task
+		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $task
 }
 
 case ${1:-} in

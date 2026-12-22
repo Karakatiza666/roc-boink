@@ -563,7 +563,9 @@ pub const Remote = struct {
         }
         const k = try r.kit(a) orelse return 2;
         const cwd = Io.Dir.cwd();
-        const hash = try platformHash(a, r.io, k, r.platform);
+        // `URL_SCHEME` (apk.sh: the links that the app opens) is part of the host APK too.
+        const scheme = if (r.kind == .android) r.env.get("URL_SCHEME") orelse "" else "";
+        const hash = try platformHash(a, r.io, k, r.platform) +% if (scheme.len == 0) 0 else std.hash.Wyhash.hash(0, scheme);
         const want = try std.fmt.allocPrint(a, "{x} {s} {s}\n", .{ hash, r.abi, r.serial });
         const stamp_path = try std.fs.path.join(a, &.{ r.out, "host.stamp" });
         const apk = try std.fs.path.join(a, &.{ r.out, "host", "outputs", "apk", "debug", "app-debug.apk" });

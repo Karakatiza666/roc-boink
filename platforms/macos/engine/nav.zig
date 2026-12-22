@@ -1,6 +1,6 @@
 //! The router's host on macOS (RT6, docs/TEMPLATES_DESIGN.md 4.6, `packages/core/Router.roc`):
 //! the port `boink.nav`. The commands of `Router` arrive as texts (`push\nURL`, `replace\nURL`,
-//! `go\nN`, `load\nURL`, and `start`, `proceed`, `stay`, which are recorded only) through
+//! `go\nN`, `load\nURL`, `reset\nURL...`, and `start`, `proceed`, `stay`, which are recorded only) through
 //! `Ctx.port_send!`; the host keeps the history stack, and answers each navigation with its
 //! event text on the port (`push\nINDEX\nURL`, `replace\nINDEX\nURL`, `pop\nINDEX\nURL`), which
 //! `Router.event` reads. The adapter delivers the events after the handler that sent the
@@ -221,6 +221,73 @@ fn replace(url: []const u8, free_of_guard: bool) void {
     notes.append(gpa, .{ .kind = .replace, .from = at, .to = at, .url = dupe(url) }) catch oom();
 }
 
+/// `Router.reset!`: the history becomes `list` (one URL a line) and the app is at its last. The
+/// entries at the start that are the same stay; from the first that differs the host pops, replaces
+/// and pushes, so the app hears the usual events and its stack keeps the screens below. A leave
+/// guard of a screen that goes holds it (after a pop to the topmost such screen, as a pop of
+/// several); a guard outside the screens holds as for a replace with the last URL.
+fn resetTo(command_text: []const u8, list: []const u8, free_of_guard: bool) void {
+    var new: std.ArrayList([]const u8) = .empty;
+    defer new.deinit(gpa);
+    var it = std.mem.splitScalar(u8, list, '\n');
+    while (it.next()) |u| {
+        if (u.len == 0 or isOtherOrigin(u)) continue;
+        // The mobile stack has no push of the URL on top.
+        if (mobile and new.items.len > 0 and std.mem.eql(u8, new.items[new.items.len - 1], u)) continue;
+        new.append(gpa, u) catch oom();
+    }
+    if (new.items.len == 0) return;
+    if (urls.items.len == 0) reset("");
+    const last = new.items[new.items.len - 1];
+    // `same`: the count of entries from the first that stay. The entries after the current one go.
+    const old = at + 1;
+    var same: usize = 0;
+    while (same < @min(old, new.items.len) and std.mem.eql(u8, urls.items[same], new.items[same])) same += 1;
+    if (same == old and same == new.items.len) {
+        while (urls.items.len > at + 1) gpa.free(urls.pop().?);
+        return;
+    }
+    if (!free_of_guard) {
+        // A held reset reads as a pop when it only drops entries, else as a replace.
+        const kind = if (same == new.items.len) "pop" else "replace";
+        const guarded = goneGuard(new.items, same);
+        if (holds(last) or (guarded != null and guarded.? == at)) return hold(command_text, kind, new.items.len - 1, last);
+        if (guarded) |g| {
+            popTo(g);
+            return hold(command_text, kind, new.items.len - 1, last);
+        }
+    }
+    made();
+    const keep = @min(same, new.items.len - 1);
+    if (at > keep) popTo(keep);
+    if (same < new.items.len) {
+        // The first entry that differs is replaced, the ones after it are pushed.
+        if (at == same) replace(new.items[same], true);
+        for (new.items[at + 1 ..]) |u| push(u, true);
+    }
+    while (urls.items.len > at + 1) gpa.free(urls.pop().?);
+}
+
+/// The topmost screen with a guard that a reset to `new` drops (`same`: the entries that stay).
+/// The first entry that differs drops its screen too, unless it is a replace that the guard's level
+/// lets pass (a change of the query or the fragment).
+fn goneGuard(new: []const []const u8, same: usize) ?usize {
+    var top: ?usize = null;
+    for (screen_guards.items) |g| {
+        if (g.screen < same or g.screen > at) continue;
+        if (g.screen == same and new.len > same and g.level < part(urls.items[same], new[same])) continue;
+        if (top == null or g.screen > top.?) top = g.screen;
+    }
+    return top;
+}
+
+/// The system opened the app with a link (`url`, a route): the app hears `link\nURL` (`Router.link`).
+pub fn link(url: []const u8) void {
+    var buf: std.ArrayList(u8) = .empty;
+    buf.print(gpa, "link\n{s}", .{url}) catch oom();
+    events.append(gpa, buf.toOwnedSlice(gpa) catch oom()) catch oom();
+}
+
 /// `n` entries along the history; false (nothing happens) past either end or for 0. A move that a
 /// leave guard holds is true: its event is `held`.
 pub fn go(n: i64) bool {
@@ -296,6 +363,8 @@ fn run(text: []const u8, free_of_guard: bool) void {
         replace(arg, free_of_guard);
     } else if (std.mem.eql(u8, verb, "go")) {
         _ = goFrom(std.fmt.parseInt(i64, arg, 10) catch 0, free_of_guard);
+    } else if (std.mem.eql(u8, verb, "reset")) {
+        resetTo(text, arg, free_of_guard);
     } else if (std.mem.eql(u8, verb, "load")) {
         loadUrl(arg);
     } else if (std.mem.eql(u8, verb, "proceed")) {
@@ -658,4 +727,117 @@ test "the host's own replace (NV5, the restore of the first entry): no guard hol
     hostReplace("/home?tab=2");
     try expectEvent("replace\n0\n/home?tab=2");
     try std.testing.expectEqualStrings("/home?tab=2", current());
+}
+
+fn expectUrls(want: []const []const u8) !void {
+    try std.testing.expectEqual(want.len, urls.items.len);
+    for (want, urls.items) |w, u| try std.testing.expectEqualStrings(w, u);
+}
+
+fn expectEvents(want: []const []const u8) !void {
+    for (want) |w| try expectEvent(w);
+    try std.testing.expect(take() == null);
+}
+
+test "reset (NV10): the entries at the start that are the same stay, the usual events tell the rest" {
+    mobile = true;
+    defer mobile = false;
+    reset("/");
+    command("push\n/a");
+    command("push\n/a/1");
+    command("push\n/b");
+    while (take()) |e| free(e);
+    // /, /a stay; /a/1 is replaced, /b goes, /a/2/x comes.
+    command("reset\n/\n/a\n/a/2\n/a/2/x");
+    try expectUrls(&.{ "/", "/a", "/a/2", "/a/2/x" });
+    try std.testing.expectEqual(@as(usize, 3), at);
+    try expectEvents(&.{ "pop\n2\n/a/1", "replace\n2\n/a/2", "push\n3\n/a/2/x" });
+    // The same list again: nothing.
+    command("reset\n/\n/a\n/a/2\n/a/2/x");
+    try expectEvents(&.{});
+    // A shorter start: a pop only.
+    command("reset\n/\n/a");
+    try expectUrls(&.{ "/", "/a" });
+    try expectEvents(&.{"pop\n1\n/a"});
+    // Longer: pushes only. A URL twice in a row is one entry, another origin and an empty line are none.
+    command("reset\n/\n/a\n/a\n\nhttps://x.test/\n/c");
+    try expectUrls(&.{ "/", "/a", "/c" });
+    try expectEvents(&.{"push\n2\n/c"});
+    // The first entry differs: all of them are new.
+    command("reset\n/login");
+    try expectUrls(&.{"/login"});
+    try expectEvents(&.{ "pop\n0\n/", "replace\n0\n/login" });
+    command("reset");
+    command("reset\n");
+    try expectUrls(&.{"/login"});
+    try expectEvents(&.{});
+}
+
+test "reset on the desktop: the forward entries go" {
+    reset("/");
+    command("push\n/a");
+    command("push\n/b");
+    command("go\n-1");
+    while (take()) |e| free(e);
+    command("reset\n/\n/c");
+    try expectUrls(&.{ "/", "/c" });
+    try expectEvents(&.{"replace\n1\n/c"});
+    command("push\n/d");
+    command("go\n-2");
+    while (take()) |e| free(e);
+    command("reset\n/");
+    try expectUrls(&.{"/"});
+}
+
+test "reset (NV10): a guard of a screen that goes holds it, a guard of a screen that stays does not" {
+    mobile = true;
+    defer mobile = false;
+    reset("/");
+    command("push\n/a");
+    command("push\n/b");
+    command("push\n/c");
+    while (take()) |e| free(e);
+    // A draft in /a, which stays: free.
+    screenLeave(1, 0, 1, "0");
+    command("reset\n/\n/a\n/z");
+    try expectUrls(&.{ "/", "/a", "/z" });
+    while (take()) |e| free(e);
+    // A draft in /a, which goes: back to it first, the rest is held there.
+    command("push\n/y");
+    while (take()) |e| free(e);
+    command("reset\n/\n/q\n/r");
+    try expectUrls(&.{ "/", "/a" });
+    try expectEvents(&.{ "pop\n1\n/a", "held\nreplace\n2\n/r" });
+    command("proceed");
+    try expectUrls(&.{ "/", "/q", "/r" });
+    try expectEvents(&.{ "replace\n1\n/q", "push\n2\n/r" });
+    try std.testing.expect(screenLeaveGone(1, 0));
+    // A draft in the top screen: held where it is, with the kind of a shorter list; `stay` drops it.
+    screenLeave(2, 0, 2, "0");
+    command("reset\n/");
+    try expectEvents(&.{"held\npop\n0\n/"});
+    command("stay");
+    try expectEvents(&.{"stay"});
+    try expectUrls(&.{ "/", "/q", "/r" });
+    try std.testing.expect(screenLeaveGone(2, 0));
+    // A change of the query of the top passes a Path guard of its screen, a change of the path does not.
+    screenLeave(3, 0, 2, "0");
+    command("reset\n/\n/q\n/r?x=1");
+    try expectEvents(&.{"replace\n2\n/r?x=1"});
+    command("reset\n/\n/q\n/s");
+    try expectEvents(&.{"held\nreplace\n2\n/s"});
+    command("stay");
+    try std.testing.expect(screenLeaveGone(3, 0));
+    while (take()) |e| free(e);
+    // A guard outside the screens (the root layout) holds by the last URL.
+    leaveChanged("0", true);
+    defer leaveChanged("0", false);
+    command("reset\n/\n/other");
+    try expectEvents(&.{"held\nreplace\n1\n/other"});
+}
+
+test "link (NV10): the app hears it" {
+    reset("/");
+    link("/posts/7?x=1");
+    try expectEvents(&.{"link\n/posts/7?x=1"});
 }

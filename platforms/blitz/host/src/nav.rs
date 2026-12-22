@@ -10,6 +10,7 @@
 //! | `replace\nURL` | the URL of the current entry | `replace\nINDEX\nURL` |
 //! | `go\nN` | entry `at + N`; nothing past either end | `pop\nINDEX\nURL` |
 //! | `load\nURL` | the system browser opens it (a desktop app has no page to load) | none |
+//! | `reset\nURL0...` | the entries at the start that are the same stay, the rest are made | `pop`, `replace`, `push` |
 //! | `proceed` | the held navigation, once without the leave guard | its event |
 //! | `stay` | the held navigation is dropped | `stay` |
 //!
@@ -193,6 +194,7 @@ fn run(text: &str, y: f64, free: bool) {
             }
         }
         "load" => out(arg),
+        "reset" => reset(arg, y, free),
         "proceed" => {
             let held = nav().held.take();
             if let Some(c) = held {
@@ -256,6 +258,47 @@ fn replace(href: &str, free: bool) {
     }
     n.urls[at] = url.clone();
     n.events.push(format!("replace\n{at}\n{url}"));
+}
+
+/// `Router.reset!`, as nav.zig `resetTo`: the entries at the start that are the same stay, then a
+/// pop, a replace and the pushes up to the last URL.
+fn reset(list: &str, y: f64, free: bool) {
+    let urls: Vec<String> = list.split('\n').filter(|u| !u.is_empty()).filter_map(|u| match target("/", u) {
+        Target::App(u) => Some(u),
+        Target::Out(_) => None,
+    }).collect();
+    let Some(last) = urls.last().cloned() else { return };
+    let (old, same) = {
+        let n = nav();
+        let old = n.at + 1;
+        let same = n.urls.iter().take(old).zip(&urls).take_while(|(a, b)| a == b).count();
+        (old, same)
+    };
+    if !free && !(same == old && same == urls.len()) {
+        let mut n = nav();
+        if holds(&n, &last) {
+            let kind = if same == urls.len() { "pop" } else { "replace" };
+            n.held = Some(format!("reset\n{list}"));
+            n.events.push(format!("held\n{kind}\n{}\n{last}", urls.len() - 1));
+            return;
+        }
+    }
+    let keep = same.min(urls.len() - 1);
+    if old - 1 > keep {
+        go_at(keep as i64 - (old - 1) as i64, y, true);
+    }
+    for (i, url) in urls.iter().enumerate().skip(same) {
+        if i == same && i < old {
+            replace(url, true);
+        } else {
+            push_at(url, y, true);
+        }
+    }
+    // The forward entries go.
+    let mut n = nav();
+    let end = n.at + 1;
+    n.urls.truncate(end);
+    n.scroll.truncate(end);
 }
 
 /// `Router.go!` and the back and forward gestures: entry `at + d`, nothing past either end. A

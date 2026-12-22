@@ -65,6 +65,7 @@ object BoinkEngine {
     @JvmStatic external fun navGo(n: Int): Int
     @JvmStatic external fun navPush(url: ByteArray)
     @JvmStatic external fun navReplace(url: ByteArray)
+    @JvmStatic external fun navLink(url: ByteArray)
 
     /** What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. */
     @JvmStatic external fun navBack(): Int

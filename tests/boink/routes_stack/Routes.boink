@@ -41,6 +41,16 @@ verdict_of = |m|
 		_ => Show
 	}
 
+# The pages above the page of a route, the first first: a link opens with them below it.
+parents : Route -> List(Route)
+parents = |r|
+	match r {
+		Index => []
+		PostsId(_) => [Index]
+		Secret => [Index]
+		Path(_) => [Index]
+	}
+
 # The top entry: the page that shows.
 top : Model -> Entry
 top = |m| m.stack.last() ?? { id: 0, nav: m.nav, route: m.route, page: page_of(m.route) }
@@ -113,6 +123,15 @@ next = |m, e|
 		Err(BadEvent) => { nav: m.nav, route: m.route, stack: m.stack, made: m.made }
 	}
 
+# A link from outside (`link` on `boink.nav`): the stack becomes the page of its URL, with the pages
+# above it below.
+linked! : Str, Ctx(Model) => {}
+linked! = |e, ctx|
+	match Router.link(e) {
+		Ok(url) => Router.reset!(ctx, parents(Route.parse(url)).map(Route.href).append(url))
+		Err(NotLink) => {}
+	}
+
 # The exit of a screen: the native container plays it and tells its end.
 screen_exit : {} -> MobileAnim
 screen_exit = |_| MobileAnim.screen({})
@@ -154,6 +173,7 @@ init! = |flags, ctx| {
 		stack = n.stack
 		made = n.made
 	}} />
+	<boink:port name="boink.nav" on={|e, ctx| linked!(e, ctx)} />
 	<boink:effect key={verdict_key(model)} on={|_, ctx| enforce!(model, ctx)} />
 	<RoutesLayout bind:user={layouts.root.user} route={route} nav={nav}>
 		<stack>

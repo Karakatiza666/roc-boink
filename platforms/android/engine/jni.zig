@@ -332,6 +332,15 @@ fn jNavReplace(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray) callconv(.c) v
     leave(env);
 }
 
+/// The system opened the app with a link (a route).
+fn jNavLink(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray) callconv(.c) void {
+    const u = bytesIn(env, url);
+    defer release(u);
+    enter();
+    c.boink_engine_nav_link(u.ptr, u.len);
+    leave(env);
+}
+
 /// What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. Read only.
 fn jNavBack(_: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jint {
     return @bitCast(c.boink_engine_nav_back());
@@ -603,6 +612,7 @@ pub const methods = [_]c.JNINativeMethod{
     native("navGo", "(I)I", &jNavGo),
     native("navPush", "([B)V", &jNavPush),
     native("navReplace", "([B)V", &jNavReplace),
+    native("navLink", "([B)V", &jNavLink),
     native("navBack", "()I", &jNavBack),
     native("ask", "()[B", &jAsk),
     native("ops", "()[B", &jOps),

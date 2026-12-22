@@ -47,6 +47,11 @@ android {
     }
 }
 
+// apk.sh with URL_SCHEME=NAME: a manifest with the intent filter of `NAME://` links, merged into the one of src/main.
+androidComponents.onVariants { variant ->
+    providers.gradleProperty("linkManifest").orNull?.let { variant.sources.manifests.addStaticManifestFile(it) }
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.compose.runtime:runtime")

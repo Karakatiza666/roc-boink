@@ -101,6 +101,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         host = Session.get(this, savedInstanceState?.getStringArrayList(NAV_KEY) ?: emptyList())
         host.attach(this)
+        // A link that starts the app, before its first frame. A saved state is a restart of a screen that had the link
+        // already, and the history of recent apps repeats the old intent.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) open(intent)
         Probe.watch(this, host)
         Probe.handle(this, host, intent)
         // The system Back goes to the router while it has an entry back. At the first entry, and with no router, the
@@ -147,8 +150,17 @@ class MainActivity : ComponentActivity() {
         outState.putStringArrayList(NAV_KEY, ArrayList(host.stack))
     }
 
+    /** A link of the app's URL scheme (the intent filter that `apk.sh` adds with `URL_SCHEME=NAME`). */
+    private fun open(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW) return
+        val url = intent.dataString ?: return
+        val route = DeepLink.route(url)
+        if (route == null) Log.w("Boink", "a link was dropped: ${url.take(80).map { if (it.isISOControl()) '?' else it }.joinToString("")}") else host.link(route)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        open(intent)
         Probe.handle(this, host, intent)
     }
 

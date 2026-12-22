@@ -1190,6 +1190,7 @@ nav_move = |st, command, free| {
 		}
 		"replace" => { ..st, location: arg, pending: st.pending.append("replace\n${at.to_str()}\n${arg}") }
 		"load" => { ..st, location: arg, back: st.back.append(st.location), forward: [] }
+		"reset" => nav_reset(st, arg.split_on("\n"), free, hold)
 		"go" => {
 			entries = st.back.append(st.location).concat(st.forward.rev())
 			target = match I64.from_str(arg) {
@@ -1203,6 +1204,37 @@ nav_move = |st, command, free| {
 			}
 		}
 		_ => st
+	}
+}
+
+# `Router.reset!`, as the hosts make it (platforms/macos/engine/nav.zig `resetTo`): the entries at
+# the start that are the same stay; then a `pop`, a `replace` and the pushes up to the last URL.
+nav_reset : State(s), List(Str), Bool, (Str, U64, Str -> State(s)) -> State(s)
+nav_reset = |st, urls, free, hold| {
+	old = st.back.append(st.location)
+	last = urls.last() ?? ""
+	var $same = 0.U64
+	while $same < old.len() and $same < urls.len() and old.get($same) == urls.get($same) {
+		$same = $same + 1
+	}
+	if (last == "") {
+		st
+	} else if ($same == old.len() and $same == urls.len()) {
+		{ ..st, forward: [] }
+	} else if (!free and nav_holds(st, last)) {
+		hold(if ($same == urls.len()) "pop" else "replace", urls.len() - 1, last)
+	} else {
+		at = old.len() - 1
+		keep = if ($same < urls.len()) $same else urls.len() - 1
+		popped = if (at > keep) ["pop\n${keep.to_str()}\n${old.get(keep) ?? ""}"] else []
+		var $events = st.pending.concat(popped)
+		var $i = $same
+		while $i < urls.len() {
+			kind = if ($i == $same and $i < old.len()) "replace" else "push"
+			$events = $events.append("${kind}\n${$i.to_str()}\n${urls.get($i) ?? ""}")
+			$i = $i + 1
+		}
+		{ ..st, location: last, back: urls.drop_last(1), forward: [], pending: $events }
 	}
 }
 
@@ -2556,6 +2588,18 @@ expect {
 	moved = run(["push\n/a", "push\n/b", "replace\n/c", "go\n-1"])
 	past = run(["push\n/a", "go\n-5", "go\n3", "go\n0", "start\n\nfalse", "load\n/z"])
 	last(pushed) == "push\n1\n/a" and last(popped) == "pop\n1\n/a" and last(forwarded) == "pop\n1\n/a" and at(popped) == ("/a", ["/"], ["/b"]) and at(steps([Back])) == ("", [], []) and moved.pending == ["push\n1\n/a", "push\n2\n/b", "replace\n2\n/c", "pop\n1\n/a"] and moved.location == "/a" and moved.forward == ["/c"] and moved.back == ["/"] and past.pending == ["push\n1\n/a"] and past.location == "/z"
+}
+
+# `reset` keeps the entries at the start that are the same, and tells the rest as a pop, a replace
+# and pushes; a guard holds it.
+expect {
+	view : View(Str)
+	view = View.Sub("port", "boink.nav", On("boink.nav", 0, Pure(|_, _, _, ev| ev)))
+	st0 = start(view, "", "/")
+	run = |cmds| cmds.fold(st0, |s, c| nav_command(s, c))
+	moved = run(["push\n/a", "push\n/b", "push\n/c", "reset\n/\n/a\n/d"])
+	shorter = run(["push\n/a", "push\n/b", "reset\n/\n/a"])
+	moved.location == "/d" and moved.back == ["/", "/a"] and moved.pending.drop_first(3) == ["pop\n2\n/b", "replace\n2\n/d"] and shorter.pending.drop_first(2) == ["pop\n1\n/a"] and shorter.back == ["/"]
 }
 
 # The title is the last `title` subscription in document order, "" with none.

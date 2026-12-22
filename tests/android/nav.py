@@ -34,7 +34,7 @@ def load(name, path):
 device = sys.modules.get("device") or load("device", "device.py")
 Fail = device.Fail
 PKG = device.PKG
-ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "deep"]
+ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "link", "deep"]
 SCALE = "animator_duration_scale"
 
 
@@ -389,6 +389,42 @@ class Run:
         self.at("/posts/3", "Stay", depth=4)
         self.d.no_crash(new)
         return "/posts/4 and the 4 screens below restored in a new process; the guard of post 3 holds the Back"
+
+    def open_link(self, url):
+        out = self.d.sh(f"am start -W -a android.intent.action.VIEW -d '{url}'")
+        if "Status: ok" not in out:
+            raise Fail(f"am start {url}: {out.strip()}")
+
+    def t_link(self):
+        """NV10: a link of the app's URL scheme (routes.apk has `boinkroutes`) opens its page with the pages above it below, when
+        it starts the app and while the app runs; a guard of a screen that goes holds it; a link that is no plain URL is dropped."""
+        self.d.sh(f"am force-stop {PKG}")
+        self.open_link("boinkroutes://posts/7")
+        self.at("/posts/7", "the link starts the app", depth=2, timeout=15)
+        pid = self.d.pid()
+        self.d.key("KEYCODE_BACK")
+        self.at("/", "Back to the page above the link's", depth=1)
+        self.d.tap("open")
+        self.d.tap("next")
+        self.at("/posts/2", "open, next", depth=3)
+        self.open_link("boinkroutes://posts/9")
+        self.at("/posts/9", "a link while the app runs", depth=2)
+        self.d.key("KEYCODE_BACK")
+        got = self.at("/", "Back after the link", depth=1)
+        if not any("home opened 1 " in x for x in got):
+            raise Fail(f"the first screen lost its state: {got}")
+        self.open_link("boinkroutes://user@posts/3")
+        self.at("/", "a link with a user is dropped", depth=1)
+        self.d.tap("open")
+        self.at("/posts/1", "open", depth=2)
+        self.type_draft("abc")
+        self.open_link("boinkroutes://posts/8")
+        self.wait_labels(self.question, "the guard of the draft holds the link")
+        self.at("/posts/1", "held link", depth=2)
+        self.d.tap("leave")
+        self.at("/posts/8", "leave, then the link", depth=2)
+        self.d.no_crash(pid)
+        return "/posts/7 started the app over /; a running link replaced the screens above /; a guard held one"
 
     def t_bar(self):
         """The bar: the title of each screen, the Back arrow on all but the first, and the arrow goes back."""
