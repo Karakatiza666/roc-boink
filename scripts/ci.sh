@@ -217,6 +217,7 @@
 #   mobile-mutants     zig build mobile-mutants  (each mutant of packages/mobile must make a test or typing case fail)
 #   ios-engine         zig build ios-engine  (the engine for the iOS simulator and iOS devices, symbols and platform checked)
 #   ios-archive        zig build ios-archive  (the iOS counter as arm64mac and x64glibc archives; boink ios-retag on the arm64mac one)
+#   ios-release-test   zig build ios-release-test  (the roc-boink-ios bundle with fake Swift host libraries: stage checks and their mutants, boink new and build from the bundle URLs, the bundle's ios.sh link with a fake xcrun; scripts/release-ios.sh self-test)
 #   android-archive    zig build android-archive  (the Android counter as x64glibc and arm64glibc app archives, checked)
 #   android-engine-test zig build android-engine-test  (the Android engine adapter: Fake replay, header layout, ELF symbols)
 #   android-linux-test zig build android-linux-test  (the Android example apps on the x64glibc recording sink, compared with tests/android and the macOS twin)
@@ -430,7 +431,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop glue roc-repros plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test ios-core-test ios-engine ios-archive mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop glue roc-repros plugin-e2e apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env dev-web release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -1099,6 +1100,7 @@ capped ios-core-test "${Z[@]}" ios-core-test
 capped mobile-mutants "${Z[@]}" mobile-mutants
 capped ios-engine "${Z[@]}" ios-engine
 capped ios-archive "${Z[@]}" ios-archive
+capped ios-release-test "${Z[@]}" ios-release-test
 capped android-archive "${Z[@]}" android-archive
 capped android-engine-test "${Z[@]}" android-engine-test
 capped android-linux-test "${Z[@]}" android-linux-test

@@ -6,8 +6,8 @@
 //! list. A placeholder that the list does not have is an error.
 //!
 //! The list: boink downloads the asset of its own release (`build_info.version`), `<base>
-//! <version>/urls.txt`, or `manifest-macos.json` for the platform macos (the macOS bundles are
-//! made on the Mac). The base is `release_base`; the environment variable BOINK_RELEASE_BASE
+//! <version>/urls.txt`, or `manifest-macos.json` for the platform macos and `manifest-ios.json`
+//! for ios (those bundles are made on the Mac). The base is `release_base`; the environment variable BOINK_RELEASE_BASE
 //! replaces it (a test hook: the release check serves the release directory on 127.0.0.1).
 //! `--urls FILE` reads the list from a file instead: a urls.txt (`name url` lines) or a
 //! manifest.json (`files`: `name`, `url`). A dev build has no release and needs `--urls`.
@@ -115,7 +115,14 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) void {
 
 /// The asset of the URL list of `platform`.
 fn assetOf(platform: []const u8) []const u8 {
-    return if (std.mem.eql(u8, platform, "macos")) "manifest-macos.json" else "urls.txt";
+    if (std.mem.eql(u8, platform, "macos")) return "manifest-macos.json";
+    return if (std.mem.eql(u8, platform, "ios")) "manifest-ios.json" else "urls.txt";
+}
+
+test assetOf {
+    try std.testing.expectEqualStrings("manifest-ios.json", assetOf("ios"));
+    try std.testing.expectEqualStrings("manifest-macos.json", assetOf("macos"));
+    for ([_][]const u8{ "web", "blitz", "dvui", "android" }) |p| try std.testing.expectEqualStrings("urls.txt", assetOf(p));
 }
 
 /// curl's name: `curl.exe` on Windows, so that a PowerShell alias or a curl.bat is never run.
@@ -173,12 +180,14 @@ fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8
 
 /// The command after `cd <dir>`: `boink dev` on each platform that runs it, else `boink build`.
 fn nextStep(platform: []const u8) []const u8 {
+    if (std.mem.eql(u8, platform, "ios")) return "boink dev --host=ios app.roc";
     return if (std.mem.eql(u8, platform, "android")) "boink build app.roc" else "boink dev app.roc";
 }
 
 test nextStep {
     for ([_][]const u8{ "web", "blitz", "dvui", "macos" }) |p| try std.testing.expectEqualStrings("boink dev app.roc", nextStep(p));
     try std.testing.expectEqualStrings("boink build app.roc", nextStep("android"));
+    try std.testing.expectEqualStrings("boink dev --host=ios app.roc", nextStep("ios"));
 }
 
 fn hasTemplate(platform: []const u8) bool {

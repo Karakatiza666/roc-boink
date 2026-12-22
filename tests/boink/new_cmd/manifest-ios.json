@@ -1,0 +1,8 @@
+{
+  "version": "0.0.0",
+  "files": [
+    {"name": "roc-boink-core", "kind": "package", "url": "https://example.invalid/0.0.0/roc-boink-core-c1.tar.zst"},
+    {"name": "roc-boink-mobile", "kind": "package", "url": "https://example.invalid/0.0.0/roc-boink-mobile-b1.tar.zst"},
+    {"name": "roc-boink-ios", "kind": "platform", "url": "https://example.invalid/0.0.0/roc-boink-ios-i1.tar.zst"}
+  ]
+}

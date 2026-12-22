@@ -25,6 +25,7 @@ SOURCES = {
     "roc-boink-plugin": "platforms/plugin",
     "roc-boink-dvui-platform": "platforms/dvui",
     "roc-boink-android": "platforms/android",
+    "roc-boink-ios": "platforms/ios",
     "roc-boink-tool": "platforms/boink-tool",
     "boink": "platforms/boink-tool/app",
 }

@@ -125,11 +125,7 @@ print(m["base_url"].rstrip("/"))
 	fi
 	# The package: packages/mobile, core by its URL.
 	st=$stage/roc-boink-mobile
-	rm -rf "$st"
-	mkdir -p "$st"
-	cp packages/mobile/*.roc "$st/"
-	notices "$st" --only
-	replace "$st/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
+	mobile_stage "$st" "$core_url"
 	android_stage_check "$st" "$core_url" package || die "release_android: the stage of roc-boink-mobile"
 	pkg=$(bundle roc-boink-mobile)
 	# The platform.

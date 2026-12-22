@@ -1,4 +1,4 @@
-description = "The Boink platform for native iOS apps: a SwiftUI host draws the views of .boink templates. It holds the engine and host libraries for the iOS simulator and devices (arm64) and ios.sh, which makes the app"
+description = "The Boink platform for native iOS apps: a SwiftUI host draws .boink views. It has arm64 libraries for the simulator and devices, and ios.sh, which makes the app"
 tags = ["boink", "ios", "mobile", "swiftui", "swift", "native"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/tree/master/templates/new/ios"

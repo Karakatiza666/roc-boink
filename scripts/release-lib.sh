@@ -242,6 +242,16 @@ bundle() {
   printf '%s\n' "$1-$(basename "${got[0]}")"
 }
 
+# mobile_stage DIR CORE_URL: the stage of roc-boink-mobile (packages/mobile, core by its URL). The
+# Android and iOS halves of a release both bundle it, so its bytes are the same.
+mobile_stage() {
+  rm -rf "$1"
+  mkdir -p "$1"
+  cp packages/mobile/*.roc "$1/"
+  notices "$1" --only
+  replace "$1/main.roc" 'core: "../core/main.roc"' "core: \"$2\""
+}
+
 # stage_template PLATFORM DIR: the template of `boink new --platform PLATFORM`,
 # templates/new/PLATFORM/, into DIR/template/ (docs/RELEASING.md "template/ in a platform
 # bundle"). Its app.roc names each package by `{{<bundle name>}}`, not by a URL: no hash cycle.

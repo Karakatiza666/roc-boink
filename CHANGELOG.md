@@ -2,6 +2,8 @@
 
 ### New
 
+- iOS is part of the release: `roc-boink-ios` has the unsigned libraries for the arm64 simulator and arm64 devices (the Swift host is prebuilt), and `ios/ios.sh link`, which makes an app from the archive of `boink build --target=arm64mac`. It needs a Mac with Xcode 26 or newer, and no Apple account for the simulator. `header-ios.roc` is its app header.
+- `boink new --platform=ios` writes a counter app for iOS, and its next step is `boink dev --host=ios app.roc`.
 - A phone app has its own identity. For Android, `apk.sh` reads `APP_ID`, `APP_NAME`, `VERSION_CODE`, `VERSION_NAME` and your own release key (`KEYSTORE`, `KEY_ALIAS`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`), `apk.sh release` makes a release APK, and `apk.sh bundle` makes the AAB that Google Play takes. `boink dev` keeps the id `dev.boink.host`. For iOS, `scripts/ios.sh link` takes `--version` and `--build` beside `--bundle-id`, `--name` and `--scheme` (guide: "Ship a phone app to a store").
 - Phone effects for Android and iOS apps: `Mobile.share!(ctx, text)` opens the share sheet, `Mobile.copy!(ctx, text)` fills the clipboard and `Mobile.haptic!(ctx, Tap)` (or `Success`, `Warning`, `Error`) gives a haptic feedback. `<boink:media feature="app-state">` tells the app `"active"` or `"background"`, at mount and at each change (guide: "Share, copy, haptics and the app state on a phone").
 - DVUI apps build for Linux arm64: `roc-boink-dvui-platform` has an `arm64glibc` host beside `x64glibc`, with a window and headless (`roc build --target=arm64glibc`). From a checkout, `-Ddvui-target=aarch64-linux-gnu` builds the hosts for it. Screen readers do not work on Linux arm64 (AccessKit has no library for it).
@@ -50,6 +52,7 @@
 
 ### Tests and tools
 
+- `zig build ios-release-test` makes the `roc-boink-ios` bundle on Linux with fake host libraries, checks it and its mutants, and runs a user's `boink new`, `boink build` and `ios.sh link` from it with a fake xcrun. The macOS release job makes the real bundle and runs it in the simulator (`scripts/release-ios.sh`).
 - `zig build ios-core-test` also runs tests/ios/launch_check.py, which now finds a `@_cdecl` symbol declared twice in one Swift module.
 - The iOS animation checks on slow machines: a late frame after a stall is not judged when an on-time frame is near, and the screenshot test of a fade runs once more when it misses the fade.
 - The DVUI spec drivers build an app with `.boink` templates with boink; the DVUI counter and todo list templates have specs.

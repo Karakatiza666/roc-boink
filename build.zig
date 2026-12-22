@@ -44,6 +44,7 @@
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
 //!   zig build ios-archive  examples/ios/counter as iOS and Linux archives, marked with `boink ios-retag`, checked (tests/ios/archive.py)
+//!   zig build ios-release-test  the roc-boink-ios release bundle on Linux, with fake host libraries and a fake xcrun (scripts/release-ios.sh self-test)
 //!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
 //!   zig build android-apk  counter linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
@@ -705,6 +706,7 @@ pub fn build(b: *std.Build) void {
     addAnim(b);
     addIosCore(b);
     addIosEngine(b);
+    addIosRelease(b, roc);
     addIosArchive(b, roc);
     addMacosLinux(b, roc);
 }
@@ -1695,6 +1697,19 @@ fn addIosEngine(b: *std.Build) void {
         nm.has_side_effects = true;
         step.dependOn(&nm.step);
     }
+}
+
+//   zig build ios-release-test  scripts/release-ios.sh self-test: the roc-boink-ios bundle from the iOS engine and parser
+//                          libraries and fake host libraries, its checks and mutants, and a user's steps with a fake xcrun
+fn addIosRelease(b: *std.Build, roc: []const u8) void {
+    const run = b.addSystemCommand(&.{ "scripts/release-ios.sh", "self-test" });
+    run.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+    run.setEnvironmentVariable("ROC", roc);
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    for ([_][]const u8{ "ios-engine", "anim-test" }) |name| run.step.dependOn(&b.top_level_steps.get(name).?.step);
+    if (boink_step) |s| run.step.dependOn(s);
+    b.step("ios-release-test", "The roc-boink-ios bundle on Linux (scripts/release-ios.sh self-test): stage checks and mutants, boink new, build and ios.sh link from the bundle with a fake xcrun").dependOn(&run.step);
 }
 
 fn addIosArchive(b: *std.Build, roc: []const u8) void {

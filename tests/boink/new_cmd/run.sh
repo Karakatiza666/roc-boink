@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# `boink new` (BN1, zig/boink/src/new.zig) with the fixture URL lists urls.txt and
-# manifest-macos.json of this directory. Usage: run.sh <boink> <roc> <work>
+# `boink new` (BN1, zig/boink/src/new.zig) with the fixture URL lists urls.txt,
+# manifest-macos.json and manifest-ios.json of this directory. Usage: run.sh <boink> <roc> <work>
 # 1. Every placeholder of templates/new/ resolves against the fixtures (scripts/boink-new-check.py
 #    resolve); mutant: a template copy with {{roc-boink-nope}} fails.
 # 1b. The template rules (scripts/boink-new-check.py rules: 1 placeholders only as header entry
@@ -11,6 +11,7 @@
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
 # 2b. (A3) The android app of `boink new`, with a list of local paths into this checkout, passes
 #    `boink check` (roc check on platforms/android); mutant: a type error in its Counter.boink fails.
+# 2c. The ios app, likewise, on platforms/ios; mutant likewise.
 # 3. The messages: a dir that is not empty (names the dir), a dev build without --urls (a
 #    versioned boink: no server on the base, and no curl on PATH), a row
 #    missing from the list (names the bundle and the list, writes nothing), an unknown platform
@@ -25,16 +26,18 @@ rm -rf "$work"; mkdir -p "$work"
 fail=0
 bad() { echo "FAIL new_cmd: $*"; fail=1; }
 templates=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
-[ "$templates" = "android|blitz|blitz-routes|dvui|macos|web|web-routes" ] || bad "templates/new has $templates"
-platforms="android|blitz|dvui|macos|web"
-$chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" || bad "resolve"
+[ "$templates" = "android|blitz|blitz-routes|dvui|ios|macos|web|web-routes" ] || bad "templates/new has $templates"
+platforms="android|blitz|dvui|ios|macos|web"
+$chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" "$here/manifest-ios.json" || bad "resolve"
 cp -r "$root/templates/new" "$work/tpl-mut"
 sed -i 's/{{roc-boink-core}}/{{roc-boink-nope}}/' "$work/tpl-mut/web/app.roc"
-if $chk resolve "$work/tpl-mut" "$here/urls.txt" "$here/manifest-macos.json" 2> "$work/mut1.log"; then bad "mutant: an unknown placeholder resolved"; fi
+if $chk resolve "$work/tpl-mut" "$here/urls.txt" "$here/manifest-macos.json" "$here/manifest-ios.json" 2> "$work/mut1.log"; then bad "mutant: an unknown placeholder resolved"; fi
 grep -q 'roc-boink-nope' "$work/mut1.log" || bad "mutant: no message names roc-boink-nope"
-lists="$here/urls.txt $here/manifest-macos.json"
+lists="$here/urls.txt $here/manifest-macos.json $here/manifest-ios.json"
+# The URL list that `boink new` takes for a platform.
+list_of() { case $1 in macos|ios) echo "$here/manifest-$1.json" ;; *) echo "$here/urls.txt" ;; esac; }
 $chk rules "$root/templates/new" $lists || bad "rules"
-for p in web web-routes blitz blitz-routes dvui macos android; do
+for p in web web-routes blitz blitz-routes dvui macos android ios; do
   cp "$root/templates/new/$p/app.roc" "$work/parse-$p.roc"
   "$2" fmt "$work/parse-$p.roc" > "$work/parse-$p.log" 2>&1 || bad "$p/app.roc does not parse: $(cat "$work/parse-$p.log")"
 done
@@ -48,11 +51,11 @@ mutant body web/app.roc '$a # {{roc-boink-core}}' "rule 1:"
 mutant roc web/app.roc '2i \\troc: "{{roc-boink-core}}",' "rule 2:"
 mutant url dvui/app.roc 's#{{roc-boink-core}}#https://example.invalid/0.0.0/roc-boink-core-c1.tar.zst#' "rule 5:"
 mutant key macos/app.roc 's/{{roc-boink-appkit}}/{{roc-boink-nope}}/' "rule 3:"
-for p in web blitz dvui macos android; do
-  u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
+for p in web blitz dvui macos android ios; do
+  u=$(list_of $p)
   if ! out=$(timeout 20 "$boink" new "$work/$p" --platform=$p --urls="$u" 2>&1); then bad "boink new --platform=$p: $out"; continue; fi
-  next=dev; [ $p != android ] || next=build
-  grep -qF "cd $work/$p && boink $next app.roc" <<< "$out" || bad "$p: the next step is not boink $next: $out"
+  next="dev app.roc"; [ $p != android ] || next="build app.roc"; [ $p != ios ] || next="dev --host=ios app.roc"
+  grep -qF "cd $work/$p && boink $next" <<< "$out" || bad "$p: the next step is not boink $next: $out"
   $chk compare "$root/templates/new/$p" "$work/$p" "$u" || bad "compare $p"
   ! grep -q '{{' "$work/$p"/* || bad "$p: a placeholder is left"
 done
@@ -77,8 +80,8 @@ else
   ! grep -qF 'dist/' <<< "$out" || bad "routes blitz: the next step names a site: $out"
 fi
 # DVUI and macOS have no routed template: the error names the platforms that have one.
-for p in dvui macos android; do
-  u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
+for p in dvui macos android ios; do
+  u=$(list_of $p)
   msg=$(timeout 20 "$boink" new "$work/r2-$p" --routes --platform=$p --urls="$u" 2>&1) && bad "--routes with $p was taken"
   grep -qF -- "--routes makes a routed app on --platform=blitz|web, not a $p app" <<< "$msg" || bad "routes $p: $msg"
   [ ! -e "$work/r2-$p" ] || bad "--routes with $p wrote $work/r2-$p"
@@ -102,6 +105,16 @@ else
   out=$(cd "$loc" && timeout 300 "$aboink" check --roc="$aroc" app.roc 2>&1) || bad "boink check of the android app: $out"
   sed -i 's/variant={Filled}/variant={Filld}/' "$loc/Counter.boink"
   (cd "$loc" && timeout 300 "$aboink" check --roc="$aroc" app.roc > /dev/null 2>&1) && bad "mutant: a type error in the android Counter.boink passed boink check"
+fi
+# The ios template is an app of this checkout's iOS platform (MI6).
+loci=$work/ios-local
+reli=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$loci")
+printf '{"files": [{"name": "roc-boink-ios", "url": "%s"}, {"name": "roc-boink-core", "url": "%s"}, {"name": "roc-boink-mobile", "url": "%s"}]}\n' "$reli/platforms/ios/main.roc" "$reli/packages/core/main.roc" "$reli/packages/mobile/main.roc" > "$work/local-ios.json"
+if ! out=$(timeout 20 "$boink" new "$loci" --platform=ios --urls="$work/local-ios.json" 2>&1); then bad "boink new --platform=ios (local): $out"
+else
+  out=$(cd "$loci" && timeout 300 "$aboink" check --roc="$aroc" app.roc 2>&1) || bad "boink check of the ios app: $out"
+  sed -i 's/variant={Filled}/variant={Filld}/' "$loci/Counter.boink"
+  (cd "$loci" && timeout 300 "$aboink" check --roc="$aroc" app.roc > /dev/null 2>&1) && bad "mutant: a type error in the ios Counter.boink passed boink check"
 fi
 # The messages.
 msg=$(timeout 20 "$boink" new "$work/web" --urls="$here/urls.txt" 2>&1) && bad "a non-empty dir was taken"
@@ -132,6 +145,8 @@ grep -qF "$work/nohtml.txt has no URL of roc-boink-html" <<< "$msg" || bad "miss
 [ ! -e "$work/nohtml" ] || bad "a missing row wrote $work/nohtml"
 msg=$(timeout 20 "$boink" new "$work/m" --platform=macos --urls="$here/urls.txt" 2>&1) && bad "macos from urls.txt was taken"
 grep -qF -- "--urls manifest-macos.json" <<< "$msg" || bad "macos hint: $msg"
+msg=$(timeout 20 "$boink" new "$work/i" --platform=ios --urls="$here/urls.txt" 2>&1) && bad "ios from urls.txt was taken"
+grep -qF -- "--urls manifest-ios.json" <<< "$msg" || bad "ios hint: $msg"
 msg=$(timeout 20 "$boink" new "$work/x" --platform=foo 2>&1) && bad "an unknown platform was taken"
 grep -qF "the platforms are $platforms" <<< "$msg" || bad "unknown platform: $msg"
 msg=$(timeout 20 "$boink" 2>&1)

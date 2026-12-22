@@ -81,10 +81,12 @@ def notes(version, dist):
     sums = [(x["sha256"], x["file"]) for x in tools]
     editors = [x["file"] for x in m["files"] if x.get("kind") == "editor"]
     urls = {x["url"]: x["name"] for x in m["files"] if "url" in x}
-    macos_path = os.path.join(rel, "manifest-macos.json")
-    if os.path.isfile(macos_path):
-        with open(macos_path) as f:
-            urls.update({x["url"]: x["name"] for x in json.load(f).get("files", []) if "url" in x})
+    # The halves that the Mac makes.
+    for half in ("manifest-macos.json", "manifest-ios.json"):
+        path = os.path.join(rel, half)
+        if os.path.isfile(path):
+            with open(path) as f:
+                urls.update({x["url"]: x["name"] for x in json.load(f).get("files", []) if "url" in x})
     heads = sorted(glob.glob(os.path.join(rel, "header*.roc")), key=lambda p: (os.path.basename(p) != "header.roc", p))
     if not heads:
         sys.exit(f"release-notes: {rel} has no header*.roc (scripts/release.sh makes header.roc)")
@@ -98,7 +100,7 @@ def notes(version, dist):
         "## Install",
         "",
         f"- Install boink: `tln tool install {owner_repo}/boink@{version}` (tln 0.0.5 or later), or take the `boink` archive of your system (below).",
-        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
+        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android|ios`, then `cd my-app && boink build app.roc`; `boink dev app.roc` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept.",
         f"- Android: an app needs the Android SDK, the NDK {ANDROID_NDK} and a JDK 21 to become an APK ([the steps]({repo}/blob/{version}/docs/DEVELOPING.md#an-android-app)).",
         "",
         "## App headers",
@@ -116,6 +118,7 @@ def notes(version, dist):
         "- `roc-boink-runtime.js`: the browser runtime, with its add-ons `roc-boink-router.js` (the router), `roc-boink-pointer.js` (pointer capture, pointer lock, long press, the samples of a move) `roc-boink-stream.js` (HTTP transfers, `Http.open!`) and `roc-boink-locks.js` (`io.exclusive!`) (a hand-written page passes them as the mount option `addons: { router: () => import('./roc-boink-router.js'), pointer: () => import('./roc-boink-pointer.js'), stream: () => import('./roc-boink-stream.js'), locks: () => import('./roc-boink-locks.js') }`), with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
         "- `boink` archives, one for each system (`bin/boink`, or `bin/boink.exe` on Windows; the sha256 are below): " + ", ".join(f"`{f}`" for _, f in sums) + ".",
         *[f"- VS Code: `{f}` (`code --install-extension {f}`); it runs the boink of this release by default." for f in editors],
+        "- iOS: the platform bundle `roc-boink-ios` (in `manifest-ios.json`, header `header-ios.roc`): unsigned libraries for the arm64 simulator and arm64 devices, and `ios/ios.sh`, which links an app. It needs a Mac with Xcode 26 or newer; `boink dev --host=ios app.roc` runs the app in the simulator.",
         f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is the aarch64-macos archive.",
         "- `SHA256SUMS` has the sha256 of every file of the release.",
         "",

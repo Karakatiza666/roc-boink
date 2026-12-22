@@ -553,8 +553,8 @@ all_steps() {
 # template with only the placeholders replaced (scripts/boink-new-check.py compare), and
 # `boink check` and `boink build` of it pass on the URLs from a fresh Roc cache, which fetch_all
 # fills from a local server. Each platform bundle has template/, equal to templates/new/P/.
-# The placeholders of templates/new/ resolve against urls.txt (with manifest-macos.json when the
-# release directory has it; else the macos template is not resolved here), and the templates
+# The placeholders of templates/new/ resolve against urls.txt (with manifest-macos.json and
+# manifest-ios.json when the release directory has them; else that template is not resolved here), and the templates
 # keep the template rules (boink-new-check.py rules: the keys against this release's assets).
 new_check() {
 	local rel=$1 version=$2 w=$3 api port boink p rc=0 url h tdir log known=0
@@ -566,6 +566,7 @@ new_check() {
 	ln -s "$roc" "$w/rocbin/roc"
 	cp -r templates/new/. "$w/tpl/"
 	if [ -f "$rel/manifest-macos.json" ]; then lists+=("$rel/manifest-macos.json"); else rm -r "$w/tpl/macos"; fi
+	if [ -f "$rel/manifest-ios.json" ]; then lists+=("$rel/manifest-ios.json"); else rm -r "$w/tpl/ios"; fi
 	# A8 (experiments/skip-cross-compile PLAN.md): with no android bundle in urls.txt, android is a known failure (counted, not blocking).
 	if ! grep -q '^roc-boink-android ' "$rel/urls.txt"; then
 		rm -r "$w/tpl/android"

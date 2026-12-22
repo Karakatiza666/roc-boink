@@ -706,12 +706,14 @@ jobs:
     needs: [select, host, boink-macos-archive]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') && (needs.host.result == 'success' || needs.host.result == 'skipped') && needs.boink-macos-archive.result == 'success' }}
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       # The Swift of macOS 15 (Xcode 16.4, Swift 6.1.2, SDK 15.5), for this job only: Swift 6.2
       # and newer call runtime functions (swift_coroFrameAlloc) that macOS 15 does not have, and
       # apps must run on macOS 15. The stubs are generated from this Xcode's SDK.
       XCODE: Xcode_16.4.app
+      # The Swift of the iOS host, for the iOS steps only (the live host needs the SDK of iOS 26; ios.yml uses it too).
+      IOS_DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
       - name: Release version (build.zig.zon)
@@ -776,6 +778,25 @@ jobs:
         run: |
           set -o pipefail
           scripts/release-macos.sh boink-archive boink-archive "dist/macos-$VERSION" 2>&1 | tee boink-archive.log
+      # The iOS half (scripts/release-ios.sh): unsigned static libraries, no Apple account.
+      - name: iOS libraries (engine, parser, boink, the Swift host for the simulator and devices)
+        shell: bash
+        run: |
+          set -o pipefail
+          export DEVELOPER_DIR=$IOS_DEVELOPER_DIR
+          scripts/release-ios.sh build 2>&1 | tee ios-build.log
+      - name: iOS bundle (roc-boink-ios, manifest-ios.json, header-ios.roc)
+        shell: bash
+        run: |
+          set -o pipefail
+          export DEVELOPER_DIR=$IOS_DEVELOPER_DIR
+          scripts/release-ios.sh bundle "$VERSION" 2>&1 | tee ios-bundle.log
+      - name: iOS check (boink new --platform=ios, build and link from the bundle, launch in the simulator)
+        shell: bash
+        run: |
+          set -o pipefail
+          export DEVELOPER_DIR=$IOS_DEVELOPER_DIR
+          scripts/release-ios.sh check "dist/ios-$VERSION" 2>&1 | tee ios-check.log
       - name: sizes and hashes
         if: always()
         shell: bash
@@ -797,11 +818,24 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
+        if: needs.select.outputs.release_bundle_upload == 'true'
+        with:
+          name: release-ios
+          path: |
+            dist/ios-${{ env.VERSION }}/roc-boink-ios-*.tar.zst
+            dist/ios-${{ env.VERSION }}/roc-boink-core-*.tar.zst
+            dist/ios-${{ env.VERSION }}/roc-boink-mobile-*.tar.zst
+            dist/ios-${{ env.VERSION }}/manifest-ios.json
+            dist/ios-${{ env.VERSION }}/header-ios.roc
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-release-bundle
           path: |
             *.log
+            dist/ios-${{ env.VERSION }}/manifest-ios.json
             dist/macos-${{ env.VERSION }}/manifest-macos.json
             dist/macos-${{ env.VERSION }}/stubs.txt
           retention-days: 7

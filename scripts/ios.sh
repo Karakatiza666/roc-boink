@@ -15,12 +15,32 @@
 #                                         people see (default 1.0); --build: the build number, which a store wants to grow (default 1)
 # Paths are from the repository root. Build files: .tmp/ios. Environment: IOS_MIN (default 17.0), DEVELOPER_DIR, BOINK (default zig-out/bin/boink), IOS_HOST_LIB, IOS_ENGINE_LIB,
 # IOS_ANIM_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
+#
+# The copy in a release bundle (ios/ios.sh of roc-boink-ios, scripts/release-ios.sh) has only `link`: the libraries are beside it in
+# lib/<slice>/ and the Info.plist and the assets in app/, paths are from the caller's directory, nothing is written beside the script,
+# BOINK is `boink` on PATH, and Xcode needs the Swift of swift-version or newer.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-WORK=.tmp/ios
+SELF=$(cd "$(dirname "$0")" && pwd)
+KIT=""
+if [ -f "$SELF/app/Info.plist" ]; then
+	KIT=$SELF
+	[ "${1:-}" = link ] || { echo "ios: usage: sh ios.sh link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME]" >&2; exit 2; }
+	WORK=$(mktemp -d "${TMPDIR:-/tmp}/boink-ios.XXXXXX")
+	trap 'rm -rf "$WORK"' EXIT
+	BOINK=${BOINK:-$(command -v boink || true)}
+	BOINK=${BOINK:-boink}
+	PLIST=$KIT/app/Info.plist
+	ASSETS=$KIT/app/Assets.xcassets
+else
+	cd "$SELF/.."
+	WORK=.tmp/ios
+	BOINK=${BOINK:-zig-out/bin/boink}
+	PLIST=platforms/ios/host/Live/Info.plist
+	ASSETS=platforms/ios/host/Assets.xcassets
+	mkdir -p "$WORK"
+fi
 BUNDLE=boink.ios.replay
 LIB=zig-out/anim/ios-simulator-arm64/libboink_anim.a
-mkdir -p "$WORK"
 
 # macOS has no `timeout`.
 limit() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
@@ -157,10 +177,22 @@ live_host() {
 	echo "ios: $out/libboink_host.a ($(wc -c <"$out/libboink_host.a" | tr -d ' ') bytes)"
 }
 
+# swift_check: the prebuilt host of a bundle needs the Swift that built it, or a newer one.
+swift_check() {
+	local need have
+	need=$(cat "$KIT/swift-version")
+	have=$(xcrun --sdk "$SDK" swiftc --version 2>&1) || { echo "ios link: cannot run swiftc (xcrun): install Xcode" >&2; exit 1; }
+	[[ $have =~ Swift\ version\ ([0-9]+)\.([0-9]+) ]] || { echo "ios link: cannot read the Swift version of: $have" >&2; exit 1; }
+	if [ "${BASH_REMATCH[1]}" -lt "${need%.*}" ] || { [ "${BASH_REMATCH[1]}" -eq "${need%.*}" ] && [ "${BASH_REMATCH[2]}" -lt "${need#*.}" ]; }; then
+		echo "ios link: the host of this release needs Swift $need or newer; xcrun swiftc is ${BASH_REMATCH[1]}.${BASH_REMATCH[2]} (install a newer Xcode, or set DEVELOPER_DIR)" >&2
+		exit 1
+	fi
+}
+
 # link SLICE APP_A OUT.app [options]: the app bundle of a Roc app.
 link() {
 	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" a host engine anim tmp
-	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { sed -n '9,16p' "$0" >&2; exit 2; }
+	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { echo "ios link: usage: link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] (APP_A: boink build --target=arm64mac)" >&2; exit 2; }
 	shift 3
 	while [ $# -gt 0 ]; do
 		case $1 in
@@ -182,26 +214,33 @@ link() {
 	case $name in */*) echo "ios link: --name $name: the name cannot have a /" >&2; exit 2 ;; esac
 	[[ $version =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "ios link: --version $version: one to three numbers with dots (1.2.3)" >&2; exit 2; }
 	[[ $build =~ ^[1-9][0-9]*$ ]] || { echo "ios link: --build $build: a whole number from 1" >&2; exit 2; }
-	host=${IOS_HOST_LIB:-$WORK/live/$which/libboink_host.a}
-	engine=${IOS_ENGINE_LIB:-zig-out/ios/lib/$DIR/libboink_engine.a}
-	anim=${IOS_ANIM_LIB:-zig-out/anim/$ANIM/libboink_anim.a}
+	if [ -n "$KIT" ]; then
+		host=${IOS_HOST_LIB:-$KIT/lib/$DIR/libboink_host.a}
+		engine=${IOS_ENGINE_LIB:-$KIT/lib/$DIR/libboink_engine.a}
+		anim=${IOS_ANIM_LIB:-$KIT/lib/$DIR/libboink_anim.a}
+		swift_check
+	else
+		host=${IOS_HOST_LIB:-$WORK/live/$which/libboink_host.a}
+		engine=${IOS_ENGINE_LIB:-zig-out/ios/lib/$DIR/libboink_engine.a}
+		anim=${IOS_ANIM_LIB:-zig-out/anim/$ANIM/libboink_anim.a}
+	fi
 	for a in "$host" "$engine" "$anim"; do
-		[ -f "$a" ] || { echo "ios link: $a is missing (scripts/ios.sh live-host $which, zig build ios-engine, zig build anim-test)" >&2; exit 1; }
+		[ -f "$a" ] || { echo "ios link: $a is missing (in a checkout: scripts/ios.sh live-host $which, zig build ios-engine, zig build anim-test)" >&2; exit 1; }
 	done
-	[ -x "${BOINK:-zig-out/bin/boink}" ] || { echo "ios link: no boink at ${BOINK:-zig-out/bin/boink} (zig build boink): it marks the archive for iOS" >&2; exit 1; }
+	[ -x "$BOINK" ] || command -v "$BOINK" >/dev/null || { echo "ios link: no boink at $BOINK (set BOINK; in a checkout: zig build boink): it marks the archive for iOS" >&2; exit 1; }
 	tmp=$WORK/link/$which
 	rm -rf "$tmp" "$out"
 	mkdir -p "$tmp" "$out"
 	# Roc builds the archive for macOS: its objects get the iOS platform (MI1: ld refuses a macOS object in an iOS link).
 	cp "$app_a" "$tmp/app.a"
-	"${BOINK:-zig-out/bin/boink}" ios-retag "$which" "$tmp/app.a"
+	"$BOINK" ios-retag "$which" "$tmp/app.a"
 	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/app.a" "$engine" "$anim" -Xlinker -dead_strip -o "$out/$name"
-	xcrun actool platforms/ios/host/Assets.xcassets --compile "$out" --platform "$SDK" --minimum-deployment-target "${IOS_MIN:-17.0}" \
+	xcrun actool "$ASSETS" --compile "$out" --platform "$SDK" --minimum-deployment-target "${IOS_MIN:-17.0}" \
 		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$tmp/assets-partial.plist" >/dev/null
 	# Info.plist: the template, the icon keys of actool and the app's identity. The URL type of the scheme: onOpenURL of the
 	# live app gives its links to the router (boink_engine_nav_link).
-	python3 -I - platforms/ios/host/Live/Info.plist "$tmp/assets-partial.plist" "$out/Info.plist" "$id" "$name" "$version" "$build" "$scheme" "$PLATFORM" <<'PY'
+	python3 -I - "$PLIST" "$tmp/assets-partial.plist" "$out/Info.plist" "$id" "$name" "$version" "$build" "$scheme" "$PLATFORM" <<'PY'
 import plistlib, sys
 template, assets, out, ident, name, version, build, scheme, platform = sys.argv[1:]
 with open(template, "rb") as f:
@@ -234,5 +273,5 @@ app) shift; app "$@" ;;
 test) run "$2" "$3" ;;
 mutants) python3 -I tests/ios/app_mutants.py "$2" ;;
 play) shift; play "$@" ;;
-*) sed -n '2,15p' "$0" >&2; exit 2 ;;
+*) sed -n '2,17p' "$0" >&2; exit 2 ;;
 esac
