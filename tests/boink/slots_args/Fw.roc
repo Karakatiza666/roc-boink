@@ -49,7 +49,7 @@ boink_over_2 = |_boink_step, boink_props, boink_cn, boink_m, boink_env, boink_d,
 # ---- components ----
 # Fw.boink:10:8 <Items> bind:items
 boink_bind_0_items : _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. } -> _
-boink_bind_0_items = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.l.get)(boink_m, boink_env, boink_d).items, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.l.over)(boink_m, boink_env, boink_d, |l| { ..l, items: boink_f(l.items) }), modes: boink_props.l.modes.bitwise_and(5) }
+boink_bind_0_items = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.l.get)(boink_m, boink_env, boink_d).items, over: |boink_m, boink_env, boink_d, boink_f| (boink_props.l.over)(boink_m, boink_env, boink_d, |l| { ..l, items: boink_f(l.items) }), modes: U8.bitwise_and(boink_props.l.modes, 5) }
 
 # ---- holes ----
 boink_texts : _, _, { l : { get : _, List(U64), U64 -> Items.Binds, over : _, List(U64), U64, (Items.Binds -> Items.Binds) -> _, modes : _ }, .. }, _, _, _, _ -> _

@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- An app that passes a `bind:` prop down through several components (a component inside a component inside a component) builds now. Before, `roc check` of the generated code failed with a type mismatch on `bitwise_and`.
 - Web: hydration of a large server-rendered page could leave it with no event handlers and with empty new nodes, when the memory of the app grew while the page was adopted.
 - On Android, a routed app that was left with Back on its first screen and opened again keeps the transition of a pop.
 - On Android, a routed app that the system restores after it ended the process gets the URL of its first page back, also when the app had replaced it with `Router.replace!`.

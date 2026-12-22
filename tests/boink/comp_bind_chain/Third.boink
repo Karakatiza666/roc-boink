@@ -1,0 +1,16 @@
+<script lang="roc" component>
+# Level 3: a handler of the end writes through this component; each item passes its bind on.
+import Leaf
+import Item
+
+Binds : { n : U64, items : List({ n : U64 }) }
+</script>
+
+<div class="third">
+	<ul>
+		{#each items as item (item.n)}
+			<li><Item bind:n={item.n} /></li>
+		{/each}
+	</ul>
+	<Leaf bind:n={n} bind:items={items} />
+</div>

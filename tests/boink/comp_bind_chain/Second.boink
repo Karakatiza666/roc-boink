@@ -1,0 +1,15 @@
+<script lang="roc" component>
+# Level 2: shows the list and passes both binds on.
+import Third
+
+Binds : { n : U64, items : List({ n : U64 }) }
+</script>
+
+<div class="second">
+	<ul>
+		{#each items as item (item.n)}
+			<li>{item.n}</li>
+		{/each}
+	</ul>
+	<Third bind:n={n} bind:items={items} />
+</div>

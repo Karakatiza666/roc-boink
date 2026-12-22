@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# The end of the chain: one handler writes both binds.
+Binds : { n : U64, items : List({ n : U64 }) }
+</script>
+
+<button class="leaf" onclick={|_| {
+	n = n + 1
+	items = items.append({ n: n })
+}}>{n}</button>

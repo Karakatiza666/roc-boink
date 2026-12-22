@@ -1,0 +1,15 @@
+<script lang="roc" component>
+# Level 1 of the chain: shows the list and passes both binds on.
+import Second
+
+Binds : { n : U64, items : List({ n : U64 }) }
+</script>
+
+<div class="first">
+	<ul>
+		{#each items as item (item.n)}
+			<li>{item.n}</li>
+		{/each}
+	</ul>
+	<Second bind:n={n} bind:items={items} />
+</div>

@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# A bind of an item, three components down.
+Binds : { n : U64 }
+</script>
+
+<button class="item" onclick={|_| n = n + 100}>{n}</button>

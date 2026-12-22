@@ -77,7 +77,7 @@ boink_rec_o_0_0 = |boink_n, boink_p, boink_f|
 # ---- components ----
 # Node.boink:11:8 <Mark> bind:v
 boink_bind_0_v : _, { node : { get : _, List(U64), U64 -> Tree, over : _, List(U64), U64, (Tree -> Tree) -> _, modes : _ }, .. }, U64 -> _
-boink_bind_0_v = |boink_step, boink_props, boink_d| { get: |boink_m, boink_env, _| boink_rec_0_node(boink_step, boink_props, boink_m, boink_env, boink_d).name, over: |boink_m, boink_env, _, boink_f| boink_rec_0_over(boink_step, boink_props, boink_m, boink_env, boink_d, |node| { ..node, name: boink_f(node.name) }), modes: boink_props.node.modes.bitwise_and(1) }
+boink_bind_0_v = |boink_step, boink_props, boink_d| { get: |boink_m, boink_env, _| boink_rec_0_node(boink_step, boink_props, boink_m, boink_env, boink_d).name, over: |boink_m, boink_env, _, boink_f| boink_rec_0_over(boink_step, boink_props, boink_m, boink_env, boink_d, |node| { ..node, name: boink_f(node.name) }), modes: U8.bitwise_and(boink_props.node.modes, 1) }
 
 # Node.boink:11:27 <Mark> tags
 boink_prop_0_tags : _, { node : { get : _, List(U64), U64 -> Tree, over : _, List(U64), U64, (Tree -> Tree) -> _, modes : _ }, .. }, U64 -> (_, List(U64), U64 -> Mark.Prop_tags)
@@ -88,7 +88,7 @@ boink_prop_0_tags = |boink_step, boink_props, boink_d| |boink_m, boink_env, _| {
 
 # Node.boink:12:61 <Mark> bind:v
 boink_bind_1_v : _, { node : { get : _, List(U64), U64 -> Tree, over : _, List(U64), U64, (Tree -> Tree) -> _, modes : _ }, .. }, U64 -> _
-boink_bind_1_v = |boink_step, boink_props, boink_d| { get: |boink_m, boink_env, _| boink_item_0(boink_step, boink_props, boink_m, boink_env, boink_d).name, over: |boink_m, boink_env, _, boink_f| boink_over_0(boink_step, boink_props, boink_m, boink_env, boink_d, |k| { ..k, name: boink_f(k.name) }), modes: boink_props.node.modes.bitwise_and(1) }
+boink_bind_1_v = |boink_step, boink_props, boink_d| { get: |boink_m, boink_env, _| boink_item_0(boink_step, boink_props, boink_m, boink_env, boink_d).name, over: |boink_m, boink_env, _, boink_f| boink_over_0(boink_step, boink_props, boink_m, boink_env, boink_d, |k| { ..k, name: boink_f(k.name) }), modes: U8.bitwise_and(boink_props.node.modes, 1) }
 
 # Node.boink:12:77 <Mark> tags
 boink_prop_1_tags : _, { node : { get : _, List(U64), U64 -> Tree, over : _, List(U64), U64, (Tree -> Tree) -> _, modes : _ }, .. }, U64 -> (_, List(U64), U64 -> Mark.Prop_tags)

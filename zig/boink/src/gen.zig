@@ -7966,7 +7966,7 @@ pub const Gen = struct {
             try t.f(g.a, "|boink_m, {s}, boink_f| {s}, modes: ", .{ envs2, wbody });
             const outer = if (g.component) g.rootField(b.place) else null;
             if (outer) |f| {
-                if (modes == 7) try t.f(g.a, "boink_props.{s}.modes", .{f}) else try t.f(g.a, "boink_props.{s}.modes.bitwise_and({d})", .{ f, modes });
+                if (modes == 7) try t.f(g.a, "boink_props.{s}.modes", .{f}) else try t.f(g.a, "U8.bitwise_and(boink_props.{s}.modes, {d})", .{ f, modes });
             } else try t.f(g.a, "{d}.U8", .{modes});
             try t.s(g.a, " }");
             var bt: Buf = .{};
@@ -18767,7 +18767,7 @@ test "component use (CB1): a `Scope` for each bind, the props record, a named wr
     const co = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &dc);
     for ([_][]const u8{
         "boink_bind_0_value = |_boink_step, boink_props| { get: |boink_m, boink_env, boink_d| (boink_props.draft.get)(boink_m, boink_env, boink_d), over: |boink_m, boink_env, boink_d, boink_f| (boink_props.draft.over)(boink_m, boink_env, boink_d, boink_f), modes: boink_props.draft.modes }",
-        "modes: boink_props.rows.modes.bitwise_and(1) }",
+        "modes: U8.bitwise_and(boink_props.rows.modes, 1) }",
         "Keyed(\"\\u(2)value:draft\", Field.view(boink_step, { value: boink_bind_0_value(boink_step, boink_props) }))",
         // The key reads `name`, so the token has the plain path, not the item label (IL1).
         "Keyed(\"\\u(2)value:rows.name\", Field.view(boink_step + 1, { value: boink_bind_1_value(boink_step, boink_props) }))",
