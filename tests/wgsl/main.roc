@@ -1,0 +1,405 @@
+# Kernels for the wgsl package: each is an ordinary Roc function, translated to WGSL at
+# build time. The expects compare a direct call with `Interp` on the same description (the
+# differential test) and check the refusals. `main!` prints each kernel for
+# tests/wgsl/run.sh, which compares it with its golden and validates it with naga.
+app [main!] { wgsl: "../../packages/wgsl/main.roc" }
+
+import wgsl.Wgsl
+import wgsl.Interp
+
+Value : Interp.Value
+
+## The numbers from 0 to `n - 1`.
+ids : U64 -> List(U32)
+ids = |n| List.repeat(0, n).map_with_index(|_, i| i.to_u32_wrap())
+
+# ---- double: one buffer in, one out ----
+
+DoubleIn : { xs : Wgsl.Buffer(F32) }
+
+double : Wgsl.Id, DoubleIn -> F32
+double = |id, inputs| inputs.xs.at(id.index) * 2
+
+double_xs : List(F32)
+double_xs = [0, 1.5, -2.25, 1e-30, 3.4e38]
+
+expect {
+	inputs = { xs: Wgsl.Buffer.from_list(double_xs) }
+	direct = ids(double_xs.len()).map(|i| Value.F32(double(Wgsl.Id.at(i), inputs)))
+	interp = Interp.dispatch(Wgsl.describe(double), [{ name: "xs", items: double_xs.map(|x| Value.F32(x)) }], double_xs.len().to_u32_wrap())
+	interp == Ok(direct)
+}
+
+# ---- escape: a while loop with break and a wrapping counter ----
+
+EscapeIn : { xs : Wgsl.Buffer({ v : F32, n : U32 }), params : Wgsl.Buffer({ limit : U32 }) }
+
+escape : Wgsl.Id, EscapeIn -> { out : F32, i : U32 }
+escape = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	limit = inputs.params.at(0).limit
+	var $z = x.v
+	var $i = 0
+	while $i < limit {
+		$z = $z * $z + 0.25
+		if $z > 4.0 {
+			break
+		}
+		$i = $i.plus_wrap(1)
+	}
+	{ out: $z, i: $i }
+}
+
+escape_xs : List({ v : F32, n : U32 })
+escape_xs = [{ v: 0, n: 0 }, { v: 0.4, n: 1 }, { v: 0.6, n: 2 }, { v: 1.5, n: 3 }, { v: -2.5, n: 4 }]
+
+expect {
+	inputs = { xs: Wgsl.Buffer.from_list(escape_xs), params: Wgsl.Buffer.from_list([{ limit: 50 }]) }
+	direct = ids(escape_xs.len()).map(|i| escape_value(escape(Wgsl.Id.at(i), inputs)))
+	buffers = [
+		{ name: "xs", items: escape_xs.map(|x| Value.Fields([{ name: "n", value: Value.U32(x.n) }, { name: "v", value: Value.F32(x.v) }])) },
+		{ name: "params", items: [Value.Fields([{ name: "limit", value: Value.U32(50) }])] },
+	]
+	Interp.dispatch(Wgsl.describe(escape), buffers, 5) == Ok(direct)
+}
+
+escape_value : { out : F32, i : U32 } -> Value
+escape_value = |r| Value.Fields([{ name: "i", value: Value.U32(r.i) }, { name: "out", value: Value.F32(r.out) }])
+
+# ---- step: one chunk of perturbation iterations with rebasing (design 8.3) ----
+
+Pixel : { dzr : F32, dzi : F32, dze : I32, n : U32, k : U32, done : U32 }
+
+StepIn : {
+	orbit : Wgsl.Buffer({ zr : F32, zi : F32, ze : I32 }),
+	pixels : Wgsl.Buffer(Pixel),
+	dc : Wgsl.Buffer({ cr : F32, ci : F32, ce : I32 }),
+	params : Wgsl.Buffer({ chunk : U32, limit : U32, orbit_len : U32 }),
+}
+
+## `x * 2^e`, in two steps of at most 2^126 each, as FloatExp.pow2 does.
+scaled : F32, I32 -> F32
+scaled = |x, e| {
+	half = e.shr_wrap(1)
+	x * pow2(half) * pow2(e.minus_wrap(half))
+}
+
+## `2^e` for e in [-126, 127], built from its bits; clamped outside.
+pow2 : I32 -> F32
+pow2 = |e| {
+	clamped = e.max(-126).min(127)
+	F32.from_bits(clamped.plus_wrap(127).to_u32_wrap().shl_wrap(23))
+}
+
+## Run at most `chunk` iterations for one pixel, with rebasing.
+step : Wgsl.Id, StepIn -> Pixel
+step = |id, inputs| {
+	params = inputs.params.at(0)
+	start = inputs.pixels.at(id.index)
+	c = inputs.dc.at(id.index)
+	cr = scaled(c.cr, c.ce)
+	ci = scaled(c.ci, c.ce)
+	if start.done == 1 {
+		return start
+	}
+	var $dzr = scaled(start.dzr, start.dze)
+	var $dzi = scaled(start.dzi, start.dze)
+	var $n = start.n
+	var $k = start.k
+	var $done = 0
+	var $turn = 0
+	while $turn < params.chunk {
+		z = inputs.orbit.at($k)
+		zr = scaled(z.zr, z.ze)
+		zi = scaled(z.zi, z.ze)
+		# dz' = 2 Z dz + dz^2 + dc
+		nr = 2 * (zr * $dzr - zi * $dzi) + ($dzr * $dzr - $dzi * $dzi) + cr
+		ni = 2 * (zr * $dzi + zi * $dzr) + 2 * $dzr * $dzi + ci
+		$dzr = nr
+		$dzi = ni
+		$k = $k.plus_wrap(1)
+		$n = $n.plus_wrap(1)
+		next = inputs.orbit.at($k.min(params.orbit_len.minus_wrap(1)))
+		fr = scaled(next.zr, next.ze) + $dzr
+		fi = scaled(next.zi, next.ze) + $dzi
+		full = fr * fr + fi * fi
+		if full > 4 or $n >= params.limit {
+			$done = 1
+			break
+		}
+		# Zhuoran rebasing: restart at Z_0 when |Z + dz| < |dz| or the orbit ends.
+		if full < $dzr * $dzr + $dzi * $dzi or $k.plus_wrap(1) >= params.orbit_len {
+			$dzr = fr
+			$dzi = fi
+			$k = 0
+		}
+		$turn = $turn.plus_wrap(1)
+	}
+	{ dzr: $dzr, dzi: $dzi, dze: 0, n: $n, k: $k, done: $done }
+}
+
+step_orbit : List({ zr : F32, zi : F32, ze : I32 })
+step_orbit = orbit_of(-0.1, 0.1, 64)
+
+## A reference orbit Z_{n+1} = Z_n^2 + c in F32, stored as mantissa and exponent 0.
+orbit_of : F32, F32, U64 -> List({ zr : F32, zi : F32, ze : I32 })
+orbit_of = |cr, ci, len| {
+	var $zr = 0
+	var $zi = 0
+	var $out = []
+	for _ in ids(len) {
+		$out = $out.append({ zr: $zr, zi: $zi, ze: 0 })
+		r = $zr * $zr - $zi * $zi + cr
+		$zi = 2 * $zr * $zi + ci
+		$zr = r
+	}
+	$out
+}
+
+step_pixels : List(Pixel)
+step_pixels = [
+	{ dzr: 0, dzi: 0, dze: 0, n: 0, k: 0, done: 0 },
+	{ dzr: 0, dzi: 0, dze: 0, n: 0, k: 0, done: 0 },
+	{ dzr: 0, dzi: 0, dze: 0, n: 0, k: 0, done: 0 },
+	{ dzr: 0.5, dzi: -0.25, dze: -3, n: 5, k: 5, done: 0 },
+	{ dzr: 1, dzi: 1, dze: 0, n: 7, k: 7, done: 1 },
+]
+
+step_dc : List({ cr : F32, ci : F32, ce : I32 })
+step_dc = [{ cr: 0, ci: 0, ce: 0 }, { cr: 1, ci: 1, ce: -12 }, { cr: 1.5, ci: -1, ce: 1 }, { cr: -1, ci: 0.5, ce: -20 }, { cr: 0, ci: 0, ce: 0 }]
+
+step_params : { chunk : U32, limit : U32, orbit_len : U32 }
+step_params = { chunk: 40, limit: 200, orbit_len: 64 }
+
+pixel_value : Pixel -> Value
+pixel_value = |p| Value.Fields([
+	{ name: "done", value: Value.U32(p.done) },
+	{ name: "dze", value: Value.I32(p.dze) },
+	{ name: "dzi", value: Value.F32(p.dzi) },
+	{ name: "dzr", value: Value.F32(p.dzr) },
+	{ name: "k", value: Value.U32(p.k) },
+	{ name: "n", value: Value.U32(p.n) },
+])
+
+step_buffers : Interp.Buffers
+step_buffers = [
+	{ name: "dc", items: step_dc.map(|c| Value.Fields([{ name: "ce", value: Value.I32(c.ce) }, { name: "ci", value: Value.F32(c.ci) }, { name: "cr", value: Value.F32(c.cr) }])) },
+	{ name: "orbit", items: step_orbit.map(|z| Value.Fields([{ name: "ze", value: Value.I32(z.ze) }, { name: "zi", value: Value.F32(z.zi) }, { name: "zr", value: Value.F32(z.zr) }])) },
+	{ name: "params", items: [Value.Fields([{ name: "chunk", value: Value.U32(step_params.chunk) }, { name: "limit", value: Value.U32(step_params.limit) }, { name: "orbit_len", value: Value.U32(step_params.orbit_len) }])] },
+	{ name: "pixels", items: step_pixels.map(pixel_value) },
+]
+
+expect {
+	inputs = {
+		orbit: Wgsl.Buffer.from_list(step_orbit),
+		pixels: Wgsl.Buffer.from_list(step_pixels),
+		dc: Wgsl.Buffer.from_list(step_dc),
+		params: Wgsl.Buffer.from_list([step_params]),
+	}
+	direct = ids(step_pixels.len()).map(|i| pixel_value(step(Wgsl.Id.at(i), inputs)))
+	Interp.dispatch(Wgsl.describe(step), step_buffers, 5) == Ok(direct)
+}
+
+# The first pixel (dc = 0) follows the reference orbit, which stays bounded for 40 turns.
+expect {
+	inputs = {
+		orbit: Wgsl.Buffer.from_list(step_orbit),
+		pixels: Wgsl.Buffer.from_list(step_pixels),
+		dc: Wgsl.Buffer.from_list(step_dc),
+		params: Wgsl.Buffer.from_list([step_params]),
+	}
+	p = step(Wgsl.Id.at(0), inputs)
+	p.n == 40 and p.done == 0 and p.dzr == 0
+}
+
+# A pixel far out escapes at once; a finished pixel is returned as it is.
+expect {
+	inputs = {
+		orbit: Wgsl.Buffer.from_list(step_orbit),
+		pixels: Wgsl.Buffer.from_list(step_pixels),
+		dc: Wgsl.Buffer.from_list(step_dc),
+		params: Wgsl.Buffer.from_list([step_params]),
+	}
+	far = step(Wgsl.Id.at(2), inputs)
+	kept = step(Wgsl.Id.at(4), inputs)
+	far.done == 1 and far.n < 5 and kept == { dzr: 1, dzi: 1, dze: 0, n: 7, k: 7, done: 1 }
+}
+
+# ---- colour: a surface kernel ----
+
+ColourIn : { counts : Wgsl.Buffer(U32), params : Wgsl.Buffer({ limit : U32 }) }
+
+colour : Wgsl.Id, ColourIn -> Wgsl.Rgba
+colour = |id, inputs| {
+	n = inputs.counts.at(id.index)
+	limit = inputs.params.at(0).limit
+	if n >= limit {
+		Wgsl.Rgba.({ r: 0, g: 0, b: 0, a: 1 })
+	} else {
+		t = n.to_f32() / limit.to_f32()
+		Wgsl.Rgba.({ r: t, g: (t * 3.14159).sin().abs(), b: 1 - t, a: 1 })
+	}
+}
+
+expect {
+	counts = [0, 5, 10, 99, 100]
+	inputs = { counts: Wgsl.Buffer.from_list(counts), params: Wgsl.Buffer.from_list([{ limit: 100 }]) }
+	direct = ids(counts.len()).map(|i| rgba_value(colour(Wgsl.Id.at(i), inputs)))
+	buffers = [{ name: "counts", items: counts.map(|n| Value.U32(n)) }, { name: "params", items: [Value.Fields([{ name: "limit", value: Value.U32(100) }])] }]
+	Interp.dispatch(Wgsl.describe(colour), buffers, 5) == Ok(direct)
+}
+
+rgba_value : Wgsl.Rgba -> Value
+rgba_value = |Wgsl.Rgba.(c)| Value.Fields([{ name: "a", value: Value.F32(c.a) }, { name: "b", value: Value.F32(c.b) }, { name: "g", value: Value.F32(c.g) }, { name: "r", value: Value.F32(c.r) }])
+
+# ---- counted: a for loop over a range, an I32 match, records out ----
+
+CountedIn : { xs : Wgsl.Buffer(I32) }
+
+counted : Wgsl.Id, CountedIn -> { sum : I32, kind : U32 }
+counted = |id, inputs| {
+	x = inputs.xs.at(id.index)
+	var $sum = 0
+	for j in 0.I32..<8 {
+		$sum = $sum.plus_wrap(x.times_wrap(j)).bitwise_xor(j)
+	}
+	kind = match x {
+		0 => 10
+		1 => 11
+		-1 => 12
+		_ => 13
+	}
+	{ sum: $sum, kind }
+}
+
+expect {
+	xs = [0, 1, -1, 7, -2147483648]
+	direct = ids(xs.len()).map(
+		|i| {
+			r = counted(Wgsl.Id.at(i), { xs: Wgsl.Buffer.from_list(xs) })
+			Value.Fields([{ name: "kind", value: Value.U32(r.kind) }, { name: "sum", value: Value.I32(r.sum) }])
+		},
+	)
+	Interp.dispatch(Wgsl.describe(counted), [{ name: "xs", items: xs.map(|x| Value.I32(x)) }], 5) == Ok(direct)
+}
+
+# ---- helpers in the inline view: a helper that takes a buffer ----
+
+SumIn : { xs : Wgsl.Buffer(F32) }
+
+pair_sum : Wgsl.Buffer(F32), U32 -> F32
+pair_sum = |xs, i| xs.at(i) + xs.at(i.plus_wrap(1))
+
+sums : Wgsl.Id, SumIn -> F32
+sums = |id, inputs| pair_sum(inputs.xs, id.index) + pair_sum(inputs.xs, id.index.plus_wrap(2))
+
+# ---- floatexp's Complex in a kernel ----
+
+# ---- refusals ----
+
+fact : U32 -> U32
+fact = |n| if (n == 0) 1 else n.times_wrap(fact(n.minus_wrap(1)))
+
+RecIn : { xs : Wgsl.Buffer(U32) }
+
+recursive : Wgsl.Id, RecIn -> U32
+recursive = |id, inputs| fact(inputs.xs.at(id.index))
+
+wide : Wgsl.Id, RecIn -> U32
+wide = |id, inputs| inputs.xs.at(id.index).to_f64().to_u32_wrap()
+
+checked : Wgsl.Id, RecIn -> U32
+checked = |id, inputs| inputs.xs.at(id.index) + 1
+
+tagged : Wgsl.Id, RecIn -> U32
+tagged = |id, inputs| match inputs.xs.at(id.index).to_i32_try() {
+	Ok(n) => n.to_u32_wrap()
+	Err(_) => 0
+}
+
+NotBuffers : { xs : List(U32) }
+
+listed : Wgsl.Id, NotBuffers -> U32
+listed = |_id, inputs| inputs.xs.len().to_u32_wrap()
+
+no_id : U32, RecIn -> U32
+no_id = |i, inputs| inputs.xs.at(i)
+
+BoolItems : { xs : Wgsl.Buffer({ on : Bool }) }
+
+bool_item : Wgsl.Id, BoolItems -> U32
+bool_item = |id, inputs| if (inputs.xs.at(id.index).on) 1 else 0
+
+refusal : Try(Wgsl.Compiled, Wgsl.Error) -> Str
+refusal = |result| match result {
+	Ok(_) => "translated"
+	Err(error) => error.to_str()
+}
+
+expect refusal(Wgsl.compile(recursive)).contains("WGSL has no recursion")
+expect refusal(Wgsl.compile(wide)).contains("F64")
+expect refusal(Wgsl.compile(checked)).contains("use `plus_wrap`")
+expect refusal(Wgsl.compile(tagged)).contains("tag union")
+expect refusal(Wgsl.compile(listed)).contains("Wgsl.Buffer")
+expect refusal(Wgsl.compile(no_id)).contains("Wgsl.Id")
+expect refusal(Wgsl.compile(bool_item)).contains("only F32, I32 and U32")
+expect refusal(Wgsl.compile(sums)).contains("compile_inline")
+expect refusal(Wgsl.compile_inline(sums)) == "translated"
+
+# ---- layout and bytes ----
+
+expect {
+	layout = match Wgsl.compile(step) {
+		Ok(compiled) => compiled.layout
+		Err(_) => []
+	}
+	strides = layout.map(|slot| (slot.name, slot.slot, slot.stride))
+	strides == [("dc", 0, 12), ("orbit", 1, 12), ("params", 2, 12), ("pixels", 3, 24), ("result", 4, 24)]
+}
+
+expect {
+	layout = match Wgsl.compile(step) {
+		Ok(compiled) => compiled.layout
+		Err(_) => []
+	}
+	match List.get(layout, 3) {
+		Ok(slot) => {
+			items = step_pixels.map(pixel_value)
+			bytes = Interp.pack(slot, items) ?? []
+			bytes.len() == 120 and Interp.unpack(slot, bytes) == Ok(items)
+		}
+		Err(_) => Bool.False
+	}
+}
+
+expect {
+	match Wgsl.map(double) {
+		Ok(kernel) => kernel.contract == 1 and kernel.entry == "main" and kernel.workgroup == 64 and kernel.bindings == [{ slot: 0, access: Read, stride: 4 }, { slot: 1, access: ReadWrite, stride: 4 }]
+		Err(_) => Bool.False
+	}
+}
+
+# ---- printing ----
+
+kernels : List((Str, Try(Wgsl.Compiled, Wgsl.Error)))
+kernels = [
+	("double", Wgsl.compile(double)),
+	("escape", Wgsl.compile(escape)),
+	("step", Wgsl.compile(step)),
+	("colour", Wgsl.compile(colour)),
+	("counted", Wgsl.compile(counted)),
+	("sums_inline", Wgsl.compile_inline(sums)),
+]
+
+main! = |_args| {
+	for (name, result) in kernels {
+		match result {
+			Ok(compiled) => {
+				echo!("//== ${name}\n")
+				echo!(compiled.kernel.source)
+			}
+			Err(error) => echo!("//!! ${name}: ${error.to_str()}\n")
+		}
+	}
+	Ok({})
+}

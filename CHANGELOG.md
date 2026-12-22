@@ -6,6 +6,7 @@
 
 ### New
 
+- An optional package `wgsl` (by path from a checkout) translates a pure Roc compute kernel, `f : Wgsl.Id, Inputs -> Out`, to WGSL text and the layout of its buffers when the app builds, and `Interp` runs the same kernel on the CPU for tests. It covers `F32`, `I32` and `U32` math, records, loops with `var` and `break`, `if` and `match` on numbers, and helper functions; it refuses recursion, lists, tags, 64-bit numbers and integer `+`, `-` and `*` that can overflow (use `plus_wrap`), each with a message. It needs the reify Roc compiler (`nightly-reify-2026-12-17-5d267c7`). It is not part of Boink: Boink takes WGSL text and a layout, and hand-written WGSL needs no translator. With the pinned compiler, keep the generated WGSL in a file and import it as text (`import "step.wgsl" as step_source : Str`).
 - Two pure Roc numeric packages that an app can import (by path from a checkout; no release bundle yet), with no dependency, not even on core: `floatexp` (`FloatExp` and `Complex`, an `F32` mantissa with an `I32` exponent, for magnitudes beyond `F64`) and `bigfloat` (`BigFloat`, a binary floating point of any set precision, read from and printed as decimal text).
 - One DVUI release bundle for four targets: `roc-boink-dvui-platform` has x86_64 Linux, Linux arm64, Windows x64 and Apple silicon, window and headless, so one app header builds on every one (`roc build --target=x64mingw`, `--target=arm64mac`). Its license files cover the parts of each target.
 - `boink dev` on a DVUI app: a failed build shows its report in a "Build failed" window over the app until the source is good again, "Model not kept" shows there for 5 seconds, and the main window keeps its size and place over a rebuild (on Wayland its size only).
@@ -73,6 +74,7 @@
 
 ### Tests and tools
 
+- `zig build wgsl-test -Dreify-roc=<path>` (or `ROC_REIFY`) tests the `wgsl` package: its expects, a CPU run of each kernel's description against a direct call, a golden of each kernel's WGSL, and naga validation with `-Dnaga=<path>` (or `NAGA`). Without a reify compiler it prints a skip line; no other step needs the reify compiler.
 - `zig build gpu-packages-test` runs `roc test` on `floatexp` and `bigfloat`, checks their mutants and prints the time of a 10000-digit product; `test-roc` runs the same expects.
 - A first web spike of GPU compute: `core.GpuDevice` and `core.Gpu` (kinds 120 to 133), the add-on `gpu.js` on browser WebGPU, and `examples/gpu_l3`, a WGSL gradient on a `<canvas data-gpu>` each frame. `zig build gpu-web` checks it in headless Chromium (pixels, a resize, the free of a canceled task's buffers, the messages without WebGPU), with three mutants. Not yet in a release: `boink build` sites do not get `gpu.js`, so a GPU kind answers `Unsupported` there.
 - `scripts/release-normalize.py` no longer damages Zig's `compiler_rt` object in a macOS static library (an app then failed to link), and it removes the bitcode in AccessKit's macOS library, which Xcode's `nm` cannot read.

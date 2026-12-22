@@ -425,6 +425,20 @@ pub fn build(b: *std.Build) void {
     const numeric_mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/numeric/mutants.py", roc });
     numeric_mutants.has_side_effects = true;
     numeric_timing.step.dependOn(&numeric_mutants.step);
+    // The wgsl translator (packages/wgsl, tests/wgsl): an optional package that needs the reify
+    // compiler, never the pin. It runs only when a reify compiler is given, and no other step needs it.
+    const wgsl_test = b.step("wgsl-test", "Optional: the wgsl translator package and its kernels (tests/wgsl) with the reify compiler (-Dreify-roc or ROC_REIFY); naga validation with -Dnaga or NAGA");
+    const reify_roc = b.option([]const u8, "reify-roc", "zig build wgsl-test: path to the reify roc compiler") orelse b.graph.environ_map.get("ROC_REIFY");
+    const naga = b.option([]const u8, "naga", "zig build wgsl-test: path to a naga binary that validates the kernels") orelse (b.graph.environ_map.get("NAGA") orelse "");
+    if (reify_roc) |reify| {
+        const wgsl_run = b.addSystemCommand(&.{ "tests/wgsl/run.sh", reify, "build/wgsl", naga });
+        wgsl_run.has_side_effects = true;
+        wgsl_test.dependOn(&wgsl_run.step);
+    } else {
+        const wgsl_skip = b.addSystemCommand(&.{ "echo", "wgsl-test: SKIPPED, no reify compiler (-Dreify-roc=<path> or ROC_REIFY); the wgsl package is optional" });
+        wgsl_skip.has_side_effects = true;
+        wgsl_test.dependOn(&wgsl_skip.step);
+    }
     // The counter spec (examples/counter_l3/specs/counter.scm) runs on the app itself in
     // spec-native below (examples/counter_l3/app.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
