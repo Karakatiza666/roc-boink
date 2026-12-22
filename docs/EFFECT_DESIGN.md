@@ -1,0 +1,278 @@
+# `<boink:effect>`, second form (design)
+
+Status: design, revision 2, 2026-12-22, accepted by the user for 0.0.8 (section 12). No source is changed. Base: `next-008` (`a4c9df83`). It replaces the effect rows of `docs/TEMPLATES_DESIGN.md` 4.7. Companion: `docs/WRITE_INFERENCE_DESIGN.md`; the two share the prerequisite row EF0 and nothing else.
+
+Evidence labels: [source] read in the named function; [checked] run on 2026-12-22 (section 11); [inferred] reasoning only.
+
+```
+<boink:effect at={hits, busy} run={|io, w| search!(query, lang, io, w)} />
+<boink:effect at={now} run={clock!} />
+<boink:effect do={|ctx| ctx.port_send!("theme", theme)} />
+```
+
+| Point | Decision |
+|---|---|
+| Place | An element in the markup, not a part of the script. Its lifetime is its block: the page, the `{#if}` branch, the item |
+| `run={task}` | A task that is canceled and started again when a value it reads changes |
+| `at={places}` | The only places the task can write. The grammar of `ctx.at(...)` |
+| `do={\|ctx\| ...}` | Commands that end at once (focus, port, log, navigation). By its type it cannot write the model |
+| Key | Derived from what `run` or `do` reads, as for `{#await}`. `key={...}` replaces it |
+| Loops | An effect that writes what its derived key reads is a compile error |
+| Components | `run` and `do` work in a component |
+| `on=` | Removed. The error gives the new form |
+
+## 1. Problems of today's form
+
+| # | Problem | Evidence |
+|---|---|---|
+| P1 | A read that is not in `key` is stale, with no message. `key={query}` with a task that also reads `lang` does not restart on a change of `lang` | [checked] `boink explain` shows only `reads query`. The same task in an `{#await}` shows `reads query lang` |
+| P2 | An effect can write its own key, with no message | [checked] `key={hits}` with `ctx.at(hits)` |
+| P3 | Four layers for one task: `on={\|_, ctx\| ctx.at(p).run!(\|io, w\| t(...))}`. The event parameter never holds anything | [source] `lowerSub` |
+| P4 | No effect in a component | [checked] error COMPONENT, "the handlers of a component are pure for now" |
+| P5 | A task started with a plain `ctx.run!` in an effect does not refresh what it writes. **This is a bug in shipped code** (section 2) | [checked] |
+
+## 2. EF0: fix the write set of replies in subscriptions (first, on its own)
+
+Each subscription has one set, `Sub.deps`. The engine uses it for the write of the handler, and also for the replies and tasks that the handler starts (`runActs`: `ACT_DEPS = if (sub) t.subs[n].deps else t.handlers[n].reply`). boink fills it with the handler's own statements only (`subN`).
+
+| Template | Op | Its reply or task writes | Holes refreshed |
+|---|---|---|---|
+| `<boink:every ... on={\|_, ctx\| a = a + 1; ctx.after!(10, \|m\| { ..m, status: "x" })} />` | `n: 24` (only `a`) | `status` | the readers of `a`, not of `status` |
+| `<boink:effect on={\|_, ctx\| ctx.run!(late!)} />` | `n: 8` (nothing) | `status` | none |
+
+[checked]: the ops are the output of boink 0.0.7; the refresh is a test on the shared engine with these op shapes. Not checked in a browser. An element handler is right: it keeps a second set, `Handler.reply`, which is its label scope or all.
+
+The fix has three places. The first alone is not enough.
+
+| Place | Fix |
+|---|---|
+| Shared engine: `hostlib/engine/compile.zig` (the SUB arm), `engine.zig` (`runActs`) | `Sub` gets a `reply` set, as `Handler` has: the writer list when it has writer tokens, else its label scope, or all at the root: `if (wl != 0) wl else c.writeSet(c.setOf("", ALL, false))`. `runActs` gives `subs[n].reply` to `ACT_DEPS`. `Sub.deps` stays the set of the handler's own write |
+| Blitz: `platforms/blitz/engine/engine.zig`, `boink_engine_act_writes` | It has its own copy of the rule and returns `t.subs[..].deps`. It must return `.reply` |
+| boink: `gen.zig`, the op of a `.sub` | A set past bit 27 does not fit in `n`, so boink puts a label scope (op 7) around the subscription. Then "its label scope" is the handler's own set, and the bug stays. With a `ctx` in the handler (`x.on.with`), emit no scope and the mode alone: all |
+
+| Point | Detail |
+|---|---|
+| Evidence | [checked]: with the engine change, the two cases above refresh all holes, and all test files of `hostlib/engine` pass. [checked]: a model of 33 fields and an `every` that writes `f31` and has a reply that writes `f00` gives `{ c: 7, a: "f31" }` around `{ c: 8, a: "every" }`. [source]: Blitz |
+| Cost | A reply of a subscription with no `ctx.at` refreshes all of its scope. This takes back a part of W7 (`docs/BOINK_WRITES.md` 7: "a task or reply started by a subscription writes the subscription's set"), which is wrong when a reply writes another field. `ctx.at` stays the narrow form |
+| Tests | The two cases in `engine_writers_test.zig` (they fail today), a golden of the 33 field case, and one spec with an `every` whose reply writes another field, on each runner |
+
+EF0 goes first because it fixes released behavior, and because `docs/WRITE_INFERENCE_DESIGN.md` makes handler sets smaller, which makes this bug easier to hit.
+
+## 3. Why an element
+
+| Need | In the script | As an element |
+|---|---|---|
+| Lifetime of an `{#if}` branch or an item | Not possible: the script has one place, the component | The block it is in |
+| Read an item (`row.q`) | Not in scope | In scope |
+| Cancellation | A new owner rule | Exists: the block goes, its tasks are canceled |
+| Syntax | The script is Roc text that boink copies. A top-level effect statement is not Roc, so boink would need its own language there | Exists |
+
+What belongs in the script is already there: the task function (`search!`). The element says when it runs and what it may write.
+
+## 4. The language
+
+```
+effect := <boink:effect at={places}? run={task} key={e}? name="n"? />
+        | <boink:effect do={|ctx| statements} key={e}? name="n"? />
+places := as in ctx.at(...): p | a, b | name: path | name: (a, b) | model
+```
+
+| Rule | Detail |
+|---|---|
+| `run` or `do` | Exactly one |
+| Type of `run` | With `at`: `Io({}), W => Try({}, [Canceled, ..e])`. One unnamed path gives `W = Writer(T)`; else `W` is the record of writers. With no `at`: `Io({}) => Try({}, [Canceled, ..e])` |
+| `run` is an expression | A lambda or a name (`run={clock!}`). It is evaluated at each start, so its names have the values of that start |
+| `do` | One parameter, a `Ctx({})`. Its body is a handler body with no write: `path = e`, `model = e`, `drop` and `select` are the error EFFECT DO. Local names, `if`, `match` and `for` are allowed |
+| `at` with `do` | Error. `do` writes nothing |
+| `name` | Static text for task traces, as today |
+| Children | None, as today |
+
+### 4.1 When it runs
+
+| Event | `run` | `do` |
+|---|---|---|
+| Its block mounts | Starts | Runs |
+| A value in its key changes | The old task is canceled, then the new one starts | Runs again |
+| A write that leaves the key equal | Nothing | Nothing |
+| Its block goes | The task is canceled. `defer!` writes apply | Nothing |
+| Server render | Does not run, as today | Does not run |
+
+An effect inside `{#if phase == Checking}` that writes `phase` removes itself: that write lands, and the task is canceled there. This is today's rule. Such an effect makes the write its last step.
+
+### 4.2 The key
+
+With no `key`, the key is made from the values that the code reads, at the paths it reads.
+
+| Code | Derived key |
+|---|---|
+| `\|io, w\| search!(query, lang, io, w)` | `query`, `lang` |
+| `\|io, w\| load!(feed.url, io, w)` | `feed.url`, not all of `feed` |
+| `\|io, w\| look!(row.q, io, w)` in an item | `row.q` |
+| `\|io, w\| go!(request(model), io, w)`, where `request` reads `query` | `query`: a pure script function is followed (`argReads`) |
+| `clock!` | none: it runs once for each mount |
+
+The value is `Str.inspect` of the reads, as for `{#await}`. There are two differences from `lowerAwait`: field reads use their path, not the whole field, and pure script functions are followed (`{#await}` turns this off with `fn_whole`). Both make the key smaller and still complete, because the read rules of `docs/TEMPLATES_DESIGN.md` 5.5 fall back to the whole value when they cannot prove less.
+
+| Case | Rule |
+|---|---|
+| The code reads all of `model`, or passes `model` to an effect (`go!(model, io)`) | Error EFFECT KEY: every write would restart it. Pass the fields, or write `key` |
+| An opaque type (`Op :: ...`) with no `to_inspect` | Error EFFECT KEY. `Str.inspect` gives one text for every value of such a type [checked], so a change would not be seen. Read a plain field, give the type a `to_inspect` that shows every part that matters [checked: it works], or write `key` |
+| A type that boink cannot find (a package's type) | Allowed, with a note in `boink explain` |
+| A large list | Allowed. The key text is built on each write that reaches the list, so write `key={rows_version}` or similar |
+| `key={e}` | The key is `e` alone. `boink explain` lists what the code reads and the key does not: `not tracked: lang` |
+| `key={""}` | Once for each mount |
+
+The opaque type problem is in the default key of `{#await}` today. EF2 gives the same check to both.
+
+To read a value without tracking it, read it in the task: put its path in `at` and call `w.lang.read!(|l| l)`. A writer that is never written costs no refresh.
+
+### 4.3 Loops
+
+boink knows the paths of `at` and the paths of the key, so it compares them (`overlap`).
+
+| Case | Result |
+|---|---|
+| `at` overlaps the derived key | Error EFFECT CYCLE |
+| `at` overlaps the reads of a written `key` | Warning EFFECT CYCLE. It can be meant (`key={phase} at={phase}`, one step for each phase), and it ends when the key stops changing |
+| Two effects that write each other's keys | Not checked. The sets are static, so many such pairs never loop at run time. `boink explain` shows both sets |
+
+### 4.4 Messages
+
+| Title | When | Text |
+|---|---|---|
+| EFFECT FORM | `on=` | `` `on` is gone: write `<boink:effect at={hits} run={\|io, w\| search!(query, io, w)} />`. `` boink prints the rewrite of the user's own text when the body is one `ctx.at(...).run!(...)`; else it names `run` and `do` |
+| EFFECT FORM | None or both of `run` and `do`; `at` with `do`; children | Names the missing or extra part |
+| EFFECT KEY | 4.2 | Names the read, its place and the reason |
+| EFFECT CYCLE | 4.3 | `` This effect writes `hits` and starts again when `hits` changes. Read it with `w.hits.read!`, or write a `key`. `` |
+| EFFECT DO | A write in `do`, or `ctx.run!`, `latest!`, `first!`, `spawn!` | `` `do` runs commands. Start a task with `run`. `` |
+| PLACE | A bad path in `at` | The messages of `ctx.at` |
+
+## 5. What an effect is for
+
+GUIDE gets this table first, before the syntax.
+
+| Need | Use |
+|---|---|
+| A value that follows from the model | A script function in a hole |
+| An answer to a click or a key | The handler |
+| Load a value to show here | `{#await}` |
+| Load a value to share or cache | `<boink:query>` |
+| Keep a value stored | `<boink:persist>` |
+| A timer, a window event | `<boink:every>`, `<boink:window>` |
+| A socket, a stream, a loop, a system outside the model | `<boink:effect run>` |
+| Tell the outside about a change (focus, port, analytics) | `<boink:effect do>` |
+
+Svelte's documentation says the same: effects are "an escape hatch" and state should not be updated in them ([best practices](https://svelte.dev/docs/svelte/best-practices)).
+
+## 6. Lowering
+
+boink writes the handler that the user writes today, so the engine and the hosts do not change after EF0.
+
+| Source | Act |
+|---|---|
+| `at={P} run={T}` | `boink_c.at(P).run!(T)` |
+| `run={T}` | `boink_ctx.run!(\|boink_io\| (T)(Io.effects(boink_io)))`: an `Io({})` writes nothing, so the empty own set is right |
+| `do={\|c\| B}` | `c = Ctx.effects(boink_ctx)`, then `B` |
+
+| Step | How |
+|---|---|
+| Make the body | As `routeQuery` does: a body made by boink, given to `handler` as `syn`. The pieces of user text go in with `spliceBuf`, which keeps the line map, so a Roc error points at the user's text. (`routeQuery` uses `synth`, which has no map) |
+| Key | `textHole` over the read paths, with their read set |
+| Node | `.sub` with `one = true`: `Switch(2, key, ...)`, one template for all keys, as `View.effect`. Today a keyed `<boink:effect>` uses kind 0, a template for each key. The key text is then not in the task trace |
+| No reads | A plain task node with no `Switch` |
+| View lowering (DVUI) | The same nodes: `subText` has the `one` form |
+
+New in core [checked: both pass `roc check` in a copy of `packages/core`]:
+
+| Name | Type | For |
+|---|---|---|
+| `Ctx.effects` | `Ctx(s) -> Ctx({})` | `do`. Commands pass through. A reply runs on `{}` and leaves the model as it is |
+| `Writer.placed` | `Io(s), U32, (s, List(U64) -> a), (s, List(U64), (a -> a) -> s) -> Writer(a)` | Components (section 7) |
+
+`Router.push!`, `replace!` and `reset!` take a `Ctx(s)` for any `s`, so they work in `do`.
+
+JSPI: `do` starts no task, so it needs no JSPI. `run` needs it, as every task does.
+
+## 7. Components
+
+`pureComponent()` refuses every `Ctx` handler in a component, because a component does not know the model type. An effect does not need that type: `run` gets an `Io({})` and writers of the component's own `Binds`, and `do` gets a `Ctx({})`. So the ban is lifted for `<boink:effect>` only. Handlers in a component stay pure.
+
+```
+<script lang="roc" component>
+Binds : { value : Str, state : Remote(User, Http.Error) }
+Props : { url : Str }
+</script>
+<boink:effect at={state} run={|io, w| lookup!(url, value, io, w)} />
+```
+
+| Point | Rule |
+|---|---|
+| Places in `at` | Paths of `Binds`, or of an item under one. `model` is an error: a component has none |
+| Key | Reads of `Binds` and `Props`, as `{#await}` in a component |
+| Tokens | Relative (`>state`), as in a route file. The engine joins them to the write base of the use |
+| Loops through the parent | A bind and a prop can be one place in the parent (`bind:state={x} url={x}`). In the component this cannot be seen, so boink checks 4.3 again at each use, with the place of each bind and the reads of each prop |
+| JSPI | A component with `run` makes its app need JSPI. `boink explain` says which component |
+
+**The row must be read when the task writes, not when it starts.** A route file makes its writers with the env of the call that started the task (`Lens.new(|s| (boink_props.likes.get)(s, boink_env, boink_d), ...)` in `RoutesPostsIdPage.roc`). That is right there, because a route file's binds are not items. For a component in an `{#each}` it is wrong: after a reorder the old index names another row, and the task writes that row. `Writer.placed` gives `get` and `over` the env that the host sends with each read and write, as `Ctx.zoom` does for items of an app template.
+
+Not in the first version: an effect in the body of a recursive part (error EFFECT FORM), and an effect in slot content that names places of two owners.
+
+## 8. Moving the existing code
+
+| Where | Change |
+|---|---|
+| `examples/writers`, `examples/effects`, `examples/macos/effects`, the VS Code grammar snapshot | `on=` to `at` and `run`. `examples/effects` keys on `gen`, which its task does not read, so it keeps `key={gen}` |
+| `tests/boink`: `m3`, `writers`, `target_mobile_await`, `err_place_name`, `err_place_overlap` | The same. In `m3`, `poll!` takes an `Io(Model)`; it becomes `at={model}` |
+| The router template (`routes.zig`, two places) | `<boink:effect key={verdict_key(model)} do={\|ctx\| enforce!(model, ctx)} />`. `enforce!` becomes `Model, Ctx(s) => {}`. The ten `routes_*` goldens change |
+| The focus effect of a form (FM3), `routeQuery`, `<boink:persist>` | None: boink makes these nodes itself |
+| Schema | The `effect` entry of `packages/core/boink.zon` and `packages/macos/boink.zon`: `doc` only |
+| Language server | Completes `at`, `run`, `do`, `key`, `name`; hover on `w` gives the writers; hover on `run` gives the derived key |
+| Docs | GUIDE (a new section, with the table of section 5 first), RECIPES, `TEMPLATES_DESIGN.md` 4.7 and 4.8, CHANGELOG |
+
+`View.effect(key, task!)`, `Html.effect` and `Html.task` do not change. In L3 there is no compiler step that could derive a key.
+
+## 9. Rows
+
+| Row | Work | Needs | Done when |
+|---|---|---|---|
+| EF0 | Section 2: engine, Blitz, boink | - | The two engine tests fail before and pass after; the spec is green on every runner; wasm size change is stated |
+| EF1 | `at`, `run`, `key`, the lowering, `on=` as an error, the moves of section 8 but the router | EF0 | The `writers` hole calls (`tests/e2e/writers_test.roc`) are equal to today's; Roc errors in `run` point at the user's text |
+| EF2 | The derived key, EFFECT KEY, EFFECT CYCLE, the explain rows; the opaque check for `{#await}` too | EF1 | A golden for each row of 4.2 and 4.3; a spec where a change of `lang` alone starts the task again |
+| EF3 | `do`, `Ctx.effects`, EFFECT DO, the router template | EF1 | The route specs pass, also in a browser with JSPI off |
+| EF4 | Components, `Writer.placed`, the check at the use | EF2, EF3 | The specs of section 10 |
+| EF5 | GUIDE, RECIPES, the language server | EF2 to EF4 | `boink-lsp-test` |
+
+EF1 and EF2 ship together: `run` with no derived key would keep P1.
+
+## 10. Tests that matter
+
+| Test | Kills |
+|---|---|
+| `run` reads `query` and `lang`; a write of each alone gives one cancel and one start | A key that misses a read |
+| A write of `feed.items` with `feed.url` read | A key of the whole field |
+| `request(model)` followed; then `request` made impossible to follow | A followed set that is too small: the second must be EFFECT KEY |
+| A key of an opaque type | The missing `to_inspect` check |
+| A component effect in each row; start, reverse the rows, then let the tasks write | Writers with the env of the start. The mutant is `Writer.of` in place of `Writer.placed` |
+| The same, and a row is removed while its task waits | A write after the block went |
+| `bind:state={x} url={x}` on a component whose effect reads `url` and writes `state` | The loop check at the use |
+| `do` calls `ctx.after!` with a reply | It must not refresh or write the model |
+
+## 11. Checks made for this design
+
+| Check | Result |
+|---|---|
+| `boink` built from `next-008` (0.0.7), `explain` and `emit` of small templates | P1, P2, P4 and the ops of section 2 |
+| An engine test with the ops of section 2, in a copy of `engine_writers_test.zig` | A reply of `every` called the hole of its own field only; a task of `ctx.run!` called none |
+| `Str.inspect` on roc nightly-2026-12-16 | Two different values of an opaque type (`::`): equal text. Of a nominal type (`:=`): different. Of an opaque type with `to_inspect`: different, also in a tuple |
+| `roc check` of `Ctx.effects` and `Writer.placed` in a copy of core | No errors |
+
+Not checked: the wasm size of `Ctx.effects` and `Writer.placed`; a component effect end to end; how much larger an app gets when a component brings its first task.
+
+## 12. Decisions
+
+| # | Question | Decision |
+|---|---|---|
+| Q1 | Remove `on=` with no transition? | Yes (user, 2026-12-22). Outside the goldens only three example apps use it (`writers`, `effects` and its macOS twin), and `<boink:task>` went the same way |
+| Q2 | EF0 as a fix on its own? | Yes (user, 2026-12-22). It is in released code. It takes back a part of W7 |
+| Q3 | A written `key` that `at` overlaps: warning or error? | Warning (4.3). The default of this design; the user did not object |
+| Q4 | Effects in components | In 0.0.8, after EF1 to EF3 (user, 2026-12-22: all rows are part of 0.0.8) |
