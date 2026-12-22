@@ -127,7 +127,7 @@ Not known:
 
 | Case | Today | Now |
 |---|---|---|
-| `init!` in the `<script>` of an app template | Compiles. `T.init!` "does not exist" in `app.roc` | Public. This is the feature |
+| `init!` in the `<script>` of an app template | Compiles. On nightly 12-16 `T.init!` also works from `app.roc`, since Roc does not refuse a private effect of another module; a pure name "does not exist" | Public. This is the feature |
 | `init`, `guard` in the `<script>` of a page or a layout | Error PAGE or LAYOUT | Public |
 | `screen` in a page, `tabs` in the root layout | Private and without effect | Public. For `android` and `ios` the page opens as a sheet, the app has tabs. With another type: an error of Roc. On other targets the router does not read them. No file in this repository has the case [checked] |
 | A known name in another role, such as `init!` in a component | Private | Private. NEAR NAME when nothing uses it (3.4) |
@@ -412,7 +412,7 @@ Aliases: 283 files (and 10 links to them) have 395 that are no known type. Anoth
 | `tests/boink/anim_flip/Rows.boink` | `Item` | `app.roc`, `Lens(Model, List(Rows.Item))` |
 | `tests/boink/anim_user/User.boink` | `Item` | `app.roc`, the same |
 
-No example, template or tutorial does, also not through `import .. as` or `exposing`. No file names an alias of its own through its module name. So 447 files have the old word, and 3 more get a block. 97 of the 447 have no `app.roc` above them (cases that are only compiled): so the command works on directories.
+No example, template or tutorial does, also not through `import .. as` or `exposing`. No file names an alias of its own through its module name. So 447 files have the old word, and 2 more get a block (`Card`, `Rows`): `anim_user/User.boink` already has an export block, and `Item` joins it. 97 of the 447 have no `app.roc` above them (cases that are only compiled): so the command works on directories.
 
 ## 7. With other features
 
@@ -564,7 +564,7 @@ Gate: hole calls of `tests/e2e` do not change. Only goldens with public items ch
 4. Tests: one template with each word, equal output but for the comment line.
 
 ### PU1: the move (3, 4.1)
-1. Split the script text into definitions with the rule of `scanFns`. A comment goes with the definition under it. A comment after a definition, with a blank line under it, stays where it is.
+1. Split the script text into definitions with the rule of `scanFns`. A comment goes with the definition under it. A comment after a definition, with a blank line under it, stays with the definition before it, and moves with it (4.1).
 2. Emit as in 4.1. `routeNames`, `infoOf`, `argNames`, `resolveArg` read known names in both blocks.
 3. NAME CLASH of 3.3, for values and types. A known type in `<script public>` is an error.
 4. `T.` before known names, `view` and `ops` in private code and `expect`s: the smallest form of 4.2, so that nothing breaks before PU2.
