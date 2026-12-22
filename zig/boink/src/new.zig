@@ -171,6 +171,16 @@ fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8
     return true;
 }
 
+/// The command after `cd <dir>`: `boink dev` on each platform that runs it, else `boink build`.
+fn nextStep(platform: []const u8) []const u8 {
+    return if (std.mem.eql(u8, platform, "android")) "boink build app.roc" else "boink dev app.roc";
+}
+
+test nextStep {
+    for ([_][]const u8{ "web", "blitz", "dvui", "macos" }) |p| try std.testing.expectEqualStrings("boink dev app.roc", nextStep(p));
+    try std.testing.expectEqualStrings("boink build app.roc", nextStep("android"));
+}
+
 fn hasTemplate(platform: []const u8) bool {
     for (files.templates) |t| if (std.mem.eql(u8, t.platform, platform) and !std.mem.endsWith(u8, t.platform, routes_suffix)) return true;
     return false;
@@ -277,9 +287,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // The folder of the site's own files (`www/` is copied into the site as it is).
     const web = std.mem.eql(u8, platform, "web");
     if (routes and web) try cwd.createDirPath(io, try std.fs.path.join(a, &.{ target, "www" }));
-    const next = if (routes) "boink dev app.roc" else if (std.mem.eql(u8, platform, "web") or std.mem.eql(u8, platform, "blitz")) "boink dev app.roc" else "boink build app.roc";
     var msg: std.ArrayList(u8) = .empty;
-    try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ if (routes) "routed " else "", platform, target, target, next });
+    try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ if (routes) "routed " else "", platform, target, target, nextStep(platform) });
     if (routes and web) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
     try Io.File.stdout().writeStreamingAll(io, msg.items);
     return 0;

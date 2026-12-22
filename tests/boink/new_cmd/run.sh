@@ -51,7 +51,8 @@ mutant key macos/app.roc 's/{{roc-boink-appkit}}/{{roc-boink-nope}}/' "rule 3:"
 for p in web blitz dvui macos android; do
   u=$here/urls.txt; [ $p = macos ] && u=$here/manifest-macos.json
   if ! out=$(timeout 20 "$boink" new "$work/$p" --platform=$p --urls="$u" 2>&1); then bad "boink new --platform=$p: $out"; continue; fi
-  grep -qF "cd $work/$p && boink" <<< "$out" || bad "$p: no next step in: $out"
+  next=dev; [ $p != android ] || next=build
+  grep -qF "cd $work/$p && boink $next app.roc" <<< "$out" || bad "$p: the next step is not boink $next: $out"
   $chk compare "$root/templates/new/$p" "$work/$p" "$u" || bad "compare $p"
   ! grep -q '{{' "$work/$p"/* || bad "$p: a placeholder is left"
 done
