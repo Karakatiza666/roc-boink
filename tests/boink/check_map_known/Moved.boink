@@ -1,0 +1,12 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { n : U64 }
+
+# `init!` moves into the type block (SCRIPT_MODULE_DESIGN 4.1): boink check reports its
+# type error at this line of the .boink.
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx| { n: flags }
+</script>
+
+<p>{n}</p>

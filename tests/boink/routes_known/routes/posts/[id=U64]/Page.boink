@@ -1,0 +1,4 @@
+<column>
+	<boink:title>Post {params.id}</boink:title>
+	<text>post {params.id} url {nav.url} at {nav.at}</text>
+</column>

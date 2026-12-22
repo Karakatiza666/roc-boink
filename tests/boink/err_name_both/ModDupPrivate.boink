@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 
-# DS4: `left` in both scripts: the template code reads the `<script>` one, bare.
+# SCRIPT_MODULE_DESIGN 3.3: `left` in both scripts is NAME CLASH, at the second.
 Todo : { id : U64, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, filter : Str }

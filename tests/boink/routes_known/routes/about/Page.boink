@@ -1,0 +1,10 @@
+<script lang="roc">
+import mobile.Mobile
+
+# `screen` is a known name of a page: public, and a hole reads it (SCRIPT_MODULE_DESIGN 4.4).
+screen : Mobile.Screen
+screen = { present: Sheet }
+</script>
+<column>
+	<text>about url {nav.url} as {Mobile.present_word(screen.present)}</text>
+</column>

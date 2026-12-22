@@ -1,0 +1,19 @@
+<script lang="roc">
+import mobile.Mobile
+import Route
+
+# SCRIPT_MODULE_DESIGN 3: `init` and `tabs` are known names of the root layout, in its one script.
+Model : { user : Str }
+
+init : Str -> Model
+init = |flags| { user: flags }
+
+tabs : List(Mobile.Tab(Route))
+tabs = [
+	{ route: Index, title: "Home", icon: "house" },
+	{ route: Profile, title: "Profile", icon: "person" },
+]
+</script>
+<column>
+	{@render children()}
+</column>

@@ -630,7 +630,7 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
     m.aliases = aliases.items;
     m.types.aliases = aliases.items;
     m.types.imports = imports.items;
-    m.arg_names = try gen.argNames(a, src, std.fs.path.stem(path), file.scripts, infos.items);
+    m.arg_names = try gen.argNames(a, src, std.fs.path.stem(path), file.scripts, infos.items, &.{});
     if (aliasNamed(m.aliases, m.model)) |al| m.fields = (try parse.recordFields(a, al.body)) orelse &.{};
     if (m.component) if (aliasNamed(m.aliases, "Props")) |al| {
         m.props = (try parse.recordFields(a, al.body)) orelse &.{};

@@ -1,0 +1,5 @@
+Known.boink:13:1  public  init!  known: app template
+Known.boink:21:1  function  twice  m reads n
+Known.boink:33:23  handler  click, no list  writes n
+Known.boink:33:35  hole  text  reads n
+Known.boink:34:6  hole  text  reads n

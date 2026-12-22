@@ -1,0 +1,16 @@
+── ✗ type mismatch ──────────────────────────────────────────── Moved.boink:9:23
+
+This expression is used in an unexpected way.
+
+init! = |flags, _ctx| { n: flags }
+                      ^^^^^^^^^^^^
+
+It has the type:
+
+    { n: Str }
+
+But the annotation says it should be:
+
+    Moved.Model
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

@@ -24,6 +24,7 @@ const diagm = @import("diag.zig");
 const lex = @import("lex.zig");
 const schemam = @import("schema.zig");
 const pluginm = @import("plugin.zig");
+const knownm = @import("known.zig");
 const hostsm = @import("hosts.zig");
 
 /// The directory of the tree, next to `app.roc`.
@@ -439,7 +440,8 @@ fn appTypes(a: Allocator, ps: []const Param, out: *std.ArrayList([]const u8)) !v
     };
 }
 
-fn infoOf(a: Allocator, src: []const u8) !Info {
+/// `role`: the known names that the `<script>` also gives (PU1, docs/SCRIPT_MODULE_DESIGN.md 4.5).
+fn infoOf(a: Allocator, src: []const u8, role: knownm.Role) !Info {
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
     const file = ps.parseFile() catch |e| switch (e) {
@@ -449,11 +451,11 @@ fn infoOf(a: Allocator, src: []const u8) !Info {
     var info: Info = .{};
     for (file.scripts) |sc| {
         const si = try parse.scanScript(a, src, sc.body);
-        if (!sc.module) {
-            for (si.aliases) |al| if (std.mem.eql(u8, al.name, "Model")) {
-                info.fields = (try parse.recordFields(a, al.body)) orelse &.{};
-            };
-        } else for (si.names) |n| {
+        if (!sc.module) for (si.aliases) |al| if (std.mem.eql(u8, al.name, "Model")) {
+            info.fields = (try parse.recordFields(a, al.body)) orelse &.{};
+        };
+        for (si.names) |n| {
+            if (!sc.module and !knownm.isValue(role, n.text(src))) continue;
             if (std.mem.eql(u8, n.text(src), "guard")) info.guard = true;
             if (std.mem.eql(u8, n.text(src), "screen")) info.screen = true;
             if (std.mem.eql(u8, n.text(src), "tabs")) info.tabs = true;
@@ -496,7 +498,10 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
         }
         const role: ?Role = if (std.mem.eql(u8, last, "Page.boink")) .page else if (std.mem.eql(u8, last, "Layout.boink")) .layout else null;
         if (role) |r| {
-            try s.files.append(a, .{ .rel = e.rel, .src = e.text, .node = parent, .role = r, .info = try infoOf(a, e.text) });
+            try s.files.append(a, .{ .rel = e.rel, .src = e.text, .node = parent, .role = r, .info = try infoOf(a, e.text, switch (r) {
+                .page => .page,
+                .layout => if (parent == 0) .root_layout else .layout,
+            }) });
             const f = s.files.items.len - 1;
             switch (r) {
                 .page => s.nodes.items[parent].page = f,
@@ -2033,6 +2038,23 @@ fn testScan(a: Allocator, rels: []const []const u8, opts: Options) !Tree {
         try es.append(a, .{ .rel = r, .text = text });
     }
     return scan(a, es.items, opts);
+}
+
+test "routes: the router reads `guard`, `screen` and `tabs` in either script, by role (PU1)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const priv = "<script lang=\"roc\">\nModel : { n : U64 }\ninit = |_| { n: 0 }\nguard = |_, _| Show\nscreen = { present: Sheet }\ntabs = []\n</script>\n<p>x</p>";
+    const page = try infoOf(a, priv, .page);
+    try std.testing.expect(page.guard and page.screen and !page.tabs);
+    try std.testing.expectEqual(@as(usize, 1), page.fields.?.len);
+    const root = try infoOf(a, priv, .root_layout);
+    try std.testing.expect(root.guard and !root.screen and root.tabs);
+    const below = try infoOf(a, priv, .layout);
+    try std.testing.expect(below.guard and !below.screen and !below.tabs);
+    // In `<script module>` each name counts, as before.
+    const module = try infoOf(a, "<script module lang=\"roc\">\nscreen = { present: Sheet }\ntabs = []\n</script>\n<p>x</p>", .layout);
+    try std.testing.expect(module.screen and module.tabs and !module.guard);
 }
 
 test "routes: modules, tags, parameters and the layouts above a page" {

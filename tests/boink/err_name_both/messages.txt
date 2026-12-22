@@ -1,0 +1,7 @@
+── ● NAME CLASH ── ModDupPrivate.boink:17:1
+
+17 | left : Model -> U64
+     ^
+
+`left` is a definition of `<script>` and of `<script module>`: rename or remove one.
+

@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+import core.TestHost
+
+# The state.
+Model : { n : U64 }
+
+start : Str -> U64
+start = |s| U64.from_str(s) ?? 0
+
+# The first model, from the flags (SCRIPT_MODULE_DESIGN 4.1): `init!` is a known name of an app
+# template, so boink moves it into the type block, with this comment.
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx| {
+	n = start(flags)
+	{ n }
+}
+
+# A private helper after the moved definition stays at the top level.
+twice : Model -> U64
+twice = |m| m.n * 2
+
+expect start("4") == 4
+
+# Private code names `view` bare: boink writes `Known.view` (4.2, smallest form).
+expect {
+	page = TestHost.start(view, { n: 2 }).fire_on("button", 0, "click", "")
+	page.html() == "<main><button>3</button><p>6</p></main>"
+}
+</script>
+
+<main>
+	<button onclick={|_| n = n + 1}>{n}</button>
+	<p>{twice(model)}</p>
+</main>

@@ -1,0 +1,18 @@
+<script lang="roc">
+Model : { likes : U64 }
+
+init : {} -> Model
+init = |_| { likes: 0 }
+
+# `guard` is public too; `tabs` is no known name of a page, so it stays private.
+guard = |_, _| Show
+
+tabs : U64
+tabs = 2
+</script>
+<column>
+	<boink:title>Profile</boink:title>
+	<text>profile likes {likes} url {nav.url} at {nav.at}</text>
+	<text>private tabs {tabs}</text>
+	<button id="like" onclick={|_| likes = likes + 1}>like</button>
+</column>

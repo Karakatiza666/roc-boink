@@ -9,6 +9,7 @@ const srcmap = @import("srcmap.zig");
 const scopem = @import("scope.zig");
 const urls = @import("urls");
 const schemam = @import("schema.zig");
+const knownm = @import("known.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
@@ -1752,12 +1753,13 @@ pub fn resolveArg(d: *const schemam.Directive, arg: []const u8, n: ArgNames) Res
 }
 
 /// The arg names of a template's scripts (`compile`; the language server has its own scan).
-pub fn argNames(a: Allocator, src: []const u8, module: []const u8, scripts: []const parse.Script, infos: []const parse.ScriptInfo) !ArgNames {
+/// `moved`: the known names of the `<script>`, which are members of the module (PU1).
+pub fn argNames(a: Allocator, src: []const u8, module: []const u8, scripts: []const parse.Script, infos: []const parse.ScriptInfo, moved: []const []const u8) !ArgNames {
     var script: std.ArrayList([]const u8) = .empty;
     var module_script: std.ArrayList([]const u8) = .empty;
     var exposed: std.ArrayList(Exposed) = .empty;
     for (scripts, infos) |s, inf| {
-        for (inf.names) |x| try (if (s.module) &module_script else &script).append(a, x.text(src));
+        for (inf.names) |x| try (if (s.module or inList(moved, x.text(src))) &module_script else &script).append(a, x.text(src));
         for (inf.imports) |line| try exposedNames(a, line, &exposed);
     }
     return .{ .script = script.items, .module_script = module_script.items, .module = try std.fmt.allocPrint(a, "{s}.", .{module}), .exposed = exposed.items };
@@ -1980,6 +1982,11 @@ pub const Gen = struct {
     /// PF3: the type walk over the script (`comparable`), made on first use.
     script_mod: ?*typewalk.Mod = null,
     script_text: []const u8 = "",
+    /// PU1 (docs/SCRIPT_MODULE_DESIGN.md 3, 4.1): the role of the file, for its known names.
+    role: knownm.Role = .app,
+    /// PU1: the definitions of the `<script>` text, and which of them move into the type block.
+    priv_defs: []const ScriptDef = &.{},
+    moved: []const bool = &.{},
     e_counter: u32 = 0,
     used_flag: bool = false,
     used_join: bool = false,
@@ -2453,6 +2460,18 @@ pub const Gen = struct {
         // DS4: a name of `<script module>`, after a `<script>` name of the same spelling.
         if (inList(g.script_module_names, name) and !inList(g.script_names, name)) return .{ .module_item = name };
         return null;
+    }
+
+    /// PU1: `name` is a known name of the `<script>`, a member of the type block.
+    fn isMoved(g: *const Gen, name: []const u8) bool {
+        for (g.priv_defs, g.moved) |d, m| if (m and std.mem.eql(u8, d.name, name)) return true;
+        return false;
+    }
+
+    fn movedNames(g: *const Gen) ![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (g.priv_defs, g.moved) |d, m| if (m) try out.append(g.a, d.name);
+        return out.items;
     }
 
     fn resolve(g: *Gen, name: []const u8) ?BindKind {
@@ -9403,6 +9422,54 @@ pub const Gen = struct {
         return g.applyIns(o, ins.items);
     }
 
+    /// PU1 (docs/SCRIPT_MODULE_DESIGN.md 4.2, its smallest form): in the `<script>` text at
+    /// the top level, lines `from..to`, each free use of a known name, `view` or `ops`, in a
+    /// definition or an `expect`, becomes `T.name`, when no `<script>` definition or import
+    /// has the name. The top level does not see the members of the type block bare.
+    fn qualifyPrivate(g: *Gen, o: *Out, from: u32, to: u32) E!void {
+        if (from >= to) return;
+        var items: std.ArrayList([]const u8) = .empty;
+        var cands: std.ArrayList([]const u8) = .empty;
+        try cands.appendSlice(g.a, knownm.table.get(g.role).values);
+        try cands.append(g.a, "view");
+        if (!g.viewLowering()) try cands.append(g.a, "ops");
+        for (cands.items) |n| {
+            if (inList(g.script_names, n) or inList(g.imported, n)) continue;
+            const defined = std.mem.eql(u8, n, "view") or std.mem.eql(u8, n, "ops") or inList(g.script_module_names, n);
+            if (defined) try items.append(g.a, n);
+        }
+        if (items.items.len == 0) return;
+        const t = o.text.items;
+        var line: u32 = 1;
+        var p: usize = 0;
+        while (line < from and p < t.len) : (line += 1) p = (std.mem.indexOfScalarPos(u8, t, p, '\n') orelse t.len) + 1;
+        var ins: std.ArrayList(QIns) = .empty;
+        var def: ?u32 = null;
+        var def_line: u32 = 0;
+        while (true) {
+            const end = std.mem.indexOfScalarPos(u8, t, p, '\n') orelse t.len;
+            const done = line >= to or p >= t.len;
+            const head: Col0 = if (done) .other else col0(t, p, t.len);
+            if (head != .body) {
+                if (def) |d| try g.qualifyDef(t, d, @intCast(p), def_line, items.items, &ins);
+                def = null;
+                if (done) break;
+                switch (head) {
+                    .def => |name| def = @intCast(std.mem.indexOfScalarPos(u8, t, p + name.len, '=').? + 1),
+                    .other => if (std.mem.startsWith(u8, t[p..end], "expect")) {
+                        def = @intCast(p + "expect".len);
+                    },
+                    else => {},
+                }
+                def_line = line;
+            }
+            p = end + 1;
+            line += 1;
+        }
+        if (ins.items.len == 0) return;
+        return g.applyIns(o, ins.items);
+    }
+
     const TopHead = enum { none, def, ann };
 
     /// A line at column 0 that starts a definition (`name = `) or an annotation (`name : `).
@@ -10925,6 +10992,8 @@ pub const Gen = struct {
         // FM3: what boink adds to a form bind (its key, `edit`, touch, `aria-invalid`, `name`) and to its `<form>`.
         for (g.ex_forms.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "form", .what = x.what, .deps = x.deps, .verb = if (x.verb.len > 0) x.verb else "writes" });
         for (g.fns) |*f| if (f.called) try rows.append(g.a, .{ .pos = f.pos, .kind = "function", .what = f.name, .deps = 0, .len = @intCast(f.name.len), .fun = f });
+        // PU1 (docs/SCRIPT_MODULE_DESIGN.md 3.1): a known name of the `<script>` is public.
+        for (g.priv_defs, g.moved) |d, m| if (m) try rows.append(g.a, .{ .pos = d.head, .kind = "public", .what = d.name, .deps = 0, .text = try g.print("known: {s}", .{g.role.label()}) });
         std.mem.sort(Row, rows.items, {}, struct {
             fn lt(_: void, x: Row, y: Row) bool {
                 return x.pos < y.pos;
@@ -15492,6 +15561,26 @@ pub const Gen = struct {
         try o.ln(a, 1, "}");
     }
 
+    /// PU1: the `<script>` text `copy` at the top level, without the definitions that move
+    /// into the type block. A blank line stands where one moved.
+    fn emitKept(g: *Gen, o: *Out, copy: parse.Span) !void {
+        if (std.mem.indexOfScalar(bool, g.moved, true) == null) return g.emitCopy(o, copy, 0);
+        var run: ?parse.Span = null;
+        var first = true;
+        for (g.priv_defs, 0..) |d, i| {
+            if (!g.moved[i]) {
+                if (run) |*r| r.end = d.last else run = d.span();
+                if (i + 1 < g.priv_defs.len) continue;
+            }
+            const r = run orelse continue;
+            run = null;
+            if (r.end <= r.start) continue;
+            if (!first) try o.ln(g.a, 0, "");
+            first = false;
+            try g.emitCopy(o, r, 0);
+        }
+    }
+
     fn emitCopy(g: *Gen, o: *Out, span: parse.Span, indent: usize) !void {
         var b: Buf = .{};
         try b.copy(g.a, g.src, span.start, span.end, true);
@@ -15721,11 +15810,15 @@ pub const Gen = struct {
         } else {
             private = k;
         };
+        // PU1: the lines of the `<script>` text, where `qualifyPrivate` writes `T.`.
+        var priv_lines: [2]u32 = .{ 0, 0 };
         if (private) |k| {
             const inf = infos[k];
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("# ---- <script lang=\"roc\">, {s} (verbatim) ----", .{try g.lineStr(inf.first_line)}));
-            if (inf.copy.end > inf.copy.start) try g.emitCopy(&o, inf.copy, 0);
+            priv_lines[0] = o.line;
+            if (inf.copy.end > inf.copy.start) try g.emitKept(&o, inf.copy);
+            priv_lines[1] = o.line;
         }
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- module ----");
@@ -15743,6 +15836,11 @@ pub const Gen = struct {
                 try o.lines(a, 1, pb);
             };
             if (infos[k].aliases.len > 0) try o.ln(a, 0, "");
+            // PU1 (4.1): the known names of the `<script>`, in source order.
+            for (g.priv_defs, g.moved) |d, m| if (m) {
+                try g.emitCopy(&o, d.span(), 1);
+                try o.ln(a, 0, "");
+            };
         }
         if (module) |k| {
             const inf = infos[k];
@@ -16178,6 +16276,7 @@ pub const Gen = struct {
             try o.text.appendSlice(a, stripped.text);
             for (o.map.items) |*e| e.gen_col = stripped.shift(e.gen_line, e.gen_col);
         }
+        try g.qualifyPrivate(&o, priv_lines[0], priv_lines[1]);
         try g.qualifyItems(&o, gen_line);
 
         // Line map: generated line and column, source line and column, length.
@@ -17862,9 +17961,19 @@ fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const pinfo = if (pk) |k| infos.items[k] else empty_info;
     const pstart: u32 = if (pk) |k| file.scripts[k].body.start else 0;
     if (opts.route) |r| try routeScript(&g, r, file.scripts, pk);
+    // PU1 (docs/SCRIPT_MODULE_DESIGN.md 3): the role of the file gives its known names.
+    g.role = if (opts.route) |r| switch (r.role) {
+        .page => .page,
+        .layout => if (r.layouts.len == 0) .root_layout else .layout,
+    } else if (g.component) .component else .app;
+    try knownDefs(&g, file.scripts, infos.items, pk);
     g.aliases = pinfo.aliases;
     if (pk) |k| g.script_text = src[file.scripts[k].body.start..file.scripts[k].body.end];
     if (pk != null) try g.scanFns(pinfo.copy, file.scripts, false);
+    // PU1: a known name of the `<script>` is an item of the type block (4.5).
+    for (g.fns) |*f| if (g.isMoved(f.name)) {
+        f.module = true;
+    };
     for (file.scripts, infos.items) |s, inf| if (s.module) try g.scanFns(inf.copy, file.scripts, true);
     for (pinfo.aliases) |al| {
         if (std.mem.eql(u8, al.name, g.model)) {
@@ -17892,7 +18001,7 @@ fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     // Name clashes (4.4).
     var script_names: std.ArrayList([]const u8) = .empty;
     var module_script_names: std.ArrayList([]const u8) = .empty;
-    for (file.scripts, infos.items) |s, inf| for (inf.names) |n| try (if (s.module) &module_script_names else &script_names).append(a, n.text(src));
+    for (file.scripts, infos.items) |s, inf| for (inf.names) |n| try (if (s.module or g.isMoved(n.text(src))) &module_script_names else &script_names).append(a, n.text(src));
     g.script_names = script_names.items;
     g.script_module_names = module_script_names.items;
     for (infos.items) |inf| for (inf.names) |n| {
@@ -17902,7 +18011,7 @@ fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (g.isReserved(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a name of the generated code: rename it.", .{name});
         if (std.mem.startsWith(u8, name, "boink_")) return diag.report(n.start, "NAME CLASH", "Names starting with `boink_` are for the generated code.", .{});
     };
-    g.arg_names = try argNames(a, src, opts.module, file.scripts, infos.items);
+    g.arg_names = try argNames(a, src, opts.module, file.scripts, infos.items, try g.movedNames());
     var imported: std.ArrayList([]const u8) = .empty;
     for (g.arg_names.exposed) |x| try imported.append(a, x.name);
     for (infos.items) |inf| for (inf.imports) |line| if (embedName(line)) |n| try imported.append(a, n);
@@ -18029,10 +18138,34 @@ fn routeScript(g: *Gen, r: Route, scripts: []const parse.Script, pk: ?usize) E!v
     if (!std.mem.eql(u8, s.model, "Model")) return g.diag.report(s.body.start, routeTitle(r), "A {s}'s state is the type `Model`: remove `model=\"{s}\"` and name the type `Model`.", .{ w, s.model });
 }
 
+/// PU1 (docs/SCRIPT_MODULE_DESIGN.md 3, 3.3, 4.1): the definitions of the `<script>`, and
+/// which of them are known names of the role, which go into the type block. A known type in
+/// `<script public>` and one name in both scripts are errors.
+fn knownDefs(g: *Gen, scripts: []const parse.Script, infos: []const parse.ScriptInfo, pk: ?usize) E!void {
+    const a = g.a;
+    const priv: []const ScriptDef = if (pk) |k| try splitDefs(a, g.src, infos[k].copy) else &.{};
+    for (scripts, infos) |s, inf| if (s.module) {
+        const defs = try splitDefs(a, g.src, inf.copy);
+        for (defs) |d| {
+            if (d.kind == .type and knownm.isType(g.role, d.name, g.model))
+                return g.diag.report(d.head, if (g.role == .component) "PROPS" else "NO MODEL", "`{s}` is a type that boink reads in this {s}, so it goes in `<script lang=\"roc\">`, not in `<script {s}>`.", .{ d.name, g.role.label(), s.word });
+            if (d.kind != .value and d.kind != .type) continue;
+            for (priv) |e| if (e.kind == d.kind and std.mem.eql(u8, e.name, d.name)) {
+                const what = if (d.kind == .type) "a type" else "a definition";
+                return g.diag.report(@max(d.head, e.head), "NAME CLASH", "`{s}` is {s} of `<script>` and of `<script {s}>`: rename or remove one.", .{ d.name, what, s.word });
+            };
+        }
+    };
+    const moved = try a.alloc(bool, priv.len);
+    for (priv, moved) |d, *m| m.* = d.kind == .value and knownm.isValue(g.role, d.name);
+    g.priv_defs = priv;
+    g.moved = moved;
+}
+
 /// The names of a route file (RT2), after its `Model` fields: the bindable props are those
 /// fields and the state of each ancestor layout; the value props are `params` (when the
-/// segments have parameters), `route` and `nav`. A clash among them is NAME CLASH. Its
-/// `<script module>` gives `init` (needed with a `Model`, refused without) and `guard`.
+/// segments have parameters), `route` and `nav`. A clash among them is NAME CLASH. Either
+/// script gives `init` (needed with a `Model`, refused without) and `guard`.
 fn routeNames(g: *Gen, r: Route, scripts: []const parse.Script, infos: []const parse.ScriptInfo) E!RouteFns {
     const a = g.a;
     const w = r.word();
@@ -18094,14 +18227,15 @@ fn routeNames(g: *Gen, r: Route, scripts: []const parse.Script, infos: []const p
         };
         if (!mine) try g.addImport(m[1]);
     }
-    // `init` and `guard` are members of the module, for the router: in `<script module>`.
+    // `init` and `guard` are members of the module, for the router: known names in either
+    // script (PU1).
     var fns: RouteFns = .{ .model = has_model };
     var init_at: ?u32 = null;
     for (scripts, infos) |s, inf| for (inf.names) |n| {
         const name = n.text(g.src);
         const is_init = std.mem.eql(u8, name, "init");
         if (!is_init and !std.mem.eql(u8, name, "guard")) continue;
-        if (!s.module) return g.diag.report(n.start, title, "`{s}` goes in the `<script module>` of a {s}: the router calls it from outside, as `Module.{s}`.", .{ name, w, name });
+        if (!s.module and !g.isMoved(name)) continue;
         if (is_init) {
             fns.init = true;
             init_at = n.start;
@@ -18111,9 +18245,309 @@ fn routeNames(g: *Gen, r: Route, scripts: []const parse.Script, infos: []const p
     // A layout's state lives as long as the app: only the root's `init` gets something (the
     // flags after the URL and the history index); a page's `init` gets its parameters.
     const from: []const u8 = if (root) "Str" else if (r.role == .page and r.params.len > 0) r.params else "{}";
-    if (has_model and !fns.init) return g.diag.report(pstart, title, "A {s} with a `Model` has `init` in its `<script module>`, which makes its state: `init : {s} -> Model`.", .{ w, from });
+    if (has_model and !fns.init) return g.diag.report(pstart, title, "A {s} with a `Model` needs `init`, which makes its state: `init : {s} -> Model`.", .{ w, from });
     if (!has_model) if (init_at) |p| return g.diag.report(p, title, "`init` makes the state of a {s}, and this one has no `Model`: remove `init`, or declare `Model : {{ ... }}` in its `<script>`.", .{w});
     return fns;
+}
+
+/// A definition of a script text (PU1, docs/SCRIPT_MODULE_DESIGN.md 4.1). The text of a
+/// definition goes to the next column-0 line that starts a definition, an annotation, a type,
+/// an `expect` or an `import` (the rule of `scanFns`). The column-0 comment lines directly
+/// above that line go with it; other comment lines and blank lines stay with the definition
+/// before them. An annotation and the definition of its name directly under it are one.
+/// LD5 splits the same list for its loads.
+pub const ScriptDef = struct {
+    pub const Kind = enum {
+        /// A value: its annotation, its definition, or both.
+        value,
+        /// A type: an alias or a nominal type.
+        type,
+        expect,
+        import,
+        /// Text before the first definition (a comment with a blank line under it).
+        lead,
+    };
+    kind: Kind,
+    /// The value name (`init!`) or the type name (`Pair` of `Pair(a)`); "" for the others.
+    name: []const u8 = "",
+    /// The first line: the comment lines that touch the head line from above.
+    start: u32,
+    /// The head line: the annotation, or the definition when it has none.
+    head: u32,
+    /// The start of the next definition, or the end of the text.
+    end: u32,
+    /// The end of the last line in `start..end` that is not blank.
+    last: u32,
+
+    pub fn span(d: ScriptDef) parse.Span {
+        return .{ .start = d.start, .end = d.last };
+    }
+};
+
+pub fn splitDefs(a: Allocator, src: []const u8, copy: parse.Span) ![]ScriptDef {
+    var out: std.ArrayList(ScriptDef) = .empty;
+    const end: usize = copy.end;
+    var p: usize = copy.start;
+    var prev_head: usize = copy.start; // the head line of the definition before, or the start
+    var any = false;
+    while (p < end) {
+        const at = p;
+        const line = Gen.col0(src, p, end);
+        p = Gen.nextLine(src, p, end);
+        if (line == .body) continue;
+        var d: ScriptDef = .{ .kind = .value, .start = @intCast(at), .head = @intCast(at), .end = @intCast(end), .last = 0 };
+        switch (line) {
+            .body => unreachable,
+            .def, .annotation => |name| d.name = name,
+            .other => {
+                const l = src[at..p];
+                if (std.mem.startsWith(u8, l, "expect")) {
+                    d.kind = .expect;
+                } else if (std.mem.startsWith(u8, l, "import")) {
+                    d.kind = .import;
+                } else {
+                    d.kind = .type;
+                    var q: usize = 0;
+                    while (q < l.len and (std.ascii.isAlphanumeric(l[q]) or l[q] == '_')) q += 1;
+                    d.name = l[0..q];
+                }
+            },
+        }
+        // The comment lines directly above, after the head line of the definition before.
+        var s = at;
+        while (s > prev_head and s > copy.start) {
+            var b = s - 1;
+            while (b > copy.start and src[b - 1] != '\n') b -= 1;
+            if (b < prev_head or (any and b == prev_head) or src[b] != '#') break;
+            s = b;
+        }
+        d.start = @intCast(s);
+        // An annotation and the definition of its name directly under it are one value.
+        if (out.items.len > 0) {
+            const last = &out.items[out.items.len - 1];
+            if (line == .def and last.kind == .value and Gen.col0(src, last.head, end) == .annotation and std.mem.eql(u8, last.name, d.name)) {
+                prev_head = at;
+                continue;
+            }
+            last.end = d.start;
+        } else if (d.start > copy.start) {
+            try out.append(a, .{ .kind = .lead, .start = copy.start, .head = copy.start, .end = d.start, .last = 0 });
+        }
+        try out.append(a, d);
+        prev_head = at;
+        any = true;
+    }
+    if (out.items.len == 0 and end > copy.start) try out.append(a, .{ .kind = .lead, .start = copy.start, .head = copy.start, .end = @intCast(end), .last = 0 });
+    for (out.items) |*d| d.last = d.start + @as(u32, @intCast(std.mem.trimEnd(u8, src[d.start..d.end], " \t\r\n").len));
+    return out.items;
+}
+
+test "PU1: the script text splits into definitions (SCRIPT_MODULE_DESIGN 4.1)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\# A lead note.
+        \\
+        \\Model : { n : U64 }
+        \\
+        \\# Doc of start.
+        \\start : Str -> U64
+        \\start = |s|
+        \\    U64.from_str(s) ?? 0
+        \\
+        \\# A note after start, with a blank line under it.
+        \\
+        \\init! = |flags, _ctx|
+        \\    # An indented note.
+        \\    { n: start(flags) }
+        \\expect start("1") == 1
+        \\Pair(a) : (a, a)
+        \\other : U64
+        \\left = 1
+    ;
+    const defs = try splitDefs(a, src, .{ .start = 0, .end = @intCast(src.len) });
+    const Want = struct { kind: ScriptDef.Kind, name: []const u8, text: []const u8 };
+    const want = [_]Want{
+        .{ .kind = .lead, .name = "", .text = "# A lead note." },
+        .{ .kind = .type, .name = "Model", .text = "Model : { n : U64 }" },
+        .{ .kind = .value, .name = "start", .text = "# Doc of start.\nstart : Str -> U64\nstart = |s|\n    U64.from_str(s) ?? 0\n\n# A note after start, with a blank line under it." },
+        .{ .kind = .value, .name = "init!", .text = "init! = |flags, _ctx|\n    # An indented note.\n    { n: start(flags) }" },
+        .{ .kind = .expect, .name = "", .text = "expect start(\"1\") == 1" },
+        .{ .kind = .type, .name = "Pair", .text = "Pair(a) : (a, a)" },
+        // An annotation of another name is a value of its own.
+        .{ .kind = .value, .name = "other", .text = "other : U64" },
+        .{ .kind = .value, .name = "left", .text = "left = 1" },
+    };
+    try std.testing.expectEqual(want.len, defs.len);
+    for (want, defs, 0..) |w, d, i| {
+        try std.testing.expectEqual(w.kind, d.kind);
+        try std.testing.expectEqualStrings(w.name, d.name);
+        try std.testing.expectEqualStrings(w.text, src[d.start..d.last]);
+        // The pieces cover the text, in order.
+        if (i > 0) try std.testing.expectEqual(defs[i - 1].end, d.start);
+    }
+    try std.testing.expectEqual(@as(u32, @intCast(src.len)), defs[defs.len - 1].end);
+    // The head of an annotated value is its annotation line.
+    try std.testing.expect(std.mem.startsWith(u8, src[defs[2].head..], "start : "));
+}
+
+test "PU1: a known name of the `<script>` moves into the type block, by role (SCRIPT_MODULE_DESIGN 3.2, 4.1)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\<script lang="roc">
+        \\import core.Ctx
+        \\
+        \\Model : { n : U64 }
+        \\
+        \\start : Str -> U64
+        \\start = |s| U64.from_str(s) ?? 0
+        \\
+        \\# The first model.
+        \\init! : Str, Ctx(Model) => Model
+        \\init! = |flags, _ctx| { n: start(flags) }
+        \\
+        \\again! = |s| init!(s, {})
+        \\
+        \\expect {
+        \\    v = view
+        \\    o = ops
+        \\    Bool.True
+        \\}
+        \\</script>
+        \\<p>{n}</p>
+    ;
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = app };
+    const out = try compile(a, app, .{ .file = "P.boink", .module = "P", .explain = .text }, &d);
+    const block = std.mem.indexOf(u8, out.roc, "P :: [].{").?;
+    // Moved, with its comment, one tab in, after the alias lines and before `view`.
+    const at = std.mem.indexOf(u8, out.roc, "\n\t# The first model.\n\tinit! : Str, Ctx(Model) => Model\n\tinit! = |flags, _ctx| { n: start(flags) }\n\n\tview : View(Model)").?;
+    try std.testing.expect(at > block);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc[0..block], "init! =") == null);
+    // The private helper stays; private code names the members with `P.` (4.2, smallest form).
+    try std.testing.expect(std.mem.indexOf(u8, out.roc[0..block], "start = |s| U64.from_str(s) ?? 0\n\nagain! = |s| P.init!(s, {})\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc[0..block], "    v = P.view\n    o = P.ops\n") != null);
+    // The explain row (3.1).
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "P.boink:10:1  public  init!  known: app template\n") != null);
+    // The map: the moved line maps to its line of the `.boink` (line 11), at column 2 of the output.
+    const gl = std.mem.count(u8, out.roc[0 .. at + "\n\t# The first model.\n\tinit! : Str, Ctx(Model) => Model\n".len], "\n") + 1;
+    try std.testing.expect(std.mem.indexOf(u8, out.map, try std.fmt.allocPrint(a, "\n{d} 2 11 1 ", .{gl})) != null);
+
+    // In a component, `init!` is no known name: it stays private, with no `P.` (3.2).
+    const comp =
+        \\<script lang="roc" component>
+        \\Props : { n : U64 }
+        \\
+        \\init! = |x| x
+        \\
+        \\guard = |n| n + 1
+        \\</script>
+        \\<p>{guard(n)}</p>
+    ;
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    const co = try compile(a, comp, .{ .file = "C.boink", .module = "C" }, &dc);
+    const cblock = std.mem.indexOf(u8, co.roc, "C :: [].{").?;
+    try std.testing.expect(std.mem.indexOf(u8, co.roc[0..cblock], "init! = |x| x\n\nguard = |n| n + 1\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, co.roc, "C.guard") == null);
+    try std.testing.expect(std.mem.indexOf(u8, co.roc, "boink_str(guard(n))") != null);
+
+    // A page: `init`, `guard`, `screen` are public; `tabs` is not known there (3.2).
+    const page =
+        \\<script lang="roc">
+        \\import mobile.Mobile
+        \\Model : { n : U64 }
+        \\
+        \\init = |_| { n: 0 }
+        \\
+        \\guard = |_, _| Show
+        \\
+        \\screen : Mobile.Screen
+        \\screen = { present: HalfSheet }
+        \\
+        \\tabs = 3
+        \\</script>
+        \\<p>{n} {tabs} {screen.present}</p>
+    ;
+    var dp: Diag = .{ .gpa = a, .file = "P.boink", .src = page };
+    const po = try compile(a, page, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = .{ .role = .page }, .explain = .text }, &dp);
+    const pblock = std.mem.indexOf(u8, po.roc, "P :: [].{").?;
+    for ([_][]const u8{ "\n\tinit = |_| { n: 0 }\n", "\n\tguard = |_, _| Show\n", "\n\tscreen : Mobile.Screen\n\tscreen = { present: HalfSheet }\n" }) |x| {
+        const i = std.mem.indexOf(u8, po.roc, x) orelse {
+            std.debug.print("missing {s} in:\n{s}\n", .{ x, po.roc });
+            return error.TestUnexpectedResult;
+        };
+        try std.testing.expect(i > pblock);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, po.roc[0..pblock], "tabs = 3\n") != null);
+    // A hole reads the moved `screen` as `P.screen` (4.4), the private `tabs` bare.
+    try std.testing.expect(std.mem.indexOf(u8, po.roc, "P.screen.present") != null);
+    try std.testing.expect(std.mem.indexOf(u8, po.roc, "P.tabs") == null);
+    try std.testing.expectEqual(RouteFns{ .model = true, .init = true, .guard = true }, po.route);
+    try std.testing.expect(std.mem.indexOf(u8, po.explain, "public  screen  known: page\n") != null);
+    // A hole follows a call of a moved function, as of a member (4.5, read sets).
+    const gp = "<script lang=\"roc\">\nModel : { r : { a : U64, b : U64 } }\n\ninit = |_| { r: { a: 0, b: 0 } }\n\nguard = |x, _| x.a\n</script>\n<p>{guard(r, 0)}</p>";
+    var dg: Diag = .{ .gpa = a, .file = "G.boink", .src = gp };
+    const go = try compile(a, gp, .{ .file = "G.boink", .module = "G", .schema = &schemam.html, .route = .{ .role = .page }, .explain = .text }, &dg);
+    std.testing.expect(std.mem.indexOf(u8, go.explain, "G.boink:6:1  function  G.guard  x reads a;") != null and std.mem.indexOf(u8, go.explain, "G.boink:8:5  hole  text  reads r.a\n") != null) catch |e| {
+        std.debug.print("{s}\n", .{go.explain});
+        return e;
+    };
+
+    // A root layout knows `tabs`, a layout below it does not.
+    const lay =
+        \\<script lang="roc">
+        \\Model : { n : U64 }
+        \\
+        \\init = |_| { n: 0 }
+        \\
+        \\tabs = []
+        \\</script>
+        \\<div>{@render children()}</div>
+    ;
+    for ([_]struct { r: Route, moved: bool }{ .{ .r = .{ .role = .layout }, .moved = true }, .{ .r = .{ .role = .layout, .layouts = &.{.{ .name = "root", .module = "RoutesLayout" }} }, .moved = false } }) |c| {
+        var dl: Diag = .{ .gpa = a, .file = "L.boink", .src = lay };
+        const lo = try compile(a, lay, .{ .file = "L.boink", .module = "L", .schema = &schemam.html, .route = c.r }, &dl);
+        const lblock = std.mem.indexOf(u8, lo.roc, "L :: [].{").?;
+        try std.testing.expect(std.mem.indexOf(u8, lo.roc[lblock..], "\n\tinit = |_| { n: 0 }\n") != null);
+        try std.testing.expectEqual(c.moved, std.mem.indexOf(u8, lo.roc[lblock..], "\n\ttabs = []\n") != null);
+    }
+
+    // Without a known name the output is the one of today: no line moves.
+    const plain = "<script lang=\"roc\">\nModel : { n : U64 }\n\n# Note.\n\nf = |m| m.n\n</script>\n<p>{f(model)}</p>";
+    var dn: Diag = .{ .gpa = a, .file = "P.boink", .src = plain };
+    const no = try compile(a, plain, .{ .file = "P.boink", .module = "P" }, &dn);
+    try std.testing.expect(std.mem.indexOf(u8, no.roc, "verbatim) ----\nModel : { n : U64 }\n\n# Note.\n\nf = |m| m.n\n\n# ---- module ----") != null);
+}
+
+test "PU1: one name in both scripts, and a known type in `<script public>` (SCRIPT_MODULE_DESIGN 3, 3.3)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Bad = struct { src: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    for ([_]Bad{
+        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\nleft = 1\n</script>\n<script module lang=\"roc\">\nleft = 2\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`left` is a definition of `<script>` and of `<script module>`: rename or remove one.", .at = "left = 2" },
+        .{ .src = "<script public lang=\"roc\">\nleft : U64\nleft = 2\n</script>\n<script lang=\"roc\">\nModel : { n : U64 }\nleft = 1\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`left` is a definition of `<script>` and of `<script public>`: rename or remove one.", .at = "left = 1" },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\ninit! = |_, _| { n: 0 }\n</script>\n<script module lang=\"roc\">\ninit! = |_, _| { n: 1 }\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`init!` is a definition of `<script>` and of `<script module>`: rename or remove one.", .at = "init! = |_, _| { n: 1 }" },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\nTone := [Hi, Lo]\n</script>\n<script public lang=\"roc\">\nTone := [Hi]\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`Tone` is a type of `<script>` and of `<script public>`: rename or remove one.", .at = "Tone := [Hi]" },
+        .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<script public lang=\"roc\">\nModel : { n : U64 }\n</script>\n<p>{x}</p>", .title = "NO MODEL", .text = "`Model` is a type that boink reads in this app template, so it goes in `<script lang=\"roc\">`, not in `<script public>`.", .at = "Model :" },
+        .{ .src = "<script lang=\"roc\" model=\"State\">\nState : { n : U64 }\n</script>\n<script module lang=\"roc\">\nState : { n : U64 }\n</script>\n<p>{n}</p>", .title = "NO MODEL", .text = "`State` is a type that boink reads in this app template, so it goes in `<script lang=\"roc\">`, not in `<script module>`.", .at = "State : { n : U64 }\n</script>\n<p>" },
+        .{ .src = "<script lang=\"roc\" component>\nx = 1\n</script>\n<script module lang=\"roc\">\nProps : { n : U64 }\n</script>\n<p>{x}</p>", .title = "PROPS", .text = "`Props` is a type that boink reads in this component, so it goes in `<script lang=\"roc\">`, not in `<script module>`.", .at = "Props :" },
+    }) |c| {
+        var d: Diag = .{ .gpa = a, .file = "P.boink", .src = c.src };
+        if (compile(a, c.src, .{ .file = "P.boink", .module = "P" }, &d)) |_| {
+            std.debug.print("no error for:\n{s}\n", .{c.src});
+            return error.TestUnexpectedResult;
+        } else |e| if (e != error.Reported) return e;
+        const m = d.items.items[0];
+        std.testing.expectEqualStrings(c.title, m.title) catch |e| {
+            std.debug.print("for:\n{s}\n{s}\n", .{ c.src, m.body });
+            return e;
+        };
+        try std.testing.expectEqualStrings(c.text, m.body);
+        try std.testing.expectEqual(std.mem.lastIndexOf(u8, c.src, c.at).?, m.pos);
+    }
 }
 
 fn nodeStart(n: parse.Node) u32 {
@@ -20293,10 +20727,14 @@ test "route files (RT2): a page or layout is a component with the router's names
         .{ .src = "<script lang=\"roc\">\nBinds : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "`Binds` in a page: its state is its `Model`, which the router binds field by field, and the state of each layout above it is a name here. It has no other bindable props.", .at = "\nBinds" },
         .{ .src = "<script lang=\"roc\">\nProps : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "`Props` in a page: its props are `params`, `route` and `nav`, which the router gives.", .at = "\nProps" },
         // `init` with a `Model`, in `<script module>`; `guard` there too.
-        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "A page with a `Model` has `init` in its `<script module>`, which makes its state: `init : { id : U64 } -> Model`.", .at = "\nModel" },
-        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .r = layout, .title = "LAYOUT", .text = "A layout with a `Model` has `init` in its `<script module>`, which makes its state: `init : Str -> Model`.", .at = "\nModel" },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "A page with a `Model` needs `init`, which makes its state: `init : { id : U64 } -> Model`.", .at = "\nModel" },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .r = layout, .title = "LAYOUT", .text = "A layout with a `Model` needs `init`, which makes its state: `init : Str -> Model`.", .at = "\nModel" },
         .{ .src = "<script module lang=\"roc\">\ninit = |_| {}\n</script>\n<p>x</p>", .title = "PAGE", .text = "`init` makes the state of a page, and this one has no `Model`: remove `init`, or declare `Model : { ... }` in its `<script>`.", .at = "init =" },
-        .{ .src = "<script lang=\"roc\">\nguard = |_, _| Show\n</script>\n<p>x</p>", .title = "PAGE", .text = "`guard` goes in the `<script module>` of a page: the router calls it from outside, as `Module.guard`.", .at = "guard =" },
+        // PU1: `init` in the `<script>` is public, so a page without a `Model` refuses it there too.
+        .{ .src = "<script lang=\"roc\">\ninit = |_| {}\n</script>\n<p>x</p>", .title = "PAGE", .text = "`init` makes the state of a page, and this one has no `Model`: remove `init`, or declare `Model : { ... }` in its `<script>`.", .at = "init =" },
+        // PU1 (3.3): one name in both scripts; a known type in `<script module>`.
+        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\ninit = |_| { n: 0 }\n</script>\n<script module lang=\"roc\">\ninit = |_| { n: 1 }\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`init` is a definition of `<script>` and of `<script module>`: rename or remove one.", .at = "init = |_| { n: 1 }" },
+        .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<script public lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{x}</p>", .title = "NO MODEL", .text = "`Model` is a type that boink reads in this page, so it goes in `<script lang=\"roc\">`, not in `<script public>`.", .at = "Model :" },
         // Slots: a layout renders `children`, a page none.
         .{ .src = "<div>{@render children()}</div>", .title = "PAGE", .text = "`children` is not a snippet of this page, and a page has no slots: only a layout renders the pages below it, with `{@render children()}`.", .at = "{@render" },
         .{ .src = "<div>x</div>", .r = layout, .title = "LAYOUT", .text = "A layout renders the pages below it with `{@render children()}`: this one has none, so no page would show.", .at = "<div>" },

@@ -1,0 +1,6 @@
+# source routes/posts/[id=U64]/Page.boink
+# boink map v2: RoutesPostsIdPage.roc (generated line col, source line col, length)
+29 38 2 21 9
+34 14 3 14 9
+39 14 3 30 7
+44 14 3 43 6
