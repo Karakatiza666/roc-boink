@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+import Look
+
+# The template of tests/spec/specs/effect_comp.scm (EF4): a component effect in each row.
+# The tasks wait for `go`; a reverse or a drop of the rows before `go` must not move their
+# writes to another row (`Writer.placed` finds the row with the env of the write).
+Row : { id : U64, value : Str, state : Str, starts : U64 }
+
+Model : { rows : List(Row), go : Bool, tag : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: 1, value: "a", state: "", starts: 0 }, { id: 2, value: "b", state: "", starts: 0 }, { id: 3, value: "c", state: "", starts: 0 }], go: Bool.False, tag: "t" }
+</script>
+
+<main>
+	<button id="reverse" onclick={|_| rows = rows.rev()}>reverse</button>
+	<button id="drop" onclick={|_| rows = rows.drop_first(1)}>drop</button>
+	<button id="go" onclick={|_| go = Bool.True}>go</button>
+	<ul>
+		{#each rows as r (r.id)}
+			<Look bind:value={r.value} bind:state={r.state} bind:go={go} bind:starts={r.starts} tag={tag} />
+		{/each}
+	</ul>
+	<p id="states">{Str.join_with(rows.map(|r| "${r.value}=${r.state}"), " ")}</p>
+	<p id="starts">{Str.join_with(rows.map(|r| r.starts.to_str()), " ")}</p>
+</main>

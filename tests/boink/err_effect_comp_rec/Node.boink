@@ -1,0 +1,21 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+import Tree
+
+# EF4: an effect in the body of a recursive part (a component that uses itself) is not in
+# this version.
+Binds : { node : Tree }
+
+mark! : Io({}), Writer(Str) => Try({}, [Canceled])
+mark! = |_io, w| {
+	w.write!(|n| "${n}!")
+	Ok({})
+}
+</script>
+
+<li>
+	{node.name}
+	<boink:effect at={node.name} run={|io, w| mark!(io, w)} />
+	{#each node.kids as k (k.id)}<Node bind:node={k} />{/each}
+</li>

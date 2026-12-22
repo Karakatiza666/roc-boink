@@ -1,0 +1,7 @@
+── ● EFFECT FORM ── Node.boink:19:2
+
+19 | 	<boink:effect at={node.name} run={|io, w| mark!(io, w)} />
+     	^
+
+`<boink:effect>` in the body of a recursive part: not in this version. Put it in a component that the part uses.
+

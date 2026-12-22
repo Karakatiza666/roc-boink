@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+import Look
+
+Row : { id : U64, value : Str, state : Str, tags : List(Look.Tag), count : U64 }
+
+Model : { rows : List(Row), base : Str, top : Row }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: 1, value: "a", state: "", tags: [{ id: 1, q: "x", a: "" }], count: 0 }], base: "/u", top: { id: 0, value: "t", state: "", tags: [], count: 0 } }
+</script>
+
+<main>
+	<!-- Use 1: the root field `top`. -->
+	<Look bind:value={top.value} bind:state={top.state} bind:tags={top.tags} bind:count={top.count} url={base} />
+	<ul>
+		{#each rows as r (r.id)}
+			<!-- Use 2: in each item; a reorder must not move the writes of its tasks. -->
+			<li><Look bind:value={r.value} bind:state={r.state} bind:tags={r.tags} bind:count={r.count} url={base} /></li>
+		{/each}
+	</ul>
+	<button class="rev" onclick={|_| rows = rows.rev()}>rev</button>
+</main>

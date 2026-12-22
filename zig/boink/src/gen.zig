@@ -7107,10 +7107,7 @@ pub const Gen = struct {
                     continue;
                 }
                 // EF1: the form of `<boink:effect>` first; its `at`, `run` and `key` are read below.
-                if (g.isEffect(el)) {
-                    _ = try g.effectForm(el, el.tag.text(g.src));
-                    if (g.pureComponent()) return g.fail(el.open, "COMPONENT", "`<{s}>` in a component: not yet. Put it in the template that uses the component.", .{el.tag.text(g.src)});
-                }
+                if (g.isEffect(el)) _ = try g.effectForm(el, el.tag.text(g.src));
                 for (el.attrs) |*at| {
                     switch (g.attrKind(at.*)) {
                         .on, .bind => {
@@ -7909,6 +7906,159 @@ pub const Gen = struct {
         return pl;
     }
 
+    /// An effect of a component as a use sees it (EF4, docs/EFFECT_DESIGN.md 7): the paths its
+    /// `at` writes and the paths its key reads, each a bind or a prop then fields (an item of a
+    /// bind's list is the bind's path), whether the key is written (`key={...}`), and whether
+    /// it starts a task (`run`, not `do`).
+    const CompEffect = struct { at: u32, writes: []const []const []const u8, reads: []const []const []const u8, written_key: bool, run: bool };
+
+    /// The effects of the component whose text is `src` (`CompEffect`), from its markup.
+    fn componentEffects(g: *Gen, src: []const u8) E![]const CompEffect {
+        const decl = try scopem.componentDecl(g.a, src) orelse return &.{};
+        var d: diagm.Diag = .{ .gpa = g.a, .file = "", .src = src };
+        var ps: parse.Parser = .{ .src = src, .gpa = g.a, .diag = &d, .schema = g.opts.schema };
+        const file = ps.parseFile() catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Reported => return &.{},
+        };
+        var names: std.ArrayList([]const u8) = .empty;
+        for (decl.binds) |f| try names.append(g.a, f.name);
+        for (decl.props) |f| try names.append(g.a, f.name);
+        var items: std.ArrayList(ItemAlias) = .empty;
+        var out: std.ArrayList(CompEffect) = .empty;
+        try g.effectsIn(src, file.nodes, names.items, &items, &out);
+        return out.items;
+    }
+
+    /// An `{#each}` item name of a component and the path of its list.
+    const ItemAlias = struct { name: []const u8, path: []const []const u8 };
+
+    fn effectsIn(g: *Gen, src: []const u8, nodes: []const parse.Node, names: []const []const u8, items: *std.ArrayList(ItemAlias), out: *std.ArrayList(CompEffect)) E!void {
+        for (nodes) |*n| switch (n.*) {
+            .element => |*el| {
+                if (std.mem.eql(u8, el.tag.text(src), "boink:effect")) {
+                    var at: ?parse.Expr = null;
+                    var code: ?parse.Expr = null;
+                    var key: ?parse.Expr = null;
+                    var run = false;
+                    for (el.attrs) |x| {
+                        const e = switch (x.value) {
+                            .expr => |e| e,
+                            else => continue,
+                        };
+                        const an = x.name.text(src);
+                        if (std.mem.eql(u8, an, "at")) at = e else if (std.mem.eql(u8, an, "run") or std.mem.eql(u8, an, "do")) {
+                            code = e;
+                            run = std.mem.eql(u8, an, "run");
+                        } else if (std.mem.eql(u8, an, "key")) key = e;
+                    }
+                    const writes = if (at) |e| try g.srcPaths(src, e.toks, names, items.items, true) else &.{};
+                    const rsrc = key orelse code orelse continue;
+                    try out.append(g.a, .{ .at = el.open, .writes = writes, .reads = try g.srcPaths(src, rsrc.toks, names, items.items, false), .written_key = key != null, .run = run });
+                }
+                try g.effectsIn(src, el.kids, names, items, out);
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| try g.effectsIn(src, arm.body, names, items, out);
+                if (x.else_) |b| try g.effectsIn(src, b, names, items, out);
+            },
+            .each => |*ea| {
+                const list = try g.srcPaths(src, ea.src.toks, names, items.items, false);
+                const before = items.items.len;
+                if (ea.pat == null and list.len == 1) try items.append(g.a, .{ .name = ea.item.text(src), .path = list[0] });
+                try g.effectsIn(src, ea.body, names, items, out);
+                items.shrinkRetainingCapacity(before);
+                if (ea.else_) |b| try g.effectsIn(src, b, names, items, out);
+            },
+            .key => |x| try g.effectsIn(src, x.body, names, items, out),
+            .snippet => |x| try g.effectsIn(src, x.body, names, items, out),
+            .render => |x| if (x.fallback) |b| try g.effectsIn(src, b, names, items, out),
+            .await_ => |x| {
+                try g.effectsIn(src, x.pending, names, items, out);
+                if (x.then_) |p| try g.effectsIn(src, p.body, names, items, out);
+                if (x.catch_) |p| try g.effectsIn(src, p.body, names, items, out);
+            },
+            .match_ => |x| for (x.cases) |c| try g.effectsIn(src, c.body, names, items, out),
+            .text, .expr, .const_ => {},
+        };
+    }
+
+    /// The paths of `names` (binds, props) and of items of their lists in `toks`: a name not
+    /// after a dot, then its fields. `labels`: a name before `:` is a writer's name in `at`.
+    fn srcPaths(g: *Gen, src: []const u8, toks: []const lex.Tok, names: []const []const u8, items: []const ItemAlias, labels: bool) E![]const []const []const u8 {
+        var out: std.ArrayList([]const []const u8) = .empty;
+        var i: usize = 0;
+        while (i < toks.len) : (i += 1) {
+            const t = toks[i];
+            if (t.kind != .lower or t.effect or (i > 0 and toks[i - 1].kind == .dot)) continue;
+            if (labels and i + 1 < toks.len and toks[i + 1].kind == .colon) continue;
+            const name = src[t.start..t.end];
+            var path: std.ArrayList([]const u8) = .empty;
+            for (items) |it| if (std.mem.eql(u8, it.name, name)) {
+                path.clearRetainingCapacity();
+                try path.appendSlice(g.a, it.path);
+            };
+            if (path.items.len == 0) {
+                if (!inList(names, name)) continue;
+                try path.append(g.a, name);
+            }
+            while (i + 2 < toks.len and toks[i + 1].kind == .dot and toks[i + 2].kind == .lower) : (i += 2) try path.append(g.a, src[toks[i + 2].start..toks[i + 2].end]);
+            try out.append(g.a, path.items);
+        }
+        return out.items;
+    }
+
+    /// EF4, EFFECT CYCLE at a use (docs/EFFECT_DESIGN.md 7): an effect of the component writes
+    /// a bind whose place here overlaps a place that its key reads, through a bind or a prop
+    /// (`bind:state={x} url={x}`). The component cannot see this; the use can. Gives the line
+    /// of its first effect with `run` (a task: the app needs JSPI on the web), or null.
+    fn useEffectCycle(g: *Gen, el: *const parse.Element, tag: []const u8, binds: []const CompBind) E!?usize {
+        const cs = g.opts.comps orelse return null;
+        if (cs.routeOf(tag) != null) return null;
+        const text = cs.read(cs.ctx, tag) orelse return null;
+        const effects = try g.componentEffects(text);
+        var task: ?usize = null;
+        for (effects) |ef| if (ef.run and task == null) {
+            task = diagm.lineCol(text, ef.at).line;
+        };
+        for (effects) |ef| for (ef.writes) |w| {
+            const wb = for (binds) |b| {
+                if (std.mem.eql(u8, b.name, w[0])) break b;
+            } else continue;
+            const wp = try g.placePath(.{ .root = wb.place.root, .path = try g.concatPath(wb.place.path, w[1..]) });
+            for (ef.reads) |r| {
+                // The places a read is here: a bind's, or what a prop's value reads.
+                var places: std.ArrayList(?[]const u8) = .empty;
+                var how: []const u8 = "";
+                for (binds) |b| if (std.mem.eql(u8, b.name, r[0])) {
+                    try places.append(g.a, try g.placePath(.{ .root = b.place.root, .path = try g.concatPath(b.place.path, r[1..]) }));
+                    how = try g.print("`bind:{s}`", .{b.name});
+                };
+                for (el.attrs) |at| {
+                    if (g.attrKind(at) != .plain or at.value != .expr or !std.mem.eql(u8, at.name.text(g.src), r[0])) continue;
+                    var keep: std.ArrayList(Bound) = .empty;
+                    for (try g.keyReads(g.exprCode(at.value.expr), false, "", &keep)) |kr| {
+                        const p = kr.place orelse continue;
+                        try places.append(g.a, try g.placePath(p));
+                    }
+                    how = try g.print("the prop `{s}`", .{r[0]});
+                }
+                for (places.items) |rp| {
+                    if (wp != null and rp != null and !overlap(wp.?, rp.?)) continue;
+                    const wrote = try std.mem.join(g.a, ".", w);
+                    const read = try std.mem.join(g.a, ".", r);
+                    const at_pos = wb.at.value.expr.span.start;
+                    if (ef.written_key) {
+                        try g.diag.warn(at_pos, "EFFECT CYCLE", "An effect of `{s}` writes `{s}` and its `key` reads `{s}`: here `bind:{s}` and {s} are one place, so each write of it can start the task again. Make sure the key stops changing, or bind other places.", .{ tag, wrote, read, w[0], how });
+                        break;
+                    }
+                    return g.fail(at_pos, "EFFECT CYCLE", "An effect of `{s}` writes `{s}` and starts again when `{s}` changes: here `bind:{s}` and {s} are one place. Bind other places.", .{ tag, wrote, read, w[0], how });
+                }
+            }
+        };
+        return task;
+    }
+
     fn analyseComponent(g: *Gen, el: *const parse.Element) E!void {
         // The content a use gives for the slots (JF7), and the slots it leaves out (SR1): checked
         // against the component's slot table.
@@ -7988,6 +8138,7 @@ pub const Gen = struct {
         // D9: a component that uses itself is one module: it does not import itself.
         if (!(g.component and g.opts.route == null and std.mem.eql(u8, tag, g.opts.module))) try g.addImport(try g.print("import {s}", .{tag}));
         const binds = try g.componentBinds(el);
+        const task_line = try g.useEffectCycle(el, tag, binds);
         const depth: u32 = @intCast(g.each_stack.items.len);
         // SR5B: a use in a body of a recursive part: the level (`boink_l`, the env entries of the
         // levels above the body) is in its step, and each helper takes it as its `boink_d`.
@@ -8126,7 +8277,9 @@ pub const Gen = struct {
         // SR5B: in a body of a recursive part a component's use has its labels too: they are
         // relative to the node of the level, as the holes of the body are (S3).
         const cdeps: u64 = if ((g.component and !lvl) or binds.len == 0) ALL_FIELDS else reads;
-        try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
+        // EF4: a component whose effect starts a task makes the app need JSPI on the web.
+        const tnote = if (task_line) |l| try g.print("starts a task (`<boink:effect run>` at {s}.boink:{d}): the app needs JSPI on the web", .{ tag, l }) else "";
+        try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps, .note = tnote });
         // The write base of the use (AW14 D2, named CB1): a KEYED with the base mark around
         // the view (an op 7 with `n` 0 before op 100 in the op list).
         // A use with content in a component (C3): the base has the module's name, so it keeps
@@ -8678,7 +8831,8 @@ pub const Gen = struct {
     /// A key node keeps one template for all keys (`Switch(2, ...)`); no key, a plain task node.
     fn lowerEffect(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub) E!VNode {
         const ef = try g.effectForm(el, tag);
-        if (g.pureComponent()) return g.fail(el.open, "COMPONENT", "`<{s}>` in a component: not yet. Put it in the template that uses the component.", .{tag});
+        // EF4 (docs/EFFECT_DESIGN.md 7): not in the first version.
+        if (g.sr_cur != null) return g.fail(el.open, "EFFECT FORM", "`<{s}>` in the body of a recursive part: not in this version. Put it in a component that the part uses.", .{tag});
         const rc = if (ef.do_) |d| d.body else g.exprCode(ef.run.?);
         const run_pos = if (ef.do_) |d| d.body.start else ef.run.?.span.start;
         const what: []const u8 = if (ef.do_ != null) "do" else "task";
@@ -12164,7 +12318,14 @@ pub const Gen = struct {
             // `ctx.at(...).run!(t)`: `t` goes to its wrapper, `boink_at_N(t)` (X2).
             for (g.cur_at) |site| if (site.arg == i or site.end == i) {
                 if (s.span) |sp| try body.copyTo(&s.line, g.a, sp, t.start);
-                if (site.arg == i and g.component) {
+                if (site.arg == i and g.pureComponent()) {
+                    // EF4: the binds' `Scope`s and the depth of the use; the env is the one of
+                    // each read and write (`placedWriterOf`).
+                    g.markScope();
+                    g.markProps();
+                    g.markD();
+                    try s.line.s(g.a, try g.print("boink_at_{d}(boink_step, boink_props, boink_d, ", .{site.helper}));
+                } else if (site.arg == i and g.component) {
                     // RT2: the binds' `Scope`s and the place of the call (`bindWriterOf`).
                     g.markProps();
                     g.markEnv();
@@ -12606,6 +12767,8 @@ pub const Gen = struct {
             return g.fail(pos, "PLACE", "`{s}` is not a path: `ctx.at` takes paths of the model (`hits`, `feed.items`), `name: path`, groups `name: (a, b)` and `model`.", .{try g.shortText(text)});
         const pl = try g.place(p.root, p.path) orelse if (g.opts.route) |r|
             return g.fail(pos, "PLACE", "`{s}` is not a field of this {s}'s `Model` or the name of a layout above it: in a {s}, `ctx` is the root's, so `ctx.at` names {s}.", .{ try g.shortText(text), r.word(), r.word(), try g.atNames() })
+        else if (g.component)
+            return g.compPlaceFail(pos, text)
         else
             return g.fail(pos, "PLACE", "`{s}` is not a model field or an item: `ctx.at` names the places the task writes.", .{p.root});
         const segs: []const []const u8 = switch (pl.root) {
@@ -12624,7 +12787,16 @@ pub const Gen = struct {
             if (pl.root != .field) return g.fail(pos, "PLACE", "`{s}` is not a field of this {s}'s `Model` or the name of a layout above it: in a {s}, `ctx` is the root's, so `ctx.at` names {s}.", .{ try g.shortText(text), r.word(), r.word(), try g.atNames() });
             return .{ .place = pl, .segs = segs, .last = segs[segs.len - 1] };
         }
-        if (g.innermostEach()) |id| {
+        // EF4: in a component, `ctx` is the root's: a place is a bind or an item under one,
+        // reached through the binds' `Scope`s.
+        if (g.component) {
+            const bad = switch (pl.root) {
+                .field => false,
+                .item => g.rootField(pl) == null,
+                else => true,
+            };
+            if (bad) return g.compPlaceFail(pos, text);
+        } else if (g.innermostEach()) |id| {
             const item = g.eaches.items[id].item_name;
             if (pl.root != .item or pl.root.item != id)
                 return g.fail(pos, "PLACE", "`{s}` is not a path of the item `{s}`: in an `{{#each}}`, `ctx` is the item's, so `ctx.at` names paths of `{s}` (`{s}`, `{s}.field`).", .{ text, item, item, item, item });
@@ -12646,8 +12818,9 @@ pub const Gen = struct {
         const n: u32 = @intCast(g.at_helpers.items.len);
         var o: Buf = .{};
         // In a route file (RT2) a writer reaches its place through the `Scope` of the bind,
-        // with the env and depth of the handler's call.
-        if (g.component) {
+        // with the env and depth of the handler's call. In a component (EF4), with the env
+        // of each read and write: the header is written after the body, which says what it uses.
+        if (g.pureComponent()) {} else if (g.component) {
             try o.f(g.a, "boink_at_{d} = |boink_props, boink_env, boink_d, boink_t!| |boink_io|\n", .{n});
         } else try o.f(g.a, "boink_at_{d} = |boink_t!| |boink_io|\n", .{n});
         if (ws.len == 1 and !ws[0].named) {
@@ -12663,6 +12836,13 @@ pub const Gen = struct {
             }
             try o.s(g.a, "\t\t},\n\t)");
         }
+        if (g.pureComponent()) {
+            const t = o.text.items;
+            var h: Buf = .{};
+            try h.f(g.a, "boink_at_{d} = |{s}boink_step, {s}boink_props, {s}boink_d, boink_t!| |boink_io|\n", .{ n, if (usesWord(t, "boink_step")) "" else "_", if (usesWord(t, "boink_props")) "" else "_", if (usesWord(t, "boink_d")) "" else "_" });
+            try h.buf(g.a, o);
+            o = h;
+        }
         try g.at_helpers.append(g.a, .{ .comment = try g.print("# {s} {s}", .{ try g.locStr(pos), what }), .text = o });
         return n;
     }
@@ -12675,6 +12855,7 @@ pub const Gen = struct {
     /// `Writer.of(boink_io, k, lens)` of `w`, the lines after the first at `depth` tabs. The
     /// lenses write in place (`{ ..s, f: f(s.f) }`, docs/BOINK_TASK_WRITES.md Y0.6 row 3).
     fn writerOf(g: *Gen, o: *Buf, w: AtWriter, k: u32, depth: usize) E!void {
+        if (g.pureComponent()) return g.placedWriterOf(o, w, k, depth);
         if (g.component) return g.bindWriterOf(o, w, k, depth);
         const tabs = "\t\t\t\t\t\t\t\t";
         if (!w.group) {
@@ -12720,6 +12901,11 @@ pub const Gen = struct {
             try o.f(g.a, "{s}\t\t\t{{ ..{s}{s} }}\n", .{ t, cur, top.items });
         } else try o.f(g.a, "{s}\t\t\t{s}\n", .{ t, cur });
         try o.f(g.a, "{s}\t\t}},\n{s}\t),\n{s})", .{ t, t, t });
+    }
+
+    /// EF4: a place of `at` in a component that is not a bind or an item under one.
+    fn compPlaceFail(g: *Gen, pos: u32, text: []const u8) E {
+        return g.fail(pos, "PLACE", "`{s}` is not a path of a bindable prop: in a component, `at` names its binds ({s}) and items of their lists.", .{ try g.shortText(text), if (g.fields.len == 0) "it declares none" else try g.atNames() });
     }
 
     /// The names `ctx.at` takes in a route file (RT2): its `Model` fields and the names of
@@ -12773,6 +12959,50 @@ pub const Gen = struct {
         }
         try o.f(g.a, "{s}\t\t\t{s}\n", .{ t, cur });
         try o.f(g.a, "{s}\t\t}},\n{s}\t),\n{s})", .{ t, t, t });
+    }
+
+    /// `writerOf` in a component (EF4, docs/EFFECT_DESIGN.md 7): `Writer.placed`, whose `get`
+    /// and `over` take the env of each read and write, so a use in an item that moved writes
+    /// its own row. The places are binds or items under one, read through the binds' `Scope`s.
+    fn placedWriterOf(g: *Gen, o: *Buf, w: AtWriter, k: u32, depth: usize) E!void {
+        const tabs = "\t\t\t\t\t\t\t\t";
+        // The marks go to the helper table: the act that calls the helper does not read the env.
+        const saved = g.table;
+        const hk = @backingInt(Table.helper);
+        const marks = .{ g.uses_env[hk], g.uses_d[hk], g.uses_scope[hk], g.uses_props[hk], g.uses_cn[hk], g.uses_ev[hk] };
+        g.table = .helper;
+        defer {
+            g.table = saved;
+            g.uses_env[hk], g.uses_d[hk], g.uses_scope[hk], g.uses_props[hk], g.uses_cn[hk], g.uses_ev[hk] = marks;
+        }
+        if (!w.group) {
+            const p = w.places[0];
+            const get = try g.readPlace(p, "boink_m");
+            const over = try g.overPlace("boink_m", p);
+            try o.f(g.a, "Writer.placed(boink_io, {d}, |boink_m, {s}| {s}, |boink_m, {s}, boink_f| {s})", .{ k, if (usesWord(get, "boink_env")) "boink_env" else "_", get, if (usesWord(over, "boink_env")) "boink_env" else "_", over });
+            try g.addImport("import core.Writer");
+            return;
+        }
+        var rec: std.ArrayList(u8) = .empty;
+        try rec.appendSlice(g.a, "{ ");
+        for (w.places, w.fields, 0..) |p, f, x| try rec.print(g.a, "{s}{s}: {s}", .{ if (x > 0) ", " else "", f, try g.readPlace(p, "boink_m") });
+        try rec.appendSlice(g.a, " }");
+        const t = tabs[0..depth];
+        try o.f(g.a, "Writer.placed(\n{s}\tboink_io,\n{s}\t{d},\n", .{ t, t, k });
+        try o.f(g.a, "{s}\t|boink_m, {s}| {s},\n", .{ t, if (usesWord(rec.items, "boink_env")) "boink_env" else "_", rec.items });
+        var body: std.ArrayList(u8) = .empty;
+        var cur: []const u8 = "boink_m";
+        for (w.places, w.fields, 0..) |p, f, x| {
+            const nv = try g.print("boink_m{d}", .{x + 1});
+            const up = try g.writePlace(cur, p, try Buf.of(g.a, try g.print("boink_g.{s}", .{f})), false);
+            try body.print(g.a, "{s}\t\t{s} = {s}\n", .{ t, nv, up.text.items });
+            cur = nv;
+        }
+        const env_used = usesWord(rec.items, "boink_env") or usesWord(body.items, "boink_env");
+        try o.f(g.a, "{s}\t|boink_m, {s}, boink_f| {{\n{s}\t\tboink_g = boink_f({s})\n", .{ t, if (env_used) "boink_env" else "_", t, rec.items });
+        try o.s(g.a, body.items);
+        try o.f(g.a, "{s}\t\t{s}\n", .{ t, cur });
+        try o.f(g.a, "{s}\t}},\n{s})", .{ t, t });
     }
 
     const ModeInfo = struct { mode: u8, word: []const u8 };
@@ -12886,7 +13116,7 @@ pub const Gen = struct {
         if (pre) |pa| try g.pushParam(pa, "", false);
         if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
         // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
-        if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.opts.route != null) null else g.innermostEach() } });
+        if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.component) null else g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const body = if (at_) |at| try g.handlerBody(at, el) else syn.body.?;
         const pbody: ?Body = if (pre) |pa| try g.handlerBody(pa, el) else syn.pre;
@@ -18358,6 +18588,96 @@ test "EFFECT DO (EF3): a write or a task in `do` is refused at its place" {
         try std.testing.expectEqualStrings(c.title, d.items.items[0].title);
         try std.testing.expectEqualStrings(c.text, d.items.items[0].body);
         try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, d.items.items[0].pos);
+    }
+}
+
+test "component effects (EF4): writers with the env of each write, relative tokens, the places of `at`, and EFFECT CYCLE at a use" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const look = "<script lang=\"roc\" component>\nBinds : { value : Str, state : Str, rows : List({ id : U64, q : Str, a : Str }) }\nProps : { url : Str }\n</script>\n" ++
+        "<p>{state}<boink:effect at={state} run={|io, w| look!(url, value, io, w)} /><boink:effect do={|ctx| ctx.log!(value)} />" ++
+        "{#each rows as r (r.id)}<boink:effect at={r.a} run={|io, w| look!(url, r.q, io, w)} />{/each}</p>";
+    var d: Diag = .{ .gpa = a, .file = "Look.boink", .src = look };
+    const out = try compile(a, look, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.html }, &d);
+    for ([_][]const u8{
+        // `Writer.placed`: `get` and `over` take the env of the read or write, not of the start.
+        "boink_at_0 = |_boink_step, boink_props, boink_d, boink_t!| |boink_io|\n\tboink_t!(Io.effects(boink_io), Writer.placed(boink_io, 0, |boink_m, boink_env| (boink_props.state.get)(boink_m, boink_env, boink_d), |boink_m, boink_env, boink_f| (boink_props.state.over)(boink_m, boink_env, boink_d, boink_f)))",
+        // An item under a bind: through the item's accessors, from the root `Ctx` (no zoom).
+        "Writer.placed(boink_io, 0, |boink_m, boink_env| boink_item_0(boink_step, boink_props, boink_m, boink_env, boink_d).a, |boink_m, boink_env, boink_f| boink_over_0(boink_step, boink_props, boink_m, boink_env, boink_d, |r| { ..r, a: boink_f(r.a) }))",
+        "boink_ctx.run!(boink_at_0(boink_step, boink_props, boink_d, |io, w| look!(",
+        "ctx = Ctx.effects(boink_ctx)",
+        // Relative tokens: the engine joins them to the write base of the use.
+        "Sub(\"task\", \">state\"",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Ctx.zoom") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Writer.of(") == null);
+    // The places of `at` in a component, and an effect in the body of a recursive part.
+    const head = "<script lang=\"roc\" component>\nBinds : { state : Str }\n</script>\n";
+    const Bad = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    for ([_]Bad{
+        .{ .body = "<p><boink:effect at={model} run={|io, w| put!(io, w)} /></p>", .title = "COMPONENT", .text = "`model` in a component: a component has no model. Read and write its bindable props by name (`state`).", .at = "model}" },
+        .{ .body = "<p>{#await |io| get!(io) then v}<boink:effect at={v} run={|io, w| put!(io, w)} />{/await}</p>", .title = "PLACE", .text = "`v` is not a path of a bindable prop: in a component, `at` names its binds (`state`) and items of their lists.", .at = "v} run" },
+        .{ .body = "<p><boink:effect at={state} run={|io, w| put!(state, io, w)} /></p>", .title = "EFFECT CYCLE", .text = "This effect writes `state` and starts again when `state` changes. Read it with `w.read!`, or write a `key`.", .at = "state} run" },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d2: Diag = .{ .gpa = a, .file = "C.boink", .src = src };
+        errdefer std.debug.print("{s}\n{s}\n", .{ c.body, d2.out.items });
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &d2));
+        try std.testing.expectEqualStrings(c.title, d2.items.items[0].title);
+        try std.testing.expectEqualStrings(c.text, d2.items.items[0].body);
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, d2.items.items[0].pos);
+    }
+    {
+        const rec = "<script lang=\"roc\" component>\nimport Tree\nBinds : { node : Tree }\n</script>\n<li><boink:effect at={node.name} run={|io, w| put!(io, w)} />{#each node.kids as k (k.id)}<T bind:node={k} />{/each}</li>";
+        var d3: Diag = .{ .gpa = a, .file = "T.boink", .src = rec };
+        try std.testing.expectError(error.Reported, compile(a, rec, .{ .file = "T.boink", .module = "T", .schema = &schemam.html }, &d3));
+        try std.testing.expectEqualStrings("EFFECT FORM", d3.items.items[0].title);
+        try std.testing.expectEqualStrings("`<boink:effect>` in the body of a recursive part: not in this version. Put it in a component that the part uses.", d3.items.items[0].body);
+    }
+    // At a use: a bind and a prop, or two binds, of one place.
+    const keyed = "<script lang=\"roc\" component>\nBinds : { state : Str }\nProps : { url : Str }\n</script>\n<p><boink:effect key={url} at={state} run={|io, w| look!(url, io, w)} /></p>";
+    const Sib = struct {
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            if (std.mem.eql(u8, name, "Look")) return look;
+            if (std.mem.eql(u8, name, "Keyed")) return keyed;
+            return null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read };
+    const phead = "<script lang=\"roc\">\nimport Look\nimport Keyed\nModel : { x : Str, y : Str, rows : List({ id : U64, q : Str, a : Str }), ts : List({ id : U64, x : Str, rows : List({ id : U64, q : Str, a : Str }) }) }\n</script>\n";
+    const Use = struct { body: []const u8, text: ?[]const u8 = null, warn: ?[]const u8 = null };
+    for ([_]Use{
+        .{ .body = "<main><Look bind:state={x} bind:value={y} bind:rows={rows} url={x} /></main>", .text = "An effect of `Look` writes `state` and starts again when `url` changes: here `bind:state` and the prop `url` are one place. Bind other places." },
+        .{ .body = "<main><Look bind:state={x} bind:value={x} bind:rows={rows} url={y} /></main>", .text = "An effect of `Look` writes `state` and starts again when `value` changes: here `bind:state` and `bind:value` are one place. Bind other places." },
+        .{ .body = "<main><Look bind:state={x} bind:value={y} bind:rows={rows} url={\"${x}/\"} /></main>", .text = "An effect of `Look` writes `state` and starts again when `url` changes: here `bind:state` and the prop `url` are one place. Bind other places." },
+        // An item of a bind's list: `r.a` of `rows` is `rows.a` here, and so is the read of `x`'s place.
+        .{ .body = "<main>{#each ts as t (t.id)}<Look bind:state={t.x} bind:value={y} bind:rows={t.rows} url={y} />{/each}</main>" },
+        .{ .body = "<main><Look bind:state={x} bind:value={y} bind:rows={rows} url={y} /></main>" },
+        .{ .body = "<main><Keyed bind:state={x} url={x} /></main>", .warn = "An effect of `Keyed` writes `state` and its `key` reads `url`: here `bind:state` and the prop `url` are one place, so each write of it can start the task again. Make sure the key stops changing, or bind other places." },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ phead, c.body });
+        var d4: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+        errdefer std.debug.print("{s}\n{s}\n", .{ c.body, d4.out.items });
+        if (c.text) |t| {
+            try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps }, &d4));
+            try std.testing.expectEqualStrings("EFFECT CYCLE", d4.items.items[0].title);
+            try std.testing.expectEqualStrings(t, d4.items.items[0].body);
+            try std.testing.expectEqual(std.mem.indexOf(u8, src, "bind:state={").? + "bind:state={".len, d4.items.items[0].pos);
+            continue;
+        }
+        const ex = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps, .explain = .text }, &d4);
+        if (c.warn) |w| {
+            try std.testing.expectEqualStrings(w, d4.items.items[0].body);
+        } else {
+            try std.testing.expectEqual(@as(usize, 0), d4.items.items.len);
+            // The use says which component starts a task: the app needs JSPI on the web.
+            try expectIn(ex.explain, &.{"(starts a task (`<boink:effect run>` at Look.boink:5): the app needs JSPI on the web)"}, &.{});
+        }
     }
 }
 

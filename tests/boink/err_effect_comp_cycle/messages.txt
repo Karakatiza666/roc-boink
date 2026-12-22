@@ -1,0 +1,7 @@
+── ● EFFECT CYCLE ── A.boink:10:20
+
+10 | 	<Look bind:state={x} url={x} />
+     	                  ^
+
+An effect of `Look` writes `state` and starts again when `url` changes: here `bind:state` and the prop `url` are one place. Bind other places.
+

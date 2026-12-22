@@ -1,0 +1,16 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+
+Binds : { state : Str }
+
+Props : { url : Str }
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |url, _io, w| {
+	w.write!(|_| url)
+	Ok({})
+}
+</script>
+
+<p>{state}<boink:effect key={url} at={state} run={|io, w| look!(url, io, w)} /></p>

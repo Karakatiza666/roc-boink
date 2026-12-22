@@ -33,6 +33,12 @@ Writer(a) :: {
 	of : Io(s), U32, Lens(s, a) -> Writer(a)
 	of = |io, k, lens| { access!: Io.writer_access(io, k, lens) }
 
+	## Writer `k` of the task of `io`, through `get` and `over`, which take the env of each
+	## read and write (docs/EFFECT_DESIGN.md 7). For the effects of a component: the place
+	## of a bind is found again at each write, so a row that moved keeps its writes.
+	placed : Io(s), U32, (s, List(U64) -> a), (s, List(U64), (a -> a) -> s) -> Writer(a)
+	placed = |io, k, get, over| { access!: Io.placed_access(io, k, get, over) }
+
 	## Change the place now, as `Io.write!`.
 	write! : Writer(a), (a -> a) => {}
 	write! = |w, f| {

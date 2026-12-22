@@ -1,0 +1,11 @@
+<script lang="roc">
+import Keyed
+
+# EF4: a written `key` that the use binds to a place the effect writes is a warning, as in a
+# template (docs/EFFECT_DESIGN.md 4.3): it can be meant, and it ends when the key stops changing.
+Model : { x : Str }
+</script>
+
+<main>
+	<Keyed bind:state={x} url={x} />
+</main>

@@ -1,0 +1,21 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+
+# EF4: in a component, `at` names its binds and items of their lists: not a part value.
+Binds : { state : Str }
+
+get! : Io({}) => Try(Str, [Canceled])
+get! = |_io| Ok("v")
+
+put! : Io({}), Writer(Str) => Try({}, [Canceled])
+put! = |_io, w| {
+	w.write!(|_| "x")
+	Ok({})
+}
+</script>
+
+<p>
+	{state}
+	{#await |io| get!(io) then v}<boink:effect at={v} run={|io, w| put!(io, w)} />{/await}
+</p>

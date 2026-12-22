@@ -1,0 +1,7 @@
+── ○ EFFECT CYCLE ── A.boink:10:21
+
+10 | 	<Keyed bind:state={x} url={x} />
+     	                   ^
+
+An effect of `Keyed` writes `state` and its `key` reads `url`: here `bind:state` and the prop `url` are one place, so each write of it can start the task again. Make sure the key stops changing, or bind other places.
+

@@ -1,0 +1,11 @@
+<script lang="roc">
+import Look
+
+# EF4: the effect of `Look` writes `state` and reads `url`; here both are `x`, so each write
+# would start it again. The component cannot see this: the use is checked.
+Model : { x : Str }
+</script>
+
+<main>
+	<Look bind:state={x} url={x} />
+</main>

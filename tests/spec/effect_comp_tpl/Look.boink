@@ -1,0 +1,25 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+
+# The component of tests/spec/specs/effect_comp.scm (EF4): an effect in a component. Its task
+# counts its start, waits until `go` is true, then writes `state` of its own row.
+Binds : { value : Str, state : Str, go : Bool, starts : U64 }
+
+Props : { tag : Str }
+
+Writers : { state : Writer(Str), go : Writer(Bool), starts : Writer(U64) }
+
+look! : Str, Str, Io({}), Writers => Try({}, [Canceled])
+look! = |tag, value, _io, w| {
+	w.starts.write!(|n| n + 1)
+	_ = w.go.when!(|g| if g Ok({}) else Err({}))?
+	w.state.write!(|_| "${tag}:${value}")
+	Ok({})
+}
+</script>
+
+<li class="row">
+	<b class="state">{state}</b>
+	<boink:effect at={state, go, starts} run={|io, w| look!(tag, value, io, w)} />
+</li>

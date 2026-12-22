@@ -1,0 +1,16 @@
+test "effect in a component: after a reverse and a drop each write stays on its row"
+ok 1 expect-text css "#starts" "1 1 1"
+ok 2 expect-text css "#states" "a= b= c="
+ok 3 click css "#reverse"
+ok 4 expect-text css "#states" "c= b= a="
+ok 5 expect-text css "#starts" "1 1 1"
+ok 6 expect-law
+ok 7 click css "#drop"
+ok 8 expect-text css "#states" "b= a="
+ok 9 expect-text css "#starts" "1 1"
+ok 10 click css "#go"
+ok 11 expect-text css "#states" "b=t:b a=t:a"
+ok 12 expect-text css ".row:nth-child(1) .state" "t:b"
+ok 13 expect-text css "#starts" "1 1"
+ok 14 expect-law
+passed 14 of 14

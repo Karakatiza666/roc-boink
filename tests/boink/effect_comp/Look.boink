@@ -1,0 +1,42 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+
+# Effects in a component (EF4, docs/EFFECT_DESIGN.md 7): `at` names binds and items of their
+# lists, the writers are `Writer.placed` (the env of each write finds the row of the use),
+# the tokens are relative, and the key reads binds and props.
+Tag : { id : U64, q : Str, a : Str }
+
+Binds : { value : Str, state : Str, tags : List(Tag), count : U64 }
+
+Props : { url : Str }
+
+look! : Str, Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |url, value, io, w| {
+	io.sleep!(10)?
+	w.write!(|_| "${url} ${value}")
+	Ok({})
+}
+
+both! : Io({}), { pair : Writer({ a : Str, count : U64 }) } => Try({}, [Canceled])
+both! = |_io, w| {
+	w.pair.write!(|p| { a: "${p.a}!", count: p.count + 1 })
+	Ok({})
+}
+</script>
+
+<div class="look">
+	<p>{state} {count}</p>
+	<boink:effect at={state} run={|io, w| look!(url, value, io, w)} />
+	<boink:effect do={|ctx| ctx.log!(value)} />
+	<boink:effect run={|io| io.sleep!(1)} />
+	<ul>
+		{#each tags as t (t.id)}
+			<li>
+				{t.a}
+				<boink:effect at={t.a} run={|io, w| look!(url, t.q, io, w)} />
+				<boink:effect key={t.id} at={pair: (t.a, count)} run={|io, w| both!(io, w)} />
+			</li>
+		{/each}
+	</ul>
+</div>

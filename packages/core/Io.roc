@@ -164,6 +164,27 @@ Io(s) :: {
 			}
 	}
 
+	## For core `Writer.placed` (docs/EFFECT_DESIGN.md 7): as `writer_access`, but `get` and
+	## `over` take the env that the host gives with each read and write, not the env of the
+	## start. A writer of a component in an `each` item then finds its row by the env of the
+	## write, also after a reorder of the rows.
+	placed_access : Io(s), U32, (s, List(U64) -> a), (s, List(U64), (a -> a) -> s) -> (U32, (a -> a) => [Value(a), Wrote, Canceled])
+	placed_access = |io, k, get, over| {
+		tag = 256 * (k + 1)
+		|mode, f|
+			if mode < 2 {
+				(io.write!)(mode + tag, |s, env| over(s, env, f))
+				Wrote
+			} else if mode == 4 {
+				if ((io.call!)(3, 0, "", []).status == 2) Canceled else Wrote
+			} else if mode == 3 and (io.call!)(13, 0, "", []).status == 2 {
+				Canceled
+			} else {
+				(s, env) = (io.model!)({})
+				Value(get(s, env))
+			}
+	}
+
 	# ------------------------------------------------------------ time
 
 	## Wait `ms` milliseconds.
