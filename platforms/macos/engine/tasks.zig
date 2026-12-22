@@ -679,7 +679,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
 // Kind 78 (`io.exclusive!` takes a lock, ST10): the file `<dir>/<name>.lock` under `flock`, tried
 // every `Locks.POLL_MS` on the task's scheduler, so a canceled task stops waiting at once and
 // the main thread never blocks. `<dir>` (made with its missing parents) is `$BOINK_LOCK_DIR`, else
-// on macOS `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>/boink-locks`; a test
+// on macOS and iOS `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>/boink-locks`; a test
 // run (and a process with neither, and every Android process without the variable) holds names only. The hold belongs to the task: `onEnd` ends it.
 // 200 and the hold's number; 6 when this task holds the name already or the file fails; 2
 // when canceled.
@@ -689,7 +689,7 @@ fn lockTake(i: *Info, name: []const u8) Answer {
         return waitStatus(false);
     }
     var buf: [1024]u8 = undefined;
-    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (builtin.os.tag != .macos) null else if (getenv("HOME")) |h| blk: {
+    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (!builtin.os.tag.isDarwin()) null else if (getenv("HOME")) |h| blk: {
         const app = if (getenv("BOINK_APP_NAME")) |n| std.mem.span(n) else "boink-app";
         break :blk std.fmt.bufPrint(&buf, "{s}/Library/Application Support/{s}/boink-locks", .{ std.mem.span(h), app }) catch null;
     } else null;

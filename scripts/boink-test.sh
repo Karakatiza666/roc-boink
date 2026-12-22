@@ -20,7 +20,7 @@
 # scope rules of the language server (zig/boink/src/scope.zig) agree with the generator.
 #   run.sh: a script that runs boink itself (`boink dev` with dev_keep/), given boink,
 #   roc and a work directory; exit 0 passes.
-# Then `boink check` of each examples/<app>/, examples/macos/<app>/ and examples/android/<app>/ that has .boink
+# Then `boink check` of each examples/<app>/, examples/macos/<app>/ and examples/android/<app>/ and examples/ios/<app>/ that has .boink
 # files, and `roc check` and `roc test` of each examples/macos/<app>/ without them: the
 # L3 apps of the macOS platform, whose host does not build on Linux (docs/TEMPLATE_TARGETS.md T12).
 # Run from the repo root. Writes only under .tmp/boink-test/.
@@ -178,7 +178,7 @@ for case in tests/boink/*/; do
   echo "PASS $name"
 done
 # The .boink examples compile: boink check stages each app and runs roc check on it.
-for dir in examples/*/ examples/macos/*/ examples/android/*/; do
+for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
   # A platform folder (examples/android/, examples/macos/) is no app: it has no app.roc.
   [ -f "${dir}app.roc" ] || continue
   # A routed example (a routes/ tree, RT3): `boink test` runs its app's expects and the

@@ -40,6 +40,7 @@
 ### Tests and tools
 
 - The DVUI spec drivers build an app with `.boink` templates with boink; the DVUI counter and todo list templates have specs.
+- `zig build ios-engine` builds the engine for the iOS simulator and iOS devices on Linux, and `zig build ios-archive` checks the app archive of `platforms/ios` and `boink ios-retag sim|device`, which marks it for iOS.
 - The group `nav` of `zig build android-device` checks the native stack: state kept below a screen, the bar, the back gesture and its preview, a push during a gesture, the pane title, and a stack 20 deep.
 - `tests/boink/routes_stack` checks the stack form of the router; `mobile-parity` records `examples/android/routes` for `android` and `ios`, with the mutant "no LEAVE at a pop".
 - The release-notes test requires the `roc:` entry in each header, and ignores it as a platform or package.

@@ -1,0 +1,316 @@
+## The Boink platform for native iOS apps (docs/MOBILE_DEV_DESIGN.md 3): the Roc side of a
+## SwiftUI app. It has the `requires`, `provides` and `hosted` of the macOS and Android
+## platforms, so the engine adapter (`platforms/macos/engine`, built for iOS by
+## `zig build ios-engine`) runs it and the glue is the macOS glue byte for byte
+## (`scripts/glue.sh --check ios`). The views come from `packages/mobile` (`Mobile.roc`).
+##
+## The app is one value, `main : App(Model)` (core `App`). It gives its view as template ops
+## (the field `ops`): a `.boink` app gives the module's ops (`main = App.{ init!, view, ops }`
+## with `ops = Counter.ops`). `view` stays for the static render (`roc_render`).
+##
+## Roc has no iOS target: the app is an archive of a macOS target (`arm64mac`) that
+## `boink ios-retag` marks for the iOS simulator or a device before the Swift host links it.
+## `x64glibc` is the archive of the Linux tests. Apps import the platform as `pf`.
+platform ""
+	requires {
+		[Model : model] for main : App(model)
+	}
+	exposes [Worker]
+	packages {
+		# The core package (layer 2). Apps add this same path, so the app,
+		# `packages/mobile` and the platform see one nominal `View`, `Ctx` and `Template`.
+		core: "../../packages/core/main.roc",
+		# The Roc nightly that this platform is built and tested with.
+		roc: "nightly-2026-12-16-0107675",
+	}
+	provides {
+		"roc_drop_diff": drop_diff_for_host,
+		"roc_drop_hole": drop_hole_for_host,
+		"roc_drop_keys": drop_keys_for_host,
+		"roc_drop_model": drop_model_for_host,
+		"roc_drop_str": drop_str_for_host,
+		"roc_init": init_for_host!,
+		"roc_inspect": inspect_for_host,
+		"roc_keep_load": keep_load_for_host,
+		"roc_keep_save": keep_save_for_host,
+		"roc_render": render_for_host,
+		"roc_view": view_for_host,
+	}
+	hosted {
+		"roc_call": Host.call!,
+		"roc_cancel": Host.cancel!,
+		"roc_cancel_key": Host.cancel_key!,
+		"roc_dev": Host.dev!,
+		"roc_edit": Host.edit!,
+		"roc_env": Host.env!,
+		"roc_fail": Host.fail!,
+		"roc_log": Host.log!,
+		"roc_model": Host.model!,
+		"roc_settle": Host.settle!,
+		"roc_start": Host.start!,
+		"roc_timer": Host.timer!,
+		"roc_work": Host.work!,
+		"roc_work_take": Host.work_take!,
+		"roc_write": Host.write!,
+	}
+	targets: {
+		inputs_dir: "targets/",
+		# The app alone as an archive. arm64mac is the iOS archive (`boink ios-retag` marks it);
+		# x64glibc is the Linux test target (`zig build ios-archive`).
+		arm64mac: {
+			inputs: [app],
+			output: Archive,
+		},
+		x64glibc: {
+			inputs: [app],
+			output: Archive,
+		},
+	}
+
+import core.App
+import core.View
+import core.Ctx
+import core.Out
+import core.Await
+import core.Template exposing [Block]
+import Host
+import Worker
+
+# The host keeps the model as an opaque `Box(Model)`. It calls holes, handlers,
+# branches and replies as boxed functions (core.Template), so it never sees the
+# model layout. A boxed function takes one record and consumes it: the host adds
+# a reference to the model first when it keeps the model.
+
+# The root block has handle 0, so replies of `init!` go to the root. A dev build first turns
+# on the host's dev mode (`Host.dev!`); a production build never names `roc_dev`.
+init_for_host! : Str => Box(Model)
+init_for_host! = |flags| {
+	match main.?dev {
+		Ok(_) => Host.dev!({})
+		Err(MissingField) => {}
+	}
+	Box.box(app_init!(flags, ctx_for(0)))
+}
+
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild, with the
+# app's `keep`. Read only in a dev build (`main.?dev`), so the compiler drops `keep` and the
+# model's codec from a build without `dev`.
+keep_save_for_host : Box(Model) -> Try(Str, Str)
+keep_save_for_host = |b|
+	match main.?dev {
+		Ok(_) =>
+			match main.?keep {
+				Ok(keep) => (keep.save)(Box.unbox(b))
+				Err(MissingField) => Err("no keep")
+			}
+		Err(MissingField) => Err("no keep")
+	}
+
+keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+keep_load_for_host = |text, b|
+	match main.?dev {
+		Ok(_) =>
+			match main.?keep {
+				Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|k| Box.box(k))
+				Err(MissingField) => Err("no keep")
+			}
+		Err(MissingField) => Err("no keep")
+	}
+
+app_init! : Str, Ctx(Model) => Model
+app_init! = main.init!
+
+## The view as template ops (D7). The engine adapter compiles them. The host calls `roc_view`
+## once at the start, before the screen opens: an app without `ops` crashes there, and the
+## host prints the text and stops. An app with `ops` has no trace of the branch.
+view_for_host : {} -> Template(Model)
+view_for_host = |{}|
+	match main.?ops {
+		Ok(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
+		Err(MissingField) => crash "This app has no template. The iOS platform draws native controls from a template: write the view in a .boink file and build with `boink build`."
+	}
+
+# The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
+# to the host, which swaps it in for the pending part of the await whose block is `block`.
+settle_for! : Block, Template(Model) => {}
+settle_for! = |block, table| Host.settle!(block, Box.box(table))
+
+# The roots of a settled table (a stack: the part, then op 0): op 0 is a text hole that
+# renders the part in law mode, for the render law (the engine's `lawPage`). The render is
+# boxed, so the hole's closure captures only the box (BOINK_TASK_WRITES, AW1.4).
+settle_roots : View(Model) -> List(View(Model))
+settle_roots = |part| {
+	show = Box.box(|m, env| View.render_in(part, m, env, Bool.True))
+	[part, TextOf(|m, env, _| Box.unbox(show)(m, env))]
+}
+
+## The static render of the model: the node tree as markup, for the replay tests (T13)
+## and the scripted runs. In law mode (each await part between the bytes 2 and 3): the
+## engine puts the render of each settled part in its place (`lawPage`).
+render_for_host : Box(Model) -> Str
+render_for_host = |b| View.render_in(main.view, Box.unbox(b), [], Bool.True)
+
+# The model as text (`Str.inspect`), for `expect model` in test scripts.
+inspect_for_host : Box(Model) -> Str
+inspect_for_host = |b| Str.inspect(Box.unbox(b))
+
+# The Ctx of a block: the hosted functions. A reply carries the block handle.
+# One box for all effects, so the reply code is not repeated for each effect.
+ctx_for : Block -> Ctx(Model)
+ctx_for = |block| {
+	send!: |q|
+		match q {
+			Reply(e, reply) => {
+				r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
+				match e {
+					Timer(k, ms) => Host.timer!(block, k, ms, r)
+					# A host operation (docs/gpu/DESIGN.md 5.3): a task of the block calls it and writes the answer.
+					Call(kind, num, text, bytes) => Host.start!(block, "", Box.box(|{}| call_task!(block, r, kind, num, text, bytes)))
+				}
+			}
+			# An `Io` task (`Ctx.run!`, `Ctx.latest!`): core builds its `Io` from
+			# `await_for` and `access!` (`Io.of_task`). The end write is the identity.
+			Task(task!) =>
+				Host.start!(
+					block,
+					"",
+					Box.box(
+						|{}| {
+							reply = task!(await_for(block))
+							Host.write!(block, 0, Box.box(|{ model, env }| Box.box(reply(Box.unbox(model), env, 0.U64))))
+						},
+					),
+				)
+		},
+	say!: |kind, a, b|
+		match kind {
+			# `ctx.cancel!`: the timer and the task with this key.
+			1 => {
+				Host.cancel!(a)
+				Host.cancel_key!(block, a)
+			}
+			2 => Host.log!(a)
+			# An edit report (W5): the host passes it to the engine during the handler.
+			10 => Host.edit!(a, b)
+			# `Ctx.root` (F4): kind 65 makes the root block the owner of the next task this
+			# handler starts; a key is canceled in the root's key table (block 0).
+			11 => {
+				_ = Host.call!(65, 0, "", [])
+				{}
+			}
+			12 => Host.cancel_key!(0, a)
+			# A captured pointer lets go (`a` its id) and the pointer lock ends: the host's state
+			# (`Host.call!` kinds 90 and 91, answered at once).
+			13 => pointer!(90, a)
+			14 => pointer!(91, "")
+			# `ctx.port_send!`: only the router's port has a host here (RT6, `engine/nav.zig`); its
+			# command (`a` the port, `b` the text) moves the history, and the event comes back on
+			# the app's `<boink:port name="boink.nav">` after the handler.
+			6 => if (a == "boink.nav") nav!(92, b)
+			# `ctx.scroll_to!` (WN8): `a` the selector, `b` "k KEY ALIGN" or "i INDEX ALIGN"; the host
+			# scrolls the first lazy list at or in the first match, after the turn.
+			3 => nav!(94, "${a}\n${b}")
+			# `ctx.focus!` (FM11): `#id` or `[invalid]`; the host moves the first responder after the turn.
+			9 => nav!(93, "${b}\n${a}")
+			# Modals and the other navigation sends have no meaning on this platform yet.
+			_ => {}
+		},
+	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up name a
+	# writer (`Writer`, docs/BOINK_TASK_WRITES.md 3.3), which the host maps to its write
+	# set. The env is for the parts (`Ctx.zoom` reads the part with it).
+	access!: |mode, r| {
+		if U32.bitwise_and(mode, 255) < 2 {
+			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
+		}
+		(Box.unbox(Host.model!(block)), Host.env!(block))
+	},
+}
+
+# The router and focus asks of a handler (`Ctx.say!` kinds 6 and 9): `Host.call!` of kind 92 (a command
+# of the port `boink.nav`) or 93 (a focus selector), answered at once; the host reads the effect
+# after the turn.
+nav! : U32, Str => {}
+nav! = |kind, text| {
+	_answer = Host.call!(kind, 0, text, [])
+	{}
+}
+
+# The pointer asks of a handler (`Ctx.say!` kinds 13 and 14): `Host.call!` of kind 90 (a captured
+# pointer lets go, `text` its id) or 91 (the pointer lock ends); the answer is nothing to read.
+pointer! : U32, Str => {}
+pointer! = |kind, text| {
+	_answer = Host.call!(kind, 0, text, [])
+	{}
+}
+
+# The task of a `Call` effect (`ctx.digest!`, `ctx.current_url!`, storage and files): `Host.call!`
+# of its kind, then the answer in a write of the block (`time` the number, `value` the text). A
+# canceled task (status 2) writes nothing.
+call_task! : Block, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), U32, U64, Str, List(U8) => {}
+call_task! = |block, r, kind, num, text, bytes| {
+	a = Host.call!(kind, num, text, bytes)
+	if a.status != 2 {
+		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status: a.status, headers: [], body: a.body, time: a.num.to_i64_wrap(), value: a.text })))
+	}
+}
+
+# The `Await` of a direct-style task of `block` (as the Blitz platform's): kind 99 the
+# env of the block; kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body,
+# text, num in 8 bytes, text length in 4 bytes, little endian); the experimental `Await`
+# kinds 2 (sleep) and 5 (the time).
+await_for : Block -> Await
+await_for = |block|
+	Await.new(
+		|kind, n, a, _b, c|
+			if kind == 99 {
+				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
+			} else if kind >= 100 {
+				r = Host.call!(kind - 100, n, a, c)
+				text = r.text.to_utf8()
+				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
+			} else {
+				match kind {
+					2 => {
+						_ = Host.call!(2, n, "", [])
+						{ status: 200, body: [] }
+					}
+					5 => { status: 200, body: Host.call!(5, 0, "", []).num.to_i64_wrap().to_str().to_utf8() }
+					_ => { status: 0, body: [] }
+				}
+			},
+	)
+
+# The `n` low bytes of `x`, little endian.
+le_bytes : U64, U64 -> List(U8)
+le_bytes = |x, n| {
+	var $out = []
+	var $v = x
+	var $i = 0
+	while $i < n {
+		$out = $out.append(($v % 256).to_u8_wrap())
+		$v = $v // 256
+		$i = $i + 1
+	}
+	$out
+}
+
+# Apply a reply. The model box is consumed, so the write is in place.
+apply : Box(Model), Out.Reply(Model), List(U64) -> Box(Model)
+apply = |b, f, env| Box.box(f(Box.unbox(b), env, 0))
+
+drop_str_for_host : Str -> {}
+drop_str_for_host = |_| {}
+
+drop_keys_for_host : List(Str) -> {}
+drop_keys_for_host = |_| {}
+
+drop_model_for_host : Box(Model) -> {}
+drop_model_for_host = |_| {}
+
+# The host does not call it. Its type makes the glue emit the layout of `Template.Call`.
+drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
+drop_hole_for_host = |_| {}
+
+# The host does not call it. Its type makes the glue emit the layout of `Template.Pair` (a gate call).
+drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}
+drop_diff_for_host = |_| {}

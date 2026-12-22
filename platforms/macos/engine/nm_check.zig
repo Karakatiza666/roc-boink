@@ -1,7 +1,8 @@
 //! The symbol check of `libboink_engine.a` for aarch64-macos (docs/TEMPLATE_TARGETS.md
-//! T13): an `nm -u` of the archive's Mach-O objects, in Zig, because the GNU nm of a
+//! T13) and for both iOS slices (docs/MOBILE_DEV_DESIGN.md 3.1): an `nm -u` of the archive's Mach-O objects, in Zig, because the GNU nm of a
 //! Linux machine reads no Mach-O. `zig build macos-engine-test` embeds the library that
-//! `zig build macos-engine` makes (module `lib`).
+//! `zig build macos-engine` makes (module `lib`), and `zig build ios-engine` each iOS one. The
+//! option `platform` is the `LC_BUILD_VERSION` platform that each tagged object must have.
 //!
 //! Undefined external symbols (not defined by another member) must be in one of three
 //! groups: the Roc entry points of the app (platforms/macos/main.roc `provides`), the
@@ -12,6 +13,7 @@ const std = @import("std");
 const tt = std.testing;
 
 const LIB = @embedFile("lib");
+const opts = @import("opts");
 
 /// The entry points of the Roc app the library calls.
 const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
@@ -52,6 +54,7 @@ const Syms = struct {
     undef: std.StringArrayHashMapUnmanaged(void) = .empty,
     def: std.StringArrayHashMapUnmanaged(void) = .empty,
     objects: usize = 0,
+    tagged: usize = 0,
 };
 
 fn rd(comptime T: type, b: []const u8, off: usize) T {
@@ -67,6 +70,11 @@ fn machO(gpa: std.mem.Allocator, obj: []const u8, out: *Syms) !void {
     for (0..ncmds) |_| {
         const cmd = rd(u32, obj, off);
         const size = rd(u32, obj, off + 4);
+        if (cmd == 0x32) { // LC_BUILD_VERSION
+            const platform = rd(u32, obj, off + 8);
+            if (platform != opts.platform) return error.WrongPlatform;
+            out.tagged += 1;
+        }
         if (cmd == 0x2) { // LC_SYMTAB
             const symoff = rd(u32, obj, off + 8);
             const nsyms = rd(u32, obj, off + 12);
@@ -110,13 +118,16 @@ fn inList(name: []const u8, list: []const []const u8) bool {
     return false;
 }
 
-test "libboink_engine.a (aarch64-macos): undefined symbols are Roc entry points, host callbacks and libSystem names" {
+test "libboink_engine.a (Darwin): undefined symbols are Roc entry points, host callbacks and libSystem names" {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const gpa = arena.allocator();
     var syms: Syms = .{};
     try archive(gpa, LIB, &syms);
     try tt.expect(syms.objects > 0);
+    try tt.expect(syms.tagged > 0);
+    // The Darwin branch of `io.exclusive!` (tasks.zig): the lock directory under `$HOME`.
+    try tt.expect(std.mem.indexOf(u8, LIB, "/boink-locks") != null);
     var bad: usize = 0;
     // The report goes to stderr only when the check fails: a passing test that writes to
     // stderr makes `zig build` print a "failed command" line although the step succeeded.

@@ -41,6 +41,8 @@
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
+//!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
+//!   zig build ios-archive  examples/ios/counter as iOS and Linux archives, marked with `boink ios-retag`, checked (tests/ios/archive.py)
 //!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
 //!   zig build android-apk  counter linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
@@ -701,6 +703,8 @@ pub fn build(b: *std.Build) void {
     addMacosEngine(b);
     addAnim(b);
     addIosCore(b);
+    addIosEngine(b);
+    addIosArchive(b, roc);
     addMacosLinux(b, roc);
 }
 
@@ -758,6 +762,7 @@ fn addMacosEngine(b: *std.Build) void {
     mac_lib.step.dependOn(&native.step);
     const nm_mod = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nm_check.zig"), .target = b.graph.host });
     nm_mod.addAnonymousImport("lib", .{ .root_source_file = mac_lib.getEmittedBin() });
+    nm_mod.addOptions("opts", nmOptions(b, 1));
     const nm = b.addRunArtifact(b.addTest(.{ .name = "macos-engine-nm", .root_module = nm_mod }));
     nm.has_side_effects = true;
     test_step.dependOn(&nm.step);
@@ -1631,6 +1636,85 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
         }),
     });
     return lib;
+}
+
+/// The options of platforms/macos/engine/nm_check.zig: the `PLATFORM_*` of the library's objects.
+fn nmOptions(b: *std.Build, platform: u32) *std.Build.Step.Options {
+    const opts = b.addOptions();
+    opts.addOption(u32, "platform", platform);
+    return opts;
+}
+
+// ==================================================================== iOS (docs/MOBILE_DEV_DESIGN.md 3)
+//   zig build ios-engine   the macOS engine adapter for iOS into zig-out/ios/lib/<slice>/libboink_engine.a
+//                          (ios-arm64-simulator, ios-arm64) and its headers into zig-out/ios/include/;
+//                          each library's symbols and platform checked (nm_check.zig)
+//   zig build ios-archive  examples/ios/counter as the arm64mac and x64glibc archives, checked
+//                          (tests/ios/archive.py), and the arm64mac one marked for the simulator
+//                          and for a device with `boink ios-retag` (debug and speed builds)
+fn addIosEngine(b: *std.Build) void {
+    const step = b.step("ios-engine", "Build the engine for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/libboink_engine.a, and check their symbols");
+    step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/boink_engine.h"), "ios/include/boink_engine.h").step);
+    step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/module.modulemap"), "ios/include/module.modulemap").step);
+    step.dependOn(&b.addInstallFile(b.path("packages/mobile/boink_mobile.h"), "ios/include/boink_mobile.h").step);
+    const slices = [_]struct { name: []const u8, triple: []const u8, platform: u32 }{
+        .{ .name = "ios-arm64-simulator", .triple = "aarch64-ios.17.0-simulator", .platform = 7 },
+        .{ .name = "ios-arm64", .triple = "aarch64-ios.17.0", .platform = 2 },
+    };
+    for (slices) |x| {
+        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x.triple }) catch unreachable);
+        const lib = macosEngineLib(b, target, .safe, false);
+        step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("ios/lib/{s}/libboink_engine.a", .{x.name})).step);
+        const nm_mod = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nm_check.zig"), .target = b.graph.host });
+        nm_mod.addAnonymousImport("lib", .{ .root_source_file = lib.getEmittedBin() });
+        nm_mod.addOptions("opts", nmOptions(b, x.platform));
+        const nm = b.addRunArtifact(b.addTest(.{ .name = b.fmt("ios-engine-nm-{s}", .{x.name}), .root_module = nm_mod }));
+        nm.has_side_effects = true;
+        step.dependOn(&nm.step);
+    }
+}
+
+fn addIosArchive(b: *std.Build, roc: []const u8) void {
+    const step = b.step("ios-archive", "Build examples/ios/counter as arm64mac and x64glibc app archives, check them, and mark the arm64mac one for iOS with boink ios-retag");
+    const dir = "examples/ios/counter";
+    const builds = [_]struct { name: []const u8, target: []const u8, opt: []const u8 }{
+        .{ .name = "dev", .target = "arm64mac", .opt = "dev" },
+        .{ .name = "speed", .target = "arm64mac", .opt = "speed" },
+        .{ .name = "linux", .target = "x64glibc", .opt = "speed" },
+    };
+    var last: ?*std.Build.Step = null;
+    for (builds) |t| {
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{t.target}), b.fmt("--opt={s}", .{t.opt}) });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("ios-counter-{s}.a", .{t.name}));
+        build_app.addFileArg(b.path(dir ++ "/app.roc"));
+        build_app.addFileInput(b.path(dir ++ "/Counter.boink"));
+        for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/ios/{s}", .{f})));
+        build_app.has_side_effects = true;
+        if (boink_step) |s| build_app.step.dependOn(s);
+        // One Roc build at a time (memory).
+        if (last) |l| build_app.step.dependOn(l);
+        last = &build_app.step;
+        if (std.mem.eql(u8, t.target, "x64glibc")) {
+            const check = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/archive.py" });
+            check.addFileArg(app_a);
+            check.addArg("X86-64");
+            check.addFileArg(b.path("platforms/ios/main.roc"));
+            check.has_side_effects = true;
+            step.dependOn(&check.step);
+            continue;
+        }
+        // A copy is retagged, in place; the checker reads it apart from boink.
+        const run = b.addSystemCommand(&.{ "python3", "-I", "tests/ios/archive.py" });
+        run.addArg(boink_path);
+        run.addFileArg(app_a);
+        run.addFileArg(b.path("platforms/ios/main.roc"));
+        _ = run.addOutputFileArg(b.fmt("ios-counter-{s}-retagged.a", .{t.name}));
+        // The debug archive has two objects with a platform, the speed archive one.
+        run.addArg(if (std.mem.eql(u8, t.opt, "dev")) "2" else "1");
+        run.has_side_effects = true;
+        if (boink_step) |s| run.step.dependOn(s);
+        step.dependOn(&run.step);
+    }
 }
 
 /// The task scheduler of the macOS adapter (M9): the DVUI host's (sched.zig with fiber.zig
