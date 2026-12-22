@@ -270,6 +270,7 @@ step 30 "$log" 'boink dev: started build 2' "3: build 2 starts"
 check "3: the install moved the container" [ "$(cat "$sim/container")" != "$c1" ]
 check "3: the old container path is not made again" [ ! -e "$sim/containers/$c1" ]
 check "3: no dev-specs of build 1 at the start" [ ! -e "$(files)/dev-specs" ]
+check "3: no dev-error of before at the start" [ ! -e "$(files)/dev-error" ]
 step 30 "$a2" '\[host\] dev: on \(state .*, build 2\)' "3: the app has BOINK_DEV_BUILD=2"
 step 30 "$a2" '^> dev 400000' "3: build 2 runs its steps"
 check "3: the model is kept" grep -q '\[host\] dev: model kept ([0-9]* bytes)' "$a2"
