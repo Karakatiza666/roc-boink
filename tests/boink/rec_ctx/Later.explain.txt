@@ -1,0 +1,9 @@
+Later.boink:9:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 20
+Later.boink:11:29  handler  click, no list  writes nothing
+Later.boink:11:74  hole  text  reads n.name
+Later.boink:12:24  handler  click, no list  writes /clicks
+Later.boink:13:8  hole  {#if}  reads n.open
+Later.boink:13:19  keys  {#each n.kids as k (k.id)}  reads n.kids
+Later.boink:13:45  hole  {@render} level  reads nothing
+Later.boink:17:11  hole  text  reads clicks
+Later.boink:17:26  hole  {@render} level  reads nothing

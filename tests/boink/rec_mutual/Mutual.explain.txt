@@ -1,0 +1,15 @@
+Mutual.boink:9:1  recursive part  x  edge x.kids then k.kids (2 entries per level), cap 64, exact labels to depth 9
+Mutual.boink:11:24  handler  click, full  writes x.open
+Mutual.boink:11:43  hole  text  reads x.name
+Mutual.boink:11:52  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Mutual.boink:12:8  hole  {#if}  reads x.open
+Mutual.boink:12:15  keys  {#each x.kids as k (k.id)}  reads x.kids
+Mutual.boink:12:46  keys  {#each k.kids as j (j.id)}  reads x.kids x.kids.kids
+Mutual.boink:12:77  hole  {@render} level  reads nothing
+Mutual.boink:16:1  recursive part  y  edge y.kids (1 entry per level), cap 64, exact labels to depth 9
+Mutual.boink:18:24  handler  click, full  writes y.open
+Mutual.boink:18:43  hole  text  reads y.name
+Mutual.boink:18:52  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Mutual.boink:19:3  keys  {#each y.kids as k (k.id)}  reads y.kids
+Mutual.boink:19:34  hole  {@render} level  reads nothing
+Mutual.boink:23:7  hole  {@render} level  reads nothing

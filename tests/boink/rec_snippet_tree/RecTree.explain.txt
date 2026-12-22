@@ -1,0 +1,11 @@
+RecTree.boink:8:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 20
+RecTree.boink:10:24  handler  click, full  writes n.open
+RecTree.boink:10:43  hole  text  reads n.name
+RecTree.boink:11:24  handler  click, full  writes n.kids
+RecTree.boink:12:24  handler  click, no list  writes /clicks
+RecTree.boink:13:8  hole  {#if}  reads n.open
+RecTree.boink:13:19  keys  {#each n.kids as k (k.id)}  reads n.kids
+RecTree.boink:13:72  handler  click, item, drop self  writes n.kids
+RecTree.boink:13:91  hole  {@render} level  reads nothing
+RecTree.boink:18:6  hole  text  reads clicks
+RecTree.boink:19:16  hole  {@render} level  reads nothing

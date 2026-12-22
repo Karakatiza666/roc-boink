@@ -1,0 +1,17 @@
+<script lang="roc">
+import Tree
+
+Model : { tree : Tree, clicks : U64 }
+</script>
+
+<!-- A `Ctx` handler in a recursive body (docs/STATEFUL_RECURSION_DESIGN.md G5, REC5): its `Ctx` is
+     the node's, so the reply of `after!` writes the node of its level. -->
+{#snippet node(n : Tree)}
+	<li>
+		<button onclick={|_, ctx| ctx.after!(10, |t| { ..t, open: !t.open })}>{n.name}</button>
+		<button onclick={|_| clicks = clicks + 1}>count</button>
+		{#if n.open}<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>{/if}
+	</li>
+{/snippet}
+
+<main><p>{clicks}</p><ul>{@render node(tree)}</ul></main>

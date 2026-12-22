@@ -10,9 +10,11 @@
 - On Android the stack is a native one (Navigation 3): a push and a pop play the system transition, the predictive Back gesture shows the page below, and each screen has a bar with its `<boink:title>`, a Back arrow and the `button` children of its `<bar>` (`<bar size={Large}>`, `<bar hidden>`). A screen with a draft that a guard holds shows no preview; its page asks its question. A push closes the keyboard, a replace has no transition, and a screen reader reads the title of the new screen.
 - On a stack, `<boink:leave>` holds what drops its page: a Back from a page with a draft is held, a push over it is free, and a Back of several pages stops at the first page with a draft. A push of the URL that is already on top is ignored on mobile.
 - DVUI apps play `play:`: a loop (a pulse, a busy mark) that runs while the element is there, with `|forever`, `|alternate` and `|always`, `.repeat(n)` on a `dvui.Tween`, and `Dvui.play` in Roc code. It is a layer of its own beside `in:` and `out:`, it also starts with the app, and a finished loop asks for no frame (guide: "A loop on the desktop with DVUI is `play:`").
+- Recursion with state: a snippet that renders itself (or snippets that render each other) can have handlers, writes, `bind:`, `{#if}`, `{#each}` and `Ctx` handlers. Each node writes its own place in the tree (`n.open = !n.open`, `n.kids = ...`, `drop(k)`), reads outer fields (`selected == n.id`) and gets constant arguments of its level (`depth + 1`). A component can use itself in the same way (`<TreeNode bind:node={k} bind:sel={sel} depth={depth + 1} />`). The levels share one template, and the depth has a cap of 64 levels. `boink explain` prints the edge, the cap and the depth to which the labels are exact.
 
 ### Changed
 
+- A cycle of snippets with state that keeps the rules of a recursive part is no longer the error RENDER ("planned for 0.0.8"). A cycle that breaks a rule names the rule (for example REC EDGE for a snippet that renders itself from two places).
 - Components that use each other are the error COMPONENT CYCLE, which lists the files and each use. A component can use itself; put components that use each other in one file as snippets. Before, the build stopped in Roc on an import cycle.
 
 ### Fixed

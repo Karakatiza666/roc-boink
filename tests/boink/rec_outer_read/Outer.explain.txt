@@ -1,0 +1,8 @@
+Outer.boink:9:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 20
+Outer.boink:10:22  hole  class:selected  reads /selected n.id
+Outer.boink:11:24  handler  click, no list  writes /selected
+Outer.boink:11:42  hole  text  reads n.name
+Outer.boink:12:7  hole  {#each} outer reads: selected  reads /selected
+Outer.boink:12:7  keys  {#each n.kids as k (k.id)}  reads n.kids
+Outer.boink:12:33  hole  {@render} level  reads nothing
+Outer.boink:16:11  hole  {@render} level  reads nothing

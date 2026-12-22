@@ -5127,7 +5127,7 @@ pub const Gen = struct {
                 if (g.diag.errors > before) continue;
                 // SR2: a part with state that keeps the rules is lowered with its bodies.
                 if (g.srPartOf(c) != null) continue;
-                return g.fail(st.pos, "RENDER", "{s}, so it becomes a Roc function with no state: {s} at line {d} stops it. Stateful recursion is planned for Boink 0.0.8.", .{ try g.recWho(@intCast(i)), st.what, g.diag.loc(st.pos).lc.line });
+                return g.fail(st.pos, "RENDER", "{s}, so it becomes a Roc function with no state: {s} at line {d} stops it. A part with state in recursion must be in a snippet of the cycle (a recursive part): put it in the markup of a snippet that renders itself.", .{ try g.recWho(@intCast(i)), st.what, g.diag.loc(st.pos).lc.line });
             }
         };
         if (g.diag.errors > before) return error.Reported;
@@ -6050,6 +6050,14 @@ pub const Gen = struct {
         return g.print("boink_rec_{d}_node({s}{s}, boink_env, boink_d)", .{ k, g.srSp(), mv });
     }
 
+    /// SR2 (REC5): the `Ctx` of a handler of body `k`, zoomed to the node of its level: replies and
+    /// task writes go to the node, found with the env at reply time.
+    fn srCtx(g: *Gen, k: u32) E![]const u8 {
+        g.sr_bodies.items[k].used_over = true;
+        g.markD();
+        return g.print("Ctx.zoom(boink_ctx, {{ get: |boink_s, boink_e, boink_z| boink_rec_{d}_node(boink_s, boink_e, boink_z), over: |boink_s, boink_e, boink_z, boink_f| boink_rec_{d}_over(boink_s, boink_e, boink_z, boink_f), take!: |boink_s, boink_e, boink_z, boink_k!| boink_k!(boink_s, boink_rec_{d}_node(boink_s, boink_e, boink_z)), put: |boink_s, boink_e, boink_z, boink_a| boink_rec_{d}_over(boink_s, boink_e, boink_z, |_| boink_a), step: 0, list: Err(Pass), drop: Err(Pass), select: Err(Pass), drop_self: Bool.False }}, boink_d)", .{ k, k, k, k });
+    }
+
     /// SR2: constant parameter `name` of body `k`.
     fn srLvlRead(g: *Gen, k: u32, name: []const u8, mv: []const u8) E![]const u8 {
         g.sr_bodies.items[k].used_args = true;
@@ -6338,7 +6346,9 @@ pub const Gen = struct {
                 const exact = if (p0 >= 63) 0 else (63 - p0) / p1;
                 for (inst.first..inst.first + inst.n) |b| {
                     const body = g.sr_bodies.items[b];
-                    const src = g.eaches.items[body.edge[0]].node.src.span.text(g.src);
+                    var srcs: std.ArrayList(u8) = .empty;
+                    for (body.edge, 0..) |ed, j| try srcs.print(a, "{s}{s}", .{ if (j > 0) " then " else "", g.eaches.items[ed].node.src.span.text(g.src) });
+                    const src = srcs.items;
                     try g.ex_snips.append(a, .{ .pos = body.pos, .kind = "recursive part", .what = body.node, .text = try g.print("edge {s} ({d} {s} per level), cap {d}, exact labels to depth {d}", .{ src, body.edge.len, if (body.edge.len == 1) "entry" else "entries", inst.cap, exact }) });
                 }
             }
@@ -9391,7 +9401,7 @@ pub const Gen = struct {
                         g.eaches.items[id].used_zoom = true;
                         g.markD();
                         try line.f(g.a, "Ctx.zoom(boink_ctx, boink_zoom_{d}, boink_d)", .{id});
-                    } else try line.s(g.a, "boink_ctx");
+                    } else if (g.sr_cur) |k| try line.s(g.a, try g.srCtx(k)) else try line.s(g.a, "boink_ctx");
                 },
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
                 .arg => |k| try line.s(g.a, try g.argRead(k, mv)),
@@ -10513,6 +10523,7 @@ pub const Gen = struct {
                     g.markD();
                     return g.print("Ctx.zoom(boink_ctx, boink_zoom_{d}, boink_d)", .{id});
                 }
+                if (g.sr_cur) |sk| return g.srCtx(sk);
                 return "boink_ctx";
             },
             .part => |p| return g.print("boink_v{d}", .{p}),
@@ -19510,7 +19521,6 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
     const head = "<script lang=\"roc\">\nModel : { rows : List(U64), draft : Str, n : U64, sel : U64 }\n</script>\n";
     const Case = struct { src: []const u8, roc: []const []const u8 = &.{}, not: []const []const u8 = &.{}, fails: []const u8 = "", at: []const u8 = "" };
     const rec = "{#snippet t(k : U64)}<i>{k}{draft}{#if k > 0}{@render t(k - 1)}{/if}</i>{/snippet}";
-    const stop = " stops it. Stateful recursion is planned for Boink 0.0.8.";
     const edge = "{#each k.kids as c (c)}{@render t(c)}{/each}";
     const cases = [_]Case{
         // A self cycle: an annotated function; the outer render is a view value keyed by its argument and `draft`.
@@ -19530,15 +19540,15 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
         // TS4: an untyped parameter of a snippet in a cycle.
         .{ .src = "{#snippet t(k)}<i>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function, and each parameter needs a type: `{#snippet t(k : Type)}`", .at = "k)}<i>" },
         .{ .src = "{#snippet a(k : U64)}<i>{@render b(k)}</i>{/snippet}{#snippet b(k)}<b>{@render a(k)}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "`b` renders itself through `a`, so", .at = "k)}<b>" },
-        // RS1, RS3: each part with state stops a cycle that keeps the rules of a recursive part (SR1), by name and line.
-        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 4" ++ stop, .at = "onclick" },
-        .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `bind:value` (a write) at line 4", .at = "bind:" },
-        .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `select=` of an `{#each}`", .at = "sel}" },
-        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `{#await}` at line 4", .at = "{#await" },
-        .{ .src = "{#snippet l(k : U64)}<i onclick={|_| n = 1}>x</i>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`l` is rendered by the recursive snippet `t`, so it becomes a Roc function with no state: the handler", .at = "onclick" },
-        // SR1: the edge of a recursive part (REC3): nested eaches over lists of the node and of an item; a mutual cycle with `E` 1 and 2.
-        .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.groups as gr (gr)}{#each gr.kids as c, j (c)}{@render t(c, d + j + c.n)}{/each}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state", .at = "onclick" },
-        .{ .src = "{#snippet a(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}{@render b(c)}{/each}</i>{/snippet}{#snippet b(m : U64)}<b>{#each m.groups as gr (gr)}{#each gr.kids as c (c)}{@render a(c)}{/each}{/each}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "`a` renders itself through `b`, so it becomes a Roc function with no state", .at = "onclick" },
+        // RS1, RS3: a cycle with state that keeps the rules of a recursive part compiles (SR2); a part with state outside it stops it, by name and line.
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{ "{ c: 7, n: 0, a: \"\\u(2)k:/n\"", "{ c: 105, n: 1, a: \"\", b: \"k.@rec\"", "boink_rec_w_0_0" } },
+        .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
+        .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
+        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
+        .{ .src = "{#snippet l(k : U64)}<i onclick={|_| n = 1}>x</i>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
+        // SR1: the edge of a recursive part (REC3): nested eaches over lists of the node and of an item; a mutual cycle with `E` 1 and 2. They compile (SR2): the site op `n` is `E`.
+        .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.groups as gr (gr)}{#each gr.kids as c, j (c)}{@render t(c, d + j + c.n)}{/each}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .roc = &.{ "{ c: 105, n: 2,", "boink_rec_w_0_0" } },
+        .{ .src = "{#snippet a(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}{@render b(c)}{/each}</i>{/snippet}{#snippet b(m : U64)}<b>{#each m.groups as gr (gr)}{#each gr.kids as c (c)}{@render a(c)}{/each}{/each}</b>{/snippet}<main>{@render a(n)}</main>", .roc = &.{ "{ c: 105, n: 1,", "{ c: 105, n: 2,", "boink_rec_w_0_1", "boink_rec_w_1_0" } },
         // REC2: one site.
         .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "{#each k.more as d (d)}{@render t(d)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself from 2 places (lines 4 and 4): a node can render the next level from one `{#each}` over a list of the node, such as `{#each k.kids as k (k.id)}`.", .at = "{@render t(d)" },
         // REC3: in no each; a pattern item; no next node; an each over a list that is not of the node; the node of a mutual cycle.
@@ -19551,7 +19561,7 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
         .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}{@render t(c, k.d + 1)}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .fails = "The argument `k.d + 1` of the render of `t` reads `k`, a node of the level above", .at = "k.d + 1" },
         .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.groups as gr (gr)}{#each gr.kids as c (c)}{@render t(c, gr.d)}{/each}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .fails = "reads `gr`, a node of the level above", .at = "gr.d)" },
         .{ .src = "{#snippet t(k : U64, s : U64)}<i onclick={|_| s = 1}>{#each k.kids as c (c)}{@render t(c, sel)}{/each}</i>{/snippet}<main>{@render t(n, sel)}</main>", .fails = "The recursive part writes the parameter at this place (line 4), so each level writes the same place: pass `s` of `t` unchanged", .at = "sel)}{/each}" },
-        .{ .src = "{#snippet t(k : U64, s : U64)}<i onclick={|_| s = 1}>{#each k.kids as c (c)}{@render t(c, s)}{/each}</i>{/snippet}<main>{@render t(n, sel)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state", .at = "onclick" },
+        .{ .src = "{#snippet t(k : U64, s : U64)}<i onclick={|_| s = 1}>{#each k.kids as c (c)}{@render t(c, s)}{/each}</i>{/snippet}<main>{@render t(n, sel)}</main>", .roc = &.{"{ c: 7, n: 0, a: \"\\u(2)k:k.kids[]\""} },
         // REC6: `select=` and `lazy` on the edge, `drop` of the node, a view with state, a site in slot content.
         .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c) select={sel}}{@render t(c)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "has `select=`: this is not supported", .at = "sel}}{@render" },
         .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c) lazy}{@render t(c)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "is `lazy`: this is not supported", .at = "lazy}" },
@@ -19626,6 +19636,50 @@ test "SR1: a component that uses itself: the checks of a recursive part (REC2 to
     }
 }
 
+test "SR2: the emit of a recursive part: the site op, the bases, the walk with E, the cap, the level args, a component that uses itself, the node's Ctx" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const C = struct { src: []const u8, want: []const []const u8, not: []const []const u8 = &.{} };
+    const snip = "<script lang=\"roc\">\nModel : { tree : T, sel : U64, depth : U64 }\n</script>\n";
+    const comp = "<script lang=\"roc\" component>\nBinds : { node : T, sel : U64 }\nProps : { depth : U64 }\n</script>\n";
+    for ([_]C{
+        // A snippet: the root base and site op `n` 0, the body site with `n` E and the base of the edge item, one key for all levels.
+        .{ .src = snip ++ "{#snippet t(k : T, d : U64)}<i onclick={|_| k.open = !k.open}>{d}{#each k.kids as c (c.id)}{@render t(c, d + 1)}{/each}</i>{/snippet}<main>{@render t(tree, depth)}</main>", .want = &.{
+            "{ c: 7, n: 0, a: \"\\u(2)k:/tree\", b: \"\", i: 0, j: 0 },\n\t{ c: 105, n: 0, a: \"\", b: \"k.@rec\"",
+            "{ c: 7, n: 0, a: \"\\u(2)k:k.kids[]\", b: \"\", i: 0, j: 0 },\n\t{ c: 105, n: 1, a: \"\", b: \"k.@rec\"",
+            "boink_rec_a_0_0(boink_m, boink_x0, { d: d + 1 }, boink_p.drop_first(1))",
+            "if (boink_d + 1 >= ",
+            "depth cap 64 reached at M.boink:",
+            "boink_rec_0_view(boink_l + 1)",
+            "boink_list(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l + boink_o.n.to_u64())",
+        } },
+        // A `Ctx` handler in the body: its `Ctx` is zoomed to the node of its level.
+        .{ .src = snip ++ "{#snippet t(k : T)}<i onclick={|_, ctx| ctx.after!(1, |x| x)}>{#each k.kids as c (c.id)}{@render t(c)}{/each}</i>{/snippet}<main>{@render t(tree)}</main>", .want = &.{"Ctx.zoom(boink_ctx, { get: |boink_s, boink_e, boink_z| boink_rec_0_node(boink_s, boink_e, boink_z)"} },
+        // A component that uses itself: the site in place of the use, no use of its own module; the value prop is the level arg, the other bind in the base.
+        .{ .src = comp ++ "<li onclick={|_| node.open = !node.open}>{depth}{#each node.kids as k (k.id)}<M bind:node={k} bind:sel={sel} depth={depth + 1} />{/each}</li>", .want = &.{
+            "\"\\u(2)node:node.kids[] sel:sel\"",
+            "{ depth: depth + 1 }",
+            "boink_reci_0_args0 = |_boink_step, boink_props, boink_m, boink_env, boink_d| { depth: (boink_props.depth)(boink_m, boink_env, boink_d) }",
+            "boink_rec_0_view(boink_step, boink_props, boink_l + 1)",
+        }, .not = &.{ "M.view(", "M.ops(", "import M\n" } },
+    }) |cs| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = cs.src };
+        const out = compile(a, cs.src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            if (d.items.items.len > 0) std.debug.print("{s}\n", .{d.items.items[0].body});
+            return e;
+        };
+        for (cs.want) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
+            std.debug.print("missing: {s}\n---\n{s}\n", .{ w, out.roc });
+            return error.TestUnexpectedResult;
+        };
+        for (cs.not) |w| if (std.mem.indexOf(u8, out.roc, w) != null) {
+            std.debug.print("unwanted: {s}\n", .{w});
+            return error.TestUnexpectedResult;
+        };
+    }
+}
+
 test "SR1: the analysis of a cycle of snippets with state: the node of each snippet, the edge (E), the kind of each argument" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -19635,9 +19689,8 @@ test "SR1: the analysis of a cycle of snippets with state: the node of each snip
         "{#snippet b(m : U64, d : U64, s : U64)}<b>{#each m.groups as gr (gr)}{#each gr.kids as c, j (c)}{@render a(d + j, c, s)}{/each}{/each}</b>{/snippet}<main>{@render a(0, n, sel)}</main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     var parts: std.ArrayList(RecPart) = .empty;
-    // Until the emit (SR2), a cycle with state that keeps the rules stops at its first part with state.
-    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .rec_out = &parts }, &d));
-    try std.testing.expectEqualStrings("RENDER", d.items.items[0].title);
+    // A cycle with state that keeps the rules compiles (SR2).
+    _ = try compile(a, src, .{ .file = "M.boink", .module = "M", .rec_out = &parts }, &d);
     try std.testing.expectEqual(@as(usize, 1), parts.items.len);
     const p = parts.items[0];
     try std.testing.expectEqualSlices(u32, &.{ 0, 1 }, p.snips);

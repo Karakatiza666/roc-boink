@@ -1,7 +1,7 @@
-── ● RENDER ── Bad.boink:9:11
+── ● REC EDGE ── Bad.boink:11:29
 
-9 | 		<button onclick={|_| clicks = clicks + 1}>{n.name}</button>
-    		        ^
+11 | 		{#each n.more as k (k.id)}{@render tree(k)}{/each}
+     		                          ^
 
-`tree` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 9 stops it. Stateful recursion is planned for Boink 0.0.8.
+`tree` renders itself from 2 places (lines 10 and 11): a node can render the next level from one `{#each}` over a list of the node, such as `{#each n.kids as k (k.id)}`.
 

@@ -3,11 +3,12 @@ import Tree exposing [Tree]
 Model : { root : Tree, clicks : U64 }
 </script>
 
-<!-- A handler writes the model in a cycle that keeps the rules of a recursive part (REC2, REC3). -->
+<!-- A cycle with a write in which the snippet renders itself from two sites: it breaks REC2. -->
 {#snippet tree(n : Tree)}
 	<div>
 		<button onclick={|_| clicks = clicks + 1}>{n.name}</button>
 		{#each n.kids as k (k.id)}{@render tree(k)}{/each}
+		{#each n.more as k (k.id)}{@render tree(k)}{/each}
 	</div>
 {/snippet}
 
