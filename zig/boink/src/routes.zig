@@ -2196,7 +2196,7 @@ test "routes: the parent pages of a link (NV10), by path, groups left out" {
     defer arena.deinit();
     const a = arena.allocator();
     const rels = &[_][]const u8{
-        "routes/Page.boink",                           "routes/(shop)/items/Page.boink",     "routes/(shop)/items/[id=U64]/Page.boink",
+        "routes/(home)/Page.boink",                    "routes/(shop)/items/Page.boink",     "routes/(shop)/items/[id=U64]/Page.boink",
         "routes/(shop)/items/[id=U64]/edit/Page.boink", "routes/other/deep/er/Page.boink", "routes/about/Page.boink",
     };
     const t = try testScan(a, rels, .{ .schema = &schemam.android });
