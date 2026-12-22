@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import Mid
+import Items
+
+Model : { x : Str, base : Str, rows : List({ id : U64, t : Str }), note : Str, list : List({ id : U64, name : Str }) }
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |s, _io, w| {
+	w.write!(|_| s)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { x: "", base: "/u", rows: [{ id: 1, t: "" }, { id: 2, t: "" }], note: "", list: [{ id: 1, name: "a" }] }
+</script>
+
+<main>
+	<!-- Two levels: the effect of In, through Mid. -->
+	<Mid bind:s={x} u={base} />
+	<ul>
+		{#each rows as r (r.id)}
+			<li><Mid bind:s={r.t} u={base} /></li>
+		{/each}
+	</ul>
+	<!-- Slot content: the key of the effect reads the slot argument `item`. -->
+	<Items bind:items={list}>{#snippet row(item)}<b>{item.name}</b><boink:effect at={note} run={|io, w| look!(item.name, io, w)} />{/snippet}</Items>
+	<button class="rev" onclick={|_| rows = rows.rev()}>rev</button>
+	<button class="ren" onclick={|_| list = list.map(|i| { ..i, name: "${i.name}!" })}>ren</button>
+</main>

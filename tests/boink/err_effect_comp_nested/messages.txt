@@ -1,0 +1,7 @@
+── ● EFFECT CYCLE ── A.boink:10:15
+
+10 | 	<Mid bind:s={x} u={x} />
+     	             ^
+
+An effect of `Mid` (at In.boink:18 through Mid.boink:11) writes `s` and starts again when `u` changes: here `bind:s` and the prop `u` are one place. Bind other places.
+

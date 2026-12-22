@@ -1,0 +1,18 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+
+# EF4b: an effect with a written key, in a component that Mid uses.
+Binds : { state : Str }
+
+Props : { url : Str }
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |url, io, w| {
+	io.sleep!(10)?
+	w.write!(|_| url)
+	Ok({})
+}
+</script>
+
+<p class="in">{state}<boink:effect key={url} at={state} run={|io, w| look!(url, io, w)} /></p>

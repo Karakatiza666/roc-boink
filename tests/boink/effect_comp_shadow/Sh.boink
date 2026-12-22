@@ -1,0 +1,18 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+
+# EF4b: in `run` the writer is named `state`, as the bind (NAME CLASH, when this file is
+# compiled). For the check at a use, a lambda parameter hides the bind: it is not a read.
+Binds : { state : Str }
+
+Props : { url : Str }
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |url, _io, w| {
+	w.write!(|_| url)
+	Ok({})
+}
+</script>
+
+<p>{state}<boink:effect at={state} run={|io, state| look!(url, io, state)} /></p>

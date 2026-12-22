@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+import Items
+
+# EF4b: slot content is lowered here, and Items owns its slot argument `item`: `at` cannot
+# name it.
+Model : { list : List({ id : U64, name : Str }) }
+
+look! : Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |_io, _w| Ok({})
+</script>
+
+<main>
+	<Items bind:items={list}>{#snippet row(item)}<boink:effect at={item.name} run={|io, w| look!(io, w)} />{/snippet}</Items>
+</main>

@@ -1,0 +1,11 @@
+<script lang="roc" component>
+import In
+
+# EF4b: Mid has no effect of its own; it passes a bind and a prop on to `In`, so a use of Mid
+# is checked with the effect of In, and `boink explain` names both.
+Binds : { s : Str }
+
+Props : { u : Str }
+</script>
+
+<div class="mid"><In bind:state={s} url={u} /></div>

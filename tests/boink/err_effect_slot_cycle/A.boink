@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+import Items
+
+# EF4b: the effect in the slot content writes `list` and its key reads `item`, which Items
+# makes from `list`: each write would start it again.
+Model : { list : List({ id : U64, name : Str }) }
+
+look! : Str, Io({}), Writer(List({ id : U64, name : Str })) => Try({}, [Canceled])
+look! = |_s, _io, _w| Ok({})
+</script>
+
+<main>
+	<Items bind:items={list}>{#snippet row(item)}<boink:effect at={list} run={|io, w| look!(item.name, io, w)} />{/snippet}</Items>
+</main>

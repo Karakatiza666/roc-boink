@@ -1,0 +1,7 @@
+── ● SLOT ── A.boink:15:65
+
+15 | 	<Items bind:items={list}>{#snippet row(item)}<boink:effect at={item.name} run={|io, w| look!(io, w)} />{/snippet}</Items>
+     	                                                               ^
+
+`item.name` is in a slot argument: the component that renders the slot owns it, and slot arguments are read-only. `at` and `ctx.at` in slot content name places of this template. Write one of them, or let the component write its own state.
+

@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# The component of tests/spec/specs/effect_slot.scm (EF4b): a slot with an argument, each item.
+Binds : { items : List({ id : U64, name : Str }) }
+</script>
+
+<ul>{#each items as it (it.id)}<li class="item">{@render row(it)}</li>{/each}</ul>

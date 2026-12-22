@@ -1,0 +1,7 @@
+── ○ EFFECT CYCLE ── A.boink:15:79
+
+15 | 	<Items bind:items={list}>{#snippet row(item)}<boink:effect key={item.id} at={list} run={|io, w| look!(item.name, io, w)} />{/snippet}</Items>
+     	                                                                             ^
+
+This effect writes `list` and its `key` reads `item.id`, in a slot argument: the component makes it from the places its use binds and the values of its props, and `list` is one of them. Each write of it can start the task again. Make sure the key stops changing.
+

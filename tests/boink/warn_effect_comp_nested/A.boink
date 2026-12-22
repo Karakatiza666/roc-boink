@@ -1,0 +1,11 @@
+<script lang="roc">
+import Mid
+
+# EF4b: Mid passes `s` and `u` on to In, whose effect writes `state` and reads `url`. Here
+# both are `x`, so each write can start it again: a warning, as a written key in a template.
+Model : { x : Str }
+</script>
+
+<main>
+	<Mid bind:s={x} u={x} />
+</main>

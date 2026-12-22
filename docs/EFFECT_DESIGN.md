@@ -213,9 +213,32 @@ Props : { url : Str }
 | Loops through the parent | A bind and a prop can be one place in the parent (`bind:state={x} url={x}`). In the component this cannot be seen, so boink checks 4.3 again at each use, with the place of each bind and the reads of each prop |
 | JSPI | A component with `run` makes its app need JSPI. `boink explain` says which component |
 
+### 7.1 The check at a use
+
+| Rule | Detail |
+|---|---|
+| What the use reads | The markup of the component: `at`, `key`, `run` and `do` of each effect, by the names of its binds and props. An item of a bind's list is the path of the list. The script functions of the component are not followed: they get the values as arguments, so the names show in `run` |
+| Hidden names | A name that a lambda parameter or a local (`x = ...`) binds in `run`, `do` or `key` hides the bind or prop of that name. `run={\|io, state\| look!(url, io, state)}` reads `url`, not the bind `state` |
+| Nested components | The component's effects include the effects of each component that it uses, at each level. `bind:x={p}` gives the inner path `x.f` as `p.f`. `x={e}` gives the inner read of `x` as the paths that `e` reads. A bind or a prop that the use does not give stops there. Then 4.3 applies at the outer use, with the outer places |
+| A component that uses itself | It is read again until no new effect comes. A path longer than 8 names is cut to its first 8, which overlap more, so the set is finite and the check stays sound |
+| Messages | One level: `` An effect of `Look` writes ... ``. More levels: `` An effect of `Out` (at In.boink:6 through Mid.boink:7, Out.boink:8) writes ... ``: where the effect is, then each use that passes it on |
+| JSPI note | `boink explain` names, for each list of components on the way to an effect with `run`, where the first such effect is and each use that passes it on: `` starts a task (`<boink:effect run>` at In.boink:6 through Mid.boink:7): the app needs JSPI on the web ``. Two or more lists are joined by `; ` (`at Both.boink:5; In.boink:6 through Both.boink:6`) |
+
+### 7.2 Effects in slot content
+
+Slot content is lowered in the template of the use, so its effects are effects of that template. The component that renders the slot owns two things there: the slot arguments, and where the content mounts. boink checks the effect; it does not refuse it.
+
+| Case | Rule |
+|---|---|
+| `at` names a slot argument, or a part of one | Error SLOT: slot arguments are read-only, and the component owns them. `at` in slot content names places of the template of the use |
+| The key reads a slot argument | The derived key has the argument's value, so the task starts again when the component gives another value. For 4.3 a read of a slot argument is a read of every place of the use's binds and of every path that its props read (C4c: the read set of a slot argument, as `argBits`) |
+| `at` overlaps that read set | Error EFFECT CYCLE (a derived key) or warning EFFECT CYCLE (a written `key`), as 4.3. `<Items bind:items={it.items}>{#snippet row(item)}<boink:effect at={it} run={... item.name ...} />` is an error |
+
+This rule is sound: the component can make a slot argument only from its binds and props, and each of them is a place or a read of the use. So a write that can change the argument overlaps that set. It can give an error where the component does not pass the written part on; then write a `key`.
+
 **The row must be read when the task writes, not when it starts.** A route file makes its writers with the env of the call that started the task (`Lens.new(|s| (boink_props.likes.get)(s, boink_env, boink_d), ...)` in `RoutesPostsIdPage.roc`). That is right there, because a route file's binds are not items. For a component in an `{#each}` it is wrong: after a reorder the old index names another row, and the task writes that row. `Writer.placed` gives `get` and `over` the env that the host sends with each read and write, as `Ctx.zoom` does for items of an app template.
 
-Not in the first version: an effect in the body of a recursive part (error EFFECT FORM), and an effect in slot content that names places of two owners.
+Not in this version: an effect in the body of a recursive part (error EFFECT FORM).
 
 ## 8. Moving the existing code
 

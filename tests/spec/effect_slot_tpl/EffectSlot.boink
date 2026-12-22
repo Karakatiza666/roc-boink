@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import Items
+
+# The template of tests/spec/specs/effect_slot.scm (EF4b): an effect in slot content whose
+# task reads the slot argument `item`. Its key has the argument's value, so a new name starts
+# the task again.
+Model : { list : List({ id : U64, name : Str }), log : Str }
+
+note! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+note! = |s, _io, w| {
+	# A new text: the reply must not hold a part of the model (the render law).
+	t = "${s};"
+	w.write!(|l| Str.concat(l, t))
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { list: [{ id: 1, name: "a" }], log: "" }
+</script>
+
+<main>
+	<button id="ren" onclick={|_| list = list.map(|i| { ..i, name: "${i.name}!" })}>rename</button>
+	<Items bind:items={list}>{#snippet row(item)}<b class="name">{item.name}</b><boink:effect at={log} run={|io, w| note!(item.name, io, w)} />{/snippet}</Items>
+	<p id="log">{log}</p>
+</main>

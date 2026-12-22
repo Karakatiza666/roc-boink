@@ -1,0 +1,11 @@
+<script lang="roc">
+import Sh
+
+# EF4b: the effect of `Sh` writes `state` and reads `url` only (its `state` in `run` is a
+# lambda parameter). Here they are other places: no EFFECT CYCLE at the use.
+Model : { x : Str, y : Str }
+</script>
+
+<main>
+	<Sh bind:state={x} url={y} />
+</main>
