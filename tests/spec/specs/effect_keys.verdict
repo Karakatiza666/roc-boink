@@ -1,0 +1,23 @@
+test "effect keys: a write of what the task reads starts it again"
+ok 1 expect-text css "#seen" "a en"
+ok 2 expect-text css "#starts" "1"
+ok 3 expect-text css "#ends" "0"
+ok 4 expect-text css "#loads" "1"
+ok 5 click css "#lang"
+ok 6 expect-text css "#seen" "a fr"
+ok 7 expect-text css "#starts" "2"
+ok 8 expect-text css "#ends" "1"
+ok 9 expect-law
+ok 10 click css "#lang"
+ok 11 click css "#query"
+ok 12 expect-text css "#seen" "aq fr"
+ok 13 expect-text css "#starts" "3"
+ok 14 expect-text css "#ends" "2"
+ok 15 expect-law
+ok 16 click css "#items"
+ok 17 expect-text css "#count" "1"
+ok 18 expect-text css "#loads" "1"
+ok 19 click css "#url"
+ok 20 expect-text css "#loads" "2"
+ok 21 expect-law
+passed 21 of 21

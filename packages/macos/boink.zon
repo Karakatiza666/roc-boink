@@ -507,7 +507,7 @@
         // accepted and never fires.
         .{ .kind = "port", .order = 1, .arg = "name", .event = .arg, .doc = "a port subscription: name, on" },
         .{ .kind = "every", .order = 2, .arg = "ms", .check = .int, .unit = "milliseconds", .doc = "a timer: ms, on" },
-        .{ .kind = "task", .tag = "effect", .order = 5, .arg = "name", .task = true, .doc = "a task node: name or key, on; `ctx.at(paths).run!(|io, w| ...)` gives the task its writers" },
+        .{ .kind = "task", .tag = "effect", .order = 5, .arg = "name", .task = true, .doc = "a task node: at, run, key, name; `at={paths}` gives the task `run={|io, w| ...}` its writers; the key is what `run` reads, or `key`" },
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },

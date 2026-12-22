@@ -263,7 +263,7 @@ pub const Sub = struct {
     words: []const Word = &.{}, // words: the values, the default last
     /// The event the handler gets: the argument (a port name, a window event), or the kind.
     event: enum { kind, arg } = .kind,
-    /// The built-in task node (`key={e}`, a `Ctx` handler, the argument is optional).
+    /// The built-in task node `<boink:effect>` (`at`, `run`, `key`, `name`: docs/EFFECT_DESIGN.md 4).
     task: bool = false,
     /// RT10 (`<boink:title>`): the argument is the text of the element, with holes; the node
     /// has no handler and no attributes.
