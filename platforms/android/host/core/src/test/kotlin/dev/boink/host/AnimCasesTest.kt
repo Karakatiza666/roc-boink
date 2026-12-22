@@ -1,5 +1,5 @@
 // The plan rules (6.1) and the registry rows (6.2) of docs/MOBILE_ANIMATION_DESIGN.md: the scripted cases of
-// tests/mobile/anim/registry.cases on a fake player, and those of play.cases. The Swift host reads registry.cases too; its play logs are byte-equal.
+// tests/mobile/anim/registry.cases on a fake player, and those of play.cases. The Swift host reads both files too; its play logs are byte-equal.
 package dev.boink.host
 
 import java.io.File

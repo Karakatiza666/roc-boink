@@ -3,7 +3,8 @@
 
 /// The player. It plays the plays of the plan with the animation API of the OS and says when each one ended.
 public protocol PlayRunner: AnyObject {
-    /// Start `play` (design 3.2): set the flag of its layer in a transaction with its timing and a completion. The completion calls
+    /// Start `play` (design 3.2). A `play:` (layer `play`, an id below 0) runs its passes on the player's own clock and has no guard
+    /// timer: the player calls `Animator.ended(id)` after its last pass, and a forever one ends only by `stop`. Other plays: set the flag of its layer in a transaction with its timing and a completion. The completion calls
     /// `Animator.ended(id)` once; a completion of a play that was stopped does nothing. The player also sets the guard timer of
     /// the play (design 3.3): `Animator.ended(id, byGuard: true)` at `endsAfterMs` plus 1 s, at most 10 s after the start.
     /// A play with `jump` set goes to its end state with no animation, and its end is not reported (the registry never waits for it).
@@ -65,9 +66,71 @@ public final class Animator: RegistryHost {
         registry.host = self
     }
 
+    /// Reduced motion. On: each `play:` without `always` stops. Off: each forever `play:` starts at its first pass.
     public var reducedMotion: Bool {
         get { plan.reducedMotion }
-        set { plan.reducedMotion = newValue }
+        set {
+            if plan.reducedMotion == newValue { return }
+            plan.reducedMotion = newValue
+            if newValue { registry.stopPlays() } else { again(turn: turn) }
+        }
+    }
+
+    // ---------------------------------------------------------------- play: (docs/KEYFRAMES_DESIGN.md 2)
+
+    /// A `play:` of a node: `id` is its last start, 0 before the first one.
+    final class Loop {
+        let node: NodeKey
+        let text: String
+        let spec: AnimSpec
+        let delayMs: Double
+        var id = 0
+
+        init(node: NodeKey, text: String, spec: AnimSpec, delayMs: Double) {
+            self.node = node
+            self.text = text
+            self.spec = spec
+            self.delayMs = delayMs
+        }
+    }
+
+    /// Each forever `play:` whose node is there, running or not, in the order of their first start.
+    private var loops: [Loop] = []
+    private var loopIDs = 0
+
+    private func still(_ spec: AnimSpec) -> Bool { plan.background || (plan.reducedMotion && !spec.always) }
+
+    /// A CLONE made `made`: each `play:` starts, also at the first mount of the app. The stagger counts in one CLONE.
+    /// A play over the limit of the batch does not play, also not later.
+    private func plays(_ made: [PlayMark], turn t: Int) {
+        var steps: [[UInt8]: Int] = [:]
+        for m in made {
+            let key = m.node, text = m.text
+            guard let spec = cache.play(text) else { continue }
+            let k = Array(text.utf8)
+            let step = steps[k] ?? 0
+            steps[k] = step + 1
+            guard plan.claim() else { continue }
+            let l = Loop(node: key, text: text, spec: spec, delayMs: spec.delayMs + Double(min(step, Plan.staggerSteps)) * spec.staggerMs)
+            if spec.repeatCount == 0 { loops.append(l) }
+            if !still(spec) { loop(l, turn: t) }
+        }
+    }
+
+    private func loop(_ l: Loop, turn t: Int) {
+        // Own ids: the ids of the other plays are the same with and without a `play:`.
+        loopIDs -= 1
+        l.id = loopIDs
+        let p = Play(id: l.id, turn: t, node: l.node, layer: .play, dir: .up, text: l.text, spec: l.spec, delayMs: l.delayMs, jump: false, mask: 0, pose: [], external: false)
+        entries.append(.play(p))
+        registry.begin(p)
+        runner?.start(p)
+    }
+
+    /// The app is in front again, or reduced motion is off: each forever `play:` that does not run starts at its first pass.
+    /// One with an end does not come back. Outside a batch the turn is the number of the next batch.
+    private func again(turn t: Int) {
+        for l in loops where !registry.isRunning(l.id) && !still(l.spec) { loop(l, turn: t) }
     }
 
     // ---------------------------------------------------------------- RegistryHost
@@ -85,7 +148,10 @@ public final class Animator: RegistryHost {
             switch e {
             case .removed(let key):
                 plan.forget(key)
+                loops.removeAll { $0.node == key }
                 registry.removed(key)
+            case .made(let keys):
+                plays(keys, turn: t)
             case .leave(let block, let range):
                 // A LEAVE of a block that is leaving is ignored: no new plays, the same token.
                 if registry.isLeaving(block) { continue }
@@ -149,7 +215,11 @@ public final class Animator: RegistryHost {
         registry.endAll()
     }
 
-    public func enterForeground() { plan.background = false }
+    /// The app is in front: each forever `play:` starts at its first pass.
+    public func enterForeground() {
+        plan.background = false
+        again(turn: turn)
+    }
 }
 
 // ---------------------------------------------------------------- plays.jsonl
@@ -162,6 +232,8 @@ extension Animator {
         switch e {
         case .play(let p):
             let delay = Int((p.delayMs + 0.5).rounded(.down))
+            // A `play:` has no id: the ids of the other plays are the same with and without it.
+            if p.layer == .play { return "{\"turn\":\(p.turn),\"node\":\(p.node.id),\"layer\":\"play\",\"delay\":\(delay),\"spec\":\(quote(p.text))}" }
             var s = "{\"turn\":\(p.turn),\"id\":\(p.id),\"node\":\(p.node.id),\"layer\":\"\(p.layer.rawValue)\","
             switch p.layer {
             case .pose: s += "\"dir\":\"to\",\"delay\":\(delay),\"mask\":\(p.mask),"

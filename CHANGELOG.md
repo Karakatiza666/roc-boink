@@ -3,6 +3,7 @@
 ### New
 
 - `core.Timeline`: a play head in the model, for motion that the view reads. It plays, reverses, seeks and repeats (`repeat`, `alternate`), and the view reads numbers from tracks of keys, with easing. Step it with `<boink:frame>` on the web and Blitz. It adds nothing to an app that does not use it (guide: "A time line in the model").
+- `play:` plays on iOS as on Android: the loop starts with its element and ends with it, with `|forever`, `|alternate`, `|always`, `.repeat(n)` and the same rules for exits, reduced motion and the background. Before, iOS accepted the text and did not play it.
 
 ### Changed
 
@@ -15,6 +16,7 @@
 
 - The release-notes test requires the `roc:` entry in each header, and ignores it as a platform or package.
 - The tests of `boink new` check the `roc:` entry in the header of each platform.
+- The Swift core of iOS runs the cases of `tests/mobile/anim/play.cases`, and the `plays.jsonl` of the recording `motion` has the line of its `play:` for both cores. The iOS replay app has the case `loop`.
 
 ## 0.0.7 (2026-12-21)
 

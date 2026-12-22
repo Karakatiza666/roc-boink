@@ -20,10 +20,11 @@ STATIC, HOLE = 10, 11
 OUT_CUBIC = "cubic-bezier(0.33,1,0.68,1)"
 
 
-def keyframes(frames, duration=400, delay=0, easing="linear", stagger=0, spring=None):
-    """The wire of MobileAnim: `frames` is the encoded text of the frames."""
+def keyframes(frames, duration=400, delay=0, easing="linear", stagger=0, spring=None, repeat=1, alternate=False):
+    """The wire of MobileAnim: `frames` is the encoded text of the frames. `repeat` (a count or "forever") and `alternate` are for `play:`."""
     time = f"delay={delay} easing=spring({spring})" if spring else f"duration={duration} delay={delay} easing={easing}"
-    return f"keyframes {time}{f' stagger={stagger}' if stagger else ''} frames={frames}"
+    passes = (f" repeat={repeat}" if repeat != 1 else "") + (" alternate=1" if alternate else "")
+    return f"keyframes {time}{f' stagger={stagger}' if stagger else ''}{passes} frames={frames}"
 
 
 def fly(y, opacity=0, **k):
@@ -393,7 +394,24 @@ def slow():
     return c
 
 
-CASES = [enter, frames, own_rest, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, still, reduced, stagger, one_turn, one_turn_drawn, move, remount, progress, slow]
+# The two plays of the case `loop`: delay and length (all passes) in ms.
+LOOP_A, LOOP_B = (100, 1200), (0, None)
+
+
+def loop():
+    """`play:` (docs/KEYFRAMES_DESIGN.md 2): two passes, the second back, that end by themselves; and a forever play that runs until its
+    node goes. No exit waits for it."""
+    c = Case()
+    c.show(c.text({"data-boink-play": keyframes("0%25{opacity:0.2}", duration=600, delay=LOOP_A[0], repeat=2, alternate=True)}))
+    b = c.show(c.text({"data-boink-play": keyframes("0%25{opacity:0.2;transform:rotate(90)}", duration=500, repeat="forever")}, color="#0000ff"))
+    c.go()
+    c.leave(b)
+    c.go(2500)
+    c.gone(b)
+    return c
+
+
+CASES = [enter, frames, own_rest, spring, exit_mid, revive_mid, revive_spring, toggle, pose_mid, pose_spring, still, reduced, stagger, one_turn, one_turn_drawn, move, remount, progress, slow, loop]
 
 if __name__ == "__main__":
     for f in CASES:

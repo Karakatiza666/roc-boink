@@ -126,7 +126,7 @@ Composition: opacities and scales multiply, offsets and angles add. The host app
 | More than two frames (`keyframes`, `custom`) | The same flag and transaction. An `Animatable` modifier gets the progress and reads the frames table | Main thread: "a custom Animatable conformance can be much more expensive [...] because it'll run body for every frame" (same talk) |
 | `pose` | `withAnimation(timing) { pose = new }`, built-in modifiers | Off the main thread |
 | Move | 3.3 | Off the main thread [inferred: a layout animation] |
-| `play:` (row K3) | The progress with `.repeatCount(n, autoreverses:)` or `.repeatForever(autoreverses:)`, started when the view appears. "Autoreverse counts towards the repeatCount" [docs], as a CSS iteration does | As the frame count decides |
+| `play:` (row K3, built) | Its own clock, as on Android: a `TimelineView(.animation(paused:))` in the layer, the passes of the Core (`AnimSpec.pass`), eased with `UnitCurve` or `Spring`. Not `.repeatCount` or `.repeatForever`: there `.delay` can come back in each pass, and a forever animation has no call that ends it | Main thread, each frame while it runs |
 
 Rules of the player that the simulator showed [AN10]:
 

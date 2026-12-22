@@ -88,11 +88,17 @@ public struct Node {
 }
 
 /// What a batch asks of the host after it is published, in record order.
+/// A node with a `play:` and the text of its `data-boink-play`.
+public struct PlayMark: Equatable {
+    public let node: NodeKey
+    public let text: String
+}
+
 public enum Event: Equatable {
     /// INTRO: the nodes of the range, and the block (the block of the node at `d`, design 6.1).
     case intro(block: UInt64, range: [NodeKey])
-    /// CLONE made a node with a `play:`.
-    case made(NodeKey)
+    /// A CLONE made these nodes, which have a `play:`, in tree order. The text is in the event: a REMOVE in the same batch can take the node.
+    case made([PlayMark])
     case leave(block: UInt64, range: [NodeKey])
     case revive(block: UInt64, range: [NodeKey])
     case flip(NodeKey)
@@ -229,12 +235,13 @@ public final class Mirror {
             case Wire.clone:
                 guard let tm = s.tmpls[a] else { throw WireError("\(at): CLONE of template \(a) before its TEMPLATE") }
                 try need(blk != Wire.noBlock && d == 0, "\(at): CLONE with no block")
+                var made: [PlayMark] = []
                 for (p, pr) in tm.protos.enumerated() {
                     let h = b + p
                     try need(h != Wire.none && s.nodes[h] == nil, "\(at): node \(h) is in use")
                     s.generations += 1
                     s.nodes[h] = Node(id: h, generation: s.generations, block: blk, tmpl: a, base: b, kind: pr.kind, name: pr.name, defs: pr.defs)
-                    if s.nodes[h]!.attr("data-boink-play") != nil { out.append(.made(s.nodes[h]!.key)) }
+                    if let t = s.nodes[h]!.attr("data-boink-play") { made.append(PlayMark(node: s.nodes[h]!.key, text: t)) }
                     if pr.parent == Wire.none {
                         try insert(&s, h, c, at)
                     } else {
@@ -242,6 +249,7 @@ public final class Mirror {
                         s.nodes[b + pr.parent]!.kids.append(h)
                     }
                 }
+                if !made.isEmpty { out.append(.made(made)) }
             case Wire.text:
                 let nd = try node(s, a, at)
                 try need(nd.kind == Wire.textNode || nd.kind == Wire.holeText, "\(at): TEXT on node \(a), not a text node")

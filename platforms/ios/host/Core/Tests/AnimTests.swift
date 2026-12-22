@@ -4,6 +4,23 @@ import Foundation
 private func close(_ got: Double, _ want: Double, _ tol: Double = 2e-5) -> Bool { abs(got - want) <= tol * max(1, abs(want)) }
 
 func animTests() {
+    // The places of a `play:` (docs/KEYFRAMES_DESIGN.md 2); nil is the own state. Same rows as AnimCasesTest.passesOfAPlay of the Kotlin core.
+    test("anim: the passes of a play") {
+        func places(_ text: String, _ delay: Double, _ ms: [Double]) -> [Int?] {
+            guard case .play(let s) = Anim.parse("keyframes \(text) frames=0%25{opacity:0}") else { return [] }
+            return ms.map { s.pass($0, delay: delay).map { Int(($0 * 1000).rounded()) } }
+        }
+        // The delay is once. A pass ends where the next one begins.
+        same(places("duration=100 repeat=forever", 50, [0, 49, 50, 100, 150, 200]), [nil, nil, 0, 500, 0, 500], "forever with a delay")
+        // A pass back counts one: two passes end where they began, and then the own state.
+        same(places("duration=100 repeat=2 alternate=1", 0, [25, 125, 175, 199, 200]), [250, 750, 250, 10, nil], "two passes, alternate")
+        same(places("duration=100 repeat=forever alternate=1", 0, [25, 125, 225, 1000125]), [250, 750, 250, 750], "forever, alternate")
+        same(places("duration=100", 0, [0, 99, 100]), [0, 990, nil], "one pass")
+        same(places("duration=100 repeat=3", 0, [200, 300]), [0, nil], "three passes")
+        // No drift after a day.
+        same(places("duration=800 repeat=forever", 0, [86400200]), [250], "a day")
+    }
+
     let vectors = (try? J.parse(readText("tests/mobile/anim/vectors.json")))?.array ?? []
     check(vectors.count > 70, "vectors: \(vectors.count)")
 

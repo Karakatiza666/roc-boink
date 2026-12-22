@@ -29,5 +29,6 @@
 {"turn":20,"left":17179869188}
 {"turn":21,"id":23,"node":25,"layer":"pose","dir":"to","delay":0,"mask":5,"spec":"pose delay=0 easing=spring(1,100,10) frames=100%25{opacity:0.4;transform:translate(0,120)}"}
 {"turn":22,"id":24,"node":27,"layer":"pose","dir":"to","delay":0,"mask":224,"spec":"pose duration=400 delay=0 easing=cubic-bezier(0.42,0,0.58,1) frames=100%25{}"}
+{"turn":24,"node":53,"layer":"play","delay":0,"spec":"keyframes duration=800 delay=0 easing=cubic-bezier(0.42,0,0.58,1) repeat=forever alternate=1 frames=0%25{}100%25{opacity:0.4}"}
 {"turn":25,"id":25,"node":52,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}"}
 {"turn":26,"left":21474836484}

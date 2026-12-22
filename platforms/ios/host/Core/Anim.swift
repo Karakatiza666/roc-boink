@@ -39,8 +39,22 @@ public struct AnimSpec: Equatable, Sendable {
     public var global: Bool { flags & AnimSpec.flagGlobal != 0 }
     public var isSpring: Bool { flags & AnimSpec.flagSpring != 0 }
     public var isPose: Bool { flags & AnimSpec.flagPose != 0 }
+    public var alternate: Bool { flags & AnimSpec.flagAlternate != 0 }
     /// A frame has a shift (`mx`, `my`): the FLIP delta of `animate:flip`. No other layer draws it.
     public var shifted: Bool { frames.contains { $0.v[3] != 0 || $0.v[4] != 0 } }
+
+    /// Ms of all passes of a `play:`, without the delay: infinity for forever. A pass back counts as one pass.
+    public var playLength: Double { repeatCount == 0 ? .infinity : durationMs * Double(repeatCount) }
+
+    /// The place in the frames, 0 to 1 before the easing, `ms` after the start of a `play:` (docs/KEYFRAMES_DESIGN.md 2). Nil is the
+    /// own state: in the delay, which is once before the first pass, and after the last pass. With `alternate` each second pass goes back.
+    public func pass(_ ms: Double, delay: Double) -> Double? {
+        let t = ms - delay
+        if t < 0 || t >= playLength || durationMs <= 0 { return nil }
+        let n = (t / durationMs).rounded(.down)
+        let x = t / durationMs - n
+        return alternate && n.truncatingRemainder(dividingBy: 2) == 1 ? 1 - x : x
+    }
 
     /// A spec with no time and the own state: the text of a pose that is taken away.
     public static let instant = AnimSpec(flags: AnimSpec.flagPose, durationMs: 0, delayMs: 0, staggerMs: 0, repeatCount: 1, timing: .bezier(0, 0, 1, 1),
@@ -160,16 +174,32 @@ public final class SpecCache {
 
     public var count: Int { entries.count }
 
-    /// The spec of a directive text (`in:`, `out:`, `transition:`, `animate:`), cached.
-    /// `moves`: the text is for `animate:`, where a shift is the move.
-    public func directive(_ text: String, moves: Bool = false) -> Parsed { shift(text, get(text, cache: true), moves) }
+    /// The spec of a directive text (`in:`, `out:`, `transition:`, `animate:`, `play:`), cached.
+    /// `moves`: the text is for `animate:`, where a shift is the move. `loops`: the text is for `play:`, which has passes.
+    public func directive(_ text: String, moves: Bool = false, loops: Bool = false) -> Parsed { check(text, get(text, cache: true), moves, loops) }
 
     /// The spec of a `pose` text, not cached.
-    public func pose(_ text: String) -> Parsed { shift(text, get(text, cache: false), false) }
+    public func pose(_ text: String) -> Parsed { check(text, get(text, cache: false), false, false) }
 
-    /// A shift is the move of `animate:`: no other layer draws it, and the author gets one log line (also for a cached text).
-    private func shift(_ text: String, _ p: Parsed, _ moves: Bool) -> Parsed {
-        if !moves, case .play(let s) = p, s.shifted { log.note(text, "a shift (mx, my) is only for animate:flip and is not played here") }
+    /// The spec of a `play:` text, or nil with one log line when it has no passes (docs/KEYFRAMES_DESIGN.md 2).
+    public func play(_ text: String) -> AnimSpec? {
+        guard case .play(let s) = directive(text, loops: true) else { return nil }
+        if s.durationMs <= 0 {
+            log.note(text, "a play of 0 ms is not played")
+        } else if s.isSpring && (s.repeatCount != 1 || s.alternate) {
+            log.note(text, "a spring with repeat or alternate is not played")
+        } else {
+            return s
+        }
+        return nil
+    }
+
+    /// What the layer of the text does not play gives one log line (also for a cached text): passes are for `play:` (design 7.2: the
+    /// spec plays once), a shift is the move of `animate:`.
+    private func check(_ text: String, _ p: Parsed, _ moves: Bool, _ loops: Bool) -> Parsed {
+        guard case .play(let s) = p else { return p }
+        if !loops && (s.repeatCount != 1 || s.alternate) { log.note(text, "repeat and alternate are not played here") }
+        if !moves && s.shifted { log.note(text, "a shift (mx, my) is only for animate:flip and is not played here") }
         return p
     }
 
@@ -178,13 +208,7 @@ public final class SpecCache {
         if cache, let p = entries[key] { return p }
         parses += 1
         let p = Anim.parse(text, os: os)
-        switch p {
-        case .bad(_, let why): log.note(text, why)
-        case .play(let s) where s.repeatCount != 1 || s.flags & AnimSpec.flagAlternate != 0:
-            // `repeat` and `alternate` are read, not played here (design 7.2): the spec plays once.
-            log.note(text, "repeat and alternate are not played here")
-        default: break
-        }
+        if case .bad(_, let why) = p { log.note(text, why) }
         if cache {
             if entries.count >= SpecCache.limit { entries.removeAll() }
             entries[key] = p

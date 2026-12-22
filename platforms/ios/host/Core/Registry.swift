@@ -21,6 +21,7 @@ public final class Registry {
         let node: NodeKey
         let layer: Layer
         let dir: Direction
+        let always: Bool
     }
 
     public weak var host: RegistryHost?
@@ -53,7 +54,7 @@ public final class Registry {
     /// A play starts. A play that does not animate (a snap) has no end to wait for.
     public func begin(_ p: Play) {
         if p.jump { return }
-        active[p.id] = Active(node: p.node, layer: p.layer, dir: p.dir)
+        active[p.id] = Active(node: p.node, layer: p.layer, dir: p.dir, always: p.spec.always)
     }
 
     /// LEAVE of `block`: a new token, and the wait list. `plays` are the plays that this LEAVE started; `subtree` are the nodes
@@ -136,6 +137,14 @@ public final class Registry {
         waits[t.block] = []
         queueReady()
         return true
+    }
+
+    /// Reduced motion goes on: each `play:` without `always` stops now (docs/KEYFRAMES_DESIGN.md 2). No completion follows.
+    public func stopPlays() {
+        for id in active.filter({ $0.value.layer == .play && !$0.value.always }).keys.sorted() {
+            host?.stop(id)
+            ended(id)
+        }
     }
 
     /// The app goes to the background: each play goes to its end, each exit queues its turn.

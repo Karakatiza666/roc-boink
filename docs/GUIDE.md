@@ -981,7 +981,7 @@ The model starts with `{ show: Timeline.new({ duration: 600 }) }`. All the calls
 
 ### A loop on a phone is `play:`
 
-A phone has no CSS. On Android `play:kind` plays from the moment the element is made until it is removed. The kinds and the options are those of `in:`.
+A phone has no CSS. On Android and iOS `play:kind` plays from the moment the element is made until it is removed. The kinds and the options are those of `in:`.
 
 ```html
 <script lang="roc">
@@ -1021,8 +1021,6 @@ pulse = |{}| MobileAnim.between({ duration: 800, timing: Curve(EaseInOut), close
 
 A busy mark is [`<progress indeterminate>`](#busy-and-progress-progress-on-a-phone), not a turning image: it has the look of the system, and a screen reader knows it. Use `play:` for a pulse or a skeleton. While a loop is mounted the phone draws each frame, so take the element away when the work is done.
 
-The iOS target accepts the same markup and does not play it: the element keeps its own look.
-
 ### Which word works on which target
 
 | Word | Web | Blitz | DVUI | macOS | Android | iOS |
@@ -1039,10 +1037,10 @@ The iOS target accepts the same markup and does not play it: the element keeps i
 | `stagger` | no | no | no | no | yes | yes |
 | `per_os` | no | no | no | no | yes | yes |
 | `pose` | error | error | error | error | yes | yes |
-| `play:` (a loop) | error: use CSS | error: use CSS | error | error | yes | accepted, not played |
+| `play:` (a loop) | error: use CSS | error: use CSS | error | error | yes | yes |
 | Own kind (`between`, `keyframes`, `custom`) | yes | yes | yes | yes | yes | yes |
 
-A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. On Android it is `play:`. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
+A loop on the web and on Blitz is CSS: see "A loop on the web is CSS" above. On Android and iOS it is `play:`. Boink has no released iOS app host. The iOS column is the words that the iOS target accepts.
 
 The word `error` is a compile error that names a word to use instead. The web and Blitz kinds are in `html.Anim`, the DVUI kinds in `dvui.Tween`, the macOS kinds in `MacAnim` and the mobile kinds in `MobileAnim`. A value of one engine in a view of another target is a type error. macOS has more kinds for its table rows and stacks (`row_fade`, `row_slide`, `row_gap`, `swap`, `disclose`).
 

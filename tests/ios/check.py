@@ -16,7 +16,7 @@ sys.path.insert(0, HERE)
 spec_ = importlib.util.spec_from_file_location("vectors", os.path.join(HERE, "../mobile/anim/vectors.py"))
 V = importlib.util.module_from_spec(spec_)
 spec_.loader.exec_module(V)
-from cases import BAR  # noqa: E402
+from cases import BAR, LOOP_A  # noqa: E402
 
 FIELDS = ["opacity", "dx", "dy", "mx", "my", "sx", "sy", "rotate"]
 DRAWN = [0, 1, 2, 5, 6, 7]
@@ -222,7 +222,7 @@ def check(path, name):
     tracks = {}
     for p in plays:
         tracks.setdefault((p["node"], p["gen"], p["layer"]), []).append(p)
-    r.need(tracks or reduced or name == "move", "no play")
+    r.need(tracks or reduced or name in ("move", "loop"), "no play")
     for key, ps in tracks.items():
         got = frames.get(key, [])
         before = [v for t, v in got if t <= ps[0]["t"] + 1]
@@ -453,7 +453,33 @@ def progress(r, ev, plays, reduced):
         r.need(same, f"turn {t}: the views are {got}, {w} is wanted")
 
 
-SPECIAL = {"progress": progress, "one_turn_drawn": one_turn, "slow": slow, "own_rest": own_rest, "still": still, "spring": overshoot, "stagger": staggered, "move": at_top}
+def looped(r, ev, plays, reduced):
+    """`play:` (the case `loop` of cases.py) on its own clock: the play with an end alternates once and ends by itself after its passes;
+    the forever one starts again at each pass and stops when its node goes. Under reduced motion neither plays."""
+    loops = [e for e in ev if e["ev"] == "loop"]
+    if reduced:
+        r.need(not loops, f"{len(loops)} plays of play: under reduced motion")
+        return
+    r.need(len(loops) == 2, f"{len(loops)} plays of play:, 2 are wanted")
+    if len(loops) != 2:
+        return
+    a, b = loops
+    end = {e["id"]: e for e in ev if e["ev"] == "end"}.get(a["id"])
+    want = LOOP_A[0] + LOOP_A[1]
+    took = end["t"] - a["t"] if end else None
+    r.need(end is not None and end["by"] == "completion" and want - EARLY <= took <= want + LATE, f"the play with an end ends {took} ms after its start, {want} is wanted")
+    gone = min((e["t"] for e in ev if e["ev"] == "gone" and (e["node"], e["gen"]) == (b["node"], b["gen"])), default=math.inf)
+    for loop, stop, name in ((a, a["t"] + want, "with an end"), (b, gone, "forever")):
+        seen = [(e["t"], e["p"]) for e in ev if e["ev"] == "loopframe" and e["id"] == loop["id"] and e["p"] is not None]
+        p = [x for _, x in seen]
+        r.need(p and min(p) < 0.2 and max(p) > 0.8, f"the play {name}: its places do not go from 0 to 1: {min(p, default=None)} to {max(p, default=None)}")
+        r.need(all(t <= stop + LATE for t, _ in seen), f"the play {name}: a frame after its end")
+        # A new pass starts at 0 again; a pass back does not jump.
+        jumps = sum(1 for x, y in zip(p, p[1:]) if x - y > 0.5)
+        r.need(jumps == 0 if loop is a else jumps >= 3, f"the play {name}: {jumps} new passes")
+
+
+SPECIAL = {"loop": looped, "progress": progress, "one_turn_drawn": one_turn, "slow": slow, "own_rest": own_rest, "still": still, "spring": overshoot, "stagger": staggered, "move": at_top}
 
 
 def main():

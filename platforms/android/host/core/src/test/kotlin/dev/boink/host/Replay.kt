@@ -142,8 +142,7 @@ class Replayer(val case: Case, engine: Engine) {
         checkStates()
         // The plays of the recording, when the case has a play log (the Swift host must give the same bytes).
         val log = File(case.dir, "plays.jsonl")
-        // The file has no line of a `play:`: the Swift core does not play it yet (docs/KEYFRAMES_DESIGN.md, row K3).
-        if (log.exists()) assertEquals("${case.name}: plays.jsonl", log.readText(), plays.filter { "\"layer\":\"play\"" !in it }.joinToString("") { it + "\n" })
+        if (log.exists()) assertEquals("${case.name}: plays.jsonl", log.readText(), plays.joinToString("") { it + "\n" })
         return this
     }
 

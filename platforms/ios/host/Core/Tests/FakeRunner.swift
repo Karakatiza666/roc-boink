@@ -30,7 +30,8 @@ final class FakeRunner: PlayRunner {
         queuedAtStart.append(turns.count)
         if play.jump { return }
         running[play.id] = Running(play: play, endsAt: now + play.endsAfterMs)
-        if guards {
+        // A `play:` has no guard timer: a forever one has no end.
+        if guards && play.layer != .play {
             let id = play.id
             after(min(play.endsAfterMs + Animator.guardMs, Animator.guardMaxMs)) { [weak self] in self?.animator?.ended(id, byGuard: true) }
         }

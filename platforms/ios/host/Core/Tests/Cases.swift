@@ -1,5 +1,5 @@
-// The scripted cases of tests/mobile/anim/registry.cases: the plan rules (design 6.1) and the registry rows (6.2) on a fake player.
-// The Kotlin host reads the same file; the play logs of both must be byte-equal to the lines of the case.
+// The scripted cases of tests/mobile/anim/registry.cases: the plan rules (design 6.1) and the registry rows (6.2) on a fake player,
+// and those of tests/mobile/anim/play.cases (docs/KEYFRAMES_DESIGN.md 2). The Kotlin host reads the same files; the play logs of both must be byte-equal to the lines of the case.
 import Foundation
 
 extension Mirror {
@@ -100,7 +100,7 @@ func runCases(_ path: String) -> [CaseResult] {
                 switch kv[0] {
                 case "block": block = UInt64(kv[1])!
                 case "parent": parent = Int(kv[1])!
-                case "in", "out", "t", "animate": a.append(("data-boink-\(kv[0])", aliases[kv[1]] ?? ""))
+                case "in", "out", "t", "animate", "play": a.append(("data-boink-\(kv[0])", aliases[kv[1]] ?? ""))
                 default: r.fail("\(at): unknown field \(kv[0])")
                 }
             }
@@ -129,8 +129,14 @@ func runCases(_ path: String) -> [CaseResult] {
             if got != Int(w[2])! { r.fail("\(at): \(got) moves, want \(w[2])") }
         case "gone": r.events += r.mirror.removeForTest(Int(w[1])!)
         case "commit": r.animator.applied(r.events, turn: r.animator.turn)
-        case "end": r.animator.ended(Int(w[1])!)
-        case "endall": for id in r.runner.running.keys.sorted() { r.runner.running[id] = nil; r.animator.ended(id) }
+        case "made": r.events.append(.made((Int(w[1])!...Int(w[2])!).map { n in PlayMark(node: r.mirror.node(n)!.key, text: r.mirror.node(n)!.attr("data-boink-play")!) }))
+        case "running":
+            if r.runner.running.count != Int(w[1])! { r.fail("\(at): \(r.runner.running.keys.sorted()) run, want \(w[1])") }
+        case "end":
+            r.runner.running[Int(w[1])!] = nil
+            r.animator.ended(Int(w[1])!)
+        // A `play:` (an id below 0) runs on: a case ends one by its id.
+        case "endall": for id in r.runner.running.keys.sorted() where id > 0 { r.runner.running[id] = nil; r.animator.ended(id) }
         case "time": r.runner.advance(Double(w[1])! - r.runner.now)
         case "turn":
             if r.runner.turns.isEmpty { r.fail("\(at): turn with an empty queue") } else { r.animator.runTurn(r.runner.turns.removeFirst()) }
@@ -155,9 +161,11 @@ func runCases(_ path: String) -> [CaseResult] {
 }
 
 func caseTests() {
-    let results = runCases("tests/mobile/anim/registry.cases")
-    check(results.count >= 30, "cases: \(results.count)")
-    for r in results {
-        test("case \(r.name)") { for e in r.errors { check(false, "\(r.name): \(e)") } }
+    for (file, least) in [("registry", 30), ("play", 15)] {
+        let results = runCases("tests/mobile/anim/\(file).cases")
+        check(results.count >= least, "\(file) cases: \(results.count)")
+        for r in results {
+            test("\(file) case \(r.name)") { for e in r.errors { check(false, "\(r.name): \(e)") } }
+        }
     }
 }

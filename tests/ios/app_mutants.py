@@ -47,6 +47,8 @@ MUTANTS = [
     ("the enter starts at each onAppear", "remount", ("App/Player.swift", "        let plays = first\n        first = []\n", "        let plays = first\n        if !plays.isEmpty { set { $0.enter = 0 } }\n")),
     ("a busy progress is a bar", "progress", ("App/Views.swift", 'if node.attrs["indeterminate"] != nil', 'if node.attrs["busy"] != nil')),
     ("the bar ignores its max", "progress", ("App/Views.swift", 'of: node.attrs["max"]', 'of: nil')),
+    ("a play: is not drawn", "loop", ("App/Views.swift", ".modifier(PlayPart(there: node.plays,", ".modifier(PlayPart(there: false,")),
+    ("a play: with an end does not end", "loop", ("App/Player.swift", "if play.endsAfterMs.isFinite { after(", "if false { after(")),
 ]
 
 

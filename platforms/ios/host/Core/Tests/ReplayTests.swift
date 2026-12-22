@@ -145,8 +145,6 @@ func playTests() {
             same(s.runner.running.count, 0, "\(name): plays still running at the end")
             same(s.animator.guardLines.count, 0, "\(name): guard lines")
             same(s.animator.registry.runningCount, 0, "\(name): plays in the registry at the end")
-            // A `play:` is read and not played: one log line for the one text of the example.
-            same(s.animator.cache.log.lines.filter { $0.hasPrefix("anim: play: is not played here: keyframes duration=800 ") }.count, name == "motion" ? 1 : 0, "\(name): log lines of play:")
             let path = "tests/mobile/parity/\(name)/plays.jsonl"
             if FileManager.default.fileExists(atPath: path) {
                 let want = readText(path)
@@ -178,6 +176,12 @@ func playTests() {
                 same(s.animator.registry.runningCount, 0, "\(name): plays in the registry at the end")
                 let plays = s.runner.started.filter { !$0.jump }.count
                 check(reduced ? plays == (name == "reduced" ? 2 : 0) : plays > 0 || name == "move", "\(name): \(plays) plays")
+                if name == "loop" {
+                    // Two `play:`: the one with an end ends by itself, the forever one stops at the REMOVE of its node.
+                    same(s.runner.started.filter { $0.layer == .play }.count, reduced ? 0 : 2, "loop: plays of play:")
+                    same(s.runner.stopped.filter { $0 < 0 }, reduced ? [] : [-2], "loop: stopped plays of play:")
+                    same(s.runner.running.count, 0, "loop: plays still running at the end")
+                }
             }
         }
     }

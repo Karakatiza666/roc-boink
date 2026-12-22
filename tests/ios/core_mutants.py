@@ -28,6 +28,14 @@ MUTANTS = [
     ("animator: no guard line", "Animator.swift", "guardLines.append(", "_ = ("),
     ("mirror: REVIVE does not leave the leaving list", "Mirror.swift", "s.leaving.remove(at: at0)", ""),
     ("mirror: the first generation is reused", "Mirror.swift", "s.generations += 1\n                    s.nodes[h]", "s.nodes[h]"),
+    # play: (docs/KEYFRAMES_DESIGN.md, row K3)
+    ("play: an exit waits for a play", "Registry.swift", "where a.layer == .exit && a.dir == .down && subtree", "where (a.layer == .exit && a.dir == .down || a.layer == .play) && subtree"),
+    ("play: no stop at REMOVE", "Registry.swift", "active.filter({ $0.value.node == node })", "active.filter({ $0.value.node == node && $0.value.layer != .play })"),
+    ("play: reduced motion ignored", "Animator.swift", [("plan.background || (plan.reducedMotion && !spec.always) }", "plan.background }"), ("if newValue { registry.stopPlays() } else", "if newValue {} else")], None),
+    ("play: a delay in each pass", "Anim.swift", "let t = ms - delay\n", "let t = ms - delay * (1 + (ms / (durationMs + delay)).rounded(.down))\n"),
+    ("play: a pass back not counted", "Anim.swift", "durationMs * Double(repeatCount) }", "durationMs * Double(repeatCount) * (alternate ? 2 : 1) }"),
+    ("play: a start again at REVIVE", "Animator.swift", "case .revive(let block, _):\n                // The plan", "case .revive(let block, let range):\n                plays(range.compactMap { k in mirror.live(k)?.attr(\"data-boink-play\").map { PlayMark(node: k, text: $0) } }, turn: t)\n                // The plan"),
+    ("play: no start after the background", "Animator.swift", "plan.background = false\n        again(turn: turn)", "plan.background = false"),
 ]
 
 def main():

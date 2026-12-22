@@ -28,6 +28,26 @@ struct LayerValues: Equatable {
     var pose = Field.own
     /// The enter and the exit are open and nothing plays on them: they draw the own state, also when the frame at 100 % is another one (design 2).
     var enterRests = true, exitRests = true
+    /// The `play:` that runs, or nil: the own state.
+    var loop: PlayLoop?
+}
+
+/// A running `play:` (docs/KEYFRAMES_DESIGN.md 2) on its own clock: the passes of the Core, eased here. SwiftUI's `repeatCount` is not
+/// used: its `.delay` comes back in each pass, and a forever animation has no call that ends it.
+struct PlayLoop: Equatable {
+    let id: Int
+    let start: Date
+    let delayMs: Double
+    let spec: AnimSpec
+
+    /// The eased place in the frames at `date`, or nil for the own state.
+    func place(at date: Date) -> Double? {
+        guard let x = spec.pass(date.timeIntervalSince(start) * 1000, delay: delayMs) else { return nil }
+        switch spec.timing {
+        case .bezier(let a, let b, let c, let d): return UnitCurve.bezier(startControlPoint: UnitPoint(x: a, y: b), endControlPoint: UnitPoint(x: c, y: d)).value(at: x)
+        case .spring(let m, let k, let c): return Spring(mass: m, stiffness: k, damping: c).value(target: 1.0, initialVelocity: 0.0, time: x * spec.durationMs / 1000)
+        }
+    }
 }
 
 /// What SwiftUI shows of one node of the mirror. It keeps its identity while the node token lives, also when its view goes and comes again.
@@ -40,6 +60,8 @@ struct LayerValues: Equatable {
     @ObservationIgnored let exit: LayerModel?
     @ObservationIgnored let pose: LayerModel?
     @ObservationIgnored let moves: Bool
+    /// The node has a `play:`: its layer is there for the life of the node.
+    @ObservationIgnored let plays: Bool
     var text = ""
     var attrs: [String: String] = [:]
     var kids: [NodeModel] = []
@@ -68,9 +90,10 @@ struct LayerValues: Equatable {
         exit = element ? frames("out") : nil
         pose = element && n.defs.contains { $0.name == "pose" } ? LayerModel(node: n.key, kind: .pose) : nil
         moves = element && n.attr("data-boink-animate") != nil
+        plays = element && n.attr("data-boink-play") != nil
     }
 
-    var layered: Bool { enter != nil || exit != nil || pose != nil }
+    var layered: Bool { enter != nil || exit != nil || pose != nil || plays }
 
     /// The end states now, also while the view is away. The view has a copy in its own `@State`, so that SwiftUI takes each change in the
     /// transaction of its play. (Modifiers that read one observable value missed changes when plays of one batch followed each other.)
@@ -159,7 +182,17 @@ final class Player: PlayRunner {
         for p in plays { p() }
     }
 
+    /// A `play:` draws on its own clock and has no guard timer. One with an end ends after its last pass; a forever one ends by `stop`.
+    private func loop(_ play: Play) {
+        guard let node = screen.nodes[play.node] else { return }
+        running.insert(play.id)
+        Trace.shared.add("loop", "\"id\":\(play.id),\"turn\":\(play.turn),\"node\":\(play.node.id),\"gen\":\(play.node.generation),\"delay\":\(play.delayMs),\"length\":\(Trace.num(play.spec.playLength))")
+        node.set { $0.loop = PlayLoop(id: play.id, start: Date(), delayMs: play.delayMs, spec: play.spec) }
+        if play.endsAfterMs.isFinite { after(play.endsAfterMs) { [weak self] in self?.ended(play.id, by: .completion, of: node) } }
+    }
+
     func start(_ play: Play) {
+        if play.layer == .play { return loop(play) }
         let node = screen.nodes[play.node]
         let layer = play.layer == .enter ? node?.enter : (play.layer == .exit ? node?.exit : node?.pose)
         let change = {
@@ -214,6 +247,7 @@ final class Player: PlayRunner {
     }
 
     private func settle(_ node: NodeModel, _ id: Int) {
+        if node.layers.loop?.id == id { node.set { $0.loop = nil } }
         for layer in [node.enter, node.exit] where layer?.playing.remove(id) != nil { rest(node, layer) }
     }
 

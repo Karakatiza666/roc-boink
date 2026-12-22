@@ -1,7 +1,7 @@
 # tests/mobile/anim/play.cases (version 1)
 #
 # Scripted cases of `play:` (docs/KEYFRAMES_DESIGN.md 2). The form, the commands and the check of a case are those of
-# registry.cases. The Kotlin host runs this file (AnimCasesTest); a host that plays `play:` runs both files.
+# registry.cases. Both hosts run both files: the Kotlin core in AnimCasesTest, the Swift core in ios-core-test.
 #
 # MORE COMMANDS
 #   node ... [play=ALIAS]    The mark data-boink-play.

@@ -2,7 +2,8 @@
 // The Kotlin twin is host/core Plan.kt. Both write the same play log for the same recordings and cases.
 
 public enum Layer: String {
-    case enter, exit, pose, move
+    /// `play` is the layer of `play:` (docs/KEYFRAMES_DESIGN.md): the Animator starts it, not the plan.
+    case enter, exit, pose, move, play
 }
 
 public enum Direction: String {
@@ -21,7 +22,8 @@ public enum Snap: String {
 
 /// One play that a record starts, or its end state at once. A play never stops another play (design 6.1): the player adds it to the layer.
 public struct Play: Equatable {
-    /// Unique in the session, from 1; 0 for a snap, which has no end to wait for. A play is found by its id, never by its node handle.
+    /// Unique in the session, from 1; 0 for a snap, which has no end to wait for; below 0 for a `play:`, which has its own count.
+    /// A play is found by its id, never by its node handle.
     public let id: Int
     public let turn: Int
     public let node: NodeKey
@@ -43,8 +45,9 @@ public struct Play: Equatable {
     /// The end state of a play that does not animate.
     public var snap: Snap { layer == .pose ? .pose : (layer == .exit && dir == .down ? .closed : .open) }
 
-    /// When the play ends, from its start, in ms: the delay and the duration (a spring: its settle time).
-    public var endsAfterMs: Double { jump ? 0 : delayMs + spec.durationMs }
+    /// When the play ends, from its start, in ms: the delay and the duration (a spring: its settle time). A `play:` has all its passes,
+    /// and a forever one has no end.
+    public var endsAfterMs: Double { jump ? 0 : delayMs + (layer == .play ? spec.playLength : spec.durationMs) }
 }
 
 public final class Plan {
@@ -72,7 +75,10 @@ public final class Plan {
     public func forget(_ node: NodeKey) { poses[node] = nil }
 
     /// A move that really starts (its place changed) takes one of the batch's plays: false when the limit is over.
-    public func claimMove() -> Bool {
+    public func claimMove() -> Bool { claim() }
+
+    /// A play that the plan does not make (a move, a `play:`) takes one of the batch's plays: false when the limit is over.
+    public func claim() -> Bool {
         if count >= Plan.batchLimit { return false }
         count += 1
         return true
@@ -138,10 +144,6 @@ public final class Plan {
         case .intro(let block, let range):
             let ms = marks(mirror, range, block: block, side: "in", skip: { _ in false })
             return zip(ms, staggered(ms)).compactMap { m, d in m.2.map { make(turn, m.0.key, .enter, .up, m.1, $0, delay: d) } }
-        case .made(let key):
-            // The text is read and not played: the node keeps its own state (docs/KEYFRAMES_DESIGN.md, row K3).
-            if let t = mirror.live(key)?.attr("data-boink-play") { cache.log.note(t, "play: is not played here") }
-            return []
         case .leave(let block, let range):
             let ms = marks(mirror, range, block: block, side: "out", skip: { leaving($0.block) })
             return zip(ms, staggered(ms)).map { m, d in

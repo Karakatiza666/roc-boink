@@ -110,7 +110,31 @@ struct Parts: ViewModifier {
     let part: Part
     func body(content: Content) -> some View {
         content.modifier(LayerPart(frames: node.enter?.frames, p: now.enter, rests: now.enterRests, part: part)).modifier(LayerPart(frames: node.exit?.frames, p: now.exit, rests: now.exitRests, part: part))
-            .modifier(PosePart(there: node.pose != nil, pose: now.pose, part: part))
+            .modifier(PosePart(there: node.pose != nil, pose: now.pose, part: part)).modifier(PlayPart(there: node.plays, loop: now.loop, part: part))
+    }
+}
+
+/// The layer of a `play:`: a frame clock while it runs, the own state when it does not.
+struct PlayPart: ViewModifier {
+    let there: Bool
+    let loop: PlayLoop?
+    let part: Part
+    func body(content: Content) -> some View {
+        if there {
+            TimelineView(.animation(paused: loop == nil)) { ctx in
+                // The value of a frame is final: no transaction animates it.
+                content.animation(nil) { part.draw($0, values(ctx.date)) }
+            }
+        } else {
+            content
+        }
+    }
+
+    private func values(_ date: Date) -> [Double] {
+        guard let loop else { return Field.own }
+        let p = loop.place(at: date)
+        if part == .opacity { Trace.shared.add("loopframe", "\"id\":\(loop.id),\"p\":" + (p.map(Trace.num) ?? "null")) }
+        return p.map { Anim.sampleAll(loop.spec.frames, pos: $0) } ?? Field.own
     }
 }
 
