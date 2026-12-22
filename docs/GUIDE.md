@@ -491,7 +491,7 @@ routes/
 
 | Rule | Detail |
 |---|---|
-| Role files | `Page.boink` is a URL. `Layout.boink` wraps what is below it and shows its pages with `{@render children()}`. Either one can have a file for one target (below). Any other file in `routes/` is the error ROUTE FILE |
+| Role files | `Page.boink` is a URL. `Layout.boink` wraps what is below it and shows its pages with `{@render children()}`. Any other file in `routes/` is the error ROUTE FILE |
 | Segments | `about/` static. `[slug]/` a `Str`. `[id=U64]/` a typed parameter: any integer type, or a type with `from_str` and `to_str`. A segment that `from_str` refuses does not match, and the next pattern is tried. `[[lang]]/` optional, `Try(T, [Missing])`. `[...rest]/` the rest of the path, `List(Str)`, the last directory of its branch. `(group)/` a layout level with no segment |
 | Priority | Static, then typed, then `Str`, then optional, then rest. Two pages with one pattern: ROUTE CLASH |
 | Names | The tag of a page is its static segments and parameter names in UpperCamel (`posts/[id=U64]` is `PostsId`, `/` is `Index`). A bad or repeated name is ROUTE NAME. A layout's state name is its directory in snake case (`posts`, `auth` for `(auth)`, `root` for the root) |
@@ -531,36 +531,31 @@ Work that must outlive the page (save on leave) starts on `ctx.root()` (see Task
 
 `Router.reset!(ctx, urls)` sets the whole history, the first URL first, and shows the last one: a log-out (`Router.reset!(ctx, [Route.href(Login)])`) or a jump with pages below it. The entries at the start that have the same URL stay; on a phone their screens keep their state. The browser cannot write its history: on the web it is a `Router.replace!` with the last URL.
 
-### A file for one target
+### One app on several element sets
 
-The web and mobile have different elements, so one `.boink` file cannot serve both. A page or a layout can have a file for one target, named `Page.<name>.boink` or `Layout.<name>.boink`. The URLs, `Route`, the Roc modules and the guards of the app stay the same for all targets.
-
-| Name | Targets |
-|---|---|
-| `web` | web and Blitz |
-| `mobile` | Android and iOS |
-| `android` | Android |
-| `ios` | iOS |
+Web and Blitz (HTML elements), Android and iOS (mobile elements), DVUI and macOS each have their own elements. An app that runs on more than one element set has one app directory for each. The directories import the same Roc modules from a shared package, and each has its own `routes/`.
 
 ```
-app_web.roc  app_android.roc  app_ios.roc     one app for each target, each with its own header
-Posts.roc                                     Roc logic for all
-routes/
-  Layout.web.boink       Layout.mobile.boink
-  Page.web.boink         Page.mobile.boink
-  posts/[id=U64]/
-    Page.web.boink       Page.mobile.boink       Page.ios.boink
+shared/
+  main.roc          package [Posts] {}
+  Posts.roc         Roc logic for all
+web/                web and Blitz
+  app.roc
+  routes/
+    Page.boink
+    posts/[id=U64]/Page.boink
+mobile/             Android and iOS
+  app.roc
+  routes/
+    Page.boink
+    posts/[id=U64]/Page.boink
 ```
 
-| Case | What the build does |
+| Point | Rule |
 |---|---|
-| Choice | The file of the target (`android`, `ios`), else the `mobile` one, else `Page.boink` or `Layout.boink`. For web and Blitz: the `web` one, else the plain one. macOS takes the plain one only |
-| Other files | They are not compiled: a web element in `Page.web.boink` is no error in the Android build |
-| No page for the target | A directory with a page for other targets only is the error ROUTE VARIANT, so each target has the same routes. `Page.boink` is the fallback |
-| No layout for the target | There is no layout at that level on that target. A page that names its state needs it on every target of the page |
-| Another name | `Page.windows.boink` is the error ROUTE FILE |
-
-In the editor a file that the build of `app.roc` does not take is checked for its own target.
+| Shared code | Each `app.roc` names the package in its header (`shared: "../shared/main.roc"`), and a page imports a module of it (`import shared.Posts`) |
+| `Route` and the URLs | boink makes `Route` from the `routes/` of each directory. Directories with the same names give the same `Route` and the same URLs |
+| Guards | A guard is in the page of each directory. Its logic can be a function of the shared package |
 
 ### Guards
 
@@ -715,7 +710,7 @@ tabs = [
 </column>
 ```
 
-The pages do not change. On Android the app shows a Material navigation bar below the pages. Each tab has its own stack, with all the rules of the native stack above. If the app also builds for the web, declare `tabs` in `Layout.mobile.boink`: the web targets have no `Mobile` module. The example is `examples/android/tabs`.
+The pages do not change. On Android the app shows a Material navigation bar below the pages. Each tab has its own stack, with all the rules of the native stack above. The web targets have no `Mobile` module, so `tabs` is in the mobile app only. The example is `examples/android/tabs`.
 
 A tab owns its root URL and the URLs below it, at a `/`. When two tabs match, the longest root wins. The root `/` owns only itself. With the tabs above, `/profile/edit` is a page of Profile, and `/posts/3` has no owner.
 

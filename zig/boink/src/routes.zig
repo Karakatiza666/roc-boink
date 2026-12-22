@@ -9,10 +9,6 @@
 //! role files are `Page.boink` (a URL) and `Layout.boink` (wraps what is below it). Any other
 //! file there is ROUTE FILE; two pages that match the same URLs are ROUTE CLASH; a name that
 //! makes no Roc tag, module or record field is ROUTE NAME; a bad parameter is ROUTE PARAM. A
-//! role file may be a variant for one target (NV9): `Page.<name>.boink` with the name `web`
-//! (web and Blitz), `mobile` (Android and iOS), `android` or `ios`. The build takes the file of
-//! its target, then the `mobile` one, then `Page.boink`; a directory with pages for other targets
-//! only is ROUTE VARIANT, and a layout with no file for the target is no layout there. A
 //! tree whose pages do not match every URL gets the tag `NotFound(Str)` and the warning
 //! ROUTE FALLBACK.
 //!
@@ -72,8 +68,6 @@ pub const File = struct {
 
 pub const Tree = struct {
     files: []const File = &.{},
-    /// The target of the scan, as the messages name it (`web`, `android`).
-    target: []const u8 = "",
     /// `Route.roc` and `Routes.boink` (empty after an error).
     route_roc: []const u8 = "",
     routes_boink: []const u8 = "",
@@ -174,85 +168,6 @@ fn walk(a: Allocator, io: Io, app_dir: []const u8, rel: []const u8, out: *std.Ar
     }
 }
 
-// ---- file variants (NV9) ----
-
-const Role = gen.Route.Role;
-
-/// A role file's name: its role, and the variant name ("" for `Page.boink` and `Layout.boink`).
-const RoleName = struct { role: Role, variant: []const u8 };
-
-const variant_names = [_][]const u8{ "web", "mobile", "android", "ios" };
-
-fn roleName(base: []const u8) ?RoleName {
-    const stem = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else return null;
-    const dot = std.mem.indexOfScalar(u8, stem, '.');
-    const head = stem[0 .. dot orelse stem.len];
-    const role: Role = if (std.mem.eql(u8, head, "Page")) .page else if (std.mem.eql(u8, head, "Layout")) .layout else return null;
-    const d = dot orelse return .{ .role = role, .variant = "" };
-    for (variant_names) |v| if (std.mem.eql(u8, v, stem[d + 1 ..])) return .{ .role = role, .variant = v };
-    return null;
-}
-
-/// The variant names that a target takes, the first first; `Page.boink` comes after them.
-fn variantsOf(sc: *const schemam.Schema) []const []const u8 {
-    if (std.mem.eql(u8, sc.name, "android")) return &.{ "android", "mobile" };
-    if (std.mem.eql(u8, sc.name, "ios")) return &.{ "ios", "mobile" };
-    // Blitz draws the HTML elements, so it takes the files of the web.
-    if (std.mem.eql(u8, sc.name, "html") or std.mem.eql(u8, sc.name, "blitz")) return &.{"web"};
-    return &.{};
-}
-
-/// The place of a variant in the choice of `sc` (less is better); null: not for this target.
-fn rankOf(variant: []const u8, sc: *const schemam.Schema) ?usize {
-    const list = variantsOf(sc);
-    if (variant.len == 0) return list.len;
-    for (list, 0..) |v, k| if (std.mem.eql(u8, v, variant)) return k;
-    return null;
-}
-
-fn targetName(sc: *const schemam.Schema) []const u8 {
-    return if (std.mem.eql(u8, sc.name, "html")) "web" else sc.name;
-}
-
-fn dirOf(rel: []const u8) []const u8 {
-    return rel[0 .. std.mem.lastIndexOfScalar(u8, rel, '/') orelse 0];
-}
-
-/// Whether a build for `sc` takes the role file `rel`, beside the files `entries`.
-fn takes(entries: []const Entry, rel: []const u8, sc: *const schemam.Schema) bool {
-    const n = roleName(std.fs.path.basenamePosix(rel)) orelse return false;
-    const r = rankOf(n.variant, sc) orelse return false;
-    for (entries) |e| {
-        if (!std.mem.eql(u8, dirOf(e.rel), dirOf(rel))) continue;
-        const m = roleName(std.fs.path.basenamePosix(e.rel)) orelse continue;
-        if (m.role == n.role) if (rankOf(m.variant, sc)) |q| if (q < r) return false;
-    }
-    return true;
-}
-
-/// The target that the editor checks the route file `rel` for: the app's (`app_sc`) when its
-/// build takes the file, else the first target that does (`Page.ios.boink` in an app for
-/// Android, `Page.web.boink` beside `Page.mobile.boink` with no `app.roc`).
-pub fn targetFor(entries: []const Entry, rel: []const u8, app_sc: *const schemam.Schema) *const schemam.Schema {
-    for ([_]*const schemam.Schema{ app_sc, &schemam.html, &schemam.android, &schemam.ios, &schemam.macos }) |sc|
-        if (takes(entries, rel, sc)) return sc;
-    return app_sc;
-}
-
-/// The name of a file variant (`routes/Page.ios.boink`), or of a `Page.boink` or `Layout.boink`
-/// for which the scan of `t` took another file of its directory: `boink emit` has no module of it.
-pub fn leftOut(t: *const Tree, rel: []const u8) bool {
-    const n = roleName(std.fs.path.basenamePosix(rel)) orelse return false;
-    if (n.variant.len > 0) return true;
-    for (t.files) |f| if (std.mem.eql(u8, dirOf(f.rel), dirOf(rel)) and f.route.role == n.role) return true;
-    return false;
-}
-
-/// Whether `base` is the name of a route file, a variant or not.
-pub fn isRoleFile(base: []const u8) bool {
-    return roleName(base) != null;
-}
-
 /// The type modules of `app_dir` (`Slug.roc` gives `Slug`), for parameter types.
 pub fn appModules(a: Allocator, io: Io, app_dir: []const u8) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
@@ -276,6 +191,8 @@ const Kind = enum { static, param, optional, rest, group };
 const Seg = struct { kind: Kind, name: []const u8, ty: []const u8 = "" };
 
 const Param = struct { name: []const u8, kind: Kind, ty: []const u8 };
+
+const Role = gen.Route.Role;
 
 /// What a route file declares: its `Model` fields (null: no `Model`), `guard`, `screen` (NV8: how a
 /// page opens on the native stack) and `tabs` (NV11: the tabs of the root layout).
@@ -345,7 +262,7 @@ const Scan = struct {
     }
 
     fn done(s: *Scan, files: []const File, route_roc: []const u8, routes_boink: []const u8) Tree {
-        return .{ .files = files, .target = targetName(s.opts.schema), .route_roc = route_roc, .routes_boink = routes_boink, .messages = s.msgs.items, .errors = s.errors };
+        return .{ .files = files, .route_roc = route_roc, .routes_boink = routes_boink, .messages = s.msgs.items, .errors = s.errors };
     }
 
     fn markBad(s: *Scan, k: usize) void {
@@ -563,8 +480,6 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
     var s: Scan = .{ .a = a, .opts = opts, .entries = entries };
     _ = try s.nodeOf(dir_name, null);
     // The files and directories.
-    const Found = struct { entry: Entry, node: usize, role: Role, rank: ?usize };
-    var found: std.ArrayList(Found) = .empty;
     for (entries) |e| {
         if (!std.mem.startsWith(u8, e.rel, dir_name ++ "/")) continue;
         var parent: usize = 0;
@@ -579,38 +494,17 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
             at += 1 + part.len;
             parent = try s.nodeOf(e.rel[0..at], parent);
         }
-        if (roleName(last)) |n| {
-            try found.append(a, .{ .entry = e, .node = parent, .role = n.role, .rank = rankOf(n.variant, opts.schema) });
-        } else if ((std.mem.startsWith(u8, last, "Page.") or std.mem.startsWith(u8, last, "Layout.")) and std.mem.endsWith(u8, last, ".boink")) {
-            try s.err(e.rel, e.text, "ROUTE FILE", "`{s}` is not a route file: a file for one target is `Page.<name>.boink` or `Layout.<name>.boink` with the name `web`, `mobile`, `android` or `ios`.", .{last});
+        const role: ?Role = if (std.mem.eql(u8, last, "Page.boink")) .page else if (std.mem.eql(u8, last, "Layout.boink")) .layout else null;
+        if (role) |r| {
+            try s.files.append(a, .{ .rel = e.rel, .src = e.text, .node = parent, .role = r, .info = try infoOf(a, e.text) });
+            const f = s.files.items.len - 1;
+            switch (r) {
+                .page => s.nodes.items[parent].page = f,
+                .layout => s.nodes.items[parent].layout = f,
+            }
         } else {
             try s.err(e.rel, e.text, "ROUTE FILE", "`{s}` is not a route file: `{s}/` holds `Page.boink` (a URL) and `Layout.boink` (what wraps the pages below it) only. Put components and other modules next to `app.roc`.", .{ last, dir_name });
         }
-    }
-    // Of each directory and role, the file that the target takes (NV9).
-    for (found.items) |c| {
-        const rank = c.rank orelse continue;
-        const beaten = for (found.items) |d| {
-            if (d.node == c.node and d.role == c.role and d.rank != null and d.rank.? < rank) break true;
-        } else false;
-        if (beaten) continue;
-        try s.files.append(a, .{ .rel = c.entry.rel, .src = c.entry.text, .node = c.node, .role = c.role, .info = try infoOf(a, c.entry.text) });
-        const f = s.files.items.len - 1;
-        switch (c.role) {
-            .page => s.nodes.items[c.node].page = f,
-            .layout => s.nodes.items[c.node].layout = f,
-        }
-    }
-    // A URL is one for all targets: a directory with a page needs one for this target too.
-    for (found.items, 0..) |c, k| {
-        if (c.role != .page or s.nodes.items[c.node].page != null) continue;
-        const said = for (found.items[0..k]) |d| {
-            if (d.node == c.node and d.role == .page) break true;
-        } else false;
-        if (said) continue;
-        var own: std.ArrayList(u8) = .empty;
-        for (variantsOf(opts.schema)) |v| try own.print(a, " or `Page.{s}.boink`", .{v});
-        try s.err(c.entry.rel, c.entry.text, "ROUTE VARIANT", "`{s}/` has a page for other targets, but none for `{s}`: add `Page.boink` (the page of each target with no file of its own){s}.", .{ s.nodes.items[c.node].rel, targetName(opts.schema), own.items });
     }
     // The segments.
     for (s.nodes.items, 0..) |*n0, k| {
@@ -2369,82 +2263,19 @@ test "routes: the parent pages of a link (NV10), by path, groups left out" {
     try std.testing.expect(std.mem.indexOf(u8, web.routes_boink, "parents") == null and std.mem.indexOf(u8, web.routes_boink, "linked!") == null);
 }
 
-test "routes: file variants (NV9): the file of the target, then mobile, then Page.boink" {
+test "routes: a route file name with a dot is ROUTE FILE on each target" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const rels = &[_][]const u8{
-        "routes/Layout.mobile.boink",  "routes/Page.android.boink",     "routes/Page.boink",
-        "routes/Page.ios.boink",       "routes/Page.mobile.boink",      "routes/a/Page.boink",
-        "routes/a/Page.mobile.boink",  "routes/b/Page.mobile.boink",    "routes/b/Page.web.boink",
-    };
-    const Case = struct { sc: *const schemam.Schema, taken: []const []const u8 };
-    for ([_]Case{
-        .{ .sc = &schemam.android, .taken = &.{ "routes/Layout.mobile.boink", "routes/Page.android.boink", "routes/a/Page.mobile.boink", "routes/b/Page.mobile.boink" } },
-        .{ .sc = &schemam.ios, .taken = &.{ "routes/Layout.mobile.boink", "routes/Page.ios.boink", "routes/a/Page.mobile.boink", "routes/b/Page.mobile.boink" } },
-        .{ .sc = &schemam.html, .taken = &.{ "routes/Page.boink", "routes/a/Page.boink", "routes/b/Page.web.boink" } },
-        .{ .sc = &schemam.blitz, .taken = &.{ "routes/Page.boink", "routes/a/Page.boink", "routes/b/Page.web.boink" } },
-    }) |c| {
-        const t = try testScan(a, rels, .{ .schema = c.sc });
-        try std.testing.expectEqual(c.taken.len, t.files.len);
-        for (c.taken, t.files) |want, f| try std.testing.expectEqualStrings(want, f.rel);
-        // The module and the tags are of the path, so the Roc code of an app is one for all targets.
-        try std.testing.expectEqualStrings("RoutesAPage", t.byRel(c.taken[c.taken.len - 2]).?.module);
-        try std.testing.expect(std.mem.indexOf(u8, t.route_roc, "Route := [Index, A, B, NotFound(Str)]") != null);
+    for ([_]*const schemam.Schema{ &schemam.html, &schemam.blitz, &schemam.android, &schemam.ios, &schemam.macos, &schemam.dvui }) |sc| {
+        for ([_][]const u8{ "routes/Page.web.boink", "routes/Page.mobile.boink", "routes/Page.android.boink", "routes/Page.ios.boink", "routes/Layout.web.boink", "routes/Layout.mobile.boink" }) |bad| {
+            const t = try testScan(a, &.{ "routes/Page.boink", bad }, .{ .schema = sc });
+            try std.testing.expectEqual(@as(u32, 1), t.errors);
+            try std.testing.expectEqualStrings("ROUTE FILE", t.messages[0].title);
+            try std.testing.expectEqual(@as(usize, 1), t.files.len);
+            try std.testing.expectEqualStrings("routes/Page.boink", t.files[0].rel);
+        }
     }
-    // A layout with no file for the target is no layout there.
-    const web = try testScan(a, rels, .{ .schema = &schemam.html });
-    try std.testing.expect(std.mem.indexOf(u8, web.routes_boink, "RoutesLayout") == null);
-    const droid = try testScan(a, rels, .{ .schema = &schemam.android });
-    try std.testing.expect(std.mem.indexOf(u8, droid.routes_boink, "RoutesLayout") != null);
-}
-
-test "routes: file variants (NV9): no page for the target, a bad name, and no variant of macOS" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const only = &[_][]const u8{ "routes/[...p]/Page.boink", "routes/x/Page.ios.boink", "routes/x/Page.web.boink" };
-    const none = try testScan(a, only, .{ .schema = &schemam.android });
-    try std.testing.expectEqual(@as(u32, 1), none.errors);
-    try std.testing.expectEqual(@as(usize, 1), none.messages.len);
-    try std.testing.expectEqualStrings("ROUTE VARIANT", none.messages[0].title);
-    try std.testing.expectEqualStrings("routes/x/Page.ios.boink", none.messages[0].rel);
-    try std.testing.expectEqualStrings("`routes/x/` has a page for other targets, but none for `android`: add `Page.boink` (the page of each target with no file of its own) or `Page.android.boink` or `Page.mobile.boink`.", none.messages[0].body);
-    const mac = try testScan(a, only, .{ .schema = &schemam.macos });
-    try std.testing.expectEqualStrings("`routes/x/` has a page for other targets, but none for `macos`: add `Page.boink` (the page of each target with no file of its own).", mac.messages[0].body);
-    for ([_]*const schemam.Schema{ &schemam.html, &schemam.ios }) |sc|
-        try std.testing.expectEqual(@as(u32, 0), (try testScan(a, only, .{ .schema = sc })).errors);
-    for ([_][]const u8{ "routes/Page.andriod.boink", "routes/Page.mobile.ios.boink", "routes/Layout.macos.boink" }) |bad| {
-        const t = try testScan(a, &.{ "routes/Page.boink", bad }, .{});
-        try std.testing.expectEqual(@as(u32, 1), t.errors);
-        try std.testing.expect(std.mem.indexOf(u8, t.messages[0].body, "with the name `web`, `mobile`, `android` or `ios`") != null);
-    }
-}
-
-test "routes: file variants (NV9): the target of the editor, and the files a build leaves out" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const rels = &[_][]const u8{ "routes/Page.android.boink", "routes/Page.boink", "routes/a/Page.mobile.boink", "routes/a/Page.web.boink" };
-    var es: std.ArrayList(Entry) = .empty;
-    for (rels) |r| try es.append(a, .{ .rel = r, .text = "<p>x</p>\n" });
-    const Case = struct { rel: []const u8, app: *const schemam.Schema, want: *const schemam.Schema };
-    for ([_]Case{
-        // The app's target while its build takes the file.
-        .{ .rel = "routes/Page.boink", .app = &schemam.blitz, .want = &schemam.blitz },
-        .{ .rel = "routes/Page.boink", .app = &schemam.ios, .want = &schemam.ios },
-        .{ .rel = "routes/a/Page.mobile.boink", .app = &schemam.ios, .want = &schemam.ios },
-        // Else a target that takes it.
-        .{ .rel = "routes/Page.boink", .app = &schemam.android, .want = &schemam.html },
-        .{ .rel = "routes/Page.android.boink", .app = &schemam.html, .want = &schemam.android },
-        .{ .rel = "routes/a/Page.mobile.boink", .app = &schemam.html, .want = &schemam.android },
-        .{ .rel = "routes/a/Page.web.boink", .app = &schemam.android, .want = &schemam.html },
-    }) |c| try std.testing.expectEqualStrings(c.want.name, targetFor(es.items, c.rel, c.app).name);
-    const t = try testScan(a, rels, .{ .schema = &schemam.android });
-    try std.testing.expect(leftOut(&t, "routes/Page.boink"));
-    try std.testing.expect(leftOut(&t, "routes/a/Page.web.boink"));
-    try std.testing.expect(!leftOut(&t, "routes/Card.boink"));
-    try std.testing.expect(!leftOut(&t, "routes/b/Page.boink"));
 }
 
 test "routes: the root layout's `tabs` gives each tab its own stack (NV11), only in the stack form" {

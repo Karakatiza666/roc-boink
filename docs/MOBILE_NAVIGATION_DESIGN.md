@@ -28,7 +28,7 @@ Can navigation be shared cleanly? Yes for routes, state, guards, the stack rules
 |---|---|---|---|
 | D1 | Closed for iOS 18.5, 26.2 and 27.2 [measured, NV2]. SwiftUI cannot own this contract: a refused pop loses the view, and the hidden Back button does not stop the zoom gestures ([FB22226720](https://developer.apple.com/forums/thread/818848) [reported]). `UINavigationController` can: each gesture has a delegate or a closure that refuses. What stays open is iOS 17 and each new iOS version | `experiments/ios-nav-probe`: each UIKit answer must be "yes", each mutant must die. Run it for each new iOS version (workflow `ios-nav-probe`) | None needed now. The contract does not depend on the container. React Native Screens ships on UIKit too [source] |
 | D2 | The stack exists three times: model, `nav.zig`, native container. They can disagree | A check after each turn in debug builds and in each test: live screens = history entries = container entries. A mutant must trip it | The tree is the truth for the container. The host never edits it |
-| D3 | Shared words for bars, sheets and tabs grow until they are the smallest common part of both OSes | More than three attributes for one OS on `<bar>`, or a sample app that needs `per_os` for most screens | Stop adding words. A screen for one OS is a file: `Page.ios.boink` (section 4.5) |
+| D3 | Shared words for bars, sheets and tabs grow until they are the smallest common part of both OSes | More than three attributes for one OS on `<bar>`, or a sample app that needs `per_os` for most screens | Stop adding words. An app for one OS is an app directory of its own (sections 4.2 and 4.5) |
 | D4 | Covered screens stay mounted: memory, and hole calls on each write | Measured in NV7 (section 8.7): the calls of a write do not grow with the depth; a push and a pop grow by 11 calls a screen | Freeze covered blocks in the engine (not needed for the first version) |
 | D5 | Navigation 3 changes fast: 1.0.1 to 1.3.0-alpha07 in this cache and on Google Maven; stable is 1.2.2 [docs: [releases](https://developer.android.com/jetpack/androidx/releases/navigation3)] | The same probe script on each update. 1.0.1 and 1.2.2 give the same event order [measured] | The public API we need is small. The same thing can be built on `SeekableTransitionState`; it saves 33 KB [measured] |
 | D6 | The end of a gesture needs the new tree in the same main-thread turn. A pop 150 ms late moves the screen back, then out again [measured] | Any plan that moves engine turns off the main thread | Keep turns on the main thread, as now. This is a rule, not a wish |
@@ -182,35 +182,42 @@ Warning from others: React Native Screens owns its stack outside the main thread
 | `<boink:leave>` | as today | 6.3 | NV3 |
 | `screen : Mobile.Screen` | `<script module>` of a page, beside `init` and `guard` | `present`: `Push` (default), `Sheet`, `HalfSheet`, `Cover` (section 4.6); `transition`: `Native` (default), `None` | NV8 (`present`); `transition` later |
 | `tabs : List(Mobile.Tab(Route))` | `<script module>` of the root layout | Native tabs, each with its own stack | NV11 (Android; iOS is NV12) |
-| `Page.mobile.boink`, `.ios`, `.android`, `.web` | `routes/` | The page for that frontend or OS; `Page.boink` is the fallback. Also `Layout.<name>`. `web` is the HTML elements (web and Blitz); macOS takes the plain file; a directory with pages for other targets only is ROUTE VARIANT | NV9 |
 
 `<stack>`, `<screen>` and `<tabs>` are made by the route scan. An author who writes a router by hand uses them too.
 
 ### 4.2 One app on the web and on both mobile OSes
 
-Today the web has HTML elements and mobile has its own elements, so one `Page.boink` cannot serve both. Shared are the URLs, `Route`, the Roc code and the guards. Markup is one file for each frontend, not one for each OS.
+Web and Blitz (HTML elements), mobile, DVUI and macOS each have their own elements, so one `Page.boink` cannot serve two element sets. No file name has a target suffix. An app that runs on several element sets has one app directory for each, and the directories import the same Roc modules (logic) from a shared package. boink makes `Route` from the `routes/` of each directory, so the same directory names give the same `Route` and URLs.
 
 ```
-app_web.roc  app_android.roc  app_ios.roc     only the header differs
-Posts.roc                                     Roc logic, shared by all
-routes/
-  Layout.web.boink       Layout.mobile.boink
-  Page.web.boink         Page.mobile.boink         /          (a tab)
-  posts/[id=U64]/
-    Page.web.boink       Page.mobile.boink         /posts/7   (pushed)
-  compose/
-    Page.web.boink       Page.mobile.boink         /compose   (a sheet on mobile)
-  profile/
-    Page.web.boink       Page.mobile.boink         /profile   (a tab)
+shared/
+  main.roc                 package [Posts] {}
+  Posts.roc                Roc logic, shared by all
+web/                       web and Blitz
+  app.roc
+  routes/
+    Layout.boink
+    Page.boink             /
+    posts/[id=U64]/
+      Page.boink           /posts/7
+mobile/                    Android and iOS
+  app.roc
+  routes/
+    Layout.boink
+    Page.boink             /          (a tab)
+    posts/[id=U64]/
+      Page.boink           /posts/7   (pushed)
+    compose/
+      Page.boink           /compose   (a sheet)
+    profile/
+      Page.boink           /profile   (a tab)
 ```
-
-Without the file variants (before row NV9): two app directories that import the same Roc modules.
 
 ```html
-<!-- routes/posts/[id=U64]/Page.mobile.boink: the same for Android and iOS -->
+<!-- mobile/routes/posts/[id=U64]/Page.boink: the same for Android and iOS -->
 <script lang="roc">
 import core.Router
-import Posts
+import shared.Posts
 import Route
 Model : { likes : U64 }
 </script>
@@ -236,7 +243,7 @@ init = |_| { likes: 0 }
 ```
 
 ```html
-<!-- routes/Layout.mobile.boink -->
+<!-- mobile/routes/Layout.boink -->
 <script module lang="roc">
 tabs : List(Mobile.Tab(Route))
 tabs = [
@@ -248,7 +255,7 @@ tabs = [
 ```
 
 ```html
-<!-- routes/compose/Page.mobile.boink -->
+<!-- mobile/routes/compose/Page.boink -->
 <script module lang="roc">
 screen : Mobile.Screen
 screen = { present: Sheet }
@@ -298,7 +305,7 @@ screen = { present: Sheet }
 | Swipe from any place in the content | no | iOS 26 [reported] | none needed |
 | Zoom transition | later, shared elements | iOS 18; possible under a guard, only in the UIKit form (`interactiveDismissShouldBegin`) [measured, NV2] | later: `transition: Zoom("id")`; iOS 17 and Android use `Native` |
 | `compose-bar-scroll={...}` | collapse while scrolling | refused: "the iOS bar collapses itself" | extension attribute, later |
-| A screen of its own | `Page.android.boink` | `Page.ios.boink` | the way out for all else |
+| A screen of its own | an app directory for Android | an app directory for iOS | the way out for all else (section 4.2) |
 
 Tablets (list and detail side by side): later. Both OSes can do it from the same flat list (Navigation 3 scenes, [`NavigationSplitView`](https://developer.apple.com/documentation/swiftui/navigationsplitview) [docs]), but a split shows two screens as "current". That changes `nav`, the title, the focus and O7, and no device or test here covers it. The flat list does not block it.
 
@@ -317,10 +324,10 @@ Section 4.3 gives the model: a sheet or a cover is an entry of the stack with a 
 | Guard | `<boink:leave>` in a sheet or a cover holds its close as it holds a pop (6.3). The sheet does not go; it moves back to its place, and the page asks. On iOS: `interactiveDismissDisabled` while `nav_back` is 2 | The rule of a pop. The host asks before the sheet animates away (M2) |
 | Screens pushed in a sheet | They are in the sheet, with the push transition (section 4.3: the host cuts the list at each modal entry) | Both OSes: a stack inside the sheet |
 | The first entry | Its `present` is ignored: it is the bottom of the stack | Nothing is under it to cover. A deep link to a sheet route shows a plain screen |
-| Web, Blitz, DVUI, macOS | No change. `screen` is a value of a mobile page; the route scan reads it only for the stack form | `Mobile` is not in the web packages; a shared page uses the file variants (NV9) |
+| Web, Blitz, DVUI, macOS | No change. `screen` is a value of a mobile page; the route scan reads it only for the stack form | `Mobile` is not in the web packages; an app for both has one app directory for each element set (section 4.2) |
 
 ```html
-<!-- routes/compose/Page.mobile.boink -->
+<!-- mobile/routes/compose/Page.boink -->
 <script module lang="roc">
 import mobile.Mobile
 screen : Mobile.Screen
@@ -487,7 +494,7 @@ The long-press menu pops several screens in one call and stops at a guarded scre
 | NV6 | `Navigation.kt`: `NavDisplay`, bar, guard, focus, pane title; APK limits | `host/app/.../{Navigation,Views,MainActivity,Probe}.kt`, `build.gradle.kts`, `THIRD_PARTY_LICENSES.md` | `android-apk`, `android-batch-replay` | NV5 | Opus | M |
 | NV7 | Example `routes` for Android, emulator items, depth 20 (D4), user docs | `examples/android/routes/`, `tests/android/*`, `docs/GUIDE.md`, `CHANGELOG.md` | `android-linux-test`, `android-device` on the emulator | NV6 | Sonnet | M |
 | NV8 | Sheets and covers on Android | as NV4 to NV7 | as they | NV7 | Opus | M |
-| NV9 | File variants `Page.<name>.boink` | `routes.zig`, `lsp_analyze.zig`, goldens | `boink-test`, `boink-lsp-test` | NV4 | Sonnet | S |
+| NV9 | Removed by the user's decision (2026-12-22): no file suffixes; one app directory for each element set (section 4.2) | - | - | - | - | - |
 | NV10 | `Router.reset!`, URL schemes on Android, the parent pages of a link | `Router.roc`, `nav.zig`, `router.js`, `nav.rs`, `routes.zig`, `apk.sh` | the router specs of each host, sizes | NV7 | Sonnet | M |
 | NV11 | Tabs | as NV4 to NV7 | as they | NV8, `image` | Opus | L |
 | NV12 | `Navigation.swift` | `platforms/ios/host/App/` | `ios.yml` | the live iOS host, NV5. Starts from `App/UIKitStack.swift` of the probe | Opus | M |

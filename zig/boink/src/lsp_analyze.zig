@@ -138,9 +138,7 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
     const rf: ?routesm.File = if (hit) |h| h.file else null;
     const module = if (rf) |f| f.module else if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
-    // A route file's name is not a module name (`Page.ios.boink`): the scan names its module.
-    const route_name = hit != null and routesm.isRoleFile(base);
-    if (if (route_name) null else fileNameProblem(module)) |why| {
+    if (fileNameProblem(module)) |why| {
         try out.append(a, .{ .range = rangeOf(src, 0, 0), .severity = 1, .code = "FILE NAME", .message = why });
     }
     var d0: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
@@ -2023,11 +2021,6 @@ pub fn answer(a: Allocator, io: Io, request: Request) Allocator.Error![]const u8
     // a Blitz app has no `<boink:port>`, and a DVUI or macOS app has its closed vocabulary.
     var req = request;
     req.schema = schemam.forFile(a, io, request.path) catch &schemam.html;
-    // A route file that the app's build leaves out (NV9) is checked for a target that takes it.
-    if (routesm.appOf(request.path)) |at| {
-        const entries = routesm.readDisk(a, io, at.app_dir) catch null;
-        req.schema = routesm.targetFor(entries orelse &.{}, at.rel, req.schema);
-    }
     var w: Io.Writer.Allocating = .init(a);
     const opts: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
     const json = &w.writer;
@@ -2100,42 +2093,6 @@ test "lsp_analyze: diagnostics are boink's messages, with a range" {
     try testing.expectEqual(@as(usize, 0), good.diagnostics.len);
     const named = try diagnose(a, "/x/sample.boink", sample);
     try testing.expectEqualStrings("FILE NAME", named.diagnostics[0].code);
-}
-
-test "lsp_analyze: a route file that the app's build leaves out is checked for its own target (NV9)" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const io = testing.io;
-    var tmp = testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, "routes");
-    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [Model, main] { pf: platform \"../platforms/web/main.roc\" }\n" });
-    const droid = "<column>\n\t<text>x</text>\n</column>\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "routes/Page.android.boink", .data = droid });
-    try tmp.dir.writeFile(io, .{ .sub_path = "routes/Page.boink", .data = "<main></main>\n" });
-    try tmp.dir.createDirPath(io, "routes/[...p]");
-    try tmp.dir.writeFile(io, .{ .sub_path = "routes/[...p]/Page.boink", .data = "<column></column>\n" });
-    const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "routes/Page.android.boink" });
-    const json = try answer(a, io, .{ .op = "diagnose", .path = path, .text = droid });
-    // No element of another target.
-    std.testing.expect(std.mem.indexOf(u8, json, "\"diagnostics\":[]") != null) catch |e| {
-        std.debug.print("{s}\n", .{json});
-        return e;
-    };
-    // The file is compiled, for Android: an HTML element is an error there.
-    const html = try answer(a, io, .{ .op = "diagnose", .path = path, .text = "<div></div>\n" });
-    std.testing.expect(std.mem.indexOf(u8, html, "\"diagnostics\":[{") != null) catch |e| {
-        std.debug.print("{s}\n", .{html});
-        return e;
-    };
-    // With an error in the tree the scan names no module: the dot is no FILE NAME.
-    try tmp.dir.writeFile(io, .{ .sub_path = "routes/Card.boink", .data = droid });
-    const broken = try answer(a, io, .{ .op = "diagnose", .path = path, .text = droid });
-    std.testing.expect(std.mem.indexOf(u8, broken, "FILE NAME") == null) catch |e| {
-        std.debug.print("{s}\n", .{broken});
-        return e;
-    };
 }
 
 test "lsp_analyze: the context of a point, from the text alone" {

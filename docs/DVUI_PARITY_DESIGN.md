@@ -85,7 +85,6 @@ A desktop target has routes and a linear history (Back and Forward), as Blitz ha
 | Back and Forward gestures | Blitz: Alt+Left/Right, mouse buttons 4 and 5, scroll kept per entry [source: `platforms/blitz/host/src/nav.rs:31,344`] | none | DV3 |
 | Start URL from the flags | web (the location), Blitz (the app's arguments, line 1) | `init!` gets the arguments [source]; no URL convention | DV3 |
 | `<boink:leave>` and the close dialog | web, Blitz ("Discard unsaved changes?"), Android, iOS | refused (SUBSCRIPTION, `err_leave_dvui`); macOS refuses too [source] | DV4, M |
-| File variants `Page.<name>.boink` | `web` (web, Blitz), `mobile`, `android`, `ios`; macOS takes the plain file only [source: `routes.zig:184`] | none: a web+DVUI app cannot share `routes/` | DV5, S; Q1 |
 | `boink new --platform=dvui --routes` | web, Blitz | refused [measured] | DV2 |
 | Native stack, sheets, tabs, URL schemes | Android, iOS (NV4 to NV12) | not a desktop feature; `--url-scheme` is refused on DVUI (no bundle step) [source: RECIPES 1111] | not a gap |
 | `boink.nav` host logic | `platforms/macos/engine/nav.zig`: pure Zig state and text, `std` only, used by macOS and the Android engine [source] | not linked | DV3 reuses it as it is |
@@ -112,7 +111,7 @@ A desktop target has routes and a linear history (Back and Forward), as Blitz ha
 | `file_body(id)` | web, macOS | refused, a hard error (`FileBodyNotOnDvui`) [source: RECIPES 1163] | S-M; later |
 | Pointer events, capture, lock, gestures | every target | yes [source: GUIDE 832-850] | none |
 | Plugins (`Build.roc`) | every boink build | target-neutral in boink; no DVUI test [inferred] | test only (DV9) |
-| Language server | every schema | DVUI completion and diagnostics [source: GUIDE 36] | variant files (DV5) |
+| Language server | every schema | DVUI completion and diagnostics [source: GUIDE 36] | none |
 
 ### 2.5 Release, checks, specs, sizes
 
@@ -149,7 +148,6 @@ Cost: S under a day of an agent, M one to three, L more. Headless tests only: no
 | `boink new` says `boink dev`; `--routes` for DVUI | yes (DV2) | S | `boink` unit test of new.zig; `tests/release/boink_new_smoke.sh` line; `dvui-tpl` builds the routed template |
 | Router on DVUI: port `boink.nav`, history, Back and Forward gestures, start URL | yes (DV3) | M | `examples/dvui/routes` with a `dvui-tpl` script; `routes.scm` on `spec-dvui` (navigate, back, forward, `expect-current-location`, `expect-document-title`); nav.zig unit tests already run |
 | `<boink:leave>` on DVUI, the close dialog | yes (DV4) | M | a spec: a held push, `proceed`, `stay`; the dialog on the walk (`spec-dvui-walk`, a `close` host step) |
-| File variant `dvui` | yes (DV5) | S | `routes_variants_dvui` golden; `boink-lsp` test of a variant file |
 | `media`: color scheme and reduced motion; OS reduced motion | yes (DV6) | S | `target_dvui_media` golden; a script with `scheme dark` and `motion reduce` steps (they exist) |
 | `<boink:frame>` and `core.Timeline` | yes (DV7), after K4 is merged | M | `timeline.scm` on `spec-dvui` with `advance`; idle check: no frame when no frame sub is mounted |
 | Dev overlay, notice, window place | yes (DV8) | M | `scripts/dev-dvui.sh` new steps: a type error gives `[host] dev: error shown`, the fix clears it, `window main` in the state; the overlay drawn on the testing backend (`dvui-test-walk` case) |
@@ -182,9 +180,9 @@ Cost: S under a day of an agent, M one to three, L more. Headless tests only: no
 
 Remove the `refused_subs` entry of `leave` from `packages/dvui/boink.zon`; the host counts mounted `leave` subs by level (`nav.leaveChanged`), so a held navigation is `held\n...` on the port (nav.zig does it). Window close and quit: while a guard with `when` true is mounted, a `dvui.dialog` "Discard unsaved changes?" with Discard and Cancel, once per guarded window; a window with an `on_close` handler runs the handler instead (Blitz's rule, GUIDE 580). The golden `err_leave_dvui` becomes a positive golden `target_dvui_leave`. An L3 `View.leave` works too.
 
-### 4.3 File variants (DV5)
+### 4.3 No file variants
 
-`routes.zig` `variant_names` gets `dvui`; `variantsOf(dvui schema)` is `{dvui}` then the plain file. The `web` variant stays web and Blitz. The language server checks a `Page.dvui.boink` against the DVUI schema. Q1 asks about the name.
+The user decided: no file suffixes (2026-12-22). A DVUI app that shares code with another element set is an app directory of its own, with the shared Roc modules (MOBILE_NAVIGATION_DESIGN 4.2).
 
 ### 4.4 Dev mode (DV8)
 
@@ -192,7 +190,7 @@ boink already writes `dev-error` for the desktop hosts and clears it at a good b
 
 ## 5. Rows
 
-Order: DV1 first (docs only), then DV2, DV5, DV6, DV9 (small, independent), then DV3, DV4 (the router chain), DV7 (after K4), DV8, then DV10, DV11 last. Each row: commit in its own worktree on a branch from `next-008`, gate the steps named, mutants where a test is added.
+Order: DV1 first (docs only), then DV2, DV6, DV9 (small, independent), then DV3, DV4 (the router chain), DV7 (after K4), DV8, then DV10, DV11 last. Each row: commit in its own worktree on a branch from `next-008`, gate the steps named, mutants where a test is added.
 
 | Row | What | Files | Steps (gate) | Depends on | Size | Model |
 |---|---|---|---|---|---|---|
@@ -200,13 +198,13 @@ Order: DV1 first (docs only), then DV2, DV5, DV6, DV9 (small, independent), then
 | DV2 | `boink new --platform=dvui` prints `boink dev app.roc`; `--routes` makes a routed DVUI app from a new `templates/new/dvui-routes` (after DV3); the release check's `boink new` smoke | `zig/boink/src/new.zig`, `templates/new/dvui-routes/`, `scripts/release-*.sh` stage of templates, `tests/release/boink_new_smoke.sh` | `boink` unit tests, `boink-test`, `dvui-tpl` | DV3 for `--routes` (the message part goes first) | S | Sonnet |
 | DV3 | The router on DVUI (4.1) | `platforms/dvui/{main.roc,Host.roc}`, `platforms/dvui/host/{nav.zig (new),hosted.zig,loop.zig,script.zig,specsteps.zig,widgets.zig}`, `packages/spec/Step.roc`, `build.zig` (module import, `dvui-tpl` list), `examples/dvui/routes/` (new), `examples/dvui/routes/specs/` | `dvui-test-engine`, `dvui-tpl`, `spec-dvui-1..3`, `spec-dvui-mutants`, `dvui-check`, `test-roc` (Step.roc); mutant: gestures do nothing, events not fired | - | M | Opus (medium) |
 | DV4 | Leave guards and the close dialog (4.2) | `packages/dvui/boink.zon`, `platforms/dvui/host/{nav.zig,windows.zig,loop.zig}`, `tests/boink/err_leave_dvui` to `target_dvui_leave`, a spec | `boink-test`, `dvui-tpl`, `spec-dvui-*`, `spec-dvui-walk` | DV3 | M | Sonnet |
-| DV5 | Variant `dvui` (4.3) | `zig/boink/src/routes.zig`, `lsp_analyze.zig` if it names the list, `tests/boink/routes_variants_dvui/` | `boink` unit tests, `boink-test`, `boink-lsp-test-1..3` | - | S | Sonnet |
+| DV5 | Removed by the user's decision: no file suffixes (4.3) | - | - | - | - | - |
 | DV6 | `media` on DVUI: `prefers-color-scheme` and `prefers-reduced-motion` (`<boink:window event="scheme">` stays); OS reduced motion read once at start and on focus from GNOME's `enable-animations` (a `gsettings` call, off with `BOINK_REDUCED_MOTION`) | `packages/dvui/{boink.zon,Dvui.roc}`, `platforms/dvui/host/{widgets.zig,widgets3.zig,windows.zig}`, a golden, a script | `boink-test`, `dvui-tpl`, `dvui-test-engine`, `dvui-check` | - | S | Sonnet |
 | DV7 | `<boink:frame>` on DVUI: each frame while mounted, the time in ms; the window idles with none; `core.Timeline` runs on it; KEYFRAMES 3 row DVUI updated | `packages/dvui/boink.zon`, `platforms/dvui/host/{loop.zig,tasks.zig,script.zig}`, `tests/parity/specs/timeline.scm` dvui verdict | `spec-dvui-*`, `dvui-tpl`, `dvui-test-engine`; mutant: a frame sub that never fires | K4 merged into next-008 | M | Sonnet |
 | DV8 | Dev overlay, notice and window place (4.4) | `platforms/dvui/host/{dev.zig,loop.zig,windows.zig}`, `scripts/dev-dvui.sh` | `dvui-tpl` (runs dev-dvui), `dvui-test-walk` (-Ddvui, the overlay drawn); mutants: no read of `dev-error`, no place written | after MD3 is merged (both near `zig/boink/src/dev.zig`; DV8 should not need to change it) | M | Sonnet |
 | DV9 | Key subscription in templates (`<boink:key event="keydown">`, `<boink:key event="shortcut" keys=...>` from the L3 `Sub("key", ...)`); tests of `select=` and of a plugin on DVUI | `packages/dvui/boink.zon`, goldens, `examples/dvui/` plugin app, `build.zig` lists | `boink-test`, `dvui-tpl`, `plugin-e2e` | - | S | Sonnet |
 | DV10 | Sizes: record the window and headless `libhost.a` and the counter and todos executables (stripped) in `perf/sizes.tsv`; `perf/feature-costs.tsv` rows for nav (DV3) and frame (DV7). Records only, no budget unless the user gives one | `scripts/perf-record.sh`, `perf/*.tsv` | `sizes` | DV3, DV7 | S | Haiku |
-| DV11 | User docs: GUIDE (routing on DVUI, leave, variant table, the word table, `media`, `frame`, the dev table), `docs/dvui/` (TEMPLATES, README, a "routes" section), RECIPES 6 (`boink dev`, routes), DEVELOPING 12.1 rows, TEMPLATES_DESIGN 12.1 "Differences from Blitz", CHANGELOG | docs, CHANGELOG | checklist, `python3 -I scripts/cookbook-files.py` | all | S | Haiku |
+| DV11 | User docs: GUIDE (routing on DVUI, leave, the word table, `media`, `frame`, the dev table), `docs/dvui/` (TEMPLATES, README, a "routes" section), RECIPES 6 (`boink dev`, routes), DEVELOPING 12.1 rows, TEMPLATES_DESIGN 12.1 "Differences from Blitz", CHANGELOG | docs, CHANGELOG | checklist, `python3 -I scripts/cookbook-files.py` | all | S | Haiku |
 | DV12 | Milestone gate of the DVUI set: every `dvui-*` and `spec-dvui-*` step, `release-dvui` (bundle, check, mutants), `dev-dvui` | - | as named | all | S | Sonnet |
 
 ### 5.1 Conflicts with the other 0.0.8 rows
@@ -214,7 +212,6 @@ Order: DV1 first (docs only), then DV2, DV5, DV6, DV9 (small, independent), then
 | Shared file | Other rows | Rule |
 |---|---|---|
 | `platforms/macos/engine/nav.zig` | NV10, NV11 (merged), NV12 (iOS), MI2 (iOS engine) | DV3 imports it and does not edit it. If DV3 needs a change there, it is a separate commit and the manager orders it after NV12 |
-| `zig/boink/src/routes.zig` | NV9 (merged), NV10, NV11 (merged) | DV5 touches only `variant_names` and `variantsOf` |
 | `zig/boink/src/new.zig`, `templates/new/` | MI6 (`boink new --platform=ios`) | DV2 after MI6, or a trivial merge (one line each) |
 | `zig/boink/src/dev.zig`, `devremote.zig` | MD3, MI4 | DV8 needs no boink change [source: 4.4]; if it does, after MD3 and MI4 |
 | `packages/dvui/boink.zon` | DV4, DV6, DV7, DV9 | serial in that order, or each rebases (separate entries) |
@@ -228,7 +225,7 @@ Order: DV1 first (docs only), then DV2, DV5, DV6, DV9 (small, independent), then
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | The file variant name for DVUI pages: `Page.dvui.boink`? | Yes, `dvui`. A neutral `desktop` would be wrong: Blitz is a desktop target and takes `web` |
+| Q1 | The file variant name for DVUI pages: `Page.dvui.boink`? | Answered: no file suffixes |
 | Q2 | Move the DVUI release build from the view lowering to the op list (`ops`), as web, Blitz and macOS? It gives boink's forms wiring and per-item edits on DVUI, and one lowering for dev and release | Not in 0.0.8: L, it touches every DVUI golden and the host's draw path. The dev build already uses `ops`, so dev mode is not affected. Plan it for the next milestone. Decided 2026-12-22: yes, in 0.0.8 (section 7) |
 | Q3 | DVUI on other systems (macOS arm64, Windows x64, Linux arm64), with the Windows quit file for `boink dev`? | Not in 0.0.8: L each (fibers on Windows, a macOS SDK link, SDL3 cross builds, CI jobs). 0.0.8 stays Linux x64. Decided 2026-12-22: yes, in 0.0.8 (section 8) |
 | Q4 | The README note "For a new desktop app, use Blitz": what should it say now? | Replace it with one line: Blitz for HTML and CSS apps, DVUI for a GPU UI with native widgets, both with the same features |
