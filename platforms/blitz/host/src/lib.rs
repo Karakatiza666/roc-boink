@@ -68,6 +68,7 @@ pub mod fragment;
 pub mod goldens;
 /// No usable GPU (GP1): the line the app ends with.
 pub mod gpu;
+pub mod gpu_surface;
 pub mod headless;
 pub mod hosted;
 pub mod hostio;

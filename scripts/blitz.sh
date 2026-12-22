@@ -149,6 +149,10 @@
 #                                       and the guard check (A5): the loop wakes at the 10 s
 #                                       guard of a leave
 #   scripts/blitz.sh gpu                the GPU check alone (part of window)
+#   scripts/blitz.sh gpu-surface        `<canvas data-gpu>` (spike S2): tests/blitz/gpu_surface in
+#                                       real windows under an Xvfb of its own, pixels read from the
+#                                       X server, frame times; no bwrap and no session display
+#                                       (exit 77 without Xvfb or lavapipe)
 #   scripts/blitz.sh windows            the multi-window check on this display (M6): the windows
 #                                       test app with three OS windows (main, preferences,
 #                                       bare) opens, paints, idles 1.5 s and closes itself;
@@ -2013,6 +2017,13 @@ gpu_check() {
 	esac
 }
 
+# `<canvas data-gpu>` (tests/blitz/gpu_surface/run.py): its own Xvfb, so no hidden-display.sh.
+gpu_surface_check() {
+	local exe
+	exe=$(build_app tests/blitz/gpu_surface/surface.roc) || { echo "blitz: FAIL gpu-surface: the app did not build"; return 1; }
+	python3 -I tests/blitz/gpu_surface/run.py "$exe"
+}
+
 # The window step (blitz-window): APP, or todos and then the checks of the other windows.
 window_all() {
 	window_check "$@" || return 1
@@ -2069,6 +2080,7 @@ allocs) host > /dev/null; allocs ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then windowed dev_window; else dev_test; fi ;;
 window) shift; host > /dev/null; windowed window_all "$@" ;;
 gpu) host > /dev/null; gpu_check ;;
+gpu-surface) host > /dev/null; gpu_surface_check ;;
 windows) host > /dev/null; windowed windows_check ;;
 wayland) host > /dev/null; windowed wayland_check ;;
 a11y) host > /dev/null; a11y ;;

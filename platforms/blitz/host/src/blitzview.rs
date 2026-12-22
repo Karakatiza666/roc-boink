@@ -1504,6 +1504,9 @@ impl Blitz {
                     } else if !anim.clones.is_empty() {
                         anim.clones.remove(base);
                     }
+                    if html.contains("data-gpu") {
+                        crate::gpu_surface::sync_tree(&mut m, &clones);
+                    }
                     if *has_window {
                         let mut stack: Vec<NodeId> = clones.iter().rev().copied().collect();
                         while let Some(n) = stack.pop() {
@@ -1541,7 +1544,11 @@ impl Blitz {
                     let q = op_attr(m.element_name(n), name);
                     let style = q.ns == ns!() && &*q.local == "style";
                     let list_box = matches!(&*q.local, "multiple" | "size");
+                    let gpu = &*q.local == "data-gpu";
                     m.set_attribute(n, q, value);
+                    if gpu {
+                        crate::gpu_surface::sync(&mut m, n);
+                    }
                     if list_box {
                         crate::select::note_list_box(m.doc, n);
                     }
@@ -1605,10 +1612,14 @@ impl Blitz {
                     let checked = q.ns == ns!() && &*q.local == "checked";
                     let style = q.ns == ns!() && &*q.local == "style";
                     let list_box = *on && &*q.local == "multiple";
+                    let gpu = &*q.local == "data-gpu";
                     if *on {
                         m.set_attribute(n, q, "");
                     } else {
                         m.clear_attribute(n, q);
+                    }
+                    if gpu {
+                        crate::gpu_surface::sync(&mut m, n);
                     }
                     if list_box {
                         crate::select::note_list_box(m.doc, n);

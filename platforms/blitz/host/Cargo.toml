@@ -28,16 +28,17 @@ spec = []
 [dependencies]
 boink-sched = { path = "../sched" }
 # Blitz `main` at 6636442 (2026-11-20): no blitz-shell, no blitz-net (3.1). No
-# `file-input` (7.3), no `custom-widget`, no ICU case mapping. Performance pass D1:
+# `file-input` (7.3), no ICU case mapping. `custom-widget`: `<canvas data-gpu>`
+# (gpu_surface.rs). Performance pass D1:
 # `resolve-stats` (our patch 0015) counts the nodes each resolve visits, for the host's
 # regression tests (`perf.rs`); a few integer increments per visited node.
 # Q3h: blitz-paint's `scrollbars` (overlay thumbs that show on scroll and fade; the
 # viewport's from our patch 0051; docs/gpu/blitz-design.md 12).
 # KB10: `autofocus` (off in Blitz's defaults): the first element with an `autofocus`
 # attribute takes the focus when it is inserted, as HTML's autofocus candidates (patch 0062).
-blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff", "resolve-stats", "autofocus"] }
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", default-features = false, features = ["accessibility", "system-fonts", "svg", "woff", "resolve-stats", "autofocus", "custom-widget"] }
 blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }
-blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", features = ["scrollbars"] }
+blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e", features = ["scrollbars", "custom-widget"] }
 blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d30ebe29289ebfbb8a3bf53ddfd640a0e" }
 # Milestone M6: accessibility. Blitz builds the AccessKit tree (`blitz-dom`'s
 # `accessibility` feature); `accesskit_xplat` is the adapter Blitz's shell uses (no winit
@@ -47,6 +48,10 @@ accesskit_xplat = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d
 anyrender = "0.15.0"
 anyrender_vello = "0.16.0"
 anyrender_vello_cpu = "0.19.0"
+# `<canvas data-gpu>` (gpu_surface.rs): the wgpu and device types anyrender_vello uses.
+wgpu = "30"
+peniko = "0.6"
+wgpu_context = "0.11.0"
 winit = "=0.31.0-beta.4"
 keyboard-types = "0.8"
 smol_str = "0.3"

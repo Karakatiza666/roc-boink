@@ -733,6 +733,11 @@ pub fn build(b: *std.Build) void {
                 b.step(b.fmt("spec-blitz-{s}", .{part}), b.fmt("Run part {s} of the specs on the Blitz spec driver (scripts/spec-driver.sh blitz --no-mutant {s}/3)", .{ part, part })).dependOn(&run.step);
             }
         }
+        // `<canvas data-gpu>` in real windows under its own Xvfb (tests/blitz/gpu_surface).
+        const surface = b.addSystemCommand(&.{ "scripts/blitz.sh", "gpu-surface" });
+        surface.setEnvironmentVariable("ROC", roc);
+        surface.has_side_effects = true;
+        b.step("blitz-gpu-surface", "Check <canvas data-gpu> on Blitz in real windows under an Xvfb of its own, with frame times (scripts/blitz.sh gpu-surface; needs cargo, Xvfb and lavapipe)").dependOn(&surface.step);
         for ([_][]const u8{ "", "1", "2" }) |part| {
             const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "blitz", roc, b.graph.zig_exe, "--mutants" });
             if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));

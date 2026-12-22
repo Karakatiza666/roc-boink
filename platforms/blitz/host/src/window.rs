@@ -50,7 +50,7 @@ use crate::router::Pending;
 use crate::tasks;
 use crate::ui;
 use crate::view;
-use anyrender::WindowRenderer;
+use anyrender::{RenderContext, WindowRenderer};
 use anyrender_vello::{VelloRendererOptions, VelloSharedContext, VelloWindowRenderer};
 use blitz_traits::events::{
     BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent, BlitzWheelPhase, BlitzWheelSource, KeyState,
@@ -201,6 +201,8 @@ struct App {
     event_seen: bool,
     /// A document animated at some frame.
     animated: bool,
+    /// The time of each frame (resolve, paint and present), ms; kept with `BOINK_LOG_TIMING`.
+    frame_ms: Vec<f64>,
     log: Vec<String>,
     exit: Option<i32>,
     /// A window's renderer could not be made (GP1, gpu.rs): the app ends with status 1, and
@@ -219,6 +221,18 @@ struct App {
     drag: Option<(DataTransferId, usize, Option<blitz_dom::NodeId>)>,
     /// The URI lists asked for at a drop on a file input, until they arrive.
     fetches: Vec<(AsyncRequestSerial, usize, blitz_dom::NodeId)>,
+}
+
+/// The frame times of a `BOINK_LOG_TIMING` run, without the first 5 frames (shaders and the
+/// texture are made at them).
+fn frame_times(ms: &[f64]) {
+    let mut t = ms.get(5..).unwrap_or_default().to_vec();
+    if t.is_empty() {
+        return;
+    }
+    t.sort_by(|a, b| a.total_cmp(b));
+    let mean = t.iter().sum::<f64>() / t.len() as f64;
+    eprintln!("[host] frame time: {} frames, mean {mean:.2} ms, median {:.2} ms, p95 {:.2} ms", t.len(), t[t.len() / 2], t[t.len() * 95 / 100]);
 }
 
 /// Process CPU time (user + system), ms.
@@ -614,12 +628,20 @@ impl App {
         if !std::mem::replace(&mut self.event_seen, false) && asked {
             self.host_frames += 1;
         }
+        let t_frame = Instant::now();
         b.resolve();
+        // The textures of the `data-gpu` canvases that left the document (gpu_surface.rs).
+        for id in b.doc.take_pending_resource_deallocations() {
+            w.renderer.unregister_resource(id);
+        }
         let (width, height) = b.doc.viewport().window_size;
         let scale = b.doc.viewport().scale_f64();
         {
             let base: &mut blitz_dom::BaseDocument = &mut b.doc;
             w.renderer.render(|scene| blitz_paint::paint_scene(scene, base, scale, width, height, 0, 0));
+        }
+        if std::env::var_os("BOINK_LOG_TIMING").is_some() {
+            self.frame_ms.push(t_frame.elapsed().as_secs_f64() * 1e3);
         }
         // The tree when it may have changed (Q5): Blitz's changes or the host's reasons.
         if let Some(a) = w.a11y.as_mut() {
@@ -898,6 +920,7 @@ impl App {
                         let title = ui::win(k).and_then(|v| v.shell.state().title).unwrap_or_default();
                         eprintln!("[host] window {k}: {title:?} {}x{} logical, {} frames", s.width.round(), s.height.round(), w.frames);
                     }
+                    frame_times(&self.frame_ms);
                     // The GPU devices and vello renderers the window renderers made
                     // (anyrender patch 0002): one of each for all windows when shared
                     // (patch 0001), one per window with BOINK_SHARED_GPU=0.
@@ -977,8 +1000,11 @@ impl ApplicationHandler for App {
     }
 
     fn destroy_surfaces(&mut self, _el: &dyn ActiveEventLoop) {
-        for w in self.wins.values_mut() {
+        for (&k, w) in self.wins.iter_mut() {
             w.renderer.suspend();
+            if let Some(v) = ui::win(k) {
+                v.doc.destroy_surfaces();
+            }
         }
     }
 
@@ -1283,6 +1309,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         host_frames: 0,
         event_seen: false,
         animated: false,
+        frame_ms: Vec::new(),
         log: Vec::new(),
         exit: None,
         no_gpu: false,
