@@ -8280,6 +8280,7 @@ pub const Gen = struct {
         if (sub.leave) return g.lowerLeave(el, tag);
         if (sub.persist) return g.lowerPersist(el, tag);
         if (sub.query) return g.lowerQuery(el, tag);
+        if (sub.key_names.len > 0) return g.lowerKey(el, tag, sub);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -8346,6 +8347,67 @@ pub const Gen = struct {
             return .{ .sub = .{ .kind = kind, .arg = try g.strLit(try g.print("{s} ", .{name})), .on = h, .key = null } };
         }
         return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
+    }
+
+    /// DV9, `<boink:key event="keydown" on={...} />` or `event="shortcut" keys="ctrl+s"`: the
+    /// `Sub("key", ...)` of `Dvui.on_key_down` and `Dvui.shortcut`. A shortcut's `event` is its keys.
+    fn lowerKey(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub) E!VNode {
+        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
+            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
+        var on: ?*const parse.Attr = null;
+        var event: ?[]const u8 = null;
+        var keys: ?*const parse.Attr = null;
+        for (el.attrs) |*at| {
+            const name = at.name.text(g.src);
+            const kind = g.attrKind(at.*);
+            if (kind == .on and at.arg.text(g.src).len == 0) {
+                on = at;
+            } else if (kind == .plain and (std.mem.eql(u8, name, "event") or std.mem.eql(u8, name, "keys"))) {
+                if (at.value != .text) return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` of `<{s}>` is static text: `{s}=\"...\"`.", .{ name, tag, name });
+                if (std.mem.eql(u8, name, "keys")) keys = at else event = at.value.text.text(g.src);
+            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes `event=\"keydown|shortcut\"`, `keys=\"...\"` and `on={{|e| ...}}`.", .{ name, tag });
+        }
+        const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{|e| ...}}`.", .{tag});
+        const word = event orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `event=\"keydown\"` or `event=\"shortcut\"`.", .{tag});
+        const shortcut = std.mem.eql(u8, word, "shortcut");
+        if (!shortcut and !std.mem.eql(u8, word, "keydown"))
+            return g.fail(el.open, "SUBSCRIPTION", "`event` of `<{s}>` is `keydown` or `shortcut`, not `{s}`.", .{ tag, word });
+        var arg: []const u8 = "keydown\n0";
+        if (shortcut) {
+            const ka = keys orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s} event=\"shortcut\">` needs `keys=\"ctrl+s\"`.", .{tag});
+            const text = ka.value.text.text(g.src);
+            const wire = try shortcutWire(g.a, text, sub.key_names) orelse
+                return g.fail(ka.name.start, "SUBSCRIPTION", "`keys=\"{s}\"` of `<{s}>` is not a shortcut: write the modifiers `ctrl`, `shift`, `alt` and `cmd`, each one time, then one key, with `+` between (`ctrl+shift+s`, `escape`, `page_down`, `ctrl+1`).", .{ text, tag });
+            arg = try std.fmt.allocPrint(g.a, "shortcut\n{s}", .{wire});
+        } else {
+            if (keys) |ka| return g.fail(ka.name.start, "SUBSCRIPTION", "`keys` goes with `event=\"shortcut\"` only: a `keydown` handler gets each key.", .{});
+            try g.addImport("import dvui.Dvui");
+        }
+        try g.checkHandlerValue(at, el);
+        const h = try g.handler(at, el, "keydown", if (shortcut) "" else sub.value, null, .{});
+        return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(arg), .on = h, .key = null } };
+    }
+
+    /// `keys` in the order of `Dvui.shortcut`'s wire (ctrl, shift, alt, cmd, key); null: not one.
+    fn shortcutWire(a: std.mem.Allocator, text: []const u8, names: []const []const u8) !?[]const u8 {
+        const mods = [_][]const u8{ "ctrl", "shift", "alt", "cmd" };
+        var have = @as([mods.len]bool, @splat(false));
+        var it = std.mem.splitScalar(u8, text, '+');
+        while (it.next()) |part| {
+            if (it.peek() == null) {
+                if (!inList(names, part)) return null;
+                var out: std.ArrayList(u8) = .empty;
+                for (mods, have) |m, on| if (on) try out.print(a, "{s}+", .{m});
+                try out.appendSlice(a, part);
+                return out.items;
+            }
+            const i = for (mods, 0..) |m, i| {
+                if (std.mem.eql(u8, m, part)) break i;
+            } else return null;
+            if (have[i]) return null;
+            have[i] = true;
+        }
+        return null;
     }
 
     /// RT10, `<boink:title>text {hole}</boink:title>`: a subscription whose argument is the text.
@@ -17995,6 +18057,45 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = bad };
     try std.testing.expectError(error.Reported, compile(a, bad, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
     try std.testing.expectEqualStrings("SUBSCRIPTION", d2.items.items[0].title);
+}
+
+test "boink:key lowers to the key subscriptions and refuses what is not one" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n";
+    const ok = head ++ "<window><boink:key event=\"keydown\" on={|e| s = e.key} /><boink:key event=\"shortcut\" keys=\"cmd+alt+shift+ctrl+page_up\" on={|k| s = k} /></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    for ([_][]const u8{ "\nimport dvui.Dvui\n", "Sub(\"key\", \"keydown\\n0\", ", "Sub(\"key\", \"shortcut\\nctrl+shift+alt+cmd+page_up\", ", "Dvui.key_data(boink_ev)" }) |w| {
+        if (std.mem.indexOf(u8, out.roc, w) == null) {
+            std.debug.print("missing: {s} in\n{s}\n", .{ w, out.roc });
+            return error.TestUnexpectedResult;
+        }
+    }
+    const cases = [_]struct { body: []const u8, text: []const u8 }{
+        .{ .body = "<boink:key event=\"keyup\" on={|e| s = e} />", .text = "`event` of `<boink:key>` is `keydown` or `shortcut`, not `keyup`." },
+        .{ .body = "<boink:key on={|e| s = e} />", .text = "`<boink:key>` needs `event=" },
+        .{ .body = "<boink:key event=\"keydown\" />", .text = "`<boink:key>` needs a handler" },
+        .{ .body = "<boink:key event=\"keydown\" keys=\"a\" on={|_| s = s} />", .text = "`keys` goes with" },
+        .{ .body = "<boink:key event=\"shortcut\" on={|_| s = s} />", .text = "`<boink:key event=\"shortcut\">` needs `keys=" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"hyper+s\" on={|_| s = s} />", .text = "`keys=\"hyper+s\"`" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"ctrl+ctrl+s\" on={|_| s = s} />", .text = "`keys=\"ctrl+ctrl+s\"`" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"ctrl+esc\" on={|_| s = s} />", .text = "`keys=\"ctrl+esc\"`" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"ctrl\" on={|_| s = s} />", .text = "`keys=\"ctrl\"`" },
+        .{ .body = "<boink:key event={\"keydown\"} on={|e| s = e.key} />", .text = "`event` of `<boink:key>` is static text" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<window>", c.body, "</window>" });
+        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
+        const m = d2.items.items[0];
+        try std.testing.expectEqualStrings("SUBSCRIPTION", m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+    }
 }
 
 test "typed attributes (T7): an encoder hole with its import and map entry; the words of a static value" {

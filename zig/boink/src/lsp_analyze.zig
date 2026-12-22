@@ -877,6 +877,9 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off], off),
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| {
+            // DV9: the two events of `<boink:key>`.
+            if (x.key_names.len > 0 and std.mem.eql(u8, v.name, "event"))
+                for ([_][]const u8{ "keydown", "shortcut" }) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = x.doc });
             if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?))
                 for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
         } else if (req.schema.typedOf(v.tag, passArg(req.schema, v.name))) |t| {
@@ -1035,6 +1038,7 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
             }
             if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });
             if (x.task) try out.append(a, .{ .label = "key", .kind = K.property });
+            if (x.key_names.len > 0) try out.append(a, .{ .label = "keys", .kind = K.property, .detail = "a shortcut: ctrl+shift+s, escape" });
         }
         try out.append(a, .{ .label = "on", .kind = K.event });
         return;

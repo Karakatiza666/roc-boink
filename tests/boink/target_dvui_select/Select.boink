@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+
+# `select=` on the DVUI target: the key of the picked row is in `sel`; an item reads its own
+# `selected` flag and `select` picks it.
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), sel : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [{ id: 1, name: "a" }, { id: 2, name: "b" }, { id: 3, name: "c" }], sel: "2" }
+</script>
+
+<window title="Select">
+	<column gap="4">
+		<label id="sel">{sel}</label>
+		<column id="list">
+			{#each rows as row (row.id.to_str()) select={sel}}
+				<row>
+					<button class="pick" onclick={|_| select}>{row.name}</button>
+					<label class="flag">{if selected "on" else "off"}</label>
+				</row>
+			{/each}
+		</column>
+		<button id="first" onclick={|_| sel = "1"}>first</button>
+		<button id="drop" onclick={|_| rows = rows.drop_at(0)}>drop</button>
+	</column>
+</window>

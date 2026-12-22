@@ -279,6 +279,9 @@ pub const Sub = struct {
     /// F11 (`<boink:query>`): keeps a cache entry loaded, `key={str}`, `bind:value={path}` (a
     /// `Query`), `max_age={ms}` and `load={f}`. It lowers to a plain view, `View.query(...)`.
     query: bool = false,
+    /// DV9 (`<boink:key>`): the key names of a shortcut; not empty makes the kind a key
+    /// subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
+    key_names: []const []const u8 = &.{},
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",

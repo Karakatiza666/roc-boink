@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+
+# Keys in a DVUI template: `<boink:key event="keydown">` gets each key
+# that no widget took, `event="shortcut"` one shortcut. keys.txt presses them.
+Model : { name : Str, last : Str, saves : U64, fired : Str, bold : U64, panel : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "", last: "none", saves: 0, fired: "none", bold: 0, panel: Bool.True }
+
+word : Bool, Str -> Str
+word = |on, w| if on "${w}+" else ""
+</script>
+
+<window title="Keys">
+	<boink:key event="keydown" on={|e| last = "${word(e.ctrl, "ctrl")}${word(e.shift, "shift")}${e.key}"} />
+	<boink:key event="shortcut" keys="ctrl+s" on={|_| saves = saves + 1} />
+	<boink:key event="shortcut" keys="shift+ctrl+1" on={|k| fired = k} />
+	<boink:key event="shortcut" keys="escape" on={|_| panel = !panel} />
+	<column pad="8" gap="4">
+		<text_input id="name" bind:value={name} />
+		<label id="last">{last}</label>
+		<label id="saves">{saves}</label>
+		<label id="fired">{fired}</label>
+		<label id="bold">{bold}</label>
+		{#if panel}
+			<column id="panel">
+				<boink:key event="shortcut" keys="ctrl+b" on={|_| bold = bold + 1} />
+				<label>panel</label>
+			</column>
+		{/if}
+	</column>
+</window>

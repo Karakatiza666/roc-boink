@@ -1,0 +1,15 @@
+# DV9 scripted run (zig build dvui-tpl): `select=` on the headless host.
+sim
+expect texts label.flag "off" "on" "off"
+click button.pick @2
+expect text #sel "3"
+expect texts label.flag "off" "off" "on"
+click #first
+expect texts label.flag "on" "off" "off"
+click #drop
+expect texts label.flag "off" "off"
+expect law
+click button.pick @0
+expect text #sel "2"
+expect texts label.flag "on" "off"
+expect law

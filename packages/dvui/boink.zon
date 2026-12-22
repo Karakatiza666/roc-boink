@@ -457,6 +457,23 @@
             },
             .doc = "a window event (files, scheme, focus, appearance, quit): event, on",
         },
+        // DV9: the key subscriptions (`Dvui.on_key_down`, `Dvui.shortcut`); `key_names` are the
+        // keys of `Dvui.Key` as the host reads them, and the digits.
+        .{
+            .kind = "key",
+            .order = 4,
+            .arg = "event",
+            .value = "Dvui.key_data({ev})",
+            .value_type = "Dvui.KeyEvent",
+            .key_names = .{
+                "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u",
+                "v", "w", "x", "y", "z", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9",
+                "f10", "f11", "f12", "enter", "escape", "space", "backspace", "delete", "insert", "home", "end", "page_up",
+                "page_down", "up", "down", "left", "right", "minus", "equal", "comma", "period", "slash",
+            },
+            .doc = "keys: event=keydown (on gets a Dvui.KeyEvent) or event=shortcut with keys=\"ctrl+s\"",
+        },
         // As html's (`Dvui.on_scheme`, `Dvui.on_reduced_motion`): the feature and its
         // keywords, the default last; the parameter of `on` is the keyword that holds.
         .{

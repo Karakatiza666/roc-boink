@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+# A template that the plugin `upper` gives to boink (Build.roc). boink compiles the plugin's
+# output; its messages and roc's are told at this file.
+Model : { n : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0 }
+</script>
+
+<window title="Plugin">
+	<column pad="8" gap="4">
+		<label id="count">{n}</label>
+		<button id="add" onclick={|_| n = n + 1}>Add</button>
+	</column>
+</window>

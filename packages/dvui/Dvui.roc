@@ -1546,6 +1546,10 @@ Dvui :: [].{
 	on_key_down : (Dvui.KeyEvent, s -> s) -> View(s)
 	on_key_down = |k| Sub("key", "keydown\n0", On("keydown", 0, Pure(|s, _, _, ev| k(key_event(ev), s))))
 
+	## The key of the event text of the host: what `<boink:key event="keydown">` gives its handler.
+	key_data : Str -> Dvui.KeyEvent
+	key_data = |ev| key_event(ev)
+
 	## A keyboard shortcut: `Dvui.shortcut([Ctrl], S, save)`, `Dvui.shortcut([], Escape, close)`.
 	## The modifiers must match exactly. It fires even while a text input has
 	## focus, unless the input takes that key (typing, arrows, the clipboard keys).

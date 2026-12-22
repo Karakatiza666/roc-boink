@@ -1,0 +1,6 @@
+# A template from a plugin (examples/dvui/plugin/Page.up), `zig build dvui-tpl`.
+sim
+expect text #count "0"
+click #add
+expect text #count "1"
+expect law

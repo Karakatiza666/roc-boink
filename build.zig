@@ -2438,7 +2438,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// checks it equals `boink emit --out`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index, routes) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media, leave) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index, routes, keys, plugin) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec, media, frame, leave, select) with roc, and run their scripts on the headless host");
     // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
     // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
@@ -2448,7 +2448,7 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
-    const apps = [_]struct { name: []const u8, module: []const u8 }{
+    const apps = [_]struct { name: []const u8, module: []const u8, ext: []const u8 = "boink" }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "todos", .module = "Todos" },
         // E8: the gate app, a fade in and a leave on the simulation's clock (E8c plays it).
@@ -2470,6 +2470,10 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "index", .module = "Index" },
         // DV3: a routed app (routes/: a layout, typed and rest segments) on the router's history.
         .{ .name = "routes", .module = "routes/Layout" },
+        // DV9: keys in a template (`<boink:key>`); its key lines run on the walk host.
+        .{ .name = "keys", .module = "Keys" },
+        // DV9: a template that a plugin of Build.roc makes (Page.up).
+        .{ .name = "plugin", .module = "Page", .ext = "up" },
     };
     // D3: the headless host as an object (zig-out/dvui-dev/host.o), which scripts/dev-dvui.sh
     // links each dev build with (BOINK_DEV_LINK), as the steps here link the apps.
@@ -2487,10 +2491,12 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("tpl-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
-        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
+        build_app.addFileInput(b.path(b.fmt("{s}/{s}.{s}", .{ dir, app.module, app.ext })));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
         build_app.has_side_effects = true;
         if (boink_step) |s| build_app.step.dependOn(s);
+        // A Build.roc: its plugin runner links the plugin host.
+        if (!std.mem.eql(u8, app.ext, "boink")) build_app.step.dependOn(&b.top_level_steps.get("plugin-host").?.step);
         // One Roc build at a time (memory).
         build_app.step.dependOn(last);
         const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
@@ -2532,6 +2538,8 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         // DV7: `<boink:frame>`: a time line stepped by the frame subscription.
         .{ .name = "frame", .dir = "tests/boink/target_dvui_frame", .module = "Frame" },
         .{ .name = "leave", .dir = "tests/boink/target_dvui_leave", .module = "Leave" },
+        // DV9: `select=`: an `each_sel` over the picked key.
+        .{ .name = "select", .dir = "tests/boink/target_dvui_select", .module = "Select" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
@@ -2777,6 +2785,8 @@ const dvui_walk_tpl_apps = [_]struct { name: []const u8, dir: []const u8, module
     .{ .name = "tpl-lazy", .dir = "lazy", .module = "Rows" },
     // E8: the fade's `expect tween` lines on DVUI's clock.
     .{ .name = "tpl-fade", .dir = "fade", .module = "Fade" },
+    // DV9: `<boink:key>`: the keys that reach keydown and the shortcuts.
+    .{ .name = "tpl-keys", .dir = "keys", .module = "Keys" },
 };
 /// The window host: `main_dvui.zig` on DVUI's SDL3 backend, compiled once into a static
 /// library (stb_truetype fonts, as the testing build: all of DVUI's C code is inside it);

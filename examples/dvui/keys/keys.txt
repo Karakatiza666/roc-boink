@@ -1,0 +1,38 @@
+# Keys in a template (examples/dvui/keys/Keys.boink). The headless host has no keys: lines
+# with `dvui` run on the walk host (`zig build dvui-test-walk -Ddvui -Ddvui-only=tpl-keys`).
+sim
+expect text label#last "none"
+expect text label#saves "0"
+# keydown: a key that no widget took, with its modifiers.
+dvui key a
+dvui expect text label#last "a"
+dvui key shift+b
+dvui expect text label#last "shift+b"
+# A shortcut takes its key: keydown does not get it.
+dvui key ctrl+s
+dvui expect text label#saves "1"
+dvui expect text label#last "shift+b"
+# The modifiers must match exactly: no save, and keydown gets it.
+dvui key ctrl+shift+s
+dvui expect text label#saves "1"
+dvui expect text label#last "ctrl+shift+s"
+# `keys` in another order; `1` is the digit; the event is the keys in wire order.
+dvui key ctrl+shift+one
+dvui expect text label#fired "ctrl+shift+1"
+# A shortcut in a part lives as long as the part.
+dvui key ctrl+b
+dvui expect text label#bold "1"
+dvui key escape
+dvui key ctrl+b
+dvui expect text label#bold "1"
+dvui expect text label#last "ctrl+b"
+dvui key escape
+dvui key ctrl+b
+dvui expect text label#bold "2"
+# A focused input takes typing; a shortcut with ctrl still fires.
+dvui type #name "x"
+dvui key c
+dvui expect text label#last "ctrl+b"
+dvui key ctrl+s
+dvui expect text label#saves "2"
+expect law
