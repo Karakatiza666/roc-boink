@@ -1,5 +1,5 @@
 # The DVUI host on the targets that the development machine cannot run (docs/DVUI_PARITY_DESIGN.md 8.4).
-# Runs only by hand (workflow_dispatch), on free runners only.
+# Runs by hand (workflow_dispatch) or on a push to a temporary dvui-ci-* branch, on free runners only.
 #   x64mingw-build  ubuntu-latest: `zig build dvui-test-fiber dvui-test-sched -Ddvui-target=x86_64-windows-gnu`
 #                   cross-builds the fiber, guard and scheduler tests (the sched.zig unit tests at
 #                   debug and safe, the fiber test platform's host at --opt speed and dev) into
@@ -10,6 +10,8 @@
 name: dvui-targets
 on:
   workflow_dispatch:
+  push:
+    branches: ['dvui-ci-*']
 permissions:
   contents: read
 concurrency:
