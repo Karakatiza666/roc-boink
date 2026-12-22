@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 7 PROTO 26 ATTRDEF 6 HANDLER 2 SLOT 6 CLONE 9 TEXT 2 ATTR 8 BOOL 1 SUB 2 | views 17 calls 0 blocks 9
+= TEMPLATE 7 PROTO 27 ATTRDEF 6 HANDLER 2 SLOT 6 CLONE 9 TEXT 2 ATTR 8 BOOL 1 SUB 3 | views 17 calls 0 blocks 9
 > expect-current-location "/"
 = | views 0 calls 0 blocks 9
 > expect-back 0
