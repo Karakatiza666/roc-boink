@@ -8,10 +8,13 @@ ITEMS (default: all). Each item prints PASS or FAIL; the exit code is 1 when one
 duration scale and the rotation are put back at the end.
 
 The app: a home page, and a post page with a text field, a leave guard on its draft (`<boink:leave>`) and the buttons
-open, like, next, up, stay and leave. Back is the system key (`adb shell input keyevent KEYCODE_BACK`); what shows is read
-from the mirror (the probe), not from pixels.
+open, like, next, up, stay and leave. The open pages are the screens of a native stack, all mounted. What shows is read
+from the probe, not from pixels: `screens` (the live screens, the last one on top), `shown` (those that the container
+composes) and the mirror. Back is the system key (`adb shell input keyevent KEYCODE_BACK`); a swipe is the system's back
+gesture from the left edge (the items that swipe need gesture navigation). The item deep prints the size of the process
+and the time of one write at a stack of 2 and of 20 screens (docs/MOBILE_NAVIGATION_DESIGN.md D4).
 
-To add an item: a method `t_NAME` of Run and its name in ITEMS and in tests/android/device.py (ITEMS, GROUPS).
+To add an item: a method `t_NAME` of Run and its name in ITEMS and in tests/android/device.py (NAV_ITEMS).
 """
 import os
 import sys
@@ -31,7 +34,7 @@ def load(name, path):
 device = sys.modules.get("device") or load("device", "device.py")
 Fail = device.Fail
 PKG = device.PKG
-ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore"]
+ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "deep"]
 SCALE = "animator_duration_scale"
 
 
@@ -42,11 +45,39 @@ class Run:
         self.rotator = rotator or device.Run("emulator", d.serial, "", [])
         self.rotator.d = d
         self.scale = None
+        self.size = None
+        self.down = False
 
     # ------------------------------------------------------------ helpers
 
+    def screens_of(self, tree):
+        """The `screen` elements of a state tree, in order; a node is [id, block, kind, name, attrs, kids]."""
+        _, _, kind, name, _, kids = tree
+        if kind == 0 and name == "screen":
+            return [tree]
+        return [x for k in kids for x in self.screens_of(k)]
+
+    def settled(self, m):
+        """The top screen of the probe answer [m] when the stack is at rest (no screen leaves, only the top one is composed), else None."""
+        all_ = self.screens_of(m["state"]["tree"])
+        live = m["screens"]
+        if not live or len(all_) != len(live) or m["shown"] != live[-1:]:
+            return None
+        return next((x for x in all_ if x[0] == live[-1]), None)
+
+    def top(self):
+        """The top screen, also in a transition."""
+        m = self.d.probe()
+        return next((x for x in self.screens_of(m["state"]["tree"]) if m["screens"] and x[0] == m["screens"][-1]), None)
+
     def labels(self):
-        return device.labels(self.d.state()["tree"])
+        """The texts of the screen on top."""
+        x = self.top()
+        return device.labels(x) if x else []
+
+    def draft(self):
+        v = device.attrs(self.top(), "text-field")
+        return v[0].get("value") if v else None
 
     def wait_labels(self, pred, what, timeout=8):
         end = time.time() + timeout
@@ -55,15 +86,21 @@ class Run:
             if pred(got):
                 return got
             if time.time() > end:
-                raise Fail(f"{what}: the texts are {got}")
+                raise Fail(f"{what}: the texts of the top screen are {got}")
             time.sleep(0.3)
 
-    def at(self, url, what, timeout=8):
-        """The one page of url `url` is shown: its text names the URL, and no other page text is there."""
-        def one(t):
-            pages = [x for x in t if " url " in x]
-            return len(pages) == 1 and pages[0].endswith(" url " + url)
-        return self.wait_labels(one, f"{what}: expected {url}", timeout)
+    def at(self, url, what, depth=None, timeout=8):
+        """The page of url `url` is the top screen, the stack is at rest, and it has `depth` screens (when given)."""
+        end = time.time() + timeout
+        while True:
+            m = self.d.probe()
+            x = self.settled(m)
+            got = device.labels(x) if x else []
+            if any(t.endswith(" url " + url) for t in got) and (depth is None or len(m["screens"]) == depth):
+                return got
+            if time.time() > end:
+                raise Fail(f"{what}: expected {url} (depth {depth}): screens {m['screens']}, shown {m['shown']}, top texts {got}")
+            time.sleep(0.3)
 
     def foreground(self):
         out = self.d.sh("dumpsys activity activities | grep -E 'topResumedActivity|ResumedActivity:'", check=False)
@@ -88,8 +125,7 @@ class Run:
         self.wait_labels(lambda t: True, "typed")
         end = time.time() + 5
         while time.time() < end:
-            v = device.attrs(self.d.state()["tree"], "text-field")
-            if v and v[0].get("value") == s:
+            if self.draft() == s:
                 self.hide_keyboard()
                 return
             time.sleep(0.3)
@@ -120,10 +156,39 @@ class Run:
         else:
             self.d.sh(f"settings put global {SCALE} {s}", check=False)
 
+    # The back gesture from the left edge, in steps, so that the finger can be held.
+
+    def touch(self, *steps):
+        """Each step is (DOWN | MOVE | UP, fraction of the width); the finger is at half the height."""
+        if self.size is None:
+            w, h = self.d.sh("wm size").split()[-1].split("x")
+            self.size = int(w), int(h)
+        w, h = self.size
+        self.d.sh("; ".join(f"input motionevent {a} {max(1, int(w * x))} {h // 2}" for a, x in steps))
+        self.down = steps[-1][0] != "UP"
+
+    def lift(self):
+        """An item that failed while it held the finger: lift it, or the next touches are part of that gesture."""
+        if self.down:
+            self.touch(("UP", 0))
+
+    def hold(self):
+        self.touch(("DOWN", 0), ("MOVE", 0.2), ("MOVE", 0.4), ("MOVE", 0.6))
+        time.sleep(0.5)
+
+    def swipe(self):
+        self.hold()
+        self.touch(("MOVE", 0.8), ("UP", 0.8))
+
+    def bar(self):
+        """(the texts of the screen, has the Back arrow of the bar) as the accessibility tree gives them."""
+        ns = list(self.d.ui().iter("node"))
+        return [n.get("text") for n in ns if n.get("text")], [n for n in ns if n.get("content-desc") == "Navigate up"]
+
     # ------------------------------------------------------------ items
 
     def t_back(self):
-        """Back goes one entry back at each depth, and the page that comes is made again."""
+        """Back goes one entry back at each depth, and the page below is as it was: its state stayed."""
         pid = self.start()
         self.d.tap("open")
         self.at("/posts/1", "open")
@@ -132,15 +197,17 @@ class Run:
         self.d.tap("next")
         self.at("/posts/2", "next")
         self.d.key("KEYCODE_BACK")
-        self.at("/posts/1", "Back from 2")
+        self.at("/posts/1", "Back from 2", depth=2)
+        self.wait_labels(lambda t: any("likes 1" in x for x in t), "the state of the covered page")
         if not self.foreground():
             raise Fail("Back from depth 2 left the app")
         self.d.key("KEYCODE_BACK")
-        self.at("/", "Back from 1")
+        self.at("/", "Back from 1", depth=1)
+        self.wait_labels(lambda t: any("home opened 1 " in x for x in t), "the state of the home page")
         if not self.foreground() or self.d.pid() != pid:
             raise Fail("Back to the first entry left the app")
         self.d.no_crash(pid)
-        return "2 -> 1 -> 0, the app stays in front"
+        return "2 -> 1 -> 0, the covered pages kept their state, the app stays in front"
 
     def t_root(self):
         """Back at the first entry leaves the app as Android does; the process and its state live."""
@@ -171,7 +238,7 @@ class Run:
             raise Fail("a held Back left the app")
         self.d.tap("stay")
         self.wait_labels(lambda t: not self.question(t), "Stay")
-        if device.attrs(self.d.state()["tree"], "text-field")[0].get("value") != "x":
+        if self.draft() != "x":
             raise Fail("Stay lost the draft")
         self.d.key("KEYCODE_BACK")
         self.wait_labels(self.question, "the question after the second Back")
@@ -223,9 +290,9 @@ class Run:
             time.sleep(4)
             self.set_scale(1)
             self.at("/", "Back in the exit")
-            t = self.labels()
-            if sum(1 for x in t if x.startswith("home opened")) != 1:
-                raise Fail(f"the home is not there once: {t}")
+            m = self.d.probe()
+            if len(self.screens_of(m["state"]["tree"])) != 1:
+                raise Fail(f"the home is not the one screen: {m['screens']}")
             self.d.tap("open")
             self.at("/posts/1", "open after the exit")
         finally:
@@ -284,7 +351,7 @@ class Run:
         self.d.tap("next")
         self.at("/posts/2", "next")
         pid = self.kill_and_start()
-        self.at("/posts/2", "after the kill", timeout=15)
+        self.at("/posts/2", "after the kill", depth=3, timeout=15)
         new = self.d.pid()
         if new == pid:
             raise Fail("the process was not new")
@@ -298,32 +365,201 @@ class Run:
         return "/posts/2 restored in a new process; Back goes 1, 0, then out"
 
     def t_restore(self):
-        """A page that mounts with a draft (post 3) is in the stack: its guard does not hold the next push of the restore, and holds again after it."""
+        """A page that mounts with a draft (post 3) is in the stack: its guard does not hold the pushes of the restore, and holds again after it."""
         self.start()
         self.d.tap("open")
         self.d.tap("next")
         self.d.tap("next")
-        self.at("/posts/3", "next, next")
-        # Post 3 opens with a draft: its guard holds the push to post 4 until the user leaves.
+        self.at("/posts/3", "next, next", depth=4)
+        # Post 3 opens with a draft. A push keeps the page, so its guard does not hold it.
         self.d.tap("next")
-        self.wait_labels(self.question, "the question of post 3")
-        self.d.tap("leave")
-        self.at("/posts/4", "leave post 3")
+        self.at("/posts/4", "next over a draft", depth=5)
         pid = self.kill_and_start()
-        self.at("/posts/4", "the whole stack after the kill: post 4 on top", timeout=15)
+        self.at("/posts/4", "the whole stack after the kill: post 4 on top", depth=5, timeout=15)
         new = self.d.pid()
         if new == pid:
             raise Fail("the process was not new")
         self.d.key("KEYCODE_BACK")
-        self.at("/posts/3", "Back from 4 after the restore")
+        self.at("/posts/3", "Back from 4 after the restore", depth=4)
         # The draft of post 3 is there again: its guard holds the Back to post 2, and Stay keeps the page.
         self.d.key("KEYCODE_BACK")
         self.wait_labels(self.question, "the guard after the restore")
-        self.at("/posts/3", "held Back after the restore")
+        self.at("/posts/3", "held Back after the restore", depth=4)
         self.d.tap("stay")
-        self.at("/posts/3", "Stay")
+        self.at("/posts/3", "Stay", depth=4)
         self.d.no_crash(new)
-        return "/posts/4 restored in a new process under the guard of post 3; the guard holds the next Back"
+        return "/posts/4 and the 4 screens below restored in a new process; the guard of post 3 holds the Back"
+
+    def t_bar(self):
+        """The bar: the title of each screen, the Back arrow on all but the first, and the arrow goes back."""
+        pid = self.start()
+        texts, up = self.bar()
+        if "Home" not in texts or up:
+            raise Fail(f"the bar of the first screen: {texts}, {len(up)} arrows")
+        self.d.tap("open")
+        self.at("/posts/1", "open")
+        texts, up = self.bar()
+        if "Post 1" not in texts or "Home" in texts or len(up) != 1:
+            raise Fail(f"the bar of post 1: {texts}, {len(up)} arrows")
+        x, y = self.d.center(up[0])
+        self.d.sh(f"input tap {x} {y}")
+        self.at("/", "the arrow of the bar", depth=1)
+        self.d.no_crash(pid)
+        return "Home with no arrow, Post 1 with one, the arrow pops"
+
+    def t_swipe(self):
+        """The back gesture from the edge pops one screen; on the first screen it leaves the app."""
+        pid = self.start()
+        self.d.tap("open")
+        self.d.tap("like")
+        self.d.tap("next")
+        self.at("/posts/2", "next", depth=3)
+        self.swipe()
+        got = self.at("/posts/1", "swipe", depth=2)
+        if not any("likes 1" in x for x in got):
+            raise Fail(f"the page below lost its state: {got}")
+        self.swipe()
+        self.at("/", "second swipe", depth=1)
+        self.swipe()
+        self.left("a swipe on the first screen")
+        if self.d.pid() != pid:
+            raise Fail("the process ended")
+        self.d.launch()
+        self.at("/", "relaunch", depth=1)
+        self.d.no_crash(pid)
+        return "two swipes pop two screens, a third one leaves"
+
+    def t_cancel(self):
+        """A gesture that goes back to the edge: the page below showed during it, and nothing changed."""
+        pid = self.start()
+        self.d.tap("open")
+        self.d.tap("like")
+        self.at("/posts/1", "open", depth=2)
+        self.hold()
+        m = self.d.probe()
+        if len(m["shown"]) != 2:
+            raise Fail(f"no preview of the page below during the gesture: shown {m['shown']}")
+        self.touch(("MOVE", 0.3), ("MOVE", 0.05), ("MOVE", 0), ("UP", 0))
+        got = self.at("/posts/1", "cancelled swipe", depth=2)
+        if not any("likes 1" in x for x in got):
+            raise Fail(f"the page lost its state: {got}")
+        self.d.no_crash(pid)
+        return "preview during the gesture, the same screen and state after it"
+
+    def t_guardswipe(self):
+        """A screen with a draft shows no preview of the page below, and the completed gesture asks."""
+        pid = self.start()
+        self.d.tap("open")
+        self.type_draft("x")
+        self.at("/posts/1", "draft", depth=2)
+        self.hold()
+        m = self.d.probe()
+        if len(m["shown"]) != 1 or m["back"] != 2:
+            raise Fail(f"a preview under a guard: shown {m['shown']}, back {m['back']}")
+        self.touch(("MOVE", 0.8), ("UP", 0.8))
+        self.wait_labels(self.question, "the question after the swipe")
+        self.at("/posts/1", "held swipe", depth=2)
+        if self.draft() != "x":
+            raise Fail("the draft is lost")
+        self.d.tap("leave")
+        self.at("/", "Leave", depth=1)
+        self.d.no_crash(pid)
+        return "no preview, the question, Leave -> /"
+
+    def t_pushswipe(self):
+        """A push while the finger holds a back gesture: the gesture belongs to the screen that was on top, so it pops nothing."""
+        pid = self.start()
+        self.d.tap("open")
+        self.at("/posts/1", "open", depth=2)
+        # The probe clicks `next` in the app 2.5 s from now, while the finger is down.
+        self.d.seq += 1
+        play = self.d.seq
+        self.d.sh(f"am start -n {device.ACT} --es boink.probe play --ei boink.seq {self.d.seq} --es boink.script 'wait 2500;click next'")
+        time.sleep(0.8)
+        self.hold()
+        # No other probe before the script answered: its answer would replace theirs.
+        end = time.time() + 15
+        while f'"seq":{play},' not in self.d.sh(f"run-as {PKG} cat files/probe.json", check=False):
+            if time.time() > end:
+                raise Fail("the script of the probe did not answer")
+            time.sleep(0.2)
+        self.wait_labels(lambda t: any(x.endswith(" url /posts/2") for x in t), "the push during the gesture")
+        self.touch(("MOVE", 0.8), ("UP", 0.8))
+        time.sleep(1.5)
+        self.at("/posts/2", "after the release", depth=3)
+        self.d.key("KEYCODE_BACK")
+        self.at("/posts/1", "Back after it", depth=2)
+        self.d.no_crash(pid)
+        return "the pushed screen stays after the release, one Back pops it"
+
+    def t_pane(self):
+        """The screen reader gets the title of the screen on top as its pane title, and no covered one."""
+        pid = self.start()
+
+        def panes(want, what):
+            end = time.time() + 8
+            while True:
+                got = self.d.probe("a11y")["panes"]
+                if [x for x in got if x == "Home" or x.startswith("Post ")] == [want]:
+                    return
+                if time.time() > end:
+                    raise Fail(f"{what}: the pane titles are {got}")
+                time.sleep(0.3)
+
+        panes("Home", "start")
+        self.d.tap("open")
+        self.at("/posts/1", "open")
+        panes("Post 1", "open")
+        self.d.key("KEYCODE_BACK")
+        self.at("/", "Back")
+        panes("Home", "Back")
+        self.d.no_crash(pid)
+        return "Home, Post 1, Home: one pane title at a time"
+
+    def pss(self):
+        """The PSS of the process in MB."""
+        for line in self.d.sh(f"dumpsys meminfo {PKG}").splitlines():
+            f = line.split()
+            if f[:2] == ["TOTAL", "PSS:"]:
+                return int(f[2]) / 1024
+        raise Fail("dumpsys meminfo gives no TOTAL PSS")
+
+    def write_ms(self, n=20):
+        """The median time from a click on `like` of the top screen to the applied turn, in ms."""
+        m = self.d.probe("play --es boink.script '" + ";".join(["click like", "wait 250"] * n) + "'")
+        ms, start = [], None
+        for row in m["trace"]:
+            if row[1] == "step":
+                start = row[0]
+            elif row[1] == "turn" and start is not None:
+                ms.append((row[0] - start) / 1000)
+                start = None
+            elif row[1] == "error":
+                raise Fail(f"probe: {row[2]}")
+        if len(ms) != n:
+            raise Fail(f"{len(ms)} turns for {n} clicks")
+        return sorted(ms)[n // 2]
+
+    def t_deep(self):
+        """A stack 20 deep: each screen stays mounted, only the top one is composed, a write and a Back work, and the pops go to the first."""
+        pid = self.start()
+        self.d.tap("open")
+        self.at("/posts/1", "open", depth=2)
+        shallow = self.pss(), self.write_ms()
+        for i in range(2, 20):
+            self.d.tap("next", settle=0.6)
+        self.at("/posts/19", "18 more pushes", depth=20, timeout=20)
+        deep = self.pss(), self.write_ms()
+        self.wait_labels(lambda t: any("likes 20 " in x for x in t), "20 writes in the top screen")
+        for i in range(18, -1, -1):
+            self.d.key("KEYCODE_BACK")
+            # A page with a draft holds the Back: post 3 (from `init`) and each page that a write made dirty.
+            if self.question(self.labels()):
+                self.d.tap("leave")
+            self.at(f"/posts/{i}" if i else "/", f"Back to depth {i + 1}", depth=i + 1)
+        self.d.no_crash(pid)
+        return (f"20 screens and back; 2 screens: {shallow[0]:.0f} MB PSS, {shallow[1]:.1f} ms a write; "
+                f"20 screens: {deep[0]:.0f} MB, {deep[1]:.1f} ms")
 
     # ------------------------------------------------------------ run
 
@@ -338,6 +574,7 @@ class Run:
         try:
             return getattr(self, "t_" + name)()
         finally:
+            self.lift()
             self.restore_scale()
 
 

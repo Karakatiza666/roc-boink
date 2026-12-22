@@ -52,15 +52,23 @@ class Screens(private val root: StackNode, private val anim: Anim) {
     /**
      * A container shows the screens: from now an exit `screen` waits for [ended] (O6). [transitionMs] is the longest transition
      * of the container; an end that is not reported 1 s after it is made up. Exits that wait for a former container end now.
+     * The result names this container for [detach].
      */
-    fun attach(transitionMs: Long = TRANSITION_MS) {
+    fun attach(transitionMs: Long = TRANSITION_MS): Int {
         anim.endScreens()
         anim.transitionMs = transitionMs
         anim.container = true
+        return ++container
     }
 
-    /** The container goes (a rotation, the Activity ends): each screen that waits for it gets its `left` now. */
-    fun detach() {
+    private var container = 0
+
+    /**
+     * The container [of] goes (a rotation, the Activity ends): each screen that waits for it gets its `left` now. Nothing
+     * happens when a newer container attached: the old Activity can be destroyed after the new one composed.
+     */
+    fun detach(of: Int = container) {
+        if (of != container) return
         anim.container = false
         anim.transitionMs = null
         anim.endScreens()

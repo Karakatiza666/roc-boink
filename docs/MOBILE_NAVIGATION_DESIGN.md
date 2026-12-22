@@ -1,6 +1,6 @@
 # Shared navigation for Android and iOS: design
 
-Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5) and NV6 (section 8.6) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6) and NV7 (section 8.7) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [measured, NV2] run in Apple's simulator, iOS 18.5, 26.2 and 27.2, swipes from XCUITest (section 7.3). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
 
@@ -29,7 +29,7 @@ Can navigation be shared cleanly? Yes for routes, state, guards, the stack rules
 | D1 | Closed for iOS 18.5, 26.2 and 27.2 [measured, NV2]. SwiftUI cannot own this contract: a refused pop loses the view, and the hidden Back button does not stop the zoom gestures ([FB22226720](https://developer.apple.com/forums/thread/818848) [reported]). `UINavigationController` can: each gesture has a delegate or a closure that refuses. What stays open is iOS 17 and each new iOS version | `experiments/ios-nav-probe`: each UIKit answer must be "yes", each mutant must die. Run it for each new iOS version (workflow `ios-nav-probe`) | None needed now. The contract does not depend on the container. React Native Screens ships on UIKit too [source] |
 | D2 | The stack exists three times: model, `nav.zig`, native container. They can disagree | A check after each turn in debug builds and in each test: live screens = history entries = container entries. A mutant must trip it | The tree is the truth for the container. The host never edits it |
 | D3 | Shared words for bars, sheets and tabs grow until they are the smallest common part of both OSes | More than three attributes for one OS on `<bar>`, or a sample app that needs `per_os` for most screens | Stop adding words. A screen for one OS is a file: `Page.ios.boink` (section 4.5) |
-| D4 | Covered screens stay mounted: memory, and hole calls on each write | Probe: a stack of 20 screens, size and time of one write (NV7). Measured now: a write in a page calls 6 holes at depth 2 and at depth 3; a push calls 10, then 15 | Freeze covered blocks in the engine (not needed for the first version) |
+| D4 | Covered screens stay mounted: memory, and hole calls on each write | Measured in NV7 (section 8.7): the calls of a write do not grow with the depth; a push and a pop grow by 11 calls a screen | Freeze covered blocks in the engine (not needed for the first version) |
 | D5 | Navigation 3 changes fast: 1.0.1 to 1.3.0-alpha07 in this cache and on Google Maven; stable is 1.2.2 [docs: [releases](https://developer.android.com/jetpack/androidx/releases/navigation3)] | The same probe script on each update. 1.0.1 and 1.2.2 give the same event order [measured] | The public API we need is small. The same thing can be built on `SeekableTransitionState`; it saves 33 KB [measured] |
 | D6 | The end of a gesture needs the new tree in the same main-thread turn. A pop 150 ms late moves the screen back, then out again [measured] | Any plan that moves engine turns off the main thread | Keep turns on the main thread, as now. This is a rule, not a wish |
 
@@ -505,6 +505,29 @@ For NV4: the mobile mode of `nav.zig`, `nav_back` and the asks stay. The contain
 | Checked on the emulator (Android 16, headless) | routes: draws the home with its bar; a push shows only the new screen; Back key, the bar arrow and a full edge swipe pop; a cancelled swipe shows the page below and brings the top back with its state; under a guard a swipe shows no preview and the page asks; rotation keeps the screen and its draft; a push closes the keyboard; Back at the first entry leaves the app. No made-up `left` and no D2 line in the log |
 | Not done | `tests/android/nav.py` still expects one mounted page (NV7). TalkBack reading of the pane title, O5 with a real finger, process death (NV7) |
 
+### 8.7 NV7 as built
+
+| Point | Built |
+|---|---|
+| Device items | `tests/android/nav.py` reads `screens`, `shown` and `back` of the probe and the top screen of the mirror. New items: `bar`, `swipe`, `cancel`, `guardswipe`, `pushswipe` (the probe clicks while an injected finger holds the gesture), `pane`, `deep` |
+| Probe | `a11y` also gives `panes`; a script click goes to the screen on top; `shown` counts each composition, so a late disposal does not remove the new one |
+| Found and fixed | Back on the first screen and a quick start: the finished Activity was destroyed after the new one composed, and its `detach` ended the new container, so a pop did not wait for its transition. `Screens.attach` now gives a number, and `detach` of an older one does nothing |
+| Guide | "The native stack on a phone" |
+| Process death with the container | The items `kill` and `restore` (`am kill`, then the launcher): the stack of 3 and of 5 screens comes back, and a guard holds again |
+
+D4, a stack of 20 screens:
+
+| Measure | 2 screens | 20 screens | Where |
+|---|---|---|---|
+| Hole calls of one write in the top page | 11 | 11 | recording sink, `examples/android/routes` |
+| Records of that write | 1 (`TEXT`) | 1 (`TEXT`) | same |
+| Live blocks | 10 | 83 | same |
+| Hole calls of one push (to this depth) | 17 | 215 | same |
+| Click to applied turn, median of 20 | 2.0 ms | 3.0 ms | emulator (Android 16, x86_64), debug build, item `deep` |
+| PSS of the process | 75 MB | 86 MB | same |
+
+A write costs about the same at both depths. Memory grows by about 0.6 MB a screen of this small page. A push and a pop call the holes of each entry, so their cost is linear in the depth. Freezing covered blocks is not needed.
+
 ## 9. Questions for the user
 
 | # | Question | Recommendation |
@@ -523,7 +546,7 @@ For NV4: the mobile mode of `nav.zig`, `nav_back` and the asks stay. The contain
 | iOS: wide horizontal scroll views against the content swipe of iOS 26 | NV12 |
 | iOS: the look of a push with Reduce Motion (the events and the 350 ms are the same) | NV12 |
 | `ModalBottomSheet` and Navigation 3 overlays with an outside owner and a guard | NV8 |
-| Scroll and gesture after a rotation; TalkBack with pane titles | NV7 |
-| Memory and time of 20 screens | NV7 |
+| Scroll and gesture after a rotation; what TalkBack speaks (the pane titles are checked in the accessibility tree) | a person with a phone |
+| O5 and the gestures with a real finger, on a release build | a person with a phone |
 | A `<boink:leave>` in a stack: NV3 allows the word on one page; the probes of the stack form have none | NV4 |
 | Size of Navigation 3 in the real APK (the number is from a small test app) | NV6: section 8.6 |

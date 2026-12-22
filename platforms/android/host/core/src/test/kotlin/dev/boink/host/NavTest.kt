@@ -217,6 +217,20 @@ class StackHostTest {
         assertEquals(listOf("left 7"), engine.calls)
     }
 
+    @Test fun theDetachOfAFormerContainerLeavesTheNewOneAttached() {
+        val h = host()
+        val old = h.screens.attach()
+        h.screens.attach()
+        // The finished Activity goes after the new one composed: a pop still waits for the new container.
+        h.screens.detach(old)
+        engine.batches.add(Ops().leave(7L, 6, 6, 6))
+        h.call("pop") { it.left(0); 1 }
+        engine.calls.clear()
+        assertEquals(emptyList<String>(), engine.calls)
+        h.screens.ended(h.at(6).key)
+        assertEquals(listOf("left 7"), engine.calls)
+    }
+
     @Test fun aCompletedGestureSendsTheBackInTheSameCall() {
         val h = host()
         // The history has one entry back.

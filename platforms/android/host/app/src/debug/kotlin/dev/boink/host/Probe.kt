@@ -9,7 +9,8 @@
 //   idle    counts the frame callbacks of the main thread for M ms (2000), after W ms (--ei boink.wait W, 500): "frames"
 //   state also gives "screens" (the handles of the live screens of the stack, O1), "shown" (those that the container
 //           composes now, in the order they came) and "back" (boink_engine_nav_back).
-//   a11y    the accessibility node of each progress: "nodes", each [class, name, state text, [min, max, value] in thousandths
+//           A script click is on the screen on top of the stack when there is one.
+//   a11y    "panes": the pane title of each node that has one (Android 9 and later). And the accessibility node of each progress: "nodes", each [class, name, state text, [min, max, value] in thousandths
 //           or null (no range: busy)]
 // A trace, in the order of the calls: [ms, "step", S], [ms, "turn", INDEX, LEAVING], [ms, "play", LINE of the play log],
 //   [ms, "create"] for a new Activity, [ms, "frame"] for each frame of the player, and
@@ -106,11 +107,27 @@ object Probe {
         t.add(listOf(frameUs - began * 1000, "paint", items))
     }
 
-    private val shownScreens = LinkedHashSet<Int>()
+    // A list, not a set: a finished Activity can dispose a screen after the next one composed it.
+    private val shownScreens = ArrayList<Int>()
 
     /** The container composes the screen [n] ([on]) or no longer does. */
     fun shown(n: Node, on: Boolean) {
         if (on) shownScreens.add(n.id) else shownScreens.remove(n.id)
+    }
+
+    /** The pane titles that a screen reader gets, in the order of the semantics tree. */
+    private fun panes(v: View): List<String> {
+        if (Build.VERSION.SDK_INT < 28) return emptyList()
+        if (v is RootForTest) {
+            val out = ArrayList<String>()
+            fun walk(n: SemanticsNode) {
+                v.accessibilityNodeProvider.createAccessibilityNodeInfo(n.id)?.paneTitle?.let { out.add(it.toString()) }
+                n.children.forEach(::walk)
+            }
+            walk(v.semanticsOwner.rootSemanticsNode)
+            return out
+        }
+        return if (v is ViewGroup) (0 until v.childCount).flatMap { panes(v.getChildAt(it)) } else emptyList()
     }
 
     private fun button(n: Node, text: String): Node? {
@@ -133,7 +150,8 @@ object Probe {
             }
             main.postAtTime({
                 note(SystemClock.uptimeMillis(), "step", step.trim())
-                val b = button(host.mirror.root, arg)
+                // With a stack, the button of the screen on top: the covered ones take no input (O7).
+                val b = button(host.screens.live().lastOrNull() as Node? ?: host.mirror.root, arg)
                 if (verb != "click" || b == null) note(SystemClock.uptimeMillis(), "error", "no $step") else host.event(b, "click", ByteArray(0))
             }, at)
         }
@@ -188,12 +206,16 @@ object Probe {
                 m["halted"] = host.halted?.message
                 m["state"] = host.mirror.state(host.turns - 1)
                 m["screens"] = host.screens.live().map { it.id.toLong() }
-                m["shown"] = shownScreens.map { it.toLong() }
+                m["shown"] = shownScreens.distinct().map { it.toLong() }
                 m["back"] = host.back.toLong()
             }
             "npe" -> m["npe"] = npe(100_000)
             "play" -> return play(host, intent.getStringExtra("boink.script") ?: "") { answer(ctx, seq, what, m + it) }
-            "a11y" -> m["nodes"] = progress((ctx as Activity).window.decorView)
+            "a11y" -> {
+                val root = (ctx as Activity).window.decorView
+                m["nodes"] = progress(root)
+                m["panes"] = panes(root)
+            }
             "idle" -> return idle(intent.getIntExtra("boink.wait", 500).toLong(), intent.getIntExtra("boink.ms", 2000).toLong()) { answer(ctx, seq, what, m + it) }
             else -> m["error"] = "no probe $what"
         }

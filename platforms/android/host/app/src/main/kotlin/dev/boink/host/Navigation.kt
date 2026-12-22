@@ -129,8 +129,9 @@ internal fun StackView(host: Host, n: Node, mod: Modifier) {
     // From now an exit `screen` waits for the container (O6). Its transitions take longer with a larger duration scale.
     DisposableEffect(host) {
         val scale = (host.player as? ComposePlayer)?.scale ?: 1f
-        host.screens.attach((Screens.TRANSITION_MS * maxOf(scale, 1f)).toLong())
-        onDispose { host.screens.detach() }
+        val container = host.screens.attach((Screens.TRANSITION_MS * maxOf(scale, 1f)).toLong())
+        // A finished Activity can go after the next one showed the stack: its detach must not end the new container.
+        onDispose { host.screens.detach(container) }
     }
     // 6.4: a push takes the focus and closes the keyboard; the Back does not open it again. The text and the caret stay in the host.
     LaunchedEffect(shown.pushes) {

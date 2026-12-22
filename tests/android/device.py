@@ -48,7 +48,7 @@ ANIM_ITEMS = ["curve", "frames", "spring", "exit", "revive", "pose", "hit", "lat
 # The items of anim.py for moves and for exits out of the flow (AN8).
 MOVE_ITEMS = ["flip", "flipenter", "flipleave", "switch", "flipquiet", "flipreduced", "flipends", "pixels", "blendshort", "blendmask", "blendmove"]
 # The items of tests/android/nav.py.
-NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore"]
+NAV_ITEMS = ["back", "root", "held", "double", "exit", "rotation", "kill", "restore", "bar", "swipe", "cancel", "guardswipe", "pushswipe", "pane", "deep"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
@@ -966,7 +966,7 @@ class Run:
     # ------------------------------------------------------------ routes.apk
 
     def nav_item(self, name):
-        """One item of tests/android/nav.py (the system Back of a routed app) on routes.apk."""
+        """One item of tests/android/nav.py (Back and the native stack of a routed app) on routes.apk."""
         if self.router is None:
             sys.modules.setdefault("device", sys.modules[__name__])
             import importlib.util

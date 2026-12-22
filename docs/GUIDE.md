@@ -576,25 +576,68 @@ guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Sho
 |---|---|
 | An in-app navigation (a link, `Router.push!`, Back) that changes a held part | The host does not do it. `nav.held` is `Held(event)`, and the app shows its own question. `Router.proceed!(ctx, nav)` does the held navigation once. `Router.stay!(ctx, nav)` drops it |
 | Closing the tab, a reload, another origin, `Router.load!` (web) | The browser's own `beforeunload` question (its text cannot be changed) |
-| The system Back (Android) | A guarded page holds the Back as it holds any navigation: the app shows its own question and answers it with `Router.proceed!` or `Router.stay!`. See "Back on Android" |
+| The system Back, the back gesture and the bar arrow of a phone | A guarded page holds it: the app shows its own question and answers it with `Router.proceed!` or `Router.stay!`. See "The native stack on a phone" |
 | Closing the window, quitting (Blitz) | A "Discard unsaved changes?" dialog with Discard and Cancel, once for each guarded window. A window with an `on_close` handler runs the handler instead: the app decides there |
 
 `holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. `<boink:leave>` is not on macOS or DVUI in this release: a template that uses it is the error SUBSCRIPTION with that reason, and an L3 `View.leave` does nothing there.
 
-### Back on Android
+### The native stack on a phone
 
-In a routed Android app the system Back (key, button or gesture) goes one entry back in the router, as `Router.go!(ctx, -1)` does. On the first entry it leaves the app, as Android does with any app. An app with no routes keeps the system Back as it is.
+In a routed app for `android` or `ios`, each open page is a screen of a stack, with no declaration: `routes/` is all that it takes. The pages are the same files as on the web. On Android the container is Android's own (Navigation 3): a push and a pop play the system transition, and the back gesture shows the page below while the finger moves. The example is `examples/android/routes`.
+
+| On a phone | What |
+|---|---|
+| A push | The page below stays mounted, with its state, its tasks, its `<boink:every>` and the URL of its own entry. Back shows it as it was: `init` does not run again |
+| A replace | The page changes in place, with no transition |
+| A push of the URL that is already on top | Ignored |
+| `Router.go!(ctx, -3)` | One transition from the top to the target |
+| The root layout | Mounted once, around the stack. Keep it thin: a palette, not a header |
+| Layouts below the root | Mounted in each screen. Their state is one record, shared by the screens; an `{#await}` in such a layout runs once for each screen |
+| The memory | Each open page stays mounted. A write costs the same calls at any depth; a push and a pop cost more on a deep stack |
+
+Each screen has a bar. Its title is the `<boink:title>` of the page, and every screen but the first has a Back arrow. `<bar>` sets the rest, anywhere in the page:
+
+```
+<boink:title>Posts</boink:title>
+<bar size={Large}>
+	<button onclick={|_| shown = 0}>Clear</button>
+</bar>
+```
+
+| `<bar>` | What |
+|---|---|
+| Its `<button>` children | The buttons of the bar. A button with a `variant` keeps that look |
+| `size={Large}` | The large title bar |
+| `<bar hidden />` | This screen has no bar |
+
+The first screen has no bar when it has no title and no bar buttons.
+
+#### Back
+
+The system Back (key, button or gesture) and the arrow of the bar go one screen back, as `Router.go!(ctx, -1)` does. On the first screen the Back leaves the app, as Android does with any app. An app with no routes keeps the system Back as it is.
+
+A `<boink:leave>` on a stack holds only what drops its page:
+
+| Move | Held |
+|---|---|
+| A push over a page with a draft | no: the page stays below, with its draft |
+| Back from a page with a draft | yes. The gesture shows no preview, and the page asks |
+| A Back of several pages over one with a draft | the stack goes back to the topmost page with a draft, and the rest is held there |
+| A replace of the page | by the `holds` rule above |
+| Back on the first screen | never: no system lets an app refuse to leave. Keep a draft in `<boink:persist>` |
+
+`Router.stay!(ctx, nav)` keeps the page. `Router.proceed!(ctx, nav)` does the held move.
+
+#### What else the host does
 
 | Case | What happens |
 |---|---|
-| Back on an entry after the first | The page before comes. It is made again by `init`: its page state is new, and what must stay is in `<boink:persist>` |
-| Back on the first entry | The system leaves the app and keeps its process. The predictive Back preview is the system's, and it is shown only when Back leaves |
-| Back on a page with a `<boink:leave>` that is true | The page stays. `nav.held` is `Held(Pop(i, url))` and the app asks. `Router.stay!(ctx, nav)` keeps the page, `Router.proceed!(ctx, nav)` goes back. A Back while the question shows asks again |
-| A push or a replace that changes a held part | Held in the same way (one page shows at a time) |
-| The screen turns | The router and its guard stay, and Back works at once |
-| The system ended the process in the background | The new process starts at the first entry and pushes the URLs that it saved, so Back goes through them. Page state is new; use `<boink:persist>` for what must live |
-
-`Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system. The routed example is `examples/android/routes`.
+| A push | The focus goes and the keyboard closes. Back does not open it again; the text stays |
+| A second tap on a button that pushes | Dropped, as each event of a covered screen is |
+| The screen turns | The stack, the drafts and the scroll stay |
+| The system ended the process in the background | The new process pushes the saved URLs before the first frame, so Back goes through them. Page state is made by `init`; keep what must live in `<boink:persist>` |
+| A screen reader | It reads only the screen on top, and gets its title as the name of the screen |
+| A link from outside | `Router.load!(ctx, url)` opens `http:`, `https:` and `mailto:` links with the system |
 
 ### Search, title, deep links
 
