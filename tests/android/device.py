@@ -882,8 +882,12 @@ class Run:
             found = [n for n in root.iter("node") if pred(n)]
             if found:
                 return found[0]
-            x, h = 40, self.d.box(root.find("node"))[3]
-            a, b = (int(h * 0.7), int(h * 0.3)) if up else (int(h * 0.3), int(h * 0.7))
+            # Inside the page, not on the keyboard.
+            box = [n for n in root.iter("node") if n.get("class") == "android.widget.ScrollView"]
+            y1, h = (self.d.box(box[0])[1], self.d.box(box[0])[3] - self.d.box(box[0])[1]) if box else (0, self.d.box(root.find("node"))[3])
+            x, a, b = 40, y1 + int(h * 0.8), y1 + int(h * 0.2)
+            if not up:
+                a, b = b, a
             self.d.sh(f"input swipe {x} {a} {x} {b} 400")
             time.sleep(0.8)
         raise Fail(f"{what}: not on screen after 12 drags")
@@ -902,9 +906,10 @@ class Run:
             time.sleep(0.3)
 
     def tap_at(self, n, part):
-        """A tap at `part` (0 to 1) of the width of the node `n`, in the middle of its height."""
+        """A tap at `part` (0 to 1) of the width of the node `n`, in the middle of its height. The bounds of a slider are
+        wider than its track, so the ends are 40 px inside them (past the end of the track, which gives the end value)."""
         x1, y1, x2, y2 = self.d.box(n)
-        self.d.sh(f"input tap {min(x1 + int((x2 - x1) * part), x2 - 2)} {(y1 + y2) // 2}")
+        self.d.sh(f"input tap {x1 + 40 + int((x2 - x1 - 80) * part)} {(y1 + y2) // 2}")
         time.sleep(0.5)
 
     def t_inputs_scroll(self):
@@ -975,6 +980,7 @@ class Run:
         self.until_values("switch", ["true"], "checked")
         if not any(n.get("text") == "hunter2" for n in edits()):
             raise Fail(f"the field does not show its text after the switch: {[n.get('text') for n in edits()]}")
+        self.hide_ime()
         kinds = {}
         # TYPE_TEXT_VARIATION_EMAIL_ADDRESS, TYPE_CLASS_NUMBER.
         for label, mask, want in (("Email", 0xFFF, 0x21), ("Notes", 0xF, 0x2)):

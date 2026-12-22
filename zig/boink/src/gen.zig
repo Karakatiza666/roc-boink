@@ -20040,6 +20040,34 @@ test "lazy list (WN2): the lowering to op 18 (html), its options, its range hand
     try expectHas(o4.roc, &.{"\"50 4 2 1\""});
 }
 
+test "mobile controls: the value events and binds of `switch` and `slider`, and `secure` and `lines` of a text field" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { on : Bool, n : U8, s : Str }\n</script>\n";
+    const cases = [_]struct { body: []const u8, text: []const u8, at: []const u8 }{
+        .{ .body = "<slider onchange={|v| s = v} />", .text = "it sends `input`", .at = "onchange" },
+        .{ .body = "<switch onclick={|_| on = !on} />", .text = "it sends `change`", .at = "onclick" },
+        .{ .body = "<slider bind:value={s} />", .text = "a slider always gives a number", .at = "bind:value" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.android }, &d));
+        const it = d.items.items[0];
+        if (std.mem.indexOf(u8, it.body, c.text) == null) {
+            std.debug.print("{s}: want {s}, got {s}: {s}\n", .{ c.body, c.text, it.title, it.body });
+            return error.TestUnexpectedResult;
+        }
+    }
+    for ([_]*const Schema{ &schemam.android, &schemam.ios }) |sc| {
+        const src = head ++ "<scroll><switch bind:checked={on} /><slider min={0} max={9} step={1} bind:value={n} /><text-field secure={on} lines={2} keyboard={Url} autofill={Username} bind:value={s} /></scroll>";
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d);
+        try expectHas(out.roc, &.{ "\"switch\"", "Bind.value(", "Hole(13, \"secure\"", "Mobile.keyboard_word(Url)", "Mobile.autofill_word(Username)" });
+    }
+}
+
 test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and LAZY HANDLER" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
