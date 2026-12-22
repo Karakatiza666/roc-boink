@@ -1,0 +1,17 @@
+# The crates of libwgpu_native (scripts/wgpu-licenses.py) whose published source has no license text: crate, version, and the text here (a directory or a file, relative to this directory; some are the Blitz ones in ../../../platforms/blitz/licenses/). A directory OWNER-REPO-REV holds the license files of github.com/OWNER/REPO at REV, the commit of the crate's .cargo_vcs_info.json (the objc2 crates name 4 commits with the same LICENSE.md, the gpu-descriptor crates 2 with the same texts; one is kept). CC0-1.0.txt is the SPDX text (license-list-data v3.29.0) for hexf-parse, whose repository has no text.
+block2	0.6.2	madsmtm-objc2-7b1abfd750a2
+objc2	0.6.4	madsmtm-objc2-7b1abfd750a2
+objc2-encode	4.1.0	madsmtm-objc2-7b1abfd750a2
+objc2-foundation	0.3.2	madsmtm-objc2-7b1abfd750a2
+objc2-core-foundation	0.3.2	madsmtm-objc2-7b1abfd750a2
+objc2-metal	0.3.2	madsmtm-objc2-7b1abfd750a2
+objc2-quartz-core	0.3.2	madsmtm-objc2-7b1abfd750a2
+gpu-descriptor	0.3.2	zakarumych-gpu-descriptor-bb28b4e55b74
+gpu-descriptor-types	0.2.0	zakarumych-gpu-descriptor-bb28b4e55b74
+hexf-parse	0.2.1	CC0-1.0.txt
+jni-sys-macros	0.4.1	jni-rs-jni-sys-64d77b7a5f11
+ndk-sys	0.6.0+11769913	rust-mobile-ndk-49bbbba16c58
+profiling	1.0.18	../../../platforms/blitz/licenses/aclysma-profiling-8271551172eb
+spirv	0.4.0+sdk-1.4.341.0	../../../platforms/blitz/licenses/gfx-rs-rspirv-8afc3d0ac8e1
+gl_generator	0.14.0	../../../platforms/blitz/licenses/brendanzab-gl-rs-ea503e8d5fb6
+khronos_api	3.1.0	../../../platforms/blitz/licenses/brendanzab-gl-rs-f150967b1c44

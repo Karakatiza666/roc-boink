@@ -42,6 +42,8 @@
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
+//!   zig build -Dgpu gpu-zig-test  the GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD, compiled for the GPU targets
+//!   zig build -Dgpu wgpu-licenses  the license list of wgpu-native (scripts/wgpu-licenses.py, needs cargo) into zig-out/wgpu/THIRD_PARTY_LICENSES.md
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
 //!   zig build ios-archive  examples/ios/counter as iOS and Linux archives, marked with `boink ios-retag`, checked (tests/ios/archive.py)
@@ -742,6 +744,7 @@ pub fn build(b: *std.Build) void {
     addTailwind(b);
     addMacosEngine(b);
     addAnim(b);
+    addGpu(b);
     addIosCore(b);
     addIosEngine(b);
     addIosRelease(b, roc);
@@ -1022,6 +1025,114 @@ fn addAnim(b: *std.Build) void {
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("anim/{s}/libboink_anim.a", .{x[0]})).step);
     }
     step.dependOn(&b.addInstallFile(b.path("hostlib/anim/boink_anim.h"), "anim/include/boink_anim.h").step);
+}
+
+// ==================================================================== GPU kinds of the native hosts (GPU13)
+// docs/design/gpu-worker-design.md 6.8: hostlib/gpu/gpu.zig on wgpu-native (lazy entries wgpu_* of
+// build.zig.zon; only these steps fetch them).
+//   zig build -Dgpu gpu-zig-test   the handle table, owners, pipeline cache and wire forms (table.zig);
+//                            gpu.zig compiled for Linux arm64, both Android ABIs, macOS arm64 and
+//                            Windows x64; on a Linux x64 build host, gpu_test.zig linked with
+//                            libwgpu_native.a: a doubling kernel and the other kinds on a Vulkan ICD.
+//                            ICD: VK_ICD_FILENAMES or VK_DRIVER_FILES when set, else the SwiftShader
+//                            ICD of tools/ms-playwright, else the system's (lavapipe on CI). No adapter:
+//                            the GPU tests say so and skip; BOINK_GPU_REQUIRED=1 fails them.
+//   zig build -Dgpu wgpu-licenses  scripts/wgpu-licenses.py on the wgpu-native source at the tag (cargo)
+fn addGpu(b: *std.Build) void {
+    const step = b.step("gpu-zig-test", "The GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip on a Vulkan ICD (Linux x64), gpu.zig compiled for Linux arm64, Android, macOS and Windows");
+    const unit = b.addRunArtifact(b.addTest(.{ .name = "gpu-table", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/table.zig"), .target = b.graph.host, .optimize = .debug }) }));
+    unit.has_side_effects = true;
+    step.dependOn(&unit.step);
+
+    const lic = b.step("wgpu-licenses", "The license list of wgpu-native v29.0.1.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
+    // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
+    const with_gpu = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test and wgpu-licenses") orelse false;
+    if (!with_gpu) {
+        step.dependOn(&b.addFail("gpu-zig-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        lic.dependOn(&b.addFail("wgpu-licenses: give -Dgpu (it fetches the wgpu-native source)").step);
+        return;
+    }
+    if (b.lazyDependency("wgpu_native_src", .{})) |src| {
+        const run = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
+        // The archive keeps its top directory (a pax header beside it).
+        run.addDirectoryArg(src.path("wgpu-native-29.0.1.1"));
+        const out = run.addOutputDirectoryArg("wgpu");
+        run.has_side_effects = true;
+        const check = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
+        check.addDirectoryArg(src.path("wgpu-native-29.0.1.1"));
+        check.addArg("--verify");
+        check.addDirectoryArg(out);
+        check.has_side_effects = true;
+        lic.dependOn(&check.step);
+        lic.dependOn(&b.addInstallDirectory(.{ .source_dir = out, .install_dir = .prefix, .install_subdir = "wgpu" }).step);
+    }
+
+    const host = b.graph.host.result;
+    if (host.os.tag != .linux or host.cpu.arch != .x86_64) {
+        // The round trip and the checks need the Linux x64 headers and library.
+        const note = b.addSystemCommand(&.{ "echo", "[gpu-zig-test] SKIP: the GPU round trip runs on a Linux x64 build host" });
+        step.dependOn(&note.step);
+        return;
+    }
+    const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
+    const include = dep.path("include");
+
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = b.graph.host, .optimize = .Debug });
+    tc.addIncludePath(include);
+    const gpu_mod = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/gpu.zig"), .target = b.graph.host, .optimize = .Debug, .link_libc = true });
+    gpu_mod.addImport("wgpu_c", tc.createModule());
+    const test_mod = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/gpu_test.zig"), .target = b.graph.host, .optimize = .Debug, .link_libc = true });
+    test_mod.addImport("gpu", gpu_mod);
+    test_mod.addObjectFile(dep.path("lib/libwgpu_native.a"));
+    // The Rust library unwinds through libgcc_s (glibc build host).
+    for ([_][]const u8{ "m", "dl", "pthread", "gcc_s" }) |l| test_mod.linkSystemLibrary(l, .{});
+    const t = b.addTest(.{ .name = "gpu-roundtrip", .root_module = test_mod });
+    const run = b.addRunArtifact(t);
+    run.has_side_effects = true;
+    if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
+        // With the SwiftShader ICD here, no adapter is a failure, not a skip.
+        if (swiftshaderIcd(b)) |icd| {
+            run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+            run.setEnvironmentVariable("BOINK_GPU_REQUIRED", "1");
+        }
+    }
+    step.dependOn(&run.step);
+
+    // The other targets of the native hosts: gpu.zig compiles (compile_check.zig reaches all of it;
+    // no link). Android translates the
+    // header as its glibc twin (same C layout; Zig has no bionic headers).
+    for ([_][2][]const u8{
+        .{ "aarch64-linux-gnu", "aarch64-linux-gnu" },
+        .{ "aarch64-linux-android.28", "aarch64-linux-gnu" },
+        .{ "x86_64-linux-android.28", "x86_64-linux-gnu" },
+        .{ "aarch64-macos.13.0", "aarch64-macos.13.0" },
+        .{ "x86_64-windows-gnu", "x86_64-windows-gnu" },
+    }) |x| {
+        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x[0] }) catch unreachable);
+        const ctc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = x[1] }) catch unreachable), .optimize = .ReleaseSafe });
+        ctc.addIncludePath(include);
+        const m = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/gpu.zig"), .target = target, .optimize = .ReleaseSafe, .pic = true });
+        m.addImport("wgpu_c", ctc.createModule());
+        const root = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/compile_check.zig"), .target = target, .optimize = .ReleaseSafe, .pic = true });
+        root.addImport("gpu", m);
+        const obj = b.addObject(.{ .name = b.fmt("gpu-{s}", .{x[0]}), .root_module = root });
+        step.dependOn(&obj.step);
+    }
+}
+
+/// The SwiftShader Vulkan ICD of the Playwright headless shell (tools/ms-playwright), if any.
+fn swiftshaderIcd(b: *std.Build) ?[]const u8 {
+    const io = b.graph.io;
+    var dir = b.root.root_dir.handle.openDir(io, "tools/ms-playwright", .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (it.next(io) catch null) |e| {
+        if (!std.mem.startsWith(u8, e.name, "chromium_headless_shell-")) continue;
+        const rel = b.fmt("tools/ms-playwright/{s}/chrome-headless-shell-linux64/vk_swiftshader_icd.json", .{e.name});
+        b.root.root_dir.handle.access(io, rel, .{}) catch continue;
+        return b.root.joinString(b.allocator, rel) catch null;
+    }
+    return null;
 }
 
 // The Swift core of the iOS host (docs/MOBILE_ANIMATION_DESIGN.md 9, row AN9): batch decoder, mirror, props, plan,

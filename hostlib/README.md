@@ -13,6 +13,7 @@ Host code in Zig. The web block host uses all of it, the native hosts use the en
 | `canary.zig` | Stack overflow canary. `STACK_SIZE` must equal `--wasm-stack-size` in the build |
 | `store.zig` | Storage (local and session areas) and picked files of a native host, with its `Hooks` (allocator, write-back, fatal). Not in `root.zig`: module `store` of the macOS adapter (`build.zig`, `hostStore`); its tests run in `zig build test-native` |
 | `anim/` | The animation specs of the mobile hosts: `spec.zig` (parser, limits, the values at a time, the track sum of the oracle), `curve.zig` (Bezier, spring), `c.zig` and `boink_anim.h` (the C entry `boink_anim_parse`, `boink_anim_reason`; static libraries for both Android ABIs and for iOS and its simulator). Not in `root.zig`: module `anim_spec` of the macOS test host; its tests are `zig build anim-test` |
+| `gpu/` | The GPU kinds 120 to 131 of the native hosts on `wgpu-native` (`docs/design/gpu-worker-design.md` 6.8): `gpu.zig` (the GPU thread, `Service`: `start`, `submit`, `take`, `wait`, `cancel`, `free`, `endScope`, `surfaceReady`, `surfaceResized`, `surfaceGone`, `stop`), `table.zig` (the handle table, owners, pipeline cache, wire forms), `licenses/` (texts for `scripts/wgpu-licenses.py`). Not in `root.zig`; its tests are `zig build -Dgpu gpu-zig-test` |
 | `test/alloc_driver.zig` | Test driver of the allocator (`tests/alloc/`) |
 
 Who uses which part:
