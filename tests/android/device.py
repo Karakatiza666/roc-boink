@@ -1532,7 +1532,10 @@ class Run:
         want = set(self.items)
         for _ in NEEDS:
             want |= {NEEDS[i] for i in want if i in NEEDS}
+        # The items take the screen to be upright (bounds, swipes): lock portrait for the run, then put the settings back.
+        held = [(k, self.d.sh(f"settings get system {k}").strip()) for k in ("user_rotation", "accelerometer_rotation")]
         try:
+            self.d.sh("settings put system accelerometer_rotation 0; settings put system user_rotation 0")
             for item, app in ITEMS:
                 if want and item not in want:
                     continue
@@ -1563,6 +1566,8 @@ class Run:
                 self.restore_rotation()
             except Fail as e:
                 self.results.append(("restore", "FAIL", str(e)))
+            for k, v in held:
+                self.d.sh(f"settings delete system {k}" if v == "null" else f"settings put system {k} {v}", check=False)
             self.d.adb("uninstall", PKG, check=False)
             self.d.sh(f"rm -f {UI}", check=False)
         fails = [r for r in self.results if r[1] == "FAIL"]

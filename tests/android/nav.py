@@ -341,7 +341,8 @@ class Run:
         if self.d.pid() == pid:
             raise Fail("am kill did not end the process")
         # The task is still there: the launcher's icon, or the recents, start the same Activity with its saved state.
-        self.d.sh(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
+        # Not `monkey`: it thaws the rotation at its end, so a locked screen turns again.
+        self.d.sh(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n {device.ACT}")
         return pid
 
     def t_kill(self):
