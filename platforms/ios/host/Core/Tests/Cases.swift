@@ -4,10 +4,10 @@ import Foundation
 
 extension Mirror {
     /// A node for a case: a bare element in block `block`, the last child of `parent`, with static attributes.
-    func makeForTest(_ id: Int, block: UInt64, parent: Int, attrs: [(String, String)]) {
+    func makeForTest(_ id: Int, block: UInt64, parent: Int, attrs: [(String, String)], tag: String = "column") {
         t.generations += 1
         let defs = attrs.map { AttrDef(code: Wire.staticAttr, name: $0.0, value: $0.1) }
-        var n = Node(id: id, generation: t.generations, block: block, tmpl: Wire.none, base: id, kind: Wire.element, name: "column", defs: defs)
+        var n = Node(id: id, generation: t.generations, block: block, tmpl: Wire.none, base: id, kind: Wire.element, name: tag, defs: defs)
         n.parent = parent
         t.nodes[id] = n
         t.nodes[parent]!.kids.append(id)
@@ -19,6 +19,10 @@ extension Mirror {
         if let p = t.nodes[id]?.parent { t.nodes[p]!.kids.removeAll { $0 == id } }
         Mirror.drop(&t, id, &out)
         return out
+    }
+
+    func setLeaving(_ keys: [NodeKey], _ on: Bool) {
+        for k in keys { t.nodes[k.id]!.leaving = on }
     }
 
     func siblingRange(_ first: Int, _ last: Int) -> [NodeKey] {
@@ -167,5 +171,93 @@ func caseTests() {
         for r in results {
             test("\(file) case \(r.name)") { for e in r.errors { check(false, "\(r.name): \(e)") } }
         }
+    }
+}
+
+// ---------------------------------------------------------------- tests/mobile/nav/stack.cases
+
+/// The host rules of the native stack (Core/Nav.swift), where the case is the container. The Kotlin host reads the same file.
+func runStackCases(_ path: String) -> [CaseResult] {
+    var aliases: [String: String] = [:]
+    var results: [CaseResult] = []
+    var run: CaseRun?
+    var name = ""
+    var gesture: NodeKey?
+    func close() {
+        if let r = run {
+            r.finish()
+            results.append(CaseResult(name: name, errors: r.errors))
+        }
+    }
+    for raw in readText(path).split(separator: "\n", omittingEmptySubsequences: false) {
+        let line = String(raw)
+        if line.isEmpty || line.hasPrefix("#") { continue }
+        let w = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        let rest = { (n: Int) in w.dropFirst(n).joined(separator: " ") }
+        switch w[0] {
+        case "spec": aliases[w[1]] = rest(2); continue
+        case "case":
+            close()
+            name = w[1]
+            run = CaseRun()
+            gesture = nil
+            continue
+        default: break
+        }
+        guard let r = run else { continue }
+        func node(_ s: String) -> Node { r.mirror.node(Int(s)!)! }
+        func expect<T: Equatable>(_ got: T, _ want: T) { if got != want { r.fail("`\(line)`: got \(got)") } }
+        switch w[0] {
+        case "node":
+            var block: UInt64 = 0, parent = 0
+            var attrs: [(String, String)] = []
+            for x in w.dropFirst(3) {
+                let kv = x.split(separator: "=", maxSplits: 1).map(String.init)
+                switch kv[0] {
+                case "block": block = UInt64(kv[1])!
+                case "parent": parent = Int(kv[1])!
+                case "out": attrs.append(("data-boink-out", aliases[kv[1]] ?? kv[1]))
+                default: r.fail("`\(line)`: unknown field \(kv[0])")
+                }
+            }
+            r.mirror.makeForTest(Int(w[1])!, block: block, parent: parent, attrs: attrs, tag: w[2])
+        case "container":
+            if w[1] == "off" { r.animator.detach() } else if w.count > 2 { r.animator.attach(transitionMs: Double(w[2])!) } else { r.animator.attach() }
+        case "batch": r.events = []
+        case "commit": r.animator.applied(r.events, turn: r.animator.turn)
+        case "leave", "revive":
+            let range = r.mirror.siblingRange(Int(w[2])!, Int(w[3])!)
+            r.mirror.setLeaving(range, w[0] == "leave")
+            r.events.append(w[0] == "leave" ? .leave(block: UInt64(w[1])!, range: range) : .revive(block: UInt64(w[1])!, range: range))
+        case "gone": r.events += r.mirror.removeForTest(Int(w[1])!)
+        case "screens": expect(Screens.live(r.mirror).map(\.id), w.dropFirst().map { Int($0)! })
+        case "gesture":
+            if w[1] == "start" { gesture = Screens.gestureStart(r.mirror) } else { expect(Screens.gestureEnd(r.mirror, gesture) ? "sent" : "ignored", w[2]) }
+        case "event": expect(Screens.blocked(r.mirror, node(w[1])) ? "dropped" : "sent", w[2])
+        case "ended": r.animator.screenEnded(node(w[1]).key)
+        case "end":
+            r.runner.running[Int(w[1])!] = nil
+            r.animator.ended(Int(w[1])!)
+        case "time": r.runner.advance(Double(w[1])! - r.runner.now)
+        case "turn":
+            if r.runner.turns.isEmpty { r.fail("turn with an empty queue") } else { r.animator.runTurn(r.runner.turns.removeFirst()) }
+        case "queued": expect(r.runner.turns.count, Int(w[1])!)
+        case "reduced": r.animator.reducedMotion = w[1] == "on"
+        case "background": if w[1] == "on" { r.animator.enterBackground() } else { r.animator.enterForeground() }
+        case "agree": expect(Screens.disagreement(r.mirror, entries: Int(w[1])!) == nil ? "ok" : "differs", w[2])
+        case ">": r.expectPlays.append(rest(1))
+        case "!": r.expectReasons.append(rest(1))
+        default: r.fail("`\(line)`: unknown command")
+        }
+    }
+    close()
+    return results
+}
+
+func stackCaseTests() {
+    let results = runStackCases("tests/mobile/nav/stack.cases")
+    check(results.count >= 19, "stack cases: \(results.count)")
+    for r in results {
+        test("stack case \(r.name)") { for e in r.errors { check(false, "\(r.name): \(e)") } }
     }
 }

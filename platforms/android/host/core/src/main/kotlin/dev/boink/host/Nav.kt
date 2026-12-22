@@ -1,0 +1,85 @@
+// The host rules of the native stack with no container (docs/MOBILE_NAVIGATION_DESIGN.md 2.2: O1, O5, O6, O7; D2): which
+// screens are live, whose a gesture is, which events are dropped, and the end of a screen's exit. No Compose here: the
+// container (NavDisplay) drives it. The Swift twin is platforms/ios/host/Core/Nav.swift; both run tests/mobile/nav/stack.cases.
+package dev.boink.host
+
+/** What the rules read of a node of the tree: the mirror node, or a node of a scripted case. */
+interface StackNode : PlanNode {
+    val tag: String
+
+    /** A top node of a leaving block. */
+    val leaving: Boolean
+
+    /** The node around this one; null at the root. */
+    val up: StackNode?
+}
+
+class Screens(private val root: StackNode, private val anim: Anim) {
+    /** O1: the `screen` children of the `stack` that do not leave, in order: what the container shows, and nothing else. */
+    fun live(): List<StackNode> = stack(root)?.let(::live) ?: emptyList()
+
+    private fun live(stack: StackNode) = stack.kids.map { it as StackNode }.filter { it.tag == SCREEN && !it.leaving }
+
+    // The first stack of the tree that does not leave (tabs, with a stack each, are a later row).
+    private fun stack(n: StackNode): StackNode? {
+        if (n.leaving) return null
+        if (n.tag == STACK) return n
+        for (k in n.kids) stack(k as StackNode)?.let { return it }
+        return null
+    }
+
+    /** The screen on top, or null with no stack. */
+    fun top(): StackNode? = live().lastOrNull()
+
+    /** O7: [node] is in a screen that is covered or leaves; the host drops its events. */
+    fun blocked(node: StackNode): Boolean {
+        var n: StackNode? = node
+        while (n != null) {
+            if (n.leaving) return true
+            val up = n.up
+            if (n.tag == SCREEN && up?.tag == STACK && live(up).lastOrNull()?.key != n.key) return true
+            n = up
+        }
+        return false
+    }
+
+    /** O5: a Back gesture (or a press of the bar's Back) starts: the screen that it belongs to, or null with nothing under the top. */
+    fun gestureStart(): NodeKey? = live().takeIf { it.size > 1 }?.last()?.key
+
+    /** O5: the gesture that started on [screen] completed: true when the host must send the Back; false when another screen is on top now. */
+    fun gestureEnd(screen: NodeKey?): Boolean = screen != null && top()?.key == screen
+
+    /**
+     * A container shows the screens: from now an exit `screen` waits for [ended] (O6). [transitionMs] is the longest transition
+     * of the container; an end that is not reported 1 s after it is made up. Exits that wait for a former container end now.
+     */
+    fun attach(transitionMs: Long = TRANSITION_MS) {
+        anim.endScreens()
+        anim.transitionMs = transitionMs
+        anim.container = true
+    }
+
+    /** The container goes (a rotation, the Activity ends): each screen that waits for it gets its `left` now. */
+    fun detach() {
+        anim.container = false
+        anim.transitionMs = null
+        anim.endScreens()
+    }
+
+    /** O6: the container says that the transition of the leaving screen [screen] ended (`onPop`). Again, or for another node, it does nothing. */
+    fun ended(screen: NodeKey) = anim.screenEnded(screen)
+
+    /** D2: the live screens and the [entries] of the history must be the same number; the text of the log line when they are not. */
+    fun disagreement(entries: Int): String? {
+        val n = stack(root)?.let { live(it).size } ?: return null
+        return if (n == entries) null else "stack: $n live screens, $entries history entries"
+    }
+
+    companion object {
+        const val STACK = "stack"
+        const val SCREEN = "screen"
+
+        /** The default transition of Navigation 3. */
+        const val TRANSITION_MS = 700L
+    }
+}

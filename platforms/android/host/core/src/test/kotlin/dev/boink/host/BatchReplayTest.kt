@@ -21,4 +21,17 @@ class BatchReplayTest {
     @Test fun persist() = replay("persist")
     @Test fun fetch() = replay("fetch")
     @Test fun value() = replay("value")
+
+    // NV5: the routed app of the native stack, with no container (a screen's exit ends at once) and with one. The counts are the
+    // entries of the history at each `expect-current-location` of tests/android/routes.steps (D2).
+    @Test fun routes() = routes(container = false)
+
+    @Test fun routesWithAContainer() = routes(container = true)
+
+    private fun routes(container: Boolean) {
+        loadAnimLib()
+        val r = corpusReplay("routes", container)
+        assertEquals("routes: state lines", r.case.states.size, r.got.size)
+        assertEquals("routes: live screens", listOf(1, 2, 1, 1, 3, 3, 3, 2, 3, 2, 1, 2, 3, 2, 2, 2), r.screens)
+    }
 }

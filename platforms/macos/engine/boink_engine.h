@@ -206,7 +206,9 @@ uint32_t boink_engine_fire(uint64_t block, uint32_t sub, const uint8_t *data, si
  * its `<boink:port name="boink.nav">` after the handler. boink_engine_nav_go: the host's own
  * Back (-1) and Forward (1), or n entries; 1 when the history moved (the app gets a `pop`), 0
  * past either end (a mutating entry). boink_engine_nav_push: a push of the host's own (a deep
- * link while the app runs). boink_engine_nav_state: the index of the current entry and the
+ * link while the app runs). boink_engine_nav_replace: a replace of the host's own, for the first
+ * entry of a stack that a new process restores (no guard holds it; the same URL changes nothing).
+ * boink_engine_nav_state: the index of the current entry and the
  * entry count (read only: the Go menu); boink_engine_nav_url: the current entry's URL, valid
  * until the next mutating entry. The start route is the flags' first line when it begins with
  * "/" (`URL\nINDEX\nREST`). boink_engine_nav_back: what a system Back does now (read only):
@@ -216,6 +218,7 @@ uint32_t boink_engine_fire(uint64_t block, uint32_t sub, const uint8_t *data, si
  * with `Router.proceed!` or `Router.stay!`. */
 uint32_t boink_engine_nav_go(int32_t n);
 void boink_engine_nav_push(const uint8_t *url, size_t len);
+void boink_engine_nav_replace(const uint8_t *url, size_t len);
 void boink_engine_nav_state(uint32_t *at, uint32_t *count);
 const uint8_t *boink_engine_nav_url(size_t *len);
 uint32_t boink_engine_nav_back(void);

@@ -39,6 +39,9 @@ class Host(
     /** The plays of the session: plan, registry and the end of each exit (docs/MOBILE_ANIMATION_DESIGN.md 6). */
     val anim = Anim(player, parser, uptime, { turns }, { block, token -> post(Turn.Left(block, token)) }, { onLog(1, it) }, playLog)
 
+    /** The host rules of the native stack (Nav.kt); the container attaches to it and reports the end of each pop. */
+    val screens = Screens(mirror.root, anim)
+
     init {
         net?.answer = { id, status, head, body -> call("http-done") { it.httpDone(id, status, head, body); 1 } }
     }
@@ -230,6 +233,8 @@ class Host(
             turns += 1
             after(applied)
             asks()
+            // D2, in a check build: each screen of a routed app is an entry of its history.
+            if (checking && mirror.subs.values.any { it.second == "boink.nav" }) screens.disagreement(maxOf(entries.size, 1))?.let { onLog(1, "check: $it") }
             onTurn(turns - 1, r)
         } catch (e: WireError) {
             halted = e
@@ -249,7 +254,7 @@ class Host(
      */
     fun event(node: Node, event: String, payload: ByteArray): Boolean {
         checkMain()
-        if (terminated || halted != null || mirror.live(node.key) == null || node.inert) return false
+        if (terminated || halted != null || mirror.live(node.key) == null || node.inert || screens.blocked(node)) return false
         var n: Node? = node
         while (n != null) {
             val h = mirror.handler(n, event)
@@ -343,8 +348,8 @@ class Host(
 
     /** The user changed the text: the edit state takes it at once and the engine gets `input`. */
     fun userEdit(node: Node, text: String, selStart: Int, selEnd: Int): Boolean {
-        // A leaving field takes no text, also not a late commit of the keyboard.
-        if (node.inert) return false
+        // A leaving or covered field takes no text, also not a late commit of the keyboard.
+        if (node.inert || screens.blocked(node)) return false
         val e = edit(node)
         e.text = text
         e.selStart = selStart
@@ -525,9 +530,23 @@ class Host(
         return true
     }
 
-    /** A new process: push the saved URLs after the first entry, before the first frame (the app started at its own first URL). */
+    /** O5: a Back gesture starts; give the result to [gestureEnd] when it completes. Progress and cancel do not reach the host (O3). */
+    fun gestureStart(): NodeKey? {
+        checkMain()
+        return screens.gestureStart()
+    }
+
+    /** O4, O5: the gesture completed: the Back runs in this call, if the screen that it started on is still on top. */
+    fun gestureEnd(screen: NodeKey?): Boolean {
+        checkMain()
+        return screens.gestureEnd(screen) && systemBack()
+    }
+
+    /** A new process, before the first frame: put the saved URL of the first entry back and push the ones above it. */
     fun restore(saved: List<String>) {
         checkMain()
+        // "" is a first entry that the router never announced: the app is at it already.
+        saved.firstOrNull()?.takeIf { it.isNotEmpty() }?.let { u -> call("nav-replace") { it.navReplace(u.toByteArray()); 1 } }
         for (u in saved.drop(1)) call("nav-push") { it.navPush(u.toByteArray()); 1 }
     }
 

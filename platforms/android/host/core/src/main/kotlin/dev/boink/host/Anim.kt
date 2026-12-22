@@ -338,11 +338,18 @@ class Anim(
     private val loops = LinkedHashMap<NodeKey, Loop>()
     private var loopIds = 0L
 
-    /** Wait items that are not plays: "ended from outside" (the container reports them with [ended]). */
-    private val outside = LinkedHashSet<Long>()
+    private class Outside(val node: NodeKey, val dueAt: Long)
+
+    /** Wait items that are not plays: "ended from outside" (the container reports them with [screenEnded]). */
+    private val outside = LinkedHashMap<Long, Outside>()
 
     /** A container (a navigation stack) ends the exit of a node with `data-boink-out="screen"`. Until one exists that exit ends at once. */
     var container = false
+
+    /** The longest transition of the container; a screen whose end it does not report [RESERVE_MS] after that is ended. Null: only the cut ends it. */
+    var transitionMs: Long? = null
+
+    private val note = log
 
     init {
         player.onEnd = ::ended
@@ -453,6 +460,7 @@ class Anim(
     /** REVIVE: the exit progress of the nodes that this block's LEAVE marked plays back to 1, with no delay and no stagger. */
     fun revive(block: Long) {
         val ex = exits.remove(block) ?: return
+        for (id in ex.waits) outside.remove(id)
         for (m in ex.marks) {
             if (marked[m.key] == block) marked.remove(m.key)
             val spec = m.spec ?: continue
@@ -532,6 +540,7 @@ class Anim(
             player.finish(p.id)
             dropWait(p.id)
         }
+        screenEnded(key)
         player.gone(key)
         poses.remove(key)
         loops.remove(key)
@@ -560,7 +569,7 @@ class Anim(
     /** The exit of [n] waits for an item that is not a play. */
     private fun wait(n: PlanNode, waits: MutableSet<Long>) {
         val id = nextId++
-        outside.add(id)
+        outside[id] = Outside(n.key, transitionMs?.let { uptime() + it + RESERVE_MS } ?: Long.MAX_VALUE)
         waits.add(id)
         playLog?.invoke("{\"turn\":$turn,\"id\":$id,\"node\":${n.id.toUInt()},\"layer\":\"exit\",\"wait\":\"outside\"}")
     }
@@ -580,6 +589,16 @@ class Anim(
         running.remove(id)
         outside.remove(id)
         dropWait(id)
+    }
+
+    /** The transition of the screen [key] ended (the container, or the screen is gone): no exit waits for it now. */
+    fun screenEnded(key: NodeKey) {
+        for (id in outside.filterValues { it.node == key }.keys.toList()) ended(id)
+    }
+
+    /** No container reports these ends now: each screen exit stops waiting. */
+    fun endScreens() {
+        for (id in outside.keys.toList()) ended(id)
     }
 
     private fun dropWait(id: Long) {
@@ -610,14 +629,19 @@ class Anim(
             player.finish(id)
             ended(id)
         }
-        for (id in outside.toList()) ended(id)
+        endScreens()
     }
 
-    /** The time of the next cut of an exit (on the monotonic clock), or null. */
-    fun nextDue(): Long? = exits.values.filter { !it.queued }.minOfOrNull { it.cutAt }
+    /** The time of the next cut of an exit or of a screen with no reported end (on the monotonic clock), or null. */
+    fun nextDue(): Long? = (exits.values.filter { !it.queued }.map { it.cutAt } + outside.values.map { it.dueAt }.filter { it != Long.MAX_VALUE }).minOrNull()
 
     /** An exit that did not end 10 s after its LEAVE is cut: its plays end, and it queues its turn. */
     fun tick(now: Long) {
+        for ((id, o) in outside.entries.map { it.key to it.value }) {
+            if (now < o.dueAt) continue
+            note("nav: the end of a screen transition was not reported")
+            ended(id)
+        }
         for ((b, ex) in exits.entries.toList()) {
             if (ex.queued || now < ex.cutAt) continue
             playLog?.invoke("{\"turn\":${turns()},\"cut\":$b}")
@@ -659,6 +683,9 @@ class Anim(
 
         /** An exit is cut this long after its LEAVE (6.1). */
         const val CUT_MS = 10_000L
+
+        /** A screen with no reported end is ended this long after the transition of the container (docs/MOBILE_NAVIGATION_DESIGN.md 6.4). */
+        const val RESERVE_MS = 1_000L
 
         /** A string as the play log has it: UTF-16, `\"`, `\\`, `\u` and 4 hex digits outside 0x20 to 0x7e. */
         fun json(s: String): String {

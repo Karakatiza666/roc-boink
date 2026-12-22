@@ -61,9 +61,10 @@ object BoinkEngine {
     /** The fixed ASCII text of a reason code of [animParse]. */
     @JvmStatic external fun animReason(code: Int): ByteArray
 
-    // The router's host (nav.zig): the system Back, a push of the host's own, and what a Back does now.
+    // The router's host (nav.zig): the system Back, a push and a replace of the host's own, and what a Back does now.
     @JvmStatic external fun navGo(n: Int): Int
     @JvmStatic external fun navPush(url: ByteArray)
+    @JvmStatic external fun navReplace(url: ByteArray)
 
     /** What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. */
     @JvmStatic external fun navBack(): Int

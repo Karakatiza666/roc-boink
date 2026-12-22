@@ -26,7 +26,7 @@ class Node internal constructor(
     val kind: Int,
     name: String,
     val defs: List<AttrDef>,
-) : PlanNode {
+) : StackNode {
     override val key = NodeKey(id, generation)
     var parent: Node? = null
         internal set
@@ -44,8 +44,10 @@ class Node internal constructor(
         internal set
 
     /** A top node of a leaving block: it stays on screen for its outro. */
-    var leaving: Boolean by mutableStateOf(false)
+    override var leaving: Boolean by mutableStateOf(false)
         internal set
+
+    override val up: StackNode? get() = parent
 
     /** The node or a node around it leaves: no input, no accessibility, no focus. */
     val inert: Boolean
@@ -64,7 +66,7 @@ class Node internal constructor(
     /** The node has `animate:`: a FLIP moves it from its old place. Fixed by its template. */
     val moves = defs.any { it.name == Anim.ANIMATE }
 
-    val tag: String get() = if (kind == Wire.ELEMENT) name else ""
+    override val tag: String get() = if (kind == Wire.ELEMENT) name else ""
 
     /** The value of attribute [attr] (the last set definition of that name), or null. */
     override fun attr(attr: String): String? {

@@ -323,6 +323,15 @@ fn jNavPush(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray) callconv(.c) void
     leave(env);
 }
 
+/// The host's own replace (the first entry of a restored stack).
+fn jNavReplace(env: [*c]c.JNIEnv, _: c.jclass, url: c.jbyteArray) callconv(.c) void {
+    const u = bytesIn(env, url);
+    defer release(u);
+    enter();
+    c.boink_engine_nav_replace(u.ptr, u.len);
+    leave(env);
+}
+
 /// What a system Back does now: 0 the app leaves, 1 one entry back is free, 2 a leave guard holds it. Read only.
 fn jNavBack(_: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jint {
     return @bitCast(c.boink_engine_nav_back());
@@ -593,6 +602,7 @@ pub const methods = [_]c.JNINativeMethod{
     native("lazyFind", "(JI[B)I", &jLazyFind),
     native("navGo", "(I)I", &jNavGo),
     native("navPush", "([B)V", &jNavPush),
+    native("navReplace", "([B)V", &jNavReplace),
     native("navBack", "()I", &jNavBack),
     native("ask", "()[B", &jAsk),
     native("ops", "()[B", &jOps),

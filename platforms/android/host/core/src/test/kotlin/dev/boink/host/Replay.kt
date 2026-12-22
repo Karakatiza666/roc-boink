@@ -29,6 +29,9 @@ class CorpusEngine(private val turns: List<CorpusTurn>, private val results: Lis
     override fun fire(block: Long, sub: Int, data: ByteArray) = serve()
     override fun timer(id: Int, now: Long) = serve()
     override fun left(block: Long) = serve()
+    // A turn of the host's own (a Back, a push) has no line in intents.txt.
+    override fun navGo(n: Int) = serve()
+    override fun navPush(url: ByteArray) { serve() }
     override fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int) { serve() }
     override fun lazyPin(block: Long, slot: Int, row: Long) { serve() }
     override fun ops() = rec
@@ -65,6 +68,8 @@ class CheckingEngine(private val inner: Engine, private val calls: ArrayDeque<Ca
     override fun fire(block: Long, sub: Int, data: ByteArray) = expect("fire", block.toString(), Mirror.u(sub).toString(), q(data)) { inner.fire(block, sub, data) }
     override fun timer(id: Int, now: Long) = expect("timer", Mirror.u(id).toString(), now.toString()) { inner.timer(id, now) }
     override fun left(block: Long) = expect("left", block.toString()) { inner.left(block) }
+    override fun navGo(n: Int) = inner.navGo(n)
+    override fun navPush(url: ByteArray) = inner.navPush(url)
     override fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int) {
         expect("range", block.toString(), Mirror.u(slot).toString(), Mirror.u(start).toString(), Mirror.u(end).toString(), Mirror.u(view).toString()) { inner.lazyRange(block, slot, start, end, view); 1 }
     }
@@ -112,7 +117,7 @@ class Case(val name: String) {
  * Replays [case] through a Host on [engine] (wrapped in a CheckingEngine) with a fake clock.
  * Checks each turn's state line, each dump, each caret, and that every engine call matches.
  */
-class Replayer(val case: Case, engine: Engine) {
+class Replayer(val case: Case, engine: Engine, private val container: Boolean = false) {
     var now = case.clockStart
     val calls = ArrayDeque(case.calls)
     lateinit var host: Host
@@ -120,6 +125,11 @@ class Replayer(val case: Case, engine: Engine) {
     val got = ArrayList<String>()
     val player = FakePlayer()
     val plays = ArrayList<String>()
+
+    /** The count of live screens at each `expect-current-location` step (a routed app with a stack). */
+    val screens = ArrayList<Int>()
+    private val stepTurns = case.intents.map(::intentWords).filter { it[1] == "step" }.map { it[0].toInt() }
+    private var at = 0
 
     init {
         host = Host(checking, clock = { now }, player = player, playLog = { plays.add(it) })
@@ -130,7 +140,10 @@ class Replayer(val case: Case, engine: Engine) {
     fun run(): Replayer {
         val steps = case.intents.map(::intentWords).filter { it[1] == "step" }.map { unquote(it[2]).decodeToString() }
         assertEquals("${case.name}: steps of intents.txt and the transcript", case.transcript.map { it.first }, steps)
-        for ((line, output) in case.transcript) {
+        if (container) host.screens.attach()
+        for ((i, block) in case.transcript.withIndex()) {
+            val (line, output) = block
+            at = i
             step(line, output)
             // Every engine call of this step was made: the next one belongs to a later step.
             val at = host.turns
@@ -172,8 +185,14 @@ class Replayer(val case: Case, engine: Engine) {
                 now = end
                 host.pump()
             }
+            // A Back is a turn only when the router has an entry back: the recording's next step says so.
+            "back" -> if (stepTurns.getOrElse(at + 1) { host.turns } > host.turns) host.call("back") { it.navGo(-1) }
+            "navigate" -> host.call("navigate") { it.navPush(w[1].substring(1).toByteArray()); 1 }
+            "expect-back" -> {} // the history is the engine's, and this one is the recording
+            "expect-current-location" -> screens.add(host.screens.live().size)
             "left" -> if (w.size == 1) {
                 // The exits end: the host itself calls left for each leaving block.
+                if (container) leavingScreens(m.root).forEach { host.screens.ended(it) }
                 player.endAll()
             } else {
                 // `left late`: the exit of a revived block must not end in a left of the host...
@@ -212,6 +231,8 @@ class Replayer(val case: Case, engine: Engine) {
             else -> fail("${case.name}: step `$line` is not known to the replay")
         }
     }
+
+    private fun leavingScreens(n: Node): List<NodeKey> = (if (n.tag == Screens.SCREEN && n.leaving) listOf(n.key) else emptyList()) + n.kids.flatMap(::leavingScreens)
 
     /** The sink's locator: TAG ["TEXT" [@N]] or TAG@N, over the mirror in tree order. */
     fun locate(w: List<String>): Node {
@@ -258,8 +279,10 @@ class Replayer(val case: Case, engine: Engine) {
     }
 }
 
-fun corpusReplay(name: String): Replayer {
+fun corpusReplay(name: String, container: Boolean = false): Replayer {
     val c = Case(name)
-    val results = c.calls.map { it.result }
-    return Replayer(c, CorpusEngine(c.turns, results)).run()
+    // By turn: a turn of the host's own has no call.
+    val byTurn = c.calls.associate { it.turn to it.result }
+    val results = List(c.turns.size) { byTurn[it] ?: 1 }
+    return Replayer(c, CorpusEngine(c.turns, results), container).run()
 }

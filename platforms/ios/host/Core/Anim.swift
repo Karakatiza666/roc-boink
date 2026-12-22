@@ -144,6 +144,12 @@ public final class ReasonLog {
 
     public init(_ sink: @escaping (String) -> Void = { _ in }) { self.sink = sink }
 
+    /// A line that is not about a text: each call logs it.
+    public func say(_ line: String) {
+        lines.append(line)
+        sink(line)
+    }
+
     /// Logs `reason` for `text` once. A text over the 64th is not logged.
     public func note(_ text: String, _ reason: String) {
         let key = Array(text.utf8)

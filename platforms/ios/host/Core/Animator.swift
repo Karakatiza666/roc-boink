@@ -58,6 +58,39 @@ public final class Animator: RegistryHost {
         set { plan.container = newValue }
     }
 
+    /// The `screen` items that wait for the container: their ids and nodes.
+    private var outside: [Int: NodeKey] = [:]
+    /// The longest transition of the container; a screen whose end it does not report `reserveMs` after that is ended. Nil: only the cut ends it.
+    private var transitionMs: Double?
+
+    /// A screen with no reported end is ended this long after the transition of the container (docs/MOBILE_NAVIGATION_DESIGN.md 6.4).
+    public static let reserveMs = 1_000.0
+    /// The transition of UIKit's navigation controller.
+    public static let transitionDefaultMs = 350.0
+
+    /// A container shows the screens: from now an exit `screen` waits for `screenEnded` (O6). Exits that wait for a former container end now.
+    public func attach(transitionMs: Double = Animator.transitionDefaultMs) {
+        endScreens()
+        self.transitionMs = transitionMs
+        hasContainer = true
+    }
+
+    /// The container goes: each screen that waits for it gets its `left` now.
+    public func detach() {
+        hasContainer = false
+        transitionMs = nil
+        endScreens()
+    }
+
+    /// O6: the container says that the transition of the leaving screen `node` ended. Again, or for another node, it does nothing.
+    public func screenEnded(_ node: NodeKey) {
+        for id in outside.filter({ $0.value == node }).keys.sorted() { ended(id) }
+    }
+
+    private func endScreens() {
+        for id in outside.keys.sorted() { ended(id) }
+    }
+
     public init(mirror: Mirror, runner: PlayRunner, cache: SpecCache = SpecCache()) {
         self.mirror = mirror
         self.runner = runner
@@ -149,6 +182,7 @@ public final class Animator: RegistryHost {
             case .removed(let key):
                 plan.forget(key)
                 loops.removeAll { $0.node == key }
+                outside = outside.filter { $0.value != key }
                 registry.removed(key)
             case .made(let keys):
                 plays(keys, turn: t)
@@ -165,6 +199,8 @@ public final class Animator: RegistryHost {
             case .revive(let block, _):
                 // The plan reads the plays of the block's LEAVE before the registry drops them.
                 let plays = plan.plan(e, mirror, turn: t, leaveOf: registry.leaveStarted, leaving: registry.isLeaving)
+                // The screens of the block are not waited for now.
+                for p in registry.leaveStarted(block) where p.external { ended(p.id) }
                 registry.revive(block)
                 _ = start(plays)
             case .flip(let anchor):
@@ -182,13 +218,29 @@ public final class Animator: RegistryHost {
         for p in plays {
             entries.append(p.jump ? .snap(p) : (p.external ? .wait(p) : .play(p)))
             registry.begin(p)
-            if !p.external { runner?.start(p) }
+            if !p.external {
+                runner?.start(p)
+            } else if !p.jump {
+                wait(p)
+            }
         }
         return plays
     }
 
+    private func wait(_ p: Play) {
+        outside[p.id] = p.node
+        guard let transitionMs else { return }
+        runner?.after(transitionMs + Animator.reserveMs) { [weak self] in
+            guard let self, self.outside[p.id] != nil else { return }
+            self.cache.log.say("nav: the end of a screen transition was not reported")
+            self.ended(p.id)
+        }
+    }
+
     private func cut(_ t: LeftTurn) {
+        let waited = registry.waiting(t.block)
         guard registry.cut(t) else { return }
+        for id in waited { outside[id] = nil }
         entries.append(.cut(block: t.block, turn: turn))
     }
 
@@ -197,6 +249,7 @@ public final class Animator: RegistryHost {
     /// The play `id` ended: its completion, or its guard timer. A play that already ended or was stopped is ignored.
     public func ended(_ id: Int, byGuard: Bool = false) {
         if byGuard, registry.isRunning(id) { guardLines.append("anim: the guard timer ended play \(id)") }
+        outside[id] = nil
         registry.ended(id)
     }
 
@@ -212,6 +265,7 @@ public final class Animator: RegistryHost {
     /// The app goes to the background: each play goes to its end, each exit queues its turn. A batch that comes later plays nothing.
     public func enterBackground() {
         plan.background = true
+        outside = [:]
         registry.endAll()
     }
 

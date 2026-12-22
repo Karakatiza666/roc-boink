@@ -9,6 +9,10 @@
 - On a stack, `<boink:leave>` holds what drops its page: a Back from a page with a draft is held, a push over it is free, and a Back of several pages stops at the first page with a draft. A push of the URL that is already on top is ignored on mobile.
 - DVUI apps play `play:`: a loop (a pulse, a busy mark) that runs while the element is there, with `|forever`, `|alternate` and `|always`, `.repeat(n)` on a `dvui.Tween`, and `Dvui.play` in Roc code. It is a layer of its own beside `in:` and `out:`, it also starts with the app, and a finished loop asks for no frame (guide: "A loop on the desktop with DVUI is `play:`").
 
+### Fixed
+
+- On Android, a routed app that the system restores after it ended the process gets the URL of its first page back, also when the app had replaced it with `Router.replace!`.
+
 ### Changed
 
 - `boink new` writes `roc: "<Roc version>"` as the last entry of the header of `app.roc`, on every platform. The version is the one that the release was built with (`.roc-version`, put into boink at build time), so it also works with `--urls`. A `roc` of another version prints a `roc version mismatch` warning.
@@ -21,6 +25,7 @@
 - `tests/boink/routes_stack` checks the stack form of the router; `mobile-parity` records `examples/android/routes` for `android` and `ios`, with the mutant "no LEAVE at a pop".
 - The release-notes test requires the `roc:` entry in each header, and ignores it as a platform or package.
 - The tests of `boink new` check the `roc:` entry in the header of each platform.
+- The Kotlin and Swift cores run the rules of the native stack from `tests/mobile/nav/stack.cases`: live screens, the gesture of a covered screen, the end of a pop and dropped events.
 - The Swift core of iOS runs the cases of `tests/mobile/anim/play.cases`, and the `plays.jsonl` of the recording `motion` has the line of its `play:` for both cores. The iOS replay app has the case `loop`.
 
 ## 0.0.7 (2026-12-21)

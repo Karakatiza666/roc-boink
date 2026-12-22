@@ -415,6 +415,13 @@ pub fn Adapter(comptime R: type) type {
             nav.hostPush(url);
         }
 
+        /// The host's own replace (the first entry of a restored stack).
+        pub fn navReplace(url: []const u8) void {
+            enter("boink_engine_nav_replace");
+            defer finish();
+            nav.hostReplace(url);
+        }
+
         /// The task nodes mounted in this entry whose task has not started (block handle,
         /// subscription index), in mount order.
         const Start = struct { bh: Handle, k: u32 };

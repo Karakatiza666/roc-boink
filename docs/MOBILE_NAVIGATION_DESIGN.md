@@ -1,6 +1,6 @@
 # Shared navigation for Android and iOS: design
 
-Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3) and NV3 (section 8.4) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
+Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [measured, NV2] run in Apple's simulator, iOS 18.5, 26.2 and 27.2, swipes from XCUITest (section 7.3). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.
 
@@ -471,10 +471,22 @@ The long-press menu pops several screens in one call and stops at a guarded scre
 | The first entry | Not said | Back on the first entry is never held, also under a guard | No OS lets an app refuse to leave (6.3, last row) |
 | `focus!` ask | In the row | Not made | It needs a change of `Views.kt`, which `AN` rows edit now. `load` (kind 4) opens `http:`, `https:` and `mailto:` links |
 | Process death | Pushes the URLs before the first frame | As designed: the host saves them in `onSaveInstanceState`; `Session.get` pushes them right after the start, before `setContent`. The pushes are the host's own (`boink_engine_nav_push`): in the mobile mode no leave guard holds them, also the guard of a page that mounts with a draft on the way | A leave guard held a restore: the page that mounted with a draft held the next push (row DEV) |
-| The first entry after a restore | Not said | Not restored. The new process starts at its own first URL, and `Host.restore` drops the first saved URL. If the app replaced the URL of its first entry before the process died (`Router.replace!` on the first page, for example a query that holds a filter), the pages above it come back and the Back to the bottom shows the start URL of the app, not the replaced one. An app that sets the same URL again in `init` or in a task sees no difference | A restore of it needs a C entry `replace` of the host's own (`root.zig`, `adapter.zig`, `jni.zig`, `jni_fake.zig`, `boink_engine.h`, the Kotlin `Engine`, and the same for iOS). Left for NV4, which gives the host the entries of the stack (D2) and then reads the first URL from the engine |
+| The first entry after a restore | Not said | NV3 (NV5 restores it, 8.5). Not restored. The new process starts at its own first URL, and `Host.restore` drops the first saved URL. If the app replaced the URL of its first entry before the process died (`Router.replace!` on the first page, for example a query that holds a filter), the pages above it come back and the Back to the bottom shows the start URL of the app, not the replaced one. An app that sets the same URL again in `init` or in a task sees no difference | A restore of it needs a C entry `replace` of the host's own (`root.zig`, `adapter.zig`, `jni.zig`, `jni_fake.zig`, `boink_engine.h`, the Kotlin `Engine`, and the same for iOS). Left for NV4, which gives the host the entries of the stack (D2) and then reads the first URL from the engine |
 | Sink | Not said | The lines `back`, `expect-back N` and `expect-current-location` in `step`, for the transcripts of `tests/android/` | One Back is `nav_back` and then `nav_go(-1)`, as the host does it |
 
 For NV4: the mobile mode of `nav.zig`, `nav_back` and the asks stay. The container reads `nav_back` as the Activity callback does now, and the stack form of the tree changes only `holds` (a dropped screen, not the target URL). The Activity callback is the one place that NV6 replaces with the innermost `BackHandler` of `NavDisplay`.
+
+### 8.5 NV5 as built
+
+| Point | Built |
+|---|---|
+| Where | `host/core/.../Nav.kt` (`Screens`) and `Anim.kt`; the Swift twin is `Core/Nav.swift` and `Animator.swift`. Both run `tests/mobile/nav/stack.cases` |
+| Container API (NV6, NV12) | `attach(transitionMs)`, `detach()`, `ended(key)` (Swift: `screenEnded`), `live()`, `gestureStart()`, `gestureEnd(key)` |
+| No container | The exit `screen` ends at once, as before |
+| A container goes, or a new one attaches | Each waiting screen gets its `left` then |
+| No reported end | `left` at 1 s after the longest transition, with one log line (6.4). The 10 s cut stays |
+| D2 | In a check build the host logs a line when live screens and history entries differ. The host counts the entries from the asks 1 to 3 |
+| First entry after a restore (8.4) | C entry `boink_engine_nav_replace`: the host puts the saved URL back before it pushes the rest. No guard holds it |
 
 ## 9. Questions for the user
 

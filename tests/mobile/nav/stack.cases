@@ -1,0 +1,311 @@
+# The host rules of the native stack with no container (docs/MOBILE_NAVIGATION_DESIGN.md 2.2, 6.4): O1, O5, O6, O7, D2.
+# The Kotlin host (StackCasesTest.kt) and the Swift core (Core/Tests/Cases.swift) read this file; the container is the case itself.
+#
+#   node ID TAG [parent=ID] [block=N] [out=WORD|SPEC] mount a node, the last child of parent (none: the root)
+#   container on [MS] / container off                 a container attaches (MS: its longest transition) or goes
+#   batch ... commit                                  one applied batch
+#   leave BLOCK FIRST LAST / revive / gone ID         records of the batch
+#   screens ID...                                     the live screens, in order (O1)
+#   gesture start / gesture end sent|ignored          a Back gesture, and whether the host sends the Back (O5)
+#   event ID sent|dropped                             a user event on the node (O7)
+#   ended ID                                          the container: the transition of this screen ended (O6)
+#   turn / queued N / time MS / background on|off     as in tests/mobile/anim/registry.cases
+#   agree N ok|differs                                N history entries against the live screens (D2)
+#   > LINE / ! LINE                                   the play log and the reason log of the case
+
+spec fade keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}
+spec gfade keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} global
+
+case live-screens
+node 1 column
+node 2 stack parent=1
+node 10 screen parent=2 block=1 out=screen
+node 11 screen parent=2 block=2 out=screen
+node 3 port parent=2
+screens 10 11
+agree 2 ok
+agree 3 differs
+agree 1 differs
+container on
+batch
+leave 2 11 11
+commit
+screens 10
+agree 1 ok
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+
+case no-stack
+node 1 column
+node 2 button parent=1
+screens
+gesture start
+gesture end ignored
+event 2 sent
+agree 5 ok
+
+case gesture-at-the-root
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+gesture start
+gesture end ignored
+
+case gesture-completed
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+gesture start
+gesture end sent
+
+case gesture-push-during
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+gesture start
+node 12 screen parent=1 block=3 out=screen
+gesture end ignored
+gesture start
+gesture end sent
+
+case gesture-pop-during
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+node 12 screen parent=1 block=3 out=screen
+gesture start
+container on
+batch
+leave 3 12 12
+commit
+gesture end ignored
+> {"turn":0,"id":1,"node":12,"layer":"exit","wait":"outside"}
+
+case events-of-covered-and-leaving-screens
+node 1 column
+node 2 button parent=1
+node 3 stack parent=1
+node 10 screen parent=3 block=1 out=screen
+node 20 column parent=10 block=1
+node 21 button parent=20 block=1
+node 11 screen parent=3 block=2 out=screen
+node 30 button parent=11 block=2
+event 2 sent
+event 21 dropped
+event 30 sent
+container on
+batch
+leave 2 11 11
+commit
+event 30 dropped
+event 21 sent
+event 2 sent
+batch
+revive 2 11 11
+commit
+event 30 sent
+event 21 dropped
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+
+case exit-waits-for-the-container
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on
+batch
+leave 2 11 11
+commit
+queued 0
+ended 10
+queued 0
+ended 11
+queued 1
+ended 11
+queued 1
+turn
+queued 0
+ended 11
+queued 0
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":2}
+
+case no-container-ends-at-once
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+batch
+leave 2 11 11
+commit
+queued 1
+turn
+> {"turn":0,"node":11,"layer":"exit","snap":"closed"}
+> {"turn":1,"left":2}
+
+case pop-of-two
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+node 12 screen parent=1 block=3 out=screen
+container on
+batch
+leave 2 11 11
+leave 3 12 12
+commit
+screens 10
+ended 12
+queued 1
+ended 11
+queued 2
+turn
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":0,"id":2,"node":12,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":3}
+> {"turn":2,"left":2}
+
+case the-container-goes
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on
+batch
+leave 2 11 11
+commit
+container off
+queued 1
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":2}
+
+case a-new-container
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on
+batch
+leave 2 11 11
+commit
+queued 0
+container on
+queued 1
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":2}
+
+case background
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on
+batch
+leave 2 11 11
+commit
+background on
+queued 1
+ended 11
+queued 1
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":2}
+
+case no-end-reported
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on 300
+time 100
+batch
+leave 2 11 11
+commit
+time 1399
+queued 0
+time 1400
+queued 1
+turn
+ended 11
+queued 0
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":2}
+! nav: the end of a screen transition was not reported
+
+case the-screen-is-removed
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on 300
+batch
+leave 2 11 11
+commit
+batch
+gone 11
+commit
+queued 1
+time 2000
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":2,"left":2}
+
+case revive-takes-the-wait-away
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on 300
+batch
+leave 2 11 11
+commit
+batch
+revive 2 11 11
+commit
+screens 10 11
+time 2000
+ended 11
+queued 0
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+
+case global-out-in-a-leaving-screen
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+node 12 column parent=11 block=3 out=gfade
+container on
+batch
+leave 2 11 11
+commit
+ended 11
+queued 0
+end 2
+queued 1
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":0,"id":2,"node":12,"layer":"exit","dir":"down","delay":0,"spec":"keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} global"}
+> {"turn":1,"left":2}
+
+case reduced-motion-still-waits
+node 1 stack
+node 10 screen parent=1 block=1 out=screen
+node 11 screen parent=1 block=2 out=screen
+container on
+reduced on
+batch
+leave 2 11 11
+commit
+queued 0
+ended 11
+queued 1
+turn
+> {"turn":0,"id":1,"node":11,"layer":"exit","wait":"outside"}
+> {"turn":1,"left":2}
+
+case a-leaving-stack-is-not-shown
+node 1 column
+node 2 stack parent=1
+node 10 screen parent=2 block=1 out=screen
+node 3 stack parent=1
+node 20 screen parent=3 block=2 out=screen
+node 21 screen parent=3 block=3 out=screen
+screens 10
+batch
+leave 9 2 2
+commit
+screens 20 21
+event 10 dropped
+event 20 dropped
+event 21 sent

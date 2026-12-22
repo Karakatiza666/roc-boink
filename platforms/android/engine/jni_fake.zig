@@ -145,6 +145,11 @@ export fn boink_engine_nav_push(url: [*c]const u8, len: usize) void {
     _ = entry(std.fmt.bufPrint(&buf, "nav-push {s}", .{url[0..len]}) catch unreachable);
 }
 
+export fn boink_engine_nav_replace(url: [*c]const u8, len: usize) void {
+    var buf: [128]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "nav-replace {s}", .{url[0..len]}) catch unreachable);
+}
+
 export fn boink_engine_nav_back() u32 {
     return if (nav_held) 2 else 1;
 }

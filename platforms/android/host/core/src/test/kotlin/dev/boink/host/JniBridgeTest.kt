@@ -104,7 +104,8 @@ class JniBridgeTest {
         assertEquals(2, jni.navBack())
         jni.navPush("/x".encodeToByteArray())
         assertEquals(1, jni.navBack())
-        assertEquals(listOf("nav-go -1", "nav-push /held", "nav-push /x"), logs.drop(navLogs).map { it.substringBefore(" now=") })
+        jni.navReplace("/y".encodeToByteArray())
+        assertEquals(listOf("nav-go -1", "nav-push /held", "nav-push /x", "nav-replace /y"), logs.drop(navLogs).map { it.substringBefore(" now=") })
         BoinkEngine.deinit()
     }
 

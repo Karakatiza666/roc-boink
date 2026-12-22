@@ -321,6 +321,13 @@ pub fn hostPush(url: []const u8) void {
     push(url, mobile);
 }
 
+/// The host's own replace of the current entry (the first entry of a restored stack): no guard holds it, and the
+/// URL that the entry has already changes nothing.
+pub fn hostReplace(url: []const u8) void {
+    if (urls.items.len > 0 and std.mem.eql(u8, urls.items[at], url)) return;
+    replace(url, true);
+}
+
 /// The next event for the port, or null. The caller frees it with `free`.
 pub fn take() ?[]u8 {
     if (events.items.len == 0) return null;
@@ -640,4 +647,15 @@ test "stack: a push of the URL on top is dropped in the mobile mode, kept on the
     command("push\n/a");
     try std.testing.expectEqual([2]u32{ 2, 3 }, state());
     while (take()) |e| free(e);
+}
+
+test "the host's own replace (NV5, the restore of the first entry): no guard holds it, the same URL does nothing" {
+    reset("/");
+    defer reset("");
+    leaveChanged("0", true);
+    hostReplace("/");
+    try std.testing.expect(!pending());
+    hostReplace("/home?tab=2");
+    try expectEvent("replace\n0\n/home?tab=2");
+    try std.testing.expectEqualStrings("/home?tab=2", current());
 }

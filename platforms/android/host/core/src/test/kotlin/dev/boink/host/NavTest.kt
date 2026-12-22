@@ -39,6 +39,13 @@ class NavEngine : Engine {
         asks.add(byteArrayOf(1) + "${entries.size - 1}\n${url.decodeToString()}".toByteArray())
     }
 
+    override fun navReplace(url: ByteArray) {
+        calls.add("replace ${url.decodeToString()}")
+        if (entries.last() == url.decodeToString()) return
+        entries[entries.size - 1] = url.decodeToString()
+        asks.add(byteArrayOf(2) + "${entries.size - 1}\n${url.decodeToString()}".toByteArray())
+    }
+
     override fun navBack() = if (entries.size == 1) 0 else if (held) 2 else 1
     override fun ask(): ByteArray? = asks.removeFirstOrNull()
 }
@@ -72,7 +79,7 @@ class NavTest {
         assertEquals(0, h.back)
         // A quick second Back at the first entry is the system's: no engine entry.
         assertFalse(h.systemBack())
-        assertEquals(listOf("start", "push /a", "push /b", "go -1", "go -1"), e.calls)
+        assertEquals(listOf("start", "replace /", "push /a", "push /b", "go -1", "go -1"), e.calls)
         assertEquals(listOf("/"), e.entries)
     }
 
@@ -123,28 +130,33 @@ class NavTest {
     @Test fun aNewProcessPushesTheSavedEntriesAfterTheFirstOne() {
         val (h, e) = host()
         h.restore(listOf("/", "/a", "/b?x=1"))
-        assertEquals(listOf("start", "push /a", "push /b?x=1"), e.calls)
+        assertEquals(listOf("start", "replace /", "push /a", "push /b?x=1"), e.calls)
         assertEquals(listOf("/", "/a", "/b?x=1"), e.entries)
         // Nothing saved: nothing pushed.
         val (h2, e2) = host()
         h2.restore(emptyList())
         h2.restore(listOf("/"))
-        assertEquals(listOf("start"), e2.calls)
+        assertEquals(listOf("start", "replace /"), e2.calls)
         assertEquals(0, h2.back)
     }
 
-    @Test fun aReplacedFirstEntryIsSavedButNotRestored() {
+    @Test fun aReplacedFirstEntryIsRestored() {
         // The app replaced the URL of its first entry: the host knows it and saves it.
         val (h, e) = host()
         e.asks.add(byteArrayOf(2) + "0\n/home?tab=2".toByteArray())
         h.call("probe") { 1 }
         h.restore(listOf("/", "/a"))
         assertEquals(listOf("/home?tab=2", "/a"), h.stack)
-        // A new process starts at its own first URL and pushes the rest: the replaced URL is lost (design 8.4, "The first entry after a restore").
+        // A new process starts at its own first URL: the host puts the saved one back, then pushes the rest.
         val (h2, e2) = host()
         h2.restore(h.stack)
-        assertEquals(listOf("start", "push /a"), e2.calls)
-        assertEquals(listOf("/", "/a"), e2.entries)
+        assertEquals(listOf("start", "replace /home?tab=2", "push /a"), e2.calls)
+        assertEquals(listOf("/home?tab=2", "/a"), e2.entries)
+        assertEquals(listOf("/home?tab=2", "/a"), h2.stack)
+        // A first entry that the router never announced is left as it is.
+        val (h3, e3) = host()
+        h3.restore(listOf("", "/a"))
+        assertEquals(listOf("start", "push /a"), e3.calls)
     }
 
     @Test fun aLoadAskOpensTheUrl() {
@@ -154,5 +166,77 @@ class NavTest {
         e.asks.add(byteArrayOf(4) + "https://example.com/x".toByteArray())
         h.call("probe") { 1 }
         assertEquals(listOf("https://example.com/x"), opened)
+    }
+}
+
+/** A stack of two screens (blocks 6 and 7), each with a button (handler 0) and a text field (handler 1): the handles 3 to 5 and 6 to 8. */
+private fun twoScreens(): Ops = Ops()
+    .template(1, 2).proto(Wire.ELEMENT, Wire.NONE, name = "stack").proto(Wire.ANCHOR, 0)
+    .template(2, 3, 2).proto(Wire.ELEMENT, Wire.NONE, 1, "screen").attrdef(Wire.STATIC, 0, "data-boink-out", "screen")
+    .proto(Wire.ELEMENT, 0, name = "button").proto(Wire.ELEMENT, 0, 1, "text-field").attrdef(Wire.HOLE_PROP, 0, "value")
+    .handler(1, 0, "click").handler(2, 1, "input")
+    .clone(1, 1, Wire.NONE, 0)
+    .clone(2, 3, 2, 6L)
+    .clone(2, 6, 2, 7L)
+
+class StackHostTest {
+    private val engine = ScriptEngine()
+
+    private fun host(ops: Ops = twoScreens(), options: Int = 0): Host {
+        engine.batches.add(ops)
+        val h = Host(engine, { 0L }, parser = FakeParser)
+        h.start(options = options)
+        return h
+    }
+
+    private fun Host.at(id: Int): Node = mirror.node(id)!!
+
+    @Test fun eventsOfACoveredScreenAreDropped() {
+        val h = host()
+        assertFalse(h.event(h.at(4), "click", ByteArray(0)))
+        assertFalse(h.userEdit(h.at(5), "x", 1, 1))
+        assertFalse(h.type(h.at(5), "x"))
+        // The text of a covered field is not changed either.
+        assertEquals("", h.edit(h.at(5)).text)
+        assertTrue(h.event(h.at(7), "click", ByteArray(0)))
+        assertTrue(h.userEdit(h.at(8), "y", 1, 1))
+        assertEquals(listOf("start", "dispatch 7 0 ", "dispatch 7 1 y"), engine.calls)
+    }
+
+    @Test fun aPopWaitsForTheContainerAndLeftComesOnce() {
+        val h = host()
+        h.screens.attach()
+        engine.batches.add(Ops().leave(7L, 6, 6, 6))
+        h.call("pop") { it.left(0); 1 }
+        engine.calls.clear()
+        val top = h.at(6).key
+        assertEquals(listOf(3), h.screens.live().map { it.id })
+        assertEquals(emptyList<String>(), engine.calls)
+        h.screens.ended(top)
+        h.screens.ended(top)
+        assertEquals(listOf("left 7"), engine.calls)
+    }
+
+    @Test fun aCompletedGestureSendsTheBackInTheSameCall() {
+        val h = host()
+        // The history has one entry back.
+        val nav = NavEngine()
+        nav.entries.add("/a")
+        val g = Host(nav, { 0L })
+        g.start()
+        assertFalse("no screen: no gesture", g.gestureEnd(g.gestureStart()))
+        val token = h.gestureStart()
+        assertEquals(h.at(6).key, token)
+        // With no router entry back the Back is the system's (systemBack).
+        assertFalse(h.gestureEnd(token))
+    }
+
+    @Test fun aCheckBuildSaysWhenScreensAndEntriesDiffer() {
+        val log = ArrayList<String>()
+        engine.batches.add(twoScreens().template(3, 1).proto(Wire.SUB_NODE, Wire.NONE, name = "port").clone(3, 20, Wire.NONE, 0).rec(Wire.SUB, 20, c = 0, s1 = "port", s2 = "boink.nav"))
+        val h = Host(engine, { 0L }, parser = FakeParser)
+        h.onLog = { _, m -> log.add(m) }
+        h.start(options = 1)
+        assertEquals(listOf("check: stack: 2 live screens, 1 history entries"), log)
     }
 }

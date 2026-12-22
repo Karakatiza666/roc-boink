@@ -85,8 +85,9 @@ public final class Plan {
     }
 
     private func make(_ turn: Int, _ node: NodeKey, _ layer: Layer, _ dir: Direction, _ text: String, _ spec: AnimSpec, delay: Double, forceJump: Bool = false, mask: Int = 0, pose: [Double] = [], external: Bool = false) -> Play {
-        var jump = forceJump || background || (reducedMotion && !spec.always)
-        if !jump {
+        // A `screen` item is not a play: the container ends it, also with reduced motion, and it takes no play of the batch.
+        var jump = forceJump || background || (reducedMotion && !spec.always && !external)
+        if !jump && !external {
             if count >= Plan.batchLimit { jump = true } else { count += 1 }
         }
         var id = 0
@@ -155,7 +156,7 @@ public final class Plan {
             }
         case .revive(let block, _):
             // The exit plays back with the timing of its `out:` spec: no delay, no stagger. Only the plays of this block's LEAVE.
-            return leaveOf(block).filter { mirror.live($0.node) != nil }.map { p in make(turn, p.node, .exit, .up, p.text, p.spec, delay: 0) }
+            return leaveOf(block).filter { !$0.external && mirror.live($0.node) != nil }.map { p in make(turn, p.node, .exit, .up, p.text, p.spec, delay: 0) }
         case .pose(let key, let new):
             guard let n = mirror.live(key), let p = poseplay(n, new: new, turn: turn) else { return [] }
             return [p]
