@@ -30,7 +30,10 @@
 # GP5: remote images (Images.kt, ImageStore.kt, the broken-image vector; ImageDecoder and HttpURLConnection, no new dependency),
 #   measured on counter against 56b5d6b2: so +0 B, apk 29784567 to 29800971 (+16404 B), release-apk 4982290 to 4998674 (+16384 B).
 #   New limit of release-apk: measured + 1 %, rounded up to 64 B; the apk limit holds.
+# Dialogs: Material's AlertDialog (Dialog.kt), measured on counter with GP5 and GP6 against the GP5 sizes: so +16 / +48 B,
+#   apk 29800971 to 29833787 (+32816 B), release-apk 4998674 to 5018430 (+19756 B). New limit of release-apk: measured + 1 %,
+#   rounded up to 64 B; the apk limit holds.
 so-arm64-v8a 1167872
 so-x86_64 1306240
 apk 29961216
-release-apk 5048704
+release-apk 5068672
