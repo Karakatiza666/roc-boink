@@ -1,0 +1,11 @@
+<script lang="roc" component>
+# The optional slot of Newline.boink: `{#render}` with a fallback.
+Binds : {}
+
+Props : { title : Str }
+</script>
+
+<header>{#render heading()
+		}{:else
+		}<b>{title}</b>{/render
+		}</header>

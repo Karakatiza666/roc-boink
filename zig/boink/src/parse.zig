@@ -559,7 +559,8 @@ pub const Parser = struct {
         } else if (std.mem.eql(u8, w, "each")) {
             // {#each SRC as NAME[, I] (KEY)}
             const whole = try ps.exprTo(ps.p, '}');
-            const tag_end = whole.span.end;
+            // The span is trimmed: white space (a new line) may stand before the `}`.
+            const tag_end: u32 = @intCast(std.mem.indexOfScalarPos(u8, ps.src, whole.span.end, '}').?);
             var as_i: ?usize = null;
             for (whole.toks, 0..) |t, k| {
                 if (t.kind == .lower and std.mem.eql(u8, ps.src[t.start..t.end], "as") and depthAt(whole.toks, k) == 0) {

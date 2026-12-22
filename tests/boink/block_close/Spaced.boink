@@ -1,0 +1,58 @@
+<script lang="roc">
+# White space before the `}` of a block tag belongs to the tag, not to the body after it.
+import core.Ctx
+import core.Io
+import SpacedCard
+
+Model : { q : Str, n : U64, rows : List(Str), st : [Shut, Open(Str)], text : Str }
+
+load! : Str, Io({}) => Try(Str, [Canceled, Nope])
+load! = |q, _io| Ok(q)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { q: "a", n: 1, rows: ["x"], st: Open("o"), text: "t" }
+</script>
+
+{#snippet line(r) }
+	<b>{r}</b>
+{/snippet }
+
+<main>
+	{#if n == 0 }
+		<p>zero</p>
+	{:else if n == 1 }
+		<p>one</p>
+	{:else }
+		<p>many</p>
+	{/if }
+	<ul>
+		{#each rows as row (row) }
+			<li>{@render line(row) }{@const up = row.concat("!") }{up}</li>
+		{:else }
+			<li>empty</li>
+		{/each }
+	</ul>
+	{#key n }
+		<p>keyed</p>
+	{/key }
+	{#key q as k }
+		<p>{k}</p>
+	{/key }
+	{#match st }
+		{:case Shut }<i>shut</i>
+		{:case Open(t) if n > 0 }<u>{t}</u>
+		{:case _ }<u>other</u>
+	{/match }
+	{#await |io| load!(q, io) key={q} delay={150} }
+		<p>Loading</p>
+	{:then v }
+		<p>{v}</p>
+	{:catch e }
+		<p>{Str.inspect(e)}</p>
+	{/await }
+	{#await |io| load!(q, io) then w }<p>{w}</p>{/await }
+	<p title="{q } and {text }"></p>
+	<SpacedCard title={q }>{#snippet heading() }<em>h</em>{/snippet }</SpacedCard>
+</main>
