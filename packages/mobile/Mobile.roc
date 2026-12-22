@@ -168,6 +168,12 @@ Mobile :: [].{
 	## The size of a `<bar>`: `Small` is the default.
 	BarSize : [Small, Large]
 
+	## How a page opens on the native stack (docs/MOBILE_NAVIGATION_DESIGN.md 4.6): `Push` is the default; `Sheet` opens at the full height, `HalfSheet` at half the height, `Cover` covers the window.
+	Present : [Push, Sheet, HalfSheet, Cover]
+
+	## The `screen` value of a page's `<script module>`: how the page opens.
+	Screen : { present : Mobile.Present }
+
 	# --- Encoders ---
 
 	bool_word : Bool -> Str
@@ -254,6 +260,16 @@ Mobile :: [].{
 			Outlined => "outlined"
 			Text => "text"
 			Elevated => "elevated"
+		}
+
+	## The wire word of a presentation.
+	present_word : Mobile.Present -> Str
+	present_word = |v|
+		match v {
+			Push => "push"
+			Sheet => "sheet"
+			HalfSheet => "half-sheet"
+			Cover => "cover"
 		}
 
 	## The wire word of a bar size.
@@ -542,6 +558,23 @@ expect {
 		and Str.join_with(variants.map(Mobile.button_variant_word), " ") == "filled tonal outlined text elevated"
 		and Mobile.bool_word(True) == "true"
 		and Mobile.bool_word(False) == "false"
+}
+
+## Each presentation has its wire word.
+expect {
+	Mobile.present_word(Push) == "push"
+}
+
+expect {
+	Mobile.present_word(Sheet) == "sheet"
+}
+
+expect {
+	Mobile.present_word(HalfSheet) == "half-sheet"
+}
+
+expect {
+	Mobile.present_word(Cover) == "cover"
 }
 
 ## Each bar size has its wire word.

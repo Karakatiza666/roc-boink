@@ -3,7 +3,7 @@
   "about": "The mobile wire v1 conformance vectors (experiments/skip-cross-compile PLAN.md P1). A record is 48 bytes with the 64-bit block handle in its field `block`. groups: the word groups of packages/mobile/boink_mobile.h (BOINK_MOBILE_<GROUP>_<NAME>). elements: the V1 tags. compile_only: attributes of boink.zon that boink reads and never sends. palette: the default palette (D4). vectors: a tag, an attribute, the wire bytes as a JSON string, and the decoded value or an error. Value forms: length \"wrap\", \"fill\", {\"fixed\": N}, {\"min\": N}, {\"max\": N}; number N; padding {\"start\", \"top\", \"end\", \"bottom\"}; color a token or {\"hex\": \"#rrggbb\"}; palette {token: {\"light\", \"dark\"}}; choices a list of titles; bool true or false; submit, indeterminate and hidden true; text, value and max of a progress, pose and anim the string itself (a pose is empty or starts with `pose `). progress: the value and the max of a bar (null: not given) and the part that is drawn, in thousandths. Text field caret and selection offsets are UTF-8 byte counts. Frozen with tests/mobile/wire.lock.",
   "groups": {
     "TAG": ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar"],
-    "ATTR": ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden"],
+    "ATTR": ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present"],
     "EVENT": ["click", "input", "change", "submit"],
     "LENGTH": ["wrap", "fill", "fixed:", "min:", "max:"],
     "HALIGN": ["start", "center", "end"],
@@ -12,6 +12,7 @@
     "STYLE": ["display-large", "headline-medium", "title-large", "body-large", "body-medium", "label-large", "label-small"],
     "VARIANT": ["filled", "tonal", "outlined", "text", "elevated"],
     "BARSIZE": ["small", "large"],
+    "PRESENT": ["push", "sheet", "half-sheet", "cover"],
     "BOOL": ["true", "false"],
     "SPEC": ["keyframes", "pose", "os", "stagger", "repeat", "forever", "alternate", "always", "global"],
     "SEP": ["\n", ";"],
@@ -32,7 +33,7 @@
     {"tag": "image", "attrs": ["asset", "ios-symbol"], "events": [], "owner": {"ios-symbol": "ios"}},
     {"tag": "progress", "attrs": ["value", "max", "indeterminate"], "events": []},
     {"tag": "stack", "attrs": [], "events": []},
-    {"tag": "screen", "attrs": [], "events": []},
+    {"tag": "screen", "attrs": ["present"], "events": []},
     {"tag": "bar", "attrs": ["size", "hidden"], "events": []}
   ],
   "anim": {"duration_ms": 400, "delay_ms": 0, "pose_duration_ms": 300, "max_text": 65536, "max_frames": 64, "max_ms": 600000, "max_plays": 256, "max_stagger": 20, "attrs": ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play"]},
@@ -181,6 +182,12 @@
     {"tag": "bar", "attr": "hidden", "wire": "", "value": true},
     {"tag": "bar", "attr": "hidden", "wire": "1", "error": "hidden has no value"},
     {"tag": "screen", "attr": "hidden", "wire": "", "error": "attribute not on tag"},
+    {"tag": "screen", "attr": "present", "wire": "push", "value": "push"},
+    {"tag": "screen", "attr": "present", "wire": "sheet", "value": "sheet"},
+    {"tag": "screen", "attr": "present", "wire": "half-sheet", "value": "half-sheet"},
+    {"tag": "screen", "attr": "present", "wire": "cover", "value": "cover"},
+    {"tag": "screen", "attr": "present", "wire": "modal", "error": "not a presentation"},
+    {"tag": "bar", "attr": "present", "wire": "sheet", "error": "attribute not on tag"},
     {"tag": "text", "attr": "design", "wire": "monospaced-digits", "error": "attribute not on tag"},
     {"tag": "vstack", "attr": "spacing", "wire": "8", "error": "not a tag"}
   ]

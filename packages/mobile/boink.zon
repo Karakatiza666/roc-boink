@@ -43,7 +43,7 @@
         .{ .name = "progress", .attrs = .{ "value", "max", "indeterminate" }, .doc = "a bar of `value` out of `max` (100): LinearProgressIndicator, ProgressView(value:); with `indeterminate` a busy spinner: CircularProgressIndicator, ProgressView()" },
         // NV4: the native navigation stack (docs/MOBILE_NAVIGATION_DESIGN.md 3.3, 4.1).
         .{ .name = "stack", .attrs = .{}, .doc = "the native stack of screens, made by the route scan; each `screen` child is an open page, the last one is on top; the host shows the top one with the native transition and Back" },
-        .{ .name = "screen", .attrs = .{}, .doc = "one page of a `stack`; its exit (`data-boink-out=\"screen\"`) is ended by the native container" },
+        .{ .name = "screen", .attrs = .{"present"}, .doc = "one page of a `stack`; its exit (`data-boink-out=\"screen\"`) is ended by the native container; `present` opens it as a sheet or a cover" },
         .{ .name = "bar", .attrs = .{ "size", "hidden" }, .doc = "the bar of its screen; it shows the title of `<boink:title>`; its `button` children are the bar buttons" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
@@ -198,6 +198,8 @@
         .{ .name = "indeterminate", .words = .{""}, .doc = "no value, or a Bool in braces: a busy spinner; `value` and `max` are ignored" },
         .{ .name = "size", .tag = "bar", .value = "Mobile.bar_size_word({value})", .module = "mobile.Mobile", .words = .{ "small", "large" }, .doc = "Mobile.BarSize: Small, Large (default Small)" },
         .{ .name = "hidden", .words = .{""}, .doc = "no value, or a Bool in braces: the bar of the screen is hidden" },
+        // NV8: the route scan gives each screen the `present` of its page (`screen : Mobile.Screen`).
+        .{ .name = "present", .tag = "screen", .value = "Mobile.present_word({value})", .module = "mobile.Mobile", .words = .{ "push", "sheet", "half-sheet", "cover" }, .doc = "Mobile.Present: Push, Sheet, HalfSheet, Cover (default Push)" },
     },
     // The lazy list (`{#each xs as x (x.id) lazy}`, WN8): the LazyColumn of its `list` has one item for
     // each place, the host asks for the rows in view. The each is the only child of a `list`. Android

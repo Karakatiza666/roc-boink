@@ -55,7 +55,7 @@ object Wire {
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
     val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar")
-    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden")
+    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present")
     val EVENT = listOf("click", "input", "change", "submit")
     val LENGTH = listOf("wrap", "fill", "fixed:", "min:", "max:")
     val HALIGN = listOf("start", "center", "end")
@@ -64,6 +64,7 @@ object Wire {
     val STYLE_WORDS = listOf("display-large", "headline-medium", "title-large", "body-large", "body-medium", "label-large", "label-small")
     val VARIANT = listOf("filled", "tonal", "outlined", "text", "elevated")
     val BARSIZE = listOf("small", "large")
+    val PRESENT = listOf("push", "sheet", "half-sheet", "cover")
     val BOOL_WORDS = listOf("true", "false")
     val SEP = listOf("\n", ";")
     const val CORPUS_MAGIC = "BMOB"
@@ -99,7 +100,7 @@ object Wire {
         "image" to (listOf("asset", "ios-symbol") to listOf()),
         "progress" to (listOf("value", "max", "indeterminate") to listOf()),
         "stack" to (listOf<String>() to listOf()),
-        "screen" to (listOf<String>() to listOf()),
+        "screen" to (listOf("present") to listOf()),
         "bar" to (listOf("size", "hidden") to listOf()),
     )
 }

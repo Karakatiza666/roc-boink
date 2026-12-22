@@ -54,7 +54,7 @@ public enum Wire {
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
     public static let tag = ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar"]
-    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden"]
+    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present"]
     public static let event = ["click", "input", "change", "submit"]
     public static let length = ["wrap", "fill", "fixed:", "min:", "max:"]
     public static let halign = ["start", "center", "end"]
@@ -63,6 +63,7 @@ public enum Wire {
     public static let styleWords = ["display-large", "headline-medium", "title-large", "body-large", "body-medium", "label-large", "label-small"]
     public static let variant = ["filled", "tonal", "outlined", "text", "elevated"]
     public static let barSize = ["small", "large"]
+    public static let present = ["push", "sheet", "half-sheet", "cover"]
     public static let boolWords = ["true", "false"]
     public static let sep = ["\n", ";"]
     public static let corpusMagic = "BMOB"
@@ -97,7 +98,7 @@ public enum Wire {
         ("image", ["asset", "ios-symbol"], []),
         ("progress", ["value", "max", "indeterminate"], []),
         ("stack", [], []),
-        ("screen", [], []),
+        ("screen", ["present"], []),
         ("bar", ["size", "hidden"], []),
     ]
 

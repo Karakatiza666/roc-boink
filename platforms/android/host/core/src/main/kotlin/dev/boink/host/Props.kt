@@ -72,6 +72,7 @@ object Props {
                 w == "true"
             }
             "size" -> w.also { need(w in Wire.BARSIZE) { "not a bar size" } }
+            "present" -> w.also { need(w in Wire.PRESENT) { "not a presentation" } }
             "submit", "indeterminate", "hidden" -> {
                 need(w.isEmpty()) { "$attr has no value" }
                 true

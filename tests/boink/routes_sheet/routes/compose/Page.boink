@@ -1,0 +1,17 @@
+<script lang="roc">
+Model : { draft : Str }
+</script>
+<script module lang="roc">
+import mobile.Mobile
+init : {} -> Model
+init = |_| { draft: "" }
+
+screen : Mobile.Screen
+screen = { present: HalfSheet }
+</script>
+<column>
+	<boink:title>New post</boink:title>
+	<boink:leave when={draft != ""} />
+	<text-field id="draft" bind:value={draft} />
+	<text>compose url {nav.url} at {nav.at}</text>
+</column>

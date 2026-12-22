@@ -149,6 +149,9 @@ public enum Props {
         case "size":
             try need(Wire.barSize.contains(w), "not a bar size")
             return .word(w)
+        case "present":
+            try need(Wire.present.contains(w), "not a presentation")
+            return .word(w)
         case "submit", "indeterminate", "hidden":
             try need(w.isEmpty, "\(attr) has no value")
             return .flag(true)

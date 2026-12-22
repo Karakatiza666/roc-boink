@@ -115,6 +115,9 @@ def decode(wire, tag, attr, w):
     if attr == "size":
         need(w in g["BARSIZE"], "not a bar size")
         return w
+    if attr == "present":
+        need(w in g["PRESENT"], "not a presentation")
+        return w
     if attr in ("submit", "indeterminate", "hidden"):
         need(w == "", f"{attr} has no value")
         return True
@@ -233,7 +236,7 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
     zglob = re.findall(r'"([\w-]+)"', re.search(r"\.attributes = \.\{([^}]*)\}", z).group(1))
     if zglob != wire["globals"]:
         errors.append(f"globals: boink.zon has {zglob}")
-    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BARSIZE", "size"), ("BOOL", "enabled")):
+    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BARSIZE", "size"), ("PRESENT", "present"), ("BOOL", "enabled")):
         m = re.search(r'\.name = "' + attr + r'",[^\n]*\.words = \.\{ ([^}]*) \}', z)
         words = re.findall(r'"([^"]*)"', m.group(1)) if m else []
         if not set(words) <= set(g[group]):

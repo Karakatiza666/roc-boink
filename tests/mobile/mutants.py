@@ -116,6 +116,12 @@ t("S1 Small is large", M, 'Small => "small"', 'Small => "large"')
 t("S2 Large is small", M, 'Large => "large"', 'Large => "small"')
 t("S3 screen exit is another text", A, '{ spec: "screen" }', '{ spec: "screens" }')
 
+# Sheets and covers (NV8)
+t("S4 Sheet is a cover", M, 'Sheet => "sheet"', 'Sheet => "cover"')
+t("S5 HalfSheet is a sheet", M, 'HalfSheet => "half-sheet"', 'HalfSheet => "sheet"')
+t("S6 Cover is a push", M, 'Cover => "cover"', 'Cover => "push"')
+t("S7 Push is a sheet", M, 'Push => "push"', 'Push => "sheet"')
+
 # each_lazy and each_lazy_kept (WN8)
 t("L1 each_lazy is a column", M, 'View.node("list", flat(props), [Lift.each_lazy(lens, key, opts, item)])', 'View.node("column", flat(props), [Lift.each_lazy(lens, key, opts, item)])')
 t("L2 each_lazy drops the options", M, "[Lift.each_lazy(lens, key, opts, item)]", "[Lift.each_lazy(lens, key, Lazy.{}, item)]")
@@ -177,6 +183,11 @@ ty("N27 BarSize has Medium", "bad_n27_bar_size_unknown", [
     (M, "BarSize : [Small, Large]", "BarSize : [Small, Large, Medium]"),
     (M, 'Large => "large"', 'Large => "large"\n' + T * 3 + 'Medium => "medium"'),
 ])
+ty("N28 Present has Popover", "bad_n28_present_unknown", [
+    (M, "Present : [Push, Sheet, HalfSheet, Cover]", "Present : [Push, Sheet, HalfSheet, Cover, Popover]"),
+    (M, 'Cover => "cover"', 'Cover => "cover"\n' + T * 3 + 'Popover => "popover"'),
+])
+ty("O6 Screen has no present", "ok_o6_screen_present", [(M, "Screen : { present : Mobile.Present }", "Screen : { presents : Mobile.Present }")])
 ty("O5 bar_size_word renamed", "ok_o5_bar_size_and_hidden", [(M, "bar_size_word : Mobile.BarSize -> Str\n\tbar_size_word = |v|", "bar_size_x : Mobile.BarSize -> Str\n\tbar_size_x = |v|")])
 ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 

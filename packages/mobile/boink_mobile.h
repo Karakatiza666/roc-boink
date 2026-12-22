@@ -119,10 +119,11 @@
  * image        asset [ios-symbol: iOS]                                  -
  * progress     value max indeterminate                                  -
  * stack        -                                                        -
- * screen       -                                                        -
+ * screen       present                                                  -
  * bar          size hidden                                              -
  * stack: the native stack of screens, made by the route scan. Each screen child is an open page; the last one is on top.
- * screen: one page of a stack; the native container ends its exit (data-boink-out="screen").
+ * screen: one page of a stack; the native container ends its exit (data-boink-out="screen"). present opens it as a
+ *   sheet or a cover (docs/MOBILE_NAVIGATION_DESIGN.md 4.6).
  * bar: the bar of its screen. It shows the title of the screen; its button children are the bar buttons. Not void.
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
  * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out,
@@ -169,6 +170,7 @@
 #define BOINK_MOBILE_ATTR_INDETERMINATE "indeterminate"
 #define BOINK_MOBILE_ATTR_SIZE "size"
 #define BOINK_MOBILE_ATTR_HIDDEN "hidden"
+#define BOINK_MOBILE_ATTR_PRESENT "present"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full
@@ -284,6 +286,16 @@
  */
 #define BOINK_MOBILE_BARSIZE_SMALL "small"
 #define BOINK_MOBILE_BARSIZE_LARGE "large"
+
+/*
+ * present of screen. Default push. The host cuts the live screens before each screen that is not push (not the
+ * first one): each part is a sheet or a cover with its own stack. sheet opens at the full height, half-sheet at
+ * half the height (the user can drag it up), cover takes the window.
+ */
+#define BOINK_MOBILE_PRESENT_PUSH "push"
+#define BOINK_MOBILE_PRESENT_SHEET "sheet"
+#define BOINK_MOBILE_PRESENT_HALF_SHEET "half-sheet"
+#define BOINK_MOBILE_PRESENT_COVER "cover"
 
 /* enabled (default true), checked (default false): ATTR strings, not BOOL presence. */
 #define BOINK_MOBILE_BOOL_TRUE "true"

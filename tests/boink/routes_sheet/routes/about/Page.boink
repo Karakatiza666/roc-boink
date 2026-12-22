@@ -1,0 +1,9 @@
+<script module lang="roc">
+import mobile.Mobile
+screen : Mobile.Screen
+screen = { present: Cover }
+</script>
+<column>
+	<bar hidden />
+	<text>about url {nav.url} at {nav.at}</text>
+</column>
