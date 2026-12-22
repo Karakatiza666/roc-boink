@@ -1,0 +1,14 @@
+<script lang="roc" component>
+# The node of tests/spec/rec_tree (docs/STATEFUL_RECURSION_DESIGN.md H1): it reads only `open`, so
+# the labels are exact to depth 30 (7.8).
+import Tree
+Binds : { node : Tree }
+Props : { depth : U64 }
+</script>
+
+<li data-depth={depth}>
+	<button class="t" onclick={|_| node.open = !node.open}>{depth}</button>
+	<button class="add" onclick={|_| node.kids = node.kids.append(Tree.leaf(node.id * 100 + node.kids.len()))}>+</button>
+	<button class="drop" onclick={|_| node.kids = node.kids.drop_last(1)}>-</button>
+	{#if node.open}<ul>{#each node.kids as k (k.id)}<TreeNode bind:node={k} depth={depth + 1} />{/each}</ul>{/if}
+</li>

@@ -1,0 +1,17 @@
+test "recursion: an outer read at every level, two snippets that render each other"
+ok 1 expect-count css "#outer li" 4
+ok 2 expect-count css "#outer li.selected" 0
+ok 3 click css "#outer li[data-id='4'] > button"
+ok 4 expect-count css "#outer li.selected" 1
+ok 5 expect-attr css "#outer li[data-id='4']" "class" "selected"
+ok 6 expect-law
+ok 7 click css "#outer li[data-id='1'] > button"
+ok 8 expect-count css "#outer li[data-id='4'].selected" 0
+ok 9 expect-count css "#outer li[data-id='1'].selected" 1
+ok 10 expect-law
+ok 11 expect-count css "#mutual [data-n='r0']" 0
+ok 12 expect-count css "#mutual [data-n='r00000']" 1
+ok 13 click css "#mutual [data-n='r00000']"
+ok 14 expect-count css "#mutual [data-n='r000000']" 0
+ok 15 expect-law
+passed 15 of 15

@@ -1,0 +1,17 @@
+<script lang="roc">
+import Branch
+import Bough
+
+Model : { tree : Branch }
+</script>
+
+<script module lang="roc">
+init : {} -> Model
+init = |_| { tree: Branch.chain(1, 32) }
+</script>
+
+<!-- A tree of state 32 levels deep: the server renders it and the browser adopts it. -->
+<section id="tree">
+	<boink:title>Deep tree</boink:title>
+	<ul><Bough bind:node={tree} depth={0} /></ul>
+</section>

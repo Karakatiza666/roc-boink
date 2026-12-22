@@ -1,0 +1,15 @@
+<script lang="roc" component>
+# A component that uses itself: each level has its own state (`open`, the name), and the field
+# `selected` of the page passes down unchanged.
+import Tree
+Binds : { node : Tree, selected : U64 }
+</script>
+
+<li class:selected={selected == node.id} data-id={node.id}>
+	<button class="toggle" onclick={|_| node.open = !node.open}>{if node.open "-" else "+"}</button>
+	<input bind:value={node.name} />
+	<button class="select" onclick={|_| selected = node.id}>select</button>
+	<button class="add" onclick={|_| node.kids = node.kids.append(Tree.leaf(node.id * 100 + node.kids.len(), "new"))}>add</button>
+	<button class="remove" onclick={|_| node.kids = node.kids.drop_last(1)}>remove last</button>
+	{#if node.open}<ul>{#each node.kids as k (k.id)}<TreeNode bind:node={k} bind:selected={selected} />{/each}</ul>{/if}
+</li>

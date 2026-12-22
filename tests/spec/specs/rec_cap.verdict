@@ -1,0 +1,14 @@
+test "recursion: the depth cap shows 64 levels and names the place"
+ok 1 host "release-boot"
+ok 2 expect-hydrated
+ok 3 host "expect-repairs" "0"
+ok 4 expect-count css "#cap li" 64
+ok 5 expect-count css "#cap template" 1
+ok 6 expect-attr css "#cap template" "data-boink-cap" "depth cap 64 reached at TreeNode.boink:13:50"
+ok 7 expect-law
+ok 8 click css "#cap li[data-depth='62'] > button.t"
+ok 9 expect-count css "#cap li" 63
+ok 10 click css "#cap li[data-depth='62'] > button.t"
+ok 11 expect-count css "#cap li" 64
+ok 12 expect-law
+passed 12 of 12

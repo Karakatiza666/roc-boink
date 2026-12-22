@@ -26,9 +26,11 @@ function routeFor(app, rest) {
   const ex = `examples/${app}`;
   // A template app has no page files of its own: it takes those of its L3 twin (examples/todomvc, examples/todomvc_l3).
   const l3 = `${ex}_l3`;
+  // A served spec app of tests/spec (scripts/spec-web.sh builds it); rec_cap is rec_tree with other flags.
+  const spec = `tests/spec/${app === 'rec_cap' ? 'rec_tree' : app}`;
   switch (rest) {
     case '/':
-      return { files: [`${ex}/www/test-page.html`, `${ex}/www/index.html`, `${l3}/www/test-page.html`, `${l3}/www/index.html`, 'platforms/web/www/index.html'], type: 'text/html' };
+      return { files: [`${ex}/www/test-page.html`, `${ex}/www/index.html`, `${l3}/www/test-page.html`, `${l3}/www/index.html`, `${spec}/www/test-page.html`, 'platforms/web/www/index.html'], type: 'text/html' };
     case '/style.css':
       return { files: [`${ex}/www/style.css`, `${l3}/www/style.css`], type: 'text/css' };
     case '/runtime.js':

@@ -1,0 +1,20 @@
+test "recursion: hydration, a toggle at depth 30 calls one hole, add and drop at depth 12"
+ok 1 host "release-boot"
+ok 2 expect-hydrated
+ok 3 host "expect-repairs" "0"
+ok 4 expect-count css "#chain li" 32
+ok 5 expect-count css "#wide li" 5001
+ok 6 expect-law
+ok 7 click css "#chain li[data-depth='30'] > button.t"
+ok 8 expect-react "toggle30" :skip awaits settles starts cancels ends running
+ok 9 expect-count css "#chain li" 31
+ok 10 click css "#chain li[data-depth='30'] > button.t"
+ok 11 expect-count css "#chain li" 32
+ok 12 click css "#chain li[data-depth='12'] > button.add"
+ok 13 expect-react "add12" :skip awaits settles starts cancels ends running
+ok 14 expect-count css "#chain li" 33
+ok 15 click css "#chain li[data-depth='12'] > button.drop"
+ok 16 expect-react "drop12" :skip awaits settles starts cancels ends running
+ok 17 expect-count css "#chain li" 32
+ok 18 expect-law
+passed 18 of 18

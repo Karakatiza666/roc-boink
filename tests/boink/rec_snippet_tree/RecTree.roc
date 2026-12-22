@@ -255,7 +255,7 @@ boink_spec_0 = [
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "tree", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)n:/tree", b: "", i: 0, j: 0 },
-	{ c: 105, n: 0, a: "", b: "n.@rec", i: 4, j: 0 },
+	{ c: 105, n: 0, a: "", b: "/@rec", i: 4, j: 0 },
 ]
 
 boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
@@ -279,7 +279,7 @@ boink_spec_1 = [
 	{ c: 20, n: 1, a: "click", b: "8", i: 3, j: 0 },
 	{ c: 2, n: 0, a: "x", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)n:n.kids[]", b: "", i: 0, j: 0 },
-	{ c: 105, n: 1, a: "", b: "n.@rec", i: 3, j: 0 },
+	{ c: 105, n: 1, a: "", b: "/@rec", i: 3, j: 0 },
 ]
 
 boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })

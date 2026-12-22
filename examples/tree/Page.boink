@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+import TreeNode
+
+Model : { tree : Tree, selected : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { tree: Tree.sample, selected: 0 }
+</script>
+
+<main>
+	<h1>Files</h1>
+	<p>Selected: {selected}</p>
+	<ul><TreeNode bind:node={tree} bind:selected={selected} /></ul>
+</main>

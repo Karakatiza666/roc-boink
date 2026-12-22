@@ -13,7 +13,7 @@
 - `Router.reset!(ctx, urls)` sets the whole history in one call, for a log-out or a jump with pages below it. On a phone the screens at the start with the same URL keep their state; a guard of a screen that goes holds it. On the web it replaces the current entry with the last URL.
 - Android apps open links of their own URL scheme: `URL_SCHEME=notes` for `apk.sh` (also read by `boink dev`), and `notes://posts/3` opens `/posts/3`, whether the app runs or not. In a routed app the pages above it in `routes/` are below it, so Back goes up through the app. A router written by hand reads the link with `Router.link`.
 - DVUI apps play `play:`: a loop (a pulse, a busy mark) that runs while the element is there, with `|forever`, `|alternate` and `|always`, `.repeat(n)` on a `dvui.Tween`, and `Dvui.play` in Roc code. It is a layer of its own beside `in:` and `out:`, it also starts with the app, and a finished loop asks for no frame (guide: "A loop on the desktop with DVUI is `play:`").
-- Recursion with state: a snippet that renders itself (or snippets that render each other) can have handlers, writes, `bind:`, `{#if}`, `{#each}` and `Ctx` handlers. Each node writes its own place in the tree (`n.open = !n.open`, `n.kids = ...`, `drop(k)`), reads outer fields (`selected == n.id`) and gets constant arguments of its level (`depth + 1`). A component can use itself in the same way (`<TreeNode bind:node={k} bind:sel={sel} depth={depth + 1} />`). The levels share one template, and the depth has a cap of 64 levels. `boink explain` prints the edge, the cap and the depth to which the labels are exact. In the editor, a hover on the place where the next level renders says so, with the cap, and go to definition goes to the snippet or the component file.
+- Recursion with state: a snippet that renders itself (or snippets that render each other) can have handlers, writes, `bind:`, `{#if}`, `{#each}` and `Ctx` handlers. Each node writes its own place in the tree (`n.open = !n.open`, `n.kids = ...`, `drop(k)`), reads outer fields (`selected == n.id`) and gets constant arguments of its level (`depth + 1`). A component can use itself in the same way (`<TreeNode bind:node={k} bind:sel={sel} depth={depth + 1} />`). The levels share one template, and the depth has a cap of 64 levels. `boink explain` prints the edge, the cap and the depth to which the labels are exact. In the editor, a hover on the place where the next level renders says so, with the cap, and go to definition goes to the snippet or the component file. Example `examples/tree`.
 
 ### Changed
 
@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- Web: hydration of a large server-rendered page could leave it with no event handlers and with empty new nodes, when the memory of the app grew while the page was adopted.
 - On Android, a routed app that was left with Back on its first screen and opened again keeps the transition of a pop.
 - On Android, a routed app that the system restores after it ended the process gets the URL of its first page back, also when the app had replaced it with `Router.replace!`.
 - Ctrl-C (SIGINT) and `kill` (SIGTERM) end a `boink dev` session as its normal end does: the app stops and saves its model, and no child process is left (not on Windows).

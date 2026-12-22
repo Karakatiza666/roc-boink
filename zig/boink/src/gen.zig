@@ -15020,7 +15020,9 @@ pub const Gen = struct {
             .rec => |x| {
                 const bt = try g.srBranch(x.body);
                 if (x.base.len > 0) try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(2){s}\"", .{x.base}), e, 0, 0));
-                try out.append(g.a, try g.spec(105, x.step, e, try g.print("\"{s}.@rec\"", .{g.sr_bodies.items[x.body].node}), x.key, bt));
+                // `b` is a path that no write names, and absolute: one read bit for all levels (7.8). A
+                // relative one takes a bit at each depth.
+                try out.append(g.a, try g.spec(105, x.step, e, "\"/@rec\"", x.key, bt));
             },
             // A view value (5.2): op 16, the child form (`n` 0), the place in `a` (D14), the
             // read set in `b` (F3), `i` its arm of `boink_value`.
@@ -19548,7 +19550,7 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
         .{ .src = "{#snippet t(k)}<i>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function, and each parameter needs a type: `{#snippet t(k : Type)}`", .at = "k)}<i>" },
         .{ .src = "{#snippet a(k : U64)}<i>{@render b(k)}</i>{/snippet}{#snippet b(k)}<b>{@render a(k)}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "`b` renders itself through `a`, so", .at = "k)}<b>" },
         // RS1, RS3: a cycle with state that keeps the rules of a recursive part compiles (SR2); a part with state outside it stops it, by name and line.
-        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{ "{ c: 7, n: 0, a: \"\\u(2)k:/n\"", "{ c: 105, n: 1, a: \"\", b: \"k.@rec\"", "boink_rec_w_0_0" } },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{ "{ c: 7, n: 0, a: \"\\u(2)k:/n\"", "{ c: 105, n: 1, a: \"\", b: \"/@rec\"", "boink_rec_w_0_0" } },
         .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
         .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
         .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .roc = &.{"{ c: 105, n: 1,"} },
@@ -19653,8 +19655,8 @@ test "SR2: the emit of a recursive part: the site op, the bases, the walk with E
     for ([_]C{
         // A snippet: the root base and site op `n` 0, the body site with `n` E and the base of the edge item, one key for all levels.
         .{ .src = snip ++ "{#snippet t(k : T, d : U64)}<i onclick={|_| k.open = !k.open}>{d}{#each k.kids as c (c.id)}{@render t(c, d + 1)}{/each}</i>{/snippet}<main>{@render t(tree, depth)}</main>", .want = &.{
-            "{ c: 7, n: 0, a: \"\\u(2)k:/tree\", b: \"\", i: 0, j: 0 },\n\t{ c: 105, n: 0, a: \"\", b: \"k.@rec\"",
-            "{ c: 7, n: 0, a: \"\\u(2)k:k.kids[]\", b: \"\", i: 0, j: 0 },\n\t{ c: 105, n: 1, a: \"\", b: \"k.@rec\"",
+            "{ c: 7, n: 0, a: \"\\u(2)k:/tree\", b: \"\", i: 0, j: 0 },\n\t{ c: 105, n: 0, a: \"\", b: \"/@rec\"",
+            "{ c: 7, n: 0, a: \"\\u(2)k:k.kids[]\", b: \"\", i: 0, j: 0 },\n\t{ c: 105, n: 1, a: \"\", b: \"/@rec\"",
             "boink_rec_a_0_0(boink_m, boink_x0, { d: d + 1 }, boink_p.drop_first(1))",
             "if (boink_d + 1 >= ",
             "depth cap 64 reached at M.boink:",

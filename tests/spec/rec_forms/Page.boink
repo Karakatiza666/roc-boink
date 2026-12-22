@@ -1,0 +1,52 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+
+Model : { tree : Tree, selected : U64, mut : Tree, level : U64 }
+</script>
+
+<script module lang="roc">
+# `tree` for the recursive snippet with an outer read (G4), `mut` for two snippets that render each
+# other with one and two env entries a level (G3).
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	# `p` names the node by its path: "r", "r0", "r01", ...
+	grow : Str, List(U64) -> List(Tree)
+	grow = |p, widths|
+		match widths {
+			[] => []
+			[n, .. as rest] => List.repeat({}, n).map_with_index(|_, i| {
+				name = "${p}${i.to_str()}"
+				{ ..Tree.leaf(i, name), kids: grow(name, rest) }
+			})
+		}
+	mut = { ..Tree.leaf(0, "r"), kids: grow("r", [2, 2, 2, 2, 2, 2]) }
+	{ tree: Tree.sample, selected: 0, mut, level: 0 }
+}
+</script>
+
+{#snippet node(n : Tree)}
+	<li class:selected={selected == n.id} data-id={n.id}>
+		<button onclick={|_| selected = n.id}>{n.name}</button>
+		<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>
+	</li>
+{/snippet}
+
+{#snippet even(x : Tree, depth : U64)}
+	<section data-level={depth}>
+		<button data-n={x.name} onclick={|_| x.open = !x.open}>{x.name}</button>
+		{#if x.open}{#each x.kids as k (k.id)}<div>{#each k.kids as j (j.id)}<div>{@render odd(j, depth + 2)}</div>{/each}</div>{/each}{/if}
+	</section>
+{/snippet}
+
+{#snippet odd(y : Tree, depth : U64)}
+	<article data-level={depth}>
+		<button data-n={y.name} onclick={|_| y.open = !y.open}>{y.name}</button>
+		{#if y.open}{#each y.kids as k (k.id)}<div>{@render even(k, depth + 1)}</div>{/each}{/if}
+	</article>
+{/snippet}
+
+<main>
+	<ul id="outer">{@render node(tree)}</ul>
+	<div id="mutual">{@render even(mut, level)}</div>
+</main>

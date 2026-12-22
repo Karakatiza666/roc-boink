@@ -1,0 +1,8 @@
+test "ssr tree check: every server node kept, the law"
+ok 1 expect-hydrated
+ok 2 expect-law
+ok 3 click css "#tree li[data-depth='30'] > button"
+ok 4 click css "#tree li[data-depth='30'] > button"
+ok 5 expect-count css "#tree li" 32
+ok 6 expect-law
+passed 6 of 6

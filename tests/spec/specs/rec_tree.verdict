@@ -1,0 +1,16 @@
+test "recursion: a deep chain and a wide tree, toggle, add and drop"
+ok 1 expect-count css "#chain li" 32
+ok 2 expect-count css "#wide li" 5001
+ok 3 expect-count css "#cap li" 0
+ok 4 expect-law
+ok 5 click css "#chain li[data-depth='30'] > button.t"
+ok 6 expect-count css "#chain li" 31
+ok 7 click css "#chain li[data-depth='30'] > button.t"
+ok 8 expect-count css "#chain li" 32
+ok 9 click css "#chain li[data-depth='12'] > button.add"
+ok 10 expect-count css "#chain li" 33
+ok 11 click css "#chain li[data-depth='12'] > button.drop"
+ok 12 expect-count css "#chain li" 32
+ok 13 expect-count css "#wide li" 5001
+ok 14 expect-law
+passed 14 of 14

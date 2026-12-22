@@ -1,0 +1,9 @@
+test "ssr tree: a recursive component adopted, a toggle at depth 30"
+ok 1 expect-adopted
+ok 2 expect-document-title "Deep tree"
+ok 3 expect-count css "#tree li" 32
+ok 4 click css "#tree li[data-depth='30'] > button"
+ok 5 expect-count css "#tree li" 31
+ok 6 click css "#tree li[data-depth='30'] > button"
+ok 7 expect-count css "#tree li" 32
+passed 7 of 7

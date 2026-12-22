@@ -1,0 +1,12 @@
+<script lang="roc" component>
+# A component that uses itself (docs/STATEFUL_RECURSION_DESIGN.md H1): the server renders every
+# level and the browser adopts it.
+import Branch
+Binds : { node : Branch }
+Props : { depth : U64 }
+</script>
+
+<li data-depth={depth}>
+	<button onclick={|_| node.open = !node.open}>{depth}</button>
+	{#if node.open}<ul>{#each node.kids as k (k.id)}<Bough bind:node={k} depth={depth + 1} />{/each}</ul>{/if}
+</li>

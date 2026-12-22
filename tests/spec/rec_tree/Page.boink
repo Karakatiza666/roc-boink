@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+import Tree
+import TreeNode
+
+Model : { tree : Tree, wide : Tree, caps : List(Tree) }
+</script>
+
+<script module lang="roc">
+# Flags "": a chain 32 deep and a wide tree of 5,000 nodes (H1). Flags "N": a chain N deep
+# under an each, so the root render has one env entry (H2).
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx|
+	match U64.from_str(flags) {
+		Ok(n) => { tree: Tree.leaf(1), wide: Tree.leaf(1), caps: [Tree.chain(1, n)] }
+		Err(_) => { tree: Tree.chain(1, 32), wide: Tree.wide(50, 99), caps: [] }
+	}
+</script>
+
+<main>
+	<ul id="chain"><TreeNode bind:node={tree} depth={0} /></ul>
+	<ul id="wide"><TreeNode bind:node={wide} depth={0} /></ul>
+	<ul id="cap">{#each caps as c (c.id)}<TreeNode bind:node={c} depth={0} />{/each}</ul>
+</main>

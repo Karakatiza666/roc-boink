@@ -1,0 +1,73 @@
+# react record of tests/spec/specs/rec_hydrate.scm: the counts of its expect-react checkpoints on each runner (docs/BOINK_SPECS.md 17.5)
+# written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
+# kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
+# columns: checkpoint kind native web blitz dvui dvui-walk
+toggle30	calls	-	31	-	-	-
+toggle30	keys	-	30	-	-	-
+toggle30	ix	-	0	-	-	-
+toggle30	updates	-	1	-	-	-
+toggle30	writes	-	1	-	-	-
+toggle30	blocks	-	15092	-	-	-
+toggle30	law	-	ok	-	-	-
+toggle30	check	-	ok	-	-	-
+toggle30	hole keys tree	-	30	-	-	-
+toggle30	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	calls	-	56	-	-	-
+add12	keys	-	32	-	-	-
+add12	ix	-	0	-	-	-
+add12	updates	-	1	-	-	-
+add12	writes	-	8	-	-	-
+add12	blocks	-	15099	-	-	-
+add12	law	-	ok	-	-	-
+add12	check	-	ok	-	-	-
+add12	hole attr none	-	1	-	-	-
+add12	hole keys tree	-	33	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+add12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	2	-	-	-
+add12	hole switch @rec	-	1	-	-	-
+add12	hole text none	-	1	-	-	-
+drop12	calls	-	51	-	-	-
+drop12	keys	-	31	-	-	-
+drop12	ix	-	0	-	-	-
+drop12	updates	-	1	-	-	-
+drop12	writes	-	1	-	-	-
+drop12	blocks	-	15096	-	-	-
+drop12	law	-	ok	-	-	-
+drop12	check	-	ok	-	-	-
+drop12	hole keys tree	-	32	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-
+drop12	hole show tree.kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].kids[].open	-	1	-	-	-

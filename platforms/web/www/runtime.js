@@ -956,11 +956,14 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
 
   // `t0`: when the update started, for `stats.ms` (host and DOM work, without the law check).
   function apply(t0 = performance.now()) {
-    const w = new Uint32Array(x.memory.buffer, x.cmd_ptr(), x.cmd_len());
+    const ops = () => new Uint32Array(x.memory.buffer, x.cmd_ptr(), x.cmd_len());
+    let w = ops();
     let mode = APPLY;
     if (hydrating) {
       hydrating = false;
       mode = hydrateFrom(w) ? ADOPTED : APPLY;
+      // Its calls of the host can grow the memory, which detaches `w`: take the view again.
+      w = ops();
     }
     run(w, mode);
     if (mode === ADOPTED) restoreHeld();

@@ -142,7 +142,7 @@ specs=(examples/counter_l3/specs/counter.scm tests/spec/specs/locators.scm tests
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
 # static render (scripts/prerender.mjs, as zig build web-apps makes it).
-served=(examples/hydrate_l3/specs/hydrate.scm examples/hydrate_l3/specs/hydrate_moved.scm examples/hydrate_l3/specs/hydrate_header.scm examples/hydrate_l3/specs/hydrate_lacks.scm examples/hydrate_fields_l3/specs/hydrate_fields.scm examples/hydrate_repair_l3/specs/*.scm examples/hydrate_await_l3/specs/*.scm examples/hydrate_lazy_l3/specs/*.scm examples/hydrate_value/specs/*.scm examples/hydrate_place/specs/*.scm examples/hydrate_deep/specs/*.scm)
+served=(examples/hydrate_l3/specs/hydrate.scm examples/hydrate_l3/specs/hydrate_moved.scm examples/hydrate_l3/specs/hydrate_header.scm examples/hydrate_l3/specs/hydrate_lacks.scm examples/hydrate_fields_l3/specs/hydrate_fields.scm examples/hydrate_repair_l3/specs/*.scm examples/hydrate_await_l3/specs/*.scm examples/hydrate_lazy_l3/specs/*.scm examples/hydrate_value/specs/*.scm examples/hydrate_place/specs/*.scm examples/hydrate_deep/specs/*.scm tests/spec/specs/rec_hydrate.scm tests/spec/specs/rec_cap.scm)
 [ -n "${BLESS:-}" ] && [ $build = 0 ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 # The build of --build. Its site is the tree serve.mjs serves for the runs of the two lists (the
@@ -215,6 +215,8 @@ mkdir -p "$work/out"
 if [ $build = 1 ]; then
 	mkdir -p "$site/platforms/web/www" "$site/build/$opt"
 	ln -s "$root/examples" "$site/examples"
+	mkdir -p "$site/tests"
+	ln -s "$root/tests/spec" "$site/tests/spec"
 	for f in platforms/web/www/*; do ln -s "$root/$f" "$site/$f"; done
 else
 	pw="$root/tools/playwright/node_modules/.bin"
@@ -245,7 +247,7 @@ check_stamp() {
 need_build() {
 	local f
 	check_stamp "$prebuilt/stamp" "build in .tmp/spec-web-build" "$(stamp)" "zig build spec-web-build; zig build spec-web, spec-web-mutants-N and spec-web-apps build it first without -Dprebuilt-spec-web"
-	for f in web.bin apps "site/build/$opt/hydrate_l3.wasm" "site/build/$opt/hydrate_l3.html" "site/build/$opt/hydrate_fields_l3.wasm" "site/build/$opt/hydrate_fields_l3.html" "site/build/$opt/hydrate_repair_l3.wasm" "site/build/$opt/hydrate_repair_l3.html" "site/build/$opt/hydrate_await_l3.wasm" "site/build/$opt/hydrate_await_l3.html" "site/build/$opt/hydrate_lazy_l3.wasm" "site/build/$opt/hydrate_lazy_l3.html" "site/build/$opt/hydrate_value.wasm" "site/build/$opt/hydrate_value.html" "site/build/$opt/hydrate_place.wasm" "site/build/$opt/hydrate_place.html" "site/build/$opt/hydrate_deep.wasm" "site/build/$opt/hydrate_deep.html"; do
+	for f in web.bin apps "site/build/$opt/hydrate_l3.wasm" "site/build/$opt/hydrate_l3.html" "site/build/$opt/hydrate_fields_l3.wasm" "site/build/$opt/hydrate_fields_l3.html" "site/build/$opt/hydrate_repair_l3.wasm" "site/build/$opt/hydrate_repair_l3.html" "site/build/$opt/hydrate_await_l3.wasm" "site/build/$opt/hydrate_await_l3.html" "site/build/$opt/hydrate_lazy_l3.wasm" "site/build/$opt/hydrate_lazy_l3.html" "site/build/$opt/hydrate_value.wasm" "site/build/$opt/hydrate_value.html" "site/build/$opt/hydrate_place.wasm" "site/build/$opt/hydrate_place.html" "site/build/$opt/hydrate_deep.wasm" "site/build/$opt/hydrate_deep.html" "site/build/$opt/rec_tree.wasm" "site/build/$opt/rec_tree.html" "site/build/$opt/rec_cap.wasm" "site/build/$opt/rec_cap.html"; do
 		[ -s "$prebuilt/$f" ] || { echo "spec-web: the build in .tmp/spec-web-build has no $f: zig build spec-web-build" >&2; exit 1; }
 	done
 }
@@ -1318,7 +1320,7 @@ if [ $build = 1 ]; then
 		{ "$@" >"$work/out/$name.build" 2>&1 && : >"$work/out/$name.ok"; } &
 		running=$((running + 1))
 	}
-	names=(runner hydrate_l3 hydrate_fields_l3 hydrate_repair_l3 hydrate_await_l3 hydrate_lazy_l3 hydrate_value hydrate_place hydrate_deep)
+	names=(runner hydrate_l3 hydrate_fields_l3 hydrate_repair_l3 hydrate_await_l3 hydrate_lazy_l3 hydrate_value hydrate_place hydrate_deep rec)
 	one runner web_build tests/spec "$work/web"
 	# The served apps with their static render: examples/hydrate_l3, examples/hydrate_fields_l3 (the
 	# server render of a textarea and a select, JF1), examples/hydrate_repair_l3 and
@@ -1327,6 +1329,9 @@ if [ $build = 1 ]; then
 	for a in hydrate_l3 hydrate_fields_l3 hydrate_repair_l3 hydrate_await_l3 hydrate_lazy_l3 hydrate_value hydrate_place hydrate_deep; do
 		one $a sh -c 'scripts/roc-build-app.sh "$1" "$2" "examples/$4/app.roc" "$3/$4.wasm" && timeout 60 node scripts/prerender.mjs "$3/$4.wasm" "$3/$4.html"' $a "$roc" "$opt" "$site/build/$opt" $a
 	done
+	# tests/spec/rec_tree (STATEFUL_RECURSION_DESIGN H1, H2): one wasm, served as rec_tree and, with
+	# the flags "80" in its static render, as rec_cap.
+	one rec sh -c 'scripts/roc-build-app.sh "$1" "$2" tests/spec/rec_tree/app.roc "$3/rec_tree.wasm" && cp "$3/rec_tree.wasm" "$3/rec_cap.wasm" && timeout 60 node scripts/prerender.mjs "$3/rec_tree.wasm" "$3/rec_tree.html" && timeout 60 node scripts/prerender.mjs "$3/rec_cap.wasm" "$3/rec_cap.html" 80' rec "$roc" "$opt" "$site/build/$opt"
 	for i in "${!build_srcs[@]}"; do
 		src=${build_srcs[i]} out=${build_outs[i]}
 		names+=("app-${src//\//_}")

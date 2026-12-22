@@ -261,7 +261,7 @@ boink_spec_0 = [
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
 	{ c: 9, n: 1, a: "", b: "", i: 0, j: 4 },
 	{ c: 7, n: 0, a: "\u(2)node:node.kids[] sel:sel", b: "", i: 0, j: 0 },
-	{ c: 105, n: 1, a: "", b: "node.@rec", i: 5, j: 0 },
+	{ c: 105, n: 1, a: "", b: "/@rec", i: 5, j: 0 },
 ]
 
 boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })

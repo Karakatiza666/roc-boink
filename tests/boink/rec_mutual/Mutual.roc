@@ -367,7 +367,7 @@ boink_spec_0 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "main", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)x:/tree", b: "", i: 0, j: 0 },
-	{ c: 105, n: 0, a: "", b: "x.@rec", i: 7, j: 0 },
+	{ c: 105, n: 0, a: "", b: "/@rec", i: 7, j: 0 },
 ]
 
 boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
@@ -385,7 +385,7 @@ boink_spec_1 = [
 	{ c: 4, n: 0, a: "", b: "12", i: 1, j: 0 },
 	{ c: 1, n: 1, a: "div", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)y:x.kids[].kids[]", b: "", i: 0, j: 0 },
-	{ c: 105, n: 2, a: "", b: "y.@rec", i: 3, j: 1 },
+	{ c: 105, n: 2, a: "", b: "/@rec", i: 3, j: 1 },
 ]
 
 boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
@@ -400,7 +400,7 @@ boink_spec_2 = [
 	{ c: 4, n: 0, a: "", b: "64", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "div", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)x:y.kids[]", b: "", i: 0, j: 0 },
-	{ c: 105, n: 1, a: "", b: "x.@rec", i: 6, j: 0 },
+	{ c: 105, n: 1, a: "", b: "/@rec", i: 6, j: 0 },
 ]
 
 boink_spec_3 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
