@@ -118,6 +118,12 @@
  * picker       choices value(PROP) enabled                              change
  * image        asset [ios-symbol: iOS]                                  -
  * progress     value max indeterminate                                  -
+ * stack        -                                                        -
+ * screen       -                                                        -
+ * bar          size hidden                                              -
+ * stack: the native stack of screens, made by the route scan. Each screen child is an open page; the last one is on top.
+ * screen: one page of a stack; the native container ends its exit (data-boink-out="screen").
+ * bar: the bar of its screen. It shows the title of the screen; its button children are the bar buttons. Not void.
  * A text field caret or selection offset is counted in UTF-8 bytes; each host converts at its edge.
  * Each element also takes pose (the pose text, below) and data-boink-t, -in, -out,
  * -animate and -play (the MobileAnim spec text, below).
@@ -133,6 +139,9 @@
 #define BOINK_MOBILE_TAG_PICKER "picker"
 #define BOINK_MOBILE_TAG_IMAGE "image"
 #define BOINK_MOBILE_TAG_PROGRESS "progress"
+#define BOINK_MOBILE_TAG_STACK "stack"
+#define BOINK_MOBILE_TAG_SCREEN "screen"
+#define BOINK_MOBILE_TAG_BAR "bar"
 
 #define BOINK_MOBILE_ATTR_ID "id"
 #define BOINK_MOBILE_ATTR_WIDTH "width"
@@ -158,6 +167,8 @@
 #define BOINK_MOBILE_ATTR_IOS_SYMBOL "ios-symbol"
 #define BOINK_MOBILE_ATTR_MAX "max"
 #define BOINK_MOBILE_ATTR_INDETERMINATE "indeterminate"
+#define BOINK_MOBILE_ATTR_SIZE "size"
+#define BOINK_MOBILE_ATTR_HIDDEN "hidden"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full
@@ -267,6 +278,13 @@
 #define BOINK_MOBILE_VARIANT_TEXT "text"
 #define BOINK_MOBILE_VARIANT_ELEVATED "elevated"
 
+/*
+ * size of bar. Default small. Android draws small as TopAppBar and large as LargeTopAppBar;
+ * iOS uses toolbarTitleDisplayMode inline and large.
+ */
+#define BOINK_MOBILE_BARSIZE_SMALL "small"
+#define BOINK_MOBILE_BARSIZE_LARGE "large"
+
 /* enabled (default true), checked (default false): ATTR strings, not BOOL presence. */
 #define BOINK_MOBILE_BOOL_TRUE "true"
 #define BOINK_MOBILE_BOOL_FALSE "false"
@@ -285,6 +303,11 @@
  * -D.DeD, or a text that is no number (nan, inf), which is not a wire error. The drawn part
  * is 0 to 1. It is 0 when max is 0 or less, when value is 0 or less, and when one of them is
  * not a finite number; it is 1 when value is over max (the table `progress` of wire-v1.json).
+ */
+
+/*
+ * bar: size is a word of BARSIZE (ATTR string). hidden (presence: the static value "", or BOOL)
+ * hides the bar of the screen.
  */
 
 /*

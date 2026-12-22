@@ -1,218 +1,285 @@
 > start
-= TEMPLATE 5 PROTO 20 ATTRDEF 1 HANDLER 1 SLOT 4 CLONE 5 TEXT 3 SUB 2 | views 6 calls 0 blocks 5
+= TEMPLATE 6 PROTO 23 ATTRDEF 2 HANDLER 1 SLOT 5 CLONE 6 TEXT 3 SUB 2 | views 8 calls 0 blocks 6
 > expect-current-location "/"
-= | views 0 calls 0 blocks 5
+= | views 0 calls 0 blocks 6
 > expect-back 0
-= | views 0 calls 0 blocks 5
+= | views 0 calls 0 blocks 6
 > dump
 (window
   (column
     (column
       (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "0" " url " "/")
-        (button "open")))))
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "0" " url " "/")
+            (button "open")))))))
 > click button "open"
-= TEMPLATE 2 PROTO 21 ATTRDEF 3 HANDLER 4 SLOT 5 CLONE 2 TEXT 4 PROP 1 SUB 1 UNSUB 1 LEAVE 1 | views 6 calls 12 blocks 5 leaving 1
+= TEMPLATE 2 PROTO 21 ATTRDEF 3 HANDLER 4 SLOT 5 CLONE 4 TEXT 4 PROP 1 SUB 1 | views 7 calls 17 blocks 10
 > expect-current-location "/posts/1"
-= | views 0 calls 0 blocks 5 leaving 1
+= | views 0 calls 0 blocks 10
 > expect-back 1
-= | views 0 calls 0 blocks 5 leaving 1
+= | views 0 calls 0 blocks 10
 > dump
 (window
   (column
     (column
       (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "1" " url " "/")
-        (button "open"))
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "post " "1" " likes " "0" " url " "/posts/1")
-        (text-field :value "" :aria-label "draft")
-        (button "like")
-        (button "next")
-        (button "up")))))
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "1" " url " "/")
+            (button "open")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "1" " likes " "0" " url " "/posts/1")
+            (text-field :value "" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))))))
 > back
-= TEXT 1 SUB 1 UNSUB 1 LEAVE 1 REVIVE 1 | views 0 calls 5 blocks 5 leaving 1
-> left
-= REMOVE 1 | views 0 calls 0 blocks 5
-> expect-current-location "/"
-= | views 0 calls 0 blocks 5
-> expect-back 0
-= | views 0 calls 0 blocks 5
-> back
-back: the app leaves
-= | views 0 calls 0 blocks 5
-> expect-current-location "/"
-= | views 0 calls 0 blocks 5
-> click button "open"
-= CLONE 2 TEXT 4 PROP 1 SUB 1 UNSUB 1 LEAVE 1 | views 6 calls 12 blocks 5 leaving 1
-> click button "next"
-= TEMPLATE 1 PROTO 1 CLONE 1 TEXT 2 SUB 1 UNSUB 1 REMOVE 1 | views 0 calls 12 blocks 5 leaving 1
-> expect-current-location "/posts/2"
-= | views 0 calls 0 blocks 5 leaving 1
-> click button "like"
-= TEXT 1 | views 0 calls 10 blocks 5 leaving 1
-> dump
-(window
-  (column
-    (column
-      (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "1" " url " "/")
-        (button "open"))
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "post " "2" " likes " "1" " url " "/posts/2")
-        (text-field :value "" :aria-label "draft")
-        (button "like")
-        (button "next")
-        (button "up")))))
-> fill text-field "x"
-= TEMPLATE 1 PROTO 1 CLONE 1 PROP 1 SUB 1 | views 0 calls 11 blocks 6 leaving 1
-> expect-back 2
-= | views 0 calls 0 blocks 6 leaving 1
-> back
-= TEMPLATE 3 PROTO 7 HANDLER 2 CLONE 3 TEXT 1 | views 3 calls 13 blocks 9 leaving 1
-> expect-current-location "/posts/2"
-= | views 0 calls 0 blocks 9 leaving 1
-> dump
-(window
-  (column
-    (column
-      (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "1" " url " "/")
-        (button "open"))
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "post " "2" " likes " "1" " url " "/posts/2")
-        (text-field :value "x" :aria-label "draft")
-        (button "like")
-        (button "next")
-        (button "up")
-        (text "discard the draft? held " "pop /posts/1")
-        (button "stay")
-        (button "leave")))))
-> click button "stay"
-= REMOVE 3 | views 0 calls 12 blocks 6 leaving 1
-> expect-current-location "/posts/2"
-= | views 0 calls 0 blocks 6 leaving 1
-> expect-back 2
-= | views 0 calls 0 blocks 6 leaving 1
-> dump
-(window
-  (column
-    (column
-      (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "1" " url " "/")
-        (button "open"))
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "post " "2" " likes " "1" " url " "/posts/2")
-        (text-field :value "x" :aria-label "draft")
-        (button "like")
-        (button "next")
-        (button "up")))))
-> back
-= CLONE 3 TEXT 1 | views 3 calls 13 blocks 9 leaving 1
-> back
-= | views 0 calls 13 blocks 9 leaving 1
-> click button "leave"
-= CLONE 1 TEXT 3 PROP 1 SUB 1 UNSUB 2 REMOVE 5 | views 0 calls 12 blocks 5 leaving 1
-> expect-current-location "/posts/1"
-= | views 0 calls 0 blocks 5 leaving 1
-> expect-back 1
-= | views 0 calls 0 blocks 5 leaving 1
-> dump
-(window
-  (column
-    (column
-      (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "1" " url " "/")
-        (button "open"))
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "post " "1" " likes " "0" " url " "/posts/1")
-        (text-field :value "" :aria-label "draft")
-        (button "like")
-        (button "next")
-        (button "up")))))
-> fill text-field "y"
-= CLONE 1 PROP 1 SUB 1 | views 0 calls 11 blocks 6 leaving 1
-> click button "next"
-= CLONE 3 TEXT 1 | views 3 calls 13 blocks 9 leaving 1
-> expect-current-location "/posts/1"
-= | views 0 calls 0 blocks 9 leaving 1
-> dump
-(window
-  (column
-    (column
-      (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "home opened " "1" " url " "/")
-        (button "open"))
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "post " "1" " likes " "0" " url " "/posts/1")
-        (text-field :value "y" :aria-label "draft")
-        (button "like")
-        (button "next")
-        (button "up")
-        (text "discard the draft? held " "push /posts/2")
-        (button "stay")
-        (button "leave")))))
-> click button "stay"
-= REMOVE 3 | views 0 calls 12 blocks 6 leaving 1
-> fill text-field ""
-= PROP 1 UNSUB 1 REMOVE 1 | views 0 calls 11 blocks 5 leaving 1
-> expect-back 1
-= | views 0 calls 0 blocks 5 leaving 1
-> click button "next"
-= CLONE 1 TEXT 2 SUB 1 UNSUB 1 REMOVE 1 | views 0 calls 12 blocks 5 leaving 1
-> expect-current-location "/posts/2"
-= | views 0 calls 0 blocks 5 leaving 1
-> back
-= CLONE 1 TEXT 2 SUB 1 UNSUB 1 REMOVE 1 | views 0 calls 12 blocks 5 leaving 1
-> back
-= TEXT 1 SUB 1 UNSUB 1 LEAVE 1 REVIVE 1 | views 0 calls 5 blocks 5 leaving 1
-> expect-current-location "/"
-= | views 0 calls 0 blocks 5 leaving 1
-> expect-back 0
-= | views 0 calls 0 blocks 5 leaving 1
-> navigate "/posts/3"
-= TEMPLATE 1 PROTO 1 CLONE 2 TEXT 2 PROP 1 SUB 3 UNSUB 2 REMOVE 1 LEAVE 1 REVIVE 1 | views 0 calls 12 blocks 6 leaving 1
-> expect-current-location "/posts/3"
-= | views 0 calls 0 blocks 6 leaving 1
-> navigate "/posts/4"
-= TEMPLATE 1 PROTO 1 CLONE 1 TEXT 2 PROP 1 SUB 1 UNSUB 2 REMOVE 2 | views 0 calls 12 blocks 5 leaving 1
-> expect-current-location "/posts/4"
-= | views 0 calls 0 blocks 5 leaving 1
-> expect-back 1
-= | views 0 calls 0 blocks 5 leaving 1
-> back
-= CLONE 2 TEXT 2 PROP 1 SUB 2 UNSUB 1 REMOVE 1 | views 0 calls 12 blocks 6 leaving 1
-> expect-current-location "/posts/3"
-= | views 0 calls 0 blocks 6 leaving 1
-> expect-back 2
-= | views 0 calls 0 blocks 6 leaving 1
-> back
-= CLONE 3 TEXT 1 | views 3 calls 13 blocks 9 leaving 1
-> expect-current-location "/posts/3"
-= | views 0 calls 0 blocks 9 leaving 1
-> click button "stay"
-= REMOVE 3 | views 0 calls 12 blocks 6 leaving 1
-> expect-current-location "/posts/3"
-= | views 0 calls 0 blocks 6 leaving 1
+= UNSUB 1 LEAVE 1 | views 0 calls 6 blocks 6 leaving 1
 > left
 = REMOVE 1 | views 0 calls 0 blocks 6
+> expect-current-location "/"
+= | views 0 calls 0 blocks 6
+> expect-back 0
+= | views 0 calls 0 blocks 6
 > dump
 (window
   (column
     (column
       (text "user " "ann")
-      (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
-        (text "post " "3" " likes " "0" " url " "/posts/3")
-        (text-field :value "saved" :aria-label "draft")
-        (button "like")
-        (button "next")
-        (button "up")))))
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "1" " url " "/")
+            (button "open")))))))
+> back
+back: the app leaves
+= | views 0 calls 0 blocks 6
+> expect-current-location "/"
+= | views 0 calls 0 blocks 6
+> click button "open"
+= CLONE 4 TEXT 4 PROP 1 SUB 1 | views 7 calls 17 blocks 10
+> click button "next"
+= TEMPLATE 1 PROTO 1 CLONE 4 TEXT 3 PROP 1 SUB 1 | views 7 calls 28 blocks 14
+> expect-current-location "/posts/2"
+= | views 0 calls 0 blocks 14
+> click button "like" @1
+= TEXT 1 | views 0 calls 11 blocks 14
+> dump
+(window
+  (column
+    (column
+      (text "user " "ann")
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "2" " url " "/")
+            (button "open")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "1" " likes " "0" " url " "/posts/1")
+            (text-field :value "" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "2" " likes " "1" " url " "/posts/2")
+            (text-field :value "" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))))))
+> fill text-field@1 "x"
+= TEMPLATE 1 PROTO 1 CLONE 1 PROP 1 SUB 1 | views 0 calls 12 blocks 15
+> expect-back 2
+= | views 0 calls 0 blocks 15
+> back
+= TEMPLATE 3 PROTO 7 HANDLER 2 CLONE 3 TEXT 1 | views 3 calls 29 blocks 18
+> expect-current-location "/posts/2"
+= | views 0 calls 0 blocks 18
+> dump
+(window
+  (column
+    (column
+      (text "user " "ann")
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "2" " url " "/")
+            (button "open")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "1" " likes " "0" " url " "/posts/1")
+            (text-field :value "" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "2" " likes " "1" " url " "/posts/2")
+            (text-field :value "x" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")
+            (text "discard the draft? held " "pop /posts/1")
+            (button "stay")
+            (button "leave")))))))
+> click button "stay"
+= REMOVE 3 | views 0 calls 28 blocks 15
+> expect-current-location "/posts/2"
+= | views 0 calls 0 blocks 15
+> expect-back 2
+= | views 0 calls 0 blocks 15
+> dump
+(window
+  (column
+    (column
+      (text "user " "ann")
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "2" " url " "/")
+            (button "open")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "1" " likes " "0" " url " "/posts/1")
+            (text-field :value "" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "2" " likes " "1" " url " "/posts/2")
+            (text-field :value "x" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))))))
+> back
+= CLONE 3 TEXT 1 | views 3 calls 29 blocks 18
+> back
+= | views 0 calls 29 blocks 18
+> click button "leave"
+= PROP 1 UNSUB 2 REMOVE 1 LEAVE 1 | views 0 calls 17 blocks 10 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 10
+> expect-current-location "/posts/1"
+= | views 0 calls 0 blocks 10
+> expect-back 1
+= | views 0 calls 0 blocks 10
+> dump
+(window
+  (column
+    (column
+      (text "user " "ann")
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "2" " url " "/")
+            (button "open")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "1" " likes " "0" " url " "/posts/1")
+            (text-field :value "" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))))))
+> fill text-field "y"
+= CLONE 1 PROP 1 SUB 1 | views 0 calls 12 blocks 11
+> click button "next"
+= CLONE 4 TEXT 3 PROP 1 SUB 1 | views 7 calls 28 blocks 15
+> expect-current-location "/posts/2"
+= | views 0 calls 0 blocks 15
+> dump
+(window
+  (column
+    (column
+      (text "user " "ann")
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "2" " url " "/")
+            (button "open")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "1" " likes " "0" " url " "/posts/1")
+            (text-field :value "y" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "2" " likes " "0" " url " "/posts/2")
+            (text-field :value "" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))))))
+> expect-back 1
+= | views 0 calls 0 blocks 15
+> back
+= UNSUB 1 LEAVE 1 | views 0 calls 17 blocks 11 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 11
+> expect-current-location "/posts/1"
+= | views 0 calls 0 blocks 11
+> expect-back 2
+= | views 0 calls 0 blocks 11
+> fill text-field ""
+= PROP 1 UNSUB 1 REMOVE 1 | views 0 calls 12 blocks 10
+> expect-back 1
+= | views 0 calls 0 blocks 10
+> back
+= UNSUB 1 LEAVE 1 | views 0 calls 6 blocks 6 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 6
+> expect-current-location "/"
+= | views 0 calls 0 blocks 6
+> expect-back 0
+= | views 0 calls 0 blocks 6
+> navigate "/posts/3"
+= TEMPLATE 1 PROTO 1 CLONE 5 TEXT 3 PROP 1 SUB 2 | views 7 calls 17 blocks 11
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 11
+> navigate "/posts/4"
+= TEMPLATE 1 PROTO 1 CLONE 4 TEXT 3 PROP 1 SUB 1 | views 7 calls 28 blocks 15
+> expect-current-location "/posts/4"
+= | views 0 calls 0 blocks 15
+> expect-back 1
+= | views 0 calls 0 blocks 15
+> back
+= UNSUB 1 LEAVE 1 | views 0 calls 17 blocks 11 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 11
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 11
+> expect-back 2
+= | views 0 calls 0 blocks 11
+> back
+= CLONE 3 TEXT 1 | views 3 calls 18 blocks 14
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 14
+> click button "stay"
+= REMOVE 3 | views 0 calls 17 blocks 11
+> expect-current-location "/posts/3"
+= | views 0 calls 0 blocks 11
+> dump
+(window
+  (column
+    (column
+      (text "user " "ann")
+      (stack
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "home opened " "2" " url " "/")
+            (button "open")))
+        (screen :data-boink-out "screen"
+          (column :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"
+            (text "post " "3" " likes " "0" " url " "/posts/3")
+            (text-field :value "saved" :aria-label "draft")
+            (button "like")
+            (button "next")
+            (button "up")))))))
 > render
-<column><column><text>user ann</text><column data-boink-out="keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"><text>post 3 likes 0 url /posts/3</text><text-field value="saved" aria-label="draft"></text-field><button>like</button><button>next</button><button>up</button></column></column></column>
+<column><column><text>user ann</text><stack><screen data-boink-out="screen"><column data-boink-out="keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"><text>home opened 2 url /</text><button>open</button></column></screen><screen data-boink-out="screen"><column data-boink-out="keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}"><text>post 3 likes 0 url /posts/3</text><text-field value="saved" aria-label="draft"></text-field><button>like</button><button>next</button><button>up</button></column></screen></stack></column></column>

@@ -237,7 +237,10 @@ pub fn Adapter(comptime R: type) type {
                 if (k == 0) resolve(i);
                 if (isTask(sb)) return queueStart(E.handleOf(i), k);
                 if (isNav(sb)) NAV_SUBS.append(R.gpa, .{ .bh = E.handleOf(i), .k = k }) catch A.oom();
-                if (isLeave(sb)) nav.leaveChanged(R.slice(sb.arg), true);
+                if (isLeave(sb)) {
+                    // NV4: a guard in a screen of a stack belongs to its screen (nav.zig `screenLeave`).
+                    if (if (nav.mobile) screenOf(i) else null) |sc| nav.screenLeave(E.handleOf(i), k, sc, R.slice(sb.arg)) else nav.leaveChanged(R.slice(sb.arg), true);
+                }
                 _ = emitBlock(ops.SUB, .{ E.blk(i).base + sb.ref, 0, k, 0 }, E.handleOf(i), bstr(R.slice(sb.kind)), bstr(R.slice(sb.arg)));
             }
             pub fn unsub(i: u32, k: u32) void {
@@ -245,7 +248,7 @@ pub fn Adapter(comptime R: type) type {
                 // is canceled by its block's free (`on_free`), which comes first.
                 if (isTask(&E.tmpl(E.blk(i).tmpl).subs[k])) return dropStart(E.handleOf(i), k);
                 if (isNav(&E.tmpl(E.blk(i).tmpl).subs[k])) dropNav(E.handleOf(i), k);
-                if (isLeave(&E.tmpl(E.blk(i).tmpl).subs[k])) nav.leaveChanged(R.slice(E.tmpl(E.blk(i).tmpl).subs[k].arg), false);
+                if (isLeave(&E.tmpl(E.blk(i).tmpl).subs[k]) and !nav.screenLeaveGone(E.handleOf(i), k)) nav.leaveChanged(R.slice(E.tmpl(E.blk(i).tmpl).subs[k].arg), false);
                 _ = emitBlock(ops.UNSUB, .{ 0, 0, k, 0 }, E.handleOf(i), .{}, .{});
             }
             pub fn move(i: u32, before: u32) void {
@@ -359,6 +362,21 @@ pub fn Adapter(comptime R: type) type {
         /// A leave guard (RT11, `<boink:leave>`): its argument is its level.
         fn isLeave(sb: *const E.Compiler.Sub) bool {
             return std.mem.eql(u8, R.slice(sb.kind), "leave");
+        }
+
+        /// NV4: the index of the `<screen>` of a stack that holds block `i` (an `{#each}` item whose root is
+        /// a `screen` element: its index is its entry), or null.
+        fn screenOf(i: u32) ?usize {
+            var b = i;
+            while (b != NONE) : (b = E.blk(b).parent) {
+                const x = E.blk(b);
+                if (x.kind != .item) continue;
+                const t = E.tmpl(x.tmpl);
+                if (t.lead != 0 or t.first >= t.protos.len) continue;
+                const p = t.protos[t.first];
+                if (p.kind == .element and std.mem.eql(u8, R.slice(p.name), "screen")) return x.index;
+            }
+            return null;
         }
 
         /// The mounted `boink.nav` subscriptions (block handle, subscription index).

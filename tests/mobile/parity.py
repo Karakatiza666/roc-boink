@@ -112,7 +112,10 @@ def decode(wire, tag, attr, w):
     if attr == "pose":
         need(w == "" or w.startswith("pose "), "not a pose")
         return w
-    if attr in ("submit", "indeterminate"):
+    if attr == "size":
+        need(w in g["BARSIZE"], "not a bar size")
+        return w
+    if attr in ("submit", "indeterminate", "hidden"):
         need(w == "", f"{attr} has no value")
         return True
     if attr == "choices":
@@ -217,7 +220,7 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
     if sorted(g["EVENT"]) != sorted({x for e in els for x in e["events"]}):
         errors.append("groups.EVENT is not the events of elements")
     z = open(zon, encoding="utf-8").read()
-    zel = dict(re.findall(r'\.\{ \.name = "([\w-]+)", \.attrs = \.\{ ([^}]*) \}', z))
+    zel = dict(re.findall(r'\.\{ \.name = "([\w-]+)", \.attrs = \.\{([^}]*)\}', z))
     for e in els:
         za = [a for a in re.findall(r'"([\w-]+)"', zel.get(e["tag"], "")) if a not in wire["compile_only"]]
         if za != e["attrs"]:
@@ -230,7 +233,7 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
     zglob = re.findall(r'"([\w-]+)"', re.search(r"\.attributes = \.\{([^}]*)\}", z).group(1))
     if zglob != wire["globals"]:
         errors.append(f"globals: boink.zon has {zglob}")
-    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BOOL", "enabled")):
+    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BARSIZE", "size"), ("BOOL", "enabled")):
         m = re.search(r'\.name = "' + attr + r'",[^\n]*\.words = \.\{ ([^}]*) \}', z)
         words = re.findall(r'"([^"]*)"', m.group(1)) if m else []
         if not set(words) <= set(g[group]):
@@ -698,6 +701,13 @@ def mutants(wire_path, pairs):
 
         muts = {"op code (CLONE to MOVE)": edit(code), "reordered field (HANDLER a and b)": edit(order), "dropped handler": edit(dropped),
                 "wire version": data[:4] + struct.pack("<I", version + 1) + data[8:], "truncated": data[:-1]}
+        if any(r[0] == PROTO and r[1] == ELEMENT and arena[r[5]:r[5] + r[6]] == b"screen" for recs, arena in turns for r in recs):
+            # A native stack (NV4): a pop gives no LEAVE, so the screen goes with no exit for the container to end.
+            def no_leave(ts):
+                t, k = first(ts, lambda r: r[0] == LEAVE)
+                del ts[t][0][k]
+
+            muts["no LEAVE at a pop"] = edit(no_leave)
         if any(r[0] == LAZY for recs, _ in turns for r in recs):
             # A lazy list (WN8): its LAZY record names an anchor that is not mounted.
             def lazy_anchor(ts):

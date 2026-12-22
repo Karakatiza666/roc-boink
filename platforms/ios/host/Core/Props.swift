@@ -146,7 +146,10 @@ public enum Props {
         case "enabled", "checked":
             try need(Wire.boolWords.contains(w), "not true or false")
             return .flag(w == "true")
-        case "submit", "indeterminate":
+        case "size":
+            try need(Wire.barSize.contains(w), "not a bar size")
+            return .word(w)
+        case "submit", "indeterminate", "hidden":
             try need(w.isEmpty, "\(attr) has no value")
             return .flag(true)
         case "choices":

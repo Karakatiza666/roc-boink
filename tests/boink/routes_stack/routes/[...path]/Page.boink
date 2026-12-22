@@ -1,0 +1,3 @@
+<column>
+	<text>nothing at {Str.join_with(params.path, "/")}</text>
+</column>

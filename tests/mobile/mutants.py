@@ -111,6 +111,11 @@ t("G2 progress drops its max", M, '[Static("max", Mobile.amount_word(max))].conc
 t("G3 busy is a bar", M, '[Static("indeterminate", "")].concat(flat(props))', "flat(props)")
 t("G4 progress_of is a live hole", M, 'progress_of = |f| Mobile.Prop.one(Hole(11,', 'progress_of = |f| Mobile.Prop.one(Hole(12,')
 
+# The native stack (NV4)
+t("S1 Small is large", M, 'Small => "small"', 'Small => "large"')
+t("S2 Large is small", M, 'Large => "large"', 'Large => "small"')
+t("S3 screen exit is another text", A, '{ spec: "screen" }', '{ spec: "screens" }')
+
 # each_lazy and each_lazy_kept (WN8)
 t("L1 each_lazy is a column", M, 'View.node("list", flat(props), [Lift.each_lazy(lens, key, opts, item)])', 'View.node("column", flat(props), [Lift.each_lazy(lens, key, opts, item)])')
 t("L2 each_lazy drops the options", M, "[Lift.each_lazy(lens, key, opts, item)]", "[Lift.each_lazy(lens, key, Lazy.{}, item)]")
@@ -168,6 +173,11 @@ ty("N25 the value is a Str", "bad_n25_progress_value_is_text", [
     (M, "View.str_fn(|s| Mobile.amount_word(f(s)))", "View.str_fn(f)"),
 ])
 ty("N26 Text accepts meter", "bad_n26_progress_of_on_text", add_method("Text", "meter", "text"))
+ty("N27 BarSize has Medium", "bad_n27_bar_size_unknown", [
+    (M, "BarSize : [Small, Large]", "BarSize : [Small, Large, Medium]"),
+    (M, 'Large => "large"', 'Large => "large"\n' + T * 3 + 'Medium => "medium"'),
+])
+ty("O5 bar_size_word renamed", "ok_o5_bar_size_and_hidden", [(M, "bar_size_word : Mobile.BarSize -> Str\n\tbar_size_word = |v|", "bar_size_x : Mobile.BarSize -> Str\n\tbar_size_x = |v|")])
 ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 
 

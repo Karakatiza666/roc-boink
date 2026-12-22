@@ -1492,6 +1492,8 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "fetch", .module = "Fetch" },
         // RV16: the first corpus with a view built from data (`{@render e}`, a derive child with a template).
         .{ .name = "value", .module = "Value" },
+        // NV4: the native stack of a routed app (`stack`, `screen`, the exit of a screen at a pop).
+        .{ .name = "routes", .module = "" },
     };
     const mutants = b.addSystemCommand(&.{ "python3", "-I", "tests/mobile/parity.py", "mutants" });
     mutants.addFileArg(wire);
@@ -1506,7 +1508,7 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
             const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{target}), "--target=x64glibc", "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("parity-{s}-{s}.a", .{ app.name, target }));
             build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));
-            build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
+            if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
             for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
             build_app.has_side_effects = true;
             if (boink_step) |s| build_app.step.dependOn(s);

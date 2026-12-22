@@ -165,6 +165,9 @@ Mobile :: [].{
 
 	ButtonVariant : [Filled, Tonal, Outlined, Text, Elevated]
 
+	## The size of a `<bar>`: `Small` is the default.
+	BarSize : [Small, Large]
+
 	# --- Encoders ---
 
 	bool_word : Bool -> Str
@@ -251,6 +254,14 @@ Mobile :: [].{
 			Outlined => "outlined"
 			Text => "text"
 			Elevated => "elevated"
+		}
+
+	## The wire word of a bar size.
+	bar_size_word : Mobile.BarSize -> Str
+	bar_size_word = |v|
+		match v {
+			Small => "small"
+			Large => "large"
 		}
 
 	## The `value` or the `max` of a progress: the text of any number as an F64. A host draws an empty
@@ -531,6 +542,15 @@ expect {
 		and Str.join_with(variants.map(Mobile.button_variant_word), " ") == "filled tonal outlined text elevated"
 		and Mobile.bool_word(True) == "true"
 		and Mobile.bool_word(False) == "false"
+}
+
+## Each bar size has its wire word.
+expect {
+	Mobile.bar_size_word(Small) == "small"
+}
+
+expect {
+	Mobile.bar_size_word(Large) == "large"
 }
 
 ## A hex color is `#` and six lowercase digits; a number above 0xffffff keeps its low 24 bits.

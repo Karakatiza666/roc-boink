@@ -15,6 +15,11 @@
 //! entries after it, as there is no Forward, and `go` with N above 0 does nothing. `back` tells
 //! the host before a system Back if it is free, held or at the root (docs/MOBILE_NAVIGATION_DESIGN.md 6.2).
 //!
+//! The stack (NV4, docs/MOBILE_NAVIGATION_DESIGN.md 6.3): in the mobile mode a guard in a `<screen>` of a
+//! stack belongs to its screen (`screenLeave`). A push holds by no such guard (the page below stays); a pop
+//! holds when a screen that it drops has one, and a pop of several goes back to the topmost guarded screen
+//! first; a replace holds by a guard of the top screen, by its level. A push of the URL on top is dropped.
+//!
 //! Pure state and text, so the Linux unit tests run it; no AppKit.
 const std = @import("std");
 
@@ -38,6 +43,10 @@ var load_url: ?[]u8 = null;
 /// holds (owned; `proceed` runs it).
 var leaves: [3]u32 = .{ 0, 0, 0 };
 var held: ?[]u8 = null;
+/// The mounted leave guards in a screen of a stack (the mobile mode): the guard's block handle and
+/// subscription index, the index of its screen (its entry), and its level.
+const ScreenGuard = struct { bh: u64, k: u32, screen: usize, level: usize };
+var screen_guards: std.ArrayList(ScreenGuard) = .empty;
 
 fn oom() noreturn {
     @panic("nav: out of memory");
@@ -60,6 +69,7 @@ pub fn reset(first: []const u8) void {
     if (held) |h| gpa.free(h);
     held = null;
     leaves = .{ 0, 0, 0 };
+    screen_guards.clearRetainingCapacity();
     if (focus_sel) |f| gpa.free(f);
     focus_sel = null;
     for (scrolls.items) |t| gpa.free(t);
@@ -120,8 +130,43 @@ fn holds(to: []const u8) bool {
 
 /// A leave guard (`level` is the text of its sub argument: "0", "1" or "2") was mounted (`up`) or unmounted.
 pub fn leaveChanged(level: []const u8, up: bool) void {
-    const k = @min(std.fmt.parseInt(usize, level, 10) catch 0, 2);
+    const k = levelOf(level);
     leaves[k] = if (up) leaves[k] + 1 else leaves[k] -| 1;
+}
+
+fn levelOf(level: []const u8) usize {
+    return @min(std.fmt.parseInt(usize, level, 10) catch 0, 2);
+}
+
+/// A leave guard (`bh`, `k`: its block handle and subscription index) was mounted in the screen of entry `screen`.
+pub fn screenLeave(bh: u64, k: u32, screen: usize, level: []const u8) void {
+    screen_guards.append(gpa, .{ .bh = bh, .k = k, .screen = screen, .level = levelOf(level) }) catch oom();
+}
+
+/// A leave guard was unmounted: true when it was a guard of a screen (`screenLeave`).
+pub fn screenLeaveGone(bh: u64, k: u32) bool {
+    for (screen_guards.items, 0..) |g, n| if (g.bh == bh and g.k == k) {
+        _ = screen_guards.swapRemove(n);
+        return true;
+    };
+    return false;
+}
+
+/// A guard of the screen of the current entry, of the level of the move to `to` or a finer one: a replace changes its page.
+fn topHolds(to: []const u8) bool {
+    if (urls.items.len == 0) return false;
+    const p = part(urls.items[at], to);
+    for (screen_guards.items) |g| if (g.screen == at and g.level >= p) return true;
+    return false;
+}
+
+/// The topmost screen above entry `target`, up to the current one, with a guard: a pop to `target` drops it.
+fn guardedAbove(target: usize) ?usize {
+    var top: ?usize = null;
+    for (screen_guards.items) |g| if (g.screen > target and g.screen <= at and (top == null or g.screen > top.?)) {
+        top = g.screen;
+    };
+    return top;
 }
 
 /// The command is held: its event is `held\nKIND\nINDEX\nURL`, and `proceed` runs it.
@@ -142,6 +187,8 @@ fn made() void {
 fn push(url: []const u8, free_of_guard: bool) void {
     if (isOtherOrigin(url)) return loadUrl(url);
     if (urls.items.len == 0) reset("");
+    // A second tap, or a task, that pushes the URL on top: the stack has it already.
+    if (mobile and std.mem.eql(u8, urls.items[at], url)) return;
     if (!free_of_guard and holds(url)) {
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(gpa);
@@ -161,7 +208,7 @@ fn push(url: []const u8, free_of_guard: bool) void {
 fn replace(url: []const u8, free_of_guard: bool) void {
     if (isOtherOrigin(url)) return loadUrl(url);
     if (urls.items.len == 0) reset("");
-    if (!free_of_guard and holds(url)) {
+    if (!free_of_guard and (holds(url) or topHolds(url))) {
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(gpa);
         text.print(gpa, "replace\n{s}", .{url}) catch oom();
@@ -185,28 +232,45 @@ fn goFrom(n: i64, free_of_guard: bool) bool {
     if (n == 0 or (mobile and n > 0)) return false;
     const target = @as(i64, @intCast(at)) + n;
     if (target < 0 or target >= urls.items.len) return false;
-    if (!free_of_guard and holds(urls.items[@intCast(target)])) {
-        var text: std.ArrayList(u8) = .empty;
-        defer text.deinit(gpa);
-        text.print(gpa, "go\n{d}", .{n}) catch oom();
-        hold(text.items, "pop", @intCast(target), urls.items[@intCast(target)]);
-        return true;
+    const t: usize = @intCast(target);
+    if (!free_of_guard) {
+        const guarded = guardedAbove(t);
+        if (holds(urls.items[t]) or guarded == at) {
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(gpa);
+            text.print(gpa, "go\n{d}", .{n}) catch oom();
+            hold(text.items, "pop", t, urls.items[t]);
+            return true;
+        }
+        // A pop of several: back to the topmost guarded screen first, then the rest is held there.
+        if (guarded) |g| {
+            popTo(g);
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(gpa);
+            text.print(gpa, "go\n{d}", .{@as(i64, @intCast(t)) - @as(i64, @intCast(g))}) catch oom();
+            hold(text.items, "pop", t, urls.items[t]);
+            return true;
+        }
     }
+    popTo(t);
+    return true;
+}
+
+fn popTo(target: usize) void {
     made();
     const from = at;
-    at = @intCast(target);
+    at = target;
     // A pop of the mobile stack drops the entries after it.
     if (mobile) while (urls.items.len > at + 1) gpa.free(urls.pop().?);
     emit("pop");
     notes.append(gpa, .{ .kind = .pop, .from = from, .to = at, .url = dupe(urls.items[at]) }) catch oom();
-    return true;
 }
 
 /// What a system Back does now: 0 at the root (the app leaves; a guard never holds that), 1 one entry back is
 /// free, 2 a leave guard holds it. Read only.
 pub fn back() u32 {
     if (at == 0 or urls.items.len == 0) return 0;
-    return if (holds(urls.items[at - 1])) 2 else 1;
+    return if (holds(urls.items[at - 1]) or guardedAbove(at - 1) != null) 2 else 1;
 }
 
 fn loadUrl(url: []const u8) void {
@@ -513,5 +577,67 @@ test "mobile restore: the host's own pushes pass a leave guard, and the guard ho
     // The guard of the page that is now on top works as before: a Back to the page below is held.
     try std.testing.expectEqual(@as(u32, 2), back());
     leaveChanged("0", false);
+    while (take()) |e| free(e);
+}
+
+test "stack guards (NV4, 6.3): a push is free, a pop holds by a dropped screen, a pop of several stops at the guard" {
+    mobile = true;
+    defer mobile = false;
+    reset("/");
+    command("push\n/a");
+    command("push\n/b");
+    while (take()) |e| free(e);
+    // A draft in the screen of /a (entry 1), covered by /b: the Back from /b drops no guarded screen.
+    screenLeave(7, 0, 1, "0");
+    try std.testing.expectEqual(@as(u32, 1), back());
+    // A push over a guarded page is free: the page stays below.
+    command("push\n/c");
+    try std.testing.expectEqualStrings("/c", current());
+    try expectEvent("push\n3\n/c");
+    // A pop of several (from /c to /) goes back to the guarded screen first, then the rest is held there.
+    command("go\n-3");
+    try expectEvent("pop\n1\n/a");
+    try expectEvent("held\npop\n0\n/");
+    try std.testing.expectEqual([2]u32{ 1, 2 }, state());
+    try std.testing.expectEqual(@as(u32, 2), back());
+    // Proceed runs the rest: one entry back from /a.
+    command("proceed");
+    try expectEvent("pop\n0\n/");
+    try std.testing.expectEqual([2]u32{ 0, 1 }, state());
+    try std.testing.expect(screenLeaveGone(7, 0));
+    try std.testing.expect(!screenLeaveGone(7, 0));
+    // A replace holds by a guard of the top screen, by its level: a Query guard holds a change of the query only.
+    reset("/p?x=1");
+    screenLeave(9, 2, 0, "1");
+    command("replace\n/p?x=2");
+    try expectEvent("held\nreplace\n0\n/p?x=2");
+    command("stay");
+    try expectEvent("stay");
+    command("replace\n/p?x=1#f");
+    try expectEvent("replace\n0\n/p?x=1#f");
+    // A guard of a screen that the pop does not drop holds nothing; a guard outside the screens holds as before.
+    command("push\n/q");
+    try expectEvent("push\n1\n/q");
+    try std.testing.expectEqual(@as(u32, 1), back());
+    leaveChanged("0", true);
+    try std.testing.expectEqual(@as(u32, 2), back());
+    leaveChanged("0", false);
+    try std.testing.expect(screenLeaveGone(9, 2));
+    try std.testing.expect(take() == null);
+}
+
+test "stack: a push of the URL on top is dropped in the mobile mode, kept on the desktop" {
+    mobile = true;
+    reset("/");
+    command("push\n/a");
+    command("push\n/a");
+    try std.testing.expectEqual([2]u32{ 1, 2 }, state());
+    try expectEvent("push\n1\n/a");
+    try std.testing.expect(take() == null);
+    mobile = false;
+    reset("/");
+    command("push\n/a");
+    command("push\n/a");
+    try std.testing.expectEqual([2]u32{ 2, 3 }, state());
     while (take()) |e| free(e);
 }

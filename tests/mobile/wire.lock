@@ -1,4 +1,4 @@
 # The frozen mobile wire (experiments/skip-cross-compile PLAN.md P1; tests/mobile/parity.py freeze).
 # One line: VERSION SHA256(boink_engine.h declarations) SHA256(boink_mobile.h) SHA256(wire-vN.json).
 # A change of a frozen file makes the line stale. Refresh it in place: python3 -I tests/mobile/parity.py freeze --update
-1 90e4146fea209ae529bfc774e769bd8fc7df659e063f93779db09d8b9ba4d53e 84ee330c1903375f2b232bd00e3099f52e84d951efb926654733fd18cd550f35 6e116c7e1aa291caae85795601d063a50e85ccd1d55d7bf2906e10fb38779f77
+1 90e4146fea209ae529bfc774e769bd8fc7df659e063f93779db09d8b9ba4d53e 0bd3b7eb6b906a3208e0e1a2d76235c9c82ab84789d134dc7dd532a4ea9b1bd4 b37661e92f6223f823c5afa03aec26428188c1e38803b6acd83635da1d1cb178

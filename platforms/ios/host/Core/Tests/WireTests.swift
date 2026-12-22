@@ -47,6 +47,7 @@ func wireTests() {
         same(Wire.color, group(mobile, "COLOR"), "COLOR")
         same(Wire.styleWords, group(mobile, "STYLE"), "STYLE")
         same(Wire.variant, group(mobile, "VARIANT"), "VARIANT")
+        same(Wire.barSize, group(mobile, "BARSIZE"), "BARSIZE")
         same(Wire.boolWords, group(mobile, "BOOL"), "BOOL")
         same(Wire.sep, group(mobile, "SEP"), "SEP")
         same([Wire.corpusMagic], group(mobile, "CORPUS"), "CORPUS")

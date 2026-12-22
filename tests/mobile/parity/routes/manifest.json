@@ -1,0 +1,17 @@
+{
+  "case": "routes",
+  "steps": "tests/android/routes.steps",
+  "steps_sha256": "09bb8194d2247d33ac23eca207b6249dedf22f6e691da39acbd85a9b529c2514",
+  "transcript": "tests/android/routes.out",
+  "wire_version": 1,
+  "turns": 27,
+  "turns_sha256": "85aeecee5785d055b0a3417dffe34ecaa1c3aebcead1d26ad00b0f51d5f94713",
+  "intents_sha256": "5c64ba63e8b757b72ba794169162f0c90aee707084d38d36bcd2b7c42d0162e2",
+  "state_sha256": "18c8f4b3d5780546894ff0659fdada93f939818ce911f50ce97ba5072fa787d0",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

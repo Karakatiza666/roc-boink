@@ -71,7 +71,8 @@ object Props {
                 need(w in Wire.BOOL_WORDS) { "not true or false" }
                 w == "true"
             }
-            "submit", "indeterminate" -> {
+            "size" -> w.also { need(w in Wire.BARSIZE) { "not a bar size" } }
+            "submit", "indeterminate", "hidden" -> {
                 need(w.isEmpty()) { "$attr has no value" }
                 true
             }

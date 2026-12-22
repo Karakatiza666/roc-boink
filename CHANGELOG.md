@@ -5,6 +5,8 @@
 - `core.Timeline`: a play head in the model, for motion that the view reads. It plays, reverses, seeks and repeats (`repeat`, `alternate`), and the view reads numbers from tracks of keys, with easing. Step it with `<boink:frame>` on the web and Blitz. It adds nothing to an app that does not use it (guide: "A time line in the model").
 - `play:` plays on iOS as on Android: the loop starts with its element and ends with it, with `|forever`, `|alternate`, `|always`, `.repeat(n)` and the same rules for exits, reduced motion and the background. Before, iOS accepted the text and did not play it.
 - `play:` on macOS: a play that begins with the element and ends with it, for a pulse or a skeleton (`<text play:fade|forever|alternate={{ duration: 800 }}>Loading</text>`), with `|forever`, `|alternate` and `|always`. A `MacAnim` value has `.repeat(n)`, `.forever()` and `.alternate()`. Core Animation repeats the layer animations, so the app does no work for each frame. It also plays at the start of the app, an exit does not wait for it, and under reduced motion it does not play (unless `always`); an endless one starts again when the setting goes off. `play:` with a table row kind, `swap`, `disclose` or `flip` is an error. Example `examples/macos/pulse` (guide: "A loop on macOS is `play:`").
+- Native stack on Android and iOS: in a routed app for `android` or `ios`, each open page is a `<screen>` of a `<stack>`. A page that a push covers stays mounted, with its state and the URL of its own entry; Back shows it again as it was. The new elements `stack`, `screen` and `bar` (`size={Large}`, `hidden`) are in the mobile vocabulary, and the wire version stays 1.
+- On a stack, `<boink:leave>` holds what drops its page: a Back from a page with a draft is held, a push over it is free, and a Back of several pages stops at the first page with a draft. A push of the URL that is already on top is ignored on mobile.
 
 ### Changed
 
@@ -15,6 +17,7 @@
 
 ### Tests and tools
 
+- `tests/boink/routes_stack` checks the stack form of the router; `mobile-parity` records `examples/android/routes` for `android` and `ios`, with the mutant "no LEAVE at a pop".
 - The release-notes test requires the `roc:` entry in each header, and ignores it as a platform or package.
 - The tests of `boink new` check the `roc:` entry in the header of each platform.
 - The Swift core of iOS runs the cases of `tests/mobile/anim/play.cases`, and the `plays.jsonl` of the recording `motion` has the line of its `play:` for both cores. The iOS replay app has the case `loop`.

@@ -705,6 +705,10 @@ pub const Schema = struct {
     /// of the generated router template (`Routes.boink`), which holds the port, the guard
     /// effect and the root layout. The frontend's own.
     group: Group = .{},
+    /// NV4: the route scan makes the stack form of the router (docs/MOBILE_NAVIGATION_DESIGN.md 3.1):
+    /// the open pages are the `screen` children of a `stack` element, each with its own state. The
+    /// frontend's own.
+    stack: bool = false,
     /// FM3: the wiring of a form's binds; null: none. The frontend's own.
     form: ?FormWiring = null,
 

@@ -175,6 +175,10 @@ MobileAnim :: { spec : Str }.{
 	outro : MobileAnim -> Attr(s)
 	outro = |a| Static("data-boink-out", a.spec)
 
+	## The exit of a `<screen>` of a native stack: the container plays its own transition and tells the end (docs/MOBILE_NAVIGATION_DESIGN.md, rule O6). The route scan puts it on each screen; it is not an animation of the page.
+	screen : {} -> MobileAnim
+	screen = |_| { spec: "screen" }
+
 	## The play when a keyed item moves (`animate:`, FLIP): `data-boink-animate`.
 	animate : MobileAnim -> Attr(s)
 	animate = |a| Static("data-boink-animate", a.spec)
@@ -305,3 +309,6 @@ expect MobileAnim.fade({}).repeat(2).forever().text() == MobileAnim.fade({}).for
 expect MobileAnim.fade({}).forever().repeat(1).text() == MobileAnim.fade({}).text()
 expect MobileAnim.fade({}).alternate().alternate().text() == MobileAnim.fade({}).alternate().text()
 expect MobileAnim.per_os({ android: MobileAnim.fade({}), ios: MobileAnim.fly({}) }).forever().alternate().text() == MobileAnim.per_os({ android: MobileAnim.fade({}).forever().alternate(), ios: MobileAnim.fly({}).forever().alternate() }).text()
+
+# NV4: the exit of a screen of a native stack is the spec `screen`.
+expect static_of(MobileAnim.outro(MobileAnim.screen({}))) == Ok(("data-boink-out", "screen"))

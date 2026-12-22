@@ -1,0 +1,83 @@
+0 step "start"
+0 start ""
+1 step "expect-current-location \"/\""
+1 step "expect-back 0"
+1 step "dump"
+1 step "click button \"open\""
+1 dispatch 4 0 "" -> 1
+2 step "expect-current-location \"/posts/1\""
+2 step "expect-back 1"
+2 step "dump"
+2 step "back"
+3 step "left"
+3 left 6 -> 1
+4 step "expect-current-location \"/\""
+4 step "expect-back 0"
+4 step "dump"
+4 step "back"
+4 step "expect-current-location \"/\""
+4 step "click button \"open\""
+4 dispatch 4 0 "" -> 1
+5 step "click button \"next\""
+5 dispatch 4294967304 2 "" -> 1
+6 step "expect-current-location \"/posts/2\""
+6 step "click button \"like\" @1"
+6 dispatch 12 1 "" -> 1
+7 step "dump"
+7 step "fill text-field@1 \"x\""
+7 dispatch 12 0 "x" -> 1
+8 step "expect-back 2"
+8 step "back"
+9 step "expect-current-location \"/posts/2\""
+9 step "dump"
+9 step "click button \"stay\""
+9 dispatch 16 0 "" -> 1
+10 step "expect-current-location \"/posts/2\""
+10 step "expect-back 2"
+10 step "dump"
+10 step "back"
+11 step "back"
+12 step "click button \"leave\""
+12 dispatch 4294967311 0 "" -> 1
+13 step "left"
+13 left 10 -> 1
+14 step "expect-current-location \"/posts/1\""
+14 step "expect-back 1"
+14 step "dump"
+14 step "fill text-field \"y\""
+14 dispatch 4294967304 0 "y" -> 1
+15 step "click button \"next\""
+15 dispatch 4294967304 2 "" -> 1
+16 step "expect-current-location \"/posts/2\""
+16 step "dump"
+16 step "expect-back 1"
+16 step "back"
+17 step "left"
+17 left 4294967307 -> 1
+18 step "expect-current-location \"/posts/1\""
+18 step "expect-back 2"
+18 step "fill text-field \"\""
+18 dispatch 4294967304 0 "" -> 1
+19 step "expect-back 1"
+19 step "back"
+20 step "left"
+20 left 4294967302 -> 1
+21 step "expect-current-location \"/\""
+21 step "expect-back 0"
+21 step "navigate \"/posts/3\""
+22 step "expect-current-location \"/posts/3\""
+22 step "navigate \"/posts/4\""
+23 step "expect-current-location \"/posts/4\""
+23 step "expect-back 1"
+23 step "back"
+24 step "left"
+24 left 8589934603 -> 1
+25 step "expect-current-location \"/posts/3\""
+25 step "expect-back 2"
+25 step "back"
+26 step "expect-current-location \"/posts/3\""
+26 step "click button \"stay\""
+26 dispatch 12884901900 0 "" -> 1
+27 step "expect-current-location \"/posts/3\""
+27 step "dump"
+27 step "render"

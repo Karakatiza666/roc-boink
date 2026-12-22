@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Router
+Model : { likes : U64 }
+
+# " asks" while a navigation is held: the question of this page.
+asks : Router.Nav -> Str
+asks = |n|
+	match n.held {
+		None => ""
+		Held(_) => " asks"
+	}
+</script>
+<script module lang="roc">
+init : { id : U64 } -> Model
+init = |_| { likes: 0 }
+</script>
+<column>
+	<boink:title>Post {params.id}</boink:title>
+	<bar size={Large}>
+		<button id="like" onclick={|_| likes = likes + 1}>like</button>
+	</bar>
+	<text>post {params.id} likes {likes} url {nav.url} at {nav.at}{asks(nav)}</text>
+</column>

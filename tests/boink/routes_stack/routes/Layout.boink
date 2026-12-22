@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { user : Str }
+</script>
+<script module lang="roc">
+init : Str -> Model
+init = |flags| { user: flags }
+</script>
+<column>
+	<text id="user">user {user} at {nav.url}</text>
+	{@render children()}
+</column>

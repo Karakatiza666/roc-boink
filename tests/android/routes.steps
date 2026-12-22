@@ -1,11 +1,12 @@
-# examples/android/routes on the Android recording sink (NV3): the system Back of a routed app. `back` is the
-# system Back that goes to the router (boink_engine_nav_go(-1)); `expect-back N` is boink_engine_nav_back: 0 the
-# app leaves, 1 one entry back is free, 2 a leave guard holds it.
+# examples/android/routes on the Android recording sink (NV3, NV4): the system Back of a routed app, on the native stack.
+# `back` is the system Back that goes to the router (boink_engine_nav_go(-1)); `expect-back N` is boink_engine_nav_back:
+# 0 the app leaves, 1 one entry back is free, 2 a leave guard of a screen that the Back drops holds it. Each open page is
+# a `screen` of the `stack`, the last one on top; `@1` (`text-field@1`) names the element of the second screen.
 start
 expect-current-location "/"
 expect-back 0
 dump
-# Open the first post: Back is free; the Back returns to the home.
+# Open the first post: the home stays below it; Back is free and returns to the home with its state.
 click button "open"
 expect-current-location "/posts/1"
 expect-back 1
@@ -14,16 +15,17 @@ back
 left
 expect-current-location "/"
 expect-back 0
+dump
 # At the first entry there is nothing back: the app would leave (the host does not call go).
 back
 expect-current-location "/"
 click button "open"
 click button "next"
 expect-current-location "/posts/2"
-click button "like"
+click button "like" @1
 dump
 # A draft holds the Back: the page shows its question, and Stay keeps the page and its draft.
-fill text-field "x"
+fill text-field@1 "x"
 expect-back 2
 back
 expect-current-location "/posts/2"
@@ -36,21 +38,25 @@ dump
 back
 back
 click button "leave"
+left
 expect-current-location "/posts/1"
 expect-back 1
 dump
-# A push is held by the guard of the page it leaves, as on the web (one page is mounted).
+# A push over a page with a draft is free: the page stays below with its draft (docs/MOBILE_NAVIGATION_DESIGN.md 6.3).
 fill text-field "y"
 click button "next"
-expect-current-location "/posts/1"
+expect-current-location "/posts/2"
 dump
-click button "stay"
+# The Back from the new page is free (the guard is in the page below it); the Back from the page with the draft is held.
+expect-back 1
+back
+left
+expect-current-location "/posts/1"
+expect-back 2
 fill text-field ""
 expect-back 1
-click button "next"
-expect-current-location "/posts/2"
 back
-back
+left
 expect-current-location "/"
 expect-back 0
 # A restore pushes the saved URLs: post 3 opens with a draft, and its guard does not hold the push to post 4.
@@ -58,15 +64,16 @@ navigate "/posts/3"
 expect-current-location "/posts/3"
 navigate "/posts/4"
 expect-current-location "/posts/4"
+# Post 3 is covered: its guard does not hold the Back from post 4.
 expect-back 1
 back
+left
 expect-current-location "/posts/3"
-# The guard works again after the restore: the Back to the page below is held, and Stay keeps the page.
+# The guard works again on top: the Back to the page below is held, and Stay keeps the page.
 expect-back 2
 back
 expect-current-location "/posts/3"
 click button "stay"
 expect-current-location "/posts/3"
-left
 dump
 render
