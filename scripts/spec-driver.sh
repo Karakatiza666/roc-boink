@@ -542,6 +542,16 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-navigate-ignored "a push that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "push /link"' "at the held push of navigate" || exit 1
 		kill_host_mutant tests/dvui/scripts/leave.scm dvui-leave-back-ignored "a Back that ignores the leave guard" '^fail [0-9]* expect-text css "#held" "pop /"' "at the held Back" || exit 1
 	fi
+	# The form wiring on DVUI (BOINK_SPEC_MUTANT on both spec hosts): no `blur` when a text input
+	# loses the focus, focus requests dropped, `maxlength` ignored; on the walk also no error border.
+	if [ "$host" != blitz ]; then
+		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-blur-unsent "no blur from a text input" '^fail 5 expect-text css "#name-issue" "At least 2 characters"' "at the issue after the blur" || exit 1
+		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-focus-ignored "focus requests dropped" '^fail [0-9]* expect-focused label "Name"' "at the focus after the invalid submit" || exit 1
+		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-maxlength-ignored "maxlength ignored" '^fail [0-9]* expect-attr label "Name" "value" "Annabel Smit"' "at the cut name" || exit 1
+	fi
+	if [ "$host" = dvui-walk ]; then
+		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-invalid-undrawn "no error border" '^fail 7 host "expect" "styles"' "at the styles of the invalid name" || exit 1
+	fi
 	# DV3: the router on DVUI (nav.zig, BOINK_SPEC_MUTANT on the spec host): events of the history that
 	# reach no `boink.nav` port, and Back and Forward gestures that move nothing.
 	if [ "$host" = dvui ]; then

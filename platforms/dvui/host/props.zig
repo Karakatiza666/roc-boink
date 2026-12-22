@@ -74,6 +74,12 @@ pub const Style = struct {
     password: bool = false,
     tab_index: ?u16 = null,
     autofocus: bool = false,
+    /// The field is invalid (`invalid="true"`, the form wiring): the error border.
+    invalid: bool = false,
+    /// `maxlength`: the most characters the user can type into a text input (0: no limit).
+    max_len: u32 = 0,
+    /// A `button` with `submit`: a click also sends `submit` to the `form` around it.
+    submit: bool = false,
     lo: f64 = 0,
     hi: f64 = 1,
     step: ?f64 = null,
@@ -520,6 +526,25 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return N;
             }
         }.f },
+        .{ "invalid", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.invalid = if (std.mem.eql(u8, v, "true")) true else if (std.mem.eql(u8, v, "false")) false else return null;
+                return P;
+            }
+        }.f },
+        .{ "maxlength", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                // "": no limit (the form wiring's value for a field with no `max_len`).
+                s.max_len = if (v.len == 0) 0 else std.fmt.parseInt(u32, v, 10) catch return null;
+                return N;
+            }
+        }.f },
+        .{ "submit", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.submit = flag(v) orelse return null;
+                return N;
+            }
+        }.f },
         .{ "min", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
                 s.lo = num64(v) orelse return null;
@@ -890,6 +915,8 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         .{ "transition", "150" }, .{ "motion", "vertical" }, .{ "depth", "2" }, .{ "branch", "true" },
         .{ "expanded", "a\nb" }, .{ "expanded", "" }, .{ "indent", "12" }, .{ "alpha", "" },
         .{ "col_align", "start end center" }, .{ "resizable", "" }, .{ "col_widths", "120 0 80.5" },
+        // Forms.
+        .{ "invalid", "true" }, .{ "invalid", "false" }, .{ "maxlength", "12" }, .{ "maxlength", "" }, .{ "submit", "" },
     };
     for (cases3) |c| {
         var s = Style{};

@@ -179,6 +179,13 @@ pub var OPS_DONE: u64 = 0;
 const gpa = std.heap.c_allocator;
 const NONE = tree_mod.NONE;
 
+/// A test-only host mutant of the spec hosts (`BOINK_SPEC_MUTANT`, `scripts/spec-driver.sh`) on the
+/// engine: `dvui-blur-unsent`, `dvui-maxlength-ignored`, `dvui-focus-ignored` (the walk's: `walk.zig`).
+fn specMutant(name: []const u8) bool {
+    if (!@hasDecl(@import("root"), "spec_steps")) return false;
+    return std.mem.eql(u8, std.mem.span(std.c.getenv("BOINK_SPEC_MUTANT") orelse ""), name);
+}
+
 /// At most this many script lines (a bound on the run).
 const MAX_STEPS = 10_000;
 
@@ -397,6 +404,63 @@ pub const Run = struct {
         r.afterStep();
     }
 
+    /// The node that Enter in `h` submits: `h` with its own handler, else the `form` around it
+    /// that has one, else `h` (as the walk's `submitTarget`).
+    pub fn submitTarget(r: *Run, h: u32) u32 {
+        if (r.tree.handlerOf(h, "submit") != null) return h;
+        const f = r.tree.formOf(h);
+        return if (f != NONE and r.tree.handlerOf(f, "submit") != null) f else h;
+    }
+
+    /// The text that typing `text` into entry `h` leaves: at most its `maxlength` characters.
+    pub fn typedText(r: *Run, h: u32, text: []const u8) []const u8 {
+        const max = r.tree.node(h).style.max_len;
+        if (max == 0 or specMutant("dvui-maxlength-ignored")) return text;
+        var i: usize = 0;
+        var k: u32 = 0;
+        while (i < text.len and k < max) : (k += 1) i += std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
+        return text[0..@min(i, text.len)];
+    }
+
+    /// The focus moves to `h` on the engine (a focus step, a focus request): `focus` "false" and,
+    /// on a text field, `blur` at the old node, then `focus` "true" at `h` (handlers only).
+    pub fn moveFocus(r: *Run, h: u32) void {
+        if (r.focus == h) return;
+        const old = r.focus;
+        r.focus = h;
+        r.focusEvent(old, "false");
+        if (r.failed) return;
+        r.blurEvent(old);
+        if (r.failed or h == NONE) return;
+        r.focusEvent(h, "true");
+    }
+
+    /// `focus` with "true" or "false" at node h, when it is live and has its own handler.
+    pub fn focusEvent(r: *Run, h: u32, data: []const u8) void {
+        const t = r.tree;
+        if (h == NONE or !t.node(h).live or t.isLeaving(h) or t.handlerOf(h, "focus") == null) return;
+        r.fire(h, "focus", data);
+    }
+
+    /// `blur` at a text field that lost the focus, when it is live and has a handler (forms).
+    pub fn blurEvent(r: *Run, h: u32) void {
+        const t = r.tree;
+        if (h == NONE or !t.node(h).live or t.isLeaving(h) or t.handlerOf(h, "blur") == null) return;
+        if (t.node(h).kind != .text_input and t.node(h).kind != .text_area) return;
+        if (specMutant("dvui-blur-unsent")) return;
+        r.fire(h, "blur", "");
+    }
+
+    /// A focus request of the last step (`Ctx.focus!`), headless: the walk's `widgets.focusAsk`
+    /// moves DVUI's focus; here `Run.focus` moves (`moveFocus`).
+    fn focusAsks(r: *Run) void {
+        const ask = tasks.takeFocusAsk() orelse return;
+        defer tasks.freeFocusAsk(ask);
+        if (specMutant("dvui-focus-ignored")) return;
+        const h = r.tree.focusTarget(ask.sel, ask.last);
+        if (h != NONE) r.moveFocus(h);
+    }
+
     /// The checks after the mount and after every event.
     /// The range event of each lazy each, headless: the places the engine mounts (the host has no
     /// layout, so these are the places in view) and the length, once after the mount and again
@@ -490,6 +554,7 @@ pub const Run = struct {
         if (!use_dvui) r.tree.tweenTick(tasks.clockNs());
         if (!use_dvui) r.lazyFires();
         if (!use_dvui) r.mediaFires();
+        if (!use_dvui) r.focusAsks();
         r.inlineExpects();
         r.law();
         var rep: std.ArrayList(u8) = .empty;
@@ -601,19 +666,22 @@ pub const Run = struct {
         if (eq(u8, cmd, "type")) {
             if (w.len != 3) return r.fail("usage: type SEL \"text\" [@n]", .{});
             const h = r.target(w[1], t.nth, "input") orelse return;
-            // The entry's own buffer (what DVUI edits) takes the text first.
+            // The entry's own buffer (what DVUI edits) takes the text first, cut at `maxlength`.
+            const typed = r.typedText(h, w[2]);
             const n = r.tree.node(h);
             n.edit.clearRetainingCapacity();
-            n.edit.appendSlice(gpa, w[2]) catch roc.guard.fatal("out of memory");
+            n.edit.appendSlice(gpa, typed) catch roc.guard.fatal("out of memory");
             r.focus = h;
-            return r.fire(h, "input", w[2]);
+            return r.fire(h, "input", typed);
         }
         if (eq(u8, cmd, "key")) {
             if (w.len != 2) return r.fail("usage: key NAME", .{});
             if (!eq(u8, w[1], "enter")) return r.fail("only `key enter` is supported (phase 8 adds keys)", .{});
             if (r.focus == NONE or !r.tree.node(r.focus).live) return r.fail("no focused node", .{});
-            if (r.tree.handlerOf(r.focus, "submit") == null) return r.fail("the focused node has no submit handler", .{});
-            return r.fire(r.focus, "submit", "");
+            // An input with no submit handler submits the `form` around it.
+            const at = r.submitTarget(r.focus);
+            if (r.tree.handlerOf(at, "submit") == null) return r.fail("the focused node has no submit handler", .{});
+            return r.fire(at, "submit", "");
         }
         if (eq(u8, cmd, "toggle")) {
             if (w.len != 2) return r.fail("usage: toggle SEL [@n]", .{});

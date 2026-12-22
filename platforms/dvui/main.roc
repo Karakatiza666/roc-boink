@@ -245,7 +245,13 @@ ctx_for = |block| {
 			# command (`a` the port, `b` the text) moves the history, and the event comes back on
 			# the app's `<boink:port name="boink.nav">` after the handler (`Host.call!` kind 92).
 			6 => if (a == "boink.nav") nav!(b)
-			# Modals, focus and the other ports have no desktop meaning yet.
+			# `ctx.focus!` and `ctx.focus_last!`: the selector and "first" or "last"; the walk
+			# moves the focus after the act (call kind 87).
+			9 => {
+				_ = Host.call!(87, 0, a, b.to_utf8())
+				{}
+			}
+			# Modals and the other ports have no desktop meaning yet.
 			_ => {}
 		},
 	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up

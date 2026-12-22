@@ -415,18 +415,22 @@ const Spec = struct {
         }
         if (t.node(h).flags.checked == want) return;
         const gen = t.node(h).gen;
+        if (!walking) {
+            s.takeFocus(h);
+            if (s.r.failed) return;
+        }
         if (walking) W.toggle(s.r, h) else if (s.bubble(h, "change", if (want) "true" else "false") == 0) return s.fail("no change handler on the element or above it", .{});
         if (s.r.failed) return;
         const nd = t.node(h);
         if (nd.live and nd.gen == gen and nd.flags.checked != want) s.fail("the change did not change the checked state", .{});
     }
 
-    /// The engine's focus event (FS1): `focus` with "true" or "false" at node h, when it is
-    /// live and has its own handler (`on_focus` does not bubble).
-    fn focusEvent(s: *Spec, h: u32, data: []const u8) void {
-        const t = s.r.tree;
-        if (h == NONE or !t.node(h).live or t.isLeaving(h) or t.handlerOf(h, "focus") == null) return;
-        s.r.fire(h, "focus", data);
+    /// The engine's click, fill, check and pick take the focus with no `focus` events (as
+    /// before FS1); a text field that loses it hears `blur` (forms), as on the walk.
+    fn takeFocus(s: *Spec, h: u32) void {
+        const old = s.r.focus;
+        s.r.focus = h;
+        if (old != h) s.r.blurEvent(old);
     }
 
     // ------------------------------------------------------------ steps
@@ -476,14 +480,22 @@ const Spec = struct {
             if (eq(u8, cmd, "click")) {
                 const h = s.actionable(l) orelse return;
                 if (walking) return W.click(s.r, h);
-                s.r.focus = h;
+                s.takeFocus(h);
+                if (s.r.failed) return;
+                const gen = t.node(h).gen;
                 _ = s.bubble(h, "click", "");
+                // Forms: a `submit` button submits the `form` around it, after its own click.
+                const nd = t.node(h);
+                if (s.r.failed or !nd.live or nd.gen != gen or !nd.style.submit or nd.flags.disabled) return;
+                const f = t.formOf(h);
+                if (f != NONE and t.handlerOf(f, "submit") != null) s.r.fire(f, "submit", "");
                 return;
             }
             // The focus steps (FS1) on both drivers. The walk moves DVUI's own focus; the
             // engine moves `Run.focus` and fires `focus` "false" at the old node and "true" at
-            // the new one (`on_focus` does not bubble). The engine's click, fill and submit
-            // set `Run.focus` with no events, as before FS1 (tests/dvui/sched has `on_focus`).
+            // the new one (`on_focus` does not bubble), and `blur` at an old text field. The
+            // engine's click, fill, check and pick set `Run.focus` with no `focus` events, as
+            // before FS1 (tests/dvui/sched has `on_focus`); an old text field hears `blur`.
             if (eq(u8, cmd, "focus") or eq(u8, cmd, "blur") or eq(u8, cmd, "expect-focused")) {
                 if (rest.len != 0) return s.fail("usage: {s} LOC", .{cmd});
                 if (eq(u8, cmd, "expect-focused")) {
@@ -499,17 +511,12 @@ const Spec = struct {
                 if (eq(u8, cmd, "focus")) {
                     const h = s.actionable(l) orelse return;
                     // An element that cannot take the focus keeps it where it was.
-                    if (!Tree.focusableKind(t.node(h).kind) or s.r.focus == h) return;
-                    const old = s.r.focus;
-                    s.r.focus = h;
-                    s.focusEvent(old, "false");
-                    if (s.r.failed) return;
-                    return s.focusEvent(h, "true");
+                    if (!Tree.focusableKind(t.node(h).kind)) return;
+                    return s.r.moveFocus(h);
                 }
                 const h = s.resolve(l) orelse return;
                 if (s.r.focus != h) return;
-                s.r.focus = NONE;
-                return s.focusEvent(h, "false");
+                return s.r.moveFocus(NONE);
             }
             // The walk's steps (Step.dvui_walk_runs): the engine has no pointer or box.
             if (eq(u8, cmd, "pointer-move") or eq(u8, cmd, "expect-visible")) {
@@ -528,12 +535,15 @@ const Spec = struct {
                     else => return s.fail("fill needs a text_input or text_area, got <{s}>", .{t.tagOf(h)}),
                 }
                 if (walking) return W.fill(s.r, h, rest[0]);
-                // The entry's own buffer (what DVUI edits) takes the text first, as `type`.
+                s.takeFocus(h);
+                if (s.r.failed) return;
+                // The entry's own buffer (what DVUI edits) takes the text first, as `type`
+                // (at most its `maxlength` characters).
+                const typed = s.r.typedText(h, rest[0]);
                 const n = t.node(h);
                 n.edit.clearRetainingCapacity();
-                n.edit.appendSlice(gpa, rest[0]) catch oom();
-                s.r.focus = h;
-                _ = s.bubble(h, "input", rest[0]);
+                n.edit.appendSlice(gpa, typed) catch oom();
+                _ = s.bubble(h, "input", typed);
                 return;
             }
             if (eq(u8, cmd, "dispatch")) {
@@ -559,6 +569,8 @@ const Spec = struct {
                 const h = s.actionable(l) orelse return;
                 if (t.node(h).kind != .select) return s.fail("select-option needs a select, got <{s}>", .{t.tagOf(h)});
                 if (walking) return W.select(s.r, h, rest[0]);
+                s.takeFocus(h);
+                if (s.r.failed) return;
                 if (s.bubble(h, "change", rest[0]) == 0) s.fail("no change handler on the element or above it", .{});
                 return;
             }

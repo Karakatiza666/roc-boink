@@ -1,0 +1,54 @@
+<script lang="roc">
+import core.Ctx
+import core.Form
+import valid.Checked
+import valid.Schema
+import valid.Text
+import valid.Value
+
+# The form wiring of the DVUI target: each bind into `profile.draft` gets its key and `edit`; a
+# text input or a text area is touched on `blur`, a choice (checkbox, toggle, select, radio
+# group) when it changes; each field gets `invalid` and a text field `maxlength` from the
+# rules (`max_len`); the `<form>` gets the focus effect, which moves the focus to `[invalid]`.
+Out : { nick : Str, bio : Str, tier : Str, size : Str, news : Bool, dark : Bool }
+
+Draft := { nick : Str, bio : Str, tier : Str, size : Str, news : Bool, dark : Bool }.{
+	check : Draft -> Checked.Report(Out, [])
+	check = |d| rules.report(d)
+	is_eq : _
+}
+
+rules : Schema(Draft, Out, [])
+rules = Schema.object(
+	|d| {
+		nick: Text.new({}).trim().min_len(2).max_len(16).at("nick", d.nick),
+		bio: Text.new({}).max_len(140).at("bio", d.bio),
+		tier: Value.new({}).at("tier", d.tier),
+		size: Value.new({}).at("size", d.size),
+		news: Value.new({}).at("news", d.news),
+		dark: Value.new({}).at("dark", d.dark),
+	}.Checked,
+)
+
+Model : { profile : Form(Draft, Checked.Code([])), saved : U64 }
+</script>
+
+<window title="Forms">
+	<form gap="4" onsubmit={|_| saved = saved + 1}>
+		<text_input bind:value={profile.draft.nick} a11y="Nick" />
+		<text_area bind:value={profile.draft.bio} a11y="Bio" />
+		<select bind:selected={profile.draft.tier} a11y="Tier">
+			<option key="a">A</option>
+			<option key="b">B</option>
+		</select>
+		<radio_group bind:selected={profile.draft.size} a11y="Size">
+			<option key="s">S</option>
+			<option key="m">M</option>
+		</radio_group>
+		<checkbox bind:checked={profile.draft.news} a11y="News">News</checkbox>
+		<toggle bind:checked={profile.draft.dark} a11y="Dark">Dark</toggle>
+		<button submit>Save</button>
+		<label>{saved}</label>
+		<label>{if profile.state == Editing "" else "busy"}</label>
+	</form>
+</window>

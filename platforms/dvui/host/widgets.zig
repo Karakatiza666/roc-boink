@@ -95,6 +95,19 @@ pub fn beginWalk(w: *Walker) void {
     w.wid.sliders.clearRetainingCapacity();
     cull.beginWalk(w);
     keySubs(w, .before, NONE);
+    focusAsk(w);
+}
+
+/// A focus request since the last frame (`Ctx.focus!`, `tasks.takeFocusAsk`): the focus moves
+/// to the widget of the first (or last) match that the last frame drew.
+fn focusAsk(w: *Walker) void {
+    const r = tasks.takeFocusAsk() orelse return;
+    defer tasks.freeFocusAsk(r);
+    if (walk_mod.specMutant("dvui-focus-ignored")) return;
+    const h = w.tree.focusTarget(r.sel, r.last);
+    if (h == NONE) return;
+    const td = dvui.tagGet(tagName(w, h)) orelse return;
+    dvui.focusWidget(td.id, null, null);
 }
 
 // ---------------------------------------------------------------- helpers

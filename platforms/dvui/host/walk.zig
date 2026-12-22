@@ -816,6 +816,11 @@ pub const Walker = struct {
             o.border = .all(b.px);
             if (resolve(b.color, ctx.tokens)) |c| o.color_border = .{ .color = c };
         }
+        // Forms: an invalid field (`invalid`, the form wiring) has the error border.
+        if (s.invalid and !invalidUndrawn()) {
+            if (o.border == null) o.border = widgetDefaults(n.kind).border orelse .all(1);
+            if (resolve(.{ .token = "danger" }, ctx.tokens)) |c| o.color_border = .{ .color = c };
+        }
         if (s.radius) |r| o.corners = .all(r);
         // CSS M1: per-corner radii.
         if (s.radii) |r| o.corners = .{ .tl = .round(r[0]), .tr = .round(r[1]), .br = .round(r[2]), .bl = .round(r[3]) };
@@ -964,6 +969,8 @@ pub const Walker = struct {
             w.saw_focus = w.saw_focus or has;
             // Batch 2A: a change of focus is a `focus` record (`on_focus`).
             if (has != w.node(h).flags.focused and w.tree.handlerOf(h, "focus") != null) w.push(h, "focus", if (has) "true" else "false");
+            // Forms: a text field that loses the focus is a `blur` record (the form's touch).
+            if (!has and w.node(h).flags.focused and (n.kind == .text_input or n.kind == .text_area) and w.tree.handlerOf(h, "blur") != null and !specMutant("dvui-blur-unsent")) w.push(h, "blur", "");
             w.node(h).flags.focused = has;
         }
         if (td) |t| {
@@ -1079,6 +1086,11 @@ pub const Walker = struct {
         bw.deinit();
         // EV8: a typed click (`Input.PointerEvent`): the mouse's or a finger's, else a key's.
         if (clicked and w.tree.handlerOf(h, "click") != null) pointer.widgetClick(w, h, brect);
+        // Forms: a `submit` button submits the `form` around it, after its own click.
+        if (clicked and n.style.submit and !n.flags.disabled) {
+            const f = w.tree.formOf(h);
+            if (f != NONE and w.tree.handlerOf(f, "submit") != null) w.push(f, "submit", "");
+        }
         // A file button (`Dvui.file_button`, ST1b): the click opens the chooser; its answer
         // is the node's `picked` event (the window loop, `tasks.takePicked`).
         if (clicked and w.tree.attrOf(h, "picks") != null) tasks.chooseFiles(h, n.gen);
@@ -1315,6 +1327,8 @@ pub const Walker = struct {
             .multiline = multi,
             .break_lines = multi,
         }, o);
+        // Forms: the invalid flag for screen readers (AccessKit, in the window host).
+        if (comptime dvui.accesskit_enabled) if (n.style.invalid) if (te.data().accesskit_node()) |ak| dvui.AccessKit.nodeSetInvalid(ak, dvui.AccessKit.Invalid.ak_true);
         // Batch 2A, the IME guard: while composing (a preedit text is selected in the
         // entry) no value splice and no `input`; the commit sends one `input`.
         if (widgets.composing(te.data().id)) |c| n.flags.composing = c;
@@ -1341,6 +1355,7 @@ pub const Walker = struct {
             sug.deinit();
         } else {
             te.processEvents();
+            if (te.text_changed and n.style.max_len > 0) clampEntry(&te, n.style.max_len);
             te.draw();
         }
         const changed = te.text_changed or chosen != null;
@@ -1357,7 +1372,16 @@ pub const Walker = struct {
         }
         if (changed and !n.flags.composing) w.push(h, "input", n.edit.items);
         if (chosen) |c| if (w.tree.handlerOf(h, "suggest") != null) w.push(h, "suggest", c);
-        if (enter) w.push(h, "submit", "");
+        // Enter submits the input; an input with no `submit` handler submits its form.
+        if (enter) w.push(w.submitTarget(h), "submit", "");
+    }
+
+    /// The node that Enter in entry `h` submits: `h` with its own handler, else the `form`
+    /// around it that has one, else `h`.
+    pub fn submitTarget(w: *Walker, h: u32) u32 {
+        if (w.tree.handlerOf(h, "submit") != null) return h;
+        const f = w.tree.formOf(h);
+        return if (f != NONE and w.tree.handlerOf(f, "submit") != null) f else h;
     }
 
     // ------------------------------------------------------------ dispatch
@@ -1462,6 +1486,44 @@ pub const Walker = struct {
         return n;
     }
 };
+
+/// Forms (`maxlength`): an entry over `max` characters after the user's edit loses the
+/// characters past the limit before its caret (the text just typed or pasted), as a browser does.
+pub fn clampEntry(te: *dvui.TextEntryWidget, max: u32) void {
+    if (maxlengthIgnored()) return;
+    const text = te.textGet();
+    const count = std.unicode.utf8CountCodepoints(text) catch return;
+    if (count <= max) return;
+    var extra = count - max;
+    const sel = te.textLayout.selectionGet(text.len);
+    var start = sel.cursor;
+    while (extra > 0 and start > 0) : (extra -= 1) start = dvui.findUtf8Start(text, start - 1);
+    var end = sel.cursor;
+    // The caret at the start (a paste before the text): the cut is after it.
+    while (extra > 0 and end < text.len) : (extra -= 1) end += std.unicode.utf8ByteSequenceLength(text[end]) catch 1;
+    te.textLayout.selection.start = start;
+    te.textLayout.selection.end = end;
+    te.textLayout.selection.cursor = start;
+    te.textTyped("", false);
+}
+
+/// Test-only host mutants of the spec hosts (`BOINK_SPEC_MUTANT`): `dvui-invalid-undrawn` draws
+/// no error border, `dvui-maxlength-ignored` takes any length, `dvui-blur-unsent` sends no
+/// `blur`, `dvui-focus-ignored` drops the focus requests (`widgets.zig`).
+const spec_host = @hasDecl(@import("root"), "spec_steps");
+
+pub fn specMutant(name: []const u8) bool {
+    if (!spec_host) return false;
+    return std.mem.eql(u8, std.mem.span(std.c.getenv("BOINK_SPEC_MUTANT") orelse ""), name);
+}
+
+fn invalidUndrawn() bool {
+    return specMutant("dvui-invalid-undrawn");
+}
+
+fn maxlengthIgnored() bool {
+    return specMutant("dvui-maxlength-ignored");
+}
 
 /// Text entry sync (DESIGN.md 6.11): make the entry's buffer equal `want` without
 /// moving the caret needlessly. Keep the common prefix `p` and suffix `s`, replace the

@@ -468,7 +468,7 @@ A refused pair is a compile error that names the fix ([docs/BOINK_SCHEMA.md](BOI
 |---|---|
 | Web, Blitz | Everything above. On Blitz the focus effect works, and so does `ctx.focus!` from a task or an effect (it is applied after the task ran). Blitz checks only `required` of the native constraints (on text fields, `textarea`, checkbox and radio) and shows no browser message |
 | macOS | Binds with touch on blur, edit, the invalid state of a field, focus on the first invalid field, typed binds, and `maxlength` of a text field from the rules |
-| DVUI | A template calls `F.touch` and `F.edit` itself, as an L3 view does |
+| DVUI | Binds with touch on blur (a text input) or on change (`checkbox`, `toggle`, `slider`, `select`, `radio_group`), edit, the invalid state of a field (the error border, and the invalid flag for screen readers on a text field), focus on the first invalid field, and `maxlength` of a text input from the rules. The fields go in a `<form>`: Enter in a text input with no `onsubmit` of its own, or a click of a `<button submit>`, sends `submit` to it. Example `examples/dvui/form` |
 
 `Form.issues` and `Form.hint` run the draft's `check()` on each call. A form with many fields or rows therefore runs `check()` many times per keystroke: about 0.2 ms for 4 fields, 0.6 ms for 10 rows and 5 ms for 50 rows in a release build (a check build is about 4 times slower). Keep very long forms in pages or sections, or call `check` once in your own hole and read the result.
 

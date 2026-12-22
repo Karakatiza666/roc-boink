@@ -87,6 +87,20 @@ Dvui :: [].{
 		accepts_font = |_| {}
 	}
 
+	## The marker of `form`: a container that takes `submit`.
+	Form := [].{
+		accepts_box : Form -> {}
+		accepts_box = |_| {}
+		accepts_paint : Form -> {}
+		accepts_paint = |_| {}
+		accepts_children : Form -> {}
+		accepts_children = |_| {}
+		accepts_font : Form -> {}
+		accepts_font = |_| {}
+		accepts_submit : Form -> {}
+		accepts_submit = |_| {}
+	}
+
 	## The marker of `label`.
 	Label := [].{
 		accepts_box : Label -> {}
@@ -564,6 +578,11 @@ Dvui :: [].{
 	column : List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
 	column = |props, children| View.node("column", flat(props), children)
 
+	## Children top to bottom, the fields of a form: Enter in a text input in it (with no
+	## `on_submit` of its own), or a click of a `submit` button in it, sends it `submit`.
+	form : List(Prop(s, Dvui.Form)), List(View(s)) -> View(s)
+	form = |props, children| View.node("form", flat(props), children)
+
 	## Children left to right.
 	row : List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
 	row = |props, children| View.node("row", flat(props), children)
@@ -749,6 +768,18 @@ Dvui :: [].{
 
 	placeholder : Str -> Prop(s, w) where [w.accepts_edit : w -> {}]
 	placeholder = |t| Prop.static("placeholder", t)
+
+	## The most characters the user can type (0: no limit). The model can still set a longer text.
+	maxlength : U32 -> Prop(s, w) where [w.accepts_edit : w -> {}]
+	maxlength = |n| Prop.static("maxlength", if n == 0 "" else n.to_str())
+
+	## The field is invalid: the error border, and the invalid flag for screen readers.
+	invalid_of : (s -> Bool) -> Prop(s, w) where [w.accepts_focus : w -> {}]
+	invalid_of = |f| Prop.one(Hole(11, "invalid", View.str_fn(|m| if f(m) "true" else "false")))
+
+	## The button submits the `form` around it (after its own `on_click`).
+	submit : {} -> Prop(s, Dvui.Button)
+	submit = |{}| Prop.static("submit", "")
 
 	## The children are its label (text only).
 	checkbox : List(Prop(s, Dvui.Checkbox)), List(View(s)) -> View(s)
@@ -1064,6 +1095,10 @@ Dvui :: [].{
 
 	on_focus_with : (Bool, s, Ctx(s) => s) -> Prop(s, w) where [w.accepts_focus : w -> {}]
 	on_focus_with = |h!| Prop.one(On("focus", 0, With(|s, _, _, ev, ctx| h!(ev == "true", s, ctx))))
+
+	## A text input or a text area lost the keyboard focus.
+	on_blur : (s -> s) -> Prop(s, w) where [w.accepts_edit : w -> {}]
+	on_blur = |k| Prop.one(On("blur", 0, Pure(|s, _, _, _| k(s))))
 
 	## The pointer came over a container (True) or left it (False). Prefer
 	## `hover(...)` or `styled` for looks: they need no handler.

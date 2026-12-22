@@ -134,6 +134,8 @@ pub const Kind = enum(u8) {
 
 const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
     .{ "window", .window },             .{ "column", .column },       .{ "row", .row },
+    // A form is a column; the walk and the drivers find it by its tag (`formOf`).
+    .{ "form", .column },
     .{ "flow", .flow },                 .{ "stack", .stack },         .{ "grid", .grid },
     .{ "scroll", .scroll },             .{ "spacer", .spacer },       .{ "separator", .separator },
     .{ "label", .label },               .{ "button", .button },       .{ "text_input", .text_input },
@@ -1272,6 +1274,38 @@ pub const Tree = struct {
         if (h != 0 and t.matches(selector, h)) out.append(t.gpa, h) catch oom();
         var c = t.nodes.items[h].first;
         while (c != NONE) : (c = t.nodes.items[c].next) t.selectFrom(c, selector, out);
+    }
+
+    /// The nearest `form` element around node `h` (not `h` itself), or NONE.
+    pub fn formOf(t: *const Tree, h: u32) u32 {
+        var at = t.nodes.items[h].parent;
+        while (at != NONE and at != 0) : (at = t.nodes.items[at].parent) {
+            if (t.nodes.items[at].pkind == .element and std.mem.eql(u8, t.tagOf(at), "form")) return at;
+        }
+        return NONE;
+    }
+
+    /// The node of a focus request (`Ctx.focus!`, `focus_last!`): the first (or last) live
+    /// element in document order that matches `selector` and can take the focus. `#id`,
+    /// `[invalid]` (its `invalid` attribute is "true") or a selector of `matches`. NONE: none.
+    pub fn focusTarget(t: *const Tree, selector: []const u8, last: bool) u32 {
+        var found: u32 = NONE;
+        t.focusFrom(0, selector, last, &found);
+        return found;
+    }
+
+    fn focusFrom(t: *const Tree, h: u32, selector: []const u8, last: bool, found: *u32) void {
+        if (!last and found.* != NONE) return;
+        const n = &t.nodes.items[h];
+        if (h != 0 and n.live and n.pkind == .element and focusableKind(n.kind) and !t.isLeaving(h)) {
+            const hit = if (std.mem.eql(u8, selector, "[invalid]"))
+                std.mem.eql(u8, t.attrOf(h, "invalid") orelse "false", "true")
+            else
+                t.matches(selector, h);
+            if (hit) found.* = h;
+        }
+        var c = n.first;
+        while (c != NONE) : (c = t.nodes.items[c].next) t.focusFrom(c, selector, last, found);
     }
 
     /// The handler of `event` on node `h`, if any.

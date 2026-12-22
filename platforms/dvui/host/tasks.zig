@@ -1792,6 +1792,12 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         scrollToCall(a.text(), a.body());
         return answer(200, 0, "", "");
     }
+    // `Ctx.focus!` and `focus_last!` (say kind 9): `text` the selector, `body` "first" or
+    // "last"; the walk (or the engine driver) takes it after the act. Any mode.
+    if (kind == 87) {
+        focusCall(a.text(), a.body());
+        return answer(200, 0, "", "");
+    }
     // DV3: a command of the router's port `boink.nav` (`Ctx.port_send!`, say kind 6): the history
     // moves now, its event goes to the app after the act (`nav.zig`, `engine.zig` `deliverNav`). Any mode.
     if (kind == 92) {
@@ -2663,6 +2669,27 @@ pub fn takeScrollTo() ?ScrollTo {
 pub fn freeScrollTo(r: ScrollTo) void {
     gpa.free(r.sel);
     gpa.free(r.spec);
+}
+
+/// A focus request of a handler or a task (`Ctx.focus!`): the selector, and the last match
+/// in place of the first. The last request wins: one focus at a time.
+pub const FocusAsk = struct { sel: []u8, last: bool };
+var focus_ask: ?FocusAsk = null;
+
+fn focusCall(sel: []const u8, which: []const u8) void {
+    if (focus_ask) |old| gpa.free(old.sel);
+    focus_ask = .{ .sel = gpa.dupe(u8, sel) catch oom(), .last = std.mem.eql(u8, which, "last") };
+}
+
+/// The focus request not taken yet (the caller frees `sel` with `gpa`, `freeFocusAsk`).
+pub fn takeFocusAsk() ?FocusAsk {
+    const r = focus_ask;
+    focus_ask = null;
+    return r;
+}
+
+pub fn freeFocusAsk(r: FocusAsk) void {
+    gpa.free(r.sel);
 }
 
 fn pointerEffect(num: u64, text: []const u8) void {

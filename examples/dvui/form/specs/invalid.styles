@@ -1,0 +1,17 @@
+theme dark=false fill=#ffffffff text=#000000ff border=#999999ff focus=#3584e4ff control=#e0e0e0ff highlight=#3584e4ff err=#e01b24ff control_text=-
+n1 window
+n2 column pad=16,16,16,16
+n3 form
+n4 text_input#name border=1:#e01b24ff radius=5
+n5 label#name-issue fg=#e01b24ff
+n7 text_input#email border=1 radius=5
+n8 label#email-issue fg=#e01b24ff
+n10 radio_group
+n11 option radius=2 pad=6,6,6,6
+n13 option radius=2 pad=6,6,6,6
+n15 option radius=2 pad=6,6,6,6
+n17 checkbox#agree radius=2 pad=6,6,6,6
+n19 label#agree-issue fg=#e01b24ff
+n21 button#save radius=5 pad=6,6,6,6
+n22 text "Save"
+n23 label#status

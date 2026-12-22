@@ -1,0 +1,78 @@
+<script lang="roc">
+import core.Ctx
+import core.Form
+import core.Http
+import valid.Checked
+import valid.Schema
+import valid.Text
+import valid.Value
+
+# A sign-up form on the DVUI platform: the draft binds to a `Form`, and its `check` is a `valid`
+# schema, so the rules are the web form's. boink writes the key and `edit` of each bind; the radio
+# group and the checkbox are touched when they change, a text input when it loses the focus
+# (`blur`) or at the submit (`touch("")`), which shows every issue and sends only a valid draft.
+# An invalid field has `invalid` (the error border), and a failed submit moves the focus to the
+# first one. The name takes at most 12 characters (`maxlength`). A 422 answer puts the server's
+# text at its field.
+Code : Checked.Code([Reserved])
+
+User : { name : Str, email : Str, plan : Str, agree : Bool }
+
+Draft := { name : Str, email : Str, plan : Str, agree : Bool }.{
+	check : Draft -> Checked.Report(User, [Reserved])
+	check = |d| user.report(d)
+	is_eq : _
+}
+
+user : Schema(Draft, User, [Reserved])
+user = Schema.object(
+	|d| {
+		name: Text.new({}).trim().min_len(2).check(|n| n != "root", Reserved).at("name", d.name),
+		email: Text.new({}).trim().email().at("email", d.email),
+		plan: Value.new({}).at("plan", d.plan),
+		agree: Value.new({}).accepted().at("agree", d.agree),
+	}.Checked,
+)
+
+en : Code -> Str
+en = |c| Checked.en(c, |Reserved| "That name is reserved")
+
+spec : Form.Spec(Draft, User, Code)
+spec = { send!: |u, io| Http.post("https://example.com/api/signup").json(u).send!(io, Http.empty), later: [] }
+
+status : [Editing, Sending, Sent, Failed(Http.Problem)] -> Str
+status = |s|
+	match s {
+		Editing => ""
+		Sending => "Saving..."
+		Sent => "Saved"
+		Failed(_) => "Could not save"
+	}
+
+Model : { signup : Form(Draft, Code) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { signup: Form.new({ name: "", email: "", plan: "Free", agree: Bool.False }) }
+</script>
+
+<window title="Sign up">
+	<column pad="16" gap="8" width="360">
+		<form gap="4" onsubmit={|_, ctx| ctx.at(signup).run!(|io, w| Form.submit!(w, io, spec))}>
+			<text_input id="name" bind:value={signup.draft.name} placeholder="Name" a11y="Name" maxlength={12} />
+			<label id="name-issue" fg="@danger">{signup.issues("name").first().map_ok(|x| en(x.code)) ?? ""}</label>
+			<text_input id="email" bind:value={signup.draft.email} placeholder="Email" a11y="Email" />
+			<label id="email-issue" fg="@danger">{signup.issues("email").first().map_ok(|x| en(x.code)) ?? ""}</label>
+			<radio_group bind:selected={signup.draft.plan} a11y="Plan">
+				<option key="Free">Free</option>
+				<option key="Pro">Pro</option>
+				<option key="Team">Team</option>
+			</radio_group>
+			<checkbox id="agree" bind:checked={signup.draft.agree} a11y="Agree">I agree</checkbox>
+			<label id="agree-issue" fg="@danger">{signup.issues("agree").first().map_ok(|x| en(x.code)) ?? ""}</label>
+			<button id="save" submit disabled={signup.state == Sending}>Save</button>
+			<label id="status">{status(signup.state)}</label>
+		</form>
+	</column>
+</window>
