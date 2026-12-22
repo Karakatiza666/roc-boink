@@ -1,0 +1,30 @@
+<script lang="roc">
+# T1 (docs/STATEFUL_RECURSION_DESIGN.md 8, 11): a recursive snippet with writes on the DVUI
+# target. Each level has a toggle and an add; `deep` puts a chain of 70 levels below the root,
+# past the cap of 64.
+import Tree
+
+Model : { tree : Tree, next : U64 }
+</script>
+
+{#snippet node(n : Tree)}
+	<column class="node">
+		<row gap="4">
+			<button id={"t${n.id.to_str()}"} onclick={|_| n.open = !n.open}>{n.name}</button>
+			<button id={"a${n.id.to_str()}"} onclick={|_| {
+				n.kids = n.kids.append(Tree.leaf(next, "new"))
+				next = next + 1
+			}}>+</button>
+		</row>
+		{#if n.open}
+			{#each n.kids as k (k.id)}{@render node(k)}{/each}
+		{/if}
+	</column>
+{/snippet}
+
+<window title="rec">
+	<column gap="4">
+		<button id="deep" onclick={|_| tree = Tree.chain(1, 70)}>deep</button>
+		{@render node(tree)}
+	</column>
+</window>

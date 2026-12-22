@@ -769,7 +769,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict and value with `boink build
+//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value and rec with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -795,7 +795,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict and value for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value and rec for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
@@ -812,6 +812,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "form", .module = "Signup" },
         // RV15: `{@render e}` on the macOS platform: a recursive Mac view from data (T3).
         .{ .name = "value", .module = "Value" },
+        // SR6 (T2): a component that uses itself, with writes at each level and the cap.
+        .{ .name = "rec", .module = "Rec" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         // FL1 F5: an app without `ops` stops in `roc_view`, before a view is made (the
@@ -1403,6 +1405,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "routes", .module = "" },
         // RV16: `{@render e}` with a Mobile view built from data (the twin of tests/macos/value.steps).
         .{ .name = "value", .module = "Value" },
+        // SR6 (T2): a component that uses itself (the twin of tests/macos/rec.steps).
+        .{ .name = "rec", .module = "Rec", .twin = "rec" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1514,6 +1518,8 @@ fn addMobileParity(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath, host
         .{ .name = "fetch", .module = "Fetch" },
         // RV16: the first corpus with a view built from data (`{@render e}`, a derive child with a template).
         .{ .name = "value", .module = "Value" },
+        // SR6 (T2): the first corpus with a recursive part (a switch for each level, write bases).
+        .{ .name = "rec", .module = "Rec" },
         // NV4: the native stack of a routed app (`stack`, `screen`, the exit of a screen at a pop).
         .{ .name = "routes", .module = "" },
     };
@@ -2165,11 +2171,11 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// `roc build`), linked with the headless host and run on its script with `--boink-test`
 /// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
 /// form, target_dvui_typed typed, target_dvui_labels labels; AW6.1b: target_dvui_await
-/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match; JF7: target_dvui_slots slots; T2: target_dvui_value value): their app.roc imports the generated module that the test dir keeps (its run.sh
+/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp; JF5: target_dvui_match match; JF7: target_dvui_slots slots; T2: target_dvui_value value; SR6: target_dvui_rec rec): their app.roc imports the generated module that the test dir keeps (its run.sh
 /// checks it equals `boink emit --out`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui: counter, todos, fade, lazy, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots, value, rec) with roc, and run their scripts on the headless host");
     // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
     // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
@@ -2254,6 +2260,8 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         // T2: `{@render e}`: a recursive tree from data as a derive child of the view; the
         // dropped handler is a refused line (D15), not an "unknown prop" check line.
         .{ .name = "value", .dir = "tests/boink/target_dvui_value", .module = "Value" },
+        // SR6 (T1): a recursive snippet with writes: toggles and adds at any level, the cap of 64.
+        .{ .name = "rec", .dir = "tests/boink/target_dvui_rec", .module = "RecTree" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });

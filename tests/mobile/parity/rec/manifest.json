@@ -1,0 +1,17 @@
+{
+  "case": "rec",
+  "steps": "tests/android/rec.steps",
+  "steps_sha256": "1908160ea9d0cc4625daaaac9319a013c4c7c529850496c0ddc2bdde8d5ae6ae",
+  "transcript": "tests/android/rec.out",
+  "wire_version": 1,
+  "turns": 7,
+  "turns_sha256": "36c2fee96d08e940f9f23dd09be85ea3127e5f52b0e792c26446fab73eebd103",
+  "intents_sha256": "fd4945d87e4276a16c5308f667ea9176fca9fa53bc817317b70e1dc40b47dd14",
+  "state_sha256": "f7e14c2f5dcf115205e581c19799ada72bf67736e7c0deb94a79444559cf75e5",
+  "clock_start_ms": 1700000000000,
+  "appearance": "light",
+  "targets": [
+    "android",
+    "ios"
+  ]
+}

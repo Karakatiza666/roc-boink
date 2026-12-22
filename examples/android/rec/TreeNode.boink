@@ -1,0 +1,17 @@
+<script lang="roc" component>
+import Tree
+Binds : { node : Tree, sel : U64 }
+Props : { depth : U64 }
+</script>
+
+<column spacing={2}>
+	<row spacing={8}>
+		<button onclick={|_| node.open = !node.open}>{node.name} {depth}</button>
+		<button onclick={|_| node.kids = node.kids.append(Tree.leaf(node.id * 10 + node.kids.len(), "new"))}>add {node.name}</button>
+		<button onclick={|_| sel = node.id}>pick {node.name}</button>
+		<text>{if sel == node.id "*" else ""}</text>
+	</row>
+	{#if node.open}
+		{#each node.kids as k (k.id)}<TreeNode bind:node={k} bind:sel={sel} depth={depth + 1} />{/each}
+	{/if}
+</column>
