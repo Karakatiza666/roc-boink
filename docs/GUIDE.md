@@ -1,6 +1,6 @@
 # The Boink guide
 
-The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, animation, edit statements for lists, lazy lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
+The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, animation, edit statements for lists, reducers, lazy lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
 
 ## Contents
 
@@ -15,6 +15,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Events](#events)
 - [Animation](#animation)
 - [Writing lists: edit statements](#writing-lists-edit-statements)
+- [Reducers: a write through a script function](#reducers-a-write-through-a-script-function)
 - [Lazy lists](#lazy-lists)
 - [Promises: `{#await}`](#promises-await)
 - [Busy and progress: `<progress>` on a phone](#busy-and-progress-progress-on-a-phone)
@@ -1416,6 +1417,86 @@ The handler calls the `label` hole of the 100 changed rows (about 100 calls, no 
 | Cost | 0 bytes for an app that does not use them. A `map` adds its function and a compare function to the app (jsbench: about 1 KB) |
 
 `boink explain` prints `map rows  reports the changed items (patch), compares rows.id rows.label` at each statement. Platforms: web, Blitz, macOS and DVUI refresh the named items and holes.
+
+## Reducers: a write through a script function
+
+A handler can give its update to a script function of the template: a reducer, with typed actions, a `match` that Roc checks for all cases, and plain `expect` tests.
+
+```roc
+cart_step : Cart, [Add(U64), Coupon(Str), Next] -> Cart
+cart_step = |c, a|
+	match a {
+		Add(n) => { ..c, items: c.items.append(n) }
+		Coupon(s) => { ..c, coupon: s }
+		Next => { ..c, step: c.step + 1 }
+	}
+```
+
+```
+<button onclick={|_| cart = cart_step(cart, Next)}>Next</button>
+```
+
+boink reads the function and finds what its result can change. The handler writes only those paths, so after it only the holes that read them run. The text of the handler and of the function stays as you wrote it.
+
+### Which form to use
+
+| Form | Write set | Use it for |
+|---|---|---|
+| Statements in the handler (`cart.step = cart.step + 1`) | Exact, and each `if` or `match` branch reports itself | The default |
+| `cart = cart_step(cart, Next)` | The branch of `Next`: `cart.step` | Logic that many handlers share, or that `expect` tests |
+| `cart = cart_step(cart, act)` | Every field that some branch changes: `cart.items cart.coupon cart.step` | The same, for an action from data |
+| A function that boink cannot follow | The whole target: `cart` | When it does not matter |
+
+A reducer with an action from data cannot tell which branch ran, because it returns only its value. When the action is known only at run time and the handler must be fast, write the `match` in the handler.
+
+### A known action
+
+An action written at the call picks its branches when the parameter is the whole subject of the `match` that gives the result (`match a { ... }`).
+
+| Argument | Known |
+|---|---|
+| A tag: `Next`, `Add(n)`, `Coupon("x")` | Yes |
+| A number, a string with no `${}` | Yes |
+| A name or a field: `act`, `e.key` | No: all branches count |
+
+| Branch, in order | Counts |
+|---|---|
+| A pattern with another tag or another literal | No |
+| The same tag or literal, a name, `_`, or a form that boink does not compare | Yes |
+| After a branch that must match: the same tag with only names or `_` in it, or a name or `_` alone, with no `if` guard | No |
+
+A branch with a guard (`Next if c.locked => c`) does not stop the search. `A | B` counts when one side does.
+
+### What boink follows
+
+| Form | Changes |
+|---|---|
+| `{ ..c, a: e }` | `a`, and what `e` changes of `c.a`: `{ ..c, pos: { ..c.pos, x: 1 } }` changes `pos.x` |
+| `{ a: e, b }` with no `..` | Each field whose value is not the same field of `c` |
+| `if`, `match` | The branches that count |
+| A block, `{ d = ...; { ..d, b: 2 } }` | Its last expression; a local that is defined one time stands for its expression |
+| A call of another script function of the same file | What that function changes |
+| `c` itself | Nothing |
+
+These give the whole target: a function with `!`, a `return`, a `?`, a `var`, a `for` or `while` loop, a method call (`c.with_a(1)`), `|>`, a destructured parameter (`|{ a, b }|`), a function of another module, a function that calls itself, and a result that comes from two parameters. A list stays one path: `{ ..m, rows: m.rows.map(f) }` changes `rows`, not the fields of each row. To refresh only the changed rows of a long list, use an [edit statement](#writing-lists-edit-statements).
+
+### See the sets
+
+`boink explain` names the function and the action, or why the write is whole:
+
+```
+Shop.boink:31:22  handler  click, no list  writes cart.step (cart_step, Next)
+Shop.boink:32:22  handler  click, no list  writes cart.step cart.coupon cart.items (cart_step)
+Shop.boink:33:22  handler  click, no list  writes cart (`early` has a `return` at Shop.boink:14:3)
+```
+
+In the editor, the hover on the name of the function shows what it reads of each parameter and what its result changes of it: `` `c` reads all and changes `items`, `coupon`, `step` ``.
+
+| Limit | Detail |
+|---|---|
+| Cost | None at run time: only the sets change |
+| Path labels | A file has 64 path labels. When the narrow paths would take the last ones, the file compiles with the whole targets, and `boink explain` prints `note  write inference  off: the 64 path labels of the file are full` |
+| `onrange` and subscriptions | Their set holds 28 labels. When a narrow set needs a label past them, the handler keeps the whole target |
 
 ## Lazy lists
 
