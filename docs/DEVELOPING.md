@@ -24,7 +24,7 @@ The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://ro
 
 It runs on the Boink block platform (`platforms/web/`), which updates only the DOM nodes that changed.
 
-For native desktop apps there is the Blitz platform (`platforms/blitz`), which takes the same HTML views and CSS: [docs/RECIPES.md](RECIPES.md#5-desktop-on-blitz), recipe 5. The DVUI platform (native Linux apps, a GPU UI drawn with DVUI: [docs/dvui/README.md](dvui/README.md)) has had bug fixes only since 2026-11-21 (no new features; Blitz supersedes it, and [docs/gpu/DVUI-FROZEN.md](gpu/DVUI-FROZEN.md) lists what was left to do). The design is in [docs/BOINK_SIGNALS.md](BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](BOINK_LAYERS_AND_TEMPLATES.md).
+For native desktop apps there is the Blitz platform (`platforms/blitz`), which takes the same HTML views and CSS: [docs/RECIPES.md](RECIPES.md#5-desktop-on-blitz), recipe 5. The DVUI platform (native Linux apps, a GPU UI drawn with DVUI: [docs/dvui/README.md](dvui/README.md)) is a full target: 0.0.8 brings it to feature parity with the other targets ([DVUI_PARITY_DESIGN.md](DVUI_PARITY_DESIGN.md)). The design is in [docs/BOINK_SIGNALS.md](BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](BOINK_LAYERS_AND_TEMPLATES.md).
 
 
 The block platform has three layers, each its own Roc package:

@@ -1,4 +1,4 @@
-description = "The Boink desktop platform drawn with DVUI on x86_64 Linux, with a headless platform for command-line tools in headless/. Bug fixes only; for a new desktop app use Blitz"
+description = "The Boink desktop platform drawn with DVUI on x86_64 Linux, with a headless platform for command-line tools in headless/. A full desktop target"
 tags = ["boink", "dvui", "desktop", "gui", "linux", "headless", "cli"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#6-desktop-on-dvui"

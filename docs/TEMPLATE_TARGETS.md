@@ -60,7 +60,7 @@ A template fits now: the host keeps a retained tree and draws it each frame. The
 | 3 | `<text_input>` stops the tag scanner at `_` | parse.zig:226 |
 | 4 | no typed props: a wrong prop name or value is a run-time check line only | the types of `Dvui.roc` are erased; boink writes strings |
 
-The freeze note says DVUI gets bug fixes only [source: docs/gpu/DVUI-FROZEN.md:5]. Section 2 records the exception for this work.
+The freeze note said DVUI gets bug fixes only [source: docs/gpu/DVUI-FROZEN.md:5]. Section 2 records the exception for this work. D8 (2026-12-22) lifts the freeze.
 
 ### 1.4 roc-native-macos at `15f3a0e`
 
@@ -146,12 +146,13 @@ Other decisions:
 | # | Decision |
 |---|---|
 | D1 | Each target has its own element vocabulary. A template uses the elements of one target only. |
-| D2 | The user authorizes target work on DVUI, as an exception to the freeze note. The scope is what the target needs (section 3.4). Everything else in the freeze note stays frozen. |
+| D2 | The user authorizes target work on DVUI, as an exception to the freeze note. The scope is what the target needs (section 3.4). Superseded by D8. |
 | D3 | macOS: dissect upstream (its latest commit when the work starts) into this repository: a frontend (`platforms/macos`, `packages/macos` with its vocabulary and schema) and a backend (the Swift host: an applier of the boink op list over the upstream AppKit views, and effects). The shared boink core and engine replace roc-signals. Record the commit used; keep the UPL 1.0 notice. This answers Q3. |
 | D4 | The macOS frontend is built on this Ubuntu machine and is not compiled or run here. Its acceptance here is "it makes sense", as the checks of 5.3 define. A developer on a Mac then takes the handoff package of 5.4. |
 | D5 (Q1, 2026-11-24) | The schema is a `.zon` file per vocabulary package (`packages/dvui/boink.zon`, `packages/macos/boink.zon`), embedded in boink at build time (`@embedFile`). The HTML schema is a Zig value in boink. The encoders stay in Roc; the `.zon` names them. |
 | D6 (Q2, 2026-11-24) | The target comes from the platform line of `app.roc`: each schema lists its platform paths and release names. `--target=<name>` overrides it. No match means HTML. The language server uses the same rule. |
 | D7 (Q4, 2026-11-24) | macOS uses the `ops` export from the start. DVUI keeps `Template.lower_checked(view)`. Note (step DL, 2026-11-26): D7 stays; boink writes the labels into the view of a DVUI template (label scopes and handler labels, `.lowering = .view` in `packages/dvui/boink.zon`), and no `ops`. Inside 3.4: no change to `Dvui.roc`, `packages/core`, the engine or the platform. |
+| D8 (2026-12-22, user) | DVUI is a full target. It is not frozen: 0.0.8 brings it to feature parity with the other targets (web, Blitz, macOS, Android, iOS), dev mode included. The plan is docs/DVUI_PARITY_DESIGN.md. D8 supersedes the scope of D2 (section 3.4): the scope table no longer limits DVUI work. The freeze note (docs/gpu/DVUI-FROZEN.md) is a record. |
 
 ## 3. Design
 
@@ -190,9 +191,9 @@ The encoders exist: upstream `*_word` with their `expect`s, and DVUI's `Style.*_
 
 boink selects the schema per app (one app, one target; D1), by the rule of D6.
 
-### 3.4 DVUI target: the scope under the freeze exception
+### 3.4 DVUI target: the first scope (D2, superseded by D8)
 
-| In scope | Out of scope (stays frozen) |
+| In scope | Out of scope (D2 scope; D8 lifts it, see docs/DVUI_PARITY_DESIGN.md) |
 |---|---|
 | `packages/dvui/boink.zon` (the schema, D5) | new widgets, CSS M4, the deprecation removals |
 | expose the `Style.*_wire` encoders the schema names | the `ops` flavor for DVUI (Q4) |

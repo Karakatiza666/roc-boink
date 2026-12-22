@@ -1,4 +1,4 @@
-description = "The view vocabulary of the Boink DVUI desktop platform: windows, layout, widgets, typed events, themes, icons and assets. Bug fixes only; for a new desktop app use Blitz"
+description = "The view vocabulary of the Boink DVUI desktop platform: windows, layout, widgets, typed events, themes, icons and assets. A full desktop target"
 tags = ["boink", "dvui", "desktop", "gui", "widgets", "linux"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/dvui/README.md"

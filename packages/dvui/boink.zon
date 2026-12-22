@@ -5,7 +5,7 @@
 // (`apply`) and the events and subscriptions that the host sends.
 .{
     .name = "dvui",
-    // Target selection: an app whose platform file is in this directory. No release yet.
+    // Target selection: an app whose platform file is in this directory. Released (REL3, docs/RELEASING.md).
     .platforms = .{"platforms/dvui"},
     .include = .{"core"},
     // The animation engine (docs/ANIMATION_ENGINES.md 2.3, E8): the module of `transition:`,
@@ -440,7 +440,7 @@
     },
     // State props (`hover:bg="@accent"`): plain attributes of the host.
     .pass_prefixes = .{ "hover", "pressed", "focused", "disabled" },
-    // RT11: core's leave guard is not on DVUI yet (0.0.5: the router's holding and the close and
+    // RT11: core's leave guard is not on DVUI yet (row DV4 of docs/DVUI_PARITY_DESIGN.md adds it: the router's holding and the close and
     // quit `dvui.dialog`). A template that uses it is the SUBSCRIPTION error with this reason (the
     // included entry is dropped, schema.zig `resolve`); the host ignores an L3 `View.leave`.
     .refused_subs = .{

@@ -1685,8 +1685,8 @@ fn addTailwind(b: *std.Build) void {
 }
 
 // ==================================================================== dvui platform
-// The DVUI desktop platform, platforms/dvui (docs/gpu/DESIGN.md 9). Frozen since
-// 2026-11-21 (docs/gpu/DVUI-FROZEN.md): bug fixes only. Everything DVUI lives in this
+// The DVUI desktop platform, platforms/dvui (docs/gpu/DESIGN.md 9). A full target since
+// 2026-12-22 (decision D8; the freeze of 2026-11-21 is in docs/gpu/DVUI-FROZEN.md). Everything DVUI lives in this
 // block. DVUI is a lazy dependency (build.zig.zon): it is fetched only when a DVUI
 // step runs with -Ddvui; the web steps never fetch it.
 //   zig build dvui-hello -Ddvui       DVUI's testing backend: two frames, a click (phase 0)

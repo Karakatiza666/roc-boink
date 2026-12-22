@@ -1,9 +1,6 @@
-# packages/dvui: the DVUI frontend (frozen)
+# packages/dvui: the DVUI frontend
 
-> **Frozen.** As of 2026-11-21 this package gets bug fixes only, no new features.
-> It is superseded by the Blitz platform (`platforms/blitz`).
-> It is kept as a working reference and fallback.
-> What was left to do: [docs/gpu/DVUI-FROZEN.md](../../docs/gpu/DVUI-FROZEN.md).
+> Supported target. DVUI is a full target. 0.0.8 brings it to feature parity with the other targets, dev mode included (decision D8 of [../../docs/TEMPLATE_TARGETS.md](../../docs/TEMPLATE_TARGETS.md), plan: [../../docs/DVUI_PARITY_DESIGN.md](../../docs/DVUI_PARITY_DESIGN.md)). The freeze of 2026-11-21 is lifted; its record is [../../docs/gpu/DVUI-FROZEN.md](../../docs/gpu/DVUI-FROZEN.md).
 
 `Dvui` is the view vocabulary for `platforms/dvui` (windows, layout, widgets, typed events).
 Release name `boink-dvui`; apps import it as `dvui`. The guide is [docs/dvui/README.md](../../docs/dvui/README.md).

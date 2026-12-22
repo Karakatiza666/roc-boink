@@ -163,7 +163,7 @@ Why `init!` runs first: it is what level 1 does, so level 3 is level 1 plus putt
 | html | None |
 | boink | `dev` stages every app (L3 too). If the app does not define `keep`, it adds the generated `keep` and puts it in the `App.{ ... }` literal of `main` in the copy. If roc's check fails only in those lines (no codec), it drops them, builds without them, and prints the type roc names once for each `Model` text (the hash of the type definitions of the copy). On Blitz, macOS and DVUI it also writes `dev: {}` there (DVUI also `ops`); there is no keep flavor on either platform (if `main` is not such a literal, boink says so and the build has no dev mode). It prints one line per reload: `kept (N bytes)` or `not kept: <reason>; fresh start` |
 | platforms (web, desktop) | Both take `main : App(Model)` (FL1): `keep` is a field of `main` (`main = App.{ init!, view, keep }`). On Blitz there is one platform file, which reads `keep` only under `main.?dev`, so a production build drops `keep` and its codec; the dev host (`host/src/devimpl.rs`, behind a table in `host/src/dev.rs` that only the exported `roc_dev` fills) saves and loads the model. On the web the check and dev flavors provide `roc_keep_save : Box(Model) -> Try(Str, Str)` and `roc_keep_load : Str, Box(Model) -> Try(Box(Model), Str)`, which call the app's `keep` (`match main.?keep`) or return `Err("no keep")`. The web release flavor (`release.roc`) leaves them out, so `keep` is never read there and an app with `keep` has the same release wasm as without it |
-| dvui | Frozen. If it comes back, it takes the desktop's file protocol |
+| dvui | A full target (D8, 2026-12-22). It takes the desktop's file protocol (TEMPLATES_DESIGN 12.1) |
 
 ### 7.2 Per host
 

@@ -1,11 +1,8 @@
-# Boink on the desktop (DVUI, frozen)
+# Boink on the desktop (DVUI)
 
-> **Frozen.** As of 2026-11-21 the DVUI desktop platform gets bug fixes only, no new features.
-> It is superseded by the Blitz platform (`platforms/blitz`).
-> It is kept as a working reference and fallback.
-> What was left to do: [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
+> Supported target. DVUI is a full target. 0.0.8 brings it to feature parity with the other targets, dev mode included (decision D8 of [docs/TEMPLATE_TARGETS.md](../TEMPLATE_TARGETS.md), plan: [docs/DVUI_PARITY_DESIGN.md](../DVUI_PARITY_DESIGN.md)). The freeze of 2026-11-21 is lifted; its record is [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
 >
-> **Exception: templates.** Since 2026-11-26 (decision D2 of [docs/TEMPLATE_TARGETS.md](../TEMPLATE_TARGETS.md), section 3.4) a DVUI app can write its view as a `.boink` template. Templates go through the schema `packages/dvui/boink.zon` and the `Style.*_wire` encoders; the host, the widgets and `Dvui.roc` stay frozen. See [TEMPLATES.md](TEMPLATES.md).
+> Templates. A DVUI app can write its view as a `.boink` template. Templates go through the schema `packages/dvui/boink.zon` and the `Style.*_wire` encoders. See [TEMPLATES.md](TEMPLATES.md).
 
 Native Linux apps in Roc with the Shpadoinkle model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, laid out with CSS (flexbox and grid, by the host's port of [Taffy](https://github.com/DioxusLabs/taffy); CONCEPTS.md, "Layout") and styled with typed props, CSS or Tailwind. The app is the same shape as a web Boink app:
 

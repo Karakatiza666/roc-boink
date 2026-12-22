@@ -2,13 +2,15 @@
 
 Status: record, 2026-11-21. This page is historical: a DVUI release is now one URL bundle (docs/RELEASING.md), not the SDK archive named below.
 
-The DVUI desktop platform is frozen as of 2026-11-21. It gets bug fixes only, no new features.
-One exception: the template target work of `docs/TEMPLATE_TARGETS.md` section 3.4 (decision D2, step T8: `examples/dvui/`, the typed DVUI schema entries and their `Style` encoders). Nothing outside that scope changes.
-Since 2026-11-26 that exception also covers E8, animation on DVUI, as a proof of the architecture (TEMPLATE_TARGETS 3.4).
-It is superseded by the Blitz platform (`platforms/blitz`).
-The DVUI platform stays as a working reference and fallback.
+Status, 2026-12-22: the freeze is lifted. DVUI is a full target in active work for 0.0.8 (decision D8, docs/TEMPLATE_TARGETS.md; the plan is docs/DVUI_PARITY_DESIGN.md). This page stays a record of the freeze of 2026-11-21.
 
-The frozen code:
+The DVUI desktop platform was frozen from 2026-11-21 until 2026-12-22. It got bug fixes only, no new features.
+The one exception was the template target work of `docs/TEMPLATE_TARGETS.md` section 3.4 (decision D2, step T8: `examples/dvui/`, the typed DVUI schema entries and their `Style` encoders). Nothing outside that scope changed.
+Since 2026-11-26 that exception also covered E8, animation on DVUI, as a proof of the architecture (TEMPLATE_TARGETS 3.4).
+The freeze named the Blitz platform (`platforms/blitz`) as its successor.
+The DVUI platform stays a working target.
+
+The code under the freeze:
 
 - `platforms/dvui/`: the Roc platform and the Zig host (`host/`).
 - `packages/dvui/`: the `Dvui` frontend (release name `boink-dvui`).
@@ -65,7 +67,7 @@ Source: CHANGELOG ("Deprecated" in Unreleased), DESIGN.md "CSS layout default".
 - The `tests/dvui/goldens/dvui/` suite, the second `BOINK_LAYOUT=dvui` pass of `dvui-test-walk` and
   of the window suite, and `widgets-dvui.txt`.
 
-Because the platform is frozen, these removals are optional. Do them only if they make a bug fix easier.
+These removals are optional. They are not parity items (docs/DVUI_PARITY_DESIGN.md section 3).
 
 ## Renderer (optional upgrade)
 
