@@ -76,6 +76,8 @@ pub const Lexer = struct {
                     while (p < limit and s[p] != '\n') p += 1;
                 },
                 '"' => p = try l.string(p, limit),
+                // A line of a multi-line string: its text is one piece, its `${...}` is code.
+                '\\' => p = if (p + 1 < limit and s[p + 1] == '\\') try l.multiLine(p, limit) else try l.operator(p, limit),
                 '\'' => {
                     var q = p + 1;
                     while (q < limit and s[q] != '\'') : (q += 1) {
@@ -180,6 +182,32 @@ pub const Lexer = struct {
         };
         try l.push(kind, p, p + 1);
         return p + 1;
+    }
+
+    /// A `\\` line of a multi-line string, to the end of the line: `.str` pieces and the
+    /// tokens of each `${...}`, as in `string`. The first piece starts at the `\\`.
+    fn multiLine(l: *Lexer, p0: usize, limit: usize) Error!usize {
+        const s = l.src;
+        var p = p0 + 2;
+        var piece = p0;
+        while (p < limit and s[p] != '\n') {
+            if (s[p] == '$' and p + 1 < limit and s[p + 1] == '{') {
+                try l.push(.str, piece, p);
+                try l.push(.lparen, p, p + 2);
+                l.toks.items[l.toks.items.len - 1].virtual = true;
+                const close = try l.until(p + 2, limit);
+                if (close >= limit or s[close] != '}') {
+                    l.err_pos = @intCast(p);
+                    return error.UnclosedString;
+                }
+                try l.push(.rparen, close, close + 1);
+                l.toks.items[l.toks.items.len - 1].virtual = true;
+                p = close + 1;
+                piece = p;
+            } else p += 1;
+        }
+        if (p > piece) try l.push(.str, piece, p);
+        return p;
     }
 
     fn string(l: *Lexer, p0: usize, limit: usize) Error!usize {
@@ -562,4 +590,26 @@ test "expression end in a template" {
     var ep: u32 = 0;
     const r = try lexUntilCloser(arena.allocator(), src, 1, src.len, &ep);
     try std.testing.expectEqual(@as(u32, 25), r.end);
+}
+
+test "lex: a multi-line string line is one piece, its `${...}` is code (PU2)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "x = f(\n\t\\\\the limit of it's ${limit} \"q\"\n\t\\\\hidden\n)";
+    var ep: u32 = 0;
+    const toks = try lexAll(a, src, 0, src.len, &ep);
+    const us = try freeUses(a, src, toks);
+    var names: std.ArrayList(u8) = .empty;
+    for (us) |u| {
+        try names.appendSlice(a, u.name);
+        try names.append(a, ' ');
+    }
+    try std.testing.expectEqualStrings("x f limit ", names.items);
+    // The first piece of each line starts at its `\\`.
+    var lines: usize = 0;
+    for (toks) |t| if (t.kind == .str and src[t.start] == '\\') {
+        lines += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 2), lines);
 }

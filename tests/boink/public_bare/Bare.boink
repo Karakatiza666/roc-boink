@@ -1,0 +1,69 @@
+<script lang="roc">
+import core.Ctx
+import core.TestHost
+
+Model : { n : U64, todos : List(Todo), level : Level }
+
+# Private code names the definitions of `<script public>` bare (SCRIPT_MODULE_DESIGN 4.2).
+twice : U64 -> U64
+twice = |x| hidden(hidden(x))
+
+# A lambda parameter with the name of a public item is not changed.
+fresh = |hidden| hidden + 1
+
+# A record pun and a block of one name.
+pair = { limit, n: 1 }
+alone = { limit }
+
+# A multi-line string: its text is not code, its `${...}` is.
+note =
+	\\the limit is ${limit.to_str()}
+	\\hidden stays text
+
+# A private nominal type with a method that names a public value.
+Size := [Small, Big].{
+	cap : Size -> U64
+	cap = |s| match s {
+		Small => limit
+		Big => twice(limit)
+	}
+}
+
+first : List(Todo) -> U64
+first = |ts| ts.first().map_ok(|t| t.id) ?? 0
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: start, todos: [{ id: 7 }], level: Hi }
+
+expect twice(1) == 3
+expect fresh(1) == 2
+expect pair.limit == 5 and alone == 5
+expect note == "the limit is 5\nhidden stays text"
+expect Size.cap(Big) == 7
+expect first([{ id: 3 }]) == 3
+expect {
+	page = TestHost.start(view, { n: 2, todos: [], level: Lo }).fire_on("button", 0, "click", "")
+	page.html() == "<main><button>3</button><p>low</p></main>"
+}
+</script>
+
+<script public lang="roc">
+Todo : { id : U64 }
+
+Level := [Hi, Lo]
+
+limit : U64
+limit = 5
+
+start = 1
+
+hidden = |x| x + 1
+</script>
+
+<main>
+	<button onclick={|_| n = n + 1}>{n}</button>
+	{#match level}
+		{:case Hi}<p>high</p>
+		{:case Lo}<p>low</p>
+	{/match}
+</main>

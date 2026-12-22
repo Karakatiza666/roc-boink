@@ -626,6 +626,8 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
             try aliases.appendSlice(a, info.aliases);
         }
     }
+    // PU2 (SCRIPT_MODULE_DESIGN 4.3): the aliases of `<script public>` after the private ones.
+    for (file.scripts, infos.items) |s, info| if (s.module) try aliases.appendSlice(a, info.aliases);
     m.names = names.items;
     m.aliases = aliases.items;
     m.types.aliases = aliases.items;
@@ -2142,6 +2144,17 @@ test "lsp_analyze: completion of fields, names in scope, and while typing" {
     const typed = try std.mem.concat(a, u8, &.{ sample[0..k], "{todo.", sample[k..] });
     const live = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = typed, .good = sample, .position = positionOf(typed, k + 6) });
     try testing.expect(hasLabel(live, "title"));
+}
+
+test "lsp_analyze: a type of `<script public>` gives its fields, as a private one (PU2, SCRIPT_MODULE_DESIGN 4.3)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const k = std.mem.indexOf(u8, sample, "Todo : {").?;
+    const e = std.mem.indexOfScalarPos(u8, sample, k, '\n').? + 1;
+    const pub_text = try std.mem.concat(a, u8, &.{ sample[0..k], sample[e..], "<script public lang=\"roc\">\n", sample[k..e], "</script>\n" });
+    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Sample.boink", .text = pub_text, .position = pointAfter(pub_text, "{todo.") });
+    try testing.expect(hasLabel(fields, "title") and hasLabel(fields, "done"));
 }
 
 test "lsp_analyze: completion of `<boink:media>`, its attributes and its features (the html schema)" {

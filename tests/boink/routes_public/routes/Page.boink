@@ -1,0 +1,12 @@
+<script public lang="roc">
+# A page with only `<script public>`: its markup names the public type bare (SCRIPT_MODULE_DESIGN 4.3).
+Tone := [Hi, Lo].{
+	word : Tone -> Str
+	word = |t| match t {
+		Hi => "hi"
+		Lo => "lo"
+	}
+}
+</script>
+
+<main id="index">{Tone.word(Tone.Hi)}</main>

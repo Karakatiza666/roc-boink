@@ -9422,23 +9422,31 @@ pub const Gen = struct {
         return g.applyIns(o, ins.items);
     }
 
-    /// PU1 (docs/SCRIPT_MODULE_DESIGN.md 4.2, its smallest form): in the `<script>` text at
-    /// the top level, lines `from..to`, each free use of a known name, `view` or `ops`, in a
-    /// definition or an `expect`, becomes `T.name`, when no `<script>` definition or import
-    /// has the name. The top level does not see the members of the type block bare.
-    fn qualifyPrivate(g: *Gen, o: *Out, from: u32, to: u32) E!void {
-        if (from >= to) return;
-        var items: std.ArrayList([]const u8) = .empty;
+    /// PU2 (docs/SCRIPT_MODULE_DESIGN.md 4.2): the names that private code reaches as
+    /// `T.name`: the definitions of the type block (the known names that moved and the
+    /// definitions of `<script public>`), `view` and `ops`, when no `<script>` definition or
+    /// import has the name. LD5 adds the names of its loads here.
+    fn publicNames(g: *Gen) E![]const []const u8 {
         var cands: std.ArrayList([]const u8) = .empty;
-        try cands.appendSlice(g.a, knownm.table.get(g.role).values);
+        try cands.appendSlice(g.a, g.script_module_names);
         try cands.append(g.a, "view");
         if (!g.viewLowering()) try cands.append(g.a, "ops");
+        var items: std.ArrayList([]const u8) = .empty;
         for (cands.items) |n| {
-            if (inList(g.script_names, n) or inList(g.imported, n)) continue;
-            const defined = std.mem.eql(u8, n, "view") or std.mem.eql(u8, n, "ops") or inList(g.script_module_names, n);
-            if (defined) try items.append(g.a, n);
+            if (inList(g.script_names, n) or inList(g.imported, n) or inList(items.items, n)) continue;
+            try items.append(g.a, n);
         }
-        if (items.items.len == 0) return;
+        return items.items;
+    }
+
+    /// PU1, PU2 (docs/SCRIPT_MODULE_DESIGN.md 4.2): in the `<script>` text at the top level,
+    /// lines `from..to`, each free use of a name of `publicNames` becomes `T.name`, in a
+    /// definition, an `expect` and the methods of a nominal type (`Tone := [..].{ .. }`).
+    /// The top level does not see the members of the type block bare.
+    fn qualifyPrivate(g: *Gen, o: *Out, from: u32, to: u32) E!void {
+        if (from >= to) return;
+        const items = try g.publicNames();
+        if (items.len == 0) return;
         const t = o.text.items;
         var line: u32 = 1;
         var p: usize = 0;
@@ -9446,18 +9454,28 @@ pub const Gen = struct {
         var ins: std.ArrayList(QIns) = .empty;
         var def: ?u32 = null;
         var def_line: u32 = 0;
+        // The head of a nominal type: its methods start at the `.{` after it.
+        var ty: ?u32 = null;
         while (true) {
             const end = std.mem.indexOfScalarPos(u8, t, p, '\n') orelse t.len;
             const done = line >= to or p >= t.len;
             const head: Col0 = if (done) .other else col0(t, p, t.len);
             if (head != .body) {
-                if (def) |d| try g.qualifyDef(t, d, @intCast(p), def_line, items.items, &ins);
+                if (def) |d| try g.qualifyDef(t, d, @intCast(p), def_line, items, &ins);
+                if (ty) |h| if (std.mem.indexOf(u8, t[h..p], ".{")) |k| {
+                    const at: u32 = @intCast(h + k + 1);
+                    const nls: u32 = @intCast(std.mem.count(u8, t[h..at], "\n"));
+                    try g.qualifyDef(t, at, @intCast(p), def_line + nls, items, &ins);
+                };
                 def = null;
+                ty = null;
                 if (done) break;
                 switch (head) {
                     .def => |name| def = @intCast(std.mem.indexOfScalarPos(u8, t, p + name.len, '=').? + 1),
                     .other => if (std.mem.startsWith(u8, t[p..end], "expect")) {
                         def = @intCast(p + "expect".len);
+                    } else if (std.mem.indexOf(u8, t[p..end], ":=") != null or std.mem.indexOf(u8, t[p..end], "::") != null) {
+                        ty = @intCast(p);
                     },
                     else => {},
                 }
@@ -9913,7 +9931,7 @@ pub const Gen = struct {
 
     /// A multi-line string (a line of `\\`) is in the text of `toks`: the lexer does not know it.
     fn hasMultiLine(src: []const u8, toks: []const lex.Tok) bool {
-        for (toks) |t| if (t.kind == .op and src[t.start] == '\\') return true;
+        for (toks) |t| if ((t.kind == .op or t.kind == .str) and src[t.start] == '\\') return true;
         return false;
     }
 
@@ -15581,6 +15599,17 @@ pub const Gen = struct {
         }
     }
 
+    /// PU2 (docs/SCRIPT_MODULE_DESIGN.md 4.3): a line `Todo : T.Todo` at the top level for each
+    /// type of `<script public>`, so that private code and the markup name it bare.
+    fn emitPublicTypes(g: *Gen, o: *Out, scripts: []const parse.Script, infos: []const parse.ScriptInfo) !void {
+        var first = true;
+        for (scripts, infos) |s, inf| if (s.module) for (try publicTypeHeads(g.a, g.src, inf.copy)) |h| {
+            if (first) try o.ln(g.a, 0, "");
+            first = false;
+            try o.ln(g.a, 0, try g.print("{s} : {s}.{s}", .{ h, g.opts.module, h }));
+        };
+    }
+
     fn emitCopy(g: *Gen, o: *Out, span: parse.Span, indent: usize) !void {
         var b: Buf = .{};
         try b.copy(g.a, g.src, span.start, span.end, true);
@@ -15803,6 +15832,7 @@ pub const Gen = struct {
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         for (imports.items) |im| try o.ln(a, 0, im);
+        try g.emitPublicTypes(&o, scripts, infos);
         var private: ?usize = null;
         var module: ?usize = null;
         for (scripts, 0..) |s, k| if (s.module) {
@@ -17967,7 +17997,11 @@ fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         .layout => if (r.layouts.len == 0) .root_layout else .layout,
     } else if (g.component) .component else .app;
     try knownDefs(&g, file.scripts, infos.items, pk);
-    g.aliases = pinfo.aliases;
+    // PU2 (4.3): the public aliases too, which private code and the markup name bare.
+    var all_aliases: std.ArrayList(parse.Alias) = .empty;
+    try all_aliases.appendSlice(a, pinfo.aliases);
+    for (file.scripts, infos.items) |s, inf| if (s.module) try all_aliases.appendSlice(a, inf.aliases);
+    g.aliases = all_aliases.items;
     if (pk) |k| g.script_text = src[file.scripts[k].body.start..file.scripts[k].body.end];
     if (pk != null) try g.scanFns(pinfo.copy, file.scripts, false);
     // PU1: a known name of the `<script>` is an item of the type block (4.5).
@@ -18284,6 +18318,17 @@ pub const ScriptDef = struct {
     }
 };
 
+/// PU2: the heads of the types of a script text, with their parameters: `Tone`, `Pair(a)`.
+fn publicTypeHeads(a: Allocator, src: []const u8, copy: parse.Span) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (try splitDefs(a, src, copy)) |d| if (d.kind == .type) {
+        const l = src[d.head..d.end];
+        const colon = std.mem.indexOfScalar(u8, l, ':') orelse continue;
+        try out.append(a, std.mem.trim(u8, l[0..colon], " \t"));
+    };
+    return out.items;
+}
+
 pub fn splitDefs(a: Allocator, src: []const u8, copy: parse.Span) ![]ScriptDef {
     var out: std.ArrayList(ScriptDef) = .empty;
     const end: usize = copy.end;
@@ -18548,6 +18593,116 @@ test "PU1: one name in both scripts, and a known type in `<script public>` (SCRI
         try std.testing.expectEqualStrings(c.text, m.body);
         try std.testing.expectEqual(std.mem.lastIndexOf(u8, c.src, c.at).?, m.pos);
     }
+}
+
+test "PU2: private code names the definitions of `<script public>` bare; a line for each public type (SCRIPT_MODULE_DESIGN 4.2, 4.3)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\Model : { n : U64, ts : List(Todo), tone : Tone, p : Pair(U64) }
+        \\
+        \\twice = |x| hidden(hidden(x))
+        \\
+        \\fresh = |hidden| hidden + 1
+        \\
+        \\pair = { limit, n: 1 }
+        \\
+        \\alone = { limit }
+        \\
+        \\note =
+        \\    \\the limit of it's ${limit.to_str()}
+        \\    \\hidden
+        \\
+        \\Size := [Small, Big].{
+        \\    cap : Size -> U64
+        \\    cap = |s| match s {
+        \\        Small => limit
+        \\        Big => 2
+        \\    }
+        \\}
+        \\
+        \\first : List(Todo) -> U64
+        \\first = |ts| ts.len()
+        \\
+        \\expect hidden(1) == 2
+        \\</script>
+        \\<script public lang="roc">
+        \\Todo : { id : U64 }
+        \\
+        \\Tone := [Hi, Lo]
+        \\
+        \\Pair(a) : (a, a)
+        \\
+        \\limit = 5
+        \\
+        \\hidden = |x| x + 1
+        \\</script>
+        \\<p>{n} {limit} {twice(n)}</p>
+    ;
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "P.boink", .module = "P" }, &d);
+    const block = std.mem.indexOf(u8, out.roc, "P :: [].{").?;
+    const top = out.roc[0..block];
+    for ([_][]const u8{
+        // 4.3: one line for each type, with its parameters, before the `<script>` text.
+        "\nTodo : P.Todo\nTone : P.Tone\nPair(a) : P.Pair(a)\n\n# ---- <script lang=\"roc\">",
+        "twice = |x| P.hidden(P.hidden(x))\n",
+        // A lambda parameter with the name is not changed.
+        "fresh = |hidden| hidden + 1\n",
+        // A pun names its field; `{ limit }` alone is a block.
+        "pair = { limit: P.limit, n: 1 }\n",
+        "alone = { P.limit }\n",
+        // The text of a multi-line string stays, its `${...}` is code.
+        "    \\\\the limit of it's ${P.limit.to_str()}\n    \\\\hidden\n",
+        // A method of a nominal type.
+        "        Small => P.limit\n",
+        "expect P.hidden(1) == 2\n",
+        // An annotation is not changed.
+        "first : List(Todo) -> U64\n",
+    }) |x| if (std.mem.indexOf(u8, top, x) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ x, top });
+        return error.TestUnexpectedResult;
+    };
+    // The hole reads the public value as before (PU0).
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_str(P.limit)") != null);
+    // The map: the user's `twice` maps to itself, at column 1 of its line (P.boink line 4).
+    const tl = std.mem.count(u8, out.roc[0 .. std.mem.indexOf(u8, out.roc, "twice = |x|").?], "\n") + 1;
+    try std.testing.expect(std.mem.indexOf(u8, out.map, try std.fmt.allocPrint(a, "\n{d} 1 4 1 ", .{tl})) != null);
+
+    // A route page with only `<script public>`: the line is there too, for the markup.
+    const page = "<script public lang=\"roc\">\nTone := [Hi, Lo]\n</script>\n<p>{Tone.Hi == Tone.Hi}</p>";
+    var dp: Diag = .{ .gpa = a, .file = "R.boink", .src = page };
+    const po = try compile(a, page, .{ .file = "R.boink", .module = "R", .schema = &schemam.html, .route = .{ .role = .page } }, &dp);
+    try std.testing.expect(std.mem.indexOf(u8, po.roc, "import core.Template\n\nTone : R.Tone\n\n# ---- module ----\n") != null);
+
+    // A public alias in `Binds`: boink reads its fields, as of a private one (4.3).
+    const comp = "<script lang=\"roc\" component>\nBinds : { c : Counted }\n\ndouble : Counted -> U64\ndouble = |m| m.count * 2\n</script>\n<script public lang=\"roc\">\nCounted : { count : U64, note : Str }\n</script>\n<b>{double(c)}</b>";
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    const co = try compile(a, comp, .{ .file = "C.boink", .module = "C", .explain = .text }, &dc);
+    std.testing.expect(std.mem.indexOf(u8, co.explain, "function  double  m reads count\n") != null and std.mem.indexOf(u8, co.explain, "hole  text  reads c.count\n") != null) catch |e| {
+        std.debug.print("{s}\n", .{co.explain});
+        return e;
+    };
+
+    // The field types of a public alias are known: the bind check reads `n : I64` (4.3).
+    const bt = "<script lang=\"roc\">\nModel : { d : D }\n</script>\n<script public lang=\"roc\">\nD : { n : I64 }\n</script>\n<input type=\"number\" bind:value={d.n} />";
+    var db: Diag = .{ .gpa = a, .file = "B.boink", .src = bt };
+    if (compile(a, bt, .{ .file = "B.boink", .module = "B" }, &db)) |_| return error.TestUnexpectedResult else |e| if (e != error.Reported) return e;
+    try std.testing.expectEqualStrings("BIND TYPE", db.items.items[0].title);
+
+    // A name that the `<script>` imports is the import's, not the public definition's.
+    const imp = "<script lang=\"roc\">\nimport Lib exposing [shade]\n\nModel : { n : U64 }\n\nf = |x| shade + x + other\n</script>\n<script public lang=\"roc\">\nshade = 1\n\nother = 2\n</script>\n<p>{n}</p>";
+    var di: Diag = .{ .gpa = a, .file = "P.boink", .src = imp };
+    const io = try compile(a, imp, .{ .file = "P.boink", .module = "P" }, &di);
+    try std.testing.expect(std.mem.indexOf(u8, io.roc, "f = |x| shade + x + P.other\n") != null);
+
+    // No `<script public>`: no line, the output of today.
+    const plain = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n<p>{n}</p>";
+    var dn: Diag = .{ .gpa = a, .file = "P.boink", .src = plain };
+    const no = try compile(a, plain, .{ .file = "P.boink", .module = "P" }, &dn);
+    try std.testing.expect(std.mem.indexOf(u8, no.roc, "import core.Template\n\n# ---- <script lang=\"roc\">") != null);
 }
 
 fn nodeStart(n: parse.Node) u32 {
