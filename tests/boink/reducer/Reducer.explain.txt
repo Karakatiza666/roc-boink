@@ -1,0 +1,41 @@
+Reducer.boink:36:6  hole  text  reads st.a
+Reducer.boink:36:13  hole  text  reads st.a
+Reducer.boink:36:20  hole  text  reads st.a
+Reducer.boink:37:6  hole  text  reads st.b
+Reducer.boink:37:13  hole  text  reads st.b
+Reducer.boink:37:20  hole  text  reads st.b
+Reducer.boink:38:6  hole  text  reads st.c
+Reducer.boink:38:13  hole  text  reads st.c
+Reducer.boink:38:20  hole  text  reads st.d
+Reducer.boink:38:27  hole  text  reads st.d
+Reducer.boink:39:6  hole  text  reads st.e
+Reducer.boink:39:13  hole  text  reads st.e
+Reducer.boink:39:20  hole  text  reads st.f
+Reducer.boink:39:27  hole  text  reads st.f
+Reducer.boink:40:6  hole  text  reads st.g
+Reducer.boink:40:13  hole  text  reads st.g
+Reducer.boink:40:20  hole  text  reads st.g
+Reducer.boink:41:6  hole  text  reads st.h
+Reducer.boink:41:13  hole  text  reads st.h
+Reducer.boink:41:20  hole  text  reads st.h
+Reducer.boink:42:10  hole  {#if}  reads st.i
+Reducer.boink:42:27  hole  {#if}  reads st.i
+Reducer.boink:42:44  hole  {#if}  reads st.j
+Reducer.boink:42:61  hole  {#if}  reads st.j
+Reducer.boink:43:6  hole  text  reads st.k
+Reducer.boink:43:19  hole  text  reads st.k
+Reducer.boink:43:32  hole  text  reads st.l
+Reducer.boink:43:39  hole  text  reads st.l
+Reducer.boink:44:6  hole  text  reads log
+Reducer.boink:44:12  hole  text  reads log
+Reducer.boink:45:32  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:46:32  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:47:33  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:48:35  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:49:33  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:50:34  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:51:33  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:52:33  handler  click, no list  writes st.a st.b st.c st.d st.e st.f st.g st.i st.k st.l (step)
+Reducer.boink:54:39  handler  click, no list  writes st.a
+Reducer.boink:56:32  handler  click, no list  writes st
+Reducer.boink:57:33  handler  click, no list  writes log

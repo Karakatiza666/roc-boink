@@ -1,0 +1,58 @@
+<script lang="roc">
+State : { a : I64, b : I64, c : I64, d : I64, e : I64, f : I64, g : Str, h : Str, i : Bool, j : Bool, k : List(Str), l : U64 }
+
+Model : { st : State, log : Str }
+
+Action : [IncA, DecB, SetG(Str), ToggleI, PushK(Str), ResetCd, Swap, Tick]
+
+# WI1 (docs/WRITE_INFERENCE_DESIGN.md): `st = step(st, x)` writes the fields that some branch
+# of `step` changes, not all of `st`: `h` and `j` stay out of the set.
+step : State, Action -> State
+step = |s, act|
+	match act {
+		IncA => { ..s, a: s.a + 1 }
+		DecB => { ..s, b: s.b - 1 }
+		SetG(t) => { ..s, g: t }
+		ToggleI => { ..s, i: !s.i }
+		PushK(t) => { ..s, k: s.k.append(t) }
+		ResetCd => { ..s, c: 0, d: 0 }
+		Swap => { ..s, e: s.f, f: s.e }
+		Tick => { ..s, l: s.l + 1 }
+	}
+
+start : State
+start = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: "g", h: "h", i: Bool.False, j: Bool.True, k: [], l: 0 }
+</script>
+
+<script module lang="roc">
+import core.Ctx
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { st: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: "g", h: "h", i: Bool.False, j: Bool.True, k: [], l: 0 }, log: "" }
+</script>
+
+<!-- One reducer on a record of 12 fields, 30 holes, 8 actions (design 7, row WI1). -->
+<main>
+	<p>{st.a} {st.a} {st.a}</p>
+	<p>{st.b} {st.b} {st.b}</p>
+	<p>{st.c} {st.c} {st.d} {st.d}</p>
+	<p>{st.e} {st.e} {st.f} {st.f}</p>
+	<p>{st.g} {st.g} {st.g}</p>
+	<p>{st.h} {st.h} {st.h}</p>
+	<p>{#if st.i}i{/if} {#if st.i}i{/if} {#if st.j}j{/if} {#if st.j}j{/if}</p>
+	<p>{st.k.len()} {st.k.len()} {st.l} {st.l}</p>
+	<p>{log} {log}</p>
+	<button id="inc" onclick={|_| st = step(st, IncA)}>a</button>
+	<button id="dec" onclick={|_| st = step(st, DecB)}>b</button>
+	<button id="setg" onclick={|_| st = step(st, SetG("x"))}>g</button>
+	<button id="toggle" onclick={|_| st = step(st, ToggleI)}>i</button>
+	<button id="push" onclick={|_| st = step(st, PushK("y"))}>k</button>
+	<button id="reset" onclick={|_| st = step(st, ResetCd)}>c</button>
+	<button id="swap" onclick={|_| st = step(st, Swap)}>e</button>
+	<button id="tick" onclick={|_| st = step(st, Tick)}>l</button>
+	<!-- The same action inline: the set of the statement (WI2 gives the reducer this set). -->
+	<button id="inc_inline" onclick={|_| st.a = st.a + 1}>a</button>
+	<!-- A write of all of `st`: every hole of `st`. -->
+	<button id="all" onclick={|_| st = { ..start, h: "all" }}>s</button>
+	<button id="note" onclick={|_| log = "n"}>n</button>
+</main>

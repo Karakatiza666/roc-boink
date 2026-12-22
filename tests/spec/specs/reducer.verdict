@@ -1,0 +1,40 @@
+test "write inference: a reducer on a record"
+ok 1 click css "#inc"
+ok 2 expect-calls 23
+ok 3 expect-text css "p" @0 "2 2 2"
+ok 4 expect-law
+ok 5 click css "#dec"
+ok 6 expect-calls 23
+ok 7 expect-law
+ok 8 click css "#setg"
+ok 9 expect-calls 23
+ok 10 expect-law
+ok 11 click css "#toggle"
+ok 12 expect-calls 23
+ok 13 expect-law
+ok 14 click css "#push"
+ok 15 expect-calls 23
+ok 16 expect-law
+ok 17 click css "#reset"
+ok 18 expect-calls 23
+ok 19 expect-text css "p" @2 "0 0 0 0"
+ok 20 expect-law
+ok 21 click css "#swap"
+ok 22 expect-calls 23
+ok 23 expect-text css "p" @3 "6 6 5 5"
+ok 24 expect-law
+ok 25 click css "#tick"
+ok 26 expect-calls 23
+ok 27 expect-law
+ok 28 click css "#inc_inline"
+ok 29 expect-calls 3
+ok 30 expect-text css "p" @0 "3 3 3"
+ok 31 expect-law
+ok 32 click css "#all"
+ok 33 expect-calls 28
+ok 34 expect-text css "p" @5 "all all all"
+ok 35 expect-law
+ok 36 click css "#note"
+ok 37 expect-calls 2
+ok 38 expect-law
+passed 38 of 38

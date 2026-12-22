@@ -376,7 +376,7 @@ boink_view =
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "draft todos next_id todos.done filter todos.editing todos.title todos.draft"
+boink_labels = "draft todos next_id todos.done filter todos.editing todos.draft todos.title"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -419,19 +419,19 @@ boink_spec_0 = [
 	{ c: 13, n: 0, a: "checked", b: "8", i: 4, j: 0 },
 	{ c: 20, n: 0, a: "change", b: "8", i: 3, j: 0 },
 	{ c: 1, n: 1, a: "label", b: "", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "dblclick", b: "2", i: 4, j: 0 },
-	{ c: 3, n: 0, a: "", b: "64", i: 5, j: 0 },
+	{ c: 20, n: 0, a: "dblclick", b: "96", i: 4, j: 0 },
+	{ c: 3, n: 0, a: "", b: "128", i: 5, j: 0 },
 	{ c: 1, n: 0, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "destroy", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click", b: "2", i: 5, j: 0 },
 	{ c: 5, n: 0, a: "", b: "32", i: 6, j: 0 },
 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "edit", i: 0, j: 0 },
-	{ c: 12, n: 0, a: "value", b: "128", i: 7, j: 0 },
-	{ c: 20, n: 0, a: "input", b: "128", i: 6, j: 0 },
-	{ c: 20, n: 0, a: "keydown", b: "162 #b0 #2 #160", i: 7, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "64", i: 7, j: 0 },
+	{ c: 20, n: 0, a: "input", b: "64", i: 6, j: 0 },
+	{ c: 20, n: 0, a: "keydown", b: "224 #b0 #160 #96", i: 7, j: 0 },
 	{ c: 20, n: 0, a: "keydown", b: "2 #b0 #2", i: 8, j: 0 },
-	{ c: 20, n: 0, a: "blur", b: "2", i: 9, j: 0 },
+	{ c: 20, n: 0, a: "blur", b: "160", i: 9, j: 0 },
 	{ c: 5, n: 0, a: "", b: "2", i: 1, j: 0 },
 	{ c: 1, n: 3, a: "footer", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "footer", i: 0, j: 0 },

@@ -994,6 +994,9 @@ const Leaf = struct {
     end: u32 = 0,
     pos: u32,
     run: u32 = 0,
+    /// The free names of its body (`Body.uses`): a call in the right side is followed (WI1)
+    /// only when its name is one.
+    uses: []const lex.Use = &.{},
 };
 
 /// A run: leaves in one statement group with only statements that open no group (locals,
@@ -1583,6 +1586,21 @@ pub const Options = struct {
     probe_note: bool = false,
     /// Tests of SR1: the recursive parts of the analysis go here.
     rec_out: ?*std.ArrayList(RecPart) = null,
+    /// WI1 (docs/WRITE_INFERENCE_DESIGN.md): a write `x = f(x)` or `x = { ..x, a: e }` writes
+    /// the paths of `x` that its right side can change, not all of `x`. Off: today's sets.
+    infer_writes: bool = true,
+    /// WI1: `compile` sets it for its first run; the run tells what the inference did.
+    infer_probe: ?*InferProbe = null,
+    /// WI1: why `compile` made this run with the inference off, for `boink explain` ("": not).
+    infer_off_why: []const u8 = "",
+};
+
+/// What the write inference did in a run of `compile` (WI1, design 5.1).
+pub const InferProbe = struct {
+    /// A write set got smaller than without the inference.
+    narrowed: bool = false,
+    /// A path found the label table (`pathBit`) full.
+    full: bool = false,
 };
 
 /// The role of a route file and the names it gets from its place in the `routes/` tree (RT2).
@@ -1778,6 +1796,11 @@ pub const Gen = struct {
     fns: []ScriptFn = &.{},
     /// In the task of an `{#await}`: no call is followed (its default key keeps the names).
     fn_whole: bool = false,
+    /// WI1: `writeSet` gives the sets without the inference (the 28 bit guard of a subscription).
+    infer_off: bool = false,
+    /// WI1: for the `handler` row of `boink explain`: the script function that made its set
+    /// smaller, or why one made it all ("": none).
+    infer_note: []const u8 = "",
     /// The codes that one hole binds together with the code that `note` looks at (the parts
     /// of an attribute and of the directives that join with it, the conditions of an `{#if}`,
     /// the key and the filter of an `{#each}`): `noteModel` checks them all.
@@ -2981,6 +3004,7 @@ pub const Gen = struct {
         }
         var binders: std.ArrayList(lex.Use) = .empty;
         body.uses = lex.freeUsesBinders(g.a, buf, masked.items, &binders) catch return error.OutOfMemory;
+        for (body.leaves) |*lf| lf.uses = body.uses;
         // No Roc binder names a template name (4.4): it would read the binder where the
         // reader expects the template's name, and boink substitutes template names.
         for (binders.items) |b| {
@@ -3075,7 +3099,9 @@ pub const Gen = struct {
         }
         const runs = try g.a.alloc(BodyRun, 1);
         runs[0] = .{ .first = 0, .len = @intCast(rhs.len), .arm = null };
-        return .{ .buf = all.buf, .toks = &.{}, .mapped = false, .start = start, .end = end, .leaves = leaves, .runs = runs, .uses = try g.uses(all) };
+        const us = try g.uses(all);
+        for (leaves) |*lf| lf.uses = us;
+        return .{ .buf = all.buf, .toks = &.{}, .mapped = false, .start = start, .end = end, .leaves = leaves, .runs = runs, .uses = us };
     }
 
     // ---- forms (FM3, docs/BOINK_SCHEMA.md 27) ----
@@ -8953,6 +8979,9 @@ pub const Gen = struct {
             ty: ?[]const u8 = null,
             state: enum { none, busy, done } = .none,
             reads: Reads = .{ .paths = whole_path },
+            /// WI1: what the result changes of it (`fnChanges`), with its own state.
+            chg_state: enum { none, busy, done } = .none,
+            chg: Changes = .{ .paths = whole_path },
 
             fn text(p: Param, src: []const u8) []const u8 {
                 return if (p.toks.len == 0) "" else src[p.toks[0].start..p.toks[p.toks.len - 1].end];
@@ -9292,6 +9321,423 @@ pub const Gen = struct {
         return null;
     }
 
+    // ---- script functions: the paths a result changes (WI1, docs/WRITE_INFERENCE_DESIGN.md) ----
+
+    /// The paths under a base where the value of an expression can differ from the base,
+    /// relative to the base (`changes`, design 2). The empty path: all of it. `why`: why a
+    /// script function made it all ("": no reason to tell); `via`: the first script function
+    /// that made it smaller.
+    const Changes = struct { paths: []const []const []const u8, why: []const u8 = "", via: []const u8 = "" };
+    const chg_none: Changes = .{ .paths = &.{} };
+
+    /// The base of `changes`: a name of the code and a path under it.
+    const ChgBase = struct { name: []const u8, path: []const []const u8 };
+
+    /// A local of a block, `name = expr`, its expression at tokens `lo` to `hi`.
+    const ChgLocal = struct { name: []const u8, lo: usize, hi: usize };
+
+    /// The code that `changes` walks: its free names, the template names in scope for a call
+    /// (0 in a script function), and the names that Roc binds in it.
+    const ChgIn = struct { c: Code, us: []const lex.Use, scope_len: usize, binders: []const lex.Use };
+
+    fn chgWhole(why: []const u8) Changes {
+        return .{ .paths = whole_path, .why = why };
+    }
+
+    fn isWholeChg(x: Changes) bool {
+        for (x.paths) |p| if (p.len == 0) return true;
+        return false;
+    }
+
+    fn segsPrefix(p: []const []const u8, q: []const []const u8) bool {
+        if (p.len > q.len) return false;
+        for (p, q[0..p.len]) |x, y| if (!std.mem.eql(u8, x, y)) return false;
+        return true;
+    }
+
+    /// The union of the sets of `changes`, each after a prefix (a field of a record).
+    const ChgAcc = struct {
+        out: std.ArrayList([]const []const u8) = .empty,
+        why: []const u8 = "",
+        via: []const u8 = "",
+        over: bool = false,
+
+        fn add(acc: *ChgAcc, g: *Gen, pre: []const []const u8, x: Changes) E!void {
+            if (acc.why.len == 0) acc.why = x.why;
+            if (acc.via.len == 0) acc.via = x.via;
+            if (acc.over) return;
+            for (x.paths) |q0| {
+                const q = try g.concatPath(pre, q0);
+                var covered = false;
+                var i: usize = 0;
+                while (i < acc.out.items.len) {
+                    const r = acc.out.items[i];
+                    if (segsPrefix(r, q)) {
+                        covered = true;
+                        break;
+                    }
+                    if (segsPrefix(q, r)) {
+                        _ = acc.out.orderedRemove(i);
+                        continue;
+                    }
+                    i += 1;
+                }
+                if (covered) continue;
+                if (acc.out.items.len >= max_paths) {
+                    acc.over = true;
+                    return;
+                }
+                try acc.out.append(g.a, q);
+            }
+        }
+
+        fn done(acc: *const ChgAcc) Changes {
+            if (acc.over) return chgWhole(acc.why);
+            const x: Changes = .{ .paths = acc.out.items, .why = acc.why, .via = acc.via };
+            if (isWholeChg(x)) return chgWhole(acc.why);
+            return x;
+        }
+    };
+
+    /// Why boink does not follow the result of `c` (design 2.2): a `return`, a `?`, a `var`,
+    /// a loop. Null: none of them.
+    fn chgBlocker(g: *Gen, c: Code) E!?[]const u8 {
+        for (c.toks) |t| {
+            const w = c.buf[t.start..t.end];
+            const word = t.kind == .lower and (std.mem.eql(u8, w, "return") or std.mem.eql(u8, w, "var") or std.mem.eql(u8, w, "for") or std.mem.eql(u8, w, "while") or std.mem.eql(u8, w, "break"));
+            const q = t.kind == .op and std.mem.eql(u8, w, "?");
+            if (!word and !q) continue;
+            if (c.srcAt(t.start)) |at| return try g.print("has a `{s}` at {f}", .{ w, g.diag.loc(at) });
+            return try g.print("has a `{s}`", .{w});
+        }
+        return null;
+    }
+
+    /// The end of the path `name.a.b` that starts at `lo` (at most `hi`), or `lo`: no path.
+    fn chgPathEnd(buf: []const u8, t: []const lex.Tok, lo: usize, hi: usize) usize {
+        if (t[lo].kind != .lower or t[lo].effect or lex.isKeyword(buf[t[lo].start..t[lo].end])) return lo;
+        var k = lo + 1;
+        while (k + 1 < hi and t[k].kind == .dot and t[k + 1].kind == .lower) k += 2;
+        return k;
+    }
+
+    /// The first token of `kind` at depth 0 in `from..to`, or `to`.
+    fn chgTop(t: []const lex.Tok, from: usize, to: usize, kind: lex.Kind) usize {
+        var depth: usize = 0;
+        var j = from;
+        while (j < to) : (j += 1) {
+            if (depth == 0 and t[j].kind == kind) return j;
+            if (isOpenTok(t[j].kind)) depth += 1;
+            if (isCloseTok(t[j].kind) and depth > 0) depth -= 1;
+        }
+        return to;
+    }
+
+    /// The first word `w` at depth 0 in `from..to`, or null.
+    fn chgTopWord(buf: []const u8, t: []const lex.Tok, from: usize, to: usize, w: []const u8) ?usize {
+        var depth: usize = 0;
+        var j = from;
+        while (j < to) : (j += 1) {
+            if (depth == 0 and isWord(buf, t[j], w)) return j;
+            if (isOpenTok(t[j].kind)) depth += 1;
+            if (isCloseTok(t[j].kind) and depth > 0) depth -= 1;
+        }
+        return null;
+    }
+
+    /// The opener of the closer at `close`, at or after `from`, or null.
+    fn chgOpener(t: []const lex.Tok, from: usize, close: usize) ?usize {
+        var depth: usize = 0;
+        var j = close + 1;
+        while (j > from) {
+            j -= 1;
+            if (isCloseTok(t[j].kind)) depth += 1;
+            if (isOpenTok(t[j].kind)) {
+                depth -= 1;
+                if (depth == 0) return j;
+            }
+        }
+        return null;
+    }
+
+    /// A statement starts at `j` (inside a group whose tokens start at `lo`): a `;`, or a
+    /// new line that does not continue the line above (`breaksAt`).
+    fn chgBreak(buf: []const u8, t: []const lex.Tok, lo: usize, j: usize) bool {
+        if (j <= lo) return false;
+        return t[j - 1].kind == .semicolon or breaksAt(buf, t, j);
+    }
+
+    /// The local `name` that is in `env`, when Roc binds that name one time in the code: its
+    /// index. Null: not a local, or one with two meanings.
+    fn chgLocal(in: *const ChgIn, env: []const ChgLocal, name: []const u8) ?usize {
+        var n: usize = 0;
+        for (in.binders) |b| if (std.mem.eql(u8, b.name, name)) {
+            n += 1;
+        };
+        if (n != 1) return null;
+        var k = env.len;
+        while (k > 0) {
+            k -= 1;
+            if (std.mem.eql(u8, env[k].name, name)) return k;
+        }
+        return null;
+    }
+
+    /// `changes(E, B)` (design 2) of the expression at tokens `lo` to `hi` of `in.c`. A form it
+    /// does not know is all.
+    fn changes(g: *Gen, in: *const ChgIn, env: []const ChgLocal, lo: usize, hi: usize, base: ChgBase, depth: u32) E!Changes {
+        const t = in.c.toks;
+        const buf = in.c.buf;
+        if (lo >= hi or depth > 48) return chgWhole("");
+        // `(x)`; a tuple is all.
+        if (t[lo].kind == .lparen and !t[lo].virtual and lex.matching(t, lo) == hi - 1) {
+            if (chgTop(t, lo + 1, hi - 1, .comma) != hi - 1) return chgWhole("");
+            return g.changes(in, env, lo + 1, hi - 1, base, depth + 1);
+        }
+        // A path: the base itself (nothing changes), another path (all), a local (its expression).
+        if (chgPathEnd(buf, t, lo, hi) == hi) {
+            const name = buf[t[lo].start..t[lo].end];
+            const n = (hi - lo - 1) / 2;
+            if (std.mem.eql(u8, name, base.name)) {
+                if (n != base.path.len) return chgWhole("");
+                for (0..n) |k| if (!std.mem.eql(u8, buf[t[lo + 2 + 2 * k].start..t[lo + 2 + 2 * k].end], base.path[k])) return chgWhole("");
+                return chg_none;
+            }
+            if (n == 0) if (chgLocal(in, env, name)) |k| return g.changes(in, env[0..k], env[k].lo, env[k].hi, base, depth + 1);
+            return chgWhole("");
+        }
+        if (isWord(buf, t[lo], "if")) return g.ifChanges(in, env, lo, hi, base, depth);
+        if (isWord(buf, t[lo], "match")) return g.matchChanges(in, env, lo, hi, base, depth);
+        if (t[lo].kind == .lbrace and lex.matching(t, lo) == hi - 1) {
+            if (stmtRecord(t, lo)) return g.recordChanges(in, env, lo, hi, base, depth);
+            return g.blockChanges(in, env, lo + 1, hi - 1, base, depth);
+        }
+        if (t[lo].kind == .lower and !t[lo].effect and lo + 1 < hi and t[lo + 1].kind == .lparen and !t[lo + 1].virtual and t[lo + 1].start == t[lo].end and lex.matching(t, lo + 1) == hi - 1)
+            return g.callChanges(in, env, lo, hi, base, depth);
+        return chgWhole("");
+    }
+
+    /// `{ ..R, f: e, g }` and `{ f: e, g }` (design 2): R's changes, and each named field
+    /// joined to the changes of its value under the same field of the base. A record with no
+    /// `..R` names every field of its type: when each one is all, so is the record.
+    fn recordChanges(g: *Gen, in: *const ChgIn, env: []const ChgLocal, lo: usize, hi: usize, base: ChgBase, depth: u32) E!Changes {
+        const t = in.c.toks;
+        const buf = in.c.buf;
+        var acc: ChgAcc = .{};
+        const end = hi - 1;
+        var i = lo + 1;
+        var first = true;
+        var has_base = false;
+        var all = true;
+        var fields: usize = 0;
+        while (i < end) {
+            const e = chgTop(t, i, end, .comma);
+            if (e == i) return chgWhole("");
+            if (t[i].kind == .dotdot) {
+                if (!first or i + 1 >= e) return chgWhole("");
+                try acc.add(g, &.{}, try g.changes(in, env, i + 1, e, base, depth + 1));
+                has_base = true;
+            } else if (t[i].kind == .lower and !t[i].effect and !lex.isKeyword(buf[t[i].start..t[i].end])) {
+                const f = buf[t[i].start..t[i].end];
+                const sub: ChgBase = .{ .name = base.name, .path = try g.concatPath(base.path, &.{f}) };
+                const x = if (e == i + 1)
+                    try g.changes(in, env, i, i + 1, sub, depth + 1)
+                else if (t[i + 1].kind == .colon and i + 2 < e)
+                    try g.changes(in, env, i + 2, e, sub, depth + 1)
+                else
+                    return chgWhole("");
+                if (!isWholeChg(x)) all = false;
+                fields += 1;
+                try acc.add(g, try g.a.dupe([]const u8, &.{f}), x);
+            } else return chgWhole("");
+            first = false;
+            i = e + 1;
+        }
+        if (!has_base and (fields == 0 or all)) return chgWhole(acc.why);
+        return acc.done();
+    }
+
+    /// A block `{ a = e1 ... x }` (design 2): the changes of `x`; a local defined one time
+    /// stands for its expression.
+    fn blockChanges(g: *Gen, in: *const ChgIn, env: []const ChgLocal, lo: usize, hi: usize, base: ChgBase, depth: u32) E!Changes {
+        const t = in.c.toks;
+        const buf = in.c.buf;
+        if (lo >= hi) return chgWhole("");
+        var locals: std.ArrayList(ChgLocal) = .empty;
+        try locals.appendSlice(g.a, env);
+        var s = lo;
+        while (true) {
+            if (t[s].kind == .semicolon) {
+                s += 1;
+                if (s >= hi) return chgWhole("");
+                continue;
+            }
+            var e = s + 1;
+            var d: usize = 0;
+            while (e < hi) : (e += 1) {
+                if (d == 0 and (t[e].kind == .semicolon or chgBreak(buf, t, lo, e))) break;
+                if (isOpenTok(t[e].kind)) d += 1;
+                if (isCloseTok(t[e].kind) and d > 0) d -= 1;
+            }
+            const def = t[s].kind == .lower and !t[s].effect and s + 1 < e and t[s + 1].kind == .eq;
+            var rest = e;
+            while (rest < hi and t[rest].kind == .semicolon) rest += 1;
+            if (rest >= hi) {
+                if (def) return chgWhole("");
+                return g.changes(in, locals.items, s, e, base, depth + 1);
+            }
+            if (def and s + 2 < e) try locals.append(g.a, .{ .name = buf[t[s].start..t[s].end], .lo = s + 2, .hi = e });
+            s = rest;
+        }
+    }
+
+    /// `if c x else y` (design 2): the changes of both branches. The `then` branch is the group
+    /// (`{...}`, `(...)`, a call) or the path before `else`.
+    fn ifChanges(g: *Gen, in: *const ChgIn, env: []const ChgLocal, lo: usize, hi: usize, base: ChgBase, depth: u32) E!Changes {
+        const t = in.c.toks;
+        const buf = in.c.buf;
+        const e = chgTopWord(buf, t, lo + 1, hi, "else") orelse return chgWhole("");
+        if (e + 1 >= hi or e < lo + 3) return chgWhole("");
+        const last = t[e - 1];
+        var ts: usize = undefined;
+        if (last.kind == .rbrace or last.kind == .rparen) {
+            ts = chgOpener(t, lo + 1, e - 1) orelse return chgWhole("");
+            if (last.kind == .rparen and ts > lo + 1 and t[ts - 1].kind == .lower and t[ts - 1].end == t[ts].start) ts -= 1;
+        } else if (last.kind == .lower) {
+            ts = e - 1;
+            while (ts >= lo + 3 and t[ts - 1].kind == .dot and t[ts - 2].kind == .lower) ts -= 2;
+        } else return chgWhole("");
+        // A condition, which ends with an operand and holds no other `if`.
+        if (ts <= lo + 1 or t[ts - 1].kind == .dot or !lex.endsOperand(t, buf, ts)) return chgWhole("");
+        if (chgTopWord(buf, t, lo + 1, ts, "if") != null) return chgWhole("");
+        var acc: ChgAcc = .{};
+        try acc.add(g, &.{}, try g.changes(in, env, ts, e, base, depth + 1));
+        try acc.add(g, &.{}, try g.changes(in, env, e + 1, hi, base, depth + 1));
+        return acc.done();
+    }
+
+    /// `match s { p => x ... }` (design 2): the union over the branches.
+    fn matchChanges(g: *Gen, in: *const ChgIn, env: []const ChgLocal, lo: usize, hi: usize, base: ChgBase, depth: u32) E!Changes {
+        const t = in.c.toks;
+        const buf = in.c.buf;
+        if (t[hi - 1].kind != .rbrace) return chgWhole("");
+        const open = chgOpener(t, lo + 1, hi - 1) orelse return chgWhole("");
+        if (open <= lo + 1 or !isArmGroup(t, open)) return chgWhole("");
+        const close = hi - 1;
+        var arrows: std.ArrayList(usize) = .empty;
+        {
+            var d: usize = 0;
+            for (open + 1..close) |j| {
+                if (d == 0 and t[j].kind == .fat_arrow) try arrows.append(g.a, j);
+                if (isOpenTok(t[j].kind)) d += 1;
+                if (isCloseTok(t[j].kind) and d > 0) d -= 1;
+            }
+        }
+        if (arrows.items.len == 0) return chgWhole("");
+        var acc: ChgAcc = .{};
+        for (arrows.items, 0..) |ar, k| {
+            const b0 = ar + 1;
+            // The body ends where the pattern of the next branch starts: the last statement
+            // start (or the token after a `,`) before its `=>`.
+            var b1 = close;
+            if (k + 1 < arrows.items.len) {
+                const next = arrows.items[k + 1];
+                var start: ?usize = null;
+                var d: usize = 0;
+                for (b0..next) |j| {
+                    if (d == 0 and j > b0 and (chgBreak(buf, t, open + 1, j) or t[j - 1].kind == .comma)) start = j;
+                    if (isOpenTok(t[j].kind)) d += 1;
+                    if (isCloseTok(t[j].kind) and d > 0) d -= 1;
+                }
+                b1 = start orelse return chgWhole("");
+            }
+            if (b1 > b0 and t[b1 - 1].kind == .comma) b1 -= 1;
+            if (b1 <= b0) return chgWhole("");
+            // A body of more than one statement with no braces: a form boink does not know.
+            var d: usize = 0;
+            for (b0..b1) |j| {
+                if (d == 0 and j > b0 and chgBreak(buf, t, open + 1, j)) return chgWhole("");
+                if (isOpenTok(t[j].kind)) d += 1;
+                if (isCloseTok(t[j].kind) and d > 0) d -= 1;
+            }
+            try acc.add(g, &.{}, try g.changes(in, env, b0, b1, base, depth + 1));
+        }
+        return acc.done();
+    }
+
+    /// `f(.., x, ..)`, a call of a script function that boink follows (design 2, 2.1): for the
+    /// first argument `x` whose changes are not all and whose parameter the result comes from,
+    /// those changes and what `f` changes of that parameter.
+    fn callChanges(g: *Gen, in: *const ChgIn, env: []const ChgLocal, lo: usize, hi: usize, base: ChgBase, depth: u32) E!Changes {
+        const t = in.c.toks;
+        const f = try g.calleeAt(in.c, in.us, lo + 1, in.scope_len, false) orelse return chgWhole("");
+        if (f.why.len > 0) return chgWhole(try g.print("cannot follow `{s}`: {s}", .{ f.name, f.why }));
+        var args: std.ArrayList([2]usize) = .empty;
+        const close = hi - 1;
+        var i = lo + 2;
+        while (i < close) {
+            const e = chgTop(t, i, close, .comma);
+            if (e == i) return chgWhole("");
+            try args.append(g.a, .{ i, e });
+            i = e + 1;
+        }
+        if (args.items.len != f.params.len) return chgWhole("");
+        var why: []const u8 = "";
+        for (args.items, 0..) |arg, k| {
+            const x = try g.changes(in, env, arg[0], arg[1], base, depth + 1);
+            if (isWholeChg(x)) continue;
+            const fc = try g.fnChanges(f, k);
+            if (isWholeChg(fc)) {
+                if (why.len == 0) why = fc.why;
+                continue;
+            }
+            var acc: ChgAcc = .{ .via = f.name };
+            try acc.add(g, &.{}, x);
+            try acc.add(g, &.{}, fc);
+            return acc.done();
+        }
+        return chgWhole(why);
+    }
+
+    /// The paths that the result of script function `f` changes of its parameter `k`
+    /// (`fnChanges`, design 4), with the memo and the recursion state of `paramReads`.
+    fn fnChanges(g: *Gen, f: *ScriptFn, k: usize) E!Changes {
+        const p = &f.params[k];
+        switch (p.chg_state) {
+            .done => return p.chg,
+            .busy => return chgWhole(try g.print("`{s}` calls itself", .{f.name})),
+            .none => {},
+        }
+        p.chg_state = .busy;
+        p.chg = try g.fnChangesOf(f, p);
+        p.chg_state = .done;
+        return p.chg;
+    }
+
+    fn fnChangesOf(g: *Gen, f: *ScriptFn, p: *const ScriptFn.Param) E!Changes {
+        const src = g.src;
+        if (p.toks.len != 1 or p.toks[0].kind != .lower) return chgWhole(try g.print("`{s}` takes `{s}` as a pattern", .{ f.name, p.text(src) }));
+        const name = p.text(src);
+        if (std.mem.eql(u8, name, "_")) return chgWhole("");
+        if (try g.chgBlocker(f.body)) |why| return chgWhole(try g.print("`{s}` {s}", .{ f.name, why }));
+        if (!accounted(f.body, f.uses, name)) return chgWhole(try g.print("`{s}` uses `{s}` with two meanings", .{ f.name, name }));
+        var binders: std.ArrayList(lex.Use) = .empty;
+        _ = lex.freeUsesBinders(g.a, f.body.buf, f.body.toks, &binders) catch return error.OutOfMemory;
+        const in: ChgIn = .{ .c = f.body, .us = f.uses, .scope_len = 0, .binders = binders.items };
+        return g.changes(&in, &.{}, 0, f.body.toks.len, .{ .name = name, .path = &.{} }, 0);
+    }
+
+    /// `changes` of the right side `rhs` of a write in a handler, under the target `base`.
+    /// `us`: the free names of the handler's body (a call is followed when its name is one).
+    fn leafChanges(g: *Gen, rhs: Code, us: []const lex.Use, base: ChgBase) E!Changes {
+        if (rhs.toks.len == 0 or hasMultiLine(rhs.buf, rhs.toks)) return chgWhole("");
+        if (try g.chgBlocker(rhs) != null) return chgWhole("");
+        var binders: std.ArrayList(lex.Use) = .empty;
+        _ = lex.freeUsesBinders(g.a, rhs.buf, rhs.toks, &binders) catch return error.OutOfMemory;
+        const in: ChgIn = .{ .c = rhs, .us = us, .scope_len = g.scope.items.len, .binders = binders.items };
+        return g.changes(&in, &.{}, 0, rhs.toks.len, base, 0);
+    }
+
     /// The use at token `first` of `c`, with its field chain `path` up to token `next`, is a
     /// whole argument of a call of a script function (`left(model)`, `visible(filter, t)`):
     /// the paths that the function reads under it, after `path`. Null: not such an argument.
@@ -9321,6 +9767,21 @@ pub const Gen = struct {
                 else => {},
             }
         } else return null;
+        const f = try g.calleeAt(c, us, i, scope_len, true) orelse return null;
+        if (f.why.len > 0) return .{ .paths = try g.a.dupe([]const []const u8, &.{path}), .why = try g.print("cannot follow `{s}`: {s}", .{ f.name, f.why }) };
+        if (arg >= f.params.len) return null;
+        const r = try g.paramReads(f, arg);
+        const o = try g.a.alloc([]const []const u8, r.paths.len);
+        for (r.paths, o) |q, *x| x.* = try g.concatPath(path, q);
+        return .{ .paths = o, .why = r.why };
+    }
+
+    /// The script function that the call with its `(` at token `i` of `c` calls, or null: not
+    /// a call of one (a method, a template name, a local, a name used as a value). `mark`: it
+    /// gets its `function` row in `boink explain`.
+    fn calleeAt(g: *Gen, c: Code, us: []const lex.Use, i: usize, scope_len: usize, mark: bool) E!?*ScriptFn {
+        if (g.fn_whole) return null;
+        const t = c.toks;
         if (t[i].kind != .lparen or t[i].virtual or i == 0) return null;
         const callee = t[i - 1];
         if (callee.kind != .lower or callee.effect or callee.end != t[i].start) return null;
@@ -9363,13 +9824,8 @@ pub const Gen = struct {
             if (x.module == module and std.mem.eql(u8, x.name, name)) break x;
         } else return null;
         for (t, 0..) |tk, k| if (isWord(c.buf, tk, name) and !(k > 0 and t[k - 1].kind == .dot) and !(k + 1 < t.len and t[k + 1].kind == .lparen and t[k + 1].start == tk.end)) return null;
-        f.called = true;
-        if (f.why.len > 0) return .{ .paths = try g.a.dupe([]const []const u8, &.{path}), .why = try g.print("cannot follow `{s}`: {s}", .{ name, f.why }) };
-        if (arg >= f.params.len) return null;
-        const r = try g.paramReads(f, arg);
-        const o = try g.a.alloc([]const []const u8, r.paths.len);
-        for (r.paths, o) |q, *x| x.* = try g.concatPath(path, q);
-        return .{ .paths = o, .why = r.why };
+        if (mark) f.called = true;
+        return f;
     }
 
     /// The `function` row of `boink explain`: what `f` reads of each parameter.
@@ -9643,6 +10099,7 @@ pub const Gen = struct {
             try g.paths.append(g.a, path);
             return @as(u64, 1) << @intCast(g.paths.items.len - 1);
         }
+        if (g.opts.infer_probe) |pr| pr.full = true;
         if (path[path.len - 1] == '#') return ALL_FIELDS;
         const root = path[0 .. std.mem.indexOfScalar(u8, path, '.') orelse path.len];
         if (root.len < path.len) {
@@ -9664,7 +10121,9 @@ pub const Gen = struct {
                 for (arm.also.items) |at| try rows.append(g.a, .{ .pos = at, .kind = tbl[0], .what = arm.what, .deps = arm.deps, .note = arm.note, .why = arm.why });
             }
         }
-        for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps });
+        for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps, .note = h.note });
+        // WI1: a run with the write inference off says why (`compile`).
+        if (g.opts.infer_off_why.len > 0) try rows.append(g.a, .{ .pos = 0, .kind = "note", .what = "write inference", .deps = 0, .text = try g.print("off: {s}", .{g.opts.infer_off_why}) });
         for (g.ex_leaves.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = x.deps, .len = x.len });
         for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps, .verb = sc.verb, .note = sc.note });
         for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
@@ -10303,8 +10762,89 @@ pub const Gen = struct {
         return g.boundBits(bs);
     }
 
-    /// The write set of a handler: the root fields of the places it writes.
+    /// The write set of a handler: the places it writes; with the write inference (WI1), the
+    /// paths of each place that its right side can change.
     fn writeSet(g: *Gen, leaves: []const Leaf) E!u64 {
+        if (!g.opts.infer_writes or g.infer_off) return g.wideSet(leaves);
+        // A write of `model` first: all, as without the inference, when it is not smaller.
+        var m: u64 = 0;
+        for (leaves) |lf| if (lf.kind == .model) {
+            const x = try g.modelChanges(lf);
+            if (x == ALL_FIELDS) return if (g.component) g.bindBits() else ALL_FIELDS;
+            m |= x;
+        };
+        for (leaves) |lf| switch (lf.kind) {
+            .write => |w| if (try g.place(w.target.root, w.target.path)) |p| {
+                m |= try g.narrowWrite(lf, w, p);
+            },
+            .drop => |t| if (try g.place(t.root, &.{})) |p| {
+                m |= try g.placeWriteBits(p);
+            },
+            .model, .select => {},
+        };
+        for (leaves) |lf| if (lf.kind == .select) {
+            const id = g.each_stack.items[g.each_stack.items.len - 1];
+            m |= try g.writeBits(g.eaches.items[id].sel.?);
+            break;
+        };
+        return m;
+    }
+
+    /// The bits of a written place: its item label (W6), or its path.
+    fn placeWriteBits(g: *Gen, p: Place) E!u64 {
+        return if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.writeBits(p);
+    }
+
+    /// WI1: the note of `boink explain` and the probe of `compile` for the changes `x` of a write.
+    fn noteChanges(g: *Gen, x: Changes) void {
+        const small = x.paths.len > 0 and !isWholeChg(x);
+        if (small) if (g.opts.infer_probe) |pr| {
+            pr.narrowed = true;
+        };
+        if (g.infer_note.len > 0) return;
+        if (small and x.via.len > 0) g.infer_note = x.via;
+        if (!small and x.why.len > 0) g.infer_note = x.why;
+    }
+
+    /// WI1: the bits of the write `w` to place `p`: of each path that its right side changes,
+    /// or of `p` when it changes all of it (or nothing: `x = x` keeps `p`).
+    fn narrowWrite(g: *Gen, lf: Leaf, w: Write, p: Place) E!u64 {
+        const x = try g.leafChanges(w.rhs, lf.uses, .{ .name = w.target.root, .path = w.target.path });
+        g.noteChanges(x);
+        if (x.paths.len == 0 or isWholeChg(x)) return g.placeWriteBits(p);
+        var m: u64 = 0;
+        for (x.paths) |q| {
+            const p2 = (try g.place(w.target.root, try g.concatPath(w.target.path, q))) orelse return g.placeWriteBits(p);
+            m |= try g.placeWriteBits(p2);
+        }
+        return m;
+    }
+
+    /// WI1: the bits of a write `model = e`: the field paths that `e` changes, or all. All
+    /// too when it changes every field whole: the same set, with no label for each.
+    fn modelChanges(g: *Gen, lf: Leaf) E!u64 {
+        if (g.component) return ALL_FIELDS;
+        const x = try g.leafChanges(lf.kind.model, lf.uses, .{ .name = "model", .path = &.{} });
+        if (x.paths.len == 0 or isWholeChg(x)) {
+            g.noteChanges(x);
+            return ALL_FIELDS;
+        }
+        for (x.paths) |q| if (!g.isField(q[0])) return ALL_FIELDS;
+        const every = for (g.fields) |fl| {
+            const whole = for (x.paths) |q| {
+                if (q.len == 1 and std.mem.eql(u8, q[0], fl.name)) break true;
+            } else false;
+            if (!whole) break false;
+        } else true;
+        if (every) return ALL_FIELDS;
+        g.noteChanges(x);
+        var m: u64 = 0;
+        for (x.paths) |q| m |= try g.placeWriteBits(.{ .root = .{ .field = q[0] }, .path = q[1..] });
+        return m;
+    }
+
+    /// The write set without the inference: the places as they are written.
+    fn wideSet(g: *Gen, leaves: []const Leaf) E!u64 {
         var w: Written = .{};
         try g.written(leaves, &w);
         if (w.all) return if (g.component) g.bindBits() else ALL_FIELDS;
@@ -11679,6 +12219,8 @@ pub const Gen = struct {
     fn handler(g: *Gen, at_: ?*const parse.Attr, el: *const parse.Element, event: []const u8, value: ?[]const u8, pre: ?*const parse.Attr, syn: Syn) E!HRef {
         const sub = value != null;
         const before = g.scope.items.len;
+        const infer_off = g.infer_off;
+        defer g.infer_off = infer_off;
         // The act's place: the attribute's body, or what boink made (FM3).
         const pos = if (at_) |x| x.value.expr.span.start else syn.pos;
         // KE1: the typed event of an element handler (`onkeydown`: an `Html.KeyEvent`). EV1:
@@ -11726,7 +12268,19 @@ pub const Gen = struct {
             an.runs = runs;
             an.flat = body.flat and pb.flat;
         }
-        const deps = try g.writeSet(an.leaves);
+        g.infer_note = "";
+        var deps = try g.writeSet(an.leaves);
+        const inote = g.infer_note;
+        // WI1, design 5.1: the op of a subscription (and of `onrange`) holds a set of 28 bits.
+        // A smaller set past them that the set without the inference fits in (or is all) is
+        // worse: that set, for the rest of this handler.
+        if (sub and deps != ALL_FIELDS and deps >> 28 != 0 and !g.infer_off and g.opts.infer_writes) {
+            const wide = try g.wideSet(an.leaves);
+            if (wide == ALL_FIELDS or wide >> 28 == 0) {
+                deps = wide;
+                g.infer_off = true;
+            }
+        }
         // Its `ctx.at` tasks: their writers and the tokens of the writer list (X2).
         const ats = try g.atSites(&body);
         g.cur_at = ats.sites;
@@ -11816,7 +12370,7 @@ pub const Gen = struct {
             try o.print(g.a, " {s}", .{ats.tokens});
             ev = o.items;
         }
-        try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = deps });
+        try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = deps, .note = if (g.infer_off and !infer_off) "" else inote });
         if (at_ != null) try g.explainLeaves(&body, pos, arms != null);
         if (pbody) |*pb| if (pre) |pa| try g.ex_handlers.append(g.a, .{ .pos = pa.value.expr.span.start, .what = try g.print("{s}:{s} ({s}), merged into the handler", .{ pa.prefix, pa.arg.text(g.src), event }), .deps = try g.writeSet(pb.leaves) });
         if (with) {
@@ -16380,7 +16934,34 @@ fn componentCycle(g: *Gen, uses: []const scopem.CycleUse) E {
 }
 
 /// Compile one `.boink` source. Errors are in `diag`.
+/// WI1 (docs/WRITE_INFERENCE_DESIGN.md 5.1): the write inference is never worse than none. When
+/// it made a set smaller and the label table was full (a path past it reads its root, or all),
+/// or the file does not compile, the file compiles again with it off; the messages of the
+/// first run are dropped.
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
+    if (!opts.infer_writes or opts.infer_probe != null) return compileOnce(a, src, opts, diag);
+    var probe: InferProbe = .{};
+    var first = opts;
+    first.infer_probe = &probe;
+    const mark = .{ diag.out.items.len, diag.items.items.len, diag.errors, diag.warnings, diag.open_hint };
+    const r = compileOnce(a, src, first, diag);
+    const failed = if (r) |_| false else |e| switch (e) {
+        error.Reported => true,
+        else => return e,
+    };
+    if (!probe.narrowed or !(probe.full or failed)) return r;
+    diag.out.shrinkRetainingCapacity(mark[0]);
+    diag.items.shrinkRetainingCapacity(mark[1]);
+    diag.errors = mark[2];
+    diag.warnings = mark[3];
+    diag.open_hint = mark[4];
+    var again = opts;
+    again.infer_writes = false;
+    again.infer_off_why = if (failed) "the file does not compile with it" else "the 64 path labels of the file are full";
+    return compileOnce(a, src, again, diag);
+}
+
+fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag, .schema = opts.schema };
     const file = try ps.parseFile();
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
@@ -20271,4 +20852,409 @@ test "component cycle (D9): a cycle through the file is COMPONENT CYCLE; a self-
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = self };
     const out = try compile(a, self, .{ .file = "M.boink", .module = "M", .comps = comps }, &d);
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "import M\n") == null);
+}
+
+/// WI1: what script function `name` changes of its parameter `k`: its paths (`a b.c`), `*`
+/// for all, `-` for nothing.
+fn testChg(a: Allocator, src: []const u8, name: []const u8, k: usize) ![]const u8 {
+    var d: Diag = undefined;
+    var g = try testFns(a, &d, src);
+    const f = for (g.fns) |*x| {
+        if (std.mem.eql(u8, x.name, name)) break x;
+    } else return error.TestUnexpectedResult;
+    if (f.why.len > 0) return "*";
+    const x = try g.fnChanges(f, k);
+    if (Gen.isWholeChg(x)) return "*";
+    if (x.paths.len == 0) return "-";
+    var o: std.ArrayList(u8) = .empty;
+    for (x.paths, 0..) |q, i| {
+        if (i > 0) try o.append(a, ' ');
+        for (q, 0..) |s, j| try o.print(a, "{s}{s}", .{ if (j > 0) "." else "", s });
+    }
+    return o.items;
+}
+
+test "write inference (WI1): the rules of changes (design 2, 2.2, 7.1)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const helpers = "moved = |p| { ..p, y: 1 }\nset_n = |r, n| { ..r, n: n }\n";
+    const Case = struct { src: []const u8, want: []const u8, k: usize = 0 };
+    for ([_]Case{
+        // Section 2, one row each.
+        .{ .src = "f = |c| c\n", .want = "-" },
+        .{ .src = "f = |c| { ..c, a: 1, b: c.b }\n", .want = "a" },
+        .{ .src = "f = |c| { a: 1, b: c.b }\n", .want = "a" },
+        .{ .src = "f = |c| { a: 1, b }\n", .want = "*" },
+        .{ .src = "f = |c| if c.on { ..c, a: 1 } else { ..c, b: 2 }\n", .want = "a b" },
+        .{ .src = "f = |c| if c.on c else { ..c, b: 2 }\n", .want = "b" },
+        .{ .src = "f = |c, x|\n\tmatch x {\n\t\tAdd(n) => { ..c, items: c.items.append(n) }\n\t\tCoupon(s) => { ..c, coupon: s }\n\t\tNext => { ..c, step: c.step + 1 }\n\t}\n", .want = "items coupon step" },
+        .{ .src = "f = |c| {\n\td = { ..c, a: 1 }\n\t{ ..d, b: 2 }\n}\n", .want = "a b" },
+        .{ .src = "f = |c| ({ ..c, a: 1 })\n", .want = "a" },
+        .{ .src = helpers ++ "f = |c| set_n({ ..c, a: 1 }, 3)\n", .want = "a n" },
+        .{ .src = helpers ++ "f = |c| set_n(3, c)\n", .want = "*" },
+        .{ .src = "f = |c| { ..c, pos: { ..c.pos, x: 1 } }\n", .want = "pos.x" },
+        .{ .src = helpers ++ "f = |c| { ..c, pos: moved(c.pos) }\n", .want = "pos.y" },
+        // 2.1: a result from two parameters is all, for each.
+        .{ .src = "f = |x, y| if x.on x else y\n", .want = "*" },
+        .{ .src = "f = |x, y| if x.on x else y\n", .want = "*", .k = 1 },
+        // 2.2: always all.
+        .{ .src = "f! = |c| { ..c, a: 1 }\ng = |c| f!(c)\n", .want = "*" },
+        .{ .src = "f = |c| if c.n > 0 f({ ..c, n: c.n - 1 }) else c\n", .want = "*" },
+        .{ .src = "f = |c| {\n\tif c.a {\n\t\treturn c\n\t}\n\t{ ..c, a: 1 }\n}\n", .want = "*" },
+        .{ .src = "f = |c| {\n\tvar $d = c\n\t$d\n}\n", .want = "*" },
+        .{ .src = "f = |c| { ..c, a: c.b? }\n", .want = "*" },
+        .{ .src = "f = |c| c.with_a(1)\n", .want = "*" },
+        .{ .src = "f = |c| c |> set_a(1)\nset_a = |r, v| { ..r, a: v }\n", .want = "*" },
+        .{ .src = "f = |{ a, b }| { a, b: b + 1 }\n", .want = "*" },
+        // 7.1: the tests that matter.
+        .{ .src = "f = |c| { ..c, a: c.b }\n", .want = "a" },
+        .{ .src = "f = |c, other| { ..other, a: 1 }\n", .want = "*" },
+        .{ .src = "f = |c| { ..empty, a: c.a }\nempty = { a: 0, b: 0 }\n", .want = "*" },
+        .{ .src = "f = |c| { ..c, pos: { ..c.old_pos, x: 1 } }\n", .want = "pos" },
+        .{ .src = "f = |c, k| if k {\n\td = { ..c, a: 1 }\n\td\n} else {\n\td = { ..c, b: 1 }\n\td\n}\n", .want = "*" },
+        .{ .src = "f = |c, x|\n\tmatch x {\n\t\tNext if c.locked => c\n\t\tNext => { ..c, step: 1 }\n\t\t_ => c\n\t}\n", .want = "step" },
+        .{ .src = "f = |c, x|\n\tmatch x {\n\t\tAdd(0) => c\n\t\tAdd(n) => { ..c, n }\n\t\t_ => c\n\t}\n", .want = "n" },
+        // A local of the same name as a field is the local.
+        .{ .src = "f = |c| {\n\tb = c.a\n\t{ ..c, b }\n}\n", .want = "b" },
+        .{ .src = "f = |c| {\n\ta = c.a\n\t{ ..c, a }\n}\n", .want = "-" },
+    }) |c| {
+        const got = try testChg(a, c.src, if (std.mem.startsWith(u8, c.src, "f! =")) "g" else "f", c.k);
+        if (!std.mem.eql(u8, got, c.want)) {
+            std.debug.print("{s}\nwant {s}, got {s}\n", .{ c.src, c.want, got });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // More than `max_paths` paths: all.
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, "f = |c| { ..c");
+    for (0..70) |k| try o.print(a, ", x{d}: 1", .{k});
+    try o.appendSlice(a, " }\n");
+    try std.testing.expectEqualStrings("*", try testChg(a, o.items, "f", 0));
+}
+
+/// WI1: `boink explain` of a template, with the write inference on or off.
+fn testInfer(a: Allocator, src: []const u8, on: bool) ![]const u8 {
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text, .infer_writes = on }, &d) catch |e| {
+        std.debug.print("{s}\n", .{d.out.items});
+        return e;
+    };
+    return out.explain;
+}
+
+fn expectInfer(text: []const u8, part: []const u8) !void {
+    if (std.mem.indexOf(u8, text, part) != null) return;
+    std.debug.print("missing `{s}` in:\n{s}\n", .{ part, text });
+    return error.TestUnexpectedResult;
+}
+
+test "write inference (WI1): handler sets, the explain note, the mode and the edit lists keep the targets" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head =
+        \\<script lang="roc">
+        \\Cart : { items : List(U64), coupon : Str, step : U64 }
+        \\Model : { cart : Cart, a : U64, b : Str, rows : List(U64) }
+        \\
+        \\cart_step : Cart, [Add(U64), Coupon(Str), Next] -> Cart
+        \\cart_step = |c, x|
+        \\    match x {
+        \\        Add(n) => { ..c, items: c.items.append(n) }
+        \\        Coupon(s) => { ..c, coupon: s }
+        \\        Next => { ..c, step: c.step + 1 }
+        \\    }
+        \\
+        \\add : Model -> Model
+        \\add = |m| { ..m, a: m.a + 1, b: "x" }
+        \\
+        \\early : Cart -> Cart
+        \\early = |c| {
+        \\    if c.step > 3 {
+        \\        return c
+        \\    }
+        \\    { ..c, step: 0 }
+        \\}
+        \\</script>
+        \\
+    ;
+    const body =
+        \\<div>
+        \\<p>{cart.step} {cart.coupon} {a} {b}</p>
+        \\<button onclick={|_| cart = cart_step(cart, Next)}>n</button>
+        \\<button onclick={|_| model = { ..model, a: 1 }}>a</button>
+        \\<button onclick={|_| model = add(model)}>m</button>
+        \\<button onclick={|_| cart = cart}>s</button>
+        \\<button onclick={|_| cart = early(cart)}>e</button>
+        \\<button onclick={|_| cart.step = cart.step + 1}>i</button>
+        \\{#each cart.items as it (it)}<i onclick={|_| cart = cart_step(cart, Coupon("x"))}>{it}</i>{/each}
+        \\</div>
+    ;
+    const src = head ++ body;
+    const on = try testInfer(a, src, true);
+    try expectInfer(on, "handler  click, full  writes cart.step cart.coupon cart.items (cart_step)\n");
+    try expectInfer(on, "handler  click, full  writes a\n");
+    try expectInfer(on, "handler  click, full  writes a b (add)\n");
+    try expectInfer(on, "handler  click, full  writes cart\n");
+    try expectInfer(on, "handler  click, full  writes cart (`early` has a `return` at M.boink:19:9)\n");
+    try expectInfer(on, "handler  click, full  writes cart.step\n");
+    // In the item: the mode comes from the target `cart`, not from `cart.items` (design 4).
+    try expectInfer(on, "handler  click, item  writes cart.step cart.coupon cart.items (cart_step)\n");
+    // Off: today's sets.
+    const off = try testInfer(a, src, false);
+    try expectInfer(off, "handler  click, full  writes cart\n");
+    try expectInfer(off, "handler  click, full  writes all");
+    try std.testing.expect(std.mem.indexOf(u8, off, "(cart_step)") == null);
+}
+
+test "write inference (WI1): the guards of design 5.1, the label table and the 28 bits of a subscription" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 63 paths, then a reducer that adds a 64th, then a hole: without the second run its path
+    // would have no label and the hole would read all.
+    {
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(a, "<script lang=\"roc\">\nModel : { ");
+        for (0..66) |k| try o.print(a, "{s}f{d} : U64", .{ if (k > 0) ", " else "", k });
+        try o.appendSlice(a, " }\n\nr : Model -> Model\nr = |m| { ..m, f63: 1 }\n</script>\n<div>");
+        for (0..63) |k| try o.print(a, "<p>{{f{d}}}</p>", .{k});
+        try o.appendSlice(a, "<button onclick={|_| model = r(model)}>r</button><p>{f64}</p></div>");
+        const ex = try testInfer(a, o.items, true);
+        try expectInfer(ex, "M.boink:1:1  note  write inference  off: the 64 path labels of the file are full\n");
+        try expectInfer(ex, "hole  text  reads f64\n");
+        try expectInfer(ex, "handler  click, full  writes all");
+        // With fewer paths the inference stays on.
+        const small = try std.mem.replaceOwned(u8, a, o.items, "<p>{f62}</p>", "");
+        const ex2 = try testInfer(a, small, true);
+        try std.testing.expect(std.mem.indexOf(u8, ex2, "write inference") == null);
+        try expectInfer(ex2, "handler  click, full  writes f63 (r)\n");
+    }
+    // `onrange` whose function writes a field that gets a bit past 27: the set of all, as without
+    // the inference (that compiles); the field itself is the error LAZY HANDLER.
+    {
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(a, "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), shown : Lazy.Shown");
+        for (0..32) |k| try o.print(a, ", f{d} : U64", .{k});
+        try o.appendSlice(a, " }\n\nlate : Model -> Model\nlate = |m| { ..m, f31: 1 }\n</script>\n<div>");
+        for (0..30) |k| try o.print(a, "<p>{{f{d}}}</p>", .{k});
+        const late = try std.mem.concat(a, u8, &.{ o.items, "{#each rows as r (r.id) lazy onrange={|_| model = late(model)}}<p>{r.name}</p>{/each}</div>" });
+        const ex = try testInfer(a, late, true);
+        try expectInfer(ex, "handler  range, full  writes all");
+        const direct = try std.mem.concat(a, u8, &.{ o.items, "{#each rows as r (r.id) lazy onrange={|_| f31 = 1}}<p>{r.name}</p>{/each}</div>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = direct };
+        try std.testing.expectError(error.Reported, compile(a, direct, .{ .file = "M.boink", .module = "M" }, &d));
+        try std.testing.expectEqualStrings("LAZY HANDLER", d.items.items[0].title);
+        // A set that fits stays small.
+        const early = try std.mem.concat(a, u8, &.{ "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), shown : Lazy.Shown, f31 : U64, f0 : U64 }\n\nlate : Model -> Model\nlate = |m| { ..m, f31: 1 }\n</script>\n<div><p>{f0}</p>{#each rows as r (r.id) lazy onrange={|_| model = late(model)}}<p>{r.name}</p>{/each}</div>" });
+        try expectInfer(try testInfer(a, early, true), "handler  range, full  writes f31 (late)\n");
+    }
+}
+
+/// WI1: the random functions of the test below: a value, a field set, an expression.
+const WiVal = union(enum) { lit: i64, field: struct { name: []const u8, f: usize } };
+const WiSet = struct { f: usize, v: WiVal };
+const WiEx = union(enum) {
+    name: []const u8,
+    update: struct { base: *const WiEx, sets: []const WiSet },
+    if_: struct { f: usize, x: *const WiEx, y: *const WiEx },
+    match_: struct { f: usize, x: *const WiEx, y: *const WiEx },
+    block: struct { local: []const u8, x: *const WiEx, y: *const WiEx },
+    call: struct { h: usize, x: *const WiEx, v: WiVal },
+};
+
+test "write inference (WI1): random functions, run here: each field that a run changes is in the set" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const nf = 6;
+    const Rec = [nf]i64;
+    const Val = WiVal;
+    const Ex = WiEx;
+    const RandFn = struct {
+        a: Allocator,
+        rng: std.Random,
+        next: usize = 0,
+        lit: i64 = 1000,
+
+        fn val(s: *@This(), names: []const []const u8) !Val {
+            s.lit += 1;
+            return switch (s.rng.uintLessThan(u8, 3)) {
+                0 => .{ .lit = s.lit },
+                else => .{ .field = .{ .name = names[s.rng.uintLessThan(usize, names.len)], .f = s.rng.uintLessThan(usize, nf) } },
+            };
+        }
+
+        fn ex(s: *@This(), names: []const []const u8, depth: u32) !*const Ex {
+            const e = try s.a.create(Ex);
+            const k = if (depth == 0) 0 else s.rng.uintLessThan(u8, 6);
+            switch (k) {
+                0 => e.* = .{ .name = names[s.rng.uintLessThan(usize, names.len)] },
+                1 => {
+                    const n = 1 + s.rng.uintLessThan(usize, 3);
+                    const sets = try s.a.alloc(WiSet, n);
+                    for (sets) |*x| x.* = .{ .f = s.rng.uintLessThan(usize, nf), .v = try s.val(names) };
+                    // A field once in a record.
+                    for (sets, 0..) |*x, i| x.f = (x.f + i) % nf;
+                    var seen: [nf]bool = @splat(false);
+                    var m: usize = 0;
+                    for (sets) |x| if (!seen[x.f]) {
+                        seen[x.f] = true;
+                        sets[m] = x;
+                        m += 1;
+                    };
+                    e.* = .{ .update = .{ .base = try s.ex(names, depth - 1), .sets = sets[0..m] } };
+                },
+                2 => e.* = .{ .if_ = .{ .f = s.rng.uintLessThan(usize, nf), .x = try s.ex(names, depth - 1), .y = try s.ex(names, depth - 1) } },
+                3 => e.* = .{ .match_ = .{ .f = s.rng.uintLessThan(usize, nf), .x = try s.ex(names, depth - 1), .y = try s.ex(names, depth - 1) } },
+                4 => {
+                    s.next += 1;
+                    const local = try std.fmt.allocPrint(s.a, "d{d}", .{s.next});
+                    const x = try s.ex(names, depth - 1);
+                    const more = try s.a.alloc([]const u8, names.len + 1);
+                    @memcpy(more[0..names.len], names);
+                    more[names.len] = local;
+                    e.* = .{ .block = .{ .local = local, .x = x, .y = try s.ex(more, depth - 1) } };
+                },
+                else => e.* = .{ .call = .{ .h = s.rng.uintLessThan(usize, 3), .x = try s.ex(names, depth - 1), .v = try s.val(names) } },
+            }
+            return e;
+        }
+    };
+    const Eval = struct {
+        fn val(v: Val, env: *std.StringHashMap(Rec)) i64 {
+            return switch (v) {
+                .lit => |n| n,
+                .field => |x| env.get(x.name).?[x.f],
+            };
+        }
+        fn eval(e: *const Ex, env: *std.StringHashMap(Rec)) !Rec {
+            switch (e.*) {
+                .name => |n| return env.get(n).?,
+                .update => |u| {
+                    var r = try eval(u.base, env);
+                    for (u.sets) |x| r[x.f] = val(x.v, env);
+                    return r;
+                },
+                .if_ => |x| return if (env.get("c").?[x.f] > 0) eval(x.x, env) else eval(x.y, env),
+                .match_ => |x| return if (env.get("c").?[x.f] == 0) eval(x.x, env) else eval(x.y, env),
+                .block => |b| {
+                    try env.put(b.local, try eval(b.x, env));
+                    defer _ = env.remove(b.local);
+                    return eval(b.y, env);
+                },
+                .call => |c| {
+                    var r = try eval(c.x, env);
+                    switch (c.h) {
+                        0 => r[3] = 7,
+                        1 => if (r[0] > 0) {
+                            r[4] = r[5];
+                        },
+                        else => r[1] = val(c.v, env),
+                    }
+                    return r;
+                },
+            }
+        }
+        fn valText(o: *std.ArrayList(u8), al: Allocator, v: Val) !void {
+            switch (v) {
+                .lit => |n| try o.print(al, "{d}", .{n}),
+                .field => |x| try o.print(al, "{s}.f{d}", .{ x.name, x.f }),
+            }
+        }
+        fn text(o: *std.ArrayList(u8), al: Allocator, e: *const Ex, ind: usize) !void {
+            switch (e.*) {
+                .name => |n| try o.appendSlice(al, n),
+                .update => |u| {
+                    try o.appendSlice(al, "{ ..");
+                    try text(o, al, u.base, ind);
+                    for (u.sets) |x| {
+                        try o.print(al, ", f{d}: ", .{x.f});
+                        try valText(o, al, x.v);
+                    }
+                    try o.appendSlice(al, " }");
+                },
+                .if_ => |x| {
+                    try o.print(al, "if c.f{d} > 0 {{\n", .{x.f});
+                    try o.appendNTimes(al, '\t', ind + 1);
+                    try text(o, al, x.x, ind + 1);
+                    try o.append(al, '\n');
+                    try o.appendNTimes(al, '\t', ind);
+                    try o.appendSlice(al, "} else {\n");
+                    try o.appendNTimes(al, '\t', ind + 1);
+                    try text(o, al, x.y, ind + 1);
+                    try o.append(al, '\n');
+                    try o.appendNTimes(al, '\t', ind);
+                    try o.append(al, '}');
+                },
+                .match_ => |x| {
+                    try o.print(al, "match c.f{d} {{\n", .{x.f});
+                    try o.appendNTimes(al, '\t', ind + 1);
+                    try o.appendSlice(al, "0 => ");
+                    try text(o, al, x.x, ind + 1);
+                    try o.append(al, '\n');
+                    try o.appendNTimes(al, '\t', ind + 1);
+                    try o.appendSlice(al, "_ => ");
+                    try text(o, al, x.y, ind + 1);
+                    try o.append(al, '\n');
+                    try o.appendNTimes(al, '\t', ind);
+                    try o.append(al, '}');
+                },
+                .block => |b| {
+                    try o.appendSlice(al, "{\n");
+                    try o.appendNTimes(al, '\t', ind + 1);
+                    try o.print(al, "{s} = ", .{b.local});
+                    try text(o, al, b.x, ind + 1);
+                    try o.append(al, '\n');
+                    try o.appendNTimes(al, '\t', ind + 1);
+                    try text(o, al, b.y, ind + 1);
+                    try o.append(al, '\n');
+                    try o.appendNTimes(al, '\t', ind);
+                    try o.append(al, '}');
+                },
+                .call => |c| {
+                    try o.print(al, "h{d}(", .{c.h});
+                    try text(o, al, c.x, ind);
+                    if (c.h == 2) {
+                        try o.appendSlice(al, ", ");
+                        try valText(o, al, c.v);
+                    }
+                    try o.append(al, ')');
+                },
+            }
+        }
+    };
+    var prng = std.Random.DefaultPrng.init(0x57a1);
+    var s: RandFn = .{ .a = a, .rng = prng.random() };
+    var narrow: usize = 0;
+    const runs = 400;
+    for (0..runs) |_| {
+        const e = try s.ex(&.{"c"}, 4);
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(a, "h0 = |r| { ..r, f3: 7 }\nh1 = |r| if r.f0 > 0 { ..r, f4: r.f5 } else r\nh2 = |r, n| { ..r, f1: n }\nf = |c|\n\t");
+        try Eval.text(&o, a, e, 1);
+        try o.append(a, '\n');
+        const got = try testChg(a, o.items, "f", 0);
+        if (std.mem.eql(u8, got, "*")) continue;
+        if (!std.mem.eql(u8, got, "-")) narrow += 1;
+        var in_set: [nf]bool = @splat(false);
+        if (!std.mem.eql(u8, got, "-")) {
+            var it = std.mem.splitScalar(u8, got, ' ');
+            while (it.next()) |p| in_set[try std.fmt.parseInt(usize, p[1..], 10)] = true;
+        }
+        for (0..20) |_| {
+            var env = std.StringHashMap(Rec).init(a);
+            var c: Rec = undefined;
+            for (&c) |*x| x.* = s.rng.intRangeAtMost(i64, -3, 3);
+            try env.put("c", c);
+            const r = try Eval.eval(e, &env);
+            for (0..nf) |f| if (r[f] != c[f] and !in_set[f]) {
+                std.debug.print("{s}\nset {s}, but a run changes f{d}\n", .{ o.items, got, f });
+                return error.TestUnexpectedResult;
+            };
+        }
+    }
+    // The generator makes functions that boink follows: the test is not empty.
+    try std.testing.expect(narrow > runs / 4);
 }

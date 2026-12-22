@@ -16,23 +16,23 @@ TodoMvc.boink:41:10  static  animate:flip = Anim.animate(Anim.flip({})) (html.An
 TodoMvc.boink:41:40  hole  class:completed, TodoMvc.boink:41:66 class:editing  reads todos.done todos.editing
 TodoMvc.boink:43:60  hole  bind:checked  reads todos.done
 TodoMvc.boink:43:60  handler  bind:checked (change), item  writes todos.done
-TodoMvc.boink:44:31  handler  dblclick, item  writes todos
+TodoMvc.boink:44:31  handler  dblclick, item  writes todos.editing todos.draft
 TodoMvc.boink:44:90  hole  text  reads todos.title
 TodoMvc.boink:45:45  handler  click, item  writes todos
 TodoMvc.boink:47:12  hole  {#if}  reads todos.editing
 TodoMvc.boink:48:40  hole  bind:value  reads todos.draft
 TodoMvc.boink:48:40  handler  bind:value (input), item  writes todos.draft
-TodoMvc.boink:48:67  handler  keydown, item  writes todos todos.editing todos.draft
+TodoMvc.boink:48:67  handler  keydown, item  writes todos.editing todos.draft todos.title (commit)
 TodoMvc.boink:48:67  rest  writes nothing
-TodoMvc.boink:48:89  write  todo = commit(todo)  writes todos
-TodoMvc.boink:48:89  arm 0  writes todos
+TodoMvc.boink:48:89  write  todo = commit(todo)  writes todos.editing todos.title
+TodoMvc.boink:48:89  arm 0  writes todos.editing todos.title
 TodoMvc.boink:48:139  write  todo.editing = Bool.False  writes todos.editing
 TodoMvc.boink:48:139  arm 1  writes todos.editing todos.draft
 TodoMvc.boink:48:166  write  todo.draft = todo.title  writes todos.draft
 TodoMvc.boink:48:208  handler  keydown, item  writes todos
 TodoMvc.boink:48:208  rest  writes nothing
 TodoMvc.boink:48:263  arm 0  writes todos
-TodoMvc.boink:48:289  handler  blur, item  writes todos
+TodoMvc.boink:48:289  handler  blur, item  writes todos.editing todos.title (commit)
 TodoMvc.boink:55:7  hole  {#if}  reads todos
 TodoMvc.boink:57:38  hole  text  reads todos.done
 TodoMvc.boink:57:60  hole  text  reads todos.done

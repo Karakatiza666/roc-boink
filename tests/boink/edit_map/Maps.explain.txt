@@ -20,7 +20,7 @@ Maps.boink:54:80  write  cols = cols.map(|c| { ..c, n: 0 })  writes cols
 Maps.boink:54:80  map  cols  a plain write: the handler writes the list in another way too, or writes `model`, or reports on another list (one list a handler)
 Maps.boink:56:34  handler  click, full  writes rows
 Maps.boink:56:34  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items
-Maps.boink:57:34  handler  click, full  writes all (it writes `model`, or a place boink cannot follow)
+Maps.boink:57:34  handler  click, full  writes total
 Maps.boink:57:34  note  model  a full write of `model`: the eaches over rows, items, cols, ops refresh in full; write `rows = rows.map(...)` to refresh only the changed items
 Maps.boink:59:3  keys  {#each rows as r (r.id)}  reads rows
 Maps.boink:61:15  hole  class  reads rows.done

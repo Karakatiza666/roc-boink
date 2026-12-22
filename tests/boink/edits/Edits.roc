@@ -395,7 +395,7 @@ boink_spec_0 = [
 	{ c: 2, n: 0, a: "mixed", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "whole", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "", i: 1, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "5", i: 1, j: 0 },
 	{ c: 2, n: 0, a: "whole", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "tag", i: 0, j: 0 },

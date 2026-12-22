@@ -11,7 +11,7 @@ Reads.boink:21:60  hole  text  reads todos.title
 Reads.boink:23:6  hole  {#each} outer reads: data.filter, data  reads data.filter data
 Reads.boink:23:6  keys  {#each data.rows as r (r.id)}  reads data.rows
 Reads.boink:23:40  hole  text  reads data.filter
-Reads.boink:23:73  handler  click, item  writes data
+Reads.boink:23:73  handler  click, item  writes data.filter
 Reads.boink:25:6  hole  {#each} outer reads: more, data.rows  reads data.rows more
 Reads.boink:25:6  keys  {#each more as m (m.id)}  reads more
 Reads.boink:25:34  hole  {#each} outer reads: more, more.title  reads more more.title

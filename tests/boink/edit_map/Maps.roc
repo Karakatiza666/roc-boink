@@ -468,7 +468,7 @@ boink_spec_0 = [
 	{ c: 2, n: 0, a: "reset", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "whole", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "", i: 3, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "4", i: 3, j: 0 },
 	{ c: 2, n: 0, a: "whole", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "= rows.id rows[].done rows[].label rows[].score rows[].pos.x rows[].kind rows[].tags rows[].q", b: "", i: 0, j: 0 },

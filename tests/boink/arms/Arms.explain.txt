@@ -17,23 +17,27 @@ Arms.boink:33:67  arm 1  writes note
 Arms.boink:35:33  handler  click, no list  writes count
 Arms.boink:35:33  rest  writes nothing
 Arms.boink:35:62  arm 0  writes count
-Arms.boink:37:32  handler  click, full  writes all (it writes `model`, or a place boink cannot follow)
+Arms.boink:37:32  handler  click, full  writes count note (reset)
+Arms.boink:37:32  rest  writes nothing
+Arms.boink:37:47  arm 0  writes count note
 Arms.boink:37:47  note  model  a full write of `model`: the eaches over todos refresh in full; write `todos = todos.map(...)` to refresh only the changed items
-Arms.boink:39:36  handler  click, no list  writes note
-Arms.boink:39:36  rest  writes nothing
-Arms.boink:39:68  arm 0  writes note
-Arms.boink:41:32  handler  click, shape, edits todos  writes todos
-Arms.boink:43:3  keys  {#each todos as todo (todo.id)}  reads todos
-Arms.boink:45:23  handler  keydown, item  writes todos[].editing todos[].draft todos[].title
-Arms.boink:45:23  rest  writes nothing
-Arms.boink:45:46  write  todo.editing = Bool.False  writes todos[].editing
-Arms.boink:45:46  arm 0  writes todos[].editing todos[].draft
-Arms.boink:45:73  write  todo.draft = todo.title  writes todos[].draft
-Arms.boink:45:126  write  todo.title = todo.draft  writes todos[].title
-Arms.boink:45:126  arm 1  writes todos[].editing todos[].title
-Arms.boink:45:151  write  todo.editing = Bool.False  writes todos[].editing
-Arms.boink:45:181  hole  text  reads todos.title
-Arms.boink:45:194  hole  text  reads todos.draft
-Arms.boink:45:211  hole  {#if}  reads todos.editing
-Arms.boink:48:6  hole  text  reads count
-Arms.boink:48:14  hole  text  reads note
+Arms.boink:39:34  handler  click, full  writes all (it writes `model`, or a place boink cannot follow)
+Arms.boink:39:49  note  model  a full write of `model`: the eaches over todos refresh in full; write `todos = todos.map(...)` to refresh only the changed items
+Arms.boink:41:36  handler  click, no list  writes note
+Arms.boink:41:36  rest  writes nothing
+Arms.boink:41:68  arm 0  writes note
+Arms.boink:43:32  handler  click, shape, edits todos  writes todos
+Arms.boink:45:3  keys  {#each todos as todo (todo.id)}  reads todos
+Arms.boink:47:23  handler  keydown, item  writes todos[].editing todos[].draft todos[].title
+Arms.boink:47:23  rest  writes nothing
+Arms.boink:47:46  write  todo.editing = Bool.False  writes todos[].editing
+Arms.boink:47:46  arm 0  writes todos[].editing todos[].draft
+Arms.boink:47:73  write  todo.draft = todo.title  writes todos[].draft
+Arms.boink:47:126  write  todo.title = todo.draft  writes todos[].title
+Arms.boink:47:126  arm 1  writes todos[].editing todos[].title
+Arms.boink:47:151  write  todo.editing = Bool.False  writes todos[].editing
+Arms.boink:47:181  hole  text  reads todos.title
+Arms.boink:47:194  hole  text  reads todos.draft
+Arms.boink:47:211  hole  {#if}  reads todos.editing
+Arms.boink:50:6  hole  text  reads count
+Arms.boink:50:14  hole  text  reads note
