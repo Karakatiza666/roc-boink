@@ -196,8 +196,8 @@ pub fn probeXdgDecoration() ?bool {
 /// Pick the video driver and the decorations before SDL starts. Returns what was chosen,
 /// for the log line.
 pub fn chooseVideo() []const u8 {
-    // Windows: the system draws the frame (no X11, no Wayland, no setenv or dlopen).
-    if (comptime builtin.os.tag == .windows) return "default";
+    // Windows and macOS: the system draws the frame and SDL has one driver (XQuartz sets DISPLAY, but this SDL has no X11).
+    if (comptime builtin.os.tag != .linux) return "default";
     const want_decor = env("BOINK_DECOR") orelse "auto";
     const want = env("BOINK_VIDEO") orelse "auto";
     const wayland_display = env("WAYLAND_DISPLAY") != null;

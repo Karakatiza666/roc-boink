@@ -31,6 +31,21 @@
 #       counter with `boink build --headless` (the same executable as the build by hand) and a
 #       .boink app (examples/dvui/counter) built with boink and run on its script. Prints
 #       the sizes (download, expanded, each executable).
+#   scripts/release-dvui.sh mac-targets OUT_DIR
+#       (on an Apple silicon Mac; the job release-bundle) the arm64mac half of the platform
+#       bundle, which Linux cannot make (SDL3 needs the SDK frameworks): zig builds both hosts
+#       for macOS 15, and OUT_DIR gets window/ (libhost.a, libSDL3.a, libaccesskit.a and the
+#       .tbd stubs, scripts/macos-stub-gen.py) and headless/ (libhost.a and its stubs, none
+#       when it needs libSystem only), window.inputs and headless.inputs (the link line of the
+#       arm64mac target, one name a line), stubs-*.txt and build.txt. package-dvui.sh reads it
+#       as DVUI_MAC_TARGETS.
+#   scripts/release-dvui.sh mac-check DIR
+#       (Mac) apps built for arm64mac on the platforms made of DIR: counter, stdio and search,
+#       headless and window. Each executable is checked (arm64 Mach-O, codesign -v, otool -L in
+#       /usr/lib and /System/Library only, no SDK path), then run: counter --smoke, stdio --run,
+#       search --boink-test, and the window counter in a window of the session (a click, a
+#       screenshot, the exit check). Not SDL's offscreen driver: DVUI's AccessKit needs the
+#       Cocoa window. DVUI_MAC_LINK_ONLY=1: the headless links only (any machine).
 #
 # The checks of a stage before `roc bundle`: one core (no header of the bundles names a
 # package by a path; each main.roc names core by its release URL), each main.roc's target
@@ -261,6 +276,156 @@ dvui_steps() {
 	echo "tools/zig/zig build dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu"
 }
 
+# ---------------------------------------------------------------- the macOS half (bash 3.2 too)
+# The frameworks and libraries of SDL3 and AccessKit beyond the roots of macos-stub-gen.py (the
+# macOS platform's); --scan finds what this list misses.
+DVUI_MAC_ROOTS="usr/lib/libiconv.tbd"
+for f in IOKit ForceFeedback CoreVideo CoreAudio CoreHaptics CoreMedia Carbon Metal AudioToolbox AVFoundation GameController CoreBluetooth UniformTypeIdentifiers; do
+	DVUI_MAC_ROOTS="$DVUI_MAC_ROOTS System/Library/Frameworks/$f.framework/$f.tbd"
+done
+DVUI_MAC_MIN=15.0
+
+# dvui_mac_stubs DIR SDK LOG: the .tbd stubs of the archives of DIR into DIR, the generator's
+# summary into LOG. A name that no stub has (other than the app's `_roc...`) fails. NM: the nm.
+dvui_mac_stubs() {
+	local dir=$1 sdk=$2 log=$3 work lib r left n=0 undefined="" defined=""
+	local roots=""
+	for r in $DVUI_MAC_ROOTS; do roots="$roots --root $r"; done
+	work=$(mktemp -d "$TMPDIR/dvui-stubs.XXXXXX")
+	for lib in "$dir"/*.a; do
+		n=$((n + 1))
+		"${NM:-nm}" -g -j -u "$lib" > "$work/u$n" || die "nm -u $lib failed"
+		"${NM:-nm}" -g -j -U "$lib" > "$work/d$n" || die "nm -U $lib failed"
+		undefined="$undefined $work/u$n"
+		defined="$defined $work/d$n"
+	done
+	# shellcheck disable=SC2086
+	python3 -I scripts/macos-stub-gen.py --sdk "$sdk" --out "$work/gen" --layout reexport --header --scan $roots \
+		--undefined $undefined --defined $defined > "$work/gen.log" 2>&1 || { cat "$work/gen.log" >&2; die "the stub generator failed for $dir"; }
+	cp "$work/gen/stubs.txt" "$log"
+	left=$(sed -n '/^not in a stub/,$p' "$log" | sed 1d | grep -v '^  _roc' || true)
+	for r in "$work"/gen/*.tbd; do [ ! -f "$r" ] || cp "$r" "$dir/"; done
+	rm -rf "$work"
+	[ -z "$left" ] || { printf '%s\n' "$left" >&2; die "$dir references names that no stub has (above): add their library to DVUI_MAC_ROOTS"; }
+}
+
+# dvui_mac_inputs DIR FILE: the link line of the target directory DIR into FILE: libhost.a, the
+# app, the other archives (SDL3, then AccessKit), the stubs.
+dvui_mac_inputs() {
+	local dir=$1 f
+	{
+		echo libhost.a
+		echo app
+		for f in libSDL3.a libaccesskit.a; do [ ! -f "$dir/$f" ] || echo "$f"; done
+		for f in "$dir"/*.tbd; do [ ! -f "$f" ] || echo "${f##*/}"; done
+	} > "$2"
+}
+
+# dvui_mac_targets OUT: see `mac-targets` in the header.
+dvui_mac_targets() {
+	local out=$1 sdk from=zig-out/dvui-release/aarch64-macos f n
+	[ "$(uname -s) $(uname -m)" = "Darwin arm64" ] || die "mac-targets runs on an Apple silicon Mac (the window host needs the macOS SDK)"
+	sdk=${MACOS_SDK:-$(xcrun --sdk macosx --show-sdk-path)} || die "no macOS SDK (xcrun)"
+	local opts="-Droc=$roc -Ddvui -Ddvui-target=aarch64-macos.$DVUI_MAC_MIN"
+	# DVUI, SDL3 and AccessKit are downloads: list the steps first (it fetches them), three tries.
+	for n in 1 2 3; do
+		# shellcheck disable=SC2086
+		if tools/zig/zig build -l $opts > /dev/null; then break; fi
+		[ "$n" -lt 3 ] || die "the dependencies were not fetched"
+		sleep 10
+	done
+	rm -rf "$from"
+	# shellcheck disable=SC2086
+	tools/zig/zig build dvui-release $opts --summary all || die "zig build dvui-release for macOS"
+	for f in window/libhost.a window/libSDL3.a window/libaccesskit.a headless/libhost.a; do
+		[ -s "$from/$f" ] || die "zig build did not make $from/$f"
+	done
+	rm -rf "$out"
+	mkdir -p "$out/window" "$out/headless"
+	cp "$from/window/libhost.a" "$from/window/libSDL3.a" "$from/window/libaccesskit.a" "$out/window/"
+	cp "$from/headless/libhost.a" "$out/headless/"
+	chmod -R u+w "$out"
+	# RB1: deterministic ar headers, no debug info (and so no build path).
+	python3 -I scripts/release-normalize.py "$out/window" "$out/headless" || die "the staged archives were not normalized"
+	python3 -I scripts/macos-minos.py "$DVUI_MAC_MIN" "$out"/window/*.a "$out/headless/libhost.a" >&2 || die "an archive needs a newer macOS than $DVUI_MAC_MIN"
+	for f in window headless; do
+		dvui_mac_stubs "$out/$f" "$sdk" "$out/stubs-$f.txt"
+		dvui_mac_inputs "$out/$f" "$out/$f.inputs"
+		echo "[release-dvui] mac-targets: $f: $(tr '\n' ' ' < "$out/$f.inputs")" >&2
+		grep '^extra root' "$out/stubs-$f.txt" >&2 || true
+	done
+	{
+		echo "commit $(git rev-parse HEAD)"
+		echo "sdk $(xcrun --sdk macosx --show-sdk-version 2> /dev/null || echo unknown)"
+		echo "zig $(tools/zig/zig version)"
+	} > "$out/build.txt"
+	(cd "$out" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%9s  %s\n' "$(wc -c < "$f" | tr -d ' ')" "$f"; done) >&2
+	echo "[release-dvui] mac-targets: wrote $out" >&2
+}
+
+# dvui_alarm SECONDS CMD...: CMD with a time limit (macOS has no timeout(1)).
+dvui_alarm() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+
+# dvui_mac_build APP.roc EXE: an arm64mac app, its executable checked (see `mac-check`).
+dvui_mac_build() {
+	local src=$1 exe=$2 n
+	# shellcheck disable=SC2086
+	(cd "${src%/*}" && "$roc" build $ROC_LOWER --target=arm64mac --opt=speed --output="$exe" "${src##*/}" > "$exe.log" 2>&1) && [ -x "$exe" ] || { cat "$exe.log" >&2; die "mac-check: roc build ${src##*/} for arm64mac (${exe##*/})"; }
+	[ "$(od -An -tx1 -N8 "$exe" | tr -d ' \n')" = cffaedfe0c000001 ] || die "mac-check: ${exe##*/} is not an arm64 Mach-O"
+	[ "${DVUI_MAC_LINK_ONLY:-}" != 1 ] || { echo "[release-dvui] mac-check: ${exe##*/}: links ($(wc -c < "$exe" | tr -d ' ') B)"; return 0; }
+	codesign -v "$exe" || die "mac-check: codesign -v ${exe##*/}"
+	otool -L "$exe" >&2
+	! otool -L "$exe" | sed 1d | grep -vE '^[[:space:]]+/(usr/lib|System/Library)/' >&2 || die "mac-check: ${exe##*/} names a library outside /usr/lib and /System/Library"
+	n=$(strings -a "$exe" | grep -c -e '/Applications/Xcode' -e 'MacOSX[0-9.]*\.sdk' -e 'CommandLineTools' || true)
+	[ "$n" = 0 ] || die "mac-check: ${exe##*/} holds $n SDK or Xcode paths"
+	echo "[release-dvui] mac-check: ${exe##*/}: arm64, signed, system libraries only ($(wc -c < "$exe" | tr -d ' ') B)"
+}
+
+# dvui_mac_check DIR: see `mac-check` in the header.
+dvui_mac_check() {
+	local mac w flavor app flavors="headless window"
+	mac=$(cd "$1" && pwd) || die "mac-check: no directory $1"
+	[ "${DVUI_MAC_LINK_ONLY:-}" != 1 ] || flavors=headless
+	w=$ROOT/.tmp/release-dvui/mac-check
+	rm -rf "$w"
+	mkdir -p "$w/run"
+	for flavor in $flavors; do
+		DVUI_MAC_TARGETS=$mac scripts/package-dvui.sh platform "$w/pf-$flavor" "$flavor" ../../../../packages/core/main.roc arm64mac || die "mac-check: the $flavor platform"
+		for app in counter stdio search; do
+			mkdir -p "$w/app-$flavor"
+			sed -e "s#\"../../../platforms/dvui/main.roc\"#\"../pf-$flavor/main.roc\"#" -e 's#"../../../packages/#"../../../../packages/#' \
+				"examples/dvui/${app}_l3/$app.roc" > "$w/app-$flavor/$app.roc"
+			dvui_mac_build "$w/app-$flavor/$app.roc" "$w/run/$app-$flavor"
+		done
+	done
+	if [ "${DVUI_MAC_LINK_ONLY:-}" = 1 ]; then
+		echo "[release-dvui] mac-check: link only, nothing was run"
+		return 0
+	fi
+	cp examples/dvui/search_l3/search.test.txt examples/dvui/search_l3/search.test.expected tests/dvui/boinktest/route.txt "$w/run/"
+	cd "$w/run"
+	export BOINK_LOG=0
+	for flavor in $flavors; do
+		dvui_alarm 60 "./counter-$flavor" --smoke > "counter-$flavor.ops" || die "mac-check: counter-$flavor --smoke"
+		cmp "$ROOT/tests/dvui/smoke/counter.ops" "counter-$flavor.ops" || die "mac-check: counter-$flavor --smoke prints other ops"
+		echo "[release-dvui] mac-check: ok counter-$flavor --smoke (output equals counter.ops)"
+		BOINK_CHECK=1 dvui_alarm 60 "./stdio-$flavor" --boink-run < "$ROOT/tests/dvui/real/stdio.in" > "stdio-$flavor.out" 2> "stdio-$flavor.err" || { cat "stdio-$flavor.err" >&2; die "mac-check: stdio-$flavor --boink-run"; }
+		cmp "$ROOT/tests/dvui/real/stdio.expected" "stdio-$flavor.out" && grep -q '^\[host\] exit check: code 0, live 0,' "stdio-$flavor.err" || { cat "stdio-$flavor.err" >&2; die "mac-check: stdio-$flavor: other output, or no exit check"; }
+		echo "[release-dvui] mac-check: ok stdio-$flavor --boink-run (output equals stdio.expected, exit check)"
+		dvui_alarm 180 "./search-$flavor" --boink-test search.test.txt --boink-seeds 0..20 --boink-golden search.test.expected --boink-timeout 60 || die "mac-check: search-$flavor --boink-test search.test.txt"
+		dvui_alarm 90 "./search-$flavor" --boink-test route.txt --boink-timeout 60 || die "mac-check: search-$flavor --boink-test route.txt"
+		echo "[release-dvui] mac-check: ok search-$flavor --boink-test (search.test.txt, route.txt)"
+	done
+	printf 'expect text label "0"\nclick button#inc\nexpect text label "1"\nscreenshot "%s"\nclose\n' "$w/run/counter.png" > counter.in
+	BOINK_CHECK=1 dvui_alarm 60 ./counter-window --input counter.in > counter.win 2>&1 || { cat counter.win >&2; die "mac-check: the window counter"; }
+	cat counter.win
+	grep -q '(SDL cocoa)' counter.win || die "mac-check: the window counter did not use SDL's cocoa driver"
+	grep -q '^\[host\] exit check: code 0 ' counter.win && ! grep -q 'exit check FAILED' counter.win && [ -s counter.png ] || die "mac-check: the window counter: no exit check or no screenshot"
+	echo "[release-dvui] mac-check: ok counter-window --input (a cocoa window: a click, a screenshot, exit check)"
+	cd "$ROOT"
+	echo "[release-dvui] mac-check: all passed"
+}
+
 # ---------------------------------------------------------------- the check
 # dvui_check RELEASE_DIR: see the header. Fails with the number of failed checks.
 dvui_check() {
@@ -417,7 +582,8 @@ dvui_has_sdl() { grep -aq 'SDL_CreateWindow' "$1"; }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	. "$(dirname "$0")/roc-env.sh"
 	set -euo pipefail
-	shopt -s inherit_errexit
+	# Bash 4.4 (macOS has 3.2: the mac-* modes run there).
+	shopt -s inherit_errexit 2> /dev/null || true
 	ROOT=$(cd "$(dirname "$0")/.." && pwd)
 	cd "$ROOT"
 	export TMPDIR=${TMPDIR:-$ROOT/.tmp/tmp}
@@ -438,6 +604,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 			# shellcheck disable=SC2086
 			scripts/job.sh heavy --peak -- $line || die "$line failed"
 		done < <(dvui_steps)
+		;;
+	mac-targets)
+		[ $# -eq 2 ] || die "mac-targets OUT_DIR"
+		dvui_mac_targets "$2"
+		;;
+	mac-check)
+		[ $# -eq 2 ] && [ -f "$2/headless.inputs" ] || die "mac-check DIR (the directory of mac-targets)"
+		dvui_mac_check "$2"
 		;;
 	check)
 		[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "check RELEASE_DIR (a directory with urls.txt)"

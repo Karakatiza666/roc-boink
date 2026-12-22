@@ -29,9 +29,10 @@
 #       main.roc with `core: "CORE"` and the targets of release path B, and targets/TARGET/
 #       with the host and the C runtime files (with the window host also libSDL3.a, and on
 #       x86_64 libaccesskit.a and libunwind.a). TARGET: x64glibc, arm64glibc (the default:
-#       both) and x64mingw (Windows: the MinGW start file, runtime and import libraries
-#       from Zig; zig build dvui-release -Ddvui-target=x86_64-windows-gnu). The SDK takes
-#       x64glibc only.
+#       both), x64mingw (Windows: the MinGW start file, runtime and import libraries
+#       from Zig; zig build dvui-release -Ddvui-target=x86_64-windows-gnu) and arm64mac (the
+#       directory that `scripts/release-dvui.sh mac-targets` made on a Mac, in
+#       DVUI_MAC_TARGETS: its files and its link line as they are). The SDK takes x64glibc only.
 #   scripts/package-dvui.sh license-files DIR
 #       LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (the code inside an
 #       executable: the host's parts, the C runtime files and the Rust crates of
@@ -288,9 +289,30 @@ target_dir() {
 	normalize "$dir"
 }
 
+# mac_dir DIR/targets/arm64mac window|headless: the files of $DVUI_MAC_TARGETS/FLAVOR (made and
+# normalized on the Mac) into the target directory, and in `entry` the inputs list of
+# $DVUI_MAC_TARGETS/FLAVOR.inputs. A listed file that is missing, and a file that is not listed, fail.
+mac_dir() {
+	local dir=$1 flavor=$2 from=${DVUI_MAC_TARGETS:-} f list=() n=0
+	[ -n "$from" ] && [ -f "$from/$flavor.inputs" ] || { echo "package-dvui: arm64mac needs DVUI_MAC_TARGETS=DIR with DIR/$flavor.inputs (scripts/release-dvui.sh mac-targets DIR, on a Mac)" >&2; exit 1; }
+	while IFS= read -r f; do list+=("$f"); done < "$from/$flavor.inputs"
+	mkdir -p "$dir"
+	entry=
+	for f in "${list[@]}"; do
+		if [ "$f" = app ]; then entry+="app, "; continue; fi
+		[ -s "$from/$flavor/$f" ] || { echo "package-dvui: $from/$flavor/$f missing (listed in $flavor.inputs)" >&2; exit 1; }
+		cp "$from/$flavor/$f" "$dir/"
+		entry+="\"$f\", "
+		n=$((n + 1))
+	done
+	[ "$n" = "$(find "$from/$flavor" -type f | wc -l | tr -d ' ')" ] || { echo "package-dvui: $from/$flavor has a file that $flavor.inputs does not list" >&2; exit 1; }
+	case $entry in *'"libhost.a", app, '*) ;; *) echo "package-dvui: $from/$flavor.inputs does not start with libhost.a and app" >&2; exit 1 ;; esac
+	entry="[${entry%, }]"
+}
+
 # platform_dir DIR window|headless CORE [TARGET...]: a platform with the prebuilt hosts of
 # release path B in DIR: the Roc modules, `core: "CORE"`, and targets/TARGET/ (x64glibc,
-# arm64glibc, x64mingw; default x64glibc) with the host and the C runtime. Other targets of
+# arm64glibc, x64mingw, arm64mac; default x64glibc) with the host and the C runtime. Other targets of
 # the source main.roc are left out.
 platform_dir() {
 	local dir=$1 flavor=$2 core=$3 t libs arch build entry mingw_inputs
@@ -306,10 +328,15 @@ platform_dir() {
 		x64glibc) arch=x86_64 build= ;;
 		arm64glibc) arch=aarch64 build=aarch64-linux/ ;;
 		x64mingw) arch=x86_64 build=x86_64-windows/ ;;
-		*) echo "package-dvui: platform_dir: target $t (x64glibc, arm64glibc or x64mingw)" >&2; exit 2 ;;
+		arm64mac) arch=aarch64 build= ;;
+		*) echo "package-dvui: platform_dir: target $t (x64glibc, arm64glibc, x64mingw or arm64mac)" >&2; exit 2 ;;
 		esac
-		target_dir "$dir/targets/$t" "$flavor" "$arch" "$build"
-		if [ "$t" = x64mingw ]; then
+		if [ "$t" = arm64mac ]; then
+			mac_dir "$dir/targets/$t" "$flavor"
+		else
+			target_dir "$dir/targets/$t" "$flavor" "$arch" "$build"
+		fi
+		if [ "$t" = x64mingw ] || [ "$t" = arm64mac ]; then
 			entries+="		$t: {
 			inputs: $entry,
 		},

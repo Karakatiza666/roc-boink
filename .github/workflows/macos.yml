@@ -706,7 +706,7 @@ jobs:
     needs: [select, host, boink-macos-archive]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') && (needs.host.result == 'success' || needs.host.result == 'skipped') && needs.boink-macos-archive.result == 'success' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # The Swift of macOS 15 (Xcode 16.4, Swift 6.1.2, SDK 15.5), for this job only: Swift 6.2
       # and newer call runtime functions (swift_coroFrameAlloc) that macOS 15 does not have, and
@@ -797,12 +797,24 @@ jobs:
           set -o pipefail
           export DEVELOPER_DIR=$IOS_DEVELOPER_DIR
           scripts/release-ios.sh check "dist/ios-$VERSION" 2>&1 | tee ios-check.log
+      # The DVUI half for arm64mac (scripts/release-dvui.sh): SDL3 needs the SDK, so only the Mac can build the
+      # window host. Stubs from Xcode 16.4's SDK, as the macOS bundle's. After the iOS steps (DEVELOPER_DIR is 16.4 again).
+      - name: DVUI arm64mac targets (hosts, SDL3, AccessKit, stubs)
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/release-dvui.sh mac-targets "dist/macos-$VERSION/dvui-arm64mac" 2>&1 | tee dvui-targets.log
+      - name: DVUI check (arm64mac apps from those targets; headless runs and a window counter)
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/release-dvui.sh mac-check "dist/macos-$VERSION/dvui-arm64mac" 2>&1 | tee dvui-check.log
       - name: sizes and hashes
         if: always()
         shell: bash
         run: |
           if [ -d "dist/macos-$VERSION" ]; then
-            (cd "dist/macos-$VERSION" && ls -l && shasum -a 256 -- *) 2>&1 | tee release-files.log
+            (cd "dist/macos-$VERSION" && ls -lR && find . -type f -exec shasum -a 256 {} +) 2>&1 | tee release-files.log
           fi
       # The bundles leave the runner only with the line `release-bundle-upload` in ci/macos-jobs.
       - uses: actions/upload-artifact@v7
@@ -815,6 +827,7 @@ jobs:
             dist/macos-${{ env.VERSION }}/roc-boink-appkit-*.tar.zst
             dist/macos-${{ env.VERSION }}/manifest-macos.json
             dist/macos-${{ env.VERSION }}/stubs.txt
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
@@ -838,6 +851,11 @@ jobs:
             dist/ios-${{ env.VERSION }}/manifest-ios.json
             dist/macos-${{ env.VERSION }}/manifest-macos.json
             dist/macos-${{ env.VERSION }}/stubs.txt
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/*.inputs
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/*.txt
+            .tmp/release-dvui/mac-check/run/counter.png
+            .tmp/release-dvui/mac-check/run/counter.win
+          include-hidden-files: true
           retention-days: 7
 
   # RB1: same path => same bytes (the 0.0.2 criterion; the `macrepro` line; scripts/macos-repro.py). The checkout is

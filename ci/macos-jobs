@@ -91,7 +91,9 @@
 #              `bundle` (core and appkit, the .tbd stubs generated from libhost.a into the stage, the
 #              overlay and layout checks, roc bundle of roc-boink-macos, manifest-macos.json) and
 #              `check` (counter and todos built from the bundle URLs with no SDK: env -i, DEVELOPER_DIR=
-#              /nonexistent, PATH=/usr/bin:/bin; otool -L, 0 SDK paths, a launch); no bundle upload. It needs only
+#              /nonexistent, PATH=/usr/bin:/bin; otool -L, 0 SDK paths, a launch); then the DVUI half for arm64mac
+#              (scripts/release-dvui.sh mac-targets and mac-check: hosts, SDL3, AccessKit, stubs; apps built from them,
+#              headless runs and a window counter; artifact release-macos, dvui-arm64mac/); no bundle upload. It needs only
 #              the selection, so it starts at once; Xcode 16.4 (the stubs' SDK and the Swift runtime of macOS 15)
 #   release-bundle-upload  with release-bundle: upload the bundles, manifest-macos.json and stubs.txt too
 #              (artifact release-macos, 7 days)

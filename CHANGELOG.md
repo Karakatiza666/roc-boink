@@ -63,6 +63,7 @@
 
 ### Tests and tools
 
+- The macOS release job builds the DVUI hosts for Apple silicon (with SDL3, AccessKit and their link stubs), builds apps from them and runs them, the window app included.
 - `zig build ios-release-test` makes the `roc-boink-ios` bundle on Linux with fake host libraries, checks it and its mutants, and runs a user's `boink new`, `boink build` and `ios.sh link` from it with a fake xcrun. The macOS release job makes the real bundle and runs it in the simulator (`scripts/release-ios.sh`).
 - The DVUI task fibers, stack guard and scheduler build for Windows x64: `zig build dvui-test-fiber dvui-test-sched -Ddvui-target=x86_64-windows-gnu` puts their test programs and the scripts `run-fiber.sh` and `run-sched.sh` in `zig-out/dvui-test/x64mingw/`, and the workflow `dvui-targets` runs them on a Windows runner. A `-Ddvui-target` that the machine cannot run gives the same output for that target.
 - `zig build ios-core-test` also runs tests/ios/launch_check.py, which now finds a `@_cdecl` symbol declared twice in one Swift module.
