@@ -2023,6 +2023,27 @@ test "lsp_analyze: diagnostics are boink's messages, with a range" {
     try testing.expectEqualStrings("FILE NAME", named.diagnostics[0].code);
 }
 
+test "lsp_analyze: a route file that the app's build leaves out is checked for its own target (NV9)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "routes");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [Model, main] { pf: platform \"../platforms/web/main.roc\" }\n" });
+    const droid = "<column>\n\t<text>x</text>\n</column>\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "routes/Page.android.boink", .data = droid });
+    try tmp.dir.writeFile(io, .{ .sub_path = "routes/Page.boink", .data = "<main></main>\n" });
+    const path = try std.fs.path.join(a, &.{ try tmp.dir.realPathFileAlloc(io, ".", a), "routes/Page.android.boink" });
+    const json = try answer(a, io, .{ .op = "diagnose", .path = path, .text = droid });
+    // No element of another target, and no FILE NAME of the dot.
+    std.testing.expect(std.mem.indexOf(u8, json, "\"diagnostics\":[]") != null) catch |e| {
+        std.debug.print("{s}\n", .{json});
+        return e;
+    };
+}
+
 test "lsp_analyze: the context of a point, from the text alone" {
     const src = "<script lang=\"roc\">x = 1</script>\n<p class:a={b.c} title=\"t {d}\">{e.f</p>";
     try testing.expect(contextAt(&schemam.html, src, std.mem.indexOf(u8, src, "x = 1").?) == .script);
