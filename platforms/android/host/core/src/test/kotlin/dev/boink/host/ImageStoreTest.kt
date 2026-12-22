@@ -109,6 +109,16 @@ class ImageStoreTest {
     }
 
     @Test
+    fun `a log line has no query, fragment or user, and a release build has none`() {
+        val url = "https://me:secret@example.com:8/a/b.png?token=secret#secret"
+        assertEquals("image https://example.com:8/a/b.png: 1x1 of 2x2", imageLogLine(true, url, "1x1 of 2x2"))
+        assertEquals("image https://example.com:8/a/b.png: no https://example.com:8/a/b.png", imageLogLine(true, url, "no $url"))
+        assertEquals("image (not an http URL): no protocol: (not an http URL)", imageLogLine(true, "a.png?token=secret", "no protocol: a.png?token=secret"))
+        assertEquals("image http://h/a: at http://h/b", imageLogLine(true, "http://h/a", "at http://h/b?token=secret"))
+        assertEquals(null, imageLogLine(false, url, "status 404"))
+    }
+
+    @Test
     fun `the decode size`() {
         assertEquals(1, imageSample(100, 100, 300, 300))
         assertEquals(8, imageSample(3000, 2000, 262, null))

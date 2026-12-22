@@ -62,6 +62,8 @@ def main():
                 fails.append(f"{start} start: requests {got}, want {want}")
             if not any("/missing.png" in l and "status 404" in l for l in lines):
                 fails.append(f"{start} start: no 404 failure line for missing.png")
+            if any("secret" in l or "#part" in l for l in lines) or "token=secret" not in server.queries:
+                fails.append(f"{start} start: a query in the log, or none at the server {server.queries}")
             big = [m for l in lines for m in re.findall(r"/big\.png: (\d+)x\d+ of 3000x2000", l)]
             if not big or int(big[0]) >= 750:
                 fails.append(f"{start} start: big.png was not decoded small: {big}")

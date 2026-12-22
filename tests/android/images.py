@@ -56,17 +56,21 @@ FILES = {
 
 
 class Server:
-    """The files on 127.0.0.1:PORT, which the emulator reaches as 10.0.2.2. `hits` is the paths asked for."""
+    """The files on 127.0.0.1:PORT, which the emulator reaches as 10.0.2.2. `hits` is the paths asked for, without `queries`."""
 
     def __init__(self):
         hits = self.hits = []
+        queries = self.queries = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                hits.append(self.path)
-                if self.path == "/slow.png":
+                path, _, query = self.path.partition("?")
+                hits.append(path)
+                if query:
+                    queries.append(query)
+                if path == "/slow.png":
                     time.sleep(SLOW_SECONDS)
-                body = FILES.get(self.path)
+                body = FILES.get(path)
                 self.send_response(200 if body is not None else 404)
                 body = body if body is not None else b"no such file\n"
                 self.send_header("Content-Length", str(len(body)))
@@ -162,6 +166,18 @@ class Run:
                 raise Fail(f"{label}: the color is {got}, not {want}; requests {self.server.hits}")
             time.sleep(0.5)
 
+    def log_of(self, name):
+        """The log lines of the host for the file `name`; no line of it shows a token."""
+        log = self.d.logcat("-s", "Boink:I")
+        if "secret" in log or "#part" in log:
+            raise Fail("the log shows a query or a fragment: " + " | ".join(l for l in log.splitlines() if "secret" in l or "#part" in l))
+        if "token=secret" not in self.server.queries:
+            raise Fail(f"the server did not get the token: {self.server.queries}")
+        lines = [l for l in log.splitlines() if f"/{name}: " in l]
+        if not lines:
+            raise Fail(f"no log line for {name}")
+        return lines
+
     def size_dp(self, label):
         x1, y1, x2, y2 = self.bounds(label)
         return round((x2 - x1) / self.density), round((y2 - y1) / self.density)
@@ -196,9 +212,7 @@ class Run:
         for label, want in (("remote", (80, 80)), ("big", (120, 80)), ("natural", (50, 30))):
             if any(abs(a - b) > 1 for a, b in zip(got[label], want)):
                 raise Fail(f"{label} is {got[label]} dp, not {want}")
-        lines = [l for l in self.d.logcat("-s", "Boink:I").splitlines() if "/big.png: " in l]
-        if not lines:
-            raise Fail("no decode line for big.png in the log")
+        lines = self.log_of("big.png")
         decoded = int(lines[-1].split("/big.png: ")[1].split("x")[0])
         if not 120 * self.density <= decoded < 3000 / 4:
             raise Fail(f"big.png was decoded {decoded} px wide for a box of {120 * self.density:.0f} px")
@@ -214,6 +228,7 @@ class Run:
             raise Fail(f"the failure look: drawn width {width:.2f} of the box (the placeholder is over 0.5); requests {self.server.hits}")
         if self.server.count("/missing.png") != 1:
             raise Fail(f"/missing.png: {self.server.hits}")
+        self.log_of("missing.png")
         return f"a small mark ({width:.0%} of the box), one request"
 
     def t_change(self):

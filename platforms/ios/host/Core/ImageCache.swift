@@ -13,6 +13,25 @@ public enum ImageRules {
         return url
     }
 
+    /// `src` as a log may show it: scheme, host and path, with no user, query or fragment; any other scheme is not shown.
+    public static func loggedURL(_ src: String) -> String {
+        let lower = src.lowercased()
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { return "(not an http URL)" }
+        let bare = src.prefix { $0 != "?" && $0 != "#" }
+        guard let start = bare.range(of: "://")?.upperBound else { return String(bare) }
+        let end = bare[start...].firstIndex(of: "/") ?? bare.endIndex
+        guard let at = bare[start..<end].lastIndex(of: "@") else { return String(bare) }
+        return String(bare[..<start]) + String(bare[bare.index(after: at)...])
+    }
+
+    /// The log line of a load of `src`, or nil in a release build, which logs no image URL. `what` may quote the URL.
+    public static func logLine(debug: Bool, _ src: String, _ what: String) -> String? {
+        if !debug { return nil }
+        let shown = loggedURL(src)
+        let text = src.isEmpty ? what : what.replacingOccurrences(of: src, with: shown)
+        return "boink image: \(shown): " + String(text.prefix { $0 != "?" && $0 != "#" })
+    }
+
     /// A response with this `Cache-Control` is not written to the disk.
     public static func noStore(_ cacheControl: String?) -> Bool { cacheControl?.lowercased().contains("no-store") ?? false }
 

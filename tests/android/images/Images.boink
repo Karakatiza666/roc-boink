@@ -14,9 +14,9 @@ init! = |_args, _ctx| { base: "http://10.0.2.2:8766", swapped: Bool.False }
 		<image src="{base}/red.png" aria-label="remote" width={Fixed(80)} height={Fixed(80)} />
 		<image src="{base}/red.png" aria-label="again" width={Fixed(80)} height={Fixed(80)} />
 		<image src="{base}/slow.png" aria-label="slow" placeholder="star" width={Fixed(80)} height={Fixed(80)} />
-		<image src="{base}/missing.png" aria-label="missing" placeholder="star" width={Fixed(80)} height={Fixed(80)} />
+		<image src="{base}/missing.png?token=secret" aria-label="missing" placeholder="star" width={Fixed(80)} height={Fixed(80)} />
 	</row>
-	<image src="{base}/big.png" aria-label="big" width={Fixed(120)} />
+	<image src="{base}/big.png?token=secret#part" aria-label="big" width={Fixed(120)} />
 	<image src="{base}/small.png" aria-label="natural" />
 	<image src={if swapped "${base}/green.png" else "${base}/red.png"} aria-label="swap" width={Fixed(80)} height={Fixed(80)} />
 	<button onclick={|_| swapped = !swapped}>swap</button>

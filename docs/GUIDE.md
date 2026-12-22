@@ -780,7 +780,7 @@ A name that is not in the table and is not an image of the app shows no icon. `<
 | Loaded | The image |
 | Failed (no network, a status that is not 200, more than 16 MB, not an image) | A broken-image mark. The next time that the element is mounted, it loads again |
 
-The host keeps each image in memory and on disk (at most 50 MB, the image with the oldest use goes first, and the system can empty it). The URL is the key: a later load of the same URL, also after a restart of the app, does not ask the server. So give a changed image a new URL. A response with `Cache-Control: no-store` is not written to the disk. A large image is decoded at the size that its box needs. Cookies are not sent.
+The host keeps each image in memory and on disk (at most 50 MB, the image with the oldest use goes first, and the system can empty it). The URL is the key: a later load of the same URL, also after a restart of the app, does not ask the server. So give a changed image a new URL. A response with `Cache-Control: no-store` is not written to the disk. A large image is decoded at the size that its box needs. Cookies are not sent. A release build logs no image URL. A debug build (on iOS, an app of the simulator) logs the URL without its query and fragment.
 
 A phone refuses `http` without TLS. Only a debug build of Android permits it, for `127.0.0.1`, `localhost` and `10.0.2.2` (the development computer, seen from the emulator).
 

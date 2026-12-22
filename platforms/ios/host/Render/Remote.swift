@@ -37,17 +37,26 @@ enum RemoteImages {
                 disk.drop(src)
                 throw ImageError.refused("not an image")
             }
-            note("\(src): \(pixels.width)x\(pixels.height) of \(Int(image.size.width))x\(Int(image.size.height))")
+            note(src, "\(pixels.width)x\(pixels.height) of \(Int(image.size.width))x\(Int(image.size.height))")
             memory.setObject(image, forKey: key as NSString, cost: pixels.width * pixels.height * 4)
             return image
         } catch {
-            note("\(src): \(error)")
+            // The text of a system error quotes the whole URL: its domain and code only.
+            note(src, (error as? ImageError).map { "\($0)" } ?? "\((error as NSError).domain) \((error as NSError).code)")
             return nil
         }
     }
 
-    nonisolated private static func note(_ line: String) {
-        FileHandle.standardError.write(Data("boink image: \(line)\n".utf8))
+    /// Only an app of the simulator is a debug build: the host of a device logs no image URL.
+    #if targetEnvironment(simulator)
+    nonisolated private static let debug = true
+    #else
+    nonisolated private static let debug = false
+    #endif
+
+    nonisolated private static func note(_ src: String, _ what: String) {
+        guard let line = ImageRules.logLine(debug: debug, src, what) else { return }
+        FileHandle.standardError.write(Data((line + "\n").utf8))
     }
 
     private static func bytes(_ src: String) async throws -> Data {

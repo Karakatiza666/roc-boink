@@ -3,6 +3,7 @@
 package dev.boink.host
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.util.Log
@@ -46,6 +47,8 @@ private object Images {
     @Synchronized
     private fun store(ctx: Context) = store ?: ImageStore(File(ctx.cacheDir, "boink-images")).also { store = it }
 
+    private fun debuggable(ctx: Context) = ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
     fun cached(key: String): Picture? = memory.get(key)
 
     /** Blocks. Null: no image (the reason is in the log). */
@@ -67,13 +70,13 @@ private object Images {
                 store.drop(url)
                 throw e
             }
-            Log.i("Boink", "image $url: ${bitmap.width}x${bitmap.height} of ${w}x$h")
+            imageLogLine(debuggable(ctx), url, "${bitmap.width}x${bitmap.height} of ${w}x$h")?.let { Log.i("Boink", it) }
             Picture(bitmap, w, h).also { memory.put(key, it) }
         } catch (e: Exception) {
-            Log.w("Boink", "image $url: ${e.message}")
+            imageLogLine(debuggable(ctx), url, e.message)?.let { Log.w("Boink", it) }
             null
         } catch (e: OutOfMemoryError) {
-            Log.w("Boink", "image $url: ${e.message}")
+            imageLogLine(debuggable(ctx), url, e.message)?.let { Log.w("Boink", it) }
             null
         }
     }

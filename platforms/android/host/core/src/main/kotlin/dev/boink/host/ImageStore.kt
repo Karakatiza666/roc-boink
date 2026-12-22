@@ -130,3 +130,16 @@ fun imageSample(w: Int, h: Int, boxW: Int?, boxH: Int?): Int {
     while (maxOf(w, h) / s > MAX_IMAGE_SIDE || (w.toLong() / s) * (h.toLong() / s) > MAX_IMAGE_PIXELS) s *= 2
     return s
 }
+
+/** [url] as a log may show it: scheme, host and path, with no user, query or fragment; any other scheme is not shown. */
+fun loggedUrl(url: String): String {
+    if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return "(not an http URL)"
+    return url.substringBefore('?').substringBefore('#').replace(Regex("^([A-Za-z]+://)[^/]*@"), "$1")
+}
+
+/** The log line of a load of [url], or null in a release build, which logs no image URL. [what] may quote the URL. */
+fun imageLogLine(debug: Boolean, url: String, what: String?): String? {
+    if (!debug) return null
+    val shown = loggedUrl(url)
+    return "image $shown: " + what.orEmpty().replace(url, shown).replace(Regex("[?#][\\s\\S]*"), "")
+}
