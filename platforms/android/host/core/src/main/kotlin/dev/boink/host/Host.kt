@@ -60,6 +60,12 @@ class Host(
     private var started = false
     private var screen: Any? = null
 
+    /** A turn runs now (a callback of the engine sees true). */
+    val inTurn: Boolean get() = busy
+
+    /** Writes the store's pending changes to the disk. */
+    fun flush() = store.flush()
+
     /** The turns applied so far; the index of the next batch. */
     var turns = 0
         private set

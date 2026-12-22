@@ -31,7 +31,7 @@ object Session {
 
     /** [restore]: the URLs of a stack that the last process saved; the new process pushes them before its first frame. */
     fun get(context: Context, restore: List<String> = emptyList()): Host = host ?: run {
-        BoinkEngine.load("boink_app")
+        Dev.load(context)
         // The local storage area: one file in the app's files directory (ad.md 1).
         val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
         val h = Host(JniEngine(), clock = System::currentTimeMillis, uptime = SystemClock::uptimeMillis, player = ComposePlayer(), playLog = Probe.playLog(context), isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store,
@@ -75,6 +75,7 @@ object Session {
         // A debuggable (check) build runs the convention check; a release build has 0 B of it.
         h.start(options = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) 1 else 0)
         h.restore(restore)
+        Dev.start(h)
         h
     }
 
@@ -111,6 +112,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             BoinkRoot(host)
         }
+        // After setContent, which replaces the views of the window.
+        Dev.attach(this)
     }
 
     // The container's handlers (Navigation.kt) come after this one and take the Back first; this one takes it in the frame

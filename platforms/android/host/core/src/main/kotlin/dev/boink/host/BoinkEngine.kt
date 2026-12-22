@@ -78,6 +78,13 @@ object BoinkEngine {
     @JvmStatic external fun checkReport(): ByteArray
     @JvmStatic external fun deinit()
 
+    // Dev mode (`boink dev`): jni.zig registers these apart; only the debug host calls them. 1 when on (after start);
+    // 0 nothing, 1 new markup swapped in (apply the batch), 2 save (`devSave`) and quit; the build error to show.
+    @JvmStatic external fun devOn(): Int
+    @JvmStatic external fun devPoll(): Int
+    @JvmStatic external fun devSave(where: ByteArray)
+    @JvmStatic external fun devError(): ByteArray
+
     /** The clock of boink_host_now: a fixed epoch ms (tests), or a negative value for CLOCK_REALTIME. */
     @JvmStatic external fun clock(ms: Long)
 

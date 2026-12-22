@@ -13,7 +13,7 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
   4. lib/: per ABI libboink_app.so, stored, its bytes equal to JNI_DIR's; another .so only from
      OTHER (AndroidX), stored, 16 KiB PT_LOAD alignment, NEEDED only bionic; no other ABI;
   5. a dex file has dev.boink.host.BoinkEngine (JNI_OnLoad finds it by name) and MainActivity;
-  5b. release only: no Probe class and no probe string in the dex files, not debuggable, and (R8)
+  5b. release only: no Probe class and no probe string in the dex files, no dev loader (Dev.kt), not debuggable, and (R8)
      the JNI names of jni.zig kept: the class BoinkEngine, its natives, log, effect and workWake;
   5c. assets/licenses/bionic-crt-BSD-2-Clause.txt (the BSD-2-Clause duty of the bionic crt objects in
      libboink_app.so) and assets/licenses/apache-2.0-androidx.txt are in the APK (debug and release);
@@ -91,6 +91,9 @@ def release_checks(bad, apk, tools, dex, badging):
     for needle in (b"/Probe;", b"BoinkProbe", b"boink.probe", b"boink.seq"):
         if needle in dex:
             bad.append(f"release: the dex files hold {needle.decode()} (Probe.kt is a debug source)")
+    for needle in (b"boink-dev", b"BOINK_DEV_STATE", b"boink.dev.build"):
+        if needle in dex:
+            bad.append(f"release: the dex files hold {needle.decode()} (the dev loader is a debug source, Dev.kt)")
     if "application-debuggable" in badging:
         bad.append("release: the APK is debuggable")
     sdk = os.path.dirname(os.path.dirname(os.path.normpath(tools)))

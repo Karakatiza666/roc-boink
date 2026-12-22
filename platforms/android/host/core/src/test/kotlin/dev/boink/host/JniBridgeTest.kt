@@ -106,6 +106,14 @@ class JniBridgeTest {
         assertEquals(1, jni.navBack())
         jni.navReplace("/y".encodeToByteArray())
         assertEquals(listOf("nav-go -1", "nav-push /held", "nav-push /x", "nav-replace /y"), logs.drop(navLogs).map { it.substringBefore(" now=") })
+
+        // The dev natives: a name or a signature that is not jni.zig's fails here, not only in `boink dev` (UnsatisfiedLinkError).
+        val devLogs = logs.size
+        assertEquals(1, BoinkEngine.devOn())
+        assertEquals(0, BoinkEngine.devPoll())
+        BoinkEngine.devSave(byteArrayOf(0x31, 0x32))
+        assertEquals("", BoinkEngine.devError().decodeToString())
+        assertEquals(listOf("dev-poll", "dev-save 12"), logs.drop(devLogs).map { it.substringBefore(" now=") })
         BoinkEngine.deinit()
     }
 
