@@ -1,0 +1,7 @@
+test "GPU unsupported: a host with no GPU path answers status 3 with its name"
+ok 1 advance 100
+ok 2 click role button "kinds"
+ok 3 advance 100
+ok 4 expect-visible text "unsupported: not on macos"
+ok 5 expect-law
+passed 5 of 5

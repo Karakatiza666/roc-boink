@@ -2289,6 +2289,8 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         80..=82 => picked_call(i, kind, num, a),
         105..=109 => xfer_call(i, kind, num, a),
+        // GPU and Worker kinds (GPU2): no GPU path on this host yet (status 3).
+        120..=149 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")

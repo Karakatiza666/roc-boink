@@ -668,6 +668,8 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         78 => return lockTake(i, text),
         82 => return save(i, num, text, body),
         40 => return workWait(i, num),
+        // GPU and Worker kinds (GPU2): no GPU path on this host yet (status 3).
+        120...149 => return answer(3, 0, if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos"),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });

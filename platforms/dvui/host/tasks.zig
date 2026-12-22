@@ -1948,6 +1948,8 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             }
             return answer(200, 0, "", "");
         },
+        // GPU and Worker kinds (GPU2): DVUI has no GPU path yet (status 3, `not on dvui`).
+        120...149 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");

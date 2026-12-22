@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.GpuDevice
+
+# GPU2: the macOS twin of tests/spec/gpu.roc's first group. macOS has no GPU path yet: the
+# open answers status 3, so the log shows `unsupported: not on macos`.
+Model : { log : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { log: "" }
+
+kinds! : Io(Model) => Try({}, [Canceled])
+kinds! = |io| {
+	match GpuDevice.open!(io) {
+		Ok(_) => io.write!(|m| { ..m, log: "opened" })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => io.write!(|m| { ..m, log: GpuDevice.message(e) })
+	}
+	Ok({})
+}
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Center}>
+	<text>{log}</text>
+	<button onclick={|_, ctx| ctx.run!(kinds!)}>kinds</button>
+</vstack>

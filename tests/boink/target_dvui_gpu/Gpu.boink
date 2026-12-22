@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.GpuDevice
+
+# GPU2: the DVUI twin of tests/spec/gpu.roc's first group. DVUI has no GPU path yet: the
+# open answers status 3, so the log shows `unsupported: not on dvui`.
+Model : { log : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { log: "" }
+
+kinds! : Io(Model) => Try({}, [Canceled])
+kinds! = |io| {
+	match GpuDevice.open!(io) {
+		Ok(_) => io.write!(|m| { ..m, log: "opened" })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => io.write!(|m| { ..m, log: GpuDevice.message(e) })
+	}
+	Ok({})
+}
+</script>
+
+<window title="gpu">
+	<column gap="4">
+		<label id="log">{log}</label>
+		<button id="kinds" onclick={|_, ctx| ctx.run!(kinds!)}>kinds</button>
+	</column>
+</window>
