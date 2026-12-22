@@ -123,8 +123,11 @@ export TODOMVC_EDIT_CALLS=4
 # the arms that ran. A key that runs no arm calls no hole (`a`, `x`); Escape writes only
 # `todos.editing` and `todos.draft`, so the row's checkbox and title holes (`todos.done`,
 # `todos.title`, AW13) and the two `left` holes (`todos.done`, DS1) are not called: 5, was 7
-# before DS1 and 9 before AW13. examples/todomvc_l3/tests/key_calls_test.roc.
-export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 5, commit 11, drop 7"
+# before DS1 and 9 before AW13. A commit writes the fields that `commit` changes
+# (`todos.editing`, `todos.title`), so the holes that read only `todos.done` or
+# `todos.draft` are not called: 6, was 11 when it wrote `todos`.
+# examples/todomvc_l3/tests/key_calls_test.roc.
+export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 5, commit 6, drop 7"
 pass=0 fail=0
 # The TodoMVC behavior specs on the template's build, with the goldens of the L3 app's
 # (docs/BOINK_SPECS.md 6.11): spec-web serves build/boink-<opt> on its own server, from the

@@ -19,9 +19,10 @@
 # each each of Ix). `cut` is a `|shape` write: only the index mark of the each refreshes
 # the items of the each whose items read only the index (`.xm`). `bump` writes `c`,
 # another path of Fw: it does not call the index holes of Fw.
-# `swap` is a handler of the app that writes `fw`, the whole state of Fw and so its write
-# base, and shifts the tags. The index path in Fw is stated from the root, so the write
-# does not overlap it: only the index pass calls the index holes of Fw.
+# `swap` is a handler of the app that writes `fw.l` (the field its record update changes, so
+# the holes of `fw.c` are not called: 11 calls, was 13 when it wrote `fw`), and shifts the
+# tags. The index path in Fw is stated from the root, so the write does not overlap it: only
+# the index pass calls the index holes of Fw.
 # A second each of Fw over the same list shows its items (C7, `.ft`): in a component parent
 # the item accessor takes the content frame and no scope. `rev` in Fw shifts them; `bump` and
 # a write of `n` do not call their holes.
@@ -82,7 +83,7 @@ main! = |_args| {
 	law!(page, Bump)?
 	expect_eq!(page, all_text(".fi, .bump"), "0,1,1,1", BumpText)?
 	page.find(".swap").click!()?
-	expect_eq!(page, counts, "13|6", Swap)?
+	expect_eq!(page, counts, "11|6", Swap)?
 	law!(page, Swap)?
 	expect_eq!(page, all_text(".fi, .ft"), "0,1,g,h", SwapText)?
 	page.find(".cut").click!()?
