@@ -1,0 +1,814 @@
+# GPU compute and Roc workers on Boink platforms: a deep-zoom Mandelbrot in pure Roc packages
+
+Third pass. Date: 2026-12-22. Status: proposal, nothing built.
+The first pass covered Blitz only. The second pass covered web, Blitz, Android and macOS. This pass makes the document stage 1 of two (see Stages) and gives the GPU base its final form, so that stage 2 (`gpu-game-design.md`) only adds to it. A revision of this pass adds DVUI (sections 1.6, 6.11, 7.5). A second revision compares DVUI renderers and shader languages and replaces the DVUI read-back path with a DVUI renderer on `wgpu-native` (sections 6.11, 6.12). A third revision makes DVUI a supported GPU platform on Linux, Windows and macOS (user decision) and adds adapter and backend selection (section 6.13).
+Code paths without a prefix are in the roc-boink checkout `roc-boink-skip` (read only, not run).
+
+## TL;DR
+
+- There is a design fit on web, Blitz, Android, macOS and DVUI (on Linux, Windows and macOS). iOS (no app platform) is out of scope. Round 1 is web and Blitz. Round 2 is Android, macOS and DVUI: DVUI links the same Zig `gpu.zig` as Android and macOS, and needs a `wgpu-native` render module first (section 1.6).
+- Three modules go in `core`, next to `Http`, over `Io.op!` kinds: `GpuDevice` (the device, buffers, textures, samplers, surfaces), `Gpu` (compute pipelines and dispatch) and `Worker`. Every platform implements the kinds, or answers `Unsupported`. A package that needs the GPU does not import `core`: it requires methods with a `where` alias (checked with `roc_check`).
+- Keep the structural contract (option C): a kernel is WGSL text, a layout and bytes. No platform depends on the translator. Primary shader language: WGSL; Slang would need its compiler in every host.
+- Workers run named, pure `List(U8) -> List(U8)` jobs that the app lists in `main`. This works in a second wasm instance in a dedicated Web Worker, and on native threads. Service Workers do not suit long CPU work.
+- This stage freezes the base that games need: the `GpuDevice` module in full, usage flags, handle lifetimes, error values and status codes, the kind registry 120 to 149 with ranges kept for stage 2, the host's shared device, surface modes, and the threading rule (section 6).
+- Host side: Blitz uses the `wgpu` crate on Vello's device. Web uses browser WebGPU from `runtime.js`. macOS, Android and DVUI use prebuilt `wgpu-native` through `webgpu.h`, from Zig GPU and job modules that the three hosts share. First spike: web.
+- DVUI draws with SDL3's 2D renderer (OpenGL by default on Linux), which no wgpu device can share. The design swaps it for a Boink-owned DVUI render module on `wgpu-native` (section 6.11): DVUI then draws on the one GPU device, as Blitz draws on Vello's. A GPU surface is a texture that DVUI samples: no copy, in stage 1 and in stage 2. SDL stays for windows and input. The DVUI host builds for x64 Linux only today, so it also needs Windows and macOS ports.
+- No host forces Vulkan: `wgpu` picks a backend per OS. With no adapter, the user gets a clear error (section 6.13).
+- Shader language: WGSL only, on every platform and in both stages (section 6.12). The other DVUI paths need SPIR-V or GLSL, and no WGSL translator links into a Zig host. Stage 1 changes nothing for this: the `contract` field already leaves room for a second language.
+
+## Stages
+
+| Stage | Delivers | Freezes |
+| --- | --- | --- |
+| 1, `worker` (this document) | `core.GpuDevice`, `core.Gpu`, `core.Worker`; kinds 120 to 131 and 140 to 142 on web and Blitz (round 1), then Android, macOS and DVUI (round 2); the `roc_job` entry; surfaces in `Storage` mode; the WGSL translator for compute; the Mandelbrot packages and app | every name, signature, kind number, status code and handle rule in section 6 and section 7; the whole `GpuDevice` Roc module, also the functions whose kinds (132, 133) answer `Unsupported` until stage 2 |
+| 2, `game` (`gpu-game-design.md`) | modules `Render`, `Frame`, `Controls`, `Asset`, `Audio`; kinds 132 to 136 and 143 to 147; `Target` mode surfaces; the `roc_frame` entry and the frame loop; the command list; game state in the model with labeled frame writes | (its own) |
+
+Stage 2 changes no stage 1 kind, signature or status. Section 6.10 lists what stage 2 still adds to stage 1 code, and why.
+
+## 1. Fit analysis per platform
+
+### 1.1 Summary
+
+All platform paths below are under `roc-boink-skip/platforms/`.
+
+| Platform | OS | Host languages | GPU reachable | Display of a compute result | Worker today | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| web | browsers | Zig in wasm (`web/host/host.zig`), JavaScript (`web/www/runtime.js`) | browser WebGPU (`navigator.gpu`) | a `<canvas>` with a `webgpu` context | none | fit; round 1 |
+| blitz | Linux, Windows, macOS | Rust host (`blitz/host/src`), Zig engine (`blitz/engine/engine.zig`) | `wgpu` 30.0.2 under Vello (`blitz/host/Cargo.lock:4839`) | a Blitz custom widget that paints a registered texture | none | fit; round 1 |
+| android | Android | Kotlin and Compose (`android/host`), Zig engine over JNI (`android/engine/jni.zig`) | Vulkan (through `wgpu-native`); nothing linked today | Compose `AndroidExternalSurface` | `Worker.roc`, the macOS pool | fit; round 2 |
+| macos | macOS | Swift and AppKit (`macos/host`), Zig engine (`macos/engine`) | Metal (through `wgpu-native`); nothing linked today | an `NSView` with a `CAMetalLayer` | `Worker.roc`, `engine/workers.zig` | fit; round 2 |
+| dvui | Linux, Windows, macOS (x64 Linux only today) | Zig host (`dvui/host`) over the DVUI library, SDL3 backend (`dvui/host/main_dvui.zig:20`) | `wgpu-native`: Vulkan or OpenGL ES, D3D12, Metal (section 6.13); nothing linked today | a texture of the one device, drawn by a DVUI render module on `wgpu-native` that replaces SDL's renderer | none (DVUI's `jobs.zig` pool runs blocking IO, not Roc) | fit after a renderer swap and host ports; round 2 |
+| ios | iOS | Swift test player | (not examined) | (not examined) | none | out of scope: no app platform (`platforms/ios` has only `host/`; `ios/UPSTREAM.md:3` describes a core, a player and a replay app) |
+
+### 1.2 Web
+
+- Tasks run through JSPI. `runtime.js:292` detects `WebAssembly.Suspending`. A wait goes through the import `js_wait` (`runtime.js:299` to `:305`). An app with tasks does not start without JSPI (`runtime.js:342`).
+- `Io.call!` kind k reaches `ioCall` as kind 100 + k (`runtime.js:2459`). An unknown kind answers status 3 with `not on the web: kind k` (`runtime.js:2551` to `:2552`). This is already the "not here" answer that the GPU modules need.
+- In `host.zig`, every kind from 96 up waits by default (`web/host/host.zig:936` to `:941`). New kinds from 120 up need no change in the wasm host. Today `runtime.js:2464` sends every kind above 104 to the stream code, so `runtime.js` needs a new branch.
+- GPU: WebGPU is exposed on `Window` and on dedicated workers. A canvas context can be configured with `rgba8unorm` and the usages `RENDER_ATTACHMENT` and `COPY_DST`, so a host-owned storage texture can be copied into it. This is from the WebGPU specification, not tested here.
+- Browser support (from public release notes, not checked again here): Chromium since 113, Safari since 26, and Firefox on Windows since 141. Linux Chromium may need a flag. `NoGpu` is a normal answer on the web.
+- Worker: there is none. The module is compiled once (`runtime.js:322`, `WebAssembly.compile`) and instantiated once per app run (`runtime.js:398`). A `WebAssembly.Module` can be posted to a dedicated worker, which makes its own instance with its own memory. See section 7.4.
+
+### 1.3 Blitz
+
+- Every host operation is one hosted function, `Host.call!` (`blitz/Host.roc:16`). GPU kinds need no new hosted function.
+- Tasks are fibers on the main thread (`blitz/host/src/tasks.rs:1`). No wgpu call may run on a fiber stack (`docs/gpu/blitz-design.md:388`). The host uses `sched::call_on_main` (`blitz/sched/src/sched.rs:881`).
+- One wgpu device and one Vello renderer serve all windows (`blitz/host/src/window.rs:213`, `patches/anyrender/0001`). The GPU modules use that device.
+- Display: the custom-widget path, verified by reading in the first pass (section 6.7). `<canvas src>` is parsed but nothing paints it.
+- Worker: none. Roc runs on the main thread only (`blitz/host/src/roc.rs:13`). `roc_alloc` is glibc `malloc` with atomic counters (`roc.rs:49` to `:61`), which is thread-safe. **But the stack guard is process-global**: `ON_FIBER`, `IN_HOST`, `GUARD_LO` and `GUARD_HI` are plain statics (`blitz/sched/src/guard.rs:75` to `:81`), and `enter_host` runs the canary against them (`guard.rs:143`). A Roc allocation on a worker thread would check the main fiber's guard. The guard must become per-thread before Blitz can run Roc on another thread.
+- The macOS pool `workers.zig` imports the Zig scheduler and the macOS engine root (`macos/engine/workers.zig:45` to `:47`). Blitz uses a Rust scheduler (`blitz/sched/src/fiber.rs`). So the Blitz pool is new Rust code that follows `workers.zig`, not a copy.
+
+### 1.4 Android
+
+- The host is Kotlin with Compose (`android/host/app/build.gradle.kts:51`, Compose BOM 2025.10.01; `minSdk = 29` at `:17`). Views map tags to composables in one `when` (`android/host/app/src/main/kotlin/dev/boink/host/Views.kt:241` onward). There is no surface or GPU element today (grep finds no `SurfaceView`, `TextureView` or `AndroidExternalSurface`).
+- The engine is the macOS Zig engine, staged with an Android root (`android/engine/root.zig:3` to `:7`). So `workers.zig` already runs on Android. A worker thread wakes Kotlin through JNI (`android/engine/jni.zig:141` to `:150`).
+- GPU: Vulkan is the API on Android. `wgpu-native` v29.0.1.1 ships `android-aarch64` and `android-x86_64` builds (GitHub release assets, checked 2026-12-22). The engine is Zig, so it can link `wgpu-native` and call `webgpu.h`. Android has no Rust toolchain in its build (no `cargo` in `scripts/android-*.sh`), so a prebuilt library is the low-cost path.
+- Display: Compose `AndroidExternalSurface` gives a `Surface`. JNI turns it into an `ANativeWindow`, and `wgpu-native` makes a Vulkan surface from it. Unverified: that the Compose foundation version in this BOM has `AndroidExternalSurface`.
+- Worker: present (section 7.2).
+
+### 1.5 macOS
+
+- The host is Swift and AppKit with the Zig engine. Drawing surfaces (`ui-surface`) use Core Graphics only. The Metal renderer of the upstream project (`SurfaceMetal.swift`) was not taken (`macos/host/Drawing.swift:25` to `:28`). `Views.swift:282` creates the `ui-surface` view.
+- macOS already has named native sources for surfaces (`macos/host/SurfaceSource.swift:39`). This is a precedent for "a view that shows what a native producer made", but it carries numbers, not textures.
+- GPU: Metal. `wgpu-native` ships `macos-aarch64` and `macos-x86_64` builds. The engine is shared with Android, so one Zig GPU service can serve both. A Swift view with a `CAMetalLayer` hands the layer to the engine, and `wgpu-native` makes a surface from it.
+- Worker: `macos/Worker.roc` and `macos/engine/workers.zig` (section 7.2).
+
+### 1.6 DVUI
+
+**Status.** DVUI is a supported platform on Linux, Windows and macOS (user decision, 2026-12-22). It is a full GPU platform in both stages. Its work items:
+
+| Item | DVUI changes | Gives | Round |
+| --- | --- | --- | --- |
+| D0 | `tasks.zig`: kinds 120 to 149 answer status 3 with `not on DVUI`, as kinds 105 to 109 do today (`dvui/host/tasks.zig:1794`). Without it, a task's unknown kind answers status 0 (`tasks.zig:1911` to `:1913`), which no `core` module maps to `Unsupported` | `Unsupported` for every kind that DVUI does not have yet | 1 |
+| D1 | renderer swap and stage 1 GPU kinds (section 6.11): link `wgpu-native` and the shared `gpu.zig` in the `dvui-*` build steps and the release; a Boink-owned DVUI render module on `wgpu-native`; route the render calls of DVUI's SDL backend to it and make no `SDL_Renderer` (a patch to `dvuilib/src/backends/sdl.zig`, or Boink's own copy of it as a `.custom` backend); one wgpu surface per SDL window; a present mode that never blocks; kinds 120 to 131 in `tasks.zig`; a `gpu` prop on `Dvui.canvas` (`packages/dvui/Dvui.roc:1257`) and its schema entry; the canvas draws the surface texture | DVUI's whole UI on the one GPU device; the Mandelbrot app on DVUI with no copy | 2 |
+| DP | port the host to Windows (x86_64) and macOS (aarch64): fibers and the stack guard for Windows (`fiber.zig:27` to `:28` rejects it); replace the Linux-only calls of `loop.zig` and `decor.zig`; add the `targets` entries, release archives and CI runners | DVUI on three OSes | 2 |
+| D2 | stage 1 Worker: `roc_job` in `dvui/main.roc` `provides` and new glue; atomic allocation counters and a job hook in `roc.zig`; kinds 140 to 142 in `tasks.zig` over the shared job pool (section 7.5) | `core.Worker` on DVUI | 2 |
+| D3 | stage 2: `roc_frame` in `provides` and new glue; the `frameWrite` forwarder; kinds 132 to 136 and 143 to 147 over the shared `gpu.zig` replay and mixer; a Fifo loop that lifts the 60 per second cap while a frame loop runs (`gpu-game-design.md` 2.5) | games on DVUI | 2 (stage 2) |
+
+**Why round 2.** DVUI shares the Zig engine files and `gpu.zig` with macOS and Android, so it follows their GPU code. The `wgpu-native` render module is its prerequisite (D1). Round 1 does only D0. Without the render module, DVUI has no way to show a GPU surface without a copy.
+
+**Facts read in the source.** `dvui/` means `platforms/dvui/` of the checkout. `dvuilib/` means the DVUI library at the upstream commit that `build.zig.zon:9` to `:10` pins (`david-vanderson/dvui` 9fa2a3f; read in the Zig package cache `roc-shpadoinkle/zig-pkg/dvui-0.6.0-dev-AQFJmZgm...`). `sdllib/` means SDL 3.4.18 from the same cache, and `sdlzig/` its Zig build package.
+
+- Backend. Boink builds DVUI with `.backend = .sdl3` (`build.zig:1953`, `:2497`) and imports `dvui_sdl3` (`build.zig:1965`). That is `dvuilib/src/backends/sdl.zig`, which draws with SDL3's 2D renderer: `SDL_CreateRendererWithProperties` (`dvuilib/src/backends/sdl.zig:346`), then `SDL_RenderGeometryRaw` for every batch of triangles (`:1322`). Boink sets no render driver hint (grep finds none in `dvui/host`), so SDL picks the first driver that works, in the order OpenGL, OpenGL ES 2, Vulkan, SDL_GPU, software (`sdllib/src/render/SDL_render.c:110` to `:149`; the Linux build turns on all four, `sdlzig/src/linux.zig:782` to `:797`). So DVUI draws with OpenGL on a normal Linux desktop. The drivers on Windows and macOS were not read.
+- DVUI also has an `sdl3gpu` backend (`dvuilib/src/backends/sdl3gpu.zig`, 2,466 lines), a `.custom` backend that an app supplies (`dvuilib/build.zig:456` to `:466`, `dvuilib/src/enums_backend.zig`), and separate render modules for some backends (section 6.11). Boink uses none of them.
+- Boink uses more of `sdl.zig` than drawing: child OS windows (`initWindowSecondary`, `dvuilib/src/backends/sdl.zig:170`; used at `dvui/host/windows.zig:276`) and `readPixels` for screenshots (`sdl.zig:1560`; used at `dvui/host/loop.zig:545`). The host makes about 140 direct SDL calls for windows, decorations and OS hooks (`loop.zig`, `decor.zig`, `oshooks_sdl.zig`).
+- Platform scope today: x64 Linux only (`platforms/dvui/main.roc:58` to `:59`, target `x64glibc`). `fiber.zig` also builds for aarch64 macOS, which the macOS engine uses; `guard.zig` has a Linux and an aarch64 macOS path. Windows has neither. macOS on x86_64 is out of scope: `fiber.zig` rejects it.
+- Loop: vsync is off, because a blocked present held canceled tasks on an occluded XWayland window (`dvui/host/loop.zig:624` to `:627`). Frames are on demand, capped at 60 per second (`loop.zig:650`). The wait has millisecond steps (`dvuilib/src/backends/sdl.zig:682`).
+- Threads: Roc runs only on the UI thread (`docs/gpu/DESIGN.md:945`). The stack guard state is thread-local (`dvui/host/guard.zig:67`, `:69`; the comment at `:25` to `:26`), so the Blitz guard problem (section 1.3) does not exist here. But `roc_alloc` counts `live` and `total` in plain globals (`dvui/host/roc.zig:26` to `:37`): a race once a worker thread allocates.
+- Shared code: the macOS and Android engine already use DVUI's `sched.zig`, `fiber.zig` and `guard.zig` unchanged (`build.zig:1556` to `:1560`, `:1503` to `:1517`). DVUI's engine instantiates the shared `hostlib` engine (`dvui/host/engine/engine.zig:42`, `:98`, `:104`), as Blitz does.
+- Kind 40 is the clipboard read on DVUI too (`docs/gpu/DESIGN.md:847`). Kinds 120 to 149 are free.
+- GPU: see section 6.13 for backends. Unverified here: that the `wgpu-native` release builds fit the DVUI targets (the glibc version on Linux, the ABI on Windows).
+
+### 1.7 How Roc work crosses into a worker
+
+The macOS and Android `Worker` sends a **closure**. `Worker.submit!` boxes `|{}| f(input)` and passes the box to the hosted function `Host.work!` (`macos/Worker.roc:44` to `:57`, `macos/Host.roc:86`). A worker thread calls the box on a fiber of its own (`workers.zig:3` to `:6`). This works because the thread shares the process heap. `workers.zig:8` to `:11` says why it is safe: Roc counts references atomically for host-visible values, and `malloc` is thread-safe.
+
+So a closure **can** cross threads in one process; macOS does it today. A closure **cannot** cross into another wasm instance: its code pointer is a table index that is valid there, but its captures and the input are in the first instance's linear memory. Shared wasm memory would need a threads build of the app wasm, `SharedArrayBuffer`, and COOP and COEP headers. Nothing in the web host uses shared memory (grep finds no `SharedArrayBuffer` in `runtime.js`).
+
+One design that works on all four platforms: **a named job with bytes in and bytes out**. The app lists its jobs in `main`. A worker (a thread or a second wasm instance) finds a job by name through one provided entry and runs it on a copy of the input bytes. Section 7 gives the API.
+
+A side benefit: a job gets a fresh copy of its input and returns a fresh list, so no Roc value is shared between threads. The known non-atomic reference-count issue (roc-lang/roc#13629, quoted at `macos/Worker.roc:28` to `:30`) then does not apply to these jobs.
+
+### 1.8 Verdict
+
+- Fit: yes. The `Io.op!` kind channel exists on every in-scope platform, and core already puts a cross-platform API on it (`core/Http.roc:1` to `:8` uses kinds 1 and 105 to 109).
+- Where it breaks:
+  - The web cannot share closures with a worker. The portable Worker sends names and bytes.
+  - Blitz needs a per-thread stack guard before any Roc runs off the main thread.
+  - DVUI's renderer cannot share a GPU device with `wgpu-native`. Zero copy needs a renderer swap: a DVUI render module on `wgpu-native` (section 6.11). Windows and macOS need host ports (item DP, section 1.6).
+  - macOS and Android link no GPU library today. `wgpu-native` release archives are 14 to 16 MB zipped per target (the linked size is not measured).
+  - The kind numbers already collide: kind 40 is the Worker wait on macOS (`macos/Host.roc:84`) and the clipboard read on Blitz (`docs/gpu/DESIGN.md:847`). Section 6.5 gives one registry.
+- Round 1: web and Blitz (and D0). Round 2: Android, then macOS (macOS reuses the Zig GPU code of Android), then DVUI (D1, DP, D2; it reuses the same Zig GPU and job modules, and draws its UI with them). Out: iOS.
+
+## 2. Scope and target app
+
+The target app is a deep-zoom Mandelbrot viewer that uses perturbation theory. It runs from the same packages on web, Blitz, Android, macOS and DVUI.
+
+| Part | Where it runs | Precision |
+| --- | --- | --- |
+| Reference orbit Z_n | CPU, a `Worker` job, once per view | arbitrary precision (big-float), then rounded to floatexp |
+| Bilinear approximation (BLA) table | CPU, a `Worker` job, once per orbit | floatexp |
+| Per-pixel delta iteration dz_{n+1} = 2 Z_n dz_n + dz_n^2 + dc | GPU, one invocation per pixel | F32, then floatexp below about 1e-38 |
+| Zhuoran rebasing (restart at Z_0 when abs(Z_n + dz_n) < abs(dz_n)) | GPU, inside the per-pixel loop | same as above |
+| Colouring | GPU, second kernel, into a surface | F32 |
+
+Goals:
+
+1. All math and all GPU kernels are pure Roc in packages. The app calls effects only through `core` and its platform.
+2. The kernels are ordinary Roc functions. An `expect` calls them on the CPU.
+3. The additions to core and the platforms are generic. Nothing in them names Mandelbrot.
+4. One app source runs on every in-scope platform. Only the header and the surface element differ.
+
+Non-goals of this stage: F64 on the GPU (slow on consumer GPUs, and WGSL has no f64), CUDA or HIP, shared-memory wasm threads. Render pipelines, a frame loop, input, assets and audio are stage 2 (`gpu-game-design.md`).
+
+## 3. Reification, in short
+
+- A pure Roc function at a `Code(f)` position is not called. The compiler describes it, and a translator (pure Roc that runs during `roc build`) turns the description into text (`examples/reifying/hello/README.md`, `examples/reifying/glsl/README.md`, in this repository).
+- `examples/reifying/glsl/Glsl.roc:146` is the model: `fragment_330 : Code.Inlined(f) -> Try(Fragment, Error)` returns the source and its bindings. A translator declares its cut with `code_primitives` (`Glsl.roc:122`).
+- Loops, `var`, `break` and early `return` describe (`roc-reify-proposal.md`, section 10). Recursion does not map to WGSL; the GLSL translator refuses it (`Glsl.roc:373`).
+- `examples/reifying/glsl/Interp.roc` evaluates a description on the CPU. This is the differential test we reuse.
+- Section 11.2 of the proposal puts GPU kernels in "the platform already owns the executor". This design is that case.
+- The translator is pure. It cannot run an external program (`slangc`, `glslc`, `naga`) during `roc build`. This fact decides section 4.
+
+## 4. Shader language and backend
+
+### 4.1 Requirements
+
+1. The translator emits text in pure Roc during `roc build`. No external tool.
+2. The output runs on browser WebGPU, on wgpu for Vulkan, Metal and DX12, and on Vulkan for Android.
+3. A host ships no shader compiler beyond what its GPU library already has.
+
+### 4.2 Candidates
+
+| Target | Web | Desktop and Android | Emitter in pure Roc | Host cost | Notes |
+| --- | --- | --- | --- | --- | --- |
+| WGSL | native | wgpu (naga) translates to SPIR-V, MSL, HLSL at pipeline creation | text, close to the GLSL example | none: naga is in wgpu and in `wgpu-native` | no f64; uniformity rules; strict typing helps validation |
+| Slang | no (needs `slang-wasm`) | needs `slangc` or the Slang library in the host | text | Slang in every host: the v2026.24.2 release has `slang-2026.24.2-wasm.zip` at 10.8 MB and native archives of 26 to 34 MB (GitHub release assets, checked 2026-12-22) | modules, generics, interfaces, autodiff; targets SPIR-V, WGSL, MSL, HLSL, GLSL, CUDA C++ |
+| SPIR-V binary | no (WebGPU takes WGSL only) | wgpu takes it through naga's SPIR-V front end; Metal needs a translation | binary: ids, types, decorations; harder to emit and to read | none on Vulkan | best for a Vulkan-only host |
+| GLSL 4.3 compute | no | naga has a GLSL front end (compute support unverified) | text; the existing GLSL example is fragment 330 | none | no gain over WGSL |
+| MSL, HLSL | no | one backend each | text | none | one platform each |
+| CUDA C | no | NVIDIA only | text | NVRTC or a build step | out of scope; a later second emitter |
+
+### 4.3 Slang, weighed
+
+Real advantages: modules and generics for large kernel libraries, automatic differentiation, and a CUDA target that could later serve CUDA or HIP.
+
+Why they do not help here:
+
+- The Roc kernel is the source, not Slang. Modules, generics and composition come from Roc: the translator inlines or emits helper functions from Roc's own generic code. Autodiff could be a description-level transform in Roc later. It does not need Slang.
+- To use Slang, either (a) every host ships the Slang compiler and compiles at run time, which adds 10.8 MB zipped to a web app and tens of MB to native hosts, or (b) the build runs `slangc` outside `roc build`, which breaks "pure Roc, no external tools" and needs a second build tool on every developer machine.
+- Slang to WGSL then still goes through naga or the browser. Slang adds a step and gives the same final input.
+
+### 4.4 Recommendation
+
+- **WGSL is the one primary target.** The deciding reason: it is the only text that every in-scope platform accepts with no extra compiler, so the translator's output runs as it is on web, Blitz, Android, macOS and DVUI (on DVUI after its renderer swap, D1; section 6.12 weighs SPIR-V and GLSL for the other DVUI paths).
+- Leave room for a second emitter, not a second host format. Split the translator into a front end (description to a small typed kernel IR, with the binding layout) and emitters. WGSL is the first emitter. A CUDA C emitter (or Slang source, for a build step outside roc) can come later and reuse the IR and the layout.
+- The `Gpu.Kernel` record has a `contract` number (section 5.3). A second language is a new contract version with a `language` field. Hosts that do not know it answer `Unsupported`.
+
+## 5. Where the API lives and how packages reach it
+
+### 5.1 The structural contract (option C), kept
+
+The first pass compared three placements of the WGSL API: (A) in the platform, (B) in a shared package that platforms import, (C) a structural contract. It chose C. That choice still holds:
+
+- Under A, kernels cannot live in a package, because a package cannot import a platform module.
+- Under B, every GPU platform pins the translator's URL and needs the reify compiler.
+- Under C, a kernel is a record of `Str`, numbers and lists. The translator and the hosts have no dependency in either direction. Hand-written WGSL works with no translator. roc-ray already takes GLSL as a `Str` this way (`shader-translator-poc.md`, section 1).
+
+### 5.2 The GPU modules belong in `core`
+
+With four platforms, a platform module means four copies of the same Roc code. `core` already solves this for HTTP:
+
+- `Io.op!` (`packages/core/Io.roc:460` to `:461`) is "for platforms": one host operation by kind, through the `call!` field of the task's `Io(s)` value.
+- `core/Http.roc:1` to `:8` builds the whole HTTP API on kinds 1 and 105 to 109. Every platform implements those kinds, or answers "not on this host" (`docs/gpu/DESIGN.md:870`, kind 105 on DVUI and macOS).
+- Every Boink app already pins `core` to the same URL as its platform.
+
+So `core.GpuDevice`, `core.Gpu` and `core.Worker` are Roc modules over `Io.op!`. A platform adds kinds in its host and nothing in Roc. The structural contract stays: `core` does not depend on the translator.
+
+### 5.3 The structural shapes
+
+`core.Gpu` declares these aliases. The `wgsl` package declares the same shapes under its own names.
+
+```roc
+## A compute kernel, ready for the GPU.
+Kernel : {
+	contract : U32,          # 1 for this shape: WGSL, one bind group, 1-D dispatch
+	source : Str,            # WGSL
+	entry : Str,             # the @compute entry point
+	workgroup : U32,         # @workgroup_size(x)
+	bindings : List(Binding),
+}
+
+## One binding of group 0, in binding order.
+Binding : {
+	slot : U32,
+	access : [Read, ReadWrite, Surface],
+	stride : U32,            # bytes per item; 0 for a Surface
+}
+```
+
+Every buffer binding of a compute kernel is `var<storage, read>` or `var<storage, read_write>`. No uniform buffers in contract 1, because the uniform address space needs 16-byte alignment of arrays and structs. A `Surface` binding is a `texture_storage_2d<rgba8unorm, write>`. (Render pipelines in stage 2 have their own shape, with uniforms.)
+
+The translator owns the byte layout. The host checks only that a buffer length is a multiple of `stride`, that a surface matches, and that the source's bindings match `bindings`.
+
+### 5.4 How a pure package drives the GPU
+
+Options:
+
+- **(a) Data only.** The package exports kernels, layouts and packers. App glue calls `Gpu`. Simple, but every app repeats the render loop: chunking, reductions, progressive passes.
+- **(b) Generic over a GPU handle.** The package requires methods with a `where` alias. Any value with those methods works: a `core.Gpu(s)` handle, a CPU fake for tests, or a future roc-ray handle.
+- (c) The package imports `core.Gpu` directly. This ties the package's release to a `core` release, like the `ws` coupling (`blitz/main.roc:23` to `:25`).
+
+Recommendation: **(b)**, with (a) inside it. Kernels stay plain data. The algorithm that drives them (the Mandelbrot render loop) is generic over the handle. The package imports neither `core` nor a platform.
+
+A method resolves in the module of its receiver's type. So the compute handle is the type of the `Gpu` module itself, `Gpu(s)`, made from a device with `Gpu.on(device)` (section 6.4). It has the compute methods and forwards the buffer methods of `GpuDevice`. Checked as one type module with the roc-syntax server's `roc_check` (it passed; compiler version not recorded):
+
+```roc
+Kernel : { contract : U32, source : Str }
+
+g.Compute(p, b, e) : where [
+	g.upload! : g, List(U8) => Try(b, [Canceled, ..e]),
+	g.pipeline! : g, Kernel => Try(p, [Canceled, ..e]),
+	g.dispatch! : g, p, List(b), U32 => Try({}, [Canceled, ..e]),
+	g.read! : g, b => Try(List(U8), [Canceled, ..e]),
+]
+
+double_all! : g, Kernel, List(U8) => Try(List(U8), [Canceled, ..e]) where [g.Compute(p, b, e)]
+double_all! = |gpu, kernel, bytes| {
+	input = gpu.upload!(bytes)?
+	p = gpu.pipeline!(kernel)?
+	gpu.dispatch!(p, [input], 4)?
+	gpu.read!(input)
+}
+
+Gpu(s) :: { device : { id : U64, tag : s } }.{
+	# Buffer, Pipeline, Error; on; upload!, pipeline!, dispatch!, read! (stubs)
+	run! : { id : U64, tag : s } => Try(List(U8), Gpu.Error)
+	run! = |dev| double_all!(Gpu.on(dev), { contract: 1, source: "" }, [1, 2])
+}
+```
+
+A second check confirmed the device form: a type module `GpuDevice(s) :: { io : ..., id : U64 }.{ ... }` with `open!` returning `GpuDevice(s)` and a method call `d.alloc!(16)` on it (the check used an earlier name, `alloc!`, for `buffer!`).
+
+Findings from the checks:
+
+- The error union in the alias must have a named extension (`..e`). With a closed union, a handle whose method returns one more tag is a type mismatch. With an anonymous `..`, the checker warns "redundant open tag union". The named form passed.
+- The buffer and pipeline types are parameters of the alias (`b`, `p`), so the package never names the platform's types.
+- `{ device }` alone is a block, not a record: write `{ device: device }`.
+- Not checked: the alias across a package boundary, and a binding list that mixes buffers and surfaces through the alias (M5 checks both with a two-package fixture).
+
+## 6. The GPU base (final in this stage)
+
+### 6.1 Module map and the name `GpuDevice`
+
+| Module (in `core`) | Contents | Kinds | Stage |
+| --- | --- | --- | --- |
+| `GpuDevice` | the device handle `GpuDevice(s)`; buffers, textures, samplers, surfaces; usage flags; owners; errors | 120, 122 to 124, 126 to 133 | 1 (132, 133 answer `Unsupported` until stage 2) |
+| `Gpu` | the compute handle `Gpu(s)`; `Kernel`, `Binding`, compute pipelines, `dispatch!` | 121, 125 | 1 |
+| `Worker` | named byte jobs | 140 to 142 | 1 |
+| `Render`, `Frame`, `Controls`, `Asset`, `Audio` | see `gpu-game-design.md` | 134 to 136, 143 to 147 | 2 |
+
+Why the name `GpuDevice`: the name `Device` must stay free for device features of mobile-native platforms (sensors, haptics and so on). The module also serves compute, not only drawing, so `Graphics` would mislead.
+
+Why a separate resource module: usage is a property of the resource, not of the module that made it. One buffer can be storage for a compute pass and vertex data for a draw. A render-only package depends on `GpuDevice` and `Render`, not on `Gpu`; a compute-only package depends on `GpuDevice` and `Gpu`. The host has one handle table per device; `GpuDevice` is that table in Roc.
+
+### 6.2 Principles
+
+- Every operation is an `Io.op!` kind in the registry of section 6.5. Kinds from 96 up wait on the web without a wasm host change (section 1.2).
+- Every wait (pipeline compile, dispatch completion, readback, surface layout, resize, next frame) is a cancellation point and returns `Err(Canceled)`.
+- A host with no GPU path answers status 3. The modules map it to `Err(Unsupported(text))`. A host with a GPU path but no adapter answers `NoGpu` (section 6.13). Neither is a crash.
+- Threading rule. Roc calls GPU kinds only on the UI thread: from handlers, from tasks, and (stage 2) from `roc_frame`. A `Worker` job never reaches the GPU: it is pure and gets no `Io`. On native hosts, GPU library calls never run on a fiber stack: Blitz runs them on the main stack (`call_on_main`); Android, macOS and DVUI run them on one GPU thread of the shared Zig GPU module from the start, with bytes copied into the thread's queue. On DVUI, DVUI's own drawing and the present run on the UI thread, on its main stack, as SDL's drawing does today; they use the same device as the GPU thread (section 6.11). No Roc value crosses to that thread.
+- Shared device. The host owns one device per app and makes it at the first kind 120. `GpuDevice.open!` returns the same device to every caller. Blitz uses Vello's shared device (`window.rs:213`); with `BOINK_SHARED_GPU=0`, the first window's. Web uses one `GPUDevice` per page. Android and macOS make their own. DVUI makes it at start, before the first window, because DVUI draws its UI with it (section 6.11); kind 120 then returns it. Stage 2's `Render` uses the same device and the same handle table.
+
+### 6.3 Status codes, errors and handles
+
+| Status | Meaning | Error value |
+| --- | --- | --- |
+| 200 | done | |
+| 2 | canceled (every waiting kind, as for the existing kinds) | `Canceled` |
+| 3 | not on this host (`text` says what) | `Unsupported(Str)` |
+| 6 | GPU path present, no adapter | `NoGpu` |
+| 7 | job timeout (Worker only) | `Worker.Error` `Timeout` |
+| 8 | out of memory | `OutOfMemory` |
+| 9 | invalid input (`text`: the WGSL compiler's message, a stride or size mismatch, a stale handle) | `Invalid(Str)` |
+| 11 | device or job lost (`text`) | `Lost(Str)` |
+| 12 | refused (Worker only: the pool is full) | `Worker.Error` `Refused` |
+
+`GpuDevice.Error : [Unsupported(Str), NoGpu, Invalid(Str), OutOfMemory, Lost(Str), Canceled]` is the one error type of `GpuDevice`, `Gpu` and (stage 2) `Render`.
+
+Handles:
+
+- A handle is a number inside a `core` nominal type. The host keeps one id space per device for every handle kind (buffers, textures, samplers, surfaces, pipelines, and the stage 2 bind groups). Ids stay below 2^32, so a 32-bit word carries one (the stage 2 command list does).
+- Owner. Each created resource has an owner, `GpuDevice.Owner : [Task, App, Surface(GpuDevice.Surface)]`. `Task`: freed when the task scope that made it ends, also by cancellation (a render under `latest!`). `Surface(s)`: freed when the element of `s` goes (the Mandelbrot orbit and BLA buffers). `App`: freed by `free!` or with the device. `free!` frees any handle early. A stale handle answers 9, `Invalid`.
+- Pipelines are cached by the host by a hash of the source and the entry, and belong to the device (`App`).
+
+### 6.4 The modules (final signatures; sketch, not checked as a whole)
+
+```roc
+GpuDevice(s) :: { io : Io(s), id : U64 }.{
+	Buffer :: { id : U64, len : U64 }
+	Texture :: { id : U64, width : U32, height : U32, format : GpuDevice.Format }
+	Sampler :: { id : U64 }
+	Surface :: { id : U64, width : U32, height : U32, mode : GpuDevice.Mode }
+	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst]
+	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
+	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32]
+	Mode : [Storage, Target]
+	Owner : [Task, App, Surface(GpuDevice.Surface)]
+	Error : [Unsupported(Str), NoGpu, Invalid(Str), OutOfMemory, Lost(Str), Canceled]
+
+	## The device of this app. One per app; the host makes it at the first call.
+	open! : Io(s) => Try(GpuDevice(s), GpuDevice.Error)                                         # 120
+
+	upload! : GpuDevice(s), { usage : List(GpuDevice.Usage), owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Buffer, GpuDevice.Error)   # 122
+	buffer! : GpuDevice(s), { size : U64, usage : List(GpuDevice.Usage), owner : GpuDevice.Owner } => Try(GpuDevice.Buffer, GpuDevice.Error) # 123
+	write! : GpuDevice(s), GpuDevice.Buffer, U64, List(U8) => Try({}, GpuDevice.Error)          # 124
+	read! : GpuDevice(s), GpuDevice.Buffer, U64, U64 => Try(List(U8), GpuDevice.Error)         # 126
+	## Free any handle: a buffer, texture, sampler or pipeline id.
+	free! : GpuDevice(s), U64 => {}                                                            # 127
+
+	## The surface of the element named `name`, in `Storage` mode. Waits until it is laid out.
+	surface! : GpuDevice(s), Str => Try(GpuDevice.Surface, GpuDevice.Error)                    # 128
+	## Wait until the surface's size changes; the new surface.
+	resized! : GpuDevice(s), GpuDevice.Surface => Try(GpuDevice.Surface, GpuDevice.Error)      # 129
+	## Present a `Storage` surface and wait for the next frame of the display.
+	frame! : GpuDevice(s), GpuDevice.Surface => Try({}, GpuDevice.Error)                       # 130
+	## Empty bytes: uninitialized. Else the first level, tightly packed rows.
+	texture! : GpuDevice(s), { width : U32, height : U32, format : GpuDevice.Format, usage : List(GpuDevice.TextureUsage), mips : Bool, owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Texture, GpuDevice.Error) # 131
+	sampler! : GpuDevice(s), { filter : [Nearest, Linear], wrap : [Clamp, Repeat, Mirror] } => Try(GpuDevice.Sampler, GpuDevice.Error)        # 132, stage 2
+	## The surface of the element named `name`, in `Target` mode: draws go to the screen texture.
+	target! : GpuDevice(s), Str => Try(GpuDevice.Surface, GpuDevice.Error)                     # 133, stage 2
+}
+
+Gpu(s) :: { device : GpuDevice(s) }.{
+	Kernel : { ... }                    # section 5.3
+	Binding : { ... }                   # section 5.3
+	Pipeline :: { id : U64 }
+	Bind : [Buf(GpuDevice.Buffer), Tex(GpuDevice.Texture), Surf(GpuDevice.Surface)]
+
+	on : GpuDevice(s) -> Gpu(s)
+	## Compile once. The host caches pipelines by a hash of the source and entry.
+	pipeline! : Gpu(s), Gpu.Kernel => Try(Gpu.Pipeline, GpuDevice.Error)                        # 121
+	## Run `items` invocations. Waits until the GPU has finished.
+	dispatch! : Gpu(s), Gpu.Pipeline, List(Gpu.Bind), U32 => Try({}, GpuDevice.Error)         # 125
+	# Forwarders, so that `Gpu(s)` alone satisfies a package's compute alias:
+	# upload!, buffer!, write!, read!, free!, frame! (each calls the GpuDevice function).
+}
+```
+
+`GpuDevice(s)` is also a method receiver: `device.surface!("fractal")` works. The stage 1 Roc module is complete. Stage 2 adds no function to it.
+
+### 6.5 Kind registry (one table for every platform)
+
+The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. Arguments use the existing `Io.op!` fields: `num`, `text`, `body`.
+
+| Kind | Module | Operation | Arguments | Answer | Waits | Stage |
+| --- | --- | --- | --- | --- | --- | --- |
+| 120 | `GpuDevice` | open | | 200 `num` device; 3; 6 | yes | 1 |
+| 121 | `Gpu` | compute pipeline | `text` WGSL; `body` entry, workgroup, bindings (packed) | 200 `num` pipeline; 9 | yes | 1 |
+| 122 | `GpuDevice` | upload | `num` usage bits; `text` owner; `body` bytes | 200 `num` buffer; 8 | yes | 1 |
+| 123 | `GpuDevice` | buffer | `num` size; `text` `USAGE\tOWNER` | 200 `num` buffer; 8 | yes | 1 |
+| 124 | `GpuDevice` | write | `num` buffer; `text` offset; `body` | 200; 9 | yes | 1 |
+| 125 | `Gpu` | dispatch | `num` pipeline; `text` the handle list and the item count | 200; 9 | yes | 1 |
+| 126 | `GpuDevice` | read | `num` buffer; `text` `OFFSET\tLEN` | 200 `body` | yes | 1 |
+| 127 | `GpuDevice` | free | `num` handle | 200 | no | 1 |
+| 128 | `GpuDevice` | surface (`Storage`) | `text` name | 200 `num` surface, `text` `W\tH` | yes | 1 |
+| 129 | `GpuDevice` | resized | `num` surface | as 128 | yes | 1 |
+| 130 | `GpuDevice` | frame | `num` surface | 200 | yes | 1 |
+| 131 | `GpuDevice` | texture | `num` packed size; `text` `FORMAT\tUSAGE\tMIPS\tOWNER`; `body` bytes | 200 `num` texture; 8; 9 | yes | 1 |
+| 132 | `GpuDevice` | sampler | `text` `FILTER\tWRAP` | 200 `num` sampler | yes | 2 |
+| 133 | `GpuDevice` | surface (`Target`) | `text` name | as 128, `text` `W\tH\tFORMAT` | yes | 2 |
+| 134 to 136 | `Render` | render pipeline; bind group; submit a command list | `gpu-game-design.md` 11.3 | | yes | 2 |
+| 137 to 139 | | kept free for GPU work | | | | |
+| 140 to 142 | `Worker` | submit; wait; cancel | section 7.1 | | 140 no, 141 yes, 142 no | 1 |
+| 143 to 145 | `Asset` | texture; sound; bytes | `gpu-game-design.md` 8.1 | | yes | 2 |
+| 146, 147 | `Audio` | commands; resume | `gpu-game-design.md` 9.1 | | 146 no, 147 yes | 2 |
+| 148, 149 | | kept free | | | | |
+
+A stage 1 host answers status 3 for every stage 2 kind. The web already does this for unknown kinds (`runtime.js:2551` to `:2552`). The usage bits follow the order of the `Usage` and `TextureUsage` tags, low bit first.
+
+### 6.6 Surfaces, modes and elements
+
+The API call is the same everywhere: `device.surface!("fractal")`. One element marker serves both modes. The element that carries the name differs per vocabulary:
+
+| Platform | Element in the template | Host object | `Storage` mode (stage 1) | `Target` mode (stage 2) |
+| --- | --- | --- | --- | --- |
+| web | `<canvas data-gpu="fractal">` | the canvas, `getContext("webgpu")` | configured `rgba8unorm`, usage `RENDER_ATTACHMENT` and `COPY_DST`; each `frame!`: `getCurrentTexture()`, copy the storage texture into it | configured with `getPreferredCanvasFormat()`, usage `RENDER_ATTACHMENT`; passes draw into `getCurrentTexture()` |
+| blitz | `<canvas data-gpu="fractal">` | a `GpuSurfaceWidget` (section 6.7) that owns one `Rgba8Unorm` texture | the app writes the texture; Vello paints it | passes draw into the same texture; Vello paints it |
+| android | `gpu-surface` with `name="fractal"`, in `Views.kt` | `AndroidExternalSurface`, its `Surface` to an `ANativeWindow` through JNI | a `wgpu-native` Vulkan surface; copy, then present | passes draw into the swapchain texture |
+| macos | `ui-gpu-surface`, next to `ui-surface` (`Views.swift:282`) | an `NSView` with a `CAMetalLayer` | a `wgpu-native` Metal surface; copy, then present | passes draw into the swapchain texture |
+| dvui | `Dvui.canvas([Dvui.gpu("fractal"), ...], shapes)`, on the wire `<canvas gpu="fractal">` (`Dvui.canvas`: `packages/dvui/Dvui.roc:1257`) | the canvas widget and one `Rgba8Unorm` texture per surface, wrapped as a `dvui.Texture` by the render module | the app writes the texture; at `frame!` the canvas draws it in the next DVUI frame (section 6.11) | passes draw into the same texture; DVUI draws it (D3; before D3, kind 133 answers 3) |
+
+Rules:
+
+- The mode of a surface is fixed by the first kind that opens its name (128 or 133). Another mode for the same name answers 9, `Invalid`. So the host configures the canvas or swapchain once, in the right mode.
+- In `Storage` mode the host owns one `rgba8unorm` storage texture per surface, sized in device pixels. The app writes it with `Surf(surface)`. The host presents it at `frame!`.
+- On Blitz and DVUI, the surface texture has the usages `STORAGE_BINDING`, `RENDER_ATTACHMENT`, `TEXTURE_BINDING` and `COPY_SRC` from stage 1. So `Target` mode reuses the stage 1 texture with no change.
+- A resize makes a new texture and wakes `resized!`. The old picture stays, scaled, until the app writes the new one.
+- Resources with the owner `Surface(s)` are freed when the element goes.
+
+The HTML templates of web and Blitz share the spelling `<canvas data-gpu>`. The Android, macOS and DVUI vocabularies are not HTML, so they need their own element. DVUI's `canvas` already takes pointer handlers (`Dvui.roc:1260`), and its shapes draw over the GPU picture. Open question 3 asks for one typed helper.
+
+### 6.7 Blitz display path (verified by reading at Blitz rev 6636442, not run)
+
+| Mechanism | State |
+| --- | --- |
+| `<canvas src=N>` | `mutator.rs:451` calls `load_custom_paint_src` (`mutator.rs:1509`), which stores `CanvasData`. `document.rs:2684` makes the document redraw every frame. Nothing in `blitz-paint` reads `CanvasData`. **Vestigial.** |
+| Custom widgets (`Widget` trait, `blitz-dom/src/node/custom_widget.rs:75`) | Live. `blitz-paint/src/lib.rs:54` paints every custom widget. `DocumentMutator::set_custom_widget` is public (`mutator.rs:597`, `document.rs:945`). |
+| Feature flags | `custom-widget` of `blitz-dom` and `blitz-paint`. Boink does not enable it (`blitz/host/Cargo.toml:31`). |
+| GPU access in a widget | `renderer_specific_context()` gives the wgpu `DeviceHandle` (`anyrender_vello-0.16.0/src/window_renderer.rs:227`). |
+| Showing a texture | `try_register_custom_resource(Box<wgpu::Texture>)` (`window_renderer.rs:199`) gives a `ResourceId`; a scene paints it with `Paint::Resource` (`anyrender-0.15.0/src/types.rs:66`). Boink's patch 0001 keeps this path (`texture_handles`). |
+| Texture rules | Vello needs `Rgba8Unorm` and `COPY_SRC`, and copies the texture into its atlas each frame (`vello-0.12.0/src/lib.rs:564`). |
+
+Host steps: turn on `custom-widget`; when the DOM layer (`blitz/host/src/blitzview.rs`, `apply_run`) sets `data-gpu` on an element, call `set_custom_widget` with a `GpuSurfaceWidget`; the widget keeps the texture, registers it once per size and returns one rectangle with `Paint::Resource`; `requires_redraw` is true only while the surface is dirty.
+
+### 6.8 Host implementations
+
+| Platform | Code that implements the GPU kinds | GPU library | Device |
+| --- | --- | --- | --- |
+| web | `runtime.js` dispatch to a new add-on file `www/gpu.js`, like `stream.js` | browser WebGPU | `navigator.gpu.requestAdapter()`, one per page |
+| blitz | Rust, a new `host/src/gpu_compute.rs` | `wgpu` 30.0.2 (already linked) | Vello's shared device (`window.rs:213`) |
+| android | Zig, a new `gpu.zig` in the shared engine adapter, linked by the Android root; one GPU thread | `wgpu-native` through `webgpu.h` | its own; Kotlin passes the `ANativeWindow` |
+| macos | the same `gpu.zig` | `wgpu-native` through `webgpu.h` | its own; Swift passes the `CAMetalLayer` |
+| dvui | the same `gpu.zig`; DVUI's render module (section 6.11) uses its device | `wgpu-native` through `webgpu.h` (backends per OS, section 6.13) | its own, shared by DVUI's drawing and the GPU kinds |
+
+Why not one Rust crate for all native hosts: Blitz must use Vello's device, so its code is inside the Rust host anyway. macOS, Android and DVUI have no Rust in their build. A prebuilt `wgpu-native` with its C header fits their Zig engine, which they already share. `webgpu.h` follows the same object model as the JavaScript API, so the web and the Zig code read alike. Three implementations of one small kind table is the cost. One shared test list (section 9.1) holds them together.
+
+Each implementation keeps the handle table, the owner lists and the pipeline cache in one place, so stage 2's render kinds and command replay use them without a second table.
+
+Placement rule for `gpu.zig` (added for DVUI): it imports nothing of the macOS engine root and calls no Swift or JNI symbol. It takes its allocator, a wake function (called on the GPU thread when an answer is ready) and the native surface handle from its host. Then the macOS, Android and DVUI hosts link the same file. This changes no kind, signature or status; it fixes only where the file lives (`hostlib/gpu/`, beside `hostlib/engine/`).
+
+### 6.9 Frame budget
+
+- One dispatch should take about 8 ms or less of GPU time, so the UI stays smooth. The app sizes chunks by iterations per dispatch.
+- Windows resets the GPU after about 2 s in one submission (TDR). Browsers and Android drivers have similar watchdogs (limits unverified). Chunking avoids them.
+- On Blitz, Vello copies the surface texture into its atlas every frame it is drawn. A 4K texture is about 33 MB. Cost unmeasured.
+
+### 6.10 What stage 2 adds to stage 1 code
+
+Stage 2 changes no kind, signature, status code or handle rule of this document. It still adds code in these places, because each needs stage 2 types or a stage 2 decision:
+
+| Place | Addition | Why it cannot be in stage 1 |
+| --- | --- | --- |
+| each platform's `main.roc` `provides`, and the glue | the entry `roc_frame` | its type uses `Frame` types; a provided entry changes the glue, so the hosts are built from source again (section 9) |
+| `core.App` (`core/App.roc:26`) | the optional field `game ?: Frame.Loop(model)` | `Frame` does not exist in stage 1 |
+| the Boink engine (`hostlib/engine/engine.zig`, the Blitz engine) | a labeled refresh with no handler (`gpu-game-design.md` 4.5) | it is a Boink core change, not GPU code; it serves only the frame loop |
+| the GPU service of each host | kinds 132 to 136 and the command replay, on the same device and handle table | additive: new branches of the same dispatch |
+| the hosts' vsync path | a loop that calls `roc_frame` (rAF on the web, `RedrawRequested` on Blitz, Choreographer, display link) | additive |
+| the hosts | kinds 143 to 147: asset loaders and a mixer | additive |
+
+DVUI gets these rows with D3 (section 1.6). Before D3, it answers every stage 2 kind with status 3 (`gpu-game-design.md` 2.5).
+
+### 6.11 DVUI renderer and display path
+
+**Facts** (`dvuilib/`, `sdllib/` as in section 1.6):
+
+- DVUI splits a backend into a platform part and a render part. The render part has 10 required functions (`drawClippedTriangles`, `textureCreate`, `textureDestroy`, four `texture*Target` functions, `textureFromTarget`, `textureFromTargetTemp`, `renderTarget`) and 6 optional ones (`begin`, `end`, `renderPresent`, `textureUpdate`, `readPixels`, `textureBlend`) (`dvuilib/src/Backend.zig:19` to `:29`, `:89` to `:230`). `textureUpdateSubRect` stays in the platform part (`Backend.zig:121` to `:124`).
+- Upstream render modules: `render/opengl.zig` (378 lines, for the `glfw`, `wio` and `pugl` backends), `render/vulkan.zig` (1,447 lines, `wio` only) and `render/vulkan/renderer.zig` (2,196 lines, `vulkan_external`: it records into the app's command buffer on the app's `VkDevice`) (`dvuilib/build.zig:1369` to `:1406`). The Vulkan modules take only the `wio` or `.custom` backend (`build.zig:188` to `:194`). The `sdl3` backend does not use the split: it draws with its own `SDL_Renderer`.
+- No DVUI backend or render module on wgpu exists, upstream or in the community (web search, 2026-12-22).
+- `wgpu-native` gives native handles for Metal only, and takes WGSL, SPIR-V or GLSL as input. It has no Vulkan export or import and no call that returns translated shader text (`ffi/wgpu.h` on `trunk`, read 2026-12-22).
+- SDL 3.4's 2D renderer has a `gpu` driver over SDL_GPU. It takes an outside `SDL_GPUDevice` (`sdllib/include/SDL3/SDL_render.h:344`; `sdllib/src/render/gpu/SDL_render_gpu.c:1717`), gives its own device (`SDL_render.h:577`) and wraps an outside `SDL_GPUTexture` (`SDL_render.h:831`; `SDL_render_gpu.c:345`). Without the property, each renderer makes its own device (`SDL_render_gpu.c:1761`), so each child window has another one.
+- SDL's OpenGL renderer wraps an outside GL texture (`SDL_render.h:821`). It has no property for its GL context; it makes the context current before it draws (`sdllib/src/render/opengl/SDL_render_gl.c:279`). `SDL_FlushRenderer` marks its cached GL state invalid (`sdllib/src/render/SDL_render.c:375` to `:380`).
+
+**Options**
+
+- (a) Read back and upload: the earlier design. The GPU texture is copied to a mapped buffer and uploaded into the canvas's SDL texture at each `frame!`.
+- (b) SDL_GPU: (b1) DVUI's `sdl3gpu` backend on a Boink-owned `SDL_GPUDevice` (`dvuilib/src/backends/sdl3gpu.zig:553`); (b2) keep `sdl.zig`, force SDL's `gpu` render driver, run the GPU kinds on its device and wrap their textures. The GPU kinds then run on SDL_GPU, not on `webgpu.h`.
+- (c) A DVUI render module on `wgpu-native`, owned by Boink. DVUI draws on the device of `gpu.zig`. SDL keeps the windows and the input.
+- (d) Share SDL's OpenGL context: GL 4.3 compute shaders write a GL texture, which SDL wraps.
+- (e) Share Vulkan: (e1) SDL's Vulkan render driver on wgpu's `VkDevice`, which wraps wgpu's `VkImage` (`SDL_render.h:348` to `:353`, `:829`, `:830`); (e2) DVUI's `vulkan_external` render module on wgpu's `VkDevice`.
+- (f) A child native surface (an X11 child window or a Wayland subsurface) over the canvas.
+- (g) DVUI's raylib backend. (h) Dawn in place of `wgpu-native`.
+
+| Option | Zero copy | Shaders | Stage 1 fit | Stage 2 fit | macOS, Linux, Windows | Work (estimate) | Risk | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| (a) | no: 2 to 5 ms per present at 1080p, 8 to 20 ms at 4K, plus one frame of latency (estimate, not measured) | WGSL | good: shared `gpu.zig` | poor: a copy every frame; no vsync | all three | 200 to 400 host lines | low | rejected: the copies stay forever, and stage 2 needs a swap anyway |
+| (b1) | yes | SPIR-V, MSL, DXIL | poor: a second GPU service over SDL_GPU | good: depth, vsync, compute in SDL_GPU | all three | the second service, 2,000 to 3,000 lines; child windows, `readPixels`, sub-rect upload and blend modes added to `sdl3gpu.zig` (absent today) | high: two GPU services drift; WGSL cannot reach it | rejected |
+| (b2) | yes (main window); child windows need a `sdl.zig` patch to share the device | SPIR-V on Linux | poor: as (b1) | good | all three | the second service; no DVUI change for the main window | high: as (b1) | rejected |
+| (c) | yes | WGSL | good: one device, as Blitz | good: `Target` mode, depth, Fifo | all three | render module 700 to 1,000 lines; `sdl.zig` patch 150 to 300 lines (or a 2,400-line copy as a `.custom` backend); a surface per window on each window system | medium: GL surfaces unverified (6.13); present that blocks (below) | **recommended, both stages** |
+| (d) | yes | GLSL 4.30 | poor: a second GPU service over GL; no GLSL compute emitter yet | fair: depth and vsync through SDL's context, with state saved around each frame | Linux, Windows; macOS has GL 4.1, no compute | GL service 2,000+ lines; a GLSL compute emitter | high: GL state shared with SDL's cache; driver variance | rejected |
+| (e1), (e2) | yes | WGSL | good | good | Linux, Windows | (e2) needs no render module; both need Vulkan handles from wgpu: a fork of `wgpu-native` or a Rust shim over `wgpu-hal` (`as_hal`), so a Rust toolchain in the DVUI build; (e2) also a `.custom` platform backend | high: image layouts and queue order between two users of one `VkDevice` | second choice; reopen if `wgpu-native` exports Vulkan handles |
+| (f) | yes | WGSL | poor | poor | Linux | X11 and Wayland paths | high: DVUI cannot draw over the surface | rejected |
+| (g) | no gain over (d) | GLSL | as (d) | as (d) | as (d) | as (d), plus a rewrite of the host's SDL code | high | rejected |
+| (h) | unverified: Dawn's Vulkan interop API was not read | WGSL | fair | fair | all three | a C++ build of Dawn, and a host unlike Android's and macOS's | high | rejected |
+
+**Recommendation: (c) for stage 1 and stage 2.** The deciding reason: it is the only option with no copy that keeps one shader language (WGSL) and one GPU service (`gpu.zig`). DVUI becomes one more `wgpu-native` host, and its display works like Blitz's: the UI renderer and the GPU kinds share one device. One path serves both stages, so no read-back code is written and then thrown away.
+
+**How (c) works**
+
+- Device. `gpu.zig` makes the device at host start. DVUI's first window needs it. Kind 120 returns the same device.
+- Render module (Boink-owned, `dvui/host/wgpu_render.zig`; written so that it can go upstream as `render/wgpu.zig`): one pipeline for DVUI's vertex (position, colour, UV), three blend states for `textureBlend` (over, add, copy), the clip rect as a scissor, `Rgba8Unorm` textures, render targets with `RENDER_ATTACHMENT`, `readPixels` and `textureReadTarget` through a copy to a mapped buffer. One added function wraps a `gpu.zig` texture as a `dvui.Texture`.
+- Platform. DVUI's SDL backend sends its render calls to the module and makes no `SDL_Renderer`, as the `glfw`, `wio` and `pugl` backends already do. It makes one `WGPUSurface` per SDL window, child windows included: on Linux from SDL's X11 or Wayland handles (`sdllib/include/SDL3/SDL_video.h:1653` to `:1664`), on Windows from the window's HWND, on macOS from the `CAMetalLayer` of `SDL_Metal_CreateView` (with `SDL_Metal_GetLayer`). Prefer an upstream patch to `sdl.zig`; until upstream takes it, carry it as Boink's `.custom` backend.
+- Threads. DVUI draws and presents on the UI thread's main stack. The GPU kinds run on the `gpu.zig` thread. Both use one queue, so submission order orders the work: `frame!` (kind 130) answers only after the dispatches before it are submitted, and the UI thread draws the texture after that answer. Unverified: that every `wgpu-native` object that both threads touch is safe to share.
+- Present. With no game loop, the surface uses `Mailbox` where the adapter has it, else `Immediate`. A present then never blocks the one thread that runs the tasks, which is the reason vsync is off today (`loop.zig:624` to `:627`). Stage 2 uses Fifo with frame latency 1 while a frame loop runs and the window is visible (`gpu-game-design.md` 2.5).
+- Stage 1 display. A `Storage` surface is a texture with the usages of section 6.6. The canvas draws it with `dvui.image`, as `dvui/host/widgets.zig:1526` draws images, and its shapes draw over it. Kind 130 marks the canvas dirty, wakes the window and answers after the next present. Kinds 128 and 129 take the size from the walk's tag rect in device pixels.
+- No GPU. With no adapter, DVUI cannot draw a window, so the host reports the error of section 6.13. Boink's headless suites use DVUI's `testing` backend, which draws nothing, so they do not change.
+
+### 6.12 Shader language with DVUI
+
+The structural contract says that a kernel is WGSL text, a layout and bytes, and that one pure package runs unchanged on every platform. Only options (b) and (d) of section 6.11 need another language: SPIR-V for SDL_GPU on Linux (MSL and DXIL elsewhere), or GLSL 4.30 for GL. The three choices:
+
+| Choice | What it needs | Verdict |
+| --- | --- | --- |
+| (i) the host translates WGSL at run time | naga has no C API (web search 2026-12-22: only third-party Dart bindings and a Go port, `gogpu/naga`); a C ABI shim over the Rust crate brings a Rust toolchain into the DVUI build. Tint is part of Dawn, a C++ build. `SDL_shadercross` takes SPIR-V or HLSL, not WGSL. `wgpu-native` contains naga but returns no translated text | rejected: a large dependency for one platform |
+| (ii) the kernel carries several sources | a contract 2 `Kernel` with `sources : List({ language : [Wgsl, SpirV, Glsl430], bytes : List(U8) })`; kind 121 takes the language with the bytes; the translator gets a SPIR-V binary emitter or a GLSL compute emitter. Hosts that do not know contract 2 answer `Unsupported`. `Gpu` and `Render` signatures do not change: they take the `Kernel` and `Render.Shape` records | not needed now; stage 1 already reserves it at no cost |
+| (iii) WGSL only | option (c) of section 6.11 | **chosen** |
+
+**Decision: (iii), WGSL only.** The deciding reason: the recommended DVUI renderer runs on `wgpu-native`, which compiles WGSL itself, so no platform needs a second language. Stage 1 does not change: section 4.4 already makes a second language a new `contract` version with a `language` field, so choice (ii) only adds, if a future host ever needs it.
+
+### 6.13 Adapter and backend selection
+
+This applies to every `wgpu-native` host (Android, macOS, DVUI) and, where it uses `wgpu`, to Blitz, whose adapter request is in anyrender.
+
+- Do not force Vulkan. Each host allows the backends of its OS and lets `wgpu` choose: Vulkan, then OpenGL ES on Linux (compute needs GLES 3.1); D3D12 on Windows, with WARP (the software adapter) as the fallback adapter; Metal on macOS. Android uses Vulkan. The host sets the allowed set per OS, because `wgpu` may else take Vulkan on Windows (unverified).
+- Where Vulkan is missing on Linux: VMs (VirtualBox, VMware; QEMU has it only with virtio-gpu Venus), remote sessions (X forwarding, some VNC and RDP, WSL2), containers and CI runners with no GPU, minimal installs without the Vulkan loader or the Mesa Vulkan drivers, and old hardware (NVIDIA before Turing on nouveau, AMD before GCN, Intel before Haswell). On a real desktop with drivers from the last decade, Vulkan is almost always present.
+- CI: Mesa's lavapipe (software Vulkan) on Linux, under Xvfb for window tests; WARP on Windows. Unverified in Boink's CI.
+- No adapter: a clear user-facing error, never a window that just does not open. The status is 6, `NoGpu` (section 6.3); no new status is needed. Blitz, Android and macOS still draw their UI, so the app gets `Err(NoGpu)` and shows a message. DVUI draws its UI with the GPU, so its host writes the error to stderr, shows `SDL_ShowSimpleMessageBox` (which needs no renderer) and exits with a failure. The same applies when a surface cannot be made.
+- A GLES adapter below 3.1 draws the DVUI UI but has no compute: kind 121 answers 3, `Unsupported`.
+- Unverified: that `wgpu-native`'s OpenGL backend can make a surface on an SDL window under both X11 and Wayland (open question 9, spike S3).
+
+## 7. The `Worker` API
+
+### 7.1 Shape
+
+```roc
+## In core (sketch, not checked).
+Worker :: [].{
+	## A job that the app lists in `main`. `run` is pure.
+	Entry : { name : Str, run : List(U8) -> Try(List(U8), Str) }
+
+	## A typed job: a name, two codecs and the function.
+	Job(i, a) :: { name : Str, input : Codec(i), output : Codec(a), entry : Worker.Entry }
+	Pending(a) :: { id : U64, output : Codec(a) }
+
+	Spec : { timeout_ms ?: U64, on_cancel ?: [Stop, Finish] }
+	Error : [Unsupported(Str), Timeout, Lost(Str), Refused, Encode(Str), Decode(Str), Canceled]
+
+	job : Str, Codec(i), Codec(a), (i -> a) -> Worker.Job(i, a)
+	entry : Worker.Job(i, a) -> Worker.Entry
+
+	## Ask for a job and wait. A cancellation point.
+	ask! : Io(s), Worker.Spec, Worker.Job(i, a), i => Try(a, Worker.Error)
+	## Ask and go on; wait later.
+	submit! : Io(s), Worker.Spec, Worker.Job(i, a), i => Try(Worker.Pending(a), Worker.Error)
+	await! : Io(s), Worker.Pending(a) => Try(a, Worker.Error)
+}
+```
+
+The app lists its entries in a new optional field of `core.App` (`core/App.roc:26`): `jobs ?: List(Worker.Entry)`. Every platform provides one entry to the host, `roc_job : Str, List(U8) -> Try(List(U8), Str)`, that finds the job by name in `main.jobs` and runs it. A name that is not there gives `Lost("no job NAME")`.
+
+Message format: the input and output are bytes from a `core.Codec` (`core/Codec.roc:27`): `Codec.msgpack({})` for records, `Codec.bytes(...)` when the job already packs bytes. The Mandelbrot orbit job returns the std430 bytes of the orbit buffer, so the answer goes to `upload!` with no decode.
+
+Kinds (section 6.5): 140 submit (`text` `NAME\tTIMEOUT_MS\tON_CANCEL`, `body` the input; answer `num` the job id), 141 wait (answer 200 `body` the output; 2 canceled, 7 timeout, 11 lost with `text`, 12 refused), 142 cancel. A host with no pool answers 3, `Unsupported`.
+
+Packages stay pure. The `mandelbrot` package exports `reference_orbit : OrbitIn -> List(U8)`. The app wraps it: `orbit_job = Worker.job("orbit", Codec.msgpack({}), Codec.bytes("application/octet-stream"), Mandelbrot.reference_orbit)`, and lists `Worker.entry(orbit_job)` in `main`.
+
+### 7.2 macOS and Android
+
+`workers.zig` keeps its pool, its fibers, its stop at the next allocation, its timeouts and its containment (`workers.zig:13` to `:37`). Kind 140 makes a job whose body calls `roc_job` with a host-owned copy of the input. The answer is a copied `List(U8)`. This byte-job path is a separate module with no import of the macOS engine root, so DVUI links it too (section 7.5).
+
+The closure-based `pf.Worker` (`macos/Worker.roc`) stays as a platform extension: it avoids the copy and the codec, but it does not port to the web. Portable code uses `core.Worker`. An app that needs both imports `pf.Worker as NativeWorker`.
+
+Note: macOS uses `Io.call!` kind 40 for its Worker wait (`macos/Host.roc:84` to `:85`), and kind 40 is the clipboard read on Blitz (`docs/gpu/DESIGN.md:847`). `core.Worker` uses 140 to 142 on every platform. Move the macOS wait to 141 when the two meet.
+
+### 7.3 Blitz
+
+1. Make the stack guard per-thread: move `ON_FIBER`, `IN_HOST`, `GUARD_LO`, `GUARD_HI` and `TRAP` (`blitz/sched/src/guard.rs:75` to `:86`) into thread-local storage, or skip the guard when the thread is not the fiber thread (`FIBER_TID`, `guard.rs:81`).
+2. A Rust pool that follows `workers.zig`: a job runs on a fiber of its worker thread (`blitz/sched/src/fiber.rs`). `roc_alloc` (`roc.rs:49`) checks a thread-local stop flag and switches back to the thread's context, so `on_cancel: Stop` works as on macOS.
+3. Add `roc_job` to the platform's `provides` and run `roc glue` again. This changes the host ABI (section 9).
+
+### 7.4 Web: dedicated workers, not Service Workers
+
+**Service Workers do not suit this.** A Service Worker is a network proxy and cache for an origin. It is event-driven, shared by every tab of its scope, and the browser may stop it whenever it has no event to handle. Chrome stops one after about 30 s idle, and may stop one that runs synchronous code and does not answer a ping within 30 s, or whose event takes more than 5 minutes (Chrome documentation for extension service workers; the page-scope rules are similar but not checked one by one). A long orbit computation is exactly this case, and its global state is lost when it stops. Service Workers are still useful for something else: caching the app wasm for offline start. That is not part of this design.
+
+**Dedicated Web Workers do suit this.** The mechanism:
+
+1. At the first kind 140, `runtime.js` starts up to `navigator.hardwareConcurrency - 1` dedicated workers (at most 4 at first). It posts the compiled `WebAssembly.Module` (from `runtime.js:322`) to each.
+2. Each worker makes its own instance with stub imports: `js_wait` and `js_io` throw, because a pure job calls neither. It does not call `roc_init`.
+3. A job: the main thread posts `{ id, name, input }` with the input's `ArrayBuffer` transferred. The worker copies the input into its instance's memory, calls the exported `roc_job`, copies the answer out and posts it back, transferred.
+4. Stop and timeout: `worker.terminate()`, then a new worker. This is cleaner than native Stop: the instance and its memory go with it, and nothing leaks.
+5. A trap in the job: the worker answers `Lost` with the message and makes a fresh instance.
+
+No `SharedArrayBuffer`, so no COOP and COEP headers. Messages are copies or transfers of byte buffers.
+
+Unverified: whether a fresh instance can run `roc_job` with no initialization beyond the wasm start function. The web host's allocator state is in `host.zig`. Spike S1 checks this first.
+
+Cost: each worker holds one more instance of the app's wasm and its own memory. Not measured.
+
+### 7.5 DVUI
+
+DVUI can reuse the macOS pool's design and most of its code, because both run on the same scheduler files (section 1.6).
+
+- What carries over: the pool, a job on a fiber of its worker thread (`fiber.zig`, the same file), the stop at the next allocation, timeouts, containment and the counters (`macos/engine/workers.zig:13` to `:37`).
+- What blocks a plain reuse: `workers.zig` imports the macOS glue and the macOS engine root (`workers.zig:45` to `:47`), calls Swift's `boink_host_work_wake` (`:70`), and runs boxed closures (`Callable`, `:50`). So the byte-job part (kind 140 calls `roc_job` with a host-owned copy, section 7.2) goes into a module that takes its heap, a wake function and the `roc_job` pointer from its host, beside `gpu.zig` (section 6.8). macOS and Android use it with their wake; the closure pool `pf.Worker` stays in `workers.zig`.
+- DVUI's wake: a completion on the completion queue, which calls `dvui.refresh` and wakes the window (`docs/gpu/DESIGN.md:950` onward). Kind 141 waits on it as kind 1 waits for HTTP.
+- DVUI host changes (D2): the job hook at the entry of `roc_alloc`, `roc_realloc` and `roc_crashed`, as macOS has it (`macos/engine/root.zig:98`, `:114`, `:138`); atomic `live` and `total` counters (`dvui/host/roc.zig:26` to `:37`); `roc_job` in `provides` and new glue; kinds 140 to 142 in `tasks.zig`.
+- Windows: a job thread needs the Windows fibers of DP.
+- No stack guard change on Linux and macOS: DVUI's guard state is thread-local (`guard.zig:67`, `:69`), and a worker thread registers its job fiber as macOS does. The pure-loop stop by `SIGALRM` targets the UI thread only (`guard.zig:282`); a job stops at its next allocation instead.
+- DVUI's `jobs.zig` pool (`dvui/host/jobs.zig:4` to `:7`) runs blocking IO with no fiber and no stop, so Roc jobs do not go there.
+- `docs/gpu/DESIGN.md` 6.1 says the UI thread is the only one that touches Roc memory (`:945`). D2 adds a row: a job thread touches only its job's copied input, its own allocations and its answer.
+- The message format does not change: bytes in, bytes out, `core.Codec`.
+
+## 8. Packages and the Mandelbrot app
+
+### 8.1 Package split
+
+| Package | Depends on | Exports | Needs reify compiler |
+| --- | --- | --- | --- |
+| `bigfloat` | builtins | `BigFloat` (sign, `List(U64)` limbs, I64 exponent) and its arithmetic | no |
+| `floatexp` | builtins | `FloatExp : { m : F32, e : I32 }` and its arithmetic | no |
+| `wgsl` | builtins | `Wgsl.map : Code(f) -> Try(Kernel, Error)`, `Wgsl.Buffer(a)`, `Wgsl.Rgba`, `Wgsl.Id`, the std430 packer, `Interp` | yes |
+| `mandelbrot` | `bigfloat`, `floatexp`, `wgsl` | `reference_orbit`, `bla_table` (pure, bytes out), the kernels as `Kernel` values, `render!` generic over `g.Compute(p, b, e)`, `View` math | yes |
+| app | `mandelbrot`, `core`, platform | template, handlers, `jobs`, one call to `render!` | yes |
+
+No package imports `core` or a platform. The same `mandelbrot` release runs on web, Blitz and Android.
+
+`floatexp` needs no WGSL primitive. It uses `F32.to_bits` and `F32.from_bits`, which the translator maps to `bitcast`.
+
+### 8.2 The WGSL translator
+
+- Input: `Code(f)` where `f : Wgsl.Id, Inputs -> Out`. Use the `graph` view, so helpers become WGSL functions. Recursion is refused.
+- `Inputs` is a record. Each field is a `Wgsl.Buffer(T)` and becomes one read-only binding, in field order. `T` is a record of `F32`, `I32` and `U32` fields, or one of those scalars. With 4-byte fields only, std430 has no padding.
+- `Out` is a record of the same kind (one `read_write` buffer, written at `id`) or `Wgsl.Rgba` (the surface).
+- The cut: `Wgsl.Buffer.at`, the `Rgba` constructor. Builtins arrive as `Prim`s and map by a table.
+- Structure: a front end (description to kernel IR and layout) and a WGSL emitter (section 4.4). Stage 2 adds a render front end (`Wgsl.render`) on the same IR.
+- `Interp` extends the GLSL example with loops and gives the differential test.
+
+### 8.3 The kernel
+
+```roc
+Pixel : { dzr : F32, dzi : F32, dze : I32, n : U32, k : U32, done : U32 }
+
+Inputs : {
+	orbit : Wgsl.Buffer({ zr : F32, zi : F32, ze : I32 }),
+	pixels : Wgsl.Buffer(Pixel),
+	dc : Wgsl.Buffer({ cr : F32, ci : F32, ce : I32 }),
+	params : Wgsl.Buffer({ chunk : U32, limit : U32, orbit_len : U32 }),
+}
+
+## Run at most `chunk` iterations for one pixel, with rebasing.
+step : Wgsl.Id, Inputs -> Pixel
+
+step_kernel : Try(Kernel, Wgsl.Error)
+step_kernel = Wgsl.map(step)       # a compile-time constant
+```
+
+The orbit and the BLA table are buffer parameters, not `Code.Bound` captures. A captured value arrives as `List(Code.Value)`, and an orbit of 1e6 points would become 1e6 boxed records (`roc-reify-proposal.md`, 10.1). `Code.Bound` stays useful for small scalars later.
+
+CPU testing: `step` is an ordinary function. An `expect` calls it on a few pixels and compares with a direct F64 iteration. A second `expect` runs `Interp` on `Code.graph(step)` and compares with `step`. A third runs `render!` with a CPU fake handle that runs `Interp` (section 5.4), so the whole loop is tested with `roc test` and no GPU.
+
+### 8.4 The render loop
+
+`Mandelbrot.render!(gpu, surface, view, orbit)` is generic over `g.Compute(p, b, e)`:
+
+1. Upload the orbit bytes (from the Worker job) and the per-pixel state, with the owner `Surface(surface)`.
+2. Each pass: one dispatch of `step` over all pixels, then `colour` into the surface, then `frame!`. A finished pixel returns its state at once.
+3. Active count: a reduction as a sequence of map kernels, then a 4-byte read. No atomics.
+4. Progressive refinement: a coarse pass (every fourth pixel), then the full grid. A small pan reuses the orbit and BLA buffers and recomputes the uncovered strip.
+5. Compaction (prefix scan and scatter) waits until a measurement shows idle invocations cost more than the scan.
+
+### 8.5 The app
+
+```
+<canvas data-gpu="fractal" onwheel|prevent={|e, ctx| ...} onpointermove={...}></canvas>
+```
+
+- `onwheel` and `onpointermove` work on any element on Blitz and web (`GUIDE.md:599` and `:603`).
+- The handler writes the view (centre, scale) into the model and calls `ctx.latest!("render", render!)`. The newest view cancels the older render at its next wait. The cancel reaches the Worker job and the GPU wait, and frees the `Task`-owned buffers.
+- The task: `orbit = Worker.ask!(io, {}, orbit_job, view)?`, then `device = GpuDevice.open!(io)?`, `surface = device.surface!("fractal")?`, then `Mandelbrot.render!(Gpu.on(device), surface, view, orbit)`.
+- On Android the template uses the Android vocabulary element in place of `<canvas>`. The Roc code is the same.
+
+## 9. Compiler compatibility
+
+| Fact | Source |
+| --- | --- |
+| Boink pins `nightly-2026-12-16-0107675` | `roc-boink-skip/.roc-version`, `blitz/main.roc:22`, `web/main.roc:16` |
+| The reify branch contains that commit | `git merge-base --is-ancestor 0107675 HEAD` was true in the first pass |
+| The latest reify nightly is `nightly-reify-2026-12-17-5d267c7` | project memory; HEAD is `5d267c7d20` |
+| A pin on another channel is not a mismatch | `src/base/roc_version.zig:27` and `:157` |
+| About 30 upstream PRs between the pin and reify HEAD, some in builtins, glue and boxed values | `git log 0107675..HEAD`, for example #13982, #13984, #13991, #14001 |
+| The prebuilt hosts are coupled to compiled Roc through glue | `blitz/host/src/roc_platform_abi.rs`, `web/host/roc_platform_abi.zig`, `macos/engine/roc_platform_abi.zig` are generated by `roc glue` |
+
+What this means:
+
+- A reify compiler can read every platform's Roc sources. The pin gives no warning.
+- Whether a reify-compiled app runs against a **prebuilt** host is not verified on any platform. Treat it as a risk.
+- The GPU kinds change no hosted function and no `provides` entry. The web GPU spike needs only `runtime.js`, so its glue is untouched.
+- The Worker adds the `roc_job` entry, which changes the glue on every platform. Build those hosts from source and diff the regenerated glue: an empty diff for the old entries plus a passing test run is the evidence. Stage 2 adds `roc_frame` the same way.
+- On DVUI, `roc_job` changes `dvui/host/roc_platform_abi.zig` (D2). The new Windows and macOS targets (DP) need their own host builds from source.
+- Under option C no platform needs the reify compiler. Only apps and packages that import `wgsl` do.
+
+### 9.1 Shared test list
+
+One spec per kind group, run on each platform: open, pipeline with a bad source (expect `Invalid`), upload and read round trip, dispatch of a doubling kernel, a stride mismatch, a stale handle (expect `Invalid`), a `Task`-owned buffer freed after a cancel, cancel during a dispatch, surface resize, a second mode for one surface name (expect `Invalid`), kinds 132 and 133 (expect `Unsupported` in stage 1), a job that runs, a job that times out, a canceled job, an unknown job name. On DVUI after D0 and before D1: every kind from 120 to 149 answers `Unsupported`. After DP, the list runs on Linux, Windows and macOS. With no adapter, kind 120 answers `NoGpu` (on the DVUI testing backend). Headless Blitz screenshots use `vello_cpu` and cannot draw a wgpu texture, so GPU specs read back bytes, not pixels.
+
+## 10. Spikes and milestones
+
+### 10.1 Spike S0: web GPU
+
+Why the web first: it proves the most for the least work.
+
+- It needs no host build: GPU kinds from 120 up already wait in the wasm host (`host.zig:936` to `:941`), and the change is a new branch at `runtime.js:2464` plus an add-on file. No Rust or Zig compile and no glue change, so the compiler-compatibility risk does not block it.
+- WGSL is native in the browser, and browser tools show validation errors. A hand-written kernel in a `Str` runs at once.
+- It tests the `core.GpuDevice` and `core.Gpu` Roc modules and the kind table that every other platform will implement.
+
+Steps:
+
+1. `core/GpuDevice.roc` and `core/Gpu.roc` with kinds 120 to 131 (a local `core` path in the spike app).
+2. `www/gpu.js`: the device, the handle table with owners, pipelines cached by source, buffers, textures, dispatch with `onSubmittedWorkDone`, read through `mapAsync`, canvas surfaces with a `ResizeObserver` on `devicePixelContentBoxSize`.
+3. An example app: `<canvas data-gpu="demo">` above a button. A task dispatches a gradient kernel with the frame number and calls `frame!` in a loop.
+
+Pass criteria: the gradient shows; a resize does not stop it; a click that restarts the task under `latest!` cancels the old loop and frees its `Task` buffers; a browser without WebGPU answers `Unsupported` or `NoGpu`, and the app shows a message.
+
+### 10.2 Spike S1: web Worker
+
+1. Add `roc_job` to `web/main.roc`'s `provides`, and `jobs` to `core.App`. Build the web host from source.
+2. `www/jobs.js`: the dedicated worker pool of section 7.4.
+3. Check first that a fresh instance runs `roc_job` without `roc_init`.
+4. A job that sums a large list, a job that loops for 10 s with a 1 s timeout (expect `Timeout`, and a working pool after), and a canceled job.
+
+### 10.3 Spike S2: Blitz display
+
+The first pass's spike: turn on `custom-widget`, add `GpuSurfaceWidget` with the texture usages of section 6.6, attach it to `data-gpu`, draw a gradient. Pass: HTML above and below paints; resize works; `BOINK_SHARED_GPU=0` and the default both work; two windows work. Record the frame time with and without the canvas (a host measurement, not a Roc compiler measurement).
+
+### 10.4 Spike S3: DVUI surfaces
+
+The first step of D1. Make a `wgpu-native` surface on an SDL window and clear it: Vulkan and OpenGL ES, each under X11 and Wayland. Then D3D12 (and WARP) on Windows, and `SDL_Metal_CreateView` on macOS. Pass: each surface shows the clear colour, or the host shows the error of section 6.13. A GL surface that fails on Wayland or X11 is a finding for the adapter rule.
+
+### 10.5 Milestones
+
+| # | Milestone | Proves |
+| --- | --- | --- |
+| S0 | web GPU spike | `core.GpuDevice`, `core.Gpu`, the kind table, canvas surfaces |
+| S1 | web Worker spike | named jobs in a second instance |
+| S2 | Blitz display spike | custom widget, texture registration |
+| M1 | Blitz GPU kinds 120 to 131 | waits on fibers, `call_on_main`, Vello's device |
+| M2 | Blitz Worker: per-thread guard, Rust pool, `roc_job` | Roc off the main thread on Blitz |
+| M3 | `wgsl` package: map kernels, `Interp` with loops, differential tests | the translator, with `roc test` and no platform |
+| M4 | `floatexp` and `bigfloat` with tests against F64 and known digits | the numerics |
+| M5 | `mandelbrot`: F32 only, then perturbation with an F64 orbit, then floatexp and rebasing, then BLA; `render!` tested on a CPU fake; the two-package `where` fixture | the algorithm |
+| M6 | the app on web and Blitz: pan, zoom, progressive passes, orbit reuse; DVUI D0, the status 3 answer | round 1 done |
+| M7 | Android: `gpu.zig` over `wgpu-native` on its GPU thread, the surface composable, kinds 140 to 142 over the shared job module | round 2, Vulkan |
+| M8 | macOS: the same `gpu.zig`, a `CAMetalLayer` view | round 2, Metal |
+| M9 | DVUI D1: spike S3, then the `wgpu-native` render module and the `sdl.zig` routing (the existing window suite passes on it, child windows and screenshots included), then the same `gpu.zig` and the `gpu` canvas on Linux; record frame times against the SDL renderer with a ReleaseFast host | round 2 |
+| M10 | DVUI DP and D2: the Windows and macOS ports, the shared job module, kinds 140 to 142; the window suite and the shared test list on all three OSes | round 2; stage 1 done |
+
+## 11. Open questions
+
+1. **Packer mechanism.** A derived `encoder_for` format is the most general way to pack std430 records. With 4-byte fields only, a translator-emitted field list is enough. Which fits Roc's encoder API without lookahead for alignment?
+2. **Element marker.** `data-gpu` on a `<canvas>` is a host convention on web and Blitz. Should `html` get a typed `Html.gpu_surface(name)`, and the Android and macOS vocabularies their own, so templates share one call?
+3. **Fresh wasm instance.** Does `roc_job` run in an instance that never ran `roc_init`? Is there static state in `host.zig` that a job reaches?
+4. **One device per app.** Blitz shares Vello's device. Is a second device on Android and macOS (beside Compose's or AppKit's renderer) a problem on low-end phones?
+5. **WGSL loop form.** Confirm that described loops map to WGSL `loop { }` with `var`s and no extra copies. Unverified.
+6. **Integer overflow.** Roc's `+` on `I32` crashes on overflow; WGSL wraps. Requiring `plus_wrap` in kernels is the simplest rule.
+7. **F32 semantics.** WGSL allows fused multiply-add and flushed subnormals. Set test tolerances from measurement.
+8. **BLA on the GPU.** This design builds the table in a Worker job. A GPU build can come later.
+9. **GL surfaces.** Can `wgpu-native`'s OpenGL backend make a surface on an SDL window under both X11 and Wayland (section 6.13, spike S3)? If not, a Linux machine with no Vulkan driver gets only the error.
+10. **Vulkan handles from `wgpu-native`.** Would the gfx-rs project take a `wgpu-native` call that exports or wraps Vulkan handles, as it has for Metal? That would open option (e2) of section 6.11: DVUI's upstream `vulkan_external` renderer on wgpu's device, with no Boink render module.
+11. **Upstream the DVUI render module.** Would the DVUI project take a `render/wgpu.zig` and render-module support in `sdl.zig`? Then Boink keeps its upstream DVUI pin and drops its `.custom` copy (section 6.11).
+
+Resolved in this pass: handle lifetime (owners, section 6.3) and the kind registry (section 6.5).
+
+## 12. Risks
+
+| Risk | Likelihood | Effect | Mitigation |
+| --- | --- | --- | --- |
+| Prebuilt hosts and reify-compiled apps disagree on ABI | unknown | crashes at link or run time | S0 needs no host build; later spikes build from source and diff glue (section 9) |
+| WebGPU absent or behind a flag (Linux, older Safari) | high on some browsers | no GPU on the web | `NoGpu` and `Unsupported` are values; the app shows a message |
+| A fresh wasm instance cannot run a job without `roc_init` | medium | no web Worker | S1 checks it first; else add a small `roc_job_init` entry |
+| Custom widgets do not work with Boink's shared Vello context or patches | medium | no Blitz display | S2 tests it; `texture_handles` is kept in patch 0001 |
+| Vello's per-frame atlas copy is slow at 4K | medium | low frame rate on Blitz | measure in S2; patch anyrender to sample the texture directly |
+| The GL fallback on Linux has no compute | medium on old drivers | no fractal on Blitz | report it in the GP1 style (`blitz/host/src/gpu.rs:1`) |
+| The Blitz global guard breaks Roc on worker threads | certain until fixed | memory errors or false canary hits | per-thread guard before M2 (section 7.3) |
+| `wgpu-native` size on Android, macOS and DVUI | medium | larger apps | link it only into apps that use the GPU modules (DVUI always links it); measure in M7 and M9 |
+| Worker reference counts (roc-lang/roc#13629) | low | rare memory errors | `core.Worker` copies bytes in and out; nothing is shared |
+| Translator coverage gaps (loops, `Try` from `*_try` conversions) | medium | refused kernels | grow the translator by table entries; write kernels to the covered subset |
+| Pure-Roc big-float is too slow for deep orbits | medium | slow first frame at extreme depth | measure in M4 with a ReleaseFast compiler; U128 limb products; orbit reuse |
+| Shape drift between `core.Gpu.Kernel` and the `wgsl` package's alias | low | type error at the app | the `contract` field and one shared test |
+| A `where` alias across a package boundary behaves unlike the single-file check | low | package API change | check in M5 with a two-package fixture |
+| The Windows port of the fibers and the stack guard is harder than expected | medium | DVUI stays on Linux and macOS longer | `CreateFiber` and `SwitchToFiber`, or `std.Io.fiber` with TIB handling (`docs/gpu/STACK-OPTIONS.md` section 10); test it first in DP |
+| A Linux machine has no usable adapter | low on desktops, higher in VMs, remote sessions and bare CI | no DVUI UI; no GPU elsewhere | do not force Vulkan (OpenGL ES backend); lavapipe in CI; a clear error, never a silent failure (section 6.13); spike S3 checks GL surfaces |
+| A DVUI present still blocks (an occluded XWayland window) | medium | canceled tasks wait, as before vsync was turned off | `Mailbox` or `Immediate` with no game loop; stop the loop on occlusion (section 6.11); test in M9 |
+| The DVUI render module draws unlike SDL's renderer | medium | golden screenshots differ | compare the window suite's screenshots in M9 before any GPU kind |
+| A worker thread races DVUI's allocation counters | certain until fixed | wrong leak check at exit | atomic counters in D2 (section 7.5) |
+| The stage 1 surface rules do not fit `Target` mode | low | a stage 2 change to stage 1 host code | the texture usages and the fixed mode of section 6.6; G0 of stage 2 tests `Target` on the web first |
