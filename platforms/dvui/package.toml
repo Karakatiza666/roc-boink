@@ -1,5 +1,5 @@
 description = "Boink platform for desktop apps drawn with DVUI, and for headless command-line tools"
-tags = ["boink", "dvui", "desktop", "gui", "linux", "headless", "cli"]
+tags = ["boink", "dvui", "desktop", "gui", "linux", "macos", "windows", "headless", "cli"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#6-desktop-on-dvui"
 examples = '''
