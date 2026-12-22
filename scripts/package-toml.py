@@ -83,8 +83,8 @@ def check_text(data):
     bad = [f"unknown key {k!r} (known: {', '.join(sorted(KEYS))})" for k in sorted(set(doc) - KEYS)]
     if "description" in doc:
         d = doc["description"]
-        if not isinstance(d, str) or not 1 <= len(d) <= 200:
-            bad.append("description: not a string of 1 to 200 characters")
+        if not isinstance(d, str) or not 1 <= len(d) <= 90:
+            bad.append("description: not a string of 1 to 90 characters")
         elif d != d.strip() or re.search(r"[\x00-\x1f\x7f`*]", d):
             bad.append("description: not one line of plain text (no newline, control character, backtick, star or outer space)")
     if "tags" in doc:
@@ -168,7 +168,7 @@ def self_test():
 
     base = REPO + "blob/master/"
     mutants = {
-        "description of 201 characters": sub(r'^description = ".*"$', 'description = "' + "a" * 201 + '"'),
+        "description of 91 characters": sub(r'^description = ".*"$', 'description = "' + "a" * 91 + '"'),
         "empty description": sub(r'^description = ".*"$', 'description = ""'),
         "description of two lines": sub(r'^description = ".*"$', 'description = """one\ntwo"""'),
         "description with a backtick": sub(r'^description = ".*"$', 'description = "the `View` type"'),

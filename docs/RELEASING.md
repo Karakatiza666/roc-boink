@@ -193,7 +193,7 @@ Each bundle has `package.toml` at its root, next to `main.roc`. The Talon regist
 
 | Key | Rule (`scripts/package-toml.py`) |
 |---|---|
-| `description` | One line of plain text, 1 to 200 characters, with no backtick and no star. It says what is different about this bundle |
+| `description` | One line of plain text, 1 to 90 characters, with no backtick and no star. It says what is different about this bundle |
 | `tags` | At most 8, each 1 to 30 of `a-z`, `0-9` and `-`, no tag two times. Not `roc`, `roc-lang`, `package`, `library` or `platform` (Talon drops them) |
 | `license` | An SPDX id: `UPL-1.0` |
 | `docs` | A URL that starts with `https://`. A URL of this repository (`blob/master/PATH` or `tree/master/PATH`) must name a file or folder of the tree, and its `#anchor` a heading of the Markdown file |
