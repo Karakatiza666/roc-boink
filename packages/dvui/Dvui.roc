@@ -1324,7 +1324,13 @@ Dvui :: [].{
 	## The system's color scheme: once when this node mounts, then on every change
 	## (`Light` when the system says nothing). For looks prefer `theme_auto`.
 	on_scheme : ([Light, Dark], s -> s) -> View(s)
-	on_scheme = |k| Sub("window", "scheme", On("scheme", 0, Pure(|s, _, _, ev| k(if (ev == "dark") Dark else Light, s))))
+	on_scheme = |k| media("prefers-color-scheme\ndark\nlight", |v, s| k(if (v == "dark") Dark else Light, s))
+
+	## The system asks for less motion (`True`): once when this node mounts, then on
+	## every change. GNOME's "enable animations" setting is the source;
+	## `BOINK_REDUCED_MOTION` overrides it.
+	on_reduced_motion : (Bool, s -> s) -> View(s)
+	on_reduced_motion = |k| media("prefers-reduced-motion\nreduce\nno-preference", |v, s| k(v == "reduce", s))
 
 	## The accessible name of the node (screen readers through DVUI's AccessKit) and a
 	## test locator (`click name "Save"` in scripts).
@@ -1788,6 +1794,10 @@ Dvui :: [].{
 }
 
 # Widgets 3: `light|dark\t0|1\tscale` (the host's `appearance` event).
+# A `media` subscription (docs/COLOR_SCHEME_DESIGN.md 4): the wire of `<boink:media>`.
+media : Str, (Str, s -> s) -> View(s)
+media = |arg, k| Sub("media", arg, On("media", 0, Pure(|s, _, _, ev| k(ev, s))))
+
 appearance_event : Str -> Dvui.Appearance
 appearance_event = |ev|
 	match ev.split_on("\t") {

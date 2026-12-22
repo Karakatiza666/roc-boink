@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+
+# `<boink:media>` on the DVUI target (docs/COLOR_SCHEME_DESIGN.md): one turn when the node
+# mounts, then one for each change. `log` lists each turn; `#hide` removes the two
+# subscriptions, `#renew` replaces them with new ones in one update.
+Model : { scheme : Str, motion : Str, log : Str, shown : Bool, gen : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { scheme: "none", motion: "none", log: "", shown: Bool.True, gen: 0 }
+</script>
+
+<window title="Media">
+	<column gap="4">
+		<label id="scheme">{scheme}</label>
+		<label id="motion">{motion}</label>
+		<label id="log">{log}</label>
+		<button id="hide" onclick={|_| shown = !shown}>hide</button>
+		<button id="renew" onclick={|_| gen = gen + 1}>renew</button>
+		{#if shown}
+			{#each [gen] as g (g)}
+				<column>
+					<boink:media feature="prefers-color-scheme" on={|v| scheme = v; log = "${log} ${v}"} />
+					<boink:media feature="prefers-reduced-motion" on={|v| motion = v; log = "${log} ${v}"} />
+				</column>
+			{/each}
+		{/if}
+	</column>
+</window>

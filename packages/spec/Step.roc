@@ -704,6 +704,7 @@ Step := [
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
 			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) | ExpectSubs(_) | ExpectTitle(_) => Bool.True
+			Scheme(_) | Motion(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
@@ -745,7 +746,7 @@ Step := [
 	dvui_walk_runs : Step -> Bool
 	dvui_walk_runs = |step|
 		match step {
-			PointerMove(_, _) | ExpectVisible(_) | Scheme(_) => Bool.True
+			PointerMove(_, _) | ExpectVisible(_) => Bool.True
 			# EV8: the pointer steps and their options through DVUI's testing backend.
 			PointerDown(_, _) | PointerUp(_, _) | PointerCancel(_, _) | ContextClick(_, _) | LongPress(_, _) | Wheel(_, _, _) => Bool.True
 			Until({ check, .. }) => Step.dvui_walk_runs(check)

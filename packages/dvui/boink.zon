@@ -464,5 +464,18 @@
             },
             .doc = "a window event (files, scheme, focus, appearance, quit): event, on",
         },
+        // As html's (`Dvui.on_scheme`, `Dvui.on_reduced_motion`): the feature and its
+        // keywords, the default last; the parameter of `on` is the keyword that holds.
+        .{
+            .kind = "media",
+            .order = 6,
+            .arg = "feature",
+            .check = .words,
+            .words = .{
+                .{ .name = "prefers-color-scheme", .values = .{ "dark", "light" } },
+                .{ .name = "prefers-reduced-motion", .values = .{ "reduce", "no-preference" } },
+            },
+            .doc = "a media feature (prefers-color-scheme, prefers-reduced-motion): feature, on",
+        },
     },
 }

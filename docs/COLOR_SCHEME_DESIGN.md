@@ -437,7 +437,7 @@ A `Str` field (`system : Str`) made an add and a toggle copy 24 more bytes (`all
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | Kind name | `"media"`. DVUI is a full target again (D8). It keeps `Sub("window", "scheme", ...)` until DV6 of docs/DVUI_PARITY_DESIGN.md moves it to `"media"`, so all frontends use one wire |
+| 1 | Kind name | `"media"`. DVUI uses it too since 0.0.8 (`Dvui.on_scheme`, `Dvui.on_reduced_motion`, `<boink:media>`), so all frontends use one wire; `<boink:window event="scheme">` stays |
 | 2 | `Ctx` handler form (`on_scheme_with`) | No, until an app needs it |
 | 3 | A value at start with no extra turn (Elm's flags) | No. The mount turn is enough: one path |
 | 4 | About 0.3 KB more in `runtime.js` | Accepted. No gate, no per-app trim item |

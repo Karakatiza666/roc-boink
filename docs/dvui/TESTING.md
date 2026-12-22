@@ -335,7 +335,8 @@ must match, unless `@n` is given.
 | `expect tween SEL "alpha=A dx=X dy=Y height=H width=W" [@n]` | (E8, `dvui.Tween`) the values the node is drawn with now, any of them, within 0.001; with no play its own state (`alpha=1 dx=0 dy=0 height=1 width=1`). A `play:` loop counts in the values, and each one that runs counts in `expect transitions N` |
 | `expect leaving N` | (E8) N top nodes of leaving blocks: drawn while their outro plays, not hit, not in the render law |
 | `expect transitions N` | headless: N tween plays running; DVUI: transitions, enter animations and tween plays unfinished in the last frame |
-| `motion reduce\|full` | reduced motion: a tween without `.always()` does not play, a leaving node goes at once (DVUI: transitions too) |
+| `motion reduce\|full` (or `no-preference`) | reduced motion: a tween without `.always()` does not play, a leaving node goes at once (DVUI: transitions too); a `media` subscription gets `reduce` or `no-preference` |
+| `scheme light\|dark` | the system color scheme (`theme_auto`, `media` subscriptions) |
 | `dvui STEP` | (E8e) STEP runs under DVUI only; the headless host skips it (`skip N:`). For facts of the layout, such as a FLIP play, which needs the places items are drawn at, or the cull of a list. The gates that run `dvui` lines are in the table below |
 
 **The gates of the DVUI walk.** `zig build dvui-test-walk -Ddvui` links each app with the walk

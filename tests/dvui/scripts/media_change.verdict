@@ -1,0 +1,19 @@
+test "DVUI scripts/media_change"
+ok 1 expect-text css "#log" "scheme light, motion no-preference"
+ok 2 scheme dark
+ok 3 expect-text css "#scheme" "dark"
+ok 4 expect-text css "#log" "scheme light, motion no-preference, scheme dark"
+ok 5 scheme dark
+ok 6 expect-text css "#log" "scheme light, motion no-preference, scheme dark"
+ok 7 scheme light
+ok 8 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light"
+ok 9 motion reduce
+ok 10 expect-text css "#motion" "reduce"
+ok 11 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light, motion reduce"
+ok 12 motion reduce
+ok 13 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light, motion reduce"
+ok 14 motion no-preference
+ok 15 expect-text css "#motion" "no-preference"
+ok 16 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light, motion reduce, motion no-preference"
+ok 17 expect-law
+passed 17 of 17

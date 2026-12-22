@@ -66,7 +66,7 @@
 //!                                  (`layouts_max N`: at most N); no check without a CSS window
 //!     cascade SEL [@n]             (DVUI, CSS M1) print the node's cascade: winners and sources
 //!     expect themes N              (DVUI) DVUI themes built from window tokens so far
-//!     scheme light|dark            (DVUI) the system color scheme changes (`theme_auto`, batch 2B;
+//!     scheme light|dark            the system color scheme changes (`theme_auto`, batch 2B; `media`;
 //!                                  BOINK_COLOR_SCHEME sets the first one, BOINK_SCALE=2 a HiDPI run)
 //!
 //! Batch 2A (DVUI; widgets.zig, cull.zig):
@@ -298,6 +298,8 @@ pub const Run = struct {
     line: usize = 0,
     text: []const u8 = "",
     failed: bool = false,
+    /// The headless host's color scheme for `media` (`scheme`; null: `BOINK_COLOR_SCHEME`).
+    dark: ?bool = null,
     /// `dev MS` ended on SIGTERM (the state saved): the script ends there.
     dev_end: bool = false,
     focus: u32 = NONE,
@@ -442,6 +444,20 @@ pub const Run = struct {
         }
     }
 
+    /// The `media` subscriptions, headless (the walk has `widgets.mediaSubs`): each gets its
+    /// keyword after the mount and on each change (at most 64 turns for one step).
+    fn mediaFires(r: *Run) void {
+        var n: usize = 0;
+        while (n < 64) : (n += 1) {
+            const dark = r.dark orelse if (std.c.getenv("BOINK_COLOR_SCHEME")) |v| std.mem.eql(u8, std.mem.span(v), "dark") else false;
+            const d = r.tree.mediaDue(dark, r.tree.tween.reduced) orelse break;
+            const calls = E.Core.STAT_CALLS;
+            _ = E.fire(d.key.block, d.key.index, d.data);
+            E.Core.STAT_CALLS += calls;
+        }
+        if (n > 0) tasks.afterEvent();
+    }
+
     pub fn afterStep(r: *Run) void {
         // Phase 10: run the tasks the step started (no-op without `sim`).
         tasks.afterEvent();
@@ -449,6 +465,7 @@ pub const Run = struct {
         // E8: the headless host's plays on the simulation's clock (the walk ticks each frame).
         if (!use_dvui) r.tree.tweenTick(tasks.clockNs());
         if (!use_dvui) r.lazyFires();
+        if (!use_dvui) r.mediaFires();
         r.inlineExpects();
         r.law();
         var rep: std.ArrayList(u8) = .empty;
@@ -588,8 +605,13 @@ pub const Run = struct {
         }
         if (!use_dvui and eq(u8, cmd, "motion")) {
             // E8: the player's reduced motion (DVUI: widgets 3's, which the walk gives it).
-            if (w.len != 2 or !(eq(u8, w[1], "reduce") or eq(u8, w[1], "full"))) return r.fail("usage: motion reduce|full", .{});
+            if (w.len != 2 or !(eq(u8, w[1], "reduce") or eq(u8, w[1], "full") or eq(u8, w[1], "no-preference"))) return r.fail("usage: motion reduce|full", .{});
             r.tree.tween.reduced = eq(u8, w[1], "reduce");
+            return r.afterStep();
+        }
+        if (!use_dvui and eq(u8, cmd, "scheme")) {
+            if (w.len != 2 or !(eq(u8, w[1], "light") or eq(u8, w[1], "dark"))) return r.fail("usage: scheme light|dark", .{});
+            r.dark = eq(u8, w[1], "dark");
             return r.afterStep();
         }
         if (eq(u8, cmd, "until")) return r.until(w, t.nth);
@@ -2141,7 +2163,7 @@ pub const Dv = if (!use_dvui) struct {
                 return true;
             }
             if (eq(u8, cmd, "motion")) {
-                if (w.len != 2 or !(eq(u8, w[1], "reduce") or eq(u8, w[1], "full"))) return usage(r, "motion reduce|full");
+                if (w.len != 2 or !(eq(u8, w[1], "reduce") or eq(u8, w[1], "full") or eq(u8, w[1], "no-preference"))) return usage(r, "motion reduce|full");
                 begin(r);
                 walker.w3.reduced_motion = eq(u8, w[1], "reduce");
                 dvui.refresh(null, @src(), null);

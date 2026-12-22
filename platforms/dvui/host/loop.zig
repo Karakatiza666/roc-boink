@@ -114,6 +114,8 @@ const widgets = @import("widgets.zig");
 const oshooks = @import("oshooks_sdl.zig");
 /// Window focus, appearance and quit subscriptions (widgets 3).
 const widgets3 = @import("widgets3.zig");
+/// The OS reduced-motion setting.
+const motion_os = @import("motion.zig");
 /// Window decorations: the video choice, the app-drawn title bar (Wayland decorations).
 const decor = @import("decor.zig");
 
@@ -247,6 +249,9 @@ const State = struct {
     /// Widgets 3, the input driver's `window_focus` and `motion`: override the OS's.
     focus_override: ?bool = null,
     motion: ?bool = null,
+    /// The OS setting as last read, and whether an OS window had the focus then.
+    os_reduced: bool = false,
+    had_focus: bool = true,
     /// `on_quit` already ran.
     quit_sent: bool = false,
     /// Main-window close requests given to `on_close`.
@@ -500,9 +505,9 @@ fn frame() u32 {
 
 /// Widgets 3: the OS input focus of every OS window (`on_window_focus`; SDL's window
 /// flags, read each frame: a focus change is an SDL event, so it wakes the loop) and
-/// reduced motion (`BOINK_REDUCED_MOTION=1`, or the input driver's `motion`).
+/// reduced motion (the OS setting, `BOINK_REDUCED_MOTION`, or the input driver's `motion`).
 fn syncWindowState() void {
-    st.walker.w3.reduced_motion = st.motion orelse envOn("BOINK_REDUCED_MOTION");
+    st.walker.w3.reduced_motion = st.motion orelse motion_os.fromEnv(envStr("BOINK_REDUCED_MOTION")) orelse st.os_reduced;
     const main_focus = (c.SDL_GetWindowFlags(st.back.window) & c.SDL_WINDOW_INPUT_FOCUS) != 0;
     widgets3.setFocus(&st.walker, windows.mainWindow(&st.tree), st.focus_override orelse main_focus);
     var it = st.walker.win.children.iterator();
@@ -514,6 +519,19 @@ fn syncWindowState() void {
         const be: *Sdl = cw.backend.impl;
         widgets3.setFocus(&st.walker, e.key_ptr.*, (c.SDL_GetWindowFlags(be.window) & c.SDL_WINDOW_INPUT_FOCUS) != 0);
     }
+    // The app came to the front: the OS setting may have changed meanwhile. A scripted run
+    // does not read it (its log must not depend on the desktop).
+    const focus = c.SDL_GetKeyboardFocus() != null;
+    if (focus and !st.had_focus and st.input == null) readOsMotion();
+    st.had_focus = focus;
+}
+
+fn readOsMotion() void {
+    if (motion_os.fromEnv(envStr("BOINK_REDUCED_MOTION")) != null) return;
+    const now = motion_os.fromSystem();
+    if (now == st.os_reduced) return;
+    st.os_reduced = now;
+    dvui.refresh(&st.win, @src(), null);
 }
 
 /// Widgets 3: the app is about to end (`reason`: `system`, `window`): every `on_quit`
@@ -663,6 +681,7 @@ pub fn run(args_in: []const []const u8) u8 {
 
     // The real host, woken by the window.
     tasks.setWaker(.{ .ctx = &st.win, .wake = &wakeWindow });
+    if (st.input == null) readOsMotion();
     oshooks.install(st.back.window);
     defer oshooks.uninstall();
     tasks.setCheckLaw(st.check);
@@ -1386,7 +1405,7 @@ const Input = struct {
             dvui.refresh(&st.win, @src(), null);
             return in.event(NONE, "", &.{.{ .text = "" }});
         }
-        if (eq(u8, cmd, "motion") and w.len == 2 and (eq(u8, w[1], "reduce") or eq(u8, w[1], "full"))) {
+        if (eq(u8, cmd, "motion") and w.len == 2 and (eq(u8, w[1], "reduce") or eq(u8, w[1], "full") or eq(u8, w[1], "no-preference"))) {
             st.motion = eq(u8, w[1], "reduce");
             dvui.refresh(&st.win, @src(), null);
             return in.event(NONE, "", &.{.{ .text = "" }});

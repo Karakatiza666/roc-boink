@@ -672,11 +672,8 @@ const Spec = struct {
             if (w.len < 2) return s.fail("usage: host VERB ...", .{});
             return s.line(w[1..], nth);
         }
-        // `scheme light|dark`: the walk's (the system color scheme DVUI's theme follows).
-        if (eq(u8, cmd, "scheme") and w.len == 2) {
-            if (!walking) return s.fail("a step of the DVUI walk; this driver runs on the engine (Step.dvui_runs and this driver disagree)", .{});
-            return s.line(w, nth);
-        }
+        // `scheme light|dark` and `motion reduce|no-preference`: the system settings.
+        if ((eq(u8, cmd, "scheme") or eq(u8, cmd, "motion")) and w.len == 2) return s.line(w, nth);
         // `expect-tasks "name key"...`: the script's `expect tasks`; `wait MS`: its real-mode wait.
         if (eq(u8, cmd, "expect-tasks")) return s.prefixed("expect", "tasks", w[1..], nth);
         if (eq(u8, cmd, "wait") and w.len == 2) return s.line(w, nth);

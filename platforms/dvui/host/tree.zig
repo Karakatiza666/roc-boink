@@ -285,7 +285,11 @@ pub const TaskEvent = struct {
     arg: []const u8,
 };
 
-const SubRec = struct { node: u32, task: bool, arg: []const u8 };
+const SubRec = struct { node: u32, task: bool, arg: []const u8, media: ?MediaRec = null };
+/// A `media` subscription: its place in mount order and the keyword index it last got.
+const MediaRec = struct { seq: u32, sent: usize = std.math.maxInt(usize) };
+/// A `media` handler that has a value to get (`mediaDue`).
+pub const MediaDue = struct { node: u32, key: SubKey, feature: []const u8, data: []const u8 };
 
 /// The LAZY record of a lazy each (WN6, the engine's `LazyOp`), kept for the anchor node of
 /// its slot: `gen` the anchor's generation then, `block` and `slot` name the slot for
@@ -302,6 +306,9 @@ pub const Tree = struct {
     nodes: std.ArrayList(Node) = .empty,
     tmpls: std.ArrayList(?Tmpl) = .empty,
     subs: std.AutoHashMapUnmanaged(SubKey, SubRec) = .empty,
+    /// The `media` records among `subs`, and the mount order of the next one.
+    media_subs: u32 = 0,
+    media_seq: u32 = 0,
     /// WN6: the record of each lazy each, by the handle of its anchor node, and the anchor of
     /// the lazy each in each parent (`lazyOf`).
     lazies: std.AutoHashMapUnmanaged(u32, LazyRec) = .empty,
@@ -627,7 +634,13 @@ pub const Tree = struct {
         n.sub_block = block;
         n.sub_index = index;
         const task = n.kind == .task;
-        t.subs.put(t.gpa, subKey(block, index), .{ .node = h, .task = task, .arg = arg }) catch oom();
+        var srec: SubRec = .{ .node = h, .task = task, .arg = arg };
+        if (std.mem.eql(u8, kind, "media")) {
+            srec.media = .{ .seq = t.media_seq };
+            t.media_seq +%= 1;
+            t.media_subs += 1;
+        }
+        t.subs.put(t.gpa, subKey(block, index), srec) catch oom();
         if (task) t.task_events.append(t.gpa, .{ .what = .mount, .block = block, .index = index, .node = h, .arg = arg }) catch oom();
         if (std.mem.eql(u8, kind, "title")) {
             const rec: TitleRec = .{ .key = subKey(block, index), .text = t.gpa.dupe(u8, arg) catch oom() };
@@ -687,10 +700,48 @@ pub const Tree = struct {
         return if (t.titles.items.len == 0) null else t.titles.items[t.titles.items.len - 1].text;
     }
 
+    /// The next `media` subscription (in mount order) whose keyword is new for it: its first
+    /// one after the mount, then each change. Marks it sent. The argument is the feature and
+    /// its keywords, the default last (docs/COLOR_SCHEME_DESIGN.md 4).
+    pub fn mediaDue(t: *Tree, dark: bool, reduced: bool) ?MediaDue {
+        if (t.media_subs == 0) return null;
+        var best: ?MediaDue = null;
+        var best_rec: *MediaRec = undefined;
+        var best_i: usize = 0;
+        var it = t.subs.iterator();
+        while (it.next()) |e| {
+            const m = &(e.value_ptr.media orelse continue);
+            if (best != null and m.seq >= best_rec.seq) continue;
+            var parts = std.mem.splitScalar(u8, e.value_ptr.arg, '\n');
+            const feature = parts.first();
+            const now: []const u8 = if (std.mem.eql(u8, feature, "prefers-color-scheme"))
+                (if (dark) "dark" else "light")
+            else if (std.mem.eql(u8, feature, "prefers-reduced-motion"))
+                (if (reduced) "reduce" else "no-preference")
+            else
+                "";
+            var value: []const u8 = "";
+            var i: usize = 0;
+            var at: usize = 0;
+            while (parts.next()) |v| : (i += 1) {
+                value = v;
+                at = i;
+                if (std.mem.eql(u8, v, now)) break;
+            }
+            if (m.sent == at) continue;
+            best = .{ .node = e.value_ptr.node, .key = e.key_ptr.*, .feature = feature, .data = value };
+            best_rec = m;
+            best_i = at;
+        }
+        if (best != null) best_rec.sent = best_i;
+        return best;
+    }
+
     /// Subscription `index` of block `block` stopped (its block is freed).
     pub fn unsub(t: *Tree, block: u64, index: u32) void {
         t.ops += 1;
         const rec = (t.subs.fetchRemove(subKey(block, index)) orelse @panic("tree: unsub of an unknown subscription")).value;
+        if (rec.media != null) t.media_subs -= 1;
         for (t.titles.items, 0..) |*x, i| if (x.alive and std.meta.eql(x.key, subKey(block, index))) {
             x.alive = false;
             t.title_gone = i;

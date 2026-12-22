@@ -1002,6 +1002,17 @@ Boink has no released iOS app host. The words are the same for iOS, so a view th
 
 When the user asks for reduced motion, no play runs. An enter shows its end state at once, an exit ends at once, and a `pose` jumps. On Android, an animator duration scale of 0 is the request. Another scale multiplies the times of every play.
 
+On DVUI the request is GNOME's "enable animations" setting (`gsettings get org.gnome.desktop.interface enable-animations`), which the app reads at its start and each time it gets the focus again. A system without that setting does not ask. `BOINK_REDUCED_MOTION=1` asks for less motion, and `BOINK_REDUCED_MOTION=0` does not, in place of the system.
+
+A template reads the two system settings with `<boink:media>`, on every target, DVUI included. The handler runs once when the node mounts, then on each change:
+
+```html
+<boink:media feature="prefers-reduced-motion" on={|v| calm = v == "reduce"} />
+<boink:media feature="prefers-color-scheme" on={|v| dark = v == "dark"} />
+```
+
+In Roc code (layer 3) of a DVUI app they are `Dvui.on_reduced_motion` and `Dvui.on_scheme`.
+
 A play that has `|always` runs anyway. Use it only for a play that carries meaning, such as a loader.
 
 ```html

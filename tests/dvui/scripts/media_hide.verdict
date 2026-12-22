@@ -1,0 +1,13 @@
+test "DVUI scripts/media_hide"
+ok 1 expect-subs 2
+ok 2 click css "#hide"
+ok 3 expect-subs 0
+ok 4 scheme dark
+ok 5 expect-text css "#scheme" "light"
+ok 6 expect-text css "#log" "scheme light, motion no-preference"
+ok 7 click css "#hide"
+ok 8 expect-subs 2
+ok 9 expect-text css "#scheme" "dark"
+ok 10 expect-text css "#log" "scheme light, motion no-preference, scheme dark, motion no-preference"
+ok 11 expect-law
+passed 11 of 11

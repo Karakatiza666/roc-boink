@@ -1,0 +1,8 @@
+test "DVUI scripts/media_renew"
+ok 1 click css "#renew"
+ok 2 expect-subs 2
+ok 3 expect-text css "#log" "scheme light, motion no-preference, scheme light, motion no-preference"
+ok 4 scheme dark
+ok 5 expect-text css "#log" "scheme light, motion no-preference, scheme light, motion no-preference, scheme dark"
+ok 6 expect-law
+passed 6 of 6

@@ -1,0 +1,25 @@
+# DV6 scripted run (zig build dvui-tpl): the media subscriptions on the headless host.
+sim
+expect text #scheme "light"
+expect text #motion "no-preference"
+expect text #log " light no-preference"
+scheme dark
+expect text #log " light no-preference dark"
+scheme dark
+expect text #log " light no-preference dark"
+motion reduce
+expect text #log " light no-preference dark reduce"
+motion reduce
+expect text #log " light no-preference dark reduce"
+scheme light
+motion no-preference
+expect text #log " light no-preference dark reduce light no-preference"
+click #hide
+scheme dark
+motion reduce
+expect text #log " light no-preference dark reduce light no-preference"
+click #hide
+expect text #log " light no-preference dark reduce light no-preference dark reduce"
+click #renew
+expect text #log " light no-preference dark reduce light no-preference dark reduce dark reduce"
+expect law

@@ -815,6 +815,7 @@ const KeySub = struct { node: u32, block: u64, index: u32, spec: ?Spec, text: []
 pub fn afterWalk(w: *Walker) void {
     keySubs(w, .after, NONE);
     schemeSubs(w);
+    mediaSubs(w);
 }
 
 /// Batch 3B: the key subscriptions of child OS window `win`, in its own frame
@@ -1473,6 +1474,15 @@ fn schemeSubs(w: *Walker) void {
     if (w.tree.subs.count() == 0) return;
     const dark = w.dark orelse false;
     windowSubs(w, "scheme", NONE, if (dark) "dark" else "light", dark);
+}
+
+/// `media` subscriptions whose keyword is new (after a walk).
+fn mediaSubs(w: *Walker) void {
+    const a = w.arena.allocator();
+    while (w.tree.mediaDue(w.dark orelse false, w.w3.reduced_motion)) |d| {
+        const line = std.fmt.allocPrint(a, "{s} media {s}", .{ d.feature, d.data }) catch oom();
+        w.queue.append(w.gpa, .{ .node = d.node, .block = d.key.block, .handler = d.key.index, .event = "media", .data = d.data, .line = line, .sub = true }) catch oom();
+    }
 }
 
 /// Files dropped at `p` (physical, in the main window or a child window's own
