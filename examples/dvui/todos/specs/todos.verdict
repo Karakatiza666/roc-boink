@@ -5,21 +5,21 @@ ok 3 fill css "#new" "milk"
 ok 4 expect-calls 1
 ok 5 expect-attr css "#new" "value" "milk"
 ok 6 press focused "Enter"
-ok 7 expect-calls 7
+ok 7 expect-calls 6
 ok 8 expect-count css "row.todo" 1
 ok 9 expect-attr css "#new" "value" ""
 ok 10 fill css "#new" "eggs"
 ok 11 expect-calls 1
 ok 12 host "submit" "#new"
-ok 13 expect-calls 7
+ok 13 expect-calls 6
 ok 14 fill css "#new" "bread"
 ok 15 expect-calls 1
 ok 16 press focused "Enter"
-ok 17 expect-calls 7
+ok 17 expect-calls 6
 ok 18 fill css "#new" "  "
 ok 19 expect-calls 1
 ok 20 press focused "Enter"
-ok 21 expect-calls 5
+ok 21 expect-calls 4
 ok 22 expect-count css "row.todo" 3
 ok 23 expect-text css "row.todo label" @1 "eggs"
 ok 24 expect-text css "label" @3 "3 left"
@@ -46,7 +46,7 @@ ok 44 expect-checked css "row.todo checkbox" true
 ok 45 fill css "#new" "tea"
 ok 46 expect-calls 1
 ok 47 press focused "Enter"
-ok 48 expect-calls 7
+ok 48 expect-calls 6
 ok 49 expect-text css "row.todo label" @0 "bread"
 ok 50 expect-text css "row.todo label" @1 "tea"
 ok 51 expect-attr css "window" "title" "Todos (1)"

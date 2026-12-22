@@ -12,29 +12,29 @@
     (expect-text (css "label") "0 left")
     ; Hole calls after each event (holes and keys holes; mount not counted). The op list's read
     ; and write masks (docs/dvui/TEMPLATES.md): typing runs the value hole (1); an add writes
-    ; all: the title, theme, value and footer holes, the keys hole and the new item's 2 holes
-    ; (7; an empty title: 5); a toggle the title, the footer and the item's checkbox hole (3);
+    ; the fields that `add` changes (`todos`, `draft`, `next_id`): the title, value and footer
+    ; holes, the keys hole and the new item's 2 holes (6, not the theme hole; an empty title: 4); a toggle the title, the footer and the item's checkbox hole (3);
     ; a remove the title, footer and keys holes (3); the theme button the theme hole (1).
     ; Total 61 in 19 events; Dvui.roc (tests/dvui/scripts/todos.txt) 76.
     (fill (css "#new") "milk")
     (expect-calls 1)
     (expect-attr (css "#new") "value" "milk")
     (press "Enter")
-    (expect-calls 7)
+    (expect-calls 6)
     (expect-count (css "row.todo") 1)
     (expect-attr (css "#new") "value" "")
     (fill (css "#new") "eggs")
     (expect-calls 1)
     (only dvui dvui-walk (host submit "#new"))
-    (expect-calls 7)
+    (expect-calls 6)
     (fill (css "#new") "bread")
     (expect-calls 1)
     (press "Enter")
-    (expect-calls 7)
+    (expect-calls 6)
     (fill (css "#new") "  ")
     (expect-calls 1)
     (press "Enter")
-    (expect-calls 5)
+    (expect-calls 4)
     (expect-count (css "row.todo") 3)
     (expect-text (css "row.todo label" :nth 1) "eggs")
     (expect-text (css "label" :nth 3) "3 left")
@@ -62,7 +62,7 @@
     (fill (css "#new") "tea")
     (expect-calls 1)
     (press "Enter")
-    (expect-calls 7)
+    (expect-calls 6)
     (expect-text (css "row.todo label" :nth 0) "bread")
     (expect-text (css "row.todo label" :nth 1) "tea")
     (expect-attr (css "window") "title" "Todos (1)")
