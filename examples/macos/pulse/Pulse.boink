@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+# `play:` on macOS (K5): `Loading` pulses from the first mount until it goes, `Always` also under
+# Reduce Motion, and `Thrice` plays three passes (the second one back) each time it comes.
+Model : { open : Bool }
+
+blink : {} -> MacAnim
+blink = |{}| MacAnim.fade({ duration: 100, delay: 20 }).repeat(3).alternate()
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<text play:fade|forever|alternate={{ duration: 800 }}>Loading</text>
+	<text play:fade|forever|always={{ duration: 600 }}>Always</text>
+	<button onclick={|_| open = !open}>Toggle</button>
+	{#if open}
+		<text play:blink out:fade={{ duration: 200 }}>Thrice</text>
+	{/if}
+</vstack>

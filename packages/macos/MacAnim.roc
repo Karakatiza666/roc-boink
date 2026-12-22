@@ -6,10 +6,11 @@ import core.AnimSpec
 ## run time. It is a distinct nominal type: a `Tween` or an `Anim` given to `MacAnim.intro` is a
 ## type error. `MacAnim.transition`, `intro`, `outro` and `animate` put the spec in a static
 ## attribute (`data-boink-t`, `-in`, `-out`, `-animate`); the engine's INTRO, LEAVE, REVIVE and
-## FLIP records name the nodes that carry them.
+## FLIP records name the nodes that carry them. `MacAnim.play` (`play:`) puts it in
+## `data-boink-play`: the host plays it from the batch that made the node until the node goes.
 ##
 ## Wire (the shared grammar of `AnimSpec`):
-## `keyframes duration=D delay=D easing=E frames=F [always] [global]`, `F` encoded by
+## `keyframes duration=D delay=D easing=E [repeat=N|forever] [alternate=1] frames=F [always] [global]`, `F` encoded by
 ## `AnimSpec.encode`. Each frame is `T%{DECLS}` with the two properties that a layer animates
 ## with Core Animation: `opacity` and `transform`. A transform is these functions in this order,
 ## each only when it is not the identity: `translate(dx,dy)` (points), `shift(mx,my)` (multiples
@@ -240,6 +241,19 @@ MacAnim :: { spec : Str }.{
 	disclose : Disclose -> MacAnim
 	disclose = |o| { spec: "disclose duration=${o.duration.to_str()}" }
 
+	## For `play:`: `n` passes, at least 1. A pass back (`alternate`) counts one. It replaces an
+	## earlier `repeat` or `forever`.
+	repeat : MacAnim, U64 -> MacAnim
+	repeat = |a, n| { spec: put_word(a.spec, "repeat", if (n == 1) "" else n.to_str()) }
+
+	## For `play:`: passes until the element goes.
+	forever : MacAnim -> MacAnim
+	forever = |a| { spec: put_word(a.spec, "repeat", "forever") }
+
+	## For `play:`: each second pass plays back.
+	alternate : MacAnim -> MacAnim
+	alternate = |a| { spec: put_word(a.spec, "alternate", "1") }
+
 	## The spec also plays under reduced motion. Once; before `global`.
 	always : MacAnim -> MacAnim
 	always = |a| { spec: AnimSpec.always(a.spec) }
@@ -267,6 +281,25 @@ MacAnim :: { spec : Str }.{
 	## The play when a keyed item moves (`animate:`, FLIP): `data-boink-animate`.
 	animate : MacAnim -> Attr(s)
 	animate = |a| Static("data-boink-animate", a.spec)
+
+	## The play that begins with the element and ends with it (`play:`): `data-boink-play`. It also
+	## plays at the first mount of the app, where `in:` does not.
+	play : MacAnim -> Attr(s)
+	play = |a| Static("data-boink-play", a.spec)
+
+	# The fields that a call sets are before `frames=`, in one order for any order of the calls.
+	put_word : Str, Str, Str -> Str
+	put_word = |spec, name, value| {
+		toks = spec.split_on(" ")
+		words = ["repeat", "alternate"].map(
+			|w|
+				if (w != name) Str.join_with(toks.keep_if(|t| t.starts_with("${w}=")), "")
+				else if (value == "") ""
+				else "${w}=${value}",
+		).keep_if(|w| w != "")
+		rest = toks.keep_if(|t| !(t.starts_with("repeat=") or t.starts_with("alternate=")))
+		Str.join_with(rest.map(|t| if (t.starts_with("frames=")) Str.join_with(words.append(t), " ") else t), " ")
+	}
 
 	wire : U64, U64, Timing, List((Dec, Str)) -> Str
 	wire = |duration, delay, timing, frames| "keyframes ${timing_wire(duration, delay, timing)} frames=${AnimSpec.encode(AnimSpec.frames(frames))}"
@@ -350,6 +383,15 @@ static_of = |a|
 
 expect {
 	spec = MacAnim.fade({}).text()
-	got = [MacAnim.transition(MacAnim.fade({})), MacAnim.intro(MacAnim.fade({})), MacAnim.outro(MacAnim.fade({})), MacAnim.animate(MacAnim.fade({}))].map(static_of)
-	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec))]
+	got = [MacAnim.transition(MacAnim.fade({})), MacAnim.intro(MacAnim.fade({})), MacAnim.outro(MacAnim.fade({})), MacAnim.animate(MacAnim.fade({})), MacAnim.play(MacAnim.fade({}))].map(static_of)
+	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec)), Ok(("data-boink-play", spec))]
 }
+
+# repeat, forever, alternate: before `frames=`, in one order; a second call replaces the first; `repeat(1)` writes nothing.
+expect MacAnim.fade({ duration: 800 }).forever().alternate().text() == "keyframes duration=800 delay=0 easing=linear repeat=forever alternate=1 frames=0%25{opacity:0}"
+expect MacAnim.fade({ duration: 800 }).alternate().repeat(3).always().text() == "keyframes duration=800 delay=0 easing=linear repeat=3 alternate=1 frames=0%25{opacity:0} always"
+expect MacAnim.fade({}).forever().repeat(2).text() == MacAnim.fade({}).repeat(2).text()
+expect MacAnim.fade({}).repeat(2).forever().text() == MacAnim.fade({}).forever().text()
+expect MacAnim.fade({}).forever().repeat(1).text() == MacAnim.fade({}).text()
+expect MacAnim.fade({}).alternate().alternate().text() == MacAnim.fade({}).alternate().text()
+expect MacAnim.fly({ y: 4, timing: Spring({}) }).forever().text() == "keyframes delay=0 easing=spring(1,100,10) repeat=forever frames=0%25{opacity:0;transform:translate(0,4)}"

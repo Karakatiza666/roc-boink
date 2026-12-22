@@ -1,4 +1,4 @@
-// The test of platforms/macos/host/AnimTurn.swift (AN13), for swiftc on Linux: scripts/macos-anim-turn.sh.
+// The test of platforms/macos/host/AnimTurn.swift (AN13, K5), for swiftc on Linux: scripts/macos-anim-turn.sh.
 // The turn keeps the drawn position for OutCubic, a spring, and keyframes (the position of any frames).
 import Foundation
 
@@ -44,5 +44,10 @@ check(AnimTurn.turn(cubic, 0, cubic) == 1, "start to end")
 // The Zig test host's numbers for the spring spec (examples/macos/spring/specs/spring.scm): 200 ms in
 // is 0.7 of the way, the outro from there starts at 0.3.
 near(AnimTurn.springAt([1, 100, 15], 0.2), 0.7, 1e-3, "spring at 200 ms")
+// K5: the repeat count of a loop. With `autoreverses` a count is a pass and its pass back.
+check(AnimTurn.repeatCount(passes: 3, alternate: false) == 3, "3 passes")
+check(AnimTurn.repeatCount(passes: 2, alternate: true) == 1, "2 passes, alternate: one count")
+check(AnimTurn.repeatCount(passes: 3, alternate: true) == 1.5, "3 passes, alternate: 1.5 counts")
+check(AnimTurn.repeatCount(passes: 0, alternate: true) == .infinity, "forever")
 if failed > 0 { print("anim_turn: \(failed) failed"); exit(1) }
 print("anim_turn: ok")

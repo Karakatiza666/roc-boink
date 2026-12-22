@@ -1,0 +1,38 @@
+test "pulse"
+ok 1 expect-visible text "Loading"
+ok 2 expect-anim text "Loading" "opacity=0"
+ok 3 advance 200
+ok 4 expect-anim text "Loading" "opacity=0.25"
+ok 5 advance 800
+ok 6 expect-anim text "Loading" "opacity=0.75"
+ok 7 click role button "Toggle"
+ok 8 expect-visible text "Thrice"
+ok 9 expect-appkit playStart 1 1
+ok 10 expect-anim text "Thrice" "opacity=1"
+ok 11 advance 30
+ok 12 expect-anim text "Thrice" "opacity=0.1"
+ok 13 advance 100
+ok 14 expect-anim text "Thrice" "opacity=0.9"
+ok 15 advance 200
+ok 16 expect-anim text "Thrice" "opacity=1"
+ok 17 click role button "Toggle"
+ok 18 expect-leaving 1
+ok 19 advance 200
+ok 20 expect-leaving 0
+ok 21 expect-absent text "Thrice"
+ok 22 motion reduce
+ok 23 expect-anim text "Loading" "opacity=1"
+ok 24 expect-anim text "Always" "opacity=0.55"
+ok 25 click role button "Toggle"
+ok 26 expect-visible text "Thrice"
+ok 27 expect-appkit playStart 0 0
+ok 28 expect-anim text "Thrice" "opacity=1"
+ok 29 click role button "Toggle"
+ok 30 advance 200
+ok 31 expect-absent text "Thrice"
+ok 32 motion no-preference
+ok 33 expect-anim text "Loading" "opacity=0"
+ok 34 advance 400
+ok 35 expect-anim text "Loading" "opacity=0.5"
+ok 36 expect-law
+passed 36 of 36

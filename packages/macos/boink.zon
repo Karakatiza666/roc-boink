@@ -351,6 +351,22 @@
             .place = .each_item_root,
             .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
         },
+        // `play:` (docs/KEYFRAMES_DESIGN.md 1.2): keyframes from the batch that makes the
+        // element until it goes, as layer animations that Core Animation repeats.
+        .{
+            .prefix = "play",
+            .form = .static,
+            .call = "MacAnim.play",
+            .arg = "MacAnim.{arg}",
+            .attr = "data-boink-play",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "forever", .method = "forever", .doc = "passes until the element goes" },
+                .{ .name = "alternate", .method = "alternate", .doc = "each second pass plays back" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "keyframes while the element is there: play:kind|forever|alternate={options}; a busy mark is <progress indeterminate>",
+        },
     },
     // The kinds that the language server completes (functions of `macos.MacAnim`; `roc check`
     // finds a wrong one; a `<script>` name or an import comes first). No `fold`: the macOS
@@ -387,10 +403,6 @@
     // The kinds of the web and Blitz that macOS refuses (MAA2b): a boink error that names the
     // AppKit alternative, not a `roc check` error on a missing `MacAnim` function.
     // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
-    // `play:` plays keyframes in a loop on a phone (docs/KEYFRAMES_DESIGN.md): this target refuses it.
-    .refused_directives = .{
-        .{ .prefix = "play", .doc = "the macOS target has no repeated keyframes. Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once." },
-    },
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." },
     },
@@ -398,6 +410,13 @@
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
         .{ .prefix = "out", .arg = "row_gap", .doc = "`.effectGap` opens a gap where a row comes, so it is an insert only (`in:row_gap`). For the removal use `out:row_fade` or `out:row_slide`." },
         .{ .prefix = "transition", .arg = "row_gap", .doc = "`.effectGap` opens a gap where a row comes, so it is an insert only. Write `in:row_gap` and, for the removal, `out:row_fade` or `out:row_slide`." },
+        // `play:` repeats layer keyframes: the table, a swap and a disclosure are not layer plays.
+        .{ .prefix = "play", .arg = "row_fade", .doc = "a table row kind plays when the row comes or goes, not in a loop. Use `play:fade` on the row, or `in:row_fade`." },
+        .{ .prefix = "play", .arg = "row_slide", .doc = "a table row kind plays when the row comes or goes, not in a loop. Use `play:fly` on the row, or `in:row_slide`." },
+        .{ .prefix = "play", .arg = "row_gap", .doc = "a table row kind plays when the row comes or goes, not in a loop. Use `play:fade` on the row, or `in:row_gap`." },
+        .{ .prefix = "play", .arg = "swap", .doc = "a swap is one CATransition when the children of a stack change, not a loop. Use `transition:swap` on the stack." },
+        .{ .prefix = "play", .arg = "disclose", .doc = "a disclosure opens or closes the place of a stack child once, not in a loop. Use `in:disclose` or `out:disclose`." },
+        .{ .prefix = "play", .arg = "flip", .doc = "`flip` is the move of `animate:`, not a loop. Use `play:fly` or `play:scale`." },
         // A swap is one transition between two sets of children, not an intro or an outro.
         .{ .prefix = "in", .arg = "swap", .doc = "a swap is one CATransition between the children that go and those that come, so it is `transition:swap` on their stack, not an intro. Write `transition:swap` on the `<vstack>`, `<hstack>` or `<form>` around the `{#if}`." },
         .{ .prefix = "out", .arg = "swap", .doc = "a swap is one CATransition between the children that go and those that come, so it is `transition:swap` on their stack, not an outro. Write `transition:swap` on the `<vstack>`, `<hstack>` or `<form>` around the `{#if}`." },

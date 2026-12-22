@@ -157,6 +157,18 @@ if [ $mutant = 1 ]; then
 	echo "spec-macos: Linux fallback mutant killed: $(grep -m1 '^fail ' "$work/out/fade-rows.mutant" | sed 's/ # .*//')"
 fi
 if [ $mutant = 1 ]; then
+	# The loop mutant (K5): a `play:` that ignores Reduce Motion (BOINK_LINUX_MUTANT=play-reduce, the
+	# Swift line `(play-reduce-mutant)`) must fail pulse.scm where `Loading` has its own state.
+	exe=$work/bin/$(echo examples/macos/pulse/app.roc | tr / _ | sed 's/\.roc$//')
+	BOINK_LINUX_MUTANT=play-reduce run_lines "$exe" "$work/lines/pulse.txt" "$work/out/pulse.play-reduce" || exit 1
+	if ! grep -Eq '^fail [0-9]+ expect-anim text "Loading" "opacity=1"' "$work/out/pulse.play-reduce"; then
+		sed 's/^/  /' "$work/out/pulse.play-reduce" | head -20 >&2
+		echo "spec-macos: the play-reduce mutant (K5) was not killed at expect-anim text \"Loading\" \"opacity=1\"" >&2
+		exit 1
+	fi
+	echo "spec-macos: mutant play-reduce (K5) killed: $(grep -m1 '^fail ' "$work/out/pulse.play-reduce" | sed 's/ # .*//')"
+fi
+if [ $mutant = 1 ]; then
 	# The lazy-rows mutant (WN, M11): the table of a lazy list has a row for each row mounted, not for
 	# each place (`numberOfRows` is `len`; BOINK_LINUX_MUTANT=lazy-rows). The contacts spec's
 	# `expect-rows` must fail, at its first one.

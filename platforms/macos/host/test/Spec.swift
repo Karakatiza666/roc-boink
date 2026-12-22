@@ -446,6 +446,7 @@ extension StepRun {
         case "motion":
             guard rest.count == 1, rest[0] == "reduce" || rest[0] == "no-preference" else { throw Stop.bad }
             host.anim.reduceOverride = rest[0] == "reduce"
+            host.anim.reduceChanged()
             return
         case "screenshot":
             guard rest.count == 1, StepRun.isQuoted(rest[0]) else { throw Stop.bad }

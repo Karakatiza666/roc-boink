@@ -439,6 +439,9 @@ const AK = enum {
     // The layer plays with a spring timing (MAA4b, Anim.swift `start`: a `CASpringAnimation`
     // per key path), counted once per play.
     springPlay,
+    // The starts of a `play:` (K5, Anim.swift `startLoop`): at the batch that made the node, and
+    // when Reduce Motion goes off for an endless one.
+    playStart,
 };
 
 /// Whether a swap container's layer is geometry-flipped, the fact Anim.swift maps the edge by. An
@@ -548,6 +551,15 @@ const Play = struct {
     flip: bool = false,
 };
 
+/// Spec mode: the `play:` of a node (K5, Anim.swift `AnimLoop`). `t0` is the clock time (ms) of
+/// its start, before the delay; null while it does not run (Reduce Motion, or not yet started).
+const Loop = struct {
+    node: u32,
+    gen: u32,
+    spec: ?*const anim.Spec = null,
+    t0: ?f64 = null,
+};
+
 /// A FLIP mark's place before the batch: its index among its parent's children (the Linux
 /// host has no layout: a stack of rows, so a move is a change of index).
 const FlipFirst = struct { node: u32, gen: u32, index: usize };
@@ -599,6 +611,11 @@ const Sink = struct {
     anim_on: bool = false,
     specs: std.StringHashMapUnmanaged(?*anim.Spec) = .empty,
     plays: std.ArrayList(Play) = .empty,
+    /// The `play:` of each node that has one (K5); `made_loops` the nodes made in this batch.
+    loops: std.ArrayList(Loop) = .empty,
+    made_loops: std.ArrayList([2]u32) = .empty,
+    /// `BOINK_LINUX_MUTANT=play-reduce`: a `play:` ignores Reduce Motion (the mutant of K5).
+    mutant_play_reduce: bool = false,
     flip_first: std.ArrayList(FlipFirst) = .empty,
     /// Leaving blocks with nothing to play: given back after the batch.
     due_left: std.ArrayList(u64) = .empty,
@@ -648,6 +665,7 @@ const Sink = struct {
             s.mutant_focus_last = std.mem.eql(u8, m, "focus-last");
             s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
             s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
+            s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -836,6 +854,8 @@ const Sink = struct {
                     s.place(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.block, .gen = 0 });
                     if (p.kind == ops.PROTO_ELEMENT)
                         s.made.append(gpa, .{ h, s.gens.items[h] }) catch oom();
+                    if (s.anim_on and p.kind == ops.PROTO_ELEMENT and attrOf(s.node(h), "data-boink-play") != null)
+                        s.made_loops.append(gpa, .{ h, s.node(h).gen }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
                     if (p.parent == NONE) {
@@ -1557,11 +1577,74 @@ const Sink = struct {
         }
     }
 
+    /// The `play:` of the nodes that the batch made (K5, Anim.swift `finish`): after the intros, so
+    /// a node made and removed in one batch has none. A spec that does not play is one line.
+    fn startLoops(s: *Sink) void {
+        const made = gpa.dupe([2]u32, s.made_loops.items) catch oom();
+        defer gpa.free(made);
+        s.made_loops.clearRetainingCapacity();
+        for (made) |m| {
+            if (!s.alive(m[0], m[1])) continue;
+            const n = s.node(m[0]);
+            const sp = s.specOf(n.name, "data-boink-play", attrOf(n, "data-boink-play").?) orelse continue;
+            if (anim.playRefusal(sp)) |why| {
+                errPrint("boink-macos: anim: <{s}> data-boink-play: {s}, it does not play\n", .{ n.name, why });
+                continue;
+            }
+            var l = Loop{ .node = m[0], .gen = m[1], .spec = sp };
+            if (s.loopPlays(sp)) {
+                l.t0 = @floatFromInt(s.now);
+                s.tick(.playStart);
+            } else if (sp.repeat != 0) continue;
+            s.loops.append(gpa, l) catch oom();
+        }
+    }
+
+    fn alive(s: *const Sink, h: u32, gen: u32) bool {
+        return h < s.nodes.items.len and s.nodes.items[h] != null and s.nodes.items[h].?.gen == gen;
+    }
+
+    fn loopPlays(s: *const Sink, sp: *const anim.Spec) bool {
+        return s.mutant_play_reduce or s.playsNow(sp);
+    }
+
+    /// Reduce Motion changed (K5, Anim.swift `reduceChanged`): on, the loops without `always`
+    /// stop, and a finite one is gone; off, an endless loop starts again at its first pass.
+    fn loopsReduced(s: *Sink) void {
+        var k: usize = 0;
+        while (k < s.loops.items.len) {
+            const l = &s.loops.items[k];
+            const sp = l.spec.?;
+            if (!s.loopPlays(sp)) {
+                if (sp.repeat != 0) {
+                    _ = s.loops.swapRemove(k);
+                    continue;
+                }
+                l.t0 = null;
+            } else if (l.t0 == null) {
+                l.t0 = @floatFromInt(s.now);
+                s.tick(.playStart);
+            }
+            k += 1;
+        }
+    }
+
+    /// The loop values of node `h` now, or null: none runs, or it is in its delay or past its end.
+    fn loopValues(s: *const Sink, h: u32) ?[anim.N]f64 {
+        for (s.loops.items) |l| if (l.node == h and s.alive(l.node, l.gen)) {
+            const t0 = l.t0 orelse return null;
+            const q = anim.passAt(l.spec.?, @as(f64, @floatFromInt(s.now)) - t0) orelse return null;
+            return anim.values(l.spec.?, .in, q);
+        };
+        return null;
+    }
+
     /// The batch's end: the moves of the FLIP marks play, then the leaving blocks with
     /// nothing to play are given back (`boink_engine_left`, its batch applied).
     fn afterBatch(s: *Sink) void {
         s.finishTables();
         s.finishSwaps();
+        defer s.startLoops();
         const firsts = gpa.dupe(FlipFirst, s.flip_first.items) catch oom();
         defer gpa.free(firsts);
         s.flip_first.clearRetainingCapacity();
@@ -1672,6 +1755,17 @@ const Sink = struct {
     /// last outro ended is given back.
     fn animTick(s: *Sink) void {
         if (!s.anim_on) return;
+        // A loop ends with its node, and a finite one after its last pass.
+        var li: usize = 0;
+        while (li < s.loops.items.len) {
+            const l = s.loops.items[li];
+            const over = if (l.t0) |t0| l.spec.?.repeat != 0 and anim.passAt(l.spec.?, @as(f64, @floatFromInt(s.now)) - t0) == null and @as(f64, @floatFromInt(s.now)) - t0 >= l.spec.?.delay_ms else false;
+            if (!s.alive(l.node, l.gen) or over) {
+                _ = s.loops.swapRemove(li);
+                continue;
+            }
+            li += 1;
+        }
         var ended: std.ArrayList(u64) = .empty;
         defer ended.deinit(gpa);
         var k: usize = 0;
@@ -1698,8 +1792,16 @@ const Sink = struct {
 
     /// The fields of node `h` now: its play's, else the own state.
     fn animValues(s: *Sink, h: u32) [anim.N]f64 {
-        const pl = s.playOf(h) orelse return anim.OWN;
-        return anim.values(pl.spec, pl.side, s.progress(pl));
+        var v = if (s.playOf(h)) |pl| anim.values(pl.spec, pl.side, s.progress(pl)) else anim.OWN;
+        // A `play:` is additive on the layer (Anim.swift `startLoop`): its opacity adds its
+        // change, its transform is concatenated (offsets and angles add, scales multiply).
+        if (s.loopValues(h)) |l| {
+            v[0] += l[0] - 1;
+            for ([_]usize{ 1, 2, 3, 4, 7 }) |k| v[k] += l[k];
+            v[5] *= l[5];
+            v[6] *= l[6];
+        }
+        return v;
     }
 
     // -------------------------------------------------------------------
@@ -3390,6 +3492,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     if (eq(u8, verb, "motion")) {
         if (rest.len != 1) return error.BadStep;
         s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
+        s.loopsReduced();
         return;
     }
     if (eq(u8, verb, "press")) {

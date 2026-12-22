@@ -1,0 +1,7 @@
+── ● REFUSED KIND ── PlayNativeRow.boink:8:13
+
+8 | 		<row play:row_fade><text>{item}</text></row>
+    		          ^
+
+`play:row_fade`: the macos target refuses `row_fade`: a table row kind plays when the row comes or goes, not in a loop. Use `play:fade` on the row, or `in:row_fade`.
+

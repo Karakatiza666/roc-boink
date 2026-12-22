@@ -1,4 +1,4 @@
-// The turn of a play (AN13, defect D3): where a new play goes on when it takes over from a running
+// The turn of a play (AN13, defect D3), and the repeat count of a loop (K5): where a new play goes on when it takes over from a running
 // one of the other side (an outro over an intro, a revival over an outro). Pure arithmetic with no
 // AppKit, so swiftc tests it on Linux (tests/macos/anim_turn). The Zig twin is `turn` in
 // platforms/macos/engine/anim_eval.zig.
@@ -20,6 +20,16 @@ struct AnimCurve {
 }
 
 enum AnimTurn {
+    /// The `repeatCount` of a loop (K5, `play:`) of `passes` passes (0: forever, `.infinity`). With
+    /// `autoreverses` (`alternate`) a count of Core Animation is a pass and its pass back, so it is
+    /// half the passes. The Zig twin is `repeatCount` in platforms/macos/engine/anim_eval.zig.
+    static func repeatCount(passes: Int, alternate: Bool) -> Float {
+        if passes == 0 { return .infinity }
+        var count = Float(passes)
+        if alternate { count /= 2 }  // (play-repeat-mutant)
+        return count
+    }
+
     /// The displacement of a spring from rest at `t` seconds (`CASpringAnimation`, no velocity).
     static func springAt(_ sp: [Double], _ t: Double) -> Double {
         if t <= 0 { return 0 }

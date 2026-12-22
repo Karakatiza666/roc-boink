@@ -56,6 +56,9 @@
 #   spring-mutant APP  (apps job) the host whose CASpringAnimation keeps the default damping:
 #              specs/spring.scm must fail at its first expect-anim inside the settling
 #              (scripts/macos.sh spring-mutant); spring
+#   play-reduce-mutant APP  (apps job) the host whose `play:` starts under Reduce Motion:
+#              specs/pulse.scm must fail at expect-appkit playStart 0 0 (scripts/macos.sh
+#              play-reduce-mutant); pulse
 #   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP>.steps
 #              (scripts/macos.sh keys APP); todos, gallery
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows and bench_grid
@@ -162,6 +165,7 @@ spec row_effects row-effects
 spec swap swap
 spec disclose disclose
 spec spring spring
+spec pulse pulse
 spec hidden_acts_macos hidden_acts
 spec hidden_tasks_macos hidden_tasks
 spec target_macos_match match
@@ -189,6 +193,7 @@ swap-reduce-mutant swap
 swap-edge-mutant swap
 disclose-layout-mutant disclose
 spring-mutant spring
+play-reduce-mutant pulse
 shot counter
 shot todos
 shot gallery

@@ -3,7 +3,7 @@
 //! from the spec text, so a spec's `expect-anim` lines pass on Linux and on the Mac runner
 //! alike. Test-only: `linux_host.zig` imports it, the Swift library (`root.zig`) does not.
 //!
-//! - **Wire**: `keyframes duration=D delay=D easing=E frames=F [always] [global]`, values
+//! - **Wire**: `keyframes duration=D delay=D easing=E [repeat=N|forever] [alternate=1] frames=F [always] [global]`, values
 //!   encoded as `AnimSpec.encode` does (`%XX`). `F` is `T%{DECLS}...`, `T` 0 to 100; a
 //!   declaration is `opacity:N` or `transform:FN FN...` with `translate(dx,dy)`,
 //!   `shift(mx,my)`, `scale(sx,sy)`, `rotate(deg)`. A frame names what differs from the
@@ -19,6 +19,8 @@
 //!   `1 - e` (the frames mirrored: the player's outro is the reversed keyframes); each field
 //!   is linear between the two frames around the position (`calculationMode` linear).
 //!   The same rule as the DVUI player (`platforms/dvui/host/tween.zig`).
+//! - **Passes** (K5, `play:`): `passAt` and `repeatCount`, the rule of `repeatCount` and
+//!   `autoreverses` of Core Animation.
 //!
 //! The parser of `keyframes`, the Bezier, the spring and the sampling are shared with the
 //! mobile hosts (`hostlib/anim/spec.zig`, module `anim_spec`). This file keeps the macOS kinds `row`,
@@ -58,6 +60,9 @@ pub const Spec = struct {
     /// A spring timing (`easing=spring(m,k,c)`, MAA4b): mass, stiffness, damping. null: the
     /// `bezier` curve over `duration_ms`.
     spring: ?[3]f64 = null,
+    /// The passes of a `play:` (`repeat=N`, K5); 0 is `repeat=forever`. Only `play:` reads them.
+    repeat: u32 = 1,
+    alternate: bool = false,
 };
 
 /// `disclose duration=D [always] [global]`.
@@ -174,7 +179,29 @@ pub fn parse(text: []const u8, gpa: Allocator) Allocator.Error!Parsed {
             else => why.text(),
         } },
     };
+    // `repeat=N|forever` and `alternate=1` (K5): the shared parser reads them only with the
+    // mobile words, so they are read here.
+    var repeat: u32 = 1;
+    var alternate = false;
+    var words = std.mem.tokenizeScalar(u8, text, ' ');
+    while (words.next()) |tok| {
+        if (std.mem.startsWith(u8, tok, "repeat=")) {
+            const v = tok["repeat=".len..];
+            repeat = if (std.mem.eql(u8, v, "forever")) 0 else std.fmt.parseInt(u32, v, 10) catch 0;
+            if (repeat == 0 and !std.mem.eql(u8, v, "forever")) {
+                gpa.free(s.frames);
+                return .{ .bad = "a bad repeat (repeat=N or forever, alternate=1)" };
+            }
+        } else if (std.mem.eql(u8, tok, "alternate=1")) {
+            alternate = true;
+        } else if (std.mem.startsWith(u8, tok, "alternate=") and !std.mem.eql(u8, tok, "alternate=0")) {
+            gpa.free(s.frames);
+            return .{ .bad = "a bad repeat (repeat=N or forever, alternate=1)" };
+        }
+    }
     return .{ .ok = .{
+        .repeat = repeat,
+        .alternate = alternate,
         .duration_ms = s.duration_ms,
         .delay_ms = s.delay_ms,
         .bezier = if (s.timing == .bezier) s.timing.bezier else null,
@@ -241,6 +268,37 @@ pub fn values(spec: *const Spec, side: Side, p: f64) [N]f64 {
     var v: [N]f64 = undefined;
     for (&v, 0..) |*x, k| x.* = sample(spec.frames, k, pos);
     return v;
+}
+
+/// Why a `play:` of `spec` does not play (K5), or null: a duration of 0 has no pass, and a
+/// spring plays one pass only.
+pub fn playRefusal(spec: *const Spec) ?[]const u8 {
+    if (spec.row != null or spec.swap != null or spec.disclose) return "only keyframes play in play:";
+    if (spec.spring != null and (spec.repeat != 1 or spec.alternate)) return "a spring with repeat or alternate is not played";
+    if (spec.duration_ms <= 0) return "a play of 0 ms is not played";
+    return null;
+}
+
+/// The linear progress in its pass of a `play:` at `ms` after its start (K5), as Core Animation
+/// plays one animation with `repeatCount` and `autoreverses`: the delay once (no fill: the own
+/// state), then cycles of one pass, or of a pass and its pass back with `alternate`, for
+/// `repeatCount` cycles. null: in the delay or after the end, the own state.
+pub fn passAt(spec: *const Spec, ms: f64) ?f64 {
+    const e = ms - spec.delay_ms;
+    const d = spec.duration_ms;
+    if (e < 0 or d <= 0) return null;
+    const cycle = if (spec.alternate) 2 * d else d;
+    if (e >= repeatCount(spec) * cycle) return null;
+    const c = @mod(e, cycle);
+    return if (c < d) c / d else 1 - (c - d) / d;
+}
+
+/// The `repeatCount` of Core Animation for a `play:`: passes, or forever (`inf`). With
+/// `autoreverses` a count is a pass and its pass back, so it is half the passes.
+pub fn repeatCount(spec: *const Spec) f64 {
+    if (spec.repeat == 0) return std.math.inf(f64);
+    const n: f64 = @floatFromInt(spec.repeat);
+    return if (spec.alternate) n / 2 else n; // (repeat-count-mutant)
 }
 
 /// The field named `name` (`expect-anim`), or null.
@@ -388,4 +446,32 @@ test "turn: the drawn value goes on at the turn, for OutCubic, a spring and thre
     try tt.expectApproxEqAbs(@as(f64, 0.75), turn(&lin, 0.25, &lin), 1e-12);
     try tt.expectEqual(@as(f64, 0), turn(&cubic, 1, &cubic));
     try tt.expectEqual(@as(f64, 1), turn(&cubic, 0, &cubic));
+}
+
+test "play: the passes, the repeat count of Core Animation, what does not play" {
+    const pulse = (try parse("keyframes duration=100 delay=20 easing=linear repeat=3 alternate=1 frames=0%25{opacity:0.4}", tt.allocator)).ok;
+    defer tt.allocator.free(pulse.frames);
+    try tt.expect(pulse.repeat == 3 and pulse.alternate);
+    // A count is a pass and its pass back: 3 passes are 1.5 counts.
+    try tt.expectEqual(@as(f64, 1.5), repeatCount(&pulse));
+    try tt.expectEqual(@as(?f64, null), passAt(&pulse, 10)); // the delay
+    try tt.expectApproxEqAbs(@as(f64, 0.25), passAt(&pulse, 45).?, 1e-9);
+    try tt.expectApproxEqAbs(@as(f64, 0.75), passAt(&pulse, 145).?, 1e-9); // the pass back
+    try tt.expectApproxEqAbs(@as(f64, 0.25), passAt(&pulse, 245).?, 1e-9);
+    try tt.expectEqual(@as(?f64, null), passAt(&pulse, 320)); // after the third pass
+    const ever = (try parse("keyframes duration=100 delay=0 easing=linear repeat=forever frames=0%25{opacity:0}", tt.allocator)).ok;
+    defer tt.allocator.free(ever.frames);
+    try tt.expect(ever.repeat == 0 and !ever.alternate and std.math.isInf(repeatCount(&ever)));
+    try tt.expectApproxEqAbs(@as(f64, 0.5), passAt(&ever, 100050).?, 1e-9);
+    try tt.expect(playRefusal(&ever) == null);
+    try tt.expect((try parse("keyframes duration=100 repeat=0 frames=0%25{}", tt.allocator)) == .bad);
+    try tt.expect((try parse("keyframes duration=100 alternate=2 frames=0%25{}", tt.allocator)) == .bad);
+    const zero = (try parse("keyframes duration=0 repeat=forever frames=0%25{opacity:0}", tt.allocator)).ok;
+    defer tt.allocator.free(zero.frames);
+    try tt.expect(playRefusal(&zero) != null);
+    const spring = (try parse("keyframes easing=spring(1,100,10) repeat=2 frames=0%25{opacity:0}", tt.allocator)).ok;
+    defer tt.allocator.free(spring.frames);
+    try tt.expect(playRefusal(&spring) != null);
+    const row = (try parse("row effect=fade", tt.allocator)).ok;
+    try tt.expect(playRefusal(&row) != null);
 }

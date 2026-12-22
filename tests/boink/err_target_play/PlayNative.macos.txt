@@ -1,7 +1,7 @@
-── ● REFUSED DIRECTIVE ── PlayNative.boink:10:8
+── ● DIRECTIVE ── PlayNative.boink:7:39
 
-10 | 	<text play:pulse>hello</text>
-     	      ^
+7 | 	<text play:fade|forever={{ duration: slow }}>hello</text>
+    	                                     ^
 
-`play:pulse`: the macOS target has no repeated keyframes. Use `<progress indeterminate>` for a busy state, or `in:` for a play that happens once.
+`play:fade` takes a constant; it cannot read `slow`, a name of the template. Use a literal or a name of the `<script>`.
 

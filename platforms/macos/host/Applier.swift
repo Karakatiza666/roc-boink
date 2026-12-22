@@ -330,6 +330,7 @@ extension Host {
                 n.defs = p.defs
                 n.attrs = p.statics
                 n.listeners = p.listeners
+                if n.attrs["data-boink-play"] != nil { anim.made(n) }
             case UInt32(BOINK_PROTO_TEXT), UInt32(BOINK_PROTO_HOLE_TEXT):
                 n = Node(.text)
                 n.text = p.name

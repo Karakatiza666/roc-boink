@@ -52,6 +52,16 @@
 //   until the group's duration ends, as a layer outro does. A stack with such a child is
 //   arranged by NSStackView, never framed (Frames.swift). Under Reduce Motion it does not play,
 //   unless `always`: the child shows at once, and goes at once.
+// - Loops (K5, `play:`, `data-boink-play`): a node with the mark plays its keyframes from the end of
+//   the batch that made it (also the first mount) until it goes, as additive animations of their own
+//   keys (`boink.play.*`) on its layer: Core Animation repeats them (`repeatCount`, `autoreverses`;
+//   with `autoreverses` a count is a pass and its pass back, so the count is half the passes). The
+//   delay is once; in it and after the last pass the layer has its own state (no fill). An intro or
+//   an outro is not additive, so the loop's animations go back on top after it. No exit waits for a
+//   loop, and a REVIVE does not start it again. Under Reduce Motion a loop without `always` does not
+//   play; when the setting goes on the loops stop, and when it goes off an endless one starts at its
+//   first pass. A duration of 0, a spring with passes, or a kind that is not `keyframes` does not
+//   play: one log line for each text.
 // - Reduced motion (`accessibilityDisplayShouldReduceMotion`): a spec without `always`
 //   has duration 0: an intro shows the own state, an outro ends at once. A table row's fade
 //   follows the same rule: under Reduce Motion the table inserts and removes the row with no
@@ -96,6 +106,10 @@ struct AnimSpec {
     /// A spring timing (`easing=spring(m,k,c)`, MAA4b): mass, stiffness, damping; `duration` is
     /// its `settlingDuration`. nil: the `bezier` curve.
     var spring: [Double]?
+    /// The passes of a `play:` (`repeat=N|forever`, K5); 0 is forever. Each second pass plays
+    /// back with `alternate`. Only a loop reads them.
+    var passes = 1
+    var alternate = false
 
     /// The timing as `AnimTurn` takes it.
     var curve: AnimCurve { AnimCurve(bezier: bezier?.map { Double($0) }, spring: spring, duration: duration) }
@@ -293,6 +307,12 @@ struct AnimSpec {
                 } else if value == "linear" { spec.bezier = nil }
                 else if let b = call(value, "cubic-bezier", 4) { spec.bezier = b.map { Float($0) } }
                 else { return .failure(.why("an unknown easing (linear or cubic-bezier(x1,y1,x2,y2))")) }
+            case "repeat":
+                guard let n = value == "forever" ? 0 : Int(value), n >= 1 || value == "forever" else { return .failure(.why("a bad repeat (repeat=N or forever, alternate=1)")) }
+                spec.passes = n
+            case "alternate":
+                guard value == "1" || value == "0" else { return .failure(.why("a bad repeat (repeat=N or forever, alternate=1)")) }
+                spec.alternate = value == "1"
             case "frames":
                 do { spec.frames = try frames(value) } catch let e as Bad { return .failure(e) } catch { return .failure(.why("\(error)")) }
                 sawFrames = true
@@ -345,6 +365,23 @@ final class AnimPlay {
     var end: Double { begin + spec.delay + spec.duration }
 }
 
+/// The `play:` of a node (K5): its spec, and the keys of its animations while it runs.
+final class AnimLoop {
+    let node: Node
+    let spec: AnimSpec
+    var layer: CALayer?
+    var keys: [String] = []
+    /// The player time of its start, before the delay.
+    var begin = 0.0
+
+    init(node: Node, spec: AnimSpec) {
+        self.node = node
+        self.spec = spec
+    }
+
+    var running: Bool { !keys.isEmpty }
+}
+
 /// The completion of a play's first animation (not in the spec mode, whose fake clock ends
 /// the plays): the play ends, and an outro's block may be given back.
 final class AnimEnd: NSObject, CAAnimationDelegate {
@@ -384,13 +421,25 @@ final class AnimPlayer {
     /// removal and an insertion play their swap at the batch's end.
     private var swapping: [ObjectIdentifier: (node: Node, removed: Bool, inserted: Bool)] = [:]
 
+    /// The `play:` of each node that has one, and the nodes with one that the batch made (K5).
+    private var loops: [ObjectIdentifier: AnimLoop] = [:]
+    private var madeLoops: [Node] = []
+    /// The `play:` texts that do not play, each logged once.
+    private var loopLogged: Set<String> = []
+    private var reduceObserver: NSObjectProtocol?
+
     #if BOINK_TEST
     /// The spec mode's fake time (seconds) and its reduced-motion switch (`motion`).
     var fakeTime: Double?
     var reduceOverride: Bool?
     #endif
 
-    init(_ host: Host) { self.host = host }
+    init(_ host: Host) {
+        self.host = host
+        reduceObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.reduceChanged()
+        }
+    }
 
     var reduced: Bool {
         #if BOINK_TEST
@@ -595,6 +644,7 @@ final class AnimPlayer {
             if !playsNow(s) { stop(f.node); continue }
             start(f.node, s, .intro, p0: 0, block: noBlock, flip: (dx, dy))
         }
+        startLoops()
         let out = due
         due = []
         return out
@@ -755,7 +805,136 @@ final class AnimPlayer {
         if made.isEmpty, !fake {
             DispatchQueue.main.asyncAfter(deadline: .now() + (p.end - t)) { [weak self] in self?.tickReal() }
         }
+        raiseLoop(n)
         return true
+    }
+
+    // MARK: Loops (K5)
+
+    /// A CLONE made node `n` with a `data-boink-play` (Applier.swift `clone`): it starts at the
+    /// batch's end.
+    func made(_ n: Node) { madeLoops.append(n) }
+
+    /// Why a loop of `s` does not play, or nil.
+    private static func loopRefusal(_ s: AnimSpec) -> String? {
+        if s.row != nil || s.swap != nil || s.disclose { return "only keyframes play in play:" }
+        if s.spring != nil, s.passes != 1 || s.alternate { return "a spring with repeat or alternate is not played" }
+        if s.duration <= 0 { return "a play of 0 ms is not played" }
+        return nil
+    }
+
+    /// The batch's new loops start, after its intros (a loop's animations are on top); the loops of
+    /// the nodes that went are dropped.
+    private func startLoops() {
+        loops = loops.filter { alive($0.value.node) }
+        let todo = madeLoops
+        madeLoops = []
+        for n in todo where alive(n) {
+            guard let text = n.attrs["data-boink-play"], let s = spec(text, n.name ?? "", "data-boink-play") else { continue }
+            if let why = AnimPlayer.loopRefusal(s) {
+                if loopLogged.insert(text).inserted { logLine("anim: <\(n.name ?? "")> data-boink-play: \(why), it does not play (\"\(text)\")") }
+                continue
+            }
+            let l = AnimLoop(node: n, spec: s)
+            var on = true
+            on = playsNow(s)  // (play-reduce-mutant)
+            if on { startLoop(l) } else if s.passes != 0 { continue }
+            loops[ObjectIdentifier(n)] = l
+        }
+    }
+
+    /// Reduce Motion changed: on, the loops without `always` stop, and one with an end is gone; off,
+    /// an endless loop starts again at its first pass.
+    func reduceChanged() {
+        for (k, l) in loops {
+            guard alive(l.node) else { loops.removeValue(forKey: k); continue }
+            if !playsNow(l.spec) {
+                stopLoop(l)
+                if l.spec.passes != 0 { loops.removeValue(forKey: k) }
+            } else if !l.running, l.spec.passes == 0 {
+                startLoop(l)
+            }
+        }
+    }
+
+    /// Start loop `l` at its first pass: an additive animation for each key path its frames set.
+    private func startLoop(_ l: AnimLoop) {
+        stopLoop(l)
+        guard let view = l.node.view else { return }
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        let s = l.spec
+        let t = now()
+        l.layer = layer
+        l.begin = t
+        let local: Double
+        #if BOINK_TEST
+        if fake {
+            layer.speed = 0
+            layer.timeOffset = t
+            local = t + s.delay
+        } else {
+            local = layer.convertTime(CACurrentMediaTime(), from: nil) + s.delay
+        }
+        #else
+        local = layer.convertTime(CACurrentMediaTime(), from: nil) + s.delay
+        #endif
+        let frames = s.full()
+        let base = Double(layer.opacity)
+        var made: [(String, [Any])] = []
+        // Additive: the opacity's change from 1 adds to the layer's, the transform is concatenated.
+        if s.sets(0) { made.append(("opacity", frames.map { NSNumber(value: Float(($0.v[0] - 1) * base)) })) }
+        if (1..<AnimSpec.fields.count).contains(where: { s.sets($0) }) {
+            made.append(("transform", frames.map { NSValue(caTransform3D: transform($0.v, nil, layer)) }))
+        }
+        for (keyPath, values) in made {
+            let a: CAPropertyAnimation
+            if let sp = s.spring {
+                let b = CASpringAnimation(keyPath: keyPath)
+                b.fromValue = values.first
+                b.toValue = values.last
+                b.mass = CGFloat(sp[0])
+                b.stiffness = CGFloat(sp[1])
+                b.damping = CGFloat(sp[2])
+                b.initialVelocity = 0
+                a = b
+            } else {
+                let k = CAKeyframeAnimation(keyPath: keyPath)
+                k.values = values
+                k.keyTimes = frames.map { NSNumber(value: $0.t) }
+                k.timingFunction = s.bezier.map { CAMediaTimingFunction(controlPoints: $0[0], $0[1], $0[2], $0[3]) } ?? CAMediaTimingFunction(name: .linear)
+                k.calculationMode = .linear
+                a = k
+            }
+            a.isAdditive = true
+            a.duration = s.duration
+            a.beginTime = local
+            a.repeatCount = AnimTurn.repeatCount(passes: s.passes, alternate: s.alternate)
+            a.autoreverses = s.alternate
+            // No fill: the own state in the delay and after the last pass.
+            a.fillMode = .removed
+            a.isRemovedOnCompletion = true
+            let key = "boink.play.\(keyPath)"
+            layer.add(a, forKey: key)
+            l.keys.append(key)
+        }
+        if !l.keys.isEmpty { appkitCount("playStart") }
+    }
+
+    private func stopLoop(_ l: AnimLoop) {
+        for k in l.keys { l.layer?.removeAnimation(forKey: k) }
+        l.keys = []
+    }
+
+    /// The loop of `n` goes back on top of the animations that a play added after it: a play that
+    /// is not additive hides what is under it.
+    private func raiseLoop(_ n: Node) {
+        guard let l = loops[ObjectIdentifier(n)], let layer = l.layer else { return }
+        for k in l.keys {
+            guard let a = layer.animation(forKey: k) else { continue }
+            layer.removeAnimation(forKey: k)
+            layer.add(a, forKey: k)
+        }
     }
 
     /// A disclosure (MAA4a) of `view`, an arranged child of a stack: it shows (`intro`) or hides
@@ -828,6 +1007,7 @@ final class AnimPlayer {
     func advance(to t: Double) {
         fakeTime = t
         for p in plays.values { p.layer.timeOffset = t }
+        for l in loops.values { l.layer?.timeOffset = t }
         CATransaction.flush()
         for p in plays.values.sorted(by: { $0.end < $1.end }) where p.end <= t + 1e-9 { ended(p) }
     }

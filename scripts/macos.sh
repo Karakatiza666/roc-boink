@@ -113,6 +113,9 @@
 #   scripts/macos.sh spring-mutant APP  the mutant of the spring timing (MAA4b): the host whose
 #                                      CASpringAnimation keeps its default damping must fail
 #                                      specs/spring.scm at its first expect-anim inside the settling
+#   scripts/macos.sh play-reduce-mutant APP  the mutant of a loop's Reduce Motion (K5): the host whose
+#                                      `play:` starts under Reduce Motion must fail specs/pulse.scm at
+#                                      expect-appkit playStart 0 0
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
 #                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
@@ -931,6 +934,22 @@ spring_mutant() { # app
 	return 1
 }
 
+# The mutant of a loop's Reduce Motion (K5): the test host whose `play:` starts under Reduce Motion
+# (Anim.swift less its `(play-reduce-mutant)` line): the pulse spec must fail where a `Thrice` made
+# under Reduce Motion starts no loop.
+play_reduce_mutant() { # app
+	local app=$1 exe=$ROOT/$OUT/$1.no-play-reduce
+	mutant_exe "$app" Anim.swift '(play-reduce-mutant)' 1 "$exe" || return 1
+	BOINK_EXE=$exe SPEC_TAG=.mutant spec "$app" pulse > "$OUT/$app.play-reduce-mutant.log" 2>&1 || true
+	if grep -Eq '^fail [0-9]+ expect-appkit playStart 0 0' "$OUT/$app.pulse.mutant.verdict" 2> /dev/null; then
+		echo "macos: play-reduce-mutant $app: killed ($(grep -m1 '^fail ' "$OUT/$app.pulse.mutant.verdict"))"
+		return 0
+	fi
+	sed 's/^/  /' "$OUT/$app.play-reduce-mutant.log" | tail -30
+	echo "macos: FAIL play-reduce-mutant $app: the pulse spec did not fail at expect-appkit playStart 0 0"
+	return 1
+}
+
 keyboard_back() { # value
 	local now
 	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
@@ -992,11 +1011,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1169,6 +1188,7 @@ swap-reduce-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh swap-reduce-
 swap-edge-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh swap-edge-mutant APP" >&2; exit 2; }; swap_edge_mutant "$2" ;;
 disclose-layout-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh disclose-layout-mutant APP" >&2; exit 2; }; disclose_layout_mutant "$2" ;;
 spring-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh spring-mutant APP" >&2; exit 2; }; spring_mutant "$2" ;;
+play-reduce-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh play-reduce-mutant APP" >&2; exit 2; }; play_reduce_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;

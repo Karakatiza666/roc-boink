@@ -1,0 +1,10 @@
+<script lang="roc">
+# `play:` on macOS repeats layer keyframes: a table row kind is not one.
+Model : { items : List(Str) }
+</script>
+
+<list>
+	{#each items as item (item)}
+		<row play:row_fade><text>{item}</text></row>
+	{/each}
+</list>

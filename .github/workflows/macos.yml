@@ -87,7 +87,7 @@ jobs:
             out boinktool has boinktool
             out devmode has devmode
             out apps list app
-            out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant fade-in-mutant reduce-motion-mutant swap-reduce-mutant swap-edge-mutant disclose-layout-mutant spring-mutant
+            out checks lines edit edit-mutant ax ax-mutant shot window keys tab tab-mutant pin-mutant fade-in-mutant reduce-motion-mutant swap-reduce-mutant swap-edge-mutant disclose-layout-mutant spring-mutant play-reduce-mutant
             out specs list spec
             out bundles list bundle
             out lives list live
