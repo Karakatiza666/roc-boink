@@ -60,6 +60,10 @@ platform ""
 			inputs: [app],
 			output: Archive,
 		},
+		arm64glibc: {
+			inputs: [app],
+			output: Archive,
+		},
 	}
 
 import core.App

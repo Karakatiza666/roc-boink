@@ -186,8 +186,8 @@
 #                      app bundles, no roc: pin, a missing target), and scripts/boink-tool-mac.sh
 #                      self-test (the arm64mac app's ad-hoc signature, a changed and an unsigned
 #                      mutant, a wrong sha256 of tln). Skipped without tln.
-#   release-dvui       the DVUI bundles of REL3 R2: the two host builds (zig build dvui-release and
-#                      dvui-release -Ddvui), zig build release into .tmp/ci/release-dvui/dist,
+#   release-dvui       the DVUI bundles of REL3 R2: the host builds (zig build dvui-release,
+#                      dvui-release -Ddvui, and -Ddvui-target=aarch64-linux-gnu), zig build release into .tmp/ci/release-dvui/dist,
 #                      scripts/release-dvui.sh on it, then its check (a fresh home: window
 #                      and headless apps on the bundles' URLs, boink build --headless), and the
 #                      mutants of tests/release/dvui_mutants/run.sh (none, then each mutant, in
@@ -1034,7 +1034,7 @@ if wanted release-dvui; then
 	mkdir -p "$d"
 	echo "[ci] release-dvui: host builds, release, release-dvui.sh, check, mutants" > "$OUT/release-dvui.log"
 	code=0
-	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui" "${Z[*]} release -Dversion=$("$ROOT"/scripts/zon-version.sh) -Drelease-out=$d/dist" \
+	for j in "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui" "${Z[*]} dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu" "${Z[*]} release -Dversion=$("$ROOT"/scripts/zon-version.sh) -Drelease-out=$d/dist" \
 		"env ROC=$ROC scripts/release-dvui.sh $("$ROOT"/scripts/zon-version.sh) $d/dist" "env ROC=$ROC BOINK=$ROOT/zig-out/bin/boink scripts/release-dvui.sh check $d/dist"; do
 		echo "[ci] job: $j" >> "$OUT/release-dvui.log"
 		j0=$(now)

@@ -1745,7 +1745,11 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     const with_dvui = b.option(bool, "dvui", "Fetch and build DVUI for the dvui-* steps") orelse false;
     const dvui_optimize = b.option(std.builtin.OptimizeMode, "dvui-optimize", "Optimize mode of the DVUI host (debug, safe, fast, small; default safe)") orelse .safe;
     const dvui_tsan = b.option(bool, "dvui-tsan", "Build dvui-test-net with ThreadSanitizer") orelse false;
-    const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
+    // The target of the dvui-* host builds and of their Roc builds (`dvuiRocTarget`); x86_64 Linux unless set.
+    const target = b.resolveTargetQuery(if (b.option([]const u8, "dvui-target", "Target of the DVUI hosts, as a Zig triple (default x86_64-linux-gnu; aarch64-linux-gnu for arm64 Linux)")) |t|
+        std.Target.Query.parse(.{ .arch_os_abi = t }) catch |e| std.debug.panic("-Ddvui-target={s}: {t}", .{ t, e })
+    else
+        .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
 
     // Phase 4: the Roc side. No Zig, no DVUI.
     const check_run = b.addSystemCommand(&.{ "tests/dvui/check.sh", roc });
@@ -1758,7 +1762,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     const smoke_step = b.step("dvui-smoke", "Link examples/dvui/counter_l3/counter.roc with the desktop host; compare its op list with tests/dvui/smoke/counter.ops");
     var smoke_last: *std.Build.Step = smoke_step;
     for ([_][]const u8{ "speed", "dev", "size" }) |opt| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("smoke-counter-{s}.a", .{opt}));
         build_app.addFileArg(b.path("examples/dvui/counter_l3/counter.roc"));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -1838,7 +1842,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     _ = stage.addCopyDirectory(b.path("tests/dvui/fiberpf/pf"), "pf", .{});
     _ = stage.addCopyFile(big, "Big.roc");
     for ([_][]const u8{ "speed", "dev" }) |opt| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, b.fmt("--target={s}", .{dvuiRocTarget(target)}), b.fmt("--opt={s}", .{opt}) });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "app.a");
         build_app.addFileArg(stage.getDirectory().path(b, "app.roc"));
         build_app.addFileInput(b.path("tests/dvui/fiberpf/pf/main.roc"));
@@ -2011,15 +2015,30 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     addDvuiRelease(b, with_dvui, target);
 }
 
+/// The Roc `--target=` name that matches the target of the DVUI host.
+fn dvuiRocTarget(target: std.Build.ResolvedTarget) []const u8 {
+    const t = target.result;
+    return switch (t.os.tag) {
+        .linux => if (t.cpu.arch == .aarch64) "arm64glibc" else "x64glibc",
+        .macos => if (t.cpu.arch == .aarch64) "arm64mac" else "x64mac",
+        .windows => "x64mingw",
+        else => std.debug.panic("-Ddvui-target: no Roc target for {t}", .{t.os.tag}),
+    };
+}
+
 /// `dvui-release`: the prebuilt hosts of release path B (DESIGN.md "Batch 3C"), stripped,
 /// ReleaseSafe, compiler_rt bundled: zig-out/dvui-release/headless/libhost.a (no DVUI:
 /// tool mode, tests) and, with -Ddvui, zig-out/dvui-release/window/{libhost.a,libSDL3.a}
 /// (the window host and the SDL3 it links). scripts/package-dvui.sh puts them with the
-/// C runtime files into the platform's targets/x64glibc/.
+/// C runtime files into the platform's targets/x64glibc/. Another `-Ddvui-target` installs
+/// into zig-out/dvui-release/<arch>-<os>/ (targets/arm64glibc/ for aarch64-linux).
 fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarget) void {
     const step = b.step("dvui-release", "Release path B: the prebuilt desktop hosts (stripped) in zig-out/dvui-release/ (window host with -Ddvui); scripts/package-dvui.sh bundles them");
     const smoke_step = b.step("dvui-release-smoke", "The desktop SDK archive (release path B) unpacked in a fresh folder: roc build of examples with the prebuilt host, runs, window checks (needs -Ddvui)");
     if (!with_dvui) smoke_step.dependOn(&b.addFail("dvui-release-smoke needs the window host: pass -Ddvui").step);
+    const host_is_default = target.result.cpu.arch == .x86_64 and target.result.os.tag == .linux;
+    if (!host_is_default) smoke_step.dependOn(&b.addFail("dvui-release-smoke runs on x86_64 Linux only: drop -Ddvui-target").step);
+    const out = if (host_is_default) "dvui-release" else b.fmt("dvui-release/{t}-{t}", .{ target.result.cpu.arch, target.result.os.tag });
     const headless = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -2029,7 +2048,7 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
     }) });
     headless.bundle_compiler_rt = true;
     addTls(b, headless.root_module);
-    step.dependOn(&b.addInstallFileWithDir(headless.getEmittedBin(), .{ .custom = "dvui-release/headless" }, "libhost.a").step);
+    step.dependOn(&b.addInstallFileWithDir(headless.getEmittedBin(), .{ .custom = b.fmt("{s}/headless", .{out}) }, "libhost.a").step);
     if (!with_dvui) return;
     const dvui_dep = b.lazyDependency("dvui", .{
         .target = target,
@@ -2038,7 +2057,7 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .freetype = false,
         .@"tree-sitter" = false,
         .@"tiny-file-dialogs" = false,
-        .accesskit = @as(enum { static, off }, if (accessKitOn(b)) .static else .off),
+        .accesskit = @as(enum { static, off }, if (accessKitOn(b, target)) .static else .off),
     }) orelse return;
     const window = b.addLibrary(.{ .linkage = .static, .name = "host-window", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
@@ -2056,10 +2075,10 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         else => {},
     };
     const sdl = sdl_lib orelse return; // the SDL3 lazy dependency is not fetched yet: zig fetches it and runs build() again
-    step.dependOn(&b.addInstallFileWithDir(window.getEmittedBin(), .{ .custom = "dvui-release/window" }, "libhost.a").step);
-    step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = "dvui-release/window" }, "libSDL3.a").step);
+    step.dependOn(&b.addInstallFileWithDir(window.getEmittedBin(), .{ .custom = b.fmt("{s}/window", .{out}) }, "libhost.a").step);
+    step.dependOn(&b.addInstallFileWithDir(sdl.getEmittedBin(), .{ .custom = b.fmt("{s}/window", .{out}) }, "libSDL3.a").step);
     // AccessKit's static library (package-dvui.sh strips it and adds Zig's libunwind).
-    if (accessKitLib(dvui_dep, accessKitOn(b))) |ak| step.dependOn(&b.addInstallFileWithDir(ak, .{ .custom = "dvui-release/window" }, "libaccesskit.a").step);
+    if (accessKitLib(dvui_dep, accessKitOn(b, target))) |ak| step.dependOn(&b.addInstallFileWithDir(ak, .{ .custom = b.fmt("{s}/window", .{out}) }, "libaccesskit.a").step);
     // The phase 17 exit test: the SDK archive, unpacked elsewhere, builds and runs its
     // examples with `roc build` alone (scripts/package-dvui.sh smoke).
     const smoke = b.addSystemCommand(&.{ "scripts/package-dvui.sh", "smoke" });
@@ -2092,6 +2111,7 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     addTls(b, host_obj.root_module);
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
     run.addFileArg(host_obj.getEmittedBin());
+    run.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
     run.has_side_effects = true;
     useBoink(run);
     b.step("spec-dvui", "Run the specs on the DVUI spec driver (engine only) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
@@ -2101,6 +2121,7 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     for ([_][]const u8{ "1", "2", "3" }) |part| {
         const r = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
         r.addFileArg(host_obj.getEmittedBin());
+        r.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
         r.addArgs(&.{ "--no-mutant", b.fmt("{s}/3", .{part}) });
         r.has_side_effects = true;
         useBoink(r);
@@ -2108,6 +2129,7 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     }
     const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
     mutants.addFileArg(host_obj.getEmittedBin());
+    mutants.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
     mutants.addArg("--mutants");
     mutants.has_side_effects = true;
     useBoink(mutants);
@@ -2144,6 +2166,7 @@ fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
     addTls(b, host_lib.root_module);
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui-walk", roc, b.graph.zig_exe });
     run.addFileArg(host_lib.getEmittedBin());
+    run.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
     run.has_side_effects = true;
     useBoink(run);
     step.dependOn(&run.step);
@@ -2246,7 +2269,7 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
         const dir = b.fmt("examples/dvui/{s}", .{app.name});
-        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("tpl-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
         build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
@@ -2293,7 +2316,7 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "media", .dir = "tests/boink/target_dvui_media", .module = "Media" },
     };
     for (targets) |app| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("tpl-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app.dir})));
         build_app.addFileInput(b.path(b.fmt("{s}/{s}.roc", .{ app.dir, app.module })));
@@ -2360,7 +2383,7 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
     const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh", roc });
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
-        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("real-{s}.a", .{app.name}));
         build_app.addFileArg(b.path(app.src));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -2406,7 +2429,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
     // JSON report, a routed real-mode test, failing scripts.
     var last: *std.Build.Step = &unit.step;
     {
-        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-search-speed.a");
         build_app.addFileArg(b.path("examples/dvui/search_l3/search.roc"));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -2435,7 +2458,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         same.addFileInput(b.path("examples/dvui/lookup_l3/lookup.test.txt"));
         same.has_side_effects = true;
         same.step.dependOn(last);
-        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-lookup-speed.a");
         build_app.addFileArg(b.path("examples/dvui/lookup_l3/lookup.roc"));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -2492,7 +2515,7 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         for (dvui_walk_tpl_apps) |app| {
             if (only) |o| if (!std.mem.eql(u8, o, app.name)) continue;
             const dir = b.fmt("examples/dvui/{s}", .{app.dir});
-            const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+            const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), b.fmt("--opt={s}", .{opt}) });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
             build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
             build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
@@ -2572,7 +2595,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         }) });
         addTls(b, host_obj.root_module);
         const name = std.fs.path.stem(app_opt);
-        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("test-{s}.a", .{name}));
         build_app.addFileArg(b.path(app_opt));
         for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
@@ -2588,7 +2611,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
     // Batch 2B: stb_truetype by default (the goldens' font engine, smaller); FreeType
     // with -Dfreetype for a comparison (docs/gpu/DESIGN.md, "Batch 2B").
     const freetype = b.option(bool, "freetype", "dvui-run, dvui-test-window: FreeType fonts in the window host (default stb_truetype)") orelse false;
-    const accesskit = accessKitOn(b);
+    const accesskit = accessKitOn(b, target);
     const dvui_dep = b.lazyDependency("dvui", .{
         .target = target,
         .optimize = optimize,
@@ -2624,7 +2647,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
     const App = struct { name: []const u8, src: []const u8 };
     const link = struct {
         fn app(bb: *std.Build, r: []const u8, tag: []const u8, a: App, lib: *std.Build.Step.Compile, s: *std.Build.Step.Compile, ft: ?*std.Build.Step.Compile, ak: ?std.Build.LazyPath, after: ?*std.Build.Step) struct { exe: std.Build.LazyPath, build: *std.Build.Step } {
-            const build_app = bb.addSystemCommand(&.{ r, "build", roc_lower, "--no-cache", "--target=x64glibc", "--opt=speed" });
+            const build_app = bb.addSystemCommand(&.{ r, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
             const app_a = build_app.addPrefixedOutputFileArg("--output=", bb.fmt("{s}-{s}.a", .{ tag, a.name }));
             build_app.addFileArg(bb.path(a.src));
             for (dvui_platform_files) |f| build_app.addFileInput(bb.path(bb.fmt("platforms/dvui/{s}", .{f})));
@@ -2717,9 +2740,14 @@ var accesskit_opt: ?bool = null;
 // The boink install step and path, for `addApp` (set in `build`).
 var boink_step: ?*std.Build.Step = null;
 var boink_path: []const u8 = "zig-out/bin/boink";
-fn accessKitOn(b: *std.Build) bool {
-    if (accesskit_opt == null) accesskit_opt = b.option(bool, "accesskit", "dvui-run, dvui-test-window, dvui-release: AccessKit (screen readers over AT-SPI) in the window host (default true)") orelse true;
-    return accesskit_opt.?;
+var accesskit_asked: bool = false;
+fn accessKitOn(b: *std.Build, target: std.Build.ResolvedTarget) bool {
+    if (!accesskit_asked) {
+        accesskit_asked = true;
+        accesskit_opt = b.option(bool, "accesskit", "dvui-run, dvui-test-window, dvui-release: AccessKit (screen readers over AT-SPI) in the window host (default true; false for arm64 Linux, which has no prebuilt library)");
+    }
+    // AccessKit's package has no library for Linux arm64.
+    return accesskit_opt orelse !(target.result.os.tag == .linux and target.result.cpu.arch == .aarch64);
 }
 
 /// AccessKit's static library that DVUI's module links (a static host library does not

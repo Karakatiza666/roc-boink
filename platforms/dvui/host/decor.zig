@@ -162,13 +162,13 @@ pub fn probeXdgDecoration() ?bool {
     const MarshalArray = *const fn (*anyopaque, u32, *const anyopaque, u32, u32, [*]u64) callconv(.c) ?*anyopaque;
     const AddListener = *const fn (*anyopaque, *const anyopaque, ?*anyopaque) callconv(.c) c_int;
     const Destroy = *const fn (*anyopaque) callconv(.c) void;
-    const connect: Connect = @ptrCast(dlsym(lib, "wl_display_connect") orelse return null);
-    const disconnect: Disconnect = @ptrCast(dlsym(lib, "wl_display_disconnect") orelse return null);
-    const roundtrip: Roundtrip = @ptrCast(dlsym(lib, "wl_display_roundtrip") orelse return null);
-    const version: GetVersion = @ptrCast(dlsym(lib, "wl_proxy_get_version") orelse return null);
-    const marshal: MarshalArray = @ptrCast(dlsym(lib, "wl_proxy_marshal_array_flags") orelse return null);
-    const add_listener: AddListener = @ptrCast(dlsym(lib, "wl_proxy_add_listener") orelse return null);
-    const destroy: Destroy = @ptrCast(dlsym(lib, "wl_proxy_destroy") orelse return null);
+    const connect: Connect = @ptrCast(@alignCast(dlsym(lib, "wl_display_connect") orelse return null));
+    const disconnect: Disconnect = @ptrCast(@alignCast(dlsym(lib, "wl_display_disconnect") orelse return null));
+    const roundtrip: Roundtrip = @ptrCast(@alignCast(dlsym(lib, "wl_display_roundtrip") orelse return null));
+    const version: GetVersion = @ptrCast(@alignCast(dlsym(lib, "wl_proxy_get_version") orelse return null));
+    const marshal: MarshalArray = @ptrCast(@alignCast(dlsym(lib, "wl_proxy_marshal_array_flags") orelse return null));
+    const add_listener: AddListener = @ptrCast(@alignCast(dlsym(lib, "wl_proxy_add_listener") orelse return null));
+    const destroy: Destroy = @ptrCast(@alignCast(dlsym(lib, "wl_proxy_destroy") orelse return null));
     const registry_iface = dlsym(lib, "wl_registry_interface") orelse return null;
 
     const display = connect(null) orelse return null;

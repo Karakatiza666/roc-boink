@@ -15,6 +15,7 @@ platform ""
 	targets: {
 		inputs_dir: "targets/",
 		x64glibc: { inputs: [app], output: Archive },
+		arm64glibc: { inputs: [app], output: Archive },
 	}
 
 import Host

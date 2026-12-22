@@ -27,9 +27,9 @@
 #   scripts/package-dvui.sh platform DIR window|headless CORE
 #       One platform directory from the built hosts (zig-out/dvui-release/): the Roc modules,
 #       main.roc with `core: "CORE"` and the x64glibc target of release path B, and
-#       targets/x64glibc/ with the host and the C runtime files (with the window host also
-#       libSDL3.a, libaccesskit.a and libunwind.a). The SDK and the platform bundle
-#       (scripts/release-dvui.sh) both take theirs from it.
+#       targets/x64glibc/ and targets/arm64glibc/ with the host and the C runtime files (with
+#       the window host also libSDL3.a, and on x86_64 libaccesskit.a and libunwind.a).
+#       The SDK takes x64glibc only; the platform bundle (scripts/release-dvui.sh) both.
 #   scripts/package-dvui.sh license-files DIR
 #       LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (the code inside an
 #       executable: the host's parts, the C runtime files and the Rust crates of
@@ -56,15 +56,15 @@ GLIBC=2.31
 # Zig's lib directory (glibc's license texts and start code notice).
 zig_lib="$(dirname "$(readlink -f "$zig")")/lib"
 
-# Copy the C runtime start file and the glibc stub libraries Zig makes for x86_64 glibc
+# Copy the C runtime start file and the glibc stub libraries Zig makes for $2-linux glibc
 # $GLIBC into $1 (found in Zig's verbose link line of an empty program).
 crt_files() {
-	local dir=$1 work="$root/.tmp/dvui-crt"
+	local dir=$1 arch=$2 work="$root/.tmp/dvui-crt"
 	rm -rf "$work"
 	mkdir -p "$work"
 	printf 'int main(void){return 0;}\n' > "$work/t.c"
 	local line
-	line=$(cd "$work" && cap "$zig" cc -target "x86_64-linux-gnu.$GLIBC" t.c -o t -lm -lpthread -ldl --verbose 2>&1 | tr ' ' '\n')
+	line=$(cd "$work" && cap "$zig" cc -target "$arch-linux-gnu.$GLIBC" t.c -o t -lm -lpthread -ldl --verbose 2>&1 | tr ' ' '\n')
 	for f in crt1.o libc_nonshared.a libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2; do
 		local p
 		p=$(printf '%s\n' "$line" | grep "/$f\$" | head -1)
@@ -204,44 +204,73 @@ license_files() {
 	accesskit_licenses "$dir"
 }
 
-# platform_dir DIR window|headless CORE: a platform with the prebuilt host of release path B in
-# DIR: the Roc modules, `core: "CORE"`, and targets/x64glibc/ with the host and the C runtime.
-platform_dir() {
-	local dir=$1 flavor=$2 core=$3 f
-	case $flavor in window | headless) ;; *) echo "package-dvui: platform_dir: flavor $flavor (window or headless)" >&2; exit 2 ;; esac
+# target_dir DIR/targets/T window|headless ARCH BUILD: the host of zig-out/dvui-release BUILD
+# (empty, or "aarch64-linux/") and the C runtime of ARCH into the target directory, and in
+# `libs` the archives of its link line.
+target_dir() {
+	local dir=$1 flavor=$2 arch=$3 from=zig-out/dvui-release/$4 f
 	for f in "$flavor/libhost.a" window/libSDL3.a; do
 		[ "$flavor" = window ] || [ "$f" != window/libSDL3.a ] || continue
-		[ -f "zig-out/dvui-release/$f" ] || { echo "package-dvui: zig-out/dvui-release/$f missing (zig build dvui-release -Ddvui)" >&2; exit 1; }
+		[ -f "$from$f" ] || { echo "package-dvui: $from$f missing (zig build dvui-release -Ddvui, and -Ddvui-target=aarch64-linux-gnu for arm64)" >&2; exit 1; }
 	done
-	mkdir -p "$dir/targets/x64glibc"
-	cp platforms/dvui/*.roc "$dir/"
-	replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core\""
-	crt_files "$dir/targets/x64glibc"
-	local libs='"libhost.a", app,'
+	mkdir -p "$dir"
+	crt_files "$dir" "$arch"
+	libs='"libhost.a", app,'
 	if [ "$flavor" = window ]; then
-		cp zig-out/dvui-release/window/libhost.a zig-out/dvui-release/window/libSDL3.a "$dir/targets/x64glibc/"
+		cp "${from}window/libhost.a" "${from}window/libSDL3.a" "$dir/"
 		libs='"libhost.a", app, "libSDL3.a",'
 		# Accessibility: AccessKit's prebuilt library (44 MB, 7.6 MB without its debug
-		# info) and the unwinder it needs.
-		if has_accesskit zig-out/dvui-release/window/libhost.a; then
-			[ -f zig-out/dvui-release/window/libaccesskit.a ] || { echo "package-dvui: the window host uses AccessKit but zig-out/dvui-release/window/libaccesskit.a is missing" >&2; exit 1; }
-			cp zig-out/dvui-release/window/libaccesskit.a "$dir/targets/x64glibc/"
-			unwind_lib "$dir/targets/x64glibc"
+		# info) and the unwinder it needs. Linux arm64 has no such library.
+		if has_accesskit "${from}window/libhost.a"; then
+			[ "$arch" = x86_64 ] || { echo "package-dvui: AccessKit in the $arch host: there is no library for it (-Daccesskit=false)" >&2; exit 1; }
+			[ -f "${from}window/libaccesskit.a" ] || { echo "package-dvui: the window host uses AccessKit but ${from}window/libaccesskit.a is missing" >&2; exit 1; }
+			cp "${from}window/libaccesskit.a" "$dir/"
+			unwind_lib "$dir"
 			libs='"libhost.a", app, "libSDL3.a", "libaccesskit.a", "libunwind.a",'
 		fi
 	else
-		cp zig-out/dvui-release/headless/libhost.a "$dir/targets/x64glibc/"
+		cp "${from}headless/libhost.a" "$dir/"
 	fi
 	# No debug info, no build path in a member name, deterministic archives (RB1).
-	chmod -R u+w "$dir/targets/x64glibc"
-	normalize "$dir/targets/x64glibc"
+	chmod -R u+w "$dir"
+	normalize "$dir"
+}
+
+# platform_dir DIR window|headless CORE [TARGET...]: a platform with the prebuilt hosts of
+# release path B in DIR: the Roc modules, `core: "CORE"`, and targets/TARGET/ (x64glibc,
+# arm64glibc; default x64glibc) with the host and the C runtime. Other targets of the
+# source main.roc are left out.
+platform_dir() {
+	local dir=$1 flavor=$2 core=$3 t libs arch build
+	shift 3
+	[ $# -gt 0 ] || set -- x64glibc
+	case $flavor in window | headless) ;; *) echo "package-dvui: platform_dir: flavor $flavor (window or headless)" >&2; exit 2 ;; esac
+	mkdir -p "$dir"
+	cp platforms/dvui/*.roc "$dir/"
+	replace "$dir/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core\""
+	local entries=
+	for t in "$@"; do
+		case $t in
+		x64glibc) arch=x86_64 build= ;;
+		arm64glibc) arch=aarch64 build=aarch64-linux/ ;;
+		*) echo "package-dvui: platform_dir: target $t (x64glibc or arm64glibc)" >&2; exit 2 ;;
+		esac
+		target_dir "$dir/targets/$t" "$flavor" "$arch" "$build"
+		entries+="		$t: {
+			inputs: [\"crt1.o\", $libs \"libc_nonshared.a\", \"libm.so.6\", \"libpthread.so.0\", \"libdl.so.2\", \"libc.so.6\"],
+		},
+"
+	done
 	replace "$dir/main.roc" '		x64glibc: {
 			inputs: [app],
 			output: Archive,
-		},' "		# Release path B: a prebuilt host, so \`roc build\` makes the executable.
-		x64glibc: {
-			inputs: [\"crt1.o\", $libs \"libc_nonshared.a\", \"libm.so.6\", \"libpthread.so.0\", \"libdl.so.2\", \"libc.so.6\"],
-		},"
+		},
+		arm64glibc: {
+			inputs: [app],
+			output: Archive,
+		},
+' "		# Release path B: a prebuilt host, so \`roc build\` makes the executable.
+$entries"
 }
 
 sdk() {
@@ -520,7 +549,8 @@ smoke) smoke "$@" ;;
 app) app "$@" ;;
 platform)
 	[ $# -eq 3 ] || { echo "usage: package-dvui.sh platform DIR window|headless CORE" >&2; exit 2; }
-	platform_dir "$@"
+	# The release bundle carries both Linux architectures; the SDK archive is x86_64 only.
+	platform_dir "$@" x64glibc arm64glibc
 	;;
 license-files)
 	[ $# -eq 1 ] && [ -d "$1" ] || { echo "usage: package-dvui.sh license-files DIR (an existing directory)" >&2; exit 2; }

@@ -4,7 +4,7 @@
 # | Bundle                  | Kind     | From              | Holds                                            |
 # |-------------------------|----------|-------------------|--------------------------------------------------|
 # | roc-boink-dvui          | package  | packages/dvui     | the .roc modules (Dvui, Prop, Style, ...), the license files |
-# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules, targets/x64glibc/ with the window host (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a) and the C runtime files; headless/: the headless platform as a whole directory (its main.roc, the modules, targets/x64glibc/ with the headless host, no SDL); LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
+# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules, targets/x64glibc/ with the window host (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a) and the C runtime files, targets/arm64glibc/ the same without AccessKit (no screen readers); headless/: the headless platform as a whole directory (its main.roc, the modules, the two targets/ with the headless host, no SDL); LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
 #
 # An app names one URL: `pf: platform "<roc-boink-dvui-platform URL>"`, with core and
 # `dvui: "<roc-boink-dvui URL>"`. `roc build app.roc` makes the window app. `boink build
@@ -186,7 +186,7 @@ covers = {
 }
 seen = 0
 for at, _, files in os.walk(st):
-    if os.path.basename(at) != "x64glibc":
+    if os.path.basename(at) not in ("x64glibc", "arm64glibc"):
         continue
     for f in files:
         seen += 1
@@ -200,7 +200,7 @@ for at, _, files in os.walk(st):
 if "## Roc builtins" not in lic:
     bad.append("THIRD_PARTY_LICENSES.md has no section for the Roc builtins")
 if seen == 0:
-    bad.append("no targets/x64glibc/ file in the stage")
+    bad.append("no targets/<target>/ file in the stage")
 for b in sorted(set(bad)):
     print("release-dvui: license:", b, file=sys.stderr)
 if bad:
@@ -257,6 +257,8 @@ dvui_steps() {
 	echo "scripts/release-dvui.sh prefetch"
 	echo "tools/zig/zig build dvui-release"
 	echo "tools/zig/zig build dvui-release -Ddvui"
+	# Linux arm64, cross-built: both hosts (AccessKit off: no library for it).
+	echo "tools/zig/zig build dvui-release -Ddvui -Ddvui-target=aarch64-linux-gnu"
 }
 
 # ---------------------------------------------------------------- the check
@@ -304,6 +306,24 @@ dvui_check() {
 		if (cd "$w/app" && "${renv[@]}" roc build $ROC_LOWER --opt=speed --replace-dep "$url" "$headless" --output="$w/$app.headless" "$app.roc" > "$w/$app.headless.log" 2>&1) && [ -x "$w/$app.headless" ]; then :; else
 			bad "roc build --replace-dep $app.roc (headless)"
 			tail -15 "$w/$app.headless.log"
+		fi
+	done
+	# Linux arm64: the same builds link for arm64glibc (nothing here can run them).
+	for app in counter.window counter.headless; do
+		local dep=()
+		[ "${app#counter.}" = window ] || dep=(--replace-dep "$url" "$headless")
+		exe=$w/$app.arm64
+		if (cd "$w/app" && "${renv[@]}" roc build $ROC_LOWER --opt=speed --target=arm64glibc "${dep[@]}" --output="$exe" counter.roc > "$exe.log" 2>&1) && [ -x "$exe" ]; then
+			readelf -h "$exe" | grep -q 'Machine:.*AArch64' || bad "$app.arm64 is not an AArch64 executable"
+			if [ "${app#counter.}" = window ]; then
+				dvui_has_sdl "$exe" || bad "$app.arm64 has no SDL inside"
+			else
+				! dvui_has_sdl "$exe" || bad "$app.arm64 (headless) has SDL inside"
+			fi
+			echo "[release-dvui] $app for arm64glibc: links ($(stat -c %s "$exe") B, not run)"
+		else
+			bad "roc build --target=arm64glibc counter.roc ($app)"
+			tail -15 "$exe.log"
 		fi
 	done
 	if [ -n "${BOINK:-}" ]; then

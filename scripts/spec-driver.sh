@@ -201,7 +201,7 @@ build_app() {
 	else
 		local cmd=("$roc" build $ROC_LOWER)
 		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc")
-		(cd "$dir" && "${cmd[@]}" --opt="$opt" --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
+		(cd "$dir" && "${cmd[@]}" --opt="$opt" --target="${DVUI_ROC_TARGET:-x64glibc}" --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
 	fi
 	[ -x "$exe" ] || { cat "$log" >&2; echo "spec-$host: $src did not build" >&2; return 1; }
