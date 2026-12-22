@@ -1580,7 +1580,7 @@ fn animSpec(b: *std.Build) *std.Build.Module {
 // compiles in, so the other steps (and `roc build`) need no Tailwind.
 //   zig build tailwind                regenerate every tw.css below from its app.css
 //   zig build tailwind-check          fail when a checked-in tw.css is not what Tailwind makes now
-const tailwind_apps = [_][]const u8{ "examples/dvui/tailwind", "tests/dvui/tailwind" };
+const tailwind_apps = [_][]const u8{ "examples/dvui/tailwind_l3", "tests/dvui/tailwind" };
 
 fn addTailwind(b: *std.Build) void {
     const gen_step = b.step("tailwind", "Regenerate the Tailwind stylesheets (tw.css) of the Tailwind examples (fetches the pinned Tailwind CLI on first use)");
@@ -2329,7 +2329,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         last = &boink.step;
     }
     // The cookbook's "Testing a task" (docs/gpu/followups.md 9): its two blocks equal
-    // examples/dvui/lookup.{roc,test.txt}, and the script passes at seeds 0 to 20.
+    // examples/dvui/lookup_l3/lookup.{roc,test.txt}, and the script passes at seeds 0 to 20.
     {
         const same = b.addSystemCommand(&.{ "python3", "-I", "scripts/cookbook-files.py", "check" });
         same.addFileInput(b.path("docs/dvui/COOKBOOK.md"));
@@ -2576,7 +2576,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         // CSS M1: the todos styled with a stylesheet and inline CSS.
         .{ .name = "todos-css", .src = "tests/dvui/apps/todos_css.roc" },
         // CSS M2: the todos styled with Tailwind classes (run.sh's 7th argument).
-        .{ .name = "todos-tw", .src = "examples/dvui/tailwind/todos.roc" },
+        .{ .name = "todos-tw", .src = "examples/dvui/tailwind_l3/todos.roc" },
     };
     // run.sh twice, the second time with the deprecated DVUI layout (BOINK_LAYOUT=dvui).
     const runs = [2]*std.Build.Step.Run{ b.addSystemCommand(&.{ "sh", "tests/dvui/window/run.sh" }), b.addSystemCommand(&.{ "env", "BOINK_LAYOUT=dvui", "sh", "tests/dvui/window/run.sh" }) };

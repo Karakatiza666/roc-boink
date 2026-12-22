@@ -8,7 +8,7 @@
 ; relative URL "answer" is the app's file.
 (test "calculator: lifted parts and a reply applied at reply time"
   (setup
-    (app "examples/calculator/app.roc")
+    (app "examples/calculator_l3/app.roc")
     (initial-location "/calculator/")
     (hosts web))
   (steps

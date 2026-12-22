@@ -60,7 +60,7 @@ function routeFor(app, rest) {
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
-      // A data file of an app, for example examples/calculator/www/answer.
+      // A data file of an app, for example examples/calculator_l3/www/answer.
       return /^\/[a-z0-9_]+$/.test(rest) ? { files: [`${ex}/www${rest}`], type: 'text/plain' } : null;
   }
 }

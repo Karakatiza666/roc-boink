@@ -112,7 +112,7 @@ The examples in `examples/dvui/`:
 | `counter.roc` | The smallest app |
 | `todos.roc` | `each`, a theme switch, `Style`, write hints |
 | `tests/dvui/apps/todos_css.roc` | the same todos styled with a stylesheet, classes and inline CSS (`Dvui.stylesheet`, `class`, `style("...")`) |
-| `examples/dvui/tailwind/todos.roc` | the todos styled with Tailwind v4 classes: `app.css` (Tailwind and the `boink.css` theme preset) generates `tw.css`, compiled in; `--live-css=FILE` reloads it while `tailwindcss --watch` runs (COOKBOOK.md, "Styling with Tailwind") |
+| `examples/dvui/tailwind_l3/todos.roc` | the todos styled with Tailwind v4 classes: `app.css` (Tailwind and the `boink.css` theme preset) generates `tw.css`, compiled in; `--live-css=FILE` reloads it while `tailwindcss --watch` runs (COOKBOOK.md, "Styling with Tailwind") |
 | `signup.roc` | Form widgets, `styled`, `on_click_run` |
 | `search.roc` | Search as you type: an `effect` keyed by the query, `on_input_latest`, a test script |
 | `dashboard.roc` | Five requests at once with partial results, `Task.all!`, `Task.timeout!` |

@@ -175,7 +175,7 @@ review = |m|
 
 ## Components
 
-A component is a type module, `Counter.roc`: `Counter :: [].{ Model, init, actions, a view }`. Its actions are plain named functions (`Counter.inc : Counter.Model -> Counter.Model`), so `expect` tests call them with no view and no host. The parent mounts the view with `Dvui.focus(lens, Counter.ui)` and routes no messages. See `examples/dvui/pages.roc` and `examples/dvui/Counter.roc`. Give the view another name than `view` (it would shadow the app's `view`), and do not give a type alias and a nominal type the same name in one module (the compiler crashes). Name the app's non-trivial handlers too (`add`, `review`) and test them the same way.
+A component is a type module, `Counter.roc`: `Counter :: [].{ Model, init, actions, a view }`. Its actions are plain named functions (`Counter.inc : Counter.Model -> Counter.Model`), so `expect` tests call them with no view and no host. The parent mounts the view with `Dvui.focus(lens, Counter.ui)` and routes no messages. See `examples/dvui/pages_l3.roc` and `examples/dvui/Counter.roc`. Give the view another name than `view` (it would shadow the app's `view`), and do not give a type alias and a nominal type the same name in one module (the compiler crashes). Name the app's non-trivial handlers too (`add`, `review`) and test them the same way.
 
 ## Handlers that start tasks (`Ctx`)
 

@@ -13,7 +13,7 @@ import html.Anim
 import "tw.css" as tw : Str
 
 # The todo list styled with Tailwind v4 on the Blitz platform (milestone M2,
-# docs/gpu/blitz-design.md 7.3): the DVUI example (examples/dvui/tailwind/todos.roc) written
+# docs/gpu/blitz-design.md 7.3): the DVUI example (examples/dvui/tailwind_l3/todos.roc) written
 # against `packages/html`, the web's frontend, so the same view runs in a browser.
 #
 # The stylesheet is a `<style>` element in the view with Tailwind's output compiled in

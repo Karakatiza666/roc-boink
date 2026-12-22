@@ -265,6 +265,7 @@ sdk() {
 	platform_dir "$stage/boink-dvui-platform-headless" headless ../boink/main.roc
 	# The examples, with headers pointing at the folders of the archive.
 	for f in examples/dvui/*_l3/*.roc examples/dvui/*_l3/*.test.txt examples/dvui/*_l3/*.test.expected; do
+		case $f in */pages_l3/* | */tailwind_l3/*) continue ;; esac
 		[ -f "$f" ] && cp "$f" "$stage/examples/"
 	done
 	[ -d examples/dvui/widgets_l3/assets ] && cp -r examples/dvui/widgets_l3/assets "$stage/examples/"
@@ -277,7 +278,7 @@ sdk() {
 	done
 	# CSS M2: the Tailwind todos (examples/tailwind/: app.css, the generated tw.css, todos.roc).
 	mkdir -p "$stage/examples/tailwind"
-	cp examples/dvui/tailwind/todos.roc examples/dvui/tailwind/app.css examples/dvui/tailwind/tw.css examples/dvui/tailwind/todos.html "$stage/examples/tailwind/"
+	cp examples/dvui/tailwind_l3/todos.roc examples/dvui/tailwind_l3/app.css examples/dvui/tailwind_l3/tw.css examples/dvui/tailwind_l3/todos.html "$stage/examples/tailwind/"
 	replace "$stage/examples/tailwind/todos.roc" 'pf: platform "../../../platforms/dvui/main.roc"' 'pf: platform "../../boink-dvui-platform/main.roc"'
 	replace "$stage/examples/tailwind/todos.roc" 'core: "../../../packages/core/main.roc"' 'core: "../../boink/main.roc"'
 	replace "$stage/examples/tailwind/todos.roc" 'dvui: "../../../packages/dvui/main.roc"' 'dvui: "../../boink-dvui/main.roc"'

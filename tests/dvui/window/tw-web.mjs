@@ -1,4 +1,4 @@
-// CSS M2: examples/dvui/tailwind/todos.html (todos.roc's class strings, the same tw.css)
+// CSS M2: examples/dvui/tailwind_l3/todos.html (todos.roc's class strings, the same tw.css)
 // in headless Chromium at the window's size, light and dark, with the pointer over the
 // first row: the web half of the by-eye comparison with the desktop window's screenshots.
 //   PLAYWRIGHT_BROWSERS_PATH=tools/ms-playwright node tests/dvui/window/tw-web.mjs OUT_DIR
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { browserEnv } from '../../../scripts/browser-env.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const page_url = pathToFileURL(path.join(here, '../../../examples/dvui/tailwind/todos.html')).href;
+const page_url = pathToFileURL(path.join(here, '../../../examples/dvui/tailwind_l3/todos.html')).href;
 const out = process.argv[2];
 const browser = await chromium.launch({ env: browserEnv() });
 try {

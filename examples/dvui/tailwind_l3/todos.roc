@@ -29,7 +29,7 @@ import "tw.css" as tw : Str
 # Tailwind's palette for the dark variant (`dark:bg-slate-800`), which `app.css` turns
 # into a class-driven variant: the window carries `dark` while `m.dark` is set.
 #
-# The dev loop (hot reload, no restart): `todos --live-css=examples/dvui/tailwind/tw.css`
+# The dev loop (hot reload, no restart): `todos --live-css=examples/dvui/tailwind_l3/tw.css`
 # while `tailwindcss -i app.css -o tw.css --watch` runs. The app follows the file
 # (`File.follow_text!`) and shows each new text through `Dvui.stylesheet_of`; the
 # model (the todos, the draft) survives. Without the flag it uses the compiled-in copy.

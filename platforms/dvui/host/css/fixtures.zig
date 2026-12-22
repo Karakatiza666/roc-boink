@@ -123,7 +123,7 @@ fn parseTree(a: std.mem.Allocator, src: []const u8) !Tree {
 }
 
 /// Sheets a case can `include` (CSS M2): Tailwind v4.3.5's output for
-/// tests/dvui/tailwind/kitchen.roc and examples/dvui/tailwind/todos.roc.
+/// tests/dvui/tailwind/kitchen.roc and examples/dvui/tailwind_l3/todos.roc.
 const includes = [_]struct { []const u8, []const u8 }{
     .{ "tailwind/kitchen.css", @embedFile("tailwind/kitchen.css") },
     .{ "tailwind/todos.css", @embedFile("tailwind/todos.css") },

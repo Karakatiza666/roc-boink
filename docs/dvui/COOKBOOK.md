@@ -751,7 +751,7 @@ item = Dvui.row([Dvui.class("todo")], [Dvui.checkbox([Dvui.checked_of(|t| t.done
 
 ## Styling with Tailwind
 
-Tailwind v4's classes work through the same CSS engine as any stylesheet (docs/gpu/styling-css.md, milestone M2): Tailwind's own CLI turns the classes in your `.roc` files into a plain CSS file, the app compiles that file in, and the host parses and cascades it like the CSS above. Nothing in the host knows about Tailwind. The example is `examples/dvui/tailwind/` (`todos.roc`, `app.css`, the generated `tw.css`, and `todos.html`, the same classes on a web page).
+Tailwind v4's classes work through the same CSS engine as any stylesheet (docs/gpu/styling-css.md, milestone M2): Tailwind's own CLI turns the classes in your `.roc` files into a plain CSS file, the app compiles that file in, and the host parses and cascades it like the CSS above. Nothing in the host knows about Tailwind. The example is `examples/dvui/tailwind_l3/` (`todos.roc`, `app.css`, the generated `tw.css`, and `todos.html`, the same classes on a web page).
 
 **1. The Tailwind input**, `app.css` next to the app:
 
@@ -767,14 +767,14 @@ Tailwind v4's classes work through the same CSS engine as any stylesheet (docs/g
 **2. Generate `tw.css`** with the pinned Tailwind CLI (v4.3.5, MIT, one executable, no Node). In this checkout, `scripts/tailwind.sh` downloads it on first use into `tools/tailwind/` and checks its SHA-256:
 
 ```sh
-scripts/tailwind.sh -i examples/dvui/tailwind/app.css -o examples/dvui/tailwind/tw.css
+scripts/tailwind.sh -i examples/dvui/tailwind_l3/app.css -o examples/dvui/tailwind_l3/tw.css
 zig build tailwind          # the same for every Tailwind example
 zig build tailwind-check    # fails when a checked-in tw.css is stale
 ```
 
 `roc build` has no pre-build hook, so run the CLI before `roc build` (a Makefile line, or by hand after a class change). The release SDK ships the same script as `scripts/tailwind.sh`. Only apps that use Tailwind need it, and the generated CSS is checked in, so a plain `roc build` needs nothing extra.
 
-**3. Compile it in and use the classes** (excerpt of `examples/dvui/tailwind/todos.roc`):
+**3. Compile it in and use the classes** (excerpt of `examples/dvui/tailwind_l3/todos.roc`):
 
 ```roc
 import "tw.css" as tw : Str
@@ -792,8 +792,8 @@ view =
 **The dev loop** (hot reload, no restart, the model survives): run Tailwind in watch mode, and have the app follow the file in dev runs.
 
 ```sh
-scripts/tailwind.sh -i examples/dvui/tailwind/app.css -o examples/dvui/tailwind/tw.css --watch &
-./todos --live-css=examples/dvui/tailwind/tw.css
+scripts/tailwind.sh -i examples/dvui/tailwind_l3/app.css -o examples/dvui/tailwind_l3/tw.css --watch &
+./todos --live-css=examples/dvui/tailwind_l3/tw.css
 ```
 
 The app keeps the sheet in its model (`Dvui.stylesheet_of(|m| m.css)`, the compiled-in `tw` by default) and a task follows the file: `Dvui.effect(|m| m.live_css, live_css!)`, where `live_css!` calls `File.follow_text!(io, path, |css, c| { c.write!(|m| { ..m, css }); Ok({}) })`. Every save of a `.roc` file makes Tailwind rewrite `tw.css`, and the window restyles: a parse and a cascade of the window, about a millisecond.
@@ -984,11 +984,11 @@ view =
 	)
 ```
 
-- A component is a namespace (`Stepper :: [].{ ... }`) with its state type, its constructors, its actions and a view of its state. `Dvui.focus(lens, Stepper.ui)` mounts it. Do not name the view `view`, since that shadows the app's `view`. A bigger component goes in its own type module (`Counter.roc` next to the app, `import Counter`): `examples/dvui/pages/` has one, mounted twice.
+- A component is a namespace (`Stepper :: [].{ ... }`) with its state type, its constructors, its actions and a view of its state. `Dvui.focus(lens, Stepper.ui)` mounts it. Do not name the view `view`, since that shadows the app's `view`. A bigger component goes in its own type module (`Counter.roc` next to the app, `import Counter`): `examples/dvui/pages_l3/` has one, mounted twice.
 - Actions are plain named functions (`Counter.inc`), and so are an app's non-trivial handlers (`add`, `cap`): `expect Counter.inc(Counter.init("a")).count == 1` tests them with no view and no host. `Lens.lawful(lens, sample, f)` checks a hand-written lens in an `expect`.
 - `Dvui.each` and `Dvui.focus` need `==` on the part (they skip parts that did not change). `Remote` has `==`. For a part with a function inside, use `Dvui.each_any` or `Dvui.focus_any`.
 - **A list that the lens computes** (a filter): `Lens.filtered(items_lens, keep, key)` with plain `Dvui.each` (or its other name, `Dvui.each_computed`). Every item write, also from `on_click_run`, `on_*_with` or a task node in the row, stays in place, so the merge keeps the hidden items where they were.
-- A tag-union part: `Dvui.focus_try(lens, view)` shows `view` on the `Ok` part; `Lens.case` makes the lens to one case, and `Dvui.switch_on` picks a page by a tag (`examples/dvui/pages/`).
+- A tag-union part: `Dvui.focus_try(lens, view)` shows `view` on the `Ok` part; `Lens.case` makes the lens to one case, and `Dvui.switch_on` picks a page by a tag (`examples/dvui/pages_l3/`).
 - **The parent decides:** `Dvui.focus_policy(lens, policy, view)` runs `policy` on the parent after every write from inside the child, to clamp, veto (reset a draft to its committed value) or route a request field. `Dvui.each_policy` is the list form ([CONCEPTS.md](CONCEPTS.md#parent-policies)).
 
 ## Shared state

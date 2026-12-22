@@ -1,9 +1,9 @@
 ; Converted from tests/dvui/scripts/pages.txt by scripts/spec-from-txt.py dvui
-; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/pages: switch_on over a page union, Lens.case
+; (docs/BOINK_SPECS.md 6.8, SP4b). examples/dvui/pages_l3: switch_on over a page union, Lens.case
 ; + focus_try, a component module mounted twice with focus_policy (batch 3A).
 (test "DVUI scripts/pages"
   (setup
-    (app "examples/dvui/pages/app.roc" dvui)
+    (app "examples/dvui/pages_l3/app.roc" dvui)
     (hosts dvui dvui-walk))
   (steps
     (expect-count (css "label.count") 0)

@@ -112,11 +112,11 @@ window todos "$TODOS" "$HERE/todos.txt" x11
 # CSS M1: the todos styled by a stylesheet and inline CSS (tests/dvui/apps/todos_css.roc):
 # the same steps, the same dispatch log, idle with the cascade on.
 window todos-css "$TODOS_CSS" "$HERE/todos.txt" x11
-# CSS M2: the Tailwind todos (examples/dvui/tailwind/), screenshots for the comparison
+# CSS M2: the Tailwind todos (examples/dvui/tailwind_l3/), screenshots for the comparison
 # with the same classes in Chromium (tw-web.mjs, when Playwright is installed), and the dev
 # loop: the app follows a copy of tw.css (--live-css); once the dark screenshot is
 # written, a rule is appended to the copy, and the window must restyle without a restart.
-cp "$ROOT/examples/dvui/tailwind/tw.css" "$DIR/live.css"
+cp "$ROOT/examples/dvui/tailwind_l3/tw.css" "$DIR/live.css"
 rm -f "$SCREENS/todos-tw-dark.png"
 (
 	i=0

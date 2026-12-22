@@ -1,4 +1,4 @@
-# CSS M2: examples/dvui/tailwind/todos.roc (Tailwind v4 classes through the general CSS
+# CSS M2: examples/dvui/tailwind_l3/todos.roc (Tailwind v4 classes through the general CSS
 # path) in a real window: the todos steps, screenshots (light, a hovered row, dark) for the
 # by-eye comparison with the same classes in Chromium (tw-web.mjs), idle with the cascade
 # on, and the dev loop: run.sh appends a rule to the followed copy of tw.css

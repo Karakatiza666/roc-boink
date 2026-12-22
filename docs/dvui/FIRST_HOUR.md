@@ -259,7 +259,7 @@ view =
 ```
 
 - `counter`'s handlers are `I64 -> I64`. Through `goal_lens` they change `m.goal`, and nothing else.
-- Mount the same component twice with two lenses, and it works on two parts. See "Components" in the cookbook for a component with its own state type, and `examples/dvui/pages/` for one in its own module (`Counter.roc`).
+- Mount the same component twice with two lenses, and it works on two parts. See "Components" in the cookbook for a component with its own state type, and `examples/dvui/pages_l3/` for one in its own module (`Counter.roc`).
 - A handler is a plain function, so give a non-trivial one a name and test it with no view: `expect add({ todos: [], draft: "milk", next: 0, goal: 3 }).todos.len() == 1`. `roc test examples/dvui/first.roc` runs the expects.
 - `Dvui.focus` redraws the part only when it changed (`==`). For a part without `==` use `Dvui.focus_any`.
 
