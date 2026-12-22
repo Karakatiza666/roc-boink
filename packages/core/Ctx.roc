@@ -158,7 +158,10 @@ Ctx(s) := {
 
 	## `root`, and the task also reads and writes at the root block, so it lives on when
 	## the block that started it goes: for a task on a cache of the root model
-	## (`ctx.top().at(users).run!(..)`). A task on an item must not use it.
+	## (`ctx.top().at(users).run!(..)`). A task on an item must not use it. On the `Ctx` of
+	## an item (an L3 `Html.each` row, a template `each` over a stored list) the task reads its
+	## item at the root block and stops with "stale each index": call `top` on the `Ctx` of the
+	## root, outside the item, and find the item there by its key.
 	top : Ctx(s) -> Ctx(s)
 	top = |ctx| {
 		send!: |q| {

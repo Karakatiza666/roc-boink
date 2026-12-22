@@ -1,5 +1,6 @@
 import Io
 import Lens
+import Loaded
 import Query
 
 ## A writer of one place of a task (docs/BOINK_TASK_WRITES.md 3.1 and Y0b): the
@@ -89,6 +90,35 @@ Writer(a) :: {
 		}
 		Ok({})
 	}
+
+	## The task of a load on the writer of its cache (docs/LOAD_DESIGN.md 3.7). For `Ok(k)`: when
+	## the entry of `k` is due, it writes `started`, runs `load!` and writes `finished`, with a
+	## `defer!` of `stopped` for a cancel or a crash; a shown node in a sweep writes `mark`; a
+	## load that runs is joined. For an `Err` it does nothing. `View.load` runs it on `Ctx.root`,
+	## the code that boink writes on `Ctx.top`.
+	load : Try(k, w), (k, Io({}) => Try(a, [Canceled, ..e])) -> (Io({}), Writer(Loaded(k, a, [Canceled, ..e])) => Try({}, [Canceled])) where [k.is_eq : k, k -> Bool]
+	load = |key, load!| |io, w|
+		match key {
+			Ok(k) => {
+				now = io.now!()
+				match w.read!(|q| q.due(k, now)) {
+					Fresh => {}
+					Join => {}
+					Mark => w.write!(|q| q.mark(k))
+					Load => {
+						# No wait between the read of `due` and this write: two nodes that mount together start one load.
+						w.write!(|q| q.started(k, now))
+						run = w.read!(|q| q.last_run())
+						w.defer!(|q| q.stopped(k, run))
+						result = load!(k, io)
+						at = io.now!()
+						w.write!(|q| q.finished(k, run, result, at))
+					}
+				}
+				Ok({})
+			}
+			Err(_) => Ok({})
+		}
 
 	## Wait until `g` of the place is `Ok`, as `Io.when!`: a cancellation point,
 	## then `g` again after each write to the model.

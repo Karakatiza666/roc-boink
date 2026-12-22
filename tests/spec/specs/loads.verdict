@@ -1,0 +1,134 @@
+test "Loaded: View.load, a chain, B1 to B6, the sweep"
+ok 1 stub-http "u1" "/u/1/r0" 200 "ann" :after 100
+ok 2 stub-http "p-ann" "/p/ann" 200 "p1" :after 50
+ok 3 stub-http "o1" "/o/1" 200 "other1" :after 100
+ok 4 expect-count text "user: loading" 1
+ok 5 click role button "home"
+ok 6 expect-count text "user: loading" 1
+ok 7 expect-count text "projects: loading" 1
+ok 8 expect-storage "n-u-1-r0" "1"
+ok 9 expect-storage "n-o-1" "1"
+ok 10 expect-no-storage "n-p-ann"
+ok 11 advance 100
+ok 12 expect-count text "user: ann" 1
+ok 13 expect-count text "other: other1" 1
+ok 14 expect-storage "n-p-ann" "1"
+ok 15 advance 200
+ok 16 expect-count text "projects: p1" 1
+ok 17 expect-count text "part: shown" 1
+ok 18 expect-storage "n-u-1-r0" "1"
+ok 19 click role button "round"
+ok 20 stub-http "u1-down" "/u/1/r1" 500 "down" :after 100
+ok 21 click role button "reload"
+ok 22 expect-count text "busy: yes" 1
+ok 23 expect-count text "user: ann" 1
+ok 24 advance 100
+ok 25 expect-count text "user: ann" 1
+ok 26 expect-count text "busy: no" 1
+ok 27 expect-count text "problem: failed" 1
+ok 28 expect-count text "projects: p1" 1
+ok 29 advance 1000
+ok 30 expect-storage "n-u-1-r1" "1"
+ok 31 expect-storage "n-p-ann" "1"
+ok 32 click role button "round"
+ok 33 stub-http "u1-late" "/u/1/r2" 200 "late" :after 100
+ok 34 stub-http "p-eve" "/p/eve" 200 "p2"
+ok 35 click role button "reload"
+ok 36 expect-count text "busy: yes" 1
+ok 37 click role button "set"
+ok 38 expect-count text "user: eve" 1
+ok 39 expect-count text "busy: no" 1
+ok 40 expect-count text "problem: none" 1
+ok 41 advance 100
+ok 42 expect-count text "user: eve" 1
+ok 43 expect-count text "projects: p2" 1
+ok 44 expect-storage "n-u-1-r2" "1"
+ok 45 click role button "round"
+ok 46 stub-http "u1-new" "/u/1/r3" 200 "ann2" :after 100
+ok 47 stub-http "p-ann2" "/p/ann2" 200 "p3"
+ok 48 click role button "reload"
+ok 49 advance 100
+ok 50 expect-count text "user: ann2" 1
+ok 51 expect-count text "projects: p3" 1
+ok 52 advance 1000
+ok 53 expect-storage "n-u-1-r3" "1"
+ok 54 stub-http "u2" "/u/2/r3" 200 "bob" :after 100
+ok 55 stub-http "o2" "/o/2" 200 "other2"
+ok 56 stub-http "p-bob" "/p/bob" 200 "p4"
+ok 57 click role button "next"
+ok 58 expect-count text "user: loading" 1
+ok 59 click role button "cancel"
+ok 60 expect-count text "user: canceled" 1
+ok 61 expect-count text "projects: canceled" 1
+ok 62 advance 1000
+ok 63 expect-count text "part: failed" 1
+ok 64 expect-count text "user: canceled" 1
+ok 65 click role button "away"
+ok 66 click role button "home"
+ok 67 advance 1000
+ok 68 expect-count text "user: canceled" 1
+ok 69 expect-storage "n-u-2-r3" "1"
+ok 70 click role button "reload"
+ok 71 expect-storage "n-u-2-r3" "2"
+ok 72 advance 100
+ok 73 expect-count text "user: bob" 1
+ok 74 advance 1000
+ok 75 expect-storage "n-u-2-r3" "2"
+ok 76 stub-http "u3" "/u/3/r3" 500 "down" :after 200
+ok 77 stub-http "o3" "/o/3" 500 "down"
+ok 78 click role button "next"
+ok 79 expect-count text "user: loading" 1
+ok 80 advance 160
+ok 81 expect-count text "part: pending" 1
+ok 82 advance 100
+ok 83 expect-count text "user: failed" 1
+ok 84 advance 200
+ok 85 expect-count text "part: failed" 1
+ok 86 advance 200
+ok 87 expect-count text "user: failed" 1
+ok 88 expect-count text "busy: no" 1
+ok 89 expect-count text "other: failed" 1
+ok 90 expect-storage "n-o-3" "1"
+ok 91 stub-http "u9" "/u/9/r3" 200 "nine" :after 100
+ok 92 click role button "fetch 9"
+ok 93 expect-count text "nine: loading busy" 1
+ok 94 click role button "stop 9"
+ok 95 advance 200
+ok 96 expect-count text "nine: canceled idle" 1
+ok 97 expect-storage "n-u-9-r3" "1"
+ok 98 stub-http "r1" "/r/1" 200 "r1" :after 50
+ok 99 stub-http "r2" "/r/2" 200 "r2" :after 50
+ok 100 stub-http "r3" "/r/3" 200 "r3" :after 50
+ok 101 stub-http "r4" "/r/4" 200 "r4" :after 50
+ok 102 stub-http "r5" "/r/5" 200 "r5" :after 50
+ok 103 stub-http "r6" "/r/6" 200 "r6" :after 50
+ok 104 stub-http "r7" "/r/7" 200 "r7" :after 50
+ok 105 click role button "rows 1"
+ok 106 advance 50
+ok 107 expect-count text "rows: r1" 1
+ok 108 click role button "rows 2"
+ok 109 advance 50
+ok 110 expect-count text "rows: r2" 1
+ok 111 advance 600
+ok 112 click role button "rows 3"
+ok 113 advance 50
+ok 114 expect-count text "rows: r3" 1
+ok 115 click role button "rows 1"
+ok 116 advance 50
+ok 117 expect-count text "rows: r1" 1
+ok 118 expect-storage "n-r-2" "1"
+ok 119 click role button "rows 4 5 6"
+ok 120 advance 3000
+ok 121 expect-count text "rows: r4 r5 r6" 1
+ok 122 expect-storage "n-r-4" "1"
+ok 123 expect-storage "n-r-5" "1"
+ok 124 expect-storage "n-r-6" "1"
+ok 125 click role button "rows 4 5 6 7"
+ok 126 advance 3000
+ok 127 expect-count text "rows: r4 r5 r6 r7" 1
+ok 128 expect-storage "n-r-4" "1"
+ok 129 expect-storage "n-r-5" "1"
+ok 130 expect-storage "n-r-6" "1"
+ok 131 expect-storage "n-r-7" "1"
+ok 132 expect-law
+passed 132 of 132

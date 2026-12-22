@@ -1712,9 +1712,9 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         },
     }) });
     addJobs(b, host.root_module);
-    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net} and tests/android/lazy_tpl for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
+    const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net}, tests/android/lazy_tpl and tests/spec/loads_l3/android.roc for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
-    // `app`: the app file, when it is not `<dir>/app.roc`.
+    // `app`: an L3 app at that path, with `module` the .roc module beside it.
     const apps = [_]struct { name: []const u8, module: []const u8, twin: []const u8 = "", in: []const u8 = "examples", app: []const u8 = "" }{
         .{ .name = "counter", .module = "Counter", .twin = "counter" },
         .{ .name = "controls", .module = "Controls" },
@@ -1751,6 +1751,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "worker", .module = "", .app = "tests/spec/worker/app_android.roc" },
         // LD3M: `Ctx.top` (tests/spec/specs/top.scm): a top task of a row that went writes at the root.
         .{ .name = "top", .module = "Top", .in = "tests" },
+        // LD4: `Loaded` and `View.load` in L3 (the app of tests/spec/specs/loads.scm): a chain, B1 to B6, the sweep.
+        .{ .name = "loads", .module = "Loads", .app = "tests/spec/loads_l3/android.roc" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1759,8 +1761,13 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         const app_dir = if (std.mem.eql(u8, app.in, "tests")) b.fmt("tests/android/{s}_tpl", .{app.name}) else b.fmt("examples/android/{s}", .{app.name});
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("android-{s}.a", .{app.name}));
-        build_app.addFileArg(b.path(if (app.app.len > 0) app.app else b.fmt("{s}/app.roc", .{app_dir})));
-        if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
+        if (app.app.len > 0) {
+            build_app.addFileArg(b.path(app.app));
+            if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.roc", .{ std.fs.path.dirname(app.app).?, app.module })));
+        } else {
+            build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{app_dir})));
+            if (app.module.len > 0) build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ app_dir, app.module })));
+        }
         for ([_][]const u8{ "main.roc", "Host.roc", "Worker.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/android/{s}", .{f})));
         build_app.has_side_effects = true;
         if (boink_step) |s| build_app.step.dependOn(s);

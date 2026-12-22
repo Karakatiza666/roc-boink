@@ -1,0 +1,87 @@
+# tests/spec/loads_l3/android.roc (the L3 app of tests/spec/specs/loads.scm) on the Android
+# recording sink (LD4, docs/LOAD_DESIGN.md 3). The host answers each request with `reply N`.
+# A chain (the projects wait for the user), a second cache with the same key (B2), a failed
+# reload that keeps the value (B6), a `set` during a load that stays when the late answer comes
+# (B4), a canceled first load that stays canceled over a page that goes and comes back and
+# loads again at `reload` (B1), a server that fails with a slow failed part (2 requests), a
+# handler's load canceled by its key (`stopped`), `keep: 1`: an eviction, then three shown keys
+# with one request each (B3).
+start
+click button "home"
+reply 1 200 "ann"
+reply 2 200 "other1"
+advance 100
+reply 3 200 "p1"
+advance 200
+dump
+click button "round"
+click button "reload"
+reply 4 500 "down"
+advance 1000
+dump
+click button "round"
+click button "reload"
+click button "set"
+reply 5 200 "late"
+reply 6 200 "p2"
+advance 100
+dump
+click button "round"
+click button "reload"
+reply 7 200 "ann2"
+advance 100
+reply 8 200 "p3"
+advance 1000
+dump
+click button "next"
+click button "cancel"
+reply 10 200 "other2"
+advance 1000
+click button "away"
+click button "home"
+advance 1000
+dump
+click button "reload"
+reply 9 200 "late bob"
+reply 11 200 "bob"
+advance 100
+reply 12 200 "p4"
+advance 1000
+dump
+click button "next"
+reply 14 500 "down"
+advance 160
+reply 13 500 "down"
+advance 300
+reply 15 500 "down"
+advance 3000
+dump
+click button "fetch 9"
+click button "stop 9"
+reply 16 200 "nine"
+advance 200
+dump
+click button "rows 1"
+reply 17 200 "r1"
+advance 50
+click button "rows 2"
+reply 18 200 "r2"
+advance 650
+click button "rows 3"
+reply 19 200 "r3"
+advance 50
+click button "rows 1"
+reply 20 200 "r1 again"
+advance 50
+dump
+click button "rows 4 5 6"
+reply 21 200 "r4"
+reply 22 200 "r5"
+reply 23 200 "r6"
+advance 3000
+dump
+click button "rows 4 5 6 7"
+reply 24 200 "r7"
+advance 3000
+dump
+render

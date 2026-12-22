@@ -6,6 +6,7 @@
 # Then examples/android/sheets and tabs built for iOS: the probe pushes, pops, opens and closes sheets and a cover, holds a close with
 # a guard, changes tabs and opens a link of the app's scheme; tests/ios/nav_check.py checks the log (NV12, the native stack).
 # Then the app of tests/android/images: remote images, their cache and their failure (tests/ios/images_check.py).
+# Then the L3 app of tests/spec/specs/loads.scm: `Loaded` and `View.load` against a local server (tests/ios/loads_check.py).
 # Job dev: `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 name: ios
@@ -173,6 +174,20 @@ jobs:
           codesign --force --sign - .tmp/ios/sim/images.app
           xcrun simctl install booted .tmp/ios/sim/images.app
           python3 -I tests/ios/images_check.py dev.boink.images out/live/images
+      - name: loads in the simulator
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # The L3 app of tests/spec/specs/loads.scm, built for iOS: the platform and the base of the URLs differ.
+          cp -R tests/spec/loads_l3 examples/ios/loads
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/loads/android.roc
+          sed -i '' 's|^base_url = ""|base_url = "http://127.0.0.1:8767"|' examples/ios/loads/Loads.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/loads.a examples/ios/loads/android.roc
+          scripts/ios.sh link sim .tmp/ios/loads.a .tmp/ios/sim/loads.app --bundle-id dev.boink.loads
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" .tmp/ios/sim/loads.app/Info.plist
+          codesign --force --sign - .tmp/ios/sim/loads.app
+          xcrun simctl install booted .tmp/ios/sim/loads.app
+          python3 -I tests/ios/loads_check.py dev.boink.loads out/live/loads
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

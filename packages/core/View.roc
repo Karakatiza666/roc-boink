@@ -6,8 +6,10 @@ import Ctx
 import Io
 import Lazy
 import Lens
+import Loaded
 import Query
 import Stored
+import Writer
 
 ## A view: a template with holes that read the model. Build it one time.
 ## Its meaning is `render`: one model in, one page out.
@@ -288,6 +290,40 @@ View(s) := [
 						|s, _, _, _, ctx| {
 							k = key(s)
 							ctx.root().first!("query:${k}", |io| query_load!(k, lens, max_age_ms, load!, io))
+							s
+						},
+					),
+				),
+			),
+		)
+
+	## The node of a load, for L3 (docs/LOAD_DESIGN.md 3.7): keep the entry of the load that
+	## `of` gives loaded while the node is mounted. `lens` is the place of the cache in the model,
+	## the cache that `of` reads: `View.load(users, |m| m.users.entry(m.user_id).from(get_user!))`.
+	## The node looks at its entry at its mount, at a new key, at an `invalidate`, a `recheck` or a
+	## `remove` of it, and at a sweep (3.5); it loads when the entry is due (3.4). Nodes of one key
+	## share one load. A key that waits (`entry_try` with an `Err`) loads nothing.
+	##
+	## The load is a task of the app's root (`Ctx.root`): it ends and lands in the cache also when
+	## the node goes first. In the view of an `each` item, the lens starts at the item, so the
+	## load ends with its item: put the node in the parent, or use a template. It shows nothing.
+	load : Lens(s, Loaded(k, a, [Canceled, ..e])), (s -> Loaded.Load(k, a, [Canceled, ..e])) -> View(s) where [k.is_eq : k, k -> Bool]
+	load = |lens, of|
+		Switch(
+			2,
+			|s, _, _| of(s).marker(),
+			|_| Sub(
+				"task",
+				"load",
+				On(
+					"task",
+					0,
+					With(
+						|s, _, _, _, ctx| {
+							l = of(s)
+							key = l.key
+							load! = l.load!
+							ctx.root().run!(|io| (Writer.load(key, load!))(io.effects(), Writer.of(io, 0, lens)))
 							s
 						},
 					),

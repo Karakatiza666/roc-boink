@@ -1,0 +1,831 @@
+> start
+= TEMPLATE 3 PROTO 48 HANDLER 14 SLOT 2 CLONE 3 TEXT 7 | views 25 calls 9 blocks 3
+> click button "home"
+= TEMPLATE 7 PROTO 15 SLOT 6 CLONE 9 TEXT 1 REMOVE 3 TIMER 1 | views 4 calls 105 blocks 9 tasks 3
+  @0 t1 start root
+  @0 t2 start root
+  @0 t3 start root
+  @0 t4 start
+  @0 t1 write (calls 15)
+  @0 t1 http 1 GET /u/1/r0
+  @0 t2 write (calls 15)
+  @0 t2 end
+  @0 t3 write (calls 15)
+  @0 t3 http 2 GET /o/1
+  @0 t4 sleep 150
+  @0 t5 start root
+  @0 t6 start root
+  @0 t5 write (calls 15)
+  @0 t5 end
+  @0 t6 write (calls 15)
+  @0 t6 end
+> reply 1 200 "ann"
+= CLONE 3 TEXT 2 REMOVE 3 | views 0 calls 105 blocks 9 tasks 3
+  @0 t1 http 1 answered 200
+  @0 t4 cancel (block gone)
+  @0 t1 write (calls 15)
+  @0 t1 write (calls 15)
+  @0 t1 defer applied (calls 15)
+  @0 t1 end
+  @0 t4 sleep: canceled
+  @0 t4 write dropped (canceled)
+  @0 t4 end (canceled)
+  @0 t7 start root
+  @0 t8 start
+  @0 t7 write (calls 15)
+  @0 t7 http 3 GET /p/ann
+  @0 t8 sleep 150
+  @0 t9 start root
+  @0 t9 write (calls 15)
+  @0 t9 end
+> reply 2 200 "other1"
+= TEMPLATE 2 PROTO 3 SLOT 1 CLONE 2 TEXT 1 REMOVE 1 | views 1 calls 75 blocks 9 tasks 2
+  @0 t3 http 2 answered 200
+  @0 t3 write (calls 15)
+  @0 t3 write (calls 15)
+  @0 t3 defer applied (calls 15)
+  @0 t3 end
+  @0 t10 start root
+  @0 t10 write (calls 15)
+  @0 t10 end
+> advance 100
+= | views 0 calls 0 blocks 9 tasks 2
+> reply 3 200 "p1"
+= TEXT 1 | views 0 calls 45 blocks 9 tasks 1
+  @100 t7 http 3 answered 200
+  @100 t7 write (calls 15)
+  @100 t7 write (calls 15)
+  @100 t7 defer applied (calls 15)
+  @100 t7 end
+> advance 200
+= TEMPLATE 2 PROTO 5 SLOT 1 CLONE 2 REMOVE 1 | views 2 calls 60 blocks 9
+  @150 t8 write (calls 15)
+  @150 t8 write (calls 15)
+  @150 t8 end
+  @150 t11 start root
+  @150 t11 write (calls 15)
+  @150 t11 end
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: ann")
+    (text "busy: no")
+    (text "problem: none")
+    (text "projects: p1")
+    (text "other: other1")
+    (text "nine: loading idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: shown"))
+      (column))
+    (column)))
+> click button "round"
+= | views 0 calls 15 blocks 9
+> click button "reload"
+= CLONE 2 TEXT 1 REMOVE 2 TIMER 1 | views 0 calls 60 blocks 9 tasks 1
+  @300 t12 start root
+  @300 t12 write (calls 15)
+  @300 t12 http 4 GET /u/1/r1
+  @300 t13 start root
+  @300 t13 write (calls 15)
+  @300 t13 end
+> reply 4 500 "down"
+= TEXT 2 TIMER_CANCEL 1 | views 0 calls 45 blocks 9
+  @300 t12 http 4 answered 500
+  @300 t12 write (calls 15)
+  @300 t12 write (calls 15)
+  @300 t12 defer applied (calls 15)
+  @300 t12 end
+> advance 1000
+= | views 0 calls 0 blocks 9
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: ann")
+    (text "busy: no")
+    (text "problem: failed")
+    (text "projects: p1")
+    (text "other: other1")
+    (text "nine: loading idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: shown"))
+      (column))
+    (column)))
+> click button "round"
+= | views 0 calls 15 blocks 9
+> click button "reload"
+= CLONE 2 TEXT 1 REMOVE 2 TIMER 1 | views 0 calls 60 blocks 9 tasks 1
+  @1300 t14 start root
+  @1300 t14 write (calls 15)
+  @1300 t14 http 5 GET /u/1/r2
+  @1300 t15 start root
+  @1300 t15 write (calls 15)
+  @1300 t15 end
+> click button "set"
+= CLONE 2 TEXT 4 REMOVE 2 | views 0 calls 60 blocks 9 tasks 2
+  @1300 t16 start root
+  @1300 t16 write (calls 15)
+  @1300 t16 http 6 GET /p/eve
+  @1300 t17 start root
+  @1300 t17 write (calls 15)
+  @1300 t17 end
+> reply 5 200 "late"
+= | views 0 calls 45 blocks 9 tasks 1
+  @1300 t14 http 5 answered 200
+  @1300 t14 write (calls 15)
+  @1300 t14 write (calls 15)
+  @1300 t14 defer applied (calls 15)
+  @1300 t14 end
+> reply 6 200 "p2"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 45 blocks 9
+  @1300 t16 http 6 answered 200
+  @1300 t16 write (calls 15)
+  @1300 t16 write (calls 15)
+  @1300 t16 defer applied (calls 15)
+  @1300 t16 end
+> advance 100
+= | views 0 calls 0 blocks 9
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: eve")
+    (text "busy: no")
+    (text "problem: none")
+    (text "projects: p2")
+    (text "other: other1")
+    (text "nine: loading idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: shown"))
+      (column))
+    (column)))
+> click button "round"
+= | views 0 calls 15 blocks 9
+> click button "reload"
+= CLONE 2 TEXT 1 REMOVE 2 TIMER 1 | views 0 calls 60 blocks 9 tasks 1
+  @1400 t18 start root
+  @1400 t18 write (calls 15)
+  @1400 t18 http 7 GET /u/1/r3
+  @1400 t19 start root
+  @1400 t19 write (calls 15)
+  @1400 t19 end
+> reply 7 200 "ann2"
+= CLONE 2 TEXT 3 REMOVE 2 | views 0 calls 105 blocks 9 tasks 1
+  @1400 t18 http 7 answered 200
+  @1400 t18 write (calls 15)
+  @1400 t18 write (calls 15)
+  @1400 t18 defer applied (calls 15)
+  @1400 t18 end
+  @1400 t20 start root
+  @1400 t20 write (calls 15)
+  @1400 t20 http 8 GET /p/ann2
+  @1400 t21 start root
+  @1400 t21 write (calls 15)
+  @1400 t21 end
+> advance 100
+= | views 0 calls 0 blocks 9 tasks 1
+> reply 8 200 "p3"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 45 blocks 9
+  @1500 t20 http 8 answered 200
+  @1500 t20 write (calls 15)
+  @1500 t20 write (calls 15)
+  @1500 t20 defer applied (calls 15)
+  @1500 t20 end
+> advance 1000
+= | views 0 calls 0 blocks 9
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: ann2")
+    (text "busy: no")
+    (text "problem: none")
+    (text "projects: p3")
+    (text "other: other1")
+    (text "nine: loading idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: shown"))
+      (column))
+    (column)))
+> click button "next"
+= CLONE 7 TEXT 4 REMOVE 6 TIMER 1 | views 1 calls 105 blocks 9 tasks 3
+  @2500 t22 start root
+  @2500 t23 start root
+  @2500 t24 start root
+  @2500 t25 start
+  @2500 t22 write (calls 15)
+  @2500 t22 http 9 GET /u/2/r3
+  @2500 t23 write (calls 15)
+  @2500 t23 end
+  @2500 t24 write (calls 15)
+  @2500 t24 http 10 GET /o/2
+  @2500 t25 sleep 150
+  @2500 t26 start root
+  @2500 t27 start root
+  @2500 t26 write (calls 15)
+  @2500 t26 end
+  @2500 t27 write (calls 15)
+  @2500 t27 end
+> click button "cancel"
+= CLONE 1 TEXT 4 REMOVE 1 | views 0 calls 15 blocks 9 tasks 3
+  @2500 t25 cancel (block gone)
+  @2500 t28 start
+  @2500 t25 sleep: canceled
+  @2500 t25 write dropped (canceled)
+  @2500 t25 end (canceled)
+  @2500 t28 sleep 150
+> reply 10 200 "other2"
+= CLONE 2 TEXT 1 REMOVE 1 | views 1 calls 75 blocks 9 tasks 2
+  @2500 t24 http 10 answered 200
+  @2500 t24 write (calls 15)
+  @2500 t24 write (calls 15)
+  @2500 t24 defer applied (calls 15)
+  @2500 t24 end
+  @2500 t29 start root
+  @2500 t29 write (calls 15)
+  @2500 t29 end
+> advance 1000
+= TEMPLATE 2 PROTO 5 SLOT 1 CLONE 2 REMOVE 1 TIMER 1 | views 2 calls 60 blocks 9 tasks 1
+  @2650 t28 write (calls 15)
+  @2650 t28 write (calls 15)
+  @2650 t28 end
+  @2650 t30 start root
+  @2650 t30 write (calls 15)
+  @2650 t30 end
+> click button "away"
+= CLONE 1 REMOVE 1 | views 1 calls 9 blocks 3 tasks 1
+> click button "home"
+= CLONE 7 REMOVE 1 TIMER 1 TIMER_CANCEL 1 | views 4 calls 60 blocks 9 tasks 2
+  @3500 t31 start root
+  @3500 t32 start root
+  @3500 t33 start root
+  @3500 t34 start
+  @3500 t31 write (calls 15)
+  @3500 t31 end
+  @3500 t32 write (calls 15)
+  @3500 t32 end
+  @3500 t33 write (calls 15)
+  @3500 t33 end
+  @3500 t34 sleep 150
+> advance 1000
+= TIMER 1 | views 0 calls 30 blocks 9 tasks 1
+  @3650 t34 write (calls 15)
+  @3650 t34 write (calls 15)
+  @3650 t34 end
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: canceled")
+    (text "busy: no")
+    (text "problem: canceled")
+    (text "projects: canceled")
+    (text "other: other2")
+    (text "nine: loading idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: failed"))
+      (column))
+    (column)))
+> click button "reload"
+= CLONE 2 TEXT 1 REMOVE 2 | views 0 calls 60 blocks 9 tasks 2
+  @4500 t35 start root
+  @4500 t35 write (calls 15)
+  @4500 t35 http 11 GET /u/2/r3
+  @4500 t36 start root
+  @4500 t36 write (calls 15)
+  @4500 t36 end
+> reply 9 200 "late bob"
+= TIMER 1 TIMER_CANCEL 1 | views 0 calls 45 blocks 9 tasks 1
+  @4500 t22 http 9 answered 200
+  @4500 t22 write (calls 15)
+  @4500 t22 write (calls 15)
+  @4500 t22 defer applied (calls 15)
+  @4500 t22 end
+> reply 11 200 "bob"
+= CLONE 3 TEXT 4 REMOVE 3 TIMER 1 TIMER_CANCEL 1 | views 0 calls 105 blocks 9 tasks 2
+  @4500 t35 http 11 answered 200
+  @4500 t35 write (calls 15)
+  @4500 t35 write (calls 15)
+  @4500 t35 defer applied (calls 15)
+  @4500 t35 end
+  @4500 t37 start root
+  @4500 t38 start
+  @4500 t37 write (calls 15)
+  @4500 t37 http 12 GET /p/bob
+  @4500 t38 sleep 150
+  @4500 t39 start root
+  @4500 t39 write (calls 15)
+  @4500 t39 end
+> advance 100
+= | views 0 calls 0 blocks 9 tasks 2
+> reply 12 200 "p4"
+= TEXT 1 | views 0 calls 45 blocks 9 tasks 1
+  @4600 t37 http 12 answered 200
+  @4600 t37 write (calls 15)
+  @4600 t37 write (calls 15)
+  @4600 t37 defer applied (calls 15)
+  @4600 t37 end
+> advance 1000
+= CLONE 2 REMOVE 1 | views 2 calls 60 blocks 9
+  @4650 t38 write (calls 15)
+  @4650 t38 write (calls 15)
+  @4650 t38 end
+  @4650 t40 start root
+  @4650 t40 write (calls 15)
+  @4650 t40 end
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: bob")
+    (text "busy: no")
+    (text "problem: none")
+    (text "projects: p4")
+    (text "other: other2")
+    (text "nine: loading idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: shown"))
+      (column))
+    (column)))
+> click button "next"
+= CLONE 7 TEXT 4 REMOVE 6 TIMER 1 | views 1 calls 105 blocks 9 tasks 3
+  @5600 t41 start root
+  @5600 t42 start root
+  @5600 t43 start root
+  @5600 t44 start
+  @5600 t41 write (calls 15)
+  @5600 t41 http 13 GET /u/3/r3
+  @5600 t42 write (calls 15)
+  @5600 t42 end
+  @5600 t43 write (calls 15)
+  @5600 t43 http 14 GET /o/3
+  @5600 t44 sleep 150
+  @5600 t45 start root
+  @5600 t46 start root
+  @5600 t45 write (calls 15)
+  @5600 t45 end
+  @5600 t46 write (calls 15)
+  @5600 t46 end
+> reply 14 500 "down"
+= TEMPLATE 2 PROTO 3 SLOT 1 CLONE 2 TEXT 1 REMOVE 1 | views 1 calls 75 blocks 9 tasks 2
+  @5600 t43 http 14 answered 500
+  @5600 t43 write (calls 15)
+  @5600 t43 write (calls 15)
+  @5600 t43 defer applied (calls 15)
+  @5600 t43 end
+  @5600 t47 start root
+  @5600 t47 write (calls 15)
+  @5600 t47 end
+> advance 160
+= CLONE 2 REMOVE 1 TIMER 1 | views 2 calls 60 blocks 9 tasks 1
+  @5750 t44 write (calls 15)
+  @5750 t44 write (calls 15)
+  @5750 t44 end
+  @5750 t48 start root
+  @5750 t48 write (calls 15)
+  @5750 t48 end
+> reply 13 500 "down"
+= CLONE 1 TEXT 4 REMOVE 1 TIMER 1 TIMER_CANCEL 1 | views 0 calls 60 blocks 9 tasks 1
+  @5760 t41 http 13 answered 500
+  @5760 t41 write (calls 15)
+  @5760 t41 write (calls 15)
+  @5760 t41 defer applied (calls 15)
+  @5760 t41 end
+  @5760 t49 start
+  @5760 t49 sleep 150
+> advance 300
+= CLONE 2 TEXT 1 REMOVE 1 TIMER 1 | views 2 calls 60 blocks 9 tasks 1
+  @5910 t49 write (calls 15)
+  @5910 t49 write (calls 15)
+  @5910 t49 end
+  @5910 t50 start root
+  @5910 t50 write (calls 15)
+  @5910 t50 http 15 GET /u/3/r3
+> reply 15 500 "down"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 45 blocks 9
+  @6060 t50 http 15 answered 500
+  @6060 t50 write (calls 15)
+  @6060 t50 write (calls 15)
+  @6060 t50 defer applied (calls 15)
+  @6060 t50 end
+> advance 3000
+= | views 0 calls 0 blocks 9
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: failed")
+    (text "busy: no")
+    (text "problem: failed")
+    (text "projects: failed")
+    (text "other: failed")
+    (text "nine: loading idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: failed"))
+      (column))
+    (column)))
+> click button "fetch 9"
+= TEXT 1 TIMER 1 | views 0 calls 30 blocks 9 tasks 1
+  @9060 t51 start root
+  @9060 t51 write (calls 15)
+  @9060 t51 http 16 GET /u/9/r3
+> click button "stop 9"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 30 blocks 9
+  @9060 t51 cancel (key)
+  @9060 t51 http 16 canceled
+  @9060 t51 write dropped (canceled)
+  @9060 t51 write dropped (canceled)
+  @9060 t51 defer applied (calls 15)
+  @9060 t51 end (canceled)
+> reply 16 200 "nine"
+= | views 0 calls 0 blocks 9
+> advance 200
+= | views 0 calls 0 blocks 9
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: failed")
+    (text "busy: no")
+    (text "problem: failed")
+    (text "projects: failed")
+    (text "other: failed")
+    (text "nine: canceled idle")
+    (text "rows: ")
+    (column
+      (column
+        (text "part: failed"))
+      (column))
+    (column)))
+> click button "rows 1"
+= TEMPLATE 2 PROTO 3 SLOT 1 CLONE 3 TEXT 1 REMOVE 2 TIMER 1 | views 1 calls 64 blocks 10 tasks 1
+  @9260 t52 start root
+  @9260 t52 write (calls 16)
+  @9260 t52 http 17 GET /r/1
+  @9260 t53 start root
+  @9260 t53 write (calls 16)
+  @9260 t53 end
+> reply 17 200 "r1"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 48 blocks 10
+  @9260 t52 http 17 answered 200
+  @9260 t52 write (calls 16)
+  @9260 t52 write (calls 16)
+  @9260 t52 defer applied (calls 16)
+  @9260 t52 end
+> advance 50
+= | views 0 calls 0 blocks 10
+> click button "rows 2"
+= TEMPLATE 2 PROTO 3 SLOT 1 CLONE 3 TEXT 1 REMOVE 2 TIMER 1 | views 1 calls 64 blocks 10 tasks 1
+  @9310 t54 start root
+  @9310 t54 write (calls 16)
+  @9310 t54 http 18 GET /r/2
+  @9310 t55 start root
+  @9310 t55 write (calls 16)
+  @9310 t55 end
+> reply 18 200 "r2"
+= CLONE 1 TEXT 1 REMOVE 1 TIMER_CANCEL 1 | views 0 calls 96 blocks 10
+  @9310 t54 http 18 answered 200
+  @9310 t54 write (calls 16)
+  @9310 t54 write (calls 16)
+  @9310 t54 defer applied (calls 16)
+  @9310 t54 end
+  @9310 t56 start root
+  @9310 t56 write (calls 16)
+  @9310 t56 write (calls 16)
+  @9310 t56 end
+> advance 650
+= | views 0 calls 0 blocks 10
+> click button "rows 3"
+= TEMPLATE 2 PROTO 3 SLOT 1 CLONE 3 TEXT 1 REMOVE 2 TIMER 1 | views 1 calls 64 blocks 10 tasks 1
+  @9960 t57 start root
+  @9960 t57 write (calls 16)
+  @9960 t57 http 19 GET /r/3
+  @9960 t58 start root
+  @9960 t58 write (calls 16)
+  @9960 t58 end
+> reply 19 200 "r3"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 48 blocks 10
+  @9960 t57 http 19 answered 200
+  @9960 t57 write (calls 16)
+  @9960 t57 write (calls 16)
+  @9960 t57 defer applied (calls 16)
+  @9960 t57 end
+> advance 50
+= | views 0 calls 0 blocks 10
+> click button "rows 1"
+= CLONE 3 TEXT 1 REMOVE 2 TIMER 1 | views 1 calls 64 blocks 10 tasks 1
+  @10010 t59 start root
+  @10010 t59 write (calls 16)
+  @10010 t59 http 20 GET /r/1
+  @10010 t60 start root
+  @10010 t60 write (calls 16)
+  @10010 t60 end
+> reply 20 200 "r1 again"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 48 blocks 10
+  @10010 t59 http 20 answered 200
+  @10010 t59 write (calls 16)
+  @10010 t59 write (calls 16)
+  @10010 t59 defer applied (calls 16)
+  @10010 t59 end
+> advance 50
+= | views 0 calls 0 blocks 10
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: failed")
+    (text "busy: no")
+    (text "problem: failed")
+    (text "projects: failed")
+    (text "other: failed")
+    (text "nine: canceled idle")
+    (text "rows: r1 again")
+    (column
+      (column
+        (text "part: failed"))
+      (column))
+    (column)))
+> click button "rows 4 5 6"
+= TEMPLATE 4 PROTO 7 SLOT 3 CLONE 7 TEXT 1 REMOVE 4 TIMER 1 | views 1 calls 144 blocks 12 tasks 3
+  @10060 t61 start root
+  @10060 t62 start root
+  @10060 t63 start root
+  @10060 t61 write (calls 18)
+  @10060 t61 http 21 GET /r/4
+  @10060 t62 write (calls 18)
+  @10060 t62 http 22 GET /r/5
+  @10060 t63 write (calls 18)
+  @10060 t63 http 23 GET /r/6
+  @10060 t64 start root
+  @10060 t65 start root
+  @10060 t66 start root
+  @10060 t64 write (calls 18)
+  @10060 t64 end
+  @10060 t65 write (calls 18)
+  @10060 t65 end
+  @10060 t66 write (calls 18)
+  @10060 t66 end
+> reply 21 200 "r4"
+= CLONE 3 TEXT 1 REMOVE 3 | views 0 calls 180 blocks 12 tasks 2
+  @10060 t61 http 21 answered 200
+  @10060 t61 write (calls 18)
+  @10060 t61 write (calls 18)
+  @10060 t61 defer applied (calls 18)
+  @10060 t61 end
+  @10060 t67 start root
+  @10060 t68 start root
+  @10060 t69 start root
+  @10060 t67 write (calls 18)
+  @10060 t67 write (calls 18)
+  @10060 t67 end
+  @10060 t68 write (calls 18)
+  @10060 t68 write (calls 18)
+  @10060 t68 end
+  @10060 t69 write (calls 18)
+  @10060 t69 write (calls 18)
+  @10060 t69 end
+> reply 22 200 "r5"
+= TEXT 1 | views 0 calls 54 blocks 12 tasks 1
+  @10060 t62 http 22 answered 200
+  @10060 t62 write (calls 18)
+  @10060 t62 write (calls 18)
+  @10060 t62 defer applied (calls 18)
+  @10060 t62 end
+> reply 23 200 "r6"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 54 blocks 12
+  @10060 t63 http 23 answered 200
+  @10060 t63 write (calls 18)
+  @10060 t63 write (calls 18)
+  @10060 t63 defer applied (calls 18)
+  @10060 t63 end
+> advance 3000
+= | views 0 calls 0 blocks 12
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: failed")
+    (text "busy: no")
+    (text "problem: failed")
+    (text "projects: failed")
+    (text "other: failed")
+    (text "nine: canceled idle")
+    (text "rows: r4 r5 r6")
+    (column
+      (column
+        (text "part: failed"))
+      (column))
+    (column)))
+> click button "rows 4 5 6 7"
+= TEMPLATE 5 PROTO 9 SLOT 4 CLONE 6 TEXT 1 REMOVE 2 TIMER 1 | views 1 calls 133 blocks 13 tasks 1
+  @13060 t70 start root
+  @13060 t71 start root
+  @13060 t72 start root
+  @13060 t73 start root
+  @13060 t70 write (calls 19)
+  @13060 t70 end
+  @13060 t71 write (calls 19)
+  @13060 t71 end
+  @13060 t72 write (calls 19)
+  @13060 t72 end
+  @13060 t73 write (calls 19)
+  @13060 t73 http 24 GET /r/7
+  @13060 t74 start root
+  @13060 t74 write (calls 19)
+  @13060 t74 end
+> reply 24 200 "r7"
+= TEXT 1 TIMER_CANCEL 1 | views 0 calls 57 blocks 13
+  @13060 t73 http 24 answered 200
+  @13060 t73 write (calls 19)
+  @13060 t73 write (calls 19)
+  @13060 t73 defer applied (calls 19)
+  @13060 t73 end
+> advance 3000
+= | views 0 calls 0 blocks 13
+> dump
+(window
+  (column
+    (column
+      (button "home")
+      (button "away")
+      (button "next")
+      (button "round")
+      (button "reload")
+      (button "cancel")
+      (button "set")
+      (button "fetch 9")
+      (button "stop 9")
+      (button "rows 1")
+      (button "rows 2")
+      (button "rows 3")
+      (button "rows 4 5 6")
+      (button "rows 4 5 6 7"))
+    (text "user: failed")
+    (text "busy: no")
+    (text "problem: failed")
+    (text "projects: failed")
+    (text "other: failed")
+    (text "nine: canceled idle")
+    (text "rows: r4 r5 r6 r7")
+    (column
+      (column
+        (text "part: failed"))
+      (column))
+    (column)))
+> render
+<column><column><button>home</button><button>away</button><button>next</button><button>round</button><button>reload</button><button>cancel</button><button>set</button><button>fetch 9</button><button>stop 9</button><button>rows 1</button><button>rows 2</button><button>rows 3</button><button>rows 4 5 6</button><button>rows 4 5 6 7</button></column><text>user: failed</text><text>busy: no</text><text>problem: failed</text><text>projects: failed</text><text>other: failed</text><text>nine: canceled idle</text><text>rows: r4 r5 r6 r7</text><column><column><text>part: failed</text></column><column></column></column><column></column></column>
