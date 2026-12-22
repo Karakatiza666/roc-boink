@@ -5,7 +5,7 @@ Tree := { id : U64, name : Str, open : Bool, kids : List(Tree) }.{
 	leaf : U64, Str -> Tree
 	leaf = |id, name| { id, name, open: Bool.True, kids: [] }
 
-	## Three levels: `root` with `a` and `b`, and `c` in `b`.
+	## Four levels: `root` with `a` and `b`, `c` in `b`, `d` in `c`.
 	sample : Tree
-	sample = { ..leaf(1, "root"), kids: [leaf(2, "a"), { ..leaf(3, "b"), kids: [leaf(4, "c")] }] }
+	sample = { ..leaf(1, "root"), kids: [leaf(2, "a"), { ..leaf(3, "b"), kids: [{ ..leaf(4, "c"), kids: [leaf(5, "d")] }] }] }
 }

@@ -1,13 +1,13 @@
 {
   "case": "rec",
   "steps": "tests/android/rec.steps",
-  "steps_sha256": "1908160ea9d0cc4625daaaac9319a013c4c7c529850496c0ddc2bdde8d5ae6ae",
+  "steps_sha256": "89696467bccff1648086d1095dc204ca7f1bea5fe9e7e8b92306e606f81d16a0",
   "transcript": "tests/android/rec.out",
   "wire_version": 1,
-  "turns": 7,
-  "turns_sha256": "36c2fee96d08e940f9f23dd09be85ea3127e5f52b0e792c26446fab73eebd103",
-  "intents_sha256": "fd4945d87e4276a16c5308f667ea9176fca9fa53bc817317b70e1dc40b47dd14",
-  "state_sha256": "f7e14c2f5dcf115205e581c19799ada72bf67736e7c0deb94a79444559cf75e5",
+  "turns": 9,
+  "turns_sha256": "df84cbe1eeaa128d97215aa331fa1e01fcecd220c4a605e07561abc2b899a774",
+  "intents_sha256": "a829cb0873403ae80049bf39591b0e7decf539ad76c464d939bf880e22caddc5",
+  "state_sha256": "6506f93851ec828d23edc0b79d37dd6b51df876aa9b7df4390642e95e228d060",
   "clock_start_ms": 1700000000000,
   "appearance": "light",
   "targets": [

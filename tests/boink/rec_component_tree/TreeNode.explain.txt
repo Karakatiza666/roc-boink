@@ -5,7 +5,7 @@ TreeNode.boink:10:48  hole  text  reads node.name
 TreeNode.boink:10:60  hole  text  reads nothing
 TreeNode.boink:11:23  handler  click, no list  writes sel
 TreeNode.boink:12:7  hole  {#if}  reads node.open
-TreeNode.boink:12:21  hole  {#each} outer reads: sel  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
-TreeNode.boink:12:21  keys  {#each node.kids as k (k.id)}  reads all (in a component: the keys read the label scope of the use's place)
+TreeNode.boink:12:21  hole  {#each} outer reads: sel  reads sel
+TreeNode.boink:12:21  keys  {#each node.kids as k (k.id)}  reads node.kids
 TreeNode.boink:12:50  hole  <self> level  reads nothing
-TreeNode.boink:12:50  recursive part  node  edge node.kids (1 entry per level), cap 64, exact labels to depth 20
+TreeNode.boink:12:50  recursive part  node  edge node.kids (1 entry per level), cap 64, exact labels to depth 15

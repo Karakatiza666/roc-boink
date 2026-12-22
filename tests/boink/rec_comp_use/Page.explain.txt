@@ -1,0 +1,9 @@
+Page.boink:11:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 20
+Page.boink:13:24  handler  click, full  writes n.open
+Page.boink:13:43  hole  text  reads n.name
+Page.boink:14:3  scope  <Mark>  labels n.name
+Page.boink:15:8  hole  {#if}  reads n.open
+Page.boink:15:19  keys  {#each n.kids as k (k.id)}  reads n.kids
+Page.boink:15:45  hole  {@render} level  reads nothing
+Page.boink:20:16  hole  {@render} level  reads nothing
+Page.boink:21:16  scope  <Node>  labels other

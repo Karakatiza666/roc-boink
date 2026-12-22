@@ -1,13 +1,14 @@
-RecTree.boink:10:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 15
-RecTree.boink:13:16  hole  id  reads n.id
-RecTree.boink:13:50  handler  click, full  writes n.open
-RecTree.boink:13:69  hole  text  reads n.name
+RecTree.boink:11:1  recursive part  n  edge n.kids (1 entry per level), cap 64, exact labels to depth 15
 RecTree.boink:14:16  hole  id  reads n.id
-RecTree.boink:14:50  handler  click, full  writes n.kids /next
-RecTree.boink:15:5  write  n.kids = n.kids.append(Tree.leaf(next, "new"))  writes n.kids
-RecTree.boink:16:5  write  next = next + 1  writes /next
-RecTree.boink:19:8  hole  {#if}  reads n.open
-RecTree.boink:20:4  keys  {#each n.kids as k (k.id)}  reads n.kids
-RecTree.boink:20:30  hole  {@render} level  reads nothing
-RecTree.boink:27:34  handler  click, no list  writes tree
-RecTree.boink:28:3  hole  {@render} level  reads nothing
+RecTree.boink:14:50  handler  click, full  writes n.open
+RecTree.boink:14:69  hole  text  reads n.name
+RecTree.boink:15:16  hole  id  reads n.id
+RecTree.boink:15:50  handler  click, full  writes n.kids /next
+RecTree.boink:16:5  write  n.kids = n.kids.append(Tree.leaf(next, "new"))  writes n.kids
+RecTree.boink:17:5  write  next = next + 1  writes /next
+RecTree.boink:20:3  scope  <Mark>  labels n.id n.name
+RecTree.boink:21:8  hole  {#if}  reads n.open
+RecTree.boink:22:4  keys  {#each n.kids as k (k.id)}  reads n.kids
+RecTree.boink:22:30  hole  {@render} level  reads nothing
+RecTree.boink:29:34  handler  click, no list  writes tree
+RecTree.boink:30:3  hole  {@render} level  reads nothing

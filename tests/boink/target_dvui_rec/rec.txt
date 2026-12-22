@@ -1,8 +1,17 @@
 # T1 scripted run (zig build dvui-tpl): a recursive snippet with writes in the view. Each node
 # writes its own paths, so a write calls the holes of that node only; the render law holds after
-# every step. The chain of `deep` goes past the cap: 64 levels mount.
+# every step. The chain of `deep` goes past the cap: 64 levels mount. The component `Mark` at each
+# level reads and writes the node of its level: its prop, its own each and its bind.
 sim
 expect count .node 4
+expect law
+expect text #g4c "c"
+expect text #g1root "root"
+click #m4
+expect calls 14
+expect text #t4 "c!"
+expect text #v4 "c!"
+expect text #t1 "root"
 expect law
 click #t3
 expect calls 4
@@ -14,6 +23,11 @@ expect law
 click #a4
 expect count .node 5
 expect text #t100 "new"
+expect text #g100new "new"
+expect law
+click #m100
+expect text #t100 "new!"
+expect text #t4 "c!"
 expect law
 click #a100
 expect count .node 6

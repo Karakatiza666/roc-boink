@@ -1,0 +1,11 @@
+<script lang="roc" component>
+# A component used in the body of TreeNode: its bind, its prop and its own each read the node of
+# its level, and its write reaches that node.
+Binds : { v : Str }
+Props : { tags : List(Str) }
+</script>
+
+<row spacing={4}>
+	<button onclick={|_| v = Str.concat(v, "!")}>mark {v}</button>
+	{#each tags as t (t)}<text>{t}</text>{/each}
+</row>

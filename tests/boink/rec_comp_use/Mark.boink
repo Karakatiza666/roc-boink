@@ -1,0 +1,8 @@
+<script lang="roc" component>
+# A component with a bind and a prop, used inside the bodies of recursive parts: its write must
+# reach the node of its level, its prop and its own items must read that node.
+Binds : { v : Str }
+Props : { tags : List(Str) }
+</script>
+
+<span><button onclick={|_| v = Str.concat(v, "!")}>mark</button><i>{v}</i>{#each tags as t (t)}<b>{t}</b>{/each}</span>

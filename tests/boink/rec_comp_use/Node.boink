@@ -1,0 +1,13 @@
+<script lang="roc" component>
+# A component that uses itself and another component: at the root of its body (the level's node)
+# and in its edge each (the kid), so the step of each use has the level and the eaches above it.
+import Tree
+import Mark
+Binds : { node : Tree }
+</script>
+
+<li>
+	<button onclick={|_| node.open = !node.open}>{node.name}</button>
+	<Mark bind:v={node.name} tags={[node.name, "z"]} />
+	{#if node.open}<ul>{#each node.kids as k (k.id)}<div><Mark bind:v={k.name} tags={[k.name, "y"]} /><Node bind:node={k} /></div>{/each}</ul>{/if}
+</li>

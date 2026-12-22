@@ -1,7 +1,8 @@
 # examples/macos/rec on the Linux test host (zig build macos-linux-test; the step verbs:
 # platforms/macos/engine/linux_host.zig). A component that uses itself (docs/STATEFUL_RECURSION_DESIGN.md
 # T2): a toggle closes and opens `b` only, an add at level 2 makes level 3, a select writes a root field
-# that each node reads, and `deep` puts a chain of 70 levels below the root: 64 levels and the cap.
+# that each node reads, `mark` (the component Mark in each node) renames the node of its level (new at
+# level 3, c at level 2), and `deep` puts a chain of 70 levels below the root: 64 levels and the cap.
 start
 dump
 click button "b 1"
@@ -11,7 +12,11 @@ click button "add c"
 dump
 click button "pick c"
 dump
-click button "add new"
+click button "mark new"
+dump
+click button "add new!"
+dump
+click button "mark c"
 dump
 click button "deep"
 dump

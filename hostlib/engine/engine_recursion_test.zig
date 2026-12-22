@@ -137,8 +137,9 @@ fn bodyTable() TTemplate {
         .{ .code = compile.EACH, .b = .{ .s = "n.kids" }, .keys = F_KEYS },
         // The next level: the base of `n` joins `kids[]` (the kid is the new `n`).
         .{ .code = compile.KEYED, .a = .{ .s = "\x02n:n.kids[]" } },
-        // The recursive site: a remount switch (`n` 1) whose key reads a path no write names.
-        .{ .code = compile.SWITCH, .n = 1, .b = .{ .s = "n.@rec" }, .text = F_SKEY, .branch = F_BODY },
+        // The recursive site as boink emits it (op 105): a switch with `n` 0 (one template for
+        // each key; every level has the key "r") whose key reads the path `/@rec`, which no write names.
+        .{ .code = compile.SWITCH, .n = 0, .b = .{ .s = "/@rec" }, .text = F_SKEY, .branch = F_BODY },
     });
 }
 
@@ -146,7 +147,7 @@ fn bodyTable() TTemplate {
 const ROOT = [_]TOp{
     .{ .code = compile.EL, .n = 1, .a = .{ .s = "ul" } },
     .{ .code = compile.KEYED, .a = .{ .s = "\x02n:/tree" } },
-    .{ .code = compile.SWITCH, .n = 1, .b = .{ .s = "n.@rec" }, .text = F_SKEY, .branch = F_BODY },
+    .{ .code = compile.SWITCH, .n = 0, .b = .{ .s = "/@rec" }, .text = F_SKEY, .branch = F_BODY },
 };
 
 const H = struct {

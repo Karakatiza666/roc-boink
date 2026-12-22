@@ -1462,7 +1462,8 @@ const VNode = union(enum) {
     /// A component use: `Tag.view(...)`, `Tag.ops(...)`. `give`: when the component renders
     /// slots (JF7), the content for each of them, and `view` and `ops` are open: the slot
     /// record and the rest of the call are written with the op list and the view.
-    comp: struct { view: Buf, ops: Buf, labels: []const u8 = "", base: ?[]const u8 = null, give: ?[]const Give = null },
+    /// `view0`: the view at level 0 of a use in the body of a component that uses itself (SR5B).
+    comp: struct { view: Buf, ops: Buf, labels: []const u8 = "", base: ?[]const u8 = null, give: ?[]const Give = null, view0: ?Buf = null },
     /// A slot render in a component (JF7): the slot's number in `Gen.own_slots`; `root` when
     /// it is not a child of an element (one root, or the fallback, or an empty text).
     /// `site`: a render of a dynamic slot (C4), its number in `Gen.slot_sites`.
@@ -7913,10 +7914,18 @@ pub const Gen = struct {
         if (!(g.component and g.opts.route == null and std.mem.eql(u8, tag, g.opts.module))) try g.addImport(try g.print("import {s}", .{tag}));
         const binds = try g.componentBinds(el);
         const depth: u32 = @intCast(g.each_stack.items.len);
-        const step = if (g.component) (if (depth == 0) "boink_step" else try g.print("boink_step + {d}", .{depth})) else try g.print("{d}", .{depth});
+        // SR5B: a use in a body of a recursive part: the level (`boink_l`, the env entries of the
+        // levels above the body) is in its step, and each helper takes it as its `boink_d`.
+        const lvl = g.sr_cur != null;
+        const step = if (g.component)
+            try g.print("boink_step{s}{s}", .{ if (lvl) " + boink_l" else "", if (depth == 0) "" else try g.print(" + {d}", .{depth}) })
+        else if (lvl)
+            (if (depth == 0) "boink_l" else try g.print("boink_l + {d}", .{depth}))
+        else
+            try g.print("{d}", .{depth});
         // A helper of a component takes `step, props` (BG2: `_step` or `_props` when its
         // value does not read it).
-        const args = if (g.component) "(boink_step, boink_props)" else "";
+        const args = if (g.component) (if (lvl) "(boink_step, boink_props, boink_l)" else "(boink_step, boink_props)") else if (lvl) "(boink_l)" else "";
         // The call maps to the tag: roc reports a type error of a use (a bind whose place has
         // another type than the bindable prop, a prop of the wrong type) at the call, so it
         // shows at `<Child` in the .boink.
@@ -7949,11 +7958,11 @@ pub const Gen = struct {
             g.table = .helper;
             g.resetHelper();
             const body = try g.readPlace(b.place, "boink_m");
-            const envs = g.envParams(@backingInt(Table.helper));
+            const envs = g.helperEnv(lvl);
             try t.f(g.a, "{{ get: |boink_m, {s}| {s}, over: ", .{ envs, body });
             g.resetHelper();
             const wbody = try g.overPlace("boink_m", b.place);
-            const envs2 = g.envParams(@backingInt(Table.helper));
+            const envs2 = g.helperEnv(lvl);
             try t.f(g.a, "|boink_m, {s}, boink_f| {s}, modes: ", .{ envs2, wbody });
             const outer = if (g.component) g.rootField(b.place) else null;
             if (outer) |f| {
@@ -7962,9 +7971,9 @@ pub const Gen = struct {
             try t.s(g.a, " }");
             var bt: Buf = .{};
             // B3: the declared types of this component, so a bind of the wrong type is reported at the use.
-            if (usesWord(t.text.items, "boink_props")) if (try g.sigParams("boink_step, boink_props")) |ps| try bt.f(g.a, "boink_bind_{d}_{s} : {s} -> _\n", .{ n, b.name, ps });
+            if (usesWord(t.text.items, "boink_props")) if (try g.sigParams("boink_step, boink_props")) |ps| try bt.f(g.a, "boink_bind_{d}_{s} : {s}{s} -> _\n", .{ n, b.name, ps, if (lvl) ", U64" else "" });
             try bt.f(g.a, "boink_bind_{d}_{s} = ", .{ n, b.name });
-            if (g.component) try bt.f(g.a, "|{s}boink_step, {s}boink_props| ", .{ if (usesWord(t.text.items, "boink_step")) "" else "_", if (usesWord(t.text.items, "boink_props")) "" else "_" });
+            if (g.component) try bt.f(g.a, "|{s}boink_step, {s}boink_props{s}| ", .{ if (usesWord(t.text.items, "boink_step")) "" else "_", if (usesWord(t.text.items, "boink_props")) "" else "_", try g.lvlParam(lvl, t.text.items, true) }) else if (lvl) try bt.f(g.a, "|{s}| ", .{try g.lvlParam(lvl, t.text.items, false)});
             try bt.buf(g.a, t);
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> bind:{s}", .{ try g.locStr(b.at.name.start), tag, b.name }), .text = bt });
             // The field maps to the bind's name (as `staticCall`'s argument).
@@ -7999,9 +8008,8 @@ pub const Gen = struct {
                     reads |= try g.boundBits(pbs);
                     try prop_bs.append(g.a, pbs);
                     const lines = try g.prelude(pbs, "boink_m");
-                    const k = @backingInt(Table.helper);
                     const used_m = lines.len > 0;
-                    try pv.f(g.a, "|{s}, {s}| ", .{ if (used_m) "boink_m" else "_boink_m", g.envParams(k) });
+                    try pv.f(g.a, "|{s}, {s}| ", .{ if (used_m) "boink_m" else "_boink_m", g.helperEnv(lvl) });
                     var blk: Block = .{};
                     try blk.lines.appendSlice(g.a, lines);
                     blk.result = try g.codeBuf(c);
@@ -8017,11 +8025,13 @@ pub const Gen = struct {
             if (scopem.hasField(declared, name)) {
                 if (g.component) {
                     const ps = if (reads_props) try g.sigParams("boink_step, boink_props") else null;
-                    try pt.f(g.a, "boink_prop_{d}_{s} : {s} -> (_, List(U64), U64 -> {s}.Prop_{s})\n", .{ n, name, ps orelse "_, _", tag, name });
+                    try pt.f(g.a, "boink_prop_{d}_{s} : {s}{s} -> (_, List(U64), U64 -> {s}.Prop_{s})\n", .{ n, name, ps orelse "_, _", if (lvl) ", U64" else "", tag, name });
+                } else if (lvl) {
+                    try pt.f(g.a, "boink_prop_{d}_{s} : U64 -> ({s}, List(U64), U64 -> {s}.Prop_{s})\n", .{ n, name, g.model, tag, name });
                 } else try pt.f(g.a, "boink_prop_{d}_{s} : {s}, List(U64), U64 -> {s}.Prop_{s}\n", .{ n, name, g.model, tag, name });
             }
             try pt.f(g.a, "boink_prop_{d}_{s} = ", .{ n, name });
-            if (g.component) try pt.f(g.a, "|{s}boink_step, {s}boink_props| ", .{ if (is_expr and usesWord(pv.text.items, "boink_step")) "" else "_", if (reads_props) "" else "_" });
+            if (g.component) try pt.f(g.a, "|{s}boink_step, {s}boink_props{s}| ", .{ if (is_expr and usesWord(pv.text.items, "boink_step")) "" else "_", if (reads_props) "" else "_", try g.lvlParam(lvl, pv.text.items, true) }) else if (lvl) try pt.f(g.a, "|{s}| ", .{try g.lvlParam(lvl, pv.text.items, false)});
             try pt.buf(g.a, pv);
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> {s}", .{ try g.locStr(at.name.start), tag, name }), .text = pt });
             try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, args });
@@ -8038,7 +8048,9 @@ pub const Gen = struct {
         ops.text.items.len -= 1;
         const give = try g.lowerContent(el, tag, .{ .binds = try g.placesOf(binds), .props = prop_bs.items });
         if (give == null) try ops.s(g.a, ", boink_cx, boink_st, boink_settle!)") else ccall.text.items.len -= 1;
-        const cdeps: u64 = if (g.component or binds.len == 0) ALL_FIELDS else reads;
+        // SR5B: in a body of a recursive part a component's use has its labels too: they are
+        // relative to the node of the level, as the holes of the body are (S3).
+        const cdeps: u64 = if ((g.component and !lvl) or binds.len == 0) ALL_FIELDS else reads;
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
         // The write base of the use (AW14 D2, named CB1): a KEYED with the base mark around
         // the view (an op 7 with `n` 0 before op 100 in the op list).
@@ -8053,7 +8065,24 @@ pub const Gen = struct {
             try w.s(g.a, ")");
             ccall = w;
         };
-        return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps), .base = wbase, .give = give } };
+        // SR5B: the root view of a component that uses itself is level 0, where `boink_l` is not bound.
+        const view0: ?Buf = if (lvl) try replaceWord(g.a, try replaceWord(g.a, ccall, " + boink_l", ""), "boink_l", "0") else null;
+        return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps), .base = wbase, .give = give, .view0 = view0 } };
+    }
+
+    /// SR5B: the env and depth parameters of a helper of a component use: in a body of a
+    /// recursive part the depth is the level the helper takes, so the call's own depth is `_`.
+    fn helperEnv(g: *Gen, lvl: bool) []const u8 {
+        const k = @backingInt(Table.helper);
+        if (!lvl) return g.envParams(k);
+        return if (g.uses_env[k]) "boink_env, _" else "_boink_env, _";
+    }
+
+    /// SR5B: the level parameter of a helper in a body (`, boink_d` after `step, props` in a
+    /// component), `_` first when `body` does not read it; "" out of a body.
+    fn lvlParam(g: *Gen, lvl: bool, body: []const u8, after: bool) E![]const u8 {
+        if (!lvl) return "";
+        return g.print("{s}{s}boink_d", .{ if (after) ", " else "", if (usesWord(body, "boink_d")) "" else "_" });
     }
 
     /// A render of a dynamic slot (C4): a closure of the model, the env and the depth for each
@@ -12282,7 +12311,7 @@ pub const Gen = struct {
             .raw => |b| try g.placeLit(b.labels),
             // A nested use in a component has `labels all`: no scope, its holes read the
             // outer use's scope (`readsUse`).
-            .comp => |c| if (g.component) null else try g.placeLit(c.labels),
+            .comp => |c| if (g.component and c.labels.len == 0) null else try g.placeLit(c.labels),
             .slot, .note, .rec => null,
             // An await (in a part tree, AW5; in the view lowering, AW6.1a): its key's read
             // set, so only a write of a field the key reads calls the key hole. A key that
@@ -12965,7 +12994,9 @@ pub const Gen = struct {
             for (o) |fname| od |= try g.fieldBit(fname);
             for (info.watch.items) |w| od |= try g.placeBits(w);
             if (info.watch_all != null) od = ALL_FIELDS;
-            g.next_deps = if (g.component) ALL_FIELDS else od;
+            // SR5B: in a body of a recursive part the labels are relative to the node (D3), so a
+            // component's watch has its paths too (S3).
+            g.next_deps = if (g.component and g.sr_cur == null) ALL_FIELDS else od;
             // A lazy each: flag 1 of its options; its header holds these reads, so a write of
             // them refreshes the rows that are mounted (the host does not call it for the rows).
             if (ea.lazy != null) {
@@ -13020,8 +13051,11 @@ pub const Gen = struct {
             try kr.s(g.a, ")");
         }
         const tag_text = try g.tagText(ea);
-        g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits(kb));
-        if (!g.component) g.next_why = boundWhy(kb);
+        // SR5B: in a body of a recursive part, the keys of a component read their paths (S3: a
+        // write in a node calls no keys hole of the levels above it).
+        const comp_all = g.component and g.sr_cur == null;
+        g.next_deps = if (comp_all) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits(kb));
+        if (!comp_all) g.next_why = boundWhy(kb);
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
         // The stored mark (W5): a root field (or a payload, JF5) shown index for index, whose
         // keys read only it, so an edit report of another list cannot match this each.
@@ -13727,7 +13761,7 @@ pub const Gen = struct {
             },
             .raw => |b| try o.buf(g.a, b.buf),
             .value => |v| try o.buf(g.a, try g.valueRef(v)),
-            .comp => |c| if (c.give) |gv| try g.compView(o, c, gv) else try o.buf(g.a, c.view),
+            .comp => |c| if (c.give) |gv| try g.compView(o, c, gv) else try o.buf(g.a, if (!g.sr_view and c.view0 != null) c.view0.? else c.view),
             .slot => |sl| try g.slotView(o, sl),
             .sub => |x| try o.s(g.a, try g.subText(x)),
             .note => |nt| try g.noteView(o, nt.text, nt.root, nt.path),
@@ -15191,6 +15225,8 @@ pub const Gen = struct {
     /// A hole of the op list (not in a part: a part's view has its own scopes) names paths.
     fn opMasks(g: *const Gen) bool {
         for (g.texts.items) |arm| if (arm.part == null and arm.deps != 0 and !g.isAll(arm.deps)) return true;
+        // SR5B: the keys of an each in a recursive body name their paths too.
+        for (g.keys.items) |arm| if (arm.part == null and arm.deps != 0 and !g.isAll(arm.deps)) return true;
         return false;
     }
 
@@ -15264,6 +15300,11 @@ pub const Gen = struct {
         const lt: []const u8 = if (R) "U64, " else "";
         if (R and (g.raw_ops.items.len > 0 or slotted or g.folds.items.len > 0 or g.cn))
             return g.fail(g.sr_insts.items[0].pos, "REC PLACE", "A recursive part in a module with a plain view, slots or slot content is not supported yet.", .{});
+        // SR5B: the ops of a use in a body of a recursive part read the level.
+        var comp_l: []const u8 = "";
+        if (R) for (g.comp_ops.items) |c| if (usesWord(c.text.items, "boink_l")) {
+            comp_l = ", boink_l";
+        };
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----");
         try o.ln(a, 0, "# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as");
@@ -15334,6 +15375,7 @@ pub const Gen = struct {
         if (g.comp_ops.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The ops of the components used here.");
+            if (comp_l.len > 0) try o.ln(a, 0, "# A use in a body of a recursive part takes the level `boink_l`.");
             // BG4: in a component, `_scope` or `_props` when no use reads it (a use that passes
             // none of its props reads only `scope`).
             var comp_sp: []const u8 = sp;
@@ -15357,7 +15399,7 @@ pub const Gen = struct {
                     comp_sl = "boink_sl, ";
                 };
             }
-            try o.ln(a, 0, try g.print("boink_comp = |{s}{s}boink_n, boink_cx, boink_st, boink_settle!|", .{ comp_sp, comp_sl }));
+            try o.ln(a, 0, try g.print("boink_comp = |{s}{s}boink_n, boink_cx, boink_st{s}, boink_settle!|", .{ comp_sp, comp_sl, comp_l }));
             try o.ln(a, 1, "match boink_n {");
             for (g.comp_ops.items, 0..) |c, k| try o.lines(a, 2, try armBuf(a, k, c));
             try o.ln(a, 2, "_ => []");
@@ -15569,7 +15611,7 @@ pub const Gen = struct {
                 try g.emitSlotFns(o, sp, sx);
             } else if (has_comp) {
                 try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}{s}|", .{ sp, lp, sx }));
-                try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op({s}boink_o, boink_cx, boink_st{s}{s})))", .{ sp, sp, lp, sx }));
+                try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st{s}, boink_settle!)) else boink_a.append(boink_op({s}boink_o, boink_cx, boink_st{s}{s})))", .{ sp, comp_l, sp, lp, sx }));
             } else {
                 try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}{s}| boink_spec.map(|boink_o| boink_op({s}boink_o, boink_cx, boink_st{s}{s}))", .{ sp, lp, sx, sp, lp, sx }));
             }
@@ -16109,6 +16151,33 @@ fn usesWord(text: []const u8, word: []const u8) bool {
         p = at + 1;
     }
     return false;
+}
+
+/// SR5B: `b` with each word `from` replaced by `to`; its runs move with the text.
+fn replaceWord(a: Allocator, b: Buf, from: []const u8, to: []const u8) !Buf {
+    var o: Buf = .{};
+    const t = b.text.items;
+    var moved: std.ArrayList(u32) = .empty;
+    var p: usize = 0;
+    while (p < t.len) {
+        const e = p + from.len;
+        if (e <= t.len and std.mem.eql(u8, t[p..e], from) and (p == 0 or !isNameChar(from[0]) or !isNameChar(t[p - 1])) and (e >= t.len or !isNameChar(t[e]))) {
+            try moved.append(a, @intCast(p));
+            try o.text.appendSlice(a, to);
+            p = e;
+        } else {
+            try o.text.append(a, t[p]);
+            p += 1;
+        }
+    }
+    for (b.runs.items) |r| {
+        var at: i64 = r.at;
+        for (moved.items) |m| if (m < r.at) {
+            at += @as(i64, @intCast(to.len)) - @as(i64, @intCast(from.len));
+        };
+        try o.runs.append(a, .{ .at = @intCast(at), .src = r.src, .len = r.len });
+    }
+    return o;
 }
 
 fn isNameChar(c: u8) bool {
@@ -19673,6 +19742,53 @@ test "SR2: the emit of a recursive part: the site op, the bases, the walk with E
             "boink_reci_0_args0 = |_boink_step, boink_props, boink_m, boink_env, boink_d| { depth: (boink_props.depth)(boink_m, boink_env, boink_d) }",
             "boink_rec_0_view(boink_step, boink_props, boink_l + 1)",
         }, .not = &.{ "M.view(", "M.ops(", "import M\n" } },
+    }) |cs| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = cs.src };
+        const out = compile(a, cs.src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            if (d.items.items.len > 0) std.debug.print("{s}\n", .{d.items.items[0].body});
+            return e;
+        };
+        for (cs.want) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
+            std.debug.print("missing: {s}\n---\n{s}\n", .{ w, out.roc });
+            return error.TestUnexpectedResult;
+        };
+        for (cs.not) |w| if (std.mem.indexOf(u8, out.roc, w) != null) {
+            std.debug.print("unwanted: {s}\n", .{w});
+            return error.TestUnexpectedResult;
+        };
+    }
+}
+
+test "SR5B: a use of another component in a recursive body takes the level in its step and its helpers; the keys of a component's body read their paths" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const C = struct { src: []const u8, want: []const []const u8, not: []const []const u8 = &.{} };
+    const snip = "<script lang=\"roc\">\nModel : { tree : T }\n</script>\n";
+    const comp = "<script lang=\"roc\" component>\nBinds : { node : T }\n</script>\n";
+    for ([_]C{
+        .{ .src = snip ++ "{#snippet t(k : T)}<i><X bind:v={k.name} w={k.name} />{#each k.kids as c (c.id)}<b><X bind:v={c.name} />{@render t(c)}</b>{/each}</i>{/snippet}<main>{@render t(tree)}</main>", .want = &.{
+            "X.view(boink_l, { v: boink_bind_0_v(boink_l), w: boink_prop_0_w(boink_l) })",
+            "X.view(boink_l + 1, { v: boink_bind_1_v(boink_l) })",
+            "boink_bind_0_v = |boink_d| { get: |boink_m, boink_env, _| boink_rec_0_node(boink_m, boink_env, boink_d).name",
+            "boink_prop_0_w = |boink_d| |boink_m, boink_env, _| ",
+            "boink_comp = |boink_n, boink_cx, boink_st, boink_l, boink_settle!|",
+            "X.ops(boink_l + 1, { v: boink_bind_1_v(boink_l) }, boink_cx, boink_st, boink_settle!)",
+            "boink_comp(boink_o.i, boink_cx, boink_st, boink_l, boink_settle!)",
+        } },
+        .{ .src = comp ++ "<li><X bind:v={node.name} />{#each node.kids as k (k.id)}<M bind:node={k} />{/each}</li>", .want = &.{
+            "X.view(boink_step, { v: boink_bind_0_v(boink_step, boink_props, 0) })",
+            "X.view(boink_step + boink_l, { v: boink_bind_0_v(boink_step, boink_props, boink_l) })",
+            "boink_bind_0_v = |boink_step, boink_props, boink_d| { get: |boink_m, boink_env, _| ",
+            "X.ops(boink_step + boink_l, { v: boink_bind_0_v(boink_step, boink_props, boink_l) }",
+            "boink_labels = \"node.name node.kids\"",
+            "{ c: 4, n: 0, a: \"\", b: \"2\"",
+        } },
+        // Out of a recursive part: as before.
+        .{ .src = snip ++ "<main>{#each tree.kids as c (c.id)}<X bind:v={c.name} />{/each}</main>", .want = &.{
+            "X.view(1, { v: boink_bind_0_v })",
+            "boink_comp = |boink_n, boink_cx, boink_st, boink_settle!|",
+        }, .not = &.{ "boink_l,", "boink_l)", "boink_l +" } },
     }) |cs| {
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = cs.src };
         const out = compile(a, cs.src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {

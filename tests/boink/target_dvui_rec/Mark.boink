@@ -1,0 +1,12 @@
+<script lang="roc" component>
+# SR5B: a component used in the body of the recursive snippet. Its bind, its prop `key` and its own
+# each must read the node of its level, and its write must reach that node.
+Binds : { v : Str }
+Props : { key : U64, tags : List(Str) }
+</script>
+
+<row class="mark">
+	<button id={"m${key.to_str()}"} onclick={|_| v = Str.concat(v, "!")}>mark</button>
+	<label id={"v${key.to_str()}"}>{v}</label>
+	{#each tags as t (t)}<label id={"g${key.to_str()}${t}"}>{t}</label>{/each}
+</row>

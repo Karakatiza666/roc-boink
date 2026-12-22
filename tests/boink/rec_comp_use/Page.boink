@@ -1,0 +1,22 @@
+<script lang="roc">
+import Tree
+import Mark
+import Node
+
+Model : { tree : Tree, other : Tree }
+</script>
+
+<!-- A component used in a recursive snippet (docs/STATEFUL_RECURSION_DESIGN.md REC5): its step and its
+helpers take the level, so each node's use reads and writes that node, not the root. -->
+{#snippet node(n : Tree)}
+	<li>
+		<button onclick={|_| n.open = !n.open}>{n.name}</button>
+		<Mark bind:v={n.name} tags={[n.name, "x"]} />
+		{#if n.open}<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>{/if}
+	</li>
+{/snippet}
+
+<main>
+	<ul id="snip">{@render node(tree)}</ul>
+	<ul id="comp"><Node bind:node={other} /></ul>
+</main>

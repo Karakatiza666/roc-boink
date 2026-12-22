@@ -1,8 +1,9 @@
 <script lang="roc">
 # T1 (docs/STATEFUL_RECURSION_DESIGN.md 8, 11): a recursive snippet with writes on the DVUI
 # target. Each level has a toggle and an add; `deep` puts a chain of 70 levels below the root,
-# past the cap of 64.
+# past the cap of 64. Each level uses the component `Mark` with a bind and props of its node.
 import Tree
+import Mark
 
 Model : { tree : Tree, next : U64 }
 </script>
@@ -16,6 +17,7 @@ Model : { tree : Tree, next : U64 }
 				next = next + 1
 			}}>+</button>
 		</row>
+		<Mark bind:v={n.name} key={n.id} tags={[n.name, "x"]} />
 		{#if n.open}
 			{#each n.kids as k (k.id)}{@render node(k)}{/each}
 		{/if}

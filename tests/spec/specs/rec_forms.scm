@@ -1,16 +1,43 @@
 ; Recursive snippets with writes on the engine (docs/STATEFUL_RECURSION_DESIGN.md G3, G4): a node
 ; three levels deep reads a field outside the part (`selected`), so a write of it must refresh every
 ; level; two snippets render each other with one and two env entries a level. The law holds.
-; A component with a bind in a node writes a label relative to the node (here the root node).
+; A component with a bind, a prop and an each of its own in the nodes (depths 0 to 3) reads and writes
+; the node of its level, in the snippet and in a component that uses itself (`#comp`).
 (test "recursion: an outer read at every level, two snippets that render each other"
   (setup
     (app "tests/spec/rec_forms/app.roc")
     (hosts web blitz))
   (steps
-    (expect-count (css "#outer li") 4)
+    (expect-count (css "#outer li") 5)
     (expect-count (css "#outer li.selected") 0)
+    (expect-text (css "#outer li[data-id='4'] > span > i") "c")
+    (expect-text (css "#outer li[data-id='5'] > span > i") "d")
+    (expect-text (css "#outer li[data-id='5'] > span > b:nth-of-type(1)") "d")
+    (expect-text (css "#outer li[data-id='5'] > span > b:nth-of-type(2)") "x")
     (click (css "#outer li[data-id='1'] > span > button"))
     (expect-text (css "#outer li[data-id='1'] > button") "root!")
+    (expect-law)
+    (click (css "#outer li[data-id='5'] > span > button"))
+    (expect-text (css "#outer li[data-id='5'] > button") "d!")
+    (expect-text (css "#outer li[data-id='5'] > span > b:nth-of-type(1)") "d!")
+    (expect-text (css "#outer li[data-id='1'] > button") "root!")
+    (click (css "#outer li[data-id='4'] > span > button"))
+    (expect-text (css "#outer li[data-id='4'] > button") "c!")
+    (expect-text (css "#outer li[data-id='5'] > button") "d!")
+    (expect-law)
+    (expect-text (css "#comp li[data-id='4'] > span > b:nth-of-type(1)") "c")
+    (expect-text (css "#comp li[data-id='5'] > span > i") "d")
+    (expect-text (css "#comp li[data-id='5'] > span > b:nth-of-type(2)") "z")
+    (expect-text (css "#comp div[data-kid='5'] > span > b:nth-of-type(1)") "d")
+    (expect-text (css "#comp div[data-kid='5'] > span > b:nth-of-type(2)") "y")
+    (click (css "#comp li[data-id='5'] > span > button"))
+    (expect-text (css "#comp li[data-id='5'] > button") "d!")
+    (expect-text (css "#comp div[data-kid='5'] > span > i") "d!")
+    (expect-text (css "#comp li[data-id='1'] > button") "root")
+    (click (css "#comp div[data-kid='4'] > span > button"))
+    (expect-text (css "#comp li[data-id='4'] > button") "c!")
+    (expect-text (css "#comp li[data-id='4'] > span > b:nth-of-type(1)") "c!")
+    (expect-text (css "#comp li[data-id='3'] > button") "b")
     (expect-law)
     (click (css "#outer li[data-id='4'] > button"))
     (expect-count (css "#outer li.selected") 1)

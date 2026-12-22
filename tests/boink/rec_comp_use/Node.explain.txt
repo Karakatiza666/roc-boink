@@ -1,0 +1,9 @@
+Node.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+Node.boink:10:23  handler  click, full  writes node.open
+Node.boink:10:48  hole  text  reads node.name
+Node.boink:11:2  scope  <Mark>  labels node.name
+Node.boink:12:7  hole  {#if}  reads node.open
+Node.boink:12:21  keys  {#each node.kids as k (k.id)}  reads node.kids
+Node.boink:12:55  scope  <Mark>  labels node.kids node.kids.name
+Node.boink:12:100  hole  <self> level  reads nothing
+Node.boink:12:100  recursive part  node  edge node.kids (1 entry per level), cap 64, exact labels to depth 15

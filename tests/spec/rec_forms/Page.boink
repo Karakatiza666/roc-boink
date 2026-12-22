@@ -2,13 +2,14 @@
 import core.Ctx
 import Tree
 import Mark
+import Node
 
-Model : { tree : Tree, selected : U64, mut : Tree, level : U64 }
+Model : { tree : Tree, selected : U64, mut : Tree, level : U64, other : Tree }
 </script>
 
 <script module lang="roc">
 # `tree` for the recursive snippet with an outer read (G4), `mut` for two snippets that render each
-# other with one and two env entries a level (G3).
+# other with one and two env entries a level (G3), `other` for a component that uses itself.
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	# `p` names the node by its path: "r", "r0", "r01", ...
@@ -22,14 +23,14 @@ init! = |_flags, _ctx| {
 			})
 		}
 	mut = { ..Tree.leaf(0, "r"), kids: grow("r", [2, 2, 2, 2, 2, 2]) }
-	{ tree: Tree.sample, selected: 0, mut, level: 0 }
+	{ tree: Tree.sample, selected: 0, mut, level: 0, other: Tree.sample }
 }
 </script>
 
 {#snippet node(n : Tree)}
 	<li class:selected={selected == n.id} data-id={n.id}>
 		<button onclick={|_| selected = n.id}>{n.name}</button>
-		{#if n.id == 1}<Mark bind:v={n.name} />{/if}
+		{#if n.id != 2}<Mark bind:v={n.name} tags={[n.name, "x"]} />{/if}
 		<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>
 	</li>
 {/snippet}
@@ -51,4 +52,5 @@ init! = |_flags, _ctx| {
 <main>
 	<ul id="outer">{@render node(tree)}</ul>
 	<div id="mutual">{@render even(mut, level)}</div>
+	<ul id="comp"><Node bind:node={other} /></ul>
 </main>

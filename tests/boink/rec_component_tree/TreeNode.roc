@@ -242,7 +242,7 @@ boink_rec_0_view = |boink_step, boink_props, boink_l|
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "sel node.id node.open node.name"
+boink_labels = "sel node.id node.open node.name node.kids"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -259,7 +259,7 @@ boink_spec_0 = [
 	{ c: 2, n: 0, a: "select", b: "", i: 0, j: 0 },
 	{ c: 5, n: 0, a: "", b: "4", i: 3, j: 0 },
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "", i: 0, j: 4 },
+	{ c: 9, n: 1, a: "", b: "16 1", i: 0, j: 4 },
 	{ c: 7, n: 0, a: "\u(2)node:node.kids[] sel:sel", b: "", i: 0, j: 0 },
 	{ c: 105, n: 1, a: "", b: "/@rec", i: 5, j: 0 },
 ]

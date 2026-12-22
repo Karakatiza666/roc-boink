@@ -1,5 +1,6 @@
 <script lang="roc" component>
 import Tree
+import Mark
 Binds : { node : Tree, sel : U64 }
 Props : { depth : U64 }
 </script>
@@ -11,6 +12,7 @@ Props : { depth : U64 }
 		<button onclick={|_| sel = node.id}>pick {node.name}</button>
 		<text>{if sel == node.id "*" else ""}</text>
 	</hstack>
+	<Mark bind:v={node.name} tags={[node.name, "x"]} />
 	{#if node.open}
 		{#each node.kids as k (k.id)}<TreeNode bind:node={k} bind:sel={sel} depth={depth + 1} />{/each}
 	{/if}

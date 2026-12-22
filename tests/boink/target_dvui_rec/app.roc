@@ -51,3 +51,18 @@ expect {
 	html = h.html()
 	h.lawful() and html.contains("id=\"t64\"") and !html.contains("id=\"t65\"") and html.contains("</row><column></column>")
 }
+
+# The component `Mark` at each level reads and writes the node of its level (SR5B): its prop and its
+# own each show `c` at level 2, and its write at level 2 renames `c`, not the root.
+expect {
+	h0 = TestHost.start(view, start)
+	h1 = TestHost.fire_on(h0, "button#m4", 0, "click", "")
+	html = h0.html()
+	c = Tree.leaf(4, "c!")
+	h0.lawful()
+		and html.contains("id=\"g4c\"")
+		and html.contains("id=\"g4x\"")
+		and html.contains("id=\"g1root\"")
+		and h1.model().tree == { ..Tree.sample, kids: [Tree.leaf(2, "a"), { ..Tree.leaf(3, "b"), kids: [c] }] }
+		and h1.lawful()
+}
