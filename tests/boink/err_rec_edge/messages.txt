@@ -1,0 +1,28 @@
+── ● REC EDGE ── Bad.boink:11:34
+
+11 | 		<ol>{#each n.links as k (k.id)}{@render node(k)}{/each}</ol>
+     		                               ^
+
+`node` renders itself from 2 places (lines 10 and 11): a node can render the next level from one `{#each}` over a list of the node, such as `{#each n.kids as k (k.id)}`.
+
+── ● REC EDGE ── Bad.boink:19:14
+
+19 | 		{#if n > 0}{@render chain(n - 1)}{/if}
+     		           ^
+
+`chain` renders itself at line 19, and that render is in no `{#each}`: a node renders the next level from an `{#each}` over a list of the node, with the item as the next node, such as `{#each n.kids as k (k.id)}{@render chain(k)}{/each}`.
+
+── ● REC EDGE ── Bad.boink:26:10
+
+26 | 		{#each rows as r (r.id)}{@render row(r)}{/each}
+     		       ^
+
+The `{#each}` around the render of `row` at line 26 goes over `rows`, which is not a list of the node `n`: each `{#each}` around the next level goes over a list of the node, or of the item of an `{#each}` around it, such as `{#each n.kids as k (k.id)}`.
+
+── ● REC EDGE ── Bad.boink:33:29
+
+33 | 		{#each n.kids as k (k.id)}{@render leaf(n)}{/each}
+     		                          ^
+
+The render of `leaf` at line 33 gives no next node: the item `k` of the `{#each}` around it is the next node, so give it as an argument, such as `{@render leaf(k)}`.
+

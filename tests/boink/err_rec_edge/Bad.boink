@@ -1,0 +1,42 @@
+<script lang="roc">
+import Tree exposing [Tree]
+Model : { tree : Tree, rows : List(Tree), clicks : U64 }
+</script>
+
+<!-- `node` renders itself from two places (REC2). -->
+{#snippet node(n : Tree)}
+	<li>
+		<button onclick={|_| n.open = !n.open}>{n.name}</button>
+		<ul>{#each n.kids as k (k.id)}{@render node(k)}{/each}</ul>
+		<ol>{#each n.links as k (k.id)}{@render node(k)}{/each}</ol>
+	</li>
+{/snippet}
+
+<!-- `chain` renders itself in no `{#each}` (REC3). -->
+{#snippet chain(n : U64)}
+	<div>
+		<button onclick={|_| clicks = clicks + 1}>{n}</button>
+		{#if n > 0}{@render chain(n - 1)}{/if}
+	</div>
+{/snippet}
+
+<!-- `row` renders the next level from a list that is not of its node (REC3). -->
+{#snippet row(n : Tree)}
+	<li onclick={|_| n.open = !n.open}>
+		{#each rows as r (r.id)}{@render row(r)}{/each}
+	</li>
+{/snippet}
+
+<!-- `leaf` gives no next node: its argument is not the item of the `{#each}` (REC3). -->
+{#snippet leaf(n : Tree)}
+	<li onclick={|_| n.open = !n.open}>
+		{#each n.kids as k (k.id)}{@render leaf(n)}{/each}
+	</li>
+{/snippet}
+
+<main>
+	<ul>{@render node(tree)}</ul>
+	{@render chain(clicks)}
+	<ul>{@render row(tree)}</ul>
+	<ul>{@render leaf(tree)}</ul>
+</main>

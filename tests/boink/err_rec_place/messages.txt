@@ -1,0 +1,21 @@
+── ● REC PLACE ── Bad.boink:11:41
+
+11 | 		<ul>{#each n.kids as k (k.id) select={selected}}{@render node(k)}{/each}</ul>
+     		                                      ^
+
+The `{#each}` that holds the next level of a recursive part has `select=`: this is not supported. Keep the selected key in a field and compare it in the node, such as `n.id == selected`.
+
+── ● REC PLACE ── Bad.boink:9:24
+
+9 | 		<button onclick={|_| drop(n)}>{n.name}</button>
+    		                     ^
+
+`drop(n)` drops the node of this level from the list of its parent: this is not supported. A node can drop an item of its own lists, such as `drop(k)` in `{#each n.kids as k (k.id)}`.
+
+── ● REC PLACE ── Bad.boink:10:22
+
+10 | 		{@render Card.view at selected}
+     		                   ^
+
+`{@render Card.view at selected}` in a recursive part is not supported: a view with state cannot go in the levels of a tree. Render a snippet or a component there.
+

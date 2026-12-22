@@ -1,0 +1,19 @@
+<script lang="roc" component>
+import Tree exposing [Tree]
+Binds : { node : Tree, sel : U64 }
+Props : { depth : U64 }
+</script>
+
+<!-- A level argument reads the node of the level above, and a written parameter is not passed unchanged (REC4). -->
+{#snippet item(n : Tree, d : U64, s : U64)}
+	<li onclick={|_| s = n.id}>
+		{#each n.kids as k (k.id)}{@render item(k, n.depth + d, sel)}{/each}
+	</li>
+{/snippet}
+
+<!-- The use of the component in its own file: a bind that is not passed unchanged and a prop that reads the node (REC11). -->
+<li style:padding-left={"${depth.to_str()}rem"}>
+	<button onclick={|_| node.open = !node.open}>{node.name}</button>
+	<ul>{@render item(node, depth, sel)}</ul>
+	{#if node.open}<ul>{#each node.kids as k (k.id)}<Bad bind:node={k} bind:sel={node.sel} depth={node.depth + 1} />{/each}</ul>{/if}
+</li>

@@ -1289,6 +1289,36 @@ const RecSnip = struct {
 /// P3b: the code of a hole in the function of a recursive snippet: its prelude and its value.
 const RecCap = struct { lines: []const Buf, result: Buf };
 
+/// SR1: what an argument of a site is (REC4): the node (the edge item), an alias passed unchanged
+/// at its place, or a constant (a level argument, D6).
+const RecArg = enum { node, alias, constant };
+
+/// SR1: a site of a recursive part (docs/STATEFUL_RECURSION_DESIGN.md 2, REC2, REC3): a render
+/// of a snippet of the cycle in the body of one, or the use of a component in its own file.
+const RecSite = struct {
+    /// The snippet whose body holds the site; null for a self-use.
+    from: ?u32,
+    /// The snippet it renders; null for a self-use.
+    to: ?u32,
+    render: ?parse.Render = null,
+    el: ?*const parse.Element = null,
+    pos: u32,
+    /// The edge: the eaches between the body root and the site, outermost first (`E` is its length).
+    edge: []const *const parse.Each,
+    /// The component use whose content holds the site (REC6), or null.
+    content: ?[]const u8 = null,
+    /// A self-use in a `{#snippet}` of the component.
+    in_snippet: bool = false,
+    /// The argument (a render) or the attribute (a self-use) that gives the node.
+    node: ?u32 = null,
+    /// What each argument or attribute is (REC4); empty until the checks pass.
+    args: []const RecArg = &.{},
+};
+
+/// SR1: a recursive part with state (D2): the snippets of one cycle (`snips`, with the
+/// parameter that is the node of each in `nodes`), or a component that uses itself (no snippet).
+const RecPart = struct { snips: []const u32, nodes: []const ?u32, sites: []const RecSite };
+
 /// A `{:then v}` or `{:catch e}` part of an await (AW3).
 const PartInfo = struct {
     await_: u32,
@@ -1478,6 +1508,8 @@ pub const Options = struct {
     route: ?Route = null,
     /// Tests of report notes (D9): a note on the first line of the generated module.
     probe_note: bool = false,
+    /// Tests of SR1: the recursive parts of the analysis go here.
+    rec_out: ?*std.ArrayList(RecPart) = null,
 };
 
 /// The role of a route file and the names it gets from its place in the `routes/` tree (RT2).
@@ -1906,6 +1938,8 @@ pub const Gen = struct {
     rec_on: bool = false,
     rec_caps: std.ArrayList(RecCap) = .empty,
     rec_reads: std.ArrayList(Gen.Bound) = .empty,
+    /// SR1: the recursive parts with state that passed the checks of REC2 to REC6, for the emit.
+    rec_parts: std.ArrayList(RecPart) = .empty,
     /// The parts the analysis has entered, numbered as `lowerAwait` numbers them.
     an_parts: u32 = 0,
     /// FM3: the form containers (`<form>`) around the node being lowered, innermost last.
@@ -4967,6 +5001,9 @@ pub const Gen = struct {
             g.rec[j].func = true;
             g.rec[j].by = @intCast(i);
         };
+        const before = g.diag.errors;
+        const checked = try g.a.alloc(bool, n);
+        @memset(checked, false);
         for (g.snippets, 0..) |s, i| if (g.rec[i].func) {
             try g.snippetParams(s);
             const name = s.name.text(g.src);
@@ -4979,9 +5016,21 @@ pub const Gen = struct {
                 }
                 return g.fail(p.start, "SNIPPET TYPE", "{s}, so it becomes a Roc function, and each parameter needs a type: `{{#snippet {s}({s})}}`, with a Roc type in place of `Type`.", .{ try g.recWho(@intCast(i)), name, head.items });
             };
-            if (try g.recStop(s.body)) |st|
+            if (try g.recStop(s.body)) |st| {
+                // SR1: a cycle with state is a recursive part (D2): the rules of REC2 to REC6 first.
+                const c = g.rec[i].by;
+                if (!checked[c]) {
+                    checked[c] = true;
+                    g.recCheck(c, checked) catch |e| switch (e) {
+                        error.Reported => continue,
+                        else => |x| return x,
+                    };
+                }
+                if (g.diag.errors > before) continue;
                 return g.fail(st.pos, "RENDER", "{s}, so it becomes a Roc function with no state: {s} at line {d} stops it. Stateful recursion is planned for Boink 0.0.8.", .{ try g.recWho(@intCast(i)), st.what, g.diag.loc(st.pos).lc.line });
+            }
         };
+        if (g.diag.errors > before) return error.Reported;
     }
 
     /// RS3: how snippet `i` comes to be a function: "`a` renders itself", "`a` renders itself
@@ -5038,6 +5087,408 @@ pub const Gen = struct {
             .text, .expr, .const_, .snippet => {},
         };
         return null;
+    }
+
+    // ---- SR1: stateful recursion, the analysis (docs/STATEFUL_RECURSION_DESIGN.md 5.2, 6.1) ----
+
+    /// A message of a recursive part: the checks go on, so that each broken rule is named.
+    fn recFail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E!void {
+        switch (g.fail(pos, title, fmt, args)) {
+            error.Reported => {},
+            else => |x| return x,
+        }
+    }
+
+    /// The sites in `nodes` (REC2): with `cyc`, the renders of a snippet of the cycle; without it,
+    /// the uses of the component itself. `stack` holds the eaches around them, outermost first.
+    fn recSites(g: *Gen, nodes: []const parse.Node, from: ?u32, cyc: ?[]const bool, stack: *std.ArrayList(*const parse.Each), content: ?[]const u8, in_snippet: bool, out: *std.ArrayList(RecSite)) E!void {
+        for (nodes) |*nd| switch (nd.*) {
+            .element => |*el| {
+                const tag = el.tag.text(g.src);
+                if (cyc == null and std.mem.eql(u8, tag, g.opts.module))
+                    try out.append(g.a, .{ .from = null, .to = null, .el = el, .pos = el.open, .edge = try g.a.dupe(*const parse.Each, stack.items), .content = content, .in_snippet = in_snippet });
+                if (isComponentTag(tag)) {
+                    for (el.kids) |*k| {
+                        if (k.* == .snippet) {
+                            try g.recSites(k.snippet.body, from, cyc, stack, tag, in_snippet, out);
+                        } else try g.recSites(@as(*const [1]parse.Node, k), from, cyc, stack, tag, in_snippet, out);
+                    }
+                } else try g.recSites(el.kids, from, cyc, stack, content, in_snippet, out);
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| try g.recSites(arm.body, from, cyc, stack, content, in_snippet, out);
+                if (x.else_) |e| try g.recSites(e, from, cyc, stack, content, in_snippet, out);
+            },
+            .each => |*x| {
+                try stack.append(g.a, x);
+                try g.recSites(x.body, from, cyc, stack, content, in_snippet, out);
+                _ = stack.pop();
+                if (x.else_) |e| try g.recSites(e, from, cyc, stack, content, in_snippet, out);
+            },
+            .key => |x| try g.recSites(x.body, from, cyc, stack, content, in_snippet, out),
+            .await_ => |x| {
+                try g.recSites(x.pending, from, cyc, stack, content, in_snippet, out);
+                if (x.then_) |p| try g.recSites(p.body, from, cyc, stack, content, in_snippet, out);
+                if (x.catch_) |p| try g.recSites(p.body, from, cyc, stack, content, in_snippet, out);
+            },
+            .match_ => |x| for (x.cases) |cs| try g.recSites(cs.body, from, cyc, stack, content, in_snippet, out),
+            .render => |r| {
+                if (cyc) |cy| if (g.renderSnip(r)) |to| if (cy[to])
+                    try out.append(g.a, .{ .from = from, .to = to, .render = r, .pos = r.open, .edge = try g.a.dupe(*const parse.Each, stack.items), .content = content });
+                if (r.fallback) |f| try g.recSites(f, from, cyc, stack, content, in_snippet, out);
+            },
+            // A `{#snippet}` of the component: a self-use there has no edge in the markup.
+            .snippet => |*s| if (cyc == null) {
+                var fresh: std.ArrayList(*const parse.Each) = .empty;
+                try g.recSites(s.body, from, cyc, &fresh, null, true, out);
+            },
+            .text, .expr, .const_ => {},
+        };
+    }
+
+    /// "lines 6 and 9", "lines 6, 9 and 12": the lines of `sites`.
+    fn recLines(g: *Gen, sites: []const RecSite) E![]const u8 {
+        var b: std.ArrayList(u8) = .empty;
+        try b.appendSlice(g.a, "lines ");
+        for (sites, 0..) |st, k| {
+            if (k > 0) try b.appendSlice(g.a, if (k + 1 == sites.len) " and " else ", ");
+            try b.print(g.a, "{d}", .{g.diag.loc(st.pos).lc.line});
+        }
+        return b.items;
+    }
+
+    /// The name of the node in a hint: the first parameter of snippet `s`, the first bind of the
+    /// component (`null`), or `n`.
+    fn recHintName(g: *Gen, s: ?u32) []const u8 {
+        if (s) |i| {
+            const ps = g.snippets[i].params;
+            return if (ps.len > 0) ps[0].text(g.src) else "n";
+        }
+        return if (g.fields.len > 0) g.fields[0].name else "node";
+    }
+
+    /// What a site is, for a message: "the render of `node`", "the use of `TreeNode`".
+    fn recSiteWhat(g: *Gen, st: *const RecSite) E![]const u8 {
+        if (st.to) |t| return g.print("the render of `{s}`", .{g.snippets[t].name.text(g.src)});
+        return g.print("the use of `{s}`", .{g.opts.module});
+    }
+
+    /// REC3: the item of the last each of the edge of `st` (the next node), or null after a message.
+    fn recEdgeItem(g: *Gen, st: *const RecSite, who: []const u8) E!?[]const u8 {
+        const line = g.diag.loc(st.pos).lc.line;
+        const hint = g.recHintName(st.to);
+        if (st.edge.len == 0) {
+            if (st.to) |t| {
+                try g.recFail(st.pos, "REC EDGE", "{s} at line {d}, and that render is in no `{{#each}}`: a node renders the next level from an `{{#each}}` over a list of the node, with the item as the next node, such as `{{#each {s}.kids as k (k.id)}}{{@render {s}(k)}}{{/each}}`.", .{ who, line, hint, g.snippets[t].name.text(g.src) });
+            } else try g.recFail(st.pos, "REC EDGE", "{s} at line {d}, and that use is in no `{{#each}}`: a node renders the next level from an `{{#each}}` over a list of the node, with the item as the next node, such as `{{#each {s}.kids as k (k.id)}}<{s} bind:{s}={{k}} />{{/each}}`.", .{ who, line, hint, g.opts.module, hint });
+            return null;
+        }
+        const last = st.edge[st.edge.len - 1];
+        if (last.pat != null) {
+            try g.recFail(last.item.start, "REC EDGE", "The `{{#each}}` around {s} at line {d} takes its item apart with a pattern: its item is the next node, so give it a name, such as `{{#each {s}.kids as k (k.id)}}`.", .{ try g.recSiteWhat(st), line, hint });
+            return null;
+        }
+        return last.item.text(g.src);
+    }
+
+    /// REC3, REC6: each each of the edge of `st` goes over a list of the node `node` or of the item
+    /// of an each before it; no `select=`, no `lazy`.
+    fn recEdgePaths(g: *Gen, st: *const RecSite, node: []const u8) E!void {
+        const what = try g.recSiteWhat(st);
+        for (st.edge, 0..) |x, j| {
+            var ok = false;
+            if (try g.asPath(g.src, x.src.toks)) |p| {
+                ok = std.mem.eql(u8, p.root, node);
+                for (st.edge[0..j]) |y| if (y.pat == null and std.mem.eql(u8, p.root, y.item.text(g.src))) {
+                    ok = true;
+                };
+            }
+            if (!ok) try g.recFail(x.src.span.start, "REC EDGE", "The `{{#each}}` around {s} at line {d} goes over `{s}`, which is not a list of the node `{s}`: each `{{#each}}` around the next level goes over a list of the node, or of the item of an `{{#each}}` around it, such as `{{#each {s}.kids as k (k.id)}}`.", .{ what, g.diag.loc(st.pos).lc.line, try g.shortText(x.src.span.text(g.src)), node, node });
+            if (x.select) |s| try g.recFail(s.span.start, "REC PLACE", "The `{{#each}}` that holds the next level of a recursive part has `select=`: this is not supported. Keep the selected key in a field and compare it in the node, such as `{s}.id == selected`.", .{node});
+            if (x.lazy) |l| try g.recFail(l.at, "REC PLACE", "The `{{#each}}` that holds the next level of a recursive part is `lazy`: this is not supported. Remove `lazy`.", .{});
+        }
+    }
+
+    /// REC4: the first token of `toks` that reads `name` (not a field name, not a record label).
+    fn recReads(g: *Gen, toks: []const lex.Tok, name: []const u8) ?u32 {
+        for (toks, 0..) |t, k| {
+            if (t.kind != .lower or !std.mem.eql(u8, g.src[t.start..t.end], name)) continue;
+            if (k > 0 and toks[k - 1].kind == .dot) continue;
+            if (k + 1 < toks.len and toks[k + 1].kind == .colon) continue;
+            return t.start;
+        }
+        return null;
+    }
+
+    /// REC4: the node or an item of the edge but the last (a part of this level's node) that a
+    /// constant argument `toks` reads, or null.
+    fn recReadsNode(g: *Gen, st: *const RecSite, node: []const u8, toks: []const lex.Tok) ?[]const u8 {
+        if (g.recReads(toks, node) != null) return node;
+        if (st.edge.len > 1) for (st.edge[0 .. st.edge.len - 1]) |x| if (x.pat == null) {
+            const it = x.item.text(g.src);
+            if (g.recReads(toks, it) != null) return it;
+        };
+        return null;
+    }
+
+    /// REC4: the place of the first write of `name` in `nodes` (a handler's `name = ...` or
+    /// `name.f = ...`, a `bind:` of a path of it), or null: a parameter so written is an alias.
+    fn recWritePos(g: *Gen, nodes: []const parse.Node, name: []const u8) ?u32 {
+        for (nodes) |*nd| switch (nd.*) {
+            .element => |el| {
+                for (el.attrs) |at| if (g.recAttrWrites(at, name)) |p| return p;
+                for (el.kids) |*k| if (k.* == .snippet) if (g.recWritePos(k.snippet.body, name)) |p| return p;
+                if (g.recWritePos(el.kids, name)) |p| return p;
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| if (g.recWritePos(arm.body, name)) |p| return p;
+                if (x.else_) |e| if (g.recWritePos(e, name)) |p| return p;
+            },
+            .each => |x| {
+                if (x.onrange) |o| if (g.recAttrWrites(o, name)) |p| return p;
+                if (g.recWritePos(x.body, name)) |p| return p;
+                if (x.else_) |e| if (g.recWritePos(e, name)) |p| return p;
+            },
+            .key => |x| if (g.recWritePos(x.body, name)) |p| return p,
+            .await_ => |x| {
+                if (g.recWritePos(x.pending, name)) |p| return p;
+                if (x.then_) |pt| if (g.recWritePos(pt.body, name)) |p| return p;
+                if (x.catch_) |pt| if (g.recWritePos(pt.body, name)) |p| return p;
+            },
+            .match_ => |x| for (x.cases) |cs| if (g.recWritePos(cs.body, name)) |p| return p,
+            .render => |r| if (r.fallback) |f| if (g.recWritePos(f, name)) |p| return p,
+            .text, .expr, .const_, .snippet => {},
+        };
+        return null;
+    }
+
+    fn recAttrWrites(g: *Gen, at: parse.Attr, name: []const u8) ?u32 {
+        const e = switch (at.value) {
+            .expr => |e| e,
+            else => return null,
+        };
+        const t = e.toks;
+        if (std.mem.eql(u8, at.prefix, "bind")) {
+            if (t.len > 0 and t[0].kind == .lower and std.mem.eql(u8, g.src[t[0].start..t[0].end], name)) return t[0].start;
+            return null;
+        }
+        if (at.form != .on) return null;
+        for (t, 0..) |tok, k| {
+            if (tok.kind != .lower or !std.mem.eql(u8, g.src[tok.start..tok.end], name)) continue;
+            if (k > 0 and t[k - 1].kind == .dot) continue;
+            var j = k + 1;
+            while (j + 1 < t.len and t[j].kind == .dot and t[j + 1].kind == .lower) j += 2;
+            if (j < t.len and t[j].kind == .eq) return tok.start;
+        }
+        return null;
+    }
+
+    /// REC6: in `nodes`, a `drop(node)` in a handler and a `{@render Mod.view at path}`.
+    fn recBodyPlaces(g: *Gen, nodes: []const parse.Node, node: []const u8) E!void {
+        for (nodes) |*nd| switch (nd.*) {
+            .element => |el| {
+                for (el.attrs) |at| try g.recDropNode(at, node);
+                for (el.kids) |*k| if (k.* == .snippet) try g.recBodyPlaces(k.snippet.body, node);
+                try g.recBodyPlaces(el.kids, node);
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| try g.recBodyPlaces(arm.body, node);
+                if (x.else_) |e| try g.recBodyPlaces(e, node);
+            },
+            .each => |x| {
+                if (x.onrange) |o| try g.recDropNode(o, node);
+                try g.recBodyPlaces(x.body, node);
+                if (x.else_) |e| try g.recBodyPlaces(e, node);
+            },
+            .key => |x| try g.recBodyPlaces(x.body, node),
+            .await_ => |x| {
+                try g.recBodyPlaces(x.pending, node);
+                if (x.then_) |p| try g.recBodyPlaces(p.body, node);
+                if (x.catch_) |p| try g.recBodyPlaces(p.body, node);
+            },
+            .match_ => |x| for (x.cases) |cs| try g.recBodyPlaces(cs.body, node),
+            .render => |r| {
+                if (g.renderSnip(r) == null) for (r.e.toks, 0..) |tok, k| if (k > 0 and isWord(g.src, tok, "at") and depthAt(r.e.toks, k) == 0) {
+                    try g.recFail(tok.start, "REC PLACE", "`{{@render {s}}}` in a recursive part is not supported: a view with state cannot go in the levels of a tree. Render a snippet or a component there.", .{try g.shortText(r.e.span.text(g.src))});
+                    break;
+                };
+                if (r.fallback) |f| try g.recBodyPlaces(f, node);
+            },
+            .text, .expr, .const_, .snippet => {},
+        };
+    }
+
+    fn recDropNode(g: *Gen, at: parse.Attr, node: []const u8) E!void {
+        if (at.form != .on) return;
+        const t = switch (at.value) {
+            .expr => |e| e.toks,
+            else => return,
+        };
+        var k: usize = 0;
+        while (k + 3 < t.len) : (k += 1) {
+            if (!isWord(g.src, t[k], "drop") or (k > 0 and t[k - 1].kind == .dot)) continue;
+            if (t[k + 1].kind == .lparen and isWord(g.src, t[k + 2], node) and t[k + 3].kind == .rparen)
+                try g.recFail(t[k].start, "REC PLACE", "`drop({s})` drops the node of this level from the list of its parent: this is not supported. A node can drop an item of its own lists, such as `drop(k)` in `{{#each {s}.kids as k (k.id)}}`.", .{ node, node });
+        }
+    }
+
+    /// SR1 (D2, REC2 to REC6): the checks of the cycle of snippet `c`, which has state. The
+    /// snippets of the cycle are marked in `checked`. A cycle that passes is a recursive part.
+    fn recCheck(g: *Gen, c: u32, checked: []bool) E!void {
+        const n = g.snippets.len;
+        const cyc = try g.a.alloc(bool, n);
+        var snips: std.ArrayList(u32) = .empty;
+        for (0..n) |j| {
+            cyc[j] = j == c or (g.reach[c * n + j] and g.reach[j * n + c]);
+            if (cyc[j]) {
+                checked[j] = true;
+                try snips.append(g.a, @intCast(j));
+            }
+        }
+        const before = g.diag.errors;
+        // REC2: one site for each snippet.
+        var sites: std.ArrayList(RecSite) = .empty;
+        for (snips.items) |s| {
+            var stack: std.ArrayList(*const parse.Each) = .empty;
+            const k0 = sites.items.len;
+            try g.recSites(g.snippets[s].body, s, cyc, &stack, null, false, &sites);
+            const mine = sites.items[k0..];
+            if (mine.len > 1) try g.recFail(mine[1].pos, "REC EDGE", "{s} from {d} places ({s}): a node can render the next level from one `{{#each}}` over a list of the node, such as `{{#each {s}.kids as k (k.id)}}`.", .{ try g.recWho(s), mine.len, try g.recLines(mine), g.recHintName(s) });
+        }
+        if (g.diag.errors > before) return error.Reported;
+        // REC3: the node of each snippet is the argument at the place where its site gives the edge item.
+        const nodes = try g.a.alloc(?u32, n);
+        @memset(nodes, null);
+        for (sites.items) |*st| {
+            const from = st.from.?;
+            if (st.content) |tag| try g.recFail(st.pos, "REC PLACE", "The {s} is in the content of `<{s}>`: a site in slot content is not supported. Render the next level in the markup of the snippet.", .{ (try g.recSiteWhat(st))[4..], tag });
+            const item = try g.recEdgeItem(st, try g.recWho(from)) orelse continue;
+            const args = try g.renderArgs(st.render.?);
+            for (args, 0..) |arg, k| if (arg.len == 1 and arg[0].kind == .lower and std.mem.eql(u8, g.src[arg[0].start..arg[0].end], item)) {
+                st.node = @intCast(k);
+                break;
+            };
+            if (st.node) |k| nodes[st.to.?] = k else try g.recFail(st.pos, "REC EDGE", "The {s} at line {d} gives no next node: the item `{s}` of the `{{#each}}` around it is the next node, so give it as an argument, such as `{{@render {s}({s})}}`.", .{ (try g.recSiteWhat(st))[4..], g.diag.loc(st.pos).lc.line, item, g.snippets[st.to.?].name.text(g.src), item });
+        }
+        // REC4: a place whose parameter a snippet of the cycle writes is an alias place (the first write).
+        var most: usize = 0;
+        for (snips.items) |sn| most = @max(most, g.snippets[sn].params.len);
+        const alias = try g.a.alloc(?u32, most);
+        @memset(alias, null);
+        for (snips.items) |sn| for (g.snippets[sn].params, 0..) |pm, k| if (alias[k] == null) {
+            alias[k] = g.recWritePos(g.snippets[sn].body, pm.text(g.src));
+        };
+        // REC3, REC6: the edge; REC4: the other arguments.
+        for (sites.items) |*st| {
+            const from = st.from.?;
+            const to = st.to.?;
+            const nk = nodes[from] orelse continue;
+            const fp = g.snippets[from].params;
+            const tp = g.snippets[to].params;
+            const node = fp[nk].text(g.src);
+            try g.recEdgePaths(st, node);
+            try g.recBodyPlaces(g.snippets[from].body, node);
+            const sk = st.node orelse continue;
+            const args = try g.renderArgs(st.render.?);
+            const kinds = try g.a.alloc(RecArg, args.len);
+            for (args, 0..) |arg, k| {
+                kinds[k] = .constant;
+                if (k == sk) {
+                    kinds[k] = .node;
+                    continue;
+                }
+                if (arg.len == 0 or k >= tp.len or k >= alias.len) continue;
+                const pname = tp[k].text(g.src);
+                if (alias[k]) |wp| {
+                    kinds[k] = .alias;
+                    const same = arg.len == 1 and arg[0].kind == .lower and std.mem.eql(u8, g.src[arg[0].start..arg[0].end], pname) and k < fp.len and std.mem.eql(u8, fp[k].text(g.src), pname);
+                    if (!same) try g.recFail(arg[0].start, "REC ARG", "The recursive part writes the parameter at this place (line {d}), so each level writes the same place: pass `{s}` of `{s}` unchanged, from a parameter of the same name at the same place.", .{ g.diag.loc(wp).lc.line, pname, g.snippets[from].name.text(g.src) });
+                    continue;
+                }
+                if (g.recReadsNode(st, node, arg)) |what|
+                    try g.recFail(g.recReads(arg, what).?, "REC ARG", "The argument `{s}` of {s} reads `{s}`, a node of the level above: the next level does not refresh when it changes. Make the argument from the parameters, literals and the next node `{s}`.", .{ try g.shortText(g.src[arg[0].start..arg[arg.len - 1].end]), try g.recSiteWhat(st), what, g.src[args[sk][0].start..args[sk][0].end] });
+            }
+            st.args = kinds;
+        }
+        if (g.diag.errors > before) return error.Reported;
+        const ns = try g.a.alloc(?u32, snips.items.len);
+        for (snips.items, 0..) |s, k| ns[k] = nodes[s];
+        try g.rec_parts.append(g.a, .{ .snips = snips.items, .nodes = ns, .sites = sites.items });
+    }
+
+    /// SR1 (D9, REC2 to REC6, REC11): the checks of a component that uses itself. A use that
+    /// passes is a recursive part with no snippet.
+    fn recSelf(g: *Gen, nodes: []const parse.Node) E!void {
+        var stack: std.ArrayList(*const parse.Each) = .empty;
+        var sites: std.ArrayList(RecSite) = .empty;
+        try g.recSites(nodes, null, null, &stack, null, false, &sites);
+        if (sites.items.len == 0) return;
+        const before = g.diag.errors;
+        const me = g.opts.module;
+        const who = try g.print("`{s}` uses itself", .{me});
+        if (sites.items.len > 1) {
+            try g.recFail(sites.items[1].pos, "REC EDGE", "{s} from {d} places ({s}): a node can render the next level from one `{{#each}}` over a list of the node, such as `{{#each {s}.kids as k (k.id)}}`.", .{ who, sites.items.len, try g.recLines(sites.items), g.recHintName(null) });
+            return error.Reported;
+        }
+        const st = &sites.items[0];
+        const el = st.el.?;
+        if (st.in_snippet) try g.recFail(st.pos, "REC PLACE", "{s} in a `{{#snippet}}`: this is not supported. Use `<{s}>` in the markup of the component, in the `{{#each}}` over a list of the node.", .{ who, me });
+        if (st.content) |tag| try g.recFail(st.pos, "REC PLACE", "{s} in the content of `<{s}>`: a self-use in slot content is not supported. Use `<{s}>` in the markup of the component.", .{ who, tag, me });
+        for (el.kids) |k| if (!(k == .text and isWs(k.text.text(g.src)))) {
+            try g.recFail(nodeStart(k), "REC PLACE", "The use of `{s}` in its own file gives content: content and `{{#snippet}}` slots on a self-use are not supported. Write `<{s} ... />`.", .{ me, me });
+            break;
+        };
+        if (try g.recEdgeItem(st, who)) |item| {
+            for (el.attrs, 0..) |at, k| if (at.value == .expr) {
+                const t = at.value.expr.toks;
+                if (t.len == 1 and t[0].kind == .lower and std.mem.eql(u8, g.src[t[0].start..t[0].end], item)) {
+                    st.node = @intCast(k);
+                    break;
+                }
+            };
+            if (st.node) |k| {
+                const at = el.attrs[k];
+                if (!std.mem.eql(u8, at.prefix, "bind")) {
+                    try g.recFail(at.name.start, "REC EDGE", "The use of `{s}` gives the next node `{s}` as the value prop `{s}`: a component that uses itself gets its node through a bind: `bind:{s}={{{s}}}`.", .{ me, item, at.name.text(g.src), at.name.text(g.src), item });
+                    st.node = null;
+                }
+            } else try g.recFail(st.pos, "REC EDGE", "The use of `{s}` at line {d} gives no next node: the item `{s}` of the `{{#each}}` around it is the next node, so bind it, such as `bind:{s}={{{s}}}`.", .{ me, g.diag.loc(st.pos).lc.line, item, g.recHintName(null), item });
+        }
+        if (st.node) |nk| {
+            const node = el.attrs[nk].arg.text(g.src);
+            try g.recEdgePaths(st, node);
+            try g.recBodyPlaces(nodes, node);
+            const kinds = try g.a.alloc(RecArg, el.attrs.len);
+            for (el.attrs, 0..) |at, k| {
+                kinds[k] = .constant;
+                if (k == nk) {
+                    kinds[k] = .node;
+                    continue;
+                }
+                if (std.mem.eql(u8, at.prefix, "bind")) {
+                    kinds[k] = .alias;
+                    const b = at.arg.text(g.src);
+                    const t = if (at.value == .expr) at.value.expr.toks else &[_]lex.Tok{};
+                    if (!(t.len == 1 and t[0].kind == .lower and std.mem.eql(u8, g.src[t[0].start..t[0].end], b)))
+                        try g.recFail(at.name.start, "REC ARG", "A component that uses itself passes each bind but the node unchanged: write `bind:{s}={{{s}}}`.", .{ b, b });
+                    continue;
+                }
+                if (at.form != .plain) continue;
+                var parts: std.ArrayList(parse.Expr) = .empty;
+                switch (at.value) {
+                    .expr => |e| try parts.append(g.a, e),
+                    .mixed => |ps| for (ps) |p| if (p == .expr) try parts.append(g.a, p.expr),
+                    else => {},
+                }
+                for (parts.items) |e| if (g.recReadsNode(st, node, e.toks)) |what| {
+                    try g.recFail(g.recReads(e.toks, what).?, "REC ARG", "The prop `{s}` of the use of `{s}` reads `{s}`, a node of the level above: the next level does not refresh when it changes. Make the prop from the props, literals and the next node.", .{ at.name.text(g.src), me, what });
+                    break;
+                };
+            }
+            st.args = kinds;
+        }
+        if (g.diag.errors > before) return error.Reported;
+        try g.rec_parts.append(g.a, .{ .snips = &.{}, .nodes = &.{}, .sites = sites.items });
     }
 
     /// A parameter, item, index, constant or payload name of a recursive snippet's function.
@@ -14802,7 +15253,13 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src, opts.comps, opts.route != null)) orelse &.{};
     if (opts.route) |r| try routeSlots(&g, r);
     // P3b (RS1): the cycles of snippet renders and their checks, before any expansion.
-    try g.recPlan();
+    const planned = g.recPlan();
+    if (planned) |_| {} else |e| if (e != error.Reported) return e;
+    // SR1: a component that uses itself (D9); its messages join those of the snippets.
+    const selfed = if (g.component and opts.route == null) g.recSelf(file.nodes) else {};
+    if (opts.rec_out) |o| o.* = g.rec_parts;
+    try selfed;
+    try planned;
     // One root node (snippet definitions aside).
     var roots: std.ArrayList(*const parse.Node) = .empty;
     for (file.nodes) |*n| {
@@ -17987,6 +18444,7 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
     const Case = struct { src: []const u8, roc: []const []const u8 = &.{}, not: []const []const u8 = &.{}, fails: []const u8 = "", at: []const u8 = "" };
     const rec = "{#snippet t(k : U64)}<i>{k}{draft}{#if k > 0}{@render t(k - 1)}{/if}</i>{/snippet}";
     const stop = " stops it. Stateful recursion is planned for Boink 0.0.8.";
+    const edge = "{#each k.kids as c (c)}{@render t(c)}{/each}";
     const cases = [_]Case{
         // A self cycle: an annotated function; the outer render is a view value keyed by its argument and `draft`.
         .{
@@ -18005,12 +18463,34 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
         // TS4: an untyped parameter of a snippet in a cycle.
         .{ .src = "{#snippet t(k)}<i>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function, and each parameter needs a type: `{#snippet t(k : Type)}`", .at = "k)}<i>" },
         .{ .src = "{#snippet a(k : U64)}<i>{@render b(k)}</i>{/snippet}{#snippet b(k)}<b>{@render a(k)}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "`b` renders itself through `a`, so", .at = "k)}<b>" },
-        // RS1, RS3: each part with state stops it, by name and line.
-        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 4" ++ stop, .at = "onclick" },
-        .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `bind:value` (a write) at line 4", .at = "bind:" },
-        .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `select=` of an `{#each}`", .at = "sel}" },
-        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `{#await}` at line 4", .at = "{#await" },
-        .{ .src = "{#snippet l(k : U64)}<i onclick={|_| n = 1}>x</i>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`l` is rendered by the recursive snippet `t`, so it becomes a Roc function with no state: the handler", .at = "onclick" },
+        // RS1, RS3: each part with state stops a cycle that keeps the rules of a recursive part (SR1), by name and line.
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state: the handler `onclick` at line 4" ++ stop, .at = "onclick" },
+        .{ .src = "{#snippet t(k : U64)}<i><input bind:value={draft} />" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `bind:value` (a write) at line 4", .at = "bind:" },
+        .{ .src = "{#snippet t(k : U64)}<i>{#each rows as r (r) select={sel}}<b>{r}</b>{/each}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `select=` of an `{#each}`", .at = "sel}" },
+        .{ .src = "{#snippet t(k : U64)}<i>{#await |io| Ok(k) then v}<b>{v}</b>{/await}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "the `{#await}` at line 4", .at = "{#await" },
+        .{ .src = "{#snippet l(k : U64)}<i onclick={|_| n = 1}>x</i>{/snippet}{#snippet t(k : U64)}<i>{@render l(k)}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`l` is rendered by the recursive snippet `t`, so it becomes a Roc function with no state: the handler", .at = "onclick" },
+        // SR1: the edge of a recursive part (REC3): nested eaches over lists of the node and of an item; a mutual cycle with `E` 1 and 2.
+        .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.groups as gr (gr)}{#each gr.kids as c, j (c)}{@render t(c, d + j + c.n)}{/each}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state", .at = "onclick" },
+        .{ .src = "{#snippet a(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}{@render b(c)}{/each}</i>{/snippet}{#snippet b(m : U64)}<b>{#each m.groups as gr (gr)}{#each gr.kids as c (c)}{@render a(c)}{/each}{/each}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "`a` renders itself through `b`, so it becomes a Roc function with no state", .at = "onclick" },
+        // REC2: one site.
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>" ++ edge ++ "{#each k.more as d (d)}{@render t(d)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself from 2 places (lines 4 and 4): a node can render the next level from one `{#each}` over a list of the node, such as `{#each k.kids as k (k.id)}`.", .at = "{@render t(d)" },
+        // REC3: in no each; a pattern item; no next node; an each over a list that is not of the node; the node of a mutual cycle.
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{@render t(k)}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`t` renders itself at line 4, and that render is in no `{#each}`", .at = "{@render t(k)" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as (x, y)}{@render t(x)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "takes its item apart with a pattern", .at = "(x, y)" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}{@render t(k)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "The render of `t` at line 4 gives no next node: the item `c`", .at = "{@render t(k)" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each rows as c (c)}{@render t(c)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "goes over `rows`, which is not a list of the node `k`", .at = "rows as c" },
+        .{ .src = "{#snippet a(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}{@render b(1, c)}{/each}</i>{/snippet}{#snippet b(x : U64, m : U64)}<b>{#each x.kids as c (c)}{@render a(c)}{/each}</b>{/snippet}<main>{@render a(n)}</main>", .fails = "goes over `x.kids`, which is not a list of the node `m`", .at = "x.kids as c" },
+        // REC4: a constant that reads the node or a part of it; an alias not passed unchanged.
+        .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}{@render t(c, k.d + 1)}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .fails = "The argument `k.d + 1` of the render of `t` reads `k`, a node of the level above", .at = "k.d + 1" },
+        .{ .src = "{#snippet t(k : U64, d : U64)}<i onclick={|_| n = 1}>{#each k.groups as gr (gr)}{#each gr.kids as c (c)}{@render t(c, gr.d)}{/each}{/each}</i>{/snippet}<main>{@render t(n, 0)}</main>", .fails = "reads `gr`, a node of the level above", .at = "gr.d)" },
+        .{ .src = "{#snippet t(k : U64, s : U64)}<i onclick={|_| s = 1}>{#each k.kids as c (c)}{@render t(c, sel)}{/each}</i>{/snippet}<main>{@render t(n, sel)}</main>", .fails = "The recursive part writes the parameter at this place (line 4), so each level writes the same place: pass `s` of `t` unchanged", .at = "sel)}{/each}" },
+        .{ .src = "{#snippet t(k : U64, s : U64)}<i onclick={|_| s = 1}>{#each k.kids as c (c)}{@render t(c, s)}{/each}</i>{/snippet}<main>{@render t(n, sel)}</main>", .fails = "`t` renders itself, so it becomes a Roc function with no state", .at = "onclick" },
+        // REC6: `select=` and `lazy` on the edge, `drop` of the node, a view with state, a site in slot content.
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c) select={sel}}{@render t(c)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "has `select=`: this is not supported", .at = "sel}}{@render" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c) lazy}{@render t(c)}{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "is `lazy`: this is not supported", .at = "lazy}" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| drop(k)}>" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`drop(k)` drops the node of this level", .at = "drop(k)" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{@render Mod.view at rows}" ++ edge ++ "</i>{/snippet}<main>{@render t(n)}</main>", .fails = "`{@render Mod.view at rows}` in a recursive part is not supported", .at = "at rows" },
+        .{ .src = "{#snippet t(k : U64)}<i onclick={|_| n = 1}>{#each k.kids as c (c)}<Card>{@render t(c)}</Card>{/each}</i>{/snippet}<main>{@render t(n)}</main>", .fails = "The render of `t` is in the content of `<Card>`", .at = "{@render t(c)" },
     };
     for (cases) |cs| {
         const src = try std.mem.concat(a, u8, &.{ head, cs.src });
@@ -18027,6 +18507,85 @@ test "recursive snippets (P3b): the cycle graph, the RS1 checks, a function for 
         try std.testing.expect(cs.fails.len == 0);
         try expectIn(out.roc, cs.roc, cs.not);
     }
+}
+
+test "SR1: a component that uses itself: the checks of a recursive part (REC2 to REC6, REC11); a use that keeps them compiles as today" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\" component>\nBinds : { node : T, sel : U64 }\nProps : { depth : U64 }\nModel : { rows : List(T) }\n</script>\n";
+    const ok = "<M bind:node={k} bind:sel={sel} depth={depth + 1 + i + k.depth} />";
+    const Case = struct { src: []const u8, fails: []const u8 = "", at: []const u8 = "", parts: usize = 1 };
+    const cases = [_]Case{
+        .{ .src = "<li>{#each node.kids as k, i (k.id)}" ++ ok ++ "{/each}</li>" },
+        .{ .src = "<li>{#each node.groups as g (g.id)}{#each g.kids as k, i (k.id)}" ++ ok ++ "{/each}{/each}</li>" },
+        // No self-use: no recursive part.
+        .{ .src = "<li>{#each node.kids as k (k.id)}<b>{k.depth}</b>{/each}</li>", .parts = 0 },
+        .{ .src = "<li>{#each node.kids as k, i (k.id)}" ++ ok ++ "{/each}{#each node.more as k, i (k.id)}<M bind:node={k} bind:sel={sel} depth={1} />{/each}</li>", .fails = "`M` uses itself from 2 places (lines 6 and 6)", .at = "<M bind:node={k} bind:sel={sel} depth={1}" },
+        .{ .src = "<li><M bind:node={node} bind:sel={sel} depth={1} /></li>", .fails = "`M` uses itself at line 6, and that use is in no `{#each}`", .at = "<M" },
+        .{ .src = "<li>{#each node.kids as k (k.id)}<M bind:node={node} bind:sel={sel} depth={1} />{/each}</li>", .fails = "The use of `M` at line 6 gives no next node: the item `k`", .at = "<M" },
+        .{ .src = "<li>{#each node.kids as k (k.id)}<M node={k} bind:sel={sel} depth={1} />{/each}</li>", .fails = "gives the next node `k` as the value prop `node`", .at = "node={k}" },
+        .{ .src = "<li>{#each rows as k (k.id)}<M bind:node={k} bind:sel={sel} depth={1} />{/each}</li>", .fails = "goes over `rows`, which is not a list of the node `node`", .at = "rows as k" },
+        .{ .src = "<li>{#each node.kids as k (k.id)}<M bind:node={k} bind:sel={k.sel} depth={1} />{/each}</li>", .fails = "passes each bind but the node unchanged: write `bind:sel={sel}`", .at = "bind:sel" },
+        .{ .src = "<li>{#each node.kids as k (k.id)}<M bind:node={k} bind:sel={sel} depth={node.depth + 1} />{/each}</li>", .fails = "The prop `depth` of the use of `M` reads `node`, a node of the level above", .at = "node.depth" },
+        .{ .src = "<li>{#each node.kids as k (k.id) select={sel}}<M bind:node={k} bind:sel={sel} depth={1} />{/each}</li>", .fails = "has `select=`", .at = "sel}}<M" },
+        .{ .src = "<li>{#each node.kids as k (k.id)}<M bind:node={k} bind:sel={sel} depth={1}>x</M>{/each}</li>", .fails = "The use of `M` in its own file gives content", .at = "x</M>" },
+        .{ .src = "<li>{#each node.kids as k (k.id)}<Card><M bind:node={k} bind:sel={sel} depth={1} /></Card>{/each}</li>", .fails = "`M` uses itself in the content of `<Card>`", .at = "<M" },
+        .{ .src = "{#snippet s(k : T)}<M bind:node={k} bind:sel={sel} depth={1} />{/snippet}<li>{#each node.kids as k (k.id)}{@render s(k)}{/each}</li>", .fails = "`M` uses itself in a `{#snippet}`", .at = "<M" },
+        .{ .src = "<li><button onclick={|_| drop(node)}>x</button>{#each node.kids as k (k.id)}<M bind:node={k} bind:sel={sel} depth={1} />{/each}</li>", .fails = "`drop(node)` drops the node of this level", .at = "drop(node)" },
+    };
+    for (cases) |cs| {
+        const src = try std.mem.concat(a, u8, &.{ head, cs.src });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        var parts: std.ArrayList(RecPart) = .empty;
+        _ = compile(a, src, .{ .file = "M.boink", .module = "M", .rec_out = &parts }, &d) catch |e| {
+            if (cs.fails.len > 0 and d.items.items.len > 0 and std.mem.indexOf(u8, d.items.items[0].body, cs.fails) != null) {
+                if (cs.at.len > 0) try std.testing.expectEqual(@as(u32, @intCast(std.mem.indexOf(u8, src, cs.at).?)), d.items.items[0].pos);
+                continue;
+            }
+            if (d.items.items.len > 0) std.debug.print("{s}\n", .{d.items.items[0].body});
+            return e;
+        };
+        if (cs.fails.len > 0) std.debug.print("no error: {s}\n", .{cs.src});
+        try std.testing.expect(cs.fails.len == 0);
+        try std.testing.expectEqual(cs.parts, parts.items.len);
+        if (cs.parts == 0) continue;
+        // The analysis: one site, its edge, the node bind, the other attributes an alias and a constant.
+        const st = parts.items[0].sites[0];
+        try std.testing.expectEqual(@as(usize, 0), parts.items[0].snips.len);
+        try std.testing.expectEqual(std.mem.count(u8, cs.src, "{#each"), st.edge.len);
+        try std.testing.expectEqual(@as(?u32, 0), st.node);
+        try std.testing.expectEqualSlices(RecArg, &.{ .node, .alias, .constant }, st.args);
+    }
+}
+
+test "SR1: the analysis of a cycle of snippets with state: the node of each snippet, the edge (E), the kind of each argument" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : U64, sel : U64 }\n</script>\n";
+    const src = head ++ "{#snippet a(d : U64, k : U64, s : U64)}<i onclick={|_| s = 1}>{#each k.kids as c (c)}{@render b(c, d + 1, s)}{/each}</i>{/snippet}" ++
+        "{#snippet b(m : U64, d : U64, s : U64)}<b>{#each m.groups as gr (gr)}{#each gr.kids as c, j (c)}{@render a(d + j, c, s)}{/each}{/each}</b>{/snippet}<main>{@render a(0, n, sel)}</main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    var parts: std.ArrayList(RecPart) = .empty;
+    // Until the emit (SR2), a cycle with state that keeps the rules stops at its first part with state.
+    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .rec_out = &parts }, &d));
+    try std.testing.expectEqualStrings("RENDER", d.items.items[0].title);
+    try std.testing.expectEqual(@as(usize, 1), parts.items.len);
+    const p = parts.items[0];
+    try std.testing.expectEqualSlices(u32, &.{ 0, 1 }, p.snips);
+    try std.testing.expectEqualSlices(?u32, &.{ 1, 0 }, p.nodes);
+    try std.testing.expectEqual(@as(usize, 2), p.sites.len);
+    try std.testing.expectEqual(@as(usize, 1), p.sites[0].edge.len);
+    try std.testing.expectEqual(@as(usize, 2), p.sites[1].edge.len);
+    try std.testing.expectEqualSlices(RecArg, &.{ .node, .constant, .alias }, p.sites[0].args);
+    try std.testing.expectEqualSlices(RecArg, &.{ .constant, .node, .alias }, p.sites[1].args);
+    // A cycle with no state (P3b) is no recursive part.
+    const pure = head ++ "{#snippet t(k : U64)}<i>{k}{#if k > 0}{@render t(k - 1)}{/if}</i>{/snippet}<main>{@render t(n)}</main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = pure };
+    var parts2: std.ArrayList(RecPart) = .empty;
+    _ = try compile(a, pure, .{ .file = "M.boink", .module = "M", .rec_out = &parts2 }, &d2);
+    try std.testing.expectEqual(@as(usize, 0), parts2.items.len);
 }
 
 test "PF3: reporting maps: the field table on the stored mark in the order of `boink_same_<list>`, key fields and the whole item plain, the fallbacks" {

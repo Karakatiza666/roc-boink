@@ -1,0 +1,15 @@
+<script lang="roc">
+import Tree exposing [Tree]
+Model : { tree : Tree, selected : U64 }
+</script>
+
+<!-- Three parts that a recursive part cannot hold (REC6). -->
+{#snippet node(n : Tree)}
+	<li>
+		<button onclick={|_| drop(n)}>{n.name}</button>
+		{@render Card.view at selected}
+		<ul>{#each n.kids as k (k.id) select={selected}}{@render node(k)}{/each}</ul>
+	</li>
+{/snippet}
+
+<ul>{@render node(tree)}</ul>

@@ -1,0 +1,28 @@
+── ● REC ARG ── Bad.boink:10:46
+
+10 | 		{#each n.kids as k (k.id)}{@render item(k, n.depth + d, sel)}{/each}
+     		                                           ^
+
+The argument `n.depth + d` of the render of `item` reads `n`, a node of the level above: the next level does not refresh when it changes. Make the argument from the parameters, literals and the next node `k`.
+
+── ● REC ARG ── Bad.boink:10:59
+
+10 | 		{#each n.kids as k (k.id)}{@render item(k, n.depth + d, sel)}{/each}
+     		                                                        ^
+
+The recursive part writes the parameter at this place (line 9), so each level writes the same place: pass `s` of `item` unchanged, from a parameter of the same name at the same place.
+
+── ● REC ARG ── Bad.boink:18:69
+
+18 | 	{#if node.open}<ul>{#each node.kids as k (k.id)}<Bad bind:node={k} bind:sel={node.sel} depth={node.depth + 1} />{/each}</ul>{/if}
+     	                                                                   ^
+
+A component that uses itself passes each bind but the node unchanged: write `bind:sel={sel}`.
+
+── ● REC ARG ── Bad.boink:18:96
+
+18 | 	{#if node.open}<ul>{#each node.kids as k (k.id)}<Bad bind:node={k} bind:sel={node.sel} depth={node.depth + 1} />{/each}</ul>{/if}
+     	                                                                                              ^
+
+The prop `depth` of the use of `Bad` reads `node`, a node of the level above: the next level does not refresh when it changes. Make the prop from the props, literals and the next node.
+
