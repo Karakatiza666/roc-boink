@@ -2791,6 +2791,21 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         run_step.dependOn(&run.step);
     }
 
+    // In dvui-test-walk: one window run with no display (SDL offscreen): `--input` steps
+    // settle while a Forever time line ticks (tests/dvui/window/ticking.txt).
+    if (target.result.os.tag == .linux) {
+        const walk_step = &b.top_level_steps.get("dvui-test-walk").?.step;
+        const after = walk_step.dependencies.items[walk_step.dependencies.items.len - 1];
+        const l = link.app(b, roc, "offscreen", .{ .name = "ticking", .src = "tests/dvui/apps/ticking.roc" }, host_lib, sdl, ft_lib, ak_lib, after);
+        const run = b.addSystemCommand(&.{ "env", "SDL_VIDEO_DRIVER=offscreen", "BOINK_LOG=0", "BOINK_CHECK=1", "timeout", "60" });
+        run.addFileArg(l.exe);
+        run.addArg("--input");
+        run.addFileArg(b.path("tests/dvui/window/ticking.txt"));
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        walk_step.dependOn(&run.step);
+    }
+
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.
     const apps = [_]App{
         .{ .name = "counter", .src = "examples/dvui/counter_l3/counter.roc" },

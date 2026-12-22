@@ -246,7 +246,8 @@
 #                      and a seed mutant
 #   dvui-hello         zig build dvui-hello -Ddvui
 #   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui lazy and fade
-#                      templates, with their `dvui` lines)
+#                      templates, with their `dvui` lines; on Linux also one window run with no
+#                      display: `--input` steps settle while a Forever time line ticks)
 #   spec-dvui-walk     zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
 #                      driver on DVUI's testing backend, runner dvui-walk; docs/BOINK_SPECS.md
 #                      6.4), the tests/dvui/scripts app specs among them, at --opt speed and dev

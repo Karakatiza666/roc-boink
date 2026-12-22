@@ -1,0 +1,9 @@
+# tests/dvui/apps/ticking.roc: a Forever time line, so a frame is always due.
+until 2000 expect text label#ticking "yes"
+click button#add
+expect text label#count "1"
+# The click settles only when the task it starts is no longer runnable.
+click button#go
+expect text label#state "done"
+click button#add
+expect text label#count "2"

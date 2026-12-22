@@ -40,7 +40,8 @@
 //! through DVUI's event API (`addEventMouseMotion`/`MouseButton`/`Key`/`Text`, the same
 //! path the SDL backend's events take), at the center of the node's DVUI tag rect
 //! (`n<handle>`, from the last frame). An event step waits until the loop is quiet (the
-//! frame asked for no other frame, no task runnable) and must make its node's widget
+//! frame asked for no other frame, no task runnable; with a frame subscription, two frames
+//! with no work but its ticks, no task runnable) and must make its node's widget
 //! dispatch the event. Implies `BOINK_CHECK=1`. Lines (the script language of
 //! `script.zig` where they overlap; `# ` comments, "quoted" tokens, `@n` picks):
 //!
@@ -225,6 +226,13 @@ const State = struct {
     /// The last frame asked for another one at once (`Window.end` gave 0; `waitTime`
     /// spaces it by `max_fps`).
     wants_frame: bool = true,
+    /// A frame subscription is mounted or ran in the last frame: `calm` and `busy` decide
+    /// when an input step settled, as each frame asks for the next one.
+    ticking: bool = false,
+    /// Frames in a row with no input action, record or write other than the frame ticks'.
+    calm: u32 = 0,
+    /// In the last frame a task was runnable or a completion waited, before the frame ticks.
+    busy: bool = false,
     /// The last wait ended by an event (`beginWait`).
     interrupted: bool = false,
     check: bool = false,
@@ -425,6 +433,21 @@ fn law() bool {
     return std.mem.eql(u8, dump.items, want);
 }
 
+/// After a frame's records ran: tasks start and wake, the law check.
+fn afterRecords() void {
+    tasks.afterHandlers();
+    if (st.check and !law()) checkLine("render law broken after a handler", .{});
+    takeChecks();
+}
+
+/// An input step settled: no other frame, write or runnable task. With a frame
+/// subscription the window never goes quiet, so two frames with no other work (the
+/// second for DVUI's layout) and no runnable task are enough.
+fn settled(framed: bool) bool {
+    if (st.ticking) return framed and st.calm >= 2 and !st.busy;
+    return !st.wants_frame and !st.tree.dirty and tasks.waitBound() != @as(?u64, 0);
+}
+
 /// Steps 4 to 6: one DVUI frame. Returns DVUI's wait (µs, maxInt: none).
 fn frame() u32 {
     const nstime = st.win.beginWait(st.interrupted);
@@ -437,7 +460,12 @@ fn frame() u32 {
         const nd = st.tree.node(pk.node);
         if (nd.live and nd.gen == pk.gen) st.walker.inject(pk.node, "picked", pk.text);
     }
-    if (st.input) |in| in.inject();
+    var acted = false;
+    if (st.input) |in| {
+        const at = in.at;
+        in.inject();
+        acted = in.at != at;
+    }
     // The system color scheme, every frame (SDL caches it; a change is an SDL event,
     // so it wakes the loop): `theme_auto` and the base theme follow it live.
     st.walker.dark = st.scheme orelse windows.schemeFromEnv() orelse if (st.back.preferredColorScheme()) |p| p == .dark else null;
@@ -447,18 +475,21 @@ fn frame() u32 {
     // `surface` token, or DVUI's base theme).
     dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = dvui.themeGet().color(.window, .fill) }, .fade = 0 });
     st.walker.walk();
-    widgets.frameSubs(&st.walker, @as(f64, @floatFromInt(tasks.clockNs())) / 1e6);
     const ran = st.walker.dispatchQueued(E);
-    if (ran > 0) {
-        tasks.afterHandlers();
-        if (st.check and !law()) checkLine("render law broken after a handler", .{});
-        takeChecks();
-    }
+    if (ran > 0) afterRecords();
+    // What an input step waits for, read before the frame ticks write and wake.
+    const work = acted or ran > 0 or st.tree.dirty;
+    st.calm = if (work) 0 else st.calm +| 1;
+    st.busy = tasks.waitBound() == @as(?u64, 0);
+    widgets.frameSubs(&st.walker, @as(f64, @floatFromInt(tasks.clockNs())) / 1e6);
+    const ticks = st.walker.dispatchQueued(E);
+    if (ticks > 0) afterRecords();
+    st.ticking = ticks > 0 or st.tree.frameWanted();
     if (st.input) |in| in.collect();
     if (st.log_dispatch and st.walker.log.items.len > 0) std.debug.print("{s}", .{st.walker.log.items});
     st.walker.clearLog();
     // A mounted frame subscription asks for the next frame; with none the window waits.
-    if (ran > 0 or st.tree.dirty or st.tree.frameWanted()) dvui.refresh(null, @src(), null);
+    if (ran > 0 or ticks > 0 or st.tree.dirty or st.tree.frameWanted()) dvui.refresh(null, @src(), null);
     for (dvui.events()) |*e| if (e.evt == .app and e.evt.app.action == .quit) {
         st.quit = true;
     };
@@ -718,7 +749,8 @@ pub fn run(args_in: []const []const u8) u8 {
         const now = roc.sched.now();
         const want_input = if (st.input) |in| in.needsFrame() else false;
         const due = if (dvui_at) |t| now >= t else false;
-        if (st.interrupted or st.tree.dirty or due or want_input) {
+        const framed = st.interrupted or st.tree.dirty or due or want_input;
+        if (framed) {
             dvui_us = frame();
             dvui_at = if (dvui_us == std.math.maxInt(u32)) null else roc.sched.now() + @as(u64, dvui_us) * 1000;
             // The model unmounted every window (an `on_close` that closes): the app ends.
@@ -728,7 +760,7 @@ pub fn run(args_in: []const []const u8) u8 {
         if (tasks.waitBound()) |ns| wait_us = @min(wait_us, @as(u32, @intCast(@min((ns + 999) / 1000, std.math.maxInt(u32) - 1))));
         // Dev mode polls its files every 50 ms.
         if (devmod.on()) wait_us = @min(wait_us, 50_000);
-        if (st.input) |in| wait_us = @min(wait_us, in.afterFrame(!st.wants_frame and !st.tree.dirty and tasks.waitBound() != @as(?u64, 0)));
+        if (st.input) |in| wait_us = @min(wait_us, in.afterFrame(settled(framed)));
         if (st.trace_loop) std.debug.print("[loop] frame {d}: wait {d} us (dvui {d}, tasks {?d} ns)\n", .{ st.frames, wait_us, dvui_us, tasks.waitBound() });
         const got = st.back.waitEventTimeout(wait_us) catch false;
         // The backend answers false after an unbounded wait although only an event ends
