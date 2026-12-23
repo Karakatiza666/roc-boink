@@ -68,8 +68,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: zig-pkg-${{ runner.os }}-
+          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
       - name: Fetch tools
         run: scripts/fetch-tools.sh
       - name: Cross-build the fiber, guard and scheduler tests for x86_64-windows-gnu
@@ -155,8 +157,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: zig-pkg-${{ runner.os }}-
+          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       - name: rustup's llvm-tools (scripts/release-normalize.py)
@@ -186,8 +190,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: zig-pkg-${{ runner.os }}-
+          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
       - name: Release version (build.zig.zon)
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -257,8 +263,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: zig-pkg-${{ runner.os }}-
+          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
       - name: Fetch tools
         run: scripts/fetch-tools.sh
       - name: xvfb and the X11 and GL libraries of the window
@@ -407,8 +415,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: zig-pkg-${{ runner.os }}-
+          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       - uses: actions/download-artifact@v8
@@ -477,8 +487,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: zig-pkg-${{ runner.os }}-
+          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
       - name: Fetch tools
         run: scripts/fetch-tools.sh
       - name: Cross-build the surface probe for x86_64-windows-gnu
@@ -530,8 +542,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: zig-pkg-${{ runner.os }}-
+          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: |
+            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       # Must print `ok` for `cocoa metal` and `cocoa metal, gpu.zig` (each with its PASS line), then
