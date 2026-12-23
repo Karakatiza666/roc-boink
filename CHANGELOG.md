@@ -99,6 +99,8 @@
 
 ### Fixed
 
+- The check host told "a reply (task) holds a part of the model" for an effect or a load whose task held a long `Str` of the model (an effect's `run` reads it, or it is the key of a load) when the model changed while the task waited. The task holds what it read at its start, as an `{#await}` task does: the check host now checks the start of an effect or a load, not these values. A task that a handler starts is checked as before.
+- The task of `<boink:effect run>` holds only the fields that it reads: `feed.url`, not all of `feed`. Before, a write of `feed.items` by the task copied the list.
 - Blitz: a crash in a task that another task waits for could use a freed task and end the app.
 - `boink explain` says why a `map`, `keep_if` or `drop_if` of a list that only a filtered `{#each xs.keep_if(p)}` shows is a full write. The GUIDE lists this limit of edit statements and its cost.
 - The GUIDE says which error a `{@render e}` without `key=` gives for a type with no `is_eq`: Roc's `missing method`, VIEW KEY, or both.

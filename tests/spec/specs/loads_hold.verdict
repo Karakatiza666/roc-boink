@@ -1,0 +1,13 @@
+test "load: the task holds a long Str key of the model while it waits; the law stays"
+ok 1 stub-http "page" "/page/a-long-address" 200 "x" :after 200
+ok 2 click css "#long"
+ok 3 click css "#go"
+ok 4 expect-text css "#page" "wait"
+ok 5 expect-request :url "/page/a-long-address" :method "GET"
+ok 6 click css "#bump"
+ok 7 expect-text css "#n" "1"
+ok 8 expect-law
+ok 9 advance 300
+ok 10 expect-text css "#page" "x"
+ok 11 expect-law
+passed 11 of 11

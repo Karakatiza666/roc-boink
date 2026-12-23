@@ -12553,6 +12553,33 @@ pub const Gen = struct {
         return local;
     }
 
+    /// The `.field` steps after use `u` that a task read hoists with its name (EF4d): all of
+    /// the lexer's path, which stops before a call; none for a kind with no plain read.
+    fn pathSteps(k: BindKind, u: lex.Use) []const []const u8 {
+        return switch (k) {
+            .field, .model, .item, .selected, .prop, .alias, .arg => u.path,
+            else => &.{},
+        };
+    }
+
+    /// As `readOf` for a task read (`Body.bind_start`), with the field path of the use: for
+    /// `feed.url` the local is `$boink_m.feed.url`, so the task holds `url`, not all of `feed`.
+    fn readPathOf(g: *Gen, u: lex.Use, k: BindKind, h: *Hoist) E![]const u8 {
+        const steps = pathSteps(k, u);
+        if (steps.len == 0 or (k == .arg and !h.args)) return g.readOf(u.name, k, true, h);
+        var key: std.ArrayList(u8) = .empty;
+        try key.appendSlice(g.a, u.name);
+        for (steps) |s| try key.print(g.a, ".{s}", .{s});
+        for (h.names.items) |nl| if (std.mem.eql(u8, nl[0], key.items)) return nl[1];
+        g.r_counter += 1;
+        const local = try g.print("boink_r{d}", .{g.r_counter});
+        var line: Buf = .{};
+        try line.f(g.a, "{s} = {s}{s}", .{ local, try g.inplaceRead(u.name, k), key.items[u.name.len..] });
+        try h.lines.append(g.a, line);
+        try h.names.append(g.a, .{ key.items, local });
+        return local;
+    }
+
     /// `c` with each use of a template name (in `uses`, not `exclude`) replaced by its read.
     fn subst(g: *Gen, c: Code, luses: []const lex.Use, exclude: ?[]const u8, hoist: bool, h: *Hoist) E!Buf {
         var b: Buf = .{};
@@ -12819,7 +12846,7 @@ pub const Gen = struct {
                     const in_at = for (g.cur_at) |site| {
                         if (j >= site.ctx and j <= site.close) break true;
                     } else false;
-                    if (!in_at) _ = try g.readOf(body.uses[u].name, k, true, &pre[0]);
+                    if (!in_at) _ = try g.readPathOf(body.uses[u], k, &pre[0]);
                     continue;
                 }
                 if (k != .const_) continue;
@@ -12918,10 +12945,20 @@ pub const Gen = struct {
                 // into `pre` (MH1): the same local, not a fresh one that no line binds.
                 var h: Hoist = .{};
                 const hp = if (body.bind_start) &pre[0] else if (k == .const_) &pre[body.hoist[i]] else &h;
-                const rep = try g.readOf(body.uses[u].name, k, body.bind_start, hp);
+                const rep = if (body.bind_start) try g.readPathOf(body.uses[u], k, hp) else try g.readOf(body.uses[u].name, k, false, hp);
                 if (body.srcAt(t.start)) |sp| try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = sp, .len = @intCast(@min(rep.len, t.end - t.start)) });
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));
+                // EF4d: the local stands for the field path too; go past its tokens.
+                const steps = if (body.bind_start and !(k == .arg and !hp.args)) pathSteps(k, body.uses[u]).len else 0;
+                if (steps > 0) {
+                    const last = tk[i + 2 * steps];
+                    s.span = last.end;
+                    s.prev_end = last.end;
+                    force = false;
+                    i += 2 * steps + 1;
+                    continue;
+                }
             };
             // The `.at(...)` of a `ctx.at` call: its writers are in the wrapper.
             const at_site = for (g.cur_at) |site| {
@@ -19920,6 +19957,7 @@ test "component effects (EF4b): a lambda parameter or a local hides a bind, effe
     }
 }
 
+// The only guard of the EF4c fix: with the EF4d exemption no web spec sees a task that holds the model record.
 test "effect tasks (EF4c): the reads of `run` before the task; no `boink_list` signature with slot content and a switch" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -19932,17 +19970,19 @@ test "effect tasks (EF4c): the reads of `run` before the task; no `boink_list` s
     };
     var none: u8 = 0;
     const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
-    const head = "<script lang=\"roc\">\nimport Items\nModel : { q : Str, note : Str, list : List({ id : U64, name : Str }) }\n</script>\n";
+    const head = "<script lang=\"roc\">\nimport Items\nModel : { q : Str, note : Str, list : List({ id : U64, name : Str }), feed : { url : Str, items : List(Str) } }\n</script>\n";
     const Case = struct { body: []const u8, has: []const []const u8, lacks: []const []const u8 };
     for ([_]Case{
         // A slot argument and a field: read into locals, so the task does not hold the model.
-        .{ .body = "<main><Items bind:items={list}>{#snippet row(item)}<boink:effect at={note} run={|io, w| look!(item.name, q, io, w)} />{/snippet}</Items></main>", .has = &.{ "boink_r1 = (boink_cn.a0.p0)($boink_m, boink_env, boink_d)\n", "boink_r2 = $boink_m.q\n", "|io, w| look!(boink_r1.name, boink_r2, io, w)" }, .lacks = &.{ "boink_list : ", "= $boink_m.note" } },
+        .{ .body = "<main><Items bind:items={list}>{#snippet row(item)}<boink:effect at={note} run={|io, w| look!(item.name, q, io, w)} />{/snippet}</Items></main>", .has = &.{ "boink_r1 = (boink_cn.a0.p0)($boink_m, boink_env, boink_d).name\n", "boink_r2 = $boink_m.q\n", "|io, w| look!(boink_r1, boink_r2, io, w)" }, .lacks = &.{ "boink_list : ", "= $boink_m.note" } },
         // A written key, read in a text hole only: the same.
         .{ .body = "<main><Items bind:items={list}>{#snippet row(item)}<b>{item.name}</b><boink:effect at={note} key={item.name} run={|io, w| look!(\"\", q, io, w)} />{/snippet}</Items></main>", .has = &.{"boink_str(item.name)"}, .lacks = &.{"boink_list : "} },
         // `do` runs at once: no locals.
         .{ .body = "<main><boink:effect do={|c| Ctx.say!(c, q)} /></main>", .has = &.{"Ctx.say!(c, $boink_m.q)"}, .lacks = &.{"boink_r1"} },
         // No slot content: the signature stays.
         .{ .body = "<main><boink:effect at={note} run={|io, w| look!(\"\", q, io, w)} /></main>", .has = &.{ "boink_r1 = $boink_m.q\n", "boink_list : " }, .lacks = &.{} },
+        // EF4d: the whole field path, so the task holds `url`, not all of `feed`; a method call ends the path.
+        .{ .body = "<main><boink:effect at={feed.items} run={|io, w| look!(feed.url, q.trim(), io, w)} /></main>", .has = &.{ "boink_r1 = $boink_m.feed.url\n", "boink_r2 = $boink_m.q\n", "look!(boink_r1, boink_r2.trim(), io, w)" }, .lacks = &.{"= $boink_m.feed\n"} },
     }) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
         var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };

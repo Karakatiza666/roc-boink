@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+# The template of tests/spec/specs/loads_hold.scm (EF4d): the key of a load is `path`, a long
+# Str of the model. The task of the load holds its key during the whole request. The button
+# `long` makes the key at run time: a literal is constant data, which the check skips.
+Model : { on : Bool, path : Str, pages : Loaded(Str, Str, Http.Error), n : U64 }
+
+page = pages.at(path).from(get_page!)
+
+get_page! : Str, Io({}) => Try(Str, Http.Error)
+get_page! = |p, io| Http.get(p).send!(io, Http.as_text)
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { on: Bool.False, path: "/page/a", pages: Loaded.empty({ keep: 4, max_age: 60_000 }), n: 0 }
+</script>
+
+<main>
+	<button id="long" onclick={|_| path = "${path}-long-address"}>long</button>
+	<button id="go" onclick={|_| on = Bool.True}>go</button>
+	<button id="bump" onclick={|_| n = n + 1}>bump</button>
+	<p id="n">{n.to_str()}</p>
+	{#if on}
+		{#await page}
+			<p id="page">wait</p>
+		{:then t}
+			<p id="page">{t}</p>
+		{:catch _}
+			<p id="page">failed</p>
+		{/await}
+	{/if}
+</main>

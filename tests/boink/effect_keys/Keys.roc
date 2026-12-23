@@ -332,8 +332,8 @@ boink_acts_with! = |boink_i, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 		# Keys.boink:76:37 task, no list
 		1 => {
 			var $boink_m = boink_m
-			boink_r1 = $boink_m.feed
-			boink_ctx.run!(boink_at_1(|io, w| load!(boink_r1.url, io, w)))
+			boink_r1 = $boink_m.feed.url
+			boink_ctx.run!(boink_at_1(|io, w| load!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Keys.boink:77:31 task, no list
@@ -402,8 +402,8 @@ boink_acts_with! = |boink_i, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 		# Keys.boink:91:35 task, item
 		11 => {
 			var $boink_m = boink_m
-			boink_r1 = boink_item_0($boink_m, boink_env, boink_d)
-			Ctx.zoom(boink_ctx, boink_zoom_0, boink_d).run!(boink_at_10(|io, w| look!(boink_r1.q, io, w)))
+			boink_r1 = boink_item_0($boink_m, boink_env, boink_d).q
+			Ctx.zoom(boink_ctx, boink_zoom_0, boink_d).run!(boink_at_10(|io, w| look!(boink_r1, io, w)))
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Keys.boink"

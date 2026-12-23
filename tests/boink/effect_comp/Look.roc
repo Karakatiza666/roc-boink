@@ -177,8 +177,8 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		3 => {
 			var $boink_m = boink_m
 			boink_r1 = (boink_props.url)($boink_m, boink_env, boink_d)
-			boink_r2 = boink_item_0(boink_step, boink_props, $boink_m, boink_env, boink_d)
-			boink_ctx.run!(boink_at_1(boink_step, boink_props, boink_d, |io, w| look!(boink_r1, boink_r2.q, io, w)))
+			boink_r2 = boink_item_0(boink_step, boink_props, $boink_m, boink_env, boink_d).q
+			boink_ctx.run!(boink_at_1(boink_step, boink_props, boink_d, |io, w| look!(boink_r1, boink_r2, io, w)))
 			$boink_m
 		}
 		# Look.boink:40:59 task, item

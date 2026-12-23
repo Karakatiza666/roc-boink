@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Writer
+
+# The template of tests/spec/specs/effect_hold.scm (EF4d): the task of an effect reads `feed.url`,
+# a long Str of the model, and writes `feed.items`. It holds the url while it waits. The button
+# `long` makes the url at run time: a literal is constant data, which the check skips.
+Feed : { url : Str, items : List(Str) }
+
+Model : { on : Bool, feed : Feed, n : U64 }
+
+fetch! : Str, Io({}), Writer(List(Str)) => Try({}, [Canceled])
+fetch! = |url, io, w| {
+	t = match Http.get(url).send!(io, Http.as_text) {
+		Ok(s) => s
+		Err(_) => "failed"
+	}
+	w.write!(|xs| xs.append(t))
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { on: Bool.False, feed: { url: "/feed/a", items: [] }, n: 0 }
+</script>
+
+<main>
+	<button id="bump" onclick={|_| n = n + 1}>bump</button>
+	<button id="long" onclick={|_| feed.url = "${feed.url}-long-address"}>long</button>
+	<button id="go" onclick={|_| on = Bool.True}>go</button>
+	{#if on}<boink:effect at={feed.items} run={|io, w| fetch!(feed.url, io, w)} />{/if}
+	<p id="n">{n.to_str()}</p>
+	<p id="items">{Str.join_with(feed.items, ",")}</p>
+</main>

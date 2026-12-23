@@ -149,8 +149,8 @@ boink_acts_with! = |boink_i, boink_cn, boink_m, boink_env, boink_d, _boink_ev, b
 		# Page.boink:29:94 task, no list
 		0 => {
 			var $boink_m = boink_m
-			boink_r1 = (boink_cn.a0.p0)($boink_m, boink_env, boink_d)
-			boink_ctx.run!(boink_at_0(|io, w| look!(boink_r1.name, io, w)))
+			boink_r1 = (boink_cn.a0.p0)($boink_m, boink_env, boink_d).name
+			boink_ctx.run!(boink_at_0(|io, w| look!(boink_r1, io, w)))
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Page.boink"

@@ -375,7 +375,7 @@ fn startAwait(bh: E.Handle, f: Callable, arg: *CallArg) void {
     const task = CUR_TASK;
     CUR_OWNER = bh;
     CUR_TASK = NONE;
-    const sc = if (DEBUG) dbgStartBegin() else {};
+    const sc = if (DEBUG) dbgStartBegin("await") else {};
     callErased(f, @ptrCast(&E.MODEL), arg);
     if (DEBUG) dbgStartEnd(sc);
     CUR_OWNER = owner;
@@ -541,7 +541,12 @@ fn runAct(bh: E.Handle, n: u32, ptr: usize, len: usize, sub: bool) u32 {
         return 0;
     };
     if (DEBUG) updateStart();
+    // A task node (an effect, a load; not a handler with the name "task") starts its task as an await does (EF4d).
+    const node = DEBUG and sub and n < E.tmpl(blk(i).tmpl).subs.len and std.mem.eql(u8, slice(E.tmpl(blk(i).tmpl).subs[n].kind), "task");
+    var sc: StartCheck = undefined;
+    if (DEBUG and node) sc = dbgStartBegin("task");
     E.runActs(i, n, ev, sub);
+    if (DEBUG and node) dbgStartEnd(sc);
     return 1;
 }
 
@@ -1535,15 +1540,19 @@ var REPORT_BUF: usize = 0;
 //     them the start itself is checked (`dbgStartEnd`): it must give the model
 //     box back with the references it had. One more is a capture of the model
 //     box (the settle or the task holds the call record), told at the start.
+//   task node (EF4d): an effect's or a load's task holds what it read at its
+//     start (its key, the hoisted reads of `run`), as an await's task does. A
+//     subscription of kind "task" is checked as an await's start; a handler's
+//     task is not (a handler named "task" is no subscription).
 
 /// The handler event that started each reply, by reply id, and whether the capture line of the reply was told.
 var REPLY_EVENT: std.ArrayList([]const u8) = .empty;
 var REPLY_TOLD: std.ArrayList(bool) = .empty;
-/// The replies of an await, by reply id: made in its start, or by one of its tasks.
+/// The replies of an await or a task node, by reply id: made in its start, or by one of its tasks.
 var REPLY_AWAIT: std.ArrayList(bool) = .empty;
 /// A capture with no reply that holds it was told.
 var TOLD_OTHER: bool = false;
-/// An await's start runs (`startAwait`), and the last reply it made.
+/// An await's start (`startAwait`) or a task node's start (`runAct`) runs, and the last reply it made.
 var IN_START: bool = false;
 var START_REPLY: u32 = NONE;
 
@@ -1559,22 +1568,23 @@ fn dbgReply(id: u32) void {
     if (IN_START) START_REPLY = id;
 }
 
-const StartCheck = struct { box: usize, rc: isize, in_start: bool, reply: u32 };
+const StartCheck = struct { box: usize, rc: isize, in_start: bool, reply: u32, what: []const u8 };
 
-/// Before an await's start: the model box and its refcount (-1: no check).
-fn dbgStartBegin() StartCheck {
+/// Before the start of an await or of a task node (`what`): the model box and its refcount (-1: no check).
+fn dbgStartBegin(what: []const u8) StartCheck {
     const s = StartCheck{
         .box = E.MODEL,
         .rc = if (E.CHECK and heapSpan(E.MODEL) != 0) refcount(E.MODEL) else -1,
         .in_start = IN_START,
         .reply = START_REPLY,
+        .what = what,
     };
     IN_START = true;
     START_REPLY = NONE;
     return s;
 }
 
-/// After an await's start: the box it gave back must have the references it had.
+/// After the start of an await or a task node: the box it gave back must have the references it had.
 fn dbgStartEnd(s: StartCheck) void {
     const id = START_REPLY;
     IN_START = s.in_start;
@@ -1585,12 +1595,23 @@ fn dbgStartEnd(s: StartCheck) void {
     if (id != NONE) REPLY_TOLD.items[id] = true;
     if (!E.begin()) return;
     say("model capture: ");
-    if (id != NONE) sayReply(id) else say("the start of an await");
+    if (id != NONE) sayReply(id) else {
+        say("the start of a");
+        if (s.what[0] == 'a') say("n");
+        say(" ");
+        say(s.what);
+    }
     say(" holds the model box (refcount ");
     sayNum(@intCast(rc));
     say(", ");
     sayNum(@intCast(s.rc));
-    say(" before the start of its await), so the next write copies the model. The start of an await must not capture the model: its task binds the names it reads\n");
+    say(" before the start of its ");
+    say(s.what);
+    say("), so the next write copies the model. The start of a");
+    if (s.what[0] == 'a') say("n");
+    say(" ");
+    say(s.what);
+    say(" must not capture the model: its task binds the names it reads\n");
 }
 
 /// The span of `p` when `p` is the data start of a Roc allocation, else 0.
