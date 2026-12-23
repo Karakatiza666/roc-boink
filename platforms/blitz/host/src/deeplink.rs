@@ -495,7 +495,9 @@ mod tests {
         {
             use std::os::fd::AsRawFd;
             let d = std::fs::File::open(&short).unwrap();
-            drop(std::os::unix::net::UnixListener::bind(format!("/proc/self/fd/{}/boink-stale.sock", d.as_raw_fd())).unwrap());
+            let l = std::os::unix::net::UnixListener::bind(format!("/proc/self/fd/{}/boink-stale.sock", d.as_raw_fd())).unwrap();
+            // Shut down, not only dropped: a child forked by another test holds a copy until its exec.
+            std::os::unix::net::UnixStream::from(std::os::fd::OwnedFd::from(l)).shutdown(std::net::Shutdown::Both).unwrap();
         }
         assert!(short.join("boink-stale.sock").exists());
         listen_in(&short, "stale", Arc::new(|| {})).unwrap();
