@@ -1,0 +1,28 @@
+test "edit filter: a filtered each gets no edit report"
+ok 1 expect-count css ".kept" 4
+ok 2 click css "#plain-map"
+ok 3 expect-calls 1
+ok 4 expect-text css ".plain .n" @1 "1"
+ok 5 expect-law
+ok 6 click css "#plain-drop"
+ok 7 expect-calls 0
+ok 8 expect-count css ".plain" 3
+ok 9 expect-law
+ok 10 click css "#kept-map"
+ok 11 expect-calls 9
+ok 12 expect-text css ".kept .n" @1 "1"
+ok 13 expect-law
+ok 14 click css "#kept-drop"
+ok 15 expect-calls 1
+ok 16 expect-count css ".kept" 3
+ok 17 expect-law
+ok 18 click css "#both-map"
+ok 19 expect-calls 5
+ok 20 expect-text css ".shown .n" @1 "1"
+ok 21 expect-law
+ok 22 click css "#both-hide"
+ok 23 expect-calls 4
+ok 24 expect-count css ".all" 4
+ok 25 expect-count css ".shown" 3
+ok 26 expect-law
+passed 26 of 26

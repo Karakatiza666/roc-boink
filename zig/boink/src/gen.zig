@@ -11603,15 +11603,23 @@ pub const Gen = struct {
     /// `drop_if` statements of a root handler on a list that a stored each shows, and a note
     /// at a write of such a list (or of `model`) that is not an edit statement.
     fn noteMaps(g: *Gen, body: *const Body, edits: []const []const u8) E!void {
-        if (g.opts.explain == .none or g.component or g.each_stack.items.len > 0 or g.stored_fields.items.len == 0) return;
+        if (g.opts.explain == .none or g.component or g.each_stack.items.len > 0) return;
         for (body.leaves) |lf| switch (lf.kind) {
             .write => |w| {
                 const t = w.target;
                 if (t.path.len != 0) continue;
                 const r = g.resolve(t.root) orelse continue;
-                if (r != .field or !inList(g.stored_fields.items, t.root)) continue;
+                if (r != .field) continue;
                 const ef = try g.editForm(w);
                 const named = mapOpOf(w);
+                if (!inList(g.stored_fields.items, t.root)) {
+                    // Only filtered eaches show the list: no report can name a row (`isStoredEach`).
+                    const info = g.keptEach(t.root) orelse continue;
+                    const op = if (ef) |e| e.op else named orelse continue;
+                    if (op != .map and op != .map_with_index and op != .keep_if and op != .drop_if) continue;
+                    try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = t.root, .op = op, .why = try g.print("a full write: the each at {s}:{d} shows `{s}.keep_if(..)`, not `{s}`", .{ g.opts.file, diagm.lineCol(g.src, info.node.open).line, t.root, t.root }) });
+                    continue;
+                }
                 if (ef == null and named == null) {
                     try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = t.root, .op = .clear, .why = try g.print("a full write of `{s}`: its eaches refresh in full; write `{s} = {s}.map(...)` to refresh only the changed items", .{ t.root, t.root, t.root }) });
                     continue;
@@ -11628,9 +11636,17 @@ pub const Gen = struct {
                     "a plain write: the handler writes the list in another way too, or writes `model`, or reports on another list (one list a handler)";
                 try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = t.root, .op = op, .why = why });
             },
-            .model => try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = "model", .op = .clear, .why = try g.print("a full write of `model`: the eaches over {s} refresh in full; write `{s} = {s}.map(...)` to refresh only the changed items", .{ try std.mem.join(g.a, ", ", g.stored_fields.items), g.stored_fields.items[0], g.stored_fields.items[0] }) }),
+            .model => if (g.stored_fields.items.len > 0) try g.map_sites.append(g.a, .{ .pos = lf.pos, .list = "model", .op = .clear, .why = try g.print("a full write of `model`: the eaches over {s} refresh in full; write `{s} = {s}.map(...)` to refresh only the changed items", .{ try std.mem.join(g.a, ", ", g.stored_fields.items), g.stored_fields.items[0], g.stored_fields.items[0] }) }),
             else => {},
         };
+    }
+
+    /// The first `{#each xs.keep_if(p)}` at the top of the template over root field `field`.
+    fn keptEach(g: *Gen, field: []const u8) ?EachInfo {
+        for (g.eaches.items) |e| {
+            if (e.depth == 0 and e.keep != null and e.src.root == .field and e.src.path.len == 0 and std.mem.eql(u8, e.src.root.field, field)) return e;
+        }
+        return null;
     }
 
     /// The reporting op `xs = xs.<op>(...)` names, also when its arguments read `xs`.
@@ -20945,6 +20961,26 @@ test "IT3: insert and remove of a Dict or Set field are plain writes, not list e
             return e;
         };
     }
+}
+
+test "explain says why a statement on a list that only filtered eaches show is a full write" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64 }\nModel : { rows : List(Row) }\n</script>\n<main><b onclick={|_| rows = rows.map(|r| r)}>b</b><i onclick={|_| rows = rows.drop_if(|r| r.id == 0)}>i</i>\n";
+    const kept = "{#each rows.keep_if(|r| r.id > 0) as r (r.id)}<p>{r.id}</p>{/each}";
+    const plain = "{#each rows as t (t.id)}<s>{t.id}</s>{/each}";
+    const why = "a full write: the each at M.boink:6 shows `rows.keep_if(..)`, not `rows`";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = "" };
+    const one = head ++ kept ++ "</main>";
+    d.src = one;
+    const out = try compile(a, one, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    try expectIn(out.explain, &.{ "map  rows  " ++ why, "drop_if  rows  " ++ why }, &.{"reports the"});
+    // An each over the field itself takes the reports, beside a filtered one.
+    const two = head ++ kept ++ plain ++ "</main>";
+    d.src = two;
+    const both = try compile(a, two, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    try expectIn(both.explain, &.{ "reports the changed items", "reports the removed items" }, &.{"a full write:"});
 }
 
 test "one edit list per handler (ED1b): the first list in source order keeps its `=` and its reports; another list's edits are plain writes" {

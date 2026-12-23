@@ -1411,10 +1411,22 @@ The handler calls the `label` hole of the 100 changed rows (about 100 calls, no 
 | Rule | Detail |
 |---|---|
 | Where | A handler at the root of the template, not in an item or a component; one list for each handler (a second list in the same handler is a plain write) |
+| Which `{#each}` | The host changes single rows only in an `{#each}` over the field itself (`{#each rows as row (row.id)}`), outside other `{#each}` blocks and components. An `{#each rows.keep_if(p)}` places a row by its place among the kept items, not by its index in `rows`, so it gets no report. See "A filtered `{#each}`" below |
 | Arguments | The function may not read the list it writes (`rows = rows.map(|r| { ..r, n: rows.len() })` is a plain write) |
 | Compared fields | boink compares the old and the new item in the fields that the template reads (holes, attributes, keys, `{#await}` keys, props). A field that no node reads is written and not compared. A change of a field that the key reads reconciles the whole list |
 | The item type | A record of numbers, strings, booleans, tags, optional fields, records and lists. A nominal or opaque type (`Cell := ...`) is a plain write; `boink explain` says why, and notes a full write of a list that a map could refresh |
 | Cost | 0 bytes for an app that does not use them. A `map` adds its function and a compare function to the app (jsbench: about 1 KB) |
+
+### A filtered `{#each}`
+
+When the only `{#each}` blocks over a list are filtered (`{#each contacts.keep_if(|c| matches(query, c)) as c (c.id)}`, with or without `lazy`), an edit statement is a full write of the list. `boink explain` says so at the statement: `map contacts  a full write: the each at Contacts.boink:17 shows contacts.keep_if(..), not contacts`.
+
+| Write of the list | Calls in an unfiltered `{#each}`, 2 holes in a row | Calls in a filtered one, `n` kept rows |
+|---|---|---|
+| `map` that changes one row | the holes that read a changed field, in that row | the keys hole and the `2 n` holes of the kept rows (with 1,000 rows, 2,001 calls) |
+| `drop_if` | none | the keys hole, which runs the filter over the whole list |
+
+A list that an unfiltered and a filtered `{#each}` both show is reported to the unfiltered one. The filtered one reads its rows again.
 
 `boink explain` prints `map rows  reports the changed items (patch), compares rows.id rows.label` at each statement. Platforms: web, Blitz, macOS and DVUI refresh the named items and holes.
 
@@ -2045,7 +2057,7 @@ Rules of use:
 | Where | Where an element can stand: an app template, a component, a page or a layout, an `{#if}` branch, an `{#each}` item, a `{#match}` case, a `{#key}` block, an `{#await}` part, a snippet or the content of a use. Not in the content of `template`, `noscript`, `iframe`, `xmp`, `noembed` or `noframes` (INERT HOLE) |
 | Refresh | The view keeps the values of the names it reads. When one of them changes, the view is built again. When the new value is equal (`==`), nothing happens |
 | `key=` | `key={k}` gives the key: the view is built again only when `k` changes. `k` is a `Str`. The option comes after the expression, at most once |
-| Equality | Without `key=`, every name the view reads needs an equality (`is_eq`). Otherwise the error is VIEW KEY. The tree type above has `is_eq : _` for this |
+| Equality | Without `key=`, every name the view reads needs an equality (`is_eq`). The tree type above has `is_eq : _` for this; `key=` also removes the need. A function value gives the error VIEW KEY. A nominal type with no `is_eq` gives Roc's `missing method` error ("requires the is_eq method") at the expression, VIEW KEY at the `{@render}`, or both. The arguments of a recursive snippet need `is_eq` too, and a snippet takes no `key=` |
 | Handlers | A view with no state cannot write the model, so a handler in it is left out. The check build prints a line that names the attribute, for example `onclick left out: {@render} has no state`. The release build prints no line, and the other attributes stay |
 | Security | The view goes through the same escaping and attribute rules as every other view (docs/RECIPES.md, "XSS"). A `script` element of the data is left out, on every target; the check build prints a `refused` line. Tag and attribute names that come from data must come from a list of your own |
 | Types | `e` is a `View({})`. A view with state (a `View(Model)` with handlers) is a Roc type error at the `{@render}`, with the hint RENDER TYPE. Use `{@render Mod.view at p}` for that view (see the table below) |

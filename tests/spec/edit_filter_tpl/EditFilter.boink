@@ -1,0 +1,50 @@
+<script lang="roc">
+Row : { id : U64, label : Str, n : U64, on : Bool }
+
+Model : { plain : List(Row), kept : List(Row), both : List(Row), max : U64 }
+
+start : List(Row)
+start = [
+	{ id: 1, label: "a", n: 0, on: Bool.True },
+	{ id: 2, label: "b", n: 0, on: Bool.True },
+	{ id: 3, label: "c", n: 0, on: Bool.True },
+	{ id: 4, label: "d", n: 0, on: Bool.True },
+]
+
+init! = |_, _| { plain: start, kept: start, both: start, max: 9 }
+
+bump : Row -> Row
+bump = |r| if r.id == 2 { ..r, n: r.n + 1 } else r
+
+hide : Row -> Row
+hide = |r| if r.id == 2 { ..r, on: Bool.False } else r
+</script>
+
+<main>
+	<button id="plain-map" onclick={|_| plain = plain.map(bump)}>plain map</button>
+	<button id="plain-drop" onclick={|_| plain = plain.drop_if(|r| r.id == 3)}>plain drop</button>
+	<button id="kept-map" onclick={|_| kept = kept.map(bump)}>kept map</button>
+	<button id="kept-drop" onclick={|_| kept = kept.drop_if(|r| r.id == 3)}>kept drop</button>
+	<button id="both-map" onclick={|_| both = both.map(bump)}>both map</button>
+	<button id="both-hide" onclick={|_| both = both.map(hide)}>both hide</button>
+	<ul>
+		{#each plain as r (r.id)}
+			<li class="plain"><span class="n">{r.n}</span><span class="l">{r.label}</span></li>
+		{/each}
+	</ul>
+	<ul>
+		{#each kept.keep_if(|r| r.n <= max) as r (r.id)}
+			<li class="kept"><span class="n">{r.n}</span><span class="l">{r.label}</span></li>
+		{/each}
+	</ul>
+	<ul>
+		{#each both as r (r.id)}
+			<li class="all"><span class="l">{r.label}</span></li>
+		{/each}
+	</ul>
+	<ul>
+		{#each both.keep_if(|r| r.on) as r (r.id)}
+			<li class="shown"><span class="n">{r.n}</span></li>
+		{/each}
+	</ul>
+</main>
