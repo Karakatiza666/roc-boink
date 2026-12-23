@@ -9,6 +9,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
+- [GPU compute and workers](#gpu-compute-and-workers)
 - [HTTP](#http)
 - [Query cache](#query-cache)
 - [Storage](#storage)
@@ -408,6 +409,105 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 | Recursive part | No effect in the body of a recursive part. Put it in a component that the part uses |
 | The value of a `run` | It is the value at the start of the task. A later write starts a new task, or read it through a writer |
 | Removing its own block | An effect in `{#if phase == Checking}` that writes `phase` removes itself: that write lands, and the task is canceled there. Make such a write the last step |
+
+## GPU compute and workers
+
+`core` has two parts that run work off the UI thread:
+
+| Part | What it runs | Where it runs |
+|---|---|---|
+| `GpuDevice` and `Gpu` | Compute kernels, written as WGSL text, with buffers, textures and a surface | The GPU of the host. The surface is `<canvas data-gpu="NAME">` on the web and Blitz, and `<gpu-surface name="NAME">` on macOS and Android |
+| `Worker` | A pure Roc function with a name, called a job | A thread of a pool, or a dedicated web worker |
+
+Both are called from a task, because each call can wait. A handler starts the task with `ctx.latest!` or `ctx.run!` (see [Tasks](#tasks)).
+
+### Which hosts answer
+
+| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | Other GPU kinds (132 to 139, 143 to 149) |
+|---|---|---|---|
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | `Unsupported` |
+| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | `Unsupported` |
+| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | `Unsupported` |
+| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | `Unsupported` |
+| iOS | `Unsupported` | Yes | `Unsupported` |
+| DVUI (Linux, macOS, Windows) | `Unsupported` | Yes | `Unsupported` |
+
+`Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
+
+### Errors
+
+| Status | Roc value | Meaning |
+|---|---|---|
+| 2 | `Canceled` | The task was canceled. Write nothing |
+| 3 | `Unsupported(text)` | This host or browser has no such path |
+| 6 | `NoGpu` | No GPU adapter |
+| 9 | `Invalid(text)` | A stale handle, a layout that does not match the kernel, or WGSL that does not compile |
+| 11 | `Lost(text)` | The device was lost, or a job crashed |
+
+A job has its own errors: `Timeout` (status 7), `Canceled` (2), `Unsupported` (3) and `Lost(text)` (11). `GpuDevice.message` and `Worker.message` give one line of text for an error, for a status line.
+
+### A job
+
+A job is a pure function. It calls no host function, no task and no write. Its input and its answer are bytes of a `Codec`. The app lists its jobs in `main`, and a task asks for a job and waits for its answer:
+
+```roc
+# A pure function, run on a job thread (or a dedicated web worker).
+sum_job : Worker.Job(List(U64), U64)
+sum_job = Worker.job("sum", Codec.msgpack({}), Codec.msgpack({}), |xs| xs.fold(0, |a, x| a + x))
+
+main = App.{ init!, view, jobs: [Worker.entry(sum_job)] }
+
+# A task: ask for the job, wait for its answer, and show the result or the error.
+sum! : Io(Model) => Try({}, [Canceled])
+sum! = |io| {
+	match Worker.ask!(io, {}, sum_job, [1, 2, 3]) {
+		Ok(total) => io.write!(|m| { ..m, answer: "sum ${total.to_str()}" })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => io.write!(|m| { ..m, answer: Worker.message(e) })
+	}
+	Ok({})
+}
+```
+
+| Call | What it does |
+|---|---|
+| `Worker.ask!(io, spec, job, input)` | Asks for the job and waits. A cancellation point |
+| `Worker.submit!` and `Worker.await!` | Start a job, go on, and wait for it later |
+| `Worker.cancel!` | Cancels a job. A later `await!` answers `Canceled` |
+| `timeout_ms` in the spec | The job answers `Timeout` when it runs longer |
+
+A name that is not in `jobs` answers `Lost`. The web app needs `worker-src blob:` in its Content-Security-Policy when it has its own policy (see [Deploy a site](RECIPES.md#deploy-a-site)).
+
+### Stopped jobs
+
+| Host | How a timeout or a cancel stops the job | Roc memory of the stopped job |
+|---|---|---|
+| Web | The dedicated worker is ended. The next job gets a new instance | Freed with the instance |
+| macOS, iOS, Android, DVUI, Blitz | The job stops at its next allocation. A loop that never allocates stops at once, by a signal to its thread (on Windows, a suspend of the thread) | Not freed. The memory of a stopped job stays allocated, and the host does not count it |
+
+A job that crashes, or that overflows its stack, answers `Lost` and loses only that job. On a native host its Roc memory is not freed, as for a stopped job. The other jobs and the pool go on.
+
+### Licenses
+
+| Host | What the app ships | Where it comes from |
+|---|---|---|
+| Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
+| macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `scripts/macos.sh bundle` does it for a bundle |
+| Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
+| Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
+| iOS, DVUI | Nothing. Neither has a GPU path | Not needed |
+
+`wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
+
+### Examples
+
+| Example | What it shows |
+|---|---|
+| `examples/gpu_l3` | A WGSL kernel draws a gradient into `<canvas data-gpu="demo">` on the web. The status line shows the error of `GpuDevice` |
+| `examples/mandelbrot` | A deep-zoom Mandelbrot on the web. The reference orbit is a `Worker` job, and the GPU draws the view |
+| `examples/blitz/mandelbrot` | The same app in a native window on Blitz, with the same tasks (`examples/mandelbrot/explorer`) |
+
+The packages `floatexp` and `bigfloat` (numbers beyond `F64`) and `mandelbrot` (the orbit, the kernels and the render) work by path from a checkout. They import neither `core` nor a platform.
 
 ## HTTP
 

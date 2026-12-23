@@ -881,9 +881,9 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 128, 129, 130 | surface of `<canvas data-gpu=NAME>` (`text` NAME); resized (`num` the surface, `text` `W\tH` the size the app knows); frame (`num` the surface) | | 128, 129: 200 `num` the surface, `text` `W\tH` in device pixels; 130: 200 at the next display frame | yes |
 | 131 | texture | `num` WIDTH * 2^32 + HEIGHT; `text` `FORMAT\tUSAGE\tMIPS\tOWNER`; `body` the first level or empty | 200 `num` the texture; 8; 9 | yes |
 | 132 to 139 | GPU stage 2 (sampler, target surface, render) and kept free | | 3 in stage 1 | |
-| 140, 141, 142 | Worker submit, wait, cancel (`core.Worker`, design 7.1) | | | 140, 142 no; 141 yes |
+| 140, 141, 142 | Worker submit, wait, cancel (`core.Worker`, design 7.1) | 140: `text` `NAME\tTIMEOUT_MS\tON_CANCEL`, `body` the input; 141, 142: `num` the job id | 140: 200 `num` the job id; 141: 200 `body` the output, 2 canceled, 7 timeout, 11 lost (`text`); 142: 200. The web never answers 12 (refused) | 140, 142 no; 141 yes |
 
-GPU kinds 120 to 131 (statuses 2 canceled, 3, 6, 8, 9, 11 device lost) run on the web (`platforms/web/www/gpu.js`, an add-on that `boink build` puts in a site only for a wasm with the kind 120 mark) and on the native hosts of `hostlib/gpu` (wgpu-native). A host with no GPU path answers 3 for every kind from 120 to 149. Kinds 127, 140 and 142 do not wait (web: `NO_WAIT` in host.zig, the plain import `js_io`).
+GPU kinds 120 to 131 (statuses 2 canceled, 3, 6, 8, 9, 11 device lost) run on the web (`platforms/web/www/gpu.js`, an add-on that `boink build` puts in a site only for a wasm with the kind 120 mark), on the native hosts of `hostlib/gpu` (wgpu-native: Android and macOS) and on Blitz (`platforms/blitz/host/src/gpu_compute.rs`, the device of the window). DVUI and iOS answer 3 for kinds 120 to 131; macOS and Android answer 3 when the app has no GPU library. Every host answers 3 for kinds 132 to 139 and 143 to 149. Every host of 0.0.8 has the Worker (kinds 140 to 142). Kinds 127, 140 and 142 do not wait (web: `NO_WAIT` in host.zig, the plain import `js_io`).
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
 the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:
@@ -955,10 +955,15 @@ with by 0 peer, 1 us, 2 transport), 4 closing, 5 refused (`text`), 6 too large (
 
 | Thread | Owns and runs | Touches Roc memory |
 |---|---|---|
-| UI (main) | SDL3 and DVUI, the retained tree, the engine, the one model box, all Roc code, the task table, the timer heap, every fiber stack | Yes, the only one |
+| UI (main) | SDL3 and DVUI, the retained tree, the engine, the one model box, all Roc code, the task table, the timer heap, every fiber stack | Yes. The job threads (below) run Roc code too, on their own memory only |
 | HTTP pool (`std.Io.Threaded`, `concurrent_limit` 64, 1 MiB thread stacks) | DNS, connect, TLS, one HTTP exchange each (`std.http.Client`, shared, keep-alive); file reads for `image`; above the limit ops queue in the host | No: host buffers only |
 | One IO thread per WebSocket | DNS, TCP, TLS, upgrade, frames, Pong answers, keepalive, closing handshake, the inbound queue (6.8) | No |
 | stdin reader, stdout/stderr writer | Lines in (blocking read); queued bytes out (a blocked pipe never stalls the UI) | No |
+| Job threads (`core.Worker`, kinds 140 to 142; `hostlib/jobs`, DVUI, macOS, iOS, Android, Blitz) | The pool of job threads, each with its own job fiber and stack. A job runs the app's `roc_job` on a copy of its input and gives back its answer as a host buffer | Yes, only the job's own memory: its copied input, its allocations and its answer. No UI state, no task, no tree |
+| GPU thread (`hostlib/gpu/gpu.zig`, Android and macOS) | The wgpu-native calls of kinds 120 to 131, and the answers | No: copies of the bytes of each call and of its answer |
+
+A job thread runs a pure Roc function. It touches no UI state. A job that a timeout or a cancel stops keeps its Roc allocations: they are not freed, and the host does not count them (GPU8). A job that crashes or overflows its stack loses only that job. On the web a job has its own wasm instance, so its memory goes with the instance (GPU3).
+The GPU thread holds no Roc memory: a call of kinds 120 to 131 is copied to it, and its answer is copied back (GPU13).
 
 ### 6.2 The completion queue and the waker
 

@@ -550,7 +550,7 @@ It says what could not be made (the GPU adapter, its device, the window's surfac
 | macOS | a GPU with Metal | `system_profiler SPDisplaysDataType`: it has a line `Metal Support` | A virtual machine may have none |
 | Windows | a driver with Direct3D 12 or Vulkan | `dxdiag`, tab Display: "Feature Levels" has 11_0 or higher | Install the GPU vendor's driver |
 
-Environment variables can hide a working driver: `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` (Linux) name the drivers Vulkan may load, `WGPU_BACKEND` the graphics API and `WGPU_ADAPTER_NAME` the adapter. Unset them and start the app again. The tests and the headless modes of an app (`--boink-ui`, `--boink-run`) need no GPU.
+Environment variables can hide a working driver: `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` (Linux) name the drivers Vulkan may load, `WGPU_BACKEND` the graphics API and `WGPU_ADAPTER_NAME` the adapter. Unset them and start the app again. The tests and the headless modes of an app (`--boink-ui`, `--boink-run`) need no GPU. A GPU kind in a headless Blitz run makes a device of its own, so it needs an adapter ([GPU compute with no GPU and no WebGPU](#gpu-compute-with-no-gpu-and-no-webgpu)).
 
 An app in a directory with `.boink` templates is built by `boink` (an app with templates names `ops` in `main = App.{ init!, view, ops }`). `boink dev` runs on Blitz too (`--host=blitz`, or an app that names a `roc-boink-blitz` URL): the dev build links the dev mode of the host in the URL bundle, so `boink dev app.roc` needs no checkout (in the repository, an app on `platforms/blitz/main.roc` gets the host built by `scripts/blitz.sh` first; `--no-host-build` skips that). Dev mode is on the web, Blitz, macOS and DVUI platforms. On macOS (`--host=macos`, or an app on the macOS platform) `boink dev app.roc` builds the app, starts it, swaps a markup edit in with no build, and restarts it after a code edit with the model (`keep`) and the window's place kept; the host library of the URL bundle has dev mode, so no checkout and no host build are needed. On DVUI (`--host=dvui`, or an app on the DVUI platform) `boink dev app.roc` does the same with the model kept; the dev build draws from the template's op list, so a markup edit swaps in with no build. `boink dev app.roc -- --script FILE` runs the app headless on a script whose `dev MS` step waits for the changes. The release artifact is the URL bundle `roc-boink-blitz` plus the `boink` archive of the system, for app authors who have only `roc` and `boink`; the examples are in `examples/blitz` of the repository. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
@@ -678,6 +678,36 @@ A deploy spec checks the server's raw response and the hydrated page (shortened 
 ```
 
 `scripts/e2e-deploy.sh` runs a spec named `NAME_check.scm` on the check flavor only, `NAME_release.scm` on the release flavor only, and the others on each flavor. `expect-hydrated` (the server's nodes, one by one) needs the check flavor's test hook; `expect-adopted` works on a release page. The format and every step: [docs/BOINK_SPECS.md](BOINK_SPECS.md).
+
+## GPU compute with no GPU and no WebGPU
+
+A GPU call answers an error, and the app goes on. Check the error, then show a message or take another path. The calls are described in [GPU compute and workers](GUIDE.md#gpu-compute-and-workers) in the guide.
+
+| The app gets | Where | What to do |
+|---|---|---|
+| `Unsupported` with `no WebGPU` | A browser with no WebGPU | Show the text. Or compute the result on the CPU |
+| `NoGpu` | A browser with WebGPU and no adapter. A Mac with no Metal device. A phone with no Vulkan adapter. A Blitz run with no adapter | Show the message. Or compute the result on the CPU |
+| `Unsupported` with `not on dvui`, `not on ios` or the name of a library | DVUI and iOS have no GPU path in 0.0.8. A macOS or Android app built without the GPU library | Run without the GPU. The text says what is missing |
+| `Canceled` | The task was canceled, for example by a new view | Return `Err(Canceled)` and write nothing |
+
+```roc
+# A task: say what the device is, and what to do when there is no GPU.
+gpu_status! : Io(Model) => Try({}, [Canceled])
+gpu_status! = |io| {
+	match GpuDevice.open!(io) {
+		Ok(_) => io.write!(|m| { ..m, gpu: "GPU ready" })
+		Err(Canceled) => return Err(Canceled)
+		Err(Unsupported(why)) => io.write!(|m| { ..m, gpu: "no WebGPU here: ${why}" })
+		Err(NoGpu) => io.write!(|m| { ..m, gpu: "no GPU adapter: show the CPU result" })
+		Err(e) => io.write!(|m| { ..m, gpu: GpuDevice.message(e) })
+	}
+	Ok({})
+}
+```
+
+A CPU path needs no GPU. A `Worker` job runs on every host of 0.0.8, so a pure Roc function computes the same result there. The examples keep the message and do not switch to a CPU path at run time. The `Cpu` module of the `mandelbrot` package (by path from a checkout) runs the same kernels in Roc. The tests use it. Its speed is not measured.
+
+On Blitz, a window that cannot be drawn ends the app: see [No usable GPU](#no-usable-gpu). A GPU kind in a run with no window (`--boink-run`, a spec) makes its own device, and with no adapter it answers `NoGpu`.
 
 ## Derived values
 
