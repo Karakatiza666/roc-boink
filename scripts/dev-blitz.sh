@@ -47,7 +47,7 @@ if [ -n "$mutant" ]; then
 		p, which = sys.argv[1:]
 		s = open(p).read()
 		old, new = {
-		    "build": ('.{ x.build, x.seq }', '.{ x.build + 1, x.seq }'),
+		    "build": ('.{ x.build, x.seq });\n                    try writeFileAtomic', '.{ x.build + 1, x.seq });\n                    try writeFileAtomic'),
 		    "nodelete": ('cwd.deleteFile(io, d.desk.specs) catch', 'if (false) cwd.deleteFile(io, d.desk.specs) catch'),
 		}[which]
 		assert s.count(old) == 1, "the mutant does not apply (dev.zig changed)"

@@ -860,7 +860,7 @@ EOF
 	served_mutant 'boink-url not reported after a redirect' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js "['boink-url', r.url]" "['boink-url', '']"
 	served_mutant 'an opaque response is not status 4' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js "r.type[0] == 'o' ? 4 : r.status" 'r.status'
 	served_mutant 'an ended task keeps its key' examples/structured_l3/specs/structured.scm expect-text platforms/web/www/runtime.js '    if (t.key !== null && taskKeys.get(t.key) === t.id) taskKeys.delete(t.key);' ''
-	served_mutant 'a root task goes with its row' examples/structured_l3/specs/structured.scm expect-text platforms/web/host/host.zig '        if (kind == 165) ROOT_NEXT = true;' ''
+	served_mutant 'a root task goes with its row' examples/structured_l3/specs/structured.scm expect-text platforms/web/host/host.zig $'        if (kind == 165) {\n            ROOT_NEXT = true;\n' $'        if (kind == 165) {\n'
 	clock=platforms/web/www/test-clock.js
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'
 	served_mutant 'the test clock without its frame count' tests/parity/specs/frame_tween.scm expect-frames $clock '      frames++;' ''

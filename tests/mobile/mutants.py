@@ -176,7 +176,7 @@ ty("N21 Pose gets a field", "bad_n21_misspelled_pose_field", [(A, "Pose := { opa
 ty("N22 Spring gets a field", "bad_n22_spring_field_is_not_a_field", [(A, "Spring := { mass", "Spring := { stiff : Dec ?? 0, mass")])
 ty("N25 the value is a Str", "bad_n25_progress_value_is_text", [
     (M, "progress_of : (s -> n) -> Mobile.Prop(s, w) where [w.accepts_meter : w -> {}, n.to_f64 : n -> F64]", "progress_of : (s -> Str) -> Mobile.Prop(s, w) where [w.accepts_meter : w -> {}]"),
-    (M, "View.str_fn(|s| Mobile.amount_word(f(s)))", "View.str_fn(f)"),
+    (M, 'progress_of = |f| Mobile.Prop.one(Hole(11, "value", View.str_fn(|s| Mobile.amount_word(f(s)))))', 'progress_of = |f| Mobile.Prop.one(Hole(11, "value", View.str_fn(f)))'),
 ])
 ty("N26 Text accepts meter", "bad_n26_progress_of_on_text", add_method("Text", "meter", "text"))
 ty("N27 BarSize has Medium", "bad_n27_bar_size_unknown", [

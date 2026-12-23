@@ -25,6 +25,8 @@
 #   package-toml       scripts/package-toml.py --self-test (its mutants), then scripts/package-toml.py: the
 #                      package.toml of every release bundle is good TOML with the keys of Talon
 #                      (docs/RELEASING.md "package.toml"), a second of time
+#                      and scripts/check-mutants.py: the search text of every mutant is in its file,
+#                      as its harness needs it, so a stale mutant fails here (0.1 s)
 #   tutorial           scripts/tutorial-check.sh: boink check and boink build of every lesson app of
 #                      tutorial/basics and tutorial/web (the wasm files go to .tmp/tutorial/)
 #   tutorial-desktop   scripts/tutorial-check.sh desktop: the same for tutorial/desktop (Blitz)
@@ -835,7 +837,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
-capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py"
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh desktop
 capped glue env ROC="$ROC" ZIG="$ZIG" scripts/glue.sh --check

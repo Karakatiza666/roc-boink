@@ -37,14 +37,14 @@ edit() { # file old new
 		open(p, "w").write(s.replace(old, new))
 	PY
 }
-dep='    return .{ .dep = .{ .old = spec, .new = new } };'
+dep=$'    if (!exists(io, new)) return .none;\n    return .{ .dep = .{ .old = spec, .new = new } };'
 case $name in
 none) ;;
-no-replacement) edit "$out/src/stage.zig" "$dep" '    return .none;' ;;
+no-replacement) edit "$out/src/stage.zig" "$dep" $'    if (!exists(io, new)) return .none;\n    return .none;' ;;
 dev-on-check) edit "$out/src/main.zig" '        const which: stagem.Stage = if (dev_keep and template) .dev else .check;' '        _ = template;
         const which: stagem.Stage = .check;' ;;
 server-repo) edit "$out/src/dev.zig" '    if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec)) if' '    if (stage.platformString(app_src)) |spec| if (stage.isUrl(spec) and self.len == 0) if' ;;
-other-hash) edit "$out/src/stage.zig" "$dep" '    return .{ .dep = .{ .old = try std.mem.replaceOwned(u8, a, spec, hash, "4GbpJeYC2vspa3CbDXkcEQM3rGbzxqJVDKkAH2VYKRAn"), .new = new } };' ;;
+other-hash) edit "$out/src/stage.zig" "$dep" $'    if (!exists(io, new)) return .none;\n    return .{ .dep = .{ .old = try std.mem.replaceOwned(u8, a, spec, hash, "4GbpJeYC2vspa3CbDXkcEQM3rGbzxqJVDKkAH2VYKRAn"), .new = new } };' ;;
 *) echo "mutant: no mutant $name"; exit 2 ;;
 esac
 # boink finds the repository's dev.mjs at <its bin>/../../platforms/web/www/: for server-repo

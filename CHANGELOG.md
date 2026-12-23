@@ -165,6 +165,7 @@
 
 ### Tests and tools
 
+- CI checks that the search text of every test mutant is still in its source file, and the stale mutants are current again.
 - The web spec runner reads `(dispatch LOC EVENT "")`, as the Blitz and DVUI runners do: the element's own handler for EVENT runs, also for an event that no input gives. On the web the data is `""` only.
 - Loads in templates have more tests: native elements on macOS and Android, a value that `init!` sets (server render), a canceled first load, a browser without JSPI, a root layout that loads at the first paint, and DVUI twins.
 - The DVUI OS test that counts a thread while it runs waits for the threads of earlier tests to settle, and polls for the new count, so it no longer fails when another test's thread is still ending.

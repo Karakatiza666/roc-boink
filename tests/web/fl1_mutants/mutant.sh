@@ -124,7 +124,7 @@ keep-read-release)
 	run() { keep; }; wit=build/keep/todomvc-keep-release.wasm ;;
 none-devkeep) run() { devkeep; }; wit=.tmp/boink-test/dev_keep_mutant/todomvc/.boink/app/web/app.wasm ;;
 web-no-keep)
-	edit zig/boink/src/keep.zig '    const fields = if (dev and gen) "dev: {}, keep" else if (dev) "dev: {}" else if (gen) "keep" else return a.dupe(u8, src);' '    const fields = if (dev and gen) "dev: {}, keep" else if (dev) "dev: {}" else return a.dupe(u8, src);'
+	edit zig/boink/src/keep.zig '    const fields = if (dev.len > 0 and gen) try std.fmt.bufPrint(&buf, "{s}, keep", .{dev}) else if (dev.len > 0) dev else if (gen) "keep" else return a.dupe(u8, src);' '    const fields = if (dev.len > 0 and gen) try std.fmt.bufPrint(&buf, "{s}, keep", .{dev}) else if (dev.len > 0) dev else return a.dupe(u8, src);'
 	run() { devkeep; }; wit=.tmp/boink-test/dev_keep_mutant/todomvc/.boink/app/web/app.wasm ;;
 none-migrate) run() { migrate; }; wit=.tmp/mutant-web-migrate/b/Build.roc ;;
 migrate-build-roc)

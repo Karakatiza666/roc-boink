@@ -61,13 +61,15 @@ view-lowers)
 no-dev)
 	edit zig/boink/src/keep.zig '    const l = appLiteral(src) orelse return error.NoAppLiteral;' '    const l = appLiteral(src) orelse return error.NoAppLiteral;
     if (!gen) return a.dupe(u8, src);'
-	edit zig/boink/src/keep.zig '    const fields = if (gen) "dev: {}, keep" else "dev: {}";' '    const fields = "keep";'
+	edit zig/boink/src/keep.zig '    var buf: [512]u8 = undefined;
+    const fields = if (dev.len > 0 and gen) try std.fmt.bufPrint(&buf, "{s}, keep", .{dev}) else if (dev.len > 0) dev else if (gen) "keep" else return a.dupe(u8, src);' '    _ = dev;
+    const fields = "keep";'
 	run() { mutboink && scripts/blitz.sh dev-specs && bash tests/blitz/dev/run.sh --selftest-keep-tpl; } ;;
 no-keep)
 	edit zig/boink/src/keep.zig '    const l = appLiteral(src) orelse return error.NoAppLiteral;' '    const l = appLiteral(src) orelse return error.NoAppLiteral;
     const gen = false;
     _ = gen_in;'
-	edit zig/boink/src/keep.zig 'pub fn addDev(a: std.mem.Allocator, src: []const u8, gen: bool, first: *u32) ![]u8 {' 'pub fn addDev(a: std.mem.Allocator, src: []const u8, gen_in: bool, first: *u32) ![]u8 {'
+	edit zig/boink/src/keep.zig 'pub fn addDev(a: std.mem.Allocator, src: []const u8, dev: []const u8, gen: bool, first: *u32) ![]u8 {' 'pub fn addDev(a: std.mem.Allocator, src: []const u8, dev: []const u8, gen_in: bool, first: *u32) ![]u8 {'
 	run() { mutboink && bash tests/blitz/dev/run.sh --selftest-keep-tpl; } ;;
 table-private)
 	edit platforms/blitz/host/src/dev.rs '#[unsafe(no_mangle)]
