@@ -28,13 +28,14 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// lock and pool size (`pthread_*`, `sysconf`, `getenv`), and for the jobs of `core.Worker` the stop signal (`pthread_kill`, `pthread_self`); for picked files (M13): reads of
 /// a picked path (`open`, `pread`, `close`), the lock files of `io.exclusive!` (ST10: `open`, `flock`, `mkdir`, `close`) and a test run's `BOINK_SAVE_DIR` (`fopen`,
 /// `fwrite`, `fclose`); `memset_pattern16`, which LLVM may emit for a fill of a repeated
-/// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd).
+/// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd); for the GPU kinds (GPU15):
+/// the loader of `libboink_gpu.dylib` (`dlopen`, `dlsym`) and the answer wait.
 const LIBSYSTEM = [_][]const u8{
     "malloc",        "free",           "realloc", "memcpy", "memmove", "memset",    "bzero",       "__stack_chk_fail", "__stack_chk_guard",
     "mmap",          "mprotect",       "madvise", "munmap", "__error", "sigaction", "sigaltstack", "write",            "_exit",
     "clock_gettime", "_tlv_bootstrap", "pthread_create", "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock",
     "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal", "pthread_attr_init", "pthread_attr_destroy",
-    "pthread_attr_setstacksize", "pthread_kill", "pthread_self", "sysconf", "getenv", "open", "pread", "close", "flock", "mkdir", "fopen", "fwrite", "fclose", "memset_pattern16",
+    "pthread_attr_setstacksize", "pthread_kill", "pthread_self", "sysconf", "getenv", "open", "pread", "close", "flock", "mkdir", "fopen", "fwrite", "fclose", "memset_pattern16", "pthread_cond_broadcast", "dlopen", "dlsym",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{
@@ -140,6 +141,11 @@ test "libboink_engine.a (Darwin): undefined symbols are Roc entry points, host c
             break :blk "NOT ALLOWED";
         };
         try report.print(gpa, "  {s} ({s})\n", .{ name, group });
+    }
+    // GPU15: the macOS library (PLATFORM_MACOS, 1) loads libboink_gpu; iOS has no GPU path.
+    if (syms.undef.contains("dlopen") != (opts.platform == 1)) {
+        try report.print(gpa, "  the GPU loader (dlopen) is {s}\n", .{if (opts.platform == 1) "missing" else "in an iOS library"});
+        bad += 1;
     }
     for (DEFINED) |name| {
         if (!syms.def.contains(name)) {

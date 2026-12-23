@@ -79,6 +79,8 @@
         // a foreground over it (its second).
         .{ .name = "surface", .attrs = .{ "aria-label", "scene", "space", "background", "pacing", "trail", "reset", "shader-warp", "shader-composite", "shader-params" }, .doc = "a drawing surface: one view drawing a scene of marks; sends shader" },
         .{ .name = "overlay", .attrs = .{ "horizontal", "vertical", "padding" }, .doc = "its first child fills it, its second goes over it inside padding" },
+        // GPU15: the surface of core `GpuDevice.surface!` (docs/design/gpu-worker-design.md 6.6).
+        .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: an NSView with a CAMetalLayer; the app's kernels write it and `frame!` shows it (Metal). Without `width` and `height` it is 320 by 200 points" },
         // Picked files (step M13, upstream ui-file-button and ui-drop-zone): each sends `files`
         // with the files the user picked or dropped (`Ctx.picked(ev)`: handles for
         // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.

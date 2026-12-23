@@ -502,6 +502,9 @@ final class StepRun {
         case "advance":
             guard w.count == 2, let ms = Int64(w[1]), ms >= 0 else { throw Stop.bad }
             try advance(ms)
+        case "await-work":
+            guard w.count == 1 else { throw Stop.bad }
+            try awaitWork()
         case "await-http":
             // Live HTTP (step M12, scripts/macos.sh live): the run loop runs, with the real
             // clock, until every request has answered (at most 20 s). The Linux test host has

@@ -26,6 +26,25 @@ struct SpecLoc {
 }
 
 extension StepRun {
+    /// `await-work` (spec and step mode): a test build never wakes the main thread for an answer,
+    /// so deliver each one here, a turn each, until no job is in flight (at most 30 s of real
+    /// time per answer).
+    func awaitWork() throws {
+        var answers = 0
+        while true {
+            let r = boink_engine_test_work_wait(30_000)
+            if r == 0 { break }
+            if r != 1 { throw fail("a worker job is still in flight after 30 s") }
+            answers += 1
+            if answers > 10_000 { throw fail("more than 10000 worker answers in one await-work") }
+            host.turn(.event) {
+                boink_engine_work_done()
+                return 1
+            }
+            host.drain()
+        }
+    }
+
     static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "local-storage", "session-storage"]
 
     static func isSpec(_ text: String) -> Bool {
@@ -307,23 +326,9 @@ extension StepRun {
             boink_engine_test_worker_pool(UInt32(try num(rest[0])))
             return
         case "await-work":
-            // A test build never wakes the main thread for an answer: deliver each one here,
-            // a turn each, until no job is in flight (at most 30 s of real time per answer).
             guard rest.isEmpty else { throw Stop.bad }
             probe.reset()
-            var answers = 0
-            while true {
-                let r = boink_engine_test_work_wait(30_000)
-                if r == 0 { break }
-                if r != 1 { throw fail("a worker job is still in flight after 30 s") }
-                answers += 1
-                if answers > 10_000 { throw fail("more than 10000 worker answers in one await-work") }
-                host.turn(.event) {
-                    boink_engine_work_done()
-                    return 1
-                }
-                host.drain()
-            }
+            try awaitWork()
             return
         case "expect-workers":
             // `expect-workers "NAME" N ...`: upstream's counts.

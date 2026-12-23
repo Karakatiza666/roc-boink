@@ -292,6 +292,8 @@ extension Host {
             watchSurfaceSources()
         case "ui-overlay":
             view = Overlay()  // Drawing.swift
+        case "ui-gpu-surface":
+            view = GpuSurface(frame: .zero)  // GpuSurface.swift
         default:
             fatal("<\(name)> is not a native element this host knows")
         }
@@ -358,6 +360,9 @@ extension Host {
             }
             view.setContentCompressionResistancePriority(priority, for: .horizontal)
             if view is Stack { markChildren(n) }
+        // GPU surfaces (GpuSurface.swift)
+        case (let surface as GpuSurface, "name"):
+            surface.setName(value ?? "")
         // Layout
         case (let stack as NSStackView, "spacing"), (let stack as NSStackView, "padding"),
              (let stack as NSStackView, "align"), (let stack as NSStackView, "distribution"):

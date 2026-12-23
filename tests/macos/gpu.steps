@@ -1,0 +1,14 @@
+# tests/macos/gpu (GPU15): the groups kinds and owners of the shared GPU spec list
+# (tests/spec/specs/gpu_kinds.scm, gpu_owners.scm) on the macOS engine with wgpu-native. The
+# Linux sink (macos-gpu-test, SwiftShader) and the macOS runner (scripts/macos.sh app gpu, Metal)
+# give one transcript: answers come in at `await-work` only.
+start
+click button "kinds"
+await-work
+# A `Task` buffer goes with its task: the probe of another task gets Invalid.
+click button "hold"
+await-work
+click button "stop"
+click button "probe"
+await-work
+dump

@@ -1,6 +1,7 @@
-//! The root of `libboink_gpu.a` (GPU14): gpu.zig behind the C table of api.zig, for an engine
-//! that links it only into apps that call core `GpuDevice` (Android). wgpu-native is the app's
-//! `libwgpu_native.so`, loaded at the first GPU kind (`boink_wgpu_dynamic`).
+//! The root of `libboink_gpu` (GPU14, GPU15): gpu.zig behind the C table of api.zig, for an engine
+//! that takes it only into apps that call core `GpuDevice`: a `.a` that Android links, a `.dylib`
+//! that the macOS engine loads. wgpu-native is the app's `libwgpu_native`, loaded at the first GPU
+//! kind (`boink_wgpu_dynamic`).
 const std = @import("std");
 const builtin = @import("builtin");
 const gpu = @import("gpu");

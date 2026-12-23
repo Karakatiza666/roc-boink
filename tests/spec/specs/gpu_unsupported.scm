@@ -1,6 +1,7 @@
 ; The shared GPU spec list (docs/design/gpu-worker-design.md 9.1), the hosts with no GPU path:
-; DVUI and macOS. `GpuDevice.open!` gets status 3 for kind 120 with the text `not on <host>`
-; (design 6.3), so the first group logs `unsupported: not on <host>`. The web and Blitz run
+; DVUI, and macOS with no GPU library in the app. `GpuDevice.open!` gets status 3 for kind 120
+; with a text that says why (design 6.3): DVUI `not on dvui`, macOS that libboink_gpu.dylib is
+; not in the app. The web and Blitz run
 ; gpu_kinds.scm instead. The DVUI and macOS twins are tests/boink/target_dvui_gpu and
 ; tests/boink/target_macos_gpu (the same button and log, with the labels of their templates).
 ; Each host has its own line (`only`) and its own golden (gpu_unsupported.HOST.verdict).
@@ -17,5 +18,5 @@
     (only dvui (expect-text (css "#log") "unsupported: not on dvui"))
     (only macos (click (role button :name "kinds")))
     (advance 100)
-    (only macos (expect-visible (text "unsupported: not on macos")))
+    (only macos (expect-visible (text "unsupported: core GpuDevice: libboink_gpu.dylib is not in this app")))
     (expect-law)))

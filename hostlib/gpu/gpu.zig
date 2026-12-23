@@ -318,7 +318,17 @@ const Thread = if (windows) struct {
     }
     fn spawn(s: *Service) !@This() {
         var t: posix.pthread_t = undefined;
-        if (posix.pthread_create(&t, null, entry, s) != 0) return error.ThreadSpawn;
+        // A secondary thread of Darwin has 512 KiB; the WGSL compiler of wgpu-native runs here.
+        var attr: std.c.pthread_attr_t = undefined;
+        const darwin = builtin.os.tag.isDarwin();
+        if (darwin) {
+            if (std.c.pthread_attr_init(&attr) != .SUCCESS) return error.ThreadSpawn;
+            _ = std.c.pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
+        }
+        defer if (darwin) {
+            _ = std.c.pthread_attr_destroy(&attr);
+        };
+        if (posix.pthread_create(&t, if (darwin) &attr else null, entry, s) != 0) return error.ThreadSpawn;
         return .{ .t = t };
     }
     fn join(t: @This()) void {
@@ -1577,7 +1587,7 @@ const Gpu = struct {
 
 // ------------------------------------------------------------------ the library: linked or loaded
 
-/// A host root with `boink_wgpu_dynamic = true` (Android) does not link wgpu-native: the GPU thread
+/// A host root with `boink_wgpu_dynamic = true` (libboink_gpu: Android, macOS) does not link wgpu-native: the GPU thread
 /// loads it by `dlopen` at the first GPU kind (an app with no GPU kind has no copy of it). Else the
 /// functions are those of the linked library.
 const dynamic = blk: {
@@ -1733,8 +1743,9 @@ const Dyn = struct {
         "wgpuTextureViewRelease",
     };
 
-    /// The library: `$BOINK_WGPU_LIB` (a test host), else `libwgpu_native.so` of the app.
-    const default_path = "libwgpu_native.so";
+    /// The library: `$BOINK_WGPU_LIB` (a test host), else `libwgpu_native` of the app (on macOS
+    /// beside `libboink_gpu.dylib`).
+    const default_path = if (builtin.os.tag.isDarwin()) "@loader_path/libwgpu_native.dylib" else "libwgpu_native.so";
     var loaded = false;
 
     /// Load the library and every function; the name of what is missing on failure.

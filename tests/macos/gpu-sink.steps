@@ -1,0 +1,19 @@
+# tests/macos/gpu on the Linux sink only (macos-gpu-test): a cancel during a dispatch, and the
+# surface `pic` with no window (an offscreen screen). On a Mac, GpuSurface.swift sends these.
+start
+# A cancel during a dispatch: the task writes nothing more; the device works after it.
+click button "long"
+click button "stop-long"
+await-work
+click button "after"
+await-work
+# The surface `pic` of 40 x 20 device pixels: one surface, a frame.
+gpu-surface pic 40 20
+click button "surface"
+await-work
+# A new size: the surface has it.
+gpu-surface pic size 64 32
+click button "surface"
+await-work
+gpu-surface pic gone
+dump

@@ -1,7 +1,8 @@
-//! The C ABI of the GPU service (GPU14): `libboink_gpu.a` (export.zig over gpu.zig) defines one
-//! table, `boink_gpu_api`, and an engine reaches it through a weak reference. An app that never
-//! calls core `GpuDevice` is linked without the archive (Android: platforms/android/apk.sh), so
-//! the engine finds no table and answers status 3; the app has no byte of gpu.zig.
+//! The C ABI of the GPU service (GPU14, GPU15): `libboink_gpu` (export.zig over gpu.zig) defines
+//! one table, `boink_gpu_api`. The Android engine reaches it through a weak reference to
+//! `libboink_gpu.a`, the macOS engine loads `libboink_gpu.dylib`. An app that never calls core
+//! `GpuDevice` gets neither (platforms/android/apk.sh, scripts/macos.sh bundle), so the engine
+//! finds no table and answers status 3; the app has no byte of gpu.zig.
 pub const version: u32 = 1;
 
 /// An answer (gpu.zig `Answer`); `text` and `body` belong to the service until `drop`.

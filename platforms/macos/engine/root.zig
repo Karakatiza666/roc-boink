@@ -27,6 +27,7 @@
 //! (`guard.enterHost`), so a task that runs out of stack is abandoned before host code
 //! runs; `roc_crashed` on a fiber abandons the task (R14), on the main stack it is fatal.
 const std = @import("std");
+const builtin = @import("builtin");
 const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
@@ -528,9 +529,14 @@ export fn boink_engine_work_done() callconv(.c) void {
     tasks.workDone();
 }
 
-/// A GPU surface element (GPU14; Android's `gpu-surface`, main thread, outside the engine): `what`
+/// The GPU kinds 120 to 131 (tasks.zig) on macOS, through `libboink_gpu.dylib`, loaded from the
+/// app at the first GPU kind; iOS has no GPU path (status 3).
+pub const boink_gpu = builtin.os.tag == .macos;
+pub const boink_gpu_load = boink_gpu;
+
+/// A GPU surface element (GPU14; `gpu-surface`, main thread, outside the engine): `what`
 /// 0 laid out with `native` (an ANativeWindow; null: none) at `w` x `h` device pixels, 1 a new
-/// size, 2 it goes (returns when the GPU thread has let go of `native`). macOS and iOS: no effect.
+/// size, 2 it goes (returns when the GPU thread has let go of `native`). iOS: no effect.
 export fn boink_engine_gpu_surface(name_ptr: ?[*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void {
     tasks.gpuSurface(bytes(name_ptr, name_len), native, w, h, what);
 }

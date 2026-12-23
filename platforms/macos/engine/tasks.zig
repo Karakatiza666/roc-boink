@@ -42,12 +42,14 @@
 //! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on the job threads of
 //!   `jobs.zig`, the same way: 141 waits, the asker's cancel or end cancels its jobs, the
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
-//! - **GPU kinds** (120 to 131, GPU14; docs/design/gpu-worker-design.md 6.5): on Android
-//!   (and its recording sink) the shared GPU service of hostlib/gpu (`gpu.zig`, one GPU
-//!   thread, wgpu-native loaded at the first kind), reached through the weak table
-//!   `boink_gpu_api` of `libboink_gpu.a`: an app linked without it answers status 3. A kind waits as 141 does: the GPU thread
-//!   wakes the host (`boink_host_work_wake`), `boink_engine_work_done` delivers the answer.
-//!   A task's `Task` resources go at its end. macOS (GPU15) and iOS (U7) answer status 3.
+//! - **GPU kinds** (120 to 131, GPU14, GPU15; docs/design/gpu-worker-design.md 6.5): on Android
+//!   and macOS (and their recording sinks) the shared GPU service of hostlib/gpu (`gpu.zig`, one
+//!   GPU thread, wgpu-native loaded at the first kind), reached through the table
+//!   `boink_gpu_api`: Android links `libboink_gpu.a` (a weak reference), macOS loads
+//!   `libboink_gpu.dylib` from the app at the first GPU kind (`boink_gpu_load`). An app without
+//!   it answers status 3. A kind waits as 141 does: the GPU thread wakes the host
+//!   (`boink_host_work_wake`), `boink_engine_work_done` delivers the answer. A task's `Task`
+//!   resources go at its end. iOS (U7) answers status 3.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -72,9 +74,11 @@ const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
-/// The GPU kinds have a path where the root says so (`boink_gpu`): the Android library and its
-/// recording sink. Every other root answers status 3.
+/// The GPU kinds have a path where the root says so (`boink_gpu`): the Android and macOS
+/// libraries and their recording sinks. Every other root (iOS) answers status 3.
 pub const gpu_on = @hasDecl(@import("root"), "boink_gpu") and @import("root").boink_gpu;
+/// The macOS roots (`boink_gpu_load`): the table is in `libboink_gpu.dylib`, loaded at run time.
+const gpu_load = @hasDecl(@import("root"), "boink_gpu_load") and @import("root").boink_gpu_load;
 const gpu_api = if (gpu_on) @import("gpu_api") else struct {
     pub const Answer = void;
 };
@@ -725,7 +729,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             jobs.cancel(num);
             return answer(200, 0, "");
         },
-        // GPU kinds of stage 1 (GPU14): Android only.
+        // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         120...131 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
         // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
         132...139, 143...149 => return answer(3, 0, not_here),
@@ -1055,17 +1059,45 @@ const GpuTimespec = extern struct { sec: i64, nsec: i64 };
 /// The text of status 3 for the GPU range.
 const not_here = if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos";
 
-/// The table of `libboink_gpu.a`, when the app is linked with it (a weak reference).
+/// The loaded table of `libboink_gpu.dylib` (macOS); null until a load succeeds.
+var gpu_loaded: ?*const gpu_api.Api = null;
+extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
+extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+/// Where an app keeps the library: the bundle's Frameworks (scripts/macos.sh bundle), else beside
+/// the program.
+const gpu_paths = [_][*:0]const u8{ "@executable_path/../Frameworks/libboink_gpu.dylib", "@executable_path/libboink_gpu.dylib" };
+
+fn gpuOpen() ?*anyopaque {
+    // A test host takes the library of `$BOINK_GPU_LIB` alone (the Linux sink has no other).
+    if (@hasDecl(@import("root"), "boink_test_entries")) {
+        if (getenv("BOINK_GPU_LIB")) |p| return dlopen(p, 2); // RTLD_NOW
+    }
+    for (gpu_paths) |p| if (dlopen(p, 2)) |h| return h;
+    return null;
+}
+
+/// The table of `libboink_gpu`: linked (Android, a weak reference) or loaded (macOS).
 fn gpuTable() ?*const gpu_api.Api {
+    if (gpu_load) {
+        if (gpu_loaded) |t| return t;
+        const h = gpuOpen() orelse return null;
+        const t: *const gpu_api.Api = @ptrCast(@alignCast(dlsym(h, "boink_gpu_api") orelse return null));
+        if (t.version != gpu_api.version) return null;
+        gpu_loaded = t;
+        return t;
+    }
     // Hidden: the link resolves it (to null without the archive), so the .so has no dynamic name for it.
     const t = @extern(?*const gpu_api.Api, .{ .name = "boink_gpu_api", .linkage = .weak, .visibility = .hidden }) orelse return null;
     return if (t.version == gpu_api.version) t else null;
 }
 
+/// The host's name in the service's texts.
+const gpu_host = if (gpu_load) "macos" else "android";
+
 fn gpuService() ?*anyopaque {
     if (gpu_svc) |g| return g;
     const t = gpuTable() orelse return null;
-    gpu_svc = t.start(&gpuWake, null, "android", "android".len);
+    gpu_svc = t.start(&gpuWake, null, gpu_host, gpu_host.len);
     return gpu_svc;
 }
 
@@ -1085,7 +1117,7 @@ fn gpuFind(ticket: u64) ?usize {
 
 fn gpuCall(i: *Info, kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
     if (i.canceled) return answer(2, 0, "");
-    const t = gpuTable() orelse return answer(3, 0, "core GpuDevice is not linked into this app (libboink_gpu.a)");
+    const t = gpuTable() orelse return answer(3, 0, if (gpu_load) "core GpuDevice: libboink_gpu.dylib is not in this app" else "core GpuDevice is not linked into this app (libboink_gpu.a)");
     const g = gpuService() orelse return answer(8, 0, "the GPU thread did not start");
     const ticket = t.submit(g, kind, num, text.ptr, text.len, body.ptr, body.len, i.id);
     if (ticket == 0) return answer(8, 0, "out of memory");
@@ -1191,7 +1223,8 @@ pub fn gpuWaitReply(ms: u64) u32 {
 /// 2 it goes: this returns when the GPU thread has let go of `native`.
 pub fn gpuSurface(name: []const u8, native: ?*anyopaque, w: u32, h: u32, what: u32) void {
     if (gpu_on) {
-        const g = gpuService() orelse return;
+        // A surface that goes starts no service (also after boink_engine_deinit, which stopped it).
+        const g = (if (gpu_load and what == 2) gpu_svc else gpuService()) orelse return;
         gpuTable().?.surface(g, name.ptr, name.len, native, w, h, what);
     }
 }

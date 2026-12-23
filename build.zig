@@ -800,6 +800,7 @@ pub fn build(b: *std.Build) void {
     addIosRelease(b, roc);
     addIosArchive(b, roc);
     addMacosLinux(b, roc);
+    addMacosGpu(b);
 }
 
 // ==================================================================== macOS engine adapter (T13)
@@ -902,6 +903,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         },
     }) });
     addJobs(b, host.root_module);
+    addAndroidGpu(b, host.root_module);
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
@@ -924,6 +926,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "value", .module = "Value" },
         // SR6 (T2): a component that uses itself, with writes at each level and the cap.
         .{ .name = "rec", .module = "Rec" },
+        // GPU15: the GPU kinds with no libboink_gpu (status 3); with it: macos-gpu-test.
+        .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         // FL1 F5: an app without `ops` stops in `roc_view`, before a view is made (the
@@ -960,6 +964,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         const run = b.addSystemCommand(&.{
             "sh", "-c",
             \\echo "[macos-linux] $5"
+            \\unset BOINK_GPU_LIB
             \\timeout 60 "$1" "$2" > "$4"; c=$?
             \\if [ "$6" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
             \\[ "$c" = "$7" ] && exit 0
@@ -977,6 +982,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
+        if (std.mem.eql(u8, app.name, "gpu-nolib")) addMacosGpuTest(b, exe, update);
     }
     // Dev mode with no signal (the quit file, `dev-error`): the counter's dev build.
     if (only.len == 0 or std.mem.eql(u8, only, "counter")) {
@@ -1019,6 +1025,65 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     spec.stdio = .inherit;
     if (boink_step) |s| spec.step.dependOn(s);
     b.step("macos-linux-spec", "Run the specs of examples/macos/*/specs on the macOS platform's Linux test host (spec mode) and compare their verdict lines with the .verdict goldens").dependOn(&spec.step);
+}
+
+// GPU15: the GPU kinds of the macOS engine on wgpu-native, on the recording sink.
+//   zig build -Dgpu macos-gpu-test  the app of tests/macos/gpu (the macos-linux-test link) loads
+//                                   the Linux x64 libboink_gpu.so ($BOINK_GPU_LIB) and
+//                                   libwgpu_native.so ($BOINK_WGPU_LIB) on a Vulkan ICD (the
+//                                   SwiftShader ICD here): tests/macos/gpu{,-sink}.steps
+fn addMacosGpuTest(b: *std.Build, exe: std.Build.LazyPath, update: bool) void {
+    const step = b.step("macos-gpu-test", "The GPU kinds of the macOS engine on the recording sink, with libboink_gpu and wgpu-native loaded on a Vulkan ICD: tests/macos/gpu.steps and gpu-sink.steps (needs -Dgpu)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("macos-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        return;
+    }
+    const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
+    const gpu = gpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu }), .dynamic) orelse return;
+    var last: ?*std.Build.Step = null;
+    for ([_][]const u8{ "gpu", "gpu-sink" }) |name| {
+        const run = b.addSystemCommand(&.{
+            "sh", "-c",
+            \\echo "[macos-gpu] $5"
+            \\BOINK_GPU_LIB="$6" BOINK_WGPU_LIB="$7" timeout 300 "$1" "$2" > "$4"; c=$?
+            \\if [ "$8" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
+            \\[ "$c" = 0 ] || { echo "[macos-gpu] $5: exit $c"; exit 1; }
+            ,
+            "sh",
+        });
+        run.addFileArg(exe);
+        run.addFileArg(b.path(b.fmt("tests/macos/{s}.steps", .{name})));
+        run.addFileArg(b.path(b.fmt("tests/macos/{s}.out", .{name})));
+        _ = run.addOutputFileArg(b.fmt("{s}.out", .{name}));
+        run.addArg(name);
+        run.addFileArg(gpu.getEmittedBin());
+        run.addFileArg(dep.path("lib/libwgpu_native.so"));
+        run.addArg(if (update) "1" else "0");
+        if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
+            if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+        }
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        if (last) |l| run.step.dependOn(l);
+        last = &run.step;
+    }
+    step.dependOn(last.?);
+}
+
+/// GPU15: `zig build -Dgpu macos-gpu` installs what an app that uses core GpuDevice needs beside
+/// it into zig-out/macos-gpu: libboink_gpu.dylib (aarch64-macos, cross built from anywhere) and
+/// libwgpu_native.dylib of the pinned macOS zip.
+fn addMacosGpu(b: *std.Build) void {
+    const step = b.step("macos-gpu", "Build libboink_gpu.dylib (aarch64-macos) and install it with libwgpu_native.dylib into zig-out/macos-gpu/ (needs -Dgpu)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("macos-gpu: give -Dgpu (it fetches wgpu-native, about 14 MB)").step);
+        return;
+    }
+    const dep = b.lazyDependency("wgpu_macos_aarch64", .{}) orelse return;
+    const lib = gpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 15, .minor = 0, .patch = 0 } } }), .dynamic) orelse return;
+    const dir: std.Build.InstallDir = .{ .custom = "macos-gpu" };
+    step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_gpu.dylib").step);
+    step.dependOn(&b.addInstallFileWithDir(dep.path("lib/libwgpu_native.dylib"), dir, "libwgpu_native.dylib").step);
 }
 
 // The Android platform's app archives (experiments/skip-cross-compile PLAN.md A3): Roc has no
@@ -1275,7 +1340,7 @@ var gpu_flag: ?bool = null;
 
 /// The option -Dgpu (read once: the Android steps and the GPU steps both ask).
 fn gpuFlag(b: *std.Build) bool {
-    if (gpu_flag == null) gpu_flag = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test, wgpu-licenses, dvui-gpu-surface and android-gpu-test") orelse false;
+    if (gpu_flag == null) gpu_flag = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test, wgpu-licenses, dvui-gpu-surface, android-gpu-test, macos-gpu and macos-gpu-test") orelse false;
     return gpu_flag.?;
 }
 
@@ -2045,6 +2110,7 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
         }),
     });
     addJobs(b, lib.root_module);
+    addAndroidGpu(b, lib.root_module);
     return lib;
 }
 
@@ -2146,7 +2212,7 @@ fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
 }
 
-/// The GPU kinds of the Android engine module `m` (GPU14): only the C table of hostlib/gpu/api.zig.
+/// The GPU kinds of the Android or macOS engine module `m` (GPU14, GPU15): only the C table of hostlib/gpu/api.zig.
 /// The engine reaches `libboink_gpu.a` (androidGpuLib) through a weak reference, so the engine
 /// needs no wgpu-native file and an app that does not call core GpuDevice has no GPU code.
 fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
@@ -2171,15 +2237,22 @@ fn wgpuAndroidDir(b: *std.Build, abi: []const u8) ?std.Build.LazyPath {
     return wf.getDirectory();
 }
 
-/// `libboink_gpu.a` of one target (GPU14): hostlib/gpu/gpu.zig behind the table `boink_gpu_api`
+/// `libboink_gpu` of one target (GPU14, GPU15): hostlib/gpu/gpu.zig behind the table `boink_gpu_api`
 /// (export.zig), with wgpu-native loaded at run time, so it needs only webgpu.h: the lazy entry
 /// wgpu_android_aarch64 (every zip of the tag has the same headers), translated as the glibc twin
 /// of the target (same C layout; Zig has no bionic headers). Null until the entry is fetched (-Dgpu).
 fn androidGpuLib(b: *std.Build, target: std.Build.ResolvedTarget) ?*std.Build.Step.Compile {
+    return gpuLib(b, target, .static);
+}
+
+/// `.static`: `libboink_gpu.a` (Android). `.dynamic`: the shared library that the macOS engine
+/// loads (GPU15; `.dylib`, `.so` for the Linux sink).
+fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode) ?*std.Build.Step.Compile {
     const dep = b.lazyDependency("wgpu_android_aarch64", .{}) orelse return null;
     const t = target.result;
     const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = .linux, .abi = .gnu });
-    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = twin, .optimize = .ReleaseSafe });
+    // macOS has its own libc headers in Zig; Android takes the glibc twin (Zig has no bionic headers).
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = if (t.os.tag.isDarwin()) target else twin, .optimize = .ReleaseSafe });
     tc.addIncludePath(dep.path("include"));
     const api = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = target, .optimize = .ReleaseSafe });
     const gpu = b.createModule(.{
@@ -2190,14 +2263,20 @@ fn androidGpuLib(b: *std.Build, target: std.Build.ResolvedTarget) ?*std.Build.St
         .stack_check = false,
         .imports = &.{.{ .name = "wgpu_c", .module = tc.createModule() }},
     });
-    const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_gpu", .root_module = b.createModule(.{
-        .root_source_file = b.path("hostlib/gpu/export.zig"),
-        .target = target,
-        .optimize = .ReleaseSafe,
-        .pic = true,
-        .stack_check = false,
-        .imports = &.{ .{ .name = "gpu", .module = gpu }, .{ .name = "api", .module = api } },
-    }) });
+    const lib = b.addLibrary(.{
+        .linkage = linkage,
+        .name = "boink_gpu",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("hostlib/gpu/export.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            .stack_check = false,
+            // The C heap, the threads and dlopen.
+            .link_libc = if (linkage == .dynamic) true else null,
+            .imports = &.{ .{ .name = "gpu", .module = gpu }, .{ .name = "api", .module = api } },
+        }),
+    });
     lib.link_function_sections = true;
     lib.link_data_sections = true;
     return lib;

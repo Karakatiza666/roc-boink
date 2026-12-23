@@ -1,0 +1,6 @@
+# tests/macos/gpu on the Linux sink with no libboink_gpu (macos-linux-test): the first GPU kind
+# answers status 3, as on a Mac where the library is not in the app, and the app shows the error.
+start
+click button "kinds"
+await-work
+dump

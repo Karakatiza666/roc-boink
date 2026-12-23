@@ -132,6 +132,14 @@
 #                                      Resources/assets/ (a copy of the app's assets/); ad-hoc
 #                                      signed; then `bundle-check`
 #                                      URL_SCHEME=NAME adds the URL type of `NAME://` links (CFBundleURLTypes, RT13)
+#   scripts/macos.sh gpu               GPU15: the runner's Metal device (none: says so and passes), then the app
+#                                      of tests/macos/gpu on the test host with the GPU library of `zig build
+#                                      -Dgpu macos-gpu` (GPU_DIR, default zig-out/macos-gpu): without it
+#                                      (gpu-nolib.steps), beside the program and in a Frameworks folder
+#                                      (gpu.steps: the groups kinds and owners), and, reported, a surface
+#   An app that uses core GpuDevice gets libboink_gpu.dylib and libwgpu_native.dylib (GPU_DIR) into
+#   Contents/Frameworks at `bundle`, and wgpu-native's notices (GPU_LICENSES, default
+#   zig-out/wgpu/THIRD_PARTY_LICENSES.md: zig build -Dgpu wgpu-licenses)
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
 #   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
 #   scripts/macos.sh deeplink          the unit test of the scheme URL mapping (Deeplink.swift, on
@@ -1105,6 +1113,12 @@ bundle() { # app
 	mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Resources"
 	cp "$exe" "$dir/Contents/MacOS/$name"
 	cp -R "$src" "$dir/Contents/Resources/assets"
+	if uses_gpu "$exe"; then
+		local lic=${GPU_LICENSES:-zig-out/wgpu/THIRD_PARTY_LICENSES.md}
+		[ -f "$lic" ] || { echo "macos: $app uses core GpuDevice: no $lic (zig build -Dgpu wgpu-licenses, or GPU_LICENSES)" >&2; return 1; }
+		gpu_libs "$dir/Contents/Frameworks"
+		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
+	fi
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
 	iconset=$ROOT/$OUT/$name.iconset
 	rm -rf "${iconset:?}"
@@ -1137,6 +1151,64 @@ bundle_log() { # dir
 }
 
 # A file check of the bundle (no launch, no Finder).
+# An app that uses core GpuDevice holds the mark of `GpuDevice.open!` (as apk.sh and boink's site).
+uses_gpu() { grep -aq 'boink:core.GpuDevice.open!' "$1"; }
+
+# The GPU library of `zig build -Dgpu macos-gpu`, signed, into DIR.
+gpu_libs() { # dir
+	local from=${GPU_DIR:-zig-out/macos-gpu} f
+	mkdir -p "$1"
+	for f in libboink_gpu.dylib libwgpu_native.dylib; do
+		[ -f "$from/$f" ] || { echo "macos: no $from/$f (zig build -Dgpu macos-gpu, or GPU_DIR)" >&2; return 1; }
+		cp "$from/$f" "$1/"
+		codesign --force --sign - "$1/$f"
+	done
+}
+
+# GPU15: the GPU kinds on Metal, headless. A runner with no Metal device passes and says so.
+gpu() {
+	local dev exe=$ROOT/$OUT/gpu code=0 app=$ROOT/$OUT/gpu-bundle
+	printf 'import Metal\nprint(MTLCreateSystemDefaultDevice()?.name ?? "")\n' > "$OUT/metal-device.swift"
+	dev=$(swift "$OUT/metal-device.swift") || { echo "macos: FAIL gpu: the Metal device probe did not run" >&2; return 1; }
+	if [ -z "$dev" ]; then
+		echo "macos: gpu: Metal device: none"
+		echo "macos: gpu: SKIP, this runner has no Metal device"
+		return 0
+	fi
+	echo "macos: gpu: Metal device: $dev"
+	build gpu
+	uses_gpu "$exe" || { echo "macos: FAIL gpu: $exe has no mark of GpuDevice.open!"; return 1; }
+	# No library in the app: status 3, shown as the app's error.
+	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
+	gpu_run nolib "$exe" tests/macos/gpu-nolib
+	# Beside the program.
+	gpu_libs "$ROOT/$OUT"
+	gpu_run beside "$exe" tests/macos/gpu
+	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
+	# In Contents/Frameworks, as in a bundle.
+	rm -rf "${app:?}"
+	mkdir -p "$app/Contents/MacOS"
+	cp "$exe" "$app/Contents/MacOS/gpu"
+	gpu_libs "$app/Contents/Frameworks"
+	gpu_run frameworks "$app/Contents/MacOS/gpu" tests/macos/gpu
+	# A real surface: the element's CAMetalLayer in the step mode's window. Reported, not gated.
+	printf 'start\nclick button "surface"\nawait-work\ndump\n' > "$OUT/gpu-surface.steps"
+	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-surface.steps" "$OUT/gpu-surface.out" || code=$?
+	echo "macos: gpu: surface (reported): exit $code, $(grep -o 'one surface;[^"|]*framed\|two surfaces;[^"|]*' "$OUT/gpu-surface.out" || echo 'no framed line')"
+	show_err "$OUT/gpu-surface.err" "gpu surface"
+	echo "macos: gpu: pass"
+}
+
+# STEPS.steps on EXE, its transcript against STEPS.out (the Linux test host's golden).
+gpu_run() { # what exe steps
+	local what=$1 code=0 out=$OUT/gpu-$1.out
+	BOINK_EXE=$2 run_steps gpu "$ROOT/$3.steps" "$out" || code=$?
+	show_err "$OUT/gpu-$what.err" "gpu $what"
+	diff -u "$3.out" "$out" || { echo "macos: FAIL gpu $what: the transcript differs from $3.out"; return 1; }
+	[ "$code" -eq 0 ] || { echo "macos: FAIL gpu $what: exit $code"; return 1; }
+	echo "macos: gpu: $what: pass (the transcript equals $3.out)"
+}
+
 bundle_check() { # app
 	local app=$1 name dir src=examples/macos/$1/assets bad=0 f min files
 	name=$(bundle_name "$app")
@@ -1197,6 +1269,7 @@ checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "us
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 info-plist) [ $# -ge 2 ] && [ $# -le 3 ] || { echo "usage: scripts/macos.sh info-plist NAME [SCHEME]" >&2; exit 2; }; info_plist "$2" "${3:-}" ;;
 info-plist-check) info_plist_check ;;
+gpu) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh gpu" >&2; exit 2; }; gpu ;;
 deeplink) deeplink_test ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;

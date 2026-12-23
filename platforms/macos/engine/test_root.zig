@@ -6,6 +6,9 @@ const engine = @import("root.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
+/// The GPU kinds as in the release library.
+pub const boink_gpu = engine.boink_gpu;
+pub const boink_gpu_load = engine.boink_gpu_load;
 /// Zig panics go to `boink_host_fatal`, as in the release library.
 pub const panic = engine.panic;
 

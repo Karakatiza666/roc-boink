@@ -10,7 +10,7 @@
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
 #   wave 5: keysprobe, probe
-# stubprobe (MSP1), boinktool (TL1) and macrepro (RB1) need only select: each starts at once, on its own runner.
+# stubprobe (MSP1), boinktool (TL1), macrepro (RB1) and gpu (GPU15) need only select: each starts at once, on its own runner.
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
 name: macos
@@ -60,6 +60,7 @@ jobs:
       release_bundle: ${{ steps.pick.outputs.release_bundle }}
       release_bundle_upload: ${{ steps.pick.outputs.release_bundle_upload }}
       macrepro: ${{ steps.pick.outputs.macrepro }}
+      gpu: ${{ steps.pick.outputs.gpu }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -103,6 +104,7 @@ jobs:
             out oses oses
             out release_bundle_upload has release-bundle-upload
             out macrepro has macrepro
+            out gpu has gpu
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -197,7 +199,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -249,7 +251,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host test
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -334,7 +336,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host test
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -464,7 +466,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host test
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -526,7 +528,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host (release)
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -938,7 +940,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host (release)
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -990,7 +992,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host (release)
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -1061,6 +1063,43 @@ jobs:
   # environment and their specs run, in three variants (flat and reexport stubs in the inputs, a
   # scratch macos-sysroot). The summary has the criteria. The artifact has the per-stub summaries and
   # the logs, never the stubs (publishing them needs the user's word).
+  # GPU15: the GPU kinds on the runner's Metal device (scripts/macos.sh gpu). A runner with no
+  # Metal device prints that and passes; the job summary has the line either way.
+  gpu:
+    needs: select
+    if: needs.select.outputs.gpu == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: host test
+        shell: bash
+        run: scripts/macos.sh host test 2>&1 | tee gpu-host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: GPU library (libboink_gpu.dylib, libwgpu_native.dylib)
+        shell: bash
+        run: |
+          tools/zig/zig build -Dgpu macos-gpu --summary all 2>&1 | tee gpu-lib.log
+          ls -l zig-out/macos-gpu | tee -a gpu-lib.log
+      - name: GPU kinds on Metal
+        shell: bash
+        run: |
+          scripts/macos.sh gpu 2>&1 | tee gpu.log
+          grep '^macos: gpu:' gpu.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-gpu
+          path: |
+            *.log
+            .tmp/macos/gpu*.out
+            .tmp/macos/gpu*.err
+          retention-days: 7
+
   stubprobe:
     needs: select
     if: needs.select.outputs.stubprobe == 'true'
@@ -1074,7 +1113,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host test
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -1165,7 +1204,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/gpu/api.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host (release)
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash

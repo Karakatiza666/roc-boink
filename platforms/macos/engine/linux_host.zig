@@ -89,6 +89,7 @@
 //! step ran, 1 when a step failed (a locator, a dropped event), 2 on a bad step list, 3 on
 //! a fatal engine error.
 const std = @import("std");
+const builtin = @import("builtin");
 const engine = @import("root.zig");
 const ops = @import("ops.zig");
 const anim = @import("anim_eval.zig");
@@ -96,6 +97,10 @@ const scene = @import("scene_eval.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
+/// The GPU kinds as on macOS: `libboink_gpu` loaded at run time (`$BOINK_GPU_LIB`, macos-gpu-test).
+/// scripts/android-runtime.sh builds this root for Android, which has no GPU path here.
+pub const boink_gpu = !builtin.abi.isAndroid();
+pub const boink_gpu_load = boink_gpu;
 /// Zig panics go to `boink_host_fatal`, as in the Swift library.
 pub const panic = engine.panic;
 
@@ -2935,9 +2940,15 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         try awaitWork(s);
     } else if (eq(u8, verb, "gpu-surface")) {
         // GPU14: `gpu-surface NAME W H` lays out the surface NAME with no window (an offscreen
-        // screen), `gpu-surface NAME gone` lets it go. Android's GpuSurface.kt does it for an element.
-        if (w.len != 3 and w.len != 4) return error.BadStep;
-        if (w.len == 3) {
+        // screen), `gpu-surface NAME size W H` gives it a new size, `gpu-surface NAME gone` lets it
+        // go. Android's GpuSurface.kt and macOS's GpuSurface.swift do it for an element.
+        if (w.len < 3 or w.len > 5) return error.BadStep;
+        if (w.len == 5) {
+            if (!eq(u8, w[2], "size")) return error.BadStep;
+            const pw = std.fmt.parseInt(u32, w[3], 10) catch return error.BadStep;
+            const ph = std.fmt.parseInt(u32, w[4], 10) catch return error.BadStep;
+            boink_engine_gpu_surface(w[1].ptr, w[1].len, null, pw, ph, 1);
+        } else if (w.len == 3) {
             if (!eq(u8, w[2], "gone")) return error.BadStep;
             boink_engine_gpu_surface(w[1].ptr, w[1].len, null, 0, 0, 2);
         } else {

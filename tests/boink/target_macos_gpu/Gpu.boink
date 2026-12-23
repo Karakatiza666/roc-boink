@@ -3,8 +3,8 @@ import core.Ctx
 import core.Io
 import core.GpuDevice
 
-# GPU2: the macOS twin of tests/spec/gpu.roc's first group. macOS has no GPU path yet: the
-# open answers status 3, so the log shows `unsupported: not on macos`.
+# GPU2: the macOS twin of tests/spec/gpu.roc's first group. The app has no GPU library: the
+# open answers status 3, so the log shows why (gpu_unsupported.scm).
 Model : { log : Str }
 </script>
 
