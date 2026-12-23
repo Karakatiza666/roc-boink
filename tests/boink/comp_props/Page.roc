@@ -14,7 +14,6 @@ Model : { n : U64, rows : List(Row) }
 
 # ---- module ----
 Page :: [].{
-	Row : Row
 	Model : Model
 
 	view : View(Model)

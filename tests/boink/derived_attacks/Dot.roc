@@ -21,7 +21,6 @@ f = |r| r.draft
 
 # ---- module ----
 Dot :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

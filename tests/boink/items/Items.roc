@@ -12,7 +12,6 @@ Model : { rows : List(Row) }
 
 # ---- module ----
 Items :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

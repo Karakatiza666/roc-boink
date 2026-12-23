@@ -8,9 +8,7 @@ import core.Ctx
 import core.TestHost
 
 Model : { count : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }
 

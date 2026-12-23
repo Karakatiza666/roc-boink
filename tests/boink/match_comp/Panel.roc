@@ -14,8 +14,6 @@ Binds : { status : Status, items : List(Item) }
 
 # ---- module ----
 Panel :: [].{
-	Status : Status
-	Item : Item
 	Binds : Binds
 
 	## The component: `step` is the env entries above its use; `props` holds a `Scope` for each bindable prop (`get` and `over` read and write its place in the root model, `modes` masks the write modes) and a function for each value prop.

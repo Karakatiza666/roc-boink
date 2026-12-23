@@ -28,8 +28,6 @@ none = { id: 0, title: "-", done: Bool.False }
 
 # ---- module ----
 Sets :: [].{
-	Todo : Todo
-	Item : Item
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

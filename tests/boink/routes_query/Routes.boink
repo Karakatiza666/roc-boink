@@ -64,6 +64,12 @@ next = |m, e|
 		Ok(Stay) => { nav: { ..m.nav, held: None }, route: m.route, page: m.page }
 		Err(BadEvent) => { nav: m.nav, route: m.route, page: m.page }
 	}
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| {
+	Router.start!(ctx, { base: "/route_query", transitions: Bool.False, urls: Path })
+	start(flags)
+}
 </script>
 
 <script public lang="roc">
@@ -85,12 +91,6 @@ start = |flags| {
 # The guards of the shown page, root layout down: `Show`, or the route to replace it with.
 verdict : Model -> [Show, Redirect(Route)]
 verdict = |m| verdict_of(m)
-
-init! : Str, Ctx(Model) => Model
-init! = |flags, ctx| {
-	Router.start!(ctx, { base: "/route_query", transitions: Bool.False, urls: Path })
-	start(flags)
-}
 </script>
 
 <div style="display: contents">

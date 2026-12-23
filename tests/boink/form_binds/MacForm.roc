@@ -26,8 +26,6 @@ Model : { signup : Form(Draft, Code) }
 
 # ---- module ----
 MacForm :: [].{
-	Code : Code
-	Plan : Plan
 	Model : Model
 
 	view : View(Model)

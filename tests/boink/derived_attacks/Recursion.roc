@@ -22,7 +22,6 @@ b = |m| if m.filter == "" "" else a(m)
 
 # ---- module ----
 Recursion :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

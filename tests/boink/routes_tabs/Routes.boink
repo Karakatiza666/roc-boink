@@ -195,6 +195,14 @@ linked! = |e, ctx|
 # The exit of a screen: the native container plays it and tells its end.
 screen_exit : {} -> MobileAnim
 screen_exit = |_| MobileAnim.screen({})
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| {
+	Router.start!(ctx, { base: "/", transitions: Bool.False, urls: Path })
+	# The root URL of each tab: the host keeps one history for each tab.
+	ctx.port_send!("boink.nav", Str.join_with(["tabs"].concat(RoutesLayout.tabs.map(|t| Route.href(t.route))), "\n"))
+	start(flags)
+}
 </script>
 
 <script public lang="roc">
@@ -217,14 +225,6 @@ start = |flags| {
 # The guards of the shown page, root layout down: `Show`, or the route to replace it with.
 verdict : Model -> [Show, Redirect(Route)]
 verdict = |m| verdict_of({ page: top(m).page, layouts: m.layouts })
-
-init! : Str, Ctx(Model) => Model
-init! = |flags, ctx| {
-	Router.start!(ctx, { base: "/", transitions: Bool.False, urls: Path })
-	# The root URL of each tab: the host keeps one history for each tab.
-	ctx.port_send!("boink.nav", Str.join_with(["tabs"].concat(RoutesLayout.tabs.map(|t| Route.href(t.route))), "\n"))
-	start(flags)
-}
 </script>
 
 <column>

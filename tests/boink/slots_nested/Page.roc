@@ -12,7 +12,6 @@ Model : { name : Str, z : U64, p : P.Binds, rows : List(Row) }
 
 # ---- module ----
 Page :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

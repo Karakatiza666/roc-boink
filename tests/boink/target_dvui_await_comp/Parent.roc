@@ -17,7 +17,6 @@ Model : { a : Child.Binds, title : Str, other : U64, rows : List(Row) }
 
 # ---- module ----
 Parent :: [].{
-	Row : Row
 	Model : Model
 
 	view : View(Model)

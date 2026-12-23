@@ -7,9 +7,7 @@ A handler is a list of statements. It reads the model, writes fields, and may us
 import core.Ctx
 
 Model : { count : I64, step : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0, step: 1 }
 </script>

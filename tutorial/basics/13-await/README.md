@@ -14,9 +14,7 @@ square! = |n, io| {
 	io.sleep!(800)?
 	Ok(n * n)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { n: 3 }
 </script>

@@ -20,8 +20,6 @@ Model : { size : Str, shape : Size, fillings : List(Str), toppings : List(Toppin
 
 # ---- module ----
 Group :: [].{
-	Topping : Topping
-	Order : Order
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -1748,6 +1748,15 @@ const Gen = struct {
             "\t\tOk(Stay) => { nav: { ..m.nav, held: None }, route: m.route, page: m.page }\n" ++
             "\t\tErr(BadEvent) => { nav: m.nav, route: m.route, page: m.page }\n" ++
             "\t}\n");
+        // `init!` is a known name of an app template (SCRIPT_MODULE_DESIGN 3): in `<script>`.
+        const w = g.s.opts.web;
+        try o.print(a, "\n" ++
+            "init! : Str, Ctx(Model) => Model\n" ++
+            "init! = |flags, ctx| {{\n" ++
+            "\tRouter.start!(ctx, {{ base: \"{s}\", transitions: Bool.False, urls: {s} }})\n" ++
+            "{s}" ++
+            "\tstart(flags)\n" ++
+            "}}\n", .{ w.base, if (w.urls == .hash) "Hash" else "Path", if (g.tabbed()) try std.fmt.allocPrint(a, "\t# The root URL of each tab: the host keeps one history for each tab.\n\tctx.port_send!(\"boink.nav\", Str.join_with([\"tabs\"].concat({s}.tabs.map(|t| Route.href(t.route))), \"\\n\"))\n", .{g.layoutFile(0).module}) else "" });
         try o.appendSlice(a, "</script>\n" ++
             "\n" ++
             "<script public lang=\"roc\">\n");
@@ -1799,20 +1808,12 @@ const Gen = struct {
             try o.appendSlice(a, " }");
         }
         try o.appendSlice(a, " }\n}\n");
-        const w = g.s.opts.web;
         try o.print(a, "\n" ++
             "# The guards of the shown page, root layout down: `Show`, or the route to replace it with.\n" ++
             "verdict : Model -> [Show, Redirect(Route)]\n" ++
             "verdict = |m| {s}\n" ++
-            "\n" ++
-            "init! : Str, Ctx(Model) => Model\n" ++
-            "init! = |flags, ctx| {{\n" ++
-            "\tRouter.start!(ctx, {{ base: \"{s}\", transitions: Bool.False, urls: {s} }})\n" ++
-            "{s}" ++
-            "\tstart(flags)\n" ++
-            "}}\n" ++
             "</script>\n" ++
-            "\n", .{ if (g.stack()) "verdict_of({ page: top(m).page, layouts: m.layouts })" else "verdict_of(m)", w.base, if (w.urls == .hash) "Hash" else "Path", if (g.tabbed()) try std.fmt.allocPrint(a, "\t# The root URL of each tab: the host keeps one history for each tab.\n\tctx.port_send!(\"boink.nav\", Str.join_with([\"tabs\"].concat({s}.tabs.map(|t| Route.href(t.route))), \"\\n\"))\n", .{g.layoutFile(0).module}) else "" });
+            "\n", .{if (g.stack()) "verdict_of({ page: top(m).page, layouts: m.layouts })" else "verdict_of(m)"});
         // The template.
         const grp = g.s.opts.schema.group;
         try o.print(a, "<{s}{s}{s}>\n", .{ grp.tag, if (grp.attrs.len > 0) " " else "", grp.attrs });

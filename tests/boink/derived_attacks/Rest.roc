@@ -19,7 +19,6 @@ g = |{ draft: (d, _), .. }| d
 
 # ---- module ----
 Rest :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

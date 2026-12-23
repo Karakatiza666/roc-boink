@@ -16352,7 +16352,12 @@ pub const Gen = struct {
         try o.ln(a, 0, "# ---- module ----");
         try o.ln(a, 0, try g.print("{s} :: [].{{", .{g.opts.module}));
         if (private) |k| {
-            for (infos[k].aliases) |al| try o.ln(a, 1, try g.print("{s} : {s}", .{ al.name, al.name }));
+            // PU5 (decision 5): of the aliases of `<script>`, only the known types are public.
+            var n_public: usize = 0;
+            for (infos[k].aliases) |al| if (knownm.isType(g.role, al.name, g.model)) {
+                try o.ln(a, 1, try g.print("{s} : {s}", .{ al.name, al.name }));
+                n_public += 1;
+            };
             // B3: the type of each value prop, which a use names (`Card.Prop_title`).
             if (g.component and g.opts.route == null) for (g.props) |pr| {
                 var pb: Buf = .{};
@@ -16363,7 +16368,7 @@ pub const Gen = struct {
                 try pb.s(a, ty);
                 try o.lines(a, 1, pb);
             };
-            if (infos[k].aliases.len > 0) try o.ln(a, 0, "");
+            if (n_public > 0) try o.ln(a, 0, "");
             // PU1 (4.1): the known names of the `<script>`, in source order.
             for (g.priv_defs, g.moved) |d, m| if (m) {
                 try g.emitCopy(&o, d.span(), 1);
@@ -19154,6 +19159,23 @@ test "PU1: one name in both scripts, and a known type in `<script public>` (SCRI
     }
 }
 
+test "PU5: of the aliases of `<script>`, only the known types are public (SCRIPT_MODULE_DESIGN decision 5)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app = "<script lang=\"roc\">\nModel : { ts : List(Todo) }\n\nTodo : { title : Str }\n</script>\n<script public lang=\"roc\">\nRow : { k : U64 }\n</script>\n<p>x</p>\n";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = app };
+    const o = try compile(a, app, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, o.roc, "\tModel : Model\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, o.roc, "\tTodo : Todo\n") == null);
+    try std.testing.expect(std.mem.indexOf(u8, o.roc, "\tRow : { k : U64 }\n") != null);
+    const card = "<script lang=\"roc\" component>\nProps : { r : Row }\n\nRow : { k : U64 }\n</script>\n<p>{r.k}</p>\n";
+    var dc: Diag = .{ .gpa = a, .file = "Card.boink", .src = card };
+    const c = try compile(a, card, .{ .file = "Card.boink", .module = "Card", .schema = &schemam.html }, &dc);
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "\tProps : Props\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "\tRow : Row\n") == null);
+}
+
 test "PU2: private code names the definitions of `<script public>` bare; a line for each public type (SCRIPT_MODULE_DESIGN 4.2, 4.3)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -21515,29 +21537,6 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     var d4: Diag = .{ .gpa = a, .file = "Q.boink", .src = plain };
     const q = try compile(a, plain, .{ .file = "Q.boink", .module = "Q", .schema = &schemam.html }, &d4);
     try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
-}
-
-test "`<script public>` is `<script module>`: the output differs in the comment line only (SCRIPT_MODULE_DESIGN 5)" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const head = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n\n<script ";
-    const tail = " lang=\"roc\">\ninit! = |_flags, _ctx| { n: 0 }\n</script>\n<p>{n}</p>\n";
-    var out: [2]Output = undefined;
-    for ([_][]const u8{ "module", "public" }, &out) |word, *o| {
-        const src = try std.mem.concat(a, u8, &.{ head, word, tail });
-        var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
-        o.* = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d);
-        try std.testing.expect(std.mem.indexOf(u8, o.roc, try std.fmt.allocPrint(a, "# ---- <script {s} lang=\"roc\">,", .{word})) != null);
-    }
-    // Also the header's hash of the source.
-    var same: [2][]const u8 = undefined;
-    for (out, &same) |o, *s| {
-        const at = std.mem.indexOf(u8, o.roc, ", source hash ").? + ", source hash ".len;
-        s.* = try std.mem.concat(a, u8, &.{ o.roc[0..at], o.roc[at + 16 ..] });
-    }
-    try std.testing.expectEqualStrings(same[0], try std.mem.replaceOwned(u8, a, same[1], "<script public ", "<script module "));
-    try std.testing.expectEqualStrings(out[0].map, out[1].map);
 }
 
 test "route files (RT2): a page or layout is a component with the router's names, its handlers may take the root's `Ctx`, and its names do not clash" {

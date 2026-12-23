@@ -26,7 +26,6 @@ look! = |label, q, io| Http.get("http://comp.test/${label}/${q}").send!(io, Http
 
 # ---- module ----
 Child :: [].{
-	Fail : Fail
 	Binds : Binds
 	Props : Props
 	Prop_label : Str

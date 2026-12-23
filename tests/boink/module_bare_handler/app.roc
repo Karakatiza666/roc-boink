@@ -11,7 +11,7 @@ import core.Template
 import BareHandler
 
 # roc check of the golden BareHandler.roc (docs/TEMPLATES_DESIGN.md 5.5, DS4): template code
-# reads the items of `<script module>`.
+# reads the items of `<script public>`.
 Model : BareHandler.Model
 
 main = App.{ init!, view, ops }

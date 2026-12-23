@@ -22,7 +22,6 @@ f = |x| x.filter
 
 # ---- module ----
 Twice :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -25,7 +25,6 @@ load! = |k, io| {
 
 # ---- module ----
 Loads :: [].{
-	Fail : Fail
 	Model : Model
 
 	view : View(Model)

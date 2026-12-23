@@ -2,27 +2,27 @@
 # boink map v2: SnippetTyped.roc (generated line col, source line col, length)
 9 1 3 1 30
 10 1 4 1 59
-17 2 6 1 32
-18 2 7 1 80
-51 12 20 47 5
-52 14 12 7 5
-57 14 12 16 6
-62 14 12 25 10
-67 14 16 6 5
-72 14 16 13 18
-76 12 22 17 7
-77 14 16 6 5
-82 14 16 13 18
-91 72 20 24 4
-100 18 20 44 1
-108 18 20 54 4
-116 18 21 17 5
-124 18 21 24 4
-131 18 22 17 7
-139 18 22 26 4
-n 100 18 100 19 ARGUMENT TYPE	The snippet `line` declares the parameter `r : Row` (SnippetTyped.boink:11:16): the argument must have this type.
-n 108 18 108 22 ARGUMENT TYPE	The snippet `line` declares the parameter `n : U64` (SnippetTyped.boink:11:32): the argument must have this type.
-n 116 18 116 23 ARGUMENT TYPE	The snippet `shown` declares the parameter `value : Str` (SnippetTyped.boink:15:17): the argument must have this type.
-n 124 18 124 22 ARGUMENT TYPE	The snippet `shown` declares the parameter `all : List(a)` (SnippetTyped.boink:15:30): the argument must have this type.
-n 131 18 131 25 ARGUMENT TYPE	The snippet `shown` declares the parameter `value : Str` (SnippetTyped.boink:15:17): the argument must have this type.
-n 139 18 139 22 ARGUMENT TYPE	The snippet `shown` declares the parameter `all : List(a)` (SnippetTyped.boink:15:30): the argument must have this type.
+16 2 6 1 32
+17 2 7 1 80
+50 12 20 47 5
+51 14 12 7 5
+56 14 12 16 6
+61 14 12 25 10
+66 14 16 6 5
+71 14 16 13 18
+75 12 22 17 7
+76 14 16 6 5
+81 14 16 13 18
+90 72 20 24 4
+99 18 20 44 1
+107 18 20 54 4
+115 18 21 17 5
+123 18 21 24 4
+130 18 22 17 7
+138 18 22 26 4
+n 99 18 99 19 ARGUMENT TYPE	The snippet `line` declares the parameter `r : Row` (SnippetTyped.boink:11:16): the argument must have this type.
+n 107 18 107 22 ARGUMENT TYPE	The snippet `line` declares the parameter `n : U64` (SnippetTyped.boink:11:32): the argument must have this type.
+n 115 18 115 23 ARGUMENT TYPE	The snippet `shown` declares the parameter `value : Str` (SnippetTyped.boink:15:17): the argument must have this type.
+n 123 18 123 22 ARGUMENT TYPE	The snippet `shown` declares the parameter `all : List(a)` (SnippetTyped.boink:15:30): the argument must have this type.
+n 130 18 130 25 ARGUMENT TYPE	The snippet `shown` declares the parameter `value : Str` (SnippetTyped.boink:15:17): the argument must have this type.
+n 138 18 138 22 ARGUMENT TYPE	The snippet `shown` declares the parameter `all : List(a)` (SnippetTyped.boink:15:30): the argument must have this type.

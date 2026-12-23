@@ -74,8 +74,6 @@ copy! = |x, _io, w| {
 
 # ---- module ----
 Keys :: [].{
-	Feed : Feed
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -39,7 +39,6 @@ Model : { profile : Form(Draft, Checked.Code([])), saved : U64 }
 
 # ---- module ----
 Forms :: [].{
-	Out : Out
 	Model : Model
 
 	view : View(Model)

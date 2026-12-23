@@ -12,7 +12,6 @@ Model : { a : Bool, b : Bool, c : Bool, e : Bool, items : List(Item) }
 
 # ---- module ----
 Regress :: [].{
-	Item : Item
 	Model : Model
 
 	view : View(Model)

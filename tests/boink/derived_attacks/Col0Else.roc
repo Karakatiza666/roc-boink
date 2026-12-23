@@ -17,7 +17,6 @@ else m.filter
 
 # ---- module ----
 Col0Else :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

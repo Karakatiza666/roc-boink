@@ -42,6 +42,9 @@ fail=0
 if scripts/golden-version.sh --check; then echo "PASS golden header versions"; else echo "FAIL golden header versions"; fail=1; fi
 # boink --version and the version of generated files are one text.
 if [ "$("$boink" --version)" = "boink $(scripts/zon-version.sh)" ]; then echo "PASS boink --version"; else echo "FAIL boink --version is not boink $(scripts/zon-version.sh)"; fail=1; fi
+# The templates of the examples, the tutorial, `boink new`, the editors and tests/release are in the
+# new form (SCRIPT_MODULE_DESIGN 6.1). Cases of tests/boink may keep a private alias on purpose.
+if out=$("$boink" migrate --check examples templates tutorial editors tests/release 2>&1); then echo "PASS boink migrate --check"; else echo "FAIL boink migrate --check"; printf '%s\n' "$out" | grep -v 'no app.roc here' | head -20; fail=1; fi
 # roc check reports errors with exit 0: read its summary.
 roc_check() {
   local out

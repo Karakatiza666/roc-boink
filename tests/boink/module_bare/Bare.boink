@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 
-# Template code reads a function or value of `<script module>` by its bare name (DS4):
+# Template code reads a function or value of `<script public>` by its bare name (DS4):
 # boink emits `left = Bare.left` before the code.
 Todo : { id : U64, title : Str, done : Bool }
 

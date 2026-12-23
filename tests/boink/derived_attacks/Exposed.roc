@@ -24,7 +24,6 @@ seen = |m| m.draft
 
 # ---- module ----
 Exposed :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

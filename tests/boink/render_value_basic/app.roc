@@ -59,7 +59,7 @@ expect {
 # read set in `b`.
 expect {
 	got = Template.ops_of(Basic.ops(|_| Ctx.none({}), |_, _| {})).keep_if(|o| o.code == 16).map(|o| (o.n, o.a, o.b))
-	got == [(0, "Basic.boink:34:2", "9"), (0, "Basic.boink:36:3", "4")]
+	got == [(0, "Basic.boink:32:2", "9"), (0, "Basic.boink:34:3", "4")]
 }
 
 # The op list boink emits has the shape that `Template.lower` makes from the view: the same op

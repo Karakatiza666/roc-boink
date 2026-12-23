@@ -28,7 +28,6 @@ total = 3
 
 # ---- module ----
 Parent :: [].{
-	Item : Item
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

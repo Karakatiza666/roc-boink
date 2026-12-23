@@ -39,11 +39,6 @@ fresh = |xs| xs.take_first(1)
 
 # ---- module ----
 Maps :: [].{
-	Tag : Tag
-	Pos : Pos
-	Row : Row
-	Op : Op
-	Item : Item
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

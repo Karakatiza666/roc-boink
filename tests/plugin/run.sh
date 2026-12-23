@@ -13,7 +13,7 @@
 # | cache   | the ok copy again                      | a stored transform under .boink/app/plugins/upper/ |
 # | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
 # | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
-# | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:15                     |
+# | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:13                     |
 # | config  | `prefix: ""`                           | PLUGIN CONFIG at Build.roc:16                 |
 # | web-path | `web: Web.site("www/out")`            | WEB PATH at Build.roc:16                      |
 # | web-base | `Web.site("dist").base("docs/")`      | WEB BASE at Build.roc:16                      |
@@ -26,7 +26,7 @@
 # | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
 # | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell and md-boink cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
-# | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:15, through the Exe plugin's map |
+# | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:13, through the Exe plugin's map |
 # | exe-pin | as exe, a wrong `sha256`               | PLUGIN PIN at Build.roc; the plugin does not run |
 # | exe-opt | as exe, `banner` empty                 | PLUGIN CONFIG at the Exe entry of Build.roc    |
 # | md      | the markdown plugin (plugins/markdown) in place of upper; tests/plugin/markdown/Page.md as Page.md | the wasm; Page.boink and Page.roc.map equal their goldens |
@@ -147,7 +147,7 @@ fi
 copy roc
 sed -i 's/{n}/{n + "x"}/' "$out/roc/Page.up"
 check roc
-expect roc $? "$out/roc/Page.up:15:"
+expect roc $? "$out/roc/Page.up:13:"
 
 # config: `Err(text)` from configure.
 copy config
@@ -248,7 +248,7 @@ fi
 exe_copy exe-roc
 sed -i 's/{n}/{n + "x"}/' "$out/exe-roc/Page.ex"
 check exe-roc
-expect exe-roc $? "$out/exe-roc/Page.ex:15:"
+expect exe-roc $? "$out/exe-roc/Page.ex:13:"
 exe_copy exe-pin
 sed -i 's/sha256: "[0-9a-f]*"/sha256: "00ff"/' "$out/exe-pin/Build.roc"
 check exe-pin

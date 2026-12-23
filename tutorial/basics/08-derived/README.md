@@ -12,9 +12,7 @@ Model : { items : List(Item) }
 
 total : Model -> U64
 total = |m| m.items.fold(0, |sum, it| sum + it.price * it.qty)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	items: [

@@ -16,7 +16,6 @@ label = |name, i| Html.el("b", [], [Html.text("${i.to_str()}:${name}")])
 
 # ---- module ----
 Items :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

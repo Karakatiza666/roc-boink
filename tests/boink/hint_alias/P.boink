@@ -1,0 +1,15 @@
+<script lang="roc">
+import Card
+
+Model : { n : U64, todos : List(Todo), row : Card.Row }
+
+Todo : { title : Str }
+
+first : P.Todo
+first = { title: "a" }
+</script>
+
+<main>
+	<p>{n}</p>
+	<Card row={row} />
+</main>

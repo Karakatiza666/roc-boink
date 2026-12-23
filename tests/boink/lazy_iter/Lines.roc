@@ -13,7 +13,6 @@ Model : { rows : List(Row) }
 
 # ---- module ----
 Lines :: [].{
-	Row : Row
 	Model : Model
 
 	view : View(Model)

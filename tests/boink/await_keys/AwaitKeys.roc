@@ -22,8 +22,6 @@ echo! = |s, _io| Ok(s)
 
 # ---- module ----
 AwaitKeys :: [].{
-	Sub : Sub
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

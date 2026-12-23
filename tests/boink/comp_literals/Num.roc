@@ -17,7 +17,6 @@ Props : { step : U64 }
 
 # ---- module ----
 Num :: [].{
-	Row : Row
 	Binds : Binds
 	Props : Props
 	Prop_step : U64

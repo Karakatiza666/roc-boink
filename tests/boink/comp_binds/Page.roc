@@ -13,7 +13,6 @@ Model : { top : U64, memo : Str, items : List(Item), list : List({ id : U64, nam
 
 # ---- module ----
 Page :: [].{
-	Item : Item
 	Model : Model
 
 	view : View(Model)

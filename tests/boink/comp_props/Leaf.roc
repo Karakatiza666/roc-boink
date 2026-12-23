@@ -40,7 +40,6 @@ Props : {
 
 # ---- module ----
 Leaf :: [].{
-	Pair(a) : Pair(a)
 	Props : Props
 	Prop_level : U64
 	Prop_small : I8

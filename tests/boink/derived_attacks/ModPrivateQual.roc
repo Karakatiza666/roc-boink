@@ -16,7 +16,6 @@ p = |m| m.draft
 
 # ---- module ----
 ModPrivateQual :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

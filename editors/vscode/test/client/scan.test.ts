@@ -17,7 +17,7 @@ inc = |n|
 limit = 10
 </script>
 
-<script module lang="roc">
+<script public lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0, rows: [] }
 </script>
@@ -52,7 +52,7 @@ test("symbols: script definitions, blocks, snippets, style", () => {
   const { symbols } = scan(T);
   assert.deepEqual(outline(symbols), [
     ["script", "script", [["Model", "type"], ["Row", "type"], ["inc", "function"], ["limit", "value"]]],
-    ["script module", "script", [["init!", "function"]]],
+    ["script public", "script", [["init!", "function"]]],
     ["#each rows as row", "block"],
     ["#if n > 0", "block", [["footer", "snippet"]]],
     ["style", "style"],
@@ -70,7 +70,7 @@ test("folding: scripts, elements, blocks with :else, comments", () => {
   const f = scan(T).folds.map((x) => [x.start, x.end, x.kind ?? ""]);
   assert.deepEqual(f, [
     [0, 12, ""], // <script>
-    [15, 17, ""], // <script module>
+    [15, 17, ""], // <script public>
     [20, 36, ""], // <main>
     [21, 26, ""], // <ul>
     [22, 23, ""], // {#each} .. before {:else}

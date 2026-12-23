@@ -19,7 +19,6 @@ f = |a, m| "${a.draft}${m.filter}"
 
 # ---- module ----
 Pipe :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

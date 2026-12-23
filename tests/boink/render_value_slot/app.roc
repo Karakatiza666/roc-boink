@@ -47,5 +47,5 @@ expect {
 # The op list has the two values (op 16, `n` 0), each with its place.
 expect {
 	got = Template.ops_of(Page.ops(|_| Ctx.none({}), |_, _| {})).keep_if(|o| o.code == 16).map(|o| (o.n, o.a))
-	got == [(0, "Page.boink:22:23"), (0, "Page.boink:23:48")]
+	got == [(0, "Page.boink:20:23"), (0, "Page.boink:21:48")]
 }

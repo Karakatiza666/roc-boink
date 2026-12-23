@@ -27,7 +27,6 @@ find! = |q, io| {
 
 # ---- module ----
 Picks :: [].{
-	Hit : Hit
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

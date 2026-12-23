@@ -12,7 +12,6 @@ Model : { jobs : List(Job), show_done : Bool, flips : U64 }
 
 # ---- module ----
 Board :: [].{
-	Job : Job
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

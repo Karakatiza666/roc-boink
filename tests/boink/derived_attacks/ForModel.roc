@@ -21,9 +21,7 @@ left = |m| m.draft
 
 # ---- module ----
 ForModel :: [].{
-	Todo : Todo
 	Model : Model
-	Grp : Grp
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }

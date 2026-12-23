@@ -21,7 +21,6 @@ more = |start| [row(start), row(start + 1)]
 
 # ---- module ----
 Edits :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

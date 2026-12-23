@@ -27,7 +27,6 @@ search! = |q, _io, w| {
 
 # ---- module ----
 Clock :: [].{
-	Item : Item
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

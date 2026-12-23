@@ -18,7 +18,6 @@ left = |m| m.draft
 
 # ---- module ----
 DupLines :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

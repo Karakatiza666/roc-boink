@@ -1,0 +1,28 @@
+── ✗ type not exposed ───────────────────────────────────────────── app.roc:22:9
+
+The type Todo is not exposed by the module P.
+
+todo : P.Todo
+        ^^^^^
+
+Hint: `Todo` is private to P.boink:6. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+
+── ✗ missing nested type ─────────────────────────────────────────── P.boink:8:9
+
+P is in scope, but it doesn't have a nested type named Todo.
+
+first : P.Todo
+        ^^^^^^
+
+Hint: write `Todo`: a file names its own definitions with no `P.`.
+
+── ✗ type not exposed ───────────────────────────────────────────── P.boink:4:50
+
+The type Row is not exposed by the module Card.
+
+Model : { n : U64, todos : List(Todo), row : Card.Row }
+                                                 ^^^^
+
+Hint: `Row` is private to Card.boink:4. To use it in another file, move it to `<script public lang="roc">` in Card.boink.
+
+── 3 errors and 0 warnings ───────────────────────────────────────────── app.roc

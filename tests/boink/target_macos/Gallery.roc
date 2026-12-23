@@ -19,7 +19,6 @@ Model : { name : Str, note : Str, on : Bool, level : I64, pick : Str, items : Li
 
 # ---- module ----
 Gallery :: [].{
-	Item : Item
 	Model : Model
 
 	view : View(Model)

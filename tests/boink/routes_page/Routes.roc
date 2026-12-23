@@ -43,9 +43,6 @@ is_shown = |m| match verdict(m) {
 
 # ---- module ----
 Routes :: [].{
-	Page : Page
-	Posts : Posts
-	Layouts : Layouts
 	Model : Model
 
 	# ---- <script public lang="roc">, Routes.boink:40 (verbatim, one tab in) ----

@@ -21,9 +21,7 @@ id = |q| q
 
 # ---- module ----
 Arms :: [].{
-	Todo : Todo
 	Model : Model
-	K : K
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }

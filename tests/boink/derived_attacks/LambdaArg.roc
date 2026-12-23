@@ -16,7 +16,6 @@ f = |h, a, b| h(a.draft, b.filter)
 
 # ---- module ----
 LambdaArg :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

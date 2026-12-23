@@ -22,8 +22,6 @@ load! = |s, io| {
 
 # ---- module ----
 Comments :: [].{
-	Sub : Sub
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -89,7 +89,7 @@ module_meta = |w, src, n, front|
 		_ => w
 	}
 
-## A `<script>` block whose tag has the attribute `public`, or the old `module`.
+## A `<script>` block whose tag has the attribute `public`.
 is_module : List(U8), Node -> Bool
 is_module = |src, n|
 	match n.kind {
@@ -98,7 +98,7 @@ is_module = |src, n|
 				Ok(s) => {
 					p = Src.seg_piece(src, s)
 					gt = p.bytes.find_first_index(|b| b == '>') ?? p.bytes.len()
-					p.bytes.take_first(gt).split_on(' ').any(|word| word == "public".to_utf8() or word == "module".to_utf8())
+					p.bytes.take_first(gt).split_on(' ').any(|word| word == "public".to_utf8())
 				}
 				Err(_) => Bool.False
 			}

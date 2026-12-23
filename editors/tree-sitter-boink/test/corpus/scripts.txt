@@ -1,5 +1,5 @@
 ============================================================
-script blocks: private, module, component with a model name
+script blocks: private, public, component with a model name
 ============================================================
 
 <script lang="roc">
@@ -11,7 +11,7 @@ left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 </script>
 
-<script module lang="roc">
+<script public lang="roc">
 init! = |_flags, _ctx| { todos: [], draft: "" }
 </script>
 

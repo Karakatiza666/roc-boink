@@ -20,8 +20,6 @@ total = |m| m.rows.len()
 
 # ---- module ----
 Features :: [].{
-	Tag : Tag
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

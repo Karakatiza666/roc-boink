@@ -12,7 +12,6 @@ Model : { text : Str, seen : Str, echo : Str, on : Bool, seen_on : Str, mark : S
 
 # ---- module ----
 Merge :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

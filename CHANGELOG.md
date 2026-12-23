@@ -80,6 +80,7 @@
 ### Changed
 
 - `boink check` exits with 2 when it reports NEAR NAME and Roc has no error. The `<script public>` values of a package get no NEAR NAME.
+- `<script module>` is the error SCRIPT, which says to run `boink migrate`. A type alias of the normal `<script>` is private, except `Model`, `Props` and `Binds`. The examples, the templates of `boink new`, the router that boink writes and the markdown plugin use `<script public>`.
 - The `ctx` of `<boink:effect do>` is a `Cmd`: it has the commands of `Ctx` (`port_send!`, `focus!`, `log!`, `after!` and the others) and no task functions, so the compiler refuses `run!`, `latest!`, `spawn!` or `root()` also in a script function that gets it. `Router.push!` and the other router commands take a `Cmd` too. A reply of `do` (`c.after!`) runs on nothing, and every host drops it when it is due, with no refresh.
 - GPU kinds (120 to 149, without the Worker kinds where a host has jobs) answer `Unsupported` with the text `not on <host>` on DVUI, Blitz, macOS, Android and iOS, in place of an unknown-operation answer. Before, a GPU call on those hosts failed with an unknown-host message.
 - On Android, iOS and macOS, two `Router.load!` calls of one handler open both URLs, in order. Before, only the last one opened.

@@ -25,7 +25,6 @@ load! = |_io| Ok("x")
 
 # ---- module ----
 Focus :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -20,7 +20,6 @@ f = |m| {
 
 # ---- module ----
 NestedM2 :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

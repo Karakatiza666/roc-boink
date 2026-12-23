@@ -1,4 +1,4 @@
-── ✗ type mismatch ────────────────────────── build/plugin-e2e/roc/Page.up:15:21
+── ✗ type mismatch ────────────────────────── build/plugin-e2e/roc/Page.up:13:21
 
 This string literal is being used where a non-string type is needed.
 

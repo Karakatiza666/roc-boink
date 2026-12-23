@@ -13,7 +13,6 @@ Model : { rows : List(Row), base : Str, top : Row }
 
 # ---- module ----
 Page :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

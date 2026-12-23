@@ -13,7 +13,6 @@ Model : { todos : List(Todo), draft : Str, filter : Str }
 
 # ---- module ----
 ModArrow :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

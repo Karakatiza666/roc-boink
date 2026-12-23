@@ -16,7 +16,6 @@ f = |m| { ..m, draft: "" }.filter
 
 # ---- module ----
 Update :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -20,7 +20,6 @@ n = m.filter
 
 # ---- module ----
 Col0Block :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

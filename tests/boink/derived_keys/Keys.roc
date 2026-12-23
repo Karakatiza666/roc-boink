@@ -18,7 +18,6 @@ visible = |m, t| m.filter == "all" or !t.done
 
 # ---- module ----
 Keys :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

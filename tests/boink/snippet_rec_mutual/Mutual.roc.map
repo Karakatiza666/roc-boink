@@ -2,30 +2,30 @@
 # boink map v2: Mutual.roc (generated line col, source line col, length)
 9 1 4 1 27
 10 1 5 1 53
-17 2 7 1 32
-18 2 8 1 92
-59 14 20 24 1
-70 72 26 20 4
-80 66 14 18 1
-82 50 14 37 1
-83 8 14 45 5
-83 59 14 64 5
-83 66 14 71 14
-91 11 17 18 5
-95 45 18 13 7
-96 48 18 34 5
-100 52 18 56 1
-103 8 18 66 4
-109 38 18 83 1
-111 38 18 87 1
-114 22 18 90 4
-122 9 18 111 5
-122 61 18 131 5
-122 68 18 138 4
-132 31 20 24 1
-142 50 23 31 9
-148 35 24 30 3
-167 49 27 20 3
-167 54 27 25 2
-n 160 8 164 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 165 4 165 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+16 2 7 1 32
+17 2 8 1 92
+58 14 20 24 1
+69 72 26 20 4
+79 66 14 18 1
+81 50 14 37 1
+82 8 14 45 5
+82 59 14 64 5
+82 66 14 71 14
+90 11 17 18 5
+94 45 18 13 7
+95 48 18 34 5
+99 52 18 56 1
+102 8 18 66 4
+108 38 18 83 1
+110 38 18 87 1
+113 22 18 90 4
+121 9 18 111 5
+121 61 18 131 5
+121 68 18 138 4
+131 31 20 24 1
+141 50 23 31 9
+147 35 24 30 3
+166 49 27 20 3
+166 54 27 25 2
+n 159 8 163 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 164 4 164 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`

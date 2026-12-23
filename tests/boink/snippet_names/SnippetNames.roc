@@ -26,9 +26,6 @@ word = |x| if x "y" else "n"
 
 # ---- module ----
 SnippetNames :: [].{
-	Sub : Sub
-	Tag : Tag
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

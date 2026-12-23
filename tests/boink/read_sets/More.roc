@@ -25,10 +25,6 @@ none = { id: 0, title: "-", done: Bool.False }
 
 # ---- module ----
 More :: [].{
-	Todo : Todo
-	Todos : Todos
-	Box : Box
-	Group : Group
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

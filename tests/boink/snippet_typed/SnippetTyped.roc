@@ -11,7 +11,6 @@ Model : { draft : Str, rows : List(Row), tags : List(Str) }
 
 # ---- module ----
 SnippetTyped :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

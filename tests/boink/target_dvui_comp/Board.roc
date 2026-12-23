@@ -17,7 +17,6 @@ Model : { a : Tally.Binds, title : Str, other : U64, rows : List(Row) }
 
 # ---- module ----
 Board :: [].{
-	Row : Row
 	Model : Model
 
 	view : View(Model)

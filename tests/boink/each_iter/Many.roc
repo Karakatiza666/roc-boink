@@ -26,8 +26,6 @@ tagged = |m| m.rows.map(|r| { id: r.id, tags: [r.label, r.note] })
 
 # ---- module ----
 Many :: [].{
-	User : User
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -25,7 +25,6 @@ fetch_posts! = |id, lang, io| {
 
 # ---- module ----
 Users :: [].{
-	User : User
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

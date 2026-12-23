@@ -13,7 +13,6 @@ Model : { rows : List(Row), draft : Str, count : I64, now : I64, event : Str }
 
 # ---- module ----
 Params :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

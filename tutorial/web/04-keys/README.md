@@ -7,9 +7,7 @@ Two ways to listen to the keyboard.
 import core.Ctx
 
 Model : { x : I64, last : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { x: 0, last: "" }
 </script>

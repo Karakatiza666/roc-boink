@@ -4,6 +4,8 @@ import core.Ctx
 # A template in markdown: the markdown plugin of Build.roc gives boink its `.boink` text.
 Model : { n : I64 }
 
+# The first model. `meta`, from the front matter, is in the `<script public>` that the
+# plugin writes.
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0 }
 </script>

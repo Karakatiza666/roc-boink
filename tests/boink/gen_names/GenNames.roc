@@ -21,7 +21,6 @@ env = "E"
 
 # ---- module ----
 GenNames :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

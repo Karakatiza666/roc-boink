@@ -47,7 +47,7 @@ main! = |_args| {
 	Ok({})
 }
 </script>
-<script module lang="roc" component>
+<script public lang="roc" component>
 #       ^^^^^^ entity.other.attribute-name.html
 #                         ^^^^^^^^^ entity.other.attribute-name.html
 x = 1

@@ -27,7 +27,6 @@ search! = |q, io| {
 
 # ---- module ----
 Hits :: [].{
-	Hit : Hit
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -1,0 +1,7 @@
+<script lang="roc" component>
+Props : { row : Row }
+
+Row : { label : Str }
+</script>
+
+<p>{row.label}</p>

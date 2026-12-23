@@ -33,7 +33,6 @@ row_anim = |{}| MobileAnim.fly({ y: 20 }).stagger(40)
 
 # ---- module ----
 Shared :: [].{
-	Item : Item
 	Model : Model
 
 	view : View(Model)

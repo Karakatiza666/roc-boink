@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 
-# Read sets through the functions of `<script module>` (docs/TEMPLATES_DESIGN.md 5.5, DS4):
+# Read sets through the functions of `<script public>` (docs/TEMPLATES_DESIGN.md 5.5, DS4):
 # called as `Derived.left(model)` or bare, as a `<script>` function.
 Todo : { id : U64, title : Str, done : Bool }
 

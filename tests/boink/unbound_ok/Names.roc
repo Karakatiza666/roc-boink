@@ -20,7 +20,6 @@ shout = |s| s.concat("!")
 
 # ---- module ----
 Names :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

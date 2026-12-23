@@ -32,8 +32,6 @@ look! = |q, io| Http.get("http://items.test/q/${q}").send!(io, Http.as_text)
 
 # ---- module ----
 Items :: [].{
-	Fail : Fail
-	Row : Row
 	Model : Model
 
 	view : View(Model)

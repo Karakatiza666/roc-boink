@@ -14,8 +14,6 @@ Model : { st : State, note : Str, one : [Only(Str)], next : U64 }
 
 # ---- module ----
 Lists :: [].{
-	Row : Row
-	State : State
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -6,7 +6,7 @@ import core.Ctx
 # while locked: a refusal from elsewhere, after the radio's own handler wrote the model.
 Model : { size : Str, fillings : List(Str), locked : Bool, cup : [Small, Medium, Large], days : List(U64), pets : List({ id : U64, name : Str }), pet : U64 }
 
-# The view's helpers are here, at the top level: a name of the `<script module>` is a member of
+# The view's helpers are here, at the top level: a name of the `<script public>` is a member of
 # the generated module, which a bare name in a hole does not reach.
 cup_name : [Small, Medium, Large] -> Str
 cup_name = |c|

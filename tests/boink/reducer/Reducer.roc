@@ -32,9 +32,7 @@ start = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: "g", h: "h", i: Bool.False, j: 
 
 # ---- module ----
 Reducer :: [].{
-	State : State
 	Model : Model
-	Action : Action
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { st: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: "g", h: "h", i: Bool.False, j: Bool.True, k: [], l: 0 }, log: "" }

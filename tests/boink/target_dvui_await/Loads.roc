@@ -24,7 +24,6 @@ load! = |k, io| Http.get("http://a.test/k/${k}").send!(io, Http.as_text)
 
 # ---- module ----
 Loads :: [].{
-	Fail : Fail
 	Model : Model
 
 	view : View(Model)

@@ -16,7 +16,6 @@ pict = |kind, n| Html.el("i", [Html.class(kind)], [Html.text(n.to_str())])
 
 # ---- module ----
 Shapes :: [].{
-	Shape : Shape
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

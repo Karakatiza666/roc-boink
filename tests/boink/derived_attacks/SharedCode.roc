@@ -16,7 +16,6 @@ left = |m| m.draft
 
 # ---- module ----
 SharedCode :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

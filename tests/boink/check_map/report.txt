@@ -57,7 +57,7 @@ method.
 <li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
                                                        ^
 
-boink wrote the code below for this `bind:checked (change), item` (.boink/app/Jobs.roc:94:80):
+boink wrote the code below for this `bind:checked (change), item` (.boink/app/Jobs.roc:93:80):
 
 The type of the field title is incompatible.
 
@@ -81,7 +81,7 @@ fields, then transforming title to be the new type.
 <li><input type="checkbox" value="rice" bind:group={picked} /></li>
                                                     ^
 
-boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:101:78):
+boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:100:78):
 
 This string literal is being used where a non-string type is needed.
 
@@ -100,7 +100,7 @@ method.
 <li><input type="checkbox" value="rice" bind:group={picked} /></li>
                                                     ^
 
-boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:101:113):
+boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:100:113):
 
 This string literal is being used where a non-string type is needed.
 

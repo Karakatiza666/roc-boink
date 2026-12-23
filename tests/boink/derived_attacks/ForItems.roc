@@ -18,9 +18,7 @@ grps = [{ todos: ["q"], model: "x", n: 1 }]
 
 # ---- module ----
 ForItems :: [].{
-	Todo : Todo
 	Model : Model
-	Grp : Grp
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }

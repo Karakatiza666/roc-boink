@@ -12,8 +12,6 @@ Model : { state : State, last : Str }
 
 # ---- module ----
 Pick :: [].{
-	Fruit : Fruit
-	State : State
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

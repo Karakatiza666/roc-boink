@@ -61,9 +61,6 @@ Model : { signup : Form(Draft, Code), next : U64, left : Str, plain : Str, notfo
 
 # ---- module ----
 Signup :: [].{
-	Row : Row
-	Code : Code
-	Out : Out
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

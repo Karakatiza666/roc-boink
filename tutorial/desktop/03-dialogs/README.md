@@ -7,9 +7,7 @@ A native app often asks "Are you sure?". HTML has a `<dialog>` element for that,
 import core.Ctx
 
 Model : { deleted : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { deleted: Bool.False }
 </script>

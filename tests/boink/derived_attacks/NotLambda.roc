@@ -19,7 +19,6 @@ f = left
 
 # ---- module ----
 NotLambda :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

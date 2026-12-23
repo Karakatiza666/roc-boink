@@ -19,7 +19,6 @@ f = |a, m| "${a.draft}${m.filter}"
 
 # ---- module ----
 Arrow2 :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

@@ -17,8 +17,6 @@ Model : { st : State, note : Str, next : U64 }
 
 # ---- module ----
 Lists :: [].{
-	Row : Row
-	State : State
 	Model : Model
 
 	view : View(Model)

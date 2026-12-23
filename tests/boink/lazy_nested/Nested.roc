@@ -14,7 +14,6 @@ Model : { gs : List(Group), mark : Str, a : List(Str), b : List(Str) }
 
 # ---- module ----
 Nested :: [].{
-	Group : Group
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

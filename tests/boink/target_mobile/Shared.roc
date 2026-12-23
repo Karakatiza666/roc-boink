@@ -18,7 +18,6 @@ Model : { count : I64, draft : Str, filter : Str, level : U8, todos : List(Todo)
 
 # ---- module ----
 Shared :: [].{
-	Todo : Todo
 	Model : Model
 
 	view : View(Model)

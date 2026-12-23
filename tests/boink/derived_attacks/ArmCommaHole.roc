@@ -24,9 +24,7 @@ id = |q| q
 
 # ---- module ----
 ArmCommaHole :: [].{
-	Todo : Todo
 	Model : Model
-	K : K
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }

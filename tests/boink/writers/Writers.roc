@@ -59,10 +59,7 @@ bump! = |_io, w| {
 
 # ---- module ----
 Writers :: [].{
-	Item : Item
-	Feed : Feed
 	Model : Model
-	Search : Search
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { query: "", retry: 0, hits: [], busy: Bool.False, error: "", feed: { items: [], progress: "" }, now: 0, items: [{ id: 1, n: 0, note: "" }], runs: 0 }

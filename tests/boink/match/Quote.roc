@@ -12,8 +12,6 @@ Model : { quote : State, retries : U64, rows : List(Row), box : [Box(Str)] }
 
 # ---- module ----
 Quote :: [].{
-	State : State
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

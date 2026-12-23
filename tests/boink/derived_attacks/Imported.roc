@@ -21,7 +21,6 @@ h = |x| x.filter
 
 # ---- module ----
 Imported :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

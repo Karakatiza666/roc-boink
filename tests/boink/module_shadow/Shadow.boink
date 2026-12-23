@@ -18,7 +18,7 @@ left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 </script>
 
-<!-- PU0: template code writes an item of `<script module>` as `Shadow.name` at each use. -->
+<!-- PU0: template code writes an item of `<script public>` as `Shadow.name` at each use. -->
 <main>
 	<!-- A constant of a tag type of another module: a local line `white = Shadow.white` stopped roc. -->
 	<p>{Lib.word(white)}</p>

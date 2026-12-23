@@ -30,9 +30,7 @@ left = |m| m.draft
 
 # ---- module ----
 ArmComma :: [].{
-	Todo : Todo
 	Model : Model
-	K : K
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }

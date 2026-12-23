@@ -22,9 +22,7 @@ names = |ts| Str.join_with(ts.map(|t| t.title), ",")
 
 # ---- module ----
 Hidden :: [].{
-	Todo : Todo
 	Model : Model
-	Grp : Grp
 
 	init! : Str, Ctx(Model) => Model
 	init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.False }], draft: "", filter: "x" }

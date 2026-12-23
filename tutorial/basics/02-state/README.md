@@ -7,9 +7,7 @@ A page that never changes is just a document. To make it move, write to the mode
 import core.Ctx
 
 Model : { count : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }
 </script>

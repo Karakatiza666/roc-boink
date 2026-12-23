@@ -13,7 +13,6 @@ Model : { a : Child.Binds, title : Str, rows : List(Row) }
 
 # ---- module ----
 Parent :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

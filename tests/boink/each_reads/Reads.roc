@@ -22,9 +22,6 @@ left = |m| m.todos.keep_if(|t| !t.done).len()
 
 # ---- module ----
 Reads :: [].{
-	Tag : Tag
-	Todo : Todo
-	Data : Data
 	Model : Model
 
 	view : View(Model)

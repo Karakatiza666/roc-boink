@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 
-# DS4: in `<script>`, a bare `<script module>` item is not followed: all. boink writes `PrivBareMod.left` (PU2).
+# DS4: in `<script>`, a bare `<script public>` item is not followed: all. boink writes `PrivBareMod.left` (PU2).
 Todo : { id : U64, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, filter : Str }

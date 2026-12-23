@@ -22,7 +22,6 @@ f = |left, m| left(m)
 
 # ---- module ----
 ParamCallee :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

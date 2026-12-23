@@ -28,8 +28,6 @@ Model : { age : Bind.Entry(U8), qty : Bind.Entry(I64), level : U8, gain : F64, t
 
 # ---- module ----
 Typed :: [].{
-	Plan : Plan
-	Tier : Tier
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

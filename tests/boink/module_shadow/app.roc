@@ -11,7 +11,7 @@ import core.Template
 import Shadow
 
 # roc check of the golden Shadow.roc (docs/SCRIPT_MODULE_DESIGN.md 4.4, PU0): template code
-# reads the items of `<script module>` as `Shadow.name` in place, also where Roc binds the name.
+# reads the items of `<script public>` as `Shadow.name` in place, also where Roc binds the name.
 Model : Shadow.Model
 
 main = App.{ init!, view, ops }

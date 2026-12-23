@@ -65,7 +65,6 @@ expect label({ todos: [none], draft: "", filter: "" }) == "item"
 
 # ---- module ----
 Derived :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

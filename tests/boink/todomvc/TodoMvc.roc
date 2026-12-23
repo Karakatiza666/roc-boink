@@ -26,7 +26,6 @@ commit = |t| if t.editing { ..t, title: t.draft.trim(), editing: Bool.False } el
 
 # ---- module ----
 TodoMvc :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

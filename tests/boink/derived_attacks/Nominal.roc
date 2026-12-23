@@ -24,7 +24,6 @@ g = |m| m.bag.any(|t| t.on)
 
 # ---- module ----
 Nominal :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

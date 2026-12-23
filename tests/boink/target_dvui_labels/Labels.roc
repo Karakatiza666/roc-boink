@@ -22,8 +22,6 @@ reset = |m| { ..m, draft: "", tab: 0 }
 
 # ---- module ----
 Labels :: [].{
-	Todo : Todo
-	Row : Row
 	Model : Model
 
 	view : View(Model)

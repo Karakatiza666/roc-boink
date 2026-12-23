@@ -19,7 +19,6 @@ shown = |f, it| f.is_empty() or it.name.contains(f)
 
 # ---- module ----
 Shop :: [].{
-	Item : Item
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

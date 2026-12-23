@@ -9,9 +9,7 @@ import core.Ctx
 Load : [Idle, Loading, Loaded(Str), Failed(Str)]
 
 Model : { load : Load }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { load: Idle }
 </script>

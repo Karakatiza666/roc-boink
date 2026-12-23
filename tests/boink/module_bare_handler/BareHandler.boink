@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 
-# A handler body reads a `<script module>` item in place (DS4): `BareHandler.label(...)`; a
+# A handler body reads a `<script public>` item in place (DS4): `BareHandler.label(...)`; a
 # punned `{ n: 1, total }` gets `total: BareHandler.total`.
 Todo : { id : U64, title : Str, done : Bool }
 

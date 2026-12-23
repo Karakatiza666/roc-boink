@@ -7,9 +7,7 @@ A Boink page is a `.boink` file. It looks like HTML, with two additions: a `<scr
 import core.Ctx
 
 Model : { name : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { name: "world" }
 </script>

@@ -24,7 +24,6 @@ find! = |q, io| {
 
 # ---- module ----
 Finds :: [].{
-	Hit : Hit
 	Model : Model
 
 	view : View(Model)

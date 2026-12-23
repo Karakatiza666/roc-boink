@@ -139,7 +139,7 @@ log: task t5 crashed: stack overflow (the stack guard)
 = | views 0 calls 0 blocks 1
   @950 t9 cancel (part gone)
   @950 t9 write dropped (canceled)
-  @950 t9 end (canceled) at: boink: stale each index (Tasks.boink:92:2)
+  @950 t9 end (canceled) at: boink: stale each index (Tasks.boink:90:2)
 > dump
 (window
   (column :spacing "12" :padding "20 20 20 20"

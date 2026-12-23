@@ -32,7 +32,6 @@ tick! = |io, w| {
 # ---- module ----
 Loads :: [].{
 	Model : Model
-	Fail : Fail
 
 	view : View(Model)
 	view = boink_view

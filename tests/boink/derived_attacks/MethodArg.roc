@@ -16,7 +16,6 @@ f = |m| m.draft.concat(Str.inspect(m))
 
 # ---- module ----
 MethodArg :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

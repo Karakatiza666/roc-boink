@@ -13,7 +13,6 @@ Model : { rows : List(Row), lo : I64 }
 
 # ---- module ----
 Rows :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

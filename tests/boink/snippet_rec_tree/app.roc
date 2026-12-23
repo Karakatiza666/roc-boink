@@ -59,7 +59,7 @@ expect {
 # (`tree` and `title`), and the op shape of `Template.lower`.
 expect {
 	got = Template.ops_of(RecTree.ops(|_| Ctx.none({}), |_, _| {})).keep_if(|o| o.code == 16).map(|o| (o.n, o.a))
-	got == [(0, "RecTree.boink:29:16")]
+	got == [(0, "RecTree.boink:27:16")]
 }
 
 expect {

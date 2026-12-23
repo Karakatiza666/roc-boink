@@ -16,7 +16,6 @@ reset = |m| { ..m, count: 0, note: "" }
 
 # ---- module ----
 Arms :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

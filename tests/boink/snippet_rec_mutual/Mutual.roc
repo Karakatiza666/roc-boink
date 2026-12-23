@@ -11,7 +11,6 @@ Model : { rows : List(Row), mark : Str, other : U64 }
 
 # ---- module ----
 Mutual :: [].{
-	Row : Row
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

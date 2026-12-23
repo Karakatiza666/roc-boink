@@ -19,7 +19,6 @@ fetch_user! = |id, io| {
 
 # ---- module ----
 Titles :: [].{
-	User : User
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

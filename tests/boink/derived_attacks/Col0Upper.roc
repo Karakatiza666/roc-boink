@@ -17,7 +17,6 @@ Str.inspect(m)
 
 # ---- module ----
 Col0Upper :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model

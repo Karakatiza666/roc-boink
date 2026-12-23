@@ -39,7 +39,6 @@ f24 = |m| f23(m).concat(f23(m))
 
 # ---- module ----
 Chain :: [].{
-	Todo : Todo
 	Model : Model
 
 	init! : Str, Ctx(Model) => Model
