@@ -868,7 +868,7 @@ Why the web first: it proves the most for the least work.
 Steps:
 
 1. `core/GpuDevice.roc` and `core/Gpu.roc` with kinds 120 to 131 (a local `core` path in the spike app).
-2. `www/gpu.js`: the device, the handle table with owners, pipelines cached by source, buffers, textures, dispatch with `onSubmittedWorkDone`, read through `mapAsync`, canvas surfaces with a `ResizeObserver` on `devicePixelContentBoxSize`.
+2. `www/gpu.js`: the device, the handle table with owners, pipelines cached by source, entry, workgroup and bindings, buffers, textures, dispatch with `onSubmittedWorkDone`, read through `mapAsync`, canvas surfaces with a `ResizeObserver` on `devicePixelContentBoxSize`.
 3. An example app: `<canvas data-gpu="demo">` above a button. A task dispatches a gradient kernel with the frame number and calls `frame!` in a loop.
 
 Headless presentation (GPUS0, GPU1): chrome-headless-shell gets a WebGPU adapter on SwiftShader (`--enable-unsafe-webgpu`), and compute, storage textures and `mapAsync` work, but the first present of a WebGPU canvas loses the device ("Could not find SharedImageBackingFactory"). So `tests/e2e/gpu_web.mjs` puts a stand-in `webgpu` context on canvases and reads back the texture that `frame!` copied into; `GPU_PRESENT=real` reads a screenshot of the canvas instead, for a browser that can present (a CI job, not here).
