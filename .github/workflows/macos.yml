@@ -844,7 +844,17 @@ jobs:
             dist/macos-${{ env.VERSION }}/roc-boink-appkit-*.tar.zst
             dist/macos-${{ env.VERSION }}/manifest-macos.json
             dist/macos-${{ env.VERSION }}/stubs.txt
-            dist/macos-${{ env.VERSION }}/dvui-arm64mac/
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/libhost.a
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/libSDL3.a
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/libaccesskit.a
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/window/*.tbd
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/headless/libhost.a
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/headless/*.tbd
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/window.inputs
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/headless.inputs
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/stubs-window.txt
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/stubs-headless.txt
+            dist/macos-${{ env.VERSION }}/dvui-arm64mac/build.txt
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
@@ -868,10 +878,9 @@ jobs:
             dist/ios-${{ env.VERSION }}/manifest-ios.json
             dist/macos-${{ env.VERSION }}/manifest-macos.json
             dist/macos-${{ env.VERSION }}/stubs.txt
-            dist/macos-${{ env.VERSION }}/dvui-arm64mac/*.inputs
             dist/macos-${{ env.VERSION }}/dvui-arm64mac/*.txt
             .tmp/release-dvui/mac-check/run/counter.png
-            .tmp/release-dvui/mac-check/run/counter.win
+            .tmp/release-dvui/mac-check/run/counter-window.log
           include-hidden-files: true
           retention-days: 7
 

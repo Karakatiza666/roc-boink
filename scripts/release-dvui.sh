@@ -507,10 +507,10 @@ dvui_mac_check() {
 		echo "[release-dvui] mac-check: ok search-$flavor --boink-test (search.test.txt, route.txt)"
 	done
 	printf 'expect text label "0"\nclick button#inc\nexpect text label "1"\nscreenshot "%s"\nclose\n' "$w/run/counter.png" > counter.in
-	BOINK_CHECK=1 dvui_alarm 60 ./counter-window --input counter.in > counter.win 2>&1 || { cat counter.win >&2; die "mac-check: the window counter"; }
-	cat counter.win
-	grep -q '(SDL cocoa)' counter.win || die "mac-check: the window counter did not use SDL's cocoa driver"
-	grep -q '^\[host\] exit check: code 0 ' counter.win && ! grep -q 'exit check FAILED' counter.win && [ -s counter.png ] || die "mac-check: the window counter: no exit check or no screenshot"
+	BOINK_CHECK=1 dvui_alarm 60 ./counter-window --input counter.in > counter-window.log 2>&1 || { cat counter-window.log >&2; die "mac-check: the window counter"; }
+	cat counter-window.log
+	grep -q '(SDL cocoa)' counter-window.log || die "mac-check: the window counter did not use SDL's cocoa driver"
+	grep -q '^\[host\] exit check: code 0 ' counter-window.log && ! grep -q 'exit check FAILED' counter-window.log && [ -s counter.png ] || die "mac-check: the window counter: no exit check or no screenshot"
 	echo "[release-dvui] mac-check: ok counter-window --input (a cocoa window: a click, a screenshot, exit check)"
 	cd "$ROOT"
 	echo "[release-dvui] mac-check: all passed"
