@@ -1,0 +1,60 @@
+test "Mandelbrot on Blitz: passes, pan, zoom, the worker's orbit and its reuse, a canceled render"
+ok 1 size 240 200 1
+ok 2 until 30000 expect-text css "#message" "done"
+ok 3 expect-text css "#method" "F32"
+ok 4 expect-text css "#orbit" "no orbit"
+ok 5 expect-text css "#passes" "4"
+ok 6 host "surface" "#fractal" "#shot" "99.9"
+ok 7 drag css "#fractal" 0.5 0.5 0.75 0.5
+ok 8 until 30000 expect-text css "#shot" "224 140 -1.7000000000000001776356839400250464678e0 0 1068468985 -6 300 direct"
+ok 9 until 30000 expect-text css "#message" "done"
+ok 10 expect-text css "#passes" "4"
+ok 11 host "surface" "#fractal" "#shot" "99.9"
+ok 12 wheel css "#fractal" -100
+ok 13 until 30000 expect-text css "#shot" "224 140 -1.7000000000000001776356839400250464678e0 0 1068468985 -7 300 direct"
+ok 14 until 30000 expect-text css "#message" "done"
+ok 15 host "surface" "#fractal" "#shot" "99.9"
+ok 16 click css "#seahorse"
+ok 17 await-work
+ok 18 until 30000 expect-text css "#shot" "224 140 -7.43643887037151007923796441900776699185371398925781250000e-1 1.31825904205329996754514354506682138890027999877929687500e-1 1073048892 -28 1300 perturb"
+ok 19 until 30000 expect-text css "#message" "done"
+ok 20 expect-text css "#method" "perturbation"
+ok 21 expect-text css "#orbit" "new orbit"
+ok 22 expect-text css "#passes" "14"
+ok 23 host "surface" "#fractal" "#shot" "97"
+ok 24 drag css "#fractal" 0.5 0.5 0.7 0.65
+ok 25 until 30000 expect-text css "#shot" "224 140 -7.43644207037150200001543431103153553030082889563345815986e-1 1.31826054205329618040915242303443531690643197862300439738e-1 1073048892 -28 1300 perturb"
+ok 26 until 30000 expect-text css "#message" "done"
+ok 27 expect-text css "#orbit" "orbit reused"
+ok 28 expect-text css "#passes" "14"
+ok 29 host "surface" "#fractal" "#shot" "90"
+ok 30 click css "#in"
+ok 31 until 30000 expect-text css "#shot" "224 140 -7.43644207037150200001543431103153553030082889563345815986e-1 1.31826054205329618040915242303443531690643197862300439738e-1 1073048892 -29 1350 perturb"
+ok 32 until 30000 expect-text css "#message" "done"
+ok 33 expect-text css "#orbit" "orbit reused"
+ok 34 host "surface" "#fractal" "#shot" "90"
+ok 35 click css "#deep"
+ok 36 await-work
+ok 37 until 30000 expect-text css "#shot" "224 140 0 1.000000000000000000000000000000000000000000000000000000000000000000000000000e0 1066686961 -107 5250 perturb"
+ok 38 until 30000 expect-text css "#message" "done"
+ok 39 expect-text css "#method" "perturbation with the approximation table"
+ok 40 expect-text css "#orbit" "new orbit"
+ok 41 expect-text css "#passes" "2"
+ok 42 host "surface" "#fractal" "#shot" "99"
+ok 43 drag css "#fractal" 0.5 0.5 0.7 0.5
+ok 44 until 30000 expect-text css "#shot" "224 140 -3.200000010147446628135654174256436020708651314806608575359781213313680003990e-31 1.000000000000000000000000000000000000000000000000000000000000000000000000000e0 1066686961 -107 5250 perturb"
+ok 45 until 30000 expect-text css "#message" "done"
+ok 46 expect-text css "#orbit" "orbit reused"
+ok 47 host "surface" "#fractal" "#shot" "99"
+ok 48 click css "#seahorse"
+ok 49 await-work
+ok 50 until 30000 expect-text css "#method" "perturbation"
+ok 51 click css "#home"
+ok 52 until 30000 expect-text css "#method" "F32"
+ok 53 until 30000 expect-text css "#message" "done"
+ok 54 wait 1000
+ok 55 expect-text css "#passes" "4"
+ok 56 expect-text css "#method" "F32"
+ok 57 host "surface" "#fractal" "#shot" "99.9"
+ok 58 expect-law
+passed 58 of 58

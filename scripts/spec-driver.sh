@@ -148,6 +148,12 @@ pf= boink=
 if [ "$host" = blitz ]; then
 	pf=$(scripts/blitz.sh spec-host) || { echo "spec-blitz: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
+	# `(host surface ...)` compares a GPU canvas with the CPU twin of the Mandelbrot kernels.
+	if [ $only_mutants = 0 ] && grep -qs '(host surface ' "${specs[@]}"; then
+		"$roc" build $ROC_LOWER --opt=speed --output="$work/twin" tests/mandelbrot/twin.roc >"$work/twin.build" 2>&1
+		[ -x "$work/twin" ] || { cat "$work/twin.build" >&2; echo "spec-blitz: tests/mandelbrot/twin.roc did not build" >&2; exit 1; }
+		export BOINK_SPEC_TWIN=$work/twin
+	fi
 	# The GPU specs (tests/spec/specs/gpu_*.scm) need a Vulkan driver with no window: the
 	# SwiftShader ICD of the Playwright shell (as gpu-zig-test), unless one is set.
 	if [ -z "${VK_ICD_FILENAMES:-}${VK_DRIVER_FILES:-}" ]; then

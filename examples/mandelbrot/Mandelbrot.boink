@@ -1,7 +1,7 @@
 <script lang="roc">
 import core.Ctx
 import mandelbrot.Camera
-import Explorer
+import explorer.Explorer
 
 # The record of `Explorer.Model`, spelled out for the template compiler.
 Model : {
@@ -9,6 +9,7 @@ Model : {
 	drag : [Idle, At(F64, F64)],
 	frame : Explorer.Frame,
 	message : Str,
+	native : Bool,
 	reference : [None, Some(Camera.Reference)],
 	view : Camera.View,
 }

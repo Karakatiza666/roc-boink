@@ -104,6 +104,8 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 done
 
 # The Mandelbrot app: the page's pixels against the CPU twin of its kernels.
+# The Blitz app (tests/blitz/mandelbrot) has a copy of the page, byte for byte.
+cmp examples/mandelbrot/Mandelbrot.boink examples/blitz/mandelbrot/Mandelbrot.boink || bad=1
 export PW="$root/tools/playwright/node_modules/playwright/index.mjs"
 "$roc" build $ROC_LOWER --opt=speed --output="$work/twin" tests/mandelbrot/twin.roc > "$work/twin.build" 2>&1
 [ -x "$work/twin" ] || { cat "$work/twin.build" >&2; echo "spec-web-gpu: tests/mandelbrot/twin.roc did not build" >&2; exit 1; }
@@ -126,8 +128,8 @@ fi
 # Mutants: name, the file of the app, its text, its replacement.
 mutants=(
 	'a new view does not cancel the old render' Mandelbrot.boink 'ctx.latest!("render", Explorer.render!)' 'ctx.run!(Explorer.render!)'
-	'the orbit is not reused' Explorer.roc 'Some(kept) if ' 'Some(kept) if Bool.False and '
-	'a reused orbit ignores where the view is' Explorer.roc 'Camera.offset(r, view, pixel))' '{ x: 0, y: 0 })'
+	'the orbit is not reused' explorer/Explorer.roc 'Some(kept) if ' 'Some(kept) if Bool.False and '
+	'a reused orbit ignores where the view is' explorer/Explorer.roc 'Camera.offset(r, view, pixel))' '{ x: 0, y: 0 })'
 )
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	name=${mutants[i]} f=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}

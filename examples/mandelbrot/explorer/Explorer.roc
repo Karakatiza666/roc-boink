@@ -7,8 +7,8 @@ import floatexp.FloatExp
 import mandelbrot.Camera
 import mandelbrot.Render
 
-## The model and the tasks of the explorer. Only `core` and `mandelbrot`: another platform's
-## app reuses it with its own page.
+## The model and the tasks of the explorer. Only `core` and `mandelbrot`: the web app and the
+## Blitz app use it with the same page.
 Explorer :: [].{
 
 	## What the last render did, for the status lines.
@@ -29,6 +29,9 @@ Explorer :: [].{
 		drag : [Idle, At(F64, F64)],
 		frame : Explorer.Frame,
 		message : Str,
+
+		## Not in a browser: the words for a GPU that is missing say so.
+		native : Bool,
 		reference : [None, Some(Camera.Reference)],
 		view : Camera.View,
 	}
@@ -39,6 +42,7 @@ Explorer :: [].{
 		drag: Idle,
 		frame: { limit: 0, method: "", ms: 0, orbit: "", passes: 0, shot: "" },
 		message: "starting",
+		native: Bool.False,
 		reference: None,
 		view: Camera.home,
 	}
@@ -73,7 +77,7 @@ Explorer :: [].{
 			Ok({}) => Ok({})
 			Err(Canceled) => Err(Canceled)
 			Err(Gpu(e)) => {
-				say!(io, gpu_message(e))
+				say!(io, gpu_message(e, io.read!(|m| m.native)))
 				Ok({})
 			}
 			Err(Job(e)) => {
@@ -121,11 +125,11 @@ Counting(s) := { gpu : Gpu(s), io : Io(Explorer.Model), start : I64 }.{
 say! : Io(Explorer.Model), Str => {}
 say! = |io, message| io.write!(|m| { ..m, message })
 
-gpu_message : GpuDevice.Error -> Str
-gpu_message = |e|
+gpu_message : GpuDevice.Error, Bool -> Str
+gpu_message = |e, native|
 	match e {
-		NoGpu => "This browser has WebGPU but no GPU adapter, so there is no picture."
-		Unsupported(why) => "This browser cannot draw on the GPU (${why}). Try a browser with WebGPU."
+		NoGpu => if (native) "This machine has no GPU adapter, so there is no picture." else "This browser has WebGPU but no GPU adapter, so there is no picture."
+		Unsupported(why) => if (native) "This app cannot draw on the GPU here (${why})." else "This browser cannot draw on the GPU (${why}). Try a browser with WebGPU."
 		other => "The GPU failed: ${GpuDevice.message(other)}"
 	}
 

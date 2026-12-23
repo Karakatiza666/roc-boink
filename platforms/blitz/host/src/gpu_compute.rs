@@ -416,6 +416,27 @@ fn node_alive(k: usize, node: NodeId, name: &str) -> bool {
     crate::ui::win(k).and_then(|v| v.base().get_node(node).map(|n| n.flags.is_in_document() && n.attr(blitz_dom::LocalName::from("data-gpu")) == Some(name))).unwrap_or(false)
 }
 
+/// Spec host only (`host surface`): the size and the RGBA rows of the surface of `name`.
+#[cfg(feature = "spec")]
+pub fn read_surface(name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+    let (tex, w, h, d, q) = with(|g| {
+        let Some((Obj::Surface(s), _)) = g.names.get(name).and_then(|id| g.h.get(id)) else { return Err(format!("no GPU surface of the name {name:?}")) };
+        let d = g.dev().ok_or("no GPU device")?;
+        Ok((s.tex.clone(), s.w, s.h, d.device.clone(), d.queue.clone()))
+    })?;
+    let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buf = d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink spec surface"), size: u64::from(row) * u64::from(h), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    let mut e = d.create_command_encoder(&Default::default());
+    let to = wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } };
+    e.copy_texture_to_buffer(tex.as_image_copy(), to, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+    let index = q.submit([e.finish()]);
+    buf.map_async(wgpu::MapMode::Read, .., |_| {});
+    d.poll(wgpu::PollType::Wait { submission_index: Some(index), timeout: None }).map_err(|e| e.to_string())?;
+    let data = buf.get_mapped_range(..).map_err(|e| e.to_string())?;
+    let rgba = data.chunks(row as usize).flat_map(|r| r[..w as usize * 4].iter().copied()).collect();
+    Ok((w, h, rgba))
+}
+
 /// A handle that a task's scope ends with (`tasks.rs`, owner `Task`): freed, from any stack.
 pub fn release(id: u64) {
     with(|g| g.free(id));

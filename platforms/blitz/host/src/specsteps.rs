@@ -572,6 +572,36 @@ impl Spec {
 
     /// The one element a locator names (the native runner's `Dom.resolve`); its window
     /// becomes the current one.
+    /// `host surface CANVAS SHOT PERCENT` (CSS selectors): the pixels of the GPU surface of the
+    /// canvas against the program `$BOINK_SPEC_TWIN` run with the words of the text of SHOT,
+    /// which writes RGBA as hex; at least PERCENT of the pixels equal (each channel within 2).
+    fn surface(&mut self, canvas: &str, shot: &str, share: &str) -> Result<(), String> {
+        let n = self.resolve(&Loc { by: By::Css(canvas.into()), nth: None })?;
+        let name = ui::blitz().attr(n, "data-gpu").ok_or("the element has no data-gpu")?;
+        let n = self.resolve(&Loc { by: By::Css(shot.into()), nth: None })?;
+        let args = normalize(&ui::blitz().text_content(n));
+        let min: f64 = share.parse().map_err(|_| format!("not a number: {share}"))?;
+        let twin = std::env::var_os("BOINK_SPEC_TWIN").ok_or("BOINK_SPEC_TWIN names no twin program")?;
+        let (w, h, got) = crate::gpu_compute::read_surface(&name)?;
+        let size = format!("{w} {h} ");
+        if !args.starts_with(&size) {
+            return Err(format!("the surface is {w}x{h}, the shot is {args:?}"));
+        }
+        let out = std::process::Command::new(twin).args(args.split(' ')).output().map_err(|e| format!("the twin did not run: {e}"))?;
+        let hex = String::from_utf8_lossy(&out.stdout);
+        let want: Vec<u8> = hex.trim().as_bytes().chunks(2).filter_map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect();
+        if !out.status.success() || want.len() != got.len() {
+            return Err(format!("the twin gave {} bytes, not {}: {}", want.len(), got.len(), String::from_utf8_lossy(&out.stderr)));
+        }
+        let same = got.chunks(4).zip(want.chunks(4)).filter(|(a, b)| a.iter().zip(b.iter()).all(|(x, y)| x.abs_diff(*y) <= 2)).count();
+        let percent = same as f64 * 100.0 / f64::from(w * h);
+        eprintln!("[host] surface {name}: {percent:.2}% of {w}x{h} pixels equal the CPU twin (at least {min}%)");
+        if percent < min {
+            return Err(format!("{percent:.2}% of the pixels equal the CPU twin, at least {min}%"));
+        }
+        Ok(())
+    }
+
     fn resolve(&mut self, l: &Loc) -> Result<NodeId, String> {
         let found = Self::find(&l.by)?;
         let (k, n) = match l.nth {
@@ -1044,6 +1074,10 @@ impl Spec {
             "host" => {
                 if w.len() < 2 {
                     return Err("usage: host VERB ...".into());
+                }
+                if w[1] == "surface" {
+                    let [_, _, canvas, shot, share] = w.as_slice() else { return Err("usage: host surface CANVAS SHOT PERCENT".into()) };
+                    return self.surface(canvas, shot, share);
                 }
                 self.verb(w[1..].to_vec(), t);
             }
