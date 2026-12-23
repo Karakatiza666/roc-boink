@@ -580,3 +580,43 @@ a snippet with typed parameters (TS1)
     (tag_name))
   (block_end
     name: (block_name)))
+
+============================================================
+load lines: {@load} and {#await} of a load
+============================================================
+
+{@load user, team}
+{@load row = member(id)}
+{#await { u: user, m: member(id) }.Remote}{:then p}{/await}
+
+---
+
+(document
+  (load_tag
+    (expression))
+  (load_tag
+    (expression))
+  (await_start
+    (expression))
+  (then_tag
+    (identifier))
+  (block_end
+    (block_name)))
+
+============================================================
+await of a load name: {#await user}, with then and a hole
+============================================================
+
+{#await user}{:then u}{u.name}{/await}
+
+---
+
+(document
+  (await_start
+    (expression))
+  (then_tag
+    (identifier))
+  (hole
+    (expression))
+  (block_end
+    (block_name)))

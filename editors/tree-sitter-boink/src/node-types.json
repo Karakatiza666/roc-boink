@@ -249,6 +249,10 @@
           "named": true
         },
         {
+          "type": "load_tag",
+          "named": true
+        },
+        {
           "type": "match_start",
           "named": true
         },
@@ -474,6 +478,22 @@
           }
         ]
       },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "load_tag",
+    "named": true,
+    "fields": {
       "value": {
         "multiple": false,
         "required": true,
@@ -856,6 +876,10 @@
   },
   {
     "type": "lazy",
+    "named": false
+  },
+  {
+    "type": "load",
     "named": false
   },
   {

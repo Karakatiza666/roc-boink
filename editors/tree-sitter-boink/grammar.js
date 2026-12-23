@@ -18,6 +18,7 @@
  *   {#match e} {:case Tag(a, b) if c} {:case A | B} {/match}
  *   {#await t key={k} delay={ms}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
+ *   {@load user, team}   {@load row = member(id)}   {#await user}
  *   {#render name(x)}{:else} fallback {/render}    an optional slot with a fallback
  *   <Counter bind:count={total} label="Total" />   a component
  *   <boink:port name="ping" on={|e| ...} />     a subscription
@@ -71,6 +72,7 @@ module.exports = grammar({
       $.const_tag,
       $.render_tag,
       $.html_tag,
+      $.load_tag,
     ),
 
     // ---- script blocks ----
@@ -230,6 +232,9 @@ module.exports = grammar({
     // a name `at` (`{|e| at = e.x}`) is not cut at the keyword in any other hole.
     _render_target: $ => repeat1($._roc_item),
     html_tag: $ => seq('{@', token.immediate('html'), field('value', $.expression), '}'),
+
+    // `{@load user, team}`, `{@load row = member(id)}` (docs/LOAD_DESIGN.md 2.6): Roc tokens.
+    load_tag: $ => seq('{@', token.immediate('load'), field('value', $.expression), '}'),
 
     // ---- Roc expressions ----
 

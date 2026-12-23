@@ -46,8 +46,9 @@
 (const_tag "}" @punctuation.special)
 (render_tag "}" @punctuation.special)
 (html_tag "}" @punctuation.special)
+(load_tag "}" @punctuation.special)
 
-["if" "else" "each" "as" "key" "delay" "await" "then" "catch" "snippet" "match" "case" "select" "lazy" "onrange" "const" "render" "at" "html"] @keyword
+["if" "else" "each" "as" "key" "delay" "await" "then" "catch" "snippet" "match" "case" "select" "lazy" "onrange" "const" "render" "at" "html" "load"] @keyword
 (block_name) @keyword
 
 ; Names a template binds

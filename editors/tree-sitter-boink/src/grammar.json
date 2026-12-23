@@ -104,6 +104,10 @@
         {
           "type": "SYMBOL",
           "name": "html_tag"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "load_tag"
         }
       ]
     },
@@ -1610,6 +1614,34 @@
           "content": {
             "type": "STRING",
             "value": "html"
+          }
+        },
+        {
+          "type": "FIELD",
+          "name": "value",
+          "content": {
+            "type": "SYMBOL",
+            "name": "expression"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "load_tag": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "{@"
+        },
+        {
+          "type": "IMMEDIATE_TOKEN",
+          "content": {
+            "type": "STRING",
+            "value": "load"
           }
         },
         {
