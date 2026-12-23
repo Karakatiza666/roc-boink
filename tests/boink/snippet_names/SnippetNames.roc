@@ -526,8 +526,8 @@ boink_task_0 = |boink_m, _boink_env, _boink_d| {
 		sq.b.concat("!")
 	}
 	sp = boink_c1_sp
-	sq = boink_m.alt
-	|io| echo!(sp.concat(sq.b), io)
+	boink_r1 = boink_m.alt.b
+	|io| echo!(sp.concat(boink_r1), io)
 }
 
 boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(""))

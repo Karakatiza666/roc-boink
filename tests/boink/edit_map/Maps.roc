@@ -322,8 +322,8 @@ boink_start = |boink_job, boink_then, boink_catch| |boink_m, boink_env, boink_d,
 
 # Maps.boink:63:5 {#await |io| look!(r.q, io): the task, with the names it reads from the model at its start
 boink_task_0 = |boink_m, boink_env, boink_d| {
-	r = boink_item_0(boink_m, boink_env, boink_d)
-	|io| look!(r.q, io)
+	boink_r1 = boink_item_0(boink_m, boink_env, boink_d).q
+	|io| look!(boink_r1, io)
 }
 
 boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(""))

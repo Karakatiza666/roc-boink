@@ -1,0 +1,15 @@
+test "await: the task holds one field of an item while it waits; the law stays"
+ok 1 stub-http "feed" "/feed/a-long-address" 200 "x" :after 200
+ok 2 click css ".long"
+ok 3 click css ".tag"
+ok 4 click css "#go"
+ok 5 expect-request :url "/feed/a-long-address" :method "GET"
+ok 6 expect-text css ".got" "wait"
+ok 7 expect-law
+ok 8 click css ".tag"
+ok 9 expect-text css ".tags" "t,t"
+ok 10 expect-law
+ok 11 advance 300
+ok 12 expect-text css ".got" "x"
+ok 13 expect-law
+passed 13 of 13

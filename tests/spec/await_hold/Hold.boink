@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+
+# The template of tests/spec/specs/await_hold.scm (AWH): the task of an `{#await}` reads
+# `row.url`, a long Str of an item, and a handler writes `row.tags` while the task waits. The
+# task holds the url, not the item with its tags. The buttons make both at run time: a literal
+# is constant data, which the check skips.
+Row : { id : U64, url : Str, tags : List(Str) }
+
+Model : { on : Bool, rows : List(Row) }
+
+fetch! : Str, Io({}) => Try(Str, [Canceled])
+fetch! = |url, io|
+	match Http.get(url).send!(io, Http.as_text) {
+		Ok(s) => Ok(s)
+		Err(_) => Ok("failed")
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { on: Bool.False, rows: [{ id: 1, url: "/feed/a", tags: [] }] }
+</script>
+
+<main>
+	<button id="go" onclick={|_| on = Bool.True}>go</button>
+	{#each rows as row (row.id)}
+		<div>
+			<button class="long" onclick={|_| row.url = "${row.url}-long-address"}>long</button>
+			<button class="tag" onclick={|_| row.tags = row.tags.append("t")}>tag</button>
+			<p class="tags">{Str.join_with(row.tags, ",")}</p>
+			{#if on}
+				{#await |io| fetch!(row.url, io)}<p class="got">wait</p>{:then t}<p class="got">{t}</p>{/await}
+			{/if}
+		</div>
+	{/each}
+</main>

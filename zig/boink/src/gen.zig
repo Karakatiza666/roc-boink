@@ -1284,6 +1284,8 @@ const AwaitInfo = struct {
     /// The task function's prelude and code (`boink_task_{id}`), and whether it reads `m`.
     task_lines: []const Buf,
     task: Code,
+    /// The code of `task` with its field path reads replaced by the locals of `task_lines`.
+    task_text: Buf,
     /// Its parts (ids in `Gen.parts`), and the part it is in (null: none).
     then_: ?u32 = null,
     catch_: ?u32 = null,
@@ -2033,6 +2035,8 @@ pub const Gen = struct {
     op_values: bool = false, // the op list has a view value (op 16 with `n` 0, `boink_value`)
     /// The fresh locals of an act (`boink_r1`, ...: reads hoisted before a leaf, 3.3).
     r_counter: u32 = 0,
+    /// The model of `inplaceRead`: `boink_m` in an `{#await}` task (AWH).
+    read_mv: []const u8 = "$boink_m",
     /// The functions of the constants of this handler (`readOf`).
     act_consts: std.ArrayList(Buf) = .empty,
     /// The depth of `prelude` in `prelude` (the names of its blocks).
@@ -7733,7 +7737,7 @@ pub const Gen = struct {
         // The task function: its prelude reads the model at the start.
         g.table = .helper;
         g.resetHelper();
-        const task_lines = try g.prelude(bs, "boink_m");
+        const task = try g.awaitTask(tc, bs);
         // The key hole: `key=`, or the values of the model names the task reads.
         var key: u32 = undefined;
         var key_deps: u64 = 0;
@@ -7817,7 +7821,7 @@ pub const Gen = struct {
         }
         key_deps = g.texts.items[key].deps;
         const id: u32 = @intCast(g.awaits.items.len);
-        try g.awaits.append(g.a, .{ .pos = aw.open, .key = key, .explicit_key = aw.key != null, .task_lines = task_lines, .task = tc, .outer = g.cur_part, .key_deps = key_deps, .item = item });
+        try g.awaits.append(g.a, .{ .pos = aw.open, .key = key, .explicit_key = aw.key != null, .task_lines = task.lines, .task = tc, .task_text = task.text, .outer = g.cur_part, .key_deps = key_deps, .item = item });
         const pending = try g.a.create(VNode);
         pending.* = try g.single(try g.lower(aw.pending, pre), aw.open, "the pending part of an `{#await}`");
         g.awaits.items[id].pending = pending;
@@ -12364,7 +12368,7 @@ pub const Gen = struct {
 
     /// A read of the template name of kind `k` in place, on the current model.
     fn inplaceRead(g: *Gen, name: []const u8, k: BindKind) E![]const u8 {
-        const mv = mvar;
+        const mv = g.read_mv;
         switch (k) {
             .field => |fname| return g.fieldGet(mv, fname),
             .model => return mv,
@@ -12483,6 +12487,51 @@ pub const Gen = struct {
         try h.lines.append(g.a, line);
         try h.names.append(g.a, .{ key.items, local });
         return local;
+    }
+
+    /// The task of `{#await}` with each field path read into a local, as `run` (EF4d): for
+    /// `feed.url` the line is `boink_r1 = boink_m.feed.url`, so the task holds `url`, not all
+    /// of `feed`. The prelude binds only the names that the task still reads whole.
+    fn awaitTask(g: *Gen, tc: Code, bs: []const Bound) E!struct { lines: []const Buf, text: Buf } {
+        const saved = .{ g.read_mv, g.r_counter };
+        g.read_mv = "boink_m";
+        g.r_counter = 0;
+        defer g.read_mv = saved[0];
+        defer g.r_counter = saved[1];
+        var h: Hoist = .{ .args = true };
+        var whole: std.ArrayList([]const u8) = .empty;
+        var pathed: std.ArrayList([]const u8) = .empty;
+        // A `{@const}` that the prelude writes in place reads its names whole; one with names
+        // of its own binds them in its block.
+        for (bs) |b| if (b.kind == .const_ and b.own == null) for (try g.uses(b.kind.const_.code)) |u| try whole.append(g.a, u.name);
+        var text: Buf = .{};
+        var last = tc.start;
+        for (try g.uses(tc)) |u| {
+            const b = for (bs) |b| {
+                if (std.mem.eql(u8, b.name, u.name)) break b;
+            } else continue;
+            const steps = pathSteps(b.kind, u).len;
+            const i = for (tc.toks, 0..) |t, j| {
+                if (t.start == u.start) break j;
+            } else null;
+            if (steps == 0 or i == null) {
+                try whole.append(g.a, u.name);
+                continue;
+            }
+            const rep = try g.readPathOf(u, b.kind, &h);
+            try text.code(g.a, tc, last, u.start);
+            if (tc.srcAt(u.start)) |at| try text.runs.append(g.a, .{ .at = @intCast(text.text.items.len), .src = at, .len = @intCast(@min(rep.len, u.name.len)) });
+            try text.s(g.a, rep);
+            last = tc.toks[i.? + 2 * steps].end;
+            try pathed.append(g.a, u.name);
+        }
+        try text.code(g.a, tc, last, tc.end);
+        var keep: std.ArrayList(Bound) = .empty;
+        for (bs) |b| if (!inList(pathed.items, b.name) or inList(whole.items, b.name)) try keep.append(g.a, b);
+        var lines: std.ArrayList(Buf) = .empty;
+        try lines.appendSlice(g.a, try g.prelude(keep.items, "boink_m"));
+        try lines.appendSlice(g.a, h.lines.items);
+        return .{ .lines = lines.items, .text = text };
     }
 
     /// `c` with each use of a template name (in `uses`, not `exclude`) replaced by its read.
@@ -15871,7 +15920,7 @@ pub const Gen = struct {
                 try body.buf(a, l);
                 try body.s(a, "\n");
             }
-            try body.copy(a, aw.task.buf, aw.task.start, aw.task.end, aw.task.mapped);
+            try body.buf(a, aw.task_text);
             const chain = try g.partChain(aw.outer);
             const vs = try g.partParams(chain, body.text.items);
             // Every task takes the model, the env and the depth of its start (AW9.2): a task that
@@ -15889,13 +15938,13 @@ pub const Gen = struct {
             if (aw.task_lines.len == 0) {
                 var b: Buf = .{};
                 try b.f(a, "{s} ", .{head});
-                try b.copy(a, aw.task.buf, aw.task.start, aw.task.end, aw.task.mapped);
+                try b.buf(a, aw.task_text);
                 try o.lines(a, 0, b);
             } else {
                 try o.ln(a, 0, try g.print("{s} {{", .{head}));
                 for (aw.task_lines) |l| try o.lines(a, 1, l);
                 var b: Buf = .{};
-                try b.copy(a, aw.task.buf, aw.task.start, aw.task.end, aw.task.mapped);
+                try b.buf(a, aw.task_text);
                 try o.lines(a, 1, b);
                 try o.ln(a, 0, "}");
             }
@@ -19897,6 +19946,46 @@ test "effect tasks (EF4c): the reads of `run` before the task; no `boink_list` s
     }
 }
 
+test "await reads (AWH): an `{#await}` task binds each field path it reads, as `run`; a method call ends the path" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const S = struct {
+        const items = "<script lang=\"roc\" component>\nBinds : { items : List({ id : U64, name : Str }) }\n</script>\n<ul>{#each items as it (it.id)}<li>{@render row(it)}</li>{/each}</ul>";
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            return if (std.mem.eql(u8, name, "Items")) items else null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
+    const head = "<script lang=\"roc\">\nimport core.Io\nimport Items\nRow : { id : U64, name : Str, body : Str }\nModel : { q : Str, list : List(Row), feed : { url : Str, items : List(Str) } }\nlook! : Str, Str, Io({}) => Try(Str, [Canceled])\nlook! = |x, y, _io| Ok(\"${x}${y}\")\n</script>\n";
+    const comp = "<script lang=\"roc\" component>\nimport core.Io\nBinds : { feed : { url : Str, items : List(Str) } }\nProps : { who : { name : Str, bio : Str } }\nlook! : Str, Str, Io({}) => Try(Str, [Canceled])\nlook! = |x, y, _io| Ok(\"${x}${y}\")\n</script>\n";
+    const Case = struct { src: []const u8, comp: bool = false, has: []const []const u8, lacks: []const []const u8 };
+    for ([_]Case{
+        // A field path and a method call: the task holds `url` and `q`, not all of `feed`.
+        .{ .src = "<main>{#await |io| look!(feed.url, q.trim(), io) then s}<b>{s}</b>{/await}</main>", .has = &.{"\tq = boink_m.q\n\tboink_r1 = boink_m.feed.url\n\t|io| look!(boink_r1, q.trim(), io)\n"}, .lacks = &.{"\n\tfeed = "} },
+        // A read of the whole record too: the name stays, the path has its local.
+        .{ .src = "<main>{#await |io| look!(feed.url, Str.inspect(feed), io) then s}<b>{s}</b>{/await}</main>", .has = &.{ "\tfeed = boink_m.feed\n\tboink_r1 = boink_m.feed.url\n", "look!(boink_r1, Str.inspect(feed), io)" }, .lacks = &.{} },
+        // `model`: the path from the model.
+        .{ .src = "<main>{#await |io| look!(model.feed.url, \"\", io) then s}<b>{s}</b>{/await}</main>", .has = &.{"\tboink_r1 = boink_m.feed.url\n\t|io| look!(boink_r1, \"\", io)\n"}, .lacks = &.{"\n\tmodel = "} },
+        // An item: the item's field, not the item.
+        .{ .src = "<main>{#each list as row (row.id)}<p>{#await |io| look!(row.name, row.name, io) then s}<b>{s}</b>{/await}</p>{/each}</main>", .has = &.{"\tboink_r1 = boink_item_0(boink_m, boink_env, boink_d).name\n\t|io| look!(boink_r1, boink_r1, io)\n"}, .lacks = &.{"\n\trow = "} },
+        // A path argument of a snippet (an alias of the item): its place, then the field.
+        .{ .src = "{#snippet one(r)}{#await |io| look!(r.name, \"\", io) then s}<b>{s}</b>{/await}{/snippet}<main>{#each list as row (row.id)}<p>{@render one(row)}</p>{/each}</main>", .has = &.{"boink_r1 = boink_item_0(boink_m, boink_env, boink_d).name\n"}, .lacks = &.{"\n\tr = "} },
+        // A slot argument.
+        .{ .src = "<main><Items bind:items={list}>{#snippet row(item)}{#await |io| look!(item.name, \"\", io) then s}<b>{s}</b>{/await}{/snippet}</Items></main>", .has = &.{".name\n\t|io| look!(boink_r1, \"\", io)"}, .lacks = &.{"\n\titem = "} },
+        // In a component: a bind and a prop.
+        .{ .comp = true, .src = "<div>{#await |io| look!(feed.url, who.name, io) then s}<b>{s}</b>{/await}</div>", .has = &.{ "\tboink_r1 = (boink_props.feed.get)(boink_m, boink_env, boink_d).url\n", ".who)(boink_m, boink_env, boink_d).name\n", "look!(boink_r1, boink_r2, io)" }, .lacks = &.{ "\n\tfeed = ", "\n\twho = " } },
+    }) |c| {
+        // `\n\tname = `: a prelude line of the task (a key hole is deeper).
+        const src = try std.mem.concat(a, u8, &.{ if (c.comp) comp else head, c.src });
+        var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+        errdefer std.debug.print("{s}\n{s}\n", .{ c.src, d.out.items });
+        const em = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps }, &d);
+        try expectIn(em.roc, c.has, c.lacks);
+    }
+}
+
 test "Blitz target (NV1b): port, a literal select multiple and size over 1 are refused; the web is not" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -22104,8 +22193,8 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
     for ([_][]const u8{
-        // The task takes the model and the item's env; its prelude reads the item.
-        "boink_task_0 = |boink_m, boink_env, boink_d| {\n\trow = boink_item_0(boink_m, boink_env, boink_d)\n\tlang = boink_m.lang\n",
+        // The task takes the model and the item's env; it reads the item path (AWH), not the item.
+        "boink_task_0 = |boink_m, boink_env, boink_d| {\n\tlang = boink_m.lang\n\tboink_r1 = boink_item_0(boink_m, boink_env, boink_d).q\n\t|io| load!(boink_r1, lang, io)\n",
         // The key: the model name and the item path the task reads.
         "Str.inspect((row.q, lang))",
         // The view's start binds at the start, from the call (AW9.2); the op list calls it.
@@ -22132,7 +22221,7 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = part };
     const out2 = try compile(a, part, .{ .file = "M.boink", .module = "M", .explain = .text }, &d2);
     for ([_][]const u8{
-        "boink_task_1 = |boink_v0, boink_m, boink_env, boink_d| {\n\trow = boink_item_0(boink_m, boink_env, boink_d)\n\ts = boink_v0\n",
+        "boink_task_1 = |boink_v0, boink_m, boink_env, boink_d| {\n\ts = boink_v0\n\tboink_r1 = boink_item_0(boink_m, boink_env, boink_d).q\n",
         "boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text(\"\"))",
         "row = boink_item_0(boink_m, boink_env, boink_d)\n\t\t\tStr.inspect(row.q)",
     }) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {
@@ -22151,7 +22240,7 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     const out3 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui_view, .explain = .text }, &d3);
     for ([_][]const u8{
-        "boink_task_0 = |boink_m, boink_env, boink_d| {\n\trow = boink_item_0(boink_m, boink_env, boink_d)\n\tlang = boink_m.lang\n",
+        "boink_task_0 = |boink_m, boink_env, boink_d| {\n\tlang = boink_m.lang\n\tboink_r1 = boink_item_0(boink_m, boink_env, boink_d).q\n\t|io| load!(boink_r1, lang, io)\n",
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(\"\"))",
         "boink_scope(\"/rows.n\", View.node(\"label\"",
         "boink_scope(\n\t\t\t\t\t\t\t\t\t\t\t\"/lang /rows.q\",\n\t\t\t\t\t\t\t\t\t\t\tAwait(\n\t\t\t\t\t\t\t\t\t\t\t\tboink_t(2),",

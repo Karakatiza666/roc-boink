@@ -210,8 +210,8 @@ boink_start = |boink_job, boink_then, boink_catch| |boink_m, boink_env, boink_d,
 
 # RoutesPostsIdPage.boink:40:2 {#await |io| title!(params.id, io): the task, with the names it reads from the model at its start
 boink_task_0 = |_boink_step, boink_props, boink_m, boink_env, boink_d| {
-	params = (boink_props.params)(boink_m, boink_env, boink_d)
-	|io| title!(params.id, io)
+	boink_r1 = (boink_props.params)(boink_m, boink_env, boink_d).id
+	|io| title!(boink_r1, io)
 }
 
 boink_await_0 = |boink_step, boink_props| boink_start(|boink_m, boink_env, boink_d| boink_task_0(boink_step, boink_props, boink_m, boink_env, boink_d), |boink_r| boink_part_0(boink_step, boink_props, boink_r), |_| View.text(""))

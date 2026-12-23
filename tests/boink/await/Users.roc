@@ -151,9 +151,9 @@ boink_task_1 = |boink_v0, boink_m, _boink_env, _boink_d| {
 
 # Users.boink:50:7 {#await |io| fetch_posts!(t.id, lang, io): the task, with the names it reads from the model at its start
 boink_task_2 = |_boink_v0, boink_m, boink_env, boink_d| {
-	t = boink_item_1(boink_m, boink_env, boink_d)
 	lang = boink_m.lang
-	|io| fetch_posts!(t.id, lang, io)
+	boink_r1 = boink_item_1(boink_m, boink_env, boink_d).id
+	|io| fetch_posts!(boink_r1, lang, io)
 }
 
 # Users.boink:63:2 {#await |io| fetch_user!(id, io): the task, with the names it reads from the model at its start
@@ -171,17 +171,17 @@ boink_await_4 = boink_start(boink_task_4, boink_part_5, |_| View.text(""))
 
 # Users.boink:77:5 {#await |io| fetch_user!(u.id, io): the task, with the names it reads from the model at its start
 boink_task_5 = |boink_m, boink_env, boink_d| {
-	u = boink_item_2(boink_m, boink_env, boink_d)
-	|io| fetch_user!(u.id, io)
+	boink_r1 = boink_item_2(boink_m, boink_env, boink_d).id
+	|io| fetch_user!(boink_r1, io)
 }
 
 boink_await_5 = boink_start(boink_task_5, boink_part_6, |_| View.text(""))
 
 # Users.boink:83:7 {#await |io| fetch_posts!(u.id, got.name, io): the task, with the names it reads from the model at its start
 boink_task_6 = |boink_v6, boink_m, boink_env, boink_d| {
-	u = boink_item_2(boink_m, boink_env, boink_d)
 	got = boink_v6
-	|io| fetch_posts!(u.id, got.name, io)
+	boink_r1 = boink_item_2(boink_m, boink_env, boink_d).id
+	|io| fetch_posts!(boink_r1, got.name, io)
 }
 
 # ---- {:then} Users.boink:29:2: the part's tables and view; `boink_v0` is its value ----

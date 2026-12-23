@@ -188,16 +188,16 @@ boink_start = |boink_job, boink_then, boink_catch| |boink_m, boink_env, boink_d,
 
 # Items.boink:37:5 {#await |io| look!(row.q, io): the task, with the names it reads from the model at its start
 boink_task_0 = |boink_m, boink_env, boink_d| {
-	row = boink_item_0(boink_m, boink_env, boink_d)
-	|io| look!(row.q, io)
+	boink_r1 = boink_item_0(boink_m, boink_env, boink_d).q
+	|io| look!(boink_r1, io)
 }
 
 boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(""))
 
 # Items.boink:47:7 {#await |io| look!("${row.q}/2", io): the task, with the names it reads from the model at its start
 boink_task_1 = |_boink_v0, boink_m, boink_env, boink_d| {
-	row = boink_item_0(boink_m, boink_env, boink_d)
-	|io| look!("${row.q}/2", io)
+	boink_r1 = boink_item_0(boink_m, boink_env, boink_d).q
+	|io| look!("${boink_r1}/2", io)
 }
 
 # ---- {:then} Items.boink:39:5: the part's tables and view; `boink_v0` is its value ----
