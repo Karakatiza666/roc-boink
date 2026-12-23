@@ -828,6 +828,7 @@ const Gpu = struct {
         if (bits & 2 != 0) u |= c.WGPUBufferUsage_Uniform;
         if (bits & 4 != 0) u |= c.WGPUBufferUsage_Vertex;
         if (bits & 8 != 0) u |= c.WGPUBufferUsage_Index;
+        if (bits & 64 != 0) u |= c.WGPUBufferUsage_Indirect;
         return u;
     }
 
@@ -1064,57 +1065,84 @@ const Gpu = struct {
         return .{ .status = 200, .body = bytes };
     }
 
-    const Format = struct { name: []const u8, f: c.WGPUTextureFormat, px: u32 };
-    const formats = [_]Format{
-        .{ .name = "rgba8unorm", .f = c.WGPUTextureFormat_RGBA8Unorm, .px = 4 },
-        .{ .name = "rgba8unorm-srgb", .f = c.WGPUTextureFormat_RGBA8UnormSrgb, .px = 4 },
-        .{ .name = "rgba16float", .f = c.WGPUTextureFormat_RGBA16Float, .px = 8 },
-        .{ .name = "r32float", .f = c.WGPUTextureFormat_R32Float, .px = 4 },
-        .{ .name = "depth32float", .f = c.WGPUTextureFormat_Depth32Float, .px = 0 },
+    /// The wgpu format of each `table.formats` entry, in its order.
+    const wgpu_formats = [table.formats.len]c.WGPUTextureFormat{
+        c.WGPUTextureFormat_R8Unorm,
+        c.WGPUTextureFormat_RG8Unorm,
+        c.WGPUTextureFormat_RGBA8Unorm,
+        c.WGPUTextureFormat_RGBA8UnormSrgb,
+        c.WGPUTextureFormat_BGRA8Unorm,
+        c.WGPUTextureFormat_BGRA8UnormSrgb,
+        c.WGPUTextureFormat_RG16Float,
+        c.WGPUTextureFormat_RGBA16Float,
+        c.WGPUTextureFormat_R32Float,
+        c.WGPUTextureFormat_RGBA32Float,
+        c.WGPUTextureFormat_Depth32Float,
+        c.WGPUTextureFormat_Depth24PlusStencil8,
     };
 
-    // Kind 131: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER", `body` the bytes.
+    // Kind 131: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\t
+    // DEPTH\tSAMPLES\tGENERATE", `body` the bytes of 6.4 (levels, slices, tight rows).
     fn texture(g: *Gpu, j: *Job) Answer {
-        const w: u32 = @intCast(j.num >> 32);
-        const h: u32 = @truncate(j.num);
-        const fname = table.field(j.text, 0);
-        const fmt = for (formats) |f| {
-            if (std.mem.eql(u8, f.name, fname)) break f;
-        } else return g.textAnswer(9, "texture format {s}", .{fname});
-        const usage_bits = std.fmt.parseInt(u64, table.field(j.text, 1), 10) catch return g.textAnswer(9, "texture usage {s}", .{table.field(j.text, 1)});
-        const mips = std.mem.eql(u8, table.field(j.text, 2), "1");
-        const owner = g.ownerOf(table.field(j.text, 3), j.scope) orelse return g.textAnswer(9, "owner {s}", .{table.field(j.text, 3)});
-        if (w == 0 or h == 0) return g.textAnswer(9, "a {d}x{d} texture", .{ w, h });
-        if (j.body.len > 0 and (fmt.px == 0 or j.body.len != @as(u64, w) * h * fmt.px)) return g.textAnswer(9, "{d} bytes for a {d}x{d} {s} texture", .{ j.body.len, w, h, fname });
+        const t = table.parseTexture(j.num, j.text) catch return g.textAnswer(9, "texture {s}", .{j.text});
+        const owner = g.ownerOf(t.owner, j.scope) orelse return g.textAnswer(9, "owner {s}", .{t.owner});
+        if (table.textureUnsupported(t, j.body.len)) |why| return g.textAnswer(3, "{s}: {s} on {s}", .{ t.info().name, why, g.s.opts.host });
+        if (j.body.len > 0 and j.body.len != t.uploadLen()) return g.textAnswer(9, "{d} bytes for a {s} texture of {d} bytes", .{ j.body.len, t.info().name, t.uploadLen() });
         var d = std.mem.zeroes(c.WGPUTextureDescriptor);
-        d.usage = textureUsage(usage_bits) | (if (j.body.len > 0) c.WGPUTextureUsage_CopyDst else 0);
-        d.dimension = c.WGPUTextureDimension_2D;
-        d.size = .{ .width = w, .height = h, .depthOrArrayLayers = 1 };
-        d.format = fmt.f;
-        d.mipLevelCount = if (mips) std.math.log2_int(u32, @max(w, h)) + 1 else 1;
-        d.sampleCount = 1;
+        d.usage = textureUsage(t.usage) | (if (j.body.len > 0) c.WGPUTextureUsage_CopyDst else 0);
+        d.dimension = if (t.dim == .D3) c.WGPUTextureDimension_3D else c.WGPUTextureDimension_2D;
+        d.size = .{ .width = t.w, .height = t.h, .depthOrArrayLayers = t.slices(0) };
+        d.format = wgpu_formats[t.format];
+        d.mipLevelCount = t.mips;
+        d.sampleCount = t.samples;
         g.push();
-        const t = lib.wgpuDeviceCreateTexture(g.device, &d);
-        if (t != null and j.body.len > 0) {
-            var dst = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
-            dst.texture = t;
-            dst.aspect = c.WGPUTextureAspect_All;
-            var lay = std.mem.zeroes(c.WGPUTexelCopyBufferLayout);
-            lay.bytesPerRow = w * fmt.px;
-            lay.rowsPerImage = h;
-            const size: c.WGPUExtent3D = .{ .width = w, .height = h, .depthOrArrayLayers = 1 };
-            lib.wgpuQueueWriteTexture(g.queue, &dst, j.body.ptr, j.body.len, &lay, &size);
-        }
+        const tex = lib.wgpuDeviceCreateTexture(g.device, &d);
+        if (tex != null and j.body.len > 0) g.writeLevels(tex, t, j.body) catch {
+            _ = g.pop();
+            lib.wgpuTextureRelease(tex);
+            return .{ .status = 8 };
+        };
         if (g.pop()) |err| {
-            if (t != null) lib.wgpuTextureRelease(t);
+            if (tex != null) lib.wgpuTextureRelease(tex);
             return err;
         }
-        if (t == null) return .{ .status = 8 };
-        const id = g.handles.add(.texture, owner, .{ .texture = t }) catch {
-            lib.wgpuTextureRelease(t);
+        if (tex == null) return .{ .status = 8 };
+        const id = g.handles.add(.texture, owner, .{ .texture = tex }) catch {
+            lib.wgpuTextureRelease(tex);
             return .{ .status = 8 };
         };
         return .{ .status = 200, .num = id };
+    }
+
+    /// Write the levels of `body` (6.4); with GENERATE, make the others on the CPU from level 0.
+    /// wgpuQueueWriteTexture takes tight rows: the 256-byte row alignment is for buffer copies only.
+    fn writeLevels(g: *Gpu, tex: c.WGPUTexture, t: table.TextureSpec, body: []const u8) !void {
+        const px = t.info().px;
+        var made: ?[]u8 = null;
+        defer if (made) |m| g.s.gpa.free(m);
+        var off: usize = 0;
+        var i: u32 = 0;
+        while (i < t.mips) : (i += 1) {
+            const lw = table.TextureSpec.level(t.w, i);
+            const lh = table.TextureSpec.level(t.h, i);
+            const bytes: []const u8 = if (i < t.sent()) body[off..][0..@intCast(t.levelLen(i))] else blk: {
+                const prev = if (made) |m| m else body[0..@intCast(t.levelLen(0))];
+                const next = try table.halve(g.s.gpa, prev, table.TextureSpec.level(t.w, i - 1), table.TextureSpec.level(t.h, i - 1), t.slices(i - 1), t.dim == .D3, px, t.info().srgb);
+                if (made) |m| g.s.gpa.free(m);
+                made = next;
+                break :blk next;
+            };
+            off += bytes.len;
+            var dst = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
+            dst.texture = tex;
+            dst.mipLevel = i;
+            dst.aspect = c.WGPUTextureAspect_All;
+            var lay = std.mem.zeroes(c.WGPUTexelCopyBufferLayout);
+            lay.bytesPerRow = lw * px;
+            lay.rowsPerImage = lh;
+            const size: c.WGPUExtent3D = .{ .width = lw, .height = lh, .depthOrArrayLayers = t.slices(i) };
+            lib.wgpuQueueWriteTexture(g.queue, &dst, bytes.ptr, bytes.len, &lay, &size);
+        }
     }
 
     // ---------------------------------------------------------------- surfaces (6.6)

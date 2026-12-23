@@ -21,7 +21,7 @@ mkdir -p "$TMPDIR" "$work" "build/$opt"
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
-specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm)
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm)
 
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
@@ -79,6 +79,14 @@ mutants=(
 	'a Task buffer is not freed at the end of its task' gpu_owners 'task.scopes.at(-1)?.conns.push(() => free(id));' 'task.scopes.at(-1)?.conns.push(() => {});'
 	'a free keeps the handle' gpu_kinds '    h.delete(id);' ''
 	'a stage 2 kind answers 9' gpu_kinds "if (k > 131) return [3, " "if (k > 131) return [9, "
+	'bytes in a depth format are written' gpu_textures "if (body.length && !px) return [3, " "if (Number.isNaN(px)) return [3, "
+	'an R8 storage texture is made' gpu_textures "if (+usage & 2 && !can.includes('s')) return [3, " "if (Number.isNaN(px)) return [3, "
+	'2 samples are made' gpu_textures "if (samples > 1 && (samples !== 4 || !can.includes('m'))) return [3, " "if (Number.isNaN(px)) return [3, "
+	'mips of R32Float are made' gpu_textures "if (generate && !can.includes('g')) return [3, " "if (Number.isNaN(px)) return [3, "
+	'every level goes to level 0' gpu_textures 'texture: obj, mipLevel: i }' 'texture: obj, mipLevel: 0 }'
+	'a layer is as long as level 0' gpu_textures 'rowsPerImage: lv(hh, i) }' 'rowsPerImage: hh }'
+	'generated mips take the first texel' gpu_textures 'const m = sum / (4 * zs);' 'const m = src[0];'
+	'a D3 texture is 2d' gpu_textures "dimension: dim === 'D3' ? '3d' : '2d'" "dimension: '2d'"
 	'a grid dispatch of one workgroup' gpu_mandelbrot 'pass.dispatchWorkgroups(...groups);' 'pass.dispatchWorkgroups(1);'
 	'a kernel reads the other shift' gpu_mandelbrot 'code: source' "code: source.replaceAll(' >> u32(', ' << u32(')"
 	'the index of a kernel ignores the grid row' gpu_mandelbrot 'code: source' "code: source.replaceAll('gid.y * (groups.x', '0u * (groups.x')"

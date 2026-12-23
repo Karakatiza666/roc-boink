@@ -1,6 +1,6 @@
 //! The GPU handle table of a native host (docs/design/gpu-worker-design.md 6.3): one id space
 //! for every handle kind, the owner of each handle, the pipeline cache, and the wire forms of the
-//! kinds 120 to 131 (6.5, as `platforms/web/www/gpu.js` reads them). No GPU library here: `gpu.zig`
+//! kinds 120 to 131 (6.5, as `platforms/web/www/gpu.js` reads them), and the texture rules of kind 131 (6.4). No GPU library here: `gpu.zig`
 //! keeps the objects in `Table(Obj)` and releases them through `Release`. One thread uses a table
 //! (the GPU thread), so it has no lock.
 const std = @import("std");
@@ -111,6 +111,156 @@ pub fn field(text: []const u8, n: usize) []const u8 {
     var i: usize = 0;
     while (it.next()) |p| : (i += 1) if (i == n) return p;
     return "";
+}
+
+/// A texture format of kind 131, by its Roc name (6.4). `px`: bytes per texel, 0 for a depth
+/// format (no initial data). What WebGPU core gives besides Sampled and Target, the same on
+/// every native host and on the web (gpu.js `FORMATS`): `storage`, `ms4` (4 samples), and
+/// `cpu_mips` (generate_mips on the CPU: 8-bit formats). `srgb`: colors in sRGB.
+pub const FormatInfo = struct { name: []const u8, px: u32, storage: bool = false, ms4: bool = true, cpu_mips: bool = false, srgb: bool = false };
+
+/// The order is the order of `gpu.zig` `wgpu_formats`.
+pub const formats = [_]FormatInfo{
+    .{ .name = "R8", .px = 1, .cpu_mips = true },
+    .{ .name = "Rg8", .px = 2, .cpu_mips = true },
+    .{ .name = "Rgba8", .px = 4, .storage = true, .cpu_mips = true },
+    .{ .name = "Rgba8Srgb", .px = 4, .cpu_mips = true, .srgb = true },
+    .{ .name = "Bgra8", .px = 4, .cpu_mips = true },
+    .{ .name = "Bgra8Srgb", .px = 4, .cpu_mips = true, .srgb = true },
+    .{ .name = "Rg16Float", .px = 4 },
+    .{ .name = "Rgba16Float", .px = 8, .storage = true },
+    .{ .name = "R32Float", .px = 4, .storage = true },
+    .{ .name = "Rgba32Float", .px = 16, .storage = true, .ms4 = false },
+    .{ .name = "Depth32", .px = 0 },
+    .{ .name = "Depth24Stencil8", .px = 0 },
+};
+
+pub const Dimension = enum { D2, D2Array, Cube, D3 };
+
+/// Kind 131: `num` WIDTH * 2^32 + HEIGHT, `text`
+/// "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE" (6.5).
+pub const TextureSpec = struct {
+    w: u32,
+    h: u32,
+    format: usize,
+    usage: u64,
+    mips: u32,
+    owner: []const u8,
+    dim: Dimension,
+    layers: u32,
+    depth: u32,
+    samples: u32,
+    generate: bool,
+
+    pub fn info(t: TextureSpec) FormatInfo {
+        return formats[t.format];
+    }
+
+    /// Size `n` at level `i`: max(1, n >> i).
+    pub fn level(n: u32, i: u32) u32 {
+        return if (i >= 32) 1 else @max(1, n >> @intCast(i));
+    }
+
+    /// The slices of level `i`: 1, the layers, 6 per cube, or the depth of the level (D3).
+    pub fn slices(t: TextureSpec, i: u32) u32 {
+        return switch (t.dim) {
+            .D2 => 1,
+            .D2Array => t.layers,
+            .Cube => 6 * t.layers,
+            .D3 => level(t.depth, i),
+        };
+    }
+
+    /// The levels in the bytes: level 0 only with GENERATE.
+    pub fn sent(t: TextureSpec) u32 {
+        return if (t.generate) 1 else t.mips;
+    }
+
+    pub fn levelLen(t: TextureSpec, i: u32) u64 {
+        return @as(u64, level(t.w, i)) * level(t.h, i) * t.slices(i) * t.info().px;
+    }
+
+    /// The byte length of the upload (6.4): the levels sent, tight rows.
+    pub fn uploadLen(t: TextureSpec) u64 {
+        var n: u64 = 0;
+        var i: u32 = 0;
+        while (i < t.sent()) : (i += 1) n += t.levelLen(i);
+        return n;
+    }
+};
+
+/// A text that is not kind 131's is status 9. core checks the other wrong values first.
+pub fn parseTexture(num: u64, text: []const u8) error{BadTexture}!TextureSpec {
+    const name = field(text, 0);
+    const f = for (formats, 0..) |x, i| {
+        if (std.mem.eql(u8, x.name, name)) break i;
+    } else return error.BadTexture;
+    const n = struct {
+        fn of(t: []const u8, k: usize) error{BadTexture}!u32 {
+            const v = std.fmt.parseInt(u32, field(t, k), 10) catch return error.BadTexture;
+            return if (v == 0) error.BadTexture else v;
+        }
+    };
+    const t: TextureSpec = .{
+        .w = @intCast(num >> 32),
+        .h = @truncate(num),
+        .format = f,
+        .usage = std.fmt.parseInt(u64, field(text, 1), 10) catch return error.BadTexture,
+        .mips = try n.of(text, 2),
+        .owner = field(text, 3),
+        .dim = std.meta.stringToEnum(Dimension, field(text, 4)) orelse return error.BadTexture,
+        .layers = try n.of(text, 5),
+        .depth = try n.of(text, 6),
+        .samples = try n.of(text, 7),
+        .generate = std.mem.eql(u8, field(text, 8), "1"),
+    };
+    if (t.w == 0 or t.h == 0) return error.BadTexture;
+    return t;
+}
+
+/// Status 3 (6.4): what the host cannot make, or null. `body_len`: the bytes sent.
+pub fn textureUnsupported(t: TextureSpec, body_len: usize) ?[]const u8 {
+    const f = t.info();
+    if (body_len > 0 and f.px == 0) return "a depth format takes no initial data";
+    if (t.usage & 2 != 0 and !f.storage) return "this format as a storage texture is not in WebGPU core";
+    if (t.samples > 1 and (t.samples != 4 or !f.ms4)) return "this sample count of this format: WebGPU core has 1 or 4";
+    if (t.generate and !f.cpu_mips) return "generate_mips of this format is not on this host";
+    return null;
+}
+
+fn toLinear(v: u8) f32 {
+    const x = @as(f32, @floatFromInt(v)) / 255;
+    return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
+}
+
+fn toSrgb(v: f32) f32 {
+    return 255 * (if (v <= 0.0031308) v * 12.92 else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055);
+}
+
+/// The next mip level of 8-bit texels (as gpu.js `halve`): each texel the mean of the 2 by 2
+/// (D3: 2 by 2 by 2) texels under it, clamped at the edge; sRGB colors in linear light. `n`: the
+/// slices of `src`. The caller frees the result.
+pub fn halve(gpa: std.mem.Allocator, src: []const u8, w: u32, h: u32, n: u32, volume: bool, px: u32, srgb: bool) ![]u8 {
+    const w2 = TextureSpec.level(w, 1);
+    const h2 = TextureSpec.level(h, 1);
+    const n2 = if (volume) TextureSpec.level(n, 1) else n;
+    const out = try gpa.alloc(u8, @as(usize, w2) * h2 * n2 * px);
+    const zs: u32 = if (volume) 2 else 1;
+    var z: u32 = 0;
+    while (z < n2) : (z += 1) for (0..h2) |y| for (0..w2) |x| for (0..px) |c| {
+        const lin = srgb and c < 3;
+        var sum: f32 = 0;
+        for (0..zs) |dz| for (0..2) |dy| for (0..2) |dx| {
+            const sz: usize = if (volume) @min(2 * z + dz, n - 1) else z;
+            const sy = @min(2 * y + dy, h - 1);
+            const sx = @min(2 * x + dx, w - 1);
+            const v = src[((sz * h + sy) * w + sx) * px + c];
+            sum += if (lin) toLinear(v) else @floatFromInt(v);
+        };
+        const m = sum / @as(f32, @floatFromInt(4 * zs));
+        out[((z * h2 + y) * w2 + x) * px + c] = @intFromFloat(@round(std.math.clamp(if (lin) toSrgb(m) else m, 0, 255)));
+    };
+    return out;
 }
 
 /// Round up to a multiple of 4 (buffer sizes and copies), at least 4.
@@ -359,4 +509,62 @@ test "wire forms" {
     try testing.expectEqualStrings("", field("33\ttask", 2));
     try testing.expectEqual(@as(u64, 4), pad4(0));
     try testing.expectEqual(@as(u64, 8), pad4(5));
+}
+
+test "kind 131: the text, the byte layout, the status 3 rules" {
+    const t = try parseTexture((2 << 32) | 2, "R8\t1\t2\tapp\tD2Array\t2\t1\t1\t0");
+    try testing.expectEqualStrings("R8", t.info().name);
+    try testing.expectEqual(Dimension.D2Array, t.dim);
+    try testing.expectEqual(@as(u64, 10), t.uploadLen());
+    try testing.expectEqual(@as(u64, 2), t.levelLen(1));
+    const v = try parseTexture((2 << 32) | 2, "R8\t1\t2\tapp\tD3\t1\t2\t1\t0");
+    try testing.expectEqual(@as(u64, 9), v.uploadLen());
+    const c = try parseTexture((2 << 32) | 2, "Rg8\t1\t1\ttask\tCube\t1\t1\t1\t0");
+    try testing.expectEqual(@as(u64, 48), c.uploadLen());
+    const g = try parseTexture((4 << 32) | 2, "Rgba8\t1\t3\tapp\tD2\t1\t1\t1\t1");
+    try testing.expectEqual(@as(u64, 32), g.uploadLen());
+    try testing.expectError(error.BadTexture, parseTexture((2 << 32) | 2, "rgba8unorm\t1\t1\tapp\tD2\t1\t1\t1\t0"));
+    try testing.expectError(error.BadTexture, parseTexture((2 << 32) | 2, "R8\t1\t0\tapp\tD2\t1\t1\t1\t0"));
+    try testing.expectError(error.BadTexture, parseTexture((2 << 32) | 2, "R8\t1\t1\tapp\tD4\t1\t1\t1\t0"));
+    try testing.expectError(error.BadTexture, parseTexture(2, "R8\t1\t1\tapp\tD2\t1\t1\t1\t0"));
+
+    const d = try parseTexture((1 << 32) | 1, "Depth32\t5\t1\ttask\tD2\t1\t1\t1\t0");
+    try testing.expect(textureUnsupported(d, 0) == null);
+    try testing.expect(textureUnsupported(d, 4) != null);
+    const st = try parseTexture((2 << 32) | 2, "R8\t2\t1\ttask\tD2\t1\t1\t1\t0");
+    try testing.expect(textureUnsupported(st, 0) != null);
+    const st2 = try parseTexture((2 << 32) | 2, "Rgba8\t2\t1\ttask\tD2\t1\t1\t1\t0");
+    try testing.expect(textureUnsupported(st2, 0) == null);
+    const ms = try parseTexture((2 << 32) | 2, "Rgba8\t4\t1\ttask\tD2\t1\t1\t2\t0");
+    try testing.expect(textureUnsupported(ms, 0) != null);
+    const ms4 = try parseTexture((2 << 32) | 2, "Rgba8\t4\t1\ttask\tD2\t1\t1\t4\t0");
+    try testing.expect(textureUnsupported(ms4, 0) == null);
+    const ms32 = try parseTexture((2 << 32) | 2, "Rgba32Float\t4\t1\ttask\tD2\t1\t1\t4\t0");
+    try testing.expect(textureUnsupported(ms32, 0) != null);
+    const gf = try parseTexture((2 << 32) | 2, "R32Float\t1\t2\ttask\tD2\t1\t1\t1\t1");
+    try testing.expect(textureUnsupported(gf, 16) != null);
+    try testing.expect(textureUnsupported(g, 32) == null);
+}
+
+test "halve: the mean of 2 by 2 texels, clamped at the edge, sRGB in linear light" {
+    const gpa = testing.allocator;
+    const a = try halve(gpa, &.{ 0, 100, 200, 100 }, 2, 2, 1, false, 1, false);
+    defer gpa.free(a);
+    try testing.expectEqualSlices(u8, &.{100}, a);
+    // A 3 by 1 row: the edge texel is not read twice over; the last column is left out.
+    const b = try halve(gpa, &.{ 10, 30, 90 }, 3, 1, 1, false, 1, false);
+    defer gpa.free(b);
+    try testing.expectEqualSlices(u8, &.{20}, b);
+    // Two layers stay two layers.
+    const c = try halve(gpa, &.{ 4, 4, 4, 4, 8, 8, 8, 8 }, 2, 2, 2, false, 1, false);
+    defer gpa.free(c);
+    try testing.expectEqualSlices(u8, &.{ 4, 8 }, c);
+    // A volume of depth 2 becomes depth 1.
+    const v = try halve(gpa, &.{ 0, 0, 0, 0, 8, 8, 8, 8 }, 2, 2, 2, true, 1, false);
+    defer gpa.free(v);
+    try testing.expectEqualSlices(u8, &.{4}, v);
+    // sRGB: black and white give 188 (linear 0.5), not 128; alpha stays linear.
+    const s = try halve(gpa, &.{ 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255 }, 2, 2, 1, false, 4, true);
+    defer gpa.free(s);
+    try testing.expectEqualSlices(u8, &.{ 188, 188, 188, 128 }, s);
 }

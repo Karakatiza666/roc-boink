@@ -23,7 +23,10 @@
 //       laid out. 200, `num` the surface, `text` "W\tH" in device pixels. 129 resized: `num` the
 //       surface, `text` the size the app knows; waits until the size is another. 130 frame:
 //       copies the surface's storage texture to the canvas, then waits for the next frame.
-//   131 texture: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER", `body` the bytes.
+//   131 texture: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\t
+//       DEPTH\tSAMPLES\tGENERATE" (tags by their Roc names), `body` the bytes of 6.4: levels, slices,
+//       tight rows. core checks the wrong values (9); 3 for a format, usage or sample count that
+//       WebGPU core does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
 //   132, 133 (stage 2): 3.
 // Statuses: 2 canceled (runtime.js), 8 out of memory, 9 invalid (`text`), 11 device lost.
 
@@ -117,7 +120,7 @@ export function gpu(files, prefix, root) {
     return true;
   }
 
-  const BUF = [1, 2, 4, 8, 16, 32].map((b, i) => [b, ['STORAGE', 'UNIFORM', 'VERTEX', 'INDEX', 'COPY_SRC', 'COPY_DST'][i]]);
+  const BUF = [1, 2, 4, 8, 16, 32, 64].map((b, i) => [b, ['STORAGE', 'UNIFORM', 'VERTEX', 'INDEX', 'COPY_SRC', 'COPY_DST', 'INDIRECT'][i]]);
   const TEX = [1, 2, 4, 8, 16].map((b, i) => [b, ['TEXTURE_BINDING', 'STORAGE_BINDING', 'RENDER_ATTACHMENT', 'COPY_SRC', 'COPY_DST'][i]]);
   const bits = (n, table, flags) => table.reduce((u, [b, name]) => (n & b ? u | flags[name] : u), 0);
   const pad4 = (n) => Math.ceil(n / 4) * 4;
@@ -276,13 +279,35 @@ export function gpu(files, prefix, root) {
   }
 
   function texture(d, num, text, body, task) {
-    const [format, usage, mips, o] = text.split('\t');
+    const [name, usage, mipText, o, dim, ...counts] = text.split('\t');
+    const [mips, layers, depth, samples, generate] = [mipText, ...counts].map(Number);
     const w = Math.floor(num / 2 ** 32);
     const hh = num % 2 ** 32;
-    const px = { rgba8unorm: 4, 'rgba8unorm-srgb': 4, rgba16float: 8, r32float: 4 }[format];
-    if (body.length && (!px || body.length !== w * hh * px)) return [9, `${body.length} bytes for a ${w}x${hh} ${format} texture`];
-    const obj = d.createTexture({ size: [w, hh], format, mipLevelCount: mips === '1' ? Math.floor(Math.log2(Math.max(w, hh))) + 1 : 1, usage: bits(+usage, TEX, GPUTextureUsage) | (body.length ? GPUTextureUsage.COPY_DST : 0) });
-    if (body.length) d.queue.writeTexture({ texture: obj }, body, { bytesPerRow: w * px }, [w, hh]);
+    const f = FORMATS[name];
+    if (!f || ![mips, layers, depth, samples].every((n) => n >= 1) || !['D2', 'D2Array', 'Cube', 'D3'].includes(dim)) return [9, `texture ${text}`];
+    const [format, px, can] = f;
+    if (body.length && !px) return [3, `a ${name} texture takes no initial data`];
+    if (+usage & 2 && !can.includes('s')) return [3, `a ${name} storage texture: not in WebGPU core`];
+    if (samples > 1 && (samples !== 4 || !can.includes('m'))) return [3, `${samples} samples of ${name}: WebGPU core has 1 or 4`];
+    if (generate && !can.includes('g')) return [3, `generate_mips of ${name}: not on the web`];
+    // Slices at level i: the layers, 6 a cube, or the depth of the level (D3).
+    const slices = (i) => (dim === 'D3' ? lv(depth, i) : dim === 'D2' ? 1 : dim === 'Cube' ? 6 * layers : layers);
+    const sent = generate ? 1 : mips;
+    let len = 0;
+    for (let i = 0; i < sent; i++) len += lv(w, i) * lv(hh, i) * slices(i) * px;
+    if (body.length && body.length !== len) return [9, `${body.length} bytes for a ${name} texture of ${len} bytes`];
+    const obj = d.createTexture({ size: [w, hh, slices(0)], dimension: dim === 'D3' ? '3d' : '2d', format, mipLevelCount: mips, sampleCount: samples, usage: bits(+usage, TEX, GPUTextureUsage) | (body.length ? GPUTextureUsage.COPY_DST : 0) });
+    const levels = [];
+    if (body.length) {
+      let off = 0;
+      for (let i = 0; i < sent; i++) {
+        const n = lv(w, i) * lv(hh, i) * slices(i) * px;
+        levels.push(body.subarray(off, off + n));
+        off += n;
+      }
+      for (let i = 1; generate && i < mips; i++) levels.push(halve(levels[i - 1], lv(w, i - 1), lv(hh, i - 1), slices(i - 1), dim === 'D3', px, name.endsWith('Srgb')));
+      levels.forEach((l, i) => d.queue.writeTexture({ texture: obj, mipLevel: i }, l, { bytesPerRow: lv(w, i) * px, rowsPerImage: lv(hh, i) }, [lv(w, i), lv(hh, i), slices(i)]));
+    }
     return [200, '', undefined, add({ kind: 'texture', obj }, o, task)];
   }
 
@@ -322,6 +347,51 @@ export function gpu(files, prefix, root) {
 export function gpuStats() {
   const out = { handles: 0, buffer: 0, texture: 0, pipeline: 0, surface: 0, task: [] };
   for (const t of tables) for (const [id, x] of t) (out.handles++, out[x.kind]++, x.owner === 'task' && out.task.push(id));
+  return out;
+}
+
+// Kind 131 formats by Roc name: the WebGPU format, bytes per texel (0: depth, no bytes), and what
+// WebGPU core gives besides Sampled and Target (s storage, m 4 samples, g mips made on the CPU).
+const FORMATS = {
+  R8: ['r8unorm', 1, 'mg'],
+  Rg8: ['rg8unorm', 2, 'mg'],
+  Rgba8: ['rgba8unorm', 4, 'smg'],
+  Rgba8Srgb: ['rgba8unorm-srgb', 4, 'mg'],
+  Bgra8: ['bgra8unorm', 4, 'mg'],
+  Bgra8Srgb: ['bgra8unorm-srgb', 4, 'mg'],
+  Rg16Float: ['rg16float', 4, 'm'],
+  Rgba16Float: ['rgba16float', 8, 'sm'],
+  R32Float: ['r32float', 4, 'sm'],
+  Rgba32Float: ['rgba32float', 16, 's'],
+  Depth32: ['depth32float', 0, 'm'],
+  Depth24Stencil8: ['depth24plus-stencil8', 0, 'm'],
+};
+// Size n at level i (6.4).
+const lv = (n, i) => Math.max(1, Math.floor(n / 2 ** i));
+const toLinear = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const toSrgb = (v) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+// The next mip level of 8-bit texels (as hostlib/gpu/table.zig `halve`): each texel the mean of
+// the 2 by 2 (D3: 2 by 2 by 2) texels under it, clamped at the edge; sRGB colors in linear light.
+function halve(src, w, h, n, volume, px, srgb) {
+  const [w2, h2, n2] = [lv(w, 1), lv(h, 1), volume ? lv(n, 1) : n];
+  const out = new Uint8Array(w2 * h2 * n2 * px);
+  const zs = volume ? 2 : 1;
+  for (let z = 0; z < n2; z++)
+    for (let y = 0; y < h2; y++)
+      for (let x = 0; x < w2; x++)
+        for (let c = 0; c < px; c++) {
+          const lin = srgb && c < 3;
+          let sum = 0;
+          for (let dz = 0; dz < zs; dz++)
+            for (let dy = 0; dy < 2; dy++)
+              for (let dx = 0; dx < 2; dx++) {
+                const sz = volume ? Math.min(2 * z + dz, n - 1) : z;
+                const v = src[((sz * h + Math.min(2 * y + dy, h - 1)) * w + Math.min(2 * x + dx, w - 1)) * px + c];
+                sum += lin ? toLinear(v) : v;
+              }
+          const m = sum / (4 * zs);
+          out[((z * h2 + y) * w2 + x) * px + c] = Math.round(lin ? toSrgb(m) : m);
+        }
   return out;
 }
 

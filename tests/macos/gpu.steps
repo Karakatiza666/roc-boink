@@ -11,4 +11,7 @@ await-work
 click button "stop"
 click button "probe"
 await-work
+# Textures (6.4): dimensions, levels, generated mips, Invalid and Unsupported answers.
+click button "textures"
+await-work
 dump

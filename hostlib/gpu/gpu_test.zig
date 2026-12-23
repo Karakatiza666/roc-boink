@@ -202,17 +202,60 @@ test "errors: WGSL, stale handles, owners, sizes, kinds of stage 2" {
     defer arity.deinit(gpa);
     try expectStatus(9, &arity);
 
-    var s2 = call(s, 132, 0, "nearest\tclamp", "", 0);
+    var s2 = call(s, 132, 0, "Nearest\tClamp\tClamp\tClamp\tNone\t1\t0\t32", "", 0);
     defer s2.deinit(gpa);
     try expectStatus(3, &s2);
 
-    // A 2x2 texture with bytes, then one with the wrong byte count.
-    var tex = call(s, 131, (2 << 32) | 2, "rgba8unorm\t1\t0\tapp", &@as([16]u8, @splat(255)), 0);
+    // A 2x2 texture with bytes, then one with the wrong byte count, then a text of 0.0.7 (9).
+    var tex = call(s, 131, (2 << 32) | 2, "Rgba8\t1\t1\tapp\tD2\t1\t1\t1\t0", &@as([16]u8, @splat(255)), 0);
     defer tex.deinit(gpa);
     try expectStatus(200, &tex);
-    var tex_bad = call(s, 131, (2 << 32) | 2, "rgba8unorm\t1\t0\tapp", &@as([15]u8, @splat(255)), 0);
+    var tex_bad = call(s, 131, (2 << 32) | 2, "Rgba8\t1\t1\tapp\tD2\t1\t1\t1\t0", &@as([15]u8, @splat(255)), 0);
     defer tex_bad.deinit(gpa);
     try expectStatus(9, &tex_bad);
+    var tex_old = call(s, 131, (2 << 32) | 2, "rgba8unorm\t1\t0\tapp", &@as([16]u8, @splat(255)), 0);
+    defer tex_old.deinit(gpa);
+    try expectStatus(9, &tex_old);
+}
+
+test "kind 131: dimensions, levels, generated mips, the status 3 rules" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+    defer s.stop();
+    (try open(s)) orelse return error.SkipZigTest;
+    const Case = struct { num: u64, text: []const u8, body: []const u8, status: u16 };
+    const cases = [_]Case{
+        // Depth32 with Target and Sampled together (9.1).
+        .{ .num = (4 << 32) | 4, .text = "Depth32\t5\t1\ttask\tD2\t1\t1\t1\t0", .body = "", .status = 200 },
+        .{ .num = (4 << 32) | 4, .text = "Depth24Stencil8\t5\t1\ttask\tD2\t1\t1\t1\t0", .body = "", .status = 200 },
+        // Two layers of two levels; a cube; a volume of two levels.
+        .{ .num = (2 << 32) | 2, .text = "R8\t1\t2\ttask\tD2Array\t2\t1\t1\t0", .body = &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, .status = 200 },
+        .{ .num = (2 << 32) | 2, .text = "Rg8\t1\t1\ttask\tCube\t1\t1\t1\t0", .body = &@as([48]u8, @splat(7)), .status = 200 },
+        .{ .num = (2 << 32) | 2, .text = "R8\t1\t2\ttask\tD3\t1\t2\t1\t0", .body = &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9 }, .status = 200 },
+        // Generated mips of an sRGB texture; 4 samples; a new format with bytes.
+        .{ .num = (4 << 32) | 4, .text = "Bgra8Srgb\t1\t3\ttask\tD2\t1\t1\t1\t1", .body = &@as([64]u8, @splat(200)), .status = 200 },
+        .{ .num = (4 << 32) | 4, .text = "Rgba8\t4\t1\ttask\tD2\t1\t1\t4\t0", .body = "", .status = 200 },
+        .{ .num = (1 << 32) | 1, .text = "Rgba32Float\t1\t1\ttask\tD2\t1\t1\t1\t0", .body = &@as([16]u8, @splat(0)), .status = 200 },
+        // Status 3: bytes in a depth format, R8 storage, 2 samples, generate_mips of R32Float.
+        .{ .num = (1 << 32) | 1, .text = "Depth32\t1\t1\ttask\tD2\t1\t1\t1\t0", .body = &.{ 0, 0, 0, 0 }, .status = 3 },
+        .{ .num = (2 << 32) | 2, .text = "R8\t2\t1\ttask\tD2\t1\t1\t1\t0", .body = "", .status = 3 },
+        .{ .num = (2 << 32) | 2, .text = "Rgba8\t4\t1\ttask\tD2\t1\t1\t2\t0", .body = "", .status = 3 },
+        .{ .num = (2 << 32) | 2, .text = "R32Float\t1\t2\ttask\tD2\t1\t1\t1\t1", .body = &@as([16]u8, @splat(0)), .status = 3 },
+        // Status 9: a level short; a count of 0.
+        .{ .num = (2 << 32) | 2, .text = "R8\t1\t2\ttask\tD2\t1\t1\t1\t0", .body = &.{ 1, 2, 3, 4 }, .status = 9 },
+        .{ .num = (2 << 32) | 2, .text = "R8\t1\t1\ttask\tD2\t0\t1\t1\t0", .body = "", .status = 9 },
+    };
+    for (cases) |k| {
+        var a = call(s, 131, k.num, k.text, k.body, 0);
+        defer a.deinit(gpa);
+        std.testing.expectEqual(k.status, a.status) catch |e| {
+            std.debug.print("131 {s}: {d} {s}\n", .{ k.text, a.status, a.text });
+            return e;
+        };
+    }
+    // The Indirect usage of a buffer.
+    var ind = call(s, 123, 16, "65\tapp", "", 0);
+    defer ind.deinit(gpa);
+    try expectStatus(200, &ind);
 }
 
 test "a surface with no window: wait, kernel, frame, resize, cancel" {

@@ -141,7 +141,7 @@ check_kinds! = |io| {
 	b = device.upload!({ usage: [Storage], owner: App }, [1, 2, 3, 4, 5, 6, 7, 8])?
 	device.write!(b, 4, [9, 9, 9, 9])?
 	bytes = device.read!(b, 0, 8)?
-	t = device.texture!({ width: 2, height: 2, format: Rgba8, usage: [Sampled], mips: Bool.False, owner: App }, List.repeat(255, 16))?
+	t = device.texture!({ width: 2, height: 2, format: Rgba8, usage: [Sampled], owner: App }, List.repeat(255, 16))?
 	device.free!(t.id)
 	device.free!(b.id)
 	stale =

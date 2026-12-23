@@ -874,12 +874,12 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 109 | cancel transfer `num` (the request is aborted) | `num` the id | 200 | no |
 | 120 | GPU open (`GpuDevice.open!`; docs/design/gpu-worker-design.md 6.5) | `text` `boink:core.GpuDevice.open!` (the mark `boink build` looks for; hosts ignore it) | 200 `num` the device, `text` the adapter; 3 no GPU path on this host (`text` says what); 6 no adapter | yes |
 | 121 | compute pipeline (`Gpu.pipeline!`) | `num` the contract (1); `text` WGSL; `body` `ENTRY\nWORKGROUP\n` then `SLOT ACCESS STRIDE` lines (ACCESS `r`, `rw`, `s`). Cached by the whole `body` and the source | 200 `num` the pipeline (owner App); 9 the compiler's message or a layout mismatch | yes |
-| 122, 123 | upload (`body` the bytes, `num` the usage bits, `text` the owner); buffer (`num` the size, `text` `USAGE\tOWNER`). Owner `task`, `app` or `surface ID` | | 200 `num` the buffer; 8 out of memory | yes |
+| 122, 123 | upload (`body` the bytes, `num` the usage bits (Indirect is 64), `text` the owner); buffer (`num` the size, `text` `USAGE\tOWNER`). Owner `task`, `app` or `surface ID` | | 200 `num` the buffer; 8 out of memory | yes |
 | 124, 126 | write (`num` the buffer, `text` the offset, `body`); read (`num` the buffer, `text` `OFFSET\tLEN`) | | 200 (126: `body`); 9 out of range or a stale handle | yes |
 | 125 | dispatch (`Gpu.dispatch!`, `dispatch_grid!`) | `num` the pipeline; `text` `ID,ID,...\tX[ Y Z]` | 200 when the GPU finished; 9 a stride or binding mismatch, a stale handle, too many workgroups in one dimension | yes |
 | 127 | free any GPU handle | `num` the handle | 200 (a later use answers 9) | no |
 | 128, 129, 130 | surface of `<canvas data-gpu=NAME>` (`text` NAME); resized (`num` the surface, `text` `W\tH` the size the app knows); frame (`num` the surface) | | 128, 129: 200 `num` the surface, `text` `W\tH` in device pixels; 130: 200 at the next display frame | yes |
-| 131 | texture | `num` WIDTH * 2^32 + HEIGHT; `text` `FORMAT\tUSAGE\tMIPS\tOWNER`; `body` the first level or empty | 200 `num` the texture; 8; 9 | yes |
+| 131 | texture | `num` WIDTH * 2^32 + HEIGHT; `text` `FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE` (tags by Roc name, every field present); `body` the levels, slices and tight rows of gpu-worker-design.md 6.4, or empty | 200 `num` the texture; 3 bytes in a depth format, a format and usage pair, a sample count or generated mips that WebGPU core does not give; 8; 9 | yes |
 | 132 to 139 | GPU stage 2 (sampler, target surface, render) and kept free | | 3 in stage 1 | |
 | 140, 141, 142 | Worker submit, wait, cancel (`core.Worker`, design 7.1) | 140: `text` `NAME\tTIMEOUT_MS\tON_CANCEL`, `body` the input; 141, 142: `num` the job id | 140: 200 `num` the job id; 141: 200 `body` the output, 2 canceled, 7 timeout, 11 lost (`text`); 142: 200. The web never answers 12 (refused) | 140, 142 no; 141 yes |
 

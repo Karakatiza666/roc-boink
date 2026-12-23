@@ -21,6 +21,11 @@ import html.Html exposing [attr, el, on_click_with, text, text_of]
 #   #long     a dispatch of a long kernel under key "long"; #stop-long cancels it; #after runs
 #             a doubling kernel after it (the device still works)
 #   #surface  the surface of `<canvas data-gpu="pic">` twice (one id), its size, one frame
+#   #textures a Depth32 Target and Sampled texture, round trips of R8 layers, a volume and
+#             generated mips (a kernel reads them back), the `Indirect` usage, `Invalid` for a
+#             wrong field, `Unsupported` for bytes in a depth format, an R8 storage texture,
+#             generated mips of R32Float and 2 samples, and every kind of 132 to 149 that no
+#             stage 1 host has
 Model : { log : List(Str), kept : List(GpuDevice.Buffer) }
 
 main = App.{ init!, view }
@@ -68,15 +73,13 @@ lines = |ls| Str.join_with(ls, "\n")
 doubler : Gpu.Kernel
 doubler = {
 	contract: 1,
-	source: lines(
-		[
-			"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
-			"@compute @workgroup_size(64)",
-			"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
-			"  if (id.x < arrayLength(&v)) { v[id.x] = v[id.x] * 2u; }",
-			"}",
-		],
-	),
+	source: lines([
+		"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
+		"@compute @workgroup_size(64)",
+		"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
+		"  if (id.x < arrayLength(&v)) { v[id.x] = v[id.x] * 2u; }",
+		"}",
+	]),
 	entry: "main",
 	workgroup: 64,
 	bindings: [{ slot: 0, access: ReadWrite, stride: 4 }],
@@ -86,15 +89,13 @@ doubler = {
 cells : Gpu.Kernel
 cells = {
 	contract: 1,
-	source: lines(
-		[
-			"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
-			"@compute @workgroup_size(64)",
-			"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
-			"  if (id.x < 3u && id.y < 4u && id.z < 2u) { v[id.z * 12u + id.y * 3u + id.x] = 100u * id.z + 10u * id.y + id.x; }",
-			"}",
-		],
-	),
+	source: lines([
+		"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
+		"@compute @workgroup_size(64)",
+		"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
+		"  if (id.x < 3u && id.y < 4u && id.z < 2u) { v[id.z * 12u + id.y * 3u + id.x] = 100u * id.z + 10u * id.y + id.x; }",
+		"}",
+	]),
 	entry: "main",
 	workgroup: 64,
 	bindings: [{ slot: 0, access: ReadWrite, stride: 4 }],
@@ -104,22 +105,111 @@ cells = {
 spin : Gpu.Kernel
 spin = {
 	contract: 1,
-	source: lines(
-		[
-			"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
-			"@group(0) @binding(1) var<storage, read> n : array<u32>;",
-			"@compute @workgroup_size(64)",
-			"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
-			"  if (id.x >= arrayLength(&v)) { return; }",
-			"  var x = v[id.x];",
-			"  for (var i = 0u; i < n[0]; i = i + 1u) { x = x * 1664525u + 1013904223u; }",
-			"  v[id.x] = x;",
-			"}",
-		],
-	),
+	source: lines([
+		"@group(0) @binding(0) var<storage, read_write> v : array<u32>;",
+		"@group(0) @binding(1) var<storage, read> n : array<u32>;",
+		"@compute @workgroup_size(64)",
+		"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
+		"  if (id.x >= arrayLength(&v)) { return; }",
+		"  var x = v[id.x];",
+		"  for (var i = 0u; i < n[0]; i = i + 1u) { x = x * 1664525u + 1013904223u; }",
+		"  v[id.x] = x;",
+		"}",
+	]),
 	entry: "main",
 	workgroup: 64,
 	bindings: [{ slot: 0, access: ReadWrite, stride: 4 }, { slot: 1, access: Read, stride: 4 }],
+}
+
+# Reads every texel of an R8 texture into `out`, level by level, then slice, row and column.
+reader : Str, Str, Str -> Gpu.Kernel
+reader = |ty, loops, load| {
+	contract: 1,
+	source: lines([
+		"@group(0) @binding(0) var t : ${ty}<f32>;",
+		"@group(0) @binding(1) var<storage, read_write> out : array<u32>;",
+		"@compute @workgroup_size(1)",
+		"fn main(@builtin(global_invocation_id) id : vec3<u32>) {",
+		"  var n = 0u;",
+		"  for (var l = 0u; l < u32(textureNumLevels(t)); l = l + 1u) {",
+		"    let d = textureDimensions(t, l);",
+		loops,
+		"      out[n] = u32(round(${load}.r * 255.0));",
+		"      n = n + 1u;",
+		"    }}}",
+		"  }",
+		"}",
+	]),
+	entry: "main",
+	workgroup: 1,
+	bindings: [{ slot: 0, access: Surface, stride: 0 }, { slot: 1, access: ReadWrite, stride: 4 }],
+}
+
+layers_reader : Gpu.Kernel
+layers_reader = reader("texture_2d_array", "    for (var k = 0u; k < u32(textureNumLayers(t)); k = k + 1u) { for (var y = 0u; y < d.y; y = y + 1u) { for (var x = 0u; x < d.x; x = x + 1u) {", "textureLoad(t, vec2u(x, y), k, l)")
+
+volume_reader : Gpu.Kernel
+volume_reader = reader("texture_3d", "    for (var z = 0u; z < d.z; z = z + 1u) { for (var y = 0u; y < d.y; y = y + 1u) { for (var x = 0u; x < d.x; x = x + 1u) {", "textureLoad(t, vec3u(x, y, z), l)")
+
+plain_reader : Gpu.Kernel
+plain_reader = reader("texture_2d", "    for (var k = 0u; k < 1u; k = k + 1u) { for (var y = 0u; y < d.y; y = y + 1u) { for (var x = 0u; x < d.x; x = x + 1u) {", "textureLoad(t, vec2u(x, y), l)")
+
+# The texels of `t` as the kernel `k` reads them (`n` of them).
+texels! : Gpu(Model), Gpu.Kernel, GpuDevice.Texture, U64 => Try(Str, GpuDevice.Error)
+texels! = |gpu, k, t, n| {
+	out = gpu.buffer!({ size: 4 * n, usage: [Storage], owner: Task })?
+	p = gpu.pipeline!(k)?
+	gpu.dispatch!(p, [Tex(t), Buf(out)], 1)?
+	Ok(words(gpu.read!(out, 0, 4 * n)?))
+}
+
+# The name of an answer that is not a texture: its error, or "made".
+answer_name : Try(GpuDevice.Texture, GpuDevice.Error) -> Str
+answer_name = |r|
+	match r {
+		Ok(_) => "made"
+		Err(Invalid(_)) => "invalid"
+		Err(Unsupported(_)) => "unsupported"
+		Err(e) => GpuDevice.message(e)
+	}
+
+textures! : Io(Model) => Try(Str, GpuDevice.Error)
+textures! = |io| {
+	device = GpuDevice.open!(io)?
+	gpu = Gpu.on(device)
+	depth = answer_name(device.texture!({ width: 4, height: 4, format: Depth32, usage: [Target, Sampled], owner: Task }, []))
+	layered = device.texture!({ width: 2, height: 2, format: R8, usage: [Sampled], dimension: D2Array, layers: 2, mips: 2, owner: Task }, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100])?
+	layers = texels!(gpu, layers_reader, layered, 10)?
+	cube = device.texture!({ width: 2, height: 2, format: Rg8, usage: [Sampled], dimension: Cube, owner: Task }, List.repeat(7, 48))?
+	cube_ok = if (cube.width == 2) "cube made" else "cube not made"
+	box = device.texture!({ width: 2, height: 2, format: R8, usage: [Sampled], dimension: D3, depth: 2, mips: 2, owner: Task }, [1, 2, 3, 4, 5, 6, 7, 8, 9])?
+	volume = texels!(gpu, volume_reader, box, 9)?
+	made = device.texture!({ width: 2, height: 2, format: R8, usage: [Sampled], mips: 2, generate_mips: Bool.True, owner: Task }, [0, 100, 200, 100])?
+	generated = texels!(gpu, plain_reader, made, 5)?
+	indirect = device.buffer!({ size: 16, usage: [Indirect, Storage], owner: Task })
+	indirect_ok = if (indirect.is_ok()) "indirect made" else "indirect not made"
+	wrong = answer_name(device.texture!({ width: 2, height: 2, format: R8, usage: [Sampled], layers: 2, owner: Task }, []))
+	depth_bytes = answer_name(device.texture!({ width: 1, height: 1, format: Depth32, usage: [Sampled], owner: Task }, [0, 0, 0, 0]))
+	storage = answer_name(device.texture!({ width: 2, height: 2, format: R8, usage: [StorageWrite], owner: Task }, []))
+	float_mips = answer_name(device.texture!({ width: 2, height: 2, format: R32Float, usage: [Sampled], mips: 2, generate_mips: Bool.True, owner: Task }, List.repeat(0, 16)))
+	samples = answer_name(device.texture!({ width: 2, height: 2, format: Rgba8, usage: [Target], samples: 2, owner: Task }, []))
+	sampler =
+		match device.sampler!({ filter: Nearest, wrap: Repeat, anisotropy: 4 }) {
+			Err(Invalid(_)) => "sampler invalid"
+			_ => "sampler not invalid"
+		}
+	var $missing = []
+	for k in [132, 133, 134, 135, 136, 137, 138, 139, 143, 144, 145, 146, 147, 148, 149] {
+		match device.op!(k, 0, "", []) {
+			Err(Unsupported(_)) => {}
+			_ => {
+				$missing = $missing.append(k.to_str())
+			}
+		}
+	}
+	missing = $missing
+	others = if (missing.is_empty()) "132 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
+	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
 }
 
 kinds! : Io(Model) => Try(Str, GpuDevice.Error)
@@ -254,38 +344,69 @@ view =
 		[],
 		[
 			el("canvas", [attr("data-gpu", "pic"), attr("style", "display: block; width: 40px; height: 20px")], []),
-			button("kinds", |m, ctx| {
-				ctx.run!(|io| group!(io, kinds!))
-				m
-			}),
-			button("hold", |m, ctx| {
-				ctx.latest!("hold", hold!)
-				m
-			}),
-			button("stop", |m, ctx| {
-				ctx.cancel!("hold")
-				m
-			}),
-			button("probe", |m, ctx| {
-				ctx.run!(|io| group!(io, probe!))
-				m
-			}),
-			button("long", |m, ctx| {
-				ctx.latest!("long", long!)
-				m
-			}),
-			button("stop-long", |m, ctx| {
-				ctx.cancel!("long")
-				{ ..m, log: m.log.append("long canceled") }
-			}),
-			button("after", |m, ctx| {
-				ctx.run!(|io| group!(io, after!))
-				m
-			}),
-			button("surface", |m, ctx| {
-				ctx.run!(|io| group!(io, surface!))
-				m
-			}),
+			button(
+				"kinds",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, kinds!))
+					m
+				},
+			),
+			button(
+				"hold",
+				|m, ctx| {
+					ctx.latest!("hold", hold!)
+					m
+				},
+			),
+			button(
+				"stop",
+				|m, ctx| {
+					ctx.cancel!("hold")
+					m
+				},
+			),
+			button(
+				"probe",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, probe!))
+					m
+				},
+			),
+			button(
+				"long",
+				|m, ctx| {
+					ctx.latest!("long", long!)
+					m
+				},
+			),
+			button(
+				"stop-long",
+				|m, ctx| {
+					ctx.cancel!("long")
+					{ ..m, log: m.log.append("long canceled") }
+				},
+			),
+			button(
+				"after",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, after!))
+					m
+				},
+			),
+			button(
+				"surface",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, surface!))
+					m
+				},
+			),
+			button(
+				"textures",
+				|m, ctx| {
+					ctx.run!(|io| group!(io, textures!))
+					m
+				},
+			),
 			el("p", [attr("id", "log")], [text_of(|m| Str.join_with(m.log, " | "))]),
 		],
 	)

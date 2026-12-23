@@ -14,16 +14,24 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	## A texture on the device.
 	Texture := { id : U64, width : U32, height : U32, format : GpuDevice.Format }
 
-	## A sampler (stage 2: `sampler!` answers `Unsupported` until then).
+	## A sampler (stage 2: a stage 1 host answers `Unsupported`).
 	Sampler := { id : U64 }
 
 	## The GPU picture of an element, in device pixels. `Storage`: a kernel writes it
 	## (`Gpu.Bind` `Surf`), `frame!` shows it.
 	Surface := { id : U64, width : U32, height : U32, mode : GpuDevice.Mode }
 
-	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst]
+	## `Indirect`: the arguments of an indirect draw or dispatch.
+	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]
 	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
-	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32]
+
+	## The depth formats `Depth32` and `Depth24Stencil8` take no initial data.
+	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32, R8, Rg8, Rg16Float, Bgra8, Bgra8Srgb, Rgba32Float, Depth24Stencil8]
+	Wrap : [Clamp, Repeat, Mirror]
+
+	## `None`: a normal sampler. Else a comparison sampler with this function.
+	Compare : [None, Less, LessEqual, Equal, GreaterEqual, Greater, NotEqual, Always, Never]
+	Dimension : [D2, D2Array, Cube, D3]
 	Mode : [Storage, Target]
 
 	## Who frees a resource. `Task`: the end of the task scope that made it, also a
@@ -86,30 +94,60 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	frame! : GpuDevice(s), GpuDevice.Surface => Try({}, GpuDevice.Error)
 	frame! = |d, sf| done_of(d.io.op!(130, sf.id, "", []))
 
-	## Empty bytes: uninitialized. Else the first level, tightly packed rows.
-	texture! : GpuDevice(s), { width : U32, height : U32, format : GpuDevice.Format, usage : List(GpuDevice.TextureUsage), mips : Bool, owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Texture, GpuDevice.Error)
+	## A texture. Empty bytes: no initial data. Else the levels in order (level 0 first; with
+	## `generate_mips` level 0 only), in each level the slices (layers, cube faces +X, -X, +Y,
+	## -Y, +Z, -Z, or z = 0 first), in each slice the rows top to bottom, tightly packed.
+	## Defaults: `dimension` D2, `layers` 1, `depth` 1, `samples` 1, `mips` 1, `generate_mips`
+	## False. `Invalid` for a wrong value (a 0 count, `layers` without D2Array or Cube, `depth`
+	## without D3, too many mips, a byte length that does not match); `Unsupported` for a
+	## format, usage or sample count that the host cannot make, and for bytes in a depth format.
+	texture! : GpuDevice(s), { width : U32, height : U32, format : GpuDevice.Format, usage : List(GpuDevice.TextureUsage), dimension ?: GpuDevice.Dimension, layers ?: U32, depth ?: U32, samples ?: U8, mips ?: U32, generate_mips ?: Bool, owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Texture, GpuDevice.Error)
 	texture! = |d, o, bytes| {
-		size = o.width.to_u64().shl_wrap(32).bitwise_or(o.height.to_u64())
-		bits = o.usage.fold(0.U64, |acc, u| acc.bitwise_or(texture_usage_bit(u)))
-		text = "${format_text(o.format)}\t${bits.to_str()}\t${if (o.mips) "1" else "0"}\t${owner_text(o.owner)}"
-		a = d.io.op!(131, size, text, bytes)
-		if (a.status == 200) Ok({ id: a.num, width: o.width, height: o.height, format: o.format }) else Err(error_of(a))
+		t = {
+			width: o.width,
+			height: o.height,
+			format: o.format,
+			dimension: o.?dimension ?? D2,
+			layers: o.?layers ?? 1,
+			depth: o.?depth ?? 1,
+			samples: o.?samples ?? 1,
+			mips: o.?mips ?? 1,
+			generate: o.?generate_mips ?? Bool.False,
+		}
+		match texture_check(t, bytes.len()) {
+			Err(why) => Err(Invalid(why))
+			Ok({}) => {
+				size = o.width.to_u64().shl_wrap(32).bitwise_or(o.height.to_u64())
+				bits = o.usage.fold(0.U64, |acc, u| acc.bitwise_or(texture_usage_bit(u)))
+				a = d.io.op!(131, size, texture_text(t, bits, owner_text(o.owner)), bytes)
+				if (a.status == 200) Ok({ id: a.num, width: o.width, height: o.height, format: o.format }) else Err(error_of(a))
+			}
+		}
 	}
 
-	## A sampler. Stage 2: a stage 1 host answers `Unsupported`.
-	sampler! : GpuDevice(s), { filter : [Nearest, Linear], wrap : [Clamp, Repeat, Mirror] } => Try(GpuDevice.Sampler, GpuDevice.Error)
+	## A sampler. `filter` is for magnification, minification and the mip level. Defaults:
+	## `wrap_u`, `wrap_v`, `wrap_w` the `wrap`, `compare` None, `anisotropy` 1, `lod_min` 0,
+	## `lod_max` 32. `Invalid` for `anisotropy` 0, `anisotropy` above 1 with `Nearest`, a
+	## `lod_min` below 0 or above `lod_max`. Stage 2: a stage 1 host answers `Unsupported`.
+	sampler! : GpuDevice(s), { filter : [Nearest, Linear], wrap : GpuDevice.Wrap, wrap_u ?: GpuDevice.Wrap, wrap_v ?: GpuDevice.Wrap, wrap_w ?: GpuDevice.Wrap, compare ?: GpuDevice.Compare, anisotropy ?: U8, lod_min ?: F32, lod_max ?: F32 } => Try(GpuDevice.Sampler, GpuDevice.Error)
 	sampler! = |d, o| {
-		f = match o.filter {
-			Nearest => "nearest"
-			Linear => "linear"
+		sp = {
+			filter: o.filter,
+			wrap_u: o.?wrap_u ?? o.wrap,
+			wrap_v: o.?wrap_v ?? o.wrap,
+			wrap_w: o.?wrap_w ?? o.wrap,
+			compare: o.?compare ?? None,
+			anisotropy: o.?anisotropy ?? 1,
+			lod_min: o.?lod_min ?? 0,
+			lod_max: o.?lod_max ?? 32,
 		}
-		w = match o.wrap {
-			Clamp => "clamp"
-			Repeat => "repeat"
-			Mirror => "mirror"
+		match sampler_check(sp) {
+			Err(why) => Err(Invalid(why))
+			Ok({}) => {
+				a = d.io.op!(132, 0, sampler_text(sp), [])
+				if (a.status == 200) Ok({ id: a.num }) else Err(error_of(a))
+			}
 		}
-		a = d.io.op!(132, 0, "${f}\t${w}", [])
-		if (a.status == 200) Ok({ id: a.num }) else Err(error_of(a))
 	}
 
 	## The surface of the element named `name`, in `Target` mode: draws go to the screen
@@ -186,6 +224,7 @@ usage_bits = |us|
 					Index => 8
 					CopySrc => 16
 					CopyDst => 32
+					Indirect => 64
 				},
 			),
 	)
@@ -200,15 +239,169 @@ texture_usage_bit = |u|
 		CopyDst => 16
 	}
 
+# Kinds 131 and 132 send each tag by its Roc name (6.5).
 format_text : GpuDevice.Format -> Str
 format_text = |f|
 	match f {
-		Rgba8 => "rgba8unorm"
-		Rgba8Srgb => "rgba8unorm-srgb"
-		Rgba16Float => "rgba16float"
-		R32Float => "r32float"
-		Depth32 => "depth32float"
+		Rgba8 => "Rgba8"
+		Rgba8Srgb => "Rgba8Srgb"
+		Rgba16Float => "Rgba16Float"
+		R32Float => "R32Float"
+		Depth32 => "Depth32"
+		R8 => "R8"
+		Rg8 => "Rg8"
+		Rg16Float => "Rg16Float"
+		Bgra8 => "Bgra8"
+		Bgra8Srgb => "Bgra8Srgb"
+		Rgba32Float => "Rgba32Float"
+		Depth24Stencil8 => "Depth24Stencil8"
 	}
+
+# Bytes per texel; 0 for a depth format (no initial data).
+texel_bytes : GpuDevice.Format -> U64
+texel_bytes = |f|
+	match f {
+		R8 => 1
+		Rg8 => 2
+		Rgba8 | Rgba8Srgb | Bgra8 | Bgra8Srgb | Rg16Float | R32Float => 4
+		Rgba16Float => 8
+		Rgba32Float => 16
+		Depth32 | Depth24Stencil8 => 0
+	}
+
+dimension_text : GpuDevice.Dimension -> Str
+dimension_text = |m|
+	match m {
+		D2 => "D2"
+		D2Array => "D2Array"
+		Cube => "Cube"
+		D3 => "D3"
+	}
+
+# The fields of kind 131, the defaults filled in.
+TextureSpec : { width : U32, height : U32, format : GpuDevice.Format, dimension : GpuDevice.Dimension, layers : U32, depth : U32, samples : U8, mips : U32, generate : Bool }
+
+# Size `n` at level `i`: max(1, n >> i).
+at_level : U32, U32 -> U64
+at_level = |n, i| {
+	m = if (i >= 32) 0 else n.shr_zf_wrap(i.to_u8_wrap())
+	if (m == 0) 1 else m.to_u64()
+}
+
+# The number of levels of the full chain of the largest size (the depth counts for D3 only).
+full_mips : TextureSpec -> U32
+full_mips = |t| {
+	wh = if (t.width > t.height) t.width else t.height
+	big = if (t.dimension == D3 and t.depth > wh) t.depth else wh
+	var $n = 1.U32
+	var $s = big
+	while $s > 1 {
+		$s = $s.shr_zf_wrap(1)
+		$n = $n + 1
+	}
+	$n
+}
+
+# The byte length of the upload (6.4): the levels sent, each slice of each level, tight rows.
+upload_len : TextureSpec -> U64
+upload_len = |t| {
+	px = texel_bytes(t.format)
+	levels = if (t.generate) 1 else t.mips
+	var $sum = 0.U64
+	var $i = 0.U32
+	while $i < levels {
+		slices =
+			match t.dimension {
+				D2 => 1
+				D2Array => t.layers.to_u64()
+				Cube => 6 * t.layers.to_u64()
+				D3 => at_level(t.depth, $i)
+			}
+		$sum = $sum + at_level(t.width, $i) * at_level(t.height, $i) * slices * px
+		$i = $i + 1
+	}
+	$sum
+}
+
+# The wrong values of kind 131 (status 9 before the host). A depth format with bytes, a format
+# and usage pair or a sample count that the device cannot make are for the host (status 3).
+texture_check : TextureSpec, U64 -> Try({}, Str)
+texture_check = |t, len|
+	if t.width == 0 or t.height == 0 {
+		Err("a ${t.width.to_str()}x${t.height.to_str()} texture")
+	} else if t.layers == 0 or t.depth == 0 or t.samples == 0 or t.mips == 0 {
+		Err("a texture count of 0 (layers, depth, samples or mips)")
+	} else if t.layers != 1 and t.dimension != D2Array and t.dimension != Cube {
+		Err("layers ${t.layers.to_str()} need D2Array or Cube")
+	} else if t.depth != 1 and t.dimension != D3 {
+		Err("depth ${t.depth.to_str()} needs D3")
+	} else if t.dimension == Cube and t.width != t.height {
+		Err("a Cube texture needs width = height")
+	} else if t.samples > 1 and (t.dimension != D2 or t.mips != 1 or len > 0) {
+		Err("samples ${t.samples.to_str()} need D2, one mip level and no initial data")
+	} else if t.mips > full_mips(t) {
+		Err("${t.mips.to_str()} mips, the full chain is ${full_mips(t).to_str()}")
+	} else if t.generate and len == 0 {
+		Err("generate_mips needs the bytes of level 0")
+	} else if len > 0 and texel_bytes(t.format) > 0 and len != upload_len(t) {
+		Err("${len.to_str()} bytes for a ${format_text(t.format)} texture of ${upload_len(t).to_str()} bytes")
+	} else {
+		Ok({})
+	}
+
+# Kind 131 `text`: "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE".
+texture_text : TextureSpec, U64, Str -> Str
+texture_text = |t, bits, owner|
+	Str.join_with([format_text(t.format), bits.to_str(), t.mips.to_str(), owner, dimension_text(t.dimension), t.layers.to_str(), t.depth.to_str(), t.samples.to_str(), if (t.generate) "1" else "0"], "\t")
+
+# The fields of kind 132, the defaults filled in.
+SamplerSpec : { filter : [Nearest, Linear], wrap_u : GpuDevice.Wrap, wrap_v : GpuDevice.Wrap, wrap_w : GpuDevice.Wrap, compare : GpuDevice.Compare, anisotropy : U8, lod_min : F32, lod_max : F32 }
+
+wrap_text : GpuDevice.Wrap -> Str
+wrap_text = |w|
+	match w {
+		Clamp => "Clamp"
+		Repeat => "Repeat"
+		Mirror => "Mirror"
+	}
+
+compare_text : GpuDevice.Compare -> Str
+compare_text = |c|
+	match c {
+		None => "None"
+		Less => "Less"
+		LessEqual => "LessEqual"
+		Equal => "Equal"
+		GreaterEqual => "GreaterEqual"
+		Greater => "Greater"
+		NotEqual => "NotEqual"
+		Always => "Always"
+		Never => "Never"
+	}
+
+# The wrong values of kind 132 (status 9 before the host).
+sampler_check : SamplerSpec -> Try({}, Str)
+sampler_check = |sp|
+	if sp.anisotropy == 0 {
+		Err("anisotropy 0")
+	} else if sp.anisotropy > 1 and sp.filter == Nearest {
+		Err("anisotropy ${sp.anisotropy.to_str()} needs filter Linear")
+	} else if sp.lod_min < 0 or sp.lod_min > sp.lod_max {
+		Err("lod_min ${sp.lod_min.to_str()} and lod_max ${sp.lod_max.to_str()}")
+	} else {
+		Ok({})
+	}
+
+# Kind 132 `text`: "FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX".
+sampler_text : SamplerSpec -> Str
+sampler_text = |sp| {
+	f =
+		match sp.filter {
+			Nearest => "Nearest"
+			Linear => "Linear"
+		}
+	Str.join_with([f, wrap_text(sp.wrap_u), wrap_text(sp.wrap_v), wrap_text(sp.wrap_w), compare_text(sp.compare), sp.anisotropy.to_str(), sp.lod_min.to_str(), sp.lod_max.to_str()], "\t")
+}
 
 # The owner on the wire: "task", "app" or "surface ID".
 owner_text : GpuDevice.Owner -> Str
@@ -234,3 +427,94 @@ expect {
 expect error_of({ status: 9, num: 0, text: "stale handle 7", body: [] }) == Invalid("stale handle 7")
 
 expect error_of({ status: 3, num: 0, text: "no WebGPU", body: [] }) == Unsupported("no WebGPU")
+
+expect usage_bits([Indirect]) == 64
+
+# Kind 131 checks (status 9 before the host).
+tex : TextureSpec
+tex = { width: 4, height: 2, format: Rgba8, dimension: D2, layers: 1, depth: 1, samples: 1, mips: 1, generate: Bool.False }
+
+expect texture_check(tex, 32) == Ok({})
+
+expect texture_check(tex, 0) == Ok({})
+
+expect texture_check({ ..tex, width: 0 }, 0) == Err("a 0x2 texture")
+
+expect texture_check({ ..tex, height: 0 }, 0) == Err("a 4x0 texture")
+
+expect texture_check({ ..tex, layers: 0, dimension: D2Array }, 0).is_err()
+
+expect texture_check({ ..tex, depth: 0, dimension: D3 }, 0).is_err()
+
+expect texture_check({ ..tex, samples: 0 }, 0).is_err()
+
+expect texture_check({ ..tex, mips: 0 }, 0).is_err()
+
+expect texture_check({ ..tex, layers: 2 }, 0) == Err("layers 2 need D2Array or Cube")
+
+expect texture_check({ ..tex, layers: 2, dimension: D2Array }, 64) == Ok({})
+
+expect texture_check({ ..tex, depth: 3 }, 0) == Err("depth 3 needs D3")
+
+expect texture_check({ ..tex, width: 2, dimension: Cube }, 6 * 16) == Ok({})
+
+expect texture_check({ ..tex, dimension: Cube }, 0) == Err("a Cube texture needs width = height")
+
+expect texture_check({ ..tex, samples: 4 }, 0) == Ok({})
+
+expect texture_check({ ..tex, samples: 4, mips: 2 }, 0).is_err()
+
+expect texture_check({ ..tex, samples: 4, dimension: D2Array }, 0).is_err()
+
+expect texture_check({ ..tex, samples: 4 }, 32).is_err()
+
+expect texture_check({ ..tex, mips: 3 }, 0) == Ok({})
+
+expect texture_check({ ..tex, mips: 4 }, 0) == Err("4 mips, the full chain is 3")
+
+expect texture_check({ ..tex, width: 2, height: 2, depth: 8, dimension: D3, mips: 4 }, 0) == Ok({})
+
+expect texture_check({ ..tex, generate: Bool.True, mips: 3 }, 0) == Err("generate_mips needs the bytes of level 0")
+
+expect texture_check({ ..tex, generate: Bool.True, mips: 3 }, 32) == Ok({})
+
+expect texture_check(tex, 31) == Err("31 bytes for a Rgba8 texture of 32 bytes")
+
+# A depth format with bytes is the host's (status 3).
+expect texture_check({ ..tex, format: Depth32 }, 32) == Ok({})
+
+# The byte layout: levels 4x2, 2x1, 1x1 of Rgba8 = 32 + 8 + 4.
+expect upload_len({ ..tex, mips: 3 }) == 44
+
+expect upload_len({ ..tex, format: R8, dimension: D2Array, layers: 3, mips: 2 }) == 3 * 8 + 3 * 2
+
+expect upload_len({ ..tex, format: Rg8, width: 2, height: 2, dimension: Cube, layers: 1 }) == 6 * 8
+
+# D3: the depth halves with the level, the layers do not.
+expect upload_len({ ..tex, format: R8, width: 2, height: 2, depth: 4, dimension: D3, mips: 3 }) == 16 + 2 + 1
+
+expect upload_len({ ..tex, format: Rgba32Float, mips: 3, generate: Bool.True }) == 128
+
+expect texture_text({ ..tex, mips: 3, generate: Bool.True }, 9, "app") == "Rgba8\t9\t3\tapp\tD2\t1\t1\t1\t1"
+
+expect full_mips({ ..tex, width: 1, height: 1 }) == 1
+
+# Kind 132 checks (status 9 before the host).
+smp : SamplerSpec
+smp = { filter: Linear, wrap_u: Clamp, wrap_v: Repeat, wrap_w: Mirror, compare: None, anisotropy: 1, lod_min: 0, lod_max: 32 }
+
+expect sampler_check(smp) == Ok({})
+
+expect sampler_check({ ..smp, anisotropy: 0 }) == Err("anisotropy 0")
+
+expect sampler_check({ ..smp, anisotropy: 8 }) == Ok({})
+
+expect sampler_check({ ..smp, anisotropy: 8, filter: Nearest }) == Err("anisotropy 8 needs filter Linear")
+
+expect sampler_check({ ..smp, lod_min: 4, lod_max: 2 }).is_err()
+
+expect sampler_check({ ..smp, lod_min: -1 }).is_err()
+
+expect sampler_check({ ..smp, lod_min: 2, lod_max: 2 }) == Ok({})
+
+expect sampler_text({ ..smp, compare: LessEqual }) == "Linear\tClamp\tRepeat\tMirror\tLessEqual\t1\t0\t32"

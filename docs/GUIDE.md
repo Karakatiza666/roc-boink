@@ -442,10 +442,48 @@ Both are called from a task, because each call can wait. A handler starts the ta
 | 2 | `Canceled` | The task was canceled. Write nothing |
 | 3 | `Unsupported(text)` | This host or browser has no such path |
 | 6 | `NoGpu` | No GPU adapter |
-| 9 | `Invalid(text)` | A stale handle, a layout that does not match the kernel, or WGSL that does not compile |
+| 9 | `Invalid(text)` | A stale handle, a layout that does not match the kernel, WGSL that does not compile, or a wrong field of a texture or a sampler |
 | 11 | `Lost(text)` | The device was lost, or a job crashed |
 
 A job has its own errors: `Timeout` (status 7), `Canceled` (2), `Unsupported` (3) and `Lost(text)` (11). `GpuDevice.message` and `Worker.message` give one line of text for an error, for a status line.
+
+### Textures and samplers
+
+`GpuDevice.texture!` makes a texture. The fields with `?:` are optional:
+
+```roc
+# Two layers of 2 by 2 texels and two mip levels: 2 * 4 + 2 * 1 bytes.
+t = device.texture!({ width: 2, height: 2, format: R8, usage: [Sampled], dimension: D2Array, layers: 2, mips: 2, owner: Task }, bytes)?
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `dimension` | `D2` | `D2`, `D2Array`, `Cube` or `D3` |
+| `layers` | 1 | `D2Array`: the number of layers. `Cube`: the number of cubes, 6 layers each |
+| `depth` | 1 | `D3`: the size on the third axis |
+| `samples` | 1 | Samples per texel. Above 1: `D2` only, one mip level, no bytes |
+| `mips` | 1 | The number of mip levels, from 1 to the full chain of the largest size |
+| `generate_mips` | `False` | The bytes hold level 0 only, and the host makes the other levels from it |
+
+The bytes, with no header and no padding: the mip levels in order (level 0 first; with `generate_mips`, level 0 only). In each level, the slices in order: the layers, the cube faces +X, -X, +Y, -Y, +Z, -Z of each cube, or z = 0 first for `D3`. In each slice, the rows from top to bottom, each row the level width times the bytes per texel. Level i has the size max(1, size >> i) on each axis. The layer count stays the same in each level. The depth of a `D3` texture does not. An empty list gives a texture with no initial data.
+
+| Formats | Bytes per texel |
+|---|---|
+| `R8` | 1 |
+| `Rg8` | 2 |
+| `Rgba8`, `Rgba8Srgb`, `Bgra8`, `Bgra8Srgb`, `Rg16Float`, `R32Float` | 4 |
+| `Rgba16Float` | 8 |
+| `Rgba32Float` | 16 |
+| `Depth32`, `Depth24Stencil8` | No bytes |
+
+`GpuDevice.sampler!` takes `filter` (`Nearest` or `Linear`) and `wrap` (`Clamp`, `Repeat` or `Mirror`). Optional fields: `wrap_u`, `wrap_v` and `wrap_w` (default `wrap`), `compare` (default `None`, else a comparison sampler), `anisotropy` (default 1; above 1 needs `Linear`), `lod_min` and `lod_max` (default 0 and 32). No host makes samplers yet: each answers `Unsupported`.
+
+| Answer | When |
+|---|---|
+| `Invalid` (from `core`, before the host) | A size or count of 0, `layers` without `D2Array` or `Cube`, `depth` without `D3`, a `Cube` that is not square, `samples` with more than one level or with bytes, more mips than the full chain, `generate_mips` with no bytes, a byte length that does not match. A sampler with `anisotropy` 0, `anisotropy` above 1 with `Nearest`, or `lod_min` below 0 or above `lod_max` |
+| `Unsupported` (from the host) | Bytes in a depth format. A storage texture (`StorageWrite`) of a format other than `Rgba8`, `Rgba16Float`, `R32Float` and `Rgba32Float`. A sample count other than 1 or 4, or 4 of `Rgba32Float`. `generate_mips` of a format other than `R8`, `Rg8`, `Rgba8`, `Rgba8Srgb`, `Bgra8` and `Bgra8Srgb` |
+
+Every host with a GPU path gives these answers, because each one uses the format table of WebGPU core. The host makes generated mips on the CPU: each texel is the mean of the 2 by 2 texels under it (2 by 2 by 2 for `D3`), with sRGB colors in linear light. The `Indirect` usage of a buffer is for the arguments of an indirect draw or dispatch.
 
 ### A job
 

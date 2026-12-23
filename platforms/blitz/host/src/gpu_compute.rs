@@ -266,7 +266,7 @@ fn pad4(n: u64) -> u64 {
 
 fn buffer_usage(bits: u64) -> wgpu::BufferUsages {
     use wgpu::BufferUsages as U;
-    let table = [U::STORAGE, U::UNIFORM, U::VERTEX, U::INDEX, U::COPY_SRC, U::COPY_DST];
+    let table = [U::STORAGE, U::UNIFORM, U::VERTEX, U::INDEX, U::COPY_SRC, U::COPY_DST, U::INDIRECT];
     table.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).fold(U::COPY_DST | U::COPY_SRC, |u, (_, f)| u | *f)
 }
 
@@ -276,17 +276,153 @@ fn texture_usage(bits: u64) -> wgpu::TextureUsages {
     table.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).fold(U::empty(), |u, (_, f)| u | *f)
 }
 
-/// The format of the wire and its bytes per pixel.
-fn format_of(t: &str) -> Option<(wgpu::TextureFormat, u32)> {
+/// A texture format of kind 131 by its Roc name (6.4): the wgpu format, bytes per texel (0: a
+/// depth format, no initial data), and what WebGPU core gives besides Sampled and Target, as
+/// hostlib/gpu/table.zig `formats` and gpu.js `FORMATS`: storage, 4 samples, mips made on the CPU
+/// (8-bit formats), sRGB colors.
+struct Format {
+    f: wgpu::TextureFormat,
+    px: u32,
+    storage: bool,
+    ms4: bool,
+    cpu_mips: bool,
+    srgb: bool,
+}
+
+fn format_of(t: &str) -> Option<Format> {
     use wgpu::TextureFormat as F;
-    Some(match t {
-        "rgba8unorm" => (F::Rgba8Unorm, 4),
-        "rgba8unorm-srgb" => (F::Rgba8UnormSrgb, 4),
-        "rgba16float" => (F::Rgba16Float, 8),
-        "r32float" => (F::R32Float, 4),
-        "depth32float" => (F::Depth32Float, 4),
+    let (f, px, storage, ms4, cpu_mips, srgb) = match t {
+        "R8" => (F::R8Unorm, 1, false, true, true, false),
+        "Rg8" => (F::Rg8Unorm, 2, false, true, true, false),
+        "Rgba8" => (F::Rgba8Unorm, 4, true, true, true, false),
+        "Rgba8Srgb" => (F::Rgba8UnormSrgb, 4, false, true, true, true),
+        "Bgra8" => (F::Bgra8Unorm, 4, false, true, true, false),
+        "Bgra8Srgb" => (F::Bgra8UnormSrgb, 4, false, true, true, true),
+        "Rg16Float" => (F::Rg16Float, 4, false, true, false, false),
+        "Rgba16Float" => (F::Rgba16Float, 8, true, true, false, false),
+        "R32Float" => (F::R32Float, 4, true, true, false, false),
+        "Rgba32Float" => (F::Rgba32Float, 16, true, false, false, false),
+        "Depth32" => (F::Depth32Float, 0, false, true, false, false),
+        "Depth24Stencil8" => (F::Depth24PlusStencil8, 0, false, true, false, false),
         _ => return None,
-    })
+    };
+    Some(Format { f, px, storage, ms4, cpu_mips, srgb })
+}
+
+/// Size `n` at level `i`: max(1, n >> i).
+fn level(n: u32, i: u32) -> u32 {
+    n.checked_shr(i).unwrap_or(0).max(1)
+}
+
+/// Kind 131 `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE".
+struct TextureSpec {
+    w: u32,
+    h: u32,
+    format: Format,
+    usage: u64,
+    mips: u32,
+    dim: String,
+    layers: u32,
+    depth: u32,
+    samples: u32,
+    generate: bool,
+}
+
+impl TextureSpec {
+    /// A text that is not kind 131's: None (status 9). core checks the other wrong values first.
+    fn parse(num: u64, text: &str) -> Option<TextureSpec> {
+        let w: Vec<&str> = text.split('\t').collect();
+        let count = |k: usize| w.get(k).and_then(|v| v.parse::<u32>().ok()).filter(|v| *v > 0);
+        let t = TextureSpec {
+            w: (num >> 32) as u32,
+            h: num as u32,
+            format: format_of(w.first()?)?,
+            usage: w.get(1)?.parse().ok()?,
+            mips: count(2)?,
+            dim: w.get(4).filter(|d| ["D2", "D2Array", "Cube", "D3"].contains(d))?.to_string(),
+            layers: count(5)?,
+            depth: count(6)?,
+            samples: count(7)?,
+            generate: w.get(8) == Some(&"1"),
+        };
+        (t.w > 0 && t.h > 0).then_some(t)
+    }
+
+    /// The slices of level `i`: 1, the layers, 6 per cube, or the depth of the level (D3).
+    fn slices(&self, i: u32) -> u32 {
+        match self.dim.as_str() {
+            "D2" => 1,
+            "D2Array" => self.layers,
+            "Cube" => 6 * self.layers,
+            _ => level(self.depth, i),
+        }
+    }
+
+    /// The levels in the bytes: level 0 only with GENERATE.
+    fn sent(&self) -> u32 {
+        if self.generate { 1 } else { self.mips }
+    }
+
+    fn level_len(&self, i: u32) -> usize {
+        level(self.w, i) as usize * level(self.h, i) as usize * self.slices(i) as usize * self.format.px as usize
+    }
+
+    /// Status 3 (6.4): what this host cannot make.
+    fn unsupported(&self, body_len: usize) -> Option<&'static str> {
+        let f = &self.format;
+        if body_len > 0 && f.px == 0 {
+            Some("a depth format takes no initial data")
+        } else if self.usage & 2 != 0 && !f.storage {
+            Some("this format as a storage texture is not in WebGPU core")
+        } else if self.samples > 1 && (self.samples != 4 || !f.ms4) {
+            Some("this sample count of this format: WebGPU core has 1 or 4")
+        } else if self.generate && !f.cpu_mips {
+            Some("generate_mips of this format is not on this host")
+        } else {
+            None
+        }
+    }
+}
+
+fn to_linear(v: u8) -> f32 {
+    let x = v as f32 / 255.0;
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+}
+
+fn to_srgb(v: f32) -> f32 {
+    255.0 * if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// The next mip level of 8-bit texels (as hostlib/gpu/table.zig `halve`): each texel the mean of
+/// the 2 by 2 (D3: 2 by 2 by 2) texels under it, clamped at the edge; sRGB colors in linear light.
+fn halve(src: &[u8], w: u32, h: u32, n: u32, volume: bool, px: u32, srgb: bool) -> Vec<u8> {
+    let (w, h, n, px) = (w as usize, h as usize, n as usize, px as usize);
+    let (w2, h2) = ((w / 2).max(1), (h / 2).max(1));
+    let n2 = if volume { (n / 2).max(1) } else { n };
+    let zs = if volume { 2 } else { 1 };
+    let mut out = vec![0u8; w2 * h2 * n2 * px];
+    for z in 0..n2 {
+        for y in 0..h2 {
+            for x in 0..w2 {
+                for c in 0..px {
+                    let lin = srgb && c < 3;
+                    let mut sum = 0.0f32;
+                    for dz in 0..zs {
+                        for dy in 0..2 {
+                            for dx in 0..2 {
+                                let sz = if volume { (2 * z + dz).min(n - 1) } else { z };
+                                let v = src[((sz * h + (2 * y + dy).min(h - 1)) * w + (2 * x + dx).min(w - 1)) * px + c];
+                                sum += if lin { to_linear(v) } else { v as f32 };
+                            }
+                        }
+                    }
+                    let m = sum / (4 * zs) as f32;
+                    out[((z * h2 + y) * w2 + x) * px + c] = (if lin { to_srgb(m) } else { m }).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+    out
 }
 
 fn poller(g: &mut Gpu) -> mpsc::Sender<Job> {
@@ -502,7 +638,7 @@ pub fn call(kind: u32, num: u64, text: &str, body: &[u8], io: &mut dyn TaskIo) -
         130 => frame(num, io),
         131 => {
             let r = on_main(|| with(|g| texture(g, num, text, body)));
-            own(r, text.rsplit('\t').next().unwrap_or(""), 131, io)
+            own(r, text.split('\t').nth(3).unwrap_or(""), 131, io)
         }
         _ => fail(3, format!("not on this host: GPU kind {kind}")),
     }
@@ -625,31 +761,45 @@ fn write(g: &mut Gpu, id: u64, text: &str, body: &[u8]) -> Reply {
     }
 }
 
+/// Kind 131: `num` WIDTH * 2^32 + HEIGHT, `body` the bytes of 6.4 (levels, slices, tight rows).
 fn texture(g: &mut Gpu, num: u64, text: &str, body: &[u8]) -> Reply {
-    let w: Vec<&str> = text.split('\t').collect();
-    let (width, height) = ((num >> 32) as u32, num as u32);
-    let Some((format, px)) = w.first().and_then(|f| format_of(f)) else { return fail(9, format!("texture format {:?}", w.first().unwrap_or(&""))) };
-    let usage = w.get(1).and_then(|u| u.parse().ok()).unwrap_or(0);
-    let mips = if w.get(2) == Some(&"1") { 32 - width.max(height).max(1).leading_zeros() } else { 1 };
-    let owner = owner_of(w.get(3).unwrap_or(&""));
-    if !body.is_empty() && body.len() as u64 != width as u64 * height as u64 * px as u64 {
-        return fail(9, format!("{} bytes for a {width}x{height} {} texture", body.len(), w[0]));
+    let Some(t) = TextureSpec::parse(num, text) else { return fail(9, format!("texture {text:?}")) };
+    let owner = owner_of(text.split('\t').nth(3).unwrap_or(""));
+    let name = text.split('\t').next().unwrap_or("");
+    if let Some(why) = t.unsupported(body.len()) {
+        return fail(3, format!("{name}: {why} on blitz"));
+    }
+    let len: usize = (0..t.sent()).map(|i| t.level_len(i)).sum();
+    if !body.is_empty() && body.len() != len {
+        return fail(9, format!("{} bytes for a {name} texture of {len} bytes", body.len()));
     }
     let (d, q) = g.dev().map(|d| (d.device.clone(), d.queue.clone())).expect("open");
+    let extent = |i: u32| wgpu::Extent3d { width: level(t.w, i), height: level(t.h, i), depth_or_array_layers: t.slices(i) };
     let made = scoped(&d, || {
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let tex = d.create_texture(&wgpu::TextureDescriptor {
             label: Some("boink texture"),
-            size,
-            mip_level_count: mips,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: texture_usage(usage) | if body.is_empty() { wgpu::TextureUsages::empty() } else { wgpu::TextureUsages::COPY_DST },
+            size: extent(0),
+            mip_level_count: t.mips,
+            sample_count: t.samples,
+            dimension: if t.dim == "D3" { wgpu::TextureDimension::D3 } else { wgpu::TextureDimension::D2 },
+            format: t.format.f,
+            usage: texture_usage(t.usage) | if body.is_empty() { wgpu::TextureUsages::empty() } else { wgpu::TextureUsages::COPY_DST },
             view_formats: &[],
         });
-        if !body.is_empty() {
-            q.write_texture(tex.as_image_copy(), body, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * px), rows_per_image: None }, size);
+        // write_texture takes tight rows: the 256-byte row alignment is for buffer copies only.
+        let (mut off, mut made) = (0, Vec::new());
+        for i in 0..if body.is_empty() { 0 } else { t.mips } {
+            let bytes: &[u8] = if i < t.sent() {
+                &body[off..off + t.level_len(i)]
+            } else {
+                let prev: &[u8] = if made.is_empty() { &body[..t.level_len(0)] } else { &made };
+                made = halve(prev, level(t.w, i - 1), level(t.h, i - 1), t.slices(i - 1), t.dim == "D3", t.format.px, t.format.srgb);
+                &made
+            };
+            off += bytes.len();
+            let at = wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: i, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All };
+            let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(level(t.w, i) * t.format.px), rows_per_image: Some(level(t.h, i)) };
+            q.write_texture(at, bytes, rows, extent(i));
         }
         tex
     });
@@ -974,8 +1124,10 @@ mod tests {
         assert!(owner_of("") == Owner::App);
         assert_eq!(buffer_usage(1 | 32), wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC);
         assert_eq!(texture_usage(2 | 8), wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC);
-        assert_eq!(format_of("rgba16float"), Some((wgpu::TextureFormat::Rgba16Float, 8)));
-        assert_eq!(format_of("bgra8unorm"), None);
+        assert_eq!(format_of("Rgba16Float").map(|f| (f.f, f.px)), Some((wgpu::TextureFormat::Rgba16Float, 8)));
+        assert_eq!(format_of("Bgra8Srgb").map(|f| f.f), Some(wgpu::TextureFormat::Bgra8UnormSrgb));
+        assert!(format_of("rgba8unorm").is_none());
+        assert_eq!(buffer_usage(64), wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC);
         assert_eq!((pad4(0), pad4(5), pad4(8)), (4, 8, 8));
     }
 
@@ -985,5 +1137,40 @@ mod tests {
         let l = limits(&a);
         assert_eq!((l.max_buffer_size, l.max_storage_buffer_binding_size), (1 << 33, 1 << 31));
         assert_eq!(l.max_compute_workgroups_per_dimension, wgpu::Limits::default().max_compute_workgroups_per_dimension);
+    }
+
+    #[test]
+    fn kind_131_text_layout_and_status_3_rules() {
+        let t = |num: u64, text: &str| TextureSpec::parse(num, text);
+        let layered = t((2 << 32) | 2, "R8\t1\t2\tapp\tD2Array\t2\t1\t1\t0").unwrap();
+        assert_eq!((layered.level_len(0), layered.level_len(1)), (8, 2));
+        let volume = t((2 << 32) | 2, "R8\t1\t2\tapp\tD3\t1\t2\t1\t0").unwrap();
+        assert_eq!((volume.level_len(0), volume.level_len(1)), (8, 1));
+        assert_eq!(t((2 << 32) | 2, "Rg8\t1\t1\tapp\tCube\t1\t1\t1\t0").unwrap().level_len(0), 48);
+        assert_eq!(t((4 << 32) | 2, "Rgba8\t1\t3\tapp\tD2\t1\t1\t1\t1").unwrap().sent(), 1);
+        assert!(t((2 << 32) | 2, "rgba8unorm\t1\t1\tapp").is_none());
+        assert!(t((2 << 32) | 2, "R8\t1\t0\tapp\tD2\t1\t1\t1\t0").is_none());
+        assert!(t((2 << 32) | 2, "R8\t1\t1\tapp\tD4\t1\t1\t1\t0").is_none());
+        assert!(t(2, "R8\t1\t1\tapp\tD2\t1\t1\t1\t0").is_none());
+        let un = |num: u64, text: &str, len: usize| t(num, text).unwrap().unsupported(len).is_some();
+        assert!(!un((1 << 32) | 1, "Depth32\t5\t1\ttask\tD2\t1\t1\t1\t0", 0));
+        assert!(un((1 << 32) | 1, "Depth32\t1\t1\ttask\tD2\t1\t1\t1\t0", 4));
+        assert!(un((2 << 32) | 2, "R8\t2\t1\ttask\tD2\t1\t1\t1\t0", 0));
+        assert!(!un((2 << 32) | 2, "Rgba8\t2\t1\ttask\tD2\t1\t1\t1\t0", 0));
+        assert!(un((2 << 32) | 2, "Rgba8\t4\t1\ttask\tD2\t1\t1\t2\t0", 0));
+        assert!(!un((2 << 32) | 2, "Rgba8\t4\t1\ttask\tD2\t1\t1\t4\t0", 0));
+        assert!(un((2 << 32) | 2, "Rgba32Float\t4\t1\ttask\tD2\t1\t1\t4\t0", 0));
+        assert!(un((2 << 32) | 2, "R32Float\t1\t2\ttask\tD2\t1\t1\t1\t1", 16));
+        assert!(!un((2 << 32) | 2, "R8\t1\t2\ttask\tD2\t1\t1\t1\t1", 4));
+    }
+
+    #[test]
+    fn halve_is_the_mean_of_2_by_2_texels_srgb_in_linear_light() {
+        assert_eq!(halve(&[0, 100, 200, 100], 2, 2, 1, false, 1, false), vec![100]);
+        assert_eq!(halve(&[10, 30, 90], 3, 1, 1, false, 1, false), vec![20]);
+        assert_eq!(halve(&[4, 4, 4, 4, 8, 8, 8, 8], 2, 2, 2, false, 1, false), vec![4, 8]);
+        assert_eq!(halve(&[0, 0, 0, 0, 8, 8, 8, 8], 2, 2, 2, true, 1, false), vec![4]);
+        let bw = [0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255];
+        assert_eq!(halve(&bw, 2, 2, 1, false, 4, true), vec![188, 188, 188, 128]);
     }
 }
