@@ -9,6 +9,8 @@ const lex = @import("lex.zig");
 const parse = @import("parse.zig");
 const diagm = @import("diag.zig");
 const gen = @import("gen.zig");
+const scopem = @import("scope.zig");
+const knownm = @import("known.zig");
 const Tok = lex.Tok;
 const Span = parse.Span;
 const Expr = parse.Expr;
@@ -18,6 +20,9 @@ const eql = std.mem.eql;
 
 /// The functions of a load that work on the load (3.2). Without one of them, boink writes `.state()`.
 const ops = [_][]const u8{ "state", "ready", "map", "loading", "problem", "reload", "cancel", "update", "set", "key" };
+
+/// The functions of a load that give the new cache (2.5): a handler writes their result (LOAD WRITE).
+const write_ops = [_][]const u8{ "reload", "update", "set", "cancel" };
 
 /// The text of the mount node's tag in the tail.
 pub const mount_tag = "boink:load";
@@ -38,7 +43,17 @@ const Load = struct {
 };
 
 /// A name of the template that a load reads, and its type for the load function (5.1 step 5).
-pub const Name = struct { name: []const u8, ty: []const u8 };
+/// `own`: a field of the file's own `Model` in a page (LOAD CACHE, 2.10).
+pub const Name = struct { name: []const u8, ty: []const u8, own: bool = false };
+
+/// LD6: a row of `boink explain` (5.4): a load, a mount, the note LOAD WATERFALL (2.7).
+pub const Row = struct { pos: u32, kind: []const u8, what: []const u8, text: []const u8 };
+
+/// LD6: the cache of a load whose key boink shows with `Str.inspect` (EF2): its field type.
+pub const KeyOf = struct { pos: u32, cache: []const u8, ty: []const u8 };
+
+/// The lowered text, and what `boink explain` and the checks of gen need.
+pub const Out = struct { src: []const u8, rows: []const Row = &.{}, keys: []const KeyOf = &.{} };
 
 pub const In = struct {
     a: std.mem.Allocator,
@@ -52,6 +67,14 @@ pub const In = struct {
     /// An app: the load functions take the `Model`, and the markup passes `model`.
     app: bool,
     model: []const u8,
+    /// A page: its own `Model` goes with it, so a load cannot write it (LOAD CACHE).
+    page: bool = false,
+    /// The other templates of the app, for LOAD EXPORT at `RoutesLayout.team`.
+    comps: ?scopem.Components = null,
+    /// The modules of the layouts above a route file, and their state names.
+    layouts: []const gen.Route.Layout = &.{},
+    /// The role of the file: its known names cannot be loads (5.5 M1).
+    role: knownm.Role = .app,
 };
 
 const P = struct {
@@ -62,6 +85,26 @@ const P = struct {
     loads: std.StringArrayHashMapUnmanaged(Load) = .empty,
     /// The definitions and imports of the scripts: names that are plain Roc (2.1 row 1).
     own: std.StringArrayHashMapUnmanaged(void) = .empty,
+    /// LD6: the explain rows (5.4).
+    rows: std.ArrayList(Row) = .empty,
+    /// LD6: the first read of each load in the markup or a function (LOAD NOT MOUNTED).
+    reads: std.StringArrayHashMapUnmanaged(u32) = .empty,
+    /// LD6: a read of a load in the key of another one: `by` reads `name` at `pos`.
+    key_reads: std.ArrayList(struct { by: []const u8, name: []const u8, pos: u32 }) = .empty,
+    /// LD6: the loads that a mount of this file mounts.
+    mounted: std.StringArrayHashMapUnmanaged(void) = .empty,
+    /// LD6 (LOAD WATERFALL): the loads that each body around the walk mounts, outermost first.
+    scopes: std.ArrayList([]const []const u8) = .empty,
+    /// LD6: the settled part of an `{#await}` on loads that the walk is in, with no block between.
+    outer: ?Outer = null,
+    /// LOAD EXPORT: the loads of the other templates that this file names, by module.
+    others: std.StringHashMapUnmanaged([]const Other) = .empty,
+    /// The walk is in the body of a handler (`onclick={|_| ...}`), whose bars the parser took off.
+    handler: bool = false,
+    /// The load that the definition being lowered is (its key reads are `key_reads`).
+    cur: ?[]const u8 = null,
+
+    const Outer = struct { loads: []const []const u8, value: ?[]const u8, depth: usize };
 
     const Where = enum { markup, key, script };
 
@@ -74,6 +117,12 @@ const P = struct {
     }
     fn is(p: *P, t: Tok, w: []const u8) bool {
         return eql(u8, p.txt(t), w);
+    }
+    /// LD6: a field of the page's own `Model` (2.10, LOAD CACHE).
+    fn ownField(p: *P, n: []const u8) bool {
+        if (!p.in.page) return false;
+        for (p.in.names) |x| if (x.own and eql(u8, x.name, n)) return true;
+        return false;
     }
     fn isName(p: *P, n: []const u8) bool {
         for (p.in.names) |x| if (eql(u8, x.name, n)) return true;
@@ -159,6 +208,7 @@ const P = struct {
             if (at == null) return null;
             return p.fail(v[0].start, "LOAD CACHE", "`{s}` is no cache that this file can write: a load needs a field of the `Model`, a layout's field or a bind, of type `Loaded`.{s}", .{ root, try p.nearest(root) });
         }
+        if (p.ownField(root) and at != null) return p.fail(v[0].start, "LOAD CACHE", "`{s}` is in the page's own `Model`, which goes with the page, and a load can end later. Keep the cache in a layout: `{s}.{s}`.", .{ root, if (p.in.layouts.len > 0) p.in.layouts[p.in.layouts.len - 1].name else "root", root });
         const k = at orelse return p.fail(v[0].start, "LOAD", "`{s}` is a field of the `Model`, which a definition cannot read. For a load write `{s} = cache.at(key).from(load!)`. For another value take the model: `{s} = |m| m.{s}...`.", .{ root, name, name, root });
         for (v[0 .. k - 1], 0..) |t, i| if (t.kind != if (i % 2 == 0) lex.Kind.lower else .dot) return p.fail(t.start, "LOAD", form, .{name});
         const c1 = lex.matching(v, k + 1) orelse return p.fail(v[k].start, "LOAD", form, .{name});
@@ -168,7 +218,116 @@ const P = struct {
         if (c2 == c1 + 4) return p.fail(v[c1 + 2].start, "LOAD", "`.from()` has no function that loads. " ++ form, .{name});
         if (c2 + 1 != v.len) return p.fail(v[c2 + 1].start, "LOAD", form, .{name});
         if (p.isName(name)) return p.fail(d[0].start, "NAME CLASH", "`{s}` is a load and a field, a bind or a prop: name the value, not the cache.", .{name});
+        // M1 (5.5): a load is no definition for the router or the app, which read a known name.
+        if (knownm.isValue(p.in.role, name)) return p.fail(d[0].start, "NAME CLASH", "`{s}` is a name that boink reads in a {s}, and a load is not a definition: rename the load.", .{ name, p.in.role.label() });
         return .{ .name = name, .at = d[0].start, .args = args.items, .cache = v[0 .. k - 1], .key = v[k + 2 .. c1], .body = v[c1 + 4 .. c2] };
+    }
+
+    fn stableName(p: *P, n: []const u8) ?Name {
+        for (p.in.names) |x| if (eql(u8, x.name, n)) return x;
+        return null;
+    }
+
+    /// The text of the row of a load (5.4): `cache users  key reads user_id  from Api.get_user!`.
+    fn loadText(p: *P, l: *const Load) E![]const u8 {
+        var o: std.ArrayList(u8) = .empty;
+        try o.print(p.a, "cache {s}  key reads ", .{p.out.items[l.cache[0].start..l.cache[l.cache.len - 1].end]});
+        var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
+        for (try lex.freeUses(p.a, p.out.items, l.key)) |u| {
+            const mine = for (l.args) |x| {
+                if (eql(u8, x, u.name)) break true;
+            } else false;
+            if (mine or seen.contains(u.name) or !(p.loads.contains(u.name) or p.isName(u.name))) continue;
+            try o.print(p.a, "{s}{s}", .{ if (seen.count() > 0) ", " else "", u.name });
+            try seen.put(p.a, u.name, {});
+        }
+        if (seen.count() == 0) try o.appendSlice(p.a, "nothing");
+        const named = for (l.body) |t| {
+            if (t.kind != .lower and t.kind != .upper and t.kind != .dot) break false;
+        } else true;
+        try o.print(p.a, "  from {s}", .{if (named) p.out.items[l.body[0].start..l.body[l.body.len - 1].end] else "a block"});
+        return o.items;
+    }
+
+    /// LOAD EXPORT (2.10): `M.x` in `toks`, with `M` a layout or a template that this file
+    /// imports, and `x` a load of it.
+    fn exportUses(p: *P, toks: []const Tok) E!void {
+        const cs = p.in.comps orelse return;
+        for (toks, 0..) |t, i| {
+            if (t.kind != .upper or i + 2 >= toks.len or toks[i + 1].kind != .dot or toks[i + 2].kind != .lower) continue;
+            if (toks[i + 1].start != t.end or toks[i + 2].effect or (i > 0 and toks[i - 1].kind == .dot)) continue;
+            const module = p.txt(t);
+            const layout: ?[]const u8 = for (p.in.layouts) |l| {
+                if (eql(u8, l.module, module)) break l.name;
+            } else null;
+            if (layout == null and !p.own.contains(module)) continue;
+            const others = p.others.get(module) orelse blk: {
+                const found = if (cs.read(cs.ctx, module)) |src| try loadsOf(p.a, src) else &.{};
+                try p.others.put(p.a, module, found);
+                break :blk found;
+            };
+            const name = p.txt(toks[i + 2]);
+            const cache = for (others) |o| {
+                if (eql(u8, o.name, name)) break o.cache;
+            } else continue;
+            const file = if (cs.routeOf(module) != null) module else try std.fmt.allocPrint(p.a, "{s}.boink", .{module});
+            if (layout) |st| return p.fail(t.start, "LOAD EXPORT", "`{s}` is a load of `{s}`, private to it. Read the cache, `{s}.{s}.at(..)`, or declare a load on it here.", .{ name, file, st, cache });
+            return p.fail(t.start, "LOAD EXPORT", "`{s}` is a load of `{s}`, private to it. Read its cache `{s}` with `.at(..)`, or declare a load on it here.", .{ name, file, cache });
+        }
+    }
+
+    fn exportExpr(p: *P, e: ?Expr) E!void {
+        if (e) |x| try p.exportUses(x.toks);
+    }
+
+    fn exportNodes(p: *P, ns: []const Node) E!void {
+        if (p.in.comps == null) return;
+        for (ns) |n| switch (n) {
+            .text => {},
+            .expr => |e| try p.exportUses(e.toks),
+            .element => |e| {
+                for (e.attrs) |x| switch (x.value) {
+                    .expr => |v| try p.exportUses(v.toks),
+                    .mixed => |ps| for (ps) |q| if (q == .expr) try p.exportUses(q.expr.toks),
+                    else => {},
+                };
+                if (e.load) |l| try p.exportUses(l.e.toks);
+                try p.exportNodes(e.kids);
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| {
+                    try p.exportUses(arm.cond.toks);
+                    try p.exportNodes(arm.body);
+                }
+                if (x.else_) |b| try p.exportNodes(b);
+            },
+            .each => |x| {
+                try p.exportUses(x.src.toks);
+                try p.exportExpr(x.key);
+                try p.exportNodes(x.body);
+                if (x.else_) |b| try p.exportNodes(b);
+            },
+            .key => |x| {
+                try p.exportUses(x.e.toks);
+                try p.exportNodes(x.body);
+            },
+            .const_ => |x| try p.exportUses(x.e.toks),
+            .snippet => |x| try p.exportNodes(x.body),
+            .render => |x| {
+                try p.exportUses(x.e.toks);
+                if (x.fallback) |b| try p.exportNodes(b);
+            },
+            .match_ => |x| {
+                try p.exportUses(x.e.toks);
+                for (x.cases) |c| try p.exportNodes(c.body);
+            },
+            .await_ => |x| {
+                try p.exportUses(x.task.toks);
+                try p.exportNodes(x.pending);
+                if (x.then_) |c| try p.exportNodes(c.body);
+                if (x.catch_) |c| try p.exportNodes(c.body);
+            },
+        };
     }
 
     /// " Did you mean `root.users`?" in a page, else the nearest name.
@@ -222,6 +381,10 @@ const P = struct {
             if (next == .colon and i > 0 and (toks[i - 1].kind == .lbrace or toks[i - 1].kind == .comma)) continue;
             const pun = i > 0 and (toks[i - 1].kind == .lbrace or toks[i - 1].kind == .comma) and (next == .comma or next == .rbrace) and inRecord(toks, i);
             if (p.loads.getPtr(name)) |l| {
+                if (where == .key) {
+                    if (p.cur) |by| try p.key_reads.append(p.a, .{ .by = by, .name = l.name, .pos = t.start });
+                } else if (!p.reads.contains(l.name)) try p.reads.put(p.a, l.name, t.start);
+                if (where == .markup) try p.loadWrite(l, toks, i);
                 try p.user(last, t.start);
                 last = t.end;
                 if (pun) try p.out.print(p.a, "{s}: ", .{name});
@@ -261,6 +424,33 @@ const P = struct {
             }
         }
         try p.user(last, end);
+    }
+
+    /// LD6, LOAD WRITE (2.5): a handler writes the new cache of `l` (`users = user.reload()`)
+    /// to a place that is not its cache, or to nothing. `i`: the name of the load in `toks`.
+    fn loadWrite(p: *P, l: *const Load, toks: []const Tok, i: usize) E!void {
+        const after = if (i + 1 < toks.len and toks[i + 1].kind == .lparen and toks[i + 1].start == toks[i].end) (lex.matching(toks, i + 1) orelse return) + 1 else i + 1;
+        if (after + 2 >= toks.len or toks[after].kind != .dot or toks[after + 2].kind != .lparen) return;
+        const op = p.txt(toks[after + 1]);
+        const writes = for (write_ops) |o| {
+            if (eql(u8, o, op)) break true;
+        } else false;
+        if (!writes) return;
+        const close = lex.matching(toks, after + 2) orelse return;
+        const cache = p.out.items[l.cache[0].start..l.cache[l.cache.len - 1].end];
+        const call = p.out.items[toks[i].start..toks[close].end];
+        if (i >= 2 and toks[i - 1].kind == .eq) {
+            // The target: a name with fields, `root.users`.
+            var st = i - 2;
+            while (st >= 2 and toks[st].kind == .lower and toks[st - 1].kind == .dot and toks[st - 2].kind == .lower) st -= 2;
+            if (toks[st].kind != .lower) return;
+            const target = p.out.items[toks[st].start..toks[i - 2].end];
+            if (eql(u8, target, cache)) return;
+            return p.fail(toks[st].start, "LOAD WRITE", "`{s}` is in the cache `{s}`: write `{s} = {s}`.", .{ l.name, cache, cache, call });
+        }
+        // A handler that is only `user.reload()`: the new cache goes nowhere.
+        if (p.handler and i == 0 and close + 1 == toks.len)
+            return p.fail(toks[i].start, "LOAD WRITE", "`{s}` is in the cache `{s}`: write `{s} = {s}`.", .{ l.name, cache, cache, call });
     }
 
     /// The arguments of a call `(` at `open` to `)` at `close`.
@@ -352,7 +542,9 @@ const P = struct {
             if (p.is(t, "?")) break true;
         } else false;
         try p.s(if (waits) ".entry_try(|| Ok(" else ".entry(");
+        p.cur = l.name;
         try p.copy(l.key, l.key[0].start, l.key[l.key.len - 1].end, .key, l.args);
+        p.cur = null;
         try p.s(if (waits) ")).from(" else ").from(");
         try p.copy(l.body, l.body[0].start, l.body[l.body.len - 1].end, .script, &.{});
         try p.s(")");
@@ -443,6 +635,7 @@ const P = struct {
     /// parents that its key needs (2.5).
     fn mount(p: *P, m: *Mount, l: *const Load, toks: []const Tok, open: u32) E!void {
         if (toks.len > 0) try m.keys.append(p.a, try p.callText(l, toks, open));
+        try p.mounted.put(p.a, l.name, {});
         if (m.seen.contains(l.name) and toks.len <= 1) return;
         try m.seen.put(p.a, l.name, {});
         try m.items.append(p.a, .{ .l = l, .toks = toks, .open = open });
@@ -533,6 +726,9 @@ const P = struct {
     fn lowerAwait(p: *P, x: parse.Await, m: Mount) E!Node {
         if (x.key) |k| return p.fail(k.span.start, "LOAD AWAIT", "A load has its key: change the key in the script.", .{});
         var cases: std.ArrayList(parse.Case) = .empty;
+        const saved = p.outer;
+        defer p.outer = saved;
+        p.outer = null;
         var pend = try p.body(x.pending);
         if (x.delay) |d| {
             const de = try p.ex(d);
@@ -545,6 +741,12 @@ const P = struct {
         }
         try cases.append(p.a, .{ .pat = try p.plain(x.open, "Idle | Loading", .{}), .guard = null, .body = pend, .at = x.open, .scope_at = x.open });
         const then = x.then_ orelse parse.AwaitPart{ .name = null, .body = &.{}, .at = x.open };
+        // LOAD WATERFALL (2.7): the settled part is inside this await.
+        var awaited_: std.ArrayList([]const u8) = .empty;
+        for (m.items.items) |it| if (it.toks.len > 0) try awaited_.append(p.a, it.l.name);
+        p.outer = .{ .loads = awaited_.items, .value = if (then.name) |nm| nm.text(p.in.src) else null, .depth = p.scopes.items.len };
+        const then_body = try p.body(then.body);
+        p.outer = null;
         const keyed = try p.a.dupe(Node, &.{.{ .key = .{ .e = blk: {
             const at = p.out.items.len;
             // Its place is in the settled part, after the name of the value (`scope.scopeAt`).
@@ -553,11 +755,14 @@ const P = struct {
             for (m.keys.items, 0..) |k, i| try p.out.print(p.a, "{s}{s}.key", .{ if (i > 0) ", " else "", k });
             try p.s("))");
             break :blk try p.expr(at);
-        }, .as_ = null, .body = try p.body(then.body), .open = then.at } }});
+        }, .as_ = null, .body = then_body, .open = then.at } }});
         try cases.append(p.a, .{ .pat = try p.pattern("Ready", then.name, then.at), .guard = null, .body = if (then.body.len == 0) &.{} else keyed, .at = then.at, .scope_at = partAt(x, then) });
         const c = x.catch_ orelse parse.AwaitPart{ .name = null, .body = &.{}, .at = x.open };
         try cases.append(p.a, .{ .pat = try p.pattern("Failed", c.name, c.at), .guard = null, .body = try p.body(c.body), .at = c.at, .scope_at = partAt(x, c) });
-        return .{ .match_ = .{ .e = try p.ex(x.task), .cases = cases.items, .open = x.open } };
+        // MATCH WRITE (2.10): the value comes from the cache.
+        const first = m.items.items[0].l;
+        const hint = try std.fmt.allocPrint(p.a, "{s} = {s}.update(|v| ...)", .{ p.out.items[first.cache[0].start..first.cache[first.cache.len - 1].end], first.name });
+        return .{ .match_ = .{ .e = try p.ex(x.task), .cases = cases.items, .open = x.open, .load = hint } };
     }
 
     /// A place in the source inside the part `pt` of `x`, after the name of its value: where the
@@ -587,7 +792,11 @@ const P = struct {
 
     fn attrs(p: *P, as: []parse.Attr) E!void {
         for (as) |*x| switch (x.value) {
-            .expr => |e| x.value = .{ .expr = try p.ex(e) },
+            .expr => |e| {
+                p.handler = x.form == .on;
+                defer p.handler = false;
+                x.value = .{ .expr = try p.ex(e) };
+            },
             .mixed => |ps| for (ps) |*q| {
                 if (q.* == .expr) q.* = .{ .expr = try p.ex(q.expr) };
             },
@@ -631,11 +840,23 @@ const P = struct {
 
     fn nodes(p: *P, ns: []Node, in_element: bool) E![]Node {
         var out: std.ArrayList(Node) = .empty;
+        // LOAD WATERFALL: what this body mounts, for the awaits further in.
+        var here: std.ArrayList([]const u8) = .empty;
+        try p.mountsIn(ns, &here);
+        try p.scopes.append(p.a, here.items);
+        defer _ = p.scopes.pop();
         // The mounts of a body, for its root element (2.7).
         var subs: std.ArrayList(Item) = .empty;
         var sub_consts: std.ArrayList(Node) = .empty;
         for (ns) |n0| {
             var n = n0;
+            // A block between two awaits: no LOAD WATERFALL (2.7).
+            const outer = p.outer;
+            defer p.outer = outer;
+            switch (n) {
+                .element, .text, .expr, .const_ => {},
+                else => p.outer = null,
+            }
             switch (n) {
                 .text => {},
                 .expr => |e| n = .{ .expr = try p.ex(e) },
@@ -644,6 +865,7 @@ const P = struct {
                         var m: Mount = .{};
                         var consts: std.ArrayList(Node) = .empty;
                         try p.loadTag(l, &m, &consts);
+                        try p.mountRow(l.open, "@load", l.e, m);
                         if (in_element) {
                             try out.appendSlice(p.a, consts.items);
                             try out.appendSlice(p.a, try p.buildAll(m.items.items, null));
@@ -690,6 +912,8 @@ const P = struct {
                 },
                 .await_ => |*x| {
                     if (try p.awaited(x.task.toks, x.open)) |m| {
+                        try p.mountRow(x.open, "#await", x.task, m);
+                        if (outer) |o| try p.waterfall(x.*, m, o);
                         if (in_element) try out.appendSlice(p.a, try p.buildAll(m.items.items, null)) else try subs.appendSlice(p.a, m.items.items);
                         n = try p.lowerAwait(x.*, m);
                     } else {
@@ -735,6 +959,60 @@ const P = struct {
         return std.mem.concat(p.a, Node, &.{ b, consts, try p.buildAll(items, at) });
     }
 
+    /// The names of the loads that the mounts of `ns` name, with their parents: through
+    /// elements, not into blocks (LOAD WATERFALL: "mounted further out").
+    fn mountsIn(p: *P, ns: []const Node, out: *std.ArrayList([]const u8)) E!void {
+        for (ns) |n| switch (n) {
+            .element => |e| {
+                if (e.load) |l| try p.namesIn(l.e.toks, out);
+                try p.mountsIn(e.kids, out);
+            },
+            .await_ => |x| try p.namesIn(x.task.toks, out),
+            else => {},
+        };
+    }
+
+    fn namesIn(p: *P, toks: []const Tok, out: *std.ArrayList([]const u8)) E!void {
+        for (toks) |t| if (t.kind == .lower) if (p.loads.getPtr(p.txt(t))) |l| try p.withParents(l, out);
+    }
+
+    fn withParents(p: *P, l: *const Load, out: *std.ArrayList([]const u8)) E!void {
+        for (out.items) |x| if (eql(u8, x, l.name)) return;
+        try out.append(p.a, l.name);
+        for (l.must.keys()) |d| try p.withParents(p.loads.getPtr(d).?, out);
+    }
+
+    /// The key of `l` reads the load `name`, also through other loads.
+    fn needs(p: *P, l: *const Load, name: []const u8) E!bool {
+        for (try lex.freeUses(p.a, p.out.items, l.key)) |u| {
+            if (eql(u8, u.name, name)) return true;
+            if (p.loads.getPtr(u.name)) |d| if (try p.needs(d, name)) return true;
+        }
+        return false;
+    }
+
+    /// The row of a mount in `boink explain` (5.4): `{#await projects}  mounts projects, user`.
+    fn mountRow(p: *P, pos: u32, word: []const u8, e: Expr, m: Mount) E!void {
+        var names: std.ArrayList(u8) = .empty;
+        for (m.items.items, 0..) |it, i| try names.print(p.a, "{s}{s}", .{ if (i > 0) ", " else "", it.l.name });
+        const text = std.mem.trim(u8, e.span.text(p.out.items), " \t\r\n");
+        try p.rows.append(p.a, .{ .pos = pos, .kind = "mount", .what = try std.fmt.allocPrint(p.a, "{{{s} {s}}}", .{ word, text }), .text = try std.fmt.allocPrint(p.a, "mounts {s}", .{names.items}) });
+    }
+
+    /// LOAD WATERFALL (2.7), a note of `boink explain`: the await `x` is in the settled part of
+    /// the await `o`, and its load does not need that one, so it starts late.
+    fn waterfall(p: *P, x: parse.Await, m: Mount, o: Outer) E!void {
+        if (o.loads.len == 0) return;
+        items: for (m.items.items) |it| {
+            if (it.toks.len == 0) continue;
+            for (o.loads) |ol| if (eql(u8, ol, it.l.name) or try p.needs(it.l, ol)) continue :items;
+            if (o.value) |v| for (it.toks) |t| if (t.kind == .lower and p.is(t, v)) continue :items;
+            for (p.scopes.items[0..@min(o.depth, p.scopes.items.len)]) |sc| for (sc) |nm| if (eql(u8, nm, it.l.name)) continue :items;
+            const ol = o.loads[0];
+            try p.rows.append(p.a, .{ .pos = x.open, .kind = "note", .what = "LOAD WATERFALL", .text = try std.fmt.allocPrint(p.a, "`{s}` does not need `{s}`, and starts only when `{s}` is there. Add `{{@load {s}}}` before this `{{#await {s}}}`, or await both: `{{ {s}, {s} }}.Remote`.", .{ it.l.name, ol, ol, it.l.name, ol, ol, it.l.name }) });
+        }
+    }
+
     fn nodeOpen(n: Node) u32 {
         return switch (n) {
             .if_ => |x| x.open,
@@ -750,7 +1028,7 @@ const P = struct {
 
 /// Lower the loads of a file. Its scripts and its nodes then point into the returned text, the
 /// source with a tail; `in.diag` has the runs of the tail. With no load, the source as it is.
-pub fn lower(in: In) E![]const u8 {
+pub fn lower(in: In) E!Out {
     in.diag.tail.clearRetainingCapacity();
     in.diag.tail_at = std.math.maxInt(u32);
     var p: P = .{ .in = in, .a = in.a, .out = .empty };
@@ -767,6 +1045,11 @@ pub fn lower(in: In) E![]const u8 {
         try all.append(p.a, try gen.splitDefs(p.a, in.src, info.copy));
     }
     in.diag.tail_at = @intCast(in.src.len);
+    // LOAD EXPORT (2.10): `RoutesLayout.team`, a load of another file.
+    for (all.items) |defs| for (defs) |d| if (d.kind == .value or d.kind == .expect) {
+        if (try p.defToks(d)) |t| try p.exportUses(t);
+    };
+    try p.exportNodes(in.file.nodes);
     // The loads of the `<script>` (2.1).
     const kinds: []?[]const u8 = if (in.script) |k| try p.a.alloc(?[]const u8, all.items[k].len) else &.{};
     if (in.script) |k| for (all.items[k], kinds) |d, *kind| {
@@ -781,10 +1064,17 @@ pub fn lower(in: In) E![]const u8 {
             kind.* = l.name;
         }
     };
+    // LOAD EXPORT: a load in `<script public>`.
+    for (in.file.scripts, all.items, 0..) |sc, defs, k| if (sc.module and (in.script == null or k != in.script.?)) for (defs) |d| {
+        if (d.kind != .value) continue;
+        const t = (try p.defToks(d)) orelse continue;
+        if (try p.load(p.afterAnnotation(t).def)) |l|
+            return p.fail(l.at, "LOAD EXPORT", "`{s}` is a load, and a load is private to its file. Move it to the normal `<script>`. To give its state to another file, export a function: `{s}_state = |m| {s}(m)`.", .{ l.name, l.name, l.name });
+    };
     if (p.loads.count() == 0) {
         in.diag.tail_at = std.math.maxInt(u32);
         try noLoad(&p, in.file.nodes);
-        return in.src;
+        return .{ .src = in.src };
     }
     for (p.loads.keys()) |n| _ = p.own.swapRemove(n);
     // A load with the name of another definition (2.2).
@@ -797,7 +1087,83 @@ pub fn lower(in: In) E![]const u8 {
     for (p.loads.values()) |*l| try p.graph(l, null);
     for (in.file.scripts, all.items, 0..) |_, defs, k| try p.script(k, if (in.script != null and k == in.script.?) kinds else &.{}, defs);
     in.file.nodes = try p.nodes(in.file.nodes, false);
-    return p.out.items;
+    // LOAD NOT MOUNTED (2.5): a read with no mount in this file. A read in the key of a load
+    // that is mounted counts too: a parent in a branch is not mounted with it.
+    for (p.key_reads.items) |r| if (p.mounted.contains(r.by) and !p.reads.contains(r.name)) try p.reads.put(p.a, r.name, r.pos);
+    for (p.reads.keys(), p.reads.values()) |name, pos| if (!p.mounted.contains(name)) {
+        const l = p.loads.getPtr(name).?;
+        try in.diag.warn(pos, "LOAD NOT MOUNTED", "Nothing in this file loads `{s}`. Add `{{@load {s}}}` or `{{#await {s}}}`. If another template loads it, read the cache: `{s}.at(..)`.", .{ name, if (l.args.len > 0) try std.fmt.allocPrint(p.a, "x = {s}(..)", .{name}) else name, name, p.out.items[l.cache[0].start..l.cache[l.cache.len - 1].end] });
+    };
+    // The rows of `boink explain` (5.4), and the key types for the check of gen (EF2).
+    var keys: std.ArrayList(KeyOf) = .empty;
+    for (p.loads.values()) |*l| {
+        try p.rows.append(p.a, .{ .pos = l.at, .kind = "load", .what = l.name, .text = try p.loadText(l) });
+        if (l.cache.len == 1) if (p.stableName(p.txt(l.cache[0]))) |n| if (keyType(n.ty)) |kt|
+            try keys.append(p.a, .{ .pos = l.cache[0].start, .cache = n.name, .ty = kt });
+    }
+    return .{ .src = p.out.items, .rows = p.rows.items, .keys = keys.items };
+}
+
+/// The key type `K` of `Loaded(K, a, e)`, or null.
+fn keyType(ty: []const u8) ?[]const u8 {
+    const t = std.mem.trim(u8, ty, " \t\r\n");
+    const pre = "Loaded(";
+    const at = std.mem.indexOf(u8, t, pre) orelse return null;
+    if (at > 0 and t[at - 1] != '.') return null;
+    var d: usize = 0;
+    for (t[at + pre.len ..], at + pre.len..) |c, i| switch (c) {
+        '(', '{', '[' => d += 1,
+        ')', '}', ']' => {
+            if (d == 0) return null;
+            d -= 1;
+        },
+        ',' => if (d == 0) return std.mem.trim(u8, t[at + pre.len .. i], " \t\r\n"),
+        else => {},
+    };
+    return null;
+}
+
+/// A load of another template: its name and the text of its cache (`teams`, `root.users`).
+pub const Other = struct { name: []const u8, cache: []const u8 };
+
+/// The loads of the private script of the template `src`, by the form of 2.1 on tokens (LOAD
+/// EXPORT, and LOAD CACHE at the use of a component).
+pub fn loadsOf(a: std.mem.Allocator, src: []const u8) E![]const Other {
+    var out: std.ArrayList(Other) = .empty;
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, src, at, "<script")) |k| {
+        const gt = std.mem.indexOfScalarPos(u8, src, k, '>') orelse break;
+        const end = std.mem.indexOfPos(u8, src, gt, "</script>") orelse break;
+        at = end;
+        const tag = src[k..gt];
+        if (std.mem.indexOf(u8, tag, "public") != null or std.mem.indexOf(u8, tag, "module") != null) continue;
+        const info = try parse.scanScript(a, src, .{ .start = @intCast(gt + 1), .end = @intCast(end) });
+        for (try gen.splitDefs(a, src, info.copy)) |d| {
+            if (d.kind != .value) continue;
+            var ep: u32 = 0;
+            const t = lex.lexAll(a, src, d.head, d.last, &ep) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => continue,
+            };
+            if (t.len < 4 or t[0].kind != .lower or t[1].kind != .eq) continue;
+            var h: usize = 2;
+            if (t[2].kind == .pipe) {
+                h = 3;
+                while (h < t.len and t[h].kind != .pipe) h += 1;
+                h += 1;
+            }
+            if (h + 1 >= t.len or t[h].kind != .lower or t[h + 1].kind != .dot) continue;
+            var i = h;
+            while (i + 3 < t.len and t[i].kind == .lower and t[i + 1].kind == .dot) : (i += 2) {
+                if (!eql(u8, src[t[i + 2].start..t[i + 2].end], "at") or t[i + 3].kind != .lparen) continue;
+                const c1 = lex.matching(t, i + 3) orelse break;
+                if (c1 + 2 >= t.len or t[c1 + 1].kind != .dot or !eql(u8, src[t[c1 + 2].start..t[c1 + 2].end], "from")) break;
+                try out.append(a, .{ .name = src[t[0].start..t[0].end], .cache = src[t[h].start..t[i].end] });
+                break;
+            }
+        }
+    }
+    return out.items;
 }
 
 /// `{@load}` in a file with no load.

@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+# The rows of `boink explain` for loads and mounts (docs/LOAD_DESIGN.md 5.4), and the note LOAD
+# WATERFALL (2.7) at the first inner await only: `boss` needs `user`, `member(..)` uses `u`,
+# `pal` is mounted further out, and an `{#if}` stands before the last one.
+Model : { id : U64, open : Bool, users : Loaded(U64, Str, Http.Error), friends : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+user = users.at(id).from(get!)
+friend = friends.at(id).from(get!)
+pal = friends.at(id + 1).from(get!)
+boss = users.at(Str.count_utf8_bytes(user.ready()?).to_u64()).from(|k, io| {
+	name = get!(k, io)?
+	Ok(Str.concat("boss ", name))
+})
+member = |n| friends.at(n).from(get!)
+</script>
+<div>
+	{@load pal}
+	{#await user}wait{:then u}
+		<section>
+			{#await friend}a{:then f}<p>{f}</p>{/await}
+			{#await boss}b{:then f}<p>{f}</p>{/await}
+			{#await pal}c{:then f}<p>{f}</p>{/await}
+			{#await member(Str.count_utf8_bytes(u).to_u64())}d{:then f}<p>{f}</p>{/await}
+			{#if open}<i>{#await friend}e{:then f}<p>{f}</p>{/await}</i>{/if}
+		</section>
+	{/await}
+</div>

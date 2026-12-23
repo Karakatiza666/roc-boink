@@ -1,0 +1,6 @@
+── ● LOAD EXPORT ── routes/users/Page.boink:10:6
+
+10 | 	<p>{RoutesLayout.team.ready() ?? "none"}</p>
+     	    ^
+
+`team` is a load of `RoutesLayout`, private to it. Read the cache, `root.teams.at(..)`, or declare a load on it here.

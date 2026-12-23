@@ -1,0 +1,6 @@
+── ● LOAD CACHE ── Bad.boink:14:8
+
+14 | user = users.at(op).from(get!)
+            ^
+
+The key of `users` is of the opaque type `Op` with no `to_inspect`: `Str.inspect` gives one text for all its values, so the settled part of a load would not change with the key. Give `Op` a `to_inspect`, or use a plain type for the key.

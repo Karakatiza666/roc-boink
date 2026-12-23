@@ -1,0 +1,13 @@
+── ○ ROUTE FALLBACK ── routes/Layout.boink:1:1
+
+1 | <script lang="roc">
+    ^
+
+No page matches every URL, so a URL that no page matches is `Route.NotFound` and shows the root layout with no page in it. Add a not-found page: `routes/[...path]/Page.boink`.
+
+── ● NAME CLASH ── routes/Layout.boink:13:1
+
+13 | tabs = lists.at({}).from(get!)
+     ^
+
+`tabs` is a name that boink reads in a root layout, and a load is not a definition: rename the load.

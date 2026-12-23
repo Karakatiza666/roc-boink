@@ -1,0 +1,6 @@
+── ○ LOAD NOT MOUNTED ── Bad.boink:14:6
+
+14 | 	<p>{user.ready() ?? "none"}</p>
+     	    ^
+
+Nothing in this file loads `user`. Add `{@load user}` or `{#await user}`. If another template loads it, read the cache: `users.at(..)`.

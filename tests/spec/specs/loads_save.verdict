@@ -1,0 +1,21 @@
+test "ctx.top().at: the page goes before the answer, and the undo still comes"
+ok 1 stub-http "u1" "/u/1" 200 "Ann" :after 5
+ok 2 stub-http "pu" "/rename/1" 500 "no" :after 50
+ok 3 expect-text css "#page" "home"
+ok 4 click css "#one"
+ok 5 expect-text css "#user" "wait"
+ok 6 advance 5
+ok 7 expect-text css "#user" "Ann"
+ok 8 click css "#rename"
+ok 9 expect-text css "#user" "New"
+ok 10 click css "#home"
+ok 11 expect-text css "#page" "home"
+ok 12 advance 25
+ok 13 advance 25
+ok 14 click css "#one"
+ok 15 advance 5
+ok 16 expect-text css "#user" "Ann"
+ok 17 expect-request :url "/rename/1" :method "PUT"
+ok 18 expect-request :url "/u/1" :method "GET" :count 2
+ok 19 expect-law
+passed 19 of 19

@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+# NAME CLASH (docs/LOAD_DESIGN.md 5.5 M1): `tabs` is a known name of a root layout, which the
+# router reads, and a load is no definition.
+Model : { lists : Loaded({}, Str, Http.Error) }
+
+get! : {}, Io({}) => Try(Str, Http.Error)
+get! = |_, io| Http.get("/tabs").send!(io, Http.as_text)
+
+tabs = lists.at({}).from(get!)
+
+init : Str -> Model
+init = |_| { lists: Loaded.empty({ keep: 1, max_age: 60_000 }) }
+</script>
+<div>
+	{@load tabs}
+	{@render children()}
+</div>

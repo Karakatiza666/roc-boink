@@ -1,0 +1,11 @@
+<script lang="roc">
+import core.Remote
+
+Model : {}
+
+init : {} -> Model
+init = |_| {}
+</script>
+<div>
+	<p>{RoutesLayout.team.ready() ?? "none"}</p>
+</div>

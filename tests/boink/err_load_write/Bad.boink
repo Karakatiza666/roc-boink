@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+Model : { id : U64, open : Bool, users : Loaded(U64, Str, Http.Error), friends : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+# LOAD WRITE: the handler writes the new cache of `friend` to `users`, which is not its cache.
+user = users.at(id).from(get!)
+friend = friends.at(id).from(get!)
+</script>
+<div>
+	{#await user}wait{:then u}<p>{u}</p>{/await}
+	{@load friend}
+	<button onclick={|_| users = friend.reload()}>r</button>
+</div>

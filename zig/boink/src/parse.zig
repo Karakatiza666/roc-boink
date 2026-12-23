@@ -103,7 +103,9 @@ pub const Await = struct {
 /// A `{:then v}` or `{:catch e}` part: its value's name (null for `{:then}` alone), body, place.
 pub const AwaitPart = struct { name: ?Span, body: []Node, at: u32 };
 /// `{#match e}{:case Pat if guard}...{/match}` (JF5): a Roc `match` on `e`, a case per pattern.
-pub const Match = struct { e: Expr, cases: []Case, open: u32 };
+/// `load`: LD6, a match that the load pass wrote for an `{#await}` on a load: the write of its
+/// cache for MATCH WRITE (`users = user.update(|v| ...)`).
+pub const Match = struct { e: Expr, cases: []Case, open: u32, load: ?[]const u8 = null };
 /// A `{:case}` of a match: its pattern, its guard (after a top-level `if`), its body, its place.
 /// `scope_at`: LD5, a case that the load pass wrote for an `{#await}`: the place in the source
 /// where the names of the case are in scope (`scope.scopeAt` walks the source).

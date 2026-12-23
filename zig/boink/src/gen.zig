@@ -1886,6 +1886,9 @@ pub const Gen = struct {
     content_depth: u32 = 0,
     /// The effects of each component that a use reads (EF4b, `componentEffects`), by name.
     comp_fx: std.StringHashMapUnmanaged([]const CompEffect) = .empty,
+    /// LD6: the binds of each component that a load of it (or of a component it passes the
+    /// bind to) writes (`compLoadBinds`), by name.
+    comp_loads: std.StringHashMapUnmanaged([]const []const u8) = .empty,
     /// The nodes being lowered are the top of a use's content: a list, so a slot render
     /// there (forwarding, C3) is not the root of a block.
     content_top: bool = false,
@@ -1966,6 +1969,8 @@ pub const Gen = struct {
     tree: []const parse.Node = &.{},
     /// LD5: the tree of the source before the load pass, for `checkScope` (only with loads).
     user_tree: ?[]const parse.Node = null,
+    /// LD6: the rows of the load pass for `boink explain` (docs/LOAD_DESIGN.md 5.4).
+    load_rows: []const loadsm.Row = &.{},
     /// The component tags lowered, for the check of `scope.componentsUsed` (`explain`).
     comp_tags: std.ArrayList([]const u8) = .empty,
     /// The `Switch` lambdas around the node being emitted (the view): an inner one names
@@ -7572,6 +7577,7 @@ pub const Gen = struct {
         const p = b.const_.pay orelse return;
         const pi = g.pays.items[p];
         if (pi.writable) return;
+        if (g.matches.items[pi.match].m.load) |w| return g.fail(pos, "MATCH WRITE", "`{s}` comes from the cache: write `{s}`.", .{ name, w });
         return g.fail(pos, "MATCH WRITE", "`{s}` is a payload name of {s}: it is read-only. A write needs a name bound directly as a tag argument of a `{{#match}}` on a model path, as `words` in `{{:case Loaded(title, words)}}`.", .{ name, pi.why });
     }
 
@@ -8023,6 +8029,76 @@ pub const Gen = struct {
         return comps.items.len - 1;
     }
 
+    /// LD6: the binds of component `tag` that a load writes: the cache of a load of its script,
+    /// or a bind that it passes on to a component with such a bind (2.10).
+    fn compLoadBinds(g: *Gen, tag: []const u8) E![]const []const u8 {
+        if (g.comp_loads.get(tag)) |x| return x;
+        try g.comp_loads.put(g.a, tag, &.{});
+        if (tag.len == 0 or !std.ascii.isUpper(tag[0])) return &.{};
+        const cs = g.opts.comps orelse return &.{};
+        if (cs.routeOf(tag) != null) return &.{};
+        const src = cs.read(cs.ctx, tag) orelse return &.{};
+        const decl = try scopem.componentDecl(g.a, src) orelse return &.{};
+        var out: std.ArrayList([]const u8) = .empty;
+        const isBind = struct {
+            fn f(binds: []const parse.Field, n: []const u8) bool {
+                for (binds) |b| if (std.mem.eql(u8, b.name, n)) return true;
+                return false;
+            }
+        }.f;
+        for (try loadsm.loadsOf(g.a, src)) |l| {
+            const root = std.mem.sliceTo(l.cache, '.');
+            if (isBind(decl.binds, root) and !inList(out.items, root)) try out.append(g.a, root);
+        }
+        var d: diagm.Diag = .{ .gpa = g.a, .file = "", .src = src };
+        var ps: parse.Parser = .{ .src = src, .gpa = g.a, .diag = &d, .schema = g.opts.schema };
+        const file = ps.parseFile() catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Reported => return out.items,
+        };
+        try g.passedLoads(src, file.nodes, decl.binds, &out);
+        try g.comp_loads.put(g.a, tag, out.items);
+        return out.items;
+    }
+
+    /// The binds in `binds` that the uses in `ns` pass on (`bind:users={users}`) to a bind that a
+    /// load of the inner component writes.
+    fn passedLoads(g: *Gen, src: []const u8, ns: []const parse.Node, binds: []const parse.Field, out: *std.ArrayList([]const u8)) E!void {
+        for (ns) |n| switch (n) {
+            .element => |el| {
+                const tag = el.tag.text(src);
+                if (isComponentTag(tag)) {
+                    const inner = try g.compLoadBinds(tag);
+                    for (el.attrs) |at| if (g.attrKind(at) == .bind and at.value == .expr and inList(inner, at.arg.text(src))) {
+                        const t = at.value.expr.toks;
+                        if (t.len == 0 or t[0].kind != .lower) continue;
+                        const root = src[t[0].start..t[0].end];
+                        for (binds) |b| if (std.mem.eql(u8, b.name, root) and !inList(out.items, root)) try out.append(g.a, root);
+                    };
+                }
+                try g.passedLoads(src, el.kids, binds, out);
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| try g.passedLoads(src, arm.body, binds, out);
+                if (x.else_) |b| try g.passedLoads(src, b, binds, out);
+            },
+            .each => |x| {
+                try g.passedLoads(src, x.body, binds, out);
+                if (x.else_) |b| try g.passedLoads(src, b, binds, out);
+            },
+            .key => |x| try g.passedLoads(src, x.body, binds, out),
+            .snippet => |x| try g.passedLoads(src, x.body, binds, out),
+            .render => |x| if (x.fallback) |b| try g.passedLoads(src, b, binds, out),
+            .await_ => |x| {
+                try g.passedLoads(src, x.pending, binds, out);
+                if (x.then_) |p| try g.passedLoads(src, p.body, binds, out);
+                if (x.catch_) |p| try g.passedLoads(src, p.body, binds, out);
+            },
+            .match_ => |x| for (x.cases) |c| try g.passedLoads(src, c.body, binds, out),
+            .text, .expr, .const_ => {},
+        };
+    }
+
     /// An `{#each}` item name of a component and the path of its list.
     const ItemAlias = struct { name: []const u8, path: []const []const u8 };
 
@@ -8279,6 +8355,13 @@ pub const Gen = struct {
                 const e = at.value.expr;
                 const pl = try g.bindPlace(at);
                 const pp = (try g.asPath(g.src, e.toks)).?;
+                // LD6 (docs/LOAD_DESIGN.md 2.10): a load of the component writes the bind later, so
+                // it is a cache of the `Model`, not of an item.
+                if (pl.root != .field) {
+                    const tag = el.tag.text(g.src);
+                    if (inList(try g.compLoadBinds(tag), at.arg.text(g.src)))
+                        return g.fail(e.span.start, "LOAD CACHE", "`<{s}>` loads into `{s}`, so `bind:{s}` must be a cache of the `Model`, not of an item.", .{ tag, at.arg.text(g.src), at.arg.text(g.src) });
+                }
                 try g.noteName(pp.root, e.span.start, g.scope.items.len, 0);
                 // EL1: its holes read the place, and its handlers write it.
                 try g.watchRead(pl, e.span.start);
@@ -10865,6 +10948,7 @@ pub const Gen = struct {
         if (g.fn_whole) return null;
         const t = c.toks;
         if (first == 0 or next >= t.len) return null;
+        if (try g.fieldArgReads(c, us, first, next, path, scope_len)) |r| return r;
         if (t[next].kind != .comma and t[next].kind != .rparen) return null;
         if (t[first - 1].kind != .comma and t[first - 1].kind != .lparen) return null;
         var depth: usize = 0;
@@ -10893,6 +10977,79 @@ pub const Gen = struct {
         const o = try g.a.alloc([]const []const u8, r.paths.len);
         for (r.paths, o) |q, *x| x.* = try g.concatPath(path, q);
         return .{ .paths = o, .why = r.why };
+    }
+
+    /// LD6 (docs/LOAD_DESIGN.md 5.2): the use at token `first` is the value of a field of a
+    /// record that is a whole argument of a call of a script function (`title({ root, open })`,
+    /// `boink_load_user({ root: root })`): the paths that the function reads under that field.
+    fn fieldArgReads(g: *Gen, c: Code, us: []const lex.Use, first: usize, next: usize, path: []const []const u8, scope_len: usize) E!?Reads {
+        const t = c.toks;
+        // A label that the scan of free names takes for a use, after `match` (5.3 12): no read.
+        const is_label = path.len == 0 and t[next].kind == .colon and (t[first - 1].kind == .lbrace or t[first - 1].kind == .comma);
+        if (t[next].kind != .comma and t[next].kind != .rbrace and !is_label) return null;
+        // `{ root, ..}` (a pun) or `{ root: root, .. }`.
+        const label: usize = if (path.len == 0 and (t[first - 1].kind == .lbrace or t[first - 1].kind == .comma))
+            first
+        else if (first >= 3 and t[first - 1].kind == .colon and t[first - 2].kind == .lower and (t[first - 3].kind == .lbrace or t[first - 3].kind == .comma))
+            first - 2
+        else
+            return null;
+        var depth: usize = 0;
+        var open = label;
+        while (open > 0) {
+            open -= 1;
+            switch (t[open].kind) {
+                .rparen, .rbrack, .rbrace => depth += 1,
+                .lparen, .lbrack => {
+                    if (depth == 0) return null;
+                    depth -= 1;
+                },
+                .lbrace => {
+                    if (depth == 0) break;
+                    depth -= 1;
+                },
+                .pipe, .dotdot => if (depth == 0) return null,
+                else => {},
+            }
+        } else return null;
+        if (open == 0 or !lex.isRecord(t, open)) return null;
+        const close = lex.matching(t, open) orelse return null;
+        for (t[open..close]) |x| if (x.kind == .dotdot) return null;
+        if (close + 1 >= t.len or (t[close + 1].kind != .comma and t[close + 1].kind != .rparen)) return null;
+        if (t[open - 1].kind != .comma and t[open - 1].kind != .lparen) return null;
+        // The call and the place of the record in its arguments.
+        var arg: usize = 0;
+        var i = open;
+        depth = 0;
+        while (i > 0) {
+            i -= 1;
+            switch (t[i].kind) {
+                .rparen, .rbrack, .rbrace => depth += 1,
+                .lparen, .lbrack, .lbrace => {
+                    if (depth == 0) break;
+                    depth -= 1;
+                },
+                .comma => if (depth == 0) {
+                    arg += 1;
+                },
+                .pipe => if (depth == 0) return null,
+                else => {},
+            }
+        } else return null;
+        if (t[i].kind != .lparen) return null;
+        const f = try g.calleeAt(c, us, i, scope_len, true) orelse return null;
+        if (f.why.len > 0) return .{ .paths = try g.a.dupe([]const []const u8, &.{path}), .why = try g.print("cannot follow `{s}`: {s}", .{ f.name, f.why }) };
+        if (arg >= f.params.len) return null;
+        if (is_label) return .{ .paths = &.{} };
+        const r = try g.paramReads(f, arg);
+        const name = c.buf[t[label].start..t[label].end];
+        var out: std.ArrayList([]const []const u8) = .empty;
+        for (r.paths) |q| {
+            if (q.len == 0) return .{ .paths = try g.a.dupe([]const []const u8, &.{path}), .why = r.why };
+            if (!std.mem.eql(u8, q[0], name)) continue;
+            try out.append(g.a, try g.concatPath(path, q[1..]));
+        }
+        return .{ .paths = out.items, .why = r.why };
     }
 
     /// The script function that the call with its `(` at token `i` of `c` calls, or null: not
@@ -11271,6 +11428,8 @@ pub const Gen = struct {
         // FM3: what boink adds to a form bind (its key, `edit`, touch, `aria-invalid`, `name`) and to its `<form>`.
         for (g.ex_forms.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "form", .what = x.what, .deps = x.deps, .verb = if (x.verb.len > 0) x.verb else "writes" });
         for (g.fns) |*f| if (f.called) try rows.append(g.a, .{ .pos = f.pos, .kind = "function", .what = f.name, .deps = 0, .len = @intCast(f.name.len), .fun = f });
+        // LD6 (docs/LOAD_DESIGN.md 5.4): a row for each load and each mount, and LOAD WATERFALL.
+        for (g.load_rows) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = 0, .text = x.text });
         // PU1 (docs/SCRIPT_MODULE_DESIGN.md 3.1): a known name of the `<script>` is public.
         for (g.priv_defs, g.moved) |d, m| if (m) try rows.append(g.a, .{ .pos = d.head, .kind = "public", .what = d.name, .deps = 0, .text = try g.print("known: {s}", .{g.role.label()}) });
         std.mem.sort(Row, rows.items, {}, struct {
@@ -11385,6 +11544,21 @@ pub const Gen = struct {
     fn fieldBit(g: *Gen, name: []const u8) E!u64 {
         if (!g.isField(name)) return ALL_FIELDS;
         return g.pathBit(name);
+    }
+
+    /// LD6 (docs/LOAD_DESIGN.md 4.1): the places of `ctx.top().at(..)` are places that a load may
+    /// write: a field of the `Model`, a layout's field or a bind; in a page not its own `Model`,
+    /// which goes with the page.
+    fn topPlaces(g: *Gen, ws: []const AtWriter) E!void {
+        for (ws) |w| for (w.places) |pl| switch (pl.root) {
+            .field => |f| if (g.opts.route) |r| if (r.role == .page) {
+                const layout = for (r.layouts) |l| {
+                    if (std.mem.eql(u8, l.name, f)) break true;
+                } else false;
+                if (!layout) return g.fail(w.pos, "LOAD CACHE", "`{s}` is in the page's own `Model`, which goes with the page, and a task of `ctx.top()` can end later. Keep the place in a layout: `{s}.{s}`.", .{ f, if (r.layouts.len > 0) r.layouts[r.layouts.len - 1].name else "root", f });
+            },
+            else => return g.fail(w.pos, "LOAD CACHE", "`{s}` is no place that a task of `ctx.top()` can write: it needs a field of the `Model`, a layout's field or a bind.", .{w.text}),
+        };
     }
 
     /// EF4b: a place of `ctx.at` (or `at`) in a slot argument. Content is lowered in the template
@@ -13047,6 +13221,7 @@ pub const Gen = struct {
             g.at_top = top;
             const ws = try g.atWriters(body, j + 4, close, pos);
             g.at_top = saved_top;
+            if (top) try g.topPlaces(ws);
             if (late) {
                 if (ws.len != 1) return g.fail(pos, "PLACE", "`ctx.at(...).debounce!` writes one path or one group: `ctx.at(text).debounce!(...)`, `ctx.at(both: (text, count)).debounce!(...)`. Its update gets the old value and gives the new one.", .{});
                 // The update is of the path itself, so the helper gives its writer, not a record.
@@ -14758,7 +14933,9 @@ pub const Gen = struct {
                 const h = try g.simpleHole(kb.e.span.start, "{#key}", "boink_str", kb.e);
                 if (kb.as_) |as_| try g.scope.append(g.a, .{ .name = as_.text(g.src), .kind = .{ .const_ = .{ .code = g.exprCode(kb.e), .scope_len = g.scope.items.len, .each_from = null } } });
                 const kid = try g.a.create(VNode);
-                kid.* = try g.single(try g.lower(kb.body, pre), kb.open, "a `{#key}` block");
+                // LD6: the load pass writes a `{#key}` around the settled part of `{#await}` on a load.
+                const what = if (std.mem.startsWith(u8, g.userSrc()[@min(g.diag.origin(kb.open), g.userSrc().len)..], "{#key")) "a `{#key}` block" else "the `{:then}` part of an `{#await}` on a load";
+                kid.* = try g.single(try g.lower(kb.body, pre), kb.open, what);
                 if (kb.as_ != null) g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
                 try out.append(g.a, .{ .key = .{ .hole = h, .kid = kid } });
             },
@@ -18300,7 +18477,7 @@ fn wroteBoink(d: *const Diag, pos: u32) bool {
 }
 
 /// LD5 (docs/LOAD_DESIGN.md 5.6): the load pass, with the names of the template that a load reads.
-fn lowerLoads(a: Allocator, src: []const u8, file: *parse.File, opts: Options, diag: *Diag) E![]const u8 {
+fn lowerLoads(a: Allocator, src: []const u8, file: *parse.File, opts: Options, diag: *Diag) E!loadsm.Out {
     var names: std.ArrayList(loadsm.Name) = .empty;
     var private: ?usize = null;
     var app = true;
@@ -18311,14 +18488,19 @@ fn lowerLoads(a: Allocator, src: []const u8, file: *parse.File, opts: Options, d
         app = !s.component and opts.route == null;
         const info = try parse.scanScript(a, src, s.body);
         for (info.aliases) |al| if (std.mem.eql(u8, al.name, s.model) or (s.component and std.mem.eql(u8, al.name, "Props")))
-            for ((try parse.recordFields(a, al.body)) orelse &.{}) |f| try names.append(a, .{ .name = f.name, .ty = f.ty });
+            for ((try parse.recordFields(a, al.body)) orelse &.{}) |f| try names.append(a, .{ .name = f.name, .ty = f.ty, .own = !s.component });
     };
     if (opts.route) |r| {
         for (r.layouts) |l| try names.append(a, .{ .name = l.name, .ty = try std.fmt.allocPrint(a, "{s}.Model", .{l.module}) });
         if (r.params.len > 0) try names.append(a, .{ .name = "params", .ty = r.params });
         try names.append(a, .{ .name = "route", .ty = "Route" });
     }
-    return loadsm.lower(.{ .a = a, .diag = diag, .src = src, .file = file, .script = private, .names = names.items, .app = app, .model = model });
+    const page = if (opts.route) |r| r.role == .page else false;
+    const role: knownm.Role = if (opts.route) |r| switch (r.role) {
+        .page => .page,
+        .layout => if (r.layouts.len == 0) .root_layout else .layout,
+    } else if (!app) .component else .app;
+    return loadsm.lower(.{ .role = role, .a = a, .diag = diag, .src = src, .file = file, .script = private, .names = names.items, .app = app, .model = model, .page = page, .comps = opts.comps, .layouts = if (opts.route) |r| r.layouts else &.{} });
 }
 
 fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Output {
@@ -18326,14 +18508,15 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     var file = try ps.parseFile();
     // NEAR NAME reads the user's text: the load pass moves the scripts.
     const user_scripts = try a.dupe(parse.Script, file.scripts);
-    const src = try lowerLoads(a, src0, &file, opts, diag);
+    const loaded = try lowerLoads(a, src0, &file, opts, diag);
+    const src = loaded.src;
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     try checkConstPlace(src, file.nodes, diag);
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
     try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
-    var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag };
+    var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
     for (file.scripts, 0..) |s, k| {
@@ -18365,6 +18548,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     for (file.scripts, infos.items) |s, inf| if (s.module) try all_aliases.appendSlice(a, inf.aliases);
     g.aliases = all_aliases.items;
     if (pk) |k| g.script_text = src[file.scripts[k].body.start..file.scripts[k].body.end];
+    // LD6 (docs/LOAD_DESIGN.md 7, EF2): the settled part of a load is keyed by `Str.inspect` of its key.
+    for (loaded.keys) |k| if (try g.keyType(k.ty)) |kt| if (kt == .opaque_)
+        return diag.report(k.pos, "LOAD CACHE", "The key of `{s}` is of the opaque type `{s}` with no `to_inspect`: `Str.inspect` gives one text for all its values, so the settled part of a load would not change with the key. Give `{s}` a `to_inspect`, or use a plain type for the key.", .{ k.cache, kt.opaque_, kt.opaque_ });
     if (pk != null) try g.scanFns(pinfo.copy, file.scripts, false);
     // PU1: a known name of the `<script>` is an item of the type block (4.5).
     for (g.fns) |*f| if (g.isMoved(f.name)) {
@@ -23619,4 +23805,136 @@ test "LD5 (LOAD_DESIGN 4.1): `ctx.top().at(..)` in an item of a stored list is o
     // The top site names the root's ctx and `.top()`, not the item's ctx (a zoom).
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.roc, ".top().run!("));
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_ctx.top().run!(boink_at_0(save!))") != null);
+}
+
+test "LD6 (LOAD_DESIGN 5.2): a record argument reads what the function reads under each field" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Loaded\nModel : { open : Bool }\n\nget! = |_k, _io| Ok(\"a\")\n\nname = |p| user(p).ready() ?? \"none\"\n\nuser = root.users.at(1).from(get!)\n\ninit = |_| { open: Bool.True }\n</script>\n<main>{@load user}<p>{user.ready() ?? \"\"}</p><b>{name({ root, open })}</b></main>";
+    const page: Route = .{ .role = .page, .layouts = &.{.{ .name = "root", .module = "RoutesLayout" }} };
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = page, .explain = .text }, &d);
+    for ([_][]const u8{ "P.boink:13:23  hole  text  reads root.users\n", "P.boink:13:50  hole  text  reads root.users open\n", "function  name  p reads root.users\n", "P.boink:9:1  load  user  cache root.users  key reads nothing  from get!\n", "P.boink:13:7  mount  {@load user}  mounts user\n" }) |x| std.testing.expect(std.mem.indexOf(u8, out.explain, x) != null) catch |e| {
+        std.debug.print("missing {s} in:\n{s}\n", .{ x, out.explain });
+        return e;
+    };
+}
+
+test "LD6 (LOAD_DESIGN 2.10): LOAD WRITE, MATCH WRITE, LOAD CACHE of ctx.top().at, LOAD EXPORT" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Loaded\nModel : { id : U64, n : U64, users : Loaded(U64, Str, [Canceled]), friends : Loaded(U64, Str, [Canceled]) }\n\nget! = |_k, _io| Ok(\"a\")\n\nuser = users.at(id).from(get!)\nfriend = friends.at(id).from(get!)\n";
+    const Case = struct { src: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        .{ .src = head ++ "</script>\n<main>{@load user, friend}<button onclick={|_| user = user.reload()}>r</button></main>", .title = "LOAD WRITE", .text = "`user` is in the cache `users`: write `users = user.reload()`.", .at = "user = user.reload" },
+        .{ .src = head ++ "</script>\n<main>{@load user, friend}<button onclick={|_| users = friend.update(|v| v)}>r</button></main>", .title = "LOAD WRITE", .text = "`friend` is in the cache `friends`: write `friends = friend.update(|v| v)`.", .at = "users = friend" },
+        .{ .src = head ++ "</script>\n<main>{@load user}<button onclick={|_| user.cancel()}>r</button></main>", .title = "LOAD WRITE", .text = "`user` is in the cache `users`: write `users = user.cancel()`.", .at = "user.cancel" },
+        .{ .src = head ++ "</script>\n<main>{#await user}<p>w</p>{:then u}<input bind:value={u} />{/await}</main>", .title = "MATCH WRITE", .text = "`u` comes from the cache: write `users = user.update(|v| ...)`.", .at = "u} />" },
+        .{ .src = "<script lang=\"roc\">\nModel : { rows : List({ id : U64, n : U64 }) }\n</script>\n<main><ul>{#each rows as row (row.id.to_str())}<li onclick={|_, ctx| ctx.top().at(row.n).run!(|_io, _w| Ok({}))}>x</li>{/each}</ul></main>", .title = "LOAD CACHE", .text = "`row.n` is no place that a task of `ctx.top()` can write: it needs a field of the `Model`, a layout's field or a bind.", .at = "row.n).run" },
+        .{ .src = head ++ "</script>\n<script lang=\"roc\" public>\nmine = users.at(n).from(get!)\n</script>\n<main>{@load user}</main>", .title = "LOAD EXPORT", .text = "`mine` is a load, and a load is private to its file. Move it to the normal `<script>`. To give its state to another file, export a function: `mine_state = |m| mine(m)`.", .at = "mine = users" },
+    };
+    for (cases) |c| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = c.src };
+        _ = compile(a, c.src, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d) catch |e| switch (e) {
+            error.Reported => {},
+            else => return e,
+        };
+        std.testing.expect(d.items.items.len > 0 and std.mem.eql(u8, d.items.items[0].title, c.title) and (c.text.len == 0 or std.mem.eql(u8, d.items.items[0].body, c.text)) and std.mem.startsWith(u8, c.src[d.items.items[0].pos..], c.at)) catch |e| {
+            std.debug.print("case {s}: got {s}\n", .{ c.at, d.out.items });
+            return e;
+        };
+    }
+}
+
+test "LD6 (LOAD_DESIGN 2.5, 2.7): LOAD NOT MOUNTED and its exceptions" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Loaded\nModel : { id : U64, on : Bool, users : Loaded(U64, Str, [Canceled]) }\n\nget! = |_k, _io| Ok(\"a\")\n\nuser = users.at(id).from(get!)\nboss = users.at(Str.count_utf8_bytes(user.ready()?).to_u64()).from(get!)\nmaybe = users.at(if on id else Str.count_utf8_bytes(user.ready()?).to_u64()).from(get!)\nname = |m| user(m).ready() ?? \"\"\n</script>\n";
+    const Case = struct { body: []const u8, warn: ?[]const u8 };
+    const cases = [_]Case{
+        // A read in a hole and in a function, with no mount.
+        .{ .body = "<main><p>{user.ready() ?? \"\"}</p></main>", .warn = "user" },
+        .{ .body = "<main><p>{name(model)}</p></main>", .warn = "user" },
+        // A parent is mounted with its child; a parent in a branch is not.
+        .{ .body = "<main>{@load boss}<p>{user.ready() ?? \"\"}</p></main>", .warn = null },
+        .{ .body = "<main>{@load maybe}<p>x</p></main>", .warn = "user" },
+        .{ .body = "<main>{@load maybe, user}<p>x</p></main>", .warn = null },
+        // A read and an await in another place of the file.
+        .{ .body = "<main><p>{user.ready() ?? \"\"}</p>{#if on}<div>{#await user}<i>w</i>{/await}</div>{/if}</main>", .warn = null },
+        // A mount alone.
+        .{ .body = "<main>{@load user}<p>x</p></main>", .warn = null },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        _ = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d);
+        var got: ?[]const u8 = null;
+        for (d.items.items) |m| if (std.mem.eql(u8, m.title, "LOAD NOT MOUNTED")) {
+            got = m.body;
+        };
+        const ok = if (c.warn) |w| got != null and std.mem.indexOf(u8, got.?, try std.fmt.allocPrint(a, "loads `{s}`", .{w})) != null else got == null;
+        std.testing.expect(ok) catch |e| {
+            std.debug.print("case {s}: {s}\n", .{ c.body, d.out.items });
+            return e;
+        };
+    }
+}
+
+test "LD6 (LOAD_DESIGN 2.7): the note LOAD WATERFALL, and no note for each exception" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Loaded\nModel : { id : U64, on : Bool, users : Loaded(U64, Str, [Canceled]) }\n\nget! = |_k, _io| Ok(\"a\")\n\nuser = users.at(id).from(get!)\nteam = users.at(id + 1).from(get!)\nboss = users.at(Str.count_utf8_bytes(user.ready()?).to_u64()).from(get!)\nmember = |k| users.at(k).from(get!)\n</script>\n";
+    const Case = struct { body: []const u8, note: bool };
+    const cases = [_]Case{
+        .{ .body = "<main>{#await user}<p>w</p>{:then u}<section>{#await team}<i>w</i>{/await}</section>{/await}</main>", .note = true },
+        // The inner key needs the outer load, uses a name of its part, a block stands between, it is mounted further out.
+        .{ .body = "<main>{#await user}<p>w</p>{:then u}<section>{#await boss}<i>w</i>{/await}</section>{/await}</main>", .note = false },
+        .{ .body = "<main>{#await user}<p>w</p>{:then u}<section>{#await member(Str.count_utf8_bytes(u).to_u64())}<i>w</i>{/await}</section>{/await}</main>", .note = false },
+        .{ .body = "<main>{#await user}<p>w</p>{:then u}<section>{#if on}<b>{#await team}<i>w</i>{/await}</b>{/if}</section>{/await}</main>", .note = false },
+        .{ .body = "<main>{@load team}{#await user}<p>w</p>{:then u}<section>{#await team}<i>w</i>{/await}</section>{/await}</main>", .note = false },
+        // In the pending part: not after the outer load.
+        .{ .body = "<main>{#await user}<p>{#await team}<i>w</i>{/await}</p>{:then u}<p>{u}</p>{/await}</main>", .note = false },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.html, .explain = .text }, &d);
+        const noted = std.mem.indexOf(u8, out.explain, "note  LOAD WATERFALL") != null;
+        std.testing.expect(noted == c.note) catch |e| {
+            std.debug.print("case {s}:\n{s}\n", .{ c.body, out.explain });
+            return e;
+        };
+    }
+}
+
+test "LD6 (LOAD_DESIGN 5.5 M1): a load with a known name of its file is NAME CLASH; ONE ROOT of a settled part" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { src: []const u8, r: ?Route, title: []const u8, text: []const u8 };
+    const model = "<script lang=\"roc\">\nimport core.Loaded\nModel : { users : Loaded(U64, Str, [Canceled]) }\n\nget! = |_k, _io| Ok(\"a\")\n\n";
+    const root: Route = .{ .role = .layout };
+    const page: Route = .{ .role = .page, .layouts = &.{.{ .name = "root", .module = "RoutesLayout" }} };
+    const cases = [_]Case{
+        .{ .src = model ++ "tabs = users.at(1).from(get!)\n</script>\n<div>{@load tabs}{@render children()}</div>", .r = root, .title = "NAME CLASH", .text = "`tabs` is a name that boink reads in a root layout, and a load is not a definition: rename the load." },
+        .{ .src = model ++ "guard = users.at(1).from(get!)\n</script>\n<div>{@load guard}{@render children()}</div>", .r = root, .title = "NAME CLASH", .text = "`guard` is a name that boink reads in a root layout, and a load is not a definition: rename the load." },
+        .{ .src = model ++ "init = users.at(1).from(get!)\n</script>\n<div>{@load init}{@render children()}</div>", .r = root, .title = "NAME CLASH", .text = "`init` is a name that boink reads in a root layout, and a load is not a definition: rename the load." },
+        .{ .src = "<script lang=\"roc\">\nModel : {}\n\nget! = |_k, _io| Ok(\"a\")\n\nscreen = root.users.at(1).from(get!)\n</script>\n<div>{@load screen}</div>", .r = page, .title = "NAME CLASH", .text = "`screen` is a name that boink reads in a page, and a load is not a definition: rename the load." },
+        .{ .src = model ++ "user = users.at(1).from(get!)\n</script>\n<div>{#await user}<p>w</p>{:then u}<p>{u}</p><p>{u}</p>{/await}</div>", .r = null, .title = "ONE ROOT", .text = "The body of the `{:then}` part of an `{#await}` on a load must be one element or block (version 1): it has 2 roots. Wrap them in one element, for example `<div>...</div>`." },
+    };
+    for (cases) |c| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = c.src };
+        _ = compile(a, c.src, .{ .file = "M.boink", .module = "M", .schema = &schemam.html, .route = c.r }, &d) catch |e| switch (e) {
+            error.Reported => {},
+            else => return e,
+        };
+        std.testing.expect(d.items.items.len > 0 and std.mem.eql(u8, d.items.items[0].title, c.title) and std.mem.eql(u8, d.items.items[0].body, c.text)) catch |e| {
+            std.debug.print("case {s}: got {s}\n", .{ c.text, d.out.items });
+            return e;
+        };
+    }
 }

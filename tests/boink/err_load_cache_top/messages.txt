@@ -1,0 +1,6 @@
+── ● LOAD CACHE ── routes/users/Page.boink:17:41
+
+17 | 	<button onclick={|_, ctx| ctx.top().at(saved).run!(save!)}>save</button>
+     	                                       ^
+
+`saved` is in the page's own `Model`, which goes with the page, and a task of `ctx.top()` can end later. Keep the place in a layout: `root.saved`.

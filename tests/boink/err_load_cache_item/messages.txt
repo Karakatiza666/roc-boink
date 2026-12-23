@@ -1,0 +1,6 @@
+── ● LOAD CACHE ── Bad.boink:10:23
+
+10 | 	<li><Mid bind:users={row.users} id={row.id} /></li>
+     	                     ^
+
+`<Mid>` loads into `users`, so `bind:users` must be a cache of the `Model`, not of an item.

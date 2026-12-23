@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+# No message (docs/LOAD_DESIGN.md 2.5, 2.7): `user` is read with no mount of its own, since the
+# mount of `boss` mounts its parent; `chosen` is mounted in another place of the file; a load is
+# read in a function and in a handler; the inner await of `boss` needs `user`.
+Model : { id : U64, on : Bool, picked : U64, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+user = users.at(id).from(get!)
+boss = users.at(Str.count_utf8_bytes(user.ready()?).to_u64()).from(get!)
+chosen = users.at(picked).from(get!)
+
+title = |m| user(m).ready() ?? "none"
+</script>
+<div>
+	<p>{user.ready() ?? "none"} {title(model)} {chosen.ready() ?? ""}</p>
+	<button onclick={|_| users = chosen.reload()}>again</button>
+	{#if on}<b>{@load chosen}</b>{/if}
+	{#await user}<i>wait</i>{:then u}<section>{#await boss}<i>{u}</i>{:then b}<i>{b}</i>{/await}</section>{/await}
+</div>

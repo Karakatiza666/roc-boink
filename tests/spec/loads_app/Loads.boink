@@ -83,7 +83,7 @@ init! = |_flags, _ctx| m0
 <button id="on" onclick={|_| on = Bool.True}>on</button>
 {#if on}
 <main>
-	{@load chosen}
+	{@load chosen, best}
 	<button id="rename" onclick={|_, ctx| ctx.at(model).run!(rename!("New"))}>rename</button>
 	<button id="reload" onclick={|_| model = reload(model)}>reload</button>
 	<button id="again" onclick={|_| users = user.reload()}>again</button>

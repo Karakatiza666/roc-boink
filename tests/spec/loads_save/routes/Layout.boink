@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Http
+import core.Loaded
+import Api
+
+# The root layout: the cache of the users, which lives over its pages.
+Model : { users : Loaded(U64, Api.User, Http.Error) }
+
+init : Str -> Model
+init = |_| { users: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+</script>
+<div>
+	<a id="home" href={Route.href(Index)}>Home</a>
+	<a id="one" href={Route.href(UsersId({ id: 1 }))}>User 1</a>
+	{@render children()}
+</div>

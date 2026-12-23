@@ -1,0 +1,9 @@
+<script lang="roc" component>
+import core.Http
+import core.Loaded
+import Card
+
+Binds : { users : Loaded(U64, Str, Http.Error) }
+Props : { id : U64 }
+</script>
+<div><Card bind:users={users} id={id} /></div>

@@ -1,0 +1,60 @@
+Chain.boink:1:1  writer  friends  writes friends
+Chain.boink:1:1  writer  users  writes users
+Chain.boink:1:1  writer  friends  writes friends
+Chain.boink:1:1  writer  users  writes users
+Chain.boink:1:1  writer  users  writes users
+Chain.boink:1:1  writer  friends  writes friends
+Chain.boink:1:1  writer  friends  writes friends
+Chain.boink:1:1  writer  friends  writes friends
+Chain.boink:14:1  load  user  cache users  key reads id  from get!
+Chain.boink:15:1  load  friend  cache friends  key reads id  from get!
+Chain.boink:16:1  load  pal  cache friends  key reads id  from get!
+Chain.boink:17:1  load  boss  cache users  key reads user  from a block
+Chain.boink:21:1  load  member  cache friends  key reads nothing  from get!
+Chain.boink:24:2  mount  {@load pal}  mounts pal
+Chain.boink:25:2  hole  {#match}  reads id users
+Chain.boink:25:2  mount  {#await user}  mounts user
+Chain.boink:27:4  hole  {#match}  reads friends id
+Chain.boink:27:4  mount  {#await friend}  mounts friend
+Chain.boink:27:4  note  LOAD WATERFALL  `friend` does not need `user`, and starts only when `user` is there. Add `{@load friend}` before this `{#await user}`, or await both: `{ user, friend }.Remote`.
+Chain.boink:27:33  hole  text  reads friends id
+Chain.boink:28:4  hole  {#match}  reads id users
+Chain.boink:28:4  mount  {#await boss}  mounts boss, user
+Chain.boink:28:31  hole  text  reads id users
+Chain.boink:29:4  hole  {#match}  reads friends id
+Chain.boink:29:4  mount  {#await pal}  mounts pal
+Chain.boink:29:30  hole  text  reads friends id
+Chain.boink:30:4  hole  {#match}  reads friends id users
+Chain.boink:30:4  mount  {#await member(Str.count_utf8_bytes(u).to_u64())}  mounts member
+Chain.boink:30:67  hole  text  reads friends id users
+Chain.boink:31:9  hole  {#if}  reads open
+Chain.boink:31:17  hole  {#match}  reads friends id
+Chain.boink:31:17  mount  {#await friend}  mounts friend
+Chain.boink:31:46  hole  text  reads friends id
+Chain.boink:14:1  function  boink_load_user  boink_l reads users id
+Chain.boink:15:1  function  boink_load_friend  boink_l reads friends id
+Chain.boink:16:1  function  boink_load_pal  boink_l reads friends id
+Chain.boink:17:1  function  boink_load_boss  boink_l reads users id
+Chain.boink:21:1  function  boink_load_member  boink_l reads friends; n reads all (`boink_load_member` uses `n` whole at Chain.boink:21:25)
+Chain.boink:24:9  hole  load marker  reads friends id
+Chain.boink:24:9  handler  load, no list  writes nothing
+Chain.boink:25:10  hole  load marker  reads id users
+Chain.boink:25:10  handler  load, no list  writes nothing
+Chain.boink:27:12  hole  load marker  reads friends id
+Chain.boink:27:12  handler  load, no list  writes nothing
+Chain.boink:27:29  hole  {#key}  reads friends id
+Chain.boink:28:12  hole  load marker  reads id users
+Chain.boink:28:12  handler  load, no list  writes nothing
+Chain.boink:28:4  hole  load marker  reads id users
+Chain.boink:28:4  handler  load, no list  writes nothing
+Chain.boink:28:27  hole  {#key}  reads id users
+Chain.boink:29:12  hole  load marker  reads friends id
+Chain.boink:29:12  handler  load, no list  writes nothing
+Chain.boink:29:26  hole  {#key}  reads friends id
+Chain.boink:30:12  hole  load marker  reads friends id users
+Chain.boink:30:12  handler  load, no list  writes nothing
+Chain.boink:30:63  hole  {#key}  reads friends id users
+Chain.boink:31:25  hole  load marker  reads friends id
+Chain.boink:31:25  handler  load, no list  writes nothing
+Chain.boink:31:42  hole  {#key}  reads friends id
+Chain.boink:25:28  hole  {#key}  reads id users

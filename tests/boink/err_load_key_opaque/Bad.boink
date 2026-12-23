@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+Op :: { n : U64 }
+
+Model : { op : Op, users : Loaded(Op, Str, Http.Error) }
+
+get! : Op, Io({}) => Try(Str, Http.Error)
+get! = |_k, io| Http.get("/u").send!(io, Http.as_text)
+
+# LOAD CACHE: the key type is opaque with no `to_inspect`, so `Str.inspect` of each key is one text.
+user = users.at(op).from(get!)
+</script>
+<div>
+	{#await user}wait{:then u}<p>{u}</p>{/await}
+</div>

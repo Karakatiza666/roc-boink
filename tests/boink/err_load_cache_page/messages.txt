@@ -1,0 +1,6 @@
+── ● LOAD CACHE ── routes/users/Page.boink:12:8
+
+12 | user = mine.at(1).from(get!)
+            ^
+
+`mine` is in the page's own `Model`, which goes with the page, and a load can end later. Keep the cache in a layout: `root.mine`.

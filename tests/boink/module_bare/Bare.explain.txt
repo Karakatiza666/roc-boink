@@ -1,3 +1,4 @@
+Bare.boink:11:1  function  show  r reads n total
 Bare.boink:19:1  function  Bare.left  m reads todos.done
 Bare.boink:25:1  function  Bare.label  m reads todos.done
 Bare.boink:32:21  hole  bind:value  reads draft

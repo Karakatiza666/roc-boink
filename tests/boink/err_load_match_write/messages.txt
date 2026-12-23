@@ -1,0 +1,6 @@
+── ● MATCH WRITE ── Bad.boink:14:49
+
+14 | 	{#await user}wait{:then u}<button onclick={|_| u = "x"}>{u}</button>{/await}
+     	                                               ^
+
+`u` comes from the cache: write `users = user.update(|v| ...)`.

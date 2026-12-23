@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+# The root layout: the cache of the users, and a load of the team.
+Model : { users : Loaded(U64, Str, Http.Error), teams : Loaded({}, Str, Http.Error) }
+
+get_team! : {}, Io({}) => Try(Str, Http.Error)
+get_team! = |_, io| Http.get("/team").send!(io, Http.as_text)
+
+team = teams.at({}).from(get_team!)
+
+init : Str -> Model
+init = |_| { users: Loaded.empty({ keep: 2, max_age: 60_000 }), teams: Loaded.empty({ keep: 1, max_age: 60_000 }) }
+</script>
+<div>
+	{#await team then t}<p>{t}</p>{/await}
+	{@render children()}
+</div>

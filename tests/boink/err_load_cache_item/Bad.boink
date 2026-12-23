@@ -1,0 +1,11 @@
+<script lang="roc">
+import core.Http
+import core.Loaded
+import Mid
+
+# LOAD CACHE: `<Mid>` passes `users` on to `<Card>`, whose load writes it: an item is no cache.
+Model : { rows : List({ id : U64, users : Loaded(U64, Str, Http.Error) }) }
+</script>
+<ul>{#each rows as row (row.id.to_str())}
+	<li><Mid bind:users={row.users} id={row.id} /></li>
+{/each}</ul>

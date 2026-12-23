@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+
+Model : { saved : Bool }
+
+save! : Io({}), Writer(Bool) => Try({}, [Canceled])
+save! = |_io, w| {
+	w.write!(|_| Bool.True)
+	Ok({})
+}
+
+init : {} -> Model
+init = |_| { saved: Bool.False }
+</script>
+<div>
+	<button onclick={|_, ctx| ctx.top().at(saved).run!(save!)}>save</button>
+</div>

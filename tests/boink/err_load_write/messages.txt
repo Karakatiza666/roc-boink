@@ -1,0 +1,6 @@
+── ● LOAD WRITE ── Bad.boink:17:23
+
+17 | 	<button onclick={|_| users = friend.reload()}>r</button>
+     	                     ^
+
+`friend` is in the cache `friends`: write `friends = friend.reload()`.

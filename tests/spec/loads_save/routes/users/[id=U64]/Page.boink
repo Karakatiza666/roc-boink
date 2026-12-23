@@ -1,0 +1,36 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+import core.Writer
+import Api
+
+# The save of docs/LOAD_DESIGN.md 11.3: it changes the cache of the layout at once, sends the
+# request, and undoes the change when the request fails. It runs on `ctx.top()`, so it belongs
+# to the app: when the page goes before the answer, the undo still comes.
+Model : {}
+
+user = root.users.at(params.id).from(Api.get_user!)
+
+save! : U64, Str, Str -> (Io({}), { u : Writer(Loaded(U64, Api.User, Http.Error)) } => Try({}, [Canceled]))
+save! = |id, old, name| |io, w| {
+	w.u.write!(|q| q.update(id, |u| { ..u, name }))
+	match Api.rename!(id, name, io) {
+		Ok(_) => {}
+		Err(_) => w.u.write!(|q| q.update(id, |u| { ..u, name: old }))
+	}
+	w.u.write!(|q| q.invalidate(id))
+	Ok({})
+}
+
+init : { id : U64 } -> Model
+init = |_| {}
+</script>
+<div>
+	{#await user}<p id="user">wait</p>{:then u}
+		<section>
+			<p id="user">{u.name}</p>
+			<button id="rename" onclick={|_, ctx| ctx.top().at(u: root.users).run!(save!(u.id, u.name, "New"))}>rename</button>
+		</section>
+	{/await}
+</div>

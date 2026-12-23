@@ -619,7 +619,7 @@ boink_view =
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "nav route tab tabs made layouts layouts.root.user tabs.title tabs.n tabs.icon tabs.stack tabs.stack.route tabs.stack.page tabs.stack.page.Index.0.opened layouts.root tabs.stack.nav tabs.stack.page.PostsId.0 tabs.stack.page.Profile.0.likes tabs.stack.page.ProfileEdit.0.draft tabs.stack.page.Path.0"
+boink_labels = "nav route tab tabs made layouts.root layouts.root.user layouts tabs.title tabs.n tabs.icon tabs.stack tabs.stack.route tabs.stack.page tabs.stack.page.Index.0.opened tabs.stack.nav tabs.stack.page.PostsId.0 tabs.stack.page.Profile.0.likes tabs.stack.page.ProfileEdit.0.draft tabs.stack.page.Path.0"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -640,25 +640,25 @@ boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "tabs", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "8 36", i: 0, j: 1 },
+	{ c: 9, n: 1, a: "", b: "8 132", i: 0, j: 1 },
 	{ c: 1, n: 2, a: "tab", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "title", b: "128", i: 2, j: 0 },
-	{ c: 13, n: 0, a: "selected", b: "260", i: 3, j: 0 },
+	{ c: 11, n: 0, a: "title", b: "256", i: 2, j: 0 },
+	{ c: 13, n: 0, a: "selected", b: "516", i: 3, j: 0 },
 	{ c: 1, n: 0, a: "image", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "asset", b: "512", i: 4, j: 0 },
+	{ c: 11, n: 0, a: "asset", b: "1024", i: 4, j: 0 },
 	{ c: 1, n: 1, a: "stack", b: "", i: 0, j: 0 },
-	{ c: 9, n: 1, a: "", b: "1032 40", i: 1, j: 5 },
+	{ c: 9, n: 1, a: "", b: "2056 136", i: 1, j: 5 },
 	{ c: 1, n: 1, a: "screen", b: "", i: 0, j: 0 },
 	boink_static_spec(MobileAnim.outro(screen_exit({}))),
-	{ c: 11, n: 0, a: "present", b: "2048", i: 6, j: 0 },
-	{ c: 5, n: 0, a: "", b: "4128", i: 7, j: 0 },
-	{ c: 6, n: 0, a: "", b: "4096", i: 8, j: 1 },
+	{ c: 11, n: 0, a: "present", b: "4096", i: 6, j: 0 },
+	{ c: 5, n: 0, a: "", b: "8224", i: 7, j: 0 },
+	{ c: 6, n: 0, a: "", b: "8192", i: 8, j: 1 },
 ]
 
 boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_2 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "tabs tabs.stack tabs.stack.route tabs.stack.page.Index.0.opened layouts.root tabs.stack.nav", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "tabs layouts.root tabs.stack tabs.stack.route tabs.stack.page.Index.0.opened tabs.stack.nav", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)opened:/tabs.stack.page.Index.0.opened root:/layouts.root", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
 ]
@@ -666,7 +666,7 @@ boink_spec_2 = [
 boink_spec_3 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_3 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "tabs tabs.stack tabs.stack.route layouts.root tabs.stack.nav", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "tabs layouts.root tabs.stack tabs.stack.route tabs.stack.nav", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)root:/layouts.root", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 1, j: 0 },
 ]
@@ -674,7 +674,7 @@ boink_spec_3 = [
 boink_spec_4 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_4 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "tabs tabs.stack tabs.stack.route layouts.root tabs.stack.nav tabs.stack.page.PostsId.0", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "tabs layouts.root tabs.stack tabs.stack.route tabs.stack.nav tabs.stack.page.PostsId.0", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)root:/layouts.root", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 2, j: 0 },
 ]
@@ -682,7 +682,7 @@ boink_spec_4 = [
 boink_spec_5 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_5 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "tabs tabs.stack tabs.stack.route layouts.root tabs.stack.nav tabs.stack.page.Profile.0.likes", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "tabs layouts.root tabs.stack tabs.stack.route tabs.stack.nav tabs.stack.page.Profile.0.likes", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)likes:/tabs.stack.page.Profile.0.likes root:/layouts.root", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 3, j: 0 },
 ]
@@ -690,7 +690,7 @@ boink_spec_5 = [
 boink_spec_6 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_6 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "tabs tabs.stack tabs.stack.route layouts.root tabs.stack.nav tabs.stack.page.ProfileEdit.0.draft", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "tabs layouts.root tabs.stack tabs.stack.route tabs.stack.nav tabs.stack.page.ProfileEdit.0.draft", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)draft:/tabs.stack.page.ProfileEdit.0.draft root:/layouts.root", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 4, j: 0 },
 ]
@@ -698,7 +698,7 @@ boink_spec_6 = [
 boink_spec_7 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_7 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
-	{ c: 7, n: 1, a: "tabs tabs.stack tabs.stack.route layouts.root tabs.stack.nav tabs.stack.page.Path.0", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "tabs layouts.root tabs.stack tabs.stack.route tabs.stack.nav tabs.stack.page.Path.0", b: "", i: 0, j: 0 },
 	{ c: 7, n: 0, a: "\u(2)root:/layouts.root", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 5, j: 0 },
 ]

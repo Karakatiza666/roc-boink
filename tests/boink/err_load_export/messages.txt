@@ -1,0 +1,6 @@
+── ● LOAD EXPORT ── Bad.boink:13:1
+
+13 | user = users.at(id).from(get!)
+     ^
+
+`user` is a load, and a load is private to its file. Move it to the normal `<script>`. To give its state to another file, export a function: `user_state = |m| user(m)`.
