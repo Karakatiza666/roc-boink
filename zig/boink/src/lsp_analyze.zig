@@ -19,6 +19,8 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const parse = @import("parse.zig");
 const gen = @import("gen.zig");
+const loadsm = @import("loads.zig");
+const lex = @import("lex.zig");
 const near = @import("near.zig");
 const knownm = @import("known.zig");
 const schemam = @import("schema.zig");
@@ -482,6 +484,8 @@ const Module = struct {
     /// The names a static directive's arg can be (gen.zig `argNames`, E5).
     arg_names: gen.ArgNames = .{},
     boink: bool,
+    /// The loads of its private script (LD5).
+    loads: []const loadsm.Other = &.{},
     /// Its types for the type walk (typewalk.zig, shared with `boink check`).
     types: tw.Mod = .{ .path = "", .src = "", .dir = "." },
 };
@@ -511,6 +515,8 @@ const Analyzer = struct {
             const f = h.file orelse return an;
             self.component = true;
             self.model = "Model";
+            // Its imports and layouts are modules of the app directory (`root.users`).
+            self.types.dir = h.app_dir;
             if (try scopem.routeDecl(a, req.text, f.route)) |decl| {
                 self.fields = decl.binds;
                 self.props = decl.props;
@@ -567,6 +573,7 @@ const Analyzer = struct {
         // A route file of the tree (`RoutesLayout`, RT3), by its module name.
         if (an.route) |h| if (h.tree.byModule(name)) |f| {
             m.* = scanModule(an.a, std.fs.path.join(an.a, &.{ h.app_dir, f.rel }) catch return null, f.src, true) catch return null;
+            m.types.dir = h.app_dir;
             an.modules.put(an.a, name, m) catch return null;
             return m;
         };
@@ -609,6 +616,10 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
         return m;
     }
     m.types = .{ .path = path, .src = src, .dir = std.fs.path.dirname(path) orelse "." };
+    m.loads = loadsm.loadsOf(a, src) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => &.{},
+    };
     const last = std.mem.lastIndexOf(u8, src, "</script>") orelse return m;
     const head = src[0 .. last + "</script>".len];
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = head };
@@ -850,6 +861,7 @@ fn pathBefore(a: Allocator, src: []const u8, start: usize, off: usize) Before {
 
 /// CompletionItemKind of the protocol.
 const K = struct {
+    const method = 2;
     const function = 3;
     const field = 5;
     const variable = 6;
@@ -876,7 +888,10 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
     var out: std.ArrayList(Item) = .empty;
     switch (contextAt(req.schema, src, off)) {
         .none => {},
-        .script => try knownItems(&an, &out, off),
+        .script => {
+            try knownItems(&an, &out, off);
+            try loadLineItems(&an, &out, off);
+        },
         .tag_name => |t| {
             if (t.closing) {
                 if (innermostOpen(req.schema, src, off, .tag)) |name| try out.append(a, .{ .label = name, .kind = K.property, .detail = "close the open element" });
@@ -916,7 +931,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                     try out.append(a, .{ .label = name, .kind = K.keyword, .detail = "close the open block" });
                 } else for ([_][]const u8{ "if", "each", "key", "await", "snippet", "match" }) |w| try out.append(a, .{ .label = w, .kind = K.keyword });
             },
-            '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "render", "{@render snippet(args)}, {@render Mod.view at path} or {@render e}: a view value, View({}), with the option key={k}" }, .{ "html", "{@html expr} (not yet in boink)" } }) |w|
+            '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "load", "{@load user, team} or {@load row = member(id)}: loads that this place keeps loaded" }, .{ "render", "{@render snippet(args)}, {@render Mod.view at path} or {@render e}: a view value, View({}), with the option key={k}" }, .{ "html", "{@html expr} (not yet in boink)" } }) |w|
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
             else => {},
         },
@@ -930,6 +945,178 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
         },
     }
     return out.items;
+}
+
+// ---- loads (docs/LOAD_DESIGN.md 2.10) ----
+
+fn loadNamed(m: *const Module, name: []const u8) ?loadsm.Other {
+    for (m.loads) |l| if (std.mem.eql(u8, l.name, name)) return l;
+    return null;
+}
+
+/// The cache type of `t` (`Loaded(k, a, e)`), or null.
+fn loadedArgs(t: []const u8) ?[]const u8 {
+    const x = std.mem.trim(u8, t, " \t\r\n");
+    const at = std.mem.indexOf(u8, x, "Loaded(") orelse return null;
+    if (at > 0 and x[at - 1] != '.') return null;
+    return x[at + "Loaded".len ..];
+}
+
+/// The type of the load `l`: `Loaded.Load(k, a, e)`, with the types of its cache.
+fn loadType(scope: *Scope, l: loadsm.Other) Allocator.Error![]const u8 {
+    const a = scope.an.a;
+    var path: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, l.cache, '.');
+    while (it.next()) |seg| try path.append(a, seg);
+    const args = if (scope.typeOfPath(path.items)) |t| loadedArgs(t.text) else null;
+    return std.fmt.allocPrint(a, "Loaded.Load{s}", .{args orelse "(..)"});
+}
+
+fn loadHover(scope: *Scope, l: loadsm.Other) Allocator.Error![]const u8 {
+    const a = scope.an.a;
+    const head = if (l.args.len > 0) try std.fmt.allocPrint(a, "{s}({s})", .{ l.name, l.args }) else l.name;
+    return std.fmt.allocPrint(a, "```roc\n{s} : {s}\n```\na load on the cache `{s}`\n", .{ head, try loadType(scope, l), l.cache });
+}
+
+/// The definition of the script around `off`: its tokens up to `off`, when it is `name = ..`.
+const DefHead = struct {
+    name: []const u8,
+    /// The names between the bars.
+    args: []const []const u8,
+    /// The right side, up to the word at `off`.
+    rhs: []const lex.Tok,
+    /// The offset of the name.
+    at: u32,
+};
+
+fn defHead(a: Allocator, src: []const u8, off: u32) Allocator.Error!?DefHead {
+    const open = std.mem.lastIndexOf(u8, src[0..off], "<script") orelse return null;
+    const gt = std.mem.indexOfScalarPos(u8, src, open, '>') orelse return null;
+    const tag = src[open..gt];
+    if (gt >= off or std.mem.indexOf(u8, tag, " public") != null or std.mem.indexOf(u8, tag, " module") != null) return null;
+    if (std.mem.indexOf(u8, src[gt..off], "</script>") != null) return null;
+    // Back to the line that starts the definition: a lower case word in column 0.
+    var ls: usize = off;
+    while (true) {
+        while (ls > gt + 1 and src[ls - 1] != '\n') ls -= 1;
+        if (ls < off and std.ascii.isLower(src[ls])) break;
+        if (ls <= gt + 1 or (ls < off and std.ascii.isUpper(src[ls]))) return null;
+        ls -= 1;
+    }
+    // The text up to `off` has open brackets: its tokens stay.
+    var l: lex.Lexer = .{ .src = src, .gpa = a };
+    _ = l.until(ls, off) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Unbalanced => {},
+        else => return null,
+    };
+    const t = l.toks.items;
+    if (t.len < 2 or t[0].kind != .lower or t[1].kind != .eq) return null;
+    var h: usize = 2;
+    var args: std.ArrayList([]const u8) = .empty;
+    if (t.len > 2 and t[2].kind == .pipe) {
+        h = 3;
+        while (h < t.len and t[h].kind != .pipe) : (h += 1) if (t[h].kind == .lower) try args.append(a, src[t[h].start..t[h].end]);
+        if (h == t.len) return null;
+        h += 1;
+    }
+    var end = t.len;
+    if (end > h and t[end - 1].kind == .lower and t[end - 1].end == off) end -= 1;
+    return .{ .name = src[t[0].start..t[0].end], .args = args.items, .rhs = t[h..end], .at = t[0].start };
+}
+
+/// Is `n` a field, a bind or a prop of the template (also `root`, `params`)?
+fn isTemplateName(m: *const Module, n: []const u8) bool {
+    for ([_][]const parse.Field{ m.fields, m.props }) |fs| for (fs) |f| if (std.mem.eql(u8, f.name, n)) return true;
+    return false;
+}
+
+/// A `Loaded` value, or a record that holds one (`root`).
+fn holdsCache(scope: *Scope, t: TypeRef) bool {
+    if (loadedArgs(t.text) != null) return true;
+    const fs = scope.an.fieldsOf(t) orelse return false;
+    for (fs) |f| if (loadedArgs(f.field.ty) != null) return true;
+    return false;
+}
+
+/// Completion in a load line `name = cache.at(key).from(body)`: the caches, `at` and `from`, the
+/// names of the template and the loads in the key, and the script's names in the body.
+fn loadLineItems(an: *Analyzer, out: *std.ArrayList(Item), off: u32) !void {
+    const a = an.a;
+    const src = an.req.text;
+    const self = an.self;
+    const d = (try defHead(a, src, off)) orelse return;
+    const rhs = d.rhs;
+    if (rhs.len > 0 and (rhs[0].kind != .lower or !isTemplateName(self, src[rhs[0].start..rhs[0].end]))) return;
+    var scope = Scope.init(an, null, src, off);
+    // The calls that are open at the point, and the one that the last `)` closed.
+    var open: std.ArrayList([]const u8) = .empty;
+    var closed: []const u8 = "";
+    for (rhs, 0..) |t, i| switch (t.kind) {
+        .lparen, .lbrace, .lbrack => try open.append(a, if (t.kind == .lparen and i >= 2 and rhs[i - 2].kind == .dot) src[rhs[i - 1].start..rhs[i - 1].end] else ""),
+        .rparen, .rbrace, .rbrack => closed = open.pop() orelse "",
+        else => {},
+    };
+    var in_key = false;
+    for (open.items) |w| {
+        if (std.mem.eql(u8, w, "from")) {
+            if (rhs[rhs.len - 1].kind == .dot) return;
+            for (d.args) |x| try out.append(a, .{ .label = x, .kind = K.variable, .detail = "argument of the load's key" });
+            for (self.names) |n| {
+                const name = n.text(self.src);
+                if (std.mem.eql(u8, name, d.name) or loadNamed(self, name) != null) continue;
+                try out.append(a, .{ .label = name, .kind = K.function, .detail = annotation(self.src, n) });
+            }
+            return;
+        }
+        in_key = in_key or std.mem.eql(u8, w, "at");
+    }
+    // The path of names before a `.` at the point.
+    var path: std.ArrayList([]const u8) = .empty;
+    const dot = rhs.len > 0 and rhs[rhs.len - 1].kind == .dot;
+    if (dot) {
+        if (rhs.len >= 2 and rhs[rhs.len - 2].kind == .rparen) {
+            if (!in_key and std.mem.eql(u8, closed, "at")) try out.append(a, .{ .label = "from", .kind = K.method, .detail = "from(load!): the function that loads a key" });
+            return;
+        }
+        var i = rhs.len - 1;
+        while (i >= 1 and rhs[i - 1].kind == .lower) {
+            try path.insert(a, 0, src[rhs[i - 1].start..rhs[i - 1].end]);
+            if (i < 2 or rhs[i - 2].kind != .dot) break;
+            i -= 2;
+        }
+        if (path.items.len == 0) return;
+    }
+    if (in_key) {
+        if (dot) {
+            if (path.items.len == 1) if (loadNamed(self, path.items[0]) != null) {
+                for ([_][]const u8{ "ready", "map", "loading", "problem", "key" }) |w| try out.append(a, .{ .label = w, .kind = K.method, .detail = "of a load" });
+                return;
+            };
+            const fs = an.fieldsOf(scope.typeOfPath(path.items) orelse return) orelse return;
+            for (fs) |f| try out.append(a, .{ .label = f.field.name, .kind = K.field, .detail = f.field.ty });
+            return;
+        }
+        for (d.args) |x| try out.append(a, .{ .label = x, .kind = K.variable, .detail = "argument of the load's key" });
+        for (self.loads) |l| if (!std.mem.eql(u8, l.name, d.name))
+            try out.append(a, .{ .label = l.name, .kind = K.variable, .detail = try std.fmt.allocPrint(a, "{s}, a load", .{try loadType(&scope, l)}) });
+        for (self.fields) |f| try out.append(a, .{ .label = f.name, .kind = K.field, .detail = f.ty });
+        for (self.props) |f| try out.append(a, .{ .label = f.name, .kind = K.property, .detail = f.ty });
+        return;
+    }
+    // The cache: `users`, `root.users`, then `.at`.
+    if (dot) {
+        const t = scope.typeOfPath(path.items) orelse return;
+        if (loadedArgs(t.text) != null) return out.append(a, .{ .label = "at", .kind = K.method, .detail = "at(key): the key of the load" });
+        const fs = an.fieldsOf(t) orelse return;
+        for (fs) |f| if (loadedArgs(f.field.ty) != null) try out.append(a, .{ .label = f.field.name, .kind = K.field, .detail = f.field.ty });
+        return;
+    }
+    if (rhs.len > 0) return;
+    for ([_][]const parse.Field{ self.fields, self.props }) |fs| for (fs) |f| {
+        const t = scope.typeOfPath(&.{f.name}) orelse continue;
+        if (holdsCache(&scope, t)) try out.append(a, .{ .label = f.name, .kind = K.field, .detail = f.ty });
+    };
 }
 
 // ---- the known names (docs/SCRIPT_MODULE_DESIGN.md 3) ----
@@ -1325,7 +1512,9 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     for (self.names) |n| {
         const name = n.text(self.src);
         if ((try seen.getOrPut(a, name)).found_existing) continue;
-        try out.append(a, .{ .label = name, .kind = K.function, .detail = annotation(self.src, n) });
+        if (loadNamed(self, name)) |l| {
+            try out.append(a, .{ .label = name, .kind = K.variable, .detail = try std.fmt.allocPrint(a, "{s}, a load", .{try loadType(&scope, l)}) });
+        } else try out.append(a, .{ .label = name, .kind = K.function, .detail = annotation(self.src, n) });
     }
     if (owner == .block and std.mem.eql(u8, word, "render")) {
         if (tree) |t| {
@@ -1489,7 +1678,16 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
                 if (offsetIn(m.src, p.name)) |o| try out.append(a, locAt(m, o, p.name.len));
             };
         },
-        .script => try definedInScript(&an, &out, word),
+        .script => {
+            try definedInScript(&an, &out, word);
+            // A field or a prop that a load line reads (`users`, `user_id`).
+            if (out.items.len == 0) if (try defHead(a, src, we)) |d| if (d.rhs.len == 0 or isTemplateName(an.self, src[d.rhs[0].start..d.rhs[0].end])) {
+                const self = an.self;
+                for ([_][]const parse.Field{ self.fields, self.props }) |fs| for (fs) |f| if (std.mem.eql(u8, f.name, word)) {
+                    if (offsetIn(self.src, f.name)) |o| try out.append(a, locAt(self, o, word.len));
+                };
+            };
+        },
         .expr => |x| {
             if (word.len == 0) return out.items;
             if (std.ascii.isUpper(word[0])) {
@@ -1664,6 +1862,24 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
             range = rangeOf(src, before.partial_start - (shown.len - word.len), we);
             break;
         };
+    };
+    // A load (LOAD_DESIGN 2.10): in the markup, as `user(m)` or in a load line.
+    if (md.items.len == 0 and (ws == 0 or src[ws - 1] != '.')) if (loadNamed(an.self, word)) |l| {
+        var scope = Scope.init(&an, if (ctx == .expr) treeAt(a, src, req.good, off) else null, src, off);
+        const is_load = switch (ctx) {
+            .expr => scope.find(word) == null,
+            .script => ws == l.at or std.mem.startsWith(u8, src[we..], "(") or if (try defHead(a, src, we)) |d|
+                loadNamed(an.self, d.name) != null and for (d.args) |x| {
+                    if (std.mem.eql(u8, x, word)) break false;
+                } else true
+            else
+                false,
+            else => false,
+        };
+        if (is_load) {
+            try md.appendSlice(a, try loadHover(&scope, l));
+            range = rangeOf(src, ws, we);
+        }
     };
     if (md.items.len == 0 and ctx == .expr and word.len > 0 and !std.ascii.isUpper(word[0])) {
         const x = ctx.expr;
@@ -2203,6 +2419,99 @@ test "PU6: completion and hover of the known names; NEAR NAME as a diagnostic (S
     const d = diagnose(a, "App.boink", "<script lang=\"roc\">\nModel : { n : U64 }\n\nintit! = 2\n</script>\n<p>{n}</p>") catch unreachable;
     try testing.expectEqualStrings("NEAR NAME", d.diagnostics[0].code);
     try testing.expectEqual(@as(u8, 2), d.diagnostics[0].severity);
+}
+
+test "LD7: completion in a load line, hover as `Loaded.Load(..)`, definition of a load" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\import core.Loaded
+        \\import core.Http
+        \\
+        \\User : { id : U64, name : Str }
+        \\Model : {
+        \\    user_id : U64,
+        \\    users : Loaded(U64, User, Http.Error),
+        \\}
+        \\
+        \\get_user! = |_id, _io| Err(Canceled)
+        \\
+        \\user = users.at(user_id).from(get_user!)
+        \\member = |id| users.at(id).from(get_user!)
+        \\friend = users.at(user.ready()?.id).from(get_user!)
+        \\
+        \\title = |m| user(m).loading()
+        \\other = |user| user
+        \\</script>
+        \\<p>{user.loading()} {member(1).loading()}</p>
+        \\{@load user}
+    ;
+    var req: Request = .{ .op = "complete", .path = "/nowhere/App.boink", .text = src };
+    const at = struct {
+        fn f(al: Allocator, r: *Request, base: []const u8, line: []const u8) ![]const Item {
+            const k = std.mem.indexOf(u8, base, "title =").?;
+            r.text = try std.mem.concat(al, u8, &.{ base[0..k], line, "\n", base[k..] });
+            r.position = positionOf(r.text, k + line.len);
+            return complete(al, testing.io, r.*);
+        }
+    }.f;
+    // The caches at the start of the right side: fields of a `Loaded` type only.
+    var items = try at(a, &req, src, "x = u");
+    try testing.expect(hasLabel(items, "users") and !hasLabel(items, "user_id"));
+    items = try at(a, &req, src, "x = users.");
+    try testing.expect(hasLabel(items, "at") and items.len == 1);
+    items = try at(a, &req, src, "x = users.at(user_id).");
+    try testing.expect(hasLabel(items, "from") and items.len == 1);
+    // The key: fields, loads and arguments; a load has its functions after a dot.
+    items = try at(a, &req, src, "x = |n| users.at(");
+    try testing.expect(hasLabel(items, "user_id") and hasLabel(items, "user") and hasLabel(items, "n") and !hasLabel(items, "get_user!"));
+    items = try at(a, &req, src, "x = users.at(user.");
+    try testing.expect(hasLabel(items, "ready") and !hasLabel(items, "user_id"));
+    // The body: the script's names and arguments, no field and no load (LOAD BODY).
+    items = try at(a, &req, src, "x = users.at(1).from(");
+    try testing.expect(hasLabel(items, "get_user!") and !hasLabel(items, "user_id") and !hasLabel(items, "user"));
+    // A function is no load line.
+    items = try at(a, &req, src, "x = |m| m.");
+    try testing.expectEqual(@as(usize, 0), items.len);
+    // A load in a hole.
+    req.text = src;
+    req.position = pointAfter(src, "<p>{");
+    items = try complete(a, testing.io, req);
+    for (items) |it| if (std.mem.eql(u8, it.label, "user")) try testing.expectEqualStrings("Loaded.Load(U64, User, Http.Error), a load", it.detail);
+    try testing.expect(hasLabel(items, "user"));
+
+    req.op = "hover";
+    const hov = struct {
+        fn f(al: Allocator, r: *Request, needle: []const u8, back: u32) ![]const u8 {
+            var p = pointAfter(r.text, needle);
+            p.character -= back;
+            r.position = p;
+            const h = (try hover(al, testing.io, r.*)) orelse return "";
+            return h.contents.value;
+        }
+    }.f;
+    const ty = "user : Loaded.Load(U64, User, Http.Error)\n";
+    for ([_][2][]const u8{ .{ "<p>{us", "" }, .{ "|m| us", "" }, .{ "\nus", "" }, .{ "friend = users.at(us", "" }, .{ "{@load us", "" } }) |c|
+        try testing.expect(std.mem.indexOf(u8, try hov(a, &req, c[0], 0), ty) != null);
+    try testing.expect(std.mem.indexOf(u8, try hov(a, &req, "{user.loading()} {mem", 0), "member(id) : Loaded.Load(U64, User, Http.Error)") != null);
+    // A parameter named as a load is no load.
+    try testing.expect(std.mem.indexOf(u8, try hov(a, &req, "other = |user| us", 0), "Loaded.Load") == null);
+
+    req.op = "define";
+    const def_line = positionOf(src, std.mem.indexOf(u8, src, "\nuser =").? + 1).line;
+    for ([_][]const u8{ "<p>{us", "|m| us", "friend = users.at(us", "{@load us" }) |needle| {
+        req.position = pointAfter(src, needle);
+        const locs = try define(a, testing.io, req);
+        try testing.expectEqual(@as(usize, 1), locs.len);
+        try testing.expectEqual(def_line, locs[0].range.start.line);
+    }
+    // A field that a load line reads.
+    req.position = pointAfter(src, "users.at(user_");
+    const locs = try define(a, testing.io, req);
+    try testing.expectEqual(@as(usize, 1), locs.len);
+    try testing.expectEqual(positionOf(src, std.mem.indexOf(u8, src, "user_id : U64").?).line, locs[0].range.start.line);
 }
 
 test "lsp_analyze: positions count UTF-16 units and round-trip" {

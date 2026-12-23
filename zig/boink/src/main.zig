@@ -29,6 +29,7 @@ const build_info = @import("build_info");
 const Io = std.Io;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
+const loadsm = @import("loads.zig");
 const knownm = @import("known.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
@@ -2390,7 +2391,13 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st0.cwd, h.file });
         var end = k + 1;
         while (end < ls.len and header(ls[end]) == null) end += 1;
-        if (try privateHint(ctx, st0, std.fs.path.basename(abs), ls[k + 1 .. end])) |x| pending_hint = x;
+        if (try privateHint(ctx, st0, std.fs.path.basename(abs), ls[k + 1 .. end])) |x| {
+            pending_hint = x.text;
+            if (x.title) |t| {
+                line = try retitle(ctx.a, line, t);
+                h = header(line).?;
+            }
+        }
         const st = stageOf(st0, abs) orelse {
             try o.appendSlice(ctx.a, line);
             continue;
@@ -2500,8 +2507,9 @@ fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 
 }
 
 /// SCRIPT_MODULE_DESIGN 4.6: for a report that names a definition or a type of the `<script>`
-/// of a template of the app, how to reach it. `own`: the file of the report in the copy.
-fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []const u8) !?[]const u8 {
+/// of a template of the app, how to reach it. `own`: the file of the report in the copy. A load
+/// cannot move to `<script public>`: the report gets LOAD EXPORT (LOAD_DESIGN 2.10).
+fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []const u8) !?struct { text: []const u8, title: ?[]const u8 = null } {
     for (body) |line| {
         const miss = missingName(line) orelse continue;
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{miss.module});
@@ -2514,19 +2522,28 @@ fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []con
             error.OutOfMemory => return error.OutOfMemory,
             error.Reported => continue,
         };
+        for (try loadsm.loadsOf(ctx.a, src)) |l| {
+            if (!std.mem.eql(u8, l.name, miss.name)) continue;
+            const name = if (routesm.appOf(boink)) |at| at.rel else try std.fmt.allocPrint(ctx.a, "{s}.boink", .{miss.module});
+            const way = if (findBoink(st, own) != null)
+                "or declare a load on it here."
+            else
+                try std.fmt.allocPrint(ctx.a, "or export a function of its state there: `{s}_state = |m| {s}(m)`.", .{ l.name, l.name });
+            return .{ .title = "LOAD EXPORT", .text = try std.fmt.allocPrint(ctx.a, "`{s}` is a load of `{s}`, private to it. Read its cache `{s}` with `.at(..)`, {s}", .{ l.name, name, l.cache, way }) };
+        }
         for (file.scripts) |s| {
             if (s.module) continue;
             const info = try parse.scanScript(ctx.a, src, s.body);
             for (try gen.splitDefs(ctx.a, src, info.copy)) |def| {
                 if ((def.kind != .value and def.kind != .type) or !std.mem.eql(u8, def.name, miss.name)) continue;
-                if (std.mem.eql(u8, own, roc_name)) return try std.fmt.allocPrint(ctx.a, "write `{s}`: a file names its own definitions with no `{s}.`.", .{ miss.name, miss.module });
+                if (std.mem.eql(u8, own, roc_name)) return .{ .text = try std.fmt.allocPrint(ctx.a, "write `{s}`: a file names its own definitions with no `{s}.`.", .{ miss.name, miss.module }) };
                 const role: knownm.Role = if (routesm.appOf(boink)) |at|
                     (if (std.mem.endsWith(u8, at.rel, "Page.boink")) .page else if (std.mem.eql(u8, at.rel, "routes/Layout.boink")) .root_layout else .layout)
                 else if (s.component) .component else .app;
                 var other = false;
                 for (std.enums.values(knownm.Role)) |r| other = other or (!knownm.isValue(role, miss.name) and knownm.isValue(r, miss.name));
                 const why = if (other) try std.fmt.allocPrint(ctx.a, ": boink does not read it in a {s}", .{role.label()}) else "";
-                return try std.fmt.allocPrint(ctx.a, "`{s}` is private to {s}:{d}{s}. To use it in another file, move it to `<script public lang=\"roc\">` in {s}.", .{ miss.name, boink, diagm.lineCol(src, def.head).line, why, boink });
+                return .{ .text = try std.fmt.allocPrint(ctx.a, "`{s}` is private to {s}:{d}{s}. To use it in another file, move it to `<script public lang=\"roc\">` in {s}.", .{ miss.name, boink, diagm.lineCol(src, def.head).line, why, boink }) };
             }
         }
     }

@@ -129,6 +129,15 @@
 {@html raw}
 # ^^^^ keyword.control.boink
 #      ^^^ variable.other.readwrite.roc
+{@load user, team}
+# ^^^^ keyword.control.boink
+#      ^^^^ variable.other.readwrite.roc
+{@load row = member(id)}
+# ^^^^ keyword.control.boink
+#            ^^^^^^ entity.name.function.call.roc
+{#await user}{:then u}{/await}
+# ^^^^^ keyword.control.boink
+#       ^^^^ variable.other.readwrite.roc
 {#match st}{:case A | B}{:case Loaded(t) if t != ""}{:case _}{/match}
 #                 ^ entity.name.type.tag.roc
 #                   ^ keyword.operator.pattern.roc

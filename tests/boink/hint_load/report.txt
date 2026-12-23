@@ -1,0 +1,12 @@
+── ✗ LOAD EXPORT ───────────────────────────────────────────────── app.roc:22:12
+
+Card.team does not exist.
+
+from_roc = Card.team
+           ^^^^^^^^^
+
+Card is in scope, but it has no associated team.
+
+Hint: `team` is a load of `Card.boink`, private to it. Read its cache `teams` with `.at(..)`, or export a function of its state there: `team_state = |m| team(m)`.
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

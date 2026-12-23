@@ -1,0 +1,12 @@
+── ✗ LOAD EXPORT ───────────────────────────────────────── .boink/app/P.roc:5:23
+
+In code that boink wrote for P.boink, not text of the template: a boink bug, or an error the template caused there. The generated module is .boink/app/P.roc.
+
+The value team is not exposed by the module Card.
+
+import Card exposing [team]
+                      ^^^^
+
+Hint: `team` is a load of `Card.boink`, private to it. Read its cache `teams` with `.at(..)`, or declare a load on it here.
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

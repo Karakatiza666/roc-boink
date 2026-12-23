@@ -1,0 +1,10 @@
+<script lang="roc" component>
+import core.Loaded
+import core.Http
+
+Binds : { teams : Loaded({}, Str, Http.Error) }
+
+team = teams.at({}).from(|_, io| Http.get("/team").send!(io, Http.as_text))
+</script>
+
+<p>{@load team}{team.ready() ?? "..."}</p>

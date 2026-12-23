@@ -1123,11 +1123,12 @@ fn keyType(ty: []const u8) ?[]const u8 {
     return null;
 }
 
-/// A load of another template: its name and the text of its cache (`teams`, `root.users`).
-pub const Other = struct { name: []const u8, cache: []const u8 };
+/// A load of a template: its name, the text of its cache (`teams`, `root.users`), the offset of
+/// its name and, for a load with arguments, their text between the bars.
+pub const Other = struct { name: []const u8, cache: []const u8, at: u32 = 0, args: []const u8 = "" };
 
 /// The loads of the private script of the template `src`, by the form of 2.1 on tokens (LOAD
-/// EXPORT, and LOAD CACHE at the use of a component).
+/// EXPORT, LOAD CACHE at the use of a component, and the language server).
 pub fn loadsOf(a: std.mem.Allocator, src: []const u8) E![]const Other {
     var out: std.ArrayList(Other) = .empty;
     var at: usize = 0;
@@ -1147,9 +1148,11 @@ pub fn loadsOf(a: std.mem.Allocator, src: []const u8) E![]const Other {
             };
             if (t.len < 4 or t[0].kind != .lower or t[1].kind != .eq) continue;
             var h: usize = 2;
+            var args: []const u8 = "";
             if (t[2].kind == .pipe) {
                 h = 3;
                 while (h < t.len and t[h].kind != .pipe) h += 1;
+                if (h < t.len) args = std.mem.trim(u8, src[t[2].end..t[h].start], " \t\r\n");
                 h += 1;
             }
             if (h + 1 >= t.len or t[h].kind != .lower or t[h + 1].kind != .dot) continue;
@@ -1158,7 +1161,7 @@ pub fn loadsOf(a: std.mem.Allocator, src: []const u8) E![]const Other {
                 if (!eql(u8, src[t[i + 2].start..t[i + 2].end], "at") or t[i + 3].kind != .lparen) continue;
                 const c1 = lex.matching(t, i + 3) orelse break;
                 if (c1 + 2 >= t.len or t[c1 + 1].kind != .dot or !eql(u8, src[t[c1 + 2].start..t[c1 + 2].end], "from")) break;
-                try out.append(a, .{ .name = src[t[0].start..t[0].end], .cache = src[t[h].start..t[i].end] });
+                try out.append(a, .{ .name = src[t[0].start..t[0].end], .cache = src[t[h].start..t[i].end], .at = t[0].start, .args = args });
                 break;
             }
         }

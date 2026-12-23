@@ -59,8 +59,9 @@ pub const Lexer = struct {
     }
 
     /// Lex from `p` until a closer with no opener (or the end of `limit`).
-    /// Returns the offset of that closer.
-    fn until(l: *Lexer, start: usize, limit: usize) Error!usize {
+    /// Returns the offset of that closer. Public: the language server reads `toks` after an
+    /// `Unbalanced` of a half-typed text.
+    pub fn until(l: *Lexer, start: usize, limit: usize) Error!usize {
         const s = l.src;
         var p = start;
         var depth: usize = 0;

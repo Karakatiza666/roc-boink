@@ -732,6 +732,41 @@ def check_hover(srv):
     srv.close(node)
 
 
+# ---- loads (docs/LOAD_DESIGN.md 2.10): an app and a page ----
+
+def check_loads(srv):
+    app = os.path.join(ROOT, "tests/spec/loads_app/Loads.boink")
+    page = os.path.join(ROOT, "tests/spec/loads_routes/routes/people/[id=U64]/Page.boink")
+    for name, path, cache, ty in [("app", app, "users", "Loaded.Load(U64, Api.User, Http.Error)"),
+                                  ("page", page, "root.users", "Loaded.Load(U64, Api.User, Http.Error)")]:
+        text = srv.open(path)
+        srv.diagnostics(uri(path), 10)
+        L = lambda needle, after=0: pos_of(text, needle, after)
+        H = lambda needle: srv.at("textDocument/hover", path, *L(needle))
+        D = lambda needle: srv.at("textDocument/definition", path, *L(needle))
+        lno = text[:text.index("\nuser = ") + 1].count("\n")
+        key = "user.ready()?.id" if name == "page" else "chosen = users.at(picked"
+        fn = "match { user: us" if name == "page" else "title = |m| us"
+        expect_hover(f"hover: a load in its definition ({name})", H("\nus"), [f"user : {ty}", f"`{cache}`"])
+        expect_hover(f"hover: `user(m)` ({name})", H(fn), [f"user : {ty}"])
+        expect_hover(f"hover: a load in its `{{#await}}` ({name})", H("{#await { us" if name == "app" else "{#await us"), [f"user : {ty}"])
+        expect_def(f"define: from `user(m)` ({name})", D(fn), path, lno)
+        expect_def(f"define: from the markup ({name})", D("{#await { us" if name == "app" else "{#await us"), path, lno)
+        if name == "page":
+            expect_def("define: from `user` in the key of a load", D("{ user: us"), path, lno)
+        # Completion in a load line that is being typed.
+        def at(line):
+            k = text.index("\nuser = ") + 1
+            new = text[:k] + line + "\n" + text[k:]
+            srv.change(path, new, 2)
+            return srv.at("textDocument/completion", path, *pos_of(new, "\n" + line))
+        expect_labels(f"complete: the caches of a load line ({name})", at("x = "), ["root" if name == "page" else "users"], ["open", "user"])
+        expect_labels(f"complete: `at` after a cache ({name})", at(f"x = {cache}."), ["at"], ["from"])
+        expect_labels(f"complete: names and loads in a key ({name})", at(f"x = {cache}.at("), ["open", "user", "projects"], ["init"])
+        expect_labels(f"complete: the body reads no field ({name})", at(f"x = {cache}.at(1).from("), [], ["open", "user"])
+        srv.close(path)
+
+
 # ---- robustness, debounce, and a save check that does not block ----
 
 def check_broken(srv, quick, part):
@@ -1035,6 +1070,8 @@ def main():
         check_define(srv)
     if want("hover"):
         check_hover(srv)
+    if want("loads"):
+        check_loads(srv)
     if want("debounce"):
         check_debounce(srv)
     if want("crossfile"):

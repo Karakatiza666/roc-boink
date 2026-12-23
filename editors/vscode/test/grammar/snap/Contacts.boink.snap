@@ -32,7 +32,7 @@
 ># selected contact. The web twin is
 #^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
 ># examples/contacts.
-#^^^^^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
+#^^^^^^^^^^^^^^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc comment.line.number-sign.roc
 >Contact : { id : U64, name : Str, email : Str, note : Str }
 #^^^^^^^ text.html.boink meta.tag.script.boink meta.embedded.block.roc entity.name.type.declaration.roc
 #       ^ text.html.boink meta.tag.script.boink meta.embedded.block.roc

@@ -1,0 +1,7 @@
+<script lang="roc">
+import Card exposing [team]
+
+Model : { n : U64 }
+</script>
+
+<p>{n}</p>

@@ -109,6 +109,14 @@ interface Open {
   sym?: Sym;
 }
 
+/** A load line, `name = |args| cache.at(key).from(body)` (docs/LOAD_DESIGN.md 2.1). */
+function isLoad(def: string): boolean {
+  const m = /^[a-z_]\w*!?\s*=\s*(?:\|([^|]*)\|\s*)?([a-z_]\w*)(?:\.[a-z_]\w*)*\.at\(/.exec(def);
+  if (!m || !def.includes(".from(")) return false;
+  // A cache that is a parameter is plain Roc.
+  return !(m[1] ?? "").split(",").some((a) => a.trim() === m[2]);
+}
+
 /** Top-level definitions of the Roc code of a script block (`body` starts at `bodyOff`). */
 function scriptDefs(text: string, bodyOff: number, bodyEnd: number, L: Lines): Sym[] {
   const out: Sym[] = [];
@@ -133,7 +141,10 @@ function scriptDefs(text: string, bodyOff: number, bodyEnd: number, L: Lines): S
     const op = m[3];
     const rest = m[4].trim();
     const isType = m[2] !== undefined;
-    const kind: SymKind = isType
+    const load = !isType && op === "=" && isLoad(body.slice(at, lineEndBefore(at)));
+    const kind: SymKind = load
+      ? "value"
+      : isType
       ? "type"
       : (op === ":" && /->|=>/.test(rest)) || (op === "=" && /^\|/.test(rest))
         ? "function"
@@ -150,7 +161,7 @@ function scriptDefs(text: string, bodyOff: number, bodyEnd: number, L: Lines): S
     }
     const sym: Sym = {
       name,
-      detail: op === ":" || op === "::" ? rest : isType ? `${op} ${rest}` : "",
+      detail: load ? "load" : op === ":" || op === "::" ? rest : isType ? `${op} ${rest}` : "",
       kind,
       range,
       selection: { start: nameStart, end: nameEnd },

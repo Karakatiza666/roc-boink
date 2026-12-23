@@ -817,7 +817,7 @@
     },
     "block-expr": {
       "name": "meta.block.boink",
-      "begin": "(\\{[#:@])(if|else|match|case|html)(?![\\w!])",
+      "begin": "(\\{[#:@])(if|else|match|case|load|html)(?![\\w!])",
       "end": "\\}",
       "beginCaptures": {
         "1": {

@@ -101,3 +101,25 @@ test("symbols: `<script public>` is named as written", () => {
     ["script public", "script", [["b", "value"]]],
   ]);
 });
+
+test("symbols: a load line is named as a load", () => {
+  const { symbols } = scan(`<script lang="roc">
+user = users.at(user_id).from(Api.get_user!)
+member = |id| users.at(id).from(Api.get_user!)
+team = root.teams.at({}).from(
+    |_, io| Api.get_team!(io),
+)
+first = |users, id| users.at(id)
+count = |m| m.users.at(1).from
+</script>`);
+  assert.deepEqual(
+    symbols[0].children.map((c) => [c.name, c.kind, c.detail]),
+    [
+      ["user", "value", "load"],
+      ["member", "value", "load"],
+      ["team", "value", "load"],
+      ["first", "function", ""],
+      ["count", "function", ""],
+    ],
+  );
+});
