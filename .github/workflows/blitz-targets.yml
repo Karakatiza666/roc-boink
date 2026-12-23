@@ -69,9 +69,9 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
+          key: zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
           restore-keys: |
-            zig-pkg-${{ runner.os }}-${{ github.job }}-
+            zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-
             zig-pkg-${{ runner.os }}-
       - name: Release version (build.zig.zon)
         shell: bash
