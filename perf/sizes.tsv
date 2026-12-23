@@ -2,6 +2,7 @@
 # columns: key, bytes, budget ("-": recorded, not gated)
 # note: 0.0.8 sizes re-recorded on 2026-12-23 (by hand, no systemd-run, same builds and flags): LD4 +28 to +41 B on six apps (stress_l3, api_l3, form, storage_l3, shared_l3, routes), EF3b +87 B (counter_l3, todomvc, contacts; the other web rows differ from the old record by -56 to +258 B), EF4d and LD8 0 B; budgets kept.
 # note: MPOLD (2026-12-23, by hand): storage_l3 +902 B (MsgPack.parse reads the 0.0.7 record form: a second read and the 0.0.7 writer to check it); its budget is the measurement + 1 %, rounded up to 64 B. Other rows 0 B; accepted by the user 2026-12-23.
+# note: GPUTX (2026-12-23, by hand): web/gpu.js +3029 B raw, +960 B Brotli for the stage 1 texture! and sampler! fields (formats, dimensions, mips, the generated mips, the Unsupported rules); the budgets are the measurement + 1 %, rounded up to 64 B, accepted by the user 2026-12-23. The web counter does not load gpu.js and does not change.
 # note: Roc nightly-2026-12-16-0107675 (2026-12-16 record): the budgets of stress_l3, storage_l3, api_l3 and routes are the measurement + 1 %, rounded up to 64 B, raised by the user (the builtin Json tail drivers, roc-lang/roc#13958; the out-of-line list_reverse, roc 173e27dd5d; the unique-list builtins, 91872a2c5e; detail in the 0.0.5 sizes study). counter, jsbench, todomvc, form, shared, widgets and todomvc shrink.
 # note: web/runtime.js.raw and .br: +518 B raw, +106 B Brotli for the check build's repair line that names the {@render} place (RV12, docs/RENDER_VALUE_DESIGN.md 6.1, accepted by the user 2026-12-21, Q4); budgets are the measurement + 1 %, rounded up to 64 B. Release wasm: 0 B.
 # note: web/size settles_l3.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
@@ -53,8 +54,8 @@ web/pointer.js.raw	3436	3500
 web/pointer.js.br	1186	1210
 web/locks.js.raw	901	960
 web/locks.js.br	414	448
-web/gpu.js.raw	12691	12736
-web/gpu.js.br	3883	3904
+web/gpu.js.raw	15720	15936
+web/gpu.js.br	4843	4928
 dvui/headless/libhost.a	4263480	-
 dvui/window/libhost.a	9820042	-
 dvui/arm64glibc/headless/libhost.a	3774608	-
