@@ -177,7 +177,7 @@ boink writes the handler that the user writes today, so the engine does not chan
 
 | Step | How |
 |---|---|
-| Make the body | As `routeQuery` does: a body made by boink, given to `handler` as `syn`. The pieces of user text go in with `spliceBuf`, which keeps the line map, so a Roc error points at the user's text. (`routeQuery` uses `synth`, which has no map) |
+| Make the body | As the mount of a load does (`lowerLoad`, LOAD_DESIGN 5.2): a body made by boink, given to `handler`. Here the pieces of user text go in with `spliceCode` (`spliceBuf`), which keeps the line map, so a Roc error points at the user's text. (`lowerLoad` uses `synth`, which has no map) |
 | Reads of `run` | Before the task starts: each name that `run` reads goes into a local (`boink_r1 = $boink_m.query`, a slot argument `boink_r1 = (boink_cn.a0.p0)(...)`), and the task reads the local. So the task holds those values, not the model (EF4c). A read goes into the local with its whole field path (EF4d): for `feed.url` the local is `$boink_m.feed.url`, so a task that reads `feed.url` and writes `feed.items` does not hold the list. The path stops before a method call (`q.trim()` reads `q`). The places of `at` are the writers', not reads. The task holds these values while it waits; the check host checks the start of the task node, not these values (BOINK_SIGNALS 6.7) |
 | Key | `textHole` over the read paths, with their read set |
 | Node | `.sub` with `one = true`: `Switch(2, key, ...)`, one template for all keys, as `View.effect`. Today a keyed `<boink:effect>` uses kind 0, a template for each key. The key text is then not in the task trace |
@@ -262,7 +262,7 @@ Not in this version: an effect in the body of a recursive part (error EFFECT FOR
 | `examples/writers`, `examples/effects`, `examples/macos/effects`, the VS Code grammar snapshot | `on=` to `at` and `run`. `examples/effects` keys on `gen`, which its task does not read, so it keeps `key={gen}` |
 | `tests/boink`: `m3`, `writers`, `target_mobile_await`, `err_place_name`, `err_place_overlap` | The same. In `m3`, `poll!` takes an `Io(Model)`; it becomes `at={model}` |
 | The router template (`routes.zig`, two places) | `<boink:effect key={verdict_key(model)} do={\|ctx\| enforce!(model, ctx)} />`. `enforce!` becomes `Model, Ctx(s) => {}`. The ten `routes_*` goldens change |
-| The focus effect of a form (FM3), `routeQuery`, `<boink:persist>` | None: boink makes these nodes itself |
+| The focus effect of a form (FM3), the mount of a load, `<boink:persist>` | None: boink makes these nodes itself |
 | Schema | The `effect` entry of `packages/core/boink.zon` and `packages/macos/boink.zon`: `doc` only |
 | Language server | Completes `at`, `run`, `do`, `key`, `name`; hover on `w` gives the writers; hover on `run` gives the derived key |
 | Docs | GUIDE (a new section, with the table of section 5 first), RECIPES, `TEMPLATES_DESIGN.md` 4.7 and 4.8, CHANGELOG |
