@@ -320,7 +320,7 @@ Handles:
 
 - A handle is a number inside a `core` nominal type. The host keeps one id space per device for every handle kind (buffers, textures, samplers, surfaces, pipelines, and the stage 2 bind groups). Ids stay below 2^32, so a 32-bit word carries one (the stage 2 command list does).
 - Owner. Each created resource has an owner, `GpuDevice.Owner : [Task, App, Surface(GpuDevice.Surface)]`. `Task`: freed when the task scope that made it ends, also by cancellation (a render under `latest!`). `Surface(s)`: freed when the element of `s` goes (the Mandelbrot orbit and BLA buffers). `App`: freed by `free!` or with the device. `free!` frees any handle early. A stale handle answers 9, `Invalid`.
-- Pipelines are cached by the host by a hash of the source and the entry, and belong to the device (`App`).
+- Pipelines are cached by the host by a hash of the source, entry, workgroup and bindings, and belong to the device (`App`).
 
 ### 6.4 The modules (final signatures; sketch, not checked as a whole)
 
@@ -374,7 +374,7 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 	Bind : [Buf(GpuDevice.Buffer), Tex(GpuDevice.Texture), Surf(GpuDevice.Surface)]
 
 	on : GpuDevice(s) -> Gpu(s)
-	## Compile once. The host caches pipelines by a hash of the source and entry.
+	## Compile once. The host caches pipelines by a hash of the source, entry, workgroup and bindings.
 	pipeline! : Gpu(s), Gpu.Kernel => Try(Gpu.Pipeline, GpuDevice.Error)                        # 121
 	## Run `items` invocations in one dimension. Waits until the GPU has finished.
 	dispatch! : Gpu(s), Gpu.Pipeline, List(Gpu.Bind), U32 => Try({}, GpuDevice.Error)         # 125
