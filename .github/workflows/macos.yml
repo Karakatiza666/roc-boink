@@ -1404,7 +1404,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, stubprobe, boinktool, devmode, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, gpu, stubprobe, boinktool, devmode, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

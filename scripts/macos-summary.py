@@ -44,7 +44,7 @@ RULES = {
     "stubprobe": ["stubprobe"], "boinktool": ["boinktool"], "apps": ["apps", "checks"], "specs": ["specs", "bundles"], "lives": ["lives"],
     "timings": ["timings"], "releases": ["releases", "shots"], "outside": ["outside"], "safari": ["safari"],
     "axprobe": ["axprobe"], "keysprobe": ["keysprobe"], "release-bundle": ["release_bundle"],
-    "boink-macos-archive": ["release_bundle"], "macrepro": ["macrepro"], "devmode": ["devmode"],
+    "boink-macos-archive": ["release_bundle"], "macrepro": ["macrepro"], "devmode": ["devmode"], "gpu": ["gpu"],
 }
 
 
@@ -120,17 +120,17 @@ def _job(name, conclusion, steps=1):
 
 
 def _all(**over):
-    """Every job of a full list: passed, but `probe`, `axprobe`, `stubprobe` and `boinktool` (not selected), skipped."""
+    """Every job of a full list: passed, but `probe`, `axprobe`, `stubprobe`, `boinktool`, `devmode` and `gpu` (not selected), skipped."""
     jobs = {n: _job(n, "success") for n in ("select", "engine", "check", "typecheck", "host", "apps (macos-15)", "specs (macos-15)", "timings",
                                             "lives", "releases (macos-15)", "release-bundle", "boink-macos-archive", "keysprobe", "outside", "safari")}
-    for n in ("probe", "axprobe", "stubprobe", "boinktool", "devmode"):
+    for n in ("probe", "axprobe", "stubprobe", "boinktool", "devmode", "gpu"):
         jobs[n] = _job(n, "skipped", 0)
     jobs.update(over)
     return list(jobs.values())
 
 
 SELECT = {k: "true" for k in ("engine", "check", "typecheck", "host", "outside", "safari", "keysprobe", "release_bundle", "timings")}
-SELECT.update({"probe": "false", "stubprobe": "false", "boinktool": "false", "devmode": "false", "axprobe": "false", "apps": '["counter"]', "checks": "[]", "specs": '["a b"]',
+SELECT.update({"probe": "false", "stubprobe": "false", "boinktool": "false", "devmode": "false", "gpu": "false", "axprobe": "false", "apps": '["counter"]', "checks": "[]", "specs": '["a b"]',
                "bundles": "[]", "lives": '["x"]', "releases": '["counter"]', "shots": "[]", "oses": '["macos-15"]'})
 
 
@@ -166,6 +166,7 @@ def self_test():
     case("stubprobe selected and skipped", _all(), dict(SELECT, stubprobe="true"), 1, "| stubprobe | SKIPPED but selected")
     case("boinktool selected and skipped", _all(), dict(SELECT, boinktool="true"), 1, "| boinktool | SKIPPED but selected")
     case("boinktool selected and passed", _all(boinktool=_job("boinktool", "success")), dict(SELECT, boinktool="true"), 0, "| boinktool | passed")
+    case("gpu selected and failed", _all(gpu=_job("gpu", "failure", 2)), dict(SELECT, gpu="true"), 1, "| gpu | failed")
     case("a selected job that is not in the run", [j for j in _all() if j["name"] != "host"], SELECT, 1, "| host | MISSING")
     case("no runner: cancelled, 0 steps", _all(host=_job("host", "cancelled", 0)), SELECT, 1, "no runner")
     case("cancelled with steps (a timeout)", _all(host=_job("host", "cancelled", 3)), SELECT, 1, "cancelled or timed out")
