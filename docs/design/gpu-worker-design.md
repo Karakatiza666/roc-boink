@@ -1,6 +1,6 @@
 # GPU compute and Roc workers on Boink platforms: a deep-zoom Mandelbrot in pure Roc packages
 
-Third pass. Date: 2026-12-22. Status: proposal, nothing built.
+Third pass. Date: 2026-12-22. Status: proposal, nothing built. Revised 2026-12-23 for the sampler, texture, format, usage and test-list changes; frozen again.
 The first pass covered Blitz only. The second pass covered web, Blitz, Android and macOS. This pass makes the document stage 1 of two (see Stages) and gives the GPU base its final form, so that stage 2 (`gpu-game-design.md`) only adds to it. A revision of this pass adds DVUI (sections 1.6, 6.11, 7.5). A second revision compares DVUI renderers and shader languages and replaces the DVUI read-back path with a DVUI renderer on `wgpu-native` (sections 6.11, 6.12). A third revision makes DVUI a supported GPU platform on Linux, Windows and macOS (user decision) and adds adapter and backend selection (section 6.13).
 Code paths without a prefix are in the roc-boink checkout `roc-boink-skip` (read only, not run).
 
@@ -330,9 +330,12 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	Texture := { id : U64, width : U32, height : U32, format : GpuDevice.Format }
 	Sampler := { id : U64 }
 	Surface := { id : U64, width : U32, height : U32, mode : GpuDevice.Mode }
-	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst]
+	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]      # Indirect: draw or dispatch arguments
 	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
-	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32]
+	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32, R8, Rg8, Rg16Float, Bgra8, Bgra8Srgb, Rgba32Float, Depth24Stencil8]
+	Wrap : [Clamp, Repeat, Mirror]
+	Compare : [None, Less, LessEqual, Equal, GreaterEqual, Greater, NotEqual, Always, Never]
+	Dimension : [D2, D2Array, Cube, D3]
 	Mode : [Storage, Target]
 	Owner : [Task, App, Surface(GpuDevice.Surface)]
 	Error : [Unsupported(Str), NoGpu, Invalid(Str), OutOfMemory, Lost(Str), Canceled]
@@ -353,9 +356,9 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	resized! : GpuDevice(s), GpuDevice.Surface => Try(GpuDevice.Surface, GpuDevice.Error)      # 129
 	## Present a `Storage` surface and wait for the next frame of the display.
 	frame! : GpuDevice(s), GpuDevice.Surface => Try({}, GpuDevice.Error)                       # 130
-	## Empty bytes: uninitialized. Else the first level, tightly packed rows.
-	texture! : GpuDevice(s), { width : U32, height : U32, format : GpuDevice.Format, usage : List(GpuDevice.TextureUsage), mips : Bool, owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Texture, GpuDevice.Error) # 131
-	sampler! : GpuDevice(s), { filter : [Nearest, Linear], wrap : [Clamp, Repeat, Mirror] } => Try(GpuDevice.Sampler, GpuDevice.Error)        # 132, stage 2
+	## Empty bytes: no initial data. Else the byte layout below.
+	texture! : GpuDevice(s), { width : U32, height : U32, format : GpuDevice.Format, usage : List(GpuDevice.TextureUsage), dimension ?: GpuDevice.Dimension, layers ?: U32, depth ?: U32, samples ?: U8, mips ?: U32, generate_mips ?: Bool, owner : GpuDevice.Owner }, List(U8) => Try(GpuDevice.Texture, GpuDevice.Error) # 131
+	sampler! : GpuDevice(s), { filter : [Nearest, Linear], wrap : GpuDevice.Wrap, wrap_u ?: GpuDevice.Wrap, wrap_v ?: GpuDevice.Wrap, wrap_w ?: GpuDevice.Wrap, compare ?: GpuDevice.Compare, anisotropy ?: U8, lod_min ?: F32, lod_max ?: F32 } => Try(GpuDevice.Sampler, GpuDevice.Error)        # 132, stage 2
 	## The surface of the element named `name`, in `Target` mode: draws go to the screen texture.
 	target! : GpuDevice(s), Str => Try(GpuDevice.Surface, GpuDevice.Error)                     # 133, stage 2
 	## The error as one line of text, for a status line of the app.
@@ -395,6 +398,42 @@ Notes from the code (GPUS0, GPU1):
 | Pipeline cache key | the whole kind 121 `body` (entry, workgroup, bindings) and the source; the same on every host (gpu.js, `hostlib/gpu/table.zig` `pipelineKey`) | one source with two layouts is two pipelines, each checked against its own bindings |
 | The kind 120 mark | `open!` sends `text` `boink:core.GpuDevice.open!`; `boink build` puts gpu.js in a site only when the wasm holds that text (section 6.8) | an app with no GPU gets no byte of gpu.js |
 
+The optional fields (`?:`) let a caller omit them. The Roc module reads each one with `??` and sends every value to the host. A `??` default in the signature is not possible, because the compiler allows it only in the record of a nominal type (checked with `roc_check`).
+
+**Sampler fields.**
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `wrap_u`, `wrap_v`, `wrap_w` | `wrap` | the wrap mode of one axis |
+| `compare` | `None` | `None`: a normal sampler. Else a comparison sampler with this function |
+| `anisotropy` | 1 | the largest anisotropy. A value above 1 needs `filter: Linear` |
+| `lod_min`, `lod_max` | 0, 32 | the mip level range |
+
+`filter` applies to magnification, minification and the choice of mip level. A host answers status 3 for a value that it does not support (for example a comparison sampler on a host that has none). It answers 9 for a wrong combination: `anisotropy` 0, `anisotropy` above 1 with `Nearest`, or `lod_min` above `lod_max`.
+
+**Texture fields.**
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `dimension` | `D2` | `D2`, `D2Array`, `Cube` or `D3` |
+| `layers` | 1 | `D2Array`: the number of layers. `Cube`: the number of cubes, 6 layers each |
+| `depth` | 1 | `D3`: the size on the third axis |
+| `samples` | 1 | samples per texel. Above 1: `D2` only, one mip level, no initial data |
+| `mips` | 1 | the number of mip levels, from 1 to the full chain of the largest size |
+| `generate_mips` | `False` | the bytes hold level 0 only, and the host makes the other levels from it |
+
+A `layers` value other than 1 needs `D2Array` or `Cube`, and a `depth` value other than 1 needs `D3`. Else the host answers 9. It also answers 9 for 0 in a count, for `generate_mips` with empty bytes, and for a byte length that does not match.
+
+**Byte layout of the upload.** An empty list means no initial data. Else the list holds, with no header and no padding:
+
+1. The mip levels in order, level 0 first. With `generate_mips`, level 0 only. Without it, all `mips` levels.
+2. In each level, the slices in order. `D2Array`: layer 0 first. `Cube`: cube 0 first, and in each cube the faces +X, -X, +Y, -Y, +Z, -Z. `D3`: z = 0 first. `D2` has one slice.
+3. In each slice, the rows from top to bottom, tightly packed. A row is the level width times the bytes per texel. A host adds the row alignment that its GPU library needs.
+
+Level i has the size max(1, size >> i) on each axis. The layer count does not change with the level. The `depth` of a `D3` texture does.
+
+**Formats.** Bytes per texel: `R8` 1; `Rg8` 2; `Rgba8`, `Rgba8Srgb`, `Bgra8`, `Bgra8Srgb`, `Rg16Float` and `R32Float` 4; `Rgba16Float` 8; `Rgba32Float` 16. The depth formats `Depth32` and `Depth24Stencil8` take no initial data. A host answers status 3 for a format and usage pair that the device does not support, for initial data in a depth format, and for `generate_mips` on a format that it cannot filter. Compressed formats (BC, ASTC, ETC2) are left for a later capability kind.
+
 ### 6.5 Kind registry (one table for every platform)
 
 The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. Arguments use the existing `Io.op!` fields: `num`, `text`, `body`.
@@ -412,8 +451,8 @@ The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. A
 | 128 | `GpuDevice` | surface (`Storage`) | `text` name | 200 `num` surface, `text` `W\tH` | yes | 1 |
 | 129 | `GpuDevice` | resized | `num` surface; `text` `W\tH`, the size the app knows (a resize between two calls is not lost) | as 128 | yes | 1 |
 | 130 | `GpuDevice` | frame | `num` surface | 200 | yes | 1 |
-| 131 | `GpuDevice` | texture | `num` packed size; `text` `FORMAT\tUSAGE\tMIPS\tOWNER`; `body` bytes | 200 `num` texture; 8; 9 | yes | 1 |
-| 132 | `GpuDevice` | sampler | `text` `FILTER\tWRAP` | 200 `num` sampler | yes | 2 |
+| 131 | `GpuDevice` | texture | `num` packed size; `text` `FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE`; `body` bytes | 200 `num` texture; 3; 8; 9 | yes | 1 |
+| 132 | `GpuDevice` | sampler | `text` `FILTER\tWRAP_U\tWRAP_V\tWRAP_W\tCOMPARE\tANISOTROPY\tLOD_MIN\tLOD_MAX` | 200 `num` sampler; 3; 9 | yes | 2 |
 | 133 | `GpuDevice` | surface (`Target`) | `text` name | as 128, `text` `W\tH\tFORMAT` | yes | 2 |
 | 134 to 136 | `Render` | render pipeline; bind group; submit a command list | `gpu-game-design.md` 11.3 | | yes | 2 |
 | 137 to 139 | | kept free for GPU work | | | | |
@@ -422,7 +461,7 @@ The table goes into `docs/gpu/DESIGN.md` 5.3, next to the platform-only kinds. A
 | 146, 147 | `Audio` | commands; resume | `gpu-game-design.md` 9.1 | | 146 no, 147 yes | 2 |
 | 148, 149 | | kept free | | | | |
 
-A stage 1 host answers status 3 for every stage 2 kind. The web already does this for unknown kinds (`runtime.js:2551` to `:2552`). The usage bits follow the order of the `Usage` and `TextureUsage` tags, low bit first.
+A stage 1 host answers status 3 for every stage 2 kind. The web already does this for unknown kinds (`runtime.js:2551` to `:2552`). The usage bits follow the order of the `Usage` and `TextureUsage` tags, low bit first. In the `text` of kinds 131 and 132, a tag is its Roc name, a number is decimal text, and `GENERATE` is 0 or 1. Every field is present, with the defaults of 6.4 filled in.
 
 ### 6.6 Surfaces, modes and elements
 
@@ -814,7 +853,7 @@ What this means:
 
 ### 9.1 Shared test list
 
-One spec per kind group, run on each platform (GPU part: `tests/spec/specs/gpu_kinds.scm`, `gpu_owners.scm`, `gpu_surface.scm` on `tests/spec/gpu.roc`; on the web `zig build spec-web-gpu`; a host adds its name to their `hosts`): open, pipeline with a bad source (expect `Invalid`), upload and read round trip, dispatch of a doubling kernel, a stride mismatch, a stale handle (expect `Invalid`), a `Task`-owned buffer freed after a cancel, cancel during a dispatch, surface resize, a second mode for one surface name (expect `Invalid`), kinds 132 and 133 (expect `Unsupported` in stage 1), a job that runs, a job that times out, a canceled job, an unknown job name. On DVUI after D0 and before D1: every kind from 120 to 149 answers `Unsupported`. After DP, the list runs on Linux, Windows and macOS. With no adapter, kind 120 answers `NoGpu` (on the DVUI testing backend). Headless Blitz screenshots use `vello_cpu`, which paints a GPU canvas blank. A headless Blitz run makes a wgpu device of its own (GPU7, `blitz/host/src/gpu_compute.rs`), so the GPU specs read back bytes on Blitz, not pixels from a screenshot.
+One spec per kind group, run on each platform (GPU part: `tests/spec/specs/gpu_kinds.scm`, `gpu_owners.scm`, `gpu_surface.scm` on `tests/spec/gpu.roc`; on the web `zig build spec-web-gpu`; a host adds its name to their `hosts`): open, pipeline with a bad source (expect `Invalid`), upload and read round trip, dispatch of a doubling kernel, a stride mismatch, a stale handle (expect `Invalid`), a `Task`-owned buffer freed after a cancel, cancel during a dispatch, surface resize, a second mode for one surface name (expect `Invalid`), every kind of 120 to 149 that the host does not implement (expect status 3, `Unsupported`; for example 132 and 133 in stage 1, and the stage 2 kinds 134 to 136 and 143 to 149), a `Depth32` texture with the usages `Target` and `Sampled` together (expect success), a job that runs, a job that times out, a canceled job, an unknown job name. On DVUI after D0 and before D1: every kind from 120 to 149 answers `Unsupported`. After DP, the list runs on Linux, Windows and macOS. With no adapter, kind 120 answers `NoGpu` (on the DVUI testing backend). Headless Blitz screenshots use `vello_cpu`, which paints a GPU canvas blank. A headless Blitz run makes a wgpu device of its own (GPU7, `blitz/host/src/gpu_compute.rs`), so the GPU specs read back bytes on Blitz, not pixels from a screenshot.
 
 ## 10. Spikes and milestones
 
