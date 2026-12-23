@@ -151,6 +151,7 @@
 - Ctrl-C (SIGINT) and `kill` (SIGTERM) end a `boink dev` session as its normal end does: the app stops and saves its model, and no child process is left (not on Windows).
 - On Android 15 and later, the status bar and navigation bar icons are dark in the light theme. Before, they were white on white.
 - `boink dev` on Blitz, macOS, DVUI, Android and iOS: the build error leaves the app when a later change is applied with no build. Before, the report stayed on the app after a fix or an undo of the code. After a failed build, a change of a template now builds when other files differ from the running build.
+- `boink dev --no-host-build` on Android with an app that uses `GpuDevice` stops with exit 2 when the installed host APK has no `libwgpu_native.so`, and says to run once without the flag. Before, the GPU calls failed at run time with no clear message.
 
 ### Tests and tools
 

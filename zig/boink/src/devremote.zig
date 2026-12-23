@@ -571,6 +571,19 @@ pub const Remote = struct {
         };
     }
 
+    /// The host APK of this app dir has wgpu-native for the ABI (apk.sh gpu-lib puts it in the APK
+    /// as `lib/<abi>/libwgpu_native.so`; the APK's zip names are not compressed). False: no APK.
+    fn apkHasGpu(r: *const Remote, a: std.mem.Allocator) !bool {
+        const apk = try std.fs.path.join(a, &.{ r.out, "host", "outputs", "apk", "debug", "app-debug.apk" });
+        const data = Io.Dir.cwd().readFileAlloc(r.io, apk, a, .limited(512 << 20)) catch |e| switch (e) {
+            error.FileNotFound => return false,
+            else => return e,
+        };
+        var buf: [128]u8 = undefined;
+        const name = std.fmt.bufPrint(&buf, "lib/{s}/libwgpu_native.so", .{r.abi}) catch return false;
+        return std.mem.indexOf(u8, data, name) != null;
+    }
+
     /// The archive `path` holds the mark of `GpuDevice.open!` (apk.sh's rule).
     fn usesGpu(r: *const Remote, a: std.mem.Allocator, path: []const u8) !bool {
         const data = Io.Dir.cwd().readFileAlloc(r.io, path, a, .limited(512 << 20)) catch |e| switch (e) {
@@ -817,9 +830,16 @@ pub const Remote = struct {
         if (r.kind == .ios) return null;
         const installed = if (try r.adb(a, &.{ "shell", "pm", "path", android_id }, null, 30)) |x| x.ok and std.mem.indexOf(u8, x.out, "package:") != null else false;
         if (r.no_host_build) {
-            if (installed) return null;
-            try say(r.io, "boink dev: " ++ android_id ++ " is not on {s}: run once without --no-host-build\n", .{r.serial});
-            return 2;
+            if (!installed) {
+                try say(r.io, "boink dev: " ++ android_id ++ " is not on {s}: run once without --no-host-build\n", .{r.serial});
+                return 2;
+            }
+            // A host APK made for a non-GPU app has no wgpu-native: the GPU calls would fail.
+            if (r.gpu and !try r.apkHasGpu(a)) {
+                try say(r.io, "boink dev: the host APK on {s} has no GPU library (the app uses core GpuDevice): run once without --no-host-build\n", .{r.serial});
+                return 2;
+            }
+            return null;
         }
         const k = try r.kit(a) orelse return 2;
         const cwd = Io.Dir.cwd();
@@ -1131,4 +1151,30 @@ test "pickSim, suggestSim: booted iOS simulators, the boot hint" {
     try t.expect(none == .none);
     try t.expectEqualStrings("boink dev: no booted iOS simulator: xcrun simctl boot \"iPhone 16\"", try simPickMessage(a, none, avail));
     try t.expectEqualStrings("boink dev: no booted iOS simulator: xcrun simctl boot NAME (xcrun simctl list devices available)", try simPickMessage(a, none, ""));
+}
+
+test "ensureHost --no-host-build: a GPU app needs wgpu-native in the host APK" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = t.io;
+    const cwd = Io.Dir.cwd();
+    const dir = ".zig-cache/devremote-gpu-test";
+    cwd.deleteTree(io, dir) catch {};
+    const out = try std.fs.path.join(a, &.{ dir, "out" });
+    const apk_dir = try std.fs.path.join(a, &.{ out, "host", "outputs", "apk", "debug" });
+    try cwd.createDirPath(io, apk_dir);
+    const apk = try std.fs.path.join(a, &.{ apk_dir, "app-debug.apk" });
+    var env: std.process.Environ.Map = .init(a);
+    // /bin/echo stands in for adb: its output names the package, so the host counts as installed.
+    var r: Remote = .{ .kind = .android, .io = io, .env = &env, .a = a, .tool = "/bin/echo", .serial = "package:dev.boink.host", .abi = "arm64-v8a", .out = out, .no_host_build = true, .gpu = true };
+    try cwd.writeFile(io, .{ .sub_path = apk, .data = "PK\x03\x04lib/arm64-v8a/libboink_engine.so" });
+    try t.expectEqual(@as(?u8, 2), try r.ensureHost(a));
+    try cwd.writeFile(io, .{ .sub_path = apk, .data = "PK\x03\x04lib/arm64-v8a/libwgpu_native.so" });
+    try t.expectEqual(@as(?u8, null), try r.ensureHost(a));
+    try cwd.writeFile(io, .{ .sub_path = apk, .data = "PK\x03\x04lib/x86_64/libwgpu_native.so" });
+    try t.expectEqual(@as(?u8, 2), try r.ensureHost(a));
+    r.gpu = false;
+    try t.expectEqual(@as(?u8, null), try r.ensureHost(a));
+    cwd.deleteTree(io, dir) catch {};
 }

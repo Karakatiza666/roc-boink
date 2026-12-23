@@ -145,7 +145,7 @@ boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--no-host-bui
 |---|---|---|
 | default host | an app on `platforms/android/main.roc` or the `roc-boink-android` URL | an app on `platforms/ios/main.roc` or the `roc-boink-ios` URL |
 | `--device=ID` | adb serial; else `ANDROID_SERIAL`; else the only device | simulator UDID or name; else the only booted simulator |
-| `--no-host-build` | Do not assemble or install the host APK; the installed one must be there | Checkout only: do not run `scripts/ios.sh live-host` |
+| `--no-host-build` | Do not assemble or install the host APK; the installed one must be there (a GPU app also needs its `libwgpu_native.so`, else exit 2) | Checkout only: do not run `scripts/ios.sh live-host` |
 | tools | `ADB`, else `$ANDROID_HOME/platform-tools/adb`; NDK, JDK 21 and Gradle for the host APK (as `apk.sh`) | `xcrun` (Xcode, `DEVELOPER_DIR`) |
 | checkout host libraries | `tools/zig/zig build android-release` before the first build, as `scripts/blitz.sh host` for Blitz | `scripts/ios.sh live-host sim` |
 
