@@ -14,5 +14,9 @@ ok 12 click role button "Bigger"
 ok 13 expect-text css "#settings" "settings: dark 5"
 ok 14 storage-changed "settings" "gqRzaXplCaV0aGVtZZGkRGFyaw=="
 ok 15 expect-text css "#settings" "settings: dark 9"
-ok 16 expect-law
-passed 16 of 16
+ok 16 click role button "Tip"
+ok 17 expect-storage "settings" "g6RzaXplCaV0aGVtZZGkRGFya6N0aXAC"
+ok 18 reload
+ok 19 expect-text css "#settings" "settings: dark 9 tip 2"
+ok 20 expect-law
+passed 20 of 20

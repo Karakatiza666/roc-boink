@@ -6,7 +6,8 @@ import core.Codec
 # The template of the record test of tests/spec/specs/persist.scm (ST8): `<boink:persist>` keeps a
 # whole record (`settings`, with a tag field) in a `Codec.msgpack` key, the RECIPES "Stored settings"
 # recipe.
-Settings : { theme : [Light, Dark], size : U8 }
+# `tip` and `mark` are optional: an absent one is not stored, so the stored map has `size` and `theme` alone.
+Settings : { theme : [Light, Dark], size : U8, tip : Try(U8, [Missing]), mark ?: U8 }
 
 Model : { settings : Settings, note : Str }
 
@@ -14,12 +15,19 @@ settings_key : Stored(Settings)
 settings_key = Stored.local("settings", Codec.msgpack({}))
 
 label : Settings -> Str
-label = |s| "${if s.theme == Dark "dark" else "light"} ${s.size.to_str()}"
+label = |s| "${if s.theme == Dark "dark" else "light"} ${s.size.to_str()}${tip(s)}"
+
+tip : Settings -> Str
+tip = |s|
+	match s.tip {
+		Ok(n) => " tip ${n.to_str()}"
+		Err(Missing) => ""
+	}
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { settings: { theme: Light, size: 3 }, note: "" }
+init! = |_flags, _ctx| { settings: { theme: Light, size: 3, tip: Err(Missing) }, note: "" }
 </script>
 
 <main>
@@ -28,4 +36,5 @@ init! = |_flags, _ctx| { settings: { theme: Light, size: 3 }, note: "" }
 	<p id="note">note: {note}</p>
 	<button onclick={|_| settings = { ..settings, size: settings.size + 1 }}>Bigger</button>
 	<button onclick={|_| settings = { ..settings, theme: Dark }}>Dark</button>
+	<button onclick={|_| settings = { ..settings, tip: Ok(2) }}>Tip</button>
 </main>

@@ -214,6 +214,14 @@ MsgPack := { bytes : List(U8) }.{
 			be_out(out.append(b32), n, 4)
 		}
 
+	## One more in the big-endian map count whose low byte is at `at`.
+	count_field : List(U8), U64 -> List(U8)
+	count_field = |out, at| {
+		n = out.get(at) ?? 0
+		o = out.set(at, if (n == 255) 0 else n + 1) ?? []
+		if (n == 255) count_field(o, at - 1) else o
+	}
+
 	str_head_in : List(U8), U64 -> Try({ len : U64, rest : U64 }, MsgPack.Err)
 	str_head_in = |bytes, at| {
 		h = len_in(bytes, at, 0xa0, 0x1f, 0xd9, 0xda, 0xdb)?
@@ -606,7 +614,12 @@ MsgPack := { bytes : List(U8) }.{
 	encode_tuple = |out, count, write_items| write_items(len_out(out, count, 0x90, 0, 0xdc, 0xdd), |acc, write_item| write_item(acc))
 
 	encode_record : List(U8), U64, (List(U8), (List(U8), Str, (List(U8) -> Try(List(U8), err)) -> Try(List(U8), err)) -> Try(List(U8), err)) -> Try(List(U8), err)
-	encode_record = |out, count, write_fields| write_fields(len_out(out, count, 0x80, 0, 0xde, 0xdf), |acc, name, write_value| write_value(str_out(acc, name)))
+	encode_record = |out, count, write_fields| {
+		# `count` also has the absent `?:` and `Try(_, [Missing])` fields, so the header starts at 0 and each written field adds one.
+		head = if (count < 16) out.append(0x80) else out.append(0xde).append(0).append(0)
+		last = head.len() - 1
+		write_fields(head, |acc, name, write_value| write_value(str_out(count_field(acc, last), name)))
+	}
 
 	encode_tag : List(U8), Str, U64, (List(U8), (List(U8), (List(U8) -> Try(List(U8), err)) -> Try(List(U8), err)) -> Try(List(U8), err)) -> Try(List(U8), err)
 	encode_tag = |out, tag, count, write_payloads| write_payloads(str_out(len_out(out, count + 1, 0x90, 0, 0xdc, 0xdd), tag), |acc, write_item| write_item(acc))
@@ -666,4 +679,106 @@ MsgPack := { bytes : List(U8) }.{
 	encode_key_f64 : MsgPack, F64, List(U8) -> Try(List(U8), _never_fails)
 	encode_key_f64 = |_, key, out| MsgPack.encode_f64(key, out)
 
+}
+
+# ---------------------------------------------------------------- records with absent fields
+
+Opt : { a : U8, z : Try(U8, [Missing]) }
+
+Dflt : { a : U8, z ?: U8 }
+
+Nest : { p : Opt, q : Dflt, z : U8 }
+
+Wide : { f01 : U8, f02 : U8, f03 : U8, f04 : U8, f05 : U8, f06 : U8, f07 : U8, f08 : U8, f09 : U8, f10 : U8, f11 : U8, f12 : U8, f13 : U8, f14 : U8, f15 : U8, z : Try(U8, [Missing]) }
+
+opt_enc : Opt -> List(U8)
+opt_enc = |v| MsgPack.encode(v)
+
+opt_back : Opt -> Bool
+opt_back = |v| {
+	r : Try(Opt, MsgPack.Err)
+	r = MsgPack.parse(opt_enc(v))
+	r == Ok(v)
+}
+
+dflt_enc : Dflt -> List(U8)
+dflt_enc = |v| MsgPack.encode(v)
+
+dflt_back : Dflt -> Bool
+dflt_back = |v| {
+	r : Try(Dflt, MsgPack.Err)
+	r = MsgPack.parse(dflt_enc(v))
+	r == Ok(v)
+}
+
+# An absent field is not in the header's count; a present one is.
+expect opt_enc({ a: 1, z: Err(Missing) }) == [0x81, 0xa1, 0x61, 0x01]
+
+expect opt_enc({ a: 1, z: Ok(2) }) == [0x82, 0xa1, 0x61, 0x01, 0xa1, 0x7a, 0x02]
+
+expect dflt_enc({ a: 1 }) == [0x81, 0xa1, 0x61, 0x01]
+
+expect dflt_enc({ a: 1, z: 2 }) == [0x82, 0xa1, 0x61, 0x01, 0xa1, 0x7a, 0x02]
+
+expect opt_back({ a: 1, z: Err(Missing) }) and opt_back({ a: 1, z: Ok(2) }) and dflt_back({ a: 1 }) and dflt_back({ a: 1, z: 2 })
+
+# Every field absent: an empty map.
+expect {
+	v : { z : Try(U8, [Missing]) }
+	v = { z: Err(Missing) }
+	r : Try({ z : Try(U8, [Missing]) }, MsgPack.Err)
+	r = MsgPack.parse(MsgPack.encode(v))
+	MsgPack.encode(v) == [0x80] and r == Ok(v)
+}
+
+# A record inside a record: each header counts its own fields only.
+expect {
+	v : Nest
+	v = { p: { a: 1, z: Err(Missing) }, q: { a: 2 }, z: 3 }
+	r : Try(Nest, MsgPack.Err)
+	r = MsgPack.parse(MsgPack.encode(v))
+	bytes = [0x83, 0xa1, 0x70, 0x81, 0xa1, 0x61, 0x01, 0xa1, 0x71, 0x81, 0xa1, 0x61, 0x02, 0xa1, 0x7a, 0x03]
+	MsgPack.encode(v) == bytes and r == Ok(v)
+}
+
+expect {
+	v : List(Opt)
+	v = [{ a: 1, z: Err(Missing) }, { a: 2, z: Ok(3) }, { a: 4, z: Err(Missing) }]
+	r : Try(List(Opt), MsgPack.Err)
+	r = MsgPack.parse(MsgPack.encode(v))
+	r == Ok(v)
+}
+
+# 16 fields or more have a `map 16` header.
+expect {
+	v : Wide
+	v = { f01: 1, f02: 2, f03: 3, f04: 4, f05: 5, f06: 6, f07: 7, f08: 8, f09: 9, f10: 10, f11: 11, f12: 12, f13: 13, f14: 14, f15: 15, z: Err(Missing) }
+	r : Try(Wide, MsgPack.Err)
+	r = MsgPack.parse(MsgPack.encode(v))
+	MsgPack.encode(v).sublist({ start: 0, len: 3 }) == [0xde, 0x00, 0x0f] and r == Ok(v)
+}
+
+expect {
+	v : Wide
+	v = { f01: 1, f02: 2, f03: 3, f04: 4, f05: 5, f06: 6, f07: 7, f08: 8, f09: 9, f10: 10, f11: 11, f12: 12, f13: 13, f14: 14, f15: 15, z: Ok(16) }
+	MsgPack.encode(v).sublist({ start: 0, len: 3 }) == [0xde, 0x00, 0x10]
+}
+
+# The count carries into its high byte.
+expect {
+	out : Try(List(U8), [])
+	out = MsgPack.encode_record(
+		[],
+		300,
+		|start, field| {
+			var $o = start
+			for _ in 0.U64..<257 {
+				$o = field($o, "", |s| Ok(s))?
+			}
+			Ok($o)
+		},
+	)
+	match out {
+		Ok(bytes) => bytes.sublist({ start: 0, len: 3 }) == [0xde, 0x01, 0x01]
+	}
 }
