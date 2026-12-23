@@ -14,7 +14,7 @@
 #           targets/arm64mac/   libhost.a (the release build) and the 9 .tbd stubs of the
 #                               target's inputs, generated here (below)
 #           gpu/                libboink_gpu.dylib, libwgpu_native.dylib, wgpu-native.md (their
-#                               license list) and licenses/rust/, from GPU_DIR (default
+#                               license list, every text in full), from GPU_DIR (default
 #                               zig-out/macos-gpu: `tools/zig/zig build -Dgpu macos-gpu`, needs
 #                               cargo). `boink build` puts them beside a GPU app.
 #           LICENSE, THIRD_PARTY_NOTICES.md, licenses/ (licenses/boink/: the texts for the
@@ -182,14 +182,12 @@ gpu_stage() {
 		[ -s "$from/$f" ] || die "no $from/$f (tools/zig/zig build -Dgpu macos-gpu, or GPU_DIR)"
 		cp "$from/$f" "$1/gpu/"
 	done
-	[ -s "$from/THIRD_PARTY_LICENSES.md" ] && [ -d "$from/licenses/rust" ] || die "no license list in $from (tools/zig/zig build -Dgpu macos-gpu)"
+	[ -s "$from/THIRD_PARTY_LICENSES.md" ] || die "no license list in $from (tools/zig/zig build -Dgpu macos-gpu)"
 	cp "$from/THIRD_PARTY_LICENSES.md" "$1/gpu/wgpu-native.md"
-	mkdir -p "$1/gpu/licenses"
-	cp -R "$from/licenses/rust" "$1/gpu/licenses/"
 }
 
 # check_gpu TOP: the GPU files of the stage: both libraries, each an arm64 dylib with an ad-hoc
-# signature over every page (dyld on arm64 needs it), the license list and the Rust texts.
+# signature over every page (dyld on arm64 needs it), the license list with every text in full.
 check_gpu() {
 	local f
 	for f in $GPU_LIBS; do
@@ -197,7 +195,7 @@ check_gpu() {
 		python3 -I scripts/macho-adhoc-check.py --dylib "$1/gpu/$f" 2> /dev/null || die "gpu/$f is not an arm64 dylib with a good ad-hoc signature"
 	done
 	[ -s "$1/gpu/wgpu-native.md" ] || die "the stage has no gpu/wgpu-native.md"
-	[ -s "$1/gpu/licenses/rust/COPYRIGHT-library.html" ] || die "the stage has no gpu/licenses/rust/COPYRIGHT-library.html"
+	python3 -I scripts/wgpu_notices.py check "$1/gpu/wgpu-native.md" >&2 || die "gpu/wgpu-native.md does not have every license text"
 }
 
 # arm64mac_inputs MAIN: the file names of the arm64mac inputs of MAIN (not `app`), one a line.
@@ -491,12 +489,12 @@ self_test() {
 	"${ZIG:-$ROOT/tools/zig/zig}" ar rc "$w/libhost.a" "$w/fake.o" || die "self-test: zig ar failed"
 	# Fake GPU libraries (the real ones need wgpu-native and cargo), signed by zig's linker.
 	local gpu=$w/gpu f
-	mkdir -p "$gpu/licenses/rust"
+	mkdir -p "$gpu/texts"
 	for f in $GPU_LIBS; do
 		"${ZIG:-$ROOT/tools/zig/zig}" build-lib -dynamic -fstrip -target aarch64-macos.15.0 --cache-dir "$w/zc" --global-cache-dir "$w/zg" -femit-bin="$gpu/$f" "$w/fake.zig" || die "self-test: zig did not build the fake $f"
 	done
-	echo '# fake wgpu-native licenses' > "$gpu/THIRD_PARTY_LICENSES.md"
-	echo '<p>fake</p>' > "$gpu/licenses/rust/COPYRIGHT-library.html"
+	for f in COPYRIGHT-library.html Apache-2.0.txt MIT.txt; do echo "fake $f" > "$gpu/texts/$f"; done
+	{ echo '# fake wgpu-native licenses'; echo; python3 -I scripts/wgpu_notices.py section "$gpu/texts"; } > "$gpu/THIRD_PARTY_LICENSES.md"
 	export GPU_DIR=$gpu
 	m=$(sha256sum "$w/libhost.a")
 	run_case stage pass
@@ -559,8 +557,8 @@ self_test() {
 			mutant $m "no gpu/wgpu-native.md"
 			;;
 		no-rust-text)
-			rm "$w/m/gpu/licenses/rust/COPYRIGHT-library.html"
-			mutant $m "no gpu/licenses/rust/COPYRIGHT-library.html"
+			sed '/^#### `licenses\/rust\/MIT.txt`$/,+3d' "$w/stage/gpu/wgpu-native.md" > "$w/m/gpu/wgpu-native.md"
+			mutant $m "gpu/wgpu-native.md does not have every license text"
 			;;
 		esac
 	done
@@ -599,6 +597,8 @@ boink_gpu_case() {
 		esac || { cat "$w/app-$app.log"; echo "release-macos: self-test FAIL: boink build of $app.roc left: $got"; rc=1; }
 		echo "release-macos: self-test: boink build of $app.roc leaves: $got"
 	done
+	# GPUREL2: the list that `boink build` leaves has every license text.
+	python3 -I scripts/wgpu_notices.py check "$w/app-gpu/wgpu-native.md" || { echo "release-macos: self-test FAIL: wgpu-native.md of boink build"; rc=1; }
 	cmp -s "$pkg/gpu/libwgpu_native.dylib" "$w/app-gpu/libwgpu_native.dylib" || { echo "release-macos: self-test FAIL: not the bundle's libwgpu_native.dylib"; rc=1; }
 	# A bundle without a library: boink build fails.
 	rm "$pkg/gpu/libwgpu_native.dylib"

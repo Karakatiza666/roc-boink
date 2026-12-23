@@ -5,7 +5,7 @@
 //! |----------------|-----------------------------------------------------------------|----------------------------------------------------|
 //! | device         | `adb devices`: `--device=SERIAL`, `ANDROID_SERIAL`, the only one | `simctl list -j devices booted`: UDID or name      |
 //! | target         | `getprop ro.product.cpu.abi`: arm64glibc or x64glibc             | arm64mac                                           |
-//! | host libraries | checkout: `tools/zig/zig build android-release`                  | checkout: `zig build ios-engine anim-test`, `ios.sh live-host sim` |
+//! | host libraries | checkout: `tools/zig/zig build android-release` (GPU app: `-Dgpu`) | checkout: `zig build ios-engine anim-test`, `ios.sh live-host sim` |
 //! | link           | `apk.sh link ABI ENGINE_A JNI_A APP_A DIR`: `next.so`            | `ios.sh link sim APP_A next.app --bundle-id ...`, `--scheme $URL_SCHEME` |
 //! | host           | debug APK, assembled and installed when `host.stamp` differs     | in the `.app`                                      |
 //! | files          | `files/boink-dev/` through `adb shell -T run-as` (stdin)         | `Library/boink-dev/` of the data container (a Mac directory) |
@@ -15,6 +15,10 @@
 //! iOS: `ios.sh link` marks a copy of the archive for the simulator with `BOINK=<this boink>`
 //! (`boink ios-retag`). The app does not delete an old quit file: each start does. `simctl
 //! install` moves the app's data container, so its path is asked again after each install.
+//!
+//! Android, an app that uses core `GpuDevice` (the mark of apk.sh in its archive): `apk.sh link`
+//! gets `lib/<abi>/libboink_gpu.a`, and `apk.sh gpu-lib` puts `libwgpu_native.so` and its license
+//! list into the host APK (`WGPU_DIR`; a checkout: `zig-out/android/wgpu`, a bundle: `wgpu/`).
 //!
 //! Each start removes `dev-specs` and `dev-state.quit` first (the engine never deletes the quit
 //! file). Files reach the app through a temporary name and a rename; the library is `0444`
@@ -28,6 +32,7 @@ const Io = std.Io;
 const builtin = @import("builtin");
 const stage = @import("stage.zig");
 const devmod = @import("dev.zig");
+const gpu_mark = @import("macosgpu.zig").mark;
 
 pub const Kind = enum { android, ios };
 
@@ -399,6 +404,13 @@ pub const Remote = struct {
     no_host_build: bool = false,
     /// The program of the last link: Android `next.so` (the stripped library), iOS `next.app`.
     made: []const u8 = "",
+    /// The app archive of the last build (the build's output).
+    archive: []const u8 = "",
+    /// Android: the app of the last build uses core GpuDevice; the host APK on the device was
+    /// made for such an app; the checkout's GPU libraries were built in this session.
+    gpu: bool = false,
+    host_gpu: bool = false,
+    gpu_built: bool = false,
     /// The host APK is on the device (checked once each session).
     host_ready: bool = false,
     /// iOS: `Library/boink-dev` of the app's data container.
@@ -536,7 +548,7 @@ pub const Remote = struct {
 
     /// The directory of the platform's link kit: Android `apk.sh`, `host/` and the archives
     /// (`lib`); iOS `ios.sh`. A checkout or the bundle in Roc's cache (after the first build).
-    const Kit = struct { script: []const u8, dir: []const u8, lib: []const u8 };
+    const Kit = struct { script: []const u8, dir: []const u8, lib: []const u8, wgpu: []const u8 = "" };
 
     fn iosScript(r: *const Remote, script: []const u8) []const u8 {
         return r.env.get("IOS_SH") orelse script;
@@ -546,7 +558,7 @@ pub const Remote = struct {
         if (try r.checkout(a)) |pdir| {
             const root = try std.fs.path.resolveAlloc(a, &.{ pdir, "..", ".." });
             return switch (r.kind) {
-                .android => .{ .script = try std.fs.path.join(a, &.{ pdir, "apk.sh" }), .dir = pdir, .lib = try std.fs.path.join(a, &.{ root, "zig-out", "android", r.abi, "lib" }) },
+                .android => .{ .script = try std.fs.path.join(a, &.{ pdir, "apk.sh" }), .dir = pdir, .lib = try std.fs.path.join(a, &.{ root, "zig-out", "android", r.abi, "lib" }), .wgpu = try std.fs.path.join(a, &.{ root, "zig-out", "android", "wgpu" }) },
                 .ios => .{ .script = r.iosScript(try std.fs.path.join(a, &.{ root, "scripts", "ios.sh" })), .dir = pdir, .lib = "" },
             };
         }
@@ -554,9 +566,30 @@ pub const Remote = struct {
         const top = try stage.cacheDir(a, r.env, hash) orelse return null;
         const dir = try std.fs.path.join(a, &.{ top, @tagName(r.kind) });
         return switch (r.kind) {
-            .android => .{ .script = try std.fs.path.join(a, &.{ dir, "apk.sh" }), .dir = dir, .lib = try std.fs.path.join(a, &.{ dir, "lib", r.abi }) },
+            .android => .{ .script = try std.fs.path.join(a, &.{ dir, "apk.sh" }), .dir = dir, .lib = try std.fs.path.join(a, &.{ dir, "lib", r.abi }), .wgpu = try std.fs.path.join(a, &.{ dir, "wgpu" }) },
             .ios => .{ .script = r.iosScript(try std.fs.path.join(a, &.{ dir, "ios.sh" })), .dir = dir, .lib = "" },
         };
+    }
+
+    /// The archive `path` holds the mark of `GpuDevice.open!` (apk.sh's rule).
+    fn usesGpu(r: *const Remote, a: std.mem.Allocator, path: []const u8) !bool {
+        const data = Io.Dir.cwd().readFileAlloc(r.io, path, a, .limited(512 << 20)) catch |e| switch (e) {
+            error.FileNotFound => return false,
+            else => return e,
+        };
+        return std.mem.indexOf(u8, data, gpu_mark) != null;
+    }
+
+    /// Android, a GPU app of a checkout: `libboink_gpu.a` and wgpu-native, built once a session
+    /// (`-Dgpu` downloads wgpu-native, and its license list needs cargo). False: the build failed.
+    fn gpuHost(r: *Remote, a: std.mem.Allocator) !bool {
+        if (r.no_host_build or r.gpu_built) return true;
+        const pdir = try r.checkout(a) orelse return true;
+        const root = try std.fs.path.resolveAlloc(a, &.{ pdir, "..", ".." });
+        const zig = r.env.get("ZIG") orelse try std.fs.path.join(a, &.{ root, "tools", "zig", "zig" });
+        if (try r.hostStep(root, "tools/zig/zig build -Dgpu android-release", &.{ zig, "build", "-Dgpu", "android-release" }) != null) return false;
+        r.gpu_built = true;
+        return true;
     }
 
     /// The program of the app archive `archive` into `made`. False: it failed (a message was given).
@@ -575,7 +608,18 @@ pub const Remote = struct {
                     return false;
                 }
                 const dir = try std.fs.path.join(a, &.{ r.out, "link" });
-                const res = try runTool(a, r.io, &.{ "sh", k.script, "link", r.abi, engine, jni, archive, dir }, null, 120) orelse return false;
+                var argv: std.ArrayList([]const u8) = .empty;
+                try argv.appendSlice(a, &.{ "sh", k.script, "link", r.abi, engine, jni, archive, dir });
+                if (try r.usesGpu(a, archive)) {
+                    if (!try r.gpuHost(a)) return false;
+                    const gpu = try std.fs.path.join(a, &.{ k.lib, "libboink_gpu.a" });
+                    if (cwd.statFile(r.io, gpu, .{})) |_| {} else |_| {
+                        try say(r.io, "boink dev: the app uses core GpuDevice: no {s} (run once without --no-host-build)\n", .{gpu});
+                        return false;
+                    }
+                    try argv.append(a, gpu);
+                }
+                const res = try runTool(a, r.io, argv.items, null, 120) orelse return false;
                 if (!res.ok) {
                     try say(r.io, "{s}boink dev: {s} link failed\n", .{ res.out, k.script });
                     return false;
@@ -602,12 +646,18 @@ pub const Remote = struct {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const a = arena.allocator();
+        // A GPU app's APK has wgpu-native: the host again when the app gains or loses GpuDevice.
+        if (r.kind == .android) {
+            r.gpu = try r.usesGpu(a, r.archive);
+            if (r.gpu != r.host_gpu) r.host_ready = false;
+        }
         if (!r.host_ready) {
             if (try r.ensureHost(a)) |c| {
                 r.code = c;
                 return error.DevStop;
             }
             r.host_ready = true;
+            r.host_gpu = r.gpu;
         }
         if (r.kind == .ios and r.starts == 0) try r.endOldApp(a);
         r.stopApp();
@@ -775,7 +825,15 @@ pub const Remote = struct {
         const cwd = Io.Dir.cwd();
         // `URL_SCHEME` (apk.sh: the links that the app opens) is part of the host APK too.
         const scheme = if (r.kind == .android) r.env.get("URL_SCHEME") orelse "" else "";
-        const hash = try platformHash(a, r.io, k, r.platform) +% if (scheme.len == 0) 0 else std.hash.Wyhash.hash(0, scheme);
+        var hash = try platformHash(a, r.io, k, r.platform) +% if (scheme.len == 0) 0 else std.hash.Wyhash.hash(0, scheme);
+        // wgpu-native and its license list are in a GPU app's APK, so they are part of the host.
+        const wgpu = r.env.get("WGPU_DIR") orelse k.wgpu;
+        if (r.gpu) {
+            if (!try r.gpuHost(a)) return 1;
+            hash +%= std.hash.Wyhash.hash(0, "gpu");
+            hash +%= hashFile(a, r.io, try std.fs.path.join(a, &.{ wgpu, r.abi, "libwgpu_native.so" }));
+            hash +%= hashFile(a, r.io, try std.fs.path.join(a, &.{ wgpu, "THIRD_PARTY_LICENSES.md" }));
+        }
         const want = try std.fmt.allocPrint(a, "{x} {s} {s}\n", .{ hash, r.abi, r.serial });
         const stamp_path = try std.fs.path.join(a, &.{ r.out, "host.stamp" });
         const apk = try std.fs.path.join(a, &.{ r.out, "host", "outputs", "apk", "debug", "app-debug.apk" });
@@ -788,6 +846,14 @@ pub const Remote = struct {
             const jni = try std.fs.path.join(a, &.{ r.out, "jniLibs" });
             try cwd.createDirPath(r.io, try std.fs.path.join(a, &.{ jni, r.abi }));
             try cwd.copyFile(r.made, cwd, try std.fs.path.join(a, &.{ jni, r.abi, "libboink_app.so" }), r.io, .{});
+            // Also for an app with no GpuDevice: it removes the library of an earlier build.
+            var env = try r.env.clone(a);
+            try env.put("WGPU_DIR", wgpu);
+            const lib = try runEnv(a, r.io, &.{ "sh", k.script, "gpu-lib", r.abi, r.archive, jni }, null, &env, 60);
+            if (lib == null or !lib.?.ok) {
+                try say(r.io, "{s}boink dev: {s} gpu-lib failed\n", .{ if (lib) |x| x.out else "", k.script });
+                return 1;
+            }
             try say(r.io, "boink dev: the host APK ({s} assemble, Gradle)\n", .{k.script});
             var child = std.process.spawn(r.io, .{ .argv = &.{ "sh", k.script, "assemble", jni, r.abi, try std.fs.path.join(a, &.{ r.out, "host" }) }, .stdout = .ignore }) catch |e| {
                 try say(r.io, "boink dev: cannot run {s}: {s}\n", .{ k.script, @errorName(e) });

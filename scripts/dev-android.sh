@@ -23,6 +23,8 @@
 # |      | boink dev with a new host APK    | the model is kept (fake Gradle: GRADLE=)                    |
 # | 9    | Ctrl-C (SIGINT to the group)     | the app ends on the quit file, `adb logcat` ends, exit 0    |
 # | 10   | SIGTERM to boink alone           | the same                                                    |
+# | 11   | the counter, then the files of   | build 1: a host with no wgpu-native; build 2: a host again, |
+# |      | tests/android/gpu_tpl (a GPU app)| its JNI directory with libwgpu_native.so, the license list  |
 # The fake records a call that a device would refuse or boink must not make (a writable
 # library, a write in place, an unknown adb call). Exit 0 when every check holds. Run from
 # anywhere, after `zig build boink` (BOINK: another boink).
@@ -257,4 +259,33 @@ check "10: SIGTERM ends boink dev (exit 0, was $code)" [ $code -eq 0 ]
 check "10: the app ends on the quit file" grep -q 'boink dev: build 1 ended on the quit file' "$log"
 check "10: the app exits 0" grep -qx 'fake-adb: exit 0' "$a6"
 check "10: no adb logcat is left" [ "$(logcats)" = 0 ]
+
+# Step 11 (GPUREL2): an app that gains core GpuDevice. A fake wgpu-native (WGPU_DIR) and a fake
+# Gradle that lists what it got; the sink has no libboink_gpu (the engine's reference is weak).
+g=$w/gpu
+mkdir -p "$g" "$w/wgpu/x86_64"
+cp examples/android/counter/app.roc examples/android/counter/Counter.boink "$g/"
+echo wgpu >"$w/wgpu/x86_64/libwgpu_native.so"
+echo licenses >"$w/wgpu/THIRD_PARTY_LICENSES.md"
+printf '#!/bin/sh\nfor x; do case $x in -PbuildDir=*) d=${x#-PbuildDir=} ;; -PjniLibs=*) j=${x#-PjniLibs=} ;; -PlicenseAssets=*) l=${x#-PlicenseAssets=} ;; esac; done\necho "host: $(cd "$j" && find . -name "*.so" | LC_ALL=C sort | tr "\\n" " ")$(cd "$l" && find . -name "*wgpu*" | tr "\\n" " ")" >>"%s"\nmkdir -p "$d/outputs/apk/debug" && echo apk >"$d/outputs/apk/debug/app-debug.apk"\n' "$w/hosts" >"$w/gradle-gpu.sh"
+chmod +x "$w/gradle-gpu.sh"
+printf '%s\n' 'start' 'dump' 'dev 400000' >"$w/steps-gpu.txt"
+log=$w/dev4.log
+rm -f "$files/dev-state" "$files/dev-state.quit"
+FAKE_ADB_STEPS=$w/steps-gpu.txt WGPU_DIR=$w/wgpu GRADLE=$w/gradle-gpu.sh ZIG=true \
+	timeout 500 "$boink" dev --roc="$roc" --max-seconds=400 "$g/app.roc" >"$log" 2>&1 &
+pid=$!
+step 300 "$log" 'boink dev: started build 1 on emulator-5554' "11: the counter starts"
+check "11: its host has no wgpu-native" [ "$(cat "$w/hosts")" = "host: ./x86_64/libboink_app.so " ]
+sleep 1
+cp tests/android/gpu_tpl/Groups.boink "$g/"
+cp tests/android/gpu_tpl/app.roc "$g/app.roc"
+rm "$g/Counter.boink"
+step 300 "$log" 'boink dev: started build 2 on emulator-5554' "11: the GPU app builds and starts"
+check "11: a new host with wgpu-native and its list" [ "$(tail -n 1 "$w/hosts")" = "host: ./x86_64/libboink_app.so ./x86_64/libwgpu_native.so ./licenses/wgpu-native.md " ]
+kill -TERM "$pid"
+code=0
+wait "$pid" || code=$?
+pid=
+check "11: boink dev ends (exit 0, was $code)" [ $code -eq 0 ]
 finish

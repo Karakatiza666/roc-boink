@@ -13,7 +13,8 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
   4. lib/: per ABI libboink_app.so, stored, its bytes equal to JNI_DIR's; another .so only from
      OTHER (AndroidX), stored, 16 KiB PT_LOAD alignment, NEEDED only bionic; no other ABI. An app
      with core GpuDevice: JNI_DIR has <abi>/libwgpu_native.so; then the APK has it (stripped by
-     Gradle, NEEDED bionic and libandroid) and assets/licenses/wgpu-native.md, else neither;
+     Gradle, NEEDED bionic and libandroid) and assets/licenses/wgpu-native.md (with every license text that it names
+     in full), else neither;
   5. a dex file has dev.boink.host.BoinkEngine (JNI_OnLoad finds it by name) and MainActivity;
   5b. release only: no Probe class and no probe string in the dex files, no dev loader (Dev.kt), not debuggable, and (R8)
      the JNI names of jni.zig kept: the class BoinkEngine, its natives, log, effect and workWake;
@@ -27,6 +28,9 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
      emulator skip-api36 (SDK 36, x86_64), each for an ABI of ABIS.
 Exit 1 with a message for each problem."""
 import hashlib, os, re, struct, subprocess, sys, zipfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))  # python3 -I leaves it out
+import wgpu_notices  # noqa: E402
 
 PACKAGE = "dev.boink.host"
 OTHER = {"libandroidx.graphics.path.so"}
@@ -253,6 +257,9 @@ def main():
             bad.append(f"no lib/{abi}/libwgpu_native.so ({jni}/{abi}/ has one)")
     if listed != bool(gpu_abis):
         bad.append("assets/licenses/wgpu-native.md is " + ("in an APK with no libwgpu_native.so" if listed else "missing (the APK has libwgpu_native.so)"))
+    if listed:
+        # GPUREL2: each license text that the list names is in the APK, in full.
+        bad += [f"assets/licenses/wgpu-native.md: {p}" for p in wgpu_notices.check(z.read("assets/licenses/wgpu-native.md").decode("utf-8", "replace"))]
     try:
         dex = b"".join(z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
     except zipfile.BadZipFile as e:

@@ -2234,8 +2234,8 @@ fn wgpuAndroidEntry(abi: []const u8) []const u8 {
     return if (std.mem.eql(u8, abi, "arm64-v8a")) "wgpu_android_aarch64" else "wgpu_android_x86_64";
 }
 
-/// The license list of wgpu-native for a bundle: a directory with THIRD_PARTY_LICENSES.md and
-/// licenses/rust/ (scripts/wgpu-licenses.py, needs cargo). Null until the source is fetched.
+/// The license list of wgpu-native for a bundle: a directory with THIRD_PARTY_LICENSES.md, every
+/// license text in full (scripts/wgpu-licenses.py, needs cargo). Null until the source is fetched.
 fn wgpuNotices(b: *std.Build) ?std.Build.LazyPath {
     const src = b.lazyDependency("wgpu_native_src", .{}) orelse return null;
     const lic = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });

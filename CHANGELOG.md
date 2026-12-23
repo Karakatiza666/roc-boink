@@ -87,6 +87,8 @@
 
 - `boink explain` says why a `map`, `keep_if` or `drop_if` of a list that only a filtered `{#each xs.keep_if(p)}` shows is a full write. The GUIDE lists this limit of edit statements and its cost.
 - The GUIDE says which error a `{@render e}` without `key=` gives for a type with no `is_eq`: Roc's `missing method`, VIEW KEY, or both.
+- `boink dev` on Android runs an app that uses `GpuDevice`: it failed at the link. The GPU code is linked, and the dev host APK has `libwgpu_native.so` and its licenses, from a checkout (`zig build -Dgpu android-release` runs then, so it needs cargo) and from the Android platform bundle.
+- `wgpu-native.md`, the license list in a GPU app (`assets/licenses/` of an APK, beside a macOS program of `boink build`), has every license text in full, also the Rust standard library's. It named files of `licenses/rust/` that the app did not have.
 - `Codec.msgpack` (and `MsgPack.encode`) wrote a map count that included an absent `?:` or `Try(_, [Missing])` field, so the bytes could not be read back: a `<boink:persist>` or `Stored` value with such a field was not restored at the next start. The count is now the number of fields written. Bytes stored in the old form cannot be read; the next write replaces them.
 - DVUI `--boink-test` reads a test script with CRLF line ends, as a Git checkout on Windows gives it. Before, a step failed with "unknown expect" or "not a number".
 - A use of a component with `<boink:effect>` is checked for EFFECT CYCLE through every component that it uses, not only the first, and `boink explain` names each component on the way to a task (the JSPI note). A lambda parameter in `run` with the name of a bind no longer counts as a read of the bind.

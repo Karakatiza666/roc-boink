@@ -224,7 +224,7 @@
 #   android-archive    zig build android-archive  (the Android counter as x64glibc and arm64glibc app archives, checked)
 #   android-engine-test zig build android-engine-test  (the Android engine adapter: Fake replay, header layout, ELF symbols)
 #   android-linux-test zig build android-linux-test  (the Android example apps on the x64glibc recording sink, compared with tests/android and the macOS twin)
-#   dev-android        zig build dev-android  (boink dev on an Android app with a fake adb on the recording sink: markup swap, rebuild with the model kept, compile error, quit file, a new host APK over a running app, SIGINT, SIGTERM; scripts/dev-android.sh)
+#   dev-android        zig build dev-android  (boink dev on an Android app with a fake adb on the recording sink: markup swap, rebuild with the model kept, compile error, quit file, a new host APK over a running app, SIGINT, SIGTERM, a counter that becomes a GPU app gets a host with wgpu-native; scripts/dev-android.sh)
 #   dev-ios            zig build dev-ios  (boink dev on an iOS app with a fake simctl on the Linux test host: retag and link, markup swap, rebuild with the model kept across a moved data container, compile error, failed launch, quit file, SIGINT; scripts/dev-ios.sh)
 #   android-runtime-test zig build android-runtime-test  (guard, fiber and scheduler tests natively, then cross-built; no NDK: the cross-build is skipped, ANDROID_RUNTIME_REQUIRED=1 fails it)
 #   mobile-parity      zig build mobile-parity  (boink_mobile.h, wire v1 vectors and lock; the op corpus of tests/mobile/parity from android and ios selection, byte for byte; replay; negative mutants)

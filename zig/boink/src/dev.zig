@@ -248,6 +248,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         rem.out = out_abs;
         rem.made = try std.fs.path.join(a, &.{ out_abs, if (host == .android) "next.so" else "next.app" });
         rem.platform = stage.platformString(app_src) orelse "";
+        rem.archive = next;
         rem.app_dir = app_dir;
         rem.no_host_build = o.no_host_build;
         if (try rem.prepare()) |code| return code;

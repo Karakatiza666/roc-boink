@@ -14,7 +14,7 @@ const stage = @import("stage.zig");
 /// The mark of `GpuDevice.open!` (as apk.sh and scripts/macos.sh `uses_gpu`).
 pub const mark = "boink:core.GpuDevice.open!";
 pub const libs = [_][]const u8{ "libboink_gpu.dylib", "libwgpu_native.dylib" };
-/// The license list beside the program.
+/// The license list beside the program (every license text in full, scripts/wgpu-licenses.py).
 pub const notices = "wgpu-native.md";
 
 /// A Mach-O program or universal file (the Linux test target of the platform is an ar archive).
