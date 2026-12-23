@@ -258,6 +258,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p .tmp/ci-logs
+          scripts/zig-seed.sh
           tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched dvui-test-engine spec-dvui -Ddvui-target=aarch64-linux-gnu --summary all 2>&1 | tee .tmp/ci-logs/tests.log
       - name: urls.txt and boink (aarch64-linux archive, sha256 checked)
         env:

@@ -45,9 +45,11 @@ release_guard() {
 # dependency of the options, which pulls in dvui's pugl -> cairo_zig -> freetype-2.14.3 chain
 # (a tarball of savannah, a flaky mirror) that no build of ours uses, and `all` fails always on
 # SDL's pulseaudio_windows (its hash does not hold on Linux). ZIG_FETCH_CMD replaces the command
-# (tests/release/fetch_retry_test.sh). Run from the repository root. Fails after the third failed try.
+# (tests/release/fetch_retry_test.sh). With -Ddvui, scripts/zig-seed.sh runs first. Run from the
+# repository root. Fails after the third failed try.
 zig_prefetch() {
   local n rc
+  case " $* " in *" -Ddvui "*) [ -n "${ZIG_FETCH_CMD:-}" ] || scripts/zig-seed.sh ;; esac
   for n in 1 2 3; do
     rc=0
     # shellcheck disable=SC2086
