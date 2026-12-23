@@ -1,0 +1,7 @@
+── ● EFFECT FORM ── Bad.boink:20:40
+
+20 | 	<boink:effect name="search" at={hits} on={|_, ctx| ctx.at(hits).run!(|io, w| search!(query, io, w))} />
+     	                                      ^
+
+`on` is gone: write `<boink:effect name="search" at={hits} run={|io, w| search!(query, io, w)} />`.
+

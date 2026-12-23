@@ -8937,7 +8937,8 @@ pub const Gen = struct {
             return g.fail(pos, "EFFECT FORM", generic, .{tag});
         var o: std.ArrayList(u8) = .empty;
         try o.print(g.a, "<{s}", .{tag});
-        for (el.attrs) |*x| if (x != on) try o.print(g.a, " {s}", .{g.src[x.name.start..g.attrEnd(x)]});
+        // The rewrite has its own `at`, so an `at` of the tag is left out.
+        for (el.attrs) |*x| if (x != on and !std.mem.eql(u8, x.name.text(g.src), "at")) try o.print(g.a, " {s}", .{g.src[x.name.start..g.attrEnd(x)]});
         try o.print(g.a, " at={{{s}}} run={{{s}}} />", .{ g.src[t[4].start..t[c - 1].end], g.src[t[c + 4].start..t[t.len - 2].end] });
         return g.fail(pos, "EFFECT FORM", "`on` is gone: write `{s}`.", .{try collapse(g.a, o.items)});
     }
