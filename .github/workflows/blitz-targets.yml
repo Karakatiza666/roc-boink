@@ -65,6 +65,12 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
+      # The zig package store (the downloads of build.zig.zon). Zig checks each package hash.
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
+          key: zig-pkg-${{ runner.os }}-${{ hashFiles('**/build.zig.zon') }}
+          restore-keys: zig-pkg-${{ runner.os }}-
       - name: Release version (build.zig.zon)
         shell: bash
         env:
