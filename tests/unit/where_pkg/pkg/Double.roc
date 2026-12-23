@@ -5,7 +5,7 @@ Double :: [].{
 
 	g.Compute(p, b, sf, t, e) :
 		where [
-			g.upload! : g, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst]), owner : [Task, App, Surface(sf)] }, List(U8) => Try(b, [Canceled, ..e]),
+			g.upload! : g, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(sf)] }, List(U8) => Try(b, [Canceled, ..e]),
 			g.pipeline! : g, Double.Kernel => Try(p, [Canceled, ..e]),
 			g.dispatch! : g, p, List([Buf(b), Tex(t), Surf(sf)]), U32 => Try({}, [Canceled, ..e]),
 			g.read! : g, b, U64, U64 => Try(List(U8), [Canceled, ..e]),

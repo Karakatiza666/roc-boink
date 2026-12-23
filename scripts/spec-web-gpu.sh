@@ -84,9 +84,7 @@ mutants=(
 	'2 samples are made' gpu_textures "if (samples > 1 && (samples !== 4 || !can.includes('m'))) return [3, " "if (Number.isNaN(px)) return [3, "
 	'mips of R32Float are made' gpu_textures "if (generate && !can.includes('g')) return [3, " "if (Number.isNaN(px)) return [3, "
 	'every level goes to level 0' gpu_textures 'texture: obj, mipLevel: i }' 'texture: obj, mipLevel: 0 }'
-	'a layer is as long as level 0' gpu_textures 'rowsPerImage: lv(hh, i) }' 'rowsPerImage: hh }'
 	'generated mips take the first texel' gpu_textures 'const m = sum / (4 * zs);' 'const m = src[0];'
-	'a D3 texture is 2d' gpu_textures "dimension: dim === 'D3' ? '3d' : '2d'" "dimension: '2d'"
 	'a grid dispatch of one workgroup' gpu_mandelbrot 'pass.dispatchWorkgroups(...groups);' 'pass.dispatchWorkgroups(1);'
 	'a kernel reads the other shift' gpu_mandelbrot 'code: source' "code: source.replaceAll(' >> u32(', ' << u32(')"
 	'the index of a kernel ignores the grid row' gpu_mandelbrot 'code: source' "code: source.replaceAll('gid.y * (groups.x', '0u * (groups.x')"

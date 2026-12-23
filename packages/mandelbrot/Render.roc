@@ -42,8 +42,8 @@ Render :: [].{
 	## the pipeline type, `sf` the surface, `t` a texture (unused).
 	g.Compute(p, b, sf, t, e) :
 		where [
-			g.upload! : g, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst]), owner : [Task, App, Surface(sf)] }, List(U8) => Try(b, [Canceled, Invalid(Str), ..e]),
-			g.buffer! : g, { size : U64, usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst]), owner : [Task, App, Surface(sf)] } => Try(b, [Canceled, Invalid(Str), ..e]),
+			g.upload! : g, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(sf)] }, List(U8) => Try(b, [Canceled, Invalid(Str), ..e]),
+			g.buffer! : g, { size : U64, usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(sf)] } => Try(b, [Canceled, Invalid(Str), ..e]),
 			g.pipeline! : g, Kernels.Kernel => Try(p, [Canceled, Invalid(Str), ..e]),
 			g.dispatch_grid! : g, p, List([Buf(b), Tex(t), Surf(sf)]), { x : U32, y : U32, z : U32 } => Try({}, [Canceled, Invalid(Str), ..e]),
 			g.read! : g, b, U64, U64 => Try(List(U8), [Canceled, Invalid(Str), ..e]),

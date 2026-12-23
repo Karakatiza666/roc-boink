@@ -39,10 +39,10 @@ Fake := { tag : {} }.{
 		state
 	}
 
-	upload! : Fake, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst]), owner : [Task, App, Surface(Fake.Surface)] }, List(U8) => Try(Fake.Buffer, [Canceled, Invalid(Str)])
+	upload! : Fake, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(Fake.Surface)] }, List(U8) => Try(Fake.Buffer, [Canceled, Invalid(Str)])
 	upload! = |_, _, bytes| Ok(add!(bytes))
 
-	buffer! : Fake, { size : U64, usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst]), owner : [Task, App, Surface(Fake.Surface)] } => Try(Fake.Buffer, [Canceled, Invalid(Str)])
+	buffer! : Fake, { size : U64, usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(Fake.Surface)] } => Try(Fake.Buffer, [Canceled, Invalid(Str)])
 	buffer! = |_, options| Ok(add!(List.repeat(0, options.size)))
 
 	pipeline! : Fake, Kernels.Kernel => Try(Kernels.Kernel, [Canceled, Invalid(Str)])

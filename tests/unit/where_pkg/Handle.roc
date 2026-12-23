@@ -27,7 +27,7 @@ Handle := { tag : {} }.{
 		state.log
 	}
 
-	upload! : Handle, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst]), owner : [Task, App, Surface(Handle.Surface)] }, List(U8) => Try(Handle.Buffer, [Canceled])
+	upload! : Handle, { usage : List([Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]), owner : [Task, App, Surface(Handle.Surface)] }, List(U8) => Try(Handle.Buffer, [Canceled])
 	upload! = |_, options, bytes| {
 		state = take!({})
 		owner = match options.owner {
