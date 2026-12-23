@@ -668,6 +668,8 @@ Step := [
 			Scroll(_) | ExpectRange(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
+			# `core.Worker` (GPU8): the job pool's size, and the job answers delivered.
+			WorkerPool(_) | AwaitWork => Bool.True
 			Until({ check, .. }) => Step.blitz_runs(check)
 			_ => Bool.False
 		}

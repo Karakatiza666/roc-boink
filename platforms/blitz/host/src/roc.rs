@@ -10,8 +10,10 @@
 //!   `ROC_BYTES` (`hostlib/alloc.zig`): whether a `realloc` moves depends on the heap's
 //!   layout, so every request counts and the numbers are the same in every run. The engine reads them
 //!   around an update (the allocation gate, docs/TEMPLATES_DESIGN.md 12.3; `boink_host_roc_allocs`).
-//! - **Threads.** Roc runs on the main thread only (tasks on fibers of it, M1); the
-//!   counters are atomics only so the statics are `Sync`.
+//! - **Threads.** Roc runs on the main thread (tasks on fibers of it, M1) and on the job
+//!   threads of `core.Worker` (`jobs.rs`, GPU8), each job on a fiber of its thread. A job's
+//!   allocations are not in the counters (a stopped job leaks them, and the allocation gate
+//!   reads the main thread's); at each one a stop asked for leaves the job (`jobs::check`).
 //! - **`roc_crashed`.** Fatal on the main stack (a hole, a handler, a commit). On a
 //!   fiber it abandons the task (R14): the message is kept for the task's end line.
 //! - **The guard** (`boink_sched::guard`): the allocator entries are host code on a fiber
@@ -48,6 +50,16 @@ pub fn live() -> isize {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> NonNull<c_void> {
     guard::enter_host();
+    // A `core.Worker` job: the canary ran above; a stop or no memory leaves the job.
+    if crate::jobs::on_thread() {
+        crate::jobs::check();
+        if alignment > 16 {
+            crate::jobs::lost("roc_alloc: alignment > 16");
+        }
+        let p = NonNull::new(unsafe { malloc(length.max(1)) }).unwrap_or_else(|| crate::jobs::lost("out of memory"));
+        guard::leave_host();
+        return p;
+    }
     // glibc's malloc aligns to 16, the largest alignment Roc asks for on x86_64 and AArch64.
     if alignment > 16 {
         fatal("roc_alloc: alignment > 16");
@@ -64,7 +76,9 @@ pub extern "C" fn roc_alloc(length: usize, alignment: usize) -> NonNull<c_void> 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
     guard::enter_host();
-    LIVE.fetch_sub(1, Ordering::Relaxed);
+    if !crate::jobs::on_thread() {
+        LIVE.fetch_sub(1, Ordering::Relaxed);
+    }
     unsafe { free(ptr) }
     guard::leave_host();
 }
@@ -72,6 +86,12 @@ pub extern "C" fn roc_dealloc(ptr: *mut c_void, _alignment: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_realloc(ptr: *mut c_void, new_length: usize, _alignment: usize) -> NonNull<c_void> {
     guard::enter_host();
+    if crate::jobs::on_thread() {
+        crate::jobs::check();
+        let p = NonNull::new(unsafe { realloc(ptr, new_length.max(1)) }).unwrap_or_else(|| crate::jobs::lost("out of memory"));
+        guard::leave_host();
+        return p;
+    }
     let p = NonNull::new(unsafe { realloc(ptr, new_length.max(1)) }).unwrap_or_else(|| fatal("out of memory"));
     // Every request, moved or not (glibc's choice depends on the heap's layout).
     ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -87,20 +107,29 @@ pub extern "C" fn boink_host_roc_allocs(out: *mut [u64; 2]) {
     unsafe { *out = [ALLOC_CALLS.load(Ordering::Relaxed), ALLOC_BYTES.load(Ordering::Relaxed)] };
 }
 
+// The print is host code (the stderr lock): a job's stop waits for its end.
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_dbg(bytes: *const u8, len: usize) {
-    eprintln!("[roc] dbg: {}", text(bytes, len));
+    guard::enter_host();
+    eprintln!("[roc] dbg{}: {}", if crate::jobs::on_thread() { " (job)" } else { "" }, text(bytes, len));
+    guard::leave_host();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_expect_failed(bytes: *const u8, len: usize) {
+    guard::enter_host();
     EXPECTS_FAILED.fetch_add(1, Ordering::Relaxed);
-    eprintln!("[roc] expect failed: {}", text(bytes, len));
+    eprintln!("[roc] expect failed{}: {}", if crate::jobs::on_thread() { " (job)" } else { "" }, text(bytes, len));
+    guard::leave_host();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_crashed(bytes: *const u8, len: usize) {
     if guard::on_fiber() {
+        // A job: host code until the abandon (the message's copy), so a stop does not cut it.
+        if crate::jobs::on_thread() {
+            guard::enter_host();
+        }
         // R14: the task is abandoned; `tasks` prints the line with its path.
         CRASH_MSG.with(|m| *m.borrow_mut() = text(bytes, len).into_owned());
         guard::abandon(guard::Reason::Crash);

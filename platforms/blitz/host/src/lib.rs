@@ -74,6 +74,8 @@ pub mod gpu_surface;
 pub mod headless;
 pub mod hosted;
 pub mod hostio;
+/// `core.Worker` jobs on a pool of threads (call kinds 140 to 142; GPU8).
+pub mod jobs;
 /// `Ctx` calls that do nothing here (NV1).
 pub mod ignored;
 /// What a click on an `<a href>` does (DF5).

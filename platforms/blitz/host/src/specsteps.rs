@@ -1062,6 +1062,19 @@ impl Spec {
                 }
                 self.verb(vec!["advance".into(), ms.clone()], t);
             }
+            // `core.Worker` (GPU8): at most N job threads (before the first job); the job answers
+            // delivered and their tasks run (the simulation has no wake of its own).
+            "worker-pool" => {
+                let [_, n] = w.as_slice() else { return Err("usage: worker-pool N".into()) };
+                crate::jobs::set_limit(num(n)? as u32);
+            }
+            "await-work" => {
+                tasks::await_work()?;
+                tasks::after_event();
+                if ui::run_after(&mut self.r.log) {
+                    tasks::after_event();
+                }
+            }
             "until" => {
                 let ms = num(w.get(1).ok_or("usage: until MS CHECK")?)?;
                 if w.get(2).map(String::as_str) == Some("host") {

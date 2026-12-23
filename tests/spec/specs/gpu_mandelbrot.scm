@@ -4,7 +4,7 @@
 (test "GPU Mandelbrot: the states of the GPU kernels equal the CPU twins"
   (setup
     (app "tests/spec/mandelbrot_gpu.roc")
-    (hosts web))
+    (hosts web blitz))
   (steps
     (click (css "#direct"))
     (wait 3000)

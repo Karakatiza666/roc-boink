@@ -2493,6 +2493,9 @@ unsafe extern "C" {
     /// Entrypoint: inspect_for_host
     pub fn roc_inspect(arg0: RocBox) -> RocStr;
 
+    /// Entrypoint: job_for_host
+    pub fn roc_job(arg0: RocListWith<u8, false>) -> RocListWith<u8, false>;
+
     /// Entrypoint: keep_load_for_host
     pub fn roc_keep_load(arg0: RocStr, arg1: RocBox) -> KeepLoadForHostResult;
 
@@ -2517,6 +2520,19 @@ const _: () = assert!(core::mem::align_of::<RocOwned<RocStr, RocStrRelease>>() =
 /// The raw entrypoint and its arguments must satisfy the generated host ABI.
 pub unsafe fn roc_inspect_owned(arg0: RocBox) -> RocOwned<RocStr, RocStrRelease> {
     let value = unsafe { roc_inspect(arg0) };
+    unsafe { RocOwned::from_raw(value) }
+}
+
+const _: () = assert!(core::mem::size_of::<RocOwned<RocListWith<u8, false>, RocListSpineRelease>>() == core::mem::size_of::<RocListWith<u8, false>>(), "roc_job owned result size mismatch");
+const _: () = assert!(core::mem::align_of::<RocOwned<RocListWith<u8, false>, RocListSpineRelease>>() == core::mem::align_of::<RocListWith<u8, false>>(), "roc_job owned result alignment mismatch");
+
+/// Owning wrapper for `roc_job`. The returned value is recursively
+/// released on Drop with no runtime descriptor or extra storage.
+///
+/// # Safety
+/// The raw entrypoint and its arguments must satisfy the generated host ABI.
+pub unsafe fn roc_job_owned(arg0: RocListWith<u8, false>) -> RocOwned<RocListWith<u8, false>, RocListSpineRelease> {
+    let value = unsafe { roc_job(arg0) };
     unsafe { RocOwned::from_raw(value) }
 }
 

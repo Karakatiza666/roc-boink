@@ -64,6 +64,12 @@
 //!   then the write (the simulation: the script's next `chooser` answer); a canceled task's
 //!   set, remove or save answers 2 and writes nothing. The store's file is written at the end
 //!   of a real turn (`store::end_turn`) and at the exit (`store::flush`).
+//! - **`core.Worker`** (kinds 140 to 142, `jobs.rs`): byte jobs on the job threads. 140
+//!   submits (`text` `NAME\tTIMEOUT_MS\tON_CANCEL`, `body` the input; `num` the id), 141 waits
+//!   (200 and the output; 2 canceled, 7 timed out, 11 lost with why), 142 cancels. The wait is a
+//!   cancellation point; the asker's cancel or end cancels its jobs. Deadlines are on the
+//!   scheduler's clock (`advance` in the simulation). Real mode: a reply wakes the loop (a
+//!   completion `jobs::JOB_TASK`); the simulation has no wake: `await-work` delivers.
 //! - **Record mode** (a script with neither): `Host.start!` keeps the box; `sim` or
 //!   `real` starts the recorded tasks.
 //!
@@ -726,7 +732,7 @@ pub fn idle() -> bool {
     if !ts().pending.is_empty() {
         return false;
     }
-    if ts().queue.as_ref().is_some_and(|q| q.has_items()) {
+    if ts().queue.as_ref().is_some_and(|q| q.has_items()) || crate::jobs::busy() {
         return false;
     }
     !view::task_starts_pending()
@@ -745,7 +751,7 @@ pub fn wait_bound() -> Option<u64> {
     if ts().queue.as_ref().is_some_and(|q| q.has_items()) || view::task_starts_pending() {
         return Some(0);
     }
-    [sched::next_deadline(), next_delay()].into_iter().flatten().min().map(|d| d.saturating_sub(sched::now()))
+    [sched::next_deadline(), next_delay(), crate::jobs::next_deadline()].into_iter().flatten().min().map(|d| d.saturating_sub(sched::now()))
 }
 
 /// One loop turn of the real host: start mounted task nodes, wait at most `max_ns` for
@@ -763,6 +769,7 @@ pub fn real_turn(max_ns: u64) {
         }
     }
     drain();
+    crate::jobs::expire(sched::now());
     fire_delays(sched::now());
     sched::turn();
     ts().turn_no += 1;
@@ -837,6 +844,10 @@ fn drain() {
         }
         if c.task == store::WATCH_TASK {
             store::external_changed();
+            continue;
+        }
+        if c.task == crate::jobs::JOB_TASK {
+            crate::jobs::deliver();
             continue;
         }
         let s = ts();
@@ -1158,6 +1169,7 @@ pub fn deinit() {
     if sched::running() {
         sched::deinit();
     }
+    crate::jobs::deinit();
     crate::gpu_compute::shutdown();
     let s = ts();
     for sn in std::mem::take(&mut s.snaps) {
@@ -1195,7 +1207,8 @@ fn advance(by: u64) {
     settle();
     loop {
         let d_delay = next_delay();
-        let Some(d) = [sched::next_deadline(), d_delay].into_iter().flatten().min() else { break };
+        let d_job = crate::jobs::next_deadline();
+        let Some(d) = [sched::next_deadline(), d_delay, d_job].into_iter().flatten().min() else { break };
         if d > target {
             break;
         }
@@ -1203,6 +1216,9 @@ fn advance(by: u64) {
         s.vnow = s.vnow.max(d);
         if d_delay == Some(d) {
             fire_delays(d);
+        }
+        if d_job == Some(d) {
+            crate::jobs::expire(d);
         }
         settle();
     }
@@ -1274,6 +1290,8 @@ fn on_cancel(t: *mut Task, why: &str) {
     let Some(i) = info_of(t) else { return };
     inf(i).canceled = true;
     ts().counts.canceled += 1;
+    // Its `core.Worker` jobs go (`on_cancel: Stop`), but for a finishing one.
+    crate::jobs::asker_gone(inf(i).id);
     note(format!("t{} cancel ({why})", inf(i).serial));
 }
 
@@ -1600,6 +1618,8 @@ fn on_end(t: *mut Task) {
     for c in gone {
         c.cancel();
     }
+    // Its `core.Worker` jobs go with it, but for a finishing one.
+    crate::jobs::asker_gone(task_id);
     let (state, why) = unsafe { ((*t).state, (*t).why) };
     let ii = inf(i);
     if state == sched::State::Crashed {
@@ -2313,14 +2333,95 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         80..=82 => picked_call(i, kind, num, a),
         105..=109 => xfer_call(i, kind, num, a),
+        140..=142 => job_call(i, kind, num, a),
         120..=131 => gpu_call(i, kind, num, a),
-        // The other GPU kinds and the Worker kinds (GPU2): not on this host yet (status 3).
-        120..=149 => answer(3, 0, b"not on blitz", b""),
+        // The other GPU kinds (GPU2): not on this host yet (status 3).
+        132..=139 | 143..=149 => answer(3, 0, b"not on blitz", b""),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")
         }
     }
+}
+
+/// `core.Worker` (kinds 140 to 142, `jobs.rs`), in the simulation and the real task layer.
+fn job_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    if !crate::jobs::is_on() {
+        jobs_start();
+    }
+    match kind {
+        140 => {
+            if inf(i).canceled {
+                return answer(2, 0, b"", b"");
+            }
+            let id = crate::jobs::submit(inf(i).id, &text, &body);
+            answer(200, id, b"", b"")
+        }
+        141 => job_wait(i, num),
+        _ => {
+            crate::jobs::cancel(num);
+            answer(200, 0, b"", b"")
+        }
+    }
+}
+
+/// Kind 141: wait for the answer of job `id` (a cancellation point: the job is canceled too).
+fn job_wait(i: *mut Info, id: u64) -> Answer {
+    inf(i).busy_turns = 0;
+    loop {
+        if let Some(a) = crate::jobs::answer_of(id) {
+            let r = answer(a.status, 0, a.text, a.body);
+            crate::jobs::release(id);
+            return r;
+        }
+        let Some(seq) = sched::begin_wait() else {
+            crate::jobs::cancel(id);
+            return answer(2, 0, b"", b"");
+        };
+        crate::jobs::set_waiter(id, Some(crate::jobs::Waiter { task: inf(i).id, seq }));
+        if !sched::end_wait() {
+            crate::jobs::cancel(id);
+            return answer(2, 0, b"", b"");
+        }
+    }
+}
+
+fn job_clock() -> u64 {
+    (sched::st().clock)()
+}
+
+fn job_notify(w: crate::jobs::Waiter) {
+    sched::wake_if(w.task, w.seq);
+}
+
+/// The pool, at the first job: real mode wakes the loop with a completion; the simulation
+/// delivers at `await-work` only (its runs are the same every time).
+fn jobs_start() {
+    let wake: Option<Arc<dyn Fn() + Send + Sync>> = match (mode(), ts().queue.clone()) {
+        (Mode::Real, Some(q)) => Some(Arc::new(move || q.push(Completion::new(completion::Waiter { task: crate::jobs::JOB_TASK, seq: 0 }, 200, 0, Vec::new(), Vec::new())))),
+        _ => None,
+    };
+    crate::jobs::init(crate::jobs::Config { run: crate::jobs::roc_run, wake, clock: job_clock, notify: job_notify });
+}
+
+/// `await-work` (the spec step; the simulation): deliver the job answers and run the tasks they
+/// wake, until no job is in flight (at most 30 s of real time for each answer).
+pub fn await_work() -> Result<(), String> {
+    if mode() == Mode::Record {
+        return Err("await-work needs `sim` or `real` first".into());
+    }
+    for _ in 0..10_000 {
+        match crate::jobs::wait_reply(30_000) {
+            0 => return Ok(()),
+            1 => {}
+            _ => return Err("a worker job is still in flight after 30 s".into()),
+        }
+        crate::jobs::deliver();
+        if mode() == Mode::Real { real_settle() } else { settle() }
+    }
+    Err("more than 10000 worker answers in one await-work".into())
 }
 
 /// The GPU kinds 120 to 131 (`gpu_compute.rs`) in the real task layer; the simulation has no

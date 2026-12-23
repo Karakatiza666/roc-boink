@@ -1,0 +1,938 @@
+//! Byte jobs of `core.Worker` on the Blitz host (docs/design/gpu-worker-design.md 7.3, row
+//! GPU8): call kinds 140 (submit), 141 (wait) and 142 (cancel) over a pool of threads. The Rust
+//! port of `hostlib/jobs/jobs.zig` (macOS, iOS, Android): the same rules, statuses and texts.
+//! A job is a message: its name, a 0 byte, its input. A thread runs it through the host's `run`
+//! (the app's `roc_job`) on a fiber of its own and gives back the list of `Worker.run_message`:
+//! 1 and the output, 0 and the error text, or nothing when `main` has no jobs. No Roc value
+//! crosses threads: the message and the answer are host copies.
+//!
+//! | Part | Rule |
+//! | --- | --- |
+//! | Pool | at most `limit` threads (the cores less one, 1 to 8; `BOINK_WORKERS`; the spec step `worker-pool N`); a FIFO queue; one job a thread |
+//! | Guard | a thread calls `guard::adopt_job_thread` (its own guard state and alternate signal stack) and runs each job with `sched::run_on_stack`: the canary, a guard hit and `roc_crashed` lose only that job |
+//! | Stop | a cancel (`Stop`) or a timeout sets the stop flag and calls `guard::interrupt` (SIGUSR2; on Windows a suspend and a new context): Roc code is left at once, host code when it ends; the thread then ends, and what the job held leaks |
+//! | Finish | a canceled `Finish` job runs on (at most `FINISH_NS` with no timeout); its answer is dropped |
+//! | Answers | a thread queues its reply and calls `wake` (real mode: a completion `JOB_TASK`); the simulation has no wake: the spec step `await-work` delivers |
+//! | Deadlines | from the request, on the scheduler's clock: the task layer calls `expire` and merges `next_deadline` into its waits |
+//! | Heap | a job's Roc allocations are not in the host's counters (`roc.rs`): a stopped job leaks them |
+//!
+//! Everything but the thread code and the runtime hooks (`roc`, `check`, `lost`, `on_thread`,
+//! `on_job`) is for the main thread.
+
+use boink_sched::fiber::FiberStack;
+use boink_sched::guard::{self, Reason};
+use boink_sched::sched;
+use std::cell::{Cell, RefCell, UnsafeCell};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// A job's fiber stack: reserved, committed as it is used.
+const JOB_STACK: usize = 16 * 1024 * 1024;
+const JOB_GUARD: usize = 256 * 1024;
+/// The thread's own stack: it waits and switches; Roc runs on the fiber.
+const THREAD_STACK: usize = 512 * 1024;
+/// The alternate signal stack of a thread.
+const ALT_STACK: usize = 64 * 1024;
+/// How long a canceled `Finish` job may run on with no timeout.
+const FINISH_NS: u64 = 600 * 1_000_000_000;
+const MS: u64 = 1_000_000;
+
+/// The completion that a reply waits (real mode): `drain` calls `deliver`.
+pub const JOB_TASK: u64 = u64::MAX - 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waiter {
+    pub task: u64,
+    pub seq: u32,
+}
+
+pub struct Config {
+    /// On a job thread, on its fiber: the list of the app's `roc_job` for the message. It
+    /// marks its Roc call with `roc(true)` and `roc(false)`.
+    pub run: fn(&[u8]) -> Vec<u8>,
+    /// On a job thread: a reply waits; the host calls `deliver` soon on the main thread. None
+    /// in the simulation (`wait_reply`).
+    pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The scheduler's clock in ns (the virtual clock in the simulation).
+    pub clock: fn() -> u64,
+    /// The asking task waits no more (`set_waiter`): wake it.
+    pub notify: fn(Waiter),
+}
+
+// ---------------------------------------------------------------- the shared state
+
+/// `Ended`: not an answer; a thread out of the pool has ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Done,
+    Lost,
+    Stopped,
+    Ended,
+}
+
+/// What the main thread and one job thread share (the rest is under `M`).
+struct Ctl {
+    serial: u32,
+    cond: Condvar,
+    /// Set by the main thread; read at each allocation and before the Roc call.
+    stop: AtomicBool,
+}
+
+/// One job thread, under `M`. The thread removes it when it ends.
+struct Slot {
+    ctl: Arc<Ctl>,
+    msg: Option<Vec<u8>>,
+    job: u64,
+    quit: bool,
+    /// Out of the pool: its answers are not delivered.
+    detached: bool,
+    /// `tid` is set: `interrupt` may reach the thread.
+    ready: bool,
+    tid: guard::ThreadId,
+}
+
+struct Reply {
+    thread: u32,
+    job: u64,
+    outcome: Outcome,
+    out: Vec<u8>,
+    why: String,
+}
+
+struct Shared {
+    slots: Vec<Slot>,
+    replies: Vec<Reply>,
+    closed: bool,
+    wake_asked: bool,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+static M: Mutex<Shared> = Mutex::new(Shared { slots: Vec::new(), replies: Vec::new(), closed: false, wake_asked: false, wake: None });
+/// Signaled when a reply is queued (`wait_reply`).
+static DONE: Condvar = Condvar::new();
+
+fn lock() -> MutexGuard<'static, Shared> {
+    M.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    fn slot(&mut self, serial: u32) -> Option<&mut Slot> {
+        self.slots.iter_mut().find(|s| s.ctl.serial == serial)
+    }
+}
+
+// ---------------------------------------------------------------- the main thread's state
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Queued,
+    Running,
+    Finishing,
+    Done,
+}
+
+struct Job {
+    id: u64,
+    asker: u64,
+    finish: bool,
+    /// Clock ns; 0: none.
+    deadline: u64,
+    /// The message, until a thread takes it.
+    msg: Vec<u8>,
+    state: State,
+    thread: Option<u32>,
+    waiter: Option<Waiter>,
+    /// 0 while pending; then 200, 7 timed out, 11 lost.
+    status: u16,
+    /// 200: the output; 11: why.
+    body: Vec<u8>,
+}
+
+struct PoolThread {
+    ctl: Arc<Ctl>,
+    current: Option<u64>,
+}
+
+struct Main {
+    on: bool,
+    run: fn(&[u8]) -> Vec<u8>,
+    clock: fn() -> u64,
+    notify: fn(Waiter),
+    pool: Vec<PoolThread>,
+    queue: VecDeque<u64>,
+    jobs: Vec<Job>,
+    job_serial: u64,
+    thread_serial: u32,
+    limit_set: u32,
+    /// Threads out of the pool that have not ended yet, as far as the main thread knows.
+    zombies: u32,
+}
+
+fn no_run(_: &[u8]) -> Vec<u8> {
+    Vec::new()
+}
+fn no_clock() -> u64 {
+    0
+}
+fn no_notify(_: Waiter) {}
+
+struct MainCell(UnsafeCell<Main>);
+// The main thread only.
+unsafe impl Sync for MainCell {}
+static MAIN: MainCell = MainCell(UnsafeCell::new(Main {
+    on: false,
+    run: no_run,
+    clock: no_clock,
+    notify: no_notify,
+    pool: Vec::new(),
+    queue: VecDeque::new(),
+    jobs: Vec::new(),
+    job_serial: 0,
+    thread_serial: 0,
+    limit_set: 0,
+    zombies: 0,
+}));
+
+#[allow(clippy::mut_from_ref)]
+fn st() -> &'static mut Main {
+    unsafe { &mut *MAIN.0.get() }
+}
+
+// ---------------------------------------------------------------- start and end
+
+/// Before the first job, on the main thread.
+pub fn init(cfg: Config) {
+    let m = st();
+    m.run = cfg.run;
+    m.clock = cfg.clock;
+    m.notify = cfg.notify;
+    let mut g = lock();
+    g.closed = false;
+    g.wake = cfg.wake;
+    drop(g);
+    guard::install_stop();
+    m.on = true;
+}
+
+pub fn is_on() -> bool {
+    st().on
+}
+
+/// Teardown: every thread stops and ends; nothing it answers afterwards is delivered.
+pub fn deinit() {
+    let m = st();
+    if !m.on {
+        return;
+    }
+    let mut g = lock();
+    g.closed = true;
+    g.wake = None;
+    g.replies.clear();
+    drop(g);
+    while let Some(t) = m.pool.first() {
+        let serial = t.ctl.serial;
+        stop_thread(serial);
+    }
+    m.jobs.clear();
+    m.queue.clear();
+    m.zombies = 0;
+    m.on = false;
+}
+
+// ---------------------------------------------------------------- the pool size
+
+fn default_limit() -> u32 {
+    if let Some(n) = std::env::var("BOINK_WORKERS").ok().and_then(|v| v.parse::<u32>().ok()).filter(|n| *n >= 1) {
+        return n.min(64);
+    }
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) as u32;
+    n.saturating_sub(1).clamp(1, 8)
+}
+
+pub fn limit() -> u32 {
+    let m = st();
+    if m.limit_set == 0 {
+        m.limit_set = default_limit();
+    }
+    m.limit_set
+}
+
+/// At most `n` threads (the spec step `worker-pool N`).
+pub fn set_limit(n: u32) {
+    st().limit_set = n.max(1);
+}
+
+// ---------------------------------------------------------------- kinds 140 to 142
+
+/// Kind 140 from task `asker`: `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL[\t...]`, `input` the bytes
+/// (copied). The job's id.
+pub fn submit(asker: u64, spec: &str, input: &[u8]) -> u64 {
+    let m = st();
+    let mut it = spec.split('\t');
+    let name = it.next().unwrap_or("");
+    let timeout = it.next().and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
+    let finish = it.next() == Some("1");
+    let mut msg = Vec::with_capacity(name.len() + 1 + input.len());
+    msg.extend_from_slice(name.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(input);
+    m.job_serial += 1;
+    let id = m.job_serial;
+    let deadline = if timeout == 0 { 0 } else { (m.clock)().saturating_add(timeout.saturating_mul(MS)).max(1) };
+    m.jobs.push(Job { id, asker, finish, deadline, msg, state: State::Queued, thread: None, waiter: None, status: 0, body: Vec::new() });
+    m.queue.push_back(id);
+    pump();
+    id
+}
+
+fn find(id: u64) -> Option<&'static mut Job> {
+    st().jobs.iter_mut().find(|j| j.id == id)
+}
+
+/// An answer of kind 141, borrowed until `release`.
+pub struct Answer {
+    pub status: u16,
+    pub body: &'static [u8],
+    pub text: &'static [u8],
+}
+
+/// Kind 141: the answer of job `id`, if it has one (a job that went: canceled).
+pub fn answer_of(id: u64) -> Option<Answer> {
+    let Some(j) = find(id) else { return Some(Answer { status: 2, body: &[], text: &[] }) };
+    let b: &'static [u8] = unsafe { std::slice::from_raw_parts(j.body.as_ptr(), j.body.len()) };
+    match j.status {
+        0 => None,
+        200 => Some(Answer { status: 200, body: b, text: &[] }),
+        s => Some(Answer { status: s, body: &[], text: b }),
+    }
+}
+
+/// The asking task waits for job `id` in `w` (None: no more).
+pub fn set_waiter(id: u64, w: Option<Waiter>) {
+    if let Some(j) = find(id) {
+        j.waiter = w;
+    }
+}
+
+/// After the asker read the answer of job `id`: the job goes.
+pub fn release(id: u64) {
+    if find(id).is_some_and(|j| j.status != 0) {
+        free_job(id);
+    }
+}
+
+/// Kind 142, or the asker stopped waiting: job `id` is canceled.
+pub fn cancel(id: u64) {
+    if find(id).is_some() {
+        cancel_job(id);
+    }
+    pump();
+}
+
+/// Task `task` was canceled or ended: its jobs go (`on_cancel`).
+pub fn asker_gone(task: u64) {
+    if !st().on {
+        return;
+    }
+    let ids: Vec<u64> = st().jobs.iter().filter(|j| j.asker == task && j.state != State::Finishing).map(|j| j.id).collect();
+    for id in ids {
+        cancel_job(id);
+    }
+    pump();
+}
+
+fn cancel_job(id: u64) {
+    let Some(j) = find(id) else { return };
+    j.waiter = None;
+    match j.state {
+        State::Queued => {
+            st().queue.retain(|&q| q != id);
+            free_job(id);
+        }
+        State::Running => {
+            if j.finish {
+                j.state = State::Finishing;
+                if j.deadline == 0 {
+                    j.deadline = (st().clock)().saturating_add(FINISH_NS);
+                }
+                return;
+            }
+            if let Some(t) = j.thread {
+                stop_thread(t);
+            }
+            free_job(id);
+        }
+        State::Finishing => {}
+        State::Done => free_job(id),
+    }
+}
+
+fn free_job(id: u64) {
+    let m = st();
+    let Some(k) = m.jobs.iter().position(|j| j.id == id) else { return };
+    let j = m.jobs.swap_remove(k);
+    if let Some(t) = j.thread {
+        if let Some(p) = m.pool.iter_mut().find(|p| p.ctl.serial == t && p.current == Some(id)) {
+            p.current = None;
+        }
+    }
+}
+
+fn settle(id: u64, status: u16) {
+    let Some(j) = find(id) else { return };
+    j.status = status;
+    j.state = State::Done;
+    j.thread = None;
+    if let Some(w) = j.waiter.take() {
+        (st().notify)(w);
+    }
+}
+
+// ---------------------------------------------------------------- placement
+
+fn pump() {
+    let m = st();
+    while let Some(&id) = m.queue.front() {
+        let Some(serial) = idle_thread() else {
+            if m.pool.is_empty() && m.zombies == 0 {
+                lose_queue("no job thread could be started");
+            }
+            return;
+        };
+        m.queue.pop_front();
+        let Some(j) = find(id) else { continue };
+        let msg = std::mem::take(&mut j.msg);
+        let mut g = lock();
+        if let Some(s) = g.slot(serial) {
+            s.msg = Some(msg);
+            s.job = id;
+            s.ctl.cond.notify_one();
+        }
+        drop(g);
+        j.state = State::Running;
+        j.thread = Some(serial);
+        if let Some(p) = m.pool.iter_mut().find(|p| p.ctl.serial == serial) {
+            p.current = Some(id);
+        }
+    }
+}
+
+fn idle_thread() -> Option<u32> {
+    let m = st();
+    if let Some(p) = m.pool.iter().find(|p| p.current.is_none()) {
+        return Some(p.ctl.serial);
+    }
+    if m.pool.len() as u32 + m.zombies >= limit() {
+        return None;
+    }
+    spawn()
+}
+
+fn lose_queue(why: &str) {
+    let m = st();
+    while let Some(id) = m.queue.pop_front() {
+        if let Some(j) = find(id) {
+            j.body = why.as_bytes().to_vec();
+        }
+        settle(id, 11);
+    }
+}
+
+fn spawn() -> Option<u32> {
+    let m = st();
+    let stack = FiberStack::map(JOB_STACK, JOB_GUARD)?;
+    m.thread_serial += 1;
+    let serial = m.thread_serial;
+    let ctl = Arc::new(Ctl { serial, cond: Condvar::new(), stop: AtomicBool::new(false) });
+    lock().slots.push(Slot { ctl: ctl.clone(), msg: None, job: 0, quit: false, detached: false, ready: false, tid: guard::ThreadId::default() });
+    let run = m.run;
+    let c2 = ctl.clone();
+    let started = std::thread::Builder::new()
+        .name(format!("boink-job-{serial}"))
+        .stack_size(THREAD_STACK)
+        .spawn(move || thread_main(c2, run, stack));
+    if started.is_err() {
+        lock().slots.retain(|s| s.ctl.serial != serial);
+        return None;
+    }
+    m.pool.push(PoolThread { ctl, current: None });
+    Some(serial)
+}
+
+/// Take thread `serial` out of the pool and stop it: its Roc code is left, then it ends. The
+/// main thread never waits for it.
+fn stop_thread(serial: u32) {
+    let m = st();
+    let Some(k) = m.pool.iter().position(|p| p.ctl.serial == serial) else { return };
+    let p = m.pool.remove(k);
+    if let Some(id) = p.current {
+        if let Some(j) = find(id) {
+            j.thread = None;
+        }
+    }
+    m.zombies += 1;
+    let mut g = lock();
+    let mut tid = None;
+    if let Some(s) = g.slot(serial) {
+        s.detached = true;
+        s.quit = true;
+        s.ctl.stop.store(true, Ordering::SeqCst);
+        s.ctl.cond.notify_one();
+        if s.ready {
+            tid = Some(s.tid);
+        }
+    } else {
+        // It ended already (deinit of a closed run).
+        m.zombies -= 1;
+    }
+    // Under the lock: the thread removes its slot under it before it ends.
+    if let Some(t) = tid {
+        guard::interrupt(t);
+    }
+    drop(g);
+}
+
+// ---------------------------------------------------------------- deadlines
+
+/// The earliest deadline of a job in flight (clock ns).
+pub fn next_deadline() -> Option<u64> {
+    st().jobs.iter().filter(|j| j.deadline != 0 && j.state != State::Done).map(|j| j.deadline).min()
+}
+
+/// Jobs past their deadline are answered 7 (a running one is stopped); a finishing one stops.
+pub fn expire(now: u64) {
+    if !st().on {
+        return;
+    }
+    let due: Vec<u64> = st().jobs.iter().filter(|j| j.deadline != 0 && j.deadline <= now && j.state != State::Done).map(|j| j.id).collect();
+    for id in due {
+        let Some(j) = find(id) else { continue };
+        j.deadline = 0;
+        match j.state {
+            State::Queued => {
+                st().queue.retain(|&q| q != id);
+                settle(id, 7);
+            }
+            State::Running => {
+                if let Some(t) = j.thread {
+                    stop_thread(t);
+                }
+                settle(id, 7);
+            }
+            State::Finishing => {
+                if let Some(t) = j.thread {
+                    stop_thread(t);
+                }
+                free_job(id);
+            }
+            State::Done => {}
+        }
+    }
+    pump();
+}
+
+// ---------------------------------------------------------------- answers (main thread)
+
+/// After `wake` (or `wait_reply`): every queued reply is delivered.
+pub fn deliver() {
+    let m = st();
+    if !m.on {
+        return;
+    }
+    let rs = {
+        let mut g = lock();
+        g.wake_asked = false;
+        std::mem::take(&mut g.replies)
+    };
+    for r in rs {
+        if r.outcome == Outcome::Ended {
+            m.zombies = m.zombies.saturating_sub(1);
+            continue;
+        }
+        let Some(p) = m.pool.iter_mut().find(|p| p.ctl.serial == r.thread) else { continue };
+        if p.current != Some(r.job) {
+            continue;
+        }
+        p.current = None;
+        let Some(job) = find(r.job) else { continue };
+        match job.state {
+            State::Running => {
+                if r.outcome == Outcome::Done {
+                    answered(r.job, r.out);
+                } else {
+                    job.body = r.why.into_bytes();
+                    settle(r.job, 11);
+                }
+            }
+            State::Finishing => free_job(r.job),
+            _ => {}
+        }
+    }
+    pump();
+}
+
+/// The list of `Worker.run_message`: 1 and the output, 0 and why, empty with no `jobs` in main.
+fn answered(id: u64, out: Vec<u8>) {
+    let Some(job) = find(id) else { return };
+    if out.first() == Some(&1) {
+        job.body = out[1..].to_vec();
+        return settle(id, 200);
+    }
+    job.body = if out.is_empty() { b"no jobs in main".to_vec() } else { out[1..].to_vec() };
+    settle(id, 11);
+}
+
+/// Jobs in flight, or stopped threads that have not ended.
+pub fn busy() -> bool {
+    let m = st();
+    m.on && (!m.queue.is_empty() || m.zombies > 0 || m.pool.iter().any(|p| p.current.is_some()))
+}
+
+/// The simulation (`await-work`): 1 a reply waits (call `deliver`), 0 nothing in flight, 2 none
+/// came within `ms` of real time.
+pub fn wait_reply(ms: u64) -> u32 {
+    if !st().on {
+        return 0;
+    }
+    let end = std::time::Instant::now() + Duration::from_millis(ms);
+    let mut g = lock();
+    loop {
+        if !g.replies.is_empty() {
+            return 1;
+        }
+        if !busy() {
+            return 0;
+        }
+        let now = std::time::Instant::now();
+        if now >= end {
+            return 2;
+        }
+        g = DONE.wait_timeout(g, end - now).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// Threads and jobs now, for tests: the pool, the stopped threads not ended, queued, running.
+pub fn counts() -> (usize, u32, usize, usize) {
+    let m = st();
+    (m.pool.len(), m.zombies, m.queue.len(), m.pool.iter().filter(|p| p.current.is_some()).count())
+}
+
+// ---------------------------------------------------------------- the thread
+
+thread_local! {
+    /// This thread's control (null: not a job thread).
+    static CTL: Cell<*const Ctl> = const { Cell::new(std::ptr::null()) };
+    /// A job runs on this thread's fiber now.
+    static IN_JOB: Cell<bool> = const { Cell::new(false) };
+    /// How the host left the job (`leave`), before the fiber ends.
+    static LEFT: RefCell<Option<(Outcome, String)>> = const { RefCell::new(None) };
+}
+
+fn thread_main(ctl: Arc<Ctl>, run: fn(&[u8]) -> Vec<u8>, mut stack: FiberStack) {
+    let serial = ctl.serial;
+    CTL.with(|c| c.set(Arc::as_ptr(&ctl)));
+    let mut alt = vec![0u8; ALT_STACK];
+    let tid = guard::adopt_job_thread(&mut alt);
+    let mut g = lock();
+    if let Some(s) = g.slot(serial) {
+        s.tid = tid;
+        s.ready = true;
+    }
+    loop {
+        loop {
+            let s = g.slot(serial).expect("jobs: a slot went");
+            if s.msg.is_some() || s.quit {
+                break;
+            }
+            g = ctl.cond.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        let s = g.slot(serial).expect("jobs: a slot went");
+        if s.quit {
+            break;
+        }
+        let msg = s.msg.take().unwrap_or_default();
+        let id = s.job;
+        drop(g);
+        let (back, outcome, out, why) = run_job(stack, run, &msg);
+        stack = back;
+        drop(msg);
+        g = lock();
+        let detached = g.slot(serial).is_none_or(|s| s.detached);
+        if g.closed || detached {
+            break;
+        }
+        g.replies.push(Reply { thread: serial, job: id, outcome, out, why });
+        DONE.notify_all();
+        let ask = if g.wake_asked { None } else { g.wake.clone() };
+        g.wake_asked = true;
+        drop(g);
+        if let Some(w) = ask {
+            w();
+        }
+        g = lock();
+    }
+    // The end: a stopped thread says so (it counts toward the limit until then).
+    let detached = g.slot(serial).is_some_and(|s| s.detached);
+    let mut ask = None;
+    if detached && !g.closed {
+        g.replies.push(Reply { thread: serial, job: 0, outcome: Outcome::Ended, out: Vec::new(), why: String::new() });
+        DONE.notify_all();
+        ask = if g.wake_asked { None } else { g.wake.clone() };
+        g.wake_asked = true;
+    }
+    g.slots.retain(|s| s.ctl.serial != serial);
+    drop(g);
+    if let Some(w) = ask {
+        w();
+    }
+    guard::leave_job_thread();
+    CTL.with(|c| c.set(std::ptr::null()));
+    drop(stack);
+    drop(alt);
+}
+
+/// Run the message on the thread's fiber; back here when it returns or is left.
+fn run_job(stack: FiberStack, run: fn(&[u8]) -> Vec<u8>, msg: &[u8]) -> (FiberStack, Outcome, Vec<u8>, String) {
+    LEFT.with(|l| *l.borrow_mut() = None);
+    let mut out: Option<Vec<u8>> = None;
+    IN_JOB.with(|j| j.set(true));
+    let (r, mut stack) = sched::run_on_stack(stack, &mut || {
+        out = Some(run(msg));
+    });
+    IN_JOB.with(|j| j.set(false));
+    guard::set_stoppable(false);
+    // The stack's pages go back, but for the top.
+    stack.trim(64 * 1024);
+    let left = LEFT.with(|l| l.borrow_mut().take());
+    let (outcome, why) = match (r, left) {
+        (Ok(()), _) => return (stack, Outcome::Done, out.unwrap_or_default(), String::new()),
+        (Err(_), Some((o, m))) => (o, m),
+        (Err(Reason::GuardHit), None) => (Outcome::Lost, "stack overflow (the stack guard)".to_string()),
+        (Err(Reason::Canary), None) => (Outcome::Lost, "stack overflow (the canary)".to_string()),
+        (Err(Reason::Crash), None) => (Outcome::Lost, crate::roc::crash_msg()),
+        (Err(Reason::Watchdog), None) => (Outcome::Stopped, "stopped".to_string()),
+        (Err(_), None) => (Outcome::Lost, "lost".to_string()),
+    };
+    (stack, outcome, Vec::new(), why)
+}
+
+/// Leave the running job for good: back to the thread's own context.
+fn leave(o: Outcome, m: &str) -> ! {
+    guard::set_stoppable(false);
+    LEFT.with(|l| *l.borrow_mut() = Some((o, m.to_string())));
+    guard::abandon(Reason::Watchdog)
+}
+
+fn ctl() -> Option<&'static Ctl> {
+    let p = CTL.with(|c| c.get());
+    if p.is_null() { None } else { Some(unsafe { &*p }) }
+}
+
+// ---------------------------------------------------------------- the hooks of the host
+
+/// `run`: `on` before the Roc call (a stop asked for already leaves the job here), off after it.
+/// While on, a stop leaves the Roc code at once.
+pub fn roc(on: bool) {
+    let Some(c) = ctl() else { return };
+    guard::set_stoppable(on);
+    if on && c.stop.load(Ordering::SeqCst) {
+        leave(Outcome::Stopped, "stopped");
+    }
+}
+
+/// On a job thread (in a job or not): not the host's counters, log or engine state.
+#[inline]
+pub fn on_thread() -> bool {
+    !CTL.with(|c| c.get()).is_null()
+}
+
+/// A job runs here now.
+#[inline]
+pub fn on_job() -> bool {
+    IN_JOB.with(|j| j.get())
+}
+
+/// At each allocation of a job: a stop asked for leaves it.
+#[inline]
+pub fn check() {
+    if let Some(c) = ctl() {
+        if c.stop.load(Ordering::SeqCst) && on_job() {
+            leave(Outcome::Stopped, "stopped");
+        }
+    }
+}
+
+/// The job is lost with `why` (no memory, an alignment the heap cannot give).
+pub fn lost(why: &str) -> ! {
+    leave(Outcome::Lost, why)
+}
+
+// ---------------------------------------------------------------- the host's `run`
+
+/// The host's `run`: `roc_job` of the app on a copy of the message, its list copied out.
+pub fn roc_run(msg: &[u8]) -> Vec<u8> {
+    use crate::roc_platform_abi::{RocListWith, roc_job};
+    let host = crate::roc::host();
+    let input = unsafe { RocListWith::<u8, false>::from_slice(msg, host) };
+    roc(true);
+    let out = unsafe { roc_job(input) };
+    roc(false);
+    let v = out.as_slice().to_vec();
+    unsafe { out.decref(host) };
+    v
+}
+
+// ---------------------------------------------------------------- tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    /// The test's `run`: `sum N` the sum of 0 to N-1; `spin` a pure loop; `deep` a recursion
+    /// with no allocation; `boom` a crash; `alloc` allocations until stopped.
+    fn test_run(msg: &[u8]) -> Vec<u8> {
+        let z = msg.iter().position(|&b| b == 0).unwrap_or(msg.len());
+        let name = &msg[..z];
+        let input = std::str::from_utf8(if z < msg.len() { &msg[z + 1..] } else { b"" }).unwrap_or("");
+        roc(true);
+        let out: Vec<u8> = match name {
+            b"sum" => {
+                let n: u64 = input.parse().unwrap_or(0);
+                let s = (0..n).fold(0u64, |a, i| a.wrapping_add(std::hint::black_box(i)));
+                let mut v = vec![1];
+                v.extend_from_slice(s.to_string().as_bytes());
+                v
+            }
+            b"spin" => {
+                let mut i = 0u64;
+                loop {
+                    i = std::hint::black_box(i.wrapping_add(1));
+                }
+            }
+            b"deep" => {
+                let mut v = vec![1];
+                v.extend_from_slice(deep(0).to_string().as_bytes());
+                v
+            }
+            b"boom" => {
+                let m = b"boom in a job";
+                crate::roc::roc_crashed(m.as_ptr(), m.len());
+                unreachable!()
+            }
+            b"alloc" => loop {
+                let p = crate::roc::roc_alloc(64, 8);
+                crate::roc::roc_dealloc(p.as_ptr(), 8);
+            },
+            _ => b"\x00no job".to_vec(),
+        };
+        roc(false);
+        out
+    }
+
+    #[inline(never)]
+    #[allow(unconditional_recursion)]
+    fn deep(n: u64) -> u64 {
+        let mut pad = [0u64; 32];
+        pad[(n % 32) as usize] = n;
+        std::hint::black_box(&mut pad);
+        pad[(n % 32) as usize].wrapping_add(deep(n.wrapping_add(1)))
+    }
+
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    fn clock() -> u64 {
+        NOW.load(Ordering::SeqCst)
+    }
+
+    fn settle_all(id: u64) -> (u16, Vec<u8>) {
+        for _ in 0..100 {
+            if let Some(a) = answer_of(id) {
+                let body = if a.status == 200 { a.body.to_vec() } else { a.text.to_vec() };
+                return (a.status, body);
+            }
+            match wait_reply(20_000) {
+                0 => break,
+                1 => deliver(),
+                _ => panic!("no answer in 20 s"),
+            }
+        }
+        let a = answer_of(id).expect("an answer");
+        (a.status, if a.status == 200 { a.body.to_vec() } else { a.text.to_vec() })
+    }
+
+    fn drain() {
+        loop {
+            match wait_reply(20_000) {
+                0 => return,
+                1 => deliver(),
+                _ => panic!("still in flight after 20 s"),
+            }
+        }
+    }
+
+    /// One test: the pool's state is the process's.
+    #[test]
+    fn a_sum_a_crash_a_missing_name_a_timeout_a_cancel_a_stop_at_an_allocation_and_an_overflow() {
+        guard::install();
+        init(Config { run: test_run, wake: None, clock, notify: |_| {} });
+        set_limit(1);
+
+        let a = submit(1, "sum\t0\t0", b"1000000");
+        assert_eq!(settle_all(a), (200, b"499999500000".to_vec()));
+        release(a);
+
+        let b = submit(1, "boom\t0\t0", b"");
+        assert_eq!(settle_all(b), (11, b"boom in a job".to_vec()));
+        release(b);
+
+        let m = submit(1, "missing\t0\t0", b"");
+        assert_eq!(settle_all(m), (11, b"no job".to_vec()));
+        release(m);
+
+        // A pure loop with a 1 s timeout: answered 7 at the deadline, its thread stopped and ended.
+        NOW.store(0, Ordering::SeqCst);
+        let s = submit(1, "spin\t1000\t0", b"");
+        assert!(answer_of(s).is_none());
+        NOW.store(999 * MS, Ordering::SeqCst);
+        expire(clock());
+        assert!(answer_of(s).is_none());
+        NOW.store(1000 * MS, Ordering::SeqCst);
+        expire(clock());
+        assert_eq!(answer_of(s).map(|a| a.status), Some(7));
+        release(s);
+        drain();
+        assert_eq!(counts().1, 0);
+
+        // A cancel of a running pure loop: the job goes (a wait answers 2), the thread ends.
+        let k = submit(2, "spin\t0\t0", b"");
+        std::thread::sleep(Duration::from_millis(20));
+        cancel(k);
+        assert_eq!(answer_of(k).map(|a| a.status), Some(2));
+        drain();
+        assert_eq!(counts().1, 0);
+
+        // A job that allocates in a loop stops at an allocation (the asker went).
+        let live0 = crate::roc::live();
+        let _ = submit(3, "alloc\t0\t0", b"");
+        std::thread::sleep(Duration::from_millis(20));
+        asker_gone(3);
+        drain();
+        assert_eq!(counts().1, 0);
+        // A job's allocations are not the host's.
+        assert_eq!(crate::roc::live(), live0);
+
+        // A stack overflow hits the job thread's guard: the job is lost, the thread goes on.
+        let o = submit(1, "deep\t0\t0", b"");
+        assert_eq!(settle_all(o), (11, b"stack overflow (the stack guard)".to_vec()));
+        release(o);
+
+        // The pool of one thread works after all of them, on one thread.
+        let d = submit(1, "sum\t0\t0", b"10");
+        assert_eq!(settle_all(d), (200, b"45".to_vec()));
+        release(d);
+        assert_eq!(counts().0, 1);
+        deinit();
+    }
+}

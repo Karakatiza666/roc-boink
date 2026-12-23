@@ -633,6 +633,17 @@ Note: macOS uses `Io.call!` kind 40 for its Worker wait (`macos/Host.roc:84` to 
 2. A Rust pool that follows `workers.zig`: a job runs on a fiber of its worker thread (`blitz/sched/src/fiber.rs`). `roc_alloc` (`roc.rs:49`) checks a thread-local stop flag and switches back to the thread's context, so `on_cancel: Stop` works as on macOS.
 3. Add `roc_job` to the platform's `provides` and run `roc glue` again. This changes the host ABI (section 9).
 
+Built in row GPU8:
+
+| Part | Where |
+| --- | --- |
+| The guard state (on a fiber, the guard, `in_host`, the trap handler) is thread-local; each thread that runs fibers has its own alternate signal stack | `blitz/sched/src/guard.rs` |
+| A fiber on any thread, on a stack the caller keeps | `sched::run_on_stack` (`blitz/sched/src/sched.rs`) |
+| The pool, the rules of `hostlib/jobs/jobs.zig` | `blitz/host/src/jobs.rs` |
+| Stop: `guard::interrupt` leaves Roc code at once, host code at its end. Linux and macOS: SIGUSR2 to the job thread. Windows x86_64: `SuspendThread`, then `SetThreadContext` to the coroutine's trap frame (as DVUI's `guard.zig`; never `TerminateThread`) | `guard.rs`, `jobs.rs` |
+| A job's Roc allocations are not in the host's counters (a stopped job leaks them) | `blitz/host/src/roc.rs` |
+| Kinds 140 to 142, deadlines on the scheduler's clock, `await-work` and `worker-pool` in specs | `blitz/host/src/tasks.rs`, `specsteps.rs` |
+
 ### 7.4 Web: dedicated workers, not Service Workers
 
 **Service Workers do not suit this.** A Service Worker is a network proxy and cache for an origin. It is event-driven, shared by every tab of its scope, and the browser may stop it whenever it has no event to handle. Chrome stops one after about 30 s idle, and may stop one that runs synchronous code and does not answer a ping within 30 s, or whose event takes more than 5 minutes (Chrome documentation for extension service workers; the page-scope rules are similar but not checked one by one). A long orbit computation is exactly this case, and its global state is lost when it stops. Service Workers are still useful for something else: caching the app wasm for offline start. That is not part of this design.

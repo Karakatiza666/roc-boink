@@ -48,7 +48,7 @@
 use crate::fiber::{Config, FiberStack, Pool};
 use crate::guard::{self, Reason, Ret};
 use corosensei::{Coroutine, CoroutineResult, Yielder};
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::ffi::c_void;
@@ -1270,11 +1270,11 @@ fn task_main(t: *mut Task, y: &Yielder<(), Yield>) -> Ret {
 
 // ------------------------------------------------------------ a call alone on a fiber
 
-/// The yielder of the fiber `run_alone` runs now (null: none).
-struct Alone(UnsafeCell<*const Yielder<(), Yield>>);
-// Written and read on the fiber thread only (the main stack and its one fiber).
-unsafe impl Sync for Alone {}
-static ALONE: Alone = Alone(UnsafeCell::new(std::ptr::null()));
+thread_local! {
+    /// The yielder of the fiber `run_on_stack` runs now on this thread (null: none). Per
+    /// thread: the job threads of `core.Worker` (the host's `jobs.rs`) run fibers too.
+    static ALONE: Cell<*const Yielder<(), Yield>> = const { Cell::new(std::ptr::null()) };
+}
 
 /// Run `f` now on a fiber stack of its own (`cfg`'s sizes), from the main stack, and come
 /// back: not a task (no scheduler state, no turn, no other task runs, no wait). With or
@@ -1285,29 +1285,38 @@ static ALONE: Alone = Alone(UnsafeCell::new(std::ptr::null()));
 /// fiber rules hold: only Roc and the code that calls it run in `f`; it must not wait,
 /// call `call_on_main` or start tasks (fatal).
 pub fn run_alone(cfg: Config, f: &mut dyn FnMut()) -> Result<(), Reason> {
-    if guard::on_fiber() || unsafe { !(*ALONE.0.get()).is_null() } || (running() && !st().current.is_null()) {
+    if guard::on_fiber() || !ALONE.with(|a| a.get()).is_null() || (running() && !st().current.is_null()) {
         guard::fatal("run_alone on a fiber");
     }
     // The guard's handler on this thread and the hook `abandon` switches away with
     // (both set again by `init`, to the same).
     guard::install();
-    guard::set_abandon_hook(abandon_hook);
     let Some(stack) = FiberStack::map(cfg.stack_size, cfg.guard_size) else { return Err(Reason::NoStack) };
+    run_on_stack(stack, f).0
+}
+
+/// `run_alone` on a stack the caller keeps (given back with the result), on any thread whose
+/// guard is set up (`guard::install` or `guard::adopt_job_thread`): the job threads of
+/// `core.Worker` run each job so. The thread's own guard state is used; a stop
+/// (`guard::interrupt`) ends `f` with `Err(Reason::Watchdog)`.
+pub fn run_on_stack(stack: FiberStack, f: &mut dyn FnMut()) -> (Result<(), Reason>, FiberStack) {
+    if guard::on_fiber() || !ALONE.with(|a| a.get()).is_null() {
+        guard::fatal("run_on_stack on a fiber");
+    }
+    guard::set_abandon_hook(abandon_hook);
     let (lo, hi) = stack.guard_range();
     // The pointer stays valid: this frame waits until the fiber is done or abandoned.
     let fp: *mut (dyn FnMut() + '_) = f;
     let fp: *mut (dyn FnMut() + 'static) = unsafe { std::mem::transmute(fp) };
     let mut co: Co = Coroutine::with_stack(stack, move |y: &Yielder<(), Yield>, ()| {
-        unsafe {
-            *ALONE.0.get() = y;
-            (*fp)();
-        }
+        ALONE.with(|a| a.set(y));
+        unsafe { (*fp)() };
         Ret::Done
     });
     guard::enter_fiber(lo, hi, co.trap_handler());
     let r = co.resume(());
     guard::leave_fiber();
-    unsafe { *ALONE.0.get() = std::ptr::null() };
+    ALONE.with(|a| a.set(std::ptr::null()));
     let out = match r {
         CoroutineResult::Return(Ret::Done) => Ok(()),
         CoroutineResult::Return(Ret::Abandoned(why)) | CoroutineResult::Yield(Yield::Abandon(why)) => Err(why),
@@ -1317,14 +1326,13 @@ pub fn run_alone(cfg: Config, f: &mut dyn FnMut()) -> Result<(), Reason> {
         // Abandoned: its frames are never run again (no unwinding).
         unsafe { co.force_reset() };
     }
-    drop(co.into_stack());
-    out
+    (out, co.into_stack())
 }
 
 /// The guard's hook (crash, canary, watchdog on the fiber's own stack): switch away
 /// for good; the main stack marks the task abandoned (or `run_alone` returns).
 fn abandon_hook(why: Reason) -> ! {
-    let alone = unsafe { *ALONE.0.get() };
+    let alone = ALONE.with(|a| a.get());
     if !alone.is_null() {
         unsafe { (*alone).suspend(Yield::Abandon(why)) };
         guard::fatal("an abandoned call was resumed")
@@ -1517,6 +1525,98 @@ mod tests {
         assert_eq!(st().pool.in_use, 0);
         deinit();
     }
+
+    /// The guard is per thread (GPU8): thread B is on a fiber when thread A enters one of its
+    /// own; then B overflows its stack. B's guard hit ends only B's call, and A's call goes on.
+    /// With one guard state per process, A's entry would replace B's guard and B's fault would
+    /// kill the process.
+    #[cfg(unix)]
+    #[test]
+    fn guard_is_per_thread() {
+        use std::sync::mpsc::channel;
+        // The guard counters are the process's: no other fiber test runs meanwhile.
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let cfg = Config { stack_size: 512 * 1024, guard_size: 64 * 1024, ..Config::default() };
+        let (b_in, b_in_rx) = channel::<()>();
+        let (a_in, a_in_rx) = channel::<()>();
+        let (b_done, b_done_rx) = channel::<Result<(), Reason>>();
+        let b = std::thread::spawn(move || {
+            guard::adopt_thread();
+            let stack = FiberStack::map(cfg.stack_size, cfg.guard_size).unwrap();
+            let (r, _) = run_on_stack(stack, &mut || {
+                b_in.send(()).unwrap();
+                a_in_rx.recv().unwrap();
+                std::hint::black_box(deep(0));
+            });
+            assert!(!guard::on_fiber());
+            b_done.send(r).unwrap();
+        });
+        b_in_rx.recv().unwrap();
+        guard::adopt_thread();
+        let stack = FiberStack::map(cfg.stack_size, cfg.guard_size).unwrap();
+        let mut got = None;
+        let (r, _) = run_on_stack(stack, &mut || {
+            a_in.send(()).unwrap();
+            got = Some(b_done_rx.recv().unwrap());
+            assert!(guard::on_fiber());
+        });
+        assert_eq!(r, Ok(()));
+        assert_eq!(got, Some(Err(Reason::GuardHit)));
+        b.join().unwrap();
+    }
+
+    /// A stop (`guard::interrupt`) ends a pure loop on a job thread's fiber, and a stop that
+    /// comes in host code ends the fiber at the last `leave_host`.
+    #[cfg(unix)]
+    #[test]
+    fn interrupt_stops_a_pure_loop() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc::channel;
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        guard::install_stop();
+        let cfg = Config { stack_size: 512 * 1024, guard_size: 64 * 1024, ..Config::default() };
+        for in_host in [false, true] {
+            let (tid_tx, tid_rx) = channel::<(usize, &'static AtomicUsize)>();
+            let h = std::thread::spawn(move || {
+                let mut alt = vec![0u8; 64 * 1024];
+                let tid = guard::adopt_job_thread(&mut alt);
+                let spins: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+                let stack = FiberStack::map(cfg.stack_size, cfg.guard_size).unwrap();
+                let (r, _) = run_on_stack(stack, &mut || {
+                    guard::set_stoppable(true);
+                    tid_tx.send((tid, spins)).unwrap();
+                    if in_host {
+                        // Host code: the stop waits for the end of it.
+                        guard::enter_host();
+                        while !STOPPED_IN_HOST.load(Ordering::Relaxed) {
+                            spins.fetch_add(1, Ordering::Relaxed);
+                        }
+                        guard::leave_host();
+                        return;
+                    }
+                    loop {
+                        spins.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+                guard::leave_job_thread();
+                drop(alt);
+                r
+            });
+            let (tid, spins) = tid_rx.recv().unwrap();
+            while spins.load(Ordering::Relaxed) < 2000 {
+                std::thread::yield_now();
+            }
+            guard::interrupt(tid);
+            if in_host {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                STOPPED_IN_HOST.store(true, Ordering::Relaxed);
+            }
+            assert_eq!(h.join().unwrap(), Err(Reason::Watchdog));
+            STOPPED_IN_HOST.store(false, Ordering::Relaxed);
+        }
+    }
+    #[cfg(unix)]
+    static STOPPED_IN_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     #[test]
     fn crash_guard_hit_and_canary_abandon_only_their_tasks() {
