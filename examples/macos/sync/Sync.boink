@@ -1,23 +1,25 @@
 <script lang="roc">
 import core.Ctx
-import core.Query
+import core.Loaded
 import core.Stored
 import core.Codec
 import core.Io
 import core.Http
 
 # The template part of the sync app (app.roc): the model of the whole app, the persist node of the
-# key "a" (`<boink:persist>`) and the two query nodes of the key u/ID (`<boink:query>`) of the page Home.
+# key "a" (`<boink:persist>`) and the two mounts of the load of the key u/ID (`{@load user}`) of the page Home.
 Err : [Canceled, Failed(Str)]
 
-Model : { a : Str, b : Str, problem : Str, log : List(Str), home : Bool, id : Str, users : Query(Str, Err), inner : Bool, taps : U64 }
+Model : { a : Str, b : Str, problem : Str, log : List(Str), home : Bool, id : Str, users : Loaded(Str, Str, Err), inner : Bool, taps : U64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { a: "", b: "", problem: "", log: [], home: Bool.False, id: "1", users: Query.empty(10), inner: Bool.True, taps: 0 }
+init! = |_args, _ctx| { a: "", b: "", problem: "", log: [], home: Bool.False, id: "1", users: Loaded.empty({ keep: 10, max_age: 60_000 }), inner: Bool.True, taps: 0 }
+
+user = users.at("u/${id}").from(load_user!)
 </script>
 
 <script public lang="roc">
-load_user! : Str, Io(Model) => Try(Str, Err)
+load_user! : Str, Io({}) => Try(Str, Err)
 load_user! = |k, io|
 	Http.get("/${k}").send!(io, Http.as_text).map_err(
 		|e|
@@ -32,8 +34,8 @@ load_user! = |k, io|
 	<boink:persist stored={Stored.local("a", Codec.text)} bind:value={a} onproblem={|p| problem = Stored.describe(p)} />
 	{#if home}
 		<vstack>
-			<boink:query key={"u/${id}"} bind:value={users} max_age={60_000} load={load_user!} />
-			<boink:query key={"u/${id}"} bind:value={users} max_age={60_000} load={load_user!} />
+			{@load user}
+			{@load user}
 		</vstack>
 	{/if}
 </vstack>

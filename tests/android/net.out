@@ -1,11 +1,10 @@
 > start
-= TEMPLATE 2 PROTO 35 ATTRDEF 6 HANDLER 11 SLOT 2 CLONE 3 TEXT 3 ATTR 6 REMOVE 1 TIMER 1 | views 18 calls 8 blocks 2 tasks 1
-  @0 t1 start root
+= TEMPLATE 2 PROTO 35 ATTRDEF 6 HANDLER 11 SLOT 2 CLONE 3 TEXT 2 ATTR 6 REMOVE 1 TIMER 1 | views 18 calls 2 blocks 2 tasks 1
+  @0 t1 start top
   @0 t1 write (calls 2)
   @0 t1 http 1 GET http://127.0.0.1:8765/q/a
-  @0 t2 start root
-  @0 t2 key query:a held
-  @0 t2 write (calls 2)
+  @0 t2 start top
+  @0 t2 write (calls 0)
   @0 t2 end
 > dump
 (window
@@ -31,7 +30,8 @@
 = TEXT 1 TIMER_CANCEL 1 | views 0 calls 4 blocks 2
   @0 t1 http 1 answered 200
   @0 t1 write (calls 2)
-  @0 t1 write (calls 2)
+  @0 t1 write (calls 0)
+  @0 t1 defer applied (calls 2)
   @0 t1 end
 > dump
 (window
@@ -54,19 +54,19 @@
       (button "hops")
       (button "patch"))))
 > click button "Key b"
-= CLONE 2 TEXT 2 REMOVE 2 TIMER 1 | views 0 calls 8 blocks 2 tasks 1
-  @0 t3 start root
+= CLONE 2 TEXT 1 REMOVE 2 TIMER 1 | views 0 calls 2 blocks 2 tasks 1
+  @0 t3 start top
   @0 t3 write (calls 2)
   @0 t3 http 2 GET http://127.0.0.1:8765/q/b
-  @0 t4 start root
-  @0 t4 key query:b held
-  @0 t4 write (calls 2)
+  @0 t4 start top
+  @0 t4 write (calls 0)
   @0 t4 end
 > reply 2 200 "beta"
 = TEXT 1 TIMER_CANCEL 1 | views 0 calls 4 blocks 2
   @0 t3 http 2 answered 200
   @0 t3 write (calls 2)
-  @0 t3 write (calls 2)
+  @0 t3 write (calls 0)
+  @0 t3 defer applied (calls 2)
   @0 t3 end
 > dump
 (window
@@ -89,9 +89,9 @@
       (button "hops")
       (button "patch"))))
 > click button "Key a"
-= CLONE 1 TEXT 1 REMOVE 1 | views 0 calls 4 blocks 2
-  @0 t5 start root
-  @0 t5 write (calls 2)
+= CLONE 1 TEXT 1 REMOVE 1 | views 0 calls 0 blocks 2
+  @0 t5 start top
+  @0 t5 write (calls 0)
   @0 t5 end
 > dump
 (window
@@ -114,19 +114,19 @@
       (button "hops")
       (button "patch"))))
 > click button "Invalidate"
-= CLONE 2 TEXT 1 REMOVE 2 TIMER 1 | views 0 calls 8 blocks 2 tasks 1
-  @0 t6 start root
+= CLONE 2 TEXT 1 REMOVE 2 TIMER 1 | views 0 calls 2 blocks 2 tasks 1
+  @0 t6 start top
   @0 t6 write (calls 2)
   @0 t6 http 3 GET http://127.0.0.1:8765/q/a
-  @0 t7 start root
-  @0 t7 key query:a held
-  @0 t7 write (calls 2)
+  @0 t7 start top
+  @0 t7 write (calls 0)
   @0 t7 end
 > reply 3 404 "missing"
 = TEXT 1 TIMER_CANCEL 1 | views 0 calls 4 blocks 2
   @0 t6 http 3 answered 404
   @0 t6 write (calls 2)
-  @0 t6 write (calls 2)
+  @0 t6 write (calls 0)
+  @0 t6 defer applied (calls 2)
   @0 t6 end
 > dump
 (window

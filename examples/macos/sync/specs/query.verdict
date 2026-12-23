@@ -1,5 +1,5 @@
-test "Sync: query dedupes, loads at the root, keeps the max age, invalidates, rechecks"
-ok 1 expect-visible text "user: idle"
+test "Sync: a load dedupes, loads at the root, keeps the max age, invalidates, rechecks"
+ok 1 expect-visible text "user: loading"
 ok 2 stub-http "ann" "/u/1" 200 "ann"
 ok 3 click role button "Home"
 ok 4 expect-visible text "user: loading"

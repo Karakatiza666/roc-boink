@@ -3,5 +3,5 @@
 7 | 	<boink:frame on={|now| n = now} />
     	^
 
-`<boink:frame>`: the mobile targets have no frame subscription. Use `pose` for a state. The subscriptions are `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:media>`, `<boink:title>`, `<boink:leave>`, `<boink:persist>` and `<boink:query>`.
+`<boink:frame>`: the mobile targets have no frame subscription. Use `pose` for a state. The subscriptions are `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:media>`, `<boink:title>`, `<boink:leave>` and `<boink:persist>`.
 

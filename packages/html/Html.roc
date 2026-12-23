@@ -8,7 +8,7 @@ import core.Ctx
 import core.Await
 import core.Io
 import core.Http
-import core.Query
+import core.Loaded
 import core.TestHost
 import Anim
 import core.Motion
@@ -238,7 +238,7 @@ Html :: [].{
 	#
 	# The same four as `Dvui`, with the same types, so a handler ports unchanged.
 	# The order to reach for: a pure handler (`on_click`); a task node (`task`,
-	# `effect`, `View.query`) for work that follows the model; `on_*_run` and
+	# `effect`, `View.load`) for work that follows the model; `on_*_run` and
 	# `on_*_latest` for work the user starts; `on_*_with` + `Ctx` as the escape
 	# hatch. Tasks need JSPI in the browser (`WebAssembly.Suspending`).
 
@@ -830,20 +830,22 @@ leave_view = Html.el("form", [], [Html.leave(Path, |m| m.draft != ""), Html.leav
 expect TestHost.start(leave_view, { draft: "" }).count("leave") == 1 and TestHost.start(leave_view, { draft: "x" }).count("leave") == 2
 expect TestHost.start(leave_view, { draft: "x" }).lawful() and Html.render(leave_view, { draft: "x" }) == "<form><!--boink:show--><!--/boink:show--><!--boink:show--><!--/boink:show--></form>"
 
-# Task nodes are core task nodes: a task, a keyed task (`effect`), a query.
+# Task nodes are core task nodes: a task, a keyed task (`effect`), a load.
 expect {
-	view : View({ q : Str, r : Query(Str, [Canceled]) })
+	r_lens = Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) })
+	view : View({ q : Str, r : Loaded(Str, Str, [Canceled]) })
 	view = Html.el(
 		"p",
 		[],
 		[
 			Html.task("clock", |_| Ok({})),
 			Html.effect(|m| m.q, |_, _| Ok({})),
-			View.query(|m| "l${m.q}", Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) }), 0, |_, _| Ok("x")),
+			View.load(r_lens, |m| m.r.entry("l${m.q}").from(|_, _| Ok("x"))),
 		],
 	)
-	h = TestHost.start(view, { q: "a", r: Query.empty(10) })
-	h.tasks() == ["clock ", " a", "query"] and h.lawful() and Html.render(view, { q: "a", r: Query.empty(10) }) == "<p><!--boink:switch--><!--/boink:switch--><!--boink:switch--><!--/boink:switch--></p>"
+	r0 = Loaded.empty({ keep: 10, max_age: 0 })
+	h = TestHost.start(view, { q: "a", r: r0 })
+	h.tasks() == ["clock ", " a", "load"] and h.lawful() and Html.render(view, { q: "a", r: r0 }) == "<p><!--boink:switch--><!--/boink:switch--><!--boink:switch--><!--/boink:switch--></p>"
 }
 
 # A label scope is a plain scope for a host without sets: scopes `settings` and

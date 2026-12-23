@@ -1437,6 +1437,9 @@ const Helper = struct { comment: []const u8, text: Buf };
 
 // ---- the view IR (5.7) ----
 
+/// LD8: the text of the error QUERY, for the old `<boink:query>` (docs/LOAD_DESIGN.md 8).
+const query_gone = "`<boink:query>` is gone: declare a load in the script, `user = users.at(id).from(load_user!)`, on a cache `users : Loaded(U64, User, Http.Error)` that starts as `Loaded.empty({ keep: 50, max_age: 60_000 })`. Then show it with `{#await user}`, or mount it with `{@load user}`. `load_user!` takes the key and an `Io({})`.";
+
 /// A handler: its event, mode, arm and table.
 /// `drop_self`: its statements only drop the item of the innermost `{#each}`, whose
 /// source is a path (a stored list, shown index for index): the op has `n` 1 (the view,
@@ -1445,8 +1448,7 @@ const Helper = struct { comment: []const u8, text: Buf };
 /// A `ctx.at(...).run!(t)`, `.latest!(k, t)` or `.first!(k, t)` call in a handler body, by token: `ctx`, the
 /// `)` of `at`, the first token of `t`, the `)` of the call; `helper`: its `boink_at_N`.
 /// `late`: `.debounce!(k, ms, f)`, written as `.latest!(k, boink_at_N(Writer.late(ms, f)))`.
-/// `root`: the task is the root's, `ctx.root().first!(...)` (`<boink:query>` in a route file).
-const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32, late: bool = false, root: bool = false, top: bool = false };
+const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32, late: bool = false, top: bool = false };
 
 /// `writers`: the writer tokens of its `ctx.at` tasks (`>/hits >/busy+/error`, X2b), "" for none.
 /// `prevent`, `stop`: the handler modifiers `|prevent` and `|stop` (JF4): mode bits 32 and
@@ -1931,8 +1933,6 @@ pub const Gen = struct {
     at_helpers: std.ArrayList(Helper) = .empty,
     /// The `ctx.at` calls of the handler being rendered (`splice`).
     cur_at: []const AtSite = &.{},
-    /// The `ctx.at` call that boink makes for `<boink:query>` starts a task of the root.
-    at_root: bool = false,
     /// LD5: a `ctx.at` of the node of a load, or `ctx.top().at(..)`: on `Ctx.top`, with paths of
     /// the root also in an `{#each}` (docs/LOAD_DESIGN.md 4.1, 5.3 1).
     at_top: bool = false,
@@ -3651,13 +3651,13 @@ pub const Gen = struct {
         return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(if (h.writers.len > 0) h.writers else ""), .on = h, .key = kh } };
     }
 
-    /// `el` is `<boink:persist>` or `<boink:query>` (its schema subscription has `persist` or
-    /// `query`): its `bind:value` is a model path, not a bind entry of an input.
+    /// `el` is `<boink:persist>` (its schema subscription has `persist`): its `bind:value` is a
+    /// model path, not a bind entry of an input.
     fn isPathBind(g: *Gen, el: *const parse.Element) bool {
         const tag = el.tag.text(g.src);
         if (!std.mem.startsWith(u8, tag, "boink:")) return false;
         const sub = g.opts.schema.sub(tag["boink:".len..]) orelse return false;
-        return sub.persist or sub.query;
+        return sub.persist;
     }
 
     fn checkHandlerValue(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E!void {
@@ -7144,6 +7144,7 @@ pub const Gen = struct {
         defer g.scope.shrinkRetainingCapacity(saved);
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
+                if (std.mem.eql(u8, el.tag.text(g.src), "boink:query")) return g.failQuery(el.open);
                 // LD5: the mount of a load reads the load (its marker).
                 if (el.load) |l| {
                     try g.note(g.exprCode(l.e), l.e.span.start);
@@ -7165,7 +7166,6 @@ pub const Gen = struct {
                         .on, .bind => {
                             // `<boink:persist bind:value>` is a path, not a bind entry of an input: its
                             // type is the stored key's (any type with a codec), `lowerPersist` checks it.
-                            // So is `<boink:query bind:value>`: a `Query` (F11).
                             const persist_bind = g.attrKind(at.*) == .bind and g.isPathBind(el);
                             if (!persist_bind) try g.checkHandlerValue(at, el);
                             if (g.attrKind(at.*) == .bind) {
@@ -8754,10 +8754,16 @@ pub const Gen = struct {
 
     // ---- subscriptions and tasks (4.7) ----
 
+    /// LD8: `<boink:query>` is gone; its error names the load that replaces it (docs/LOAD_DESIGN.md 8).
+    fn failQuery(g: *Gen, pos: usize) E {
+        return g.fail(pos, "QUERY", "{s}", .{query_gone});
+    }
+
     /// `<boink:port name="ping" on={...} />` and the other kinds of the schema: a `Sub`.
     fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
         const sc = g.opts.schema;
         const tag = el.tag.text(g.src);
+        if (std.mem.eql(u8, tag, "boink:query")) return g.failQuery(el.open);
         const sub = sc.sub(tag["boink:".len..]) orelse {
             var names: std.ArrayList([]const u8) = .empty;
             for (sc.subs) |*x| try names.append(g.a, x.word());
@@ -8769,7 +8775,6 @@ pub const Gen = struct {
         if (sub.text) return g.lowerTitle(el, tag, sub);
         if (sub.leave) return g.lowerLeave(el, tag);
         if (sub.persist) return g.lowerPersist(el, tag);
-        if (sub.query) return g.lowerQuery(el, tag);
         if (sub.key_names.len > 0) return g.lowerKey(el, tag, sub);
         if (sub.task) return g.lowerEffect(el, tag, sub);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
@@ -9424,107 +9429,6 @@ pub const Gen = struct {
         const deps = (try g.placeBits(p)) | h.deps;
         try g.ex_scopes.append(g.a, .{ .pos = se.span.start, .what = "<boink:persist>", .deps = deps });
         return .{ .raw = .{ .buf = b, .labels = try g.labelsOf(deps) } };
-    }
-
-    /// F11, `<boink:query key={...} bind:value={path} max_age={ms} load={f} />`: the plain view
-    /// `View.query(|boink_m| <key>, Lens.new(<read of path>, <write of path>), <ms>, <f>)`. The key
-    /// reads the model (a text hole); `max_age` (default 0) and `load` are built one time and
-    /// read no model. The path is a `Query` in the model. It goes where `<boink:persist>` goes.
-    fn lowerQuery(g: *Gen, el: *const parse.Element, tag: []const u8) E!VNode {
-        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
-            return g.fail(el.open, "QUERY", "`<{s}>` has no children: write `<{s} key={{...}} bind:value={{...}} load={{...}} />`.", .{ tag, tag });
-        if (g.component and g.opts.route == null)
-            return g.fail(el.open, "QUERY", "`<{s}>` in a component: it goes in the template of an app, in a page or in a layout. Put it there, and give the component the value as a prop (`user={{users.get(key)}}`).", .{tag});
-        if (g.each_stack.items.len > 0 or g.content_depth > 0 or g.cur_part != null)
-            return g.fail(el.open, "QUERY", "`<{s}>` goes in the template of an app, in a page or in a layout, outside an `{{#each}}`, the content of a component use and the parts of an `{{#await}}`: it keeps one cache entry loaded for as long as it is mounted.", .{tag});
-        var key: ?parse.Expr = null;
-        var age: ?parse.Expr = null;
-        var load: ?parse.Expr = null;
-        var bind: ?*const parse.Attr = null;
-        for (el.attrs) |*at| {
-            const name = at.name.text(g.src);
-            const kind = g.attrKind(at.*);
-            const val: ?parse.Expr = switch (at.value) {
-                .expr => |e| e,
-                else => null,
-            };
-            if (kind == .plain and std.mem.eql(u8, name, "key")) {
-                key = val orelse return g.fail(at.name.start, "QUERY", "`key` of `<{s}>` is a `Str` expression: `key={{\"users/${{user_id}}\"}}`.", .{tag});
-            } else if (kind == .plain and std.mem.eql(u8, name, "max_age")) {
-                age = val orelse return g.fail(at.name.start, "QUERY", "`max_age` of `<{s}>` is a number of milliseconds: `max_age={{60_000}}`.", .{tag});
-            } else if (kind == .plain and std.mem.eql(u8, name, "load")) {
-                load = val orelse return g.fail(at.name.start, "QUERY", "`load` of `<{s}>` is a function `Str, Io({s}) => Try(a, [Canceled, ..e])`: `load={{load_user!}}`.", .{ tag, if (g.opts.route != null) "{}" else "Model" });
-            } else if (kind == .bind and std.mem.eql(u8, at.arg.text(g.src), "value") and at.value == .expr) {
-                bind = at;
-            } else return g.fail(at.name.start, "QUERY", "`{s}` on `<{s}>`: it takes `key={{...}}`, `bind:value={{path}}`, `max_age={{ms}}` and `load={{...}}`.", .{ name, tag });
-        }
-        const ke = key orelse return g.fail(el.open, "QUERY", "`<{s}>` needs `key={{...}}`: the `Str` that names the value in the cache.", .{tag});
-        const ba = bind orelse return g.fail(el.open, "QUERY", "`<{s}>` needs `bind:value={{path}}`: the model path of the `Query` cache.", .{tag});
-        const le = load orelse return g.fail(el.open, "QUERY", "`<{s}>` needs `load={{...}}`: the function that loads the value of a key.", .{tag});
-        // `max_age` and `load` are built one time: they cannot read the model.
-        const lc = g.exprCode(le);
-        for (try g.uses(lc)) |u| if ((try g.place(u.name, &.{})) != null)
-            return g.fail(u.start, "QUERY", "`load` of `<{s}>` is a function built one time: it cannot read `{s}`; it gets the key and {s}.", .{ tag, u.name, if (g.opts.route != null) "an `Io({})`, so put what it needs in the key" else "an `Io` that reads the model" });
-        var ac: ?Code = null;
-        if (age) |e| {
-            const c = g.exprCode(e);
-            for (try g.uses(c)) |u| if ((try g.place(u.name, &.{})) != null)
-                return g.fail(u.start, "QUERY", "`max_age` of `<{s}>` is built one time: it cannot read `{s}`.", .{ tag, u.name });
-            ac = c;
-        }
-        // The path: a model field path.
-        const be = ba.value.expr;
-        const pp = try g.asPath(g.src, be.toks) orelse
-            return g.fail(be.span.start, "QUERY", "`bind:value` of `<{s}>` is a model path: `bind:value={{users}}`.", .{tag});
-        const p = try g.place(pp.root, pp.path) orelse
-            return g.fail(be.span.start, "QUERY", "`{s}` is not a model field.", .{pp.root});
-        if (p.root != .field) return g.fail(be.span.start, "QUERY", "`bind:value` of `<{s}>` is a path of the model, not of `{s}`.", .{ tag, pp.root });
-        if (g.opts.route) |r| return g.routeQuery(el, tag, r, p.root.field, ke, be, age, le);
-        // The key: a text hole of the model.
-        const kc = g.exprCode(ke);
-        const kdeps = try g.readSet(try g.bindings(&.{kc}, null));
-        const kh = try g.simpleHole(ke.span.start, "<boink:query> key", "boink_str", ke);
-        try g.addImport("import core.Lens");
-        var full: std.ArrayList([]const u8) = .empty;
-        try full.append(g.a, p.root.field);
-        try full.appendSlice(g.a, p.path);
-        const read = try g.joinPath("boink_m", full.items);
-        var b: Buf = .{};
-        try b.f(g.a, "View.query(|boink_m| ({s})(boink_m, [], 0), Lens.new(|boink_m| {s}, |boink_m, boink_g| ", .{ try g.tRef(kh), read });
-        try b.buf(g.a, try g.pathUpdate("boink_m", full.items, try Buf.of(g.a, try g.print("boink_g({s})", .{read}))));
-        try b.s(g.a, "), ");
-        // A `<script public>` item is bound by a prelude line (`load_user! = Users.load_user!`).
-        if (ac) |c| try b.buf(g.a, try g.constText(c, try g.bindings(&.{c}, null), "boink_m")) else try b.s(g.a, "0");
-        try b.s(g.a, ", ");
-        try b.buf(g.a, try g.constText(lc, try g.bindings(&.{lc}, null), "boink_m"));
-        try b.s(g.a, ")");
-        // It reads the key's fields and the path, and its load writes the path.
-        const deps = (try g.placeBits(p)) | kdeps;
-        try g.ex_scopes.append(g.a, .{ .pos = ke.span.start, .what = "<boink:query>", .deps = deps });
-        return .{ .raw = .{ .buf = b, .labels = try g.labelsOf(deps) } };
-    }
-
-    /// `<boink:query>` in a page or a layout (E1): the task node that `View.query` is, on the binds
-    /// of the route file. Its key is the marker of the cache, and its handler starts the load as a
-    /// task of the root (`ctx.root().first!("query:<key>", ...)`) with one writer, the cache. So the
-    /// load lands also when the page goes first, and it wakes only the readers of the cache.
-    /// A page's own `Model` goes with the page, so the cache is in the state of a layout.
-    fn routeQuery(g: *Gen, el: *const parse.Element, tag: []const u8, r: Route, root: []const u8, key: parse.Expr, path: parse.Expr, age: ?parse.Expr, load: parse.Expr) E!VNode {
-        if (r.role == .page) {
-            for (r.layouts) |l| {
-                if (std.mem.eql(u8, l.name, root)) break;
-            } else return g.fail(path.span.start, "QUERY", "`bind:value` of `<{s}>` in a page is the `Query` cache of a layout above it, {s}. `{s}` is in the page's own `Model`, which goes with the page, and the cache must stay: a load can end after the page is gone.", .{ tag, if (r.layouts.len > 0) try g.print("for example `bind:value={{{s}.{s}}}`", .{ r.layouts[0].name, root }) else "and this page has none (add a `Layout.boink`)", root });
-        }
-        const k = key.span.text(g.src);
-        const p = path.span.text(g.src);
-        const kc = try g.synth(try g.print("{s}.marker({s})", .{ p, k }));
-        const kh = try g.textHole(key.span.start, "<boink:query> key", &.{kc}, try g.wrapped("boink_str", kc));
-        const code = try g.synth(try g.print(syn_ctx ++ ".at({s}).first!(\"query:${{{s}}}\", Writer.load_due({s}, {s}, {s}))", .{ p, k, k, if (age) |e| e.span.text(g.src) else "0", load.span.text(g.src) }));
-        const body = try g.classify(code.buf, code.toks, false, 0, code.end);
-        g.at_root = true;
-        defer g.at_root = false;
-        const h = try g.handler(null, el, "task", "", null, .{ .body = body, .pos = load.span.start, .what = "<boink:query> load", .ctx = true });
-        return .{ .sub = .{ .kind = "task", .arg = try g.strLit(try g.print("{s} query", .{h.writers})), .on = h, .key = kh, .one = true } };
     }
 
     /// LD5 (docs/LOAD_DESIGN.md 5.2): the node of a mount. Its key is the marker of the entry, and
@@ -12965,7 +12869,7 @@ pub const Gen = struct {
                 if (site.ctx == i) break site;
             } else null;
             if (at_site) |site| {
-                if (site.top) try s.line.s(g.a, ".top()") else if (site.root) try s.line.s(g.a, ".root()");
+                if (site.top) try s.line.s(g.a, ".top()");
                 s.prev_end = tk[site.close].end;
                 s.span = s.prev_end;
                 force = false;
@@ -13287,7 +13191,7 @@ pub const Gen = struct {
                 try g.ex_leaves.append(g.a, .{ .pos = w.pos, .len = @intCast(w.text.len), .kind = "writer", .what = w.text, .deps = m });
             }
             base += @intCast(ws.len);
-            try sites.append(g.a, .{ .ctx = i, .close = close, .arg = arg, .end = end, .helper = helper, .late = late, .root = g.at_root, .top = top });
+            try sites.append(g.a, .{ .ctx = i, .close = close, .arg = arg, .end = end, .helper = helper, .late = late, .top = top });
         }
         if (sites.items.len > 0) if (other) |p|
             return g.fail(p, "PLACE", "`{s}` in a handler that starts a task with `ctx.at`: the handler's other tasks and replies would write nothing (its writer list gives them the empty own set). Start this task with `ctx.at(...)` too; `ctx.at(model)` writes all.", .{other_name});
@@ -21616,10 +21520,8 @@ test "route files (RT2): a page or layout is a component with the router's names
         // `ctx.at` in a route file names its fields and the layouts' names.
         .{ .src = model ++ "<button onclick={|_, ctx| ctx.at(params).run!(|_io, _w| Ok({}))}>x</button>", .title = "PLACE", .text = "`params` is not a field of this page's `Model` or the name of a layout above it: in a page, `ctx` is the root's, so `ctx.at` names `likes`, `tags`, `root` and `posts`.", .at = "params)" },
         .{ .src = model ++ "<ul>{#each tags as t (t)}<li onclick={|_, ctx| ctx.at(t).run!(|_io, _w| Ok({}))}>{t}</li>{/each}</ul>", .title = "PLACE", .text = "`t` is not a field of this page's `Model` or the name of a layout above it: in a page, `ctx` is the root's, so `ctx.at` names `likes`, `tags`, `root` and `posts`.", .at = "t).run" },
-        // E1: `<boink:query>` in a page is on the cache of a layout.
-        .{ .src = model ++ "<boink:query key={\"u\"} bind:value={tags} load={|k, _| Ok(k)} />", .title = "QUERY", .text = "`bind:value` of `<boink:query>` in a page is the `Query` cache of a layout above it, for example `bind:value={root.tags}`. `tags` is in the page's own `Model`, which goes with the page, and the cache must stay: a load can end after the page is gone.", .at = "tags} load" },
-        .{ .src = model ++ "<ul>{#each tags as t (t)}<li><boink:query key={t} bind:value={root.users} load={|k, _| Ok(k)} /></li>{/each}</ul>", .title = "QUERY", .text = "`<boink:query>` goes in the template of an app, in a page or in a layout, outside an `{#each}`, the content of a component use and the parts of an `{#await}`: it keeps one cache entry loaded for as long as it is mounted.", .at = "<boink:query" },
-        .{ .src = model ++ "<boink:query key={\"u\"} bind:value={root.users} load={|k, _| Ok(k.repeat(likes))} />", .title = "QUERY", .text = "`load` of `<boink:query>` is a function built one time: it cannot read `likes`; it gets the key and an `Io({})`, so put what it needs in the key.", .at = "likes)" },
+        // LD8: `<boink:query>` is the error QUERY, with the form of a load.
+        .{ .src = model ++ "<boink:query key={\"u\"} bind:value={root.users} load={|k, _| Ok(k)} />", .title = "QUERY", .text = query_gone, .at = "<boink:query" },
         // E3: a debounce in a route file writes a path.
         .{ .src = model ++ "<b onclick={|_, ctx| ctx.debounce!(\"k\", 9, |r| r)}>x</b>", .title = "PLACE", .text = "`ctx.debounce!` changes the model of the whole app, which a page cannot name. Name the field: `ctx.at(field).debounce!(key, ms, |old| new)`.", .at = "ctx.debounce!" },
         .{ .src = model ++ "<b onclick={|_, ctx| ctx.at(likes, tags).debounce!(\"k\", 9, |r| r)}>x</b>", .title = "PLACE", .text = "`ctx.at(...).debounce!` writes one path or one group: `ctx.at(text).debounce!(...)`, `ctx.at(both: (text, count)).debounce!(...)`. Its update gets the old value and gives the new one.", .at = "ctx.at" },
@@ -21718,7 +21620,7 @@ test "component prop types (B3): the module exports `Prop_x`, a use is annotated
     const q = "<script lang=\"roc\" component>\nBinds : { q : U64 }\n</script>\n<boink:query key={\"u\"} bind:value={q} load={|k, _| Ok(k)} />";
     var dq: Diag = .{ .gpa = a, .file = "C.boink", .src = q };
     try std.testing.expectError(error.Reported, compile(a, q, .{ .file = "C.boink", .module = "C", .schema = &schemam.html }, &dq));
-    try std.testing.expectEqualStrings("`<boink:query>` in a component: it goes in the template of an app, in a page or in a layout. Put it there, and give the component the value as a prop (`user={users.get(key)}`).", dq.items.items[0].body);
+    try std.testing.expectEqualStrings(query_gone, dq.items.items[0].body);
 }
 
 test "component binds (CB1): `model` and `model=` are refused in a component; a handler's labels and write modes come from the binds it writes" {

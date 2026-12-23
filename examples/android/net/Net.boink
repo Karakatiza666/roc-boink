@@ -2,22 +2,22 @@
 import core.Ctx
 import core.Http
 import core.Io
-import core.Query
+import core.Loaded
 import core.Writer
 
 # The HTTP app on Android (AD5), for the server of tests/android/device.py (`adb reverse tcp:8765`). The
-# `<boink:query>` node loads "http://127.0.0.1:8765/q/KEY" for the key `key` and keeps it for 60 s. "slow"
+# load `user` loads "http://127.0.0.1:8765/q/KEY" for the key `key` and keeps it for 60 s. "slow"
 # shows a `{#await}` over `/slow?ms=5000` and "stop" hides it, so the request is canceled. The other
 # buttons are tasks that write the text `out`: "timeout" (500 ms), "login", "whoami" and "anon" (cookies),
 # "hops" (the final URL) and "patch" (the method the server saw).
 Err : [Canceled, Failed(Str)]
 
-Model : { key : Str, users : Query(Str, Err), slow : Bool, out : Str }
+Model : { key : Str, users : Loaded(Str, Str, Err), slow : Bool, out : Str }
 
 base : Str
 base = "http://127.0.0.1:8765"
 
-load! : Str, Io(Model) => Try(Str, Err)
+load! : Str, Io({}) => Try(Str, Err)
 load! = |k, io|
 	Http.get("${base}/q/${k}").send!(io, Http.as_text).map_err(
 		|e|
@@ -27,13 +27,19 @@ load! = |k, io|
 			},
 	)
 
-shown : Query(Str, Err), Str -> Str
-shown = |users, key|
-	match users.get(key) {
-		Idle => "Idle ${key}"
-		Loading => "Loading ${key}"
-		Ready(v) => if (users.loading(key)) "Got ${v} again" else "Got ${v}"
-		Failed(_) => "Failed ${key}"
+user = users.at(key).from(load!)
+
+# The text of the load at `m.key`. A failed load shows "Failed", also when the cache keeps an older value.
+shown : Model -> Str
+shown = |m|
+	if user(m).problem().is_ok() {
+		"Failed ${m.key}"
+	} else {
+		match user(m) {
+			Ready(v) => if (user(m).loading()) "Got ${v} again" else "Got ${v}"
+			Failed(_) => "Failed ${m.key}"
+			_ => "Loading ${m.key}"
+		}
 	}
 
 slow! : Io({}) => Try(Str, Http.Error)
@@ -95,12 +101,12 @@ patch! = |io, w| {
 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { key: "a", users: Query.empty(10), slow: Bool.False, out: "" }
+init! = |_args, _ctx| { key: "a", users: Loaded.empty({ keep: 10, max_age: 60_000 }), slow: Bool.False, out: "" }
 </script>
 
 <column spacing={8} padding={All(16)}>
-	<boink:query key={key} bind:value={users} max_age={60_000} load={load!} />
-	<text>{shown(users, key)}</text>
+	{@load user}
+	<text>{shown(model)}</text>
 	<text>out {out}</text>
 	<row spacing={8}>
 		<button onclick={|_| key = "a"}>Key a</button>

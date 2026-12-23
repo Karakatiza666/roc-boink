@@ -7,14 +7,12 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import core.Query
+import core.Loaded
 import core.TestHost
 import Users
 
-# Compile check of the golden Users.roc (F11): `<boink:query>` lowers to `View.query` with the
-# key hole, the lens of its `bind:value` path, `max_age` and `load`. At mount it has the task
-# node "query"; a write of the key's field mounts it again (a new key), a write of another
-# field does not.
+# Compile check of the golden Users.roc: the load `user` of the old `<boink:query>` and its mount
+# `{@load user}`. At mount it has the task node of the load, whose writer is the cache.
 Model : Users.Model
 
 main = App.{ init!, view }
@@ -26,7 +24,7 @@ view : View(Model)
 view = Users.view
 
 start : Model
-start = { id: "1", users: Query.empty(10), other: "" }
+start = { id: "1", users: Loaded.empty({ keep: 10, max_age: 60_000 }), other: "" }
 
-expect TestHost.start(view, start).tasks() == ["query"]
+expect TestHost.start(view, start).tasks() == [">/users load"]
 expect TestHost.start(view, start).html() == "<main><p></p></main>"

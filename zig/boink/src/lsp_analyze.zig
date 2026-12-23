@@ -1343,14 +1343,6 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
                 try out.append(a, .{ .label = "onproblem", .kind = K.event, .detail = "handler: `|p|` (a `Stored.Problem`), then statements; `Stored.describe(p)` words it" });
                 return;
             }
-            // `<boink:query key={...} bind:value={...} max_age={...} load={...} />` (F11).
-            if (x.query) {
-                try out.append(a, .{ .label = "key", .kind = K.property, .detail = "Str: the key of the value in the cache; it reads the model" });
-                try out.append(a, .{ .label = "bind:value", .kind = K.keyword, .detail = "a model path of type Query(a, [Canceled, ..e]): the cache" });
-                try out.append(a, .{ .label = "max_age", .kind = K.property, .detail = "U64 ms (default 0): a value older than this loads again at a mount, a key change or a recheck" });
-                try out.append(a, .{ .label = "load", .kind = K.property, .detail = "Str, Io(Model) => Try(a, [Canceled, ..e]): loads the value of a key" });
-                return;
-            }
             // `<boink:effect>` (docs/EFFECT_DESIGN.md 4): its attributes, and no `on`.
             if (x.task) {
                 for (effect_attrs) |w| try out.append(a, .{ .label = w[0], .kind = K.property, .detail = w[1] });

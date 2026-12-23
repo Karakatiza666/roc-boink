@@ -1,5 +1,5 @@
 <script lang="roc">
-import core.Query
+import core.Loaded
 import core.Io
 import core.Http
 
@@ -9,14 +9,16 @@ Model : { on : Bool }
 load_user! : Str, Io({}) => Try(Str, Http.Error)
 load_user! = |key, io| Http.get("/${key}").send!(io, Http.as_text)
 
-shown : Query(Str, Http.Error), Str -> Str
+shown : Loaded(Str, Str, Http.Error), Str -> Str
 shown = |q, key|
-	match q.get(key) {
+	match q.at(key) {
 		Idle => "idle"
 		Loading => "loading"
 		Ready(v) => v
 		Failed(_) => "failed"
 	}
+
+user = root.users.at("u/${params.id}").from(load_user!)
 
 init : { id : Str } -> Model
 init = |_| { on: Bool.True }
@@ -24,7 +26,7 @@ init = |_| { on: Bool.True }
 
 <div>
 	{#if on}
-		<boink:query key={"u/${params.id}"} bind:value={root.users} max_age={60_000} load={load_user!} />
+		{@load user}
 	{/if}
 	<p id="page">user {params.id}</p>
 	<p id="user">{shown(root.users, "u/${params.id}")}</p>

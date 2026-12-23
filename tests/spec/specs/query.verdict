@@ -1,5 +1,5 @@
-test "View.query: dedupe, root load, max age, invalidate, recheck, failure"
-ok 1 expect-text css "#state" "idle"
+test "View.load: dedupe, root load, max age, invalidate, recheck, failure"
+ok 1 expect-text css "#state" "loading"
 ok 2 stub-http "ann" "/u/1" 200 "ann" :after 100
 ok 3 click css "#home"
 ok 4 expect-text css "#state" "loading"

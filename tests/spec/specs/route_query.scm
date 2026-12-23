@@ -1,12 +1,12 @@
-; `<boink:query>` in a page and in a layout, and `ctx.at(field).debounce!` in a layout
+; A load in a page and in a layout, and `ctx.at(field).debounce!` in a layout
 ; (the routes of tests/boink/routes_query). The layout loads its team at the mount. A page loads its user into the
 ; root layout's cache: a new parameter loads the new key, and the load of the old key lands under its
 ; own key. The page goes while its load runs: the load goes on and lands in the cache (`#cached`).
 ; Back within the max age: no request (the test clock does not move `io.now!` of a click, so the age
-; past it is in the expects of core Query). The query in an `{#if}`: hidden, a stale key does not load;
+; past it is in the expects of core Loaded). The mount in an `{#if}`: hidden, a stale key does not load;
 ; shown again, it does. The debounce: the last key press wins, 200 ms after it, `cancel!` drops it,
 ; and one load follows.
-(test "query in a page and a layout: parameter, unmount, max age, debounce"
+(test "load in a page and a layout: parameter, unmount, max age, debounce"
   (setup
     (app "tests/spec/route_query/app.roc")
     (initial-location "/route_query")
@@ -44,7 +44,7 @@
     (advance 100)
     (expect-text (css "#page") "home")
     (expect-text (css "#cached") "ann 2")
-    ; Hidden, the query loads nothing; shown again, it loads the stale key.
+    ; Hidden, the mount loads nothing; shown again, it loads the stale key.
     (click (css "#one"))
     (click (css "#off"))
     (click (css "#reload"))

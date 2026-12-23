@@ -1,5 +1,5 @@
 ## The state of a value that loads: before the first load, while a load
-## runs, its result, its error. A `Query` cache (`View.query`) keeps one per key.
+## runs, its result, its error. A `Loaded` cache keeps one per key.
 Remote(a, e) := [Idle, Loading, Ready(a), Failed(e)].{
 
 	## Derived `==` (when `a` and `e` have it): a part that holds a `Remote`

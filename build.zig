@@ -1840,7 +1840,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "progress", .module = "Bars", .in = "tests" },
         // Share, copy, haptics and the `app-state` media feature; the app of the device items phone-*.
         .{ .name = "phone", .module = "Phone", .in = "tests" },
-        // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (`<boink:query>`, replies, a timeout).
+        // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (a load, replies, a timeout).
         .{ .name = "persist", .module = "Persist" },
         .{ .name = "net", .module = "Net" },
         // NV3: the system Back of a routed app (`back`, `expect-back`), the leave guard of a post.

@@ -276,9 +276,6 @@ pub const Sub = struct {
     /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
     /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
     persist: bool = false,
-    /// F11 (`<boink:query>`): keeps a cache entry loaded, `key={str}`, `bind:value={path}` (a
-    /// `Query`), `max_age={ms}` and `load={f}`. It lowers to a plain view, `View.query(...)`.
-    query: bool = false,
     /// DV9 (`<boink:key>`): the key names of a shortcut; not empty makes the kind a key
     /// subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
     key_names: []const []const u8 = &.{},
@@ -1512,9 +1509,9 @@ test "schema: the subscriptions, core and html, in their order" {
     };
     try std.testing.expectEqual(want.len, k);
     // core alone: no HTML kind, no HTML element.
-    try std.testing.expectEqual(@as(usize, 7), core.subs.len);
-    // F11: the query cache node, on every frontend.
-    try std.testing.expect(core.sub("query").?.query and html.sub("query") != null and dvui.sub("query") != null);
+    try std.testing.expectEqual(@as(usize, 6), core.subs.len);
+    // LD8: the query cache node is gone on every frontend; `<boink:query>` is the error QUERY.
+    try std.testing.expect(core.sub("query") == null and html.sub("query") == null and dvui.sub("query") == null);
     // RT11: core's leave guard; macOS refuses it with a reason, Blitz and DVUI keep it.
     try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") != null and dvui.refusedSub("leave") == null and macos.sub("leave") == null and macos.refusedSub("leave") != null);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
@@ -1791,7 +1788,7 @@ test "schema: macos copies each core sub equal to core's, or refuses it" {
             try std.testing.expect(refused);
         }
     }
-    try std.testing.expect(macos.sub("persist") != null and macos.sub("query") != null);
+    try std.testing.expect(macos.sub("persist") != null and macos.sub("query") == null);
 }
 
 test "schema: mobile copies each core sub equal to core's, or refuses it" {
@@ -1812,8 +1809,8 @@ test "schema: mobile copies each core sub equal to core's, or refuses it" {
             try std.testing.expect(refused);
         }
     }
-    // `persist` and `query` are equal with their `doc`, and the targets have them.
-    for ([_][]const u8{ "persist", "query" }) |w| {
+    // `persist` is equal with its `doc`, and the targets have it.
+    for ([_][]const u8{"persist"}) |w| {
         try std.testing.expectEqualDeep(core.sub(w).?.*, mobile.sub(w).?.*);
         try std.testing.expect(android.sub(w) != null and ios.sub(w) != null);
     }

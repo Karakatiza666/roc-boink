@@ -1,13 +1,18 @@
 <script lang="roc">
 import core.Ctx
+import core.Io
 import core.Query
 
+# LD8: an app of 0.0.7 with `<boink:query>`. The element is the error QUERY, whose text gives the load.
 Model : { id : Str, users : Query(Str, [Canceled]) }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { id: "1", users: Query.empty(10) }
+
+load_user! : Str, Io(Model) => Try(Str, [Canceled])
+load_user! = |k, _io| Ok(k)
 </script>
 
 <main>
-	<boink:query key={"users/${id}"} bind:value={users} />
+	<boink:query key={"users/${id}"} bind:value={users} max_age={60_000} load={load_user!} />
 </main>

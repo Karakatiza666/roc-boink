@@ -1,13 +1,13 @@
-; F11: `<boink:query>` on the macOS platform (`io.now!` and `Ctx.root` on its engine). The page Home
-; has two nodes of the key u/1: one request (`first!` in the root's key table). The load is the root's:
+; A load on a `Loaded` cache on the macOS platform (`io.now!` and `Ctx.top` on its engine). A key with
+; no entry is "loading". The page Home has two mounts of the key u/1: one request. The load is the app's:
 ; the page goes before the answer and the answer still lands. Back within the max age: no request.
 ; Invalidate: one request, the old value shows while it runs. A failure shows and does not load
 ; again by itself; Recheck after the max age loads again. `run-effect N` answers the Nth request.
-(test "Sync: query dedupes, loads at the root, keeps the max age, invalidates, rechecks"
+(test "Sync: a load dedupes, loads at the root, keeps the max age, invalidates, rechecks"
   (setup
     (app "examples/macos/sync/app.roc" macos))
   (steps
-    (expect-visible (text "user: idle"))
+    (expect-visible (text "user: loading"))
     (stub-http "ann" :url "/u/1" :status 200 :body "ann")
     (click (role button :name "Home"))
     (expect-visible (text "user: loading"))

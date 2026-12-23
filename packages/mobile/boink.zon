@@ -241,7 +241,7 @@
     .refused_subs = .{
         .{ .kind = "frame", .doc = "the mobile targets have no frame subscription. Use `pose` for a state." },
     },
-    // Core's entries (packages/core/boink.zon) with the task node (A6), `persist` and `query`. Keep the
+    // Core's entries (packages/core/boink.zon) with the task node (A6) and `persist`. Keep the
     // entries equal to core's: a test in zig/boink/src/schema.zig compares them. The targets narrow
     // `port` to the router's `boink.nav`.
     .subs = .{
@@ -262,8 +262,7 @@
         .{ .kind = "title", .order = 8, .text = true, .doc = "the screen title: text with holes, the last mounted shows" },
         // The leave guard (RT11, NV3): the engine counts the mounted ones and holds a Back, a push or a replace (nav.zig).
         .{ .kind = "leave", .order = 9, .leave = true, .doc = "the leave guard: when={bool}, holds={Path|Query|Fragment}; leaving asks first while it is true" },
-        // ST8 and F11: the stored model value and the query cache node (`View.persist`, `View.query`).
+        // ST8: the stored model value (`View.persist`).
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
-        .{ .kind = "query", .order = 11, .query = true, .doc = "keep a value loaded in a Query cache: key={Str}, bind:value={path of a Query}, max_age={ms}, load={|key, io| ...}; loads when the key is due" },
     },
 }

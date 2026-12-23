@@ -15,8 +15,8 @@ import Sync
 
 # The platform features of 0.0.5 on the macOS platform, one app for the specs and the release checks.
 # It is a core-vocabulary app lowered at run time like the hidden-item apps of tests/spec, with one template,
-# Sync.boink: the persist node of the key "a" and the two query nodes of the page Home are `<boink:persist>`
-# and `<boink:query>` there; the rest is `View.persist` and `View.query` in plain Roc.
+# Sync.boink: the persist node of the key "a" and the two mounts of the load of the page Home are
+# `<boink:persist>` and `{@load user}` there; the rest is `View.persist` in plain Roc.
 # - `View.persist` (ST9): the keys "a" and "b" of the app's local store, the UserDefaults dictionary
 #   `boinkStorage`. Another process's write of the suite reaches the node of its key.
 # - `io.exclusive!` (ST10): "Section" takes the lock "l" and takes it again inside and after its hold;
@@ -25,8 +25,8 @@ import Sync
 #   folder.
 # - A block that is removed and mounted again (BL1): the button "Inner" and the persist node of "b" are in a
 #   `View.show`; "Hide inner" and "Show inner" mount it again with a new handle.
-# - `View.query` (F11): the page Home has two nodes of the key u/ID: one request for both. The load
-#   belongs to the root, so it lands after the page went. The answers come from the spec's stubs. The
+# - A load on a `Loaded` cache: the page Home has two mounts of the key u/ID: one request for both. The
+#   load belongs to the app (`Ctx.top`), so it lands after the page went. The answers come from the spec's stubs. The
 #   Debounce buttons change the key after a pause of 300 ms, as a search box does.
 Model : Sync.Model
 
@@ -99,7 +99,7 @@ key_of = |m| "u/${m.id}"
 
 state : Model -> Str
 state = |m|
-	match m.users.get(key_of(m)) {
+	match m.users.at(key_of(m)) {
 		Idle => "idle"
 		Loading => "loading"
 		Ready(v) => v

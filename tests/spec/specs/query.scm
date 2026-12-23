@@ -1,15 +1,16 @@
-; F11: `View.query` (tests/spec/query.roc) on the web runner, whose stubs answer on the test clock.
-; Two nodes of the key u/1 on the page Home: one request (`first!` in the root's key table). The
+; `View.load` on a `Loaded` cache (tests/spec/query.roc) on the web runner, whose stubs answer on
+; the test clock. A key with no entry is `loading`. Two nodes of the key u/1 on the page Home: one
+; request (the second node joins the load of the first). The
 ; load is the root's: the page goes before the answer, and the answer still lands. Back within the
 ; max age: no request. `invalidate`: one request, the old value shows while it runs. The page goes
 ; and comes back while a load runs: the new nodes join it (no second request). A failure shows and
 ; does not load again by itself. `recheck` after the max age: one request.
-(test "View.query: dedupe, root load, max age, invalidate, recheck, failure"
+(test "View.load: dedupe, root load, max age, invalidate, recheck, failure"
   (setup
     (app "tests/spec/query.roc")
     (hosts web))
   (steps
-    (expect-text (css "#state") "idle")
+    (expect-text (css "#state") "loading")
     (stub-http "ann" :url "/u/1" :status 200 :body "ann" :after 100)
     (click (css "#home"))
     (expect-text (css "#state") "loading")

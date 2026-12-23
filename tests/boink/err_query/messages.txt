@@ -1,7 +1,7 @@
-── ● QUERY ── Bad.boink:12:2
+── ● QUERY ── Bad.boink:17:2
 
-12 | 	<boink:query key={"users/${id}"} bind:value={users} />
+17 | 	<boink:query key={"users/${id}"} bind:value={users} max_age={60_000} load={load_user!} />
      	^
 
-`<boink:query>` needs `load={...}`: the function that loads the value of a key.
+`<boink:query>` is gone: declare a load in the script, `user = users.at(id).from(load_user!)`, on a cache `users : Loaded(U64, User, Http.Error)` that starts as `Loaded.empty({ keep: 50, max_age: 60_000 })`. Then show it with `{#await user}`, or mount it with `{@load user}`. `load_user!` takes the key and an `Io({})`.
 

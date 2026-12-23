@@ -1,7 +1,6 @@
 import Io
 import Lens
 import Loaded
-import Query
 
 ## A writer of one place of a task (docs/BOINK_TASK_WRITES.md 3.1 and Y0b): the
 ## task writes the model only through its writers, and each write through one
@@ -69,25 +68,6 @@ Writer(a) :: {
 	late = |ms, f| |io, w| {
 		io.sleep!(ms)?
 		w.write!(f)
-		Ok({})
-	}
-
-	## The task of `<boink:query>` in a page or a layout: when `key` is due in the cache, load
-	## it with `load!` and write the result. `View.query` is the node of an app; here boink
-	## writes the node, with one writer, so a load wakes only the readers of the cache.
-	load_due : Str, U64, (Str, Io({}) => Try(a, [Canceled, ..e])) -> (Io({}), Writer(Query(a, [Canceled, ..e])) => Try({}, [Canceled]))
-	load_due = |key, max_age_ms, load!| |io, w| {
-		now = io.now!()
-		if w.read!(|q| q.due(key, max_age_ms, now)) {
-			w.write!(|q| q.started(key, now))
-			match load!(key, io) {
-				Err(Canceled) => {}
-				result => {
-					at = io.now!()
-					w.write!(|q| q.finished(key, result, at))
-				}
-			}
-		}
 		Ok({})
 	}
 

@@ -1,4 +1,4 @@
-test "query in a page and a layout: parameter, unmount, max age, debounce"
+test "load in a page and a layout: parameter, unmount, max age, debounce"
 ok 1 expect-text css "#page" "home"
 ok 2 expect-request :url "/t/a" :method "GET"
 ok 3 stub-http "ann" "/u/1" 200 "ann" :after 100

@@ -34,7 +34,7 @@ search! = |q, io| {
 }
 
 # The hits follow the query: a new query cancels the running search (a keyed task node,
-# `effect`), so a stale answer never lands. (`View.query` keeps answers in a cache instead.)
+# `effect`), so a stale answer never lands. (`View.load` keeps answers in a `Loaded` cache instead.)
 hits_of! : Str, Io(Model) => Try({}, [Canceled])
 hits_of! = |q, io| {
 	io.write!(|m| { ..m, hits: Loading })

@@ -7,7 +7,6 @@ import Io
 import Lazy
 import Lens
 import Loaded
-import Query
 import Stored
 import Writer
 
@@ -258,44 +257,6 @@ View(s) := [
 			),
 		),
 	)
-
-	## Keep the value of `key(model)` loaded in the cache behind `lens` (`Query`): load it
-	## with `load!` when it is due, that is missing, stale (`invalidate`), failed, or older
-	## than `max_age_ms` (0: at each mount, while the cached value shows). The node checks at
-	## its mount, when the key changes, at an `invalidate` or a `recheck` of the cache, and
-	## when its entry is evicted. A first load writes `Loading`, a refetch keeps `Ready(old)`
-	## with `loading` true; then `Ready` or `Failed` (`last` keeps the old value).
-	##
-	## The load is a task of the app's root (`Ctx.root`) under the key `query:<key>`, started
-	## with `first!`: nodes of one key share one load, and it ends and lands in the cache also
-	## when the node goes or its key changes first (a navigation, a search as you type: debounce
-	## the key). `ctx.root().cancel!("query:<key>")` cancels it. A node in an `each` item loads
-	## for its item: when the item goes, its load is canceled (`Ctx.root`).
-	##
-	## One node of the model-syncing family (`View.persist`, `View.title`); the template element
-	## `<boink:query key={...} bind:value={...} max_age={...} load={...} />` lowers to this call.
-	## It shows nothing.
-	query : (s -> Str), Lens(s, Query(a, [Canceled, ..e])), U64, (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
-	query = |key, lens, max_age_ms, load!|
-		Switch(
-			2,
-			|s, _, _| lens.read(s).marker(key(s)),
-			|_| Sub(
-				"task",
-				"query",
-				On(
-					"task",
-					0,
-					With(
-						|s, _, _, _, ctx| {
-							k = key(s)
-							ctx.root().first!("query:${k}", |io| query_load!(k, lens, max_age_ms, load!, io))
-							s
-						},
-					),
-				),
-			),
-		)
 
 	## The node of a load, for L3 (docs/LOAD_DESIGN.md 3.7): keep the entry of the load that
 	## `of` gives loaded while the node is mounted. `lens` is the place of the cache in the model,
@@ -843,24 +804,6 @@ value_of = |read, build, old|
 			}
 		},
 	)
-
-# The load of `View.query`: when `k` is due, mark it loading, run `load!`, write the result.
-# A canceled load writes nothing (its entry stays `loading`; `due` counts that as due).
-query_load! : Str, Lens(s, Query(a, [Canceled, ..e])), U64, (Str, Io(s) => Try(a, [Canceled, ..e])), Io(s) => Try({}, [Canceled])
-query_load! = |k, lens, max_age_ms, load!, io| {
-	now = io.now!()
-	if io.read!(|m| lens.read(m).due(k, max_age_ms, now)) {
-		io.write!(|m| lens.modify(m, |q| q.started(k, now)))
-		match load!(k, io) {
-			Err(Canceled) => {}
-			result => {
-				at = io.now!()
-				io.write!(|m| lens.modify(m, |q| q.finished(k, result, at)))
-			}
-		}
-	}
-	Ok({})
-}
 
 # The derive of `persist`: `n` is the generation of the child it gives next (0 at mount).
 persist_derive : Stored(a), Lens(s, a), (Stored.Problem, s -> s), Try(a, [None]), U64 -> View(s) where [a.is_eq : a, a -> Bool]
