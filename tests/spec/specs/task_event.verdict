@@ -1,0 +1,9 @@
+test "promises: a reply of a handler of the event task holds a part of the model"
+ok 1 click css "#long"
+ok 2 expect-law
+ok 3 dispatch css "#go" "task" ""
+ok 4 expect-promise "broken promise: model capture: a reply (time) of the \"task\" handler holds a part of the model at depth 1 (path +8; refcount 2, 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+ok 5 click css "#bump"
+ok 6 expect-text css "#n" "1"
+ok 7 expect-law
+passed 7 of 7

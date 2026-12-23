@@ -1202,6 +1202,11 @@ step! = |page, st, s|
 			http!(page, "expect(${js_str(url)}, ${js_str(method)}, [${hs}], ${text}, ${count.to_str()})").map_ok(|_| st)
 		}
 		Ime(what) => ime!(st, what)
+		# The element's own handler for EVENT: an event that does not bubble reaches no other.
+		Dispatch({ target, event, data: _ }) => {
+			why = on_loc!(page, target, "(el) => { const e = ${js_str(event)}; if (!Object.getOwnPropertySymbols(el).some((s) => el[s]?.[e])) return 'no ' + e + ' handler on the element'; el.dispatchEvent(new Event(e, { cancelable: true })); return '' }")?
+			if (why == "") Ok(st) else Err(why)
+		}
 		_ => Err("${Step.name(s)} does not run on web")
 	}
 

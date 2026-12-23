@@ -593,6 +593,8 @@ Step := [
 			(Web, Ime(_)) => Err(Runs)
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
+			# The event has no data of its own on the web: the runtime reads it from the element.
+			(Web, Dispatch({ data, .. })) => if (data == "") Err(Runs) else Ok("the web runtime reads an event's data from its element, so the web runner takes the data \"\" only")
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			# The pointer options and steps (EV4): the native, web (EV2), Blitz (EV3) and DVUI walk
 			# (EV8) runners read them all. The macOS runner (EV7) runs them all but a finger: a Mac
@@ -3450,7 +3452,15 @@ expect {
 	spec.steps.map(|p| p.step).first() == Ok(d)
 		and Step.for_host(spec, Blitz).is_ok()
 		and Step.for_host(spec, Dvui).is_ok()
-		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:96: dispatch does not run on web: a host step of another runner")
+		and Step.for_host(spec, Web).is_ok()
+		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:96: dispatch does not run on native: a host step of another runner")
+}
+# The web runner takes no data: the runtime reads it from the element.
+expect {
+	text = "(test \"d\" (steps (only web (dispatch (css \"#a\") input \"x\"))))"
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	spec.steps.len() == 1
+		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:29: dispatch does not run on web: the web runtime reads an event's data from its element, so the web runner takes the data \"\" only")
 }
 expect problem_of("(test \"d\" (steps (dispatch (css \"#a\") input \"x\")))") == "1:18: dispatch is a host step; put it in (only HOST ...)"
 
