@@ -38,6 +38,7 @@ const O_CREAT: c_int = if (darwin) 0x200 else 0o100;
 const O_CLOEXEC: c_int = if (darwin) 0x1000000 else 0o2000000;
 const LOCK_EX: c_int = 2;
 const LOCK_NB: c_int = 4;
+const LOCK_UN: c_int = 8;
 /// EWOULDBLOCK, the one failure of a non-blocking `flock` that means "held" (the value differs by system).
 const EWOULDBLOCK: c_int = if (darwin) 35 else 11;
 
@@ -61,6 +62,13 @@ pub const Take = union(enum) {
 
 const Hold = struct { id: u64, name: []u8, task: u64, fd: c_int };
 
+/// Unlock, then close: a forked child holds the file open until its exec, so a close alone keeps the lock.
+fn unlockClose(fd: c_int) void {
+    if (fd < 0) return;
+    if (!windows) _ = libc.flock(fd, LOCK_UN);
+    _ = close(fd);
+}
+
 const Locks = @This();
 
 gpa: std.mem.Allocator,
@@ -74,7 +82,7 @@ pub fn init(gpa: std.mem.Allocator) Locks {
 /// Ends every hold (a host that ends; the unit tests).
 pub fn deinit(l: *Locks) void {
     for (l.holds.items) |h| {
-        if (h.fd >= 0) _ = close(h.fd);
+        unlockClose(h.fd);
         l.gpa.free(h.name);
     }
     l.holds.deinit(l.gpa);
@@ -143,12 +151,12 @@ pub fn tryTake(l: *Locks, dir: ?[]const u8, task: u64, name: []const u8) Take {
         }
     }
     const copy = l.gpa.dupe(u8, name) catch {
-        if (fd >= 0) _ = close(fd);
+        unlockClose(fd);
         return .{ .failed = "out of memory" };
     };
     const id = l.next;
     l.holds.append(l.gpa, .{ .id = id, .name = copy, .task = task, .fd = fd }) catch {
-        if (fd >= 0) _ = close(fd);
+        unlockClose(fd);
         l.gpa.free(copy);
         return .{ .failed = "out of memory" };
     };
@@ -166,18 +174,18 @@ pub fn releaseTask(l: *Locks, task: u64) usize {
             continue;
         }
         const h = l.holds.swapRemove(k);
-        if (h.fd >= 0) _ = close(h.fd);
+        unlockClose(h.fd);
         l.gpa.free(h.name);
         n += 1;
     }
     return n;
 }
 
-/// End hold `id` (closing its file frees the lock). False when there is no such hold.
+/// End hold `id` (its file is unlocked and closed). False when there is no such hold.
 pub fn release(l: *Locks, id: u64) bool {
     for (l.holds.items, 0..) |h, n| {
         if (h.id != id) continue;
-        if (h.fd >= 0) _ = close(h.fd);
+        unlockClose(h.fd);
         l.gpa.free(h.name);
         _ = l.holds.swapRemove(n);
         return true;
@@ -209,9 +217,39 @@ test "two opens of one lock file exclude each other, and a released hold frees i
     try std.testing.expect(other.tryTake(dir, 9, "n") == .busy);
     try std.testing.expect(l.release(a));
     try std.testing.expect(!l.release(a));
-    // The dropped hold closed its file: any task takes it now.
+    // The released hold is unlocked: any task takes it now.
     const b = other.tryTake(dir, 9, "n").held;
     try std.testing.expect(other.release(b));
+}
+
+test "release, releaseTask and deinit free the lock while a copy of the descriptor lives" {
+    if (windows) return error.SkipZigTest;
+    const root = std.mem.span(std.c.getenv("TMPDIR") orelse "/home/george/dev/.tmp-unused");
+    var dirbuf: [512]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dirbuf, "{s}/boink-locks-copy-{d}", .{ root, std.c.getpid() });
+    var other = init(std.testing.allocator);
+    defer other.deinit();
+    for (0..3) |way| {
+        var l = init(std.testing.allocator);
+        var ended = false;
+        defer if (!ended) l.deinit();
+        const a = l.tryTake(dir, 1, "n").held;
+        // A child of another thread holds such a copy from its fork to its exec.
+        const copy = std.c.dup(l.holds.items[0].fd);
+        try std.testing.expect(copy >= 0);
+        defer _ = close(copy);
+        switch (way) {
+            0 => try std.testing.expect(l.release(a)),
+            1 => try std.testing.expectEqual(@as(usize, 1), l.releaseTask(1)),
+            else => {
+                l.deinit();
+                ended = true;
+            },
+        }
+        const b = other.tryTake(dir, 9, "n");
+        try std.testing.expect(b == .held);
+        try std.testing.expect(other.release(b.held));
+    }
 }
 
 test "a lock directory whose parents are missing is made (MS9: the macOS Application Support/<app>)" {
