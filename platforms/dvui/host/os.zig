@@ -1902,9 +1902,37 @@ test "selfExe, notify argv" {
     try testing.expectEqualStrings("T", argv[argv.len - 2]);
 }
 
+/// The thread count once it has been the same for about 100 ms (at most 3 s): threads of earlier
+/// tests may still be ending.
+fn settledThreadCount() usize {
+    var last = threadCount().?;
+    var same: usize = 0;
+    var waited: usize = 0;
+    while (same < 10 and waited < 300) : (waited += 1) {
+        sleepNs(10 * std.time.ns_per_ms);
+        const now = threadCount().?;
+        if (now == last) same += 1 else {
+            last = now;
+            same = 0;
+        }
+    }
+    return last;
+}
+
+/// Poll the thread count until it is `want` (at most 3 s); returns the last count read.
+fn waitThreadCount(want: usize) usize {
+    var n = threadCount().?;
+    var waited: usize = 0;
+    while (n != want and waited < 300) : (waited += 1) {
+        sleepNs(10 * std.time.ns_per_ms);
+        n = threadCount().?;
+    }
+    return n;
+}
+
 test "threadCount and fdCount: a thread and a file are counted while they are there" {
     if (comptime is_darwin) return error.SkipZigTest;
-    const t0 = threadCount().?;
+    const t0 = settledThreadCount();
     const f0 = fdCount().?;
     var ev = try EventFd.init();
     defer ev.deinit();
@@ -1916,12 +1944,10 @@ test "threadCount and fdCount: a thread and a file are counted while they are th
         }
     };
     const th = try std.Thread.spawn(.{}, T.run, .{&ev});
-    try testing.expectEqual(t0 + 1, threadCount().?);
+    try testing.expectEqual(t0 + 1, waitThreadCount(t0 + 1));
     ev.signal();
     th.join();
-    var waited: usize = 0;
-    while (threadCount().? != t0 and waited < 300) : (waited += 1) sleepNs(10 * std.time.ns_per_ms);
-    try testing.expectEqual(t0, threadCount().?);
+    try testing.expectEqual(t0, waitThreadCount(t0));
     ev.deinit();
     ev = try EventFd.init();
     try testing.expectEqual(f1, fdCount().?);

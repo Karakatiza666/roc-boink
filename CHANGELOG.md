@@ -102,6 +102,7 @@
 
 ### Tests and tools
 
+- The DVUI OS test that counts a thread while it runs waits for the threads of earlier tests to settle, and polls for the new count, so it no longer fails when another test's thread is still ending.
 - A test of the display path for GPU surfaces on the desktop (Blitz): `<canvas data-gpu>` shows a gradient from a GPU texture, with HTML around it, at each new size and in each window. `zig build blitz-gpu-surface` checks it in real windows under an X server of its own and prints the frame times (needs cargo, Xvfb and the lavapipe Vulkan driver).
 - The license list of the AccessKit library in the DVUI bundle is complete for every target (the texts of the objc2 crates of macOS were missing), and each run of the license script now checks the crates of all the targets, so a text that only one target needs cannot be missed.
 - A spike for a GPU renderer of DVUI: `zig build -Ddvui -Dgpu dvui-gpu-surface` clears a `wgpu-native` surface on an SDL window and reads it back (`tests/dvui/gpu-surface`, not product code). On Linux it runs under an Xvfb of its own: Vulkan on an XCB window and OpenGL with the display passed in pass; OpenGL without it gets no adapter. The `dvui-targets` workflow runs the probe on Windows (D3D12, WARP) and macOS (Metal) in jobs of their own.
