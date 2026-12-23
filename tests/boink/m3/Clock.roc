@@ -184,7 +184,8 @@ boink_acts_with! = |boink_i, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 		# Clock.boink:32:32 task, no list
 		1 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_1(|io, w| search!($boink_m.query, io, w)))
+			boink_r1 = $boink_m.query
+			boink_ctx.run!(boink_at_1(|io, w| search!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Clock.boink:38:31 click, item

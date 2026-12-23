@@ -307,13 +307,15 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, boink_d, _boink_ev, boink_ctx|
 		# Writers.boink:64:75 task, no list
 		0 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_0(|io, w| search!($boink_m.query, io, w)))
+			boink_r1 = $boink_m.query
+			boink_ctx.run!(boink_at_0(|io, w| search!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Writers.boink:65:116 task, no list
 		1 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_1(|io, w| load_feed!($boink_m.query, io, w)))
+			boink_r1 = $boink_m.query
+			boink_ctx.run!(boink_at_1(|io, w| load_feed!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Writers.boink:66:30 task, no list

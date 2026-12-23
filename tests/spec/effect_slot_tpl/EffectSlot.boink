@@ -4,10 +4,10 @@ import core.Io
 import core.Writer
 import Items
 
-# The template of tests/spec/specs/effect_slot.scm (EF4b): an effect in slot content whose
-# task reads the slot argument `item`. Its key has the argument's value, so a new name starts
-# the task again.
-Model : { list : List({ id : U64, name : Str }), log : Str }
+# The template of tests/spec/specs/effect_slot.scm (EF4b, EF4c): effects in slot content whose
+# tasks read the slot argument `item`. The first key has the argument's value, the second is a
+# written `key`: a new name starts both tasks again.
+Model : { list : List({ id : U64, name : Str }), log : Str, log2 : Str }
 
 note! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
 note! = |s, _io, w| {
@@ -20,11 +20,12 @@ note! = |s, _io, w| {
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { list: [{ id: 1, name: "a" }], log: "" }
+init! = |_flags, _ctx| { list: [{ id: 1, name: "a" }], log: "", log2: "" }
 </script>
 
 <main>
 	<button id="ren" onclick={|_| list = list.map(|i| { ..i, name: "${i.name}!" })}>rename</button>
-	<Items bind:items={list}>{#snippet row(item)}<b class="name">{item.name}</b><boink:effect at={log} run={|io, w| note!(item.name, io, w)} />{/snippet}</Items>
+	<Items bind:items={list}>{#snippet row(item)}<b class="name">{item.name}</b><boink:effect at={log} run={|io, w| note!(item.name, io, w)} /><boink:effect at={log2} key={item.name} run={|io, w| note!(item.name, io, w)} />{/snippet}</Items>
 	<p id="log">{log}</p>
+	<p id="log2">{log2}</p>
 </main>

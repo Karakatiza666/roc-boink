@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import Items
+
+Model : { note : Str, list : List({ id : U64, name : Str }) }
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |s, _io, w| {
+	w.write!(|_| s)
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { note: "", list: [{ id: 1, name: "a" }] }
+</script>
+
+<main>
+	<!-- A written key, and a text hole that reads the slot argument: its type comes from Items. -->
+	<Items bind:items={list}>{#snippet row(item)}<b>{item.name}</b><boink:effect at={note} key={item.name} run={|io, w| look!("x", io, w)} />{/snippet}</Items>
+	<!-- The task reads the slot argument: it is read before the task starts. -->
+	<Items bind:items={list}>{#snippet row(item)}<i>{item.id}</i><boink:effect at={note} run={|io, w| look!(item.name, io, w)} />{/snippet}</Items>
+	<button class="ren" onclick={|_| list = list.map(|i| { ..i, name: "${i.name}!" })}>ren</button>
+</main>

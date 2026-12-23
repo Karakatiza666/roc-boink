@@ -1030,6 +1030,9 @@ const Body = struct {
     hoist: []const u32 = &.{},
     /// A body boink made of pieces of the file (`spliceCode`): the runs of those pieces.
     src: []const Run = &.{},
+    /// The task of `<boink:effect run>`: each read of the model goes into a local before
+    /// the body, so the task holds the values it reads, not the model (EF4c).
+    bind_start: bool = false,
 
     /// The position in the file of `buf[at]`, or null when boink made it.
     fn srcAt(b: *const Body, at: u32) ?u32 {
@@ -9025,6 +9028,7 @@ pub const Gen = struct {
         var body = try g.classify(code.buf, code.toks, false, 0, code.end);
         g.classify_src = &.{};
         body.src = code.runs;
+        body.bind_start = ef.do_ == null;
         const h = try g.handler(null, el, "task", sub.value, null, .{ .body = body, .pos = run_pos, .what = what, .ctx = true });
         // The places of `at` (`handler` checked them), for EFFECT CYCLE.
         var writes: []AtWriter = &.{};
@@ -12244,7 +12248,8 @@ pub const Gen = struct {
     /// captures the model (5.8 rule 1). `names`: the template name and its local.
     const mvar = "$boink_m";
 
-    const Hoist = struct { lines: std.ArrayList(Buf) = .empty, names: std.ArrayList([2][]const u8) = .empty };
+    /// `args`: a read of a slot argument is hoisted too (`Body.bind_start`).
+    const Hoist = struct { lines: std.ArrayList(Buf) = .empty, names: std.ArrayList([2][]const u8) = .empty, args: bool = false };
 
     /// A read of the template name of kind `k` in place, on the current model.
     fn inplaceRead(g: *Gen, name: []const u8, k: BindKind) E![]const u8 {
@@ -12298,6 +12303,7 @@ pub const Gen = struct {
     fn readOf(g: *Gen, name: []const u8, k: BindKind, hoist: bool, h: *Hoist) E![]const u8 {
         const reads_model = switch (k) {
             .field, .model, .item, .selected, .prop, .alias, .const_, .rec, .lvl => true,
+            .arg => h.args,
             else => false,
         };
         if (!reads_model or !(hoist or k == .const_)) return g.inplaceRead(name, k);
@@ -12593,6 +12599,8 @@ pub const Gen = struct {
         // `{@const}` reads outside the leaves, before their statements.
         const pre = try g.a.alloc(Hoist, tk.len);
         @memset(pre, .{});
+        // EF4c: the reads of a task body, before its first statement.
+        if (body.bind_start and tk.len > 0) pre[0].args = true;
         {
             var li: usize = 0;
             for (0..tk.len) |j| {
@@ -12600,6 +12608,14 @@ pub const Gen = struct {
                 if (li < body.leaves.len and body.leaves[li].first <= j) continue;
                 const u = use_at[j] orelse continue;
                 const k = g.resolve(body.uses[u].name) orelse continue;
+                if (body.bind_start) {
+                    // The places of `.at(...)` are the writers' (`boink_at_N`), not reads.
+                    const in_at = for (g.cur_at) |site| {
+                        if (j >= site.ctx and j <= site.close) break true;
+                    } else false;
+                    if (!in_at) _ = try g.readOf(body.uses[u].name, k, true, &pre[0]);
+                    continue;
+                }
                 if (k != .const_) continue;
                 _ = try g.readOf(body.uses[u].name, k, true, &pre[body.hoist[j]]);
             }
@@ -12695,8 +12711,8 @@ pub const Gen = struct {
                 // A `{@const}` (or a payload) outside the leaves was read before its statement,
                 // into `pre` (MH1): the same local, not a fresh one that no line binds.
                 var h: Hoist = .{};
-                const hp = if (k == .const_) &pre[body.hoist[i]] else &h;
-                const rep = try g.readOf(body.uses[u].name, k, false, hp);
+                const hp = if (body.bind_start) &pre[0] else if (k == .const_) &pre[body.hoist[i]] else &h;
+                const rep = try g.readOf(body.uses[u].name, k, body.bind_start, hp);
                 if (body.srcAt(t.start)) |sp| try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = sp, .len = @intCast(@min(rep.len, t.end - t.start)) });
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));
@@ -17503,7 +17519,10 @@ pub const Gen = struct {
             try o.ln(a, 0, "}");
             try o.ln(a, 0, "");
         } else {
-            if (!C) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Template.Block -> Ctx({s})), _{s}{s} -> List(Template.Op({s}))", .{ cs, M, if (R) ", U64" else "", if (settles) try g.print(", (Template.Block, View({s}) => {{}})", .{M}) else "", M }));
+            // With slot content and a switch, `boink_op` and `boink_list` call each other: a `_`
+            // for `boink_cn` in this signature then leaves a field of a slot argument without a
+            // type, and `to_str` on it fails ("missing method"). Roc infers the type without it.
+            if (!C and !(g.cn and g.branch_tables.items.len > 0)) try o.ln(a, 0, try g.print("boink_list : {s}List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (Template.Block -> Ctx({s})), _{s}{s} -> List(Template.Op({s}))", .{ cs, M, if (R) ", U64" else "", if (settles) try g.print(", (Template.Block, View({s}) => {{}})", .{M}) else "", M }));
             if (slotted) {
                 // The slots (JF7): op 102 gives the ops of a slot, op 103 an element whose kid
                 // count adds the roots of its slots.
@@ -19649,6 +19668,38 @@ test "component effects (EF4b): a lambda parameter or a local hides a bind, effe
             const em = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps }, &d);
             try expectIn(em.roc, &.{ k, "Switch(2, " }, &.{});
         }
+    }
+}
+
+test "effect tasks (EF4c): the reads of `run` before the task; no `boink_list` signature with slot content and a switch" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const S = struct {
+        const items = "<script lang=\"roc\" component>\nBinds : { items : List({ id : U64, name : Str }) }\n</script>\n<ul>{#each items as it (it.id)}<li>{@render row(it)}</li>{/each}</ul>";
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            return if (std.mem.eql(u8, name, "Items")) items else null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
+    const head = "<script lang=\"roc\">\nimport Items\nModel : { q : Str, note : Str, list : List({ id : U64, name : Str }) }\n</script>\n";
+    const Case = struct { body: []const u8, has: []const []const u8, lacks: []const []const u8 };
+    for ([_]Case{
+        // A slot argument and a field: read into locals, so the task does not hold the model.
+        .{ .body = "<main><Items bind:items={list}>{#snippet row(item)}<boink:effect at={note} run={|io, w| look!(item.name, q, io, w)} />{/snippet}</Items></main>", .has = &.{ "boink_r1 = (boink_cn.a0.p0)($boink_m, boink_env, boink_d)\n", "boink_r2 = $boink_m.q\n", "|io, w| look!(boink_r1.name, boink_r2, io, w)" }, .lacks = &.{ "boink_list : ", "= $boink_m.note" } },
+        // A written key, read in a text hole only: the same.
+        .{ .body = "<main><Items bind:items={list}>{#snippet row(item)}<b>{item.name}</b><boink:effect at={note} key={item.name} run={|io, w| look!(\"\", q, io, w)} />{/snippet}</Items></main>", .has = &.{"boink_str(item.name)"}, .lacks = &.{"boink_list : "} },
+        // `do` runs at once: no locals.
+        .{ .body = "<main><boink:effect do={|c| Ctx.say!(c, q)} /></main>", .has = &.{"Ctx.say!(c, $boink_m.q)"}, .lacks = &.{"boink_r1"} },
+        // No slot content: the signature stays.
+        .{ .body = "<main><boink:effect at={note} run={|io, w| look!(\"\", q, io, w)} /></main>", .has = &.{ "boink_r1 = $boink_m.q\n", "boink_list : " }, .lacks = &.{} },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+        errdefer std.debug.print("{s}\n{s}\n", .{ c.body, d.out.items });
+        const em = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps }, &d);
+        try expectIn(em.roc, c.has, c.lacks);
     }
 }
 

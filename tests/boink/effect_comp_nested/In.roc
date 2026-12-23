@@ -67,7 +67,8 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		# In.boink:18:52 task, no list
 		0 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_0(boink_step, boink_props, boink_d, |io, w| look!((boink_props.url)($boink_m, boink_env, boink_d), io, w)))
+			boink_r1 = (boink_props.url)($boink_m, boink_env, boink_d)
+			boink_ctx.run!(boink_at_0(boink_step, boink_props, boink_d, |io, w| look!(boink_r1, io, w)))
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in In.boink"

@@ -178,6 +178,7 @@ boink writes the handler that the user writes today, so the engine does not chan
 | Step | How |
 |---|---|
 | Make the body | As `routeQuery` does: a body made by boink, given to `handler` as `syn`. The pieces of user text go in with `spliceBuf`, which keeps the line map, so a Roc error points at the user's text. (`routeQuery` uses `synth`, which has no map) |
+| Reads of `run` | Before the task starts: each name that `run` reads goes into a local (`boink_r1 = $boink_m.query`, a slot argument `boink_r1 = (boink_cn.a0.p0)(...)`), and the task reads the local. So the task holds those values, not the model (EF4c). The places of `at` are the writers', not reads |
 | Key | `textHole` over the read paths, with their read set |
 | Node | `.sub` with `one = true`: `Switch(2, key, ...)`, one template for all keys, as `View.effect`. Today a keyed `<boink:effect>` uses kind 0, a template for each key. The key text is then not in the task trace |
 | No reads | A plain task node with no `Switch` |

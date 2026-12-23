@@ -327,19 +327,23 @@ boink_acts_with! = |boink_i, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 		# Keys.boink:77:31 task, no list
 		0 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_0(|io, w| search!($boink_m.query, $boink_m.lang, io, w)))
+			boink_r1 = $boink_m.query
+			boink_r2 = $boink_m.lang
+			boink_ctx.run!(boink_at_0(|io, w| search!(boink_r1, boink_r2, io, w)))
 			$boink_m
 		}
 		# Keys.boink:78:37 task, no list
 		1 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_1(|io, w| load!($boink_m.feed.url, io, w)))
+			boink_r1 = $boink_m.feed
+			boink_ctx.run!(boink_at_1(|io, w| load!(boink_r1.url, io, w)))
 			$boink_m
 		}
 		# Keys.boink:79:31 task, no list
 		2 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_2(|io, w| go!(request($boink_m), io, w)))
+			boink_r1 = $boink_m
+			boink_ctx.run!(boink_at_2(|io, w| go!(request(boink_r1), io, w)))
 			$boink_m
 		}
 		# Keys.boink:80:30 task, no list
@@ -351,37 +355,45 @@ boink_acts_with! = |boink_i, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 		# Keys.boink:81:32 task, no list
 		4 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_4(|io, w| sum!($boink_m.rows, io, w)))
+			boink_r1 = $boink_m.rows
+			boink_ctx.run!(boink_at_4(|io, w| sum!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Keys.boink:82:31 task, no list
 		5 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_5(|io, w| send!($boink_m.method, io, w)))
+			boink_r1 = $boink_m.method
+			boink_ctx.run!(boink_at_5(|io, w| send!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Keys.boink:83:58 task, no list
 		6 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_6(|io, w| search!($boink_m.query, $boink_m.lang, io, w)))
+			boink_r1 = $boink_m.query
+			boink_r2 = $boink_m.lang
+			boink_ctx.run!(boink_at_6(|io, w| search!(boink_r1, boink_r2, io, w)))
 			$boink_m
 		}
 		# Keys.boink:84:40 task, no list
 		7 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_7(|io, w| search!($boink_m.query, $boink_m.lang, io, w)))
+			boink_r1 = $boink_m.query
+			boink_r2 = $boink_m.lang
+			boink_ctx.run!(boink_at_7(|io, w| search!(boink_r1, boink_r2, io, w)))
 			$boink_m
 		}
 		# Keys.boink:85:28 task, no list
 		8 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_8(|io, w| copy!($boink_m.b, io, w)))
+			boink_r1 = $boink_m.b
+			boink_ctx.run!(boink_at_8(|io, w| copy!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Keys.boink:86:28 task, no list
 		9 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_9(|io, w| copy!($boink_m.a, io, w)))
+			boink_r1 = $boink_m.a
+			boink_ctx.run!(boink_at_9(|io, w| copy!(boink_r1, io, w)))
 			$boink_m
 		}
 		# Keys.boink:87:21 task, no list
@@ -393,7 +405,8 @@ boink_acts_with! = |boink_i, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 		# Keys.boink:93:35 task, item
 		11 => {
 			var $boink_m = boink_m
-			Ctx.zoom(boink_ctx, boink_zoom_0, boink_d).run!(boink_at_10(|io, w| look!(boink_item_0($boink_m, boink_env, boink_d).q, io, w)))
+			boink_r1 = boink_item_0($boink_m, boink_env, boink_d)
+			Ctx.zoom(boink_ctx, boink_zoom_0, boink_d).run!(boink_at_10(|io, w| look!(boink_r1.q, io, w)))
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Keys.boink"

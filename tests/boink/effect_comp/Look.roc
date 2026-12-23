@@ -153,7 +153,9 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		# Look.boink:30:32 task, no list
 		0 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_0(boink_step, boink_props, boink_d, |io, w| look!((boink_props.url)($boink_m, boink_env, boink_d), (boink_props.value.get)($boink_m, boink_env, boink_d), io, w)))
+			boink_r1 = (boink_props.url)($boink_m, boink_env, boink_d)
+			boink_r2 = (boink_props.value.get)($boink_m, boink_env, boink_d)
+			boink_ctx.run!(boink_at_0(boink_step, boink_props, boink_d, |io, w| look!(boink_r1, boink_r2, io, w)))
 			$boink_m
 		}
 		# Look.boink:31:26 do, no list
@@ -172,7 +174,9 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		# Look.boink:37:33 task, item
 		3 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_1(boink_step, boink_props, boink_d, |io, w| look!((boink_props.url)($boink_m, boink_env, boink_d), boink_item_0(boink_step, boink_props, $boink_m, boink_env, boink_d).q, io, w)))
+			boink_r1 = (boink_props.url)($boink_m, boink_env, boink_d)
+			boink_r2 = boink_item_0(boink_step, boink_props, $boink_m, boink_env, boink_d)
+			boink_ctx.run!(boink_at_1(boink_step, boink_props, boink_d, |io, w| look!(boink_r1, boink_r2.q, io, w)))
 			$boink_m
 		}
 		# Look.boink:38:59 task, item
