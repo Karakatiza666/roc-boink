@@ -11,7 +11,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
 - [GPU compute and workers](#gpu-compute-and-workers)
 - [HTTP](#http)
-- [Query cache](#query-cache)
+- [Loads and the cache](#loads-and-the-cache)
 - [Storage](#storage)
 - [Forms](#forms)
 - [Routing](#routing)
@@ -171,7 +171,7 @@ State that many components use lives in the `shared` field of the model. A compo
 
 ## Tasks
 
-A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. In a browser without JSPI, an app with tasks does not start (`mount` rejects) and a server-rendered page stays readable; an app without tasks needs no JSPI. A load in a template and a `<boink:query>` run in tasks, so an app with one of them needs JSPI. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27. An app that sends HTTP has tasks, so it has this floor. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](gpu/DESIGN.md) 5.1 and 5.2 give the rules):
+A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. In a browser without JSPI, an app with tasks does not start (`mount` rejects) and a server-rendered page stays readable; an app without tasks needs no JSPI. A load runs in a task, so an app with a load needs JSPI. JSPI is on by default in Chrome and Edge 137, Firefox 153 and Safari 27. An app that sends HTTP has tasks, so it has this floor. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](gpu/DESIGN.md) 5.1 and 5.2 give the rules):
 
 | Handler | Meaning |
 |---|---|
@@ -179,7 +179,7 @@ A handler can start an `Io` task: direct-style code that waits in place (JSPI, `
 | `on_click_latest(key, pending, task!)` | The same, and a new click cancels the running task under `key` first |
 | `on_input_latest(key, pending, task!)` | Each input writes `pending` with the value and restarts the task: search as you type. An older response never overwrites a newer one |
 | `on_submit_run(pending, task!)` | The submit of a `form` (no page load), with the value of its first text field |
-| `task(name, task!)`, `effect(key, task!)`, `View.query(key, lens, max_age_ms, load!)` | View nodes: a task that runs while the node is mounted, one restarted when `key(model)` changes (one template for all keys; it writes in the label scope around it), the value of `key(model)` kept loaded in a `Query` cache (one shared load per key, kept across navigation) |
+| `task(name, task!)`, `effect(key, task!)`, `View.load(lens, of)` | View nodes: a task that runs while the node is mounted, one restarted when `key(model)` changes (one template for all keys; it writes in the label scope around it), the entry of a load kept loaded in a `Loaded` cache ([Loads and the cache](#loads-and-the-cache)) |
 
 ```roc
 search! : Str, Io(Model) => Try({}, [Canceled])
@@ -594,28 +594,241 @@ On the web, streams use the add-on `stream.js` (release asset `roc-boink-stream.
 
 `Io.scripted` answers the requests of a task in a unit test. In a spec, `(stub-http ...)` with the options `:after <ms>` and `:chunks (...) :every <ms>` stages answers, and `(expect-request :url ... :method ... :count n)` checks what was sent ([docs/BOINK_SPECS.md](BOINK_SPECS.md) 6.22). Example: `examples/api_l3` (list, create with a 422, search with `latest!`, save with `first!`, a cancel button, retry, a streamed response, an upload with progress; `platforms/web/www/serve.mjs` answers its routes).
 
-## Query cache
+## Loads and the cache
 
-A `Query(a, e)` is a cache of loaded values in the model, one value for each key (a `Str`). The view node `View.query(key, lens, max_age_ms, load!)` keeps the value of `key(model)` loaded in the cache behind `lens`:
+A load is a value that a task gets, for example from a server. It is kept in a typed cache in the model, and it is declared in one line of the normal `<script>`:
+
+```
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+User : { id : U64, name : Str }
+
+Model : { user_id : U64, users : Loaded(U64, User, Http.Error) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { user_id: 1, users: Loaded.empty({ keep: 50, max_age: 60_000 }) }
+
+get_user! : U64, Io({}) => Try(User, Http.Error)
+get_user! = |id, io| Http.get("/api/users/${id.to_str()}").send!(io, Http.as_json({}))
+
+user = users.at(user_id).from(get_user!)
+</script>
+<main>
+	{#await user}
+		<p>Loading</p>
+	{:then u}
+		<h1>{u.name}</h1>
+	{:catch e}
+		<p>{Http.message(e)}</p>
+	{/await}
+	<button onclick={|_| users = user.reload()} disabled={user.loading()}>Reload</button>
+</main>
+```
+
+| Part | What it is |
+|---|---|
+| `users : Loaded(U64, User, Http.Error)` | The cache: a field of the model, with the type of the key, of the value and of the error |
+| `Loaded.empty({ keep, max_age })` | An empty cache. `keep`: about how many entries stay. `max_age`: the ms after which a value is due for a new load. 0: each mount loads. `U64.highest`: a value never gets too old |
+| `user = users.at(user_id).from(get_user!)` | The load: "the entry `user_id` of `users`, from `get_user!`" |
+| `{#await user}` or `{@load user}` | A mount. It keeps the entry loaded while it is there |
+
+The app, a page, a layout and a component declare loads. The complete app of `examples/loads` shows a chain, a reload, an optimistic rename, a load for each row, a component and a routed app; `examples/dvui/loads` is the same in DVUI elements.
+
+### The line of a load
+
+| Part | Rule |
+|---|---|
+| `name` | Lower case, at the start of a line, with no type annotation. It is private to its file |
+| `\|args\|` | For a key that comes from the caller: `member = \|id\| users.at(id).from(get_user!)` |
+| `CACHE.at(KEY)` | A place of type `Loaded`: a field of the model, a layout's field in a page (`root.users`), a bind of a component |
+| `KEY` | A value of the key type. It can have `?` in it (see "A key that waits") |
+| `.from(BODY)` | A function `key, Io({}) => Try(value, [Canceled, ..e])`: a name, or a lambda with a block. It reads its key, its own names, functions of the file and imports. It reads no field and no other load: put a value that changes the result in the key |
+
+Any other form around the chain (braces, an `if`) is the error LOAD. Put a choice in the key.
+
+### What the name gives
+
+| In the markup | Gives |
+|---|---|
+| `user` | The state, a `Remote`: `Idle`, `Loading`, `Ready(value)` or `Failed(error)` |
+| `user.loading()`, `user.problem()`, `user.key` | About the load: whether one runs, the error of the last one, the key |
+| `user.reload()`, `user.update(f)`, `user.set(value, time)`, `user.cancel()` | The new cache. Assign it: `users = user.reload()`, in a page `root.users = user.reload()`. A write to another cache is the error LOAD WRITE |
+| `member(id)` | The state of a load with an argument |
+
+A read starts nothing. A mount starts a load: `{#await user}`, or `{@load user}`. A mount also mounts the parents that its key needs, so `{#await projects}` alone loads the user too. If nothing in a file mounts a load that the file reads, `boink check` warns (LOAD NOT MOUNTED). A key that nothing mounts is `Loading` for ever. It is never `Idle`, and no request goes out.
+
+`{@load user, team}` keeps loads mounted and has no parts. Use it for a value that only an attribute, a `{#match}` or a script function reads, and to load a value before the reader asks for it (`{@load next}`).
+
+Two mounts of one key, and two loads of one key, send one request.
+
+### `{#await}` on a load
+
+`{#await user}` shows the pending part while there is no value, then `{:then u}`. Each part has one element. `{:catch e}` shows only when there is no value. A new key shows the pending part, or at once the value that the cache has.
+
+When a reload fails, the settled part stays, with the old value. Nothing on the screen changes. So an app that wants to tell the reader adds a line:
+
+```
+{#await user then u}
+	<div>
+		<h1>{u.name}</h1>
+		{#match user.problem()}
+		{:case Ok(e)}<p>Not reloaded: {Http.message(e)}</p>
+		{:case Err(_)}
+		{/match}
+	</div>
+{/await}
+```
+
+| Differs from `{#await}` on a task | A load |
+|---|---|
+| The settled part | It follows the cache: `set`, `update` and a reload change the holes that read `u`. The elements stay, with the text of an input and the focus |
+| A new key | The settled part is a new one |
+| The part goes | The load goes on and fills the cache |
+| `key=` | An error: the load has its key |
+| `delay={ms}` | In the first `ms` the pending part is empty. There is no least time |
+| Several loads | `{#await { user, projects }.Remote}`, one pending part, and `{:then p}` with `p.user` |
+
+`{:then u}` is read-only: write the cache (`users = user.update(\|v\| { ..v, name: "New" })`). To start a second load early, mount it outside the first: an `{#await}` inside a `{:then}` starts only when the outer one is ready. `boink explain` notes this as LOAD WATERFALL.
+
+### A key that waits
+
+`user.ready()?` in a key is the value of `user`, or it stops the key there. The load is then in the state of `user`, and no request goes out:
 
 ```roc
-Model : { user_id : U64, users : Query(User, Http.Error) }
+user = users.at(user_id).from(get_user!)
+projects = project_lists.at({ user: user.ready()?.id, open }).from(
+	|k, io| Http.get("/users/${k.user.to_str()}/projects?open=${Str.inspect(k.open)}").send!(io, Http.as_json({})),
+)
+```
 
-init! = |_flags, _ctx| { user_id: 1, users: Query.empty(50) }
+For a key with no selection, make it `Idle`: with `picked : Try(U64, [None])`, `chosen = users.at(picked ? \|_\| Idle).from(get_user!)`. `Idle` means "there is no key".
 
-users : Lens(Model, Query(User, Http.Error))
+### In a script function
+
+A load is a value that depends on the model. In the markup its name is enough; a function has no model but the one that it gets. So pass the state, or pass the model:
+
+| The function needs | Pass | Call |
+|---|---|---|
+| The value or its state | the state: `f(user)` | `title = \|user\| user.map(\|u\| u.name).ready() ?? "..."`, and `{title(user)}` |
+| `loading`, `problem` or `reload` | the model, `f(model)`, with `user(m)` in the function | `busy = \|m\| if user(m).loading() "Loading" else ""`, and `{busy(model)}` |
+
+In a page, a layout or a component there is no `model`: `f({ root, params, open })` takes the place of `f(model)`, with the names that the load reads, also through its parents. A function that only gets the state needs no record, and does not change when the key of the load reads one more field.
+
+`user(m)` starts nothing. A use with no model, `user` in a function, is the error LOAD NAME. In a task, read the key one time at the start, since a later `user(m)` can be another user:
+
+```roc
+rename! : Str -> (Io({}), Writer(Model) => Try({}, [Canceled]))
+rename! = |name| |io, w| {
+	id = w.read!(|m| user(m).key) ? |_| Canceled
+	old = w.read!(|m| user(m).ready()) ? |_| Canceled
+	set! = |n| w.write!(|m| { ..m, users: m.users.update(id, |u| { ..u, name: n }) })
+	set!(name)
+	match Http.put("/users/${id.to_str()}/name").body(Codec.text, name).send!(io, Http.as_text) {
+		Ok(_) => {}
+		Err(_) => set!(old.name)
+	}
+	w.write!(|m| { ..m, users: m.users.invalidate(id) })
+	Ok({})
+}
+```
+
+The template starts it with `ctx.at(model).run!(rename!("New"))`. This is an optimistic write: `update`, the request, the inverse `update` on failure, then `invalidate`. The `invalidate` is necessary, because the `update` drops the result of a load that runs.
+
+### Pages and layouts
+
+The cache is in a layout, and a page declares its loads on it: `user = root.users.at(params.id).from(Api.get_user!)`. A cache in the page's own model goes with the page, and is the error LOAD CACHE. Two files share a cache, not a load: each declares its own line, and one key is one request. To share the key and the function that loads, put them in a `.roc` module. A layout can give the state of its load to a page with an exported function, `team_state = \|m\| team(m)` in `<script public>`.
+
+A task that must go on when the page goes, such as a save, runs on `ctx.top()`:
+
+```
+<button onclick={|_, ctx| ctx.top().at(u: root.users, l: root.project_lists).run!(save!(u.id, u.name, "New"))}>Rename</button>
+```
+
+Use `ctx.top()` for a save in a page. A task of `ctx.at` belongs to the page: if the reader leaves before the answer, the task ends there, and the changed value stays in the cache with no undo.
+
+### The cache
+
+| Call | Does |
+|---|---|
+| `c.at(key)` | The `Remote` of the key: `Ready` when there is a value, also while it loads again and after a failed reload. Else `Failed` when the last load failed. Else `Loading` |
+| `c.loading(key)`, `c.problem(key)` | Whether a load of the key runs, and the error of the last load |
+| `c.set(key, value, time)` | Puts a value loaded at `time` (Unix ms). The result of a load that runs is not used |
+| `c.update(key, f)` | Changes a value that is there. Its age stays. The result of a load that runs is not used |
+| `c.invalidate(key)`, `c.invalidate_if(\|k\| ...)` | Marks entries stale: a mounted load loads now, another at its next mount |
+| `c.recheck()` | Each mounted load looks at the age of its entry again |
+| `c.remove(key)`, `c.remove_if(\|k\| ...)` | Forgets entries. A shown one loads again |
+| `c.cancel(key)` | The result of the load that runs is not used. A first load is then `Failed(Canceled)` until `invalidate`, `recheck`, `set` or `remove`. The request goes on to its end |
+
+An entry loads at a mount, at a new key, and after `invalidate`, `recheck` or `remove`, when the entry is not there, is stale, has an error, or is older than `max_age`. A value that gets older while it shows does not load again by itself. A failure shows and does not load again by itself: the next mount, `invalidate` or `recheck` loads it. A load that fails at once does not run again in the next 100 ms.
+
+`keep` is "about": it is a soft limit. A cache can hold up to twice as many entries before it drops the ones that are not shown, and a shown entry stays. `set` and `invalidate` drop nothing: a cache that only gets `set` calls grows, so use `remove_if`.
+
+To load again when the window gains focus, or on a timer, write a subscription with a cache call:
+
+```
+<boink:window event="focus" on={|_| users = users.recheck()} />
+<boink:every ms="30000" on={|_| users = users.invalidate_if(|_| Bool.True)} />
+```
+
+The hosts that have each trigger are in [RECIPES.md](RECIPES.md#load-triggers).
+
+### Keys
+
+A lookup finds the entry whose key is `==` to the given one, so two caches never mix.
+
+| Key | Works |
+|---|---|
+| Numbers, `Str`, `Bool`, `{}`, tags, records and lists of these | Yes |
+| `F64`, `F32` | Do not use a float as a key: two results that look equal can differ, and a NaN never loads |
+| A type of your own | With an `is_eq` and a `to_inspect` that agree: equal keys print the same text, others do not |
+
+Do not put a token in a key. The key is printed in the page. Read the token in the function that loads (from a cookie, or from a `Stored` value with `io`), and put the number of the session in the key. Or use a key type that compares and prints only that number:
+
+```roc
+Session := { number : U64, token : Str }.{
+	is_eq : Session, Session -> Bool
+	is_eq = |a, b| a.number == b.number
+
+	to_inspect : Session -> Str
+	to_inspect = |s| "session ${s.number.to_str()}"
+}
+```
+
+A new token with the same number does not load again. A new number does.
+
+### The clock
+
+An entry has the time when its value was loaded. A value that a server render or `set` puts has the time that you give, which in a server render is the clock of the server. The device compares it with its own clock. If the server is ahead, the value stays fresh for longer; if it is behind, the value gets old sooner. If the clock of the device goes back, a failed entry does not load again until the clock is there again, unless you `invalidate` it.
+
+### Static render and hydration
+
+A static render runs no task. A load with no value renders its pending part and loads after the mount. To render a value on the server, `set` it in `init!`: `Loaded.empty(..).set(1, user, time)`. The page then starts with no request for it.
+
+A load runs in a task, so an app with a load needs JSPI on the web ([Tasks](#tasks)).
+
+### Come from `Query`
+
+The first state of a key is now `Loading`, where it was `Idle`. `Idle` now means only that there is no key. A failed reload keeps the value, and `problem` has the error. The [CHANGELOG](../CHANGELOG.md) has the table of the old and the new forms.
+
+### L3
+
+`View.load(lens, of)` is the node of a load in a view. `of` gives the load from the model:
+
+```roc
+users : Lens(Model, Loaded(U64, User, Http.Error))
 users = Lens.new(|m| m.users, |m, f| { ..m, users: f(m.users) })
 
-user_key : Model -> Str
-user_key = |m| "users/${m.user_id.to_str()}"
-
-load_user! : Str, Io(Model) => Try(User, Http.Error)
-load_user! = |key, io| Http.get("/api/${key}").send!(io, Http.as_json({}))
+user_of : Model -> Loaded.Load(U64, User, Http.Error)
+user_of = |m| m.users.entry(m.user_id).from(get_user!)
 
 view =
 	el("main", [], [
-		View.query(user_key, users, 60_000, load_user!),
-		text_of(|m| match m.users.get(user_key(m)) {
+		View.load(users, user_of),
+		text_of(|m| match user_of(m).state() {
 			Idle | Loading => "loading"
 			Ready(u) => u.name
 			Failed(e) => Http.message(e)
@@ -623,57 +836,7 @@ view =
 	])
 ```
 
-In a `.boink` template the node is an element: `<boink:query key={"users/${user_id}"} bind:value={users} max_age={60_000} load={load_user!} />`. `key` reads the model. `max_age` (default 0) and `load` are built one time. The element goes in the template of an app, in a page or in a layout, also in an `{#if}`. It does not go in an `{#each}`, in the content of a component use or in a part of an `{#await}`. In a component, pass the value as a prop. Any other use is the error QUERY.
-
-In a page or a layout (`routes/`), two things are different:
-
-| Part | In a page or a layout |
-|---|---|
-| `bind:value` | The cache is in a layout: a field of the layout's own `Model`, or of a layout above (`root.users`). A page names a layout's cache, not a field of its own `Model`: the state of a page goes with the page, and a load can end later |
-| `load` | `Str, Io({}) => Try(a, [Canceled, ..e])`: it gets the key and the effects. It cannot read the model, so what it needs goes in the key |
-
-```
-<boink:query key={"users/${params.id}"} bind:value={root.users} max_age={60_000} load={load_user!} />
-```
-
-| Event | What happens |
-|---|---|
-| The page mounts | The key loads when it is due |
-| A parameter changes the key | The new key loads when it is due. The load of the old key goes on and puts its value at the old key |
-| The page goes | The load goes on, and its value goes into the layout's cache |
-| The page comes back | A value younger than `max_age` shows with no load. A load that runs is joined |
-
-When the node loads:
-
-- The key is not in the cache, its last load failed, or its value is older than `max_age_ms`. The node checks at its mount, when its key changes, and after `invalidate`, `recheck` or `remove` of its key. A value that gets older while it shows does not load again by itself.
-- With `max_age_ms` 0, each mount loads, and the cached value shows while the load runs.
-- A failure shows (`Failed(e)`) and does not load again by itself. The next mount, `invalidate` or `recheck` loads it again.
-
-What the cache gives:
-
-| Call | Gives |
-|---|---|
-| `q.get(key)` | `Idle` (not in the cache), `Loading` (the first load runs), `Ready(v)` or `Failed(e)`. A load that runs again keeps `Ready(old)` until the new value comes |
-| `q.loading(key)` | `True` while a load of `key` runs, also a load that runs again (for a spinner beside the old value) |
-| `q.last(key)` | The last `Ready` value, also after a failed load |
-| `q.set(key, value, at)` | Puts a value, loaded at `at` (`io.now!` or `ctx.now!`): after a mutation, or an optimistic update. To roll back, `set` the old value or `remove` the key |
-| `q.invalidate(key)`, `q.invalidate_prefix(prefix)` | Marks keys stale: a mounted node of a key loads it again now, another node at its next mount |
-| `q.recheck()` | Every mounted node of the cache checks its max age again now |
-| `q.remove(key)` | Drops the key; a mounted node of it loads it again |
-
-`Query.empty(keep)` keeps at most `keep` keys. When a load adds one more, the key that loaded longest ago goes.
-
-Who owns the load: the node starts it as a task of the app's root (`ctx.root().first!("query:<key>", ...)`). So two nodes of one key, in any part of the page, share one request. A node that mounts again while its load runs joins that load. A navigation or a key change does not cancel the load: its value goes into the cache. A search as you type therefore waits before it changes the key (`ctx.debounce!` writes the key 300 ms after the last key press), not in the load. To cancel a load, `ctx.root().cancel!("query:<key>")`. A node in an `{#each}` item loads for its item: when the item goes, its load is canceled.
-
-To load when the window gains focus, when the network comes back or on a timer, use the subscription of the event with a cache call:
-
-```roc
-Html.on_window("focus", |_, m| { ..m, users: m.users.recheck() })
-Html.on_window("online", |_, m| { ..m, users: m.users.recheck() })
-Html.every(30_000, |_, m| { ..m, users: m.users.invalidate_prefix("users/") })
-```
-
-`{#await}` and `View.query` do different jobs: `{#await}` loads a value that lives in its block and goes with it; `View.query` keeps a value in the model, shared by key and kept across navigation. A value that follows a key and cancels the old load when the key changes is a `View.effect` that writes a `Remote` (`examples/dvui/search_l3/search.roc`). The spec `tests/spec/specs/query.scm` shows each rule. The hosts that have each trigger are in [RECIPES.md](RECIPES.md#query-cache-triggers).
+The node starts the task on `Ctx.root`, so the load lands also when the node goes first. In the view of an `each` item the lens starts at the item, so the load ends with the item: put the node in the parent, or use a template.
 
 ## Storage
 
@@ -1966,7 +2129,7 @@ Examples: `examples/contacts` (10,000 contacts, a search filter, a selection, a 
 
 ## Promises: `{#await}`
 
-An await block shows a pending part while a task runs, then the part for its result. In a `.boink` template, write the task after `{#await`, and the parts after `{:then}` and `{:catch}` (from `examples/search`):
+An await block shows a pending part while a task runs, then the part for its result. It also takes a load ([`{#await}` on a load](#await-on-a-load)): a load is a value that is shared, cached or changed, and a task is a value that lives in its block and goes with it. A value that follows a key and cancels the old request is a task with `key=`, or a `View.effect` that writes a `Remote` (`examples/dvui/search_l3/search.roc`). In a `.boink` template, write the task after `{#await`, and the parts after `{:then}` and `{:catch}` (from `examples/search`):
 
 ```
 {#await |io| search!(query, retry, io)}

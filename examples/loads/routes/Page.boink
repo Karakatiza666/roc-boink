@@ -1,0 +1,74 @@
+<script lang="roc">
+import core.Codec
+import core.Http
+import core.Io
+import core.Remote
+import core.Writer
+import Api
+
+Model : { user_id : U64, open : Bool, picked : Try(U64, [None]), ids : List(U64) }
+
+# The function gets the state, so it needs no key and no cache.
+greeting = |user| user.map(|u| "Hi ${u.name}").ready() ?? "Hi"
+
+# The change shows at once. A refused request puts the old name back. The task runs on
+# `ctx.top()`, so it goes on when the page goes.
+save! = |id, old, name| |io, w| {
+	w.u.write!(|q| q.update(id, |u| { ..u, name }))
+	match Http.put("/loads/rename_${id.to_str()}").body(Codec.text, name).send!(io, Http.as_text) {
+		Ok(_) => {}
+		Err(_) => w.u.write!(|q| q.update(id, |u| { ..u, name: old }))
+	}
+	w.u.write!(|q| q.invalidate(id))
+	w.l.write!(|q| q.invalidate_if(|k| k.user == id))
+	Ok({})
+}
+
+# A chain: `projects` waits for `user`.
+user = root.users.at(user_id).from(Api.get_user!)
+projects = root.project_lists.at({ user: user.ready()?.id, open }).from(Api.get_projects!)
+team = root.teams.at({}).from(Api.get_team!)
+
+# `Idle` while nothing is picked.
+chosen = root.users.at(picked ? |_| Idle).from(Api.get_user!)
+
+# A load with an argument: one for each row.
+member = |id| root.users.at(id).from(Api.get_user!)
+
+init : {} -> Model
+init = |_| { user_id: 1, open: Bool.True, picked: Err(None), ids: [1, 2] }
+</script>
+<main>
+	{@load chosen}
+	<h1 id="greeting">{greeting(user)}{if user.loading() " (busy)" else ""}</h1>
+	<button id="reload" onclick={|_| root.users = user.reload()}>Reload the user</button>
+	<button id="two" onclick={|_| user_id = 2}>User 2</button>
+	<button id="pick" onclick={|_| picked = Ok(2)}>Pick</button>
+
+	{#match user.problem()}
+	{:case Ok(e)}<p id="problem">Not reloaded: {Http.message(e)}</p>
+	{:case Err(_)}
+	{/match}
+
+	{#await user then u}
+		<button id="rename" onclick={|_, ctx| ctx.top().at(u: root.users, l: root.project_lists).run!(save!(u.id, u.name, "New"))}>Rename</button>
+	{/await}
+
+	{#await { user, projects, team }.Remote}
+		<p id="all">wait</p>
+	{:then p}
+		<p id="all">{p.user.name} of {p.team}: {Str.join_with(p.projects, ", ")}</p>
+	{:catch e}
+		<p id="all">{Http.message(e)}</p>
+	{/await}
+
+	{#match chosen}
+	{:case Idle}<p id="chosen">Choose a user</p>
+	{:case Ready(c)}<p id="chosen">{c.name}</p>
+	{:case _}<p id="chosen">...</p>
+	{/match}
+
+	<ul id="rows">{#each ids as id (id.to_str())}
+		{#await member(id)}<li>...</li>{:then m}<li>{m.name}</li>{/await}
+	{/each}</ul>
+</main>

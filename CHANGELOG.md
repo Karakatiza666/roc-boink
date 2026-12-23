@@ -7,6 +7,21 @@
 - The names that boink reads are public in the normal `<script>`, so a `screen` in a page or a `tabs` in the root layout that did nothing there now opens a sheet or adds tabs.
 - A definition or a type with the same name in `<script>` and in `<script public>` is the error NAME CLASH: rename or remove one. A `Model`, `Props` or `Binds` type in `<script public>` is an error: it goes in the normal `<script>`.
 - The error of `Remote.ready` is the state, `[Idle, Loading, Failed(e)]`, in place of `NotReady`. `?? default` works as before. Code that names `NotReady` does not compile.
+- `<boink:query>`, `core.Query`, `View.query` and `Writer.load_due` are gone: the cache is `Loaded`, and a load is a line of the normal `<script>`. `<boink:query>` is the error QUERY, whose text gives the new form. `boink migrate` does not move a query: the function that loads takes a typed key now. A key with no entry is `Loading`, where it was `Idle`, and a failed reload keeps the value:
+
+  | Before | After |
+  |---|---|
+  | `users : Query(User, Http.Error)` | `users : Loaded(U64, User, Http.Error)`. With `Str` as the first type, the key texts stay |
+  | `Query.empty(50)` | `Loaded.empty({ keep: 50, max_age: 60_000 })` |
+  | `<boink:query key={"users/${id}"} bind:value={users} max_age={60_000} load={load_user!} />` | In the script `user = users.at(id).from(load_user!)`, and `{#await user}` or `{@load user}` in the markup |
+  | `load_user! : Str, Io(Model) => Try(User, e)` | `load_user! : U64, Io({}) => Try(User, e)` |
+  | `import core.Query` | `import core.Loaded` |
+  | `users.get(key)` | `users.at(key)`, or the name of the load |
+  | `Idle => "loading"` for a key with no entry | `Loading` |
+  | `users.last(key)` | `users.at(key).ready()`. The error is `users.problem(key)` |
+  | `users.invalidate_prefix("users/")` | `users.invalidate_if(\|k\| ...)` |
+  | `View.query(key, lens, 60_000, load!)` | `View.load(lens, \|m\| lens.read(m).entry(key(m)).from(load!))`, with `max_age` in `Loaded.empty` |
+  | `ctx.root().cancel!("query:${key}")` | `users.cancel(key)` |
 - `<boink:effect>` has a new form: `at={places}` names what the task writes and `run={task}` is the task, as in `<boink:effect at={hits} run={|io, w| search!(query, io, w)} />`. `on={|_, ctx| ...}` is an error, and the message gives the new form of your own text when the handler is one `ctx.at(...).run!(...)`. With no `at`, the task gets an `Io({})` and writes nothing. A task that took an `Io(Model)` takes `at={model}` and the writer of the model.
 
 ### New
@@ -22,6 +37,7 @@
 - GPU compute on macOS: `GpuDevice` and `Gpu` run on Metal through wgpu-native, and `<gpu-surface name="NAME">` is the surface of a macOS template. An app that calls `GpuDevice.open!` needs `libboink_gpu.dylib` and `libwgpu_native.dylib` beside the program or in the app's Frameworks folder: the macOS platform bundle has them, and `boink build` puts them and their licenses (`wgpu-native.md`) beside the program of such an app, so ship them with it. From a checkout, `zig build -Dgpu macos-gpu` makes them first. Other apps get no file and grow by a few KB. A Mac with no Metal device answers `NoGpu`, and an app without the libraries `Unsupported`.
 - GPU compute on Android: `GpuDevice` and `Gpu` run on Vulkan through wgpu-native, and `<gpu-surface name="NAME">` is the surface of a mobile template. Only an app that calls `GpuDevice.open!` gets the GPU code and `libwgpu_native.so` (about 10 MB for each ABI) in its APK, with the wgpu-native licenses; the Android platform bundle has them for `apk.sh`, and other apps grow by less than 3 KB. A phone with no Vulkan adapter answers `NoGpu`. iOS answers `Unsupported`.
 - An optional package `wgsl` (by path from a checkout) translates a pure Roc compute kernel, `f : Wgsl.Id, Inputs -> Out`, to WGSL text and the layout of its buffers when the app builds, and `Interp` runs the same kernel on the CPU for tests. It covers `F32`, `I32` and `U32` math, records, loops with `var` and `break`, `if` and `match` on numbers, and helper functions; it refuses recursion, lists, tags and 64-bit numbers, each with a message. Integer `+`, `-` and `*` wrap in the WGSL kernel, where Roc on the CPU crashes on an overflow, so `floatexp` works in a kernel. It needs the reify Roc compiler (`nightly-reify-2026-12-17-5d267c7`). It is not part of Boink: Boink takes WGSL text and a layout, and hand-written WGSL needs no translator. With the pinned compiler, keep the generated WGSL in a file and import it as text (`import "step.wgsl" as step_source : Str`).
+- `examples/loads` (a routed web app) and `examples/dvui/loads`: loads in templates, with a chain, a failed reload, an optimistic rename, a load for each row, a component and a prefetch.
 - `core.Remote` has `map`, `map_err`, `and_then`, `both`, `map2` and `all`, to combine states that load. `map2` gives the record form `{ user, projects }.Remote`.
 - `core.Loaded(k, a, e)`: a typed cache of loaded values in the model, one entry for each key of any type that has `==` (a key type of your own needs an `is_eq` and a `to_inspect` that agree). Make it with `Loaded.empty({ keep, max_age })`. `at` gives the state of a key, `loading` and `problem` tell about its last load, and `set`, `update`, `invalidate`, `invalidate_if`, `recheck`, `remove`, `remove_if` and `cancel` change it. A failed reload keeps the value, and `problem` has the error. A canceled first load is `Failed(Canceled)` until the app asks again. `keep` is about how many entries stay: an entry that a node shows is never evicted. In L3, `View.load(users, |m| m.users.entry(m.user_id).from(get_user!))` keeps an entry loaded while the node is mounted, and `Writer.load` is its task for a handler. Nodes of one key send one request.
 - In `Loaded`, a key that is not in the cache is `Loading`, not `Idle`: a key that no node keeps loaded stays `Loading`. `Idle` means that there is no key. A load body gets `Io({})`.
@@ -86,7 +102,6 @@
 
 ### Changed
 
-- Breaking: `<boink:query>` is gone. It is now the error QUERY, whose text gives the new form: a load in the script on a `Loaded` cache, `user = users.at(id).from(load_user!)`, with `{#await user}` or `{@load user}` in the markup. `core.Query`, `View.query` and `Writer.load_due` are removed: use `Loaded`, `View.load` and `Writer.load`. A key with no entry is `Loading`, not `Idle`, and the function that loads gets the key and an `Io({})`.
 - `boink check` exits with 2 when it reports NEAR NAME and Roc has no error. The `<script public>` values of a package get no NEAR NAME.
 - `<script module>` is the error SCRIPT, which says to run `boink migrate`. A type alias of the normal `<script>` is private, except `Model`, `Props` and `Binds`. The examples, the templates of `boink new`, the router that boink writes and the markdown plugin use `<script public>`.
 - The `ctx` of `<boink:effect do>` is a `Cmd`: it has the commands of `Ctx` (`port_send!`, `focus!`, `log!`, `after!` and the others) and no task functions, so the compiler refuses `run!`, `latest!`, `spawn!` or `root()` also in a script function that gets it. `Router.push!` and the other router commands take a `Cmd` too. A reply of `do` (`c.after!`) runs on nothing, and every host drops it when it is due, with no refresh.

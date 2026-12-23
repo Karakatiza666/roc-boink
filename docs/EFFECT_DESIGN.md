@@ -157,7 +157,7 @@ GUIDE gets this table first, before the syntax.
 | A value that follows from the model | A script function in a hole |
 | An answer to a click or a key | The handler |
 | Load a value to show here | `{#await}` |
-| Load a value to share or cache | `<boink:query>` |
+| Load a value to share or cache | A load and `{@load}` ([LOAD_DESIGN.md](LOAD_DESIGN.md)) |
 | Keep a value stored | `<boink:persist>` |
 | A timer, a window event | `<boink:every>`, `<boink:window>` |
 | A socket, a stream, a loop, a system outside the model | `<boink:effect run>` |

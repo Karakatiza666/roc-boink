@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Loaded
+import Api
+
+# The caches live here, over every page.
+Model : {
+	users : Loaded(U64, Api.User, Api.Problem),
+	project_lists : Loaded(Api.ProjectsOf, List(Str), Api.Problem),
+	teams : Loaded({}, Str, Api.Problem),
+}
+
+init : Str -> Model
+init = |_| {
+	users: Loaded.empty({ keep: 50, max_age: 60_000 }),
+	project_lists: Loaded.empty({ keep: 20, max_age: 60_000 }),
+	teams: Loaded.empty({ keep: 1, max_age: 60_000 }),
+}
+</script>
+<div>
+	<nav>
+		<a id="home" href={Route.href(Index)}>Home</a>
+		<a id="ann" href={Route.href(UsersId({ id: 1 }))}>User 1</a>
+	</nav>
+	{@render children()}
+</div>

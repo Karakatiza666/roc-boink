@@ -1305,13 +1305,13 @@ On Android, `Http` uses `HttpURLConnection`:
 
 Cookies: a host never gives the app a cookie to read or write (a session cookie is `HttpOnly`, so a script cannot read it on the web either). The server sets and clears them: a logout is a `Set-Cookie` that ends the cookie. On a desktop host and on Android only a request that says `.credentials(Include)` sends and keeps cookies, in memory for the run: a restart is a new session, so an app that must stay logged in across runs sends a token in a header (`.header("authorization", ...)`) it keeps in `Stored`.
 
-### Query cache triggers
+### Load triggers
 
-`View.query` works on every host: it uses only core tasks (`Ctx.root`, `first!`, `io.now!`). A trigger that loads again is a subscription of the app that calls `recheck` or `invalidate` ([GUIDE](GUIDE.md#query-cache)):
+A load works on every host: it uses only core tasks. A trigger that loads again is a subscription of the app that calls `recheck`, `invalidate` or `invalidate_if` on the cache ([GUIDE](GUIDE.md#loads-and-the-cache)). In a template it is `<boink:window>` or `<boink:every>`, and in L3 it is `Html.on_window`, `Dvui.on_window_focus` or `every`:
 
 | Trigger | Web | Blitz | macOS | DVUI |
 |---|---|---|---|---|
-| A timer: `every(ms, ...)` with `invalidate` | yes | yes | yes | yes |
+| A timer: `every(ms, ...)` with `invalidate_if` | yes | yes | yes | yes |
 | The window gains focus, with `recheck` | `Html.on_window("focus", ...)` | no window focus event | no window focus event | `Dvui.on_window_focus(\|gained, m\| ...)` |
 | The network comes back, with `recheck` | `Html.on_window("online", ...)` | no network event | no network event | no network event |
 

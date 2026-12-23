@@ -1,0 +1,29 @@
+test "loads: chain, rows, refused rename, failed reload, user page"
+ok 1 expect-text css "#greeting" "Hi Ann"
+ok 2 expect-text css "#all" "Ann of red: compiler, docs"
+ok 3 expect-text css "#rows" "AnnBob"
+ok 4 expect-text css "#chosen" "Choose a user"
+ok 5 expect-request :url "/loads/user_1" :method "GET"
+ok 6 expect-request :url "/loads/user_2" :method "GET"
+ok 7 click css "#pick"
+ok 8 expect-text css "#chosen" "Bob"
+ok 9 expect-request :url "/loads/user_2" :method "GET"
+ok 10 stub-http "pu" "/loads/rename_1" 500 "no" :after 20
+ok 11 click css "#rename"
+ok 12 expect-text css "#greeting" "Hi New"
+ok 13 advance 25
+ok 14 expect-text css "#greeting" "Hi Ann"
+ok 15 expect-request :url "/loads/rename_1" :method "PUT"
+ok 16 expect-request :url "/loads/user_1" :method "GET" :count 2
+ok 17 stub-http "u1" "/loads/user_1" 500 "no" :after 5
+ok 18 click css "#reload"
+ok 19 advance 5
+ok 20 expect-count css "#problem" 1
+ok 21 expect-text css "#greeting" "Hi Ann"
+ok 22 click css "#ann"
+ok 23 expect-text css "#title" "Ann"
+ok 24 expect-text css "#projects" "compiler, docs"
+ok 25 expect-text css "#cards" "AnnBob"
+ok 26 expect-request :url "/loads/user_2" :method "GET"
+ok 27 expect-law
+passed 27 of 27

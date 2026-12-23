@@ -1,0 +1,99 @@
+<script lang="roc">
+import core.Codec
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+import core.Remote
+import core.Writer
+import Api
+
+Model : {
+	# Nothing loads before the reader opens the page: a load starts at its mount.
+	shown : Bool,
+	user_id : U64,
+	open : Bool,
+	picked : Try(U64, [None]),
+	ids : List(U64),
+	users : Loaded(U64, Api.User, Api.Problem),
+	project_lists : Loaded(Api.ProjectsOf, List(Str), Api.Problem),
+	teams : Loaded({}, Str, Api.Problem),
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	shown: Bool.False,
+	user_id: 1,
+	open: Bool.True,
+	picked: Err(None),
+	ids: [1, 2],
+	users: Loaded.empty({ keep: 50, max_age: 60_000 }),
+	project_lists: Loaded.empty({ keep: 20, max_age: 60_000 }),
+	teams: Loaded.empty({ keep: 1, max_age: 60_000 }),
+}
+
+# A chain: `projects` waits for `user`.
+user = users.at(user_id).from(Api.get_user!)
+projects = project_lists.at({ user: user.ready()?.id, open }).from(Api.get_projects!)
+team = teams.at({}).from(Api.get_team!)
+
+# `Idle` while nothing is picked.
+chosen = users.at(picked ? |_| Idle).from(Api.get_user!)
+
+# A load with an argument: one for each row.
+member = |id| users.at(id).from(Api.get_user!)
+
+# The function gets the state, so it needs no key and no cache.
+greeting = |user| user.map(|u| "Hi ${u.name}").ready() ?? "Hi"
+
+# The change shows at once. A refused request puts the old name back.
+rename! = |id, old, name| |io, w| {
+	w.write!(|m| { ..m, users: m.users.update(id, |u| { ..u, name }) })
+	match Http.put("${Api.base}/rename_${id.to_str()}").body(Codec.text, name).send!(io, Http.as_text) {
+		Ok(_) => {}
+		Err(_) => w.write!(|m| { ..m, users: m.users.update(id, |u| { ..u, name: old }) })
+	}
+	w.write!(|m| { ..m, users: m.users.invalidate(id) })
+	Ok({})
+}
+</script>
+<window title="Loads" size="320 480">
+<column>
+	<button id="open" onclick={|_| shown = Bool.True}>Open</button>
+	{#if shown}
+	<column>
+		{@load chosen}
+		<label id="greeting">{greeting(user)}{if user.loading() " (busy)" else ""}</label>
+		<button id="reload" onclick={|_| users = user.reload()}>Reload the user</button>
+		<button id="pick" onclick={|_| picked = Ok(2)}>Pick</button>
+
+		{#match user.problem()}
+		{:case Ok(e)}<label id="problem">Not reloaded: {Http.message(e)}</label>
+		{:case Err(_)}
+		{/match}
+
+		{#await user then u}
+			<button id="rename" onclick={|_, ctx| ctx.at(model).run!(rename!(u.id, u.name, "New"))}>Rename</button>
+		{/await}
+
+		{#await { user, projects, team }.Remote}
+			<label id="all">wait</label>
+		{:then p}
+			<label id="all">{p.user.name} of {p.team}: {Str.join_with(p.projects, ", ")}</label>
+		{:catch e}
+			<label id="all">{Http.message(e)}</label>
+		{/await}
+
+		{#match chosen}
+		{:case Idle}<label id="chosen">Choose a user</label>
+		{:case Ready(c)}<label id="chosen">{c.name}</label>
+		{:case _}<label id="chosen">...</label>
+		{/match}
+
+		<column id="rows">{#each ids as id (id.to_str())}
+			{#await member(id)}<label>...</label>{:then m}<label>{m.name}</label>{/await}
+		{/each}</column>
+	</column>
+	{/if}
+</column>
+</window>

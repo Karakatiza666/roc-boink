@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Http
+import core.Remote
+import Api
+import Card
+
+Model : { open : Bool, members : List(U64) }
+
+title = |user| user.map(|u| u.name).ready() ?? "..."
+
+user = root.users.at(params.id).from(Api.get_user!)
+projects = root.project_lists.at({ user: user.ready()?.id, open }).from(Api.get_projects!)
+
+# The next user is loaded before the reader asks for it.
+next = root.users.at(params.id + 1).from(Api.get_user!)
+
+init : { id : U64 } -> Model
+init = |_| { open: Bool.True, members: [1, 2] }
+</script>
+<main>
+	{@load next}
+	<h1 id="title">{title(user)}</h1>
+	<button id="reload" onclick={|_| root.users = user.reload()}>Reload</button>
+	{#await projects}
+		<p id="projects">wait</p>
+	{:then ps}
+		<p id="projects">{Str.join_with(ps, ", ")}</p>
+	{:catch e}
+		<p id="projects">{Http.message(e)}</p>
+	{/await}
+	<ul id="cards">{#each members as id (id.to_str())}
+		<li><Card bind:users={root.users} id={id} /></li>
+	{/each}</ul>
+</main>

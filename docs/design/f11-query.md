@@ -1,5 +1,7 @@
 # F11: query cache (design note)
 
+Status 2026-12-22: replaced by [LOAD_DESIGN.md](../LOAD_DESIGN.md). `Query`, `View.query` and `<boink:query>` are gone; the cache is `Loaded`. This note stays as a record.
+
 Status: approved by the user on 2026-12-16 (D1 to D7). Then the user chose `View.query(key, lens, max_age_ms, load!)`, `Query.recheck` and triggers made from `every` and `on_window`, in place of `Query.Policy` and its `refetch` list (section 3, D6). The cache keeps a `List` of keyed records, not a `Dict` (compiler bug 19, docs/gpu/roc-compiler-bugs.md). Base: master a1228694. Sources: f-fetch.md 4.4 (a sketch of the API), x-consistency.md C3/X5.
 
 ## 1. API (core, every frontend)

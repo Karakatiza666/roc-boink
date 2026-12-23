@@ -824,7 +824,7 @@ In the repo:
 | `packages/core`: `Loaded` new, `Query` out, `Remote`, `Writer`, `View`, `Ctx`, `boink.zon` | Sections 3 and 6. `docs` of the exported functions |
 | `packages/html/Html.roc` (its test), `packages/dvui/Dvui.roc` (a comment), `packages/macos/boink.zon`, `packages/mobile/boink.zon` | `View.load`; the `query` entry out |
 | `examples/macos/sync` (`Sync.boink`, `app.roc`) | Two mounts of one load. The app shows "idle" before the page Home is open, when no load is mounted: with `at` that is "loading". So its text reads `if m.home m.users.at(key) else Idle`, or `specs/query.scm` changes |
-| `examples/android/net/Net.boink`, `tests/android/net.steps` | A load, `{@load user}`, `{shown(user)}` |
+| `examples/android/net/Net.boink`, `tests/android/net.steps` | A load, `{@load user}`, `{shown(model)}`, with `user(m)` in the function, since it reads `loading` and `problem` |
 | Comments in `examples/dvui/lookup_l3`, `examples/dvui/search_l3`, `tests/blitz/sched/apps/search.roc` | The new names |
 | `tests/spec/query.roc`, `tests/spec/route_query` | Moved in the prototype. Their specs pass with one changed line: the first state is `loading` in place of `idle` |
 | `tests/boink`: `query`, `routes_query` | To loads, new goldens |

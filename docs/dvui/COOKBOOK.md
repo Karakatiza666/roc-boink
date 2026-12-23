@@ -26,12 +26,12 @@ Which tool to use for an effect:
 
 | You want | Use |
 |---|---|
-| Work that follows the model (load while X, run while the status is `Running`) | a task node: `Dvui.task`, `Dvui.effect`; a cached load by key: `View.query` |
+| Work that follows the model (load while X, run while the status is `Running`) | a task node: `Dvui.task`, `Dvui.effect`; a cached load by key: `View.load` on a `Loaded` cache |
 | Work that the user starts | `Dvui.on_click_run`, `on_submit_run`, `on_click_latest`, `on_input_latest` |
 | A start that depends on the model, or a cancel | `Dvui.on_click_with(\|m, ctx\| ...)` with `ctx.run!`, `ctx.latest!`, `ctx.cancel!` |
 | Several things at once inside a task | `pf.Task`: `spawn!`/`await!`, `all!`, `race!`, `timeout!`, `scope!` |
 
-The first three rows are the same on the web: `Html.task`, `effect`, `View.query`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments ([docs/GUIDE.md](../GUIDE.md#tasks)). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
+The first three rows are the same on the web: `Html.task`, `effect`, `View.load`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments ([docs/GUIDE.md](../GUIDE.md#tasks)). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
 
 ## Many requests at once, each shown as it arrives
 
@@ -1292,7 +1292,7 @@ search! = |q, io| {
 }
 
 # The hits follow the query: a new query cancels the running search (a keyed task node,
-# `effect`), so a stale answer never lands. (`View.query` keeps answers in a cache instead.)
+# `effect`), so a stale answer never lands. (`View.load` keeps answers in a `Loaded` cache instead.)
 hits_of! : Str, Io(Model) => Try({}, [Canceled])
 hits_of! = |q, io| {
 	io.write!(|m| { ..m, hits: Loading })
