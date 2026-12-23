@@ -28,7 +28,9 @@ const boxes = () => [...document.querySelectorAll('[data-boink-lazy]')];
 // Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
 let nokeep = null;
 
-function show(text, head = 'boink dev: the build failed. The page runs the last good build.') {
+// Build 0 is the "building" page of dev.mjs.
+const failHead = build ? 'boink dev: the build failed. The page runs the last good build.' : 'boink dev: the build failed. There is no good build yet.';
+function show(text, head = failHead) {
   let box = document.getElementById('boink-dev-overlay');
   if (!text) return box?.remove();
   if (!box) {

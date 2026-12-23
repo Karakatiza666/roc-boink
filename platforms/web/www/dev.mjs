@@ -14,6 +14,8 @@
 //   <base>/<path>                any other path with no file extension: the shell (history
 //                                fallback: the router of the page decides, as a static host
 //                                with a fallback does)
+// Before the first good build there is no shell: a page URL gets a "building" page, which
+// loads again at the first `reload`.
 // boink writes one JSON message per line on stdin:
 //   {"type":"reload","build":N,"nokeep":"..."}  a good build N is in <build dir>/app.wasm;
 //                                 `nokeep`: why it has no `keep` ("" when it has one; D4d)
@@ -98,9 +100,15 @@ async function runtime() {
   return js.replace(startLine, keepPut + startLine);
 }
 
+// Served until the first good build has written the shell; its dev client loads the page then.
+const building = '<!doctype html><html><head><meta charset="utf-8"><title>boink dev</title></head><body><p>boink dev: building. The app loads here when the first build is good.</p></body></html>';
+
 // The shell of boink's site, with the dev client added.
 async function page() {
-  const html = await readFile(path.join(site, 'index.html'), 'utf8');
+  const html = await readFile(path.join(site, 'index.html'), 'utf8').catch((err) => {
+    if (state.build) throw err;
+    return building;
+  });
   const tag = `<script type="module" src="/__boink/dev.js?build=${state.build}"></script>`;
   return html.includes('</body>') ? html.replace('</body>', `${tag}\n</body>`) : html + tag;
 }
@@ -136,11 +144,16 @@ http
       });
       return;
     }
+    // The body is made before the status line: a failed read still answers 404.
+    const answer = async (type, make) => {
+      const body = await make;
+      res.writeHead(200, headers(type));
+      res.end(body);
+    };
     try {
       let file;
       if (url === '/__boink/dev.js') {
-        res.writeHead(200, headers('text/javascript'));
-        return res.end(await readFile(path.join(here, 'dev-client.js')));
+        return await answer('text/javascript', readFile(path.join(here, 'dev-client.js')));
       }
       const base = await baseOf();
       // `rest`: the path under the base, starting with /.
@@ -152,14 +165,8 @@ http
         res.writeHead(302, { location: base + '/', 'cache-control': 'no-store' });
         return res.end();
       }
-      if (rest === '/' || rest === '/index.html') {
-        res.writeHead(200, headers('text/html'));
-        return res.end(await page());
-      }
-      if (rest === '/_boink/runtime.js') {
-        res.writeHead(200, headers('text/javascript'));
-        return res.end(await runtime());
-      }
+      if (rest === '/' || rest === '/index.html') return await answer('text/html', page());
+      if (rest === '/_boink/runtime.js') return await answer('text/javascript', runtime());
       if (rest === '/_boink/boot.js') file = path.join(site, '_boink', 'boot.js');
       else if (rest === '/_boink/app.wasm') file = path.join(buildDir, 'app.wasm');
       else if (rest?.startsWith('/_boink/') && addons.has(rest.slice(8, -3)) && rest.endsWith('.js')) file = path.join(here, rest.slice(8));
@@ -173,15 +180,10 @@ http
         }
         file = null;
         if (req.method === 'GET' && !path.extname(rest)) {
-          res.writeHead(200, headers('text/html'));
-          return res.end(await page());
+          return await answer('text/html', page());
         }
       }
-      if (file) {
-        const body = await readFile(file);
-        res.writeHead(200, headers(types[path.extname(file)] ?? 'text/plain'));
-        return res.end(body);
-      }
+      if (file) return await answer(types[path.extname(file)] ?? 'text/plain', readFile(file));
     } catch {}
     res.writeHead(404, headers('text/plain'));
     res.end('not found');
