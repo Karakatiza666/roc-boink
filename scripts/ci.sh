@@ -780,7 +780,8 @@ if wanted pins; then pins; fi
 # The dependencies of the zig builds, fetched once per run before the first step that builds: zig
 # fetches them from the network, and one failed download (HttpConnectionClosing,
 # TlsInitializationFailed) failed whichever step was first in a fresh tree. zig_prefetch
-# (scripts/release-lib.sh): `zig build -l` with the options of the builds, three tries, 10 s apart,
+# (scripts/release-lib.sh): `zig build -l` with the options of the builds, three tries, 10 s apart
+# (after a 429: four tries, longer waits, one download at a time),
 # each a capped medium job, "[fetch] try N of 3" in $OUT/prefetch-PID.log (PID of this ci.sh): with no option for the plain
 # steps, and with -Ddvui when a step with dvui in its name is wanted (only what those builds need:
 # not --fetch=all, which would add dvui's pugl -> cairo_zig -> freetype-2.14.3 chain). On a warm

@@ -9,6 +9,10 @@
 # | libdecor 0.2.5 (of  | gitlab.freedesktop.org                   | serves bzip2 under the .tar.gz   |
 # | SDL, Linux)         | /-/archive/0.2.5/libdecor-0.2.5.tar.gz   | name: zig fails with ReadFailed  |
 #
+# `zig-seed.sh 429 LOG`: LOG is the output of a failed zig build. Each GitLab archive that answered
+# "429 Too Many Requests" is seeded by git from its tag, one at a time, with the hash of its
+# build.zig.zon (zig_prefetch, scripts/release-lib.sh).
+#
 # Run from the repository root. Always exits 0: without a seed, zig fetches the original URL.
 set -u
 zig=${ZIG:-tools/zig/zig}
@@ -29,6 +33,25 @@ seed() {
   done
   return 0
 }
+
+# seed_429 LOG: the error names build.zig.zon and the line of the .url; the .hash follows it.
+seed_429() {
+  local zon line url hash
+  sed -n "s/^\([^ :][^:]*\):\([0-9]*\):[0-9]*: error: bad HTTP response code: '429.*/\1 \2/p" "$1" | sort -u |
+  while read -r zon line; do
+    url=$(sed -n "${line}s/.*\.url = \"\([^\"]*\)\".*/\1/p" "$zon")
+    hash=$(sed -n "$line,\$s/.*\.hash = \"\([^\"]*\)\".*/\1/p" "$zon" | head -n 1)
+    case $url in https://*/-/archive/*) ;; *) continue ;; esac
+    [ -n "$hash" ] || continue
+    seed "${url##*/}" "$hash" "git+$(printf %s "$url" | sed 's|/-/archive/\([^/]*\)/[^/]*$|.git#\1|')"
+    sleep "${ZIG_SEED_PAUSE:-2}"
+  done
+}
+
+if [ "${1:-}" = 429 ]; then
+  seed_429 "$2"
+  exit 0
+fi
 
 seed libdecor-0.2.5 N-V-__8AADG6BADZ6vLbOD3OrWhDYa5jrubmgY-ljspuv-4R \
   "git+https://gitlab.freedesktop.org/libdecor/libdecor.git#149c6f0b05663aaa69fdf7f94be2483776d1a311" \

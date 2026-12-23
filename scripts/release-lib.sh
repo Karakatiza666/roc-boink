@@ -45,23 +45,42 @@ release_guard() {
 # dependency of the options, which pulls in dvui's pugl -> cairo_zig -> freetype-2.14.3 chain
 # (a tarball of savannah, a flaky mirror) that no build of ours uses, and `all` fails always on
 # SDL's pulseaudio_windows (its hash does not hold on Linux). ZIG_FETCH_CMD replaces the command
-# (tests/release/fetch_retry_test.sh). With -Ddvui, scripts/zig-seed.sh runs first. Run from the
-# repository root. Fails after the third failed try.
+# (tests/release/fetch_retry_test.sh), ZIG_FETCH_JOB the job wrapper (empty: none). With -Ddvui,
+# scripts/zig-seed.sh runs first. Run from the repository root. Fails after the third failed try.
+# A "429 Too Many Requests" (gitlab.freedesktop.org limits its archives; Zig shows no Retry-After):
+# four tries, waits of ZIG_FETCH_429_WAITS (30 90 180 s), before each retry
+# `scripts/zig-seed.sh 429 LOG` (the same GitLab tags by git, one at a time), and the retries have
+# -j1, so Zig downloads one package at a time and not all at once.
 zig_prefetch() {
-  local n rc
+  local n=1 max=3 rc wait jobs= log
+  local -a job waits
+  read -r -a job <<< "${ZIG_FETCH_JOB-scripts/job.sh medium --timeout 600 ${ZIG_FETCH_PEAK:+--peak} --}"
+  read -r -a waits <<< "${ZIG_FETCH_429_WAITS:-30 90 180}"
   case " $* " in *" -Ddvui "*) [ -n "${ZIG_FETCH_CMD:-}" ] || scripts/zig-seed.sh ;; esac
-  for n in 1 2 3; do
-    rc=0
+  log=$(mktemp) || return 1
+  while :; do
+    # The group keeps `set -e` of a caller from ending the shell at a failed try.
     # shellcheck disable=SC2086
-    scripts/job.sh medium --timeout 600 ${ZIG_FETCH_PEAK:+--peak} -- ${ZIG_FETCH_CMD:-tools/zig/zig build -l} "$@" > /dev/null || rc=$?
-    if [ $rc -eq 0 ]; then
-      echo "[fetch] try $n of 3: ok" >&2
-      return 0
+    { "${job[@]}" ${ZIG_FETCH_CMD:-tools/zig/zig build -l} "$@" $jobs 2>&1 > /dev/null && echo 0 > "$log.rc" || echo $? > "$log.rc"; } | tee "$log" >&2
+    rc=$(cat "$log.rc")
+    if [ "$rc" -eq 0 ]; then
+      echo "[fetch] try $n of $max: ok" >&2
+      break
     fi
-    echo "[fetch] try $n of 3: failed ($rc)" >&2
-    [ $n -eq 3 ] || sleep "${ZIG_FETCH_SLEEP:-10}"
+    ! grep -q "bad HTTP response code: '429" "$log" || { max=$((${#waits[@]} + 1)); jobs=-j1; }
+    echo "[fetch] try $n of $max: failed ($rc)" >&2
+    [ "$n" -lt "$max" ] || break
+    wait=${ZIG_FETCH_SLEEP:-10}
+    if [ -n "$jobs" ]; then
+      wait=${waits[n - 1]}
+      echo "[fetch] 429: waiting $wait s, then one download at a time" >&2
+    fi
+    sleep "$wait"
+    [ -z "$jobs" ] || scripts/zig-seed.sh 429 "$log"
+    n=$((n + 1))
   done
-  return 1
+  rm -f "$log" "$log.rc"
+  return $((rc != 0))
 }
 
 # serve_dir DIR WORK: serve DIR on 127.0.0.1 at a free port (the server binds port 0, so no
