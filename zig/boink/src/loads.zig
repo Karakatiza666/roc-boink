@@ -747,15 +747,22 @@ const P = struct {
         p.outer = .{ .loads = awaited_.items, .value = if (then.name) |nm| nm.text(p.in.src) else null, .depth = p.scopes.items.len };
         const then_body = try p.body(then.body);
         p.outer = null;
-        const keyed = try p.a.dupe(Node, &.{.{ .key = .{ .e = blk: {
-            const at = p.out.items.len;
-            // Its place is in the settled part, after the name of the value (`scope.scopeAt`).
-            try p.mark(partAt(x, then));
-            try p.s("Str.inspect((");
-            for (m.keys.items, 0..) |k, i| try p.out.print(p.a, "{s}{s}.key", .{ if (i > 0) ", " else "", k });
-            try p.s("))");
-            break :blk try p.expr(at);
-        }, .as_ = null, .body = then_body, .open = then.at } }});
+        const keyed = try p.a.dupe(Node, &.{.{
+            .key = .{
+                .e = blk: {
+                    const at = p.out.items.len;
+                    // Its place is in the settled part, after the name of the value (`scope.scopeAt`).
+                    try p.mark(partAt(x, then));
+                    try p.s("Str.inspect((");
+                    for (m.keys.items, 0..) |k, i| try p.out.print(p.a, "{s}{s}.key", .{ if (i > 0) ", " else "", k });
+                    try p.s("))");
+                    break :blk try p.expr(at);
+                },
+                .as_ = null,
+                .body = then_body,
+                .open = then.at,
+            },
+        }});
         try cases.append(p.a, .{ .pat = try p.pattern("Ready", then.name, then.at), .guard = null, .body = if (then.body.len == 0) &.{} else keyed, .at = then.at, .scope_at = partAt(x, then) });
         const c = x.catch_ orelse parse.AwaitPart{ .name = null, .body = &.{}, .at = x.open };
         try cases.append(p.a, .{ .pat = try p.pattern("Failed", c.name, c.at), .guard = null, .body = try p.body(c.body), .at = c.at, .scope_at = partAt(x, c) });

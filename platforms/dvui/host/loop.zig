@@ -849,12 +849,12 @@ pub fn run(args_in: []const []const u8) u8 {
     if (!st.check) return code;
     const live_ok = roc.live.load(.monotonic) == 0 or stats.abandoned > 0 or roc.jobs.leaks() > 0;
     std.debug.print("[host] exit check: code {d} ({s}), live {d}{s}, tasks {s}, tree nodes {d}; {d} frames, {d} wakeups, {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused, {d} check failure(s)\n", .{
-        code,                                                   if (exit_code == null) "window closed" else "exit!",
-        roc.live.load(.monotonic),                                               if (stats.abandoned > 0) " (abandoned tasks leak)" else "",
-        if (clean) "0" else "left",                             tree_live,
-        st.frames,                                              st.wakeups,
-        stats.started,                                          stats.applied,
-        stats.stale,                                            stats.misuse,
+        code,                       if (exit_code == null) "window closed" else "exit!",
+        roc.live.load(.monotonic),  if (stats.abandoned > 0) " (abandoned tasks leak)" else "",
+        if (clean) "0" else "left", tree_live,
+        st.frames,                  st.wakeups,
+        stats.started,              stats.applied,
+        stats.stale,                stats.misuse,
         st.failures,
     });
     const ok = live_ok and clean and tree_live == 0 and stats.misuse == 0 and st.failures == 0;
@@ -1148,11 +1148,11 @@ const Input = struct {
             const m = rest[0..plus];
             rest = rest[plus + 1 ..];
             const eq = std.mem.eql;
-            if (eq(u8, m, "ctrl")) mod |= @intFromEnum(dvui.enums.Mod.lcontrol) else if (eq(u8, m, "shift")) mod |= @intFromEnum(dvui.enums.Mod.lshift) else if (eq(u8, m, "alt")) mod |= @intFromEnum(dvui.enums.Mod.lalt) else return in.fail("unknown modifier {s}", .{m});
+            if (eq(u8, m, "ctrl")) mod |= @backingInt(dvui.enums.Mod.lcontrol) else if (eq(u8, m, "shift")) mod |= @backingInt(dvui.enums.Mod.lshift) else if (eq(u8, m, "alt")) mod |= @backingInt(dvui.enums.Mod.lalt) else return in.fail("unknown modifier {s}", .{m});
         }
         const code = std.meta.stringToEnum(dvui.enums.Key, rest) orelse return in.fail("unknown key {s}", .{rest});
-        _ = in.win().addEventKey(.{ .code = code, .mod = @enumFromInt(mod), .action = .down }) catch {};
-        _ = in.win().addEventKey(.{ .code = code, .mod = @enumFromInt(mod), .action = .up }) catch {};
+        _ = in.win().addEventKey(.{ .code = code, .mod = @fromBackingInt(@intCast(mod)), .action = .down }) catch {};
+        _ = in.win().addEventKey(.{ .code = code, .mod = @fromBackingInt(@intCast(mod)), .action = .up }) catch {};
     }
 
     /// In the frame, after the SDL events, before the walk: the next action, if the

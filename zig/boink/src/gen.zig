@@ -19190,7 +19190,7 @@ test "PU2: private code names the definitions of `<script public>` bare; a line 
     // The hole reads the public value as before (PU0).
     try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_str(P.limit)") != null);
     // The map: the user's `twice` maps to itself, at column 1 of its line (P.boink line 4).
-    const tl = std.mem.count(u8, out.roc[0 .. std.mem.indexOf(u8, out.roc, "twice = |x|").?], "\n") + 1;
+    const tl = std.mem.count(u8, out.roc[0..std.mem.indexOf(u8, out.roc, "twice = |x|").?], "\n") + 1;
     try std.testing.expect(std.mem.indexOf(u8, out.map, try std.fmt.allocPrint(a, "\n{d} 1 4 1 ", .{tl})) != null);
 
     // A route page with only `<script public>`: the line is there too, for the markup.
@@ -23281,7 +23281,7 @@ test "write inference (WI1): the guards of design 5.1, the label table and the 2
         try std.testing.expectError(error.Reported, compile(a, direct, .{ .file = "M.boink", .module = "M" }, &d));
         try std.testing.expectEqualStrings("LAZY HANDLER", d.items.items[0].title);
         // A set that fits stays small.
-        const early = try std.mem.concat(a, u8, &.{ "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), shown : Lazy.Shown, f31 : U64, f0 : U64 }\n\nlate : Model -> Model\nlate = |m| { ..m, f31: 1 }\n</script>\n<div><p>{f0}</p>{#each rows as r (r.id) lazy onrange={|_| model = late(model)}}<p>{r.name}</p>{/each}</div>" });
+        const early = try std.mem.concat(a, u8, &.{"<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), shown : Lazy.Shown, f31 : U64, f0 : U64 }\n\nlate : Model -> Model\nlate = |m| { ..m, f31: 1 }\n</script>\n<div><p>{f0}</p>{#each rows as r (r.id) lazy onrange={|_| model = late(model)}}<p>{r.name}</p>{/each}</div>"});
         try expectInfer(try testInfer(a, early, true), "handler  range, full  writes f31 (late)\n");
     }
 }

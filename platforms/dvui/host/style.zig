@@ -248,7 +248,7 @@ pub const TreeE = struct {
     pub fn state(e: *const TreeE, h: u32, s: css.selector.State) bool {
         const n = &e.t.nodes.items[h];
         if (h == e.subject and s.sampled()) {
-            const bit = @as(u16, 1) << @as(u4, @intCast(@intFromEnum(s)));
+            const bit = @as(u16, 1) << @as(u4, @intCast(@backingInt(s)));
             return e.sample & bit != 0;
         }
         if (h == e.subject and s == .enabled) return e.sample & bitOf(.disabled) == 0;
@@ -298,7 +298,7 @@ pub fn classString(t: *const Tree, h: u32) []const u8 {
 }
 
 fn bitOf(s: css.selector.State) u16 {
-    return @as(u16, 1) << @as(u4, @intCast(@intFromEnum(s)));
+    return @as(u16, 1) << @as(u4, @intCast(@backingInt(s)));
 }
 
 const Sample = enum { base, hover, focused, pressed, disabled };
@@ -1057,7 +1057,7 @@ pub const Styler = struct {
     fn assemble(s: *Styler, h: u32, comp: *const Computed, its: []const Item, parent: ?*const Computed) props.Style {
         var ranks: [ngroups]?u32 = @splat(null);
         for (comp.winners) |w| {
-            const g = @intFromEnum(groupOf(w.prop));
+            const g = @backingInt(groupOf(w.prop));
             ranks[g] = @max(ranks[g] orelse 0, w.rank);
         }
         var st = props.Style{};
@@ -1071,13 +1071,13 @@ pub const Styler = struct {
         // Inherited text properties a label or text node gets from its ancestors.
         const n = s.tree.node(h);
         if (n.kind == .label or n.kind == .text or n.kind == .span or n.kind == .text_link) {
-            if (ranks[@intFromEnum(Group.text_align)] == null) if (comp.inherited(.text_align)) |w| m.textAlign(&st, w);
-            if (ranks[@intFromEnum(Group.white_space)] == null) {
+            if (ranks[@backingInt(Group.text_align)] == null) if (comp.inherited(.text_align)) |w| m.textAlign(&st, w);
+            if (ranks[@backingInt(Group.white_space)] == null) {
                 if (comp.inherited(.white_space)) |w| m.whiteSpace(&st, w.pv, comp.inherited(.text_overflow));
             }
         }
         // CSS M2: `accent-color` inherits (`accent-primary` on a form colours its checkboxes).
-        if (n.kind == .checkbox and ranks[@intFromEnum(Group.accent)] == null) m.group(&st, .accent);
+        if (n.kind == .checkbox and ranks[@backingInt(Group.accent)] == null) m.group(&st, .accent);
         return st;
     }
 
@@ -1219,13 +1219,13 @@ fn laidOut(p: Prop, v: PV, taffy: bool) bool {
 
 /// The properties the Taffy layout reads from the computed style (`layout.zig`).
 const layout_props = [_]Prop{
-    .display,         .position,           .box_sizing,            .flex_direction,         .flex_wrap,           .flex_grow,         .flex_shrink,
-    .flex_basis,      .align_items,        .align_self,            .align_content,          .justify_content,     .justify_items,     .justify_self,
-    .row_gap,         .column_gap,         .width,                 .height,                 .min_width,           .min_height,        .max_width,
-    .max_height,      .aspect_ratio,       .margin_top,            .margin_right,           .margin_bottom,       .margin_left,       .padding_top,
-    .padding_right,   .padding_bottom,     .padding_left,          .top,                    .right,               .bottom,            .left,
-    .overflow_x,      .overflow_y,         .grid_template_columns, .grid_template_rows,     .grid_template_areas, .grid_auto_flow,    .grid_auto_rows,
-    .grid_auto_columns, .grid_row,         .grid_column,
+    .display,           .position,       .box_sizing,            .flex_direction,     .flex_wrap,           .flex_grow,      .flex_shrink,
+    .flex_basis,        .align_items,    .align_self,            .align_content,      .justify_content,     .justify_items,  .justify_self,
+    .row_gap,           .column_gap,     .width,                 .height,             .min_width,           .min_height,     .max_width,
+    .max_height,        .aspect_ratio,   .margin_top,            .margin_right,       .margin_bottom,       .margin_left,    .padding_top,
+    .padding_right,     .padding_bottom, .padding_left,          .top,                .right,               .bottom,         .left,
+    .overflow_x,        .overflow_y,     .grid_template_columns, .grid_template_rows, .grid_template_areas, .grid_auto_flow, .grid_auto_rows,
+    .grid_auto_columns, .grid_row,       .grid_column,
 };
 
 /// Two computed styles lay out differently (a winner's value of `layout_props` differs).
@@ -1392,7 +1392,7 @@ const Mapper = struct {
     fn applyRank(m: Mapper, st: *props.Style, ranks: *const [ngroups]?u32, rank: u32) void {
         for (ranks, 0..) |r, g| {
             if (r == null or r.? != rank) continue;
-            m.group(st, @enumFromInt(g));
+            m.group(st, @fromBackingInt(@intCast(g)));
         }
     }
 

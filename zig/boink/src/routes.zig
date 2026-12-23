@@ -956,7 +956,6 @@ const stack_moves =
     "screen_exit : {} -> MobileAnim\n" ++
     "screen_exit = |_| MobileAnim.screen({})\n";
 
-
 /// The functions of the tabs form (NV11, docs/MOBILE_NAVIGATION_DESIGN.md 4.3) after `verdict_of`: each tab has
 /// its own stack; the events of `boink.nav` move the stack of the active tab, and `tab` selects a tab.
 const tabs_fns = "\n" ++
@@ -2260,7 +2259,7 @@ test "routes: the parent pages of a link (NV10), by path, groups left out" {
     defer arena.deinit();
     const a = arena.allocator();
     const rels = &[_][]const u8{
-        "routes/(home)/Page.boink",                    "routes/(shop)/items/Page.boink",     "routes/(shop)/items/[id=U64]/Page.boink",
+        "routes/(home)/Page.boink",                     "routes/(shop)/items/Page.boink",  "routes/(shop)/items/[id=U64]/Page.boink",
         "routes/(shop)/items/[id=U64]/edit/Page.boink", "routes/other/deep/er/Page.boink", "routes/about/Page.boink",
     };
     const t = try testScan(a, rels, .{ .schema = &schemam.android });

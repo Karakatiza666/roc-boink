@@ -339,7 +339,7 @@ pub fn hitAt(win: anytype, x: f32, y: f32) Hit {
 fn hitTest(win: ?*c.SDL_Window, area: [*c]const c.SDL_Point, data: ?*anyopaque) callconv(.c) c.SDL_HitTestResult {
     _ = data;
     const p = area[0];
-    return @intCast(@intFromEnum(hitAt(win.?, @floatFromInt(p.x), @floatFromInt(p.y))));
+    return @intCast(@backingInt(hitAt(win.?, @floatFromInt(p.x), @floatFromInt(p.y))));
 }
 
 // ------------------------------------------------------------ the title bar
@@ -444,7 +444,7 @@ fn button(b: Button, maxed: bool, fg: dvui.Color, h: u32, clicked: *?Button) dvu
     const th = dvui.themeGet();
     var bw: dvui.ButtonWidget = undefined;
     bw.init(@src(), .{}, .{
-        .id_extra = (@as(usize, h) << 2) | @intFromEnum(b),
+        .id_extra = (@as(usize, h) << 2) | @backingInt(b),
         .tag = tagOf(b),
         .label = .{ .text = switch (b) {
             .minimize => "Minimize",

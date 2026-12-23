@@ -133,31 +133,30 @@ pub const Kind = enum(u8) {
 };
 
 const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
-    .{ "window", .window },             .{ "column", .column },       .{ "row", .row },
+    .{ "window", .window },             .{ "column", .column },             .{ "row", .row },
     // A form is a column; the walk and the drivers find it by its tag (`formOf`).
-    .{ "form", .column },
-    .{ "flow", .flow },                 .{ "stack", .stack },         .{ "grid", .grid },
-    .{ "scroll", .scroll },             .{ "spacer", .spacer },       .{ "separator", .separator },
-    .{ "label", .label },               .{ "button", .button },       .{ "text_input", .text_input },
-    .{ "text_area", .text_area },       .{ "checkbox", .checkbox },   .{ "slider", .slider },
-    .{ "select", .select },             .{ "option", .option },       .{ "image", .image },
-    .{ "icon", .icon },
+    .{ "form", .column },               .{ "flow", .flow },                 .{ "stack", .stack },
+    .{ "grid", .grid },                 .{ "scroll", .scroll },             .{ "spacer", .spacer },
+    .{ "separator", .separator },       .{ "label", .label },               .{ "button", .button },
+    .{ "text_input", .text_input },     .{ "text_area", .text_area },       .{ "checkbox", .checkbox },
+    .{ "slider", .slider },             .{ "select", .select },             .{ "option", .option },
+    .{ "image", .image },               .{ "icon", .icon },
     // Batch 2A.
-                    .{ "dialog", .dialog },       .{ "popover", .popover },
-    .{ "overlay_body", .overlay_body }, .{ "expander", .expander },   .{ "menu_bar", .menu_bar },
-    .{ "menu", .menu },                 .{ "menu_item", .menu_item }, .{ "context_menu", .context_menu },
-    .{ "tabs", .tabs },                 .{ "tab", .tab },             .{ "split", .split },
-    .{ "span", .span },                 .{ "text_link", .text_link }, .{ "radio_group", .radio_group },
-    .{ "progress", .progress },
+                    .{ "dialog", .dialog },
+    .{ "popover", .popover },           .{ "overlay_body", .overlay_body }, .{ "expander", .expander },
+    .{ "menu_bar", .menu_bar },         .{ "menu", .menu },                 .{ "menu_item", .menu_item },
+    .{ "context_menu", .context_menu }, .{ "tabs", .tabs },                 .{ "tab", .tab },
+    .{ "split", .split },               .{ "span", .span },                 .{ "text_link", .text_link },
+    .{ "radio_group", .radio_group },   .{ "progress", .progress },
     // Batch 3B.
-            .{ "table", .table },         .{ "table_head", .table_head },
-    .{ "th", .th },                     .{ "tr", .tr },               .{ "canvas", .canvas },
-    .{ "plot", .plot },                 .{ "reorder", .reorder },     .{ "toasts", .toasts },
-    .{ "field", .field },
+            .{ "table", .table },
+    .{ "table_head", .table_head },     .{ "th", .th },                     .{ "tr", .tr },
+    .{ "canvas", .canvas },             .{ "plot", .plot },                 .{ "reorder", .reorder },
+    .{ "toasts", .toasts },             .{ "field", .field },
     // Widgets 3.
-                  .{ "tree_view", .tree_view }, .{ "tree_row", .tree_row },
-    .{ "color_picker", .color_picker }, .{ "range", .range },         .{ "toggle", .toggle },
-    .{ "animate", .animate },
+                  .{ "tree_view", .tree_view },
+    .{ "tree_row", .tree_row },         .{ "color_picker", .color_picker }, .{ "range", .range },
+    .{ "toggle", .toggle },             .{ "animate", .animate },
 });
 
 pub fn kindOfTag(tag: []const u8) Kind {

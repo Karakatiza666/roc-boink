@@ -165,7 +165,7 @@ pub fn inherited(p: Prop) bool {
 
 /// The CSS name of a longhand (for dumps and check lines).
 pub fn name(p: Prop) []const u8 {
-    return names[@intFromEnum(p)];
+    return names[@backingInt(p)];
 }
 
 const names = blk: {
@@ -178,9 +178,9 @@ const names = blk: {
         out[k] = &final;
     }
     // Names that differ from the enum's.
-    out[@intFromEnum(Prop.text_size_adjust)] = "text-size-adjust";
-    out[@intFromEnum(Prop.text_indent_ignored)] = "text-indent";
-    out[@intFromEnum(Prop.font_smoothing)] = "font-smoothing";
+    out[@backingInt(Prop.text_size_adjust)] = "text-size-adjust";
+    out[@backingInt(Prop.text_indent_ignored)] = "text-indent";
+    out[@backingInt(Prop.font_smoothing)] = "font-smoothing";
     break :blk out;
 };
 
@@ -189,7 +189,7 @@ const longhands = blk: {
     var kvs: [N]struct { []const u8, Prop } = undefined;
     var n = 0;
     for (@typeInfo(Prop).@"enum".field_values) |fv| {
-        const p: Prop = @enumFromInt(fv);
+        const p: Prop = @fromBackingInt(@intCast(fv));
         if (p == .text_indent_ignored) continue;
         kvs[n] = .{ names[fv], p };
         n += 1;
@@ -291,59 +291,59 @@ pub fn shortLonghands(s: Short) []const Prop {
 }
 
 const shorts = std.StaticStringMap(Short).initComptime(.{
-    .{ "padding", .padding },                 .{ "margin", .margin },                 .{ "inset", .inset },
-    .{ "border", .border },                   .{ "border-width", .border_width },     .{ "border-style", .border_style },
-    .{ "border-color", .border_color },       .{ "border-top", .border_top },         .{ "border-right", .border_right },
-    .{ "border-bottom", .border_bottom },     .{ "border-left", .border_left },       .{ "border-radius", .border_radius },
-    .{ "background", .background },           .{ "flex", .flex },                     .{ "flex-flow", .flex_flow },
-    .{ "gap", .gap },                         .{ "grid-gap", .gap },                  .{ "place-items", .place_items },
-    .{ "place-content", .place_content },     .{ "place-self", .place_self },         .{ "font", .font },
-    .{ "text-decoration", .text_decoration }, .{ "transition", .transition },         .{ "overflow", .overflow },
-    .{ "padding-inline", .padding_inline },   .{ "padding-block", .padding_block },   .{ "margin-inline", .margin_inline },
-    .{ "margin-block", .margin_block },       .{ "inset-inline", .inset_inline },     .{ "inset-block", .inset_block },
-    .{ "border-inline", .border_inline },     .{ "border-block", .border_block },     .{ "border-inline-width", .border_inline_width },
+    .{ "padding", .padding },                       .{ "margin", .margin },                           .{ "inset", .inset },
+    .{ "border", .border },                         .{ "border-width", .border_width },               .{ "border-style", .border_style },
+    .{ "border-color", .border_color },             .{ "border-top", .border_top },                   .{ "border-right", .border_right },
+    .{ "border-bottom", .border_bottom },           .{ "border-left", .border_left },                 .{ "border-radius", .border_radius },
+    .{ "background", .background },                 .{ "flex", .flex },                               .{ "flex-flow", .flex_flow },
+    .{ "gap", .gap },                               .{ "grid-gap", .gap },                            .{ "place-items", .place_items },
+    .{ "place-content", .place_content },           .{ "place-self", .place_self },                   .{ "font", .font },
+    .{ "text-decoration", .text_decoration },       .{ "transition", .transition },                   .{ "overflow", .overflow },
+    .{ "padding-inline", .padding_inline },         .{ "padding-block", .padding_block },             .{ "margin-inline", .margin_inline },
+    .{ "margin-block", .margin_block },             .{ "inset-inline", .inset_inline },               .{ "inset-block", .inset_block },
+    .{ "border-inline", .border_inline },           .{ "border-block", .border_block },               .{ "border-inline-width", .border_inline_width },
     .{ "border-block-width", .border_block_width }, .{ "border-inline-color", .border_inline_color }, .{ "border-block-color", .border_block_color },
-    .{ "grid-template", .grid_template },     .{ "grid-area", .grid_area },     .{ "white-space-collapse", .white_space_collapse }, .{ "text-wrap", .text_wrap },
-    .{ "text-wrap-mode", .text_wrap },        .{ "border-inline-style", .border_inline_style }, .{ "border-block-style", .border_block_style },
-    .{ "border-inline-start", .border_left }, .{ "border-inline-end", .border_right }, .{ "border-block-start", .border_top },
-    .{ "border-block-end", .border_bottom },
+    .{ "grid-template", .grid_template },           .{ "grid-area", .grid_area },                     .{ "white-space-collapse", .white_space_collapse },
+    .{ "text-wrap", .text_wrap },                   .{ "text-wrap-mode", .text_wrap },                .{ "border-inline-style", .border_inline_style },
+    .{ "border-block-style", .border_block_style }, .{ "border-inline-start", .border_left },         .{ "border-inline-end", .border_right },
+    .{ "border-block-start", .border_top },         .{ "border-block-end", .border_bottom },
 });
 
 /// Logical longhands as their physical (left-to-right) property.
 const logical = std.StaticStringMap(Prop).initComptime(.{
-    .{ "padding-inline-start", P.padding_left },   .{ "padding-inline-end", P.padding_right },
-    .{ "padding-block-start", P.padding_top },     .{ "padding-block-end", P.padding_bottom },
-    .{ "margin-inline-start", P.margin_left },     .{ "margin-inline-end", P.margin_right },
-    .{ "margin-block-start", P.margin_top },       .{ "margin-block-end", P.margin_bottom },
-    .{ "inset-inline-start", P.left },             .{ "inset-inline-end", P.right },
-    .{ "inset-block-start", P.top },               .{ "inset-block-end", P.bottom },
+    .{ "padding-inline-start", P.padding_left },                .{ "padding-inline-end", P.padding_right },
+    .{ "padding-block-start", P.padding_top },                  .{ "padding-block-end", P.padding_bottom },
+    .{ "margin-inline-start", P.margin_left },                  .{ "margin-inline-end", P.margin_right },
+    .{ "margin-block-start", P.margin_top },                    .{ "margin-block-end", P.margin_bottom },
+    .{ "inset-inline-start", P.left },                          .{ "inset-inline-end", P.right },
+    .{ "inset-block-start", P.top },                            .{ "inset-block-end", P.bottom },
     .{ "border-start-start-radius", P.border_top_left_radius }, .{ "border-start-end-radius", P.border_top_right_radius },
     .{ "border-end-end-radius", P.border_bottom_right_radius }, .{ "border-end-start-radius", P.border_bottom_left_radius },
-    .{ "border-inline-start-width", P.border_left_width }, .{ "border-inline-end-width", P.border_right_width },
-    .{ "border-block-start-width", P.border_top_width },  .{ "border-block-end-width", P.border_bottom_width },
-    .{ "border-inline-start-color", P.border_left_color }, .{ "border-inline-end-color", P.border_right_color },
-    .{ "border-block-start-color", P.border_top_color },  .{ "border-block-end-color", P.border_bottom_color },
-    .{ "border-inline-start-style", P.border_left_style }, .{ "border-inline-end-style", P.border_right_style },
-    .{ "border-block-start-style", P.border_top_style },  .{ "border-block-end-style", P.border_bottom_style },
-    .{ "inline-size", P.width },                   .{ "block-size", P.height },
-    .{ "min-inline-size", P.min_width },           .{ "min-block-size", P.min_height },
-    .{ "max-inline-size", P.max_width },           .{ "max-block-size", P.max_height },
-    .{ "text-decoration-line", P.text_decoration_line },
-    .{ "-webkit-text-size-adjust", P.text_size_adjust }, .{ "-webkit-font-smoothing", P.font_smoothing },
-    .{ "-moz-osx-font-smoothing", P.font_smoothing }, .{ "-webkit-tap-highlight-color", P.appearance },
-    .{ "-webkit-appearance", P.appearance },       .{ "-webkit-line-clamp", P.line_clamp },       .{ "-moz-tab-size", P.tab_size },
-    .{ "rotate", P.transform },                    .{ "scale", P.transform },
-    .{ "translate", P.transform },                 .{ "mask-image", P.mask },
-    .{ "list-style-type", P.list_style },          .{ "list-style-position", P.list_style },
-    .{ "outline-style", P.outline },               .{ "outline-width", P.outline },
-    .{ "outline-color", P.outline },               .{ "animation-name", P.animation },
-    .{ "animation-duration", P.animation },        .{ "font-variant-numeric", P.font_variant },
-    .{ "text-decoration-color", P.text_decoration_line }, .{ "text-decoration-style", P.text_decoration_line },
-    .{ "text-decoration-thickness", P.text_decoration_line }, .{ "text-underline-offset", P.text_decoration_line },
-    .{ "border-spacing", P.border_collapse },      .{ "touch-action", P.pointer_events },
-    .{ "will-change", P.text_rendering },          .{ "contain", P.text_rendering },
-    .{ "isolation", P.mix_blend_mode },            .{ "object-fit", P.aspect_ratio },
-    .{ "object-position", P.aspect_ratio },        .{ "flex-basis", P.flex_basis },
+    .{ "border-inline-start-width", P.border_left_width },      .{ "border-inline-end-width", P.border_right_width },
+    .{ "border-block-start-width", P.border_top_width },        .{ "border-block-end-width", P.border_bottom_width },
+    .{ "border-inline-start-color", P.border_left_color },      .{ "border-inline-end-color", P.border_right_color },
+    .{ "border-block-start-color", P.border_top_color },        .{ "border-block-end-color", P.border_bottom_color },
+    .{ "border-inline-start-style", P.border_left_style },      .{ "border-inline-end-style", P.border_right_style },
+    .{ "border-block-start-style", P.border_top_style },        .{ "border-block-end-style", P.border_bottom_style },
+    .{ "inline-size", P.width },                                .{ "block-size", P.height },
+    .{ "min-inline-size", P.min_width },                        .{ "min-block-size", P.min_height },
+    .{ "max-inline-size", P.max_width },                        .{ "max-block-size", P.max_height },
+    .{ "text-decoration-line", P.text_decoration_line },        .{ "-webkit-text-size-adjust", P.text_size_adjust },
+    .{ "-webkit-font-smoothing", P.font_smoothing },            .{ "-moz-osx-font-smoothing", P.font_smoothing },
+    .{ "-webkit-tap-highlight-color", P.appearance },           .{ "-webkit-appearance", P.appearance },
+    .{ "-webkit-line-clamp", P.line_clamp },                    .{ "-moz-tab-size", P.tab_size },
+    .{ "rotate", P.transform },                                 .{ "scale", P.transform },
+    .{ "translate", P.transform },                              .{ "mask-image", P.mask },
+    .{ "list-style-type", P.list_style },                       .{ "list-style-position", P.list_style },
+    .{ "outline-style", P.outline },                            .{ "outline-width", P.outline },
+    .{ "outline-color", P.outline },                            .{ "animation-name", P.animation },
+    .{ "animation-duration", P.animation },                     .{ "font-variant-numeric", P.font_variant },
+    .{ "text-decoration-color", P.text_decoration_line },       .{ "text-decoration-style", P.text_decoration_line },
+    .{ "text-decoration-thickness", P.text_decoration_line },   .{ "text-underline-offset", P.text_decoration_line },
+    .{ "border-spacing", P.border_collapse },                   .{ "touch-action", P.pointer_events },
+    .{ "will-change", P.text_rendering },                       .{ "contain", P.text_rendering },
+    .{ "isolation", P.mix_blend_mode },                         .{ "object-fit", P.aspect_ratio },
+    .{ "object-position", P.aspect_ratio },                     .{ "flex-basis", P.flex_basis },
 });
 
 /// What a declaration name sets.

@@ -1404,7 +1404,7 @@ fn firstRoot(ctx: *anyopaque) void {
     // Canceled while waiting: first and join give canceled at once.
     out[1] = if (sched.first(&.{slow})) |k| k else 99;
     // The canceled child has ended by now: join gives its end, no wait.
-    out[2] = @intFromEnum(sched.join(slow));
+    out[2] = @backingInt(sched.join(slow));
 }
 fn resultNote(ctx: *anyopaque) void {
     note(@as(*u8, @ptrCast(ctx)).*);
@@ -1425,7 +1425,7 @@ test "first gives the first child to end; join and first are cancellation points
     sched.cancel(id, "test");
     for (0..3) |_| _ = sched.turn();
     try testing.expectEqual(@as(usize, 99), out[1]);
-    try testing.expectEqual(@intFromEnum(JoinResult.done), out[2]);
+    try testing.expectEqual(@backingInt(JoinResult.done), out[2]);
     // The root's scope canceled the sleeper and waited for it.
     try testing.expectEqual(@as(usize, 0), sched.live());
 }

@@ -672,11 +672,11 @@ pub const winsys = struct {
 
     pub fn errno(rc: usize) L.E {
         const s: isize = @bitCast(rc);
-        return if (s > -4096 and s < 0) @enumFromInt(-s) else .SUCCESS;
+        return if (s > -4096 and s < 0) @fromBackingInt(@intCast(-s)) else .SUCCESS;
     }
 
     fn fail(e: L.E) usize {
-        return @bitCast(-@as(isize, @intFromEnum(e)));
+        return @bitCast(-@as(isize, @backingInt(e)));
     }
 
     /// The errno of a Win32 error code.
@@ -701,7 +701,7 @@ pub const winsys = struct {
     }
 
     fn lastErr() usize {
-        return fail(errOf(@intFromEnum(win.GetLastError())));
+        return fail(errOf(@backingInt(win.GetLastError())));
     }
 
     // ---- the fd table
@@ -945,7 +945,7 @@ pub const winsys = struct {
         }
         var got: u32 = 0;
         if (!kernel32.ReadFile(e.h.?, buf, n32, &got, null).toBool()) {
-            const code = @intFromEnum(win.GetLastError());
+            const code = @backingInt(win.GetLastError());
             if (code == 109 or code == 38) return 0; // broken pipe, end of file
             return fail(errOf(code));
         }
@@ -958,7 +958,7 @@ pub const winsys = struct {
         var ov: Overlapped = .{ .Offset = @truncate(@as(u64, @bitCast(offset))), .OffsetHigh = @truncate(@as(u64, @bitCast(offset)) >> 32) };
         var got: u32 = 0;
         if (!kernel32.ReadFile(e.h.?, buf, @intCast(@min(count, 1 << 30)), &got, &ov).toBool()) {
-            const code = @intFromEnum(win.GetLastError());
+            const code = @backingInt(win.GetLastError());
             if (code == 38) return 0; // end of file
             return fail(errOf(code));
         }
@@ -980,7 +980,7 @@ pub const winsys = struct {
         }
         var put: u32 = 0;
         if (!kernel32.WriteFile(e.h.?, buf, n32, &put, null).toBool()) {
-            const code = @intFromEnum(win.GetLastError());
+            const code = @backingInt(win.GetLastError());
             return fail(errOf(code));
         }
         if (put == 0 and n32 > 0 and e.kind == .pipe_w and e.nonblock) {
@@ -1046,7 +1046,7 @@ pub const winsys = struct {
             };
             const h = kernel32.FindFirstFileW(w.ptr, &fd);
             if (h == win.INVALID_HANDLE_VALUE) {
-                const code = @intFromEnum(win.GetLastError());
+                const code = @backingInt(win.GetLastError());
                 if (code != 2 and code != 18) d.err = errOf(code); // an empty match: the end
                 return null;
             }
@@ -1054,7 +1054,7 @@ pub const winsys = struct {
         } else if (d.find.? == win.INVALID_HANDLE_VALUE) {
             return null;
         } else if (!kernel32.FindNextFileW(d.find.?, &fd).toBool()) {
-            const code = @intFromEnum(win.GetLastError());
+            const code = @backingInt(win.GetLastError());
             if (code != 18) d.err = errOf(code); // ERROR_NO_MORE_FILES
             _ = kernel32.FindClose(d.find.?);
             d.find = win.INVALID_HANDLE_VALUE;
@@ -1071,7 +1071,7 @@ pub const winsys = struct {
         var wb: [PATH_W]u16 = undefined;
         const w = widePathAt(&wb, dirfd, path) orelse return fail(.NAMETOOLONG);
         if (kernel32.CreateDirectoryW(w.ptr, null).toBool()) return 0;
-        const code = @intFromEnum(win.GetLastError());
+        const code = @backingInt(win.GetLastError());
         // A drive (`C:`) or a directory that is there: as `mkdir` of an existing directory.
         const attrs = kernel32.GetFileAttributesW(w.ptr);
         if (attrs != win.INVALID_FILE_ATTRIBUTES and attrs & ATTR_DIRECTORY != 0) return fail(.EXIST);
@@ -1086,7 +1086,7 @@ pub const winsys = struct {
             return 0;
         }
         if (kernel32.DeleteFileW(w.ptr).toBool()) return 0;
-        const code = @intFromEnum(win.GetLastError());
+        const code = @backingInt(win.GetLastError());
         const attrs = kernel32.GetFileAttributesW(w.ptr);
         if (attrs != win.INVALID_FILE_ATTRIBUTES and attrs & ATTR_DIRECTORY != 0) return fail(.ISDIR);
         return fail(errOf(code));
@@ -1533,7 +1533,7 @@ pub const winsys = struct {
             _ = kernel32.SetHandleInformation(x, 1, 1);
         };
         const ok = win.kernel32.CreateProcessW(wexe.ptr, wline.ptr, null, null, .fromBool(pipes), .{ .create_suspended = true }, null, if (wcwd) |w| w.ptr else null, &si, &pi);
-        const code = @intFromEnum(win.GetLastError());
+        const code = @backingInt(win.GetLastError());
         for (child_ends) |h| if (h) |x| {
             _ = kernel32.SetHandleInformation(x, 1, 0);
         };

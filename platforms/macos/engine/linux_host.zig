@@ -1052,12 +1052,12 @@ const Sink = struct {
     /// The `=` line of a step.
     fn summary(s: *Sink) void {
         const names = [_]struct { u32, []const u8 }{
-            .{ ops.TEMPLATE, "TEMPLATE" },     .{ ops.PROTO, "PROTO" },   .{ ops.ATTRDEF, "ATTRDEF" }, .{ ops.HANDLER, "HANDLER" },
-            .{ ops.SLOT, "SLOT" },             .{ ops.CLONE, "CLONE" },   .{ ops.TEXT, "TEXT" },       .{ ops.ATTR, "ATTR" },
-            .{ ops.PROP, "PROP" },             .{ ops.BOOL, "BOOL" },     .{ ops.STYLE, "STYLE" },     .{ ops.SUB, "SUB" },
-            .{ ops.UNSUB, "UNSUB" },           .{ ops.MOVE, "MOVE" },     .{ ops.REMOVE, "REMOVE" },   .{ ops.INTRO, "INTRO" },
-            .{ ops.LEAVE, "LEAVE" },           .{ ops.REVIVE, "REVIVE" }, .{ ops.FLIP, "FLIP" },       .{ ops.LAZY, "LAZY" },
-            .{ TIMER, "TIMER" },               .{ TIMER_CANCEL, "TIMER_CANCEL" },
+            .{ ops.TEMPLATE, "TEMPLATE" }, .{ ops.PROTO, "PROTO" },           .{ ops.ATTRDEF, "ATTRDEF" }, .{ ops.HANDLER, "HANDLER" },
+            .{ ops.SLOT, "SLOT" },         .{ ops.CLONE, "CLONE" },           .{ ops.TEXT, "TEXT" },       .{ ops.ATTR, "ATTR" },
+            .{ ops.PROP, "PROP" },         .{ ops.BOOL, "BOOL" },             .{ ops.STYLE, "STYLE" },     .{ ops.SUB, "SUB" },
+            .{ ops.UNSUB, "UNSUB" },       .{ ops.MOVE, "MOVE" },             .{ ops.REMOVE, "REMOVE" },   .{ ops.INTRO, "INTRO" },
+            .{ ops.LEAVE, "LEAVE" },       .{ ops.REVIVE, "REVIVE" },         .{ ops.FLIP, "FLIP" },       .{ ops.LAZY, "LAZY" },
+            .{ TIMER, "TIMER" },           .{ TIMER_CANCEL, "TIMER_CANCEL" },
         };
         put("=");
         for (names) |nm| if (s.counts[nm[0]] > 0) print(" {s} {d}", .{ nm[1], s.counts[nm[0]] });

@@ -395,10 +395,10 @@ pub const Parser = struct {
             if (std.mem.startsWith(u8, n, "-")) return error.Vendor;
             sp.* = specAdd(sp.*, spec(0, 1, 0));
             const states = .{
-                .{ "hover", State.hover },                 .{ "active", State.active },
-                .{ "focus", State.focus },                 .{ "focus-visible", State.focus_visible },
-                .{ "focus-within", State.focus_within },   .{ "disabled", State.disabled },
-                .{ "enabled", State.enabled },             .{ "checked", State.checked },
+                .{ "hover", State.hover },                         .{ "active", State.active },
+                .{ "focus", State.focus },                         .{ "focus-visible", State.focus_visible },
+                .{ "focus-within", State.focus_within },           .{ "disabled", State.disabled },
+                .{ "enabled", State.enabled },                     .{ "checked", State.checked },
                 .{ "placeholder-shown", State.placeholder_shown },
             };
             inline for (states) |s| if (eq(n, s[0])) return .{ .state = s[1] };
@@ -594,7 +594,7 @@ pub fn Matcher(comptime E: type) type {
                     // Record state reads after a failing simple only for the subject.
                     switch (s) {
                         .state => |st| if (subject) {
-                            m.deps.subject_states |= @as(u16, 1) << @as(u4, @intCast(@intFromEnum(st)));
+                            m.deps.subject_states |= @as(u16, 1) << @as(u4, @intCast(@backingInt(st)));
                         },
                         else => {},
                     }
@@ -614,7 +614,7 @@ pub fn Matcher(comptime E: type) type {
                 .class => |cl| e.hasClass(h, cl),
                 .attr => |at| attrMatch(e.attrOf(h, at.name), at),
                 .state => |st| blk: {
-                    const bit = @as(u16, 1) << @as(u4, @intCast(@intFromEnum(st)));
+                    const bit = @as(u16, 1) << @as(u4, @intCast(@backingInt(st)));
                     if (subject) m.deps.subject_states |= bit else m.deps.other_states |= bit;
                     break :blk e.state(h, st);
                 },

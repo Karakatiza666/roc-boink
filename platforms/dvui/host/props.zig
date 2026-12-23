@@ -458,14 +458,17 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return P;
             }
         }.f },
-        .{ "font", struct {
-            fn f(s: *Style, v: []const u8) ?Dirty {
-                // DVUI keeps a family name in a fixed array (`Font.NAME_MAX_LEN`).
-                if (v.len == 0 or v.len >= 50) return null;
-                s.font = v;
-                return L;
-            }
-        }.f },
+        .{
+            "font",
+            struct {
+                fn f(s: *Style, v: []const u8) ?Dirty {
+                    // DVUI keeps a family name in a fixed array (`Font.NAME_MAX_LEN`).
+                    if (v.len == 0 or v.len >= 50) return null;
+                    s.font = v;
+                    return L;
+                }
+            }.f,
+        },
         .{ "font_size", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
                 s.font_size = num(v) orelse return null;
@@ -532,13 +535,16 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return P;
             }
         }.f },
-        .{ "maxlength", struct {
-            fn f(s: *Style, v: []const u8) ?Dirty {
-                // "": no limit (the form wiring's value for a field with no `max_len`).
-                s.max_len = if (v.len == 0) 0 else std.fmt.parseInt(u32, v, 10) catch return null;
-                return N;
-            }
-        }.f },
+        .{
+            "maxlength",
+            struct {
+                fn f(s: *Style, v: []const u8) ?Dirty {
+                    // "": no limit (the form wiring's value for a field with no `max_len`).
+                    s.max_len = if (v.len == 0) 0 else std.fmt.parseInt(u32, v, 10) catch return null;
+                    return N;
+                }
+            }.f,
+        },
         .{ "submit", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
                 s.submit = flag(v) orelse return null;
@@ -877,46 +883,48 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
     // The names `Static(..)`/`Hole(..)` use in Dvui.roc, each with a value as Dvui.roc
     // writes it (phase 9). The live widget state names are the tree's, not the style's.
     const cases = [_][2][]const u8{
-        .{ "align", "center" },          .{ "align_self", "stretch" },  .{ "anchor", "0.5 1" },
-        .{ "autofocus", "" },            .{ "axis", "xy" },             .{ "bg", "@surface" },
-        .{ "border", "2 #000000ff" },    .{ "class", "a b" },           .{ "cols", "3" },
-        .{ "equal", "" },                .{ "fg", "#010203ff" },        .{ "font", "Vera Sans" },
-        .{ "font_face", "Hack\thack/Hack-Regular.ttf" }, .{ "font_size", "14" }, .{ "gap", "4" },
-        .{ "height", "fit" },            .{ "id", "x" },                .{ "italic", "" },
-        .{ "justify", "evenly" },        .{ "key", "pt" },              .{ "max", "99" },
-        .{ "max_height", "10" },         .{ "max_width", "10" },        .{ "min", "18" },
-        .{ "min_height", "10" },         .{ "min_size", "320 240" },    .{ "min_width", "10" },
-        .{ "name", "check" },            .{ "opacity", "50" },          .{ "pad", "1 2 3 4" },
-        .{ "password", "" },             .{ "placeholder", "p" },       .{ "radius", "6" },
-        .{ "selectable", "" },           .{ "shadow", "-1 2 3 #00000050" }, .{ "size", "640 480" },
-        .{ "src", "a.png" },             .{ "step", "1" },              .{ "tab_index", "0" },
-        .{ "theme", "text=#000000ff;accent=@primary" }, .{ "title", "T" }, .{ "tooltip", "t" },
-        .{ "weight", "400" },            .{ "width", "120" },           .{ "wrap", "words" },
-        .{ "hover:bg", "@primary" },     .{ "pressed:fg", "#ffffffff" }, .{ "focused:border", "2 @focus" },
-        .{ "disabled:bg", "@control" },  .{ "bg", "" },
+        .{ "align", "center" },                          .{ "align_self", "stretch" },      .{ "anchor", "0.5 1" },
+        .{ "autofocus", "" },                            .{ "axis", "xy" },                 .{ "bg", "@surface" },
+        .{ "border", "2 #000000ff" },                    .{ "class", "a b" },               .{ "cols", "3" },
+        .{ "equal", "" },                                .{ "fg", "#010203ff" },            .{ "font", "Vera Sans" },
+        .{ "font_face", "Hack\thack/Hack-Regular.ttf" }, .{ "font_size", "14" },            .{ "gap", "4" },
+        .{ "height", "fit" },                            .{ "id", "x" },                    .{ "italic", "" },
+        .{ "justify", "evenly" },                        .{ "key", "pt" },                  .{ "max", "99" },
+        .{ "max_height", "10" },                         .{ "max_width", "10" },            .{ "min", "18" },
+        .{ "min_height", "10" },                         .{ "min_size", "320 240" },        .{ "min_width", "10" },
+        .{ "name", "check" },                            .{ "opacity", "50" },              .{ "pad", "1 2 3 4" },
+        .{ "password", "" },                             .{ "placeholder", "p" },           .{ "radius", "6" },
+        .{ "selectable", "" },                           .{ "shadow", "-1 2 3 #00000050" }, .{ "size", "640 480" },
+        .{ "src", "a.png" },                             .{ "step", "1" },                  .{ "tab_index", "0" },
+        .{ "theme", "text=#000000ff;accent=@primary" },  .{ "title", "T" },                 .{ "tooltip", "t" },
+        .{ "weight", "400" },                            .{ "width", "120" },               .{ "wrap", "words" },
+        .{ "hover:bg", "@primary" },                     .{ "pressed:fg", "#ffffffff" },    .{ "focused:border", "2 @focus" },
+        .{ "disabled:bg", "@control" },                  .{ "bg", "" },
         // Batch 2B.
-        .{ "theme_dark", "text=#ffffffff" }, .{ "text_align", "center" }, .{ "cursor", "pointer" },
-        .{ "font_face", "Hack\thack/Hack-Bold.ttf\tbold" }, .{ "font", "@mono" },
+                            .{ "theme_dark", "text=#ffffffff" },
+        .{ "text_align", "center" },                     .{ "cursor", "pointer" },          .{ "font_face", "Hack\thack/Hack-Bold.ttf\tbold" },
+        .{ "font", "@mono" },
     };
     // Batch 2A.
     const cases2a = [_][2][]const u8{
-        .{ "open", "true" }, .{ "open", "false" }, .{ "placement", "above" }, .{ "accel", "Ctrl+S" },
+        .{ "open", "true" },     .{ "open", "false" },       .{ "placement", "above" },             .{ "accel", "Ctrl+S" },
         .{ "fraction", "0.25" }, .{ "css", "padding: 4px" }, .{ "stylesheet", "row { gap: 2px }" },
     };
     // Batch 3B.
     const cases3b = [_][2][]const u8{
         .{ "col_sizes", "120 fill fit 20%" }, .{ "shapes", "R 1 2 3 4 @primary" }, .{ "series", "-\ta\t0 1" },
-        .{ "a11y", "Save" }, .{ "caption", "Email" }, .{ "fit", "cover" }, .{ "line_height", "1.5" },
-        .{ "suggest", "a\nb" }, .{ "width", "50%" }, .{ "hover:shadow", "0 2 4 @text" },
-        .{ "picks", "many" },
+        .{ "a11y", "Save" },                  .{ "caption", "Email" },             .{ "fit", "cover" },
+        .{ "line_height", "1.5" },            .{ "suggest", "a\nb" },              .{ "width", "50%" },
+        .{ "hover:shadow", "0 2 4 @text" },   .{ "picks", "many" },
     };
     // Widgets 3.
     const cases3 = [_][2][]const u8{
-        .{ "transition", "150" }, .{ "motion", "vertical" }, .{ "depth", "2" }, .{ "branch", "true" },
-        .{ "expanded", "a\nb" }, .{ "expanded", "" }, .{ "indent", "12" }, .{ "alpha", "" },
-        .{ "col_align", "start end center" }, .{ "resizable", "" }, .{ "col_widths", "120 0 80.5" },
+        .{ "transition", "150" },             .{ "motion", "vertical" }, .{ "depth", "2" },               .{ "branch", "true" },
+        .{ "expanded", "a\nb" },              .{ "expanded", "" },       .{ "indent", "12" },             .{ "alpha", "" },
+        .{ "col_align", "start end center" }, .{ "resizable", "" },      .{ "col_widths", "120 0 80.5" },
         // Forms.
-        .{ "invalid", "true" }, .{ "invalid", "false" }, .{ "maxlength", "12" }, .{ "maxlength", "" }, .{ "submit", "" },
+        .{ "invalid", "true" },
+        .{ "invalid", "false" },              .{ "maxlength", "12" },    .{ "maxlength", "" },            .{ "submit", "" },
     };
     for (cases3) |c| {
         var s = Style{};

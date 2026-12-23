@@ -308,7 +308,7 @@ pub fn Cascade(comptime E: type) type {
             }
             std.mem.sort(Winner, winners.items, {}, struct {
                 fn lt(_: void, x: Winner, y: Winner) bool {
-                    return @intFromEnum(x.prop) < @intFromEnum(y.prop);
+                    return @backingInt(x.prop) < @backingInt(y.prop);
                 }
             }.lt);
             res.winners = winners.items;

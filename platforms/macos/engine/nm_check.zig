@@ -31,24 +31,25 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd); for the GPU kinds (GPU15):
 /// the loader of `libboink_gpu.dylib` (`dlopen`, `dlsym`) and the answer wait.
 const LIBSYSTEM = [_][]const u8{
-    "malloc",        "free",           "realloc", "memcpy", "memmove", "memset",    "bzero",       "__stack_chk_fail", "__stack_chk_guard",
-    "mmap",          "mprotect",       "madvise", "munmap", "__error", "sigaction", "sigaltstack", "write",            "_exit",
-    "clock_gettime", "_tlv_bootstrap", "pthread_create", "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock",
-    "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal", "pthread_attr_init", "pthread_attr_destroy",
-    "pthread_attr_setstacksize", "pthread_kill", "pthread_self", "sysconf", "getenv", "open", "pread", "close", "flock", "mkdir", "fopen", "fwrite", "fclose", "memset_pattern16", "pthread_cond_broadcast", "dlopen", "dlsym",
+    "malloc",            "free",                 "realloc",                   "memcpy",         "memmove",            "memset",               "bzero",             "__stack_chk_fail",       "__stack_chk_guard",
+    "mmap",              "mprotect",             "madvise",                   "munmap",         "__error",            "sigaction",            "sigaltstack",       "write",                  "_exit",
+    "clock_gettime",     "_tlv_bootstrap",       "pthread_create",            "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal",
+    "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize", "pthread_kill",   "pthread_self",       "sysconf",              "getenv",            "open",                   "pread",
+    "close",             "flock",                "mkdir",                     "fopen",          "fwrite",             "fclose",               "memset_pattern16",  "pthread_cond_broadcast", "dlopen",
+    "dlsym",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{
-    "boink_engine_start",     "boink_engine_dispatch",   "boink_engine_fire",         "boink_engine_timer",   "boink_engine_left",
-    "boink_engine_live",      "boink_engine_live_blocks", "boink_engine_ops",          "boink_engine_arena",
-    "boink_engine_ops_clear", "boink_engine_render",     "boink_engine_check_report", "boink_engine_deinit",   "boink_engine_http_done",
-    "roc_alloc",              "roc_dealloc",             "roc_realloc",               "roc_dbg",
-    "roc_expect_failed",      "roc_crashed",             "roc_timer",                 "roc_cancel",
-    "roc_fail",               "roc_log",                 "roc_edit",                  "roc_call",
-    "roc_write",              "roc_model",               "roc_env",                   "roc_start",
-    "roc_cancel_key",         "roc_settle",              "roc_work",                  "roc_work_take",
-    "boink_engine_work_done", "boink_engine_storage_put", "boink_engine_storage_adopt", "boink_engine_storage_changed", "boink_engine_file_add", "boink_engine_save_done",
-    "roc_dev",                "boink_engine_dev_on",     "boink_engine_dev_poll",     "boink_engine_dev_save", "boink_engine_dev_place", "boink_engine_dev_error",
+    "boink_engine_start",       "boink_engine_dispatch",      "boink_engine_fire",            "boink_engine_timer",     "boink_engine_left",
+    "boink_engine_live",        "boink_engine_live_blocks",   "boink_engine_ops",             "boink_engine_arena",     "boink_engine_ops_clear",
+    "boink_engine_render",      "boink_engine_check_report",  "boink_engine_deinit",          "boink_engine_http_done", "roc_alloc",
+    "roc_dealloc",              "roc_realloc",                "roc_dbg",                      "roc_expect_failed",      "roc_crashed",
+    "roc_timer",                "roc_cancel",                 "roc_fail",                     "roc_log",                "roc_edit",
+    "roc_call",                 "roc_write",                  "roc_model",                    "roc_env",                "roc_start",
+    "roc_cancel_key",           "roc_settle",                 "roc_work",                     "roc_work_take",          "boink_engine_work_done",
+    "boink_engine_storage_put", "boink_engine_storage_adopt", "boink_engine_storage_changed", "boink_engine_file_add",  "boink_engine_save_done",
+    "roc_dev",                  "boink_engine_dev_on",        "boink_engine_dev_poll",        "boink_engine_dev_save",  "boink_engine_dev_place",
+    "boink_engine_dev_error",
 };
 
 const Syms = struct {

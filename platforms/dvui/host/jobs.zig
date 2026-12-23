@@ -620,12 +620,12 @@ pub const Child = struct {
             _ = sys.fcntl(3, sys.F.SETFD, sys.FD_CLOEXEC);
             os.closeFrom(4);
             if (cwd.len > 0 and sys.errno(sys.chdir(cwd.ptr)) != .SUCCESS) {
-                const e: u32 = @intFromEnum(sys.E.NOENT);
+                const e: u32 = @backingInt(sys.E.NOENT);
                 _ = sys.write(3, std.mem.asBytes(&e), 4);
                 os.exitNow(127);
             }
             const r = sys.execve(exe.ptr, @ptrCast(cargv.ptr), envp);
-            const e: u32 = @intFromEnum(sys.errno(r));
+            const e: u32 = @backingInt(sys.errno(r));
             _ = sys.write(3, std.mem.asBytes(&e), 4);
             os.exitNow(127);
         }
@@ -647,7 +647,7 @@ pub const Child = struct {
             pout = .{ -1, -1 };
             perr = .{ -1, -1 };
             pst = .{ -1, -1 };
-            const errno_: sys.E = @enumFromInt(e);
+            const errno_: sys.E = @fromBackingInt(@intCast(e));
             return switch (errno_) {
                 .NOENT, .NOTDIR => error.NotFound,
                 .ACCES, .PERM => error.Denied,

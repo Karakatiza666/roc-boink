@@ -169,7 +169,7 @@ fn parseFrames(body: []const u8, gpa: Allocator, why: *[]const u8) (Allocator.Er
             if (d.len == 0) continue;
             const colon = std.mem.indexOfScalar(u8, d, ':') orelse return failFrames(why, "a declaration without :");
             const p = std.meta.stringToEnum(Prop, d[0..colon]) orelse return failFrames(why, "an unknown property (alpha, dx, dy, mx, my, height, width play on DVUI)");
-            f.v[@intFromEnum(p)] = std.fmt.parseFloat(f32, d[colon + 1 ..]) catch return failFrames(why, "a bad number");
+            f.v[@backingInt(p)] = std.fmt.parseFloat(f32, d[colon + 1 ..]) catch return failFrames(why, "a bad number");
         }
         if (list.items.len > 0 and f.t < list.items[list.items.len - 1].t) return failFrames(why, "frames out of order");
         try list.append(gpa, f);
@@ -420,11 +420,11 @@ pub const Player = struct {
         var v: [N_PROPS]f32 = undefined;
         for (&v, 0..) |*x, k| x.* = sample(s.frames, k, pos);
         return .{
-            .alpha = v[@intFromEnum(Prop.alpha)],
-            .dx = v[@intFromEnum(Prop.dx)] + v[@intFromEnum(Prop.mx)] * fx,
-            .dy = v[@intFromEnum(Prop.dy)] + v[@intFromEnum(Prop.my)] * fy,
-            .height = v[@intFromEnum(Prop.height)],
-            .width = v[@intFromEnum(Prop.width)],
+            .alpha = v[@backingInt(Prop.alpha)],
+            .dx = v[@backingInt(Prop.dx)] + v[@backingInt(Prop.mx)] * fx,
+            .dy = v[@backingInt(Prop.dy)] + v[@backingInt(Prop.my)] * fy,
+            .height = v[@backingInt(Prop.height)],
+            .width = v[@backingInt(Prop.width)],
         };
     }
 
@@ -638,8 +638,8 @@ test "parse: the wire of Tween.roc, and what does not play" {
     try tt.expectEqual(@as(i64, 10 * std.time.ns_per_ms), s.delay_ns);
     try tt.expect(s.ease == &easing.outCubic and s.always and s.global);
     try tt.expectEqual(@as(usize, 1), s.frames.len);
-    try near(20, s.frames[0].v[@intFromEnum(Prop.dy)].?);
-    try tt.expect(s.frames[0].v[@intFromEnum(Prop.dx)] == null);
+    try near(20, s.frames[0].v[@backingInt(Prop.dy)].?);
+    try tt.expect(s.frames[0].v[@backingInt(Prop.dx)] == null);
     try tt.expectEqualStrings("no frames=", (try parse("tween duration=200", tt.allocator)).bad);
     try tt.expectEqualStrings("only tween specs play on DVUI (dvui.Tween)", (try parse("css duration=200 frames=0%25{opacity:0}", tt.allocator)).bad);
     try tt.expect((try parse("tween easing=bounce frames=0%25{}", tt.allocator)) == .bad);

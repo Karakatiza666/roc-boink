@@ -787,13 +787,13 @@ pub const RocEnv = struct {
 
 /// Element type for __AnonStruct_b8e8ab7c4654697
 pub const __AnonStruct_b8e8ab7c4654697 = if (@sizeOf(usize) == 4) extern struct {
-    @"time": i64,
-    @"body": RocListWith(u8, false),
-    @"env": RocListWith(u64, false),
-    @"headers": RocList(__AnonStruct_82a96c5d55d63488),
-    @"model": RocBox,
-    @"value": RocStr,
-    @"status": u16,
+    time: i64,
+    body: RocListWith(u8, false),
+    env: RocListWith(u64, false),
+    headers: RocList(__AnonStruct_82a96c5d55d63488),
+    model: RocBox,
+    value: RocStr,
+    status: u16,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -801,20 +801,20 @@ pub const __AnonStruct_b8e8ab7c4654697 = if (@sizeOf(usize) == 4) extern struct 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"body".incref(amount);
-        value.@"env".incref(amount);
-        value.@"headers".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
-        value.@"value".incref(amount);
+        value.body.incref(amount);
+        value.env.incref(amount);
+        value.headers.incref(amount);
+        increfBox(@ptrCast(value.model), amount);
+        value.value.incref(amount);
     }
 } else extern struct {
-    @"time": i64,
-    @"body": RocListWith(u8, false),
-    @"env": RocListWith(u64, false),
-    @"headers": RocList(__AnonStruct_82a96c5d55d63488),
-    @"model": RocBox,
-    @"value": RocStr,
-    @"status": u16,
+    time: i64,
+    body: RocListWith(u8, false),
+    env: RocListWith(u64, false),
+    headers: RocList(__AnonStruct_82a96c5d55d63488),
+    model: RocBox,
+    value: RocStr,
+    status: u16,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -822,11 +822,11 @@ pub const __AnonStruct_b8e8ab7c4654697 = if (@sizeOf(usize) == 4) extern struct 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"body".incref(amount);
-        value.@"env".incref(amount);
-        value.@"headers".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
-        value.@"value".incref(amount);
+        value.body.incref(amount);
+        value.env.incref(amount);
+        value.headers.incref(amount);
+        increfBox(@ptrCast(value.model), amount);
+        value.value.incref(amount);
     }
 };
 
@@ -843,36 +843,36 @@ comptime {
 
 /// Element type for __AnonStruct_82a96c5d55d63488
 pub const __AnonStruct_82a96c5d55d63488 = if (@sizeOf(usize) == 4) extern struct {
-    @"name": RocStr,
-    @"value": RocStr,
+    name: RocStr,
+    value: RocStr,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.@"name".decref(roc_host);
-        value.@"value".decref(roc_host);
+        value.name.decref(roc_host);
+        value.value.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"name".incref(amount);
-        value.@"value".incref(amount);
+        value.name.incref(amount);
+        value.value.incref(amount);
     }
 } else extern struct {
-    @"name": RocStr,
-    @"value": RocStr,
+    name: RocStr,
+    value: RocStr,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.@"name".decref(roc_host);
-        value.@"value".decref(roc_host);
+        value.name.decref(roc_host);
+        value.value.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"name".incref(amount);
-        value.@"value".incref(amount);
+        value.name.incref(amount);
+        value.value.incref(amount);
     }
 };
 
@@ -889,8 +889,8 @@ comptime {
 
 /// Element type for __AnonStruct_64f74e7884c6c089
 pub const __AnonStruct_64f74e7884c6c089 = if (@sizeOf(usize) == 4) extern struct {
-    @"env": RocListWith(u64, false),
-    @"model": RocBox,
+    env: RocListWith(u64, false),
+    model: RocBox,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -898,12 +898,12 @@ pub const __AnonStruct_64f74e7884c6c089 = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"env".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
+        value.env.incref(amount);
+        increfBox(@ptrCast(value.model), amount);
     }
 } else extern struct {
-    @"env": RocListWith(u64, false),
-    @"model": RocBox,
+    env: RocListWith(u64, false),
+    model: RocBox,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -911,8 +911,8 @@ pub const __AnonStruct_64f74e7884c6c089 = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"env".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
+        value.env.incref(amount);
+        increfBox(@ptrCast(value.model), amount);
     }
 };
 
@@ -929,32 +929,32 @@ comptime {
 
 /// Element type for __AnonStruct_b2089083ec4d1f54
 pub const __AnonStruct_b2089083ec4d1f54 = if (@sizeOf(usize) == 4) extern struct {
-    @"body": RocListWith(u8, false),
-    @"status": u16,
+    body: RocListWith(u8, false),
+    status: u16,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.@"body".decref(roc_host);
+        value.body.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"body".incref(amount);
+        value.body.incref(amount);
     }
 } else extern struct {
-    @"body": RocListWith(u8, false),
-    @"status": u16,
+    body: RocListWith(u8, false),
+    status: u16,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.@"body".decref(roc_host);
+        value.body.decref(roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"body".incref(amount);
+        value.body.incref(amount);
     }
 };
 
@@ -971,36 +971,36 @@ comptime {
 
 /// Element type for Template
 pub const Template = if (@sizeOf(usize) == 4) extern struct {
-    @"gates": RocList(RocErasedCallable),
-    @"ops": RocList(__AnonStruct_abc85d7b07eebe63),
+    gates: RocList(RocErasedCallable),
+    ops: RocList(__AnonStruct_abc85d7b07eebe63),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefListOfErasedCallable(value.@"gates", roc_host);
-        decrefListOf__AnonStruct_abc85d7b07eebe63(value.@"ops", roc_host);
+        decrefListOfErasedCallable(value.gates, roc_host);
+        decrefListOf__AnonStruct_abc85d7b07eebe63(value.ops, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"gates".incref(amount);
-        value.@"ops".incref(amount);
+        value.gates.incref(amount);
+        value.ops.incref(amount);
     }
 } else extern struct {
-    @"gates": RocList(RocErasedCallable),
-    @"ops": RocList(__AnonStruct_abc85d7b07eebe63),
+    gates: RocList(RocErasedCallable),
+    ops: RocList(__AnonStruct_abc85d7b07eebe63),
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        decrefListOfErasedCallable(value.@"gates", roc_host);
-        decrefListOf__AnonStruct_abc85d7b07eebe63(value.@"ops", roc_host);
+        decrefListOfErasedCallable(value.gates, roc_host);
+        decrefListOf__AnonStruct_abc85d7b07eebe63(value.ops, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"gates".incref(amount);
-        value.@"ops".incref(amount);
+        value.gates.incref(amount);
+        value.ops.incref(amount);
     }
 };
 
@@ -1017,64 +1017,64 @@ comptime {
 
 /// Element type for __AnonStruct_abc85d7b07eebe63
 pub const __AnonStruct_abc85d7b07eebe63 = if (@sizeOf(usize) == 4) extern struct {
-    @"a": RocStr,
-    @"act": RocErasedCallable,
-    @"b": RocStr,
-    @"branch": RocErasedCallable,
-    @"keys": RocErasedCallable,
-    @"text": RocErasedCallable,
-    @"n": u32,
-    @"code": u8,
+    a: RocStr,
+    act: RocErasedCallable,
+    b: RocStr,
+    branch: RocErasedCallable,
+    keys: RocErasedCallable,
+    text: RocErasedCallable,
+    n: u32,
+    code: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.@"a".decref(roc_host);
-        decrefErasedCallable(value.@"act", roc_host);
-        value.@"b".decref(roc_host);
-        decrefErasedCallable(value.@"branch", roc_host);
-        decrefErasedCallable(value.@"keys", roc_host);
-        decrefErasedCallable(value.@"text", roc_host);
+        value.a.decref(roc_host);
+        decrefErasedCallable(value.act, roc_host);
+        value.b.decref(roc_host);
+        decrefErasedCallable(value.branch, roc_host);
+        decrefErasedCallable(value.keys, roc_host);
+        decrefErasedCallable(value.text, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"a".incref(amount);
-        increfErasedCallable(value.@"act", amount);
-        value.@"b".incref(amount);
-        increfErasedCallable(value.@"branch", amount);
-        increfErasedCallable(value.@"keys", amount);
-        increfErasedCallable(value.@"text", amount);
+        value.a.incref(amount);
+        increfErasedCallable(value.act, amount);
+        value.b.incref(amount);
+        increfErasedCallable(value.branch, amount);
+        increfErasedCallable(value.keys, amount);
+        increfErasedCallable(value.text, amount);
     }
 } else extern struct {
-    @"a": RocStr,
-    @"act": RocErasedCallable,
-    @"b": RocStr,
-    @"branch": RocErasedCallable,
-    @"keys": RocErasedCallable,
-    @"text": RocErasedCallable,
-    @"n": u32,
-    @"code": u8,
+    a: RocStr,
+    act: RocErasedCallable,
+    b: RocStr,
+    branch: RocErasedCallable,
+    keys: RocErasedCallable,
+    text: RocErasedCallable,
+    n: u32,
+    code: u8,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
         const value = self;
-        value.@"a".decref(roc_host);
-        decrefErasedCallable(value.@"act", roc_host);
-        value.@"b".decref(roc_host);
-        decrefErasedCallable(value.@"branch", roc_host);
-        decrefErasedCallable(value.@"keys", roc_host);
-        decrefErasedCallable(value.@"text", roc_host);
+        value.a.decref(roc_host);
+        decrefErasedCallable(value.act, roc_host);
+        value.b.decref(roc_host);
+        decrefErasedCallable(value.branch, roc_host);
+        decrefErasedCallable(value.keys, roc_host);
+        decrefErasedCallable(value.text, roc_host);
     }
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"a".incref(amount);
-        increfErasedCallable(value.@"act", amount);
-        value.@"b".incref(amount);
-        increfErasedCallable(value.@"branch", amount);
-        increfErasedCallable(value.@"keys", amount);
-        increfErasedCallable(value.@"text", amount);
+        value.a.incref(amount);
+        increfErasedCallable(value.act, amount);
+        value.b.incref(amount);
+        increfErasedCallable(value.branch, amount);
+        increfErasedCallable(value.keys, amount);
+        increfErasedCallable(value.text, amount);
     }
 };
 
@@ -1091,10 +1091,10 @@ comptime {
 
 /// Element type for __AnonStruct_67bc5834d04a4014
 pub const __AnonStruct_67bc5834d04a4014 = if (@sizeOf(usize) == 4) extern struct {
-    @"block": u64,
-    @"env": RocListWith(u64, false),
-    @"ev": RocStr,
-    @"model": RocBox,
+    block: u64,
+    env: RocListWith(u64, false),
+    ev: RocStr,
+    model: RocBox,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -1102,15 +1102,15 @@ pub const __AnonStruct_67bc5834d04a4014 = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"env".incref(amount);
-        value.@"ev".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
+        value.env.incref(amount);
+        value.ev.incref(amount);
+        increfBox(@ptrCast(value.model), amount);
     }
 } else extern struct {
-    @"block": u64,
-    @"env": RocListWith(u64, false),
-    @"ev": RocStr,
-    @"model": RocBox,
+    block: u64,
+    env: RocListWith(u64, false),
+    ev: RocStr,
+    model: RocBox,
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -1118,9 +1118,9 @@ pub const __AnonStruct_67bc5834d04a4014 = if (@sizeOf(usize) == 4) extern struct
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
         const value = self;
-        value.@"env".incref(amount);
-        value.@"ev".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
+        value.env.incref(amount);
+        value.ev.incref(amount);
+        increfBox(@ptrCast(value.model), amount);
     }
 };
 
@@ -1137,14 +1137,14 @@ comptime {
 
 /// Tag discriminant for Try.
 pub const Keep_load_for_hostResultTag = enum(u8) {
-    @"Err" = 0,
-    @"Ok" = 1,
+    Err = 0,
+    Ok = 1,
 };
 
 /// Payload union for Try.
 pub const Keep_load_for_hostResultPayload = extern union {
-        @"err": RocStr,
-        @"ok": RocBox,
+    err: RocStr,
+    ok: RocBox,
 };
 
 /// Tag union: Try
@@ -1171,10 +1171,10 @@ pub const Keep_load_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
     payload: Keep_load_for_hostResultPayload,
     tag: Keep_load_for_hostResultTag,
     pub fn payload_err(self: *const @This()) RocStr {
-        return self.payload.@"err";
+        return self.payload.err;
     }
     pub fn payload_ok(self: *const @This()) RocBox {
-        return self.payload.@"ok";
+        return self.payload.ok;
     }
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
@@ -1201,14 +1201,14 @@ comptime {
 
 /// Tag discriminant for Try.
 pub const Keep_save_for_hostResultTag = enum(u8) {
-    @"Err" = 0,
-    @"Ok" = 1,
+    Err = 0,
+    Ok = 1,
 };
 
 /// Payload union for Try.
 pub const Keep_save_for_hostResultPayload = extern union {
-        @"err": RocStr,
-        @"ok": RocStr,
+    err: RocStr,
+    ok: RocStr,
 };
 
 /// Tag union: Try
@@ -1236,10 +1236,10 @@ pub const Keep_save_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
     payload: Keep_save_for_hostResultPayload,
     tag: Keep_save_for_hostResultTag,
     pub fn payload_err(self: *const @This()) RocStr {
-        return self.payload.@"err";
+        return self.payload.err;
     }
     pub fn payload_ok(self: *const @This()) RocStr {
-        return self.payload.@"ok";
+        return self.payload.ok;
     }
     /// Recursively decrement Roc-owned payloads.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
@@ -1268,11 +1268,11 @@ comptime {
 /// Return type record for Host.access!
 /// Fields ordered by compiler-emitted ABI offsets.
 pub const HostAccessRetRecord = if (@sizeOf(usize) == 4) extern struct {
-    @"env": RocListWith(u64, false),
-    @"model": RocBox,
+    env: RocListWith(u64, false),
+    model: RocBox,
 } else extern struct {
-    @"env": RocListWith(u64, false),
-    @"model": RocBox,
+    env: RocListWith(u64, false),
+    model: RocBox,
 };
 
 comptime {
@@ -1289,11 +1289,11 @@ comptime {
 /// Return type record for Host.wait!
 /// Fields ordered by compiler-emitted ABI offsets.
 pub const HostWaitRetRecord = if (@sizeOf(usize) == 4) extern struct {
-    @"body": RocListWith(u8, false),
-    @"status": u16,
+    body: RocListWith(u8, false),
+    status: u16,
 } else extern struct {
-    @"body": RocListWith(u8, false),
-    @"status": u16,
+    body: RocListWith(u8, false),
+    status: u16,
 };
 
 comptime {
@@ -1457,33 +1457,33 @@ pub const __AnonStruct_abc85d7b07eebe63Release = struct {
 
 fn increfKeep_load_for_hostResult(value: Keep_load_for_hostResult, amount: isize) void {
     switch (value.tag) {
-        .@"Err" => {
-        value.payload_err().incref(amount);
+        .Err => {
+            value.payload_err().incref(amount);
         },
-        .@"Ok" => {
-        increfBox(@ptrCast(value.payload_ok()), amount);
+        .Ok => {
+            increfBox(@ptrCast(value.payload_ok()), amount);
         },
     }
 }
 
 fn decrefKeep_save_for_hostResult(value: Keep_save_for_hostResult, roc_host: *RocHost) void {
     switch (value.tag) {
-        .@"Err" => {
-        value.payload_err().decref(roc_host);
+        .Err => {
+            value.payload_err().decref(roc_host);
         },
-        .@"Ok" => {
-        value.payload_ok().decref(roc_host);
+        .Ok => {
+            value.payload_ok().decref(roc_host);
         },
     }
 }
 
 fn increfKeep_save_for_hostResult(value: Keep_save_for_hostResult, amount: isize) void {
     switch (value.tag) {
-        .@"Err" => {
-        value.payload_err().incref(amount);
+        .Err => {
+            value.payload_err().incref(amount);
         },
-        .@"Ok" => {
-        value.payload_ok().incref(amount);
+        .Ok => {
+            value.payload_ok().incref(amount);
         },
     }
 }
@@ -1531,7 +1531,6 @@ fn decrefBoxPayloadType48(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c
     payload.*.decref(roc_host);
 }
 
-
 fn rocReleasePolicy(comptime T: type) type {
     if (T == RocStr) return RocStrRelease;
     if (T == RocErasedCallable) return RocErasedCallableRelease;
@@ -1549,7 +1548,6 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == Keep_save_for_hostResult) return Keep_save_for_hostResultRelease;
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
 }
-
 
 // Runtime Symbols
 //
@@ -1677,7 +1675,6 @@ pub extern fn roc_timer(arg0: u64, arg1: RocStr, arg2: u64, arg3: RocErasedCalla
 ///     arg4.decref(roc_host);
 /// The result is owned by Roc: return exactly one owned reference.
 pub extern fn roc_wait(arg0: u32, arg1: u64, arg2: RocStr, arg3: RocStr, arg4: RocListWith(u8, false)) callconv(.c) __AnonStruct_b2089083ec4d1f54;
-
 
 /// Default memory management functions for Roc platforms.
 ///
@@ -1850,4 +1847,3 @@ pub extern fn roc_render_page(arg0: RocBox) callconv(.c) RocStr;
 
 /// Entrypoint: view_for_host
 pub extern fn roc_view() callconv(.c) Template;
-

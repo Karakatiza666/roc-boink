@@ -200,7 +200,7 @@ pub fn Adapter(comptime R: type) type {
             pub fn sendTemplate(ti: u32, t: *const E.Tmpl) void {
                 _ = emit(ops.TEMPLATE, .{ ti, @intCast(t.protos.len), @intCast(t.handlers.len), @intCast(t.slots.len) }, .{}, .{});
                 for (t.protos) |p| {
-                    _ = emit(ops.PROTO, .{ @intFromEnum(p.kind), p.parent, p.attr_len, 0 }, bstr(R.slice(p.name)), bstr(R.slice(p.arg)));
+                    _ = emit(ops.PROTO, .{ @backingInt(p.kind), p.parent, p.attr_len, 0 }, bstr(R.slice(p.name)), bstr(R.slice(p.arg)));
                     for (t.attrs[p.attr_off..][0..p.attr_len], 0..) |a, k| {
                         _ = emit(ops.ATTRDEF, .{ a.code, @intCast(k), 0, 0 }, bstr(R.slice(a.name)), bstr(if (a.code == compile.STATIC) R.slice(a.value) else ""));
                     }

@@ -501,7 +501,7 @@ fn importsOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHash
                 };
                 if (dir.len == 0) continue;
             } else {
-                const mid = target[0 .. std.mem.lastIndexOfScalar(u8, target, '.').?];
+                const mid = target[0..std.mem.lastIndexOfScalar(u8, target, '.').?];
                 const sub = try a.dupe(u8, mid);
                 std.mem.replaceScalar(u8, sub, '.', '/');
                 dir = try normalize(a, try std.mem.concat(a, u8, &.{ moddir, "/", sub }));
@@ -1261,23 +1261,23 @@ test "migrate step 2: other names stay in the block, which gets the word public"
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const r = try testRun(a, &.{.{ .path = "P.boink", .text = 
-    \\<script lang="roc">
-    \\Model : { n : U64 }
-    \\</script>
-    \\
-    \\<script module lang="roc">
-    \\init! : Str, _ => Model
-    \\init! = |_, _| { n: 0 }
-    \\
-    \\twice : U64 -> U64
-    \\twice = |x| x * 2
-    \\
-    \\expect twice(2) == 4
-    \\</script>
-    \\
-    \\<p>{n}</p>
-    \\
+    const r = try testRun(a, &.{.{ .path = "P.boink", .text =
+        \\<script lang="roc">
+        \\Model : { n : U64 }
+        \\</script>
+        \\
+        \\<script module lang="roc">
+        \\init! : Str, _ => Model
+        \\init! = |_, _| { n: 0 }
+        \\
+        \\twice : U64 -> U64
+        \\twice = |x| x * 2
+        \\
+        \\expect twice(2) == 4
+        \\</script>
+        \\
+        \\<p>{n}</p>
+        \\
     }}, .{});
     try expectText(r, "P.boink",
         \\<script lang="roc">
@@ -1306,7 +1306,7 @@ test "migrate step 4: an export block alone with known names is the normal scrip
     const a = arena.allocator();
     const r = try testRun(a, &.{
         .{ .path = "app/routes/about/Page.boink", .text = "<script module lang=\"roc\">\nimport mobile.Mobile\n\nscreen : Mobile.Screen\nscreen = Mobile.sheet\n</script>\n\n<p>About</p>\n" },
-        .{ .path = "app/Lib.boink", .text = 
+        .{ .path = "app/Lib.boink", .text =
         \\<script module lang="roc">
         \\import core.Ctx
         \\

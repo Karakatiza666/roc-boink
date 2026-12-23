@@ -792,12 +792,10 @@ pub const HostWrite_lineArgs = extern struct {
     arg0: RocStr,
 };
 
-
 fn rocReleasePolicy(comptime T: type) type {
     if (T == RocStr) return RocStrRelease;
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
 }
-
 
 // Runtime Symbols
 //
@@ -832,7 +830,6 @@ pub extern fn roc_read_line() callconv(.c) RocStr;
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
 pub extern fn roc_write_line(arg0: RocStr) callconv(.c) void;
-
 
 /// Default memory management functions for Roc platforms.
 ///
@@ -975,4 +972,3 @@ pub fn makeRocHost(env: *RocEnv) RocHost {
 
 /// Entrypoint: main_for_host!
 pub extern fn roc_plugin_main(arg0: u32) callconv(.c) i32;
-

@@ -231,14 +231,14 @@ pub fn installStop() void {
             .mask = std.mem.zeroes(std.c.sigset_t),
             .flags = std.c.SA.SIGINFO | std.c.SA.ONSTACK | std.c.SA.RESTART,
         };
-        if (std.c.sigaction(@enumFromInt(stop_signal), &act, null) != 0) return;
+        if (std.c.sigaction(@fromBackingInt(@intCast(stop_signal)), &act, null) != 0) return;
     } else if (is_linux) {
         const act: linux.Sigaction = .{
             .handler = .{ .sigaction = &onStop },
             .mask = linux.sigemptyset(),
             .flags = linux.SA.SIGINFO | linux.SA.ONSTACK | linux.SA.RESTART,
         };
-        if (linux.errno(linux.sigaction(@enumFromInt(stop_signal), &act, null)) != .SUCCESS) return;
+        if (linux.errno(linux.sigaction(@fromBackingInt(@intCast(stop_signal)), &act, null)) != .SUCCESS) return;
     } else return;
     stop_installed = true;
 }
@@ -250,7 +250,7 @@ pub fn interrupt(t: ThreadId) void {
     if (is_darwin) {
         _ = pthread_kill(t, stop_signal);
     } else if (is_linux) {
-        _ = linux.tgkill(linux.getpid(), t, @enumFromInt(stop_signal));
+        _ = linux.tgkill(linux.getpid(), t, @fromBackingInt(@intCast(stop_signal)));
     }
 }
 
@@ -484,9 +484,9 @@ fn setTimer(sec: i64) void {
         alarm_timer = -1;
         return;
     }
-    var ev: SigEvent = .{ .signo = @intFromEnum(linux.SIG.ALRM), .notify = 4, .tid = alarm_tid };
+    var ev: SigEvent = .{ .signo = @backingInt(linux.SIG.ALRM), .notify = 4, .tid = alarm_tid };
     var id: i32 = -1;
-    if (linux.errno(linux.syscall3(.timer_create, @intFromEnum(linux.CLOCK.MONOTONIC), @intFromPtr(&ev), @intFromPtr(&id))) != .SUCCESS) return;
+    if (linux.errno(linux.syscall3(.timer_create, @backingInt(linux.CLOCK.MONOTONIC), @intFromPtr(&ev), @intFromPtr(&id))) != .SUCCESS) return;
     alarm_timer = id;
     const spec: linux.itimerspec = .{ .it_interval = .{ .sec = sec, .nsec = 0 }, .it_value = .{ .sec = sec, .nsec = 0 } };
     _ = linux.syscall4(.timer_settime, @as(usize, @intCast(id)), 0, @intFromPtr(&spec), 0);

@@ -277,12 +277,12 @@ fn runHeadless(args: []const []const u8) u8 {
     const fds = fdsNow();
     const live_ok = roc.live.load(.monotonic) == 0 or st.abandoned > 0 or roc.jobs.leaks() > 0;
     std.debug.print("[host] exit check: code {d}, live {d}{s}, tasks {s}, tree nodes {d}, threads {d}, fds {d} (start {d}); {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused\n", .{
-        code,                                           roc.live.load(.monotonic),
+        code,                                                    roc.live.load(.monotonic),
         if (st.abandoned > 0) " (abandoned tasks leak)" else "", if (clean) "0" else "left",
-        tree_live,                                      threads,
-        fds,                                            fds0,
-        st.started,                                     st.applied,
-        st.stale,                                       st.misuse,
+        tree_live,                                               threads,
+        fds,                                                     fds0,
+        st.started,                                              st.applied,
+        st.stale,                                                st.misuse,
     });
     const ok = failure == null and live_ok and clean and tree_live == 0 and threads == 1 and fds == fds0 and st.misuse == 0;
     if (!ok) {
@@ -485,4 +485,3 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
     while (it.next()) |a| try args.append(gpa, a);
     return run(args.items);
 }
-
