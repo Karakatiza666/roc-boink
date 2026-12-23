@@ -19,7 +19,7 @@ Boink is a UI framework for [Roc](https://roc-lang.org): [the Shpadoinkle archit
 - **Server-side rendering and hydration.** Render a page per request on a server, then hydrate it in the browser ([recipe 3](docs/RECIPES.md#3-ssr-with-hydration)).
 - **Desktop and macOS.** Blitz (HTML and CSS in a native window), DVUI, and AppKit on macOS, from the same model and handlers ([platforms](#platforms)).
 - **Native mobile apps.** `boink new my-app --platform=android` makes an Android app with native views (Jetpack Compose) from the same model and handlers. The APK needs the Android SDK, the NDK 27.2.12479018 and JDK 21 ([an Android app](docs/DEVELOPING.md#an-android-app)). An iOS app uses native SwiftUI views, with the platform `ios` ([an iOS app](docs/GUIDE.md#an-ios-app)).
-- **`boink dev`.** Build, watch, a markup edit with no build, and the model kept over a rebuild, on the web, Blitz, DVUI and macOS, and on an Android phone or emulator and the iOS simulator ([dev mode](docs/GUIDE.md#run-a-phone-app-in-dev-mode)).
+- **`boink dev`.** Build, watch, a markup edit with no build, and the model kept over a rebuild, on the web, Blitz, DVUI and macOS, and on an Android phone or emulator and the iOS simulator ([dev mode on a desktop](docs/GUIDE.md#run-a-dvui-app-in-dev-mode), [on a phone](docs/GUIDE.md#run-a-phone-app-in-dev-mode)).
 - **Editor support.** A language server (`boink lsp`) with diagnostics, completion, hover and go to definition, and extensions for VS Code and Zed ([editors](docs/GUIDE.md#editors)).
 - **Plugins.** Make a `.boink` module from another source format, such as the markdown plugin that turns `.md` files into pages ([plugins](docs/GUIDE.md#plugins)).
 - **Tests without a browser.** `TestHost` runs a view on a model in pure Roc, and `boink test` runs your `expect`s ([recipe 8](docs/RECIPES.md#8-tests-testhost-and-specs)).
@@ -101,13 +101,13 @@ One model, one set of handlers, several targets. Each has a page with the comman
 | Platform | What it is | Recipe |
 |---|---|---|
 | Web | WebAssembly in the browser: SPA, SPA behind basic-webserver, SSR with hydration | [docs/RECIPES.md](docs/RECIPES.md#1-spa-on-the-web-platform) |
-| Blitz | Native desktop windows from the same HTML and CSS (Linux, Windows). The recommended desktop target | [docs/RECIPES.md](docs/RECIPES.md#5-desktop-on-blitz) |
-| DVUI | A native GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) | [docs/RECIPES.md](docs/RECIPES.md#6-desktop-on-dvui) |
+| Blitz | Native desktop windows from the same HTML and CSS (Linux, Windows) | [docs/RECIPES.md](docs/RECIPES.md#5-desktop-on-blitz) |
+| DVUI | A native GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) (Linux, Windows, macOS) | [docs/RECIPES.md](docs/RECIPES.md#6-desktop-on-dvui) |
 | macOS | Native AppKit views on Apple silicon (macOS 15 or later) | [docs/RECIPES.md](docs/RECIPES.md#7-macos) |
 | Android | Native Android views (Jetpack Compose) in an APK; `boink new my-app --platform=android` | [docs/DEVELOPING.md](docs/DEVELOPING.md#an-android-app) |
 | iOS | Native SwiftUI views for the simulator and devices (arm64, Xcode 26 or newer); `boink new my-app --platform=ios` | [docs/GUIDE.md](docs/GUIDE.md#an-ios-app) |
 
-> DVUI gets bug fixes only, no new features. For a new desktop app, use Blitz.
+> Blitz is for HTML and CSS apps and DVUI for a GPU UI with native widgets, both with the same features.
 
 ## Learn more
 

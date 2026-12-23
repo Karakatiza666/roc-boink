@@ -1,6 +1,6 @@
 # Boink on the desktop (DVUI)
 
-> Supported target. DVUI is a full target. 0.0.8 brings it to feature parity with the other targets, dev mode included (decision D8 of [docs/TEMPLATE_TARGETS.md](../TEMPLATE_TARGETS.md), plan: [docs/DVUI_PARITY_DESIGN.md](../DVUI_PARITY_DESIGN.md)). The freeze of 2026-11-21 is lifted; its record is [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
+> Supported target. DVUI is a full target, with routes, forms, keys, animation and dev mode. It runs on Linux (x86_64 and arm64), Windows (x64) and macOS (Apple silicon). The differences from the other targets are in [What is different on DVUI](#what-is-different-on-dvui).
 >
 > Templates. A DVUI app can write its view as a `.boink` template. Templates go through the schema `packages/dvui/boink.zon` and the `Style.*_wire` encoders. See [TEMPLATES.md](TEMPLATES.md).
 
@@ -176,6 +176,26 @@ An asset the view names but the app did not add draws nothing and is a check lin
 **Accessibility.** The window host is built with AccessKit (DVUI's adapter: AT-SPI on Linux), so screen readers see the widgets with their roles, names (the text inside, or `Dvui.a11y("name")`, or a `field`'s caption), values and states, and can press buttons. `-Daccesskit=false` builds without it (1.9 MB smaller).
 
 Recipes: [COOKBOOK.md](COOKBOOK.md#files-other-programs-the-clipboard). Paths are strings, not capability handles: a grant-based file API (a directory handle that can only reach below it) was considered and left for later (docs/gpu/DESIGN.md "Batch 3C"); `Io.restrict` covers the case of a library that should not touch files at all.
+
+## Develop with boink dev
+
+`boink dev app.roc` opens the window, watches the files and sends each change to the app, for an app whose header names the release bundle (as `boink new --platform=dvui` writes it). A markup change needs no build, and the model is kept over a build. The full table is in [GUIDE](../GUIDE.md#run-a-dvui-app-in-dev-mode).
+
+## Routes
+
+A `routes/` directory next to `app.roc` makes a routed app: each `Page.boink` is a URL and each `Layout.boink` wraps what is below it. `boink new my-app --routes --platform=dvui` writes one. `examples/dvui/routes` is an example. The window keeps the history; the first argument of the app is the start URL. The rules are in [GUIDE](../GUIDE.md#routes-in-a-dvui-window).
+
+## What is different on DVUI
+
+| Item | On DVUI |
+|---|---|
+| Animation kinds | No `scale`, `blur`, `css` or `Spring` |
+| `<a href>` and `--url-scheme` | Not there. Move with `Router.push!` |
+| `Http.open!` transfers and `file_body` | Not there |
+| GPU | The GPU kinds answer `Unsupported` |
+| Reduced motion | Follows the system on Linux (GNOME) and Windows. On macOS only `BOINK_REDUCED_MOTION` sets it |
+| Screen readers | Not on Linux arm64 |
+| Desktop notifications | An error on Windows |
 
 ## Release
 

@@ -616,13 +616,29 @@ Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` ha
 
 ## 6. Desktop on DVUI
 
-`platforms/dvui` with `packages/dvui`: a GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3 on Linux, with tasks, HTTP(S), stdio and WebSockets. DVUI is a full target. 0.0.8 brings it to feature parity with the other targets, dev mode included ([DVUI_PARITY_DESIGN.md](DVUI_PARITY_DESIGN.md)). An app has the shape of every platform: `app [Model, main]` and `main = App.{ init!, view }` (`import core.App`); a template app's `view` is the module's (`view = Counter.view`), and the platform lowers it at run time.
+`platforms/dvui` with `packages/dvui`: a GPU UI with native widgets, drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, on Linux, Windows and macOS, with tasks, HTTP(S), stdio and WebSockets. An app has the shape of every platform: `app [Model, main]` and `main = App.{ init!, view }` (`import core.App`). A template app names its module's `view` and `ops` (`main = App.{ init!, view, ops }`), and the platform draws from `ops`, as the web, Blitz and macOS platforms do.
+
+```sh
+boink new my-app --platform=dvui            # add --routes for a routed app
+cd my-app
+boink dev app.roc                           # open the window; rebuild on each save
+boink dev app.roc -- /about                 # a routed app, at a start URL
+```
+
+| Step | What happens |
+|---|---|
+| `boink dev`, a markup change | The window shows it with no build |
+| `boink dev`, a code change | A build, then a restart with the model and the window's size and place kept (on Wayland the size only) |
+| `boink dev`, a compile error | A "Build failed" window over the app until the source is good again |
+| `routes/` | Each `Page.boink` is a URL. `Router.push!` moves; Alt+Left, Alt+Right and the mouse buttons 4 and 5 go back and forward ([GUIDE](GUIDE.md#routes-in-a-dvui-window)) |
+
+In a checkout of the repository, run a `Dvui.roc` app in a window with:
 
 ```sh
 tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/todos_l3/todos.roc
 ```
 
-Guide: [docs/dvui/README.md](dvui/README.md) (setup, the window host, headless tool mode, tests, the SDK). Templates on DVUI: [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md).
+Guide: [docs/dvui/README.md](dvui/README.md) (setup, the window host, headless tool mode, tests, the release). Templates on DVUI: [docs/dvui/TEMPLATES.md](dvui/TEMPLATES.md).
 
 ## 7. macOS
 

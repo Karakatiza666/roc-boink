@@ -8,9 +8,7 @@ A routed app in a window. boink makes the router from the `routes/` tree:
 - `routes/posts/[id=U64]/Page.boink`: `/posts/7`, with its own count.
 - `routes/[...path]/Page.boink`: each other URL.
 
-Run it in this directory:
-
-    boink dev app.roc
+Its header names the platform of this checkout. To run it with `boink dev`, put the release URLs that `boink new --platform=dvui` writes in the header. `tools/zig/zig build dvui-tpl` runs `routes.txt` on the headless host.
 
 The first argument of the app is the start URL (`/about`). With none it is `/`.
 

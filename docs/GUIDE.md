@@ -31,6 +31,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
+- [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
 - [An iOS app](#an-ios-app)
 - [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
@@ -1025,7 +1026,7 @@ A refused pair is a compile error that names the fix ([docs/BOINK_SCHEMA.md](BOI
 
 ## Routing
 
-A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app; add `--platform=blitz` or `--platform=dvui` for a routed desktop app. Example: `examples/routes` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz, DVUI, macOS, Android and iOS. DVUI has no `<a href>` links: move with `Router.push!`.
+A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app; add `--platform=blitz` or `--platform=dvui` for a routed desktop app. Example: `examples/routes` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz, DVUI, macOS, Android and iOS. DVUI has no `<a href>` links: move with `Router.push!` ([Routes in a DVUI window](#routes-in-a-dvui-window)).
 
 ```
 app.roc
@@ -1134,6 +1135,32 @@ guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Sho
 | Closing the window (DVUI) | A "Discard unsaved changes?" box over the main window with Discard and Cancel (Escape is Cancel); Discard ends the app. A window with an `onclose` handler runs the handler instead. On macOS, Cmd+Q asks too. A signal (`SIGTERM`, `SIGINT`) ends the app |
 
 `holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. On DVUI the guard holds the router's moves (`Router.push!`, `replace!`, `go!`, `reset!`, Back and Forward) and the close of the window. `<boink:leave>` is not on macOS in this release: a template that uses it is the error SUBSCRIPTION with that reason, and an L3 `View.leave` does nothing there.
+
+### Routes in a DVUI window
+
+A routed DVUI app has the same `routes/` tree, `Route`, guards, `Router` commands and `nav` as a web app. `boink new my-app --routes --platform=dvui` writes one, and `examples/dvui/routes` is an example. The root layout holds the window, and its buttons move between the pages:
+
+```html
+<window title="Routes" size="480 320">
+	<column pad="16" gap="8">
+		<row gap="8">
+			<button id="home" disabled={route == Index} onclick={|_, ctx| Router.push!(ctx, Route.href(Index))}>Home</button>
+			<button id="about" disabled={route == About} onclick={|_, ctx| Router.push!(ctx, Route.href(About))}>About</button>
+		</row>
+		{@render children()}
+	</column>
+</window>
+```
+
+| Point | On DVUI |
+|---|---|
+| Start URL | The first argument of the app when it starts with `/` (`./app /about`, or `boink dev app.roc -- /about`), else `/` |
+| Back and Forward | Alt+Left and Alt+Right, and the mouse buttons 4 and 5. A text field that has the focus keeps Alt+Left and Alt+Right for itself |
+| History | It lives in the window, and it is gone when the app ends. Back does not restore the scroll position of a page |
+| `<boink:title>` | Sets the title of the window |
+| `Router.load!` | An `http` or `https` URL opens in the system browser |
+| Guarded leave | See [Holding a leave](#holding-a-leave-boinkleave) |
+| Not there | `<a href>` links, `--url-scheme`, and the screens, sheets and tabs of a phone |
 
 ### The native stack on a phone
 
@@ -1394,11 +1421,11 @@ search_href : Search -> Str
 search_href = |s| Router.with_search(Route.href(Posts), Codec.form({}), s) ?? Route.href(Posts)
 ```
 
-`<boink:title>text with {holes}</boink:title>` is in any template and any block. The last one mounted in document order shows; when it unmounts the one before shows again; with none, the host keeps its own title. Web: `document.title` (and an `aria-live` announcement). Blitz and macOS: the window title. A server render writes it into the shell's `<title>`.
+`<boink:title>text with {holes}</boink:title>` is in any template and any block. The last one mounted in document order shows; when it unmounts the one before shows again; with none, the host keeps its own title. Web: `document.title` (and an `aria-live` announcement). Blitz, DVUI and macOS: the window title. A server render writes it into the shell's `<title>`.
 
 A link to a `#fragment` of the page that is open scrolls to the element with that `id`, as in any page: the browser does the move, and the router gives the new entry an index and tells the app (`push`). Back goes to the entry before it with its scroll, Forward comes back to the fragment. A fragment with no element changes the URL only. Under a `<boink:leave holds={Fragment}>` guard the router takes the link itself, so that it can be held. In Hash mode, `#/route` links are routes and any other `#name` keeps the route and adds the fragment. A Back restores the scroll of its entry, and once more one frame later for content that lays out late; a scroll that the visitor makes in between stays.
 
-A deep link is the URL at the start. Web: the page URL, with the base removed. Blitz: `--route=URL` in the arguments, and a link of the app's URL scheme (`boink build --url-scheme=NAME`, RECIPES "Deep links"). Android: a link of the app's URL scheme (`URL_SCHEME=NAME` for `apk.sh`), see "Links into the app". The Back and Forward keys (Alt+Left, Alt+Right) work on Blitz. On Blitz, a spec's staged answers come with the first step, so a page that loads data at mount shows it after that step.
+A deep link is the URL at the start. Web: the page URL, with the base removed. Blitz: `--route=URL` in the arguments, and a link of the app's URL scheme (`boink build --url-scheme=NAME`, RECIPES "Deep links"). Android: a link of the app's URL scheme (`URL_SCHEME=NAME` for `apk.sh`), see "Links into the app". DVUI: the first argument of the app. The Back and Forward keys (Alt+Left, Alt+Right) work on Blitz and DVUI. On Blitz, a spec's staged answers come with the first step, so a page that loads data at mount shows it after that step.
 
 ### A router without files
 
@@ -1481,6 +1508,38 @@ On a value element, the compile error VALUE EVENT names the handler to use in pl
 | Multi-touch gestures | `Input.Pointers` | yes | yes | yes | yes |
 
 Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input.Pointers` for rotation), phases of a wheel gesture (momentum has no web API), `pointerType` strings other than mouse, pen and touch, and drag and drop. A list of recipes: [docs/RECIPES.md](RECIPES.md).
+
+### Keys on DVUI
+
+A DVUI template takes keys with `<boink:key>`. `event="keydown"` gets each key that no widget took, as `Dvui.on_key_down`; its `on` gets a `Dvui.KeyEvent` (`key`, `ctrl`, `shift` and so on). `event="shortcut"` takes one shortcut in `keys`, as `Dvui.shortcut`; its `on` gets the keys text. The element is mounted and unmounted with its block, so a shortcut can be there for one part of the window only.
+
+```html
+<script lang="roc">
+import core.Ctx
+
+Model : { last : Str, saves : U64, bold : U64, panel : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { last: "none", saves: 0, bold: 0, panel: Bool.True }
+</script>
+
+<window title="Keys">
+	<boink:key event="keydown" on={|e| last = e.key} />
+	<boink:key event="shortcut" keys="ctrl+s" on={|_| saves = saves + 1} />
+	<column pad="8" gap="4">
+		<label>{last}</label>
+		<label>{saves}</label>
+		{#if panel}
+			<column>
+				<boink:key event="shortcut" keys="ctrl+b" on={|_| bold = bold + 1} />
+				<label>{bold}</label>
+			</column>
+		{/if}
+	</column>
+</window>
+```
+
+`keys` is a fixed text: the modifiers `ctrl`, `shift`, `alt` and `cmd` in any order, then one key: a letter, a digit, `f1` to `f12`, or a name of `Dvui.Key` such as `enter`, `escape`, `space`, `page_up`, `left` or `slash`. A name that is not a key is a boink error. On macOS a template uses `<shortcut>` for this.
 
 ## Animation
 
@@ -1639,7 +1698,7 @@ The iOS app host has the same words (see [An iOS app](#an-ios-app)), so a view t
 
 When the user asks for reduced motion, no play runs. An enter shows its end state at once, an exit ends at once, and a `pose` jumps. On Android, an animator duration scale of 0 is the request. Another scale multiplies the times of every play.
 
-On DVUI the request is GNOME's "enable animations" setting (`gsettings get org.gnome.desktop.interface enable-animations`), which the app reads at its start and each time it gets the focus again. A system without that setting does not ask. `BOINK_REDUCED_MOTION=1` asks for less motion, and `BOINK_REDUCED_MOTION=0` does not, in place of the system.
+On DVUI the request is GNOME's "enable animations" setting (`gsettings get org.gnome.desktop.interface enable-animations`), which the app reads at its start and each time it gets the focus again. A system without that setting does not ask. On Windows the app reads the "show animations" setting of the system. On macOS a DVUI app does not read the system setting. `BOINK_REDUCED_MOTION=1` asks for less motion, and `BOINK_REDUCED_MOTION=0` does not, in place of the system.
 
 A template reads the two system settings with `<boink:media>`, on every target, DVUI included. The handler runs once when the node mounts, then on each change:
 
@@ -1917,7 +1976,7 @@ In Roc code (layer 3) the same loop is `Dvui.play(Tween.fade({}).forever().alter
 | `in:`, `out:`, `transition:` | yes | yes | yes | yes | yes | yes |
 | `animate:flip` | yes | yes | yes | in a `<vstack>` or `<hstack>` | in a `<column>`, `<row>` or `<form>` | yes |
 | `\|always`, `\|global` | yes | yes | yes | yes | yes | yes |
-| Reduced motion (the OS setting) | yes | yes | yes | yes | yes | yes |
+| Reduced motion (the OS setting) | yes | yes | Linux (GNOME) and Windows | yes | yes | yes |
 | `fade`, `fly`, `custom` | yes | yes | yes | yes | yes | yes |
 | `scale` | yes | yes | no | yes | yes | yes |
 | `slide` | yes | yes | yes | yes | error | error |
@@ -2661,6 +2720,25 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later; a window background on Android 10 and 11). To use your own, put a resource of the same name in the host project (`drawable/splash_icon`, `color/boink_splash_background`, `mipmap/ic_launcher_foreground`, `color/ic_launcher_background`). On iOS replace `LaunchLogo`, `LaunchBackground` and `AppIcon` in `Assets.xcassets` of the host.
+
+## Run a DVUI app in dev mode
+
+`boink dev` builds a DVUI app, opens its window, watches its files and sends each change to the running app. The header of `app.roc` names the release bundle of the platform, as `boink new --platform=dvui` writes it, so it needs only `roc` and `boink`.
+
+```sh
+boink new my-app --platform=dvui
+cd my-app
+boink dev app.roc              # or: boink dev app.roc -- /about
+```
+
+| What you do | What happens |
+|---|---|
+| Change the markup | The window shows the new markup. No build runs |
+| Change the code | boink builds the app. The app restarts and keeps its model |
+| Make a compile error | A "Build failed" window shows the report over the app. The app runs on with its last good build |
+| Fix the error | The "Build failed" window closes |
+| Change the shape of the model | The app starts fresh and shows "Model not kept: REASON" for 5 seconds |
+| A rebuild | The main window keeps its size and place. On Wayland it keeps its size only |
 
 ## Run a phone app in dev mode
 

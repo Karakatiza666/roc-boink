@@ -24,7 +24,7 @@ The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://ro
 
 It runs on the Boink block platform (`platforms/web/`), which updates only the DOM nodes that changed.
 
-For native desktop apps there is the Blitz platform (`platforms/blitz`), which takes the same HTML views and CSS: [docs/RECIPES.md](RECIPES.md#5-desktop-on-blitz), recipe 5. The DVUI platform (native Linux apps, a GPU UI drawn with DVUI: [docs/dvui/README.md](dvui/README.md)) is a full target: 0.0.8 brings it to feature parity with the other targets ([DVUI_PARITY_DESIGN.md](DVUI_PARITY_DESIGN.md)). The design is in [docs/BOINK_SIGNALS.md](BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](BOINK_LAYERS_AND_TEMPLATES.md).
+For native desktop apps there is the Blitz platform (`platforms/blitz`), which takes the same HTML views and CSS: [docs/RECIPES.md](RECIPES.md#5-desktop-on-blitz), recipe 5. The DVUI platform (native Linux apps, a GPU UI drawn with DVUI: [docs/dvui/README.md](dvui/README.md)) is a full target, on Linux, Windows and macOS (design: [DVUI_PARITY_DESIGN.md](DVUI_PARITY_DESIGN.md)). The design is in [docs/BOINK_SIGNALS.md](BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](BOINK_LAYERS_AND_TEMPLATES.md).
 
 
 The block platform has three layers, each its own Roc package:
@@ -137,7 +137,7 @@ view =
 	)
 ```
 
-Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI lowers `view` (its dev build draws from `ops` and reads `keep`); macOS draws from `ops` and reads `keep` and `dev` in a dev build. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](BUILD_FLAVORS.md).
+Every platform takes this shape, `main : App(Model)` (core's `App`): the web, Blitz, DVUI and macOS platforms, and the test-only spec platform. `App` has `init!` and `view`, and the optional fields `ops` (a template app's op list, which boink generates), `keep` (the model kept over a rebuild in dev mode) and `dev` (written by `boink dev` only). A platform reads an optional field with `main.?ops`, and the compiler drops the code of a field the app does not give. DVUI draws from `ops` (an app with no `ops` has its `view` lowered at run time) and reads `keep` in a dev build; macOS draws from `ops` and reads `keep` and `dev` in a dev build. `scripts/migrate-app-main.py FILE...` rewrites an old header `app [Model, init!, view(, ops)(, keep)]` to this form. Per platform: [docs/BUILD_FLAVORS.md](BUILD_FLAVORS.md).
 
 `examples/counter_l3/app.roc` names only `core` and `html`, so it builds under the release URLs as it is, once its three header paths are the URLs of `header.roc`. The examples and test pages that name a package no release holds build in a checkout only: `examples/ssr` (`site`, the local `examples/ssr/lib`), `examples/plugin` and `examples/docs_md` (`plugin`, `md`), and the test pages that import `spec`.
 

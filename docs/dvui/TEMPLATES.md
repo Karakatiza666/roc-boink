@@ -141,6 +141,19 @@ Rules that follow from this:
 
 An `{#each}` over a part value is read-only: a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH`.
 
+## Routes, forms, keys and subscriptions
+
+| In the template | What it does | Guide |
+|---|---|---|
+| `routes/` next to `app.roc` | pages, layouts, guards, a typed `Route` and `Router.push!`; see "Routes" in [README.md](README.md#routes) | [Routing](../GUIDE.md#routes-in-a-dvui-window) |
+| `<boink:title>` | the title of the window | [Search, title, deep links](../GUIDE.md#search-title-deep-links) |
+| `<boink:leave when={...}>` | holds a navigation of the router, and asks "Discard unsaved changes?" at a close of the main window | [Holding a leave](../GUIDE.md#holding-a-leave-boinkleave) |
+| `<form>`, `bind:` into a `Form`, `<button submit>` | form wiring: touch, edit, the error border, focus on the first invalid field, `maxlength`. Example `examples/dvui/form` | [Forms](../GUIDE.md#forms) |
+| `<boink:key event="keydown">`, `event="shortcut" keys="ctrl+s"` | keys that no widget took, and shortcuts. Example `examples/dvui/keys` | [Keys on DVUI](../GUIDE.md#keys-on-dvui) |
+| `<boink:media feature="prefers-color-scheme">`, `"prefers-reduced-motion"` | the system settings, at the mount and on each change | [Reduced motion](../GUIDE.md#reduced-motion-always) |
+| `<boink:frame>` | each frame while mounted, with the time in ms; drives `core.Timeline` | [A time line in the model](../GUIDE.md#a-time-line-in-the-model) |
+| `<boink:window event="...">` | the window events `files`, `scheme`, `focus`, `appearance`, `quit` | - |
+
 ## What a template cannot do on DVUI
 
 | Item | Use instead |
@@ -148,4 +161,5 @@ An `{#each}` over a part value is read-only: a write to the item, `bind:`, `sele
 | a status function (`Dvui.styled`) | the state props `hover:`, `pressed:`, `focused:`, `disabled:` with static values |
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
 | `style:` | none: DVUI has no CSS property holes |
+| `<a href>` | a button with `Router.push!` |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |

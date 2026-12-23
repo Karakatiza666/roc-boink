@@ -1453,12 +1453,20 @@ Test: `scripts/dev-blitz.sh <roc>` (headless, `--boink-check --boink-ui`), 21 ch
 
 | Part | DVUI | macOS |
 |---|---|---|
-| Roc platform | `main.roc` calls `Host.dev!` in a dev build and provides `roc_keep_save`, `roc_keep_load`; `view_for_host` takes `main.?ops` only under `main.?dev`, so a production build lowers `view` as before | The same; `view_for_host` draws from `ops` always |
+| Roc platform | `main.roc` calls `Host.dev!` in a dev build and provides `roc_keep_save`, `roc_keep_load`; `view_for_host` draws from `main.?ops` in every build | The same; `view_for_host` draws from `ops` always |
 | boink | Every DVUI build (0.0.8, D9 of TEMPLATE_TARGETS) has the op list: boink adds `ops: Foo.ops` (from `view = Foo.view`, `main.zig` `dvuiOps`) to the copy's literal; the dev build also gets `dev: {}` and `keep`. `--target=dvui-dev` is a name of the DVUI schema; level 2 runs `boink emit --target=dvui-dev` | `dev: {}` and `keep` in the copy |
-| Host | `host/dev.zig`: the kept model in `Engine.start`, the poll of `dev-specs` (`Engine.devSwap`), SIGTERM saves the model. The window loop polls every 50 ms; the script driver's step `dev MS` does the same headless (`--script`, also in the bundle's window host) | `engine/dev.zig` in the adapter (`boink_engine_dev_poll`, `_save`, `_place`); the Swift host (`host/Dev.swift`) restores the window's frame (`window main X Y W H`), polls every 50 ms and quits after the save; the Linux test host's step `dev MS` |
-| Tests | `scripts/dev-dvui.sh` (ci `dvui-tpl`): a examples/dvui/counter copy linked with the headless host (`zig build dvui-dev-host`); `tests/release/dvui_dev_url_test.sh` (`scripts/release-platforms.sh dvui-dev`, and the release check): a `boink new --platform=dvui` app on the release URL | `scripts/dev-macos.sh linux` (ci `macos-linux`) and `mac` (macOS CI job `devmode`) |
+| Host | `host/dev.zig`: the kept model in `Engine.start`, the poll of `dev-specs` (`Engine.devSwap`), SIGTERM (on Windows, the quit file `dev-state.quit`) saves the model. The poll also reads `dev-error` for the overlay (`windows.devOverlay`) and the state file's `window main X Y W H` for the window's place. The window loop polls every 50 ms; the script driver's step `dev MS` does the same headless (`--script`, also in the bundle's window host) | `engine/dev.zig` in the adapter (`boink_engine_dev_poll`, `_save`, `_place`); the Swift host (`host/Dev.swift`) restores the window's frame (`window main X Y W H`), polls every 50 ms and quits after the save; the Linux test host's step `dev MS` |
+| Tests | `scripts/dev-dvui.sh` (ci `dvui-tpl`): a examples/dvui/counter copy linked with the headless host (`zig build dvui-dev-host`), with a failed build and its fix and the window place; the overlay is drawn in `tests/dvui/apps/devoverlay.txt` (`dvui-test-walk`); `tests/release/dvui_dev_url_test.sh` (`scripts/release-platforms.sh dvui-dev`, and the release check): a `boink new --platform=dvui` app on the release URL | `scripts/dev-macos.sh linux` (ci `macos-linux`) and `mac` (macOS CI job `devmode`) |
 
-Differences from Blitz: no error overlay and no "model not kept" notice on either (a failed build's report and the `[host] dev:` lines go to boink's terminal); DVUI keeps no window place (SDL places a new window). After a swap the render law stops, as on Blitz (the static render is the build's).
+Differences from Blitz:
+
+| Item | DVUI | macOS |
+|---|---|---|
+| Error overlay | A floating window "Build failed" over the main window, with the report's first line and the whole report; an empty `dev-error` closes it | The report shows in the app (`engine/dev.zig`, `dev-error`) |
+| "Model not kept" | One line in that window for 5 s | A line in boink's terminal |
+| Window place | `window main X Y W H` in the state file; on Wayland SDL gives no position, so only the size is kept | Kept, `boink_engine_dev_place` |
+
+After a swap the render law stops, as on Blitz (the static render is the build's).
 
 ### 12.2 Language server
 
