@@ -113,13 +113,14 @@ In its own file, each block and the markup use the names of the other block with
 | One name in `<script>` and in `<script public>` | The error NAME CLASH: rename or remove one |
 | `component` on the tag of a `<script public>` | An error: `component` goes on the `<script>`, so a component with exports has two blocks |
 | Another file uses a name of your `<script>` | Roc's error, with a hint that says to move the name to `<script public>` |
-| A load (`user = users.at(id).from(get_user!)`) | It is private to its file. Write it in the `<script>` |
+| A load (`user = users.at(id).from(get_user!)`) in `<script public>` | The error LOAD EXPORT: a load is private to its file. Move it to the `<script>` |
+| Another file, also a `.roc` file, names a load | The error LOAD EXPORT. Read the cache of the load with `.at(..)`, declare a load on it there, or export a function of its state from `<script public>`: `user_state = \|m\| user(m)` |
 
 A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-16, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
 
 ### Private types
 
-A type of the `<script>` is private, but for `Model`, `Props` and `Binds`. A public type or value can still use a private type. Another file can then work with the value, and cannot write the name of the type.
+A type of the `<script>` is private, but for `Model` (or the name in `model="Name"`), `Props` and `Binds`. A public type or value can still use a private type. Another file can then work with the value, and cannot write the name of the type.
 
 | With a private type, another file can | It cannot |
 |---|---|
@@ -130,7 +131,7 @@ To let another file name the type, move it to `<script public>`.
 
 ### A name that looks like a known name
 
-A misspelled known name is a private definition that does nothing: a page with `gaurd` has no guard. boink gives the warning NEAR NAME, also in the editor.
+A misspelled known name is a private definition that does nothing: a page with `gaurd` has no guard. boink gives the warning NEAR NAME.
 
 | Case | Message |
 |---|---|
@@ -142,9 +143,17 @@ A misspelled known type, such as `Modle` or `Prop`, adds a line to the error tha
 
 To turn off the warning, rename the definition or use it.
 
+| Where | What NEAR NAME does |
+|---|---|
+| `boink check` | Exit code 2 when Roc has no error. Other boink warnings keep exit code 0 |
+| `boink build`, `boink run`, `boink dev` | Show the warning and go on |
+| The editor | Always shows it for a private definition. It may leave it out for a definition of `<script public>`: `boink check` decides |
+
+The `<script public>` definitions of a package get no NEAR NAME: the users of the package can read them.
+
 ### Move an app from `<script module>`
 
-`<script public>` was `<script module>` before. Run `boink migrate` in the app directory:
+`<script public>` was `<script module>` before. The old word is the error SCRIPT. In the text of a plugin, the error names the plugin, which must write `<script public>`. For your own templates, run `boink migrate` in the app directory:
 
 ```sh
 boink migrate            # rewrite the templates in place
