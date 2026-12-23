@@ -54,10 +54,12 @@
         .{ .name = "scroll", .attrs = .{ "spacing", "padding", "align", "palette" }, .doc = "a column that scrolls: Column with verticalScroll, ScrollView; a `ctx.scroll_to!` scrolls to an `id` in it" },
         .{ .name = "switch", .attrs = .{ "title", "checked", "enabled" }, .doc = "an on/off switch with an optional title; sends change (true or false)" },
         .{ .name = "slider", .attrs = .{ "value", "min", "max", "step", "enabled" }, .doc = "a slider from `min` (0) to `max` (100) in steps of `step` (1); sends input with the number" },
+        // GPU14: the surface of core `GpuDevice.surface!` (docs/design/gpu-worker-design.md 6.6).
+        .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: the app's kernels write it and `frame!` shows it; Android: AndroidExternalSurface (Vulkan); iOS has no GPU path yet (an empty view). Without `width` and `height` it fills the width and is 200 high" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
     .attributes = .{ "id", "width", "height", "aria-label", "pose" },
-    .void_elements = .{ "text-field", "picker", "image", "progress", "slider" },
+    .void_elements = .{ "text-field", "picker", "image", "progress", "slider", "gpu-surface" },
     // Presence: `indeterminate`, or `indeterminate={bool}` for a length that is not known yet; `hidden` and `secure` the same.
     .flag_attrs = .{ "indeterminate", "hidden", "selected", "secure" },
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },

@@ -54,8 +54,8 @@ object Wire {
     val SLOT_KINDS = setOf(0, 1, 2, 4, 5, 6, 7, 16, 17)
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
-    val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider")
-    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step")
+    val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface")
+    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name")
     val EVENT = listOf("click", "input", "change", "submit", "close")
     val LENGTH = listOf("wrap", "fill", "fixed:", "min:", "max:")
     val HALIGN = listOf("start", "center", "end")
@@ -111,6 +111,7 @@ object Wire {
         "scroll" to (listOf("spacing", "padding", "align", "palette") to listOf()),
         "switch" to (listOf("title", "checked", "enabled") to listOf("change")),
         "slider" to (listOf("value", "min", "max", "step", "enabled") to listOf("input")),
+        "gpu-surface" to (listOf("name") to listOf()),
     )
 }
 

@@ -1,0 +1,24 @@
+# tests/android/gpu_tpl on the Android recording sink with wgpu-native ($BOINK_WGPU_LIB, android-gpu-test):
+# the groups of the shared GPU spec list (tests/spec/specs/gpu_kinds.scm, gpu_owners.scm, gpu_surface.scm)
+# on the Android engine. Answers come in at `await-work` only, so the transcript is the same each time.
+start
+click button "kinds"
+await-work
+# A `Task` buffer goes with its task: the probe of another task gets Invalid.
+click button "hold"
+await-work
+click button "stop"
+click button "probe"
+await-work
+# A cancel during a dispatch: the task writes nothing more; the device works after it.
+click button "long"
+click button "stop-long"
+await-work
+click button "after"
+await-work
+# The surface `pic` with no window (an offscreen screen) of 40 x 20 device pixels: one surface, a frame.
+gpu-surface pic 40 20
+click button "surface"
+await-work
+gpu-surface pic gone
+dump

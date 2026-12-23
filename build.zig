@@ -1107,7 +1107,7 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
 
     const lic = b.step("wgpu-licenses", "The license list of wgpu-native v29.0.1.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
-    const with_gpu = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test, wgpu-licenses and dvui-gpu-surface") orelse false;
+    const with_gpu = gpuFlag(b);
     addGpuSurface(b, with_gpu, dvui);
     if (!with_gpu) {
         step.dependOn(&b.addFail("gpu-zig-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
@@ -1179,6 +1179,11 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
         root.addImport("gpu", m);
         const obj = b.addObject(.{ .name = b.fmt("gpu-{s}", .{x[0]}), .root_module = root });
         step.dependOn(&obj.step);
+    }
+    // GPU14: libboink_gpu.a of both Android ABIs (export.zig, wgpu-native loaded at run time).
+    for ([_]std.Target.Cpu.Arch{ .aarch64, .x86_64 }) |arch| {
+        const lib = androidGpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = arch, .os_tag = .linux, .abi = .android, .android_api_level = 28 })) orelse return;
+        step.dependOn(&lib.step);
     }
 }
 
@@ -1266,6 +1271,14 @@ fn addGpuSurface(b: *std.Build, with_gpu: bool, dvui: DvuiOptions) void {
 }
 
 /// The SwiftShader Vulkan ICD of the Playwright headless shell (tools/ms-playwright), if any.
+var gpu_flag: ?bool = null;
+
+/// The option -Dgpu (read once: the Android steps and the GPU steps both ask).
+fn gpuFlag(b: *std.Build) bool {
+    if (gpu_flag == null) gpu_flag = b.option(bool, "gpu", "Fetch wgpu-native for gpu-zig-test, wgpu-licenses, dvui-gpu-surface and android-gpu-test") orelse false;
+    return gpu_flag.?;
+}
+
 fn swiftshaderIcd(b: *std.Build) ?[]const u8 {
     const io = b.graph.io;
     var dir = b.root.root_dir.handle.openDir(io, "tools/ms-playwright", .{ .iterate = true }) catch return null;
@@ -1391,6 +1404,7 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
 //       scripts/android-device.sh test: counter, rows, fade, motion, tasks (examples/android), lazy, crash, persist and net; ANDROID_DEVICE_GROUP=G runs one group (each fits in 600 s)
 //       (tests/android/{lazy,crash}_tpl) linked for the mode's ABI, one debug APK each, then
 //       tests/android/device.py: PASS or FAIL per item
+//       -Dgpu adds tests/android/gpu_tpl (the group gpu, GPU14) with libboink_gpu.a and wgpu-native
 fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     const step = b.step("android-device", "Run the A9 checklist (load, ABI, tasks, counter, IME, focus/scroll, anims, rotation, back, teardown, the lazy list, ART signals, fatal, persist, net) on a device: -Dandroid-serial=S, -Dandroid-device-mode=emulator|phone");
     const serial = b.option([]const u8, "android-serial", "zig build android-device: the adb serial of the device");
@@ -1458,8 +1472,17 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "net", .dir = "examples/android/net", .module = "Net" },
     };
     const only = b.option([]const u8, "android-device-only", "zig build android-device: build only this app (a name of the list above)") orelse "";
+    // GPU14: with -Dgpu, the app of the group gpu, its libboink_gpu.a and wgpu-native.
+    const gpu_app = [_]@TypeOf(apps[0]){.{ .name = "gpu", .dir = "tests/android/gpu_tpl", .module = "Groups" }};
+    const with_gpu = gpuFlag(b);
+    if (with_gpu) {
+        const lib = androidGpuLib(b, target) orelse return;
+        const wd = wgpuAndroidDir(b, if (arch == .aarch64) "arm64-v8a" else "x86_64") orelse return;
+        run.addPrefixedFileArg("GPU_A=", lib.getEmittedBin());
+        run.addPrefixedDirectoryArg("WGPU_DIR=", wd);
+    }
     var last: ?*std.Build.Step = null;
-    for (apps) |app| {
+    for (if (with_gpu) &(apps ++ gpu_app) else &apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
         const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", b.fmt("--target={s}", .{roc_target}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("device-{s}.a", .{app.name}));
@@ -1570,6 +1593,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         },
     }) });
     addJobs(b, engine.root_module);
+    addAndroidGpu(b, engine.root_module);
     real.root_module.linkLibrary(engine);
     real.root_module.addObjectFile(x64_app.?);
     real.setVersionScript(b.path("platforms/android/engine/libboink_app.map"));
@@ -1688,6 +1712,7 @@ fn androidEngineLib(b: *std.Build, dir: std.Build.LazyPath, target: std.Build.Re
         }),
     });
     addJobs(b, lib.root_module);
+    addAndroidGpu(b, lib.root_module);
     // A8: --gc-sections drops the code that the app does not reach (dev mode without `roc_dev`).
     lib.link_function_sections = true;
     lib.link_data_sections = true;
@@ -1712,6 +1737,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         },
     }) });
     addJobs(b, host.root_module);
+    addAndroidGpu(b, host.root_module);
     const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net}, tests/android/lazy_tpl and tests/spec/loads_l3/android.roc for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
     // `app`: an L3 app at that path, with `module` the .roc module beside it.
@@ -1753,6 +1779,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "top", .module = "Top", .in = "tests" },
         // LD4: `Loaded` and `View.load` in L3 (the app of tests/spec/specs/loads.scm): a chain, B1 to B6, the sweep.
         .{ .name = "loads", .module = "Loads", .app = "tests/spec/loads_l3/android.roc" },
+        // GPU14: the GPU kinds with no wgpu-native (status 3, the library is not in the app); with it: android-gpu-test.
+        .{ .name = "gpu", .module = "Groups", .in = "tests" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1804,6 +1832,7 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         run.has_side_effects = true;
         run.stdio = .inherit;
         last = &run.step;
+        if (std.mem.eql(u8, app.name, "gpu")) addAndroidGpuTest(b, host.getEmittedBin(), app_a, update);
     }
     step.dependOn(last);
 
@@ -1818,6 +1847,47 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
     if (boink_step) |s| dev.step.dependOn(s);
     b.step("dev-android", "boink dev on an Android app with a fake adb: a build, a markup swap, a rebuild with the model kept, a compile error on the app, the quit file (scripts/dev-android.sh)").dependOn(&dev.step);
     addMobileParity(b, roc, dir, host);
+}
+
+// GPU14: the GPU kinds of the Android engine on wgpu-native, on the recording sink.
+//   zig build -Dgpu android-gpu-test  tests/android/gpu_tpl with the Linux x64 libwgpu_native.so
+//                                     ($BOINK_WGPU_LIB) on a Vulkan ICD (the SwiftShader ICD here):
+//                                     tests/android/gpu-lib.steps against gpu-lib.out
+fn addAndroidGpuTest(b: *std.Build, host: std.Build.LazyPath, app_a: std.Build.LazyPath, update: bool) void {
+    const step = b.step("android-gpu-test", "The GPU kinds of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps (needs -Dgpu)");
+    if (!gpuFlag(b)) {
+        step.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        return;
+    }
+    const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
+    const gpu = androidGpuLib(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu })) orelse return;
+    // The sink with libboink_gpu.a, as apk.sh links a GPU app (the table is a weak reference: -u).
+    const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", "x86_64-linux-gnu", "-Wl,-u,boink_gpu_api", "-ldl", "-o" });
+    const exe = link.addOutputFileArg("android-gpu-lib");
+    link.addFileArg(host);
+    link.addFileArg(app_a);
+    link.addFileArg(gpu.getEmittedBin());
+    const run = b.addSystemCommand(&.{
+        "sh", "-c",
+        \\echo "[android-gpu] gpu-lib"
+        \\BOINK_WGPU_LIB="$6" timeout 300 "$1" "$2" > "$4"; c=$?
+        \\if [ "$5" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
+        \\[ "$c" = 0 ] || { echo "[android-gpu] exit $c"; exit 1; }
+        ,
+        "sh",
+    });
+    run.addFileArg(exe);
+    run.addFileArg(b.path("tests/android/gpu-lib.steps"));
+    run.addFileArg(b.path("tests/android/gpu-lib.out"));
+    _ = run.addOutputFileArg("gpu-lib.out");
+    run.addArg(if (update) "1" else "0");
+    run.addFileArg(dep.path("lib/libwgpu_native.so"));
+    if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
+        if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
+    }
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    step.dependOn(&run.step);
 }
 
 // The parity spine of the mobile hosts (experiments/skip-cross-compile PLAN.md P1).
@@ -2074,6 +2144,63 @@ fn addIosArchive(b: *std.Build, roc: []const u8) void {
 /// guard.zig and os.zig), shared unchanged.
 fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
+}
+
+/// The GPU kinds of the Android engine module `m` (GPU14): only the C table of hostlib/gpu/api.zig.
+/// The engine reaches `libboink_gpu.a` (androidGpuLib) through a weak reference, so the engine
+/// needs no wgpu-native file and an app that does not call core GpuDevice has no GPU code.
+fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
+    m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = m.resolved_target, .optimize = m.optimize }));
+}
+
+/// WGPU_DIR of platforms/android/apk.sh for one ABI (GPU14): ABI/libwgpu_native.so of the lazy entry
+/// and THIRD_PARTY_LICENSES.md, the license list of wgpu-native (scripts/wgpu-licenses.py, needs
+/// cargo). Null until the entries are fetched (-Dgpu).
+fn wgpuAndroidDir(b: *std.Build, abi: []const u8) ?std.Build.LazyPath {
+    const dep = b.lazyDependency(if (std.mem.eql(u8, abi, "arm64-v8a")) "wgpu_android_aarch64" else "wgpu_android_x86_64", .{});
+    const src = b.lazyDependency("wgpu_native_src", .{});
+    const d = dep orelse return null;
+    const sr = src orelse return null;
+    const lic = b.addSystemCommand(&.{ "python3", "-I", "scripts/wgpu-licenses.py", "--src" });
+    lic.addDirectoryArg(sr.path("."));
+    lic.addArg("--new");
+    const out = lic.addOutputDirectoryArg("wgpu");
+    const wf = b.addWriteFiles();
+    _ = wf.addCopyFile(d.path("lib/libwgpu_native.so"), b.fmt("{s}/libwgpu_native.so", .{abi}));
+    _ = wf.addCopyFile(out.path(b, "THIRD_PARTY_LICENSES.md"), "THIRD_PARTY_LICENSES.md");
+    return wf.getDirectory();
+}
+
+/// `libboink_gpu.a` of one target (GPU14): hostlib/gpu/gpu.zig behind the table `boink_gpu_api`
+/// (export.zig), with wgpu-native loaded at run time, so it needs only webgpu.h: the lazy entry
+/// wgpu_android_aarch64 (every zip of the tag has the same headers), translated as the glibc twin
+/// of the target (same C layout; Zig has no bionic headers). Null until the entry is fetched (-Dgpu).
+fn androidGpuLib(b: *std.Build, target: std.Build.ResolvedTarget) ?*std.Build.Step.Compile {
+    const dep = b.lazyDependency("wgpu_android_aarch64", .{}) orelse return null;
+    const t = target.result;
+    const twin = b.resolveTargetQuery(.{ .cpu_arch = t.cpu.arch, .os_tag = .linux, .abi = .gnu });
+    const tc = b.addTranslateC(.{ .root_source_file = b.path("hostlib/gpu/wgpu_c.h"), .target = twin, .optimize = .ReleaseSafe });
+    tc.addIncludePath(dep.path("include"));
+    const api = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = target, .optimize = .ReleaseSafe });
+    const gpu = b.createModule(.{
+        .root_source_file = b.path("hostlib/gpu/gpu.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .pic = true,
+        .stack_check = false,
+        .imports = &.{.{ .name = "wgpu_c", .module = tc.createModule() }},
+    });
+    const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_gpu", .root_module = b.createModule(.{
+        .root_source_file = b.path("hostlib/gpu/export.zig"),
+        .target = target,
+        .optimize = .ReleaseSafe,
+        .pic = true,
+        .stack_check = false,
+        .imports = &.{ .{ .name = "gpu", .module = gpu }, .{ .name = "api", .module = api } },
+    }) });
+    lib.link_function_sections = true;
+    lib.link_data_sections = true;
+    return lib;
 }
 
 /// The byte jobs of `core.Worker` (hostlib/jobs/jobs.zig, kinds 140 to 142) for the engine module

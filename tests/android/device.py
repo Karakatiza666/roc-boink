@@ -29,6 +29,7 @@ then `run-as` reads files/probe.json). Where a state is compared, it is the P1 c
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,8 @@ DIALOG_ITEMS = ["show", "cancel", "root", "back", "guard", "sheet"]
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
 PLAY_ITEMS = ["first", "passes", "mix", "idle", "away", "rotation", "reduced", "scale", "list", "wrong", "cost"]
+# The items of the GPU kinds (GPU14, on gpu.apk: tests/android/gpu_tpl).
+GPU_ITEMS = ["kinds", "owners", "surface", "return"]
 # item: the APK it runs on, in run order.
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
@@ -93,6 +96,8 @@ ITEMS = [
     # `Mobile.share!`, `copy!`, `haptic!` and `app-state` (tests/android/phone_tpl, on phone.apk).
     ("phone-share", "phone"), ("phone-copy", "phone"), ("phone-haptic", "phone"), ("phone-state", "phone"),
     ("persist-relaunch", "persist"), ("persist-kill", "persist"), ("persist-remove", "persist"), ("session-gone", "persist"), ("lock", "persist"),
+    # GPU14: core GpuDevice and Gpu on Vulkan (tests/android/gpu_tpl, on gpu.apk).
+    *[("gpu-" + i, "gpu") for i in GPU_ITEMS],
     ("query-load", "net"), ("query-cache", "net"), ("http-cancel", "net"), ("http-timeout", "net"), ("cookies", "net"), ("redirect", "net"), ("patch", "net"),
 ]
 # Each group fits in 600 s (the time limit of a run). Every item is in exactly one group.
@@ -115,6 +120,7 @@ GROUPS = {
     "value": ["value"],
     "phone": ["phone-share", "phone-copy", "phone-haptic", "phone-state"],
     "persist": ["persist-relaunch", "persist-kill", "persist-remove", "session-gone", "lock"],
+    "gpu": ["gpu-" + i for i in GPU_ITEMS],
     "net": ["query-load", "query-cache", "http-cancel", "http-timeout", "cookies", "redirect", "patch"],
 }
 NET_PORT = 8765
@@ -1773,6 +1779,97 @@ class Run:
             raise Fail("the check build logged no refused line for the dropped handler (logcat Boink: " + repr(log[:2]) + ")")
         self.d.no_crash(pid)
         return "tree 2/1/end/leaf 0, deeper and wider rebuild, click local, dropped inert; refused line: " + log[0].split(": ", 1)[-1][:90]
+
+    # ------------------------------------------------------------ gpu.apk (GPU14)
+
+    GPU_KINDS = "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported"
+
+    def gpu_log(self, pred, what, timeout=30):
+        """The text of the log node when `pred` holds; a GPU error line fails at once with its text."""
+        end = time.time() + timeout
+        while True:
+            t = [x for x in texts(self.d.state()["tree"]) if x.startswith(("read", "unsupported", "no GPU", "holding", "one surface", "invalid", "lost", "out of memory"))]
+            line = t[0] if t else ""
+            if pred(line):
+                return line
+            if line.startswith(("unsupported", "no GPU", "lost", "out of memory")) or time.time() > end:
+                raise Fail(f"{what}: the log is {line!r}")
+            time.sleep(0.3)
+
+    def gpu_device(self):
+        """The adapter of the app's device, from the engine's log line (`gpu: device ...`)."""
+        lines = [l for l in self.d.logcat("-s", "Boink").splitlines() if "gpu: device" in l]
+        return lines[-1].split("gpu: device", 1)[1].strip() if lines else "?"
+
+    def t_gpu_kinds(self):
+        """The kinds of the shared spec list: round trips, kernels, Invalid answers, the stage 2 kinds Unsupported."""
+        self.d.logcat("-c")
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.d.tap("kinds")
+        line = self.gpu_log(lambda l: l.startswith(self.GPU_KINDS), "kinds")
+        self.d.no_crash(pid)
+        return f"{line[:40]}...; device {self.gpu_device()}"
+
+    def t_gpu_owners(self):
+        """A `Task` buffer goes with its task; a cancel of a task that waits for the GPU; the device works after it."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.d.tap("hold")
+        self.gpu_log(lambda l: l == "holding", "hold")
+        self.d.tap("stop")
+        self.d.tap("probe")
+        self.gpu_log(lambda l: l == "holding | the task buffer is freed", "probe")
+        root = self.d.ui()
+        self.d.tap("long", root=root, settle=0.2)
+        self.d.tap("stop-long", root=root)
+        self.d.tap("after")
+        line = self.gpu_log(lambda l: l == "holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12", "after the cancel")
+        self.d.no_crash(pid)
+        return line
+
+    def gpu_frame(self):
+        """Tap `surface`; the line and the colors of the surface's picture (left top, right bottom) on the screen."""
+        frames = lambda l: l.count("framed")
+        before = frames(self.gpu_log(lambda l: True, "before surface"))
+        self.d.tap("surface")
+        line = self.gpu_log(lambda l: frames(l) > before and re.fullmatch(r"one surface; \d+x\d+; framed", l.split(" | ")[-1]) is not None, "surface").split(" | ")[-1]
+        time.sleep(0.5)
+        view = [n for n in self.d.ui().iter("node") if n.get("class") == "android.view.SurfaceView"]
+        if len(view) != 1:
+            raise Fail(f"{len(view)} SurfaceView nodes, not 1")
+        x1, y1, x2, y2 = self.d.box(view[0])
+        raw = self.d.adb_bytes("exec-out", "screencap")
+        w, h = struct.unpack_from("<2I", raw)
+        start = len(raw) - w * h * 4
+        at = lambda x, y: tuple(raw[start + (y * w + x) * 4 :][:3])
+        a, b = at(x1 + 4, y1 + 4), at(x2 - 5, y2 - 5)
+        # The kernel: red by x, green by y, blue 0.5.
+        if not (a[0] < 40 and a[1] < 40 and b[0] > 200 and b[1] > 200 and all(100 < p[2] < 160 for p in (a, b))):
+            raise Fail(f"the surface shows {a} at its top left and {b} at its bottom right, not the gradient")
+        return line, a, b
+
+    def t_gpu_surface(self):
+        """`surface!` of the element: one surface, its size in pixels; a kernel writes it and `frame!` shows it."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        line, a, b = self.gpu_frame()
+        self.d.no_crash(pid)
+        return f"{line}; pixels {a} to {b}"
+
+    def t_gpu_return(self):
+        """Home lets the window go (the engine first), the return gives a new one: the next frame shows again."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.gpu_frame()
+        self.d.key("3")
+        time.sleep(2)
+        self.d.launch()
+        line, a, b = self.gpu_frame()
+        if self.d.pid() != pid:
+            raise Fail("the process ended")
+        self.d.no_crash(pid)
+        return f"after Home: {line}; pixels {a} to {b}"
 
     # ------------------------------------------------------------ run
 

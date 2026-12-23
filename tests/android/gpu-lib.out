@@ -1,0 +1,142 @@
+> start
+= TEMPLATE 1 PROTO 22 ATTRDEF 9 HANDLER 8 CLONE 1 TEXT 1 ATTR 6 | views 13 calls 7 blocks 1
+> click button "kinds"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t1 start
+  @0 t1 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t1 gpu 120: 200
+  @0 t1 gpu 122: asked
+  @0 t1 gpu 122: 200
+  @0 t1 gpu 124: asked
+  @0 t1 gpu 124: 200
+  @0 t1 gpu 126: asked
+  @0 t1 gpu 126: 200
+  @0 t1 gpu 121: asked
+  @0 t1 gpu 121: 200
+  @0 t1 gpu 125: asked
+  @0 t1 gpu 125: 200
+  @0 t1 gpu 126: asked
+  @0 t1 gpu 126: 200
+  @0 t1 gpu 123: asked
+  @0 t1 gpu 123: 200
+  @0 t1 gpu 121: asked
+  @0 t1 gpu 121: 200
+  @0 t1 gpu 125: asked
+  @0 t1 gpu 125: 200
+  @0 t1 gpu 126: asked
+  @0 t1 gpu 126: 200
+  @0 t1 gpu 122: asked
+  @0 t1 gpu 122: 200
+  @0 t1 gpu 125: asked
+  @0 t1 gpu 125: 9
+  @0 t1 gpu 121: asked
+  @0 t1 gpu 121: 9
+  @0 t1 gpu 126: asked
+  @0 t1 gpu 126: 9
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> click button "hold"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t2 start
+  @0 t2 gpu 120: asked
+> await-work
+= TEXT 1 TIMER 1 | views 0 calls 1 blocks 1 tasks 1
+  @0 t2 gpu 120: 200
+  @0 t2 gpu 123: asked
+  @0 t2 gpu 123: 200
+  @0 t2 write (calls 1)
+  @0 t2 sleep 600000
+> click button "stop"
+= TIMER_CANCEL 1 | views 0 calls 0 blocks 1
+  @0 t2 cancel (key)
+  @0 t2 sleep: canceled
+  @0 t2 write dropped (canceled)
+  @0 t2 end (canceled)
+> click button "probe"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t3 start
+  @0 t3 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t3 gpu 120: 200
+  @0 t3 gpu 126: asked
+  @0 t3 gpu 126: 9
+  @0 t3 write (calls 1)
+  @0 t3 write (calls 1)
+  @0 t3 end
+> click button "long"
+= TEXT 1 | views 0 calls 1 blocks 1 tasks 1
+  @0 t4 start
+  @0 t4 write (calls 1)
+  @0 t4 gpu 120: asked
+> click button "stop-long"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t4 cancel (key)
+  @0 t5 start
+  @0 t4 write dropped (canceled)
+  @0 t4 end (canceled)
+  @0 t5 write (calls 1)
+  @0 t5 write (calls 1)
+  @0 t5 end
+> await-work
+= | views 0 calls 0 blocks 1
+> click button "after"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t6 start
+  @0 t6 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t6 gpu 120: 200
+  @0 t6 gpu 122: asked
+  @0 t6 gpu 122: 200
+  @0 t6 gpu 121: asked
+  @0 t6 gpu 121: 200
+  @0 t6 gpu 125: asked
+  @0 t6 gpu 125: 200
+  @0 t6 gpu 126: asked
+  @0 t6 gpu 126: 200
+  @0 t6 write (calls 1)
+  @0 t6 write (calls 1)
+  @0 t6 end
+> gpu-surface pic 40 20
+= | views 0 calls 0 blocks 1
+> click button "surface"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t7 start
+  @0 t7 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t7 gpu 120: 200
+  @0 t7 gpu 128: asked
+  @0 t7 gpu 128: 200
+  @0 t7 gpu 128: asked
+  @0 t7 gpu 128: 200
+  @0 t7 gpu 121: asked
+  @0 t7 gpu 121: 200
+  @0 t7 gpu 125: asked
+  @0 t7 gpu 125: 200
+  @0 t7 gpu 130: asked
+  @0 t7 gpu 130: 200
+  @0 t7 write (calls 1)
+  @0 t7 write (calls 1)
+  @0 t7 end
+> gpu-surface pic gone
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (gpu-surface :id "pic" :name "pic" :height "fixed:120")
+    (row :spacing "4"
+      (button "kinds")
+      (button "hold")
+      (button "stop")
+      (button "probe"))
+    (row :spacing "4"
+      (button "long")
+      (button "stop-long")
+      (button "after")
+      (button "surface"))
+    (text :id "log" "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported | holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12 | one surface; 40x20; framed")))

@@ -168,6 +168,8 @@ export fn boink_engine_ask(_: [*c]u32, _: [*c]u32, _: [*c][*c]const u8, len: [*c
     return 0;
 }
 
+export fn boink_engine_gpu_surface(_: [*c]const u8, _: usize, _: ?*anyopaque, _: u32, _: u32, _: u32) void {}
+
 export fn boink_engine_work_done() void {
     _ = entry("work-done");
 }

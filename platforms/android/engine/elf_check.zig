@@ -27,7 +27,11 @@ const BIONIC = [_][]const u8{
     "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_signal", "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize",
     "flock",                "mkdir",
     "__emutls_get_address",
+    // GPU14: the wait of the GPU kinds (tasks.zig).
+    "pthread_cond_broadcast", "pthread_cond_timedwait", "clock_gettime",
 };
+/// GPU14: the table of libboink_gpu.a, a weak reference (linked only into an app that calls core GpuDevice).
+const GPU_WEAK = [_][]const u8{"boink_gpu_api"};
 /// The Roc runtime and the hosted functions (platforms/android/Host.roc).
 const ROC_DEFINED = [_][]const u8{
     "roc_alloc",      "roc_dealloc", "roc_realloc", "roc_dbg",       "roc_expect_failed", "roc_crashed", "roc_timer", "roc_cancel",
@@ -141,7 +145,7 @@ test "android libboink_engine.a: the header's entries and the Roc symbols are de
     };
     for (s.undef.keys()) |n| {
         if (s.def.contains(n) or s.hidden.contains(n)) continue;
-        if (contains(&ROC_ENTRIES, n) or contains(&BIONIC, n) or callbacks.contains(n)) continue;
+        if (contains(&ROC_ENTRIES, n) or contains(&BIONIC, n) or contains(&GPU_WEAK, n) or callbacks.contains(n)) continue;
         std.debug.print("undefined and not allowed: {s}\n", .{n});
         bad = true;
     }

@@ -1,0 +1,7 @@
+# tests/android/gpu_tpl on the Android recording sink linked without libboink_gpu.a: the first GPU
+# kind answers status 3, as on a host with no GPU path, and the app shows the error. With the
+# archive and wgpu-native: tests/android/gpu-lib.steps (zig build -Dgpu android-gpu-test).
+start
+click button "kinds"
+await-work
+dump

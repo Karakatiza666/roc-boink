@@ -163,6 +163,7 @@ fn boink_engine_lazy_pin(block: u64, slot: u32, row: u64) void {
     entry.boink_engine_lazy_pin(block, slot, row);
     Corpus.intent("pin", .{ block, slot, row }, null, null);
 }
+extern fn boink_engine_gpu_surface(name: [*]const u8, len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) void;
 extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
@@ -2932,6 +2933,18 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         // Worker answers (pf.Worker and core.Worker), as the spec step.
         if (w.len != 1) return error.BadStep;
         try awaitWork(s);
+    } else if (eq(u8, verb, "gpu-surface")) {
+        // GPU14: `gpu-surface NAME W H` lays out the surface NAME with no window (an offscreen
+        // screen), `gpu-surface NAME gone` lets it go. Android's GpuSurface.kt does it for an element.
+        if (w.len != 3 and w.len != 4) return error.BadStep;
+        if (w.len == 3) {
+            if (!eq(u8, w[2], "gone")) return error.BadStep;
+            boink_engine_gpu_surface(w[1].ptr, w[1].len, null, 0, 0, 2);
+        } else {
+            const pw = std.fmt.parseInt(u32, w[2], 10) catch return error.BadStep;
+            const ph = std.fmt.parseInt(u32, w[3], 10) catch return error.BadStep;
+            boink_engine_gpu_surface(w[1].ptr, w[1].len, null, pw, ph, 0);
+        }
     } else if (eq(u8, verb, "worker-pool")) {
         if (w.len != 2) return error.BadStep;
         boink_engine_test_worker_pool(std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep);

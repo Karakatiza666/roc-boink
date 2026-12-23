@@ -528,6 +528,13 @@ export fn boink_engine_work_done() callconv(.c) void {
     tasks.workDone();
 }
 
+/// A GPU surface element (GPU14; Android's `gpu-surface`, main thread, outside the engine): `what`
+/// 0 laid out with `native` (an ANativeWindow; null: none) at `w` x `h` device pixels, 1 a new
+/// size, 2 it goes (returns when the GPU thread has let go of `native`). macOS and iOS: no effect.
+export fn boink_engine_gpu_surface(name_ptr: ?[*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void {
+    tasks.gpuSurface(bytes(name_ptr, name_len), native, w, h, what);
+}
+
 /// Storage and picked files (M11, M13; hostlib/store.zig): the maps outlive
 /// `boink_engine_deinit`, so a spec's `reload` keeps the store; a change of the local area goes
 /// to Swift (`boink_host_storage_write`, UserDefaults).
@@ -697,7 +704,9 @@ fn testWorkers(out: [*]u64) callconv(.c) void {
 /// `await-work`: 1 a reply is waiting (then call `boink_engine_work_done`), 0 no job in
 /// flight, 2 none came within `ms` of real time.
 fn testWorkWait(ms: u64) callconv(.c) u32 {
-    // `core.Worker` jobs first (hostlib/jobs), then the closures of `pf.Worker`.
+    // GPU answers (GPU14), then `core.Worker` jobs (hostlib/jobs), then the closures of `pf.Worker`.
+    const g = tasks.gpuWaitReply(ms);
+    if (g != 0) return g;
     const j = jobs.waitReply(ms);
     if (j == 1) return 1;
     const w = workers.waitReply(ms);

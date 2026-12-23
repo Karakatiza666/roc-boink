@@ -487,6 +487,8 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         }
         // GP4: a window over all (Dialog.kt); nothing in its place.
         Screens.DIALOG -> DialogView(host, n)
+        // GPU14: the surface of core GpuDevice (GpuSurface.kt).
+        "gpu-surface" -> GpuSurface(n, mod)
         else -> {}
     }
 }

@@ -441,36 +441,36 @@ const Gpu = struct {
         for (g.waiters.items) |w| g.s.gpa.free(w.name);
         g.waiters.deinit(g.s.gpa);
         if (g.blit) |b| {
-            for (b.pipes) |p| if (p) |x| c.wgpuRenderPipelineRelease(x.p);
-            c.wgpuShaderModuleRelease(b.module);
+            for (b.pipes) |p| if (p) |x| lib.wgpuRenderPipelineRelease(x.p);
+            lib.wgpuShaderModuleRelease(b.module);
         }
-        if (g.queue != null) c.wgpuQueueRelease(g.queue);
-        if (g.device != null) c.wgpuDeviceRelease(g.device);
-        if (g.adapter != null) c.wgpuAdapterRelease(g.adapter);
-        if (g.instance != null) c.wgpuInstanceRelease(g.instance);
+        if (g.queue != null) lib.wgpuQueueRelease(g.queue);
+        if (g.device != null) lib.wgpuDeviceRelease(g.device);
+        if (g.adapter != null) lib.wgpuAdapterRelease(g.adapter);
+        if (g.instance != null) lib.wgpuInstanceRelease(g.instance);
     }
 
     fn releaseObj(ctx: ?*anyopaque, _: table.Kind, obj: *Obj) void {
         const g: *Gpu = @ptrCast(@alignCast(ctx.?));
         switch (obj.*) {
             .buffer => |b| {
-                c.wgpuBufferDestroy(b.b);
-                c.wgpuBufferRelease(b.b);
+                lib.wgpuBufferDestroy(b.b);
+                lib.wgpuBufferRelease(b.b);
             },
             .texture => |t| {
-                c.wgpuTextureDestroy(t);
-                c.wgpuTextureRelease(t);
+                lib.wgpuTextureDestroy(t);
+                lib.wgpuTextureRelease(t);
             },
             .pipeline => |p| {
-                c.wgpuComputePipelineRelease(p.p);
+                lib.wgpuComputePipelineRelease(p.p);
                 g.s.gpa.free(p.bindings);
             },
             .surface => |sf| {
                 if (g.known.getPtr(sf.name)) |k| k.id = null;
                 g.dropSurfaceTextures(sf);
                 if (sf.wsurf != null) {
-                    if (sf.configured) c.wgpuSurfaceUnconfigure(sf.wsurf);
-                    c.wgpuSurfaceRelease(sf.wsurf);
+                    if (sf.configured) lib.wgpuSurfaceUnconfigure(sf.wsurf);
+                    lib.wgpuSurfaceRelease(sf.wsurf);
                 }
                 // Waits of 129 on this surface answer 9 (stale).
                 var i: usize = g.waiters.items.len;
@@ -611,6 +611,11 @@ const Gpu = struct {
 
     fn open(g: *Gpu) void {
         g.opened = true;
+        // A loaded library that is not in the app: status 3, as on a host with no GPU path.
+        if (dynamic) if (Dyn.load(&g.fail_buf)) |t| {
+            g.fail = .{ .status = 3, .text = t };
+            return;
+        };
         const bits = g.backendBits();
         const want = g.knownNative();
         // Linux: Vulkan, then OpenGL, each in its own instance. Only OpenGL's gets the display, and
@@ -625,7 +630,7 @@ const Gpu = struct {
         }
 
         var info = std.mem.zeroes(c.WGPUAdapterInfo);
-        if (c.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
+        if (lib.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
             const be: []const u8 = switch (info.backendType) {
                 c.WGPUBackendType_Vulkan => "Vulkan",
                 c.WGPUBackendType_Metal => "Metal",
@@ -638,7 +643,7 @@ const Gpu = struct {
             const dn = copyView(&dev, info.device);
             const t = std.fmt.bufPrint(&g.adapter_text, "{s} ({s})", .{ dev[0..dn], be }) catch g.adapter_text[0..0];
             g.adapter_len = t.len;
-            c.wgpuAdapterInfoFreeMembers(info);
+            lib.wgpuAdapterInfoFreeMembers(info);
         }
 
         var dreq: DeviceReq = .{};
@@ -649,18 +654,18 @@ const Gpu = struct {
         ddesc.uncapturedErrorCallbackInfo.callback = onUncaptured;
         // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
         var most = std.mem.zeroes(c.WGPULimits);
-        if (c.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
+        if (lib.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
         var info2 = std.mem.zeroes(c.WGPURequestDeviceCallbackInfo);
         info2.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info2.callback = onDevice;
         info2.userdata1 = &dreq;
-        _ = c.wgpuAdapterRequestDevice(g.adapter, &ddesc, info2);
+        _ = lib.wgpuAdapterRequestDevice(g.adapter, &ddesc, info2);
         var n: usize = 0;
-        while (!dreq.done and n < 1000) : (n += 1) c.wgpuInstanceProcessEvents(g.instance);
+        while (!dreq.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
         if (dreq.device == null) return g.setFail(6, "no GPU device on {s}: {s}", .{ g.adapter_text[0..g.adapter_len], dreq.msg[0..dreq.len] });
         g.device = dreq.device;
-        g.queue = c.wgpuDeviceGetQueue(g.device);
-        _ = c.wgpuDeviceGetLimits(g.device, &g.limits);
+        g.queue = lib.wgpuDeviceGetQueue(g.device);
+        _ = lib.wgpuDeviceGetLimits(g.device, &g.limits);
     }
 
     /// A native surface that the host gave before the device is made.
@@ -699,33 +704,33 @@ const Gpu = struct {
         };
         var idesc = std.mem.zeroes(c.WGPUInstanceDescriptor);
         idesc.nextInChain = @ptrCast(&extras);
-        g.instance = c.wgpuCreateInstance(&idesc);
+        g.instance = lib.wgpuCreateInstance(&idesc);
         if (g.instance == null) return false;
 
         // First with no surface: without a driver, wgpuInstanceCreateSurface aborts (v29).
         g.adapter = g.pickAdapter(bits, null);
         if (g.adapter != null) {
             var info = std.mem.zeroes(c.WGPUAdapterInfo);
-            if (c.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
+            if (lib.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
                 g.backend = info.backendType;
-                c.wgpuAdapterInfoFreeMembers(info);
+                lib.wgpuAdapterInfoFreeMembers(info);
             }
             var presents = false;
             if (want) |native| if (g.nativeSurface(native)) |ws| {
                 if (ws != null) {
                     if (g.pickAdapter(bits, ws)) |a| {
-                        c.wgpuAdapterRelease(g.adapter);
+                        lib.wgpuAdapterRelease(g.adapter);
                         g.adapter = a;
                         presents = true;
                     }
-                    c.wgpuSurfaceRelease(ws);
+                    lib.wgpuSurfaceRelease(ws);
                 }
             } else |_| {};
             if (presents or !must_present) return true;
-            c.wgpuAdapterRelease(g.adapter);
+            lib.wgpuAdapterRelease(g.adapter);
             g.adapter = null;
         }
-        c.wgpuInstanceRelease(g.instance);
+        lib.wgpuInstanceRelease(g.instance);
         g.instance = null;
         return false;
     }
@@ -756,9 +761,9 @@ const Gpu = struct {
         info.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info.callback = onAdapter;
         info.userdata1 = req;
-        _ = c.wgpuInstanceRequestAdapter(g.instance, opts, info);
+        _ = lib.wgpuInstanceRequestAdapter(g.instance, opts, info);
         var n: usize = 0;
-        while (!req.done and n < 1000) : (n += 1) c.wgpuInstanceProcessEvents(g.instance);
+        while (!req.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
     // ---------------------------------------------------------------- error scopes
@@ -774,8 +779,8 @@ const Gpu = struct {
     }
 
     fn push(g: *Gpu) void {
-        c.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_OutOfMemory);
-        c.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_Validation);
+        lib.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_OutOfMemory);
+        lib.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_Validation);
     }
 
     /// Pop both scopes: null, or the answer 9 (validation) or 8 (out of memory).
@@ -794,9 +799,9 @@ const Gpu = struct {
         info.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info.callback = onPop;
         info.userdata1 = r;
-        _ = c.wgpuDevicePopErrorScope(g.device, info);
+        _ = lib.wgpuDevicePopErrorScope(g.device, info);
         var n: usize = 0;
-        while (!r.done and n < 1000) : (n += 1) c.wgpuInstanceProcessEvents(g.instance);
+        while (!r.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
     // ---------------------------------------------------------------- kinds
@@ -834,14 +839,14 @@ const Gpu = struct {
         d.usage = bufferUsage(usage);
         d.size = table.pad4(size);
         g.push();
-        const b = c.wgpuDeviceCreateBuffer(g.device, &d);
+        const b = lib.wgpuDeviceCreateBuffer(g.device, &d);
         if (g.pop()) |err| {
-            if (b != null) c.wgpuBufferRelease(b);
+            if (b != null) lib.wgpuBufferRelease(b);
             return err;
         }
         if (b == null) return .{ .status = 8 };
         const id = g.handles.add(.buffer, owner, .{ .buffer = .{ .b = b, .len = size } }) catch {
-            c.wgpuBufferRelease(b);
+            lib.wgpuBufferRelease(b);
             return .{ .status = 8 };
         };
         if (bytes.len > 0) {
@@ -863,13 +868,13 @@ const Gpu = struct {
         if (body.len == 0) return .{ .status = 200 };
         const padded = table.pad4(body.len);
         if (padded == body.len) {
-            c.wgpuQueueWriteBuffer(g.queue, e.obj.buffer.b, off, body.ptr, body.len);
+            lib.wgpuQueueWriteBuffer(g.queue, e.obj.buffer.b, off, body.ptr, body.len);
         } else {
             const tmp = g.s.gpa.alloc(u8, padded) catch return .{ .status = 8 };
             defer g.s.gpa.free(tmp);
             @memset(tmp, 0);
             @memcpy(tmp[0..body.len], body);
-            c.wgpuQueueWriteBuffer(g.queue, e.obj.buffer.b, off, tmp.ptr, padded);
+            lib.wgpuQueueWriteBuffer(g.queue, e.obj.buffer.b, off, tmp.ptr, padded);
         }
         return .{ .status = 200 };
     }
@@ -891,15 +896,15 @@ const Gpu = struct {
         var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
         md.nextInChain = @ptrCast(&wgsl);
         g.push();
-        const module = c.wgpuDeviceCreateShaderModule(g.device, &md);
+        const module = lib.wgpuDeviceCreateShaderModule(g.device, &md);
         var pd = std.mem.zeroes(c.WGPUComputePipelineDescriptor);
         pd.compute.module = module;
         pd.compute.entryPoint = view(layout.entry);
-        const p = c.wgpuDeviceCreateComputePipeline(g.device, &pd);
-        if (module != null) c.wgpuShaderModuleRelease(module);
+        const p = lib.wgpuDeviceCreateComputePipeline(g.device, &pd);
+        if (module != null) lib.wgpuShaderModuleRelease(module);
         if (g.pop()) |err| {
             g.s.gpa.free(key);
-            if (p != null) c.wgpuComputePipelineRelease(p);
+            if (p != null) lib.wgpuComputePipelineRelease(p);
             return err;
         }
         if (p == null) {
@@ -908,12 +913,12 @@ const Gpu = struct {
         }
         const binds = g.s.gpa.dupe(table.Binding, layout.bindings) catch {
             g.s.gpa.free(key);
-            c.wgpuComputePipelineRelease(p);
+            lib.wgpuComputePipelineRelease(p);
             return .{ .status = 8 };
         };
         const id = g.handles.addPipeline(key, .{ .pipeline = .{ .p = p, .workgroup = layout.workgroup, .bindings = binds } }) catch {
             g.s.gpa.free(binds);
-            c.wgpuComputePipelineRelease(p);
+            lib.wgpuComputePipelineRelease(p);
             return .{ .status = 8 };
         };
         return .{ .status = 200, .num = id };
@@ -931,7 +936,7 @@ const Gpu = struct {
         const views = g.s.gpa.alloc(c.WGPUTextureView, d.ids.len) catch return .{ .status = 8 };
         defer g.s.gpa.free(views);
         @memset(views, null);
-        defer for (views) |v| if (v != null) c.wgpuTextureViewRelease(v);
+        defer for (views) |v| if (v != null) lib.wgpuTextureViewRelease(v);
         for (d.ids, p.bindings, 0..) |id, b, i| {
             const e = g.handles.getAny(id) orelse return g.stale(id);
             const is_buf = e.kind == .buffer;
@@ -946,11 +951,11 @@ const Gpu = struct {
                     entries[i].size = table.pad4(x.len);
                 },
                 .texture => |t| {
-                    views[i] = c.wgpuTextureCreateView(t, null);
+                    views[i] = lib.wgpuTextureCreateView(t, null);
                     entries[i].textureView = views[i];
                 },
                 .surface => |sf| {
-                    views[i] = c.wgpuTextureCreateView(sf.storage, null);
+                    views[i] = lib.wgpuTextureCreateView(sf.storage, null);
                     entries[i].textureView = views[i];
                 },
                 .pipeline => return g.stale(id),
@@ -960,27 +965,27 @@ const Gpu = struct {
         const max = g.limits.maxComputeWorkgroupsPerDimension;
         if (groups > max or d.y > max or d.z > max) return g.textAnswer(9, "{d} by {d} by {d} items need {d} by {d} by {d} workgroups, over {d} in one dimension", .{ d.items, d.y, d.z, groups, d.y, d.z, max });
         g.push();
-        const bgl = c.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
+        const bgl = lib.wgpuComputePipelineGetBindGroupLayout(p.p, 0);
         var bgd = std.mem.zeroes(c.WGPUBindGroupDescriptor);
         bgd.layout = bgl;
         bgd.entryCount = entries.len;
         bgd.entries = entries.ptr;
-        const bg = if (entries.len > 0) c.wgpuDeviceCreateBindGroup(g.device, &bgd) else null;
-        const enc = c.wgpuDeviceCreateCommandEncoder(g.device, null);
-        const pass = c.wgpuCommandEncoderBeginComputePass(enc, null);
-        c.wgpuComputePassEncoderSetPipeline(pass, p.p);
-        if (bg != null) c.wgpuComputePassEncoderSetBindGroup(pass, 0, bg, 0, null);
-        if (groups > 0 and d.y > 0 and d.z > 0) c.wgpuComputePassEncoderDispatchWorkgroups(pass, groups, d.y, d.z);
-        c.wgpuComputePassEncoderEnd(pass);
-        c.wgpuComputePassEncoderRelease(pass);
-        const cmd = c.wgpuCommandEncoderFinish(enc, null);
-        c.wgpuCommandEncoderRelease(enc);
-        const idx = c.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
-        c.wgpuCommandBufferRelease(cmd);
-        if (bg != null) c.wgpuBindGroupRelease(bg);
-        if (bgl != null) c.wgpuBindGroupLayoutRelease(bgl);
+        const bg = if (entries.len > 0) lib.wgpuDeviceCreateBindGroup(g.device, &bgd) else null;
+        const enc = lib.wgpuDeviceCreateCommandEncoder(g.device, null);
+        const pass = lib.wgpuCommandEncoderBeginComputePass(enc, null);
+        lib.wgpuComputePassEncoderSetPipeline(pass, p.p);
+        if (bg != null) lib.wgpuComputePassEncoderSetBindGroup(pass, 0, bg, 0, null);
+        if (groups > 0 and d.y > 0 and d.z > 0) lib.wgpuComputePassEncoderDispatchWorkgroups(pass, groups, d.y, d.z);
+        lib.wgpuComputePassEncoderEnd(pass);
+        lib.wgpuComputePassEncoderRelease(pass);
+        const cmd = lib.wgpuCommandEncoderFinish(enc, null);
+        lib.wgpuCommandEncoderRelease(enc);
+        const idx = lib.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
+        lib.wgpuCommandBufferRelease(cmd);
+        if (bg != null) lib.wgpuBindGroupRelease(bg);
+        if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
         if (g.pop()) |err| return err;
-        _ = c.wgpuDevicePoll(g.device, 1, &idx);
+        _ = lib.wgpuDevicePoll(g.device, 1, &idx);
         if (g.lost) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
         return .{ .status = 200 };
     }
@@ -995,24 +1000,24 @@ const Gpu = struct {
 
     /// Copy `size` bytes of `src` at `off` into a mapped buffer and give them (owned).
     fn readBack(g: *Gpu, enc: c.WGPUCommandEncoder, tmp: c.WGPUBuffer, size: u64) ?[]u8 {
-        const cmd = c.wgpuCommandEncoderFinish(enc, null);
-        const idx = c.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
-        c.wgpuCommandBufferRelease(cmd);
+        const cmd = lib.wgpuCommandEncoderFinish(enc, null);
+        const idx = lib.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
+        lib.wgpuCommandBufferRelease(cmd);
         var r: MapReq = .{};
         var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
         info.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info.callback = onMap;
         info.userdata1 = &r;
-        _ = c.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
-        _ = c.wgpuDevicePoll(g.device, 1, &idx);
+        _ = lib.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
+        _ = lib.wgpuDevicePoll(g.device, 1, &idx);
         var n: usize = 0;
         while (!r.done and n < 1000) : (n += 1) {
-            c.wgpuInstanceProcessEvents(g.instance);
-            _ = c.wgpuDevicePoll(g.device, 1, null);
+            lib.wgpuInstanceProcessEvents(g.instance);
+            _ = lib.wgpuDevicePoll(g.device, 1, null);
         }
         if (!r.ok) return null;
-        defer c.wgpuBufferUnmap(tmp);
-        const ptr: [*]const u8 = @ptrCast(c.wgpuBufferGetConstMappedRange(tmp, 0, @intCast(size)) orelse return null);
+        defer lib.wgpuBufferUnmap(tmp);
+        const ptr: [*]const u8 = @ptrCast(lib.wgpuBufferGetConstMappedRange(tmp, 0, @intCast(size)) orelse return null);
         return g.s.gpa.dupe(u8, ptr[0..@intCast(size)]) catch null;
     }
 
@@ -1029,14 +1034,14 @@ const Gpu = struct {
         var d = std.mem.zeroes(c.WGPUBufferDescriptor);
         d.usage = c.WGPUBufferUsage_MapRead | c.WGPUBufferUsage_CopyDst;
         d.size = size;
-        const tmp = c.wgpuDeviceCreateBuffer(g.device, &d) orelse return .{ .status = 8 };
+        const tmp = lib.wgpuDeviceCreateBuffer(g.device, &d) orelse return .{ .status = 8 };
         defer {
-            c.wgpuBufferDestroy(tmp);
-            c.wgpuBufferRelease(tmp);
+            lib.wgpuBufferDestroy(tmp);
+            lib.wgpuBufferRelease(tmp);
         }
-        const enc = c.wgpuDeviceCreateCommandEncoder(g.device, null);
-        defer c.wgpuCommandEncoderRelease(enc);
-        c.wgpuCommandEncoderCopyBufferToBuffer(enc, b.b, off, tmp, 0, @min(size, table.pad4(b.len) - off));
+        const enc = lib.wgpuDeviceCreateCommandEncoder(g.device, null);
+        defer lib.wgpuCommandEncoderRelease(enc);
+        lib.wgpuCommandEncoderCopyBufferToBuffer(enc, b.b, off, tmp, 0, @min(size, table.pad4(b.len) - off));
         const bytes = g.readBack(enc, tmp, size) orelse return g.textAnswer(11, "read: the buffer did not map", .{});
         if (bytes.len > len) {
             const exact = g.s.gpa.dupe(u8, bytes[0..@intCast(len)]) catch {
@@ -1079,7 +1084,7 @@ const Gpu = struct {
         d.mipLevelCount = if (mips) std.math.log2_int(u32, @max(w, h)) + 1 else 1;
         d.sampleCount = 1;
         g.push();
-        const t = c.wgpuDeviceCreateTexture(g.device, &d);
+        const t = lib.wgpuDeviceCreateTexture(g.device, &d);
         if (t != null and j.body.len > 0) {
             var dst = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
             dst.texture = t;
@@ -1088,15 +1093,15 @@ const Gpu = struct {
             lay.bytesPerRow = w * fmt.px;
             lay.rowsPerImage = h;
             const size: c.WGPUExtent3D = .{ .width = w, .height = h, .depthOrArrayLayers = 1 };
-            c.wgpuQueueWriteTexture(g.queue, &dst, j.body.ptr, j.body.len, &lay, &size);
+            lib.wgpuQueueWriteTexture(g.queue, &dst, j.body.ptr, j.body.len, &lay, &size);
         }
         if (g.pop()) |err| {
-            if (t != null) c.wgpuTextureRelease(t);
+            if (t != null) lib.wgpuTextureRelease(t);
             return err;
         }
         if (t == null) return .{ .status = 8 };
         const id = g.handles.add(.texture, owner, .{ .texture = t }) catch {
-            c.wgpuTextureRelease(t);
+            lib.wgpuTextureRelease(t);
             return .{ .status = 8 };
         };
         return .{ .status = 200, .num = id };
@@ -1152,14 +1157,14 @@ const Gpu = struct {
         }
         if (g.sizeSurface(sf, sf.w, sf.h)) |err| {
             g.dropSurfaceTextures(sf);
-            if (sf.wsurf != null) c.wgpuSurfaceRelease(sf.wsurf);
+            if (sf.wsurf != null) lib.wgpuSurfaceRelease(sf.wsurf);
             g.s.gpa.free(n);
             g.s.gpa.destroy(sf);
             return err;
         }
         const id = g.handles.add(.surface, .app, .{ .surface = sf }) catch {
             g.dropSurfaceTextures(sf);
-            if (sf.wsurf != null) c.wgpuSurfaceRelease(sf.wsurf);
+            if (sf.wsurf != null) lib.wgpuSurfaceRelease(sf.wsurf);
             g.s.gpa.free(n);
             g.s.gpa.destroy(sf);
             return .{ .status = 8 };
@@ -1248,18 +1253,18 @@ const Gpu = struct {
                 d.nextInChain = @ptrCast(&hwnd);
             },
         }
-        return c.wgpuInstanceCreateSurface(g.instance, &d) orelse error.NoSurface;
+        return lib.wgpuInstanceCreateSurface(g.instance, &d) orelse error.NoSurface;
     }
 
     fn dropSurfaceTextures(_: *Gpu, sf: *Surface) void {
         if (sf.storage != null) {
-            c.wgpuTextureDestroy(sf.storage);
-            c.wgpuTextureRelease(sf.storage);
+            lib.wgpuTextureDestroy(sf.storage);
+            lib.wgpuTextureRelease(sf.storage);
             sf.storage = null;
         }
         if (sf.screen != null) {
-            c.wgpuTextureDestroy(sf.screen);
-            c.wgpuTextureRelease(sf.screen);
+            lib.wgpuTextureDestroy(sf.screen);
+            lib.wgpuTextureRelease(sf.screen);
             sf.screen = null;
         }
     }
@@ -1272,7 +1277,7 @@ const Gpu = struct {
         d.format = format;
         d.mipLevelCount = 1;
         d.sampleCount = 1;
-        return c.wgpuDeviceCreateTexture(g.device, &d);
+        return lib.wgpuDeviceCreateTexture(g.device, &d);
     }
 
     /// The storage texture at `w` x `h` (the old picture kept where it fits), the screen of a
@@ -1282,29 +1287,29 @@ const Gpu = struct {
         const usage = c.WGPUTextureUsage_StorageBinding | c.WGPUTextureUsage_TextureBinding | c.WGPUTextureUsage_CopySrc | c.WGPUTextureUsage_CopyDst | c.WGPUTextureUsage_RenderAttachment;
         const t = g.newTexture(w, h, c.WGPUTextureFormat_RGBA8Unorm, usage);
         if (t != null and sf.storage != null) {
-            const enc = c.wgpuDeviceCreateCommandEncoder(g.device, null);
+            const enc = lib.wgpuDeviceCreateCommandEncoder(g.device, null);
             var src = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
             src.texture = sf.storage;
             src.aspect = c.WGPUTextureAspect_All;
             var dst = src;
             dst.texture = t;
             const size: c.WGPUExtent3D = .{ .width = @min(w, sf.w), .height = @min(h, sf.h), .depthOrArrayLayers = 1 };
-            c.wgpuCommandEncoderCopyTextureToTexture(enc, &src, &dst, &size);
-            const cmd = c.wgpuCommandEncoderFinish(enc, null);
-            c.wgpuQueueSubmit(g.queue, 1, &cmd);
-            c.wgpuCommandBufferRelease(cmd);
-            c.wgpuCommandEncoderRelease(enc);
+            lib.wgpuCommandEncoderCopyTextureToTexture(enc, &src, &dst, &size);
+            const cmd = lib.wgpuCommandEncoderFinish(enc, null);
+            lib.wgpuQueueSubmit(g.queue, 1, &cmd);
+            lib.wgpuCommandBufferRelease(cmd);
+            lib.wgpuCommandEncoderRelease(enc);
         }
         if (sf.storage != null) {
-            c.wgpuTextureDestroy(sf.storage);
-            c.wgpuTextureRelease(sf.storage);
+            lib.wgpuTextureDestroy(sf.storage);
+            lib.wgpuTextureRelease(sf.storage);
         }
         sf.storage = t;
         var presents = true;
         if (sf.wsurf == null) {
             if (sf.screen != null) {
-                c.wgpuTextureDestroy(sf.screen);
-                c.wgpuTextureRelease(sf.screen);
+                lib.wgpuTextureDestroy(sf.screen);
+                lib.wgpuTextureRelease(sf.screen);
             }
             sf.format = c.WGPUTextureFormat_BGRA8Unorm;
             sf.screen = g.newTexture(w, h, sf.format, c.WGPUTextureUsage_RenderAttachment | c.WGPUTextureUsage_CopySrc);
@@ -1334,8 +1339,8 @@ const Gpu = struct {
     fn configure(g: *Gpu, sf: *Surface, w: u32, h: u32) bool {
         sf.configured = false;
         var caps = std.mem.zeroes(c.WGPUSurfaceCapabilities);
-        if (c.wgpuSurfaceGetCapabilities(sf.wsurf, g.adapter, &caps) != c.WGPUStatus_Success) return false;
-        defer c.wgpuSurfaceCapabilitiesFreeMembers(caps);
+        if (lib.wgpuSurfaceGetCapabilities(sf.wsurf, g.adapter, &caps) != c.WGPUStatus_Success) return false;
+        defer lib.wgpuSurfaceCapabilitiesFreeMembers(caps);
         if (caps.formatCount == 0) return false;
         // A plain 8-bit format, so the picture is not encoded twice; else the first one.
         sf.format = caps.formats[0];
@@ -1353,7 +1358,7 @@ const Gpu = struct {
         cfg.height = h;
         cfg.alphaMode = c.WGPUCompositeAlphaMode_Auto;
         cfg.presentMode = c.WGPUPresentMode_Fifo;
-        c.wgpuSurfaceConfigure(sf.wsurf, &cfg);
+        lib.wgpuSurfaceConfigure(sf.wsurf, &cfg);
         sf.configured = true;
         return true;
     }
@@ -1425,7 +1430,7 @@ const Gpu = struct {
             wgsl.code = view(blit_wgsl);
             var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
             md.nextInChain = @ptrCast(&wgsl);
-            const m = c.wgpuDeviceCreateShaderModule(g.device, &md) orelse return null;
+            const m = lib.wgpuDeviceCreateShaderModule(g.device, &md) orelse return null;
             g.blit = .{ .module = m, .pipes = .{ null, null, null, null } };
         }
         const b = &g.blit.?;
@@ -1445,12 +1450,12 @@ const Gpu = struct {
         d.multisample.count = 1;
         d.multisample.mask = 0xFFFFFFFF;
         d.fragment = &frag;
-        const p = c.wgpuDeviceCreateRenderPipeline(g.device, &d) orelse return null;
+        const p = lib.wgpuDeviceCreateRenderPipeline(g.device, &d) orelse return null;
         for (&b.pipes) |*slot| if (slot.* == null) {
             slot.* = .{ .format = format, .p = p };
             return p;
         };
-        c.wgpuRenderPipelineRelease(b.pipes[0].?.p);
+        lib.wgpuRenderPipelineRelease(b.pipes[0].?.p);
         b.pipes[0] = .{ .format = format, .p = p };
         return p;
     }
@@ -1459,9 +1464,9 @@ const Gpu = struct {
     fn blitTo(g: *Gpu, sf: *Surface, target: c.WGPUTexture) ?Answer {
         g.push();
         const pipe = g.blitPipe(sf.format);
-        const src = c.wgpuTextureCreateView(sf.storage, null);
-        const dst = c.wgpuTextureCreateView(target, null);
-        const bgl = if (pipe != null) c.wgpuRenderPipelineGetBindGroupLayout(pipe, 0) else null;
+        const src = lib.wgpuTextureCreateView(sf.storage, null);
+        const dst = lib.wgpuTextureCreateView(target, null);
+        const bgl = if (pipe != null) lib.wgpuRenderPipelineGetBindGroupLayout(pipe, 0) else null;
         var entry = std.mem.zeroes(c.WGPUBindGroupEntry);
         entry.binding = 0;
         entry.textureView = src;
@@ -1469,7 +1474,7 @@ const Gpu = struct {
         bgd.layout = bgl;
         bgd.entryCount = 1;
         bgd.entries = &entry;
-        const bg = if (bgl != null) c.wgpuDeviceCreateBindGroup(g.device, &bgd) else null;
+        const bg = if (bgl != null) lib.wgpuDeviceCreateBindGroup(g.device, &bgd) else null;
         var att = std.mem.zeroes(c.WGPURenderPassColorAttachment);
         att.view = dst;
         att.depthSlice = std.math.maxInt(u32);
@@ -1479,23 +1484,23 @@ const Gpu = struct {
         var rp = std.mem.zeroes(c.WGPURenderPassDescriptor);
         rp.colorAttachmentCount = 1;
         rp.colorAttachments = &att;
-        const enc = c.wgpuDeviceCreateCommandEncoder(g.device, null);
-        const pass = c.wgpuCommandEncoderBeginRenderPass(enc, &rp);
+        const enc = lib.wgpuDeviceCreateCommandEncoder(g.device, null);
+        const pass = lib.wgpuCommandEncoderBeginRenderPass(enc, &rp);
         if (pipe != null and bg != null) {
-            c.wgpuRenderPassEncoderSetPipeline(pass, pipe);
-            c.wgpuRenderPassEncoderSetBindGroup(pass, 0, bg, 0, null);
-            c.wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+            lib.wgpuRenderPassEncoderSetPipeline(pass, pipe);
+            lib.wgpuRenderPassEncoderSetBindGroup(pass, 0, bg, 0, null);
+            lib.wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
         }
-        c.wgpuRenderPassEncoderEnd(pass);
-        c.wgpuRenderPassEncoderRelease(pass);
-        const cmd = c.wgpuCommandEncoderFinish(enc, null);
-        c.wgpuQueueSubmit(g.queue, 1, &cmd);
-        c.wgpuCommandBufferRelease(cmd);
-        c.wgpuCommandEncoderRelease(enc);
-        if (bg != null) c.wgpuBindGroupRelease(bg);
-        if (bgl != null) c.wgpuBindGroupLayoutRelease(bgl);
-        c.wgpuTextureViewRelease(src);
-        c.wgpuTextureViewRelease(dst);
+        lib.wgpuRenderPassEncoderEnd(pass);
+        lib.wgpuRenderPassEncoderRelease(pass);
+        const cmd = lib.wgpuCommandEncoderFinish(enc, null);
+        lib.wgpuQueueSubmit(g.queue, 1, &cmd);
+        lib.wgpuCommandBufferRelease(cmd);
+        lib.wgpuCommandEncoderRelease(enc);
+        if (bg != null) lib.wgpuBindGroupRelease(bg);
+        if (bgl != null) lib.wgpuBindGroupLayoutRelease(bgl);
+        lib.wgpuTextureViewRelease(src);
+        lib.wgpuTextureViewRelease(dst);
         return g.pop();
     }
 
@@ -1505,7 +1510,7 @@ const Gpu = struct {
         const sf = e.obj.surface;
         if (sf.wsurf == null) {
             if (g.blitTo(sf, sf.screen)) |err| return err;
-            _ = c.wgpuDevicePoll(g.device, 1, null);
+            _ = lib.wgpuDevicePoll(g.device, 1, null);
             return .{ .status = 200 };
         }
         // GetCurrentTexture of an unconfigured surface aborts.
@@ -1513,21 +1518,21 @@ const Gpu = struct {
         var tries: u32 = 0;
         while (tries < 2) : (tries += 1) {
             var st = std.mem.zeroes(c.WGPUSurfaceTexture);
-            c.wgpuSurfaceGetCurrentTexture(sf.wsurf, &st);
+            lib.wgpuSurfaceGetCurrentTexture(sf.wsurf, &st);
             switch (st.status) {
                 c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, c.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal => {
-                    defer c.wgpuTextureRelease(st.texture);
+                    defer lib.wgpuTextureRelease(st.texture);
                     if (g.blitTo(sf, st.texture)) |err| return err;
-                    _ = c.wgpuSurfacePresent(sf.wsurf);
+                    _ = lib.wgpuSurfacePresent(sf.wsurf);
                     return .{ .status = 200 };
                 },
                 c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
-                    if (st.texture != null) c.wgpuTextureRelease(st.texture);
+                    if (st.texture != null) lib.wgpuTextureRelease(st.texture);
                     if (!g.configure(sf, sf.w, sf.h)) return g.cannotPresent(sf);
                 },
                 else => {
                     // Timeout or a hidden window: no picture this frame.
-                    if (st.texture != null) c.wgpuTextureRelease(st.texture);
+                    if (st.texture != null) lib.wgpuTextureRelease(st.texture);
                     return .{ .status = 200 };
                 },
             }
@@ -1546,13 +1551,13 @@ const Gpu = struct {
         var d = std.mem.zeroes(c.WGPUBufferDescriptor);
         d.usage = c.WGPUBufferUsage_MapRead | c.WGPUBufferUsage_CopyDst;
         d.size = size;
-        const tmp = c.wgpuDeviceCreateBuffer(g.device, &d) orelse return .{ .status = 8 };
+        const tmp = lib.wgpuDeviceCreateBuffer(g.device, &d) orelse return .{ .status = 8 };
         defer {
-            c.wgpuBufferDestroy(tmp);
-            c.wgpuBufferRelease(tmp);
+            lib.wgpuBufferDestroy(tmp);
+            lib.wgpuBufferRelease(tmp);
         }
-        const enc = c.wgpuDeviceCreateCommandEncoder(g.device, null);
-        defer c.wgpuCommandEncoderRelease(enc);
+        const enc = lib.wgpuDeviceCreateCommandEncoder(g.device, null);
+        defer lib.wgpuCommandEncoderRelease(enc);
         var src = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
         src.texture = sf.screen;
         src.aspect = c.WGPUTextureAspect_All;
@@ -1561,7 +1566,7 @@ const Gpu = struct {
         dst.layout.bytesPerRow = row;
         dst.layout.rowsPerImage = sf.h;
         const ext: c.WGPUExtent3D = .{ .width = sf.w, .height = sf.h, .depthOrArrayLayers = 1 };
-        c.wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &ext);
+        lib.wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &ext);
         const bytes = g.readBack(enc, tmp, size) orelse return g.textAnswer(11, "screen did not map", .{});
         defer g.s.gpa.free(bytes);
         const out = g.s.gpa.alloc(u8, @as(usize, sf.w) * 4 * sf.h) catch return .{ .status = 8 };
@@ -1569,6 +1574,187 @@ const Gpu = struct {
         return .{ .status = 200, .num = (@as(u64, sf.w) << 32) | sf.h, .body = out };
     }
 };
+
+// ------------------------------------------------------------------ the library: linked or loaded
+
+/// A host root with `boink_wgpu_dynamic = true` (Android) does not link wgpu-native: the GPU thread
+/// loads it by `dlopen` at the first GPU kind (an app with no GPU kind has no copy of it). Else the
+/// functions are those of the linked library.
+const dynamic = blk: {
+    const root = @import("root");
+    break :blk @hasDecl(root, "boink_wgpu_dynamic") and root.boink_wgpu_dynamic;
+};
+
+/// The wgpu-native functions that this file calls.
+const lib = if (dynamic) Dyn else c;
+
+/// The functions of a loaded wgpu-native, each a pointer from `dlsym`.
+const Dyn = struct {
+    pub var wgpuAdapterGetInfo: *const @TypeOf(c.wgpuAdapterGetInfo) = undefined;
+    pub var wgpuAdapterGetLimits: *const @TypeOf(c.wgpuAdapterGetLimits) = undefined;
+    pub var wgpuAdapterInfoFreeMembers: *const @TypeOf(c.wgpuAdapterInfoFreeMembers) = undefined;
+    pub var wgpuAdapterRelease: *const @TypeOf(c.wgpuAdapterRelease) = undefined;
+    pub var wgpuAdapterRequestDevice: *const @TypeOf(c.wgpuAdapterRequestDevice) = undefined;
+    pub var wgpuBindGroupLayoutRelease: *const @TypeOf(c.wgpuBindGroupLayoutRelease) = undefined;
+    pub var wgpuBindGroupRelease: *const @TypeOf(c.wgpuBindGroupRelease) = undefined;
+    pub var wgpuBufferDestroy: *const @TypeOf(c.wgpuBufferDestroy) = undefined;
+    pub var wgpuBufferGetConstMappedRange: *const @TypeOf(c.wgpuBufferGetConstMappedRange) = undefined;
+    pub var wgpuBufferMapAsync: *const @TypeOf(c.wgpuBufferMapAsync) = undefined;
+    pub var wgpuBufferRelease: *const @TypeOf(c.wgpuBufferRelease) = undefined;
+    pub var wgpuBufferUnmap: *const @TypeOf(c.wgpuBufferUnmap) = undefined;
+    pub var wgpuCommandBufferRelease: *const @TypeOf(c.wgpuCommandBufferRelease) = undefined;
+    pub var wgpuCommandEncoderBeginComputePass: *const @TypeOf(c.wgpuCommandEncoderBeginComputePass) = undefined;
+    pub var wgpuCommandEncoderBeginRenderPass: *const @TypeOf(c.wgpuCommandEncoderBeginRenderPass) = undefined;
+    pub var wgpuCommandEncoderCopyBufferToBuffer: *const @TypeOf(c.wgpuCommandEncoderCopyBufferToBuffer) = undefined;
+    pub var wgpuCommandEncoderCopyTextureToBuffer: *const @TypeOf(c.wgpuCommandEncoderCopyTextureToBuffer) = undefined;
+    pub var wgpuCommandEncoderCopyTextureToTexture: *const @TypeOf(c.wgpuCommandEncoderCopyTextureToTexture) = undefined;
+    pub var wgpuCommandEncoderFinish: *const @TypeOf(c.wgpuCommandEncoderFinish) = undefined;
+    pub var wgpuCommandEncoderRelease: *const @TypeOf(c.wgpuCommandEncoderRelease) = undefined;
+    pub var wgpuComputePassEncoderDispatchWorkgroups: *const @TypeOf(c.wgpuComputePassEncoderDispatchWorkgroups) = undefined;
+    pub var wgpuComputePassEncoderEnd: *const @TypeOf(c.wgpuComputePassEncoderEnd) = undefined;
+    pub var wgpuComputePassEncoderRelease: *const @TypeOf(c.wgpuComputePassEncoderRelease) = undefined;
+    pub var wgpuComputePassEncoderSetBindGroup: *const @TypeOf(c.wgpuComputePassEncoderSetBindGroup) = undefined;
+    pub var wgpuComputePassEncoderSetPipeline: *const @TypeOf(c.wgpuComputePassEncoderSetPipeline) = undefined;
+    pub var wgpuComputePipelineGetBindGroupLayout: *const @TypeOf(c.wgpuComputePipelineGetBindGroupLayout) = undefined;
+    pub var wgpuComputePipelineRelease: *const @TypeOf(c.wgpuComputePipelineRelease) = undefined;
+    pub var wgpuCreateInstance: *const @TypeOf(c.wgpuCreateInstance) = undefined;
+    pub var wgpuDeviceCreateBindGroup: *const @TypeOf(c.wgpuDeviceCreateBindGroup) = undefined;
+    pub var wgpuDeviceCreateBuffer: *const @TypeOf(c.wgpuDeviceCreateBuffer) = undefined;
+    pub var wgpuDeviceCreateCommandEncoder: *const @TypeOf(c.wgpuDeviceCreateCommandEncoder) = undefined;
+    pub var wgpuDeviceCreateComputePipeline: *const @TypeOf(c.wgpuDeviceCreateComputePipeline) = undefined;
+    pub var wgpuDeviceCreateRenderPipeline: *const @TypeOf(c.wgpuDeviceCreateRenderPipeline) = undefined;
+    pub var wgpuDeviceCreateShaderModule: *const @TypeOf(c.wgpuDeviceCreateShaderModule) = undefined;
+    pub var wgpuDeviceCreateTexture: *const @TypeOf(c.wgpuDeviceCreateTexture) = undefined;
+    pub var wgpuDeviceGetLimits: *const @TypeOf(c.wgpuDeviceGetLimits) = undefined;
+    pub var wgpuDeviceGetQueue: *const @TypeOf(c.wgpuDeviceGetQueue) = undefined;
+    pub var wgpuDevicePoll: *const @TypeOf(c.wgpuDevicePoll) = undefined;
+    pub var wgpuDevicePopErrorScope: *const @TypeOf(c.wgpuDevicePopErrorScope) = undefined;
+    pub var wgpuDevicePushErrorScope: *const @TypeOf(c.wgpuDevicePushErrorScope) = undefined;
+    pub var wgpuDeviceRelease: *const @TypeOf(c.wgpuDeviceRelease) = undefined;
+    pub var wgpuInstanceCreateSurface: *const @TypeOf(c.wgpuInstanceCreateSurface) = undefined;
+    pub var wgpuInstanceProcessEvents: *const @TypeOf(c.wgpuInstanceProcessEvents) = undefined;
+    pub var wgpuInstanceRelease: *const @TypeOf(c.wgpuInstanceRelease) = undefined;
+    pub var wgpuInstanceRequestAdapter: *const @TypeOf(c.wgpuInstanceRequestAdapter) = undefined;
+    pub var wgpuQueueRelease: *const @TypeOf(c.wgpuQueueRelease) = undefined;
+    pub var wgpuQueueSubmit: *const @TypeOf(c.wgpuQueueSubmit) = undefined;
+    pub var wgpuQueueSubmitForIndex: *const @TypeOf(c.wgpuQueueSubmitForIndex) = undefined;
+    pub var wgpuQueueWriteBuffer: *const @TypeOf(c.wgpuQueueWriteBuffer) = undefined;
+    pub var wgpuQueueWriteTexture: *const @TypeOf(c.wgpuQueueWriteTexture) = undefined;
+    pub var wgpuRenderPassEncoderDraw: *const @TypeOf(c.wgpuRenderPassEncoderDraw) = undefined;
+    pub var wgpuRenderPassEncoderEnd: *const @TypeOf(c.wgpuRenderPassEncoderEnd) = undefined;
+    pub var wgpuRenderPassEncoderRelease: *const @TypeOf(c.wgpuRenderPassEncoderRelease) = undefined;
+    pub var wgpuRenderPassEncoderSetBindGroup: *const @TypeOf(c.wgpuRenderPassEncoderSetBindGroup) = undefined;
+    pub var wgpuRenderPassEncoderSetPipeline: *const @TypeOf(c.wgpuRenderPassEncoderSetPipeline) = undefined;
+    pub var wgpuRenderPipelineGetBindGroupLayout: *const @TypeOf(c.wgpuRenderPipelineGetBindGroupLayout) = undefined;
+    pub var wgpuRenderPipelineRelease: *const @TypeOf(c.wgpuRenderPipelineRelease) = undefined;
+    pub var wgpuShaderModuleRelease: *const @TypeOf(c.wgpuShaderModuleRelease) = undefined;
+    pub var wgpuSurfaceCapabilitiesFreeMembers: *const @TypeOf(c.wgpuSurfaceCapabilitiesFreeMembers) = undefined;
+    pub var wgpuSurfaceConfigure: *const @TypeOf(c.wgpuSurfaceConfigure) = undefined;
+    pub var wgpuSurfaceGetCapabilities: *const @TypeOf(c.wgpuSurfaceGetCapabilities) = undefined;
+    pub var wgpuSurfaceGetCurrentTexture: *const @TypeOf(c.wgpuSurfaceGetCurrentTexture) = undefined;
+    pub var wgpuSurfacePresent: *const @TypeOf(c.wgpuSurfacePresent) = undefined;
+    pub var wgpuSurfaceRelease: *const @TypeOf(c.wgpuSurfaceRelease) = undefined;
+    pub var wgpuSurfaceUnconfigure: *const @TypeOf(c.wgpuSurfaceUnconfigure) = undefined;
+    pub var wgpuTextureCreateView: *const @TypeOf(c.wgpuTextureCreateView) = undefined;
+    pub var wgpuTextureDestroy: *const @TypeOf(c.wgpuTextureDestroy) = undefined;
+    pub var wgpuTextureRelease: *const @TypeOf(c.wgpuTextureRelease) = undefined;
+    pub var wgpuTextureViewRelease: *const @TypeOf(c.wgpuTextureViewRelease) = undefined;
+
+    /// The names of the functions above.
+    const names = [_][:0]const u8{
+        "wgpuAdapterGetInfo",
+        "wgpuAdapterGetLimits",
+        "wgpuAdapterInfoFreeMembers",
+        "wgpuAdapterRelease",
+        "wgpuAdapterRequestDevice",
+        "wgpuBindGroupLayoutRelease",
+        "wgpuBindGroupRelease",
+        "wgpuBufferDestroy",
+        "wgpuBufferGetConstMappedRange",
+        "wgpuBufferMapAsync",
+        "wgpuBufferRelease",
+        "wgpuBufferUnmap",
+        "wgpuCommandBufferRelease",
+        "wgpuCommandEncoderBeginComputePass",
+        "wgpuCommandEncoderBeginRenderPass",
+        "wgpuCommandEncoderCopyBufferToBuffer",
+        "wgpuCommandEncoderCopyTextureToBuffer",
+        "wgpuCommandEncoderCopyTextureToTexture",
+        "wgpuCommandEncoderFinish",
+        "wgpuCommandEncoderRelease",
+        "wgpuComputePassEncoderDispatchWorkgroups",
+        "wgpuComputePassEncoderEnd",
+        "wgpuComputePassEncoderRelease",
+        "wgpuComputePassEncoderSetBindGroup",
+        "wgpuComputePassEncoderSetPipeline",
+        "wgpuComputePipelineGetBindGroupLayout",
+        "wgpuComputePipelineRelease",
+        "wgpuCreateInstance",
+        "wgpuDeviceCreateBindGroup",
+        "wgpuDeviceCreateBuffer",
+        "wgpuDeviceCreateCommandEncoder",
+        "wgpuDeviceCreateComputePipeline",
+        "wgpuDeviceCreateRenderPipeline",
+        "wgpuDeviceCreateShaderModule",
+        "wgpuDeviceCreateTexture",
+        "wgpuDeviceGetLimits",
+        "wgpuDeviceGetQueue",
+        "wgpuDevicePoll",
+        "wgpuDevicePopErrorScope",
+        "wgpuDevicePushErrorScope",
+        "wgpuDeviceRelease",
+        "wgpuInstanceCreateSurface",
+        "wgpuInstanceProcessEvents",
+        "wgpuInstanceRelease",
+        "wgpuInstanceRequestAdapter",
+        "wgpuQueueRelease",
+        "wgpuQueueSubmit",
+        "wgpuQueueSubmitForIndex",
+        "wgpuQueueWriteBuffer",
+        "wgpuQueueWriteTexture",
+        "wgpuRenderPassEncoderDraw",
+        "wgpuRenderPassEncoderEnd",
+        "wgpuRenderPassEncoderRelease",
+        "wgpuRenderPassEncoderSetBindGroup",
+        "wgpuRenderPassEncoderSetPipeline",
+        "wgpuRenderPipelineGetBindGroupLayout",
+        "wgpuRenderPipelineRelease",
+        "wgpuShaderModuleRelease",
+        "wgpuSurfaceCapabilitiesFreeMembers",
+        "wgpuSurfaceConfigure",
+        "wgpuSurfaceGetCapabilities",
+        "wgpuSurfaceGetCurrentTexture",
+        "wgpuSurfacePresent",
+        "wgpuSurfaceRelease",
+        "wgpuSurfaceUnconfigure",
+        "wgpuTextureCreateView",
+        "wgpuTextureDestroy",
+        "wgpuTextureRelease",
+        "wgpuTextureViewRelease",
+    };
+
+    /// The library: `$BOINK_WGPU_LIB` (a test host), else `libwgpu_native.so` of the app.
+    const default_path = "libwgpu_native.so";
+    var loaded = false;
+
+    /// Load the library and every function; the name of what is missing on failure.
+    fn load(why: []u8) ?[]const u8 {
+        if (loaded) return null;
+        const path: [*:0]const u8 = if (getenv("BOINK_WGPU_LIB")) |p| p else default_path;
+        const h = dl.dlopen(path, 2) orelse { // RTLD_NOW
+            const e = if (dl.dlerror()) |m| std.mem.span(m) else "";
+            return std.fmt.bufPrint(why, "{s} is not in this app ({s})", .{ std.mem.span(path), e }) catch why[0..0];
+        };
+        inline for (names) |n| {
+            const p = dl.dlsym(h, n) orelse return std.fmt.bufPrint(why, "{s} has no {s}", .{ std.mem.span(path), n }) catch why[0..0];
+            @field(Dyn, n) = @ptrCast(@alignCast(p));
+        }
+        loaded = true;
+        return null;
+    }
+};
+
+extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 
 // ------------------------------------------------------------------ X11 and the Vulkan loader
 
@@ -1578,9 +1764,10 @@ const x11_os = builtin.os.tag == .linux and !builtin.abi.isAndroid();
 const dl = struct {
     extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
     extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+    extern fn dlerror() ?[*:0]const u8;
 
-    fn sym(comptime T: type, lib: [*:0]const u8, name: [*:0]const u8) ?T {
-        const h = dlopen(lib, 2) orelse return null; // RTLD_NOW
+    fn sym(comptime T: type, path: [*:0]const u8, name: [*:0]const u8) ?T {
+        const h = dlopen(path, 2) orelse return null; // RTLD_NOW
         return @ptrCast(@alignCast(dlsym(h, name) orelse return null));
     }
 };

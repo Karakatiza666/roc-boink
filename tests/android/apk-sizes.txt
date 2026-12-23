@@ -36,7 +36,12 @@
 # GPU4: core.Worker jobs (hostlib/jobs: the job thread pool, the stop signal of guard.zig; roc_job of main.roc), measured on counter
 #   against 1a894f2b: so-arm64-v8a 1167752 to 1181064 (+13312 B), so-x86_64 1305408 to 1319904 (+14496 B), apk +30880 B,
 #   release-apk 5051486 to 5082366 (+30880 B). New limits of so: the measured sizes; release-apk: measured + 1 %, rounded up to 64 B; the apk limit holds.
-so-arm64-v8a 1181064
-so-x86_64 1319904
+# GPU14: the GPU kinds in the engine are only the glue to libboink_gpu.a (a weak, hidden table reference; tasks.zig): an app that
+#   does not call core GpuDevice links neither gpu.zig nor wgpu-native. Measured on counter against e3ee78b7 (which alone gives
+#   so-arm64-v8a 1181128, 64 B over the GPU4 limit, from hostlib/jobs): so-arm64-v8a 1181128 to 1183864 (+2736 B), so-x86_64
+#   1319840 to 1322384 (+2544 B), apk 29916587 B and release-apk 5117614 B (inside their limits). New limits of so: the measured sizes.
+#   A GPU app (tests/android/gpu_tpl) also has libwgpu_native.so (7158184 B arm64, 8028136 B x86_64, stored) and about 75 KB of libboink_gpu.a.
+so-arm64-v8a 1183864
+so-x86_64 1322384
 apk 29961216
 release-apk 5133248

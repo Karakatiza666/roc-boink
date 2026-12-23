@@ -2,8 +2,8 @@
   "version": 1,
   "about": "The mobile wire v1 conformance vectors (experiments/skip-cross-compile PLAN.md P1). A record is 48 bytes with the 64-bit block handle in its field `block`. groups: the word groups of packages/mobile/boink_mobile.h (BOINK_MOBILE_<GROUP>_<NAME>). elements: the V1 tags. compile_only: attributes of boink.zon that boink reads and never sends. palette: the default palette (D4). vectors: a tag, an attribute, the wire bytes as a JSON string, and the decoded value or an error. Value forms: length \"wrap\", \"fill\", {\"fixed\": N}, {\"min\": N}, {\"max\": N}; number N; padding {\"start\", \"top\", \"end\", \"bottom\"}; color a token or {\"hex\": \"#rrggbb\"}; palette {token: {\"light\", \"dark\"}}; choices a list of titles; bool true or false; submit, indeterminate, hidden and selected true; text, value and max of a progress, pose and anim the string itself (a pose is empty or starts with `pose `). progress: the value and the max of a bar (null: not given) and the part that is drawn, in thousandths. Text field caret and selection offsets are UTF-8 byte counts. Frozen with tests/mobile/wire.lock.",
   "groups": {
-    "TAG": ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider"],
-    "ATTR": ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step"],
+    "TAG": ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface"],
+    "ATTR": ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name"],
     "EVENT": ["click", "input", "change", "submit", "close"],
     "LENGTH": ["wrap", "fill", "fixed:", "min:", "max:"],
     "HALIGN": ["start", "center", "end"],
@@ -43,7 +43,8 @@
     {"tag": "dialog", "attrs": ["title"], "events": ["close"]},
     {"tag": "scroll", "attrs": ["spacing", "padding", "align", "palette"], "events": []},
     {"tag": "switch", "attrs": ["title", "checked", "enabled"], "events": ["change"]},
-    {"tag": "slider", "attrs": ["value", "min", "max", "step", "enabled"], "events": ["input"]}
+    {"tag": "slider", "attrs": ["value", "min", "max", "step", "enabled"], "events": ["input"]},
+    {"tag": "gpu-surface", "attrs": ["name"], "events": []}
   ],
   "anim": {"duration_ms": 400, "delay_ms": 0, "pose_duration_ms": 300, "max_text": 65536, "max_frames": 64, "max_ms": 600000, "max_plays": 256, "max_stagger": 20, "attrs": ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play"]},
   "palette": [
@@ -212,6 +213,7 @@
     {"tag": "image", "attr": "asset", "wire": "logo", "value": "logo"},
     {"tag": "image", "attr": "src", "wire": "https://example.com/a.png?w=1", "value": "https://example.com/a.png?w=1"},
     {"tag": "image", "attr": "placeholder", "wire": "logo", "value": "logo"},
+    {"tag": "gpu-surface", "attr": "name", "wire": "pic", "value": "pic"},
     {"tag": "image", "attr": "ios-symbol", "wire": "star.fill", "value": "star.fill"},
     {"tag": "text", "attr": "data-boink-in", "wire": "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}", "value": "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}"},
     {"tag": "column", "attr": "pose", "wire": "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{transform:translate(0,320)}", "value": "pose duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=100%25{transform:translate(0,320)}"},

@@ -1,0 +1,123 @@
+//! The root of `libboink_gpu.a` (GPU14): gpu.zig behind the C table of api.zig, for an engine
+//! that links it only into apps that call core `GpuDevice` (Android). wgpu-native is the app's
+//! `libwgpu_native.so`, loaded at the first GPU kind (`boink_wgpu_dynamic`).
+const std = @import("std");
+const builtin = @import("builtin");
+const gpu = @import("gpu");
+const api = @import("api");
+
+pub const boink_wgpu_dynamic = true;
+
+extern fn malloc(n: usize) ?*anyopaque;
+extern fn free(p: ?*anyopaque) void;
+extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
+
+// The C heap (thread-safe), as the engine's: 16-byte alignment at most.
+const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
+    .alloc = struct {
+        fn f(_: *anyopaque, n: usize, a: std.mem.Alignment, _: usize) ?[*]u8 {
+            if (a.toByteUnits() > 16) return null;
+            return @ptrCast(malloc(n));
+        }
+    }.f,
+    .resize = std.mem.Allocator.noResize,
+    .remap = struct {
+        fn f(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, _: usize) ?[*]u8 {
+            if (a.toByteUnits() > 16) return null;
+            return @ptrCast(realloc(m.ptr, n));
+        }
+    }.f,
+    .free = struct {
+        fn f(_: *anyopaque, m: []u8, _: std.mem.Alignment, _: usize) void {
+            free(m.ptr);
+        }
+    }.f,
+} };
+
+const Host = struct { svc: *gpu.Service, wake: api.Wake, ctx: ?*anyopaque };
+
+fn wakeOf(ctx: ?*anyopaque, ticket: u64) void {
+    const h: *Host = @ptrCast(@alignCast(ctx.?));
+    h.wake(h.ctx, ticket);
+}
+
+fn hostOf(s: *anyopaque) *Host {
+    return @ptrCast(@alignCast(s));
+}
+
+fn start(wake: api.Wake, ctx: ?*anyopaque, host: [*]const u8, host_len: usize) callconv(.c) ?*anyopaque {
+    const h = heap.create(Host) catch return null;
+    const name = heap.dupe(u8, host[0..host_len]) catch {
+        heap.destroy(h);
+        return null;
+    };
+    h.* = .{ .svc = undefined, .wake = wake, .ctx = ctx };
+    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name }) catch {
+        heap.free(name);
+        heap.destroy(h);
+        return null;
+    };
+    return h;
+}
+
+fn stop(s: *anyopaque) callconv(.c) void {
+    const h = hostOf(s);
+    const name = h.svc.opts.host;
+    h.svc.stop();
+    heap.free(name);
+    heap.destroy(h);
+}
+
+fn submit(s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize, body: [*]const u8, body_len: usize, scope: u64) callconv(.c) u64 {
+    return hostOf(s).svc.submit(kind, num, text[0..text_len], body[0..body_len], scope) catch 0;
+}
+
+fn take(s: *anyopaque, ticket: u64, out: *api.Answer) callconv(.c) u32 {
+    const a = hostOf(s).svc.take(ticket) orelse return 0;
+    out.* = .{ .status = a.status, .num = a.num, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
+    return 1;
+}
+
+fn drop(_: *anyopaque, a: *api.Answer) callconv(.c) void {
+    var x: gpu.Answer = .{ .status = a.status, .text = if (a.text) |p| p[0..a.text_len] else &.{}, .body = if (a.body) |p| p[0..a.body_len] else &.{} };
+    x.deinit(heap);
+    a.* = .{};
+}
+
+fn cancel(s: *anyopaque, ticket: u64) callconv(.c) void {
+    hostOf(s).svc.cancel(ticket);
+}
+
+fn freeHandle(s: *anyopaque, handle: u64) callconv(.c) void {
+    hostOf(s).svc.free(handle);
+}
+
+fn endScope(s: *anyopaque, scope: u64) callconv(.c) void {
+    hostOf(s).svc.endScope(scope);
+}
+
+fn surface(s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void {
+    const svc = hostOf(s).svc;
+    const n = name[0..name_len];
+    switch (what) {
+        0 => svc.surfaceReady(n, if (native) |p| (if (builtin.os.tag.isDarwin()) gpu.Native{ .metal_layer = p } else gpu.Native{ .android_window = p }) else .none, w, h),
+        1 => svc.surfaceResized(n, w, h),
+        else => {
+            svc.surfaceGone(n);
+            svc.sync();
+        },
+    }
+}
+
+export const boink_gpu_api: api.Api = .{
+    .version = api.version,
+    .start = &start,
+    .stop = &stop,
+    .submit = &submit,
+    .take = &take,
+    .drop = &drop,
+    .cancel = &cancel,
+    .free = &freeHandle,
+    .end_scope = &endScope,
+    .surface = &surface,
+};

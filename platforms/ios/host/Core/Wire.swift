@@ -53,8 +53,8 @@ public enum Wire {
     public static let slotKinds: Set<Int> = [0, 1, 2, 4, 5, 6, 7, 16, 17]
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
-    public static let tag = ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider"]
-    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step"]
+    public static let tag = ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface"]
+    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name"]
     public static let event = ["click", "input", "change", "submit", "close"]
     public static let length = ["wrap", "fill", "fixed:", "min:", "max:"]
     public static let halign = ["start", "center", "end"]
@@ -109,6 +109,7 @@ public enum Wire {
         ("scroll", ["spacing", "padding", "align", "palette"], []),
         ("switch", ["title", "checked", "enabled"], ["change"]),
         ("slider", ["value", "min", "max", "step", "enabled"], ["input"]),
+        ("gpu-surface", ["name"], []),
     ]
 
     public static func localAttrs(_ tag: String) -> [String]? { elements.first { $0.tag == tag }?.attrs }

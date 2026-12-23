@@ -1,0 +1,25 @@
+> start
+= TEMPLATE 1 PROTO 22 ATTRDEF 9 HANDLER 8 CLONE 1 TEXT 1 ATTR 6 | views 13 calls 7 blocks 1
+> click button "kinds"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t1 start
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (column :spacing "4" :padding "8 8 8 8" :width "fill"
+    (gpu-surface :id "pic" :name "pic" :height "fixed:120")
+    (row :spacing "4"
+      (button "kinds")
+      (button "hold")
+      (button "stop")
+      (button "probe"))
+    (row :spacing "4"
+      (button "long")
+      (button "stop-long")
+      (button "after")
+      (button "surface"))
+    (text :id "log" "unsupported: core GpuDevice is not linked into this app (libboink_gpu.a)")))

@@ -42,6 +42,12 @@
 //! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on the job threads of
 //!   `jobs.zig`, the same way: 141 waits, the asker's cancel or end cancels its jobs, the
 //!   deadlines merge into the wake, and `boink_engine_work_done` delivers both pools.
+//! - **GPU kinds** (120 to 131, GPU14; docs/design/gpu-worker-design.md 6.5): on Android
+//!   (and its recording sink) the shared GPU service of hostlib/gpu (`gpu.zig`, one GPU
+//!   thread, wgpu-native loaded at the first kind), reached through the weak table
+//!   `boink_gpu_api` of `libboink_gpu.a`: an app linked without it answers status 3. A kind waits as 141 does: the GPU thread
+//!   wakes the host (`boink_host_work_wake`), `boink_engine_work_done` delivers the answer.
+//!   A task's `Task` resources go at its end. macOS (GPU15) and iOS (U7) answer status 3.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -66,6 +72,12 @@ const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
+/// The GPU kinds have a path where the root says so (`boink_gpu`): the Android library and its
+/// recording sink. Every other root answers status 3.
+pub const gpu_on = @hasDecl(@import("root"), "boink_gpu") and @import("root").boink_gpu;
+const gpu_api = if (gpu_on) @import("gpu_api") else struct {
+    pub const Answer = void;
+};
 const nav = @import("nav.zig");
 const Store = @import("store");
 const store = &engine.store;
@@ -215,6 +227,7 @@ pub fn deinit() void {
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
     workers.deinit();
     jobs.deinit();
+    if (gpu_on) gpuStop();
     A.on_free = null;
     A.run_tasks = null;
     sched.deinit();
@@ -346,6 +359,8 @@ fn onEnd(t: *S.Task) void {
     t.info = null;
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
+    // Its `Task` GPU resources go (design 6.3).
+    if (gpu_on) gpuEndScope(t.id);
     if (locks.releaseTask(i.serial) > 0) note("t{d} locks released (task end)", .{i.serial});
     if (t.state == .crashed and i.canceled and (t.why orelse .crash) == .crash) {
         // R9 as on the web (this host keeps no snapshot of a freed block): a canceled task
@@ -652,6 +667,11 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             engine.log(text);
             return answer(200, 0, "");
         },
+        // `GpuDevice.free!` (no wait): the GPU thread frees the handle in order.
+        127 => if (gpu_on) {
+            gpuFree(num);
+            return answer(200, 0, "");
+        },
         // `Ctx.root` (F4): the next `Host.start!` is owned by the root block.
         65 => {
             root_next = true;
@@ -705,8 +725,10 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             jobs.cancel(num);
             return answer(200, 0, "");
         },
-        // GPU and Worker kinds (GPU2): no GPU path on this host yet (status 3).
-        120...139, 143...149 => return answer(3, 0, if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos"),
+        // GPU kinds of stage 1 (GPU14): Android only.
+        120...131 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
+        // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
+        132...139, 143...149 => return answer(3, 0, not_here),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
@@ -956,6 +978,7 @@ fn workNote(msg: []const u8) void {
 fn doWorkDone(_: *anyopaque) void {
     workers.deliver();
     jobs.deliver();
+    if (gpu_on) gpuDeliver();
 }
 
 // ---------------------------------------------------------------- core.Worker (kinds 140 to 142)
@@ -1002,6 +1025,175 @@ fn jobWake() void {
 pub fn workDone() void {
     var unit: u8 = 0;
     A.external("boink_engine_work_done", &doWorkDone, &unit);
+}
+
+// ---------------------------------------------------------------- GPU kinds 120 to 131 (GPU14)
+//
+// One `gpu.Service` (hostlib/gpu) per run, started at the first GPU kind or surface event; it
+// makes the device at the first kind (design 6.2: one device per app). A waiting kind submits
+// the request with the task as its scope, then waits as 141 does. The GPU thread wakes the host
+// (`gpuWake`); `boink_engine_work_done` takes the answers (`gpuDeliver`) and wakes their tasks.
+// A canceled wait cancels the request; a late answer is dropped. Kind 127 is in `call`.
+
+const GpuWait = struct { ticket: u64, task: TaskId, seq: u32 = 0, answer: ?gpu_api.Answer = null, dropped: bool = false };
+/// The service of `libboink_gpu.a` (null: not started).
+var gpu_svc: ?*anyopaque = null;
+var gpu_waits: std.ArrayList(GpuWait) = .empty;
+/// Main thread: set when a wake went to the host and `boink_engine_work_done` has not run yet.
+var gpu_woken = std.atomic.Value(bool).init(false);
+/// Answers the GPU thread posted since the last delivery (`gpu_m`): the wait of a test run.
+var gpu_ready: u32 = 0;
+var gpu_m: std.c.pthread_mutex_t = .{};
+var gpu_cv: std.c.pthread_cond_t = .{};
+extern fn pthread_mutex_lock(m: *std.c.pthread_mutex_t) c_int;
+extern fn pthread_mutex_unlock(m: *std.c.pthread_mutex_t) c_int;
+extern fn pthread_cond_broadcast(cv: *std.c.pthread_cond_t) c_int;
+extern fn pthread_cond_timedwait(cv: *std.c.pthread_cond_t, m: *std.c.pthread_mutex_t, abs: *const GpuTimespec) c_int;
+extern fn clock_gettime(id: c_int, ts: *GpuTimespec) c_int;
+const GpuTimespec = extern struct { sec: i64, nsec: i64 };
+
+/// The text of status 3 for the GPU range.
+const not_here = if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos";
+
+/// The table of `libboink_gpu.a`, when the app is linked with it (a weak reference).
+fn gpuTable() ?*const gpu_api.Api {
+    // Hidden: the link resolves it (to null without the archive), so the .so has no dynamic name for it.
+    const t = @extern(?*const gpu_api.Api, .{ .name = "boink_gpu_api", .linkage = .weak, .visibility = .hidden }) orelse return null;
+    return if (t.version == gpu_api.version) t else null;
+}
+
+fn gpuService() ?*anyopaque {
+    if (gpu_svc) |g| return g;
+    const t = gpuTable() orelse return null;
+    gpu_svc = t.start(&gpuWake, null, "android", "android".len);
+    return gpu_svc;
+}
+
+/// The GPU thread: an answer is ready. The host gets one wake until the next delivery.
+fn gpuWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+    _ = pthread_mutex_lock(&gpu_m);
+    gpu_ready += 1;
+    _ = pthread_cond_broadcast(&gpu_cv);
+    _ = pthread_mutex_unlock(&gpu_m);
+    if (!TRACE and !gpu_woken.swap(true, .acq_rel)) boink_host_work_wake();
+}
+
+fn gpuFind(ticket: u64) ?usize {
+    for (gpu_waits.items, 0..) |w, n| if (w.ticket == ticket) return n;
+    return null;
+}
+
+fn gpuCall(i: *Info, kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    const t = gpuTable() orelse return answer(3, 0, "core GpuDevice is not linked into this app (libboink_gpu.a)");
+    const g = gpuService() orelse return answer(8, 0, "the GPU thread did not start");
+    const ticket = t.submit(g, kind, num, text.ptr, text.len, body.ptr, body.len, i.id);
+    if (ticket == 0) return answer(8, 0, "out of memory");
+    gpu_waits.append(gpa, .{ .ticket = ticket, .task = i.id }) catch oom();
+    note("t{d} gpu {d}: asked", .{ i.serial, kind });
+    while (true) {
+        const n = gpuFind(ticket).?;
+        if (gpu_waits.items[n].answer) |a| {
+            var x = a;
+            defer t.drop(g, &x);
+            _ = gpu_waits.swapRemove(n);
+            note("t{d} gpu {d}: {d}", .{ i.serial, kind, x.status });
+            if (kind == 120 and x.status == 200 and !TRACE) gpuNoteDevice(if (x.text) |p| p[0..x.text_len] else "");
+            return answerBytes(x.status, x.num, if (x.text) |p| p[0..x.text_len] else "", if (x.body) |p| p[0..x.body_len] else "");
+        }
+        const seq = sched.beginWait() orelse return gpuDrop(t, g, n);
+        gpu_waits.items[n].seq = seq;
+        if (!sched.endWait()) return gpuDrop(t, g, gpuFind(ticket).?);
+    }
+}
+
+/// The adapter of the device, once, to the host log (the device items of tests/android/device.py).
+var gpu_noted = false;
+fn gpuNoteDevice(name: []const u8) void {
+    if (gpu_noted) return;
+    gpu_noted = true;
+    var buf: [300]u8 = undefined;
+    engine.log(std.fmt.bufPrint(&buf, "gpu: device {s}", .{name}) catch "gpu: device");
+}
+
+/// A canceled wait: the request is canceled, its answer dropped when it comes.
+fn gpuDrop(t: *const gpu_api.Api, g: *anyopaque, n: usize) Answer {
+    gpu_waits.items[n].dropped = true;
+    t.cancel(g, gpu_waits.items[n].ticket);
+    return answer(2, 0, "");
+}
+
+/// `boink_engine_work_done`: take the answers that are ready and wake their tasks.
+fn gpuDeliver() void {
+    const g = gpu_svc orelse return;
+    const t = gpuTable().?;
+    gpu_woken.store(false, .release);
+    _ = pthread_mutex_lock(&gpu_m);
+    gpu_ready = 0;
+    _ = pthread_mutex_unlock(&gpu_m);
+    var n: usize = 0;
+    while (n < gpu_waits.items.len) {
+        const w = &gpu_waits.items[n];
+        var a: gpu_api.Answer = .{};
+        if (w.answer == null and t.take(g, w.ticket, &a) != 0) {
+            if (w.dropped) {
+                t.drop(g, &a);
+                _ = gpu_waits.swapRemove(n);
+                continue;
+            }
+            w.answer = a;
+            sched.wakeIf(w.task, w.seq);
+        }
+        n += 1;
+    }
+}
+
+/// A task ended: its `Task` resources go (design 6.3).
+fn gpuEndScope(id: TaskId) void {
+    const g = gpu_svc orelse return;
+    gpuTable().?.end_scope(g, id);
+}
+
+fn gpuFree(handle: u64) void {
+    const g = gpuService() orelse return;
+    gpuTable().?.free(g, handle);
+}
+
+fn gpuStop() void {
+    if (gpu_svc) |g| {
+        const t = gpuTable().?;
+        for (gpu_waits.items) |*w| if (w.answer) |*a| t.drop(g, a);
+        t.stop(g);
+    }
+    gpu_svc = null;
+    gpu_waits.deinit(gpa);
+    gpu_waits = .empty;
+}
+
+/// A test run's wait for GPU answers (`await-work`): 0 none in flight, 1 an answer is ready,
+/// 2 none came in `ms`.
+pub fn gpuWaitReply(ms: u64) u32 {
+    if (!gpu_on or gpu_waits.items.len == 0) return 0;
+    var ts: GpuTimespec = undefined;
+    _ = clock_gettime(0, &ts);
+    const end_ns = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec)) + ms * std.time.ns_per_ms;
+    const abs: GpuTimespec = .{ .sec = @intCast(end_ns / std.time.ns_per_s), .nsec = @intCast(end_ns % std.time.ns_per_s) };
+    _ = pthread_mutex_lock(&gpu_m);
+    defer _ = pthread_mutex_unlock(&gpu_m);
+    while (gpu_ready == 0) {
+        if (pthread_cond_timedwait(&gpu_cv, &gpu_m, &abs) != 0) return if (gpu_ready > 0) 1 else 2;
+    }
+    return 1;
+}
+
+/// `boink_engine_gpu_surface` (main thread): `what` 0 the element `name` is laid out with
+/// `native` (null: no window, an offscreen screen) at `w` x `h` device pixels, 1 its new size,
+/// 2 it goes: this returns when the GPU thread has let go of `native`.
+pub fn gpuSurface(name: []const u8, native: ?*anyopaque, w: u32, h: u32, what: u32) void {
+    if (gpu_on) {
+        const g = gpuService() orelse return;
+        gpuTable().?.surface(g, name.ptr, name.len, native, w, h, what);
+    }
 }
 
 // ---------------------------------------------------------------- HTTP (kind 1, M12)

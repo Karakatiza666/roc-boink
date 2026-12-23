@@ -302,6 +302,14 @@ void boink_engine_http_done(uint32_t id, uint16_t status, const uint8_t *head, s
  * waiting). The tasks run before it returns. */
 void boink_engine_work_done(void);
 
+/* A GPU surface element (GPU14: Android's `gpu-surface`; core GpuDevice.surface!): call it on
+ * the main thread, outside the engine. `what` 0: the element `name` is laid out with `native`
+ * (an ANativeWindow; NULL: no window) at `w` x `h` device pixels; 1: its new size; 2: it goes,
+ * and the call returns when the GPU thread has let go of `native` (then release it). macOS and
+ * iOS have no GPU path yet: no effect. */
+void boink_engine_gpu_surface(const uint8_t *name, size_t name_len, void *native, uint32_t w, uint32_t h,
+                              uint32_t what);
+
 /* Storage (M11; core Ctx.load! and the rest): an entry of the app's local store (`area`
  * 0) or its session store (1), with no write back. Load the app's defaults dictionary with it
  * before boink_engine_start. The store outlives boink_engine_deinit. */

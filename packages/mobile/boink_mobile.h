@@ -127,6 +127,7 @@
  * scroll       spacing padding align(horizontal) palette                -
  * switch       title checked enabled                                    change
  * slider       value(PROP) min max step enabled                         input
+ * gpu-surface  name                                                     -
  * scroll: a column that scrolls. The host scrolls it for a scroll_to (ask kind 6), to a child element by its id
  *   (target k) or by its place among the element children (target i).
  * stack: the native stack of screens, made by the route scan. Each screen child is an open page; the last one is on top.
@@ -137,6 +138,8 @@
  *   shows while it loads. The host keeps the bytes in memory and on disk; a load that fails shows a broken-image mark.
  * tabs: the native tabs, made by the route scan. Each tab child is one tab; the host shows the selected one and a tab bar.
  * tab: one tab: its title, its icon (an image child) and its own stack child. A tap on another tab calls boink_engine_nav_tab.
+ * gpu-surface: the GPU surface `name` of core GpuDevice.surface! (GPU14). The host gives its native surface and its size in
+ *   device pixels to boink_engine_gpu_surface (Android: the ANativeWindow of an AndroidExternalSurface). Void.
  * dialog: an alert while it is mounted: its title, the text of its text children (the message) and its button children (the
  *   actions, each with its role). Back and a tap outside send close. One dialog shows at a time: the last mounted one that is
  *   not in a covered, leaving or hidden screen; a Back goes to it before the stack, the sheets and the leave guards.
@@ -164,6 +167,7 @@
 #define BOINK_MOBILE_TAG_SCROLL "scroll"
 #define BOINK_MOBILE_TAG_SWITCH "switch"
 #define BOINK_MOBILE_TAG_SLIDER "slider"
+#define BOINK_MOBILE_TAG_GPU_SURFACE "gpu-surface"
 
 #define BOINK_MOBILE_ATTR_ID "id"
 #define BOINK_MOBILE_ATTR_WIDTH "width"
@@ -201,6 +205,7 @@
 #define BOINK_MOBILE_ATTR_AUTOFILL "autofill"
 #define BOINK_MOBILE_ATTR_MIN "min"
 #define BOINK_MOBILE_ATTR_STEP "step"
+#define BOINK_MOBILE_ATTR_NAME "name"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full

@@ -387,6 +387,49 @@ fn jWorkDone(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) void {
     leave(env);
 }
 
+// ---------------------------------------------------------------- GPU surfaces (GPU14)
+
+// The ANativeWindow of a `gpu-surface`'s Surface (libandroid, looked up at the first call, so
+// the library has no new NEEDED entry). Off Android (JVM tests) there is none: 0.
+extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
+extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+const FromSurface = *const fn ([*c]c.JNIEnv, c.jobject) callconv(.c) ?*anyopaque;
+const Release = *const fn (*anyopaque) callconv(.c) void;
+var from_surface: ?FromSurface = null;
+var window_release: ?Release = null;
+
+fn windowFns() bool {
+    if (from_surface != null) return true;
+    if (!android) return false;
+    const h = dlopen("libandroid.so", 2) orelse return false; // RTLD_NOW
+    from_surface = @ptrCast(@alignCast(dlsym(h, "ANativeWindow_fromSurface") orelse return false));
+    window_release = @ptrCast(@alignCast(dlsym(h, "ANativeWindow_release") orelse return false));
+    return true;
+}
+
+/// The ANativeWindow of `surface` (an android.view.Surface), with a reference that `gpuRelease`
+/// drops; 0 when there is none.
+fn jGpuWindow(env: [*c]c.JNIEnv, _: c.jclass, surface: c.jobject) callconv(.c) c.jlong {
+    if (surface == null or !windowFns()) return 0;
+    const w = from_surface.?(env, surface) orelse return 0;
+    return @bitCast(@intFromPtr(w));
+}
+
+/// `boink_engine_gpu_surface`: `what` 0 laid out, 1 a new size, 2 it goes (the GPU thread has let
+/// go of the window when it returns).
+fn jGpuSurface(env: [*c]c.JNIEnv, _: c.jclass, name: c.jbyteArray, window: c.jlong, w: c.jint, h: c.jint, what: c.jint) callconv(.c) void {
+    const n = bytesIn(env, name);
+    defer release(n);
+    enter();
+    c.boink_engine_gpu_surface(n.ptr, n.len, @ptrFromInt(@as(usize, @bitCast(window))), @intCast(@max(w, 0)), @intCast(@max(h, 0)), @intCast(@max(what, 0)));
+    leave(env);
+}
+
+fn jGpuRelease(_: [*c]c.JNIEnv, _: c.jclass, window: c.jlong) callconv(.c) void {
+    if (window == 0 or window_release == null) return;
+    window_release.?(@ptrFromInt(@as(usize, @bitCast(window))));
+}
+
 fn jOps(env: [*c]c.JNIEnv, _: c.jclass) callconv(.c) c.jbyteArray {
     var n: usize = 0;
     const p = c.boink_engine_ops(&n);
@@ -638,6 +681,9 @@ pub const methods = [_]c.JNINativeMethod{
     native("cookieClear", "()V", &jCookieClear),
     native("animParse", "([BI)[F", &jAnimParse),
     native("animReason", "(I)[B", &jAnimReason),
+    native("gpuWindow", "(Ljava/lang/Object;)J", &jGpuWindow),
+    native("gpuSurface", "([BJIII)V", &jGpuSurface),
+    native("gpuRelease", "(J)V", &jGpuRelease),
 };
 
 /// The natives of dev mode, registered apart: only the debug host calls them, and a class that

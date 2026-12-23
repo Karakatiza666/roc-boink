@@ -23,5 +23,9 @@ comptime {
 /// The router history is the mobile one: a pop drops the entries after it (nav.zig).
 pub const boink_nav_mobile = true;
 
+/// The GPU kinds 120 to 131 (tasks.zig) through the table of `libboink_gpu.a`, linked into an app
+/// that calls core GpuDevice (hostlib/gpu/export.zig: wgpu-native loaded at the first GPU kind).
+pub const boink_gpu = true;
+
 /// Zig panics go to `boink_host_fatal`, as in the macOS library.
 pub const panic = shared.panic;

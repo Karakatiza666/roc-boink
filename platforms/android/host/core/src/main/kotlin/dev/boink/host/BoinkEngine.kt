@@ -89,6 +89,13 @@ object BoinkEngine {
     @JvmStatic external fun devSave(where: ByteArray)
     @JvmStatic external fun devError(): ByteArray
 
+    // A `gpu-surface` (GPU14, GpuSurface.kt), on the main thread: the ANativeWindow of a Surface (0: none) and its
+    // release; the element [what] 0 laid out with [window] at [w] x [h] pixels, 1 a new size, 2 it goes (the GPU
+    // thread has let go of the window when it returns, then release it).
+    @JvmStatic external fun gpuWindow(surface: Any): Long
+    @JvmStatic external fun gpuSurface(name: ByteArray, window: Long, w: Int, h: Int, what: Int)
+    @JvmStatic external fun gpuRelease(window: Long)
+
     /** The clock of boink_host_now: a fixed epoch ms (tests), or a negative value for CLOCK_REALTIME. */
     @JvmStatic external fun clock(ms: Long)
 

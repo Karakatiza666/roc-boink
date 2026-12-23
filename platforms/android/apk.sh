@@ -1,8 +1,11 @@
 #!/bin/sh
 # The final link and the APK of an Android app (experiments/skip-cross-compile PLAN.md A8). In the
 # roc-boink-android bundle this file is android/apk.sh, next to lib/<abi>/ (the engine and jni.zig).
-#   apk.sh link ABI ENGINE_A JNI_A APP_A OUT_DIR
-#       NDK clang: OUT_DIR/libboink_app.so (debug info kept) and OUT_DIR/stripped/libboink_app.so
+#   apk.sh link ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
+#       NDK clang: OUT_DIR/libboink_app.so (debug info kept) and OUT_DIR/stripped/libboink_app.so;
+#       an app that uses core GpuDevice also links GPU_A (libboink_gpu.a; see GPU below)
+#   apk.sh gpu-lib ABI APP_A JNI_DIR
+#       an app that uses core GpuDevice: WGPU_DIR's libwgpu_native.so into JNI_DIR/ABI/ (see GPU below)
 #   apk.sh assemble JNI_DIR ABIS BUILD_DIR [release|bundle]
 #       Gradle assembleDebug of the host (JNI_DIR/<abi>/libboink_app.so, ABIS a comma list):
 #       BUILD_DIR/outputs/apk/debug/app-debug.apk. Every APK has assets/licenses/ (bionic notice). With release: assembleRelease (R8, no Probe),
@@ -15,6 +18,13 @@
 #       (the bundle) link each app archive (`boink build --target=arm64glibc|x64glibc`) with
 #       lib/<abi>/, then assemble: apk OUT_DIR/app-debug.apk; release OUT_DIR/app-release.apk (or
 #       app-release-unsigned.apk); bundle OUT_DIR/app-release.aab, the file that Google Play takes.
+#
+# GPU (core GpuDevice, GPU14): an app archive with the mark `boink:core.GpuDevice.open!` is linked
+# with libboink_gpu.a (the GPU kinds; `apk`, `release`, `bundle`: lib/<abi>/libboink_gpu.a) and gets
+# WGPU_DIR/<abi>/libwgpu_native.so (wgpu-native v29.0.1.1, loaded by the engine at the first GPU kind)
+# in its APK, and WGPU_DIR/THIRD_PARTY_LICENSES.md as assets/licenses/wgpu-native.md (`apk`,
+# `release`, `bundle`; `assemble` takes them from JNI_DIR and the wgpu-native.md next to it). Default WGPU_DIR: wgpu/ next to this file.
+# An app without the mark gets neither.
 #
 # The app's identity, from the environment (`apk`, `release`, `bundle` and `assemble` with release or
 # bundle; a debug `assemble`, the host of `boink dev`, always has dev.boink.host):
@@ -39,17 +49,26 @@ triple() { case $1 in arm64-v8a) echo aarch64-linux-android ;; x86_64) echo x86_
 
 # One-way NEEDED (bionic only), no undefined name (-z defs), no text relocation, 16 KiB pages,
 # JNI_OnLoad the only export (engine/libboink_app.map), unreached code dropped (A0-REPORT.md).
-link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR
+# An app that uses core GpuDevice: libboink_gpu.a, pulled in by its table (the engine's reference is weak).
+link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
 	mkdir -p "$5/stripped"
+	set --  "$@" ""
+	gpu=""
+	if grep -aq 'boink:core.GpuDevice.open!' "$4"; then
+		[ -n "$6" ] && [ -f "$6" ] || die "$4 uses core GpuDevice: give libboink_gpu.a (${6:-none})"
+		gpu="-Wl,-u,boink_gpu_api $6"
+	fi
+	# shellcheck disable=SC2086
 	"$BIN/$(triple "$1")$API-clang" -shared -o "$5/libboink_app.so" -Wl,-soname,libboink_app.so \
 		-Wl,-z,defs -Wl,-z,text -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
 		-Wl,--gc-sections -Wl,--version-script="$HERE/engine/libboink_app.map" -Wl,-u,JNI_OnLoad \
-		-Wl,--start-group "$3" "$2" "$4" -Wl,--end-group -llog -lm -ldl
+		-Wl,--start-group "$3" "$2" "$4" $gpu -Wl,--end-group -llog -lm -ldl
 	"$BIN/llvm-strip" --strip-all -o "$5/stripped/libboink_app.so" "$5/libboink_app.so"
 }
 
 # The notices every APK carries as assets/licenses/ (bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
-notices() { # BUILD_DIR: prints the asset root
+# With a libwgpu_native.so in JNI_DIR, also wgpu-native.md (the file next to JNI_DIR).
+notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	d=$1/license-assets/licenses
 	rm -rf "$1/license-assets"
 	mkdir -p "$d"
@@ -57,6 +76,9 @@ notices() { # BUILD_DIR: prints the asset root
 	cp "$r/licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" "$d/" || { echo "apk.sh: no licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" >&2; exit 2; }
 	for a in "$HERE/LICENSE-APACHE" "$HERE/../LICENSE-APACHE"; do [ -f "$a" ] && break; done || true
 	cp "$a" "$d/apache-2.0-androidx.txt" || { echo "apk.sh: no LICENSE-APACHE" >&2; exit 2; }
+	if ls "$2"/*/libwgpu_native.so > /dev/null 2>&1; then
+		cp "$2/../wgpu-native.md" "$d/wgpu-native.md" || { echo "apk.sh: libwgpu_native.so in $2 and no wgpu-native.md next to it" >&2; exit 2; }
+	fi
 	echo "$1/license-assets"
 }
 
@@ -85,6 +107,16 @@ XML
 
 die() { echo "apk.sh: $1" >&2; exit 2; }
 
+# An app that uses core GpuDevice: wgpu-native and its notices into JNI_DIR (see above).
+gpu_lib() { # ABI APP_A JNI_DIR
+	grep -aq 'boink:core.GpuDevice.open!' "$2" || return 0
+	w=${WGPU_DIR:-$HERE/wgpu}
+	[ -f "$w/$1/libwgpu_native.so" ] || die "$2 uses core GpuDevice: no $w/$1/libwgpu_native.so (set WGPU_DIR)"
+	[ -f "$w/THIRD_PARTY_LICENSES.md" ] || die "$2 uses core GpuDevice: no $w/THIRD_PARTY_LICENSES.md (set WGPU_DIR)"
+	cp "$w/$1/libwgpu_native.so" "$3/$1/"
+	cp "$w/THIRD_PARTY_LICENSES.md" "$3/../wgpu-native.md"
+}
+
 # Checks the identity variables that are set; KEYSTORE becomes an absolute path (Gradle runs in another directory).
 identity() {
 	if [ -n "${APP_ID:-}" ]; then
@@ -107,7 +139,7 @@ identity() {
 assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	task=:app:assembleDebug sign="" links="" id=${5:-}
 	mkdir -p "$3"
-	lic=$(notices "$3")
+	lic=$(notices "$3" "$1")
 	if [ -n "${URL_SCHEME:-}" ]; then
 		links=$(link_manifest "$3")
 		links=-PlinkManifest=$links
@@ -124,7 +156,8 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 }
 
 case ${1:-} in
-link) [ $# = 6 ] || { echo "usage: $0 link ABI ENGINE_A JNI_A APP_A OUT_DIR" >&2; exit 2; }; link "$2" "$3" "$4" "$5" "$6" ;;
+gpu-lib) [ $# = 4 ] || { echo "usage: $0 gpu-lib ABI APP_A JNI_DIR" >&2; exit 2; }; gpu_lib "$2" "$3" "$4" ;;
+link) [ $# = 6 ] || [ $# = 7 ] || { echo "usage: $0 link ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]" >&2; exit 2; }; shift; link "$@" ;;
 assemble)
 	[ $# = 4 ] || { [ $# = 5 ] && { [ "$5" = release ] || [ "$5" = bundle ]; }; } || { echo "usage: $0 assemble JNI_DIR ABIS BUILD_DIR [release|bundle]" >&2; exit 2; }
 	assemble "$2" "$3" "$4" "${5:-}"
@@ -144,9 +177,10 @@ apk | release | bundle)
 	abis=""
 	for x in "$@"; do
 		abi=${x%%=*} app=$(realpath "${x#*=}")
-		link "$abi" "$HERE/lib/$abi/libboink_engine.a" "$HERE/lib/$abi/libboink_jni.a" "$app" "$out/$abi"
+		link "$abi" "$HERE/lib/$abi/libboink_engine.a" "$HERE/lib/$abi/libboink_jni.a" "$app" "$out/$abi" "$HERE/lib/$abi/libboink_gpu.a"
 		mkdir -p "$out/jniLibs/$abi"
 		cp "$out/$abi/stripped/libboink_app.so" "$out/jniLibs/$abi/"
+		gpu_lib "$abi" "$app" "$out/jniLibs"
 		abis=${abis:+$abis,}$abi
 	done
 	case $cmd in
