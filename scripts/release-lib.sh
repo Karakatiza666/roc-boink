@@ -87,6 +87,19 @@ server.serve_forever()
   return 1
 }
 
+# The URL of roc-msgpack that core names (run from the repo root). Each app header has it as a
+# `# msgpack:` comment: an app that imports MsgPack itself names the same URL.
+msgpack_url() { sed -n 's/^[[:space:]]*msgpack: "\(https:[^"]*\)",$/\1/p' packages/core/main.roc; }
+
+# header_msgpack HEADER: fails when HEADER has no `# msgpack:` line with that URL.
+header_msgpack() {
+  local url
+  url=$(msgpack_url)
+  [ -n "$url" ] && grep -qxF "# msgpack: \"$url\"" "$1" && return 0
+  echo "$1 has no '# msgpack:' line with the URL of packages/core/main.roc" >&2
+  return 1
+}
+
 # new_home DIR: an empty home and Roc cache. The packages of other projects (roc-websocket,
 # basic-webserver, http, roc-msgpack) are copied from the user's package cache when they are there. Roc
 # downloads those that are not, and all of them with RELEASE_NO_SEED=1. Nothing of Boink is

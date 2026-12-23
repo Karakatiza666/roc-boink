@@ -235,6 +235,7 @@ PY
 		# An app on the iOS platform of Boink $version: \`main = App.{ init!, view, ops }\` (a .boink
 		# template). \`boink build --target=arm64mac\` makes the app archive; ios/ios.sh of the platform
 		# bundle links it (it needs a Mac with Xcode).
+		# msgpack: "$(msgpack_url)"
 		app [Model, main] {
 		${TAB}pf: platform "$base/$platform_file",
 		${TAB}core: "$base/$core_file",
@@ -242,6 +243,7 @@ PY
 		${TAB}roc: "$nightly",
 		}
 	ROC
+	header_msgpack "$out/header-ios.roc" || die "release-ios: header-ios.roc"
 	echo "release-ios: the platform bundle's files:" >&2
 	(cd "$top" && find . -type f | sed 's#^\./##' | LC_ALL=C sort | while IFS= read -r f; do printf '%9s  %s\n' "$(wc -c < "$f" | tr -d ' ')" "$f"; done) >&2
 	echo "release-ios: $out: $core_file, $mobile_file, $platform_file ($(wc -c < "$out/$platform_file" | tr -d ' ') B), manifest-ios.json, header-ios.roc" >&2

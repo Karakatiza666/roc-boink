@@ -124,6 +124,7 @@ print(m["base_url"].rstrip("/"))
 	cat > "$new/header-dvui.roc" <<-ROC
 		# An app on the DVUI platform of Boink $version: \`main = App.{ init!, view }\`. \`roc build\`
 		# makes the window app; \`boink build --headless\` the headless one (a command-line tool).
+		# msgpack: "$(msgpack_url)"
 		app [Model, main] {
 		${DVUI_TAB}pf: platform "$base/$pf",
 		${DVUI_TAB}core: "$core_url",
@@ -131,6 +132,7 @@ print(m["base_url"].rstrip("/"))
 		${DVUI_TAB}roc: "$(tr -d ' \n' < .roc-version)",
 		}
 	ROC
+	header_msgpack "$new/header-dvui.roc" || die "release_dvui: header-dvui.roc"
 	! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$new/header-dvui.roc" >&2 || die "release_dvui: header-dvui.roc has a path dependency"
 	(cd "$new" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
 }

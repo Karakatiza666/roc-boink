@@ -148,6 +148,7 @@ print(m["base_url"].rstrip("/"))
 		# An app on the Android platform of Boink $version: \`main = App.{ init!, view, ops }\` (a .boink
 		# template). \`boink build --target=arm64glibc\` and \`--target=x64glibc\` make the app archives;
 		# android/apk.sh of the platform bundle links them and makes the APK.
+		# msgpack: "$(msgpack_url)"
 		app [Model, main] {
 		${ANDROID_TAB}pf: platform "$base/$pf",
 		${ANDROID_TAB}core: "$core_url",
@@ -155,6 +156,7 @@ print(m["base_url"].rstrip("/"))
 		${ANDROID_TAB}roc: "$(tr -d ' \n' < .roc-version)",
 		}
 	ROC
+	header_msgpack "$new/header-android.roc" || die "release_android: header-android.roc"
 	! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$new/header-android.roc" >&2 || die "release_android: header-android.roc has a path dependency"
 	(cd "$new" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
 }

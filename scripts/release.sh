@@ -225,7 +225,7 @@ nightly=${BASH_REMATCH[0]}
 roc_pin=$(tr -d ' \n' <.roc-version)
 [ "$roc_pin" = "$nightly" ] || die ".roc-version is $roc_pin, but $roc is $nightly: the headers pin .roc-version"
 # core names roc-msgpack by its release URL; an app that imports MsgPack itself names the same URL.
-msgpack_url=$(sed -n 's/^[[:space:]]*msgpack: "\(https:[^"]*\)",$/\1/p' packages/core/main.roc)
+msgpack_url=$(msgpack_url)
 [ -n "$msgpack_url" ] || die "packages/core/main.roc names no msgpack URL"
 cat >"$new/header.roc" <<ROC
 # An app on Boink $version: \`main = App.{ init!, view }\`; an app with .boink templates adds
@@ -241,6 +241,7 @@ app [Model, main] {
 	roc: "$roc_pin",
 }
 ROC
+header_msgpack "$new/header.roc" || die "header.roc"
 # One core: every header of the release (but core's own) names core by its release URL, and no
 # header has a path dependency, which would be a second core.
 for f in "$stage"/roc-boink-*/main.roc "$web_dir"/{check,dev}/main.roc "$new"/header.roc; do

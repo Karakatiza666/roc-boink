@@ -432,6 +432,7 @@ release() { # VERSION [RELEASE_DIR]
 		add_row "$rel" "roc-boink-$p" "$file" "$base/$file" "$stage"
 		cat > "$rel/header-$p.roc" <<-ROC
 			# An app on the $p platform of Boink $version: \`main = App.{ init!, view }\`.
+			# msgpack: "$(msgpack_url)"
 			app [Model, main] {
 			${TAB}pf: platform "$base/$file",
 			${TAB}core: "$core_url",
@@ -440,6 +441,7 @@ release() { # VERSION [RELEASE_DIR]
 			}
 		ROC
 		one_core_header "$rel/header-$p.roc" "$core_url"
+		header_msgpack "$rel/header-$p.roc" || die "header-$p.roc"
 		echo "[release-platforms] $file: $(stat -c %s "$rel/$file") B, $(du -sb --apparent-size "$st" | cut -f1) B expanded" >&2
 	done
 	# The plugin platform and its API package (release-plugin.sh), then the boink archives
