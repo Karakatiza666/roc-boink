@@ -5,6 +5,7 @@ import core.Attr
 import core.Ctx
 import core.Io
 import core.GpuDevice
+import macos.Mac
 import core.Template
 
 # ---- <script lang="roc">, Gpu.boink:6 (verbatim) ----
@@ -47,11 +48,11 @@ boink_texts : U64, Model, List(U64), U64 -> Str
 boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Gpu.boink:26:18 spacing
-		0 => boink_str(12)
+		0 => U32.to_str(12)
 		# Gpu.boink:26:31 padding
-		1 => boink_str(All(20))
+		1 => Mac.insets_word(All(20))
 		# Gpu.boink:26:47 align
-		2 => boink_str(Center)
+		2 => Mac.horizontal_align_word(Center)
 		# Gpu.boink:27:9 text
 		3 => {
 			log = boink_m.log
@@ -82,12 +83,12 @@ boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, W
 
 boink_view : View(Model)
 boink_view =
-	View.el(
+	View.node(
 		"vstack",
 		[Hole(11, "spacing", boink_t(0)), Hole(11, "padding", boink_t(1)), Hole(11, "align", boink_t(2))],
 		[
-			View.el("text", [], [TextOf(boink_t(3))]),
-			View.el("button", [boink_on_with("click", 0, 0)], [View.text("kinds")]),
+			View.node("text", [], [TextOf(boink_t(3))]),
+			View.node("button", [boink_on_with("click", 0, 0)], [View.text("kinds")]),
 		],
 	)
 
