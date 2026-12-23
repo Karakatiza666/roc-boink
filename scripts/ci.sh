@@ -388,6 +388,7 @@
 #                      (package-blitz.sh build STEP) is a job of its own, as a cold build
 #                      of all of them took 724 s (PK2), then the release whose bundles the
 #                      SDK names by URL (zig build release into .tmp/blitz-release/web), the
+#                      release-profile host (blitz.sh host-deps and host, a job each), the
 #                      test of the smoke's window check (tests/release/smoke_window_test.sh),
 #                      `boink dev` on a new Blitz app from a release-shaped bundle and boink
 #                      archive with no checkout reachable, headless (scripts/release-platforms.sh
@@ -1199,7 +1200,12 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	pk_jobs=()
 	for s in $(scripts/package-blitz.sh steps); do pk_jobs+=("scripts/package-blitz.sh build $s"); done
 	pk_jobs+=("${Z[*]} release -Drelease-out=.tmp/blitz-release/web")
-	pk_jobs+=("python3 -I tests/release/licenses_test.py --crates" "env ROC=$ROC tests/release/smoke_window_test.sh")
+	pk_jobs+=("python3 -I tests/release/licenses_test.py --crates")
+	# The window check's app links the release-profile host, which no job above builds (they
+	# build the dist host). Built cold inside the test, it took 359 s of the test's 400 s
+	# build limit, and more on a slower runner (BRS3): two jobs of its own, as blitz-host.
+	pk_jobs+=("env ROC=$ROC scripts/blitz.sh host-deps" "env ROC=$ROC scripts/blitz.sh host")
+	pk_jobs+=("env ROC=$ROC tests/release/smoke_window_test.sh")
 	# BD1: boink dev on a new Blitz app from a release-shaped bundle and boink archive, headless.
 	pk_jobs+=("bash scripts/release-tools.sh build-one x86_64-linux" "env ROC=$ROC scripts/release-platforms.sh blitz-dev .tmp/blitz-release/web")
 	capped_jobs blitz-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-blitz.sh smoke"
