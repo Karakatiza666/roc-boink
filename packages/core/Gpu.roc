@@ -35,8 +35,8 @@ Gpu(s) :: { device : GpuDevice(s) }.{
 	on : GpuDevice(s) -> Gpu(s)
 	on = |device| { device: device }
 
-	## Compile once. The host caches pipelines by the source and the entry. `Invalid` with the
-	## message of the WGSL compiler, or when the bindings do not match the source.
+	## Compile once. The host caches pipelines by source, entry, workgroup and bindings. `Invalid`
+	## with the message of the WGSL compiler, or when the bindings do not match the source.
 	pipeline! : Gpu(s), Gpu.Kernel => Try(Gpu.Pipeline, GpuDevice.Error)
 	pipeline! = |g, k| {
 		a = g.device.op!(121, k.contract.to_u64(), k.source, layout_bytes(k))?
