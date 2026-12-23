@@ -900,8 +900,8 @@ const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
 /// What the plugins of an app (PL1) add to the dev loop's watch, from the records of the
 /// last build in `<stage>`: the extensions they claim and their virtual modules
 /// (`plugins/claims`), the files their transforms and loads named as deps
-/// (`plugins/<name>/*.deps`), and their code (each path package of `Build.roc`'s header
-/// and each `Exe` file).
+/// (`plugins/<name>/*.deps`), and their code (the files that the build of `Build.roc` reads,
+/// runner.zig `sources`, and each `Exe` file).
 pub const Watch = struct {
     claims: []const []const u8 = &.{},
     virtual: []const []const u8 = &.{},
@@ -949,13 +949,7 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     }
     w.code = code.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
-    for (try runnerm.headerLocations(a, build_src)) |loc| {
-        if (runnerm.isUrl(loc)) continue;
-        const dir = std.fs.path.dirname(try std.fs.path.join(a, &.{ app_dir, loc })) orelse ".";
-        var files: std.ArrayList([]const u8) = .empty;
-        try runnerm.rocFiles(a, io, dir, "", &files);
-        for (files.items) |f| try code.append(a, try std.fs.path.join(a, &.{ dir, f }));
-    }
+    for (try runnerm.sources(a, io, app_dir, build_src)) |f| try code.append(a, f.path);
     for (try runnerm.pinSites(a, build_src)) |site| try code.append(a, try std.fs.path.join(a, &.{ app_dir, site.path }));
     w.code = code.items;
     const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });
@@ -1212,7 +1206,10 @@ test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app di
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-    try tmp.dir.writeFile(io, .{ .sub_path = "Build.roc", .data = "app [plugins] {}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Build.roc", .data = "app [plugins] { up: \"up/main.roc\" }\n" });
+    for ([_][]const u8{ "up", "deep" }) |d| try tmp.dir.createDirPath(io, d);
+    try tmp.dir.writeFile(io, .{ .sub_path = "up/main.roc", .data = "package [] { deep: \"../deep/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "deep/main.roc", .data = "package [] {}\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "hello.txt", .data = "<p>1</p>\n" });
     try tmp.dir.createDirPath(io, ".boink/app/plugins/vpage");
     try tmp.dir.writeFile(io, .{ .sub_path = ".boink/app/plugins/claims", .data = ".up upper\nvirtual Hello vpage\n" });
@@ -1227,4 +1224,7 @@ test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app di
     const s2 = stamp(io, app_dir, &w);
     try std.testing.expect(s1.boink != s2.boink);
     try std.testing.expectEqual(s1.other, s2.other);
+    // A package of a package of the build is code of the plugins: a build.
+    try tmp.dir.writeFile(io, .{ .sub_path = "deep/main.roc", .data = "package [] {} # 2\n" });
+    try std.testing.expect(s2.other != stamp(io, app_dir, &w).other);
 }

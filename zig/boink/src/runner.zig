@@ -4,10 +4,12 @@
 //! plugin.zig with it: `configure` once, `web` once (what a web build writes), then
 //! `transform` per claimed file, then `finish`.
 //!
-//! The runner is cached by a key (`key`): the bytes of `Build.roc`, the roc and boink
-//! versions, the target, the `.roc` files of each path package of its header (the
-//! platform, the plugin API, each path plugin) with the platform host, and the location of
-//! each URL package (roc checks its hash). Store: `<app dir>/.boink/<app>/runner/<key>/runner`.
+//! The runner is cached by a key (`key`): the bytes of `Build.roc`, the roc version, the
+//! boink version and the hash of the boink executable (`buildId`), the target, the files of
+//! `sources` (each path package that the build imports, directly or not, the platform host,
+//! `import "file"` files and the app's own modules), and the location of each URL package
+//! (roc checks its hash). Store: `<app dir>/.boink/<app>/runner/<key>/runner`. The key names
+//! the plugin's code in the transform cache (main.zig), so a new key drops its stored outputs.
 //!
 //! Errors (design 3.7), each in the form of diag.zig:
 //!
@@ -39,13 +41,31 @@ pub const Limits = struct {
 /// The file of an app that declares its plugins.
 pub const build_file = "Build.roc";
 
-/// The quoted locations of an app header (`app [...] { pf: platform "p", x: "q" }`): the
-/// platform and every package, in order. Empty when `src` has no app header.
+/// The quoted locations of an app, package or platform header: the platform and every
+/// package, in order. Empty when `src` has no such header.
 pub fn headerLocations(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    const app_at = std.mem.indexOf(u8, src, "app") orelse return out.items;
-    const open = std.mem.indexOfScalarPos(u8, src, app_at, '{') orelse return out.items;
-    var p = open + 1;
+    var p: usize = 0;
+    while (p < src.len) : (p += 1) {
+        if (src[p] == '#') {
+            p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse return out.items;
+        } else if (!std.ascii.isWhitespace(src[p])) break;
+    }
+    const rest = src[p..];
+    const platform = std.mem.startsWith(u8, rest, "platform");
+    if (!platform and !std.mem.startsWith(u8, rest, "app") and !std.mem.startsWith(u8, rest, "package")) return out.items;
+    // A platform's packages are the block after the word `packages`.
+    var word = !platform;
+    var open: usize = p;
+    while (open < src.len) : (open += 1) switch (src[open]) {
+        '#' => open = std.mem.indexOfScalarPos(u8, src, open, '\n') orelse return out.items,
+        '"' => open = std.mem.indexOfScalarPos(u8, src, open + 1, '"') orelse return out.items,
+        '{' => if (word) break,
+        else => if (!word and std.mem.startsWith(u8, src[open..], "packages")) {
+            word = true;
+        },
+    };
+    p = open + 1;
     while (p < src.len and src[p] != '}') : (p += 1) {
         if (src[p] == '#') {
             p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse return out.items;
@@ -66,8 +86,8 @@ pub fn isUrl(loc: []const u8) bool {
 }
 
 /// The runner's cache key (module doc). `roc_version` is roc's `version` line; `app_dir`
-/// is where the header's relative paths start.
-pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8, roc_version: []const u8) !u64 {
+/// is where the header's relative paths start; `boink` is `buildId`.
+pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8, roc_version: []const u8, boink: u64) !u64 {
     var h = std.hash.Wyhash.init(0x504c31);
     const part = struct {
         fn f(hh: *std.hash.Wyhash, bytes: []const u8) void {
@@ -83,12 +103,36 @@ pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const
     if (!std.mem.eql(u8, opt, "--opt=speed")) part(&h, opt);
     part(&h, roc_version);
     part(&h, gen.version);
+    part(&h, std.mem.asBytes(&boink));
     part(&h, @tagName(builtin.cpu.arch));
     part(&h, @tagName(builtin.os.tag));
-    for (try headerLocations(a, build_src)) |loc| {
-        part(&h, loc);
+    for (try headerLocations(a, build_src)) |loc| part(&h, loc);
+    for (try sources(a, io, app_dir, build_src)) |f| {
+        part(&h, f.name);
+        part(&h, Io.Dir.cwd().readFileAlloc(io, f.path, a, .limited(256 << 20)) catch "");
+    }
+    return h.final();
+}
+
+/// A file that the build of `Build.roc` reads: its name in its package, and its path.
+pub const Source = struct { name: []const u8, path: []const u8 };
+
+/// The files of the build of `build_src`, `Build.roc` aside, in a fixed order: the files of
+/// each path package that a header names, followed from package to package (`rocFiles`),
+/// each `import "file"` of those, and the modules that `Build.roc` imports from the app.
+pub fn sources(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const u8) ![]const Source {
+    var out: std.ArrayList(Source) = .empty;
+    // Directory and location of each package still to read.
+    var todo: std.ArrayList([2][]const u8) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (try headerLocations(a, build_src)) |loc| try todo.append(a, .{ app_dir, loc });
+    var next: usize = 0;
+    while (next < todo.items.len) : (next += 1) {
+        const from, const loc = todo.items[next];
         if (isUrl(loc)) continue;
-        const dir = std.fs.path.dirname(try std.fs.path.join(a, &.{ app_dir, loc })) orelse ".";
+        const main = try std.fs.path.resolve(a, &.{ from, loc });
+        if ((try seen.getOrPut(a, main)).found_existing) continue;
+        const dir = std.fs.path.dirname(main) orelse ".";
         var files: std.ArrayList([]const u8) = .empty;
         try rocFiles(a, io, dir, "", &files);
         std.mem.sort([]const u8, files.items, {}, struct {
@@ -97,11 +141,76 @@ pub fn key(a: std.mem.Allocator, io: Io, app_dir: []const u8, build_src: []const
             }
         }.lt);
         for (files.items) |f| {
-            part(&h, f);
-            part(&h, Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ dir, f }), a, .limited(256 << 20)) catch "");
+            const path = try std.fs.path.join(a, &.{ dir, f });
+            try out.append(a, .{ .name = f, .path = path });
+            if (std.mem.endsWith(u8, f, ".roc")) try imports(a, io, path, Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20)) catch "", &out, null);
+        }
+        const src = Io.Dir.cwd().readFileAlloc(io, main, a, .limited(16 << 20)) catch continue;
+        for (try headerLocations(a, src)) |l| try todo.append(a, .{ dir, l });
+    }
+    var own: std.ArrayList([]const u8) = .empty;
+    try imports(a, io, try std.fs.path.join(a, &.{ app_dir, build_file }), build_src, &out, &own);
+    var k: usize = 0;
+    while (k < own.items.len) : (k += 1) {
+        const path = own.items[k];
+        try imports(a, io, path, Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch "", &out, &own);
+    }
+    return out.items;
+}
+
+/// The imports of the file `path`: each `import "file"` into `out`; with `own` (the app's
+/// modules), each module that is a file beside it into `own` and `out`, once.
+fn imports(a: std.mem.Allocator, io: Io, path: []const u8, src: []const u8, out: *std.ArrayList(Source), own: ?*std.ArrayList([]const u8)) !void {
+    const dir = std.fs.path.dirname(path) orelse ".";
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |line| {
+        const l = std.mem.trimStart(u8, line, " \t");
+        if (!std.mem.startsWith(u8, l, "import ")) continue;
+        const what = std.mem.trimStart(u8, l["import ".len..], " \t");
+        if (std.mem.startsWith(u8, what, "\"")) {
+            const end = std.mem.indexOfScalarPos(u8, what, 1, '"') orelse continue;
+            try out.append(a, .{ .name = what[1..end], .path = try std.fs.path.join(a, &.{ dir, what[1..end] }) });
+            continue;
+        }
+        const list = own orelse continue;
+        var end: usize = 0;
+        while (end < what.len and (std.ascii.isAlphanumeric(what[end]) or what[end] == '_' or what[end] == '.')) end += 1;
+        // `A.B` may be `A/B.roc`, or a type `B` of `A.roc`.
+        var parts = std.mem.splitScalar(u8, what[0..end], '.');
+        var rel: []const u8 = "";
+        while (parts.next()) |part| {
+            rel = if (rel.len == 0) part else try std.fs.path.join(a, &.{ rel, part });
+            const name = try std.mem.concat(a, u8, &.{ rel, ".roc" });
+            const file = try std.fs.path.join(a, &.{ dir, name });
+            Io.Dir.cwd().access(io, file, .{}) catch continue;
+            for (list.items) |f| {
+                if (std.mem.eql(u8, f, file)) break;
+            } else {
+                try list.append(a, file);
+                try out.append(a, .{ .name = name, .path = file });
+            }
         }
     }
-    return h.final();
+}
+
+/// The hash of the boink that runs (its executable), so that no boink reuses the output of
+/// another build. `store` keeps it with the size, times and inode of the executable, and
+/// the executable is read again only when one of them changes.
+pub fn buildId(a: std.mem.Allocator, io: Io, store: []const u8) !u64 {
+    return fileId(a, io, try std.process.executablePathAlloc(io, a), store);
+}
+
+fn fileId(a: std.mem.Allocator, io: Io, path: []const u8, store: []const u8) !u64 {
+    const st = try Io.Dir.cwd().statFile(io, path, .{});
+    const stamp = try std.fmt.allocPrint(a, "{s} {d} {d} {d} {d}\n", .{ path, st.size, st.mtime.nanoseconds, st.ctime.nanoseconds, st.inode });
+    const had = Io.Dir.cwd().readFileAlloc(io, store, a, .limited(1 << 16)) catch "";
+    if (had.len == stamp.len + 16 and std.mem.startsWith(u8, had, stamp))
+        if (std.fmt.parseInt(u64, had[stamp.len..], 16)) |id| return id else |_| {};
+    const id = std.hash.Wyhash.hash(0, try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 30)));
+    // A store that cannot be written costs a hash in each run, no more.
+    if (std.fs.path.dirname(store)) |d| Io.Dir.cwd().createDirPath(io, d) catch {};
+    Io.Dir.cwd().writeFile(io, .{ .sub_path = store, .data = try std.fmt.allocPrint(a, "{s}{x:0>16}", .{ stamp, id }) }) catch {};
+    return id;
 }
 
 /// The `.roc` files under `dir` (relative names), and a platform host
@@ -352,7 +461,8 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         error.FileNotFound => return .{ .runner = null, .plugins = &.{} },
         else => return e,
     };
-    const exe = try buildRunner(a, io, err, o, build_path, build_src) orelse return null;
+    const boink = try buildId(a, io, try std.fs.path.join(a, &.{ o.app_dir, ".boink", "boink-id" }));
+    const exe = try buildRunner(a, io, err, o, build_path, build_src, boink) orelse return null;
     const r = try a.create(Runner);
     r.* = .{ .a = a, .io = io, .err = err, .child = undefined, .limits = o.limits, .app_dir = o.app_dir };
     r.start(&.{exe}) catch |e| {
@@ -391,7 +501,7 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
             return null;
         }
         if (std.mem.eql(u8, info.kind, "exe")) {
-            const x = try startExe(a, io, err, o, build_path, build_src, info) orelse {
+            const x = try startExe(a, io, err, o, build_path, build_src, info, boink) orelse {
                 loaded.exes = exes.items;
                 loaded.finish();
                 return null;
@@ -494,7 +604,7 @@ fn exeEnv(a: std.mem.Allocator, from: ?*const std.process.Environ.Map) !*std.pro
 /// An Exe plugin of `Build.roc` (P12): its file checked against its pin, started in the
 /// staged directory with the small environment, and configured with its options. Null after
 /// a message.
-fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, build_src: []const u8, info: pluginm.Info) !?struct { runner: *Runner, plugin: pluginm.Transformer } {
+fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, build_src: []const u8, info: pluginm.Info, boink: u64) !?struct { runner: *Runner, plugin: pluginm.Transformer } {
     const at = useAt(build_src, info.name);
     const cwd_abs = try std.process.currentPathAlloc(io, a);
     const path = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, o.app_dir, info.path });
@@ -539,7 +649,7 @@ fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, b
     // Requests name the plugin of `Build.roc`; the program's own name is not used.
     b.* = .{ .runner = r, .name = info.name };
     return .{ .runner = r, .plugin = .{
-        .entry = .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual, .ident = try std.fmt.allocPrint(a, "{s} {s}", .{ got, info.options }) },
+        .entry = .{ .name = info.name, .version = me.version, .kind = .exe, .claims = me.claims, .virtual = me.virtual, .ident = try std.fmt.allocPrint(a, "{s} {s} {x}", .{ got, info.options, boink }) },
         .ctx = b,
         .transform = Bound.transform,
         .load = boundLoad,
@@ -644,7 +754,7 @@ test "runnerOpt: dev only for a Build.roc that names plugins/markdown-mermaid" {
 }
 
 /// The runner of `Build.roc` from the store, built when its key is new. Null after a message.
-fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, build_src: []const u8) !?[]const u8 {
+fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, build_path: []const u8, build_src: []const u8, boink: u64) !?[]const u8 {
     const locs = try headerLocations(a, build_src);
     // The platform host must be there before roc links against it.
     for (locs) |loc| if (!isUrl(loc) and std.mem.endsWith(u8, loc, "platforms/plugin/main.roc")) {
@@ -658,7 +768,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
-    const k = try key(a, io, o.app_dir, build_src, ver.stdout);
+    const k = try key(a, io, o.app_dir, build_src, ver.stdout, boink);
     const dir = try std.fmt.allocPrint(a, "{s}/.boink/{s}/runner/{x:0>16}", .{ o.app_dir, o.name, k });
     const exe = try std.fs.path.join(a, &.{ dir, "runner" });
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
@@ -743,7 +853,61 @@ test "webAt: the line of the web field, else build =" {
     try std.testing.expectEqual(std.mem.indexOf(u8, bare, "build =").?, webAt(bare));
 }
 
-test "key: changes with Build.roc, roc, and a plugin's .roc file; not with other files" {
+test "headerLocations: a package and a platform header" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pkg = try headerLocations(a, "## An app {\"x\"}\npackage\n\t[Up]\n\t{\n\t\tmd: \"../md/main.roc\",\n\t\troc: \"nightly-1\",\n\t}\n");
+    try std.testing.expectEqual(@as(usize, 1), pkg.len);
+    try std.testing.expectEqualStrings("../md/main.roc", pkg[0]);
+    const pf = try headerLocations(a, "platform \"\"\n\trequires { build : Build }\n\texposes []\n\tpackages {\n\t\tplugin: \"../p/main.roc\",\n\t}\n\tprovides {\n\t\t\"sym\": main!,\n\t}\n");
+    try std.testing.expectEqual(@as(usize, 1), pf.len);
+    try std.testing.expectEqualStrings("../p/main.roc", pf[0]);
+    try std.testing.expectEqual(@as(usize, 0), (try headerLocations(a, "Up :: [].{ x = \"app {\" }\n")).len);
+}
+
+test "key: changes with Build.roc, roc, boink, and each file that the build reads; not with other files" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+    for ([_][]const u8{ "app", "up", "deep", "deeper" }) |d| try tmp.dir.createDirPath(io, d);
+    const files = [_][2][]const u8{
+        .{ "up/main.roc", "package [Up] { deep: \"../deep/main.roc\" }\n" },
+        .{ "up/Up.roc", "import \"../words.txt\" as words : Str\nUp :: [].{}\n" },
+        .{ "deep/main.roc", "package [Deep] { deeper: \"../deeper/main.roc\", up: \"../up/main.roc\" }\n" },
+        .{ "deeper/main.roc", "package [D] {}\n" },
+        .{ "words.txt", "a" },
+        .{ "app/Helper.roc", "import Other\nHelper :: [].{}\n" },
+        .{ "app/Other.roc", "Other :: [].{}\n" },
+        .{ "app/app.roc", "app [main] {}\n" },
+    };
+    for (files) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    const src = "app [build] { up: \"../up/main.roc\" }\nimport up.Up\nimport Helper\nbuild = Build.{}\n";
+    const k0 = try key(a, io, dir, src, "roc 1", 1);
+    try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1", 1));
+    try std.testing.expect(k0 != try key(a, io, dir, src ++ "\n", "roc 1", 1));
+    try std.testing.expect(k0 != try key(a, io, dir, src, "roc 2", 1));
+    try std.testing.expect(k0 != try key(a, io, dir, src, "roc 1", 2));
+    // The app's own code that `Build.roc` does not import is no part of the runner.
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/app.roc", .data = "app [main] {}\n# x\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "up/notes.txt", .data = "x" });
+    try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1", 1));
+    // A package of a package of a package, an imported file, an imported module of a module.
+    var last = k0;
+    for ([_][]const u8{ "up/Up.roc", "deeper/main.roc", "words.txt", "app/Other.roc" }) |f| {
+        const had = try tmp.dir.readFileAlloc(io, f, a, .limited(1 << 16));
+        try tmp.dir.writeFile(io, .{ .sub_path = f, .data = try std.mem.concat(a, u8, &.{ had, "\n" }) });
+        const k = try key(a, io, dir, src, "roc 1", 1);
+        try std.testing.expect(k != last);
+        last = k;
+    }
+}
+
+test "buildId: the hash of the file, read again only when the file changes" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -751,18 +915,17 @@ test "key: changes with Build.roc, roc, and a plugin's .roc file; not with other
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-    try tmp.dir.createDirPath(io, "up");
-    try tmp.dir.writeFile(io, .{ .sub_path = "up/main.roc", .data = "package [Up] {}\n" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "up/Up.roc", .data = "Up :: [].{}\n" });
-    const src = "app [build] { up: \"up/main.roc\" }\nbuild = Build.{}\n";
-    const k0 = try key(a, io, dir, src, "roc 1");
-    try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1"));
-    try std.testing.expect(k0 != try key(a, io, dir, "app [build] { up: \"up/main.roc\" }\nbuild = Build.{ }\n", "roc 1"));
-    try std.testing.expect(k0 != try key(a, io, dir, src, "roc 2"));
-    try tmp.dir.writeFile(io, .{ .sub_path = "up/notes.txt", .data = "x" });
-    try std.testing.expectEqual(k0, try key(a, io, dir, src, "roc 1"));
-    try tmp.dir.writeFile(io, .{ .sub_path = "up/Up.roc", .data = "Up :: [].{ x = 1 }\n" });
-    try std.testing.expect(k0 != try key(a, io, dir, src, "roc 1"));
+    const exe = try std.fs.path.join(a, &.{ dir, "boink" });
+    const store = try std.fs.path.join(a, &.{ dir, ".boink", "boink-id" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "boink", .data = "one" });
+    const one = try fileId(a, io, exe, store);
+    // The stored hash is used while the file stands.
+    const kept = try tmp.dir.readFileAlloc(io, ".boink/boink-id", a, .limited(1 << 16));
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/boink-id", .data = try std.mem.concat(a, u8, &.{ kept[0 .. kept.len - 16], "0000000000000007" }) });
+    try std.testing.expectEqual(@as(u64, 7), try fileId(a, io, exe, store));
+    try tmp.dir.writeFile(io, .{ .sub_path = "boink", .data = "other" });
+    const other = try fileId(a, io, exe, store);
+    try std.testing.expect(other != one and other != 7);
 }
 
 /// A runner of the tests: `sh -c SCRIPT` in place of a built runner.

@@ -11,6 +11,9 @@
 # | ok      | none                                   | the wasm; Page.roc.map names Page.up; the runner is static (no PT_INTERP); a second build reuses the runner |
 # | key     | a comment in plugins/upper/Upper.roc   | a second runner (a new key)                   |
 # | cache   | the ok copy again                      | a stored transform under .boink/app/plugins/upper/ |
+# | dep     | upper imports a package; a change there | the same tree reuses the runner; the change gives a second runner and the new output |
+# | stale   | a stored output with `<script module>`  | the same boink uses it (SCRIPT); another boink build makes a new runner and a new output |
+# | exe-boink | as exe, checked by another boink build | a second stored transform of the Exe plugin    |
 # | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
 # | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
 # | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:13                     |
@@ -143,6 +146,52 @@ sys.exit(any(struct.unpack_from("<I", d, off + i * size)[0] == 3 for i in range(
 	fi
 fi
 
+# boink2: this boink with one more byte, which is another build of the same version.
+boink2=$out/boink2
+cp "$boink" "$boink2" && printf x >> "$boink2"
+# check2 CASE: as check, by that other build.
+check2() {
+	timeout 300 "$boink2" check --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1
+}
+
+# dep: a package that the plugin's package imports is part of the runner's key. The header
+# of Build.roc does not name it.
+copy dep
+mkdir -p "$out/dep/helper"
+printf 'package\n\t[Helper]\n\t{}\n' > "$out/dep/helper/main.roc"
+printf 'Helper :: [].{\n\tmark : Str\n\tmark = "ONE "\n}\n' > "$out/dep/helper/Helper.roc"
+sed -i 's|^\t\tplugin: .*|&\n\t\thelper: "../../helper/main.roc",|' "$out/dep/plugins/upper/main.roc"
+sed -i 's|^import plugin.BoinkPlugin.*|&\nimport helper.Helper|; s|<!-- ${|<!-- ${Helper.mark}${|' "$out/dep/plugins/upper/Upper.roc"
+made=$out/dep/.boink/app/Page.boink
+if ! check dep || ! grep -qF '<!-- ONE MADE BY UPPER -->' "$made"; then
+	bad "dep: boink check failed, or the output has no mark" dep
+elif ! check dep || [ "$(runners dep)" != 1 ]; then
+	bad "dep: the same tree did not reuse the runner" dep
+else
+	sed -i 's/ONE /TWO /' "$out/dep/helper/Helper.roc"
+	if ! check dep || [ "$(runners dep)" != 2 ] || ! grep -qF '<!-- TWO MADE BY UPPER -->' "$made"; then
+		bad "dep: a change of the imported package did not rerun the plugin ($(runners dep) runners)" dep
+	else
+		say "dep ok"
+	fi
+fi
+
+# stale: a stored output that this boink refuses, as one of an older boink. The same build
+# uses it (so an unchanged tree runs no transform); another build does not.
+copy stale
+if ! check stale; then
+	bad "stale: boink check failed" stale
+else
+	sed -i 's|"text":"|&<script module lang=\\"roc\\">\\n</script>\\n|' "$out/stale/.boink/app/plugins/upper/"[0-9a-f]*[0-9a-f]
+	if check stale || ! grep -qF 'SCRIPT' "$out/stale.log"; then
+		bad "stale: the same boink did not use the stored output" stale
+	elif ! check2 stale || [ "$(runners stale)" != 2 ]; then
+		bad "stale: another boink build used the stored output ($(runners stale) runners)" stale
+	else
+		say "stale ok"
+	fi
+fi
+
 # roc: roc's type error in a hole, told at Page.up.
 copy roc
 sed -i 's/{n}/{n + "x"}/' "$out/roc/Page.up"
@@ -244,6 +293,16 @@ elif ! grep -qF '<!-- made by exe -->' "$out/exe/.boink/app/Page.boink"; then
 	bad "exe: the copy has no Exe plugin output (Page.boink)" exe
 else
 	say "exe ok (the wasm, the map at Page.ex, PATH and BOINK_* only, the staged directory)"
+fi
+# exe-boink: an Exe plugin's stored output is of one boink build too.
+stored() { find "$out/$1/.boink/app/plugins/banner" -maxdepth 1 -type f -name '[0-9a-f]*[0-9a-f]' | wc -l; }
+exe_copy exe-boink
+if ! check exe-boink || ! check exe-boink || [ "$(stored exe-boink)" != 1 ]; then
+	bad "exe-boink: the same boink did not reuse the stored output ($(stored exe-boink))" exe-boink
+elif ! check2 exe-boink || [ "$(stored exe-boink)" != 2 ]; then
+	bad "exe-boink: another boink build used the stored output" exe-boink
+else
+	say "exe-boink ok"
 fi
 exe_copy exe-roc
 sed -i 's/{n}/{n + "x"}/' "$out/exe-roc/Page.ex"
