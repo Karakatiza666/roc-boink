@@ -31,8 +31,7 @@ A whole component, `Counter.boink`: assigning to `count` in a handler writes the
 ```
 <script lang="roc">
 Model : { count : I64 }
-</script>
-<script module lang="roc">
+
 init! = |_args, _ctx| { count: 0 }
 </script>
 
@@ -43,6 +42,8 @@ init! = |_args, _ctx| { count: 0 }
 	{#if count > 9}<p>That is a lot.</p>{/if}
 </div>
 ```
+
+`init!` is a name that boink reads, so it is public. Your own functions and types stay private unless you put them in `<script public>` ([the guide](docs/GUIDE.md#script-blocks-what-is-public)).
 
 A click rewrites the number in the `<b>`, and the `<p>` is mounted when `count` passes 9; nothing else is touched. Components and slots are in the [guide](docs/GUIDE.md#components-bindable-props).
 

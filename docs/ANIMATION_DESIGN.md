@@ -1,5 +1,7 @@
 # Boink animation: design
 
+> Note (0.0.8): `<script module>` in this document is `<script public>` now, and the names that boink reads (`init!` and others) can stand in `<script>`. See [SCRIPT_MODULE_DESIGN.md](SCRIPT_MODULE_DESIGN.md).
+
 Status: design, 2026-11-23. Work queue item 6 of `docs/BOINK_WRITES.md`. Steps A0 to A10 are built (section 8). The probes are throwaway, in `.tmp/anim/`.
 
 Read this first (2026-11-26): the animation API for users is in section 10 (animation engines). Since steps E1 to E6 of `docs/ANIMATION_ENGINES.md`, the CSS engine is `html.Anim` (`packages/html/Anim.roc`), and `packages/core/Anim.roc` does not exist. Sections 3 to 8 are the A design and its step log: where they name `packages/core/Anim.roc`, the core schema entries, the spec kinds `fade ...`, `fly ...`, `flip ...` or host code per kind (`runtime.js` `KINDS`, `SLIDE`, `flipSpec`; `motion.rs` `Kind`), that is history. Today every built-in is a `keyframes` spec, and the hosts have no code per kind (both since E4).

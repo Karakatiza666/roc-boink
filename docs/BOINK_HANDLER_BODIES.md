@@ -1,5 +1,7 @@
 # Boink: handler bodies as Roc blocks
 
+> Note (0.0.8): `<script module>` in this document is `<script public>` now, and the names that boink reads (`init!` and others) can stand in `<script>`. See [SCRIPT_MODULE_DESIGN.md](SCRIPT_MODULE_DESIGN.md).
+
 Status: design, 2026-11-26; R1 built 2026-11-27 (boink 0.16.0, section 9). It answers the user's question of 2026-11-26 on handler bodies ("I actually thought we could put any expression in the handler ... why we have to parse that manually") and sets the final form of plan row V2m in `docs/BOINK_CONSOLIDATE.md`. Step prefix: R.
 
 Evidence labels: [source] read at path:line; [measured] run here (capped `roc check` / `roc build` probes in `.tmp/probe_hb/`); [inferred] reasoning, not checked.

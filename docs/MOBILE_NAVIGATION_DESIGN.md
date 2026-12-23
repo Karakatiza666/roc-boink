@@ -1,5 +1,7 @@
 # Shared navigation for Android and iOS: design
 
+> Note (0.0.8): `<script module>` in this document is `<script public>` now, and the names that boink reads (`init!` and others) can stand in `<script>`. See [SCRIPT_MODULE_DESIGN.md](SCRIPT_MODULE_DESIGN.md).
+
 Status: design for row NV1 of 0.0.6, 2026-12-19, against 5f7f3623. NV2 (section 7.3), NV3 (section 8.4), NV4 and NV5 (section 8.5), NV6 (section 8.6), NV7 (section 8.7), NV8 (sections 4.6, 8.8), NV10 (section 6.1) and NV11 (section 8.9) are built; the rest is not. Section 1 is the state before NV3. Read first: `docs/GUIDE.md` "Routing", `docs/MOBILE_ANIMATION_DESIGN.md` 6.2.
 
 Labels: [source] read in the named file. [measured] run in a probe for this design (section 7.1). [measured, NV2] run in Apple's simulator, iOS 18.5, 26.2 and 27.2, swipes from XCUITest (section 7.3). [docs] read in the linked vendor page on 2026-12-19. [reported] a developer forum, not the vendor's documentation. [inferred] reasoning, not checked. New words in examples are proposals; no example with a new word was compiled.

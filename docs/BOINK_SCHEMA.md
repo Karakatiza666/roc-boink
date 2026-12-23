@@ -1,5 +1,7 @@
 # boink schema: directives from the frontend schema
 
+> Note (0.0.8): `<script module>` in this document is `<script public>` now, and the names that boink reads (`init!` and others) can stand in `<script>`. See [SCRIPT_MODULE_DESIGN.md](SCRIPT_MODULE_DESIGN.md).
+
 Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19); the view lowering (DL) done (section 20); the macOS schema (T11) done (section 21); the schema field `window` of the windowed list (LW2) done (section 22). Which entry lives in which schema today: 19.0. Since E6 (2026-11-26) `packages/core/Anim.roc` does not exist: the CSS engine is `html.Anim` (`packages/html/Anim.roc`). Summary row 4, section 5 and the D3 to D5 logs name `packages/core/Anim.roc` and the core entries as they were then. This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.

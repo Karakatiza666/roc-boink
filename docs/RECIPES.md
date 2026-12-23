@@ -707,10 +707,10 @@ expect left({ todos: [{ id: 1, title: "a", done: Bool.False }, { id: 2, title: "
 
 The function is called by each hole that uses it, and again only when a field it reads changes. There is no cache.
 
-A function of the template's own `<script module>` is called in the same way, and boink reads what it reads:
+A function of the template's own `<script public>`, which other files can use, is called in the same way, and boink reads what it reads:
 
 ```
-<script module lang="roc">
+<script public lang="roc">
 left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 </script>
@@ -718,11 +718,11 @@ left = |m| m.todos.keep_if(|t| !t.done).len()
 <p>{left(model)} left</p>
 ```
 
-boink emits the call as `TodoMvc.left(model)` (the module name of `TodoMvc.boink`), because in Roc the items of `<script module>` are in the module's type block. `{TodoMvc.left(model)}` also works.
+boink emits the call as `TodoMvc.left(model)` (the module name of `TodoMvc.boink`), because in Roc the items of `<script public>` are in the module's type block. `{TodoMvc.left(model)}` also works.
 
 | Where the function is | Write | The hole reads |
 |---|---|---|
-| `<script>` or the own `<script module>` | `{left(model)}` | what `left` reads (`todos.done`) |
+| `<script>` or the own `<script public>` | `{left(model)}` | what `left` reads (`todos.done`) |
 | A plain `.roc` module | `{Todos.left(todos)}`: pass the field | `todos` |
 | A plain `.roc` module | `{Todos.left(model)}` | everything: boink does not read other modules, so the hole runs on every change |
 
@@ -752,9 +752,7 @@ dot = |t| whole(t.keys([(0.5, 0.0), (0.7, 8.0), (1, 5.0)]))
 
 total : Timeline -> Str
 total = |t| whole(t.eased(QuadOut, [(0.2, 0.0), (1, 1280.0)]))
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { show: Timeline.new({ duration: 3000 }).play() }
 </script>

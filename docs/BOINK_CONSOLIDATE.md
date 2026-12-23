@@ -1,5 +1,7 @@
 # Boink: consolidate on labels; `computed`, `effect` and many places
 
+> Note (0.0.8): `<script module>` in this document is `<script public>` now, and the names that boink reads (`init!` and others) can stand in `<script>`. See [SCRIPT_MODULE_DESIGN.md](SCRIPT_MODULE_DESIGN.md).
+
 Status: design and step plan, revision 2, 2026-11-24. Base: `739a1e4` (S1 to S4 and S6 done; S5 in flight). Revision 2 folds the boink session's review (`.tmp/design/consolidate-review.md`, findings F1 to F22), the user's answers to the questions of revision 1, and the C0 result (section 9). No code is changed by this document.
 
 ## 0.0.2 scope (user, 2026-12-09)

@@ -7,7 +7,7 @@ A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` call
 | File | Content |
 |---|---|
 | `app.roc` | the header `app [Model, main]` with the platform line `pf: platform ".../platforms/dvui/main.roc"` and the package aliases `core` and `dvui`; `view = Counter.view`, `ops = Counter.ops` and `main = App.{ init!, view, ops }`; boink adds `ops` to its copy of an app that does not name it |
-| `Counter.boink` | `<script lang="roc">` (the `Model` type and helpers), `<script module lang="roc">` (`init!`), then the markup |
+| `Counter.boink` | `<script lang="roc">` (the `Model` type, helpers and `init!`), then the markup |
 | `counter.txt` | a test script (the format of [TESTING.md](TESTING.md)) |
 
 The platform line selects the DVUI schema (`packages/dvui/boink.zon`). `--target=dvui` does the same for a file with no `app.roc` near it.
@@ -118,7 +118,7 @@ Rules that follow from this:
 
 | Rule | Why |
 |---|---|
-| A helper can take the model or a field: `left : Model -> U64` and `{left(model)}`, or `left : List(Todo) -> U64` and `{left(todos)}`. Give it a type annotation | boink reads what a function of `<script>` uses of its parameter: both read `todos.done`, so the hole runs only after a write of it. With no annotation, `todos.keep_if(...)` in it reads all of `todos`. A function of the template's own `<script module>` is followed too, called as `{left(model)}` or `{T.left(model)}` (`T` is the module name). boink does not follow a function of another module: give it the field it reads, `{Todos.left(todos)}` reads `todos`, while `{Todos.left(model)}` reads all |
+| A helper can take the model or a field: `left : Model -> U64` and `{left(model)}`, or `left : List(Todo) -> U64` and `{left(todos)}`. Give it a type annotation | boink reads what a function of `<script>` uses of its parameter: both read `todos.done`, so the hole runs only after a write of it. With no annotation, `todos.keep_if(...)` in it reads all of `todos`. A function of the template's own `<script public>` is followed too, called as `{left(model)}` or `{T.left(model)}` (`T` is the module name). boink does not follow a function of another module: give it the field it reads, `{Todos.left(todos)}` reads `todos`, while `{Todos.left(model)}` reads all |
 | Write a constant as a static value (`width="fill"`, `pad="8 4 8 4"`), not in braces (`width={Fill}`) | a value in braces is a hole |
 | Use braces for a value that reads the model (`width={if wide Fill else Px(320)}`) | the encoder types it; this is the reason for a typed prop |
 

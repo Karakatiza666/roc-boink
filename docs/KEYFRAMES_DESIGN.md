@@ -1,5 +1,7 @@
 # Keyframes on a time line: design (row KT1)
 
+> Note (0.0.8): `<script module>` in this document is `<script public>` now, and the names that boink reads (`init!` and others) can stand in `<script>`. See [SCRIPT_MODULE_DESIGN.md](SCRIPT_MODULE_DESIGN.md).
+
 Status: accepted by the user on 2026-12-20 (Q1 to Q4 as recommended). In 0.0.6: native `<progress>` on mobile, then K1 (built: the refusals) and K2 (built: `play:` on Android). K3 to K6 (`core.Timeline` is K4) are built too. Designed against 6e5dc8d5. The general model is `docs/ANIMATION_DESIGN.md` 11. The first design file of KT1 is lost, so this is a new design; section 6 lists what was decided anew.
 
 Labels: [measured] built or run in a prototype for this design. [source] read in this repository. [docs] read in vendor pages for `docs/MOBILE_ANIMATION_DESIGN.md`. [inferred] not checked.

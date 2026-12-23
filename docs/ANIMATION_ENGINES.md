@@ -1,5 +1,7 @@
 # Animation engines: user functions, built-ins in Roc, one engine per platform
 
+> Note (0.0.8): `<script module>` in this document is `<script public>` now, and the names that boink reads (`init!` and others) can stand in `<script>`. See [SCRIPT_MODULE_DESIGN.md](SCRIPT_MODULE_DESIGN.md).
+
 Read this first. This file is the design and the step log. For the API (the engines, the built-ins, the generic calls, your own animation function and a worked example), read `docs/ANIMATION_DESIGN.md` section 10. For the schema fields (`engine`, `fold`, `lowering`, the entries per frontend), read `docs/BOINK_SCHEMA.md` 19.0.
 
 | Step | State | Where |

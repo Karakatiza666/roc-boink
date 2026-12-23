@@ -18,7 +18,7 @@ init! = |_args, _ctx| { name: "world" }
 </main>
 ```
 
-Everything your page knows lives in one value, the **model**. Here it is a record with one field, `name`. The first script says what the model looks like. The second one, `init!`, makes the first model when the page starts.
+Everything your page knows lives in one value, the **model**. Here it is a record with one field, `name`. The script says what the model looks like, and `init!` makes the first model when the page starts. Boink knows the name `init!`, so `app.roc` can use it with no other word.
 
 In the markup, `{name}` shows the field `name`. Between the braces you can write any Roc expression, so `{name.with_ascii_uppercased()}` shows `name` in capitals.
 

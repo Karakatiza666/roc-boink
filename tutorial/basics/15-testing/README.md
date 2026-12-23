@@ -1,6 +1,6 @@
 # 15. Testing
 
-A view is a function of the model, so you can test it without a browser. Put an `expect` in the module script and run `boink test`.
+A view is a function of the model, so you can test it without a browser. Put an `expect` in the script and run `boink test`.
 
 ```html
 <script lang="roc">

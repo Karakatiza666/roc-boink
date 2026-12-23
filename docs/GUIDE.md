@@ -5,6 +5,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 ## Contents
 
 - [Editors](#editors)
+- [Script blocks: what is public](#script-blocks-what-is-public)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [HTTP](#http)
@@ -42,6 +43,116 @@ The features of Boink beyond the first app, one section each: shared state, task
 
 - **VS Code**: `boink-vscode-VERSION.vsix` from the release (`code --install-extension boink-vscode-0.0.7.vsix`). Highlighting of HTML, Roc holes and scripts, blocks, directives and CSS; the language server; outline and folding. It runs `boink.path` when set, else the boink of its own release, downloaded once from the release and checked against its SHA-256 (`boink.version`: `"latest"` or a tag picks another), else `boink` on `PATH`. Source and settings: [editors/vscode](../editors/vscode/README.md).
 - **Zed**: `editors/zed` (`zed: install dev extension`), with the tree-sitter grammar `editors/tree-sitter-boink`. It runs `lsp.boink.binary` when set, else `boink` on `PATH`, else the boink of its own release, downloaded once.
+
+## Script blocks: what is public
+
+A template has at most two script blocks. They differ in one thing: what other files can use.
+
+| Block | What it holds | Other files |
+|---|---|---|
+| `<script lang="roc">` | Imports, types, constants, functions, loads | See only the names that boink knows (below) |
+| `<script public lang="roc">` | Definitions and types of your own that another file uses | See all of them, as `Card.empty` and `Card.Counted` |
+
+Most templates need only the `<script>`.
+
+### The names that boink knows
+
+boink, or the code that it writes, reads some names from outside a template. Write them in the `<script>`: they are public with no other word.
+
+| File | Values | Types |
+|---|---|---|
+| App template | `init!` | `Model` (or the name in `model="Name"`) |
+| Component (`<script component>`) | none | `Props`, `Binds` |
+| Page (`routes/.../Page.boink`) | `init`, `guard`, `screen` | `Model` |
+| Root layout (`routes/Layout.boink`) | `init`, `guard`, `tabs` | `Model` |
+| Other layout | `init`, `guard` | `Model` |
+
+A name is known only in the kind of file that the table gives. For example, `init!` in a component is a private name. The language server completes the known names and shows them on hover, and `boink explain` has a `public` row for each one that a `<script>` defines.
+
+A known type goes in the `<script>`, because boink reads its fields there. In `<script public>` it is an error.
+
+### Your own exports
+
+A function, a constant or a type that another file uses goes in `<script public>`. For example, `Card.boink`:
+
+```
+<script lang="roc" component>
+Binds : { c : Counted }
+</script>
+
+<script public lang="roc">
+Counted : { count : U64, note : Str }
+
+empty : Counted
+empty = { count: 0, note: "" }
+</script>
+
+<p>{c.count} {c.note}</p>
+```
+
+The app template uses both names:
+
+```
+<script lang="roc">
+import core.Ctx
+import Card
+
+Model : { a : Card.Counted }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { a: Card.empty }
+</script>
+
+<main><Card bind:c={a} /></main>
+```
+
+In its own file, each block and the markup use the names of the other block with no module name, as `Counted` in `Binds` above.
+
+| Rule | What happens |
+|---|---|
+| One name in `<script>` and in `<script public>` | The error NAME CLASH: rename or remove one |
+| `component` on the tag of a `<script public>` | An error: `component` goes on the `<script>`, so a component with exports has two blocks |
+| Another file uses a name of your `<script>` | Roc's error, with a hint that says to move the name to `<script public>` |
+| A load (`user = users.at(id).from(get_user!)`) | It is private to its file. Write it in the `<script>` |
+
+A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-16, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
+
+### Private types
+
+A type of the `<script>` is private, but for `Model`, `Props` and `Binds`. A public type or value can still use a private type. Another file can then work with the value, and cannot write the name of the type.
+
+| With a private type, another file can | It cannot |
+|---|---|
+| Read the fields of a value, and build a new record for it | Write the name of the type, as in `t : Page.Todo` |
+| Call a method of the value, and pass the value on | |
+
+To let another file name the type, move it to `<script public>`.
+
+### A name that looks like a known name
+
+A misspelled known name is a private definition that does nothing: a page with `gaurd` has no guard. boink gives the warning NEAR NAME, also in the editor.
+
+| Case | Message |
+|---|---|
+| Nothing uses a definition that is one letter from a known name of this file, and the known name is not defined | ``Nothing uses `gaurd`. Is it `guard`, a name that boink reads here?`` |
+| Nothing uses a definition with a known name of another kind of file, such as `tabs` in a layout that is not the root | ``Nothing uses `tabs`, and boink does not read it in this kind of file.`` |
+| A known name comes from an import and nothing uses it | ``` `guard` is imported, so it is not public in this file: write `guard = Auth.guard`. ``` |
+
+A misspelled known type, such as `Modle` or `Prop`, adds a line to the error that it causes.
+
+To turn off the warning, rename the definition or use it.
+
+### Move an app from `<script module>`
+
+`<script public>` was `<script module>` before. Run `boink migrate` in the app directory:
+
+```sh
+boink migrate            # rewrite the templates in place
+boink migrate --check    # write nothing; exit code 1 when a file would change
+boink migrate --library  # for a package of components: keep every type alias public
+```
+
+It changes the word, moves the known names into the `<script>`, and moves each type alias that another file names into `<script public>`. Give it all the directories that share a template in one run: `boink migrate app1 app2`. A package whose users are outside these directories needs `--library`.
 
 ## Shared state
 
@@ -564,7 +675,7 @@ mobile/             Android and iOS
 
 ### Guards
 
-A page can export `guard : Params, Layouts -> [Show, Redirect(Route)]` in its `<script module>`. `Layouts` is the record of the ancestor layout states. The router checks it again after every write it reads: when a log-out makes the verdict `Redirect(Login)`, the URL is replaced with the login, and a guarded page is never shown to a signed-out user.
+A page can have a `guard : Params, Layouts -> [Show, Redirect(Route)]` in its `<script>` ([a name that boink knows](#the-names-that-boink-knows)). `Layouts` is the record of the ancestor layout states. The router checks it again after every write it reads: when a log-out makes the verdict `Redirect(Login)`, the URL is replaced with the login, and a guarded page is never shown to a signed-out user.
 
 ```roc
 guard : {}, { root : RoutesLayout.Model, posts : RoutesPostsLayout.Model } -> [Show, Redirect(Route)]
@@ -675,11 +786,11 @@ A router that you write by hand gets a link as the text `link\nURL` on `boink.na
 
 #### Sheets and covers
 
-A page opens as a sheet or a cover when its `<script module>` has a `screen` value. A page with none is a push.
+A page opens as a sheet or a cover when its `<script>` has a `screen` value. A page with none is a push.
 
 ```
 <!-- routes/compose/Page.boink -->
-<script module lang="roc">
+<script lang="roc">
 import mobile.Mobile
 screen : Mobile.Screen
 screen = { present: HalfSheet }
@@ -705,11 +816,11 @@ A push from a sheet or a cover opens the new page in it, with the push transitio
 
 ### Tabs
 
-A routed app for `android` or `ios` gets native tabs when the root layout, `routes/Layout.boink`, has a `tabs` value in its `<script module>`. Each entry is the route of the first page of the tab, the title and the icon (`Mobile.Tab(Route)`):
+A routed app for `android` or `ios` gets native tabs when the root layout, `routes/Layout.boink`, has a `tabs` value in its `<script>`. Each entry is the route of the first page of the tab, the title and the icon (`Mobile.Tab(Route)`):
 
 ```
 <!-- routes/Layout.boink -->
-<script module lang="roc">
+<script lang="roc">
 import mobile.Mobile
 import Route
 
@@ -1784,9 +1895,7 @@ A parameter can have a Roc type after `:`. A parameter with no type stays as it 
 import core.Ctx
 Row : { id : U64, name : Str }
 Model : { draft : Str, rows : List(Row) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { draft: "a", rows: [{ id: 1, name: "x" }] }
 </script>
@@ -1888,9 +1997,7 @@ The page renders the tree with the snippet `node`. Each node has its own button,
 import core.Ctx
 import Tree
 Model : { tree : Tree }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { tree: Tree.sample }
 </script>
@@ -2482,7 +2589,7 @@ build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })
 |---|---|
 | Markdown | CommonMark 0.31.2, and the GFM pipe tables (alignment, `\|` for a pipe in a cell). All the blocks go in one `<article>` |
 | Holes (`holes: Bool.True`) | `{expr}` in prose, in a link and in a tag is a boink hole. A line that starts with `{#`, `{:`, `{/` or `{@` is a block line (`{#if}`, `{#each}`). `\{` is a brace in the text |
-| HTML and scripts | Inline and block HTML go into the template. `<script lang="roc">` and `<script module lang="roc">` go into the template as they are |
+| HTML and scripts | Inline and block HTML go into the template. `<script lang="roc">` and `<script public lang="roc">` go into the template as they are |
 | A page with no instance script | A component with `Binds : {}`. A parent uses it as `<Intro />` |
 | Front matter | A YAML subset between two `---` lines at the start of the file. It becomes the record `meta` of the module (`Intro.meta.title`); the table is in `plugins/markdown/Front.roc` |
 | Heading ids | The slug of the heading's text (lower case, `-` for a space, no other punctuation); a slug used before gets `-1`, `-2`. `# Title {#name}` sets the id |
