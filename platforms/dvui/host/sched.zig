@@ -171,7 +171,9 @@ pub fn Sched(comptime R: type) type {
         slots: std.ArrayList(?*Task) = .empty,
         gens: std.ArrayList(u32) = .empty,
         free_slots: std.ArrayList(u32) = .empty,
-        runq: std.ArrayList(*Task) = .empty,
+        /// Ids, not pointers: a task in the queue can be released before its turn (R14:
+        /// a crashed child wakes its joining parent, then the parent is abandoned).
+        runq: std.ArrayList(TaskId) = .empty,
         runq_head: usize = 0,
         /// A binary min-heap by (at, tie). Entries of ended waits stay until popped or
         /// until `addTimer` compacts the heap (its size stays below twice the tasks plus 16).
@@ -819,8 +821,9 @@ pub fn Sched(comptime R: type) type {
         }
 
         fn resumeNext(s: *Self) void {
-            const t = s.runq.items[s.runq_head];
+            const id = s.runq.items[s.runq_head];
             s.runq_head += 1;
+            const t = s.get(id) orelse return;
             s.resumeTask(t);
         }
 
@@ -830,7 +833,7 @@ pub fn Sched(comptime R: type) type {
                 s.runq_head = 0;
             } else if (s.runq_head > 1024 and s.runq_head * 2 > s.runq.items.len) {
                 const rest = s.runq.items.len - s.runq_head;
-                std.mem.copyForwards(*Task, s.runq.items[0..rest], s.runq.items[s.runq_head..]);
+                std.mem.copyForwards(TaskId, s.runq.items[0..rest], s.runq.items[s.runq_head..]);
                 s.runq.shrinkRetainingCapacity(rest);
                 s.runq_head = 0;
             }
@@ -841,7 +844,7 @@ pub fn Sched(comptime R: type) type {
 
         fn pushRunnable(s: *Self, t: *Task) void {
             t.state = .runnable;
-            s.runq.append(s.gpa, t) catch oom();
+            s.runq.append(s.gpa, t.id) catch oom();
         }
 
         fn resumeTask(s: *Self, t: *Task) void {
@@ -1479,6 +1482,74 @@ test "R14: a crash abandons its ancestors up to the root; siblings are canceled,
     try testing.expectEqual(@as(usize, 0), sched.live());
     try testing.expectEqual(@as(usize, 0), sched.pool.in_use);
     try testing.expectEqual(@as(isize, 0), Fake.live);
+}
+
+/// Zeroes each block it frees and keeps it until `deinit` (as macOS malloc can give it: zeros):
+/// a stale `*Task` then reads as runnable, with no stack.
+const ZeroOnFree = struct {
+    inner: std.mem.Allocator,
+    held: [256]struct { m: []u8, a: std.mem.Alignment } = undefined,
+    n: usize = 0,
+    fn deinit(z: *ZeroOnFree) void {
+        for (z.held[0..z.n]) |h| z.inner.rawFree(h.m, h.a, @returnAddress());
+        z.n = 0;
+    }
+    fn allocator(z: *ZeroOnFree) std.mem.Allocator {
+        return .{ .ptr = z, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+    fn alloc(ctx: *anyopaque, len: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const z: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        return z.inner.rawAlloc(len, a, ra);
+    }
+    fn resize(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) bool {
+        const z: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        return z.inner.rawResize(m, a, n, ra);
+    }
+    fn remap(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
+        const z: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        return z.inner.rawRemap(m, a, n, ra);
+    }
+    fn free(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
+        const z: *ZeroOnFree = @ptrCast(@alignCast(ctx));
+        @memset(m, 0);
+        if (z.n == z.held.len) return z.inner.rawFree(m, a, ra);
+        z.held[z.n] = .{ .m = m, .a = a };
+        z.n += 1;
+    }
+};
+
+fn crashSoon(_: *anyopaque) void {
+    _ = sched.sleepFor(5);
+    note('x');
+    guard.abandon(.crash);
+}
+fn joinsCrasher(_: *anyopaque) void {
+    _ = sched.join(sched.spawn(.{ .native = .{ .run = &crashSoon, .ctx = undefined } }));
+    note('J'); // never: abandoned with its child
+}
+
+test "R14: a root woken by its crashed child and then released is not resumed" {
+    var z: ZeroOnFree = .{ .inner = testing.allocator };
+    defer z.deinit();
+    sched.init(z.allocator(), .{ .stack_size = 256 * 1024, .guard_size = 64 * 1024 });
+    defer sched.deinit();
+    sched.clock = &virtualNow;
+    vclock = 0;
+    sched.propagate_crash = true;
+    trace = .empty;
+    defer trace.deinit(testing.allocator);
+    _ = sched.spawnDetached(.{ .native = .{ .run = &joinsCrasher, .ctx = undefined } }, null);
+    _ = sched.turn();
+    vclock = 5;
+    // The crash wakes the root (its join), then the root is abandoned and released in the
+    // same turn: the run queue still names it.
+    _ = sched.turn();
+    _ = sched.turn();
+    try testing.expectEqualStrings("x", trace.items);
+    try testing.expectEqual(@as(usize, 2), sched.stats.abandoned);
+    try testing.expectEqual(@as(usize, 3), sched.stats.resumes); // the root once, the child twice
+    try testing.expectEqual(@as(usize, 0), sched.live());
+    try testing.expectEqual(@as(usize, 0), sched.pool.in_use);
 }
 
 fn stubborn(_: *anyopaque) void {

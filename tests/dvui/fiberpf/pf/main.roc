@@ -17,6 +17,7 @@ platform ""
 		x64glibc: { inputs: [app], output: Archive },
 		arm64glibc: { inputs: [app], output: Archive },
 		x64mingw: { inputs: [app], output: Archive },
+		arm64mac: { inputs: [app], output: Archive },
 	}
 
 import Host

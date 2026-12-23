@@ -661,13 +661,15 @@ test "x86_64: xmm6 to xmm15 have their values again after a switch away and back
     pool.release(xmm_probe.f.stack);
 }
 
-test "stack geometry" {
+test "stack geometry: the stack and the guard are whole pages (4 KiB, 16 KiB on macOS arm64)" {
     const s = try Stack.map(100 * 1024, 5000);
     defer s.unmap();
-    try testing.expectEqual(@as(usize, 8192), s.guard);
+    try testing.expectEqual(std.mem.alignForward(usize, 5000, page), s.guard);
+    try testing.expect(s.guard >= 5000 and s.guard % page == 0);
     try testing.expect(s.inGuard(@intFromPtr(s.base)));
+    try testing.expect(s.inGuard(s.limit() - 1));
     try testing.expect(!s.inGuard(s.limit()));
-    try testing.expectEqual(s.limit() + 100 * 1024, s.top());
+    try testing.expectEqual(s.limit() + std.mem.alignForward(usize, 100 * 1024, page), s.top());
 }
 
 test "x86_64 entry frame: rsp 8 mod 16, the slot inside the stack, Windows home area below the slot" {
