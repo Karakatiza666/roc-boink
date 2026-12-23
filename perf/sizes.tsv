@@ -1,5 +1,6 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
+# note: 0.0.8 sizes re-recorded on 2026-12-23 (by hand, no systemd-run, same builds and flags): LD4 +28 to +41 B on six apps (stress_l3, api_l3, form, storage_l3, shared_l3, routes), EF3b +87 B (counter_l3, todomvc, contacts; the other web rows differ from the old record by -56 to +258 B), EF4d and LD8 0 B; budgets kept.
 # note: Roc nightly-2026-12-16-0107675 (2026-12-16 record): the budgets of stress_l3, storage_l3, api_l3 and routes are the measurement + 1 %, rounded up to 64 B, raised by the user (the builtin Json tail drivers, roc-lang/roc#13958; the out-of-line list_reverse, roc 173e27dd5d; the unique-list builtins, 91872a2c5e; detail in the 0.0.5 sizes study). counter, jsbench, todomvc, form, shared, widgets and todomvc shrink.
 # note: web/runtime.js.raw and .br: +518 B raw, +106 B Brotli for the check build's repair line that names the {@render} place (RV12, docs/RENDER_VALUE_DESIGN.md 6.1, accepted by the user 2026-12-21, Q4); budgets are the measurement + 1 %, rounded up to 64 B. Release wasm: 0 B.
 # note: web/size settles_l3.wasm (not a row here): its release wasm is +9 B over master since FL1 F4, accepted by the user 2026-12-10. The cause is the presence of the `Ok(ops)` arm of `match main.?ops` in view_for_host (codegen order in one function, same callees); the arm never runs for a plain app.
@@ -13,34 +14,34 @@
 # note: by hand at d1ce8405, 2026-12-22 (DV10, no systemd-run): every web wasm row is 339 to 399 B over the last record, cause not studied, all within budget (tree.wasm.br +73 B); the release check compares a web app with its row. The dvui/* rows are from the same tree (scripts/perf-record.sh sizes --hosts, its DVUI part).
 # note: GPU1 (by hand, no systemd-run): web/runtime.js +238 B raw, +92 B Brotli over the record (GPUS0 and GPU1: the gpu add-on hook, the no-wait GPU free 127 and Worker kinds 140, 142, the render law skip of a canvas[data-gpu] size); web/gpu.js is a new row, budget measured + 1 %, rounded up to 64 B; boink build puts it in a site only for a wasm that calls GpuDevice.open!.
 # note: by hand at 96911f6f, 2026-12-22 (GPU3, no systemd-run): every web wasm row is 207 to 340 B over its value before core.Worker (the `roc_job` entry, in every app), web/runtime.js +288 B raw, +74 B Brotli over the last record (GPU1 and the job kinds); all within budget.
-# commit: ae4d62e3
-# date: 2026-12-18T08:40:04Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 1.79 2.18 2.41
+# commit: b68edc28
+# date: 2026-12-23T11:31:15Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor powersave, load 12.16 9.70 7.03
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
-# tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.7.0, boink 0.0.4
+# tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.15.1, boink 0.0.7
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter_l3.wasm	92527	92672
-web/size/jsbench_l3.wasm	116743	117120
-web/size/todomvc_l3.wasm	136419	136960
-web/size/stress_l3.wasm	180778	181824
-web/size/api_l3.wasm	518285	522688
-web/size/form.wasm	266761	268672
-web/size/storage_l3.wasm	164574	165440
-web/size/shared_l3.wasm	116307	116736
-web/size/outer.wasm	91496	91648
-web/size/widgets_l3.wasm	257668	259584
-web/size/jsbench.wasm	108866	109120
-web/size/todomvc.wasm	115635	115968
-web/size/contacts.wasm	109302	109632
-web/size/routes.wasm	314156	315712
-web/speed/jsbench.wasm	126228	126464
-web/size/parts.wasm	120796	-
-web/size/slots_nested.wasm	121542	-
-web/size/render_value.wasm	105437	-
-web/size/tree.wasm	107233	107776
-web/size/tree.wasm.br	40494	40768
+web/size/counter_l3.wasm	92614	92672
+web/size/jsbench_l3.wasm	116830	117120
+web/size/todomvc_l3.wasm	136506	136960
+web/size/stress_l3.wasm	181036	181824
+web/size/api_l3.wasm	518543	522688
+web/size/form.wasm	267019	268672
+web/size/storage_l3.wasm	164832	165440
+web/size/shared_l3.wasm	116419	116736
+web/size/outer.wasm	91583	91648
+web/size/widgets_l3.wasm	257755	259584
+web/size/jsbench.wasm	108953	109120
+web/size/todomvc.wasm	115722	115968
+web/size/contacts.wasm	109389	109632
+web/size/routes.wasm	314100	315712
+web/speed/jsbench.wasm	126317	126464
+web/size/parts.wasm	120883	-
+web/size/slots_nested.wasm	121629	-
+web/size/render_value.wasm	105524	-
+web/size/tree.wasm	107320	107776
+web/size/tree.wasm.br	40510	40768
 web/runtime.js.raw	96861	97280
 web/runtime.js.br	25034	25152
 web/router.js.raw	8331	8384
