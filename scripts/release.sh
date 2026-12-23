@@ -346,6 +346,12 @@ printf 'import md.Md\n\nmd_blocks = Md.parse("# Hi\\n", Md.default)\n' >>"$stage
 log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
 grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-markdown failed"; }
 echo "ok   roc-boink-markdown: roc check of an app" >&2
+# roc-msgpack beside core: an app that imports MsgPack itself names the URL that core names.
+sed -i "s|^\tui: |\tmsgpack: \"$msgpack_url\",\n&|" "$stage/check/roc-boink-web.roc"
+printf 'import msgpack.MsgPack\n\nmp_bytes = MsgPack.encode({ n: 5.U8 })\n' >>"$stage/check/roc-boink-web.roc"
+log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
+grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-msgpack failed"; }
+echo "ok   roc-msgpack: roc check of an app beside core" >&2
 # A template app (its `main` gives `ops`) names the same URL.
 check_app roc-boink-web header.roc "$ops"
 (cd "$new" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS does not match"
