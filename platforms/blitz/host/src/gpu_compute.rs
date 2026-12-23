@@ -552,6 +552,12 @@ fn node_alive(k: usize, node: NodeId, name: &str) -> bool {
     crate::ui::win(k).and_then(|v| v.base().get_node(node).map(|n| n.flags.is_in_document() && n.attr(blitz_dom::LocalName::from("data-gpu")) == Some(name))).unwrap_or(false)
 }
 
+/// Spec host only (`host gpu-task`): the handles whose owner is a task.
+#[cfg(feature = "spec")]
+pub fn task_handles() -> usize {
+    with(|g| g.h.values().filter(|(_, o)| *o == Owner::Task).count())
+}
+
 /// Spec host only (`host surface`): the size and the RGBA rows of the surface of `name`.
 #[cfg(feature = "spec")]
 pub fn read_surface(name: &str) -> Result<(u32, u32, Vec<u8>), String> {

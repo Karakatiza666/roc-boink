@@ -602,6 +602,16 @@ impl Spec {
         Ok(())
     }
 
+    /// A wheel turn over the point at (FX, FY), fractions of the box of the CSS selector.
+    fn wheel_in_box(&mut self, css: &str, fx: f32, fy: f32, dy: f64) -> Result<(), String> {
+        let n = self.resolve(&Loc { by: By::Css(css.into()), nth: None })?;
+        let bv = b();
+        bv.resolve();
+        let r = bv.doc.get_client_bounding_rect(n).ok_or("the element has no box")?;
+        self.wheel_at(r.x as f32 + fx * r.width as f32, r.y as f32 + fy * r.height as f32, dy, Modifiers::empty());
+        Ok(())
+    }
+
     fn resolve(&mut self, l: &Loc) -> Result<NodeId, String> {
         let found = Self::find(&l.by)?;
         let (k, n) = match l.nth {
@@ -1078,6 +1088,21 @@ impl Spec {
                 if w[1] == "surface" {
                     let [_, _, canvas, shot, share] = w.as_slice() else { return Err("usage: host surface CANVAS SHOT PERCENT".into()) };
                     return self.surface(canvas, shot, share);
+                }
+                // `host wheel-at CANVAS FX FY DY`: `wheel` over a fraction of the box, not its middle.
+                if w[1] == "wheel-at" {
+                    let [_, _, canvas, fx, fy, dy] = w.as_slice() else { return Err("usage: host wheel-at CANVAS FX FY DY".into()) };
+                    let part = |v: &str| v.parse::<f32>().map_err(|_| format!("not a number: {v}"));
+                    return self.wheel_in_box(canvas, part(fx)?, part(fy)?, f64::from(part(dy)?));
+                }
+                // `host gpu-task N`: the GPU handles that running tasks own.
+                if w[1] == "gpu-task" {
+                    let [_, _, n] = w.as_slice() else { return Err("usage: host gpu-task N".into()) };
+                    let (got, want) = (crate::gpu_compute::task_handles(), num(n)?);
+                    if got as u64 != want {
+                        return Err(format!("{got} GPU handles of tasks, not {want}"));
+                    }
+                    return Ok(());
                 }
                 self.verb(w[1..].to_vec(), t);
             }

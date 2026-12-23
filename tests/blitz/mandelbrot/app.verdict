@@ -10,8 +10,8 @@ ok 8 until 30000 expect-text css "#shot" "224 140 -1.700000000000000177635683940
 ok 9 until 30000 expect-text css "#message" "done"
 ok 10 expect-text css "#passes" "4"
 ok 11 host "surface" "#fractal" "#shot" "99.9"
-ok 12 wheel css "#fractal" -100
-ok 13 until 30000 expect-text css "#shot" "224 140 -1.7000000000000001776356839400250464678e0 0 1068468985 -7 300 direct"
+ok 12 host "wheel-at" "#fractal" "0.25" "0.25" "-100"
+ok 13 until 30000 expect-text css "#shot" "224 140 -2.3000000000000002664535259100375697017e0 3.7500000000000000000000000000000000000e-1 1068468985 -7 300 direct"
 ok 14 until 30000 expect-text css "#message" "done"
 ok 15 host "surface" "#fractal" "#shot" "99.9"
 ok 16 click css "#seahorse"
@@ -56,5 +56,6 @@ ok 54 wait 1000
 ok 55 expect-text css "#passes" "4"
 ok 56 expect-text css "#method" "F32"
 ok 57 host "surface" "#fractal" "#shot" "99.9"
-ok 58 expect-law
-passed 58 of 58
+ok 58 host "gpu-task" "0"
+ok 59 expect-law
+passed 59 of 59

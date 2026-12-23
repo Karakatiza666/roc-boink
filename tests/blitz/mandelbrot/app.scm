@@ -19,8 +19,9 @@
     (until 30000 (expect-text (css "#message") "done"))
     (expect-text (css "#passes") "4")
     (only blitz (host surface "#fractal" "#shot" "99.9"))
-    (only blitz (wheel (css "#fractal") -100))
-    (until 30000 (expect-text (css "#shot") "224 140 -1.7000000000000001776356839400250464678e0 0 1068468985 -7 300 direct"))
+    ; Off the middle of the canvas, so the zoom must follow the pointer.
+    (only blitz (host wheel-at "#fractal" "0.25" "0.25" "-100"))
+    (until 30000 (expect-text (css "#shot") "224 140 -2.3000000000000002664535259100375697017e0 3.7500000000000000000000000000000000000e-1 1068468985 -7 300 direct"))
     (until 30000 (expect-text (css "#message") "done"))
     (only blitz (host surface "#fractal" "#shot" "99.9"))
     (click (css "#seahorse"))
@@ -65,4 +66,6 @@
     (expect-text (css "#passes") "4")
     (expect-text (css "#method") "F32")
     (only blitz (host surface "#fractal" "#shot" "99.9"))
+    ; The canceled render and the ones before it left no buffer behind.
+    (only blitz (host gpu-task 0))
     (expect-law)))
