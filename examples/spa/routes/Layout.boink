@@ -6,9 +6,7 @@ Model : { count : I64 }
 ## The path of the URL the page was opened at.
 path_of : Router.Nav -> Str
 path_of = |nav| Router.path(nav.url)
-</script>
 
-<script module lang="roc">
 ## The layout's state, from the flags after the URL and the history index (none here).
 init : Str -> Model
 init = |_rest| { count: 0 }

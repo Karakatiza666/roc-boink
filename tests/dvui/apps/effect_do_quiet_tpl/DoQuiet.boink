@@ -5,9 +5,7 @@ import core.Ctx
 # of an effect starts a timer at mount (`c.after!`). Its reply runs on nothing, so the host
 # drops it with no refresh.
 Model : { theme : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { theme: "a" }
 </script>

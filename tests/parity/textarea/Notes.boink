@@ -4,9 +4,7 @@ import core.Ctx
 Row : { id : Str, text : Str }
 
 Model : { note : Str, open : Bool, rows : List(Row) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { note: "hello\nworld", open: Bool.False, rows: [{ id: "a", text: "one" }] }
 </script>

@@ -1,8 +1,6 @@
 <script lang="roc">
 Model : { likes : I64, draft : Str }
-</script>
 
-<script module lang="roc">
 init : { id : U64 } -> Model
 init = |_params| { likes: 0, draft: "" }
 

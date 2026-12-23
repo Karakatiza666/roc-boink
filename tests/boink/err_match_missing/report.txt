@@ -1,4 +1,4 @@
-── ✗ non exhaustive match ─────────────────────────────────────── Bad.boink:15:4
+── ✗ non exhaustive match ─────────────────────────────────────── Bad.boink:13:4
 
 This match expression doesn't cover all possible cases.
 

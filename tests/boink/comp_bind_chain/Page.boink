@@ -4,9 +4,7 @@ import First
 import Second
 
 Model : { a : U64, xs : List({ n : U64 }), b : U64, ys : List({ n : U64 }) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { a: 1, xs: [{ n: 10 }], b: 2, ys: [{ n: 20 }] }
 </script>

@@ -1,6 +1,6 @@
-── ● MODEL IN AN ITEM ── Err.boink:18:50
+── ● MODEL IN AN ITEM ── Err.boink:16:50
 
-18 | <ul>{#each todos as todo (todo.id)}<li>{#if left(model) == ""}a{:else if match on {
+16 | <ul>{#each todos as todo (todo.id)}<li>{#if left(model) == ""}a{:else if match on {
                                                       ^
 
 `model` in an `{#each}` item reads everything: name the fields it uses.

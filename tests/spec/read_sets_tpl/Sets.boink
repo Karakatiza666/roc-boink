@@ -20,9 +20,7 @@ Model : { todos : List(Todo), bag : Bag }
 
 none : Todo
 none = { id: 0, title: "-", done: Bool.False }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	todos: [{ id: 1, title: "A", done: Bool.True }, { id: 2, title: "B", done: Bool.False }],

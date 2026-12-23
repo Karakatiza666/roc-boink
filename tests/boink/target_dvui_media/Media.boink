@@ -5,9 +5,7 @@ import core.Ctx
 # mounts, then one for each change. `log` lists each turn; `#hide` removes the two
 # subscriptions, `#renew` replaces them with new ones in one update.
 Model : { scheme : Str, motion : Str, log : Str, shown : Bool, gen : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { scheme: "none", motion: "none", log: "", shown: Bool.True, gen: 0 }
 </script>

@@ -20,9 +20,7 @@ Model : {
 }
 
 total = 3
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0, item: { id: 1, deep: { x: "d" } }, items: [{ id: 1, name: "a" }], pair: (1, "p") }
 </script>

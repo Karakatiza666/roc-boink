@@ -17,9 +17,7 @@ shown = |q, key|
 		Ready(v) => v
 		Failed(_) => "failed"
 	}
-</script>
 
-<script module lang="roc">
 init : { id : Str } -> Model
 init = |_| { on: Bool.True }
 </script>

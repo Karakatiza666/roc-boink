@@ -5,9 +5,7 @@ import core.Ctx
 # with `onpicked` is what `Dvui.file_button` makes: the chooser's files come to the handler as
 # handles, which `Ctx.picked` reads into the files and a refused count.
 Model : { names : List(Str), refused : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { names: [], refused: 0 }
 </script>

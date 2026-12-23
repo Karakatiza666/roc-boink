@@ -1,4 +1,4 @@
-── ✗ type mismatch ────────────────────────────────────────── Search.boink:22:47
+── ✗ type mismatch ────────────────────────────────────────── Search.boink:20:47
 
 The first argument being passed to this function has the wrong type.
 
@@ -15,7 +15,7 @@ But search! needs the first argument to be:
 
 Hint: Convert it to a Str with .to_str().
 
-── ✗ type mismatch ────────────────────────────────────────── Search.boink:23:36
+── ✗ type mismatch ────────────────────────────────────────── Search.boink:21:36
 
 This string literal is being used where a non-string type is needed.
 

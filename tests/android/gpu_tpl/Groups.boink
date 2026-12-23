@@ -8,12 +8,12 @@ import core.Io
 # the log: kinds; hold, stop, probe (a `Task` buffer goes with its task); long, stop-long, after
 # (a cancel during a dispatch); surface (the surface `pic` twice, its size, one frame).
 Model : { log : List(Str), kept : List(GpuDevice.Buffer) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { log: [], kept: [] }
+</script>
 
+<script public lang="roc">
 note! : Io(Model), Str => {}
 note! = |io, line| io.write!(|m| { ..m, log: m.log.append(line) })
 

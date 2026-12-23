@@ -1,2 +1,3 @@
+ModCol0Block.boink:9:1  public  init!  known: app template
 ModCol0Block.boink:15:1  function  ModCol0Block.g  not followed (does not lex)
 ModCol0Block.boink:21:8  hole  text  reads all (cannot follow `g`: does not lex)

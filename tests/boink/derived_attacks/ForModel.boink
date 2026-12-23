@@ -14,11 +14,9 @@ grps = [{ todos: ["q"], model: "x", n: 1 }]
 left : Model -> Str
 left = |m| m.draft
 
-</script>
-
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
 </script>
 
 <main>{left(model).concat({

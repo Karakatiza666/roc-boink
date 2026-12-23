@@ -50,9 +50,7 @@ status = |s|
 	}
 
 Model : { signup : Form(Draft, Code) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { signup: Form.new({ name: "", email: "", plan: "Free", agree: Bool.False }) }
 </script>

@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { scheme : Str, motion : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { scheme: "light", motion: "no-preference" }
 </script>

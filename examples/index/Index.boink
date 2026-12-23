@@ -39,9 +39,7 @@ row_of = |k| { id: k, q: "q${k.to_str()}" }
 # (no edit report: the host calls the keys hole and places the rows).
 flip : List(Row) -> List(Row)
 flip = |rs| rs.swap(0, rs.len() - 1) ?? rs
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	rows: [row_of(1), row_of(2), row_of(3), row_of(4), row_of(5)],

@@ -123,9 +123,7 @@ expect scene("Echo").len() == 2 and scene("Scope").len() == 5 and scene("Bands")
 
 # A compile error reads with its stage, line and column.
 expect describe(Failed([{ stage: Warp, line: 3, column: 30, message: "use of undeclared identifier 'brightness'" }])) == "warp line 3:30: use of undeclared identifier 'brightness'"
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { mode: "Scope", shown: Bool.True, caption: Bool.False, resets: 0, test: "Warp", status: "Shaders: none" }
 </script>

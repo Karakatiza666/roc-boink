@@ -9,12 +9,12 @@ Model : { todos : List(Todo), draft : Str, filter : Str }
 
 note : { n : U64, total : U64 } -> Str
 note = |r| (r.n + r.total).to_str()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
 
+<script public lang="roc">
 total : U64
 total = 3
 

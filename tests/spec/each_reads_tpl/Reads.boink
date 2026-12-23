@@ -31,9 +31,7 @@ three = [t0(1), t0(2), t0(3)]
 
 row : U64 -> Row
 row = |id| { id, tags: [{ tid: 1, name: "a${id.to_str()}" }, { tid: 2, name: "b${id.to_str()}" }] }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	cnt: three,

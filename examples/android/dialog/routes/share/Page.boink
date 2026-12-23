@@ -1,8 +1,8 @@
 <script lang="roc">
-Model : { asked : Bool, closes : U64 }
-</script>
-<script module lang="roc">
 import mobile.Mobile
+
+Model : { asked : Bool, closes : U64 }
+
 init : {} -> Model
 init = |_| { asked: Bool.False, closes: 0 }
 

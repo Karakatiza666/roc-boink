@@ -1,1 +1,2 @@
-Arms.boink:24:8  hole  text  reads todos
+Arms.boink:17:1  public  init!  known: app template
+Arms.boink:22:8  hole  text  reads todos

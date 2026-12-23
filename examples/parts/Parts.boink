@@ -6,9 +6,7 @@ import Plain
 Item : { id : U64, name : Str, tally : Counter.Binds }
 
 Model : { items : List(Item), title : Str, total : Counter.Binds, plain : Plain.Model, other : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	items: [{ id: 1, name: "apple", tally: { count: 0, step: 1 } }, { id: 2, name: "kiwi", tally: { count: 0, step: 2 } }],

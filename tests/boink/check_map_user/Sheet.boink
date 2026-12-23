@@ -8,9 +8,7 @@ Tween := { spec : Str }
 
 spin : {} -> Tween
 spin = |{}| { spec: "tween duration=100" }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { open: Bool.False }
 </script>

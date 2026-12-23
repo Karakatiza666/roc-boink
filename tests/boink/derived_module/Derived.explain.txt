@@ -1,4 +1,5 @@
 Derived.boink:11:1  function  count_done  ts reads done
+Derived.boink:13:1  public  init!  known: app template
 Derived.boink:19:1  function  Derived.left  m reads todos.done
 Derived.boink:23:1  function  Derived.label  m reads todos.done
 Derived.boink:26:1  function  Derived.label_q  m reads todos.done

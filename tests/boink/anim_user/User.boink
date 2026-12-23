@@ -3,8 +3,6 @@ import core.Ctx
 import html.Anim
 import Spin exposing [twirl]
 
-Item : { id : Str }
-
 Model : { open : Bool, items : List(Item) }
 
 # E5 (docs/ANIMATION_ENGINES.md 5.1): user transitions. A kind is a function of an options
@@ -15,15 +13,17 @@ spin = |{}| Anim.keyframes({ duration: 300, frames: [(0, "transform: rotate(-90d
 # A script name shadows the built-in of its name: `transition:fade` lowers to `fade({})`.
 fade : {} -> Anim
 fade = |{}| Anim.fly({ y: 8, duration: 150 })
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { open: Bool.False, items: [{ id: "a" }, { id: "b" }, { id: "c" }] }
+</script>
 
+<script public lang="roc">
 # A user `animate:` function, in the module script: `animate:wobble` lowers to `User.wobble({})`.
 wobble : {} -> Anim
 wobble = |{}| Anim.move_between({ duration: 250, closed: |d| "transform: translate(${d.dx}, calc(${d.dy} * 0.5))" })
+
+Item : { id : Str }
 </script>
 
 <main>

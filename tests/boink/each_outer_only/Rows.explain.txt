@@ -1,4 +1,5 @@
-Rows.boink:20:3  hole  {#each} outer fields: mark  reads mark
-Rows.boink:20:3  keys  {#each rows as row (row.id)}  reads rows
-Rows.boink:21:41  handler  click, item  writes rows[].name
-Rows.boink:24:36  handler  click, no list  writes mark
+Rows.boink:8:1  public  init!  known: app template
+Rows.boink:18:3  hole  {#each} outer fields: mark  reads mark
+Rows.boink:18:3  keys  {#each rows as row (row.id)}  reads rows
+Rows.boink:19:41  handler  click, item  writes rows[].name
+Rows.boink:22:36  handler  click, no list  writes mark

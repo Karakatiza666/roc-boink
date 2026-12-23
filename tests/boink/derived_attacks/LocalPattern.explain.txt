@@ -1,2 +1,3 @@
 LocalPattern.boink:16:1  function  f  m reads all (`f` uses `m` whole at LocalPattern.boink:18:7)
-LocalPattern.boink:27:8  hole  text  reads all (`f` uses `m` whole at LocalPattern.boink:18:7)
+LocalPattern.boink:21:1  public  init!  known: app template
+LocalPattern.boink:25:8  hole  text  reads all (`f` uses `m` whole at LocalPattern.boink:18:7)

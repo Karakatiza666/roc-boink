@@ -1,6 +1,6 @@
-── ● NAME CLASH ── Bad.boink:16:17
+── ● NAME CLASH ── Bad.boink:14:17
 
-16 | 	{:case Loading(retries)}
+14 | 	{:case Loading(retries)}
      	               ^
 
 `retries` is already bound here: name the payload name differently.

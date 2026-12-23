@@ -5,9 +5,7 @@ import core.Ctx
 import Row
 
 Model : { row : Row.Binds }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { row: { n: 1 } }
 </script>

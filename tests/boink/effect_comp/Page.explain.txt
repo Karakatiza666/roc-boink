@@ -1,6 +1,7 @@
-Page.boink:17:2  scope  <Look>  labels top.value top.state top.tags top.count base (starts a task (`<boink:effect run>` at Look.boink:30): the app needs JSPI on the web)
-Page.boink:19:3  hole  {#each} outer fields: base  reads base
-Page.boink:19:3  keys  {#each rows as r (r.id)}  reads rows
-Page.boink:21:8  scope  <Look>  labels base rows rows.value rows.state rows.tags rows.count (starts a task (`<boink:effect run>` at Look.boink:30): the app needs JSPI on the web)
-Page.boink:24:35  handler  click, full  writes rows
-Page.boink:24:35  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items
+Page.boink:9:1  public  init!  known: app template
+Page.boink:15:2  scope  <Look>  labels top.value top.state top.tags top.count base (starts a task (`<boink:effect run>` at Look.boink:32): the app needs JSPI on the web)
+Page.boink:17:3  hole  {#each} outer fields: base  reads base
+Page.boink:17:3  keys  {#each rows as r (r.id)}  reads rows
+Page.boink:19:8  scope  <Look>  labels base rows rows.value rows.state rows.tags rows.count (starts a task (`<boink:effect run>` at Look.boink:32): the app needs JSPI on the web)
+Page.boink:22:35  handler  click, full  writes rows
+Page.boink:22:35  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items

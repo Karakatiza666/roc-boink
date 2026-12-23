@@ -4,9 +4,7 @@ import core.Ctx
 State : [Loading(Str), Loaded(Str, U64), Failed(Str), Idle]
 Row : { id : U64, state : [On(Str), Off] }
 Model : { quote : State, retries : U64, rows : List(Row), box : [Box(Str)] }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { quote: Idle, retries: 0, rows: [], box: Box("b") }
 </script>

@@ -3,9 +3,7 @@ import core.Ctx
 
 # The mobile twin of examples/macos/counter (A1-SPEC.md 2.1): one number, three buttons.
 Model : { count : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }
 </script>

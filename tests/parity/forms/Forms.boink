@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { fruit : Str, fruits : List(Str), size : Str, locked : Bool, drink : Str, juice : Str, extras : List(Str) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { fruit: "kiwi", fruits: ["apple", "kiwi", "plum"], size: "m", locked: Bool.False, drink: "milk", juice: "juice", extras: ["ice"] }
 </script>

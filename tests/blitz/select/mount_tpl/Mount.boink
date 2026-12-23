@@ -11,12 +11,9 @@ Model : { sel : Str, opts : List(Opt), late : Str, late_opts : List(Opt), gone :
 
 abc : List(Opt)
 abc = [{ id: "a" }, { id: "b" }, { id: "c" }]
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { sel: "b", opts: abc, late: "c", late_opts: [], gone: "b", gone_opts: abc }
-
 </script>
 
 <main>

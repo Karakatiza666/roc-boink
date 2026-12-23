@@ -1,1 +1,2 @@
-ForItems.boink:21:8  hole  text  reads todos todos.title
+ForItems.boink:14:1  public  init!  known: app template
+ForItems.boink:19:8  hole  text  reads todos todos.title

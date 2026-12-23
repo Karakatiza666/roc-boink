@@ -2,9 +2,7 @@
 # Remote images for tests/android/images.py: two of one URL, a slow one behind a placeholder, one that the server does not
 # have, a large one in a small box, one at its natural size, and one whose URL changes.
 Model : { base : Str, swapped : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { base: "http://10.0.2.2:8766", swapped: Bool.False }
 </script>

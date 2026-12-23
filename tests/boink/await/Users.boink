@@ -17,9 +17,7 @@ fetch_posts! = |id, lang, io| {
 	io.sleep!(10)?
 	Ok(id + lang.count_utf8_bytes())
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang: "en", team: [{ id: 5, name: "e" }] }
 </script>

@@ -1,9 +1,9 @@
-── ✗ RENDER TYPE ────────────────────────────────────────────── Rows.boink:18:27
+── ✗ RENDER TYPE ────────────────────────────────────────────── Rows.boink:16:27
 
 {#each rows as r (r)}<li>{@render pick(r)}</li>{/each}
                          ^
 
-boink wrote the code below for this `{@render}` (.boink/app/Rows.roc:69:4):
+boink wrote the code below for this `{@render}` (.boink/app/Rows.roc:68:4):
 
 The second argument being passed to this function has the wrong type.
 

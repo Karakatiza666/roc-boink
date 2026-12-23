@@ -3,5 +3,5 @@
 17 | left : Model -> U64
      ^
 
-`left` is a definition of `<script>` and of `<script module>`: rename or remove one.
+`left` is a definition of `<script>` and of `<script public>`: rename or remove one.
 

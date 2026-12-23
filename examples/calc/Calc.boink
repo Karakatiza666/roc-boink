@@ -60,9 +60,7 @@ back = |d| if d.count_utf8_bytes() <= 1 "0" else d.drop_last_bytes(1) ?? "0"
 
 is_eq_key : Str -> Bool
 is_eq_key = |k| k == "=" or k == "Enter"
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { display: "0", acc: 0, op: None, fresh: Bool.True, memory: 0, error: "", history: [] }
 </script>

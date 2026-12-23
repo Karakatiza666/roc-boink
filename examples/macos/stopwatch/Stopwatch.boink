@@ -49,9 +49,7 @@ laps_label = |laps|
 		1 => "1 lap"
 		n => "${n.to_str()} laps"
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
 	ctx.load!(laps_store, |r| |m| { ..m, laps: r.map_ok(decode) ?? [] })

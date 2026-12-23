@@ -17,9 +17,7 @@ rotate = |xs|
 		Ok(z) => [z].concat(xs.drop_last(1))
 		Err(_) => xs
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False, turn: Bool.False, items: ["a", "b", "c"] }
 </script>

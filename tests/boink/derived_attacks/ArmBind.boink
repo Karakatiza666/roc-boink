@@ -9,11 +9,9 @@ Model : { todos : List(Todo), draft : Str, filter : Str }
 left : Model -> Str
 left = |m| m.draft
 
-</script>
-
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
 </script>
 
 <main>{todos.count_if(|t| t.done).to_str().concat(match Str.is_empty(draft) {

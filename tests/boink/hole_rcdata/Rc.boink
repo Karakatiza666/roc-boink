@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { name : Str, page : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { name: "Ann", page: "<p>hi</p>" }
 </script>

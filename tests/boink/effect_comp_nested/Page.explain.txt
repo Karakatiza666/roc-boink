@@ -1,12 +1,13 @@
-Page.boink:24:2  scope  <Mid>  labels x base (starts a task (`<boink:effect run>` at In.boink:18 through Mid.boink:11): the app needs JSPI on the web)
-Page.boink:26:3  hole  {#each} outer fields: base  reads base
-Page.boink:26:3  keys  {#each rows as r (r.id)}  reads rows
-Page.boink:27:8  scope  <Mid>  labels base rows rows.t (starts a task (`<boink:effect run>` at In.boink:18 through Mid.boink:11): the app needs JSPI on the web)
-Page.boink:31:2  scope  <Items>  labels list
-Page.boink:31:51  hole  text  reads list
-Page.boink:31:83  writer  note  writes note
-Page.boink:31:94  hole  <boink:effect> key (the paths the task reads)  reads list
-Page.boink:31:94  handler  task, no list  writes nothing
-Page.boink:32:35  handler  click, full  writes rows
-Page.boink:32:35  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items
-Page.boink:33:35  handler  click, no list  writes list
+Page.boink:16:1  public  init!  known: app template
+Page.boink:22:2  scope  <Mid>  labels x base (starts a task (`<boink:effect run>` at In.boink:18 through Mid.boink:11): the app needs JSPI on the web)
+Page.boink:24:3  hole  {#each} outer fields: base  reads base
+Page.boink:24:3  keys  {#each rows as r (r.id)}  reads rows
+Page.boink:25:8  scope  <Mid>  labels base rows rows.t (starts a task (`<boink:effect run>` at In.boink:18 through Mid.boink:11): the app needs JSPI on the web)
+Page.boink:29:2  scope  <Items>  labels list
+Page.boink:29:51  hole  text  reads list
+Page.boink:29:83  writer  note  writes note
+Page.boink:29:94  hole  <boink:effect> key (the paths the task reads)  reads list
+Page.boink:29:94  handler  task, no list  writes nothing
+Page.boink:30:35  handler  click, full  writes rows
+Page.boink:30:35  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items
+Page.boink:31:35  handler  click, no list  writes list

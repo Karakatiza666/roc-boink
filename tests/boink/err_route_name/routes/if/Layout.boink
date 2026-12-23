@@ -1,9 +1,7 @@
 <script lang="roc">
 # RT3: a layout's state is named by its directory, and `if` is a Roc keyword: ROUTE NAME.
 Model : { open : Bool }
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { open: Bool.False }
 </script>

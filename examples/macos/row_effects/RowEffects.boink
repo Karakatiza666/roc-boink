@@ -7,9 +7,7 @@ import core.Ctx
 # `|always`. The fade and the always lists write their kinds `|global`, the others local: both
 # forms play when a model write inserts or removes the item.
 Model : { items : List(U64), next : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { items: [0, 1, 2], next: 3 }
 </script>

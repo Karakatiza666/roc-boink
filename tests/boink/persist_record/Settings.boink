@@ -4,9 +4,7 @@ import core.Stored
 import Prefs
 
 Model : { prefs : { theme : [Light, Dark], size : U8 }, banner : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { prefs: { theme: Light, size: 3 }, banner: "" }
 </script>

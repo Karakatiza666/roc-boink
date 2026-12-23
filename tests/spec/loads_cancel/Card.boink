@@ -5,12 +5,14 @@ import core.Loaded
 
 Binds : { users : Loaded(U64, Str, Problem) }
 
-Problem : Http.Error
-
 user = users.at(1).from(get_user!)
 
 get_user! : U64, Io({}) => Try(Str, Problem)
 get_user! = |id, io| Http.get("/u/${id.to_str()}").send!(io, Http.as_text)
+</script>
+
+<script public lang="roc">
+Problem : Http.Error
 </script>
 {#await user}
 	<p id="card">wait</p>

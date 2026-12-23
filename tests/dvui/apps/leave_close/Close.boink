@@ -4,9 +4,7 @@ import core.Ctx
 # The app of tests/dvui/scripts/leave_close.scm: a window with `onclose` and a leave guard. The
 # handler runs on a close and the guard asks nothing.
 Model : { draft : Str, closes : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { draft: "", closes: 0 }
 </script>

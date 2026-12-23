@@ -67,9 +67,7 @@ pinged = |r|
 		Err(Timeout) => "Ping: timeout"
 		Err(_) => "Ping: network error"
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { url: "https://example.com/", timeout: Bool.False, serial: 0, active: Bool.False, got: idle, ping: "" }
 </script>

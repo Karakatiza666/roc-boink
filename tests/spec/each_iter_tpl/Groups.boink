@@ -12,9 +12,7 @@ Model : { rows : List(Row), label : Str }
 
 shown : Model -> List(Row)
 shown = |m| m.rows.keep_if(|r| r.on)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	rows: [{ id: 1, tags: ["p", "q"], on: Bool.True }, { id: 2, tags: ["r"], on: Bool.True }],

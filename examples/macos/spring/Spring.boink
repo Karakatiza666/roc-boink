@@ -5,9 +5,7 @@ import core.Ctx
 # 15 (mass 1, stiffness 100: underdamped, it overshoots a little and settles), and back up when
 # it goes. The play lasts the spring's settling time; the transition has no duration.
 Model : { open : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False }
 </script>

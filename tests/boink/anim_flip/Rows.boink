@@ -1,14 +1,14 @@
 <script lang="roc">
 import core.Ctx
 
-Item : { id : Str }
-
 Model : { items : List(Item) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { items: [{ id: "a" }, { id: "b" }, { id: "c" }] }
+</script>
+
+<script public lang="roc">
+Item : { id : Str }
 </script>
 
 <main>

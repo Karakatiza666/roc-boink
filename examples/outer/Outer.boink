@@ -4,9 +4,7 @@ import core.Ctx
 Row : { id : Str, label : Str }
 
 Model : { rows : List(Row), marks : List(Str), note : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	rows: (0.U64..<100).iter().map(|i| { id: i.to_str(), label: "row ${i.to_str()}" }).collect(),

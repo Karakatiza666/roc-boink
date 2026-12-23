@@ -7,9 +7,7 @@ Model : { open : Bool }
 
 blink : {} -> MacAnim
 blink = |{}| MacAnim.fade({ duration: 100, delay: 20 }).repeat(3).alternate()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False }
 </script>

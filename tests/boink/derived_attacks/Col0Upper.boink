@@ -9,9 +9,7 @@ Model : { todos : List(Todo), draft : Str, filter : Str }
 f : Model -> Bool
 f = |m| m.draft ==
 Str.inspect(m)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

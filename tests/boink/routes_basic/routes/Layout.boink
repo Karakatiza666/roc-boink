@@ -2,9 +2,7 @@
 # The root layout (`routes/Layout.boink`): its state is `root` in every page; `init` gets
 # the flags after the URL and the history index.
 Model : { user : Str, count : I64 }
-</script>
 
-<script module lang="roc">
 init : Str -> Model
 init = |rest| { user: rest, count: 0 }
 </script>

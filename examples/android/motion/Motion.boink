@@ -43,9 +43,7 @@ rotate = |xs|
 		Ok(z) => [z].concat(xs.drop_last(1))
 		Err(_) => xs
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { note: Bool.False, pop: Bool.False, tag: Bool.False, steps: Bool.False, sheet: Bool.False, wide: Bool.False, rec: Bool.False, items: ["a", "b", "c"] }
 </script>

@@ -31,9 +31,7 @@ f21 = |m| f20(m).concat(f20(m))
 f22 = |m| f21(m).concat(f21(m))
 f23 = |m| f22(m).concat(f22(m))
 f24 = |m| f23(m).concat(f23(m))
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

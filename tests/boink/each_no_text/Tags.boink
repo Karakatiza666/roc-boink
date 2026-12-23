@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { tags : List(Str) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { tags: ["x", "y"] }
 </script>

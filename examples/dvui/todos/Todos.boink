@@ -21,9 +21,7 @@ add = |m| {
 		{ ..m, todos: m.todos.append({ id: "t${m.next_id.to_str()}", title, done: Bool.False }), draft: "", next_id: m.next_id + 1 }
 	}
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, dark: Bool.False }
 </script>

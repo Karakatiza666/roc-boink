@@ -2,11 +2,6 @@
 import core.Io
 import core.Writer
 
-# Effects in a component (EF4, docs/EFFECT_DESIGN.md 7): `at` names binds and items of their
-# lists, the writers are `Writer.placed` (the env of each write finds the row of the use),
-# the tokens are relative, and the key reads binds and props.
-Tag : { id : U64, q : Str, a : Str }
-
 Binds : { value : Str, state : Str, tags : List(Tag), count : U64 }
 
 Props : { url : Str }
@@ -23,6 +18,13 @@ both! = |_io, w| {
 	w.pair.write!(|p| { a: "${p.a}!", count: p.count + 1 })
 	Ok({})
 }
+</script>
+
+<script public lang="roc">
+# Effects in a component (EF4, docs/EFFECT_DESIGN.md 7): `at` names binds and items of their
+# lists, the writers are `Writer.placed` (the env of each write finds the row of the use),
+# the tokens are relative, and the key reads binds and props.
+Tag : { id : U64, q : Str, a : Str }
 </script>
 
 <div class="look">

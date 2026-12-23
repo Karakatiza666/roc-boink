@@ -1,4 +1,4 @@
-── ✗ ARGUMENT TYPE ───────────────────────────────────────────── Bad.boink:16:16
+── ✗ ARGUMENT TYPE ───────────────────────────────────────────── Bad.boink:14:16
 
 This expression is used in an unexpected way.
 
@@ -15,6 +15,6 @@ But the annotation says it should be:
 
 Hint: Convert it to a Str with .to_str().
 
-Hint: The snippet `show` declares the parameter `value : Str` (Bad.boink:11:16): the argument must have this type.
+Hint: The snippet `show` declares the parameter `value : Str` (Bad.boink:9:16): the argument must have this type.
 
 ── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

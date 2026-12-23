@@ -8,9 +8,7 @@ Row : { id : U64, name : Str, note : Str, n : U64 }
 Group : { id : Str, rows : List(U64) }
 
 Model : { rows : List(Row), shown : Lazy.Shown, groups : List(Group), a : List(Str), b : List(Str) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {
 	n = U64.from_str(flags) ?? 100000

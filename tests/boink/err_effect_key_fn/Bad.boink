@@ -14,9 +14,7 @@ go! = |path, _io, w| {
 	w.write!(|_| path)
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { query: "", hits: "" }
 </script>

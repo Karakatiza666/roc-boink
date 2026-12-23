@@ -29,9 +29,7 @@ bump! = |io| {
 	}
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { saved: "none", count: 0, session: "-", bumps: 0, lock: "", note: "" }
 </script>

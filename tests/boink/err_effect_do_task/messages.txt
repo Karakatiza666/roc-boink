@@ -1,6 +1,6 @@
-── ● EFFECT DO ── Bad.boink:22:30
+── ● EFFECT DO ── Bad.boink:20:30
 
-22 | 	<boink:effect do={|ctx| ctx.latest!("s", |_io| Ok({}))} />
+20 | 	<boink:effect do={|ctx| ctx.latest!("s", |_io| Ok({}))} />
      	                            ^
 
 `do` runs commands. Start a task with `run`.

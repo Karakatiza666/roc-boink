@@ -1,6 +1,6 @@
-── ● EFFECT KEY ── Bad.boink:24:46
+── ● EFFECT KEY ── Bad.boink:22:46
 
-24 | 	<boink:effect at={hits} run={|io, w| apply!(op, io, w)} />
+22 | 	<boink:effect at={hits} run={|io, w| apply!(op, io, w)} />
      	                                            ^
 
 The task reads `op`, of the opaque type `Op` with no `to_inspect`: `Str.inspect` gives one text for all its values, so a change would not start the task again. Read a plain field, give `Op` a `to_inspect`, or write `key={...}`.

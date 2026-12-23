@@ -1,4 +1,4 @@
-<script module lang="roc">
+<script public lang="roc">
 start : Model
 start = { filter: "", lines: [{ id: "rice", n: 1 }, { id: "beans", n: 2 }] }
 </script>

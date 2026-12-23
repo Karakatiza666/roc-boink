@@ -1,6 +1,7 @@
 <script lang="roc">
 import core.Router
 import Route
+import mobile.Mobile
 Model : { draft : Str }
 
 # The navigation that the leave guard holds, for the question of the page: "" when none.
@@ -12,9 +13,7 @@ held_text = |n|
 		Held(Pop(_, u)) => "pop ${u}"
 		None => ""
 	}
-</script>
-<script module lang="roc">
-import mobile.Mobile
+
 init : {} -> Model
 init = |_| { draft: "" }
 

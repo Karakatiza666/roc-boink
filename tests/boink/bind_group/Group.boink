@@ -12,9 +12,7 @@ Topping : { id : U64, name : Str }
 Order : { id : U64, size : Str, extras : List(Str) }
 
 Model : { size : Str, shape : Size, fillings : List(Str), toppings : List(Topping), picked : List(U64), orders : List(Order) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	size: "s",

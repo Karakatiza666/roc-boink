@@ -8,9 +8,7 @@ import core.Ctx
 User : { name : Str, age : U64 }
 
 Model : { users : Dict(U64, User), uid : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	users: Dict.empty().insert(1, { name: "ann", age: 31 }).insert(2, { name: "bo", age: 25 }).insert(3, { name: "cy", age: 40 }),

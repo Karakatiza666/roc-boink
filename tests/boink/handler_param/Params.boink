@@ -1,11 +1,9 @@
 <script lang="roc">
+import core.Ctx
+
 Row : { id : U64, n : I64 }
 
 Model : { rows : List(Row), draft : Str, count : I64, now : I64, event : Str }
-</script>
-
-<script module lang="roc">
-import core.Ctx
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, n: 0 }], draft: "", count: 0, now: 0, event: "" }

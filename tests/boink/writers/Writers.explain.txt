@@ -1,32 +1,33 @@
-Writers.boink:61:21  hole  bind:value  reads query
-Writers.boink:61:21  handler  bind:value (input), no list  writes query
-Writers.boink:62:23  handler  click, no list  writes retry
-Writers.boink:63:21  hole  <boink:effect> key  reads query retry
-Writers.boink:64:7  writer  hits  writes hits
-Writers.boink:64:13  writer  busy  writes busy
-Writers.boink:64:19  writer  error  writes error
-Writers.boink:64:26  writer  start: (busy, error)  writes busy error
-Writers.boink:64:48  writer  shown: (hits, error)  writes hits error
-Writers.boink:64:75  handler  task, no list  writes nothing
-Writers.boink:65:32  writer  items: feed.items  writes feed.items
-Writers.boink:65:51  writer  progress: feed.progress  writes feed.progress
-Writers.boink:65:76  writer  page: (feed.items, feed.progress)  writes feed.items feed.progress
-Writers.boink:65:116  hole  <boink:effect> key (the paths the task reads)  reads query
-Writers.boink:65:116  handler  task, no list  writes nothing
-Writers.boink:66:20  writer  now  writes now
-Writers.boink:66:30  handler  task, no list  writes nothing
-Writers.boink:68:3  handler  click, no list  writes busy
-Writers.boink:69:10  writer  runs  writes runs
-Writers.boink:69:16  writer  model  writes all (it writes `model`, or a place boink cannot follow)
-Writers.boink:72:6  hole  text  reads hits
-Writers.boink:72:19  hole  text  reads busy
-Writers.boink:72:48  hole  text  reads error
-Writers.boink:72:56  hole  text  reads feed.progress
-Writers.boink:72:72  hole  text  reads now
-Writers.boink:72:78  hole  text  reads runs
-Writers.boink:74:3  keys  {#each items as it (it.id)}  reads items
-Writers.boink:76:6  hole  text  reads items.n
-Writers.boink:76:13  hole  text  reads items.note
-Writers.boink:77:31  handler  click, item  writes nothing
-Writers.boink:77:38  writer  it.n  writes items[].n
-Writers.boink:77:44  writer  it  writes items
+Writers.boink:54:1  public  init!  known: app template
+Writers.boink:59:21  hole  bind:value  reads query
+Writers.boink:59:21  handler  bind:value (input), no list  writes query
+Writers.boink:60:23  handler  click, no list  writes retry
+Writers.boink:61:21  hole  <boink:effect> key  reads query retry
+Writers.boink:62:7  writer  hits  writes hits
+Writers.boink:62:13  writer  busy  writes busy
+Writers.boink:62:19  writer  error  writes error
+Writers.boink:62:26  writer  start: (busy, error)  writes busy error
+Writers.boink:62:48  writer  shown: (hits, error)  writes hits error
+Writers.boink:62:75  handler  task, no list  writes nothing
+Writers.boink:63:32  writer  items: feed.items  writes feed.items
+Writers.boink:63:51  writer  progress: feed.progress  writes feed.progress
+Writers.boink:63:76  writer  page: (feed.items, feed.progress)  writes feed.items feed.progress
+Writers.boink:63:116  hole  <boink:effect> key (the paths the task reads)  reads query
+Writers.boink:63:116  handler  task, no list  writes nothing
+Writers.boink:64:20  writer  now  writes now
+Writers.boink:64:30  handler  task, no list  writes nothing
+Writers.boink:66:3  handler  click, no list  writes busy
+Writers.boink:67:10  writer  runs  writes runs
+Writers.boink:67:16  writer  model  writes all (it writes `model`, or a place boink cannot follow)
+Writers.boink:70:6  hole  text  reads hits
+Writers.boink:70:19  hole  text  reads busy
+Writers.boink:70:48  hole  text  reads error
+Writers.boink:70:56  hole  text  reads feed.progress
+Writers.boink:70:72  hole  text  reads now
+Writers.boink:70:78  hole  text  reads runs
+Writers.boink:72:3  keys  {#each items as it (it.id)}  reads items
+Writers.boink:74:6  hole  text  reads items.n
+Writers.boink:74:13  hole  text  reads items.note
+Writers.boink:75:31  handler  click, item  writes nothing
+Writers.boink:75:38  writer  it.n  writes items[].n
+Writers.boink:75:44  writer  it  writes items

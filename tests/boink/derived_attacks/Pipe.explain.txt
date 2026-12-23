@@ -1,1 +1,2 @@
-Pipe.boink:21:8  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Pipe.boink:15:1  public  init!  known: app template
+Pipe.boink:19:8  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)

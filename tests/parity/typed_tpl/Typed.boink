@@ -18,9 +18,7 @@ entry = |e|
 		Err(Empty) => "empty"
 		Err(Bad(_)) => "bad"
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { qty: Ok(3), level: 5, plan: Pro, tiers: [{ name: "Small team", plan: Team(5) }, { name: "Big team", plan: Team(50) }], on: Bool.False }
 </script>

@@ -20,9 +20,7 @@ Color := { hex : Str }.{
 Tier : { name : Str, plan : Plan }
 
 Model : { age : Bind.Entry(U8), qty : Bind.Entry(I64), level : U8, gain : F64, tint : Color, plan : Plan, tiers : List(Tier), plans : List(Plan), tags : List(Str), on : Bool, picked : Bool, n : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	age: Err(Empty),

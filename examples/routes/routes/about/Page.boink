@@ -1,9 +1,7 @@
 <script lang="roc">
 # The page's own state: made by `init` when the app comes to /about, gone when it leaves.
 Model : { n : I64 }
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { n: 0 }
 </script>

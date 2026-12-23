@@ -16,9 +16,7 @@ find! = |q, io| {
 	io.sleep!(10)?
 	Ok([{ id: 1, name: q }, { id: 2, name: "two" }])
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { q: "x", picked: 0 }
 </script>

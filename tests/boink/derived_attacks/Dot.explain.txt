@@ -1,1 +1,2 @@
-Dot.boink:23:8  hole  text  reads bag sub
+Dot.boink:17:1  public  init!  known: app template
+Dot.boink:21:8  hole  text  reads bag sub

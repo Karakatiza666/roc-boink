@@ -57,9 +57,7 @@ load! = |k, io, w| {
 	w.write!(|_| "loaded ${k.to_str()}")
 	io.sleep!(600000)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { hits: "", busy: "", error: "", other: "", step: 0, load: 0, loaded: "" }
 </script>

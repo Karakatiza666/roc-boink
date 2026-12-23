@@ -14,9 +14,7 @@ g = |m| {
 f = |x| x.filter
 	f(m)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

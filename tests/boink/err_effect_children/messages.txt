@@ -1,6 +1,6 @@
-── ● EFFECT FORM ── Bad.boink:22:2
+── ● EFFECT FORM ── Bad.boink:20:2
 
-22 | 	<boink:effect at={hits} run={|io, w| search!(query, io, w)}>
+20 | 	<boink:effect at={hits} run={|io, w| search!(query, io, w)}>
      	^
 
 `<boink:effect>` has no children: write `<boink:effect at={...} run={...} />`.

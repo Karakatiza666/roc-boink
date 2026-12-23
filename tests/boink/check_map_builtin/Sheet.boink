@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { open : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { open: Bool.False }
 </script>

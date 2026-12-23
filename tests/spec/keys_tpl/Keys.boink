@@ -9,9 +9,7 @@ Model : { shown : Str, enters : I64, window_enters : I64 }
 
 mods_text : Html.Mods -> Str
 mods_text = |m| Str.join_with([(m.primary, " primary"), (m.shift, " shift"), (m.alt, " alt"), (m.secondary, " secondary")].keep_if(|(on, _)| on).map(|(_, w)| w), "")
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { shown: "", enters: 0, window_enters: 0 }
 </script>

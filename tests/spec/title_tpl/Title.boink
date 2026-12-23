@@ -4,9 +4,7 @@ import core.Ctx
 # The template of tests/spec/specs/title.scm (row RT10): `<boink:title>` in the root and in a
 # block. The last mounted title shows; when it goes, the one before it shows again.
 Model : { n : I64, detail : Bool, extra : Bool, mark : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0, detail: Bool.False, extra: Bool.False, mark: "" }
 </script>

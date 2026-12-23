@@ -5,9 +5,7 @@ import core.Ctx
 # segmented control switches between the app icon (a PNG) and a vector mark (a PDF), a title,
 # a version line and a caption with the mark at text size.
 Model : { shown : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { shown: "icon.png" }
 </script>

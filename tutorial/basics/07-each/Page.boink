@@ -4,9 +4,7 @@ import core.Ctx
 Todo : { id : U64, text : Str }
 
 Model : { todos : List(Todo), draft : Str, next : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	todos: [{ id: 1, text: "Learn Boink" }, { id: 2, text: "Write an app" }],

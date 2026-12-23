@@ -31,9 +31,7 @@ state_text = |s|
 		Sent => "saved"
 		Failed(_) => "not saved"
 	}
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { form: Form.new({ title: "" }) }
 

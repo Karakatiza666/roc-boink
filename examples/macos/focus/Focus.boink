@@ -13,9 +13,7 @@ Model : { items : List(Item), draft : Str, memo : Str, plain : U64, chord : U64 
 
 noted : List(Item), U64, Str -> List(Item)
 noted = |items, id, note| items.map(|it| if it.id == id { ..it, note } else it)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	items: (0.U64..<1000).iter().map(|i| { id: i, note: "" }).collect(),

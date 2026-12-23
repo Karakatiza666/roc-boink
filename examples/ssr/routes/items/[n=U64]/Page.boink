@@ -15,9 +15,7 @@ items_of = |n| {
 	}
 	$out
 }
-</script>
 
-<script module lang="roc">
 init : { n : U64 } -> Model
 init = |params| { items: items_of(params.n) }
 </script>

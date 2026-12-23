@@ -257,9 +257,7 @@ spin = |units| {
 
 sum_squares : U64 -> U64
 sum_squares = |n| (0.U64).until(n).fold(0, |sum, i| (sum + i * i) % 1_000_000_007)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	tab: "Mandelbrot",

@@ -32,9 +32,7 @@ add = |m| {
 		{ ..m, todos: m.todos.append({ id: m.next_id, title, done: Bool.False }), draft: "", next_id: m.next_id + 1 }
 	}
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, filter: "All" }
 </script>

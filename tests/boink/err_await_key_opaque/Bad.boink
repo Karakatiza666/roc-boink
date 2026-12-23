@@ -9,9 +9,7 @@ Model : { op : Op }
 
 apply! : Op, Io(Model) => Try(Str, [Canceled])
 apply! = |_op, _io| Ok("done")
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { op: Op.Add }
 </script>

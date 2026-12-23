@@ -9,7 +9,7 @@ This function has the type:
 
     Str, Ctx(Jobs.Model) => Jobs.Model
 
-── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:17
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:14:17
 
 This string literal is being used where a non-string type is needed.
 
@@ -23,7 +23,7 @@ Other code expects this to have the type:
 String literals can only have the type Str, or another type with a from_quote
 method.
 
-── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:58
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:14:58
 
 The first argument being passed to this function has the wrong type.
 
@@ -38,7 +38,7 @@ But boink_flag needs the first argument to be:
 
     Bool
 
-── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:18:35
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:35
 
 This string literal is being used where a non-string type is needed.
 
@@ -52,12 +52,12 @@ Other code expects this to have the type:
 String literals can only have the type Str, or another type with a from_quote
 method.
 
-── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:58
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:14:58
 
 <li>{job.id + "x"}<input type="checkbox" bind:checked={job.title} /></li>
                                                        ^
 
-boink wrote the code below for this `bind:checked (change), item` (.boink/app/Jobs.roc:95:80):
+boink wrote the code below for this `bind:checked (change), item` (.boink/app/Jobs.roc:94:80):
 
 The type of the field title is incompatible.
 
@@ -76,12 +76,12 @@ Note: You cannot change the type of a record field with the record update
 syntax. You can do that by create a new record, copying over the unchanged
 fields, then transforming title to be the new type.
 
-── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:18:54
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:54
 
 <li><input type="checkbox" value="rice" bind:group={picked} /></li>
                                                     ^
 
-boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:102:78):
+boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:101:78):
 
 This string literal is being used where a non-string type is needed.
 
@@ -95,12 +95,12 @@ Other code expects this to have the type:
 String literals can only have the type Str, or another type with a from_quote
 method.
 
-── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:18:54
+── ✗ type mismatch ──────────────────────────────────────────── Jobs.boink:16:54
 
 <li><input type="checkbox" value="rice" bind:group={picked} /></li>
                                                     ^
 
-boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:102:113):
+boink wrote the code below for this `bind:group (change), no list` (.boink/app/Jobs.roc:101:113):
 
 This string literal is being used where a non-string type is needed.
 

@@ -27,9 +27,7 @@ t0 = |id| { id, title: "t${id.to_str()}", done: Bool.False, tags: [{ tid: 1, nam
 
 two : List(Todo)
 two = [t0(1), t0(2)]
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	ni: two,

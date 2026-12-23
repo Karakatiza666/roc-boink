@@ -6,12 +6,12 @@ import core.GpuDevice
 # GPU2: the DVUI twin of tests/spec/gpu.roc's first group. DVUI has no GPU path yet: the
 # open answers status 3, so the log shows `unsupported: not on dvui`.
 Model : { log : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { log: "" }
+</script>
 
+<script public lang="roc">
 kinds! : Io(Model) => Try({}, [Canceled])
 kinds! = |io| {
 	match GpuDevice.open!(io) {

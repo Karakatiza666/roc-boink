@@ -3,9 +3,7 @@ import core.Ctx
 import Shapes
 
 Model : { depth : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| { depth: U64.from_str(flags) ?? 600 }
 </script>

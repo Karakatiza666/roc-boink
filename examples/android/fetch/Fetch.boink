@@ -12,9 +12,7 @@ Model : { page : Str }
 
 load! : Str, Io({}) => Try(Str, Http.Error)
 load! = |p, io| Http.get("http://pages.test/${p}").send!(io, Http.as_text)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { page: "a" }
 </script>

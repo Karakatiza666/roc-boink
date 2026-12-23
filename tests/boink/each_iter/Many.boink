@@ -16,9 +16,7 @@ by_age = |m| List.from_iter(m.users.iter())
 
 tagged : Model -> List({ id : U64, tags : List(Str) })
 tagged = |m| m.rows.map(|r| { id: r.id, tags: [r.label, r.note] })
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	users: Dict.empty().insert(1, { name: "ann", age: 31 }).insert(2, { name: "bo", age: 25 }),

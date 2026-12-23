@@ -7,9 +7,7 @@ import Card
 Row : { id : U64, c : Card.Binds }
 
 Model : { unit : Str, home : Card.Binds, cards : List(Row) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { unit: "c", home: { city: "oslo", seen: 0 }, cards: [{ id: 1, c: { city: "rome", seen: 0 } }, { id: 2, c: { city: "nowhere", seen: 0 } }] }
 </script>

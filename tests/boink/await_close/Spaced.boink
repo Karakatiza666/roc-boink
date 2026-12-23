@@ -6,9 +6,7 @@ Model : { q : Str }
 
 load! : Str, Io({}) => Try(List(Str), [Canceled])
 load! = |q, _io| Ok([q])
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { q: "a" }
 </script>

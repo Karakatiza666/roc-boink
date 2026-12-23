@@ -1,11 +1,11 @@
 # source routes/compose/Page.boink
 # boink map v2: RoutesComposePage.roc (generated line col, source line col, length)
-10 1 2 1 23
-17 2 6 1 18
-18 2 7 1 24
-20 2 9 1 22
-21 2 10 1 31
-46 15 14 21 11
-51 14 15 37 5
-56 14 16 21 7
-61 14 16 34 6
+10 1 4 1 23
+16 2 6 1 18
+17 2 7 1 24
+19 2 9 1 22
+20 2 10 1 31
+45 15 14 21 11
+50 14 15 37 5
+55 14 16 21 7
+60 14 16 34 6

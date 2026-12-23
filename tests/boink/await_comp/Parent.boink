@@ -5,9 +5,7 @@ import Child
 Row : { id : U64, c : Child.Binds }
 
 Model : { a : Child.Binds, title : Str, rows : List(Row) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { a: { q: "a", n: 0, tags: ["x"] }, title: "T", rows: [{ id: 1, c: { q: "r", n: 0, tags: ["y", "z"] } }] }
 </script>

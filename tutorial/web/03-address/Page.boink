@@ -11,9 +11,7 @@ arrived = |nav, event|
 		Ok(Nav(e)) => Router.apply(nav, e)
 		_ => nav
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
 	ctx.current_url!(|u| |_| { nav: Router.start(u, 0) })

@@ -1,4 +1,4 @@
-── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:15:19
+── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:13:19
 
 This string literal is being used where a non-string type is needed.
 

@@ -2,8 +2,7 @@
 import core.Router
 import Route
 Model : { opened : U64 }
-</script>
-<script module lang="roc">
+
 init : {} -> Model
 init = |_| { opened: 0 }
 </script>

@@ -1,9 +1,10 @@
-SnippetTypedAlias.boink:12:11  snippet  field  parameters value : Str
-SnippetTypedAlias.boink:13:21  hole  bind:value  reads draft
-SnippetTypedAlias.boink:13:21  hole  bind:value  reads other
-SnippetTypedAlias.boink:13:21  handler  bind:value (input), no list  writes draft
-SnippetTypedAlias.boink:13:21  handler  bind:value (input), no list  writes other
-SnippetTypedAlias.boink:17:11  render  field  arguments value alias
-SnippetTypedAlias.boink:18:11  render  field  arguments value alias
-SnippetTypedAlias.boink:19:6  hole  text  reads draft
-SnippetTypedAlias.boink:19:13  hole  text  reads other
+SnippetTypedAlias.boink:5:1  public  init!  known: app template
+SnippetTypedAlias.boink:10:11  snippet  field  parameters value : Str
+SnippetTypedAlias.boink:11:21  hole  bind:value  reads draft
+SnippetTypedAlias.boink:11:21  hole  bind:value  reads other
+SnippetTypedAlias.boink:11:21  handler  bind:value (input), no list  writes draft
+SnippetTypedAlias.boink:11:21  handler  bind:value (input), no list  writes other
+SnippetTypedAlias.boink:15:11  render  field  arguments value alias
+SnippetTypedAlias.boink:16:11  render  field  arguments value alias
+SnippetTypedAlias.boink:17:6  hole  text  reads draft
+SnippetTypedAlias.boink:17:13  hole  text  reads other

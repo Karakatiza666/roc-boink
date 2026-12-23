@@ -14,11 +14,9 @@ k = |n| if n == 0 B else A(n, n)
 id : U64 -> U64
 id = |q| q
 
-</script>
-
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+
 </script>
 
 <main>{(match k(todos.len()) {

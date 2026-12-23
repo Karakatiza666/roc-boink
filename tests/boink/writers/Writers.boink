@@ -50,9 +50,7 @@ bump! = |_io, w| {
 	w.it.write!(|it| { ..it, note: "bumped" })
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { query: "", retry: 0, hits: [], busy: Bool.False, error: "", feed: { items: [], progress: "" }, now: 0, items: [{ id: 1, n: 0, note: "" }], runs: 0 }
 </script>

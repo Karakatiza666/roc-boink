@@ -4,9 +4,7 @@ import core.Ctx
 # Picked files: the file button (`multiple`, `types`) and the drop zone each send `files`,
 # which `Ctx.picked` reads into handles and a refused count.
 Model : { names : List(Str), refused : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { names: [], refused: 0 }
 </script>

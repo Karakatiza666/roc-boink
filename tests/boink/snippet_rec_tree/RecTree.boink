@@ -3,9 +3,7 @@ import core.Ctx
 import Tree
 
 Model : { tree : Tree, title : Str, clicks : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { tree: Tree.sample, title: "dir", clicks: 0 }
 </script>

@@ -11,9 +11,7 @@ fetch_user! = |id, io| {
 	io.sleep!(10)?
 	Ok({ id, name: "user ${id.to_str()}" })
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { open: 2, detail: Bool.False, id: 1 }
 </script>

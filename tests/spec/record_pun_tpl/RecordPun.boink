@@ -9,9 +9,7 @@ Sub : { a : Str, b : Str }
 Row : { id : Str, name : Str }
 
 Model : { draft : Str, sub : Sub, rows : List(Row), log : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { draft: "d", sub: { a: "sa", b: "sb" }, rows: [{ id: "r1", name: "n1" }], log: "" }
 </script>

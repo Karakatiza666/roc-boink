@@ -9,8 +9,7 @@ holds = |n|
 		Held(_) => Bool.True
 		None => Bool.False
 	}
-</script>
-<script module lang="roc">
+
 init : {} -> Model
 init = |_| { draft: "", asked: Bool.False, closes: 0 }
 </script>

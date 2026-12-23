@@ -1,6 +1,6 @@
-── ○ EFFECT CYCLE ── Bad.boink:22:31
+── ○ EFFECT CYCLE ── Bad.boink:20:31
 
-22 | 	<boink:effect key={hits} at={hits} run={|io, w| search!(query, io, w)} />
+20 | 	<boink:effect key={hits} at={hits} run={|io, w| search!(query, io, w)} />
      	                             ^
 
 This effect writes `hits` and its `key` reads `hits`: each write of it can start the task again. Make sure the key stops changing, or read the value with `w.read!`.

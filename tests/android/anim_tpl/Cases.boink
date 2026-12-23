@@ -40,9 +40,7 @@ turn = |xs|
 		Ok(z) => [z].concat(xs.drop_last(1))
 		Err(_) => xs
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { curve: Bool.False, frames: Bool.False, spring: Bool.False, both: Bool.False, always: Bool.False, far: Bool.False, box: Bool.False, slow: Bool.False, late: Bool.False, grid: Bool.False, wave: Bool.False, inside: 0, note: "", ten: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], moves: Bool.False, items: [1, 2, 3, 4], pair: [1, 1000000000000], many: Bool.False, hundred: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], screens: Bool.False, here: Bool.True, tune: 0 }
 </script>

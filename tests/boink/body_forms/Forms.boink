@@ -1,14 +1,12 @@
 <script lang="roc">
+import core.Ctx
+
 Todo : { id : U64, title : Str, done : Bool }
 
 Model : { count : I64, total : I64, draft : Str, pos : { x : I64, y : I64 }, todos : List(Todo), next : U64, note : Str }
 
 add : I64, I64 -> I64
 add = |a, b| a + b
-</script>
-
-<script module lang="roc">
-import core.Ctx
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0, total: 0, draft: "", pos: { x: 0, y: 0 }, todos: [], next: 1, note: "" }

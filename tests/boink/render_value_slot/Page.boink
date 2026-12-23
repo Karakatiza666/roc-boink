@@ -8,9 +8,7 @@ Model : { items : List({ id : U64, name : Str }), title : Str, other : U64 }
 
 tag : Str -> View({})
 tag = |s| Html.el("b", [], [Html.text(s)])
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { items: [{ id: 1, name: "a" }], title: "T", other: 0 }
 </script>

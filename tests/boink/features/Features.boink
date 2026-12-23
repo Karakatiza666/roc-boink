@@ -12,9 +12,7 @@ bump = |n| n + 1
 
 total : Model -> U64
 total = |m| m.rows.len()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [], page: "home", color: "red", size: 3, note: "" }
 </script>

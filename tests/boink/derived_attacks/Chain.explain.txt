@@ -23,4 +23,5 @@ Chain.boink:30:1  function  f21  m reads draft
 Chain.boink:31:1  function  f22  m reads draft
 Chain.boink:32:1  function  f23  m reads draft
 Chain.boink:33:1  function  f24  m reads draft
-Chain.boink:41:8  hole  text  reads draft
+Chain.boink:35:1  public  init!  known: app template
+Chain.boink:39:8  hole  text  reads draft

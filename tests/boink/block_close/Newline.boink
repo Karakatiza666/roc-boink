@@ -8,9 +8,7 @@ Model : { q : Str, n : U64, rows : List(Str), st : [Shut, Open(Str)], text : Str
 
 load! : Str, Io({}) => Try(Str, [Canceled, Nope])
 load! = |q, _io| Ok(q)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { q: "a", n: 1, rows: ["x"], st: Open("o"), text: "t" }
 </script>

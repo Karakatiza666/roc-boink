@@ -27,9 +27,7 @@ title_of = |t| t.title
 
 ab : List(Todo)
 ab = [{ id: 1, title: "A" }, { id: 2, title: "B" }]
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	todos: [{ id: 1, title: "A" }, { id: 2, title: "B" }],

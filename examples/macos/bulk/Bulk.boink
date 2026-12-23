@@ -9,9 +9,7 @@ Model : { rows : List(U64), only_odd : Bool }
 
 shown : Bool, U64 -> Bool
 shown = |only_odd, r| !only_odd or r % 2 == 1
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { rows: (0.U64..<1000).iter().map(|i| i).collect(), only_odd: Bool.False }
 </script>

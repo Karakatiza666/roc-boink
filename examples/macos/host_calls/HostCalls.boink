@@ -59,9 +59,7 @@ job_b! = |io, w| {
 	w.write!(|_| "b finished")
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { value: "none" }
 </script>

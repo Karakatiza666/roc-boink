@@ -3,9 +3,7 @@ import Docs
 import Card
 
 Model : { note : [Shown(Str), Hidden], word : Str }
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { note: Shown("first"), word: "card" }
 </script>

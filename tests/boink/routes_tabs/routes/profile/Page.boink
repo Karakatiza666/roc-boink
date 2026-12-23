@@ -1,7 +1,6 @@
 <script lang="roc">
 Model : { likes : U64 }
-</script>
-<script module lang="roc">
+
 init : {} -> Model
 init = |_| { likes: 0 }
 </script>

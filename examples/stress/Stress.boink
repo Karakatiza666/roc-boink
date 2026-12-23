@@ -51,9 +51,7 @@ nap! = |aw| {
 	aw.sleep!(20)
 	|r| { ..r, n: r.n + 3 }
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Bool.True, mode: "a", a: 0, b: 0, note: "" }
 </script>

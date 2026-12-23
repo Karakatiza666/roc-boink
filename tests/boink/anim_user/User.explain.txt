@@ -1,3 +1,4 @@
+User.boink:17:1  public  init!  known: app template
 User.boink:30:35  handler  click, no list  writes open
 User.boink:31:32  handler  click, full  writes items
 User.boink:31:32  note  items  a full write of `items`: its eaches refresh in full; write `items = items.map(...)` to refresh only the changed items

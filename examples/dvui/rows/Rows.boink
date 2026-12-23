@@ -27,9 +27,7 @@ look! = |q, io| Http.get("http://rows.test/q/${q}").send!(io, Http.as_text)
 # DVUI platform passes the report to the engine (SW1), which moves the blocks.
 rotate : List(Row) -> List(Row)
 rotate = |rs| rs.drop_first(1).concat(rs.take_first(1))
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "b", n: 0 }, { id: 3, q: "c", n: 0 }], other: 0 }
 </script>

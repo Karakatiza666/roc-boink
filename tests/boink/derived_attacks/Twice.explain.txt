@@ -1,2 +1,3 @@
 Twice.boink:10:1  function  f  not followed (can be defined twice)
-Twice.boink:24:8  hole  text  reads all (cannot follow `f`: can be defined twice)
+Twice.boink:18:1  public  init!  known: app template
+Twice.boink:22:8  hole  text  reads all (cannot follow `f`: can be defined twice)

@@ -10,9 +10,7 @@ Model : { todos : List(Todo), filter : Str }
 
 visible : Model, Todo -> Bool
 visible = |m, t| m.filter == "all" or !t.done
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.True }, { id: 2, title: "B", done: Bool.False }], filter: "all" }
 </script>

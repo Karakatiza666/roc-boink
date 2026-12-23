@@ -8,9 +8,7 @@ import core.Ctx
 # shows the password, two sliders, the kinds of a text field, and a button that scrolls
 # back to the top.
 Model : { count : I64, name : Str, level : U8, size : Str, open : Bool, show : Bool, secret : Str, email : Str, notes : Str, volume : U8, ratio : F64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0, name: "", level: 1, size: "S", open: Bool.False, show: Bool.False, secret: "", email: "", notes: "", volume: 3, ratio: 0.5 }
 </script>

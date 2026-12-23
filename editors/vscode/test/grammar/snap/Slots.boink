@@ -3,9 +3,7 @@ import core.Ctx
 import Card
 
 Model : { c1 : Card.Binds, c2 : Card.Binds, n : U64, other : U64, rows : List({ id : U64, label : Str }) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { c1: { open: Bool.True }, c2: { open: Bool.True }, n: 0, other: 0, rows: [{ id: 1, label: "a" }, { id: 2, label: "b" }] }
 </script>

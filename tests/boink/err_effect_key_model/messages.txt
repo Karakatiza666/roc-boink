@@ -1,6 +1,6 @@
-── ● EFFECT KEY ── Bad.boink:22:43
+── ● EFFECT KEY ── Bad.boink:20:43
 
-22 | 	<boink:effect at={hits} run={|io, w| go!(model, io, w)} />
+20 | 	<boink:effect at={hits} run={|io, w| go!(model, io, w)} />
      	                                         ^
 
 The task reads all of `model`: every write would start it again. Pass the fields it needs, or write `key={...}`.

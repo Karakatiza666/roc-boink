@@ -25,9 +25,7 @@ look! = |q, io| Http.get("http://swap.test/q/${q}").send!(io, Http.as_text)
 
 row_of : U64 -> Row
 row_of = |i| { id: i, name: "r${i.to_str()}" }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	rows: [row_of(1), row_of(2), row_of(3)],

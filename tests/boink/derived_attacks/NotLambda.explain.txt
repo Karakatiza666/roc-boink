@@ -1,2 +1,3 @@
 NotLambda.boink:13:1  function  f  not followed (not a lambda)
-NotLambda.boink:21:8  hole  text  reads all (cannot follow `f`: not a lambda)
+NotLambda.boink:15:1  public  init!  known: app template
+NotLambda.boink:19:8  hole  text  reads all (cannot follow `f`: not a lambda)

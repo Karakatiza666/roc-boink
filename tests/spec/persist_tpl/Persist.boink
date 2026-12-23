@@ -23,9 +23,7 @@ tip = |s|
 		Ok(n) => " tip ${n.to_str()}"
 		Err(Missing) => ""
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { settings: { theme: Light, size: 3, tip: Err(Missing) }, note: "" }
 </script>

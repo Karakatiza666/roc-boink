@@ -1,14 +1,12 @@
 <script lang="roc">
+import core.Ctx
+
 Todo : { id : U64, title : Str, draft : Str, editing : Bool }
 
 Model : { count : I64, note : Str, todos : List(Todo), next : U64, log : List(Str) }
 
 reset : Model -> Model
 reset = |m| { ..m, count: 0, note: "" }
-</script>
-
-<script module lang="roc">
-import core.Ctx
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { count: 0, note: "", todos: [], next: 1, log: [] }

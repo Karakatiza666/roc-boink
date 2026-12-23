@@ -11,12 +11,12 @@ import core.Http
 Err : [Canceled, Failed(Str)]
 
 Model : { a : Str, b : Str, problem : Str, log : List(Str), home : Bool, id : Str, users : Query(Str, Err), inner : Bool, taps : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { a: "", b: "", problem: "", log: [], home: Bool.False, id: "1", users: Query.empty(10), inner: Bool.True, taps: 0 }
+</script>
 
+<script public lang="roc">
 load_user! : Str, Io(Model) => Try(Str, Err)
 load_user! = |k, io|
 	Http.get("/${k}").send!(io, Http.as_text).map_err(

@@ -7,9 +7,7 @@ import Tick
 # click is its value change (EV1, VALUE EVENT), so the `|prevent` of its click is on a
 # `<span>` around it: it cancels the toggle all the same (the flags of the path are ORed).
 Model : { clicks : I64, changes : I64, outer : I64, on : Bool, text : Str, draft : Str, seen : Str, rev : Str, ok : Bool, seen_ok : Str, tick : Tick.Binds }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { clicks: 0, changes: 0, outer: 0, on: Bool.False, text: "", draft: "", seen: "", rev: "", ok: Bool.False, seen_ok: "", tick: { n: 0, changes: 0, on: Bool.False } }
 </script>

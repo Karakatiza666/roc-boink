@@ -33,9 +33,7 @@ pick = |cs, id| cs.find_first(|c| c.id == id) ?? { id: 0, name: "", email: "", n
 
 renamed : List(Contact), U64, Str -> List(Contact)
 renamed = |cs, id, name| cs.map(|c| if c.id == id { ..c, name } else c)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {
 	n = U64.from_str(flags) ?? 10000

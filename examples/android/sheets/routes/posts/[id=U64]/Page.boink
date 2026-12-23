@@ -2,8 +2,7 @@
 import core.Router
 import Route
 Model : { likes : U64 }
-</script>
-<script module lang="roc">
+
 init : { id : U64 } -> Model
 init = |_| { likes: 0 }
 </script>

@@ -18,9 +18,7 @@ done! = |io| {
 	io.sleep!(10)?
 	Ok("done")
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { title: "A", items: ["x", "y"], other: 0, open: Bool.True, tag: "t" }
 </script>

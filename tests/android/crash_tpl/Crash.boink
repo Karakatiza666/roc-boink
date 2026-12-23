@@ -7,9 +7,7 @@ Model : { count : I64 }
 # Crashes for each count the app can reach.
 boom : I64 -> I64
 boom = |n| if n >= 0 crash "boink probe: a crash on purpose" else n
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }
 </script>

@@ -3,6 +3,9 @@ import core.Ctx
 
 # A template in markdown: the markdown plugin of Build.roc gives boink its `.boink` text.
 Model : { n : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { n: 0 }
 </script>
 <script public lang="roc">
 meta : {
@@ -13,8 +16,6 @@ meta = {
 title: "Counter",
 tags: ["count", "demo"],
 }
-init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { n: 0 }
 </script>
 <article>
 <h1 id="counter">Counter</h1>

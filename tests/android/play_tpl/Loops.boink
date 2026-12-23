@@ -29,9 +29,7 @@ cell = |{}| MobileAnim.keyframes({ duration: 900, frames: [(0, {}), (1, { opacit
 
 place : Bool -> MobileAnim.Pose
 place = |far| if far { dx: 100, opacity: 0.5, duration: 400 } else { duration: 400 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { first: Bool.True, pulse: Bool.False, twice: Bool.False, long: Bool.False, keep: Bool.False, bounce: Bool.False, mix: Bool.False, far: Bool.False, wrong: Bool.False, one: Bool.False, grid: Bool.False, rows: Bool.False }
 </script>

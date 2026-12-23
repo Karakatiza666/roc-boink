@@ -6,12 +6,12 @@ Model : { n : U64 }
 sorts = ["a", "b"]
 pairs = Dict.from_list([("k1", "v1"), ("k2", "v2")])
 seen = Set.from_list(["s1", "s2"])
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { n: 0 }
+</script>
 
+<script public lang="roc">
 modwords = ["m1", "m2"]
 </script>
 

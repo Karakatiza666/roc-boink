@@ -1,2 +1,3 @@
 SharedCode.boink:10:1  function  left  m reads draft
-SharedCode.boink:19:18  hole  title  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+SharedCode.boink:12:1  public  init!  known: app template
+SharedCode.boink:17:18  hole  title  reads all (it reads all of `model`, a prop, or a value boink cannot follow)

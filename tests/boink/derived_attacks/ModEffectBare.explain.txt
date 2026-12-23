@@ -1,1 +1,2 @@
-ModEffectBare.boink:15:8  hole  text  reads nothing
+ModEffectBare.boink:9:1  public  init!  known: app template
+ModEffectBare.boink:13:8  hole  text  reads nothing

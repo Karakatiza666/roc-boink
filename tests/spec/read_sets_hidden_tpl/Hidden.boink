@@ -14,9 +14,7 @@ grps = [{ todos: ["q"], n: 1 }]
 
 names : List(Todo) -> Str
 names = |ts| Str.join_with(ts.map(|t| t.title), ",")
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.False }], draft: "", filter: "x" }
 </script>

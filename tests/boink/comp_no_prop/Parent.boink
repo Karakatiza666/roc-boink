@@ -3,9 +3,7 @@ import core.Ctx
 import Middle
 
 Model : { mid : Middle.Binds, title : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { mid: { a: { n: 1 } }, title: "T" }
 </script>

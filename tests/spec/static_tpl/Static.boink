@@ -9,9 +9,7 @@ import StaticLeave
 # so none has a label table, and their ops carry no mask: a mask with no table around it is a
 # broken promise of the debug check.
 Model : {}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {}
 </script>

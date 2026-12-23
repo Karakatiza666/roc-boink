@@ -1,6 +1,6 @@
-── ● AWAIT KEY ── Bad.boink:20:22
+── ● AWAIT KEY ── Bad.boink:18:22
 
-20 | 	{#await |io| apply!(op, io) then v}<p>{v}</p>{/await}
+18 | 	{#await |io| apply!(op, io) then v}<p>{v}</p>{/await}
      	                    ^
 
 The task of `{#await}` reads `op`, of the opaque type `Op` with no `to_inspect`: `Str.inspect` gives one text for all its values, so a change would not start the task again. Read a plain field, give `Op` a `to_inspect`, or write `key={...}`.

@@ -11,9 +11,7 @@ search! = |q, _io, w| {
 	w.write!(|_| q)
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { query: "", lang: "", hits: "" }
 </script>

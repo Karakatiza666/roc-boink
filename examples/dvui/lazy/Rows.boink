@@ -19,9 +19,12 @@ count = 200
 
 row_of : U64 -> Row
 row_of = |i| { id: i, name: "row ${i.to_str()}", n: 0 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, many: (0.U64..<1000).iter().collect(), big: Bool.False, groups: [group("g1"), group("g2")], a: items("a"), b: items("b") }
 </script>
 
-<script module lang="roc">
+<script public lang="roc">
 none : Lazy.Shown
 none = { start: 0, end: 0, len: 0, pinned: Err(None) }
 
@@ -30,9 +33,6 @@ group = |id| { id, rows: (0.U64..<40).iter().collect(), shown: none }
 
 items : Str -> Items.Binds
 items = |p| { rows: (0.U64..<40).iter().map(|i| "${p}${i.to_str()}").collect(), shown: none }
-
-init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { rows: (0.U64..<count).iter().map(row_of).collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, many: (0.U64..<1000).iter().collect(), big: Bool.False, groups: [group("g1"), group("g2")], a: items("a"), b: items("b") }
 </script>
 
 <window title="Lazy ({rows.len()})" size="480 900">

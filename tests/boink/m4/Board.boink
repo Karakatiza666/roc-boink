@@ -4,9 +4,7 @@ import core.Ctx
 Job : { id : U64, title : Str, done : Bool }
 
 Model : { jobs : List(Job), show_done : Bool, flips : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { jobs: [{ id: 1, title: "a", done: Bool.False }, { id: 2, title: "b", done: Bool.True }, { id: 3, title: "c", done: Bool.False }], show_done: Bool.False, flips: 0 }
 </script>

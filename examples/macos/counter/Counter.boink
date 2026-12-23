@@ -3,9 +3,7 @@ import core.Ctx
 
 # The counter of roc-native-macos (examples/counter_l3): one number, three buttons.
 Model : { count : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }
 </script>

@@ -24,9 +24,7 @@ people_table = Ui.table("people", table_lens, people_lens, |p| p.id.to_str(), [
 	{ title: "Name", width: 160, cell: Html.text_of(|p| p.name), order: |_, _| Same },
 	{ title: "Age", width: 80, cell: Html.text_of(|p| p.age.to_str()), order: |a, b| cmp(a.age, b.age) },
 ])
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	table: Ui.table_state,

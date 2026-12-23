@@ -1,2 +1,3 @@
 ForModel.boink:15:1  function  left  m reads draft
-ForModel.boink:24:8  hole  text  reads draft filter
+ForModel.boink:17:1  public  init!  known: app template
+ForModel.boink:22:8  hole  text  reads draft filter

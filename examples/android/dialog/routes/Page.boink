@@ -2,8 +2,7 @@
 import core.Router
 import Route
 Model : { asked : Bool, answer : Str, closes : U64 }
-</script>
-<script module lang="roc">
+
 init : {} -> Model
 init = |_| { asked: Bool.False, answer: "none", closes: 0 }
 </script>

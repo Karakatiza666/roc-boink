@@ -9,9 +9,7 @@ Model : { page : U64, count : U64 }
 # The title of each page, from its front matter.
 titles : List(Str)
 titles = [Intro.meta.title, Guide.meta.title, Counter.meta.title]
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { page: 0, count: 0 }
 </script>

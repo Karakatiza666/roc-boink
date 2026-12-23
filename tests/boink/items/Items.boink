@@ -4,9 +4,7 @@ import core.Ctx
 Row : { id : U64, n : I64 }
 
 Model : { rows : List(Row) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, n: 0 }, { id: 2, n: 5 }] }
 </script>

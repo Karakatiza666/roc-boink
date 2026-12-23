@@ -1,7 +1,6 @@
 <script lang="roc">
 Model : { user : Str }
-</script>
-<script module lang="roc">
+
 init : Str -> Model
 init = |flags| { user: flags }
 </script>

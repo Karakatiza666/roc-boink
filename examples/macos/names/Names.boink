@@ -8,9 +8,7 @@ import core.Ctx
 # their own; `aria-label` wins over it. With no star name the image's name is its symbol. The
 # window's title follows the fruit (`<boink:title>`).
 Model : { name : Str, note : Str, gain : I64, fruit : Str, size : Str, channel : Str, star : Str, done : Bool, files : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { name: "", note: "", gain: 40, fruit: "Apple", size: "Small", channel: "Left gain", star: "Favorite", done: Bool.False, files: 0 }
 </script>

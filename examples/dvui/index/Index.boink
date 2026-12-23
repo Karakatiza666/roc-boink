@@ -35,9 +35,7 @@ flip = |rs| rs.swap(0, rs.len() - 1) ?? rs
 # A new row in front: a named function under `|shape` (a shape write, WRITE .shape).
 front : List(Row), U64 -> List(Row)
 front = |rs, k| rs.prepend(row_of(k))
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	rows: [row_of(1), row_of(2), row_of(3), row_of(4)],

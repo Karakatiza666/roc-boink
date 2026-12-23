@@ -3,9 +3,7 @@ import core.Ctx
 import Shapes
 
 Model : { word : Str, depth : U64, wide : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { word: "first", depth: 32, wide: 5000 }
 </script>

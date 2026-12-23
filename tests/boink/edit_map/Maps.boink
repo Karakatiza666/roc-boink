@@ -31,9 +31,7 @@ look! = |q, io| {
 
 fresh : List(Row) -> List(Row)
 fresh = |xs| xs.take_first(1)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [], ops: [], items: [], cols: [], picked: 0, total: 0 }
 </script>

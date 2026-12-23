@@ -3,9 +3,7 @@ import core.Ctx
 
 # The system appearance: `media` tells `dark` or `light` once at mount, then on each change.
 Model : { scheme : Str, changes : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { scheme: "light", changes: 0 }
 </script>

@@ -14,9 +14,7 @@ other = |m| m.filter
 
 f : (Model -> Str), Model -> Str
 f = |left, m| left(m)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

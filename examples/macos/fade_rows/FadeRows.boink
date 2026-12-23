@@ -8,9 +8,7 @@ import core.Ctx
 # goes with no fade. `Drop` removes the first row: the table fades it out, and the row that the
 # host pulls in at the far edge comes with no fade. A scroll moves the range only: no row fades.
 Model : { items : List(U64), next : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { items: (0.U64..<1000).iter().map(|i| i).collect(), next: 1000 }
 </script>

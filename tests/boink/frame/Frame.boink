@@ -9,9 +9,7 @@ milli = |v| (F64.round_to_i64_try(v * 1000.0) ?? 0).to_str()
 
 width : F64 -> Str
 width = |v| "width: ${milli(v / 10.0)}px"
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { bar: Motion.tween({ duration: 200 }), spring: Motion.spring({ stiffness: 100.0, damping: 20.0 }), other: 0 }
 </script>

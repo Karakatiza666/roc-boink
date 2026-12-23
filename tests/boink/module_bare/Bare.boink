@@ -9,12 +9,12 @@ Model : { todos : List(Todo), draft : Str, filter : Str }
 
 show : { n : U64, total : U64 } -> Str
 show = |r| (r.n + r.total).to_str()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
 
+<script public lang="roc">
 left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 

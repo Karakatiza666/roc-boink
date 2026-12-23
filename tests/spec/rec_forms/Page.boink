@@ -5,9 +5,7 @@ import Mark
 import Node
 
 Model : { tree : Tree, selected : U64, mut : Tree, level : U64, other : Tree }
-</script>
 
-<script module lang="roc">
 # `tree` for the recursive snippet with an outer read (G4), `mut` for two snippets that render each
 # other with one and two env entries a level (G3), `other` for a component that uses itself.
 init! : Str, Ctx(Model) => Model

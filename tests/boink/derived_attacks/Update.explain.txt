@@ -1,2 +1,3 @@
 Update.boink:10:1  function  f  m reads all (`f` uses `m` whole at Update.boink:10:13)
-Update.boink:18:8  hole  text  reads all (`f` uses `m` whole at Update.boink:10:13)
+Update.boink:12:1  public  init!  known: app template
+Update.boink:16:8  hole  text  reads all (`f` uses `m` whole at Update.boink:10:13)

@@ -5,9 +5,7 @@ import Look
 Row : { id : U64, c : Look.Binds }
 
 Model : { a : Look.Binds, title : Str, rows : List(Row) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	a: { q: "a", n: 0, tags: ["x"] },

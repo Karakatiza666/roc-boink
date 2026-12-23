@@ -1,4 +1,5 @@
 Parent.boink:8:1  function  heading  m reads name
-Parent.boink:17:21  hole  bind:value  reads name
-Parent.boink:17:21  handler  bind:value (input), no list  writes name
-Parent.boink:19:2  scope  <Card>  labels name a
+Parent.boink:10:1  public  init!  known: app template
+Parent.boink:15:21  hole  bind:value  reads name
+Parent.boink:15:21  handler  bind:value (input), no list  writes name
+Parent.boink:17:2  scope  <Card>  labels name a

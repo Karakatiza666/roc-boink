@@ -1,18 +1,19 @@
-Rows.boink:20:3  hole  {#each} lazy header  reads mark rows
-Rows.boink:20:3  hole  {#each} {:else}  reads rows
-Rows.boink:20:3  keys  {#each rows as row, i (row.id) lazy={{ initial: 20, overscan: 8 }} onrange={|r| shown = r}}  reads rows (its items read its index, rows#: the index mark refreshes them when the items shift)
-Rows.boink:20:34  lazy  initial 20, overscan 8, stripe 2, onrange  reads nothing
-Rows.boink:20:83  handler  range, no list  writes shown
-Rows.boink:21:11  hole  id  reads rows.name
-Rows.boink:21:46  handler  click, item  writes rows[].n
-Rows.boink:21:66  hole  text  reads rows#
-Rows.boink:21:71  hole  id  reads rows.name
-Rows.boink:21:82  hole  text  reads rows.n
-Rows.boink:21:89  hole  text  reads mark
-Rows.boink:21:128  handler  click, item, drop self  writes rows
-Rows.boink:26:36  handler  click, no list  writes mark
-Rows.boink:27:35  handler  click, full, edits rows  writes rows
-Rows.boink:27:35  map  rows  reports the changed items (`patch`), compares rows.id rows.name rows.n
-Rows.boink:28:21  hole  text  reads shown.start
-Rows.boink:28:38  hole  text  reads shown.end
-Rows.boink:28:53  hole  text  reads shown.len
+Rows.boink:9:1  public  init!  known: app template
+Rows.boink:18:3  hole  {#each} lazy header  reads mark rows
+Rows.boink:18:3  hole  {#each} {:else}  reads rows
+Rows.boink:18:3  keys  {#each rows as row, i (row.id) lazy={{ initial: 20, overscan: 8 }} onrange={|r| shown = r}}  reads rows (its items read its index, rows#: the index mark refreshes them when the items shift)
+Rows.boink:18:34  lazy  initial 20, overscan 8, stripe 2, onrange  reads nothing
+Rows.boink:18:83  handler  range, no list  writes shown
+Rows.boink:19:11  hole  id  reads rows.name
+Rows.boink:19:46  handler  click, item  writes rows[].n
+Rows.boink:19:66  hole  text  reads rows#
+Rows.boink:19:71  hole  id  reads rows.name
+Rows.boink:19:82  hole  text  reads rows.n
+Rows.boink:19:89  hole  text  reads mark
+Rows.boink:19:128  handler  click, item, drop self  writes rows
+Rows.boink:24:36  handler  click, no list  writes mark
+Rows.boink:25:35  handler  click, full, edits rows  writes rows
+Rows.boink:25:35  map  rows  reports the changed items (`patch`), compares rows.id rows.name rows.n
+Rows.boink:26:21  hole  text  reads shown.start
+Rows.boink:26:38  hole  text  reads shown.end
+Rows.boink:26:53  hole  text  reads shown.len

@@ -19,9 +19,7 @@ Draft := { name : Str, nick : Str, age : Bind.Entry(U8) }.{
 }
 
 Model : { signup : Form(Draft, [Required]) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { signup: Form.new({ name: "", nick: "", age: Err(Empty) }) }
 </script>

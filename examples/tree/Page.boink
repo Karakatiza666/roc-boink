@@ -4,9 +4,7 @@ import Tree
 import TreeNode
 
 Model : { tree : Tree, selected : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { tree: Tree.sample, selected: 0 }
 </script>

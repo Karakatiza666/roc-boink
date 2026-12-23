@@ -13,9 +13,7 @@ Model : { on : Bool, rows : List(Row), panel : Panel.Binds, target : Str }
 
 load! : Io({}) => Try(Str, [Canceled])
 load! = |_io| Ok("x")
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { on: Bool.True, rows: [{ id: 1, name: "a" }], panel: { n: 0 }, target: "name" }
 </script>

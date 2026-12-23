@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { draft : Str, notes : List(Str) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { draft: "", notes: [] }
 </script>

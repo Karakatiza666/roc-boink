@@ -8,9 +8,7 @@ Model : { shape : Shape, other : U64 }
 
 pict : Str, U64 -> View({})
 pict = |kind, n| Html.el("i", [Html.class(kind)], [Html.text(n.to_str())])
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { shape: Circle(3), other: 0 }
 </script>

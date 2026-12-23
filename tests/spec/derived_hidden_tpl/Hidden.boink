@@ -42,9 +42,7 @@ in_line = |m|
 	m.draft.concat(
 		\\# ${names(m.todos)}
 	)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.True }], draft: "d", filter: "x" }
 </script>

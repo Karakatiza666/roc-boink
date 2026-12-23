@@ -1,18 +1,18 @@
 Look.boink: a component: its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
-Look.boink:29:6  hole  text  reads state
-Look.boink:29:14  hole  text  reads count
-Look.boink:30:20  writer  state  writes state
-Look.boink:30:32  hole  <boink:effect> key (the paths the task reads)  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
-Look.boink:30:32  handler  task, no list  writes nothing
-Look.boink:31:26  hole  <boink:effect> key (the paths `do` reads)  reads value
-Look.boink:31:26  handler  do, no list  writes nothing
-Look.boink:32:21  handler  task, no list  writes nothing
-Look.boink:34:3  hole  {#each} outer reads: count, all  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
-Look.boink:34:3  keys  {#each tags as t (t.id)}  reads all (in a component: the keys read the label scope of the use's place)
-Look.boink:36:6  hole  text  reads tags.a
-Look.boink:37:23  writer  t.a  writes tags[].a
-Look.boink:37:33  hole  <boink:effect> key (the paths the task reads)  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
-Look.boink:37:33  handler  task, item  writes nothing
-Look.boink:38:24  hole  <boink:effect> key  reads tags.id
-Look.boink:38:34  writer  pair: (t.a, count)  writes count tags[].a
-Look.boink:38:59  handler  task, item  writes nothing
+Look.boink:31:6  hole  text  reads state
+Look.boink:31:14  hole  text  reads count
+Look.boink:32:20  writer  state  writes state
+Look.boink:32:32  hole  <boink:effect> key (the paths the task reads)  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+Look.boink:32:32  handler  task, no list  writes nothing
+Look.boink:33:26  hole  <boink:effect> key (the paths `do` reads)  reads value
+Look.boink:33:26  handler  do, no list  writes nothing
+Look.boink:34:21  handler  task, no list  writes nothing
+Look.boink:36:3  hole  {#each} outer reads: count, all  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+Look.boink:36:3  keys  {#each tags as t (t.id)}  reads all (in a component: the keys read the label scope of the use's place)
+Look.boink:38:6  hole  text  reads tags.a
+Look.boink:39:23  writer  t.a  writes tags[].a
+Look.boink:39:33  hole  <boink:effect> key (the paths the task reads)  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+Look.boink:39:33  handler  task, item  writes nothing
+Look.boink:40:24  hole  <boink:effect> key  reads tags.id
+Look.boink:40:34  writer  pair: (t.a, count)  writes count tags[].a
+Look.boink:40:59  handler  task, item  writes nothing

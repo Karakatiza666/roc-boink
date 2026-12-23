@@ -93,9 +93,7 @@ patch! = |io, w| {
 	w.write!(|_| t.split_on("\n").first() ?? "")
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { key: "a", users: Query.empty(10), slow: Bool.False, out: "" }
 </script>

@@ -9,9 +9,7 @@ Model : { both : Timeline, once : Timeline }
 
 whole : F64 -> Str
 whole = |v| (F64.round_to_i64_try(v) ?? 0).to_str()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	both: Timeline.new({ duration: 200, repeat: Times(2), alternate: Bool.True }),

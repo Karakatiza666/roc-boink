@@ -41,9 +41,7 @@ fresh = |cs| { id: cs.len() + 1, name: "New Contact", email: "new.contact${(cs.l
 
 renamed : List(Contact), U64, Str -> List(Contact)
 renamed = |cs, id, name| cs.map(|c| if c.id == id { ..c, name } else c)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { contacts: (0.U64..<10000).iter().map(contact).collect(), query: "", sel: 0, shown: { start: 0, end: 0, len: 0, pinned: Err(None) } }
 </script>

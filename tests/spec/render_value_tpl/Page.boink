@@ -3,9 +3,7 @@ import core.Ctx
 import Shapes
 
 Model : { word : Str, depth : U64, wide : U64, clicks : U64, title : Str, names : List(Str) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { word: "first", depth: 32, wide: 5000, clicks: 0, title: Str.join_with(List.repeat("title ", 8), ""), names: List.repeat("name", 3) }
 </script>

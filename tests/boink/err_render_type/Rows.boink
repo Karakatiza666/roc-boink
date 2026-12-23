@@ -7,9 +7,7 @@ Model : { rows : List(Str), picked : Str }
 # A view with state: its handler writes the model.
 pick : Str -> View(Model)
 pick = |s| Html.el("button", [Html.on_click(|m| { ..m, picked: s })], [Html.text(s)])
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: ["a"], picked: "" }
 </script>

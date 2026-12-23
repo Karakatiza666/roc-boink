@@ -36,9 +36,7 @@ words! = |io| {
 	io.sleep!(100)?
 	Ok(["got", "words"])
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { query: "a", retry: 0, count: 0 }
 </script>

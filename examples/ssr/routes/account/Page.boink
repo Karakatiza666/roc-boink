@@ -1,4 +1,4 @@
-<script module lang="roc">
+<script lang="roc">
 ## A logged-out request never sees this page: the server answers it with a 302 to the
 ## login page (the verdict of `Routes.start`), and the browser replaces the URL.
 guard : {}, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]

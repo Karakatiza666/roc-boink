@@ -4,9 +4,7 @@ import core.Ctx
 Route : [Home, About]
 
 Model : { page : Route }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { page: Home }
 </script>

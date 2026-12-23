@@ -1,11 +1,9 @@
 <script lang="roc">
+import core.Ctx
+
 Row : { id : U64, name : Str, seen : Str }
 
 Model : { text : Str, seen : Str, echo : Str, on : Bool, seen_on : Str, mark : Str, rows : List(Row) }
-</script>
-
-<script module lang="roc">
-import core.Ctx
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { text: "", seen: "", echo: "", on: Bool.False, seen_on: "", mark: "", rows: [{ id: 1, name: "", seen: "" }] }

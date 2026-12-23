@@ -12,9 +12,7 @@ look! = |s, _io, w| {
 	w.write!(|_| s)
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { x: "", base: "/u", rows: [{ id: 1, t: "" }, { id: 2, t: "" }], note: "", list: [{ id: 1, name: "a" }] }
 </script>

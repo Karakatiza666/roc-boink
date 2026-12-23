@@ -16,9 +16,7 @@ seventh : List(Cell) -> U64
 seventh = |cells| (cells.get(7) ?? { id: 0, n: 0 }).n
 
 Model : { groups : List(Group), cells : List(Cell), show : Bool }
-</script>
 
-<script module lang="roc">
 # Lists of 50,000 numbers (400 KB), built at run time (a constant list is static data).
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {

@@ -4,9 +4,7 @@ import mobile.Mobile
 
 # The phone effects of `Mobile` and the `app-state` media feature, for tests/android/phone.steps and the items phone-* of tests/android/device.py.
 Model : { note : Str, pasted : Str, states : Str, watch : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { note: "boink note: two\nlines", pasted: "", states: "", watch: Bool.True }
 </script>

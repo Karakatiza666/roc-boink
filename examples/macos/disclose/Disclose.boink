@@ -6,9 +6,7 @@ import core.Ctx
 # stack (NSStackView) animates the child's `isHidden` in its layout. The intro takes 250 ms
 # (the default), the outro 300 ms; the badge's `|always` plays it under Reduce Motion too.
 Model : { open : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False }
 </script>

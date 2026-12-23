@@ -3,9 +3,7 @@ import Branch
 import Bough
 
 Model : { tree : Branch }
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { tree: Branch.chain(1, 32) }
 </script>

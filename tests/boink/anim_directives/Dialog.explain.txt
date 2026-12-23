@@ -1,7 +1,8 @@
-Dialog.boink:16:23  handler  click, no list  writes open
-Dialog.boink:17:7  hole  {#if}  reads open
-Dialog.boink:19:18  static  transition:css = Anim.transition(Anim.css({})) (html.Anim)  reads nothing
-Dialog.boink:20:14  static  in:css|global = Anim.intro(Anim.css({}).global()) (html.Anim)  reads nothing
-Dialog.boink:20:28  static  out:css|local = Anim.outro(Anim.css(quiet)) (html.Anim)  reads nothing
-Dialog.boink:21:14  static  in:css = Anim.intro(Anim.css({})) (html.Anim)  reads nothing
-Dialog.boink:21:26  static  out:css|global|local = Anim.outro(Anim.css({}).global()) (html.Anim)  reads nothing
+Dialog.boink:9:1  public  init!  known: app template
+Dialog.boink:14:23  handler  click, no list  writes open
+Dialog.boink:15:7  hole  {#if}  reads open
+Dialog.boink:17:18  static  transition:css = Anim.transition(Anim.css({})) (html.Anim)  reads nothing
+Dialog.boink:18:14  static  in:css|global = Anim.intro(Anim.css({}).global()) (html.Anim)  reads nothing
+Dialog.boink:18:28  static  out:css|local = Anim.outro(Anim.css(quiet)) (html.Anim)  reads nothing
+Dialog.boink:19:14  static  in:css = Anim.intro(Anim.css({})) (html.Anim)  reads nothing
+Dialog.boink:19:26  static  out:css|global|local = Anim.outro(Anim.css({}).global()) (html.Anim)  reads nothing

@@ -10,9 +10,7 @@ loaded = |res| |m|
 		Ok(text) => { text, state: Idle }
 		Err(_) => { ..m, state: Failed }
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { text: "nothing yet", state: Idle }
 </script>

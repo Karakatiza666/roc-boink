@@ -13,9 +13,7 @@ arrived = |nav, e|
 		Ok(Nav(ev)) => Router.apply(nav, ev)
 		_ => nav
 	}
-</script>
 
-<script module lang="roc">
 # The first line of the flags is the route the app opens at (`--route=/path` of the host).
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| {

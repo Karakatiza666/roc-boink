@@ -1,4 +1,4 @@
-<script module lang="roc">
+<script public lang="roc">
 ## The model of a request path: the same function on the server and in the browser.
 of_path : Str -> Model
 of_path = |path| { path, words: path.split_on("/").keep_if(|w| w != ""), likes: 0 }

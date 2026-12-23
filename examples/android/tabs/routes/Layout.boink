@@ -1,4 +1,4 @@
-<script module lang="roc">
+<script lang="roc">
 import mobile.Mobile
 import Route
 

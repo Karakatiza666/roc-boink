@@ -26,9 +26,7 @@ bump! = |io| {
 	io.write!(|m| { ..m, count: m.count + 10 })
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { query: "a", retry: 0, count: 0, other: 0, shown: Bool.False }
 </script>

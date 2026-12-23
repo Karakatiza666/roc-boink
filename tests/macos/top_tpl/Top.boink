@@ -43,9 +43,7 @@ parent_task! = |io| {
 	)
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { rows: [1], next: 2, top: "idle", root: "idle", run: "idle", spawned: "idle" }
 </script>

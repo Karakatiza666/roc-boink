@@ -1,7 +1,6 @@
 <script lang="roc">
 Model : { draft : Str }
-</script>
-<script module lang="roc">
+
 init : {} -> Model
 init = |_| { draft: "" }
 </script>

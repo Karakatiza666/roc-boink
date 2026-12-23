@@ -5,9 +5,7 @@ import core.Ctx
 # leave on the DVUI target. The engine is dvui.Tween: `in:fade` lowers to
 # `Tween.intro(Tween.fade({ duration: 200 }))`; the DVUI host plays it (step E8c).
 Model : { open : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False }
 </script>

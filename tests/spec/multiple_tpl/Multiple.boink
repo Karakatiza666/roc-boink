@@ -17,9 +17,7 @@ Draft := { name : Str }.{
 }
 
 Model : { plans : List(Plan), tags : List(Str), sizes : List(Str), picked : List(U64), things : List({ id : U64 }), form : Form(Draft, [Required]) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { plans: [Pro], tags: [], sizes: [], picked: [], things: [{ id: 3 }, { id: 1 }, { id: 2 }], form: Form.new({ name: "" }) }
 </script>

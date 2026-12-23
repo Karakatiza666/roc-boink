@@ -4,34 +4,34 @@
 12 1 7 1 38
 14 1 9 1 27
 15 1 10 1 74
-23 2 14 1 32
-24 2 15 1 53
-49 14 19 43 5
-56 15 23 10 5
-57 5 23 4 5
-58 6 24 10 7
-58 14 24 18 1
-59 6 25 10 7
-59 14 25 18 1
-60 6 26 10 5
-74 50 19 31 9
-80 36 20 31 9
-86 36 21 31 9
-105 5 24 29 17
-116 5 25 34 17
-127 5 29 36 16
-133 9 31 17 1
-137 9 31 17 1
-138 5 29 36 16
-261 2 23 4 5
-262 3 24 10 9
-268 2 23 4 5
-269 3 25 10 9
-n 98 8 102 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 103 4 103 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
-n 109 8 113 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 114 4 114 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
-n 120 8 124 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 125 4 125 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
-n 131 8 135 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 136 4 136 36 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+22 2 12 1 32
+23 2 13 1 53
+48 14 17 43 5
+55 15 21 10 5
+56 5 21 4 5
+57 6 22 10 7
+57 14 22 18 1
+58 6 23 10 7
+58 14 23 18 1
+59 6 24 10 5
+73 50 17 31 9
+79 36 18 31 9
+85 36 19 31 9
+104 5 22 29 17
+115 5 23 34 17
+126 5 27 36 16
+132 9 29 17 1
+136 9 29 17 1
+137 5 27 36 16
+260 2 21 4 5
+261 3 22 10 9
+267 2 21 4 5
+268 3 23 10 9
+n 97 8 101 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 102 4 102 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+n 108 8 112 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 113 4 113 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+n 119 8 123 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 124 4 124 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+n 130 8 134 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 135 4 135 36 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`

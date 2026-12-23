@@ -1,9 +1,8 @@
 <script lang="roc">
-Model : { user : Str }
-</script>
-<script module lang="roc">
 import mobile.Mobile
 import Route
+
+Model : { user : Str }
 
 init : Str -> Model
 init = |flags| { user: flags }

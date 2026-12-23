@@ -65,9 +65,7 @@ copy! = |x, _io, w| {
 	w.write!(|_| x)
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { query: "", lang: "en", hits: "", feed: { url: "", items: [] }, rows: [{ id: 1, q: "x", a: "", n: 0 }], now: 0, total: 0, method: Get, sent: "", a: "", b: "", once: "", late: "" }
 </script>

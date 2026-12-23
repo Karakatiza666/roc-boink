@@ -1,9 +1,7 @@
 <script lang="roc">
 import core.Ctx
 Model : { draft : Str, other : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { draft: "a", other: "b" }
 </script>

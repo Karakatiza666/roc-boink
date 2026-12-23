@@ -12,9 +12,7 @@ Model : {
 	reference : [None, Some(Camera.Reference)],
 	view : Camera.View,
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
 	ctx.latest!("render", Explorer.render!)

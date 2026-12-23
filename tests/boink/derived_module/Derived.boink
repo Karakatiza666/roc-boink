@@ -9,12 +9,12 @@ Model : { todos : List(Todo), draft : Str, filter : Str }
 
 count_done : List(Todo) -> U64
 count_done = |ts| ts.count_if(|t| t.done)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
 
+<script public lang="roc">
 left : Model -> U64
 left = |m| m.todos.keep_if(|t| !t.done).len()
 

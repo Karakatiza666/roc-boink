@@ -8,9 +8,7 @@ import Look
 Row : { id : U64, value : Str, state : Str, starts : U64 }
 
 Model : { rows : List(Row), go : Bool, tag : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, value: "a", state: "", starts: 0 }, { id: 2, value: "b", state: "", starts: 0 }, { id: 3, value: "c", state: "", starts: 0 }], go: Bool.False, tag: "t" }
 </script>

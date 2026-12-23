@@ -1,2 +1,3 @@
 MultiHole.boink:10:1  function  left  m reads draft
-MultiHole.boink:19:8  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+MultiHole.boink:12:1  public  init!  known: app template
+MultiHole.boink:17:8  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)

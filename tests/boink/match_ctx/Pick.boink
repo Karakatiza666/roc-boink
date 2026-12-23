@@ -4,12 +4,12 @@ import core.Ctx
 Fruit : [Apple, Pear]
 State : [Picked(Fruit), Empty]
 Model : { state : State, last : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { state: Picked(Apple), last: "" }
+</script>
 
+<script public lang="roc">
 name : Fruit -> Str
 name = |f| match f {
 	Apple => "apple"

@@ -18,9 +18,7 @@ echo! = |s, _io| Ok(s)
 
 word : Bool -> Str
 word = |x| if x "y" else "n"
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	sub: { a: "sa", b: "sb" },

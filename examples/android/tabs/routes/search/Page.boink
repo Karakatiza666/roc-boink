@@ -2,8 +2,7 @@
 import core.Router
 import Route
 Model : { query : Str }
-</script>
-<script module lang="roc">
+
 init : {} -> Model
 init = |_| { query: "" }
 </script>

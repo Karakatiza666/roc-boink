@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { hot : Bool, size : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { hot: Bool.False, size: 24 }
 </script>

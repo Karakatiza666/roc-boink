@@ -32,9 +32,7 @@ tagged! = |t, io| {
 	io.sleep!(10)?
 	Ok("tag [${t}]")
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow", n: 0, t: 0 }, { id: 3, q: "c", n: 0, t: 0 }, { id: 4, q: "slow", n: 0, t: 0 }], other: 0, probe: Bool.False, tag: "" }
 </script>

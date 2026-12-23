@@ -12,8 +12,7 @@ held_text = |n|
 		Held(Pop(_, u)) => "pop ${u}"
 		None => ""
 	}
-</script>
-<script module lang="roc">
+
 init : { id : U64 } -> Model
 # Post 3 opens with a draft (as a page does that reads it from Stored): its guard is up when the page mounts.
 init = |p| { likes: 0, draft: if p.id == 3 "saved" else "" }

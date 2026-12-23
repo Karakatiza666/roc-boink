@@ -27,9 +27,7 @@ name_of = |nav| {
 ## The path of the request, decoded.
 path_of : Router.Nav -> Str
 path_of = |nav| Percent.decode(Router.path(nav.url))
-</script>
 
-<script module lang="roc">
 ## The root layout's state: `motd` is the note the server adds to the request (the flags
 ## after the URL and the history index).
 init : Str -> Model

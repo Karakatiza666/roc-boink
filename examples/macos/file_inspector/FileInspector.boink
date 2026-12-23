@@ -76,9 +76,7 @@ saved_text = |r|
 		Ok(Dismissed) => "Not saved"
 		Err(e) => "Save failed: ${why(e)}"
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.False, saved: "" }
 </script>

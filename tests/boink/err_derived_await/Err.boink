@@ -8,9 +8,7 @@ Model : { todos : List(Todo), draft : Str, filter : Str }
 
 f : Model -> Str
 f = |m| m.draft
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

@@ -13,9 +13,7 @@ Bag := { n : U64 }.{
 
 f : { draft : Str, filter : Str } -> Str
 f = |r| r.draft
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], bag: Bag.{ n: 0 }, sub: { draft: "", filter: "all" } }
 </script>

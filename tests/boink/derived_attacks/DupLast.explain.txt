@@ -1,2 +1,3 @@
 DupLast.boink:10:1  function  left  not followed (can be defined twice)
-DupLast.boink:19:8  hole  text  reads all (cannot follow `left`: can be defined twice)
+DupLast.boink:13:1  public  init!  known: app template
+DupLast.boink:17:8  hole  text  reads all (cannot follow `left`: can be defined twice)

@@ -14,9 +14,7 @@ tell! = |c, theme| {
 # A `Cmd` is not a `Ctx`: the call in `do` is refused.
 spawn_late! : Ctx(Model) => {}
 spawn_late! = |ctx| ctx.spawn!(|_aw| |m| m)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { theme: "a" }
 </script>

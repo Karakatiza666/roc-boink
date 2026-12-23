@@ -4,9 +4,7 @@ import core.Ctx
 # A ticker: `every` counts seconds while it runs (the subscription is under `{#if running}`,
 # so Stop is an UNSUB record), Reset gives 0.
 Model : { ticks : I64, running : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { ticks: 0, running: Bool.True }
 </script>

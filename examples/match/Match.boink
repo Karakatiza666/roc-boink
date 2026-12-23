@@ -9,9 +9,7 @@ Model : { st : State, note : Str, next : U64 }
 
 rows_of : U64 -> List(Row)
 rows_of = |n| (0.U64..<n).iter().map(|i| { id: i, label: "row ${i.to_str()}", done: Bool.False }).collect()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { st: Loading, note: "", next: 1000 }
 </script>

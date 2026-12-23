@@ -6,9 +6,7 @@ Row : { id : U64, label : Str, done : Bool }
 State : [Loading, Loaded(Str, List(Row)), Failed(Str)]
 
 Model : { st : State, note : Str, one : [Only(Str)], next : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { st: Loading, note: "", one: Only("x"), next: 3 }
 </script>

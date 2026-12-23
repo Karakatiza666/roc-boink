@@ -4,9 +4,7 @@ import core.Ctx
 Job : { id : U64, title : Str, done : Bool }
 
 Model : { jobs : List(Job), picked : List(U64) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { jobs: [{ id: 1, title: "a", done: Bool.False }], picked: [] }
 </script>

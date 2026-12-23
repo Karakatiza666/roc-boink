@@ -1,4 +1,4 @@
-── ✗ type does not support equality ──────────────────────────── Fns.boink:17:15
+── ✗ type does not support equality ──────────────────────────── Fns.boink:15:15
 
 A where clause requires equality here, but the type being used doesn't support
 equality.
@@ -12,12 +12,12 @@ The type is:
 
 Functions cannot be compared for equality.
 
-── ✗ VIEW KEY ─────────────────────────────────────────────────── Fns.boink:17:6
+── ✗ VIEW KEY ─────────────────────────────────────────────────── Fns.boink:15:6
 
 <li>{@render shown(fmt, n)}</li>
     ^
 
-boink wrote the code below for this `{@render}` (.boink/app/Fns.roc:37:8):
+boink wrote the code below for this `{@render}` (.boink/app/Fns.roc:36:8):
 
 A where clause requires equality here, but the type being used doesn't support
 equality.

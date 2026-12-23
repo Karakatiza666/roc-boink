@@ -8,9 +8,7 @@ Model : { rows : List(Row), title : Str }
 
 label : Str, U64 -> View({})
 label = |name, i| Html.el("b", [], [Html.text("${i.to_str()}:${name}")])
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, name: "a", n: 0 }, { id: 2, name: "b", n: 0 }], title: "T" }
 </script>

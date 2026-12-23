@@ -39,9 +39,7 @@ message : Form(Draft, Code), Str -> Str
 message = |f, path| f.issues(path).first().map_ok(|x| en(x.code)) ?? ""
 
 Model : { signup : Form(Draft, Code) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { signup: Form.new({ name: "", email: "" }) }
 </script>

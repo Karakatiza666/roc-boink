@@ -3,25 +3,25 @@
 12 1 7 1 76
 14 1 9 1 21
 15 1 10 1 42
-22 2 14 1 32
-23 2 15 1 78
-47 32 22 16 1
-59 14 19 43 5
-71 50 19 31 9
-77 36 20 31 3
-96 5 22 32 10
-107 5 23 57 14
-130 5 22 3 5
-130 19 22 3 1
-131 32 23 3 5
-131 46 23 3 1
-131 48 23 14 5
-183 8 22 3 5
-183 21 22 3 1
-184 8 23 3 5
-184 21 23 3 1
-184 23 23 14 5
-n 89 8 93 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 94 4 94 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
-n 100 8 104 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
-n 105 4 105 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+21 2 12 1 32
+22 2 13 1 78
+46 32 20 16 1
+58 14 17 43 5
+70 50 17 31 9
+76 36 18 31 3
+95 5 20 32 10
+106 5 21 57 14
+129 5 20 3 5
+129 19 20 3 1
+130 32 21 3 5
+130 46 21 3 1
+130 48 21 14 5
+182 8 20 3 5
+182 21 20 3 1
+183 8 21 3 5
+183 21 21 3 1
+183 23 21 14 5
+n 88 8 92 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 93 4 93 35 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`
+n 99 8 103 6 VIEW KEY	a `{@render e}` with no `key=` keeps the values that `e` reads and compares them with `==`; a value whose type has no `is_eq` (a function) cannot be kept: give a key, `{@render e key={k}}` with `k` a `Str`
+n 104 4 104 33 RENDER TYPE	`{@render e}` takes a view with no state, `View({})`; a view with state goes at the root of an app: `{@render Mod.view at p}`

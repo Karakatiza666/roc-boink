@@ -38,9 +38,7 @@ more = |xs| {
 	}
 	$out
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {
 	top: 0,

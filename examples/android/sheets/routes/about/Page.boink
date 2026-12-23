@@ -1,8 +1,7 @@
 <script lang="roc">
 import core.Router
-</script>
-<script module lang="roc">
 import mobile.Mobile
+
 screen : Mobile.Screen
 screen = { present: Cover }
 </script>

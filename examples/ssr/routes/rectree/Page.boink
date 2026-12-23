@@ -2,9 +2,7 @@
 import Outline
 
 Model : { tree : Outline }
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { tree: Outline.sample }
 </script>

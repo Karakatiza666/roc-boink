@@ -6,9 +6,7 @@ import core.Ctx
 # `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`.
 # `|capture` and `|lock` go on `onpointerdown`.
 Model : { x : F64, taps : U64, samples : U64, over : Bool, locked : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { x: 0.0, taps: 0, samples: 0, over: Bool.False, locked: Bool.False }
 </script>

@@ -13,9 +13,7 @@ load! = |ms, n, io| {
 	io.sleep!(ms)?
 	Ok(n)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { shown: Bool.True, load_ms: 100, n: 0 }
 </script>

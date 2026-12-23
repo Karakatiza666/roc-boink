@@ -1,3 +1,4 @@
 ArmCommaHole.boink:10:1  function  left  m reads draft
-ArmCommaHole.boink:27:8  hole  text  reads todos
-ArmCommaHole.boink:31:19  hole  text  reads draft
+ArmCommaHole.boink:20:1  public  init!  known: app template
+ArmCommaHole.boink:25:8  hole  text  reads todos
+ArmCommaHole.boink:29:19  hole  text  reads draft

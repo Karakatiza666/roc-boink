@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { x : I64, y : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { x: 0, y: 0 }
 </script>

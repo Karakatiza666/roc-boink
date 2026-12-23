@@ -16,9 +16,7 @@ Model : { grid : List(Line), side : U64 }
 
 build : U64 -> List(Line)
 build = |side| (0.U64..<side).iter().map(|y| { id: y, cells: (0.U64..<side).iter().map(|x| { id: y * side + x, hot: Bool.False }).collect() }).collect()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { grid: if args == "build" build(100) else [], side: 100 }
 </script>

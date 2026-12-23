@@ -13,9 +13,7 @@ Model : { open : Bool, items : List(Item) }
 # A user kind: a function of an options record that gives a MacAnim.
 spin : {} -> MacAnim
 spin = |{}| MacAnim.keyframes({ duration: 300, frames: [(0, { opacity: 0, dx: -20, rotate: 90 }), (1, {})] })
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False, items: [{ id: "a" }, { id: "b" }] }
 </script>

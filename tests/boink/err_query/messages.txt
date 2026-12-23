@@ -1,6 +1,6 @@
-── ● QUERY ── Bad.boink:14:2
+── ● QUERY ── Bad.boink:12:2
 
-14 | 	<boink:query key={"users/${id}"} bind:value={users} />
+12 | 	<boink:query key={"users/${id}"} bind:value={users} />
      	^
 
 `<boink:query>` needs `load={...}`: the function that loads the value of a key.

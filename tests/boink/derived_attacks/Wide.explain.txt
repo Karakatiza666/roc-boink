@@ -1,2 +1,3 @@
 Wide.boink:8:1  function  sum  m reads all (cannot follow `sum`: it reads more than 64 paths)
-Wide.boink:16:8  hole  text  reads all (cannot follow `sum`: it reads more than 64 paths)
+Wide.boink:10:1  public  init!  known: app template
+Wide.boink:14:8  hole  text  reads all (cannot follow `sum`: it reads more than 64 paths)

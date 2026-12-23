@@ -14,9 +14,7 @@ Model : { draft : Str, sub : Sub, rows : List(Row), card : Card.Binds }
 
 echo! : Str, Io({}) => Try(Str, [Canceled])
 echo! = |s, _io| Ok(s)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	draft: "d",

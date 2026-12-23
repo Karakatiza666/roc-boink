@@ -13,9 +13,7 @@ Post : { title : Str, body : Str }
 
 post! : U64, Io({}) => Try(Post, Http.Error)
 post! = |id, io| Http.get("/api/posts").path(id.to_str()).send!(io, Http.as_json({}))
-</script>
 
-<script module lang="roc">
 init : { id : U64 } -> Model
 init = |_params| { likes: 0, draft: "" }
 </script>

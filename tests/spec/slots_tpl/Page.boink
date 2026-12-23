@@ -11,9 +11,7 @@ import Mid
 import Items
 
 Model : { a : Card.Binds, b : Card.Binds, m : Mid.Binds, it : Items.Binds, n : U64, name : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { a: { open: Bool.True }, b: { open: Bool.True }, m: { mv: 0, c: { open: Bool.True } }, it: { items: [{ id: 1, name: "one", tags: ["p", "q"] }, { id: 2, name: "two", tags: ["r"] }] }, n: 0, name: "N" }
 </script>

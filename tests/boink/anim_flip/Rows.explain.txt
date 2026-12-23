@@ -1,3 +1,4 @@
+Rows.boink:6:1  public  init!  known: app template
 Rows.boink:15:23  handler  click, full  writes items
 Rows.boink:15:23  note  items  a full write of `items`: its eaches refresh in full; write `items = items.map(...)` to refresh only the changed items
 Rows.boink:17:3  keys  {#each items as t (t.id)}  reads items

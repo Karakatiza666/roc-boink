@@ -14,9 +14,7 @@ save! = |io, w| {
 	w.saves.write!(|n| n + 1)
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { saves: 0, busy: Bool.False }
 </script>

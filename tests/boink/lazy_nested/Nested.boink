@@ -5,9 +5,7 @@ import Items
 Group : { id : Str, rows : List(U64) }
 
 Model : { gs : List(Group), mark : Str, a : List(Str), b : List(Str) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	gs: [{ id: "g1", rows: [1, 2, 3, 4, 5] }, { id: "g2", rows: [6, 7, 8, 9, 10, 11] }],

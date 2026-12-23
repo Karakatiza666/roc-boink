@@ -11,9 +11,7 @@ go! = |m, _io, w| {
 	w.write!(|_| m.query)
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { query: "", hits: "" }
 </script>

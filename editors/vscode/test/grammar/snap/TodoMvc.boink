@@ -16,9 +16,7 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 
 commit : Todo -> Todo
 commit = |t| if t.editing { ..t, title: t.draft.trim(), editing: Bool.False } else t
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {
 	n = U64.from_str(flags) ?? 0

@@ -6,12 +6,12 @@ import core.GpuDevice
 # GPU2: the macOS twin of tests/spec/gpu.roc's first group. The app has no GPU library: the
 # open answers status 3, so the log shows why (gpu_unsupported.scm).
 Model : { log : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { log: "" }
+</script>
 
+<script public lang="roc">
 kinds! : Io(Model) => Try({}, [Canceled])
 kinds! = |io| {
 	match GpuDevice.open!(io) {

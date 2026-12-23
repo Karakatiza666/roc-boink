@@ -1,4 +1,5 @@
 Keyed.boink:9:1  function  count  xs reads all (`count` uses `xs` whole at Keyed.boink:9:42)
-Keyed.boink:18:23  handler  click, no list  writes xs
-Keyed.boink:19:23  handler  click, no list  writes xs
-Keyed.boink:21:2  view  {@render} value (R4), key=  reads xs
+Keyed.boink:11:1  public  init!  known: app template
+Keyed.boink:16:23  handler  click, no list  writes xs
+Keyed.boink:17:23  handler  click, no list  writes xs
+Keyed.boink:19:2  view  {@render} value (R4), key=  reads xs

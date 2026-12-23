@@ -5,9 +5,7 @@ Model : { open : Bool }
 
 # A script name may be a directive's value: it is a constant.
 quiet = {}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { open: Bool.False }
 </script>

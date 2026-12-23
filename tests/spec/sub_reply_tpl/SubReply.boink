@@ -21,9 +21,7 @@ late! = |io, w| {
 	w.write!(|m| { ..m, late: "late" })
 	Ok({})
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { gen: 0, ticks: 0, status: "idle", late: "none", keyed: "none" }
 </script>

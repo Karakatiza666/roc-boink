@@ -4,12 +4,12 @@ import core.Ctx
 # Keys in a DVUI template: `<boink:key event="keydown">` gets each key
 # that no widget took, `event="shortcut"` one shortcut. keys.txt presses them.
 Model : { name : Str, last : Str, saves : U64, fired : Str, bold : U64, panel : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { name: "", last: "none", saves: 0, fired: "none", bold: 0, panel: Bool.True }
+</script>
 
+<script public lang="roc">
 word : Bool, Str -> Str
 word = |on, w| if on "${w}+" else ""
 </script>

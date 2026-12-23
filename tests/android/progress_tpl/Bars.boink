@@ -21,9 +21,7 @@ turn = |xs|
 		Ok(z) => [z].concat(xs.drop_last(1))
 		Err(_) => xs
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { busy: Bool.False, bar: Bool.True, done: 3, total: 10, name: "Upload", wait: Bool.False, far: Bool.False, items: [], rows: Bool.False }
 </script>

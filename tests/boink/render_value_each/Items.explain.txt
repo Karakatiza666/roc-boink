@@ -1,11 +1,12 @@
 Items.boink:10:1  function  label  name reads all (`label` uses `name` whole at Items.boink:10:64); i reads all (`label` uses `i` whole at Items.boink:10:50)
-Items.boink:19:23  handler  click, full  writes rows
-Items.boink:19:23  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items
-Items.boink:20:23  handler  click, no list  writes title
-Items.boink:22:3  hole  {#each} outer fields: title  reads title
-Items.boink:22:3  keys  {#each rows as r, i (r.id)}  reads rows (its items read its index, rows#: the index mark refreshes them when the items shift)
-Items.boink:24:26  handler  click, item  writes rows[].n
-Items.boink:24:42  hole  text  reads rows.n
-Items.boink:26:5  view  {@render} value (R4), key (r.name, i)  reads rows.name rows#
-Items.boink:28:5  view  {@render} value (R4), key {}  reads nothing
-Items.boink:30:5  view  {@render} value (R4), key title  reads title
+Items.boink:12:1  public  init!  known: app template
+Items.boink:17:23  handler  click, full  writes rows
+Items.boink:17:23  note  rows  a full write of `rows`: its eaches refresh in full; write `rows = rows.map(...)` to refresh only the changed items
+Items.boink:18:23  handler  click, no list  writes title
+Items.boink:20:3  hole  {#each} outer fields: title  reads title
+Items.boink:20:3  keys  {#each rows as r, i (r.id)}  reads rows (its items read its index, rows#: the index mark refreshes them when the items shift)
+Items.boink:22:26  handler  click, item  writes rows[].n
+Items.boink:22:42  hole  text  reads rows.n
+Items.boink:24:5  view  {@render} value (R4), key (r.name, i)  reads rows.name rows#
+Items.boink:26:5  view  {@render} value (R4), key {}  reads nothing
+Items.boink:28:5  view  {@render} value (R4), key title  reads title

@@ -1,6 +1,6 @@
-── ● MATCH WRITE ── Bad.boink:18:22
+── ● MATCH WRITE ── Bad.boink:16:22
 
-18 | 		<input bind:value={s} />
+16 | 		<input bind:value={s} />
      		                   ^
 
 `s` is a payload name of an or-pattern: it is read-only. A write needs a name bound directly as a tag argument of a `{#match}` on a model path, as `words` in `{:case Loaded(title, words)}`.

@@ -4,9 +4,7 @@ import core.Ctx
 # EF3b: the `do` of an effect starts a timer at mount (`c.after!`), and a button starts a
 # plain reply for contrast. Only the plain reply refreshes.
 Model : { theme : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { theme: "a" }
 </script>

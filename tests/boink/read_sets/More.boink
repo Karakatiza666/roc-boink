@@ -17,9 +17,7 @@ Model : { todos : Todos, box : Box, groups : List(Group) }
 
 none : Todo
 none = { id: 0, title: "-", done: Bool.False }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], box: { todos: [], n: 0 }, groups: [] }
 </script>

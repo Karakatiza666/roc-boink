@@ -35,9 +35,7 @@ next_page = |nav|
 ## A post whose number has the filter's text.
 shown : U64, Str -> Bool
 shown = |id, filter| id.to_str().contains(filter)
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { seen: 0, ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }
 </script>

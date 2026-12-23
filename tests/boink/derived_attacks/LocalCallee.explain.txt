@@ -1,2 +1,3 @@
 LocalCallee.boink:16:1  function  f  m reads all (`f` uses `m` whole at LocalCallee.boink:18:7)
-LocalCallee.boink:27:8  hole  text  reads all (`f` uses `m` whole at LocalCallee.boink:18:7)
+LocalCallee.boink:21:1  public  init!  known: app template
+LocalCallee.boink:25:8  hole  text  reads all (`f` uses `m` whole at LocalCallee.boink:18:7)

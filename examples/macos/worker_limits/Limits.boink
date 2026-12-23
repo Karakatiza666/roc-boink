@@ -45,9 +45,7 @@ outcome = |res|
 		Ok(text) => "Answered: ${text}"
 		Err(e) => "No answer: ${Worker.describe(e)}"
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { spin_status: "" }
 </script>

@@ -1,10 +1,11 @@
-Rows.boink:16:3  hole  {#each} lazy header  reads lo rows
-Rows.boink:16:3  hole  {#each} {:else}  reads lo rows
-Rows.boink:16:3  keys  {#each rows.keep_if(|r| r.n >= lo) as row (row.id) lazy={{ initial: 10 }}}  reads lo rows
-Rows.boink:16:54  lazy  initial 10, overscan 4, stripe 2  reads nothing
-Rows.boink:17:11  hole  id  reads rows.name
-Rows.boink:17:46  handler  click, item  writes rows.n
-Rows.boink:17:66  hole  id  reads rows.name
-Rows.boink:17:77  hole  text  reads rows.n
-Rows.boink:17:117  handler  click, item  writes rows
-Rows.boink:22:34  handler  click, full  writes lo
+Rows.boink:8:1  public  init!  known: app template
+Rows.boink:14:3  hole  {#each} lazy header  reads lo rows
+Rows.boink:14:3  hole  {#each} {:else}  reads lo rows
+Rows.boink:14:3  keys  {#each rows.keep_if(|r| r.n >= lo) as row (row.id) lazy={{ initial: 10 }}}  reads lo rows
+Rows.boink:14:54  lazy  initial 10, overscan 4, stripe 2  reads nothing
+Rows.boink:15:11  hole  id  reads rows.name
+Rows.boink:15:46  handler  click, item  writes rows.n
+Rows.boink:15:66  hole  id  reads rows.name
+Rows.boink:15:77  hole  text  reads rows.n
+Rows.boink:15:117  handler  click, item  writes rows
+Rows.boink:20:34  handler  click, full  writes lo

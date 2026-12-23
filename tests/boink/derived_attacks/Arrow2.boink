@@ -11,9 +11,7 @@ k = { draft: "q" }
 
 f : { draft : Str }, Model -> Str
 f = |a, m| "${a.draft}${m.filter}"
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

@@ -9,9 +9,7 @@ import core.Ctx
 # `transition:swap`: its `{#if}` has no `{:else}`, so no branch swaps for another (`transition:swap`
 # there is the error PLACE), and `Shown` only comes in.
 Model : { detail : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { detail: Bool.False }
 </script>

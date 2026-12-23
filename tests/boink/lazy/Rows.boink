@@ -5,9 +5,7 @@ import core.Lazy
 Row : { id : U64, name : Str, n : I64 }
 
 Model : { rows : List(Row), shown : Lazy.Shown, mark : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: (0.U64..<100).iter().map(|i| { id: i, name: "r${i.to_str()}", n: 0 }).collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, mark: "" }
 </script>

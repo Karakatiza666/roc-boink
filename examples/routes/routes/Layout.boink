@@ -13,9 +13,7 @@ held_text = |nav|
 		Held(Pop(_, u)) => "pop ${u}"
 		None => "none"
 	}
-</script>
 
-<script module lang="roc">
 ## The flags after the URL and the history index: the user signed in at the start.
 init : Str -> Model
 init = |rest| { user: rest, count: 0 }

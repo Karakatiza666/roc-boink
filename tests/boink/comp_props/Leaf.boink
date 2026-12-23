@@ -33,7 +33,7 @@ Props : {
 }
 </script>
 
-<script module lang="roc">
+<script public lang="roc">
 # A use that does not import `Dep` gets one here.
 nine : {} -> Dep
 nine = |_| Dep.make(9)

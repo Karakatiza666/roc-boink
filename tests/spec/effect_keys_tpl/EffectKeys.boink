@@ -27,9 +27,7 @@ load! = |_url, io, w| {
 	w.write!(|n| n + 1)
 	io.sleep!(600000)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { query: "a", lang: "en", seen: "", starts: 0, ends: 0, feed: { url: "u", items: [] }, loads: 0 }
 </script>

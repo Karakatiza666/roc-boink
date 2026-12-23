@@ -14,9 +14,7 @@ label = |i| if i % 100 == 0 "row ${i.to_str()}\n-\n-\n-\n-\n-" else "row ${i.to_
 # A range event; one with the values of the event before it is a repeat.
 saw : Model, Lazy.Shown -> Model
 saw = |m, s| { ..m, shown: s, events: m.events + 1, repeats: if s == m.shown m.repeats + 1 else m.repeats }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { rows: (0.U64..<1000).iter().collect(), shown: { start: 0, end: 0, len: 0, pinned: Err(None) }, events: 0, repeats: 0 }
 </script>

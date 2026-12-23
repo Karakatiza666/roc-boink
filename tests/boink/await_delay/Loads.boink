@@ -9,9 +9,7 @@ find! = |q, io| {
 	io.sleep!(10)?
 	Ok([q])
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { q: "a", wait_ms: 200, n: 0 }
 </script>

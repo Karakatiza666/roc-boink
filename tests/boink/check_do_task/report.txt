@@ -12,7 +12,7 @@ The value's type, which does not have a method named run!, is:
 Hint: For this to work, the type would need to have a method named run!
 associated with it in the type's declaration.
 
-── ✗ type mismatch ────────────────────────────────────────── Notify.boink:26:47
+── ✗ type mismatch ────────────────────────────────────────── Notify.boink:24:47
 
 The first argument being passed to this function has the wrong type.
 

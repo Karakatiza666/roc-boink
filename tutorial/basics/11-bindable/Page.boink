@@ -3,9 +3,7 @@ import core.Ctx
 import Stepper
 
 Model : { adults : I64, kids : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { adults: 2, kids: 0 }
 </script>

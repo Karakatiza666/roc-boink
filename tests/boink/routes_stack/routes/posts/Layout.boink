@@ -1,7 +1,6 @@
 <script lang="roc">
 Model : { seen : U64 }
-</script>
-<script module lang="roc">
+
 init : {} -> Model
 init = |_| { seen: 0 }
 </script>

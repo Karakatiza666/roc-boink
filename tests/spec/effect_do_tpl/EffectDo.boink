@@ -5,9 +5,7 @@ import core.Ctx
 Row : { id : U64, q : Str }
 
 Model : { theme : Str, other : Str, open : Bool, rows : List(Row), sent : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { theme: "a", other: "", open: Bool.False, rows: [{ id: 1, q: "x" }], sent: 0 }
 </script>

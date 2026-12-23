@@ -1,2 +1,3 @@
 DupLines.boink:12:1  function  left  not followed (can be defined twice)
-DupLines.boink:20:8  hole  text  reads all (cannot follow `left`: can be defined twice)
+DupLines.boink:14:1  public  init!  known: app template
+DupLines.boink:18:8  hole  text  reads all (cannot follow `left`: can be defined twice)

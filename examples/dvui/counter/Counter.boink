@@ -3,9 +3,7 @@ import core.Ctx
 
 # The counter of examples/dvui/counter_l3/counter.roc as a template (docs/dvui/TEMPLATES.md).
 Model : { count : I64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { count: 0 }
 </script>

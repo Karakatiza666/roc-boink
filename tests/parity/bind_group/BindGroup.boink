@@ -18,9 +18,7 @@ cup_name = |c|
 
 days_text : List(U64) -> Str
 days_text = |ds| Str.join_with(ds.map(|d| d.to_str()), ",")
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { size: "s", fillings: [], locked: Bool.False, cup: Small, days: [], pets: [{ id: 1, name: "cat" }, { id: 2, name: "dog" }, { id: 3, name: "owl" }], pet: 2 }
 </script>

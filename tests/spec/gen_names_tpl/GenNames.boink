@@ -11,9 +11,7 @@ Model : { rows : List(Row), d : Str, log : Str, kid : Kid.Binds }
 
 env : Str
 env = "E"
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	rows: [{ id: "a", n: 1 }, { id: "b", n: 2 }],

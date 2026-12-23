@@ -11,9 +11,7 @@ f = |{ draft, ..rest }| "${draft}${Str.inspect(rest)}"
 
 g : Model -> Str
 g = |{ draft: (d, _), .. }| d
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

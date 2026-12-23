@@ -14,9 +14,7 @@ load! = |s, io| {
 	io.sleep!(1)?
 	Ok(s)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, name: "A", done: Bool.False }, { id: 2, name: "B", done: Bool.True }], sub: { pick: "" }, draft: "d" }
 </script>

@@ -9,9 +9,7 @@ Model : { items : List(Item), filter : Str, flash : Str, total : Counter.Binds, 
 
 shown : Str, Item -> Bool
 shown = |f, it| f.is_empty() or it.name.contains(f)
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	items: [{ id: 1, name: "apple", tally: { count: 0, step: 1 } }],

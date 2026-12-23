@@ -27,9 +27,7 @@ words! = |io| {
 	body = Http.get("/after/100").send!(io, Http.as_text)?
 	Ok(["got", body])
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| { query: "a", retry: 0, count: 0, note: "note ${flags}".repeat(8) }
 </script>

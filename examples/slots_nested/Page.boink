@@ -3,9 +3,7 @@ import core.Ctx
 import P
 Row : { id : U64, p : P.Binds }
 Model : { name : Str, z : U64, p : P.Binds, rows : List(Row) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { name: "N", z: 0, p: { k: 0, md: { mv: 0, c: { open: Bool.True } }, t: { on: Bool.False } }, rows: [{ id: 1, p: { k: 10, md: { mv: 0, c: { open: Bool.True } }, t: { on: Bool.False } } }, { id: 2, p: { k: 20, md: { mv: 0, c: { open: Bool.True } }, t: { on: Bool.False } } }] }
 </script>

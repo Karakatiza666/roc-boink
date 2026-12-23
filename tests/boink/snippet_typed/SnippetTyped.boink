@@ -2,9 +2,7 @@
 import core.Ctx
 Row : { id : U64, name : Str }
 Model : { draft : Str, rows : List(Row), tags : List(Str) }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { draft: "a", rows: [{ id: 1, name: "x" }], tags: ["t"] }
 </script>

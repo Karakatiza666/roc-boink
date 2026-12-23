@@ -30,9 +30,7 @@ touched = |rows| rows.map(|r| if r.id % 10 == 0 { ..r, label: "${r.label} !" } e
 
 swapped : List(Row) -> List(Row)
 swapped = |rows| rows.swap(1, 998) ?? rows
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |args, _ctx| { rows: if args == "create" make(0) else [], only_odd: Bool.False, field: "", big: [] }
 </script>

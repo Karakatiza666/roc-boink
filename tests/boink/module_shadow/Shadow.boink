@@ -5,12 +5,12 @@ import Lib
 Todo : { id : U64, done : Bool }
 
 Model : { todos : List(Todo), n : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [{ id: 1, done: Bool.False }, { id: 2, done: Bool.True }], n: 0 }
+</script>
 
+<script public lang="roc">
 white : Lib.Color
 white = Adaptive({ light: 0xffffff, dark: 0xffffff })
 

@@ -1,6 +1,6 @@
-── ● MODEL IN AN ITEM ── Err.boink:19:53
+── ● MODEL IN AN ITEM ── Err.boink:17:53
 
-19 | <ul>{#each todos as todo (todo.id)}<li title="{left(model)} {match on {
+17 | <ul>{#each todos as todo (todo.id)}<li title="{left(model)} {match on {
                                                          ^
 
 `model` in an `{#each}` item reads everything: name the fields it uses.

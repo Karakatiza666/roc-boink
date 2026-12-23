@@ -25,9 +25,7 @@ flag = |on| if on "T" else "F"
 # A point or a size in whole CSS px.
 px : F64 -> Str
 px = |v| (v.round_to_i64_try() ?? 0).to_str()
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { hov: "", down: "", up: "", click: "", aux: "", menu: "", seq: "", kb: "", lp: "", taps: 0, wheel: "", drag: "", moves: 0, away: 0, ta: 0, tb: 0, a: Bool.False, b: Bool.False, p: Bool.False, q: Bool.False, size: "s", rows: [{ id: 1, done: Bool.False }, { id: 2, done: Bool.False }], l1: "", l2: "", l3: "", l4: "", l5: "", l7: "", at: "", kc: "", wl: "", sc: "", sc2: "", ink: "", l8: "", a6: Bool.False, b6: Bool.False, l6: "", locks: "", rel: "", c9: Bool.False, l9: "" }
 </script>

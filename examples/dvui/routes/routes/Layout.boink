@@ -1,9 +1,7 @@
 <script lang="roc">
 # The root layout: the window and the navigation buttons. Its state lives as long as the app.
 Model : { count : I64 }
-</script>
 
-<script module lang="roc">
 # The argument is the text of the flags after the URL and the history index (not used here).
 init : Str -> Model
 init = |_rest| { count: 0 }

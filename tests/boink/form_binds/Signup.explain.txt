@@ -1,98 +1,99 @@
-Signup.boink:70:2  hole  <form> focus key  reads signup.focus
-Signup.boink:70:2  handler  form focus (signup.focus), no list  writes nothing
-Signup.boink:70:2  form  novalidate, the focus effect of signup  reads signup
-Signup.boink:70:27  handler  submit, no list  writes nothing
-Signup.boink:70:34  writer  signup  writes signup
-Signup.boink:72:16  hole  for  reads nothing
-Signup.boink:72:22  hole  text  reads nothing
-Signup.boink:74:15  hole  for  reads nothing
-Signup.boink:74:32  hole  bind:value  reads signup.draft.name
-Signup.boink:74:32  hole  aria-invalid  reads signup
-Signup.boink:74:32  hole  required  reads signup
-Signup.boink:74:32  hole  minlength  reads signup
-Signup.boink:74:32  hole  maxlength  reads signup
-Signup.boink:74:32  handler  bind:value (input), full  writes signup signup.draft.name
-Signup.boink:74:32  handler  form touch (blur), full  writes signup
-Signup.boink:74:32  form  signup "name": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
-Signup.boink:74:57  hole  aria-describedby  reads nothing
-Signup.boink:75:15  hole  aria-describedby  reads nothing
-Signup.boink:75:49  hole  text  reads signup
-Signup.boink:79:32  hole  bind:value  reads signup.draft.nick
-Signup.boink:79:32  hole  aria-invalid  reads signup
-Signup.boink:79:32  hole  required  reads signup
-Signup.boink:79:32  hole  minlength  reads signup
-Signup.boink:79:32  hole  maxlength  reads signup
-Signup.boink:79:32  handler  bind:value (input), merged into the handler  writes signup signup.draft.nick
-Signup.boink:79:32  handler  form touch (blur), full  writes signup
-Signup.boink:79:32  form  signup "nick": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
-Signup.boink:79:69  handler  input, full  writes signup signup.draft.nick
-Signup.boink:79:76  writer  signup  writes signup
-Signup.boink:81:46  hole  bind:value  reads signup.draft.email
-Signup.boink:81:46  hole  aria-invalid  reads signup
-Signup.boink:81:46  hole  required  reads signup
-Signup.boink:81:46  hole  minlength  reads signup
-Signup.boink:81:46  hole  maxlength  reads signup
-Signup.boink:81:46  handler  bind:value (input), full  writes signup signup.draft.email
-Signup.boink:81:46  form  signup "email": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
-Signup.boink:81:78  handler  blur, full  writes signup left
-Signup.boink:82:45  hole  text  reads signup
-Signup.boink:84:58  hole  bind:checked  reads signup.draft.agree
-Signup.boink:84:58  hole  aria-invalid  reads signup
-Signup.boink:84:58  hole  required  reads signup
-Signup.boink:84:58  handler  bind:checked (change), full  writes signup signup.draft.agree
-Signup.boink:84:58  form  signup "agree": edit, touch, aria-invalid, name, required  writes signup
-Signup.boink:85:33  hole  bind:value  reads signup.draft.plan
-Signup.boink:85:33  hole  aria-invalid  reads signup
-Signup.boink:85:33  hole  required  reads signup
-Signup.boink:85:33  handler  bind:value (input), full  writes signup signup.draft.plan
-Signup.boink:85:33  form  signup "plan": edit, touch, aria-invalid, name, required  writes signup
-Signup.boink:90:3  hole  {#each} outer reads: signup  reads signup
-Signup.boink:90:3  keys  {#each signup.draft.rows as r (r.id)}  reads signup.draft.rows
-Signup.boink:91:40  hole  bind:value  reads signup.draft.rows.label
-Signup.boink:91:40  hole  aria-invalid  reads signup signup.draft.rows.id
-Signup.boink:91:40  hole  name  reads signup.draft.rows.id
-Signup.boink:91:40  hole  required  reads signup signup.draft.rows.id
-Signup.boink:91:40  hole  minlength  reads signup signup.draft.rows.id
-Signup.boink:91:40  hole  maxlength  reads signup signup.draft.rows.id
-Signup.boink:91:40  handler  bind:value (input), item  writes signup signup.draft.rows[].label
-Signup.boink:91:40  handler  form touch (blur), item  writes signup
-Signup.boink:91:40  form  signup "rows.*.label": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
-Signup.boink:91:86  handler  click, item, drop self  writes signup.draft.rows
-Signup.boink:94:45  hole  bind:value  reads signup.draft.age
-Signup.boink:94:45  hole  aria-invalid  reads signup
-Signup.boink:94:45  hole  required  reads signup
-Signup.boink:94:45  hole  min  reads signup
-Signup.boink:94:45  hole  max  reads signup
-Signup.boink:94:45  hole  step  reads signup
-Signup.boink:94:45  handler  bind:value (input), full  writes signup signup.draft.age
-Signup.boink:94:45  handler  form touch (blur), full  writes signup
-Signup.boink:94:45  form  signup "age": edit, touch on blur, aria-invalid, name, required, min, max, step  writes signup
-Signup.boink:95:32  hole  aria-invalid  reads signup
-Signup.boink:95:32  hole  minlength  reads signup
-Signup.boink:95:32  hole  bind:value  reads signup.draft.name
-Signup.boink:95:32  handler  bind:value (input), full  writes signup signup.draft.name
-Signup.boink:95:32  handler  form touch (blur), full  writes signup
-Signup.boink:95:32  form  signup "name": edit, touch on blur, aria-invalid, name, minlength  writes signup
-Signup.boink:95:61  hole  required  reads nothing
-Signup.boink:97:31  hole  required  reads signup
-Signup.boink:97:31  hole  minlength  reads signup
-Signup.boink:97:31  hole  maxlength  reads signup
-Signup.boink:97:31  hole  bind:value  reads signup.draft.name
-Signup.boink:97:31  handler  bind:value (input), full  writes signup signup.draft.name
-Signup.boink:97:31  handler  form touch (blur), full  writes signup
-Signup.boink:97:31  form  signup "name": edit, touch on blur, required, minlength, maxlength  writes signup
-Signup.boink:97:75  hole  aria-invalid  reads signup.draft.name
-Signup.boink:99:33  hole  bind:value  reads plain
-Signup.boink:99:33  handler  bind:value (input), no list  writes plain
-Signup.boink:100:35  hole  bind:value  reads notform.draft.x
-Signup.boink:100:35  handler  bind:value (input), no list  writes notform.draft.x
-Signup.boink:101:38  handler  click, full  writes signup.draft.rows next
-Signup.boink:101:38  rest  writes nothing
-Signup.boink:102:4  write  signup.draft.rows = signup.draft.rows.append ...  writes signup.draft.rows
-Signup.boink:102:4  arm 0  writes signup.draft.rows next
-Signup.boink:103:4  write  next = next + 1  writes next
-Signup.boink:105:35  hole  disabled  reads signup.state
-Signup.boink:106:3  hole  {#match}  reads signup.state
-Signup.boink:112:15  hole  text  reads left
-Signup.boink:112:22  hole  text  reads signup.touched
-Signup.boink:112:45  hole  <form> focus key  reads signup.focus
+Signup.boink:54:1  public  init!  known: app template
+Signup.boink:68:2  hole  <form> focus key  reads signup.focus
+Signup.boink:68:2  handler  form focus (signup.focus), no list  writes nothing
+Signup.boink:68:2  form  novalidate, the focus effect of signup  reads signup
+Signup.boink:68:27  handler  submit, no list  writes nothing
+Signup.boink:68:34  writer  signup  writes signup
+Signup.boink:70:16  hole  for  reads nothing
+Signup.boink:70:22  hole  text  reads nothing
+Signup.boink:72:15  hole  for  reads nothing
+Signup.boink:72:32  hole  bind:value  reads signup.draft.name
+Signup.boink:72:32  hole  aria-invalid  reads signup
+Signup.boink:72:32  hole  required  reads signup
+Signup.boink:72:32  hole  minlength  reads signup
+Signup.boink:72:32  hole  maxlength  reads signup
+Signup.boink:72:32  handler  bind:value (input), full  writes signup signup.draft.name
+Signup.boink:72:32  handler  form touch (blur), full  writes signup
+Signup.boink:72:32  form  signup "name": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
+Signup.boink:72:57  hole  aria-describedby  reads nothing
+Signup.boink:73:15  hole  aria-describedby  reads nothing
+Signup.boink:73:49  hole  text  reads signup
+Signup.boink:77:32  hole  bind:value  reads signup.draft.nick
+Signup.boink:77:32  hole  aria-invalid  reads signup
+Signup.boink:77:32  hole  required  reads signup
+Signup.boink:77:32  hole  minlength  reads signup
+Signup.boink:77:32  hole  maxlength  reads signup
+Signup.boink:77:32  handler  bind:value (input), merged into the handler  writes signup signup.draft.nick
+Signup.boink:77:32  handler  form touch (blur), full  writes signup
+Signup.boink:77:32  form  signup "nick": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
+Signup.boink:77:69  handler  input, full  writes signup signup.draft.nick
+Signup.boink:77:76  writer  signup  writes signup
+Signup.boink:79:46  hole  bind:value  reads signup.draft.email
+Signup.boink:79:46  hole  aria-invalid  reads signup
+Signup.boink:79:46  hole  required  reads signup
+Signup.boink:79:46  hole  minlength  reads signup
+Signup.boink:79:46  hole  maxlength  reads signup
+Signup.boink:79:46  handler  bind:value (input), full  writes signup signup.draft.email
+Signup.boink:79:46  form  signup "email": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
+Signup.boink:79:78  handler  blur, full  writes signup left
+Signup.boink:80:45  hole  text  reads signup
+Signup.boink:82:58  hole  bind:checked  reads signup.draft.agree
+Signup.boink:82:58  hole  aria-invalid  reads signup
+Signup.boink:82:58  hole  required  reads signup
+Signup.boink:82:58  handler  bind:checked (change), full  writes signup signup.draft.agree
+Signup.boink:82:58  form  signup "agree": edit, touch, aria-invalid, name, required  writes signup
+Signup.boink:83:33  hole  bind:value  reads signup.draft.plan
+Signup.boink:83:33  hole  aria-invalid  reads signup
+Signup.boink:83:33  hole  required  reads signup
+Signup.boink:83:33  handler  bind:value (input), full  writes signup signup.draft.plan
+Signup.boink:83:33  form  signup "plan": edit, touch, aria-invalid, name, required  writes signup
+Signup.boink:88:3  hole  {#each} outer reads: signup  reads signup
+Signup.boink:88:3  keys  {#each signup.draft.rows as r (r.id)}  reads signup.draft.rows
+Signup.boink:89:40  hole  bind:value  reads signup.draft.rows.label
+Signup.boink:89:40  hole  aria-invalid  reads signup signup.draft.rows.id
+Signup.boink:89:40  hole  name  reads signup.draft.rows.id
+Signup.boink:89:40  hole  required  reads signup signup.draft.rows.id
+Signup.boink:89:40  hole  minlength  reads signup signup.draft.rows.id
+Signup.boink:89:40  hole  maxlength  reads signup signup.draft.rows.id
+Signup.boink:89:40  handler  bind:value (input), item  writes signup signup.draft.rows[].label
+Signup.boink:89:40  handler  form touch (blur), item  writes signup
+Signup.boink:89:40  form  signup "rows.*.label": edit, touch on blur, aria-invalid, name, required, minlength, maxlength  writes signup
+Signup.boink:89:86  handler  click, item, drop self  writes signup.draft.rows
+Signup.boink:92:45  hole  bind:value  reads signup.draft.age
+Signup.boink:92:45  hole  aria-invalid  reads signup
+Signup.boink:92:45  hole  required  reads signup
+Signup.boink:92:45  hole  min  reads signup
+Signup.boink:92:45  hole  max  reads signup
+Signup.boink:92:45  hole  step  reads signup
+Signup.boink:92:45  handler  bind:value (input), full  writes signup signup.draft.age
+Signup.boink:92:45  handler  form touch (blur), full  writes signup
+Signup.boink:92:45  form  signup "age": edit, touch on blur, aria-invalid, name, required, min, max, step  writes signup
+Signup.boink:93:32  hole  aria-invalid  reads signup
+Signup.boink:93:32  hole  minlength  reads signup
+Signup.boink:93:32  hole  bind:value  reads signup.draft.name
+Signup.boink:93:32  handler  bind:value (input), full  writes signup signup.draft.name
+Signup.boink:93:32  handler  form touch (blur), full  writes signup
+Signup.boink:93:32  form  signup "name": edit, touch on blur, aria-invalid, name, minlength  writes signup
+Signup.boink:93:61  hole  required  reads nothing
+Signup.boink:95:31  hole  required  reads signup
+Signup.boink:95:31  hole  minlength  reads signup
+Signup.boink:95:31  hole  maxlength  reads signup
+Signup.boink:95:31  hole  bind:value  reads signup.draft.name
+Signup.boink:95:31  handler  bind:value (input), full  writes signup signup.draft.name
+Signup.boink:95:31  handler  form touch (blur), full  writes signup
+Signup.boink:95:31  form  signup "name": edit, touch on blur, required, minlength, maxlength  writes signup
+Signup.boink:95:75  hole  aria-invalid  reads signup.draft.name
+Signup.boink:97:33  hole  bind:value  reads plain
+Signup.boink:97:33  handler  bind:value (input), no list  writes plain
+Signup.boink:98:35  hole  bind:value  reads notform.draft.x
+Signup.boink:98:35  handler  bind:value (input), no list  writes notform.draft.x
+Signup.boink:99:38  handler  click, full  writes signup.draft.rows next
+Signup.boink:99:38  rest  writes nothing
+Signup.boink:100:4  write  signup.draft.rows = signup.draft.rows.append ...  writes signup.draft.rows
+Signup.boink:100:4  arm 0  writes signup.draft.rows next
+Signup.boink:101:4  write  next = next + 1  writes next
+Signup.boink:103:35  hole  disabled  reads signup.state
+Signup.boink:104:3  hole  {#match}  reads signup.state
+Signup.boink:110:15  hole  text  reads left
+Signup.boink:110:22  hole  text  reads signup.touched
+Signup.boink:110:45  hole  <form> focus key  reads signup.focus

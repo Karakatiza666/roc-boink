@@ -1,2 +1,3 @@
 Col0Else.boink:10:1  function  f  m reads draft filter
-Col0Else.boink:19:8  hole  text  reads draft filter
+Col0Else.boink:13:1  public  init!  known: app template
+Col0Else.boink:17:8  hole  text  reads draft filter

@@ -10,9 +10,7 @@ note_key = Stored.local("note", Codec.text)
 
 restore : Try(Str, Stored.ReadErr) -> (Model -> Model)
 restore = |res| |m| { note: res ?? m.note }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
 	ctx.load!(note_key, restore)

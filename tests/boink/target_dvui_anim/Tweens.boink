@@ -12,9 +12,7 @@ Model : { open : Bool, items : List(Item) }
 # A user kind: a function of an options record that gives a Tween.
 spin : {} -> Tween
 spin = |{}| Tween.keyframes({ duration: 300, frames: [(0, { alpha: 0, dx: -20 }), (1, {})] })
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { open: Bool.False, items: [{ id: "a" }, { id: "b" }] }
 </script>

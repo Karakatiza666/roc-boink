@@ -1,14 +1,15 @@
 Basic.boink:10:1  function  card  t reads all (`card` uses `t` whole at Basic.boink:10:83); xs reads all (`card` uses `xs` whole at Basic.boink:10:107)
 Basic.boink:14:1  function  button  t reads all (`button` uses `t` whole at Basic.boink:14:67)
-Basic.boink:29:23  handler  click, no list  writes title
-Basic.boink:30:23  handler  click, no list  writes other
-Basic.boink:31:23  handler  click, no list  writes tag
-Basic.boink:32:6  hole  text  reads other
-Basic.boink:34:2  view  {@render} value (R4), key (title, items)  reads title items
-Basic.boink:35:7  hole  {#if}  reads open
-Basic.boink:36:3  view  {@render} value (R4), key tag  reads tag
-Basic.boink:38:8  hole  {#key}  reads tag
-Basic.boink:39:3  view  {@render} value (R4), key tag  reads tag
-Basic.boink:42:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Basic.boink:42:10  hole  {#await} key (the model names the task reads)  reads nothing
-Basic.boink:43:3  view  {@render} value (R4), key v  reads nothing
+Basic.boink:22:1  public  init!  known: app template
+Basic.boink:27:23  handler  click, no list  writes title
+Basic.boink:28:23  handler  click, no list  writes other
+Basic.boink:29:23  handler  click, no list  writes tag
+Basic.boink:30:6  hole  text  reads other
+Basic.boink:32:2  view  {@render} value (R4), key (title, items)  reads title items
+Basic.boink:33:7  hole  {#if}  reads open
+Basic.boink:34:3  view  {@render} value (R4), key tag  reads tag
+Basic.boink:36:8  hole  {#key}  reads tag
+Basic.boink:37:3  view  {@render} value (R4), key tag  reads tag
+Basic.boink:40:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Basic.boink:40:10  hole  {#await} key (the model names the task reads)  reads nothing
+Basic.boink:41:3  view  {@render} value (R4), key v  reads nothing

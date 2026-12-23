@@ -2,9 +2,7 @@
 import core.Ctx
 
 Model : { status : Str, shown : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { status: "Ready", shown: 0 }
 </script>

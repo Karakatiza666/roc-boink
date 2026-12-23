@@ -7,7 +7,7 @@ init! = |_flags, _ctx| { n: P.hidden + Q.hidden }
 
 P is in scope, but it has no associated hidden.
 
-Hint: `hidden` is private to P.boink:8. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+Hint: `hidden` is private to P.boink:6. To use it in another file, move it to `<script public lang="roc">` in P.boink.
 
 ── ✗ does not exist ────────────────────────────────────────────── app.roc:22:40
 
@@ -18,7 +18,7 @@ init! = |_flags, _ctx| { n: P.hidden + Q.hidden }
 
 P is in scope, but it has no associated hidden.
 
-Hint: `hidden` is private to P.boink:8. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+Hint: `hidden` is private to P.boink:6. To use it in another file, move it to `<script public lang="roc">` in P.boink.
 
 ── ✗ type not exposed ───────────────────────────────────────────── app.roc:27:9
 
@@ -27,7 +27,7 @@ The type Tone is not exposed by the module P.
 tone : P.Tone
         ^^^^^
 
-Hint: `Tone` is private to P.boink:6. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+Hint: `Tone` is private to P.boink:4. To use it in another file, move it to `<script public lang="roc">` in P.boink.
 
 ── ✗ does not exist ─────────────────────────────────────────────── app.roc:30:9
 
@@ -47,6 +47,6 @@ P.shout does not exist.
 <p>{P.shout("a")} {n}</p>
     ^^^^^^^
 
-Hint: `shout` is private to P.boink:10. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+Hint: `shout` is private to P.boink:8. To use it in another file, move it to `<script public lang="roc">` in P.boink.
 
 ── 5 errors and 0 warnings ───────────────────────────────────────────── app.roc

@@ -3,9 +3,7 @@ import core.Ctx
 import Panel
 
 Model : { panel : Panel.Binds, name : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { panel: { status: Waiting, items: [] }, name: "T" }
 </script>

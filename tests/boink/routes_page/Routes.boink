@@ -36,7 +36,7 @@ is_shown = |m| match verdict(m) {
 }
 </script>
 
-<script module lang="roc">
+<script public lang="roc">
 start : Str -> Model
 start = |flags| {
 	r = Route.parse(flags)

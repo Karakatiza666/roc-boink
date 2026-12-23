@@ -57,9 +57,7 @@ fetch! = |n, io| {
 
 expect left_p({ todos: [none], draft: "", filter: "" }) == 1
 expect label({ todos: [none], draft: "", filter: "" }) == "item"
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

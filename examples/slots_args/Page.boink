@@ -8,9 +8,7 @@ import Lab
 import Ix
 import Fix
 Model : { n : U64, marks : List(Str), it : Items.Binds, two : Two.Binds, fw : Fw.Binds, cs : Case.Binds, ix : Ix.Binds }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	n: 0,

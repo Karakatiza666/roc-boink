@@ -3,9 +3,7 @@
 # `Try(Str, [Missing])`. Pinned, the page holds every change of the URL, its fragment too
 # (`holds={Fragment}`): a link to a section of this page is held as well.
 Model : { pinned : Bool }
-</script>
 
-<script module lang="roc">
 init : { lang : Try(Str, [Missing]) } -> Model
 init = |_params| { pinned: Bool.False }
 </script>

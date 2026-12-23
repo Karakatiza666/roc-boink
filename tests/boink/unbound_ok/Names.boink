@@ -12,9 +12,7 @@ greeting = "hi"
 
 shout : Str -> Str
 shout = |s| s.concat("!")
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { draft: "d", rows: [{ id: "1", n: "a" }] }
 </script>

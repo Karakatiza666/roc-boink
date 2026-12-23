@@ -73,9 +73,7 @@ state_text = |s|
 	}
 
 Model : { signup : Form(Draft, Code), next : U64, shown : Bool }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { signup: Form.new({ name: "", email: "", agree: Bool.False, rows: [] }), next: 1, shown: Bool.True }
 </script>

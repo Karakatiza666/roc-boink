@@ -8,9 +8,7 @@ import core.Ctx
 Row : { id : U64, n : U64, label : Str }
 
 Model : { rows : List(Row), other : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { rows: [{ id: 1, n: 0, label: "a" }, { id: 2, n: 0, label: "b" }, { id: 3, n: 0, label: "c" }, { id: 4, n: 0, label: "d" }], other: 0 }
 </script>

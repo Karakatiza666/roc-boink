@@ -50,9 +50,7 @@ en = |code|
 	}
 
 Model : { signup : Form(Draft, Code), next : U64, left : Str, plain : Str, notform : { draft : { x : Str } } }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	signup: Form.new({ name: "", nick: "", email: "", age: Err(Empty), agree: Bool.False, plan: "free", rows: [{ id: "r1", label: "" }] }),

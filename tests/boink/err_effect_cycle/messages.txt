@@ -1,6 +1,6 @@
-── ● EFFECT CYCLE ── Bad.boink:22:20
+── ● EFFECT CYCLE ── Bad.boink:20:20
 
-22 | 	<boink:effect at={hits} run={|io, w| search!(hits, io, w)} />
+20 | 	<boink:effect at={hits} run={|io, w| search!(hits, io, w)} />
      	                  ^
 
 This effect writes `hits` and starts again when `hits` changes. Read it with `w.read!`, or write a `key`.

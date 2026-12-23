@@ -1,5 +1,6 @@
 Recursion.boink:10:1  function  f  m reads all (cannot follow `f`: recursion)
 Recursion.boink:13:1  function  a  m reads all (cannot follow `a`: recursion)
 Recursion.boink:16:1  function  b  m reads all (cannot follow `a`: recursion)
-Recursion.boink:24:8  hole  text  reads all (cannot follow `f`: recursion)
-Recursion.boink:24:19  hole  text  reads all (cannot follow `a`: recursion)
+Recursion.boink:18:1  public  init!  known: app template
+Recursion.boink:22:8  hole  text  reads all (cannot follow `f`: recursion)
+Recursion.boink:22:19  hole  text  reads all (cannot follow `a`: recursion)

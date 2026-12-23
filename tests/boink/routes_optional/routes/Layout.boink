@@ -2,9 +2,7 @@
 # RT3: a tree with optional and typed segments, a layout below a parameter, guards at two
 # levels, and no catch-all page (`NotFound`; the warning ROUTE FALLBACK).
 Model : { user : Str }
-</script>
 
-<script module lang="roc">
 init : Str -> Model
 init = |rest| { user: rest }
 </script>

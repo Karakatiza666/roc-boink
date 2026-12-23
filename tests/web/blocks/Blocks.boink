@@ -1,8 +1,6 @@
 <script lang="roc">
 Model : { rows : List(U64), shown : Bool, clicks : U64 }
-</script>
 
-<script module lang="roc">
 # flags: the number of rows (decimal).
 init! : Str, Ctx(Model) => Model
 init! = |flags, _ctx| {

@@ -27,9 +27,7 @@ held_text = |nav|
 		Held(Pop(_, u)) => "pop ${u}"
 		None => "none"
 	}
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { nav: Router.start("/", 0), draft: "", tabs: Bool.False, anchors: Bool.False, note: "" }
 </script>

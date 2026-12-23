@@ -9,9 +9,7 @@ Row : { id : U64, label : Str, done : Bool }
 State : [Loading, Loaded(Str, List(Row)), Failed(Str)]
 
 Model : { st : State, note : Str, next : U64 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { st: Loading, note: "", next: 4 }
 </script>

@@ -4,12 +4,12 @@ import core.Io
 import core.Query
 
 Model : { id : Str, users : Query(Str, [Canceled, Gone]), other : Str }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { id: "1", users: Query.empty(10), other: "" }
+</script>
 
+<script public lang="roc">
 load_user! : Str, Io(Model) => Try(Str, [Canceled, Gone])
 load_user! = |k, _io| if k == "users/0" Err(Gone) else Ok("user ${k}")
 </script>

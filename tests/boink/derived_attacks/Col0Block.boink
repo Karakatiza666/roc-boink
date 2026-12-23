@@ -12,9 +12,7 @@ f = |m| {
 n = m.filter
 	a.concat(n)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
 </script>

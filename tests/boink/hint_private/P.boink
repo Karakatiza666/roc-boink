@@ -1,8 +1,6 @@
 <script lang="roc">
 Model : { n : U64 }
 
-Todo : { title : Str }
-
 Tone := [Hi, Lo]
 
 hidden = 5
@@ -12,6 +10,10 @@ shout = |s| Str.concat(s, "!")
 
 twice : Todo
 twice = { title: "a" }
+</script>
+
+<script public lang="roc">
+Todo : { title : Str }
 </script>
 
 <p>{n}</p>

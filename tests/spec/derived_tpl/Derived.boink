@@ -20,15 +20,15 @@ label = |{ todos, .. }| if todos.count_if(|t| !t.done) == 1 "item" else "items"
 
 first_title : Model -> Str
 first_title = |m| (m.todos.find_first(|t| !t.done) ?? none).title
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.False }],
 	draft: "",
 }
+</script>
 
+<script public lang="roc">
 open_count : Model -> U64
 open_count = |m| m.todos.count_if(|t| !t.done)
 </script>

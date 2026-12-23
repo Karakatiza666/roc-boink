@@ -9,8 +9,7 @@ asks = |n|
 		None => ""
 		Held(_) => " asks"
 	}
-</script>
-<script module lang="roc">
+
 init : { id : U64 } -> Model
 init = |_| { likes: 0 }
 </script>

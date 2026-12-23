@@ -18,9 +18,7 @@ shown = |q, key|
 		Ready(v) => v
 		Failed(_) => "failed"
 	}
-</script>
 
-<script module lang="roc">
 init : Str -> Model
 init = |_| { users: Query.empty(4), team: Query.empty(4), typed: "", filter: "a" }
 </script>
