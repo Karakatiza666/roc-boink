@@ -214,10 +214,10 @@ Mobile :: [].{
 	## The role of a `<button>` in a `<dialog>`: `Default` is the default; `Cancel` keeps things as they were (Android: the dismiss button; iOS: the cancel action); `Destructive` has the error color.
 	ButtonRole : [Default, Cancel, Destructive]
 
-	## The `screen` value of a page's `<script module>`: how the page opens.
+	## The `screen` value of a page: how the page opens.
 	Screen : { present : Mobile.Present }
 
-	## One tab of the `tabs` value of the root layout's `<script module>` (docs/MOBILE_NAVIGATION_DESIGN.md 4.3): the route of its first page, its title and its icon. Each tab has its own stack. The icon is the `asset` of an `image`: an image of the app with that name, else a system symbol (iOS: the SF Symbol; Android: a Material symbol of the host, by its Material name or by the SF Symbol name).
+	## One tab of the `tabs` value of the root layout (docs/MOBILE_NAVIGATION_DESIGN.md 4.3): the route of its first page, its title and its icon. Each tab has its own stack. The icon is the `asset` of an `image`: an image of the app with that name, else a system symbol (iOS: the SF Symbol; Android: a Material symbol of the host, by its Material name or by the SF Symbol name).
 	Tab(r) : { route : r, title : Str, icon : Str }
 
 	# --- Phone effects (from a handler with `ctx`) ---

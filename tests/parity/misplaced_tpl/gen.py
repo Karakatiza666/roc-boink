@@ -52,9 +52,7 @@ wait! = |k, io| {
 	io.sleep!(1)?
 	Ok(k)
 }
-</script>
 
-<script module lang="roc">
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { key: "a", on: Bool.True, s: "S", c: "C", rows: [{ k: "r", s: "S" }] }
 </script>

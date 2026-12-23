@@ -27,15 +27,15 @@ Rules :: [].{
 # A page with no instance script is a component with no bindable props.
 expect Rules.boink("Hi\n") == "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
 
-# The front matter is `meta`, a typed record in the module script.
+# The front matter is `meta`, a typed record in the public script.
 expect
 	Rules.boink("---\ntitle: Notes # a comment\ntags: [a, \"b c\"]\nn: 3\n---\n\nHi\n")
-		== "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<script module lang=\"roc\">\nmeta : {\ntitle : Str,\ntags : List(Str),\nn : I64,\n}\nmeta = {\ntitle: \"Notes\",\ntags: [\"a\", \"b c\"],\nn: 3,\n}\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
+		== "<script lang=\"roc\" component>\nBinds : {}\n</script>\n<script public lang=\"roc\">\nmeta : {\ntitle : Str,\ntags : List(Str),\nn : I64,\n}\nmeta = {\ntitle: \"Notes\",\ntags: [\"a\", \"b c\"],\nn: 3,\n}\n</script>\n<article>\n<p>Hi</p>\n</article>\n"
 
-# With a module script in the page, `meta` goes first in it; an instance script is kept.
+# With a public script in the page, `meta` goes first in it; an instance script is kept.
 expect
-	Rules.boink("---\ndraft: true\n---\n<script lang=\"roc\">\nModel : {}\n</script>\n\n<script module lang=\"roc\">\nx = 1\n</script>\n")
-		== "<script lang=\"roc\">\nModel : {}\n</script>\n<script module lang=\"roc\">\nmeta : {\ndraft : Bool,\n}\nmeta = {\ndraft: Bool.True,\n}\nx = 1\n</script>\n<article>\n</article>\n"
+	Rules.boink("---\ndraft: true\n---\n<script lang=\"roc\">\nModel : {}\n</script>\n\n<script public lang=\"roc\">\nx = 1\n</script>\n")
+		== "<script lang=\"roc\">\nModel : {}\n</script>\n<script public lang=\"roc\">\nmeta : {\ndraft : Bool,\n}\nmeta = {\ndraft: Bool.True,\n}\nx = 1\n</script>\n<article>\n</article>\n"
 
 # A form that the front matter does not read is an error at its line and column.
 expect Rules.errors("---\ntitle: Notes\nTags: x\nn: 0x1F\n---\n") == [(3, 1, "FRONT MATTER"), (4, 4, "FRONT MATTER")]

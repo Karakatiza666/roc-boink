@@ -138,7 +138,7 @@ screen_exit : {} -> MobileAnim
 screen_exit = |_| MobileAnim.screen({})
 </script>
 
-<script module lang="roc">
+<script public lang="roc">
 # The first model from the flags: line 1 the URL, line 2 the history index, the rest
 # for the root layout's `init`. On the Blitz host the flags are the app's arguments, and
 # `--route=URL` among them gives the URL.

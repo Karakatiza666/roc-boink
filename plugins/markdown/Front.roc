@@ -1,6 +1,6 @@
 ## The front matter of a markdown page: lines of YAML between a `---` line at the start of
 ## the file and the next `---` line. The plugin reads them into `meta`, a typed Roc record
-## in the page's `<script module>`. It reads a small subset of YAML 1.2; anything else is
+## in the page's `<script public>`. It reads a small subset of YAML 1.2; anything else is
 ## the error FRONT MATTER at its line, never a silent drop.
 ##
 ## | Line | Gives |

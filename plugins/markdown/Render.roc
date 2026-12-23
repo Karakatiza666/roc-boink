@@ -23,8 +23,8 @@ Render :: [].{
 	## The markup of the blocks of `src`. boink's markup has one root element, so the
 	## blocks go in an `<article>`; a `<script>` block of the top level goes before it, as
 	## boink wants scripts at the top level of the file. With `page`, a file with no
-	## instance script (a `<script>` without `module`) is a component with no bindable
-	## props, and the fields of the front matter are `meta`, in the module script.
+	## normal script (a `<script>` without `public`) is a component with no bindable
+	## props, and the fields of the front matter are `meta`, in the public script.
 	doc : List(U8), List(Node), Front.Read, Opts, List(Fence) -> W
 	doc = |src, nodes, front, opts, fences| {
 		scripts = nodes.keep_if(|n| is_script(src, n))
@@ -46,7 +46,7 @@ Render :: [].{
 						block(acc, src, n, ctx, Bool.False)
 					},
 			)
-		w2 = if (front.found and !has_module) Out.cr(w1) |> Out.put("<script module lang=\"roc\">\n") |> meta(front) |> Out.put("</script>\n") else w1
+		w2 = if (front.found and !has_module) Out.cr(w1) |> Out.put("<script public lang=\"roc\">\n") |> meta(front) |> Out.put("</script>\n") else w1
 		w2
 			|> Out.cr
 			|> Out.put_at("<article>", at)
@@ -71,7 +71,7 @@ meta = |w, front| {
 	Out.put_at(w4, "}\n", 0)
 }
 
-## The module script of the file, with `meta` first in it.
+## The public script of the file, with `meta` first in it.
 module_meta : W, List(U8), Node, Front.Read -> W
 module_meta = |w, src, n, front|
 	match n.kind {
@@ -89,7 +89,7 @@ module_meta = |w, src, n, front|
 		_ => w
 	}
 
-## A `<script>` block whose tag has the attribute `module`.
+## A `<script>` block whose tag has the attribute `public`, or the old `module`.
 is_module : List(U8), Node -> Bool
 is_module = |src, n|
 	match n.kind {
@@ -98,7 +98,7 @@ is_module = |src, n|
 				Ok(s) => {
 					p = Src.seg_piece(src, s)
 					gt = p.bytes.find_first_index(|b| b == '>') ?? p.bytes.len()
-					p.bytes.take_first(gt).split_on(' ').any(|word| word == "module".to_utf8())
+					p.bytes.take_first(gt).split_on(' ').any(|word| word == "public".to_utf8() or word == "module".to_utf8())
 				}
 				Err(_) => Bool.False
 			}

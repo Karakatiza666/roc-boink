@@ -2,7 +2,7 @@
 # A function of the script as the whole code of a text hole or a plain attribute value is the
 # error FUNCTION HOLE (docs/TEMPLATES_DESIGN.md 5.5, DS3): call it, `{left(model)}`. Usage: run.sh <boink> <roc> <work dir>
 #   Bare.boink `{left}` (messages.txt, also the golden of the language server), Mod.boink
-#   `{left}` of a `<script module>` item, Plain.boink `title={left}`, Qual.boink `{Qual.left}`:
+#   `{left}` of a `<script public>` item, Plain.boink `title={left}`, Qual.boink `{Qual.left}`:
 #   boink emit fails with exactly messages.txt, mod.txt, plain.txt, qual.txt.
 #   Value.boink: a value of the script in a hole and a function in a handler compile.
 set -u

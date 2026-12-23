@@ -8,5 +8,5 @@ User.boink:35:14  static  transition:fade|global = Anim.transition(fade({}).glob
 User.boink:36:14  static  in:twirl = Anim.intro(twirl({})) (import Spin)  reads nothing
 User.boink:36:23  static  out:fly = Anim.outro(Anim.fly({ y: 20 })) (html.Anim)  reads nothing
 User.boink:40:3  keys  {#each items as t (t.id)}  reads items
-User.boink:41:8  static  animate:wobble|always = Anim.animate(User.wobble({}).always()) (<script module>)  reads nothing
+User.boink:41:8  static  animate:wobble|always = Anim.animate(User.wobble({}).always()) (<script public>)  reads nothing
 User.boink:41:31  hole  text  reads items.id

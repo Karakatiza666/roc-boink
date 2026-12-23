@@ -3,7 +3,7 @@
 ; `label(model)` hole runs. A write of `todos[].done` calls them, also in the items. A write of a
 ; title calls `first_title(model)`, which returns a field of an item, and the title hole of its own
 ; item: an item that calls `left(model)` watches `todos.done`, which a title write does not meet
-; (EL1). The two `open_count` holes of `<script module>` (DS4) read `todos.done` too: a draft or
+; (EL1). The two `open_count` holes of `<script public>` (DS4) read `todos.done` too: a draft or
 ; title write does not call them. `expect-law` checks that no hole changed outside the write set the template states.
 (test "derived: the holes that a script function reads for"
   (setup

@@ -2,9 +2,7 @@
 # RT2: a layout below the root (`routes/posts/Layout.boink`): its own state, and the root
 # layout's state as the name `root`. A handler in an item takes the root's `Ctx` too.
 Model : { filter : Str, tags : List(Str) }
-</script>
 
-<script module lang="roc">
 init : {} -> Model
 init = |_| { filter: "", tags: ["a", "b"] }
 </script>

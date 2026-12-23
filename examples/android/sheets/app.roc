@@ -11,7 +11,7 @@ import core.Template
 import Routes
 
 # Sheets and covers on the native stack: a page opens as a sheet or a cover when its
-# `<script module>` has `screen : Mobile.Screen`. `compose` is a half sheet with a leave guard on
+# `<script>` has `screen : Mobile.Screen`. `compose` is a half sheet with a leave guard on
 # its draft, `photo` a full sheet, `about` a cover; a post is a push, also inside a sheet. Back, a
 # drag down, a tap on the scrim and the close button of the bar close a sheet. See GUIDE "Sheets
 # and covers".

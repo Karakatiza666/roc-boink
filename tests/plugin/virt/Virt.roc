@@ -25,9 +25,7 @@ load = |opts, name|
 			\\import core.Ctx
 			\\
 			\\Model : { n : I64 }
-			\\</script>
 			\\
-			\\<script module lang="roc">
 			\\init! : Str, Ctx(Model) => Model
 			\\init! = |_flags, _ctx| { n: 0 }
 			\\</script>

@@ -16,7 +16,7 @@ import User
 
 # Compile check of the golden User.roc (step E5, docs/ANIMATION_ENGINES.md 5.1): the arg of an
 # animation directive is a `<script>` name (`in:spin`, `transition:fade`, which shadows the
-# built-in), a `<script module>` name (`animate:wobble`), a qualified name (`out:Spin.spin`), an
+# built-in), a `<script public>` name (`animate:wobble`), a qualified name (`out:Spin.spin`), an
 # import's name (`in:twirl`), else the engine's built-in (`out:fly`). The L3 twin below calls
 # the same functions.
 Model : User.Model

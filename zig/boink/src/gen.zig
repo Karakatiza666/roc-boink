@@ -1084,7 +1084,7 @@ const BindKind = union(enum) {
     /// content's functions read it from `boink_cn`, and a hole that reads it reads what its use
     /// reads (`argBits`).
     arg: u32,
-    /// An item of the template's `<script module>` (DS4): a constant of the module's type
+    /// An item of the template's `<script public>` (DS4): a constant of the module's type
     /// block, read as `T.name` (`T` is the module). It reads no model field.
     module_item: []const u8,
     /// The start of a snippet body: names below it are not visible (lexical scope).
@@ -1660,7 +1660,7 @@ pub const Route = struct {
     }
 };
 
-/// What a route file defines in its `<script module>` (RT2), for the generated router (RT3):
+/// What a route file defines in its `<script public>` (RT2), for the generated router (RT3):
 /// `init` (from the params, or for the root layout from the flags, to its `Model`) and
 /// `guard` (`Params, Layouts -> [Show, Redirect(Route)]`).
 pub const RouteFns = struct { model: bool = false, init: bool = false, guard: bool = false };
@@ -1733,7 +1733,7 @@ const FormKey = struct { form: []const u8, pattern: []const u8, pos: u32 };
 pub const ArgNames = struct {
     /// Top-level names of the `<script>`: top-level Roc in the generated file.
     script: []const []const u8 = &.{},
-    /// Names of the `<script module>`: members of the generated module, `Module.name`.
+    /// Names of the `<script public>`: members of the generated module, `Module.name`.
     module_script: []const []const u8 = &.{},
     /// The generated module (`Sheet`).
     module: []const u8 = "",
@@ -1743,7 +1743,7 @@ pub const ArgNames = struct {
 pub const Exposed = struct { name: []const u8, from: []const u8 };
 
 /// The Roc text around the arg (`pre` arg `post`), and where the name came from, for
-/// `boink explain`: `<script>`, `<script module>`, `import X`, `qualified`, or the module of
+/// `boink explain`: `<script>`, `<script public>`, `import X`, `qualified`, or the module of
 /// the schema entry (`html.Anim`; `schema` when it names none).
 pub const ResolvedArg = struct { pre: []const u8, post: []const u8, from: []const u8 };
 
@@ -1753,7 +1753,7 @@ pub const ResolvedArg = struct { pre: []const u8, post: []const u8, from: []cons
 /// the arg is a function of an options record; the value rule does not change.
 pub fn resolveArg(d: *const schemam.Directive, arg: []const u8, n: ArgNames) ResolvedArg {
     if (inList(n.script, arg)) return .{ .pre = "", .post = "", .from = "<script>" };
-    if (inList(n.module_script, arg)) return .{ .pre = n.module, .post = "", .from = "<script module>" };
+    if (inList(n.module_script, arg)) return .{ .pre = n.module, .post = "", .from = "<script public>" };
     for (n.exposed) |x| if (std.mem.eql(u8, x.name, arg)) return .{ .pre = "", .post = "", .from = x.from };
     if (std.mem.indexOfScalar(u8, arg, '.') != null) return .{ .pre = "", .post = "", .from = "qualified" };
     const parts = schemam.splitArg(d.arg);
@@ -1948,7 +1948,7 @@ pub const Gen = struct {
     imports: std.ArrayList([]const u8) = .empty,
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
     script_names: []const []const u8 = &.{}, // the definitions of the `<script>` sections
-    script_module_names: []const []const u8 = &.{}, // the definitions of the `<script module>` sections
+    script_module_names: []const []const u8 = &.{}, // the definitions of the `<script public>` sections
     /// The values the scripts' imports bring into scope: `import X exposing [a]`, `import "f" as a : Str`.
     imported: []const []const u8 = &.{},
     /// The names a static directive's arg can be (docs/ANIMATION_ENGINES.md 5.1).
@@ -2485,7 +2485,7 @@ pub const Gen = struct {
         if (std.mem.eql(u8, name, "model")) return .model;
         if (g.isField(name)) return .{ .field = name };
         if (g.isProp(name)) return .{ .prop = name };
-        // DS4: a name of `<script module>`, after a `<script>` name of the same spelling.
+        // DS4: a name of `<script public>`, after a `<script>` name of the same spelling.
         if (inList(g.script_module_names, name) and !inList(g.script_names, name)) return .{ .module_item = name };
         return null;
     }
@@ -9493,7 +9493,7 @@ pub const Gen = struct {
         try b.f(g.a, "View.query(|boink_m| ({s})(boink_m, [], 0), Lens.new(|boink_m| {s}, |boink_m, boink_g| ", .{ try g.tRef(kh), read });
         try b.buf(g.a, try g.pathUpdate("boink_m", full.items, try Buf.of(g.a, try g.print("boink_g({s})", .{read}))));
         try b.s(g.a, "), ");
-        // A `<script module>` item is bound by a prelude line (`load_user! = Users.load_user!`).
+        // A `<script public>` item is bound by a prelude line (`load_user! = Users.load_user!`).
         if (ac) |c| try b.buf(g.a, try g.constText(c, try g.bindings(&.{c}, null), "boink_m")) else try b.s(g.a, "0");
         try b.s(g.a, ", ");
         try b.buf(g.a, try g.constText(lc, try g.bindings(&.{lc}, null), "boink_m"));
@@ -9701,7 +9701,7 @@ pub const Gen = struct {
     }
 
     /// PU0 (docs/SCRIPT_MODULE_DESIGN.md 4.4): in the generated definitions from line `from`,
-    /// each free use of an item of `<script module>` becomes `T.name`, and a record pun
+    /// each free use of an item of `<script public>` becomes `T.name`, and a record pun
     /// `{ a, n }` becomes `{ a, n: T.n }`. No prelude line binds an item. The runs of the map
     /// after an insertion move right; `T.` has no run.
     fn qualifyItems(g: *Gen, o: *Out, from: u32) E!void {
@@ -10038,7 +10038,7 @@ pub const Gen = struct {
         uses: []lex.Use = &.{},
         /// A call of it was looked at: it has a `function` row in `boink explain`.
         called: bool = false,
-        /// An item of `<script module>` (DS4): called as `T.name(` or bare where `name`
+        /// An item of `<script public>` (DS4): called as `T.name(` or bare where `name`
         /// resolves to it; its `function` row names it `T.name`.
         module: bool = false,
         /// The definition is a lambda (a function, not a value): `{left}` shows nothing.
@@ -10094,7 +10094,7 @@ pub const Gen = struct {
     /// (`emitCopy`), so what a function reads there is what the program reads. The text of a
     /// definition goes to the next column-0 line that starts a definition, an annotation, a
     /// type, an `expect` or an `import`; a text that does not lex is not followed.
-    /// `module`: the text is the `<script module>`'s (DS4); its entries join the same table.
+    /// `module`: the text is the `<script public>`'s (DS4); its entries join the same table.
     /// boink scans it in the `.boink` source, where its lines start at column 0, not in the
     /// emitted text, which has one tab before each line.
     fn scanFns(g: *Gen, copy: parse.Span, scripts: []const parse.Script, module: bool) E!void {
@@ -11061,7 +11061,7 @@ pub const Gen = struct {
         if (t[i].kind != .lparen or t[i].virtual or i == 0) return null;
         const callee = t[i - 1];
         if (callee.kind != .lower or callee.effect or callee.end != t[i].start) return null;
-        // DS4: `T.left(model)`, with `T` the template's own module: an item of `<script module>`.
+        // DS4: `T.left(model)`, with `T` the template's own module: an item of `<script public>`.
         const qual = i >= 3 and t[i - 2].kind == .dot and t[i - 3].kind == .upper and t[i - 3].end == t[i - 2].start and t[i - 2].end == callee.start;
         if (qual and !std.mem.eql(u8, c.buf[t[i - 3].start..t[i - 3].end], g.opts.module)) return null;
         // The token before the callee, or before `T` (`X.T.left(model)`).
@@ -11078,9 +11078,9 @@ pub const Gen = struct {
         const around: ?*ScriptFn = for (g.fns) |*h| {
             if (h.why.len == 0 and h.body.toks.ptr == t.ptr) break h;
         } else null;
-        // Which script's `name`: after `T.`, the `<script module>`'s; bare, the `<script>`'s,
-        // or the `<script module>`'s where the name resolves to its item (in template code,
-        // and in a body of the `<script module>`, whose items see each other bare).
+        // Which script's `name`: after `T.`, the `<script public>`'s; bare, the `<script>`'s,
+        // or the `<script public>`'s where the name resolves to its item (in template code,
+        // and in a body of the `<script public>`, whose items see each other bare).
         var module = qual;
         if (!qual) {
             // Another thing of that name: a template name, a parameter of the function around, a
@@ -11201,7 +11201,7 @@ pub const Gen = struct {
         for (bs) |b| {
             // P3b: a local of a recursive snippet's function is in scope by its name.
             if (b.kind == .local) continue;
-            // PU0: a `<script module>` item is written `T.name` at its use (`qualifyItems`).
+            // PU0: a `<script public>` item is written `T.name` at its use (`qualifyItems`).
             if (b.kind == .module_item) continue;
             if (b.kind == .const_) if (b.kind.const_.pay) |p| {
                 g.pays.items[p].used = true;
@@ -12074,7 +12074,7 @@ pub const Gen = struct {
                 .const_ => |c| if (g.payPlaced(c)) try g.placeBits(.{ .root = .{ .payload = c.pay.? }, .path = q }) else 0,
                 // A constant's own reads are in the list, or in its `own` (`addBound`).
                 // A part's value is constant in its table (AW3).
-                // A `<script module>` item is a constant of the module (DS4): the arguments of
+                // A `<script public>` item is a constant of the module (DS4): the arguments of
                 // a call of it carry the reads.
                 .event, .ctx, .part, .module_item, .barrier, .local => 0,
                 .arg => |k| try g.argBits(k),
@@ -12274,7 +12274,7 @@ pub const Gen = struct {
     }
 
     /// FUNCTION HOLE (DS3): the whole code of a text hole or a plain attribute value is one
-    /// function of the script: `{left}`, or `{T.left}` for one of `<script module>`. It has
+    /// function of the script: `{left}`, or `{T.left}` for one of `<script public>`. It has
     /// no template name. Roc would report "missing method to_str" there.
     fn checkFunctionHole(g: *Gen, e: parse.Expr) E!void {
         const t = e.toks;
@@ -12563,7 +12563,7 @@ pub const Gen = struct {
             const k = g.resolve(u.name) orelse continue;
             const rep_ = try g.readOf(u.name, k, hoist, h);
             try b.code(g.a, c, last, u.start);
-            // A `<script module>` item (DS4): `T.` is not mapped, the name maps to its use.
+            // A `<script public>` item (DS4): `T.` is not mapped, the name maps to its use.
             const pre = if (k == .module_item) g.arg_names.module else "";
             const rep = rep_[pre.len..];
             // A record pun `{ zz: 1, q }` names the field too: `{ zz: 1, q: <read> }` (PN1).
@@ -19131,13 +19131,13 @@ test "PU1: one name in both scripts, and a known type in `<script public>` (SCRI
     const a = arena.allocator();
     const Bad = struct { src: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     for ([_]Bad{
-        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\nleft = 1\n</script>\n<script module lang=\"roc\">\nleft = 2\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`left` is a definition of `<script>` and of `<script module>`: rename or remove one.", .at = "left = 2" },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\nleft = 1\n</script>\n<script public lang=\"roc\">\nleft = 2\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`left` is a definition of `<script>` and of `<script public>`: rename or remove one.", .at = "left = 2" },
         .{ .src = "<script public lang=\"roc\">\nleft : U64\nleft = 2\n</script>\n<script lang=\"roc\">\nModel : { n : U64 }\nleft = 1\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`left` is a definition of `<script>` and of `<script public>`: rename or remove one.", .at = "left = 1" },
-        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\ninit! = |_, _| { n: 0 }\n</script>\n<script module lang=\"roc\">\ninit! = |_, _| { n: 1 }\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`init!` is a definition of `<script>` and of `<script module>`: rename or remove one.", .at = "init! = |_, _| { n: 1 }" },
+        .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\ninit! = |_, _| { n: 0 }\n</script>\n<script public lang=\"roc\">\ninit! = |_, _| { n: 1 }\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`init!` is a definition of `<script>` and of `<script public>`: rename or remove one.", .at = "init! = |_, _| { n: 1 }" },
         .{ .src = "<script lang=\"roc\">\nModel : { n : U64 }\nTone := [Hi, Lo]\n</script>\n<script public lang=\"roc\">\nTone := [Hi]\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`Tone` is a type of `<script>` and of `<script public>`: rename or remove one.", .at = "Tone := [Hi]" },
         .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<script public lang=\"roc\">\nModel : { n : U64 }\n</script>\n<p>{x}</p>", .title = "NO MODEL", .text = "`Model` is a type that boink reads in this app template, so it goes in `<script lang=\"roc\">`, not in `<script public>`.", .at = "Model :" },
-        .{ .src = "<script lang=\"roc\" model=\"State\">\nState : { n : U64 }\n</script>\n<script module lang=\"roc\">\nState : { n : U64 }\n</script>\n<p>{n}</p>", .title = "NO MODEL", .text = "`State` is a type that boink reads in this app template, so it goes in `<script lang=\"roc\">`, not in `<script module>`.", .at = "State : { n : U64 }\n</script>\n<p>" },
-        .{ .src = "<script lang=\"roc\" component>\nx = 1\n</script>\n<script module lang=\"roc\">\nProps : { n : U64 }\n</script>\n<p>{x}</p>", .title = "PROPS", .text = "`Props` is a type that boink reads in this component, so it goes in `<script lang=\"roc\">`, not in `<script module>`.", .at = "Props :" },
+        .{ .src = "<script lang=\"roc\" model=\"State\">\nState : { n : U64 }\n</script>\n<script public lang=\"roc\">\nState : { n : U64 }\n</script>\n<p>{n}</p>", .title = "NO MODEL", .text = "`State` is a type that boink reads in this app template, so it goes in `<script lang=\"roc\">`, not in `<script public>`.", .at = "State : { n : U64 }\n</script>\n<p>" },
+        .{ .src = "<script lang=\"roc\" component>\nx = 1\n</script>\n<script public lang=\"roc\">\nProps : { n : U64 }\n</script>\n<p>{x}</p>", .title = "PROPS", .text = "`Props` is a type that boink reads in this component, so it goes in `<script lang=\"roc\">`, not in `<script public>`.", .at = "Props :" },
     }) |c| {
         var d: Diag = .{ .gpa = a, .file = "P.boink", .src = c.src };
         if (compile(a, c.src, .{ .file = "P.boink", .module = "P" }, &d)) |_| {
@@ -20113,7 +20113,7 @@ test "static directives (E5): the arg's search order: <script>, import, qualifie
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "<script lang=\"roc\">\nimport Spin exposing [twirl, Kind]\nModel : { c : Bool, xs : List(Str) }\nspin = |{}| Anim.fade({})\nfade = |o| Anim.fly(o)\n</script>\n<script module lang=\"roc\">\nwobble = |{}| Anim.flip({})\n</script>\n" ++
+    const src = "<script lang=\"roc\">\nimport Spin exposing [twirl, Kind]\nModel : { c : Bool, xs : List(Str) }\nspin = |{}| Anim.fade({})\nfade = |o| Anim.fly(o)\n</script>\n<script public lang=\"roc\">\nwobble = |{}| Anim.flip({})\n</script>\n" ++
         "<main>{#if c}<p in:spin out:Spin.spin transition:fade|global={{ y: 2 }}>x</p><b in:twirl out:fly>y</b>{/if}{#each xs as x (x)}<i animate:wobble>{x}</i>{/each}</main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
@@ -20121,7 +20121,7 @@ test "static directives (E5): the arg's search order: <script>, import, qualifie
         // A `<script>` name; it shadows the built-in `fade`.
         "boink_static_spec(Anim.intro(spin({})))",
         "boink_static_spec(Anim.transition(fade({ y: 2 }).global()))",
-        // Qualified, an import's exposed name, a `<script module>` name, the schema.
+        // Qualified, an import's exposed name, a `<script public>` name, the schema.
         "boink_static_spec(Anim.outro(Spin.spin({})))",
         "boink_static_spec(Anim.intro(twirl({})))",
         "boink_static_spec(Anim.animate(M.wobble({})))",
@@ -20138,7 +20138,7 @@ test "static directives (E5): the arg's search order: <script>, import, qualifie
         "transition:fade|global = Anim.transition(fade({ y: 2 }).global()) (<script>)",
         "out:Spin.spin = Anim.outro(Spin.spin({})) (qualified)",
         "in:twirl = Anim.intro(twirl({})) (import Spin)",
-        "animate:wobble = Anim.animate(M.wobble({})) (<script module>)",
+        "animate:wobble = Anim.animate(M.wobble({})) (<script public>)",
         "out:fly = Anim.outro(Anim.fly({})) (html.Anim)",
     }) |w| if (std.mem.indexOf(u8, out.explain, w) == null) {
         std.debug.print("explain lacks: {s}\n{s}\n", .{ w, out.explain });
@@ -21546,14 +21546,14 @@ test "route files (RT2): a page or layout is a component with the router's names
     const a = arena.allocator();
     const page: Route = .{ .role = .page, .params = "{ id : U64 }", .layouts = &.{ .{ .name = "root", .module = "RoutesLayout" }, .{ .name = "posts", .module = "RoutesPostsLayout" } } };
     const layout: Route = .{ .role = .layout };
-    const model = "<script lang=\"roc\">\nModel : { likes : I64, tags : List(Str) }\n</script>\n<script module lang=\"roc\">\ninit : { id : U64 } -> Model\ninit = |_| { likes: 0, tags: [] }\n</script>\n";
+    const model = "<script lang=\"roc\">\nModel : { likes : I64, tags : List(Str) }\n</script>\n<script public lang=\"roc\">\ninit : { id : U64 } -> Model\ninit = |_| { likes: 0, tags: [] }\n</script>\n";
     const Bad = struct { src: []const u8, r: Route = page, title: []const u8, text: []const u8, at: []const u8 };
     for ([_]Bad{
         // NAME CLASH: a field and a name the router gives, or the state of a layout above.
-        .{ .src = "<script lang=\"roc\">\nModel : { route : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { route: \"\" }\n</script>\n<p>{route}</p>", .title = "NAME CLASH", .text = "`route` is a field of `Model` and the name of the current route (`route : Route`), which the router gives every page: rename the field.", .at = "route :" },
-        .{ .src = "<script lang=\"roc\">\nModel : { params : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { params: \"\" }\n</script>\n<p>{params}</p>", .title = "NAME CLASH", .text = "`params` is a field of `Model` and the name of the parameters of its route (`params`), which the router gives every page: rename the field.", .at = "params :" },
-        .{ .src = "<script lang=\"roc\">\nModel : { nav : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { nav: \"\" }\n</script>\n<p>{nav}</p>", .r = layout, .title = "NAME CLASH", .text = "`nav` is a field of `Model` and the name of the navigation state (`nav : Router.Nav`), which the router gives every layout: rename the field.", .at = "nav :" },
-        .{ .src = "<script lang=\"roc\">\nModel : { posts : Str }\n</script>\n<script module lang=\"roc\">\ninit = |_| { posts: \"\" }\n</script>\n<p>{posts}</p>", .title = "NAME CLASH", .text = "`posts` is a field of `Model` and the state of the layout `RoutesPostsLayout` above this page: rename the field.", .at = "posts :" },
+        .{ .src = "<script lang=\"roc\">\nModel : { route : Str }\n</script>\n<script public lang=\"roc\">\ninit = |_| { route: \"\" }\n</script>\n<p>{route}</p>", .title = "NAME CLASH", .text = "`route` is a field of `Model` and the name of the current route (`route : Route`), which the router gives every page: rename the field.", .at = "route :" },
+        .{ .src = "<script lang=\"roc\">\nModel : { params : Str }\n</script>\n<script public lang=\"roc\">\ninit = |_| { params: \"\" }\n</script>\n<p>{params}</p>", .title = "NAME CLASH", .text = "`params` is a field of `Model` and the name of the parameters of its route (`params`), which the router gives every page: rename the field.", .at = "params :" },
+        .{ .src = "<script lang=\"roc\">\nModel : { nav : Str }\n</script>\n<script public lang=\"roc\">\ninit = |_| { nav: \"\" }\n</script>\n<p>{nav}</p>", .r = layout, .title = "NAME CLASH", .text = "`nav` is a field of `Model` and the name of the navigation state (`nav : Router.Nav`), which the router gives every layout: rename the field.", .at = "nav :" },
+        .{ .src = "<script lang=\"roc\">\nModel : { posts : Str }\n</script>\n<script public lang=\"roc\">\ninit = |_| { posts: \"\" }\n</script>\n<p>{posts}</p>", .title = "NAME CLASH", .text = "`posts` is a field of `Model` and the state of the layout `RoutesPostsLayout` above this page: rename the field.", .at = "posts :" },
         .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<p>{x}</p>", .r = .{ .role = .page, .layouts = &.{ .{ .name = "auth", .module = "RoutesAuthLayout" }, .{ .name = "auth", .module = "RoutesAdminAuthLayout" } } }, .title = "NAME CLASH", .text = "Two layouts above this page have the state name `auth` (`RoutesAuthLayout` and `RoutesAdminAuthLayout`): rename the directory of one.", .at = "\nx = 1" },
         .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<p>{x}</p>", .r = .{ .role = .page, .params = "{ id : U64 }", .layouts = &.{.{ .name = "params", .module = "RoutesParamsLayout" }} }, .title = "NAME CLASH", .text = "The layout `RoutesParamsLayout` above this page has the state name `params`, the name of the parameters of its route (`params`): rename its directory.", .at = "\nx = 1" },
         .{ .src = "<script lang=\"roc\">\nnav = 1\n</script>\n<p>{nav}</p>", .title = "NAME CLASH", .text = "`nav` is a prop and a definition in `<script>`: rename one.", .at = "nav = 1" },
@@ -21561,14 +21561,14 @@ test "route files (RT2): a page or layout is a component with the router's names
         .{ .src = "<script lang=\"roc\" component>\nBinds : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "A page is not marked `component`: remove it from the `<script>`. Its state is its `Model`, which the router binds field by field.", .at = "\nBinds" },
         .{ .src = "<script lang=\"roc\">\nBinds : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "`Binds` in a page: its state is its `Model`, which the router binds field by field, and the state of each layout above it is a name here. It has no other bindable props.", .at = "\nBinds" },
         .{ .src = "<script lang=\"roc\">\nProps : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "`Props` in a page: its props are `params`, `route` and `nav`, which the router gives.", .at = "\nProps" },
-        // `init` with a `Model`, in `<script module>`; `guard` there too.
+        // `init` with a `Model`, in `<script public>`; `guard` there too.
         .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .title = "PAGE", .text = "A page with a `Model` needs `init`, which makes its state: `init : { id : U64 } -> Model`.", .at = "\nModel" },
         .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{n}</p>", .r = layout, .title = "LAYOUT", .text = "A layout with a `Model` needs `init`, which makes its state: `init : Str -> Model`.", .at = "\nModel" },
-        .{ .src = "<script module lang=\"roc\">\ninit = |_| {}\n</script>\n<p>x</p>", .title = "PAGE", .text = "`init` makes the state of a page, and this one has no `Model`: remove `init`, or declare `Model : { ... }` in its `<script>`.", .at = "init =" },
+        .{ .src = "<script public lang=\"roc\">\ninit = |_| {}\n</script>\n<p>x</p>", .title = "PAGE", .text = "`init` makes the state of a page, and this one has no `Model`: remove `init`, or declare `Model : { ... }` in its `<script>`.", .at = "init =" },
         // PU1: `init` in the `<script>` is public, so a page without a `Model` refuses it there too.
         .{ .src = "<script lang=\"roc\">\ninit = |_| {}\n</script>\n<p>x</p>", .title = "PAGE", .text = "`init` makes the state of a page, and this one has no `Model`: remove `init`, or declare `Model : { ... }` in its `<script>`.", .at = "init =" },
-        // PU1 (3.3): one name in both scripts; a known type in `<script module>`.
-        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\ninit = |_| { n: 0 }\n</script>\n<script module lang=\"roc\">\ninit = |_| { n: 1 }\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`init` is a definition of `<script>` and of `<script module>`: rename or remove one.", .at = "init = |_| { n: 1 }" },
+        // PU1 (3.3): one name in both scripts; a known type in `<script public>`.
+        .{ .src = "<script lang=\"roc\">\nModel : { n : I64 }\ninit = |_| { n: 0 }\n</script>\n<script public lang=\"roc\">\ninit = |_| { n: 1 }\n</script>\n<p>{n}</p>", .title = "NAME CLASH", .text = "`init` is a definition of `<script>` and of `<script public>`: rename or remove one.", .at = "init = |_| { n: 1 }" },
         .{ .src = "<script lang=\"roc\">\nx = 1\n</script>\n<script public lang=\"roc\">\nModel : { n : I64 }\n</script>\n<p>{x}</p>", .title = "NO MODEL", .text = "`Model` is a type that boink reads in this page, so it goes in `<script lang=\"roc\">`, not in `<script public>`.", .at = "Model :" },
         // Slots: a layout renders `children`, a page none.
         .{ .src = "<div>{@render children()}</div>", .title = "PAGE", .text = "`children` is not a snippet of this page, and a page has no slots: only a layout renders the pages below it, with `{@render children()}`.", .at = "{@render" },
@@ -23723,11 +23723,11 @@ test "write inference (WI2): random known actions, run here: the branch that run
     try std.testing.expect(narrow > runs / 3);
 }
 
-test "PU0: an item of `<script module>` is `M.name` at its use, with no line that binds it; a pun names its field; the map moves" {
+test "PU0: an item of `<script public>` is `M.name` at its use, with no line that binds it; a pun names its field; the map moves" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "<script lang=\"roc\">\nModel : { n : I64, xs : List(I64) }\n\nshow : { k : I64, total : I64 } -> I64\nshow = |r| r.k + r.total\n</script>\n<script module lang=\"roc\">\ninit! = |_| { n: 0, xs: [] }\n\nleft : Model -> I64\nleft = |m| m.n\n\ntotal : I64\ntotal = 3\n\na : I64\na = 1\n</script>\n<main><p>{left(model) + xs.map(|left| left).len().to_i64()}</p><p>{show({ k: 1, total })}</p><p>{n + a}</p>{#each xs as x (x)}<i>{x}</i>{/each}</main>";
+    const src = "<script lang=\"roc\">\nModel : { n : I64, xs : List(I64) }\n\nshow : { k : I64, total : I64 } -> I64\nshow = |r| r.k + r.total\n</script>\n<script public lang=\"roc\">\ninit! = |_| { n: 0, xs: [] }\n\nleft : Model -> I64\nleft = |m| m.n\n\ntotal : I64\ntotal = 3\n\na : I64\na = 1\n</script>\n<main><p>{left(model) + xs.map(|left| left).len().to_i64()}</p><p>{show({ k: 1, total })}</p><p>{n + a}</p>{#each xs as x (x)}<i>{x}</i>{/each}</main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
     // In place; the Roc binder `left` is not the item.

@@ -20,7 +20,7 @@ for c in check plain run; do
 	mkdir -p "$d"
 	printf 'app [Model, main] {\n\tpf: platform "%s/platforms/web/main.roc",\n\tcore: "%s/packages/core/main.roc",\n\thtml: "%s/packages/html/main.roc",\n}\n\nimport core.App\nimport T\n\nModel : T.Model\nmain = App.{ init!, view }\ninit! = T.init!\nview = T.view\n' \
 		"$root" "$root" "$root" >"$d/app.roc"
-	[ $c = plain ] || printf '<script lang="roc">\nimport core.Ctx\n\nModel : { n : U64 }\n</script>\n\n<script module lang="roc">\ninit! : Str, Ctx(Model) => Model\ninit! = |_flags, _ctx| { n: 1 }\n</script>\n\n<p>{n}</p>\n' >"$d/T.boink"
+	[ $c = plain ] || printf '<script lang="roc">\nimport core.Ctx\n\nModel : { n : U64 }\n\ninit! : Str, Ctx(Model) => Model\ninit! = |_flags, _ctx| { n: 1 }\n</script>\n\n<p>{n}</p>\n' >"$d/T.boink"
 	sub=check die=check
 	[ $c = run ] && sub=run die=run
 	FAKE_ROC_DIE=$die timeout 120 "$boink" "$sub" --roc="$here/fake_roc.sh" "$d/app.roc" >"$d/out.txt" 2>&1

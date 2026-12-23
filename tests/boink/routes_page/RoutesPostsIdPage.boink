@@ -22,9 +22,7 @@ count_both! = |_io, w| {
 
 title! : U64, Io({}) => Try(Str, [Canceled])
 title! = |id, _io| Ok("Post ${id.to_str()}")
-</script>
 
-<script module lang="roc">
 init : { id : U64 } -> Model
 init = |_params| { likes: 0, draft: "" }
 

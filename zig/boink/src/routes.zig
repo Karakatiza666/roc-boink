@@ -1750,7 +1750,7 @@ const Gen = struct {
             "\t}\n");
         try o.appendSlice(a, "</script>\n" ++
             "\n" ++
-            "<script module lang=\"roc\">\n");
+            "<script public lang=\"roc\">\n");
         // RT5: the Blitz host passes the app's arguments (one a line); `--route=URL` is the deep link.
         const blitz = std.mem.eql(u8, g.s.opts.schema.name, "blitz");
         if (blitz) {
@@ -2052,8 +2052,8 @@ test "routes: the router reads `guard`, `screen` and `tabs` in either script, by
     try std.testing.expect(root.guard and !root.screen and root.tabs);
     const below = try infoOf(a, priv, .layout);
     try std.testing.expect(below.guard and !below.screen and !below.tabs);
-    // In `<script module>` each name counts, as before.
-    const module = try infoOf(a, "<script module lang=\"roc\">\nscreen = { present: Sheet }\ntabs = []\n</script>\n<p>x</p>", .layout);
+    // In `<script public>` each name counts, as before.
+    const module = try infoOf(a, "<script public lang=\"roc\">\nscreen = { present: Sheet }\ntabs = []\n</script>\n<p>x</p>", .layout);
     try std.testing.expect(module.screen and module.tabs and !module.guard);
 }
 
@@ -2229,7 +2229,7 @@ test "routes: a page's `screen` gives each screen its `present` (NV8), only in t
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const sheet = "<script module lang=\"roc\">\nimport mobile.Mobile\nscreen : Mobile.Screen\nscreen = { present: Sheet }\n</script>\n<text>x</text>\n";
+    const sheet = "<script public lang=\"roc\">\nimport mobile.Mobile\nscreen : Mobile.Screen\nscreen = { present: Sheet }\n</script>\n<text>x</text>\n";
     const es = [_]Entry{
         .{ .rel = "routes/Page.boink", .text = "<text>x</text>\n" },
         .{ .rel = "routes/compose/Page.boink", .text = sheet },
@@ -2303,7 +2303,7 @@ test "routes: the root layout's `tabs` gives each tab its own stack (NV11), only
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const layout = "<script module lang=\"roc\">\nimport mobile.Mobile\nimport Route\ntabs : List(Mobile.Tab(Route))\ntabs = [{ route: Index, title: \"Home\", icon: \"house\" }]\n</script>\n{@render children()}\n";
+    const layout = "<script public lang=\"roc\">\nimport mobile.Mobile\nimport Route\ntabs : List(Mobile.Tab(Route))\ntabs = [{ route: Index, title: \"Home\", icon: \"house\" }]\n</script>\n{@render children()}\n";
     const es = [_]Entry{
         .{ .rel = "routes/Layout.boink", .text = layout },
         .{ .rel = "routes/Page.boink", .text = "<text>x</text>\n" },

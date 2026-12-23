@@ -2,9 +2,7 @@
 # RT2: the root layout (`routes/Layout.boink`). Its state is `Model`; the router binds
 # each field. `route` and `nav` are its props; a handler may take the root's `Ctx`.
 Model : { user : Str, count : I64 }
-</script>
 
-<script module lang="roc">
 init : Str -> Model
 init = |_rest| { user: "", count: 0 }
 </script>

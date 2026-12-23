@@ -576,7 +576,7 @@ def check_define(srv):
     expect_def("define: a type alias in the script", srv.at("textDocument/definition", feat, *L("tags : List(Tag", -1)), feat, lno("Tag : {"))
     srv.close(feat)
     # DS3: the name of a script function shows its `function` row (`boink explain`): what it reads of
-    # each parameter. In `<script>`, in `<script module>` (named `Derived.left`), and not on a later line.
+    # each parameter. In `<script>`, in `<script public>` (named `Derived.left`), and not on a later line.
     todo = os.path.join(ROOT, "examples/todomvc/TodoMvc.boink")
     text = srv.open(todo)
     expect_hover("hover: a script function's name shows what it reads", srv.at("textDocument/hover", todo, *pos_of(text, "\nleft = ", -5)), ["**function** `left`", "`m` reads `todos.done`"])
@@ -584,7 +584,7 @@ def check_define(srv):
     srv.close(todo)
     der = os.path.join(ROOT, "tests/boink/derived_module/Derived.boink")
     text = srv.open(der)
-    expect_hover("hover: a `<script module>` item's name shows what it reads", srv.at("textDocument/hover", der, *pos_of(text, "\nleft = ", -5)), ["**function** `Derived.left`", "`m` reads `todos.done`"])
+    expect_hover("hover: a `<script public>` item's name shows what it reads", srv.at("textDocument/hover", der, *pos_of(text, "\nleft = ", -5)), ["**function** `Derived.left`", "`m` reads `todos.done`"])
     srv.close(der)
     # The name of a reducer also shows what its result changes of the parameter that a write gives it.
     red = os.path.join(ROOT, "tests/spec/reducer_tpl/Reducer.boink")

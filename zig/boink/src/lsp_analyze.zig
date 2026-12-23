@@ -2202,7 +2202,7 @@ fn holdsRender(a: Allocator, nodes: []const parse.Node, open: u32) Allocator.Err
 
 /// The `boink explain` rows of the innermost part around `off`, as Markdown.
 fn explainAt(a: Allocator, src: []const u8, off: u32, rows: []const Explained) Allocator.Error!?[]const u8 {
-    // DS3: on the name of a script function (in `<script>` or `<script module>`), its `function`
+    // DS3: on the name of a script function (in `<script>` or `<script public>`), its `function`
     // row: what it reads of each parameter.
     for (rows) |r| {
         if (!std.mem.eql(u8, r.kind, "function")) continue;

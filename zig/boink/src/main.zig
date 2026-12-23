@@ -252,7 +252,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     if (std.mem.eql(u8, cmd, "new")) return @import("new.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
-    // `<script module>` to the new form, in place (docs/SCRIPT_MODULE_DESIGN.md 6.1).
+    // `<script module>` to `<script public>` and the known names, in place (docs/SCRIPT_MODULE_DESIGN.md 6.1).
     if (std.mem.eql(u8, cmd, "migrate")) return @import("migrate.zig").main(ctx.a, ctx.io, args[2..]);
     // The Mach-O objects of an app archive marked for iOS (docs/MOBILE_DEV_DESIGN.md 3.1).
     if (std.mem.eql(u8, cmd, "ios-retag")) return @import("retag.zig").main(ctx.a, ctx.io, &ctx.err, args[2..]);
