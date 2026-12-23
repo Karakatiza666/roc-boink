@@ -102,6 +102,7 @@
 
 ### Changed
 
+- `MsgPack.parse` needs a type that `MsgPack` can also write (`a.MsgPack.Encodable([])`): it checks a value in the 0.0.7 form by writing it again. Every type that boink derives has both.
 - `boink check` exits with 2 when it reports NEAR NAME and Roc has no error. The `<script public>` values of a package get no NEAR NAME.
 - `<script module>` is the error SCRIPT, which says to run `boink migrate`. A type alias of the normal `<script>` is private, except `Model`, `Props` and `Binds`. The examples, the templates of `boink new`, the router that boink writes and the markdown plugin use `<script public>`.
 - The `ctx` of `<boink:effect do>` is a `Cmd`: it has the commands of `Ctx` (`port_send!`, `focus!`, `log!`, `after!` and the others) and no task functions, so the compiler refuses `run!`, `latest!`, `spawn!` or `root()` also in a script function that gets it. `Router.push!` and the other router commands take a `Cmd` too. A reply of `do` (`c.after!`) runs on nothing, and every host drops it when it is due, with no refresh.
@@ -127,7 +128,8 @@
 - The GUIDE says which error a `{@render e}` without `key=` gives for a type with no `is_eq`: Roc's `missing method`, VIEW KEY, or both.
 - `boink dev` on Android runs an app that uses `GpuDevice`: it failed at the link. The GPU code is linked, and the dev host APK has `libwgpu_native.so` and its licenses, from a checkout (`zig build -Dgpu android-release` runs then, so it needs cargo) and from the Android platform bundle.
 - `wgpu-native.md`, the license list in a GPU app (`assets/licenses/` of an APK, beside a macOS program of `boink build`), has every license text in full, also the Rust standard library's. It named files of `licenses/rust/` that the app did not have.
-- `Codec.msgpack` (and `MsgPack.encode`) wrote a map count that included an absent `?:` or `Try(_, [Missing])` field, so the bytes could not be read back: a `<boink:persist>` or `Stored` value with such a field was not restored at the next start. The count is now the number of fields written. Bytes stored in the old form cannot be read; the next write replaces them.
+- `Codec.msgpack` (and `MsgPack.encode`) wrote a map count that included an absent `?:` or `Try(_, [Missing])` field, so the bytes could not be read back: a `<boink:persist>` or `Stored` value with such a field was not restored at the next start. The count is now the number of fields written.
+- A `Codec.msgpack` value that boink 0.0.7 stored with an absent `?:` or `Try(_, [Missing])` field now restores (`MsgPack.parse` reads that old form); before, the app kept its default until the next write. A child record with an absent field whose name is also the next key of its parent can still fail to restore.
 - DVUI, macOS and Blitz: when a task crashed in a child that its parent waited for, the app could stop with "attempt to use null value" (seen on macOS arm64). The scheduler could run the parent again after it was released.
 - DVUI `--boink-test` reads a test script with CRLF line ends, as a Git checkout on Windows gives it. Before, a step failed with "unknown expect" or "not a number".
 - A use of a component with `<boink:effect>` is checked for EFFECT CYCLE through every component that it uses, not only the first, and `boink explain` names each component on the way to a task (the JSPI note). A lambda parameter in `run` with the name of a bind no longer counts as a read of the bind.

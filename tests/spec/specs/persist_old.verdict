@@ -1,0 +1,15 @@
+test "<boink:persist>: a record stored by 0.0.7 restores"
+ok 1 expect-text css "#settings" "settings: dark 7"
+ok 2 expect-text css "#note" "note: "
+ok 3 expect-storage "settings" "gqRzaXplB6V0aGVtZZGkRGFyaw=="
+ok 4 click role button "Bigger"
+ok 5 expect-text css "#settings" "settings: dark 8"
+ok 6 expect-storage "settings" "gqRzaXplCKV0aGVtZZGkRGFyaw=="
+ok 7 reload
+ok 8 expect-text css "#settings" "settings: dark 8"
+ok 9 storage-changed "settings" "hKRzaXplCaV0aGVtZZGkRGFya6N0aXAC"
+ok 10 expect-text css "#settings" "settings: dark 9 tip 2"
+ok 11 click role button "Bigger"
+ok 12 expect-storage "settings" "g6RzaXplCqV0aGVtZZGkRGFya6N0aXAC"
+ok 13 expect-law
+passed 13 of 13

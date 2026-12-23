@@ -32,7 +32,7 @@
 ## laps2 : Try(List(I64), _)
 ## laps2 = MsgPack.parse(bytes)
 ## ```
-MsgPack := { bytes : List(U8) }.{
+MsgPack := { bytes : List(U8), old : Bool }.{
 
 	## `InvalidMsgPack(at)`: the bytes are not a value of the type, `at` the byte position.
 	## `MissingField`: a record field the type requires is absent (the protocol gives the hook
@@ -54,17 +54,42 @@ MsgPack := { bytes : List(U8) }.{
 	encode : a -> List(U8) where [a.Encodable([])]
 	encode = |value| {
 		Shape : a
-		enc = Shape.encoder_for(MsgPack.{ bytes: [] })
+		enc = Shape.encoder_for(MsgPack.{ bytes: [], old: Bool.False })
 		match enc(value, []) {
 			Ok(out) => out
 		}
 	}
 
-	## The value in `bytes`: one value of the type, then no more bytes.
-	parse : List(U8) -> Try(a, MsgPack.Err) where [a.Parseable(MsgPack.Err)]
-	parse = |bytes| {
+	## The bytes that 0.0.7 wrote for `value`: each record header has the declared field count.
+	encode_old : a -> List(U8) where [a.Encodable([])]
+	encode_old = |value| {
 		Shape : a
-		p = Shape.parser_for(MsgPack.{ bytes })
+		enc = Shape.encoder_for(MsgPack.{ bytes: [], old: Bool.True })
+		# The first byte 0xC1 (never used in MessagePack) tells encode_record to write the 0.0.7 header.
+		match enc(value, [0xc1]) {
+			Ok(out) => out.drop_first(1)
+		}
+	}
+
+	## The value in `bytes`: one value of the type, then no more bytes. The bytes that boink 0.0.7
+	## wrote for a record with an absent field (a header that counts the absent fields too) are
+	## also read.
+	parse : List(U8) -> Try(a, MsgPack.Err) where [a.Parseable(MsgPack.Err), a.Encodable([])]
+	parse = |bytes|
+		match read(bytes, Bool.False) {
+			Ok(v) => Ok(v)
+			Err(e) =>
+				match read(bytes, Bool.True) {
+					# Only a value that 0.0.7 wrote as exactly these bytes.
+					Ok(v) => if (encode_old(v) == bytes) Ok(v) else Err(e)
+					Err(_) => Err(e)
+				}
+		}
+
+	read : List(U8), Bool -> Try(a, MsgPack.Err) where [a.Parseable(MsgPack.Err)]
+	read = |bytes, old| {
+		Shape : a
+		p = Shape.parser_for(MsgPack.{ bytes, old })
 		r = p(0)?
 		if (r.rest == bytes.len()) Ok(r.value) else Err(InvalidMsgPack(r.rest))
 	}
@@ -448,7 +473,9 @@ MsgPack := { bytes : List(U8) }.{
 	parse_tuple_end = |_, at, _| Ok(at)
 
 	parse_record_start : MsgPack, U64 -> Try([Counted({ len : U64, rest : U64 }), Uncounted(U64)], MsgPack.Err)
-	parse_record_start = |e, at| Ok(Counted(map_in(e.bytes, at)?))
+	parse_record_start = |e, at|
+		# A 0.0.7 header can count absent fields, so it is not bound by the bytes left.
+		if (e.old) Ok(Counted(len_in(e.bytes, at, 0x80, 0x0f, 0, 0xde, 0xdf)?)) else Ok(Counted(map_in(e.bytes, at)?))
 
 	parse_record_field : MsgPack,
 	Encoding.FieldName.FieldNames(_shape),
@@ -463,7 +490,11 @@ MsgPack := { bytes : List(U8) }.{
 		MsgPack.Err,
 	)
 	parse_record_field = |e, names, at| {
-		h = str_head_in(e.bytes, at)?
+		h = match str_head_in(e.bytes, at) {
+			Ok(head) => head
+			# 0.0.7: the bytes end, or the next item or value starts, before the header's count.
+			Err(err) => return if (e.old) Ok(Done(at)) else Err(err)
+		}
 		key = e.bytes.sublist({ start: h.rest, len: h.len })
 		after = h.rest + h.len
 		var $found = Err(NotFound)
@@ -475,7 +506,8 @@ MsgPack := { bytes : List(U8) }.{
 		}
 		match $found {
 			Ok(f) => Ok(Field({ field: f, rest: after }))
-			Err(_) => Ok(Continue(skip_value(e.bytes, after)?))
+			# 0.0.7: a key that is not a field of this record is the next key of the parent.
+			Err(_) => if (e.old) Ok(Done(at)) else Ok(Continue(skip_value(e.bytes, after)?))
 		}
 	}
 
@@ -615,6 +647,10 @@ MsgPack := { bytes : List(U8) }.{
 
 	encode_record : List(U8), U64, (List(U8), (List(U8), Str, (List(U8) -> Try(List(U8), err)) -> Try(List(U8), err)) -> Try(List(U8), err)) -> Try(List(U8), err)
 	encode_record = |out, count, write_fields| {
+		if out.first() == Ok(0xc1) {
+			# encode_old: the 0.0.7 header, the declared count.
+			return write_fields(len_out(out, count, 0x80, 0, 0xde, 0xdf), |acc, name, write_value| write_value(str_out(acc, name)))
+		}
 		# `count` also has the absent `?:` and `Try(_, [Missing])` fields, so the header starts at 0 and each written field adds one.
 		head = if (count < 16) out.append(0x80) else out.append(0xde).append(0).append(0)
 		last = head.len() - 1
@@ -781,4 +817,137 @@ expect {
 	match out {
 		Ok(bytes) => bytes.sublist({ start: 0, len: 3 }) == [0xde, 0x01, 0x01]
 	}
+}
+
+# ---------------------------------------------------------------- bytes that 0.0.7 wrote
+
+# 0.0.7 wrote the declared field count as the map header, and only the present fields.
+Two : { a : U8, y : Try(U8, [Missing]), z ?: U8 }
+
+Mid : { a : Try(U8, [Missing]), b : U8, z : Try(U8, [Missing]) }
+
+Pair : { p : Opt, w : Two, x : U8 }
+
+Clash : { q : Dflt, z : U8 }
+
+Twin : { q : Opt, z : Try(U8, [Missing]) }
+
+expect {
+	r : Try(Opt, MsgPack.Err)
+	r = MsgPack.parse([0x82, 0xa1, 0x61, 0x01])
+	r == Ok({ a: 1, z: Err(Missing) })
+}
+
+expect {
+	r : Try(Dflt, MsgPack.Err)
+	r = MsgPack.parse([0x82, 0xa1, 0x61, 0x01])
+	r == Ok({ a: 1 })
+}
+
+expect {
+	r : Try(Two, MsgPack.Err)
+	r = MsgPack.parse([0x83, 0xa1, 0x61, 0x01])
+	r == Ok({ a: 1, y: Err(Missing) })
+}
+
+expect {
+	r : Try(Mid, MsgPack.Err)
+	r = MsgPack.parse([0x83, 0xa1, 0x62, 0x01])
+	r == Ok({ a: Err(Missing), b: 1, z: Err(Missing) })
+}
+
+# Every field absent, at the end of the bytes: the count is larger than the bytes left.
+expect {
+	r : Try({ e : { z : Try(U8, [Missing]) } }, MsgPack.Err)
+	r = MsgPack.parse([0x81, 0xa1, 0x65, 0x81])
+	r == Ok({ e: { z: Err(Missing) } })
+}
+
+# Nested: the key of the parent (`w`, `x`) is not a field of the child, so it ends the child.
+expect {
+	r : Try(Pair, MsgPack.Err)
+	r = MsgPack.parse([0x83, 0xa1, 0x70, 0x82, 0xa1, 0x61, 0x01, 0xa1, 0x77, 0x83, 0xa1, 0x61, 0x02, 0xa1, 0x78, 0x03])
+	r == Ok({ p: { a: 1, z: Err(Missing) }, w: { a: 2, y: Err(Missing) }, x: 3 })
+}
+
+# In a list: the next item starts with a map header, not a key.
+expect {
+	r : Try(List(Two), MsgPack.Err)
+	r = MsgPack.parse([0x93, 0x83, 0xa1, 0x61, 0x01, 0x83, 0xa1, 0x61, 0x02, 0xa1, 0x79, 0x05, 0xa1, 0x7a, 0x06, 0x83, 0xa1, 0x61, 0x03, 0xa1, 0x7a, 0x07])
+	r == Ok([{ a: 1, y: Err(Missing) }, { a: 2, y: Ok(5), z: 6 }, { a: 3, y: Err(Missing), z: 7 }])
+}
+
+# 16 declared fields, 15 written: `map 16` with the count 16.
+expect {
+	var $b = [0xde, 0x00, 0x10]
+	for n in 1.U8..<16 {
+		$b = $b.concat([0xa3, 0x66, 0x30 + n // 10, 0x30 + n % 10, n])
+	}
+	r : Try(Wide, MsgPack.Err)
+	r = MsgPack.parse($b)
+	r == Ok({ f01: 1, f02: 2, f03: 3, f04: 4, f05: 5, f06: 6, f07: 7, f08: 8, f09: 9, f10: 10, f11: 11, f12: 12, f13: 13, f14: 14, f15: 15, z: Err(Missing) })
+}
+
+# The 0.0.7 form of a value: each header has the declared count.
+expect {
+	v : Opt
+	v = { a: 1, z: Err(Missing) }
+	w : List(Opt)
+	w = [{ a: 1, z: Ok(2) }]
+	MsgPack.encode_old(v) == [0x82, 0xa1, 0x61, 0x01] and MsgPack.encode_old(w) == [0x91, 0x82, 0xa1, 0x61, 0x01, 0xa1, 0x7a, 0x02]
+}
+
+# Not repaired: the absent `q.z` has the name of the next key of the parent. `q` reads it, so `z` is missing; the error is that of the strict read.
+expect {
+	r : Try(Clash, MsgPack.Err)
+	r = MsgPack.parse([0x82, 0xa1, 0x71, 0x82, 0xa1, 0x61, 0x02, 0xa1, 0x7a, 0x03])
+	r == Err(InvalidMsgPack(10))
+}
+
+# Two 0.0.7 readings of the same bytes (`q.z` or `z`): the child reads the key.
+expect {
+	r : Try(Twin, MsgPack.Err)
+	r = MsgPack.parse([0x82, 0xa1, 0x71, 0x82, 0xa1, 0x61, 0x02, 0xa1, 0x7a, 0x03])
+	r == Ok({ q: { a: 2, z: Ok(3) }, z: Err(Missing) })
+}
+
+# Bytes that 0.0.7 could not write stay errors: a header above the declared count.
+expect {
+	r : Try(Opt, MsgPack.Err)
+	r = MsgPack.parse([0x83, 0xa1, 0x61, 0x01])
+	r == Err(InvalidMsgPack(4))
+}
+
+expect {
+	r : Try(Opt, MsgPack.Err)
+	r = MsgPack.parse([0x83, 0xa1, 0x61, 0x01, 0xa1, 0x7a, 0x02])
+	r == Err(InvalidMsgPack(7))
+}
+
+# A required field that is absent.
+expect {
+	r : Try({ a : U8, b : U8 }, MsgPack.Err)
+	r = MsgPack.parse([0x82, 0xa1, 0x61, 0x01])
+	r == Err(InvalidMsgPack(4))
+}
+
+# Fields out of order under a header that counts more pairs than the bytes have.
+expect {
+	r : Try(Mid, MsgPack.Err)
+	r = MsgPack.parse([0x83, 0xa1, 0x7a, 0x01, 0xa1, 0x62, 0x02])
+	r == Err(InvalidMsgPack(7))
+}
+
+# A key of the parent that is an earlier field of the child: the order is not that of 0.0.7.
+expect {
+	r : Try({ q : Mid, a : Try(U8, [Missing]) }, MsgPack.Err)
+	r = MsgPack.parse([0x82, 0xa1, 0x71, 0x83, 0xa1, 0x7a, 0x01, 0xa1, 0x62, 0x02, 0xa1, 0x61, 0x03])
+	r.is_err()
+}
+
+# A field that the type lacks is still skipped in valid bytes.
+expect {
+	r : Try(Opt, MsgPack.Err)
+	r = MsgPack.parse([0x82, 0xa1, 0x61, 0x01, 0xa1, 0x6b, 0x05])
+	r == Ok({ a: 1, z: Err(Missing) })
 }

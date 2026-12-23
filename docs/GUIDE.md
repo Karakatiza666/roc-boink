@@ -853,7 +853,7 @@ laps = Stored.local("prefs.laps", Codec.msgpack({}))
 | Part | Names | Rule |
 |---|---|---|
 | Key | `Stored.local(name, codec)`, `Stored.session(name, codec)` | `local` is kept across starts (web `localStorage`, the app's storage file, UserDefaults). `session` is kept until the app quits (web `sessionStorage`: one per tab, copied into a tab opened from it; process memory on native) |
-| Codec | `Codec.json({})`, `Codec.msgpack({})`, `Codec.text`, `Codec.or_older(new, older, upgrade)` | `json` and `text` keep readable text. `msgpack` keeps bytes (base64 text in `localStorage`). A type with no codec is a compile error |
+| Codec | `Codec.json({})`, `Codec.msgpack({})`, `Codec.text`, `Codec.or_older(new, older, upgrade)` | `json` and `text` keep readable text. `msgpack` keeps bytes (base64 text in `localStorage`); values that boink 0.0.7 stored still restore. A type with no codec is a compile error |
 | Read | `ctx.load!(stored, reply)`, `io.load!(stored)` | `Err(Missing)`, `Err(Invalid(why))` or `Err(Failed(why))` |
 | Write | `ctx.store!(stored, value, reply)`, `io.store!(stored, value)` | `Err(Quota)` when the store is full, `Err(Unencodable(why))`, `Err(Failed(why))`. Every write has a reply, so a lost write is a choice in the code (`\|_\| \|m\| m`) |
 | Others | `ctx.forget!`, `ctx.stored_keys!(area, reply)`, `ctx.clear_stored!(area, reply)`, `ctx.durable_storage!(reply)` | The `io` twins return the `Try` |
