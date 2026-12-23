@@ -6,23 +6,34 @@
 # page files: each must fail a spec's golden. zig build spec-web-gpu (after zig build host).
 # Last, the spec of examples/mandelbrot (tests/e2e/mandelbrot_web.mjs): on www, on a built site,
 # and its mutants, each a copy of the app with one change (zig build boink first).
-# Usage: spec-web-gpu.sh <roc> <opt> <port>. Work files: .tmp/spec-web-gpu/, .tmp/mandelbrot-*/.
+# Usage: spec-web-gpu.sh <roc> <opt> <port> [part]. Work files: .tmp/spec-web-gpu/ (with a part,
+# .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts, each well under 300 s (zig build
+# spec-web-gpu-1 to -4): 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5,
+# 3 the mutants 6 to 10, 4 the mutants 11 to 14. No part runs all of them; no part runs
+# twice. Parts share build/$opt, so they hold .tmp/spec-web-gpu.lock: one runs at a time.
+# No part (zig build spec-web-gpu runs the four parts) runs all of them in one process.
 # BLESS=1 writes the goldens from the lines (no mutant).
 . "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-opt=$2 base_port=$3
+opt=$2 base_port=$3 part=${4:-}
+case $part in '' | 1 | 2 | 3 | 4) ;; *) echo "spec-web-gpu: no part $part (1 to 4)" >&2; exit 2 ;; esac
 cd "$root" || exit 2
+# Parts 2 to 4 under BLESS write no goldens: they have nothing to do.
+[ -n "${BLESS:-}" ] && [ -n "$part" ] && [ "$part" != 1 ] && exit 0
 export TMPDIR=$root/.tmp/tmp
-work=$root/.tmp/spec-web-gpu
+work=$root/.tmp/spec-web-gpu${part:+-$part}
 rm -rf "$work"
 mkdir -p "$TMPDIR" "$work" "build/$opt"
+exec 9> "$root/.tmp/spec-web-gpu.lock"
+flock 9
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm)
 
+# The spec apps and the web runner: the specs and the mutants need them (the Mandelbrot app does not).
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/mandelbrot_gpu.roc "build/$opt/mandelbrot_gpu.wasm" > "$work/mandelbrot.log" 2>&1 ||
@@ -59,9 +70,10 @@ run() {
 	return $ok
 }
 
+bad=0
+if [ -z "$part" ] || [ "$part" = 1 ]; then
 serve "$root" "$work/serve.log" || { echo "spec-web-gpu: serve.mjs did not start" >&2; exit 1; }
 trap 'kill $srv 2> /dev/null' EXIT
-bad=0
 if run "$url" "$work/out" "${specs[@]}"; then
 	echo "spec-web-gpu: ${#specs[@]} specs equal their goldens"
 else
@@ -72,6 +84,7 @@ fi
 kill $srv 2> /dev/null
 wait $srv 2> /dev/null
 [ -n "${BLESS:-}" ] && exit $bad
+fi
 
 # Mutants: name, spec, the text of gpu.js, its replacement.
 mutants=(
@@ -90,7 +103,18 @@ mutants=(
 	'the index of a kernel ignores the grid row' gpu_mandelbrot 'code: source' "code: source.replaceAll('gid.y * (groups.x', '0u * (groups.x')"
 	'the device keeps the default buffer limits' gpu_mandelbrot 'requiredLimits: { maxBufferSize, maxStorageBufferBindingSize }' 'requiredLimits: {}'
 )
+# mutant_here K: whether this part runs gpu.js mutant K (1 to 14): 1 to 5, 6 to 10, 11 to 14.
+mutant_here() {
+	case $part in
+	'') return 0 ;;
+	2) [ "$1" -le 5 ] ;;
+	3) [ "$1" -ge 6 ] && [ "$1" -le 10 ] ;;
+	4) [ "$1" -ge 11 ] ;;
+	*) return 1 ;;
+	esac
+}
 for ((i = 0; i < ${#mutants[@]}; i += 4)); do
+	mutant_here $((i / 4 + 1)) || continue
 	name=${mutants[i]} spec=tests/spec/specs/${mutants[i + 1]}.scm from=${mutants[i + 2]} to=${mutants[i + 3]}
 	m=$work/mutant-$((i / 4 + 1))
 	mkdir -p "$m/platforms/web/www"
@@ -109,7 +133,8 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	wait $srv 2> /dev/null
 done
 
-# The Mandelbrot app: the page's pixels against the CPU twin of its kernels.
+# The Mandelbrot app: the page's pixels against the CPU twin of its kernels (part 1).
+if [ -z "$part" ] || [ "$part" = 1 ]; then
 # The Blitz app (tests/blitz/mandelbrot) has a copy of the page, byte for byte.
 cmp examples/mandelbrot/Mandelbrot.boink examples/blitz/mandelbrot/Mandelbrot.boink || bad=1
 export PW="$root/tools/playwright/node_modules/playwright/index.mjs"
@@ -154,4 +179,5 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 		echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"
 	fi
 done
+fi
 exit $bad
