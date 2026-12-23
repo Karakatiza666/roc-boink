@@ -1,0 +1,10 @@
+<script lang="roc">
+import Card
+
+Model : { n : U64, t : Card.Tone }
+</script>
+
+<main>
+	<p>{n}</p>
+	<Card bind:tone={t} />
+</main>

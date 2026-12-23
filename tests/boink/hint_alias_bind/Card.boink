@@ -1,0 +1,7 @@
+<script lang="roc" component>
+Binds : { tone : Tone }
+
+Tone : [Red, Blue]
+</script>
+
+<button onclick={|_| tone = Blue}>x</button>

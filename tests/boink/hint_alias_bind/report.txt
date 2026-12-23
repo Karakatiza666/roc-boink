@@ -1,0 +1,10 @@
+── ✗ type not exposed ───────────────────────────────────────────── P.boink:4:28
+
+The type Tone is not exposed by the module Card.
+
+Model : { n : U64, t : Card.Tone }
+                           ^^^^^
+
+Hint: `Tone` is private to Card.boink:4. To use it in another file, move it to `<script public lang="roc">` in Card.boink.
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

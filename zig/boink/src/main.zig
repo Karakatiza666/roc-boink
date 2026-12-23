@@ -2636,6 +2636,7 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
         if (gone[i] or gone[j] or !sameSpot(x, y, fx)) continue;
         if (std.mem.indexOf(u8, x, "if boink_c == ") != null) gone[i] = true else gone[j] = true;
     };
+    privateRepeats(blocks.items, gone);
     var o: std.ArrayList(u8) = .empty;
     var errors: u32 = 0;
     var warnings: u32 = 0;
@@ -2661,6 +2662,29 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
         try o.appendSlice(a, b);
     }
     return o.toOwnedSlice(a);
+}
+
+/// A private name that the template names is also in code that boink wrote (the accessors of a
+/// bind), with the same hint: one report of it stays, the one at the template text if there is one.
+fn privateRepeats(blocks: []const []const u8, gone: []bool) void {
+    const generated = ", not text of the template: ";
+    for (blocks, 0..) |x, i| {
+        if (std.mem.indexOf(u8, x, generated) == null) continue;
+        const hint = privateHintLine(x) orelse continue;
+        for (blocks, 0..) |y, j| {
+            const other = privateHintLine(y) orelse continue;
+            if (i == j or !std.mem.eql(u8, hint, other)) continue;
+            if (std.mem.indexOf(u8, y, generated) == null or j < i) gone[i] = true;
+        }
+    }
+}
+
+/// The `Hint:` line of a report that says a name is private, or null.
+fn privateHintLine(block: []const u8) ?[]const u8 {
+    const at = std.mem.indexOf(u8, block, "\nHint: `") orelse return null;
+    const rest = block[at + 1 ..];
+    const line = rest[0 .. std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len];
+    return if (std.mem.indexOf(u8, line, "` is private to ") != null) line else null;
 }
 
 /// LD5 (docs/LOAD_DESIGN.md, the LD5 steps, step 2): a load with an error of its own has no
