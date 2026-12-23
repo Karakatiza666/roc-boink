@@ -79,6 +79,7 @@
 
 ### Fixed
 
+- DVUI `--boink-test` reads a test script with CRLF line ends, as a Git checkout on Windows gives it. Before, a step failed with "unknown expect" or "not a number".
 - A space or a new line before the `}` of `{#await task}` is part of the tag. Before, boink read it with the `}` as text of the pending part, and refused the block with ONE ROOT.
 - DVUI on Windows: a task that continued after a wait (`read_line!`, a sleep, a request) could compute wrong values, for example `with_ascii_uppercased` left the first 16 bytes as they were. The switch between tasks now keeps the vector registers that Windows keeps across a call. The exit check of `--run` and `--boink-test` counts the threads of the app on Windows (not the system's own threads).
 - A space or a new line before the `}` of `{#await task}` or `{#each list as item (key)}` is part of the tag. Before, boink read it with the `}` as text of the body, and refused the block with ONE ROOT.
