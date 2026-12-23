@@ -879,7 +879,7 @@ A plugin gives boink a source format that boink does not read itself (`Post.md`)
 
 | Entry | Kind | Runs as |
 |---|---|---|
-| `BoinkPlugin.use(P.plugin, options)` | Roc plugin, a package (a path or a URL) | Inside the runner: boink builds `Build.roc` with roc into `.boink/<app>/runner/<key>/runner`. The key holds `Build.roc`, the roc and boink versions, the target and the `.roc` files of each path package. Pure hooks: no files, no network, no processes |
+| `BoinkPlugin.use(P.plugin, options)` | Roc plugin, a package (a path or a URL) | Inside the runner: boink builds `Build.roc` with roc into `.boink/<app>/runner/<key>/runner`. The key holds `Build.roc`, the roc and boink versions, the hash of the boink executable, the target, the `.roc` files of each path package that the build imports, directly or not, their `import "file"` files and the app's modules that `Build.roc` imports. Pure hooks: no files, no network, no processes |
 | `Exe({ name, path, sha256, options })` | A program of the project | Its own process. boink checks the file against `sha256` (PLUGIN PIN), starts it in `.boink/<app>/` with an environment of `PATH` and `BOINK_*` only, and sends `options` as a JSON object (text) in `configure` |
 | `Builtin({ name, options })` | A plugin in boink | Refused with PLUGIN KIND: boink has no built-in plugins |
 
