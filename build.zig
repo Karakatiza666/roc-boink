@@ -2766,6 +2766,14 @@ fn jarModule(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.bu
 }
 
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
+    // `core.Worker` (hostlib/jobs): the module imports the host root as its `sched` (fiber,
+    // guard, os), so the job threads and the tasks share one stack guard.
+    m.addImport("worker_jobs", b.createModule(.{
+        .root_source_file = b.path("hostlib/jobs/jobs.zig"),
+        .target = m.resolved_target,
+        .optimize = m.optimize,
+        .imports = &.{.{ .name = "sched", .module = m }},
+    }));
     m.addImport("jar", jarModule(b, null, null));
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
@@ -2997,6 +3005,19 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         .target = target,
         .optimize = optimize,
     }) });
+    // `core.Worker` (hostlib/jobs) over the DVUI scheduler: a stop of a pure loop, a stack
+    // overflow, a timeout, a cancel.
+    const jobs_exe = b.addTest(.{ .name = "jobs-unit", .root_module = b.createModule(.{
+        .root_source_file = b.path("hostlib/jobs/jobs.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "sched", .module = b.createModule(.{
+            .root_source_file = b.path("platforms/dvui/host/sched.zig"),
+            .target = target,
+            .optimize = optimize,
+        }) }},
+    }) });
     if (!dvuiRunsHere(b, target)) {
         // The whole headless host (main.zig) with apps, for a run on the target: the
         // --boink-test runner (no fork on Windows: each run starts the app again) on the search
@@ -3005,6 +3026,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         // example as a CLI program (`--run`, stdin from a file, the exit check).
         const c = CrossRun.init(b, step, target, "sched");
         c.unit(unit_exe);
+        c.unit(jobs_exe);
         // The OS layer's own tests (os.zig: event, files, directories, clocks, and the pure ones).
         c.unit(b.addTest(.{ .name = "os-unit", .root_module = b.createModule(.{
             .root_source_file = b.path("platforms/dvui/host/os.zig"),
@@ -3065,7 +3087,9 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
     // spec-dvui runs them at seeds 0 to 20 with their trace goldens. This step keeps the
     // app-facing runner (`--boink-test`, improve-C T1) on the search example: seeds, golden,
     // JSON report, a routed real-mode test, failing scripts.
-    var last: *std.Build.Step = &unit.step;
+    const jobs_unit = b.addRunArtifact(jobs_exe);
+    jobs_unit.step.dependOn(&unit.step);
+    var last: *std.Build.Step = &jobs_unit.step;
     {
         const build_app = b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", b.fmt("--target={s}", .{dvuiRocTarget(target)}), "--opt=speed" });
         const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-search-speed.a");

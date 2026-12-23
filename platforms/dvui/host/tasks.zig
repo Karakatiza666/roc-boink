@@ -61,6 +61,12 @@
 //!   first use; `shutdown` cancels every task, runs the loop up to 2 s (defers apply),
 //!   then flushes and stops the IO threads.
 //!
+//! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on job threads, which run
+//!   the app's `roc_job` and never touch a fiber or the tree. 140 submits, 141 waits (a
+//!   cancellation point), 142 cancels; the asker's cancel or end cancels its jobs. A job's
+//!   timeout is a deadline on the host's clock. A thread's answer comes in through the
+//!   completion queue (real mode) or at the script step `await-work` (the simulation).
+//!
 //! - **`every` subscriptions** (DL1) tick at the multiples of their period on the
 //!   host's clock, which starts at 0 (BOINK_SPECS 5, as the native runner): in the
 //!   simulation `advance` ticks them in time order with the timers (a tick before the
@@ -81,6 +87,8 @@
 //!     expect running N                   live tasks
 //!     expect now MS                      the virtual clock
 //!     max_tasks N                        lower the live-task limit (R15)
+//!     worker-pool N                      at most N job threads (before the first job)
+//!     await-work                         deliver job answers until no job is in flight
 //!     expect abandoned N                 tasks abandoned so far (crash, overflow, watchdog)
 //!     expect call KIND STATUS            the answer's status to kind KIND asked off a task (99 unknown: 3)
 //!     real                               start the real host (wall clock, HTTP, stdio)
@@ -116,6 +124,7 @@ const ws_mod = @import("ws.zig");
 
 const E = engine_mod.Engine(tree_mod.Tree);
 const S = roc.sched.Sched(roc.Glue);
+const jobs = roc.jobs;
 const TaskId = roc.sched.TaskId;
 const Callable = abi.RocErasedCallable;
 const RocStr = abi.RocStr;
@@ -347,6 +356,15 @@ fn currentInfo() ?*Info {
 pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     const eq = std.mem.eql;
     const cmd = w[0];
+    // `core.Worker`: the job threads.
+    if (eq(u8, cmd, "worker-pool") and w.len == 2) {
+        jobs.setLimit(std.fmt.parseInt(u32, w[1], 10) catch return badUsage("worker-pool N"));
+        return true;
+    }
+    if (eq(u8, cmd, "await-work") and w.len == 1) {
+        if (mode != .record) awaitWork();
+        return true;
+    }
     // WebSockets (phase 13): `ws ...`, `expect sent ...`, `expect conns N`.
     if (wsCommand(w)) return true;
     // Batch 3C: files, children, choosers, env, clipboard.
@@ -477,6 +495,8 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     sched.busy_hosts = BUSY_HOSTS;
     roc.log_crash_itself = true;
     E.on_free = &onFree;
+    // The simulation's thread answers wait for `await-work`: no wake.
+    initJobs(null);
     E.delay_timer = &delayTimer;
     vnow = 0;
     woke_epoch = E.epoch();
@@ -571,6 +591,8 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     E.on_free = &onFree;
     E.delay_timer = &delayTimer;
     woke_epoch = E.epoch();
+    job_wake.queue = &real.queue;
+    initJobs(&jobWake);
     const hosted = @import("hosted.zig");
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
@@ -607,7 +629,7 @@ pub fn realStats() RealStats {
 pub fn idle() bool {
     if (sched.runnable() > 0 or sched.yielded() > 0) return false;
     if (sched.nextDeadline() != null) return false;
-    if (pending.count() > 0) return false;
+    if (pending.count() > 0 or jobs.inFlight()) return false;
     if (real.queue.head.load(.acquire) != null) return false;
     if (tree) |t| if (events_seen < t.task_events.items.len) return false;
     return true;
@@ -623,12 +645,14 @@ pub fn realTurn(max_ns: u64) void {
         if (sched.nextDeadline()) |d| wait = @min(wait, d -| roc.sched.now());
         if (realEveryBound()) |b| wait = @min(wait, b);
         if (nextDelay()) |d| wait = @min(wait, d -| sched.clock());
+        if (jobs.nextDeadline()) |d| wait = @min(wait, d -| sched.clock());
     }
     if (wait > 0) {
         const wms: i32 = @intCast(@min((wait + ms - 1) / ms, std.math.maxInt(i32)));
         _ = real.efd.wait(wms);
     } else real.efd.consume();
     drain();
+    jobs.expire(sched.clock());
     realStorage();
     realEvery();
     fireDelays(sched.clock());
@@ -658,7 +682,8 @@ pub fn waitBound() ?u64 {
     if (sched.runnable() > 0 or sched.yielded() > 0) return 0;
     if (real.queue.head.load(.acquire) != null) return 0;
     if (tree) |t| if (events_seen < t.task_events.items.len) return 0;
-    const deadline: ?u64 = if (sched.nextDeadline()) |d| @min(d, nextDelay() orelse d) else nextDelay();
+    var deadline: ?u64 = if (sched.nextDeadline()) |d| @min(d, nextDelay() orelse d) else nextDelay();
+    if (jobs.nextDeadline()) |d| deadline = @min(d, deadline orelse d);
     const timer: ?u64 = if (deadline) |d| d -| sched.clock() else null;
     const next_tick = realEveryBound();
     if (timer == null) return next_tick;
@@ -711,6 +736,11 @@ pub fn runFor(ns: u64) void {
 fn drain() void {
     var b = real.queue.drain();
     while (b.next()) |c| {
+        if (c.waiter.task == JOB_TASK) {
+            real.queue.destroy(c);
+            jobs.deliver();
+            continue;
+        }
         if (c.waiter.task == WATCH_TASK) {
             storeExternal();
             real.queue.destroy(c);
@@ -787,6 +817,8 @@ fn shutdownReal() bool {
 
 /// Flush and stop stdio and HTTP (their threads end), drop what is still queued.
 fn stopIo() void {
+    // The job threads first: none wakes the queue after this.
+    stopJobs();
     // The WebSocket IO threads first (they use the HTTP client's `Io`).
     stopWs();
     // Batch 3C: children killed, the job pool and the watch thread joined.
@@ -1046,6 +1078,7 @@ pub fn deinit() void {
     E.on_free = null;
     E.delay_timer = null;
     delays.clearAndFree(gpa);
+    stopJobs();
     sched.deinit();
     for (snaps.items) |sn| {
         abi.roc_drop_model(sn.model);
@@ -1101,12 +1134,14 @@ fn advance(by: u64) void {
         const d_timer = sched.nextDeadline();
         const d_every = nextEvery(vnow);
         const d_delay = nextDelay();
-        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64));
+        const d_job = jobs.nextDeadline();
+        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64));
         if (d > target) break;
         const before = vnow;
         vnow = @max(vnow, d);
         if (d_every == d) tickEvery(before, vnow, vnow / ms);
         if (d_delay == d) fireDelays(vnow);
+        if (d_job == d) jobs.expire(vnow);
         settle();
     }
     vnow = target;
@@ -1260,6 +1295,8 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     i.canceled = true;
     counts.canceled += 1;
     note("t{d} cancel ({s})", .{ i.serial, why });
+    // Its worker jobs go with it (`on_cancel`).
+    jobs.askerGone(t.id);
 }
 
 fn findKey(anchor: u64, key: []const u8) ?usize {
@@ -1540,6 +1577,7 @@ fn onEnd(t: *S.Task) void {
     t.info = null;
     if (json_trace != null) jsonEvent("E", i.serial, "task", 0, if (t.state == .crashed) "crashed" else if (i.canceled) "canceled" else "end");
     counts.ended += 1;
+    jobs.askerGone(t.id);
     // A task abandoned in an IO wait (a crash of a child, R14): its wait goes.
     if (pending.fetchRemove(t.id)) |kv| {
         if (kv.value.done) |c| real.queue.destroy(c);
@@ -1568,7 +1606,7 @@ fn onEnd(t: *S.Task) void {
                 if (t.why == .watchdog) "abandoned by the watchdog" else "crashed",
                 i.path,
                 msg,
-                roc.live,
+                roc.live.load(.monotonic),
             }) catch "[host] task crashed";
             std.debug.print("{s}\n", .{l});
             applog.line(l);
@@ -1785,7 +1823,7 @@ fn taskKind(kind: u32) bool {
 
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78 => true,
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141 => true,
         else => false,
     };
 }
@@ -1857,7 +1895,7 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             },
         }
     };
-    if (kind != 3 and (kind == 1 or kind == 2 or kind == 10 or kind == 13)) i.busy_turns = 0;
+    if (kind != 3 and (kind == 1 or kind == 2 or kind == 10 or kind == 13 or kind == 141)) i.busy_turns = 0;
     switch (kind) {
         2 => {
             a.release();
@@ -1948,13 +1986,118 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             }
             return answer(200, 0, "", "");
         },
-        // GPU and Worker kinds (GPU2): DVUI has no GPU path yet (status 3, `not on dvui`).
-        120...149 => return answer(3, 0, "not on dvui", ""),
+        // `core.Worker` (hostlib/jobs).
+        140 => {
+            if (i.canceled) {
+                a.release();
+                return answer(2, 0, "", "");
+            }
+            const id = jobs.submit(i.id, a.text(), a.body());
+            a.release();
+            return answer(200, id, "", "");
+        },
+        141 => {
+            a.release();
+            return workerWait(i, num);
+        },
+        142 => {
+            a.release();
+            jobs.cancel(num);
+            return answer(200, 0, "", "");
+        },
+        // GPU kinds (GPU2): DVUI has no GPU path yet (status 3, `not on dvui`).
+        120...139, 143...149 => return answer(3, 0, "not on dvui", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");
         },
     }
+}
+
+// ---------------------------------------------------------------- core.Worker (kinds 140 to 142)
+
+/// Completions of the job threads: `drain` delivers the jobs' answers.
+const JOB_TASK: u64 = std.math.maxInt(u64) - 16;
+
+/// The completion queue that a job thread wakes: null after the real host stopped its jobs.
+var job_wake: struct { lock: completion.Lock = .{}, queue: ?*completion.Queue = null } = .{};
+
+fn jobWake() void {
+    job_wake.lock.lock();
+    defer job_wake.lock.unlock();
+    if (job_wake.queue) |q| q.postOrStatus(.{ .task = JOB_TASK, .seq = 0 }, completion.status.ready, 0, "", "");
+}
+
+fn jobClock() u64 {
+    return @intCast(clockNs());
+}
+
+fn jobNotify(w: jobs.Waiter) void {
+    sched.wakeIf(w.task, w.seq);
+}
+
+fn initJobs(wake: ?*const fn () void) void {
+    jobs.init(.{ .gpa = gpa, .run = &workerRun, .wake = wake, .clock = &jobClock, .notify = &jobNotify, .fatal = &guard.fatal });
+}
+
+fn stopJobs() void {
+    jobs.deinit();
+    job_wake.lock.lock();
+    defer job_wake.lock.unlock();
+    job_wake.queue = null;
+}
+
+/// `run` of the job pool: the app's `roc_job` on a job thread, on its fiber. The message is
+/// consumed by Roc; the answer list is copied into `gpa` and dropped.
+fn workerRun(msg: []const u8) []u8 {
+    const arg = Bytes.fromSlice(msg, &roc.host);
+    jobs.roc(true);
+    const r = abi.roc_job(arg);
+    jobs.roc(false);
+    const out = gpa.dupe(u8, r.items()) catch jobs.lost(jobs.onJob().?, "out of memory");
+    r.decref(&roc.host);
+    return out;
+}
+
+/// Kind 141: park until job `id` has an answer; a canceled wait cancels the job.
+fn workerWait(i: *Info, id: u64) Answer {
+    while (true) {
+        if (jobs.answerOf(id)) |x| {
+            const r = answer(x.status, 0, x.text, x.body);
+            jobs.release(id);
+            return r;
+        }
+        const seq = sched.beginWait() orelse {
+            jobs.cancel(id);
+            return waitStatus(false);
+        };
+        jobs.setWaiter(id, .{ .task = i.id, .seq = seq });
+        if (!sched.endWait()) {
+            jobs.cancel(id);
+            return waitStatus(false);
+        }
+    }
+}
+
+/// `await-work`: deliver job answers and run the tasks until no job is in flight.
+fn awaitWork() void {
+    var turns: usize = 0;
+    while (turns < MAX_TURNS) : (turns += 1) {
+        switch (jobs.waitReply(20_000)) {
+            0 => return,
+            1 => {
+                jobs.deliver();
+                if (mode == .real) realSettle() else settle();
+            },
+            else => return fail("await-work: no job answered in 20 s", .{}),
+        }
+    }
+    fail("await-work: more than {d} answers", .{MAX_TURNS});
+}
+
+/// Some task or job was abandoned, so Roc memory it held is leaked on purpose.
+pub fn leaking() bool {
+    return abandoned() > 0 or jobs.leaks() > 0;
 }
 
 /// Milliseconds since the Unix epoch (kind 5 in the real host).

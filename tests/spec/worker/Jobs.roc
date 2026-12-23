@@ -20,9 +20,13 @@ Jobs := [].{
 	entries = [Worker.entry(sum), Worker.entry(spin), Worker.entry(boom), Worker.entry(deep)]
 
 	view : View(Jobs.Model)
-	view =
+	view = Jobs.view_of("vstack", "text")
+
+	## The buttons and the log in a `column` element with the log in a `line` element.
+	view_of : Str, Str -> View(Jobs.Model)
+	view_of = |column, line|
 		View.el(
-			"vstack",
+			column,
 			[],
 			[
 				button("sum", sum!),
@@ -35,7 +39,7 @@ Jobs := [].{
 				button("many", many!),
 				View.el("button", [Static("id", "latest"), On("click", 0, With(|s, _, _, _, ctx| latest_run!(s, ctx, latest!)))], [View.text("latest")]),
 				View.el("button", [Static("id", "stop"), On("click", 0, With(|s, _, _, _, ctx| latest_run!(s, ctx, stop_latest!)))], [View.text("stop")]),
-				View.el("text", [Static("id", "log")], [View.text_of(|m| Str.join_with(m.log, ", "))]),
+				View.el(line, [Static("id", "log")], [View.text_of(|m| Str.join_with(m.log, ", "))]),
 			],
 		)
 }

@@ -684,6 +684,7 @@ Step := [
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
 			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) | ExpectSubs(_) | ExpectTitle(_) => Bool.True
+			WorkerPool(_) | AwaitWork => Bool.True
 			Scheme(_) | Motion(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) | StorageChanged(_) => Bool.True
 			# The router's history (DV3): the host keeps its stack (`platforms/dvui/host/nav.zig`).

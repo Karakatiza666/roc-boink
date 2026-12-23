@@ -20,3 +20,6 @@ pub const use_dvui = true;
 pub const has_window = dvui.backend.kind == .sdl3;
 pub const loop = if (has_window) @import("loop.zig") else struct {};
 pub const main = host.main;
+pub const fiber = host.fiber;
+pub const guard = host.guard;
+pub const os = host.os;

@@ -12,6 +12,7 @@
 #                   last line `[dvui-test] NAME: N runs, 0 failed`; it exits 1 when a run fails. The
 #                   step checks the lines below too:
 #                     [dvui-test] fiber: 34 runs, 0 failed
+#                     [dvui-test] ok jobs-unit
 #                     [dvui-test] ok os-unit
 #                     PASS search.test.txt: seeds 0 to 20, the same driver lines, golden equal
 #                     PASS route.txt
@@ -19,7 +20,7 @@
 #                     [dvui-test] ok counter-speed --smoke (output equals counter.ops)
 #                     [dvui-test] ok stdio-speed --run (output equals stdio.expected)
 #                     [host] exit check: code 0, live 0, ... (stdio; no line `[host] exit check FAILED`)
-#                     [dvui-test] sched: 7 runs, 0 failed
+#                     [dvui-test] sched: 8 runs, 0 failed
 #
 # The bundle jobs (docs/DVUI_PARITY_DESIGN.md 8.4): the release bundle of four targets, then each
 # target's smoke (scripts/dvui-target-smoke.sh) on its runner.
@@ -118,13 +119,14 @@ jobs:
           fails=0
           need() { grep -qF "$2" "ci-logs/$1.log" || { echo "missing in $1.log: $2"; fails=$((fails + 1)); }; }
           need fiber '[dvui-test] fiber: 34 runs, 0 failed'
+          need sched '[dvui-test] ok jobs-unit'
           need sched '[dvui-test] ok os-unit'
           need sched 'PASS search.test.txt: seeds 0 to 20, the same driver lines, golden equal'
           need sched 'PASS route.txt'
           need sched 'PASS lookup.test.txt: seeds 0 to 20, the same driver lines'
           need sched '[dvui-test] ok counter-speed --smoke (output equals counter.ops)'
           need sched '[dvui-test] ok stdio-speed --run (output equals stdio.expected)'
-          need sched '[dvui-test] sched: 7 runs, 0 failed'
+          need sched '[dvui-test] sched: 8 runs, 0 failed'
           grep -q '^\[host\] exit check: code 0, live 0,' ci-logs/sched.log || { echo "missing in sched.log: [host] exit check: code 0, live 0, ..."; fails=$((fails + 1)); }
           if grep -q 'exit check FAILED' ci-logs/sched.log; then echo "sched.log: an exit check failed"; fails=$((fails + 1)); fi
           [ "$fails" = 0 ]

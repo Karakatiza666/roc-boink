@@ -1127,14 +1127,14 @@ pub fn run(path: []const u8) u8 {
     tree.deinit();
     if (abandoned > 0) {
         // The leak differs between builds: on stderr, out of the golden output.
-        std.debug.print("[host] live {d} at exit, leaked by {d} abandoned task(s)\n", .{ roc.live, abandoned });
+        std.debug.print("[host] live {d} at exit, leaked by {d} abandoned task(s)\n", .{ roc.live.load(.monotonic), abandoned });
         out.print(gpa, "{s}: {d} events, law after each; live (the leak of {d} abandoned task(s) allowed), tree nodes left {d}\n", .{ if (r.failed) "FAILED" else "passed", events, abandoned, tree_live }) catch {};
         if (r.failed) return 1;
         return if (tree_live == 0) 0 else 1;
     }
-    out.print(gpa, "{s}: {d} events, law after each; live {d}, tree nodes left {d}\n", .{ if (r.failed) "FAILED" else "passed", events, roc.live, tree_live }) catch {};
+    out.print(gpa, "{s}: {d} events, law after each; live {d}, tree nodes left {d}\n", .{ if (r.failed) "FAILED" else "passed", events, roc.live.load(.monotonic), tree_live }) catch {};
     if (r.failed) return 1;
-    return if (roc.live == 0 and tree_live == 0) 0 else 1;
+    return if ((roc.live.load(.monotonic) == 0 or roc.jobs.leaks() > 0) and tree_live == 0) 0 else 1;
 }
 
 // ---------------------------------------------------------------- RT1a: the counters against `expect calls`

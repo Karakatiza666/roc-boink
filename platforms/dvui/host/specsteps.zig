@@ -735,6 +735,8 @@ const Spec = struct {
         if ((eq(u8, cmd, "scheme") or eq(u8, cmd, "motion")) and w.len == 2) return s.line(w, nth);
         // `expect-tasks "name key"...`: the script's `expect tasks`; `wait MS`: its real-mode wait.
         if (eq(u8, cmd, "expect-tasks")) return s.prefixed("expect", "tasks", w[1..], nth);
+        // `core.Worker` (`Step.dvui_runs`): the tasks' job threads.
+        if (eq(u8, cmd, "await-work") or eq(u8, cmd, "worker-pool")) return s.line(w, nth);
         if (eq(u8, cmd, "wait") and w.len == 2) return s.line(w, nth);
         if (eq(u8, cmd, "advance") and w.len == 2) {
             // The walk: the simulation's clock with `(seed N)`, and DVUI's frames.
@@ -1251,8 +1253,8 @@ pub fn run(path: []const u8) u8 {
     hosted.dropStarted();
     const tree_live = tree.liveCount();
     tree.deinit();
-    const clean = walk_ok and tasks_ok and io_ok and checks_ok and tree_live == 0 and (roc.live == 0 or abandoned > 0);
-    if (!clean) std.debug.print("[host] spec: the end is not clean: tasks left {}, live Roc allocations {d}, tree nodes left {d}, IO threads or fds left {}, checks armed with no step after it {}, the walk's end failed {}\n", .{ !tasks_ok, roc.live, tree_live, !io_ok, !checks_ok, !walk_ok });
+    const clean = walk_ok and tasks_ok and io_ok and checks_ok and tree_live == 0 and (roc.live.load(.monotonic) == 0 or abandoned > 0 or roc.jobs.leaks() > 0);
+    if (!clean) std.debug.print("[host] spec: the end is not clean: tasks left {}, live Roc allocations {d}, tree nodes left {d}, IO threads or fds left {}, checks armed with no step after it {}, the walk's end failed {}\n", .{ !tasks_ok, roc.live.load(.monotonic), tree_live, !io_ok, !checks_ok, !walk_ok });
     if (!clean) return 3;
     return if (failed == 0 and lines.items.len > 0) 0 else 1;
 }

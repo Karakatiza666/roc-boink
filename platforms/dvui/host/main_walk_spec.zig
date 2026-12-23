@@ -13,3 +13,6 @@ comptime {
 pub const use_dvui = true;
 pub const spec_steps = true;
 pub const main = host.main;
+pub const fiber = host.fiber;
+pub const guard = host.guard;
+pub const os = host.os;

@@ -40,9 +40,12 @@
 //! and links each app with `zig cc host.o app.a` (about 0.1 s instead of an 11 s host
 //! compile per app).
 const std = @import("std");
-const os = @import("os.zig");
+pub const os = @import("os.zig");
 const sys = os.sys;
 const roc = @import("roc.zig");
+// The root is the `sched` of the module `worker_jobs` (hostlib/jobs): one scheduler and guard.
+pub const fiber = roc.sched.fiber;
+pub const guard = roc.guard;
 const abi = roc.abi;
 
 comptime {
@@ -206,10 +209,10 @@ fn smoke(args: []const []const u8) u8 {
     r.decref(&roc.host);
     abi.roc_drop_model(model);
     model = null;
-    print("live {d}\n", .{roc.live});
+    print("live {d}\n", .{roc.live.load(.monotonic)});
     writeAll(1, out.items);
     out.deinit(gpa);
-    return if (roc.live == 0) 0 else 1;
+    return if (roc.live.load(.monotonic) == 0) 0 else 1;
 }
 
 /// The threads that run host code (`os.threadCount`; unknown, macOS: 1, so the check passes).
@@ -272,9 +275,9 @@ fn runHeadless(args: []const []const u8) u8 {
         threads = threadsNow();
     }
     const fds = fdsNow();
-    const live_ok = roc.live == 0 or st.abandoned > 0;
+    const live_ok = roc.live.load(.monotonic) == 0 or st.abandoned > 0 or roc.jobs.leaks() > 0;
     std.debug.print("[host] exit check: code {d}, live {d}{s}, tasks {s}, tree nodes {d}, threads {d}, fds {d} (start {d}); {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused\n", .{
-        code,                                           roc.live,
+        code,                                           roc.live.load(.monotonic),
         if (st.abandoned > 0) " (abandoned tasks leak)" else "", if (clean) "0" else "left",
         tree_live,                                      threads,
         fds,                                            fds0,

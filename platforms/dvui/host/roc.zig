@@ -10,6 +10,9 @@
 //!   mark (a guard hit inside host code is fatal). Hosted functions do the same
 //!   (`hosted.zig`). The model is `tests/dvui/fiberpf/host.zig`.
 //! - **`roc_crashed`.** On a fiber: abandon the task (R14). On the main stack: fatal.
+//! - **Job threads** (`core.Worker`, hostlib/jobs): `roc_job` runs on them, so `live` and
+//!   `total` are atomic. In a job, an allocation is a stop point, a crash or a lack of memory
+//!   loses the job only, and `dbg` and `expect` write to standard error.
 //! - **Boxed functions** are called with `callErased` (the same ABI as the wasm host)
 //!   and dropped with `abi.decrefErasedCallable`. The callee borrows the function and
 //!   consumes its argument.
@@ -17,31 +20,41 @@ const std = @import("std");
 pub const abi = @import("roc_platform_abi.zig");
 pub const sched = @import("sched.zig");
 pub const guard = sched.guard;
+pub const jobs = @import("worker_jobs");
 
 extern fn malloc(n: usize) ?*anyopaque;
 extern fn free(p: ?*anyopaque) void;
 extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 
-/// Roc allocations not freed yet.
-pub var live: isize = 0;
-/// Roc allocations made.
-pub var total: usize = 0;
+/// Roc allocations not freed yet (atomic: job threads allocate).
+pub var live: std.atomic.Value(isize) = .init(0);
+/// Roc allocations made (atomic).
+pub var total: std.atomic.Value(usize) = .init(0);
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
     guard.enterHost();
     defer guard.leaveHost();
+    const job = jobs.onJob();
+    if (job) |t| jobs.check(t);
     // glibc's malloc aligns to 16, the largest alignment Roc asks for on x86_64.
-    if (alignment > 16) guard.fatal("roc_alloc: alignment > 16");
-    live += 1;
-    total += 1;
-    return malloc(len) orelse guard.fatal("out of memory");
+    if (alignment > 16) {
+        if (job) |t| jobs.lost(t, "roc_alloc: alignment > 16");
+        guard.fatal("roc_alloc: alignment > 16");
+    }
+    const p = malloc(len) orelse {
+        if (job) |t| jobs.lost(t, "out of memory");
+        guard.fatal("out of memory");
+    };
+    _ = live.fetchAdd(1, .monotonic);
+    _ = total.fetchAdd(1, .monotonic);
+    return p;
 }
 
 export fn roc_dealloc(p: ?*anyopaque, alignment: usize) callconv(.c) void {
     _ = alignment;
     guard.enterHost();
     defer guard.leaveHost();
-    live -= 1;
+    _ = live.fetchSub(1, .monotonic);
     free(p);
 }
 
@@ -49,18 +62,32 @@ export fn roc_realloc(p: ?*anyopaque, n: usize, alignment: usize) callconv(.c) ?
     _ = alignment;
     guard.enterHost();
     defer guard.leaveHost();
-    return realloc(p, n) orelse guard.fatal("out of memory");
+    const job = jobs.onJob();
+    if (job) |t| jobs.check(t);
+    return realloc(p, n) orelse {
+        if (job) |t| jobs.lost(t, "out of memory");
+        guard.fatal("out of memory");
+    };
 }
 
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
+    if (jobs.onThread()) return jobNote("[roc] dbg: ", b[0..l]);
     std.debug.print("[roc] dbg: {s}\n", .{b[0..l]});
 }
 
 /// Inline `expect`s that failed so far (a `--boink-test` step fails on a new one).
 pub var expects_failed: usize = 0;
 
+/// A line of a job thread on standard error, as host code (a stop waits for its end).
+fn jobNote(prefix: []const u8, m: []const u8) void {
+    guard.enterHost();
+    defer guard.leaveHost();
+    jobs.stderr(prefix, m);
+}
+
 export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
-    expects_failed += 1;
+    _ = @atomicRmw(usize, &expects_failed, .Add, 1, .monotonic);
+    if (jobs.onThread()) return jobNote("[roc] expect failed: ", b[0..l]);
     std.debug.print("[roc] expect failed: {s}\n", .{b[0..l]});
 }
 
@@ -71,13 +98,14 @@ pub var crash_len: usize = 0;
 pub var log_crash_itself: bool = false;
 
 export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
+    if (jobs.onJob()) |t| jobs.crashed(t, b[0..l]);
     if (guard.onFiber()) {
         crash_len = @min(l, crash_msg.len);
         @memcpy(crash_msg[0..crash_len], b[0..crash_len]);
-        if (!log_crash_itself) std.debug.print("[host] task crashed: {s} (live allocations {d})\n", .{ b[0..l], live });
+        if (!log_crash_itself) std.debug.print("[host] task crashed: {s} (live allocations {d})\n", .{ b[0..l], live.load(.monotonic) });
         guard.abandon(.crash);
     }
-    std.debug.print("[host] crashed on the main stack: {s} (live allocations {d})\n", .{ b[0..l], live });
+    std.debug.print("[host] crashed on the main stack: {s} (live allocations {d})\n", .{ b[0..l], live.load(.monotonic) });
     var buf: [600]u8 = undefined;
     guard.fatal(std.fmt.bufPrint(&buf, "roc_crashed on the main stack: {s}", .{b[0..@min(l, 512)]}) catch "roc_crashed on the main stack");
 }

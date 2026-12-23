@@ -847,10 +847,10 @@ pub fn run(args_in: []const []const u8) u8 {
     if (st.input) |in| in.deinit();
     const code: u8 = exit_code orelse 0;
     if (!st.check) return code;
-    const live_ok = roc.live == 0 or stats.abandoned > 0;
+    const live_ok = roc.live.load(.monotonic) == 0 or stats.abandoned > 0 or roc.jobs.leaks() > 0;
     std.debug.print("[host] exit check: code {d} ({s}), live {d}{s}, tasks {s}, tree nodes {d}; {d} frames, {d} wakeups, {d} tasks started, {d} completions applied, {d} stale dropped, {d} misused, {d} check failure(s)\n", .{
         code,                                                   if (exit_code == null) "window closed" else "exit!",
-        roc.live,                                               if (stats.abandoned > 0) " (abandoned tasks leak)" else "",
+        roc.live.load(.monotonic),                                               if (stats.abandoned > 0) " (abandoned tasks leak)" else "",
         if (clean) "0" else "left",                             tree_live,
         st.frames,                                              st.wakeups,
         stats.started,                                          stats.applied,

@@ -4,7 +4,7 @@ import Codec
 ## Roc jobs off the UI thread (docs/design/gpu-worker-design.md 7.1): a job is a pure
 ## function with a name, bytes in and bytes out, over `Io.op!` kinds 140 to 142. The host
 ## runs it away from the UI thread: the web host on a dedicated worker with its own wasm
-## instance, the macOS, iOS and Android hosts on a thread of their pool. A host with no pool
+## instance, the macOS, iOS, Android and DVUI hosts on a thread of their pool. A host with no pool
 ## answers `Unsupported`.
 ##
 ## The app lists its jobs in `main`, so a worker finds them by name:

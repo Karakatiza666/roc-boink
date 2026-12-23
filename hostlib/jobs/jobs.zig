@@ -5,15 +5,18 @@
 //! output, 0 and the error text, or nothing when `main` has no jobs. No Roc value crosses threads:
 //! the message and the answer are copies in `gpa`.
 //!
-//! The module imports no host root. The host gives the heap, `run`, the wake and its clock
+//! The module imports the host's `sched` (the host root on DVUI, a module on the engine hosts),
+//! so its threads share the stack guard with the tasks. The host gives the heap, `run`, the wake and its clock
 //! (`Config`), and calls the hooks of its Roc runtime symbols (`onJob`, `check`, `lost`, `crashed`).
-//! macOS, iOS and Android use it from platforms/macos/engine; DVUI can use it too (design 7.5).
+//! macOS, iOS and Android use it from platforms/macos/engine; DVUI (Linux, macOS, Windows) from
+//! platforms/dvui/host/tasks.zig. The threads and their lock are pthreads, on Windows `std.Thread`
+//! with an SRW lock and condition variables.
 //!
 //! | Part | Rule |
 //! | --- | --- |
 //! | Pool | at most `limit` threads (the cores less one, 1 to 8; `BOINK_WORKERS`); a FIFO queue; one job a thread |
 //! | Guard | a thread calls `guard.adoptThread` (its own abandon hook, abandon stack and alternate signal stack) and runs each job on a fiber that the guard knows (`enterFiber`): the canary, a guard hit and `roc_crashed` lose only that job |
-//! | Stop | a cancel (`Stop`) or a timeout sets the stop flag and calls `guard.interrupt`: Roc code is left at once, host code when it ends; the thread then ends, and what the job held leaks |
+//! | Stop | a cancel (`Stop`) or a timeout sets the stop flag and calls `guard.interrupt` (a signal; on Windows the suspended thread's context is moved): Roc code is left at once, host code when it ends; the thread then ends, and what the job held leaks (`leaks`) |
 //! | Finish | a canceled `Finish` job runs on (at most `FINISH_NS` with no timeout); its answer is dropped |
 //! | Answers | a thread queues its reply and calls `wake` (none in test builds: `waitReply`); the main thread calls `deliver` |
 //! | Deadlines | from the request, on the host's clock: the host calls `expire` and merges `nextDeadline` into its wake |
@@ -26,7 +29,9 @@ const sched_mod = @import("sched");
 
 const fiber = sched_mod.fiber;
 const guard = sched_mod.guard;
+const os = sched_mod.os;
 const c = std.c;
+const is_windows = builtin.os.tag == .windows;
 
 /// A job's fiber stack: reserved, committed as it is used.
 const JOB_STACK = 16 * 1024 * 1024;
@@ -62,6 +67,17 @@ pub const Config = struct {
 
 var cfg: Config = undefined;
 var ON = false;
+
+// kernel32 (Windows only).
+const SrwLock = extern struct { p: ?*anyopaque = null };
+const WinCond = extern struct { p: ?*anyopaque = null };
+extern "kernel32" fn AcquireSRWLockExclusive(l: *SrwLock) callconv(.winapi) void;
+extern "kernel32" fn ReleaseSRWLockExclusive(l: *SrwLock) callconv(.winapi) void;
+extern "kernel32" fn SleepConditionVariableSRW(cv: *WinCond, l: *SrwLock, ms: u32, flags: u32) callconv(.winapi) i32;
+extern "kernel32" fn WakeConditionVariable(cv: *WinCond) callconv(.winapi) void;
+
+const Mutex = if (is_windows) SrwLock else c.pthread_mutex_t;
+const Cond = if (is_windows) WinCond else c.pthread_cond_t;
 
 // libc (libSystem, bionic, glibc), declared here so the module needs no libc module.
 const Timespec = extern struct { sec: i64, nsec: i64 };
@@ -99,7 +115,7 @@ pub const Thread = struct {
     /// The thread left its loop: no signal goes to it any more.
     ended: bool = false,
     tid: guard.ThreadId = undefined,
-    cond: c.pthread_cond_t = .{},
+    cond: Cond = .{},
     /// Set by the main thread; read at each allocation and before the Roc call.
     stop: std.atomic.Value(bool) = .init(false),
     // The main thread only.
@@ -143,9 +159,9 @@ const Job = struct {
 /// An answer of kind 141, borrowed until `release`.
 pub const Answer = struct { status: u16, body: []const u8 = &.{}, text: []const u8 = &.{} };
 
-var M: c.pthread_mutex_t = .{};
+var M: Mutex = .{};
 /// Signaled when a reply is queued (`waitReply`).
-var DONE: c.pthread_cond_t = .{};
+var DONE: Cond = .{};
 var replies: std.ArrayList(Reply) = .empty;
 var closed = false;
 var wake_asked = false;
@@ -159,6 +175,8 @@ var thread_serial: u32 = 0;
 var limit_set: u32 = 0;
 /// Threads out of the pool that have not ended yet, as far as the main thread knows.
 var zombies: u32 = 0;
+/// Jobs that were stopped or lost: what they held leaks.
+var leaked: u32 = 0;
 /// Some job thread was started: the runtime hooks look at the thread-local state.
 var ANY: bool = false;
 
@@ -173,10 +191,23 @@ fn oom() noreturn {
 }
 
 fn lock() void {
+    if (is_windows) return AcquireSRWLockExclusive(&M);
     _ = pthread_mutex_lock(&M);
 }
 fn unlock() void {
+    if (is_windows) return ReleaseSRWLockExclusive(&M);
     _ = pthread_mutex_unlock(&M);
+}
+fn condWait(cv: *Cond) void {
+    if (is_windows) {
+        _ = SleepConditionVariableSRW(cv, &M, std.math.maxInt(u32), 0);
+        return;
+    }
+    _ = pthread_cond_wait(cv, &M);
+}
+fn condSignal(cv: *Cond) void {
+    if (is_windows) return WakeConditionVariable(cv);
+    _ = pthread_cond_signal(cv);
 }
 
 /// Trace lines only in a test build (a root that declares `boink_test_entries`): 0 B in a release.
@@ -233,7 +264,7 @@ fn defaultLimit() u32 {
         } else |_| {}
     }
     // _SC_NPROCESSORS_ONLN: 58 in libSystem, 84 in glibc and bionic.
-    const n = sysconf(if (builtin.os.tag.isDarwin()) 58 else 84);
+    const n: i64 = if (is_windows) @intCast(std.Thread.getCpuCount() catch 2) else sysconf(if (builtin.os.tag.isDarwin()) 58 else 84);
     return @intCast(std.math.clamp(n - 1, 1, 8));
 }
 
@@ -389,7 +420,7 @@ fn pump() void {
         lock();
         t.msg = j.msg;
         t.job = j.id;
-        _ = pthread_cond_signal(&t.cond);
+        condSignal(&t.cond);
         unlock();
         j.msg = &.{};
         j.state = .running;
@@ -422,23 +453,39 @@ fn spawn() ?*Thread {
     const t = gpa().create(Thread) catch oom();
     t.* = .{ .serial = thread_serial, .stack = stack, .side = side, .alt = alt };
     ANY = true;
-    var attr: c.pthread_attr_t = undefined;
-    _ = pthread_attr_init(&attr);
-    _ = pthread_attr_setstacksize(&attr, THREAD_STACK);
-    var id: usize = 0;
-    const rc = pthread_create(&id, &attr, &threadMain, t);
-    _ = pthread_attr_destroy(&attr);
-    if (rc != 0) {
+    if (!startThread(t)) {
         stack.unmap();
         gpa().free(side);
         gpa().free(alt);
         gpa().destroy(t);
         return null;
     }
-    _ = pthread_detach(id);
     pool.append(gpa(), t) catch oom();
     trace("job thread {d}: started", .{t.serial});
     return t;
+}
+
+/// Start a detached thread on `threadMain`.
+fn startThread(t: *Thread) bool {
+    if (is_windows) {
+        const Win = struct {
+            fn run(a: *Thread) void {
+                _ = threadMain(a);
+            }
+        };
+        const th = std.Thread.spawn(.{ .stack_size = THREAD_STACK }, Win.run, .{t}) catch return false;
+        th.detach();
+        return true;
+    }
+    var attr: c.pthread_attr_t = undefined;
+    _ = pthread_attr_init(&attr);
+    _ = pthread_attr_setstacksize(&attr, THREAD_STACK);
+    var id: usize = 0;
+    const rc = pthread_create(&id, &attr, &threadMain, t);
+    _ = pthread_attr_destroy(&attr);
+    if (rc != 0) return false;
+    _ = pthread_detach(id);
+    return true;
 }
 
 /// Take `t` out of the pool and stop it: its Roc code is left, then it ends. The main thread
@@ -451,12 +498,13 @@ fn stopThread(t: *Thread, why: []const u8) void {
     if (t.current) |j| j.thread = null;
     t.current = null;
     zombies += 1;
+    leaked += 1;
     trace("job thread {d}: stopped ({s})", .{ t.serial, why });
     lock();
     t.detached = true;
     t.quit = true;
     t.stop.store(true, .release);
-    _ = pthread_cond_signal(&t.cond);
+    condSignal(&t.cond);
     if (t.ready and !t.ended) guard.interrupt(t.tid);
     unlock();
 }
@@ -538,6 +586,7 @@ pub fn deliver() void {
         }
         const job = j.?;
         t.?.current = null;
+        if (r.outcome != .done) leaked += 1;
         switch (job.state) {
             .running => if (r.outcome == .done) answered(job, r.out) else {
                 gpa().free(r.out);
@@ -581,6 +630,7 @@ fn busy() bool {
 /// came within `ms` of real time.
 pub fn waitReply(ms: u64) u32 {
     if (!ON) return 0;
+    if (is_windows) return winWaitReply(ms);
     var ts: Timespec = undefined;
     _ = clock_gettime(CLOCK_REALTIME, &ts);
     const end_ns = @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec)) + ms * std.time.ns_per_ms;
@@ -592,6 +642,30 @@ pub fn waitReply(ms: u64) u32 {
         if (!busy()) return 0;
         if (pthread_cond_timedwait(&DONE, &M, &abs) != 0) return if (replies.items.len > 0) 1 else if (busy()) 2 else 0;
     }
+}
+
+fn winWaitReply(ms: u64) u32 {
+    const end_ns = os.monoNs() + ms * std.time.ns_per_ms;
+    lock();
+    defer unlock();
+    while (true) {
+        if (replies.items.len > 0) return 1;
+        if (!busy()) return 0;
+        const now = os.monoNs();
+        const left: u32 = if (now >= end_ns) 0 else @intCast(@min((end_ns - now) / std.time.ns_per_ms + 1, std.math.maxInt(u32) - 1));
+        if (left == 0 or SleepConditionVariableSRW(&DONE, &M, left, 0) == 0) return if (replies.items.len > 0) 1 else if (busy()) 2 else 0;
+    }
+}
+
+/// Jobs stopped or lost so far: an end check allows leaked Roc memory when not 0.
+pub fn leaks() u32 {
+    return leaked;
+}
+
+/// Jobs in flight (queued or running).
+pub fn inFlight() bool {
+    for (jobs.items) |j| if (j.state != .done) return true;
+    return false;
 }
 
 /// Threads and jobs now, for tests: the pool, the stopped threads not ended, queued, running.
@@ -613,7 +687,7 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
     t.tid = tid;
     t.ready = true;
     while (true) {
-        while (t.msg == null and !t.quit) _ = pthread_cond_wait(&t.cond, &M);
+        while (t.msg == null and !t.quit) condWait(&t.cond);
         if (t.quit) break;
         const msg = t.msg.?;
         const id = t.job;
@@ -626,7 +700,7 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
         const why = gpa().dupe(u8, t.why[0..t.why_len]) catch oom();
         replies.append(gpa(), .{ .thread = t.serial, .job = id, .outcome = t.outcome, .out = t.out, .why = why }) catch oom();
         t.out = &.{};
-        _ = pthread_cond_signal(&DONE);
+        condSignal(&DONE);
         const ask = cfg.wake != null and !wake_asked;
         wake_asked = true;
         unlock();
@@ -640,7 +714,7 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
     var ask = false;
     if (t.detached and !closed) {
         replies.append(gpa(), .{ .thread = t.serial, .job = 0, .outcome = .ended, .out = &.{}, .why = &.{} }) catch oom();
-        _ = pthread_cond_signal(&DONE);
+        condSignal(&DONE);
         ask = cfg.wake != null and !wake_asked;
         wake_asked = true;
     }
@@ -745,6 +819,11 @@ pub fn crashed(t: *Thread, m: []const u8) noreturn {
 
 /// `dbg` and `expect` on a job thread: stderr (the host log is the main thread's).
 pub fn stderr(prefix: []const u8, m: []const u8) void {
+    if (is_windows) {
+        os.writeStderr(prefix);
+        os.writeStderr(m);
+        return os.writeStderr("\n");
+    }
     _ = write(2, prefix.ptr, prefix.len);
     _ = write(2, m.ptr, m.len);
     _ = write(2, "\n", 1);
@@ -800,7 +879,6 @@ noinline fn deep(n: u64) u64 {
     return n -% deep(n - 1);
 }
 
-extern fn usleep(us: c_uint) c_int;
 
 var test_now: u64 = 0;
 var test_woken: u32 = 0;
@@ -843,7 +921,7 @@ fn drain() !void {
 }
 
 test "jobs: a sum, a crash, a name main lacks, a timeout of a pure loop and a cancel, then the pool works" {
-    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
     testInit(1);
     defer deinit();
 
@@ -880,7 +958,7 @@ test "jobs: a sum, a crash, a name main lacks, a timeout of a pure loop and a ca
 
     // A cancel of a running pure loop: the job goes (a wait answers 2), the thread ends.
     const k = submit(2, "spin\t0\t0", "");
-    _ = usleep(20_000);
+    os.sleepNs(20 * std.time.ns_per_ms);
     cancel(k);
     try testing.expectEqual(@as(u16, 2), answerOf(k).?.status);
     try drain();
@@ -888,7 +966,7 @@ test "jobs: a sum, a crash, a name main lacks, a timeout of a pure loop and a ca
 
     // A job that allocates in a loop stops at an allocation (the asker went).
     _ = submit(3, "alloc\t0\t0", "");
-    _ = usleep(20_000);
+    os.sleepNs(20 * std.time.ns_per_ms);
     askerGone(3);
     try drain();
     try testing.expectEqual(@as(u32, 0), counts().zombies);
@@ -902,7 +980,7 @@ test "jobs: a sum, a crash, a name main lacks, a timeout of a pure loop and a ca
 }
 
 test "jobs: a stack overflow hits the job thread's guard; the job is lost, the thread goes on" {
-    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
     testInit(1);
     defer deinit();
     const o = submit(1, "deep\t0\t0", "100000000");

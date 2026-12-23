@@ -156,22 +156,30 @@ pub fn abandon(why: Reason) noreturn {
 /// A job thread's own abandon hook and the top of its abandon stack (0: the UI thread's).
 threadlocal var thread_hook: ?*const fn (Reason) noreturn = null;
 threadlocal var thread_top: usize = 0;
+/// Windows: the base of that abandon stack (the TEB limits of a fault's trampoline) and the thread's handle.
+threadlocal var thread_base: usize = 0;
+threadlocal var thread_handle: if (is_windows) ?std.os.windows.HANDLE else void = if (is_windows) null else {};
 /// Set by the job pool while Roc code of a job runs: a stop may leave it there.
 pub threadlocal var stoppable: bool = false;
 /// A stop came while host code ran: leave the job when the host code ends.
 threadlocal var stop_pending: bool = false;
 
-/// The signal that stops a job thread's Roc code (`interrupt`).
+/// The signal that stops a job thread's Roc code (`interrupt`). Windows has none: `interrupt`
+/// suspends the thread and moves it to `stopTrampoline` (`windows.stop`).
 pub const stop_signal: u6 = if (is_darwin) 31 else 12;
 
 /// What `interrupt` needs to reach a thread.
-pub const ThreadId = if (is_darwin) std.c.pthread_t else i32;
+pub const ThreadId = if (is_darwin) std.c.pthread_t else if (is_windows) windows.Target else i32;
 
 /// The calling thread runs jobs: `hook` leaves its job, `stack` is its abandon stack and `alt` its
 /// alternate signal stack (kept when the thread has one of at least `min_altstack`: bionic).
 pub fn adoptThread(hook: *const fn (Reason) noreturn, stack: []align(16) u8, alt: []align(16) u8) ThreadId {
     thread_hook = hook;
     thread_top = (@intFromPtr(stack.ptr) + stack.len) & ~@as(usize, 15);
+    if (is_windows) {
+        thread_base = @intFromPtr(stack.ptr);
+        return windows.adopt();
+    }
     if (is_darwin) {
         const ss: std.c.stack_t = .{ .sp = alt.ptr, .flags = 0, .size = @intCast(alt.len) };
         _ = std.c.sigaltstack(&ss, null);
@@ -193,7 +201,9 @@ pub fn adoptThread(hook: *const fn (Reason) noreturn, stack: []align(16) u8, alt
 pub fn leaveThread(alt: []align(16) u8) void {
     thread_hook = null;
     thread_top = 0;
-    if (is_darwin) {
+    if (is_windows) {
+        windows.leave();
+    } else if (is_darwin) {
         var cur: std.c.stack_t = undefined;
         if (std.c.sigaltstack(null, &cur) == 0 and @intFromPtr(cur.sp) == @intFromPtr(alt.ptr)) {
             const off: std.c.stack_t = .{ .sp = alt.ptr, .flags = std.c.SS.DISABLE, .size = @intCast(alt.len) };
@@ -235,6 +245,7 @@ pub fn installStop() void {
 
 /// Ask job thread `t` to leave its Roc code. The caller knows that `t` has not ended.
 pub fn interrupt(t: ThreadId) void {
+    if (is_windows) return windows.stop(t);
     if (!stop_installed) return;
     if (is_darwin) {
         _ = pthread_kill(t, stop_signal);
@@ -610,6 +621,59 @@ const windows = struct {
     const guarantee: u32 = 16 * 1024;
     extern "kernel32" fn SetThreadStackGuarantee(size: *u32) callconv(.winapi) w.BOOL;
 
+    extern "kernel32" fn SuspendThread(thread: w.HANDLE) callconv(.winapi) u32;
+    extern "kernel32" fn ResumeThread(thread: w.HANDLE) callconv(.winapi) u32;
+    extern "kernel32" fn GetThreadContext(thread: w.HANDLE, context: *w.CONTEXT) callconv(.winapi) w.BOOL;
+    extern "kernel32" fn SetThreadContext(thread: w.HANDLE, context: *const w.CONTEXT) callconv(.winapi) w.BOOL;
+    extern "kernel32" fn OpenThread(access: u32, inherit: w.BOOL, id: u32) callconv(.winapi) ?w.HANDLE;
+    extern "kernel32" fn GetCurrentThreadId() callconv(.winapi) u32;
+    extern "kernel32" fn CloseHandle(h: w.HANDLE) callconv(.winapi) w.BOOL;
+
+    /// A job thread for `stop`: its handle and its thread-local state (read and written only
+    /// while the thread is suspended).
+    pub const Target = struct {
+        handle: ?w.HANDLE,
+        running: *?fiber.Stack,
+        in_host: *u32,
+        stoppable: *bool,
+        stop_pending: *bool,
+    };
+
+    fn adopt() Target {
+        var g: u32 = guarantee;
+        _ = SetThreadStackGuarantee(&g);
+        // THREAD_SUSPEND_RESUME, THREAD_GET_CONTEXT, THREAD_SET_CONTEXT.
+        thread_handle = OpenThread(0x0002 | 0x0008 | 0x0010, .FALSE, GetCurrentThreadId());
+        return .{ .handle = thread_handle, .running = &running, .in_host = &in_host, .stoppable = &stoppable, .stop_pending = &stop_pending };
+    }
+
+    fn leave() void {
+        if (thread_handle) |h| _ = CloseHandle(h);
+        thread_handle = null;
+    }
+
+    /// What the signal does elsewhere: suspend the thread, and in Roc code of a job move it to
+    /// `stopTrampoline` on its own stack below the interrupted frame (the TEB limits stay); in
+    /// host code set `stop_pending`. Nothing is allocated while it is suspended (it may hold the
+    /// heap lock), and `TerminateThread` is never used.
+    fn stop(t: Target) void {
+        const h = t.handle orelse return;
+        if (SuspendThread(h) == std.math.maxInt(u32)) return;
+        defer _ = ResumeThread(h);
+        var ctx: w.CONTEXT = undefined;
+        ctx.ContextFlags = 0x0010_0001; // CONTEXT_CONTROL (amd64); it also waits for the suspension.
+        if (!GetThreadContext(h, &ctx).toBool()) return;
+        if (t.running.* == null) return;
+        if (t.in_host.* != 0) {
+            t.stop_pending.* = true;
+            return;
+        }
+        if (!@atomicLoad(bool, t.stoppable, .seq_cst)) return;
+        ctx.Rsp = ((ctx.Rsp - 512) & ~@as(u64, 15)) - 8; // as right after a call
+        ctx.Rip = @intFromPtr(&stopTrampoline);
+        _ = SetThreadContext(h, &ctx);
+    }
+
     fn install() void {
         var g: u32 = guarantee;
         _ = SetThreadStackGuarantee(&g);
@@ -629,11 +693,12 @@ const windows = struct {
             },
             .fatal_in_host => @intFromPtr(&hostOverflowTrampoline),
         };
-        const top = abandonTop();
+        const top = abandonTopHere();
+        const base = if (thread_top != 0) thread_base else @intFromPtr(&abandon_stack);
         ctx.Rsp = top - 8; // as right after a call
         ctx.Rip = pc;
         ctx.Rbp = 0;
-        fiber.teb_stack.load(top, @intFromPtr(&abandon_stack), @intFromPtr(&abandon_stack));
+        fiber.teb_stack.load(top, base, base);
         return EXCEPTION_CONTINUE_EXECUTION;
     }
 };
