@@ -26,7 +26,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
-from crate_licenses import block, graph, own_texts, read  # noqa: E402
+from crate_licenses import block, find_cargo, graph, own_texts, read  # noqa: E402
 
 TEXTS = "platforms/dvui/licenses"
 # The Rust target of the prebuilt libaccesskit.a of each Roc target (arm64 Linux has none).
@@ -53,7 +53,7 @@ if not pkg:
 pkg = os.path.abspath(pkg)
 linked = [t for t in TARGETS if os.path.isfile(os.path.join(stage, "targets", t, "libaccesskit.a"))] or ["x64glibc"]
 triples = [TARGETS[t] for t in linked]
-cargo = os.environ.get("CARGO") or os.path.expanduser("~/.cargo/bin/cargo")
+cargo = find_cargo()
 
 
 

@@ -167,6 +167,7 @@
 - Blitz: the tests of the `core.Worker` job pool and of the stack guard of each thread run on Windows
   too, in the x64mingw job of the `blitz-targets` workflow. `scripts/blitz.sh jobs-tests` builds and
   runs them.
+- The license scripts for wgpu, Blitz and AccessKit find cargo on PATH (or `CARGO`) before `~/.cargo/bin/cargo`, as the shell scripts do, and say so when none runs (the macOS `gpu` job failed when cargo was only on PATH).
 
 ## 0.0.7 (2026-12-21)
 

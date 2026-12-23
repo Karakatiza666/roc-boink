@@ -23,7 +23,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out
-from crate_licenses import block, graph, own_texts, read  # noqa: E402
+from crate_licenses import block, find_cargo, graph, own_texts, read  # noqa: E402
 import wgpu_notices  # noqa: E402
 
 TEXTS = "hostlib/gpu/licenses"
@@ -54,7 +54,7 @@ for t in triples:
         sys.exit(f"wgpu-licenses: target {t} is not one of {', '.join(TARGETS)}")
 if not os.path.isfile(os.path.join(src, "Cargo.lock")):
     sys.exit(f"wgpu-licenses: {src} has no Cargo.lock (give the wgpu-native source)")
-cargo = os.environ.get("CARGO") or os.path.expanduser("~/.cargo/bin/cargo")
+cargo = find_cargo()
 os.environ.setdefault("RUSTUP_TOOLCHAIN", "stable")
 
 try:

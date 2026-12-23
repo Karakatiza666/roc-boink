@@ -4,11 +4,23 @@ Blitz host, scripts/accesskit-licenses.py for AccessKit's libaccesskit.a): the c
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
 LICENSE_FILE = re.compile(r"^(un)?licen[sc]e|^copying|^copyright|^notice", re.I)
 NOT_BUILT = re.compile(r"/(tests?|examples|benches|assets/images|testing-tools|vendored_python|\.git)(/|$)")
+
+
+def find_cargo():
+    """The cargo to run: $CARGO, else cargo on PATH, else ~/.cargo/bin/cargo. Exits when none runs."""
+    cands = [os.environ["CARGO"]] if os.environ.get("CARGO") else \
+        [shutil.which("cargo"), os.path.expanduser("~/.cargo/bin/cargo")]
+    for c in cands:
+        found = c and shutil.which(c)
+        if found:
+            return found
+    sys.exit("cargo: not found (set CARGO, or put cargo on PATH or in ~/.cargo/bin)")
 
 
 def read(path):

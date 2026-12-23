@@ -64,7 +64,7 @@ if sys.argv[1:2] == ["--objects"]:
         print(f"blitz-licenses: {f}: names of KDE's protocols (LGPL): {', '.join(names) or 'none'}", file=sys.stderr)
     sys.exit(1 if any(found.values()) or not found else 0)
 
-cargo = os.environ.get("CARGO") or os.path.expanduser("~/.cargo/bin/cargo")
+cargo = crate_licenses.find_cargo()
 
 
 def run(*args):
