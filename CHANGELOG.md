@@ -125,6 +125,7 @@
 ### Fixed
 
 - On the web, `boink dev` no longer stops with `ERR_HTTP_HEADERS_SENT` when the browser asks for the page before the first build ends. The page says that the app is building, and loads it when the build is good.
+- On the web, a request with a bad URL (`/%E0`, `//`) no longer stops `boink dev`: it gets the answer 400.
 - The message for `on=` on `<boink:effect>` writes `at={...}` once when the tag already has `at=`.
 - `boink check` reports a private type of another file once when a `bind:` uses it. Before, two more reports pointed at code that boink wrote.
 - A stored output of a plugin in `.boink/` is not used after an update of boink or a change of a package that the plugin imports. Before, you had to remove `.boink/`.

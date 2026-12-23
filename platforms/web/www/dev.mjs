@@ -125,7 +125,14 @@ function wwwFile(rest) {
 
 http
   .createServer(async (req, res) => {
-    const url = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    let url;
+    try {
+      url = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch {
+      // `//` is no URL, `%E0` no escape.
+      res.writeHead(400, headers('text/plain'));
+      return res.end('bad request');
+    }
     if (url === '/__boink/events') {
       res.writeHead(200, { ...headers('text/event-stream'), connection: 'keep-alive' });
       send(res, 'hello', state);

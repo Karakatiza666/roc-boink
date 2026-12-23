@@ -38,6 +38,10 @@ for (const p of ['/', '/index.html', '/about']) {
 }
 let r = await get('/_boink/app.wasm');
 check(r.status === 404, `before the first build, app.wasm is 404 (${r.status})`);
+for (const p of ['/%E0', '/a%', '//']) {
+  r = await get(p);
+  check(r.status === 400, `${p} is 400 (${r.status})`);
+}
 server.stdin.write(`${JSON.stringify({ type: 'fail', text: 'no' })}\n`);
 r = await get('/');
 check(building(r), `after a failed first build, / is the "building" page (${r.status})`);
