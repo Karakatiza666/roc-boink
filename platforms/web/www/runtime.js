@@ -1998,7 +1998,13 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
       }
       // Another tab changed the key (`View.persist`, arg `AREA\tKEY`): an empty event.
       case 'storage': {
-        const f = (e) => e.storageArea === [localStorage, sessionStorage][arg[0]] && (!e.key || e.key === storagePrefix + arg.slice(2)) && go('');
+        // Only the subscribed area is read, and a blocked area (the read throws) gets no events.
+        const area = () => {
+          try {
+            return +arg[0] ? sessionStorage : localStorage;
+          } catch {}
+        };
+        const f = (e) => e.storageArea === area() && (!e.key || e.key === storagePrefix + arg.slice(2)) && go('');
         addEventListener('storage', f);
         return () => removeEventListener('storage', f);
       }
@@ -2123,9 +2129,10 @@ async function boot(module, { wasm, root, addons, flags = '', check = false, hyd
   // the mount option `storagePrefix`). An answer [status, text, body, num]: 7 missing, 8 over
   // the quota.
   function store(k, num, text, data) {
-    const s = num ? sessionStorage : localStorage;
     const key = storagePrefix + text;
     try {
+      // Read inside `try`: the property throws when the browser blocks site data.
+      const s = num ? sessionStorage : localStorage;
       if (k === 77) return navigator.storage.persist().then((g) => [200, '', , +g], (err) => [6, String(err)]);
       if (k === 70 || k === 74) {
         const v = s[key];

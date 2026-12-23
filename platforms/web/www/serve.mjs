@@ -9,7 +9,7 @@
 // line's hook, test-resub.js (6.7). With `template`, the hook of the web host line `template`,
 // test-template.js (TR1). With `ports`, the port hooks, test-ports.js (6.15). With
 // `hold`, the boot hold, test-hold.js (6.18). With `nojspi`, a browser without JSPI,
-// test-nojspi.js (RD1a). With `http`, the HTTP stubs of the spec runner, test-http.js (6.22). Every page gets check-repairs.js, the check
+// test-nojspi.js (RD1a). With `blocked-storage`, blocked site data, test-blocked-storage.js (6.23). With `http`, the HTTP stubs of the spec runner, test-http.js (6.22). Every page gets check-repairs.js, the check
 // flavor's lines of hydration's repairs (JF3 M7). With
 // `quiet` (scripts/safari-spec.py: Safari's WebDriver has no init script), the count of what
 // can still reply to the app, tests/spec/quiet.js, as the page's very first script, before the
@@ -61,6 +61,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/test-hold.js'], type: 'text/javascript' };
     case '/test-nojspi.js':
       return { files: ['platforms/web/www/test-nojspi.js'], type: 'text/javascript' };
+    case '/test-blocked-storage.js':
+      return { files: ['platforms/web/www/test-blocked-storage.js'], type: 'text/javascript' };
     case '/test-template.js':
       return { files: ['platforms/web/www/test-template.js'], type: 'text/javascript' };
     case '/test-quiet.js':
@@ -540,6 +542,10 @@ http
         // A browser without JSPI (`nojspi`, RD1a), before the page's scripts.
         if (route.type === 'text/html' && url.searchParams.has('nojspi')) {
           body = body.toString().replace('<script', '<script src="test-nojspi.js"></script>\n  <script');
+        }
+        // A browser that blocks site data (`blocked-storage`), before the page's scripts.
+        if (route.type === 'text/html' && url.searchParams.has('blocked-storage')) {
+          body = body.toString().replace('<script', '<script src="test-blocked-storage.js"></script>\n  <script');
         }
         // The count of pending replies (`quiet`), first of all: each replace above puts its
         // script before the page's first one, so this last one comes before the test clock,

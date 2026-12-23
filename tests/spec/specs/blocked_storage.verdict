@@ -1,0 +1,9 @@
+test "blocked storage: every operation gives Failed"
+ok 1 expect-text css "#a" "a: - failed"
+ok 2 expect-text css "#b" "b: - failed"
+ok 3 click role button "Run"
+ok 4 expect-text css "#session" "session: load failed, store failed, forget failed, keys failed, clear failed"
+ok 5 expect-text css "#local" "local: load failed, store failed, forget failed, keys failed, clear failed, durable failed"
+ok 6 expect-no-task-errors
+ok 7 expect-law
+passed 7 of 7

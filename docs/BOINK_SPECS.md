@@ -1123,3 +1123,12 @@ Served mutants. `served_mutant NAME SPEC CHECK FILE OLD NEW` in `scripts/spec-we
 | `platforms/web/www/router.js` | The page is served with the changed add-on | The router takes no link click: the root layout's counter starts again at `expect-text` (`examples/routes/specs/routes.scm`) |
 | A module that boink generates (`examples/<app>/.boink/<app>/Route.roc`, `Routes.roc`) | boink stages the app in the copy, the module is changed in the stage, and roc builds the stage alone (it has no `routes/`) | `Route.href` does not encode a segment: `expect-current-location` fails |
 | A file of a Roc plugin app (`Build.roc`) | The file is copied into the tree of the copy, with the plugin platform | A routed app's base path |
+
+### 6.24 Built (STBLK): a page whose browser blocks site data
+
+| Part | What it does |
+|---|---|
+| The hook | `platforms/web/www/test-blocked-storage.js`, which serve.mjs puts in a page, before its scripts, only when the page URL has `blocked-storage` (both areas), `blocked-storage=local` or `blocked-storage=session` (that area). A read of the blocked property throws `SecurityError` |
+| `(host page-script other-tab)` | Writes a key in each area that is not blocked and sends the `storage` event of another tab |
+| Specs | `tests/spec/specs/blocked_storage.scm` (each operation gives `Failed`), `blocked_storage_session.scm` and `blocked_storage_local.scm` (the other area still gets events), `blocked_storage_full.scm` (a full store gives `Quota`); app `tests/spec/blocked_storage.roc` |
+| Release | 0 B: `scripts/hold-check.sh` checks that the release flavor's files do not name `testBlockedStorage` |

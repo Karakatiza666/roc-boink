@@ -1,0 +1,8 @@
+test "blocked storage: a blocked local area does not stop the other's events"
+ok 1 expect-text css "#a" "a: - failed"
+ok 2 host "page-script" "other-tab"
+ok 3 expect-text css "#b" "b: other"
+ok 4 expect-text css "#a" "a: - failed"
+ok 5 expect-no-task-errors
+ok 6 expect-law
+passed 6 of 6

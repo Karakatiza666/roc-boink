@@ -1,0 +1,5 @@
+test "a full store gives Quota"
+ok 1 click role button "Fill"
+ok 2 expect-text css "#local" "local: store quota"
+ok 3 expect-law
+passed 3 of 3
