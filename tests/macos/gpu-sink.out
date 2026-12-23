@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 1 PROTO 22 ATTRDEF 9 HANDLER 8 CLONE 1 TEXT 1 ATTR 6 | views 13 calls 7 blocks 1
+= TEMPLATE 1 PROTO 25 ATTRDEF 10 HANDLER 9 CLONE 1 TEXT 1 ATTR 7 | views 15 calls 8 blocks 1
 > click button "long"
 = TEXT 1 | views 0 calls 1 blocks 1 tasks 1
   @0 t1 start
@@ -94,4 +94,6 @@
       (button "stop-long")
       (button "after")
       (button "surface"))
+    (hstack :spacing "4"
+      (button "textures"))
     (text :id "log" "long started | long canceled | after the cancel: 10,12 | one surface; 40x20; framed | one surface; 64x32; framed")))

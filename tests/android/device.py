@@ -63,7 +63,7 @@ PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
 PLAY_ITEMS = ["first", "passes", "mix", "idle", "away", "rotation", "reduced", "scale", "list", "wrong", "cost"]
 # The items of the GPU kinds (GPU14, on gpu.apk: tests/android/gpu_tpl).
-GPU_ITEMS = ["kinds", "owners", "surface", "return"]
+GPU_ITEMS = ["kinds", "textures", "owners", "surface", "return"]
 # item: the APK it runs on, in run order.
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
@@ -1825,12 +1825,14 @@ class Run:
     # ------------------------------------------------------------ gpu.apk (GPU14)
 
     GPU_KINDS = "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported"
+    # tests/spec/specs/gpu_textures.scm, the same line on every host.
+    GPU_TEXTURES = "depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; 132 to 149 unsupported"
 
     def gpu_log(self, pred, what, timeout=30):
         """The text of the log node when `pred` holds; a GPU error line fails at once with its text."""
         end = time.time() + timeout
         while True:
-            t = [x for x in texts(self.d.state()["tree"]) if x.startswith(("read", "unsupported", "no GPU", "holding", "one surface", "invalid", "lost", "out of memory"))]
+            t = [x for x in texts(self.d.state()["tree"]) if x.startswith(("read", "depth", "unsupported", "no GPU", "holding", "one surface", "invalid", "lost", "out of memory"))]
             line = t[0] if t else ""
             if pred(line):
                 return line
@@ -1852,6 +1854,15 @@ class Run:
         line = self.gpu_log(lambda l: l.startswith(self.GPU_KINDS), "kinds")
         self.d.no_crash(pid)
         return f"{line[:40]}...; device {self.gpu_device()}"
+
+    def t_gpu_textures(self):
+        """Textures: dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 132 to 149."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.d.tap("textures")
+        self.gpu_log(lambda l: l == self.GPU_TEXTURES, "textures")
+        self.d.no_crash(pid)
+        return "the line of gpu_textures.scm"
 
     def t_gpu_owners(self):
         """A `Task` buffer goes with its task; a cancel of a task that waits for the GPU; the device works after it."""

@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 1 PROTO 22 ATTRDEF 9 HANDLER 8 CLONE 1 TEXT 1 ATTR 6 | views 13 calls 7 blocks 1
+= TEMPLATE 1 PROTO 25 ATTRDEF 10 HANDLER 9 CLONE 1 TEXT 1 ATTR 7 | views 15 calls 8 blocks 1
 > click button "kinds"
 = TEXT 1 | views 0 calls 2 blocks 1
   @0 t1 start
@@ -22,4 +22,6 @@
       (button "stop-long")
       (button "after")
       (button "surface"))
+    (row :spacing "4"
+      (button "textures"))
     (text :id "log" "unsupported: core GpuDevice is not linked into this app (libboink_gpu.a)")))

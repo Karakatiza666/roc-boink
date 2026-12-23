@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 1 PROTO 22 ATTRDEF 9 HANDLER 8 CLONE 1 TEXT 1 ATTR 6 | views 13 calls 7 blocks 1
+= TEMPLATE 1 PROTO 25 ATTRDEF 10 HANDLER 9 CLONE 1 TEXT 1 ATTR 7 | views 15 calls 8 blocks 1
 > click button "kinds"
 = | views 0 calls 0 blocks 1 tasks 1
   @0 t1 start
@@ -125,6 +125,60 @@
   @0 t7 end
 > gpu-surface pic gone
 = | views 0 calls 0 blocks 1
+> click button "textures"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t8 start
+  @0 t8 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t8 gpu 120: 200
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 200
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 200
+  @0 t8 gpu 123: asked
+  @0 t8 gpu 123: 200
+  @0 t8 gpu 121: asked
+  @0 t8 gpu 121: 200
+  @0 t8 gpu 125: asked
+  @0 t8 gpu 125: 200
+  @0 t8 gpu 126: asked
+  @0 t8 gpu 126: 200
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 200
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 200
+  @0 t8 gpu 123: asked
+  @0 t8 gpu 123: 200
+  @0 t8 gpu 121: asked
+  @0 t8 gpu 121: 200
+  @0 t8 gpu 125: asked
+  @0 t8 gpu 125: 200
+  @0 t8 gpu 126: asked
+  @0 t8 gpu 126: 200
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 200
+  @0 t8 gpu 123: asked
+  @0 t8 gpu 123: 200
+  @0 t8 gpu 121: asked
+  @0 t8 gpu 121: 200
+  @0 t8 gpu 125: asked
+  @0 t8 gpu 125: 200
+  @0 t8 gpu 126: asked
+  @0 t8 gpu 126: 200
+  @0 t8 gpu 123: asked
+  @0 t8 gpu 123: 200
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 3
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 3
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 3
+  @0 t8 gpu 131: asked
+  @0 t8 gpu 131: 3
+  @0 t8 write (calls 1)
+  @0 t8 write (calls 1)
+  @0 t8 end
 > dump
 (window
   (column :spacing "4" :padding "8 8 8 8" :width "fill"
@@ -139,4 +193,6 @@
       (button "stop-long")
       (button "after")
       (button "surface"))
-    (text :id "log" "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported | holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12 | one surface; 40x20; framed")))
+    (row :spacing "4"
+      (button "textures"))
+    (text :id "log" "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 unsupported; 133 unsupported | holding | the task buffer is freed | long started | long canceled | after the cancel: 10,12 | one surface; 40x20; framed | depth target made; layers 10,20,30,40,50,60,70,80,90,100; cube made; volume 1,2,3,4,5,6,7,8,9; generated 0,100,200,100,100; indirect made; layers on D2 invalid; depth bytes unsupported; r8 storage unsupported; R32Float mips unsupported; 2 samples unsupported; sampler invalid; 132 to 149 unsupported")))
