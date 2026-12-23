@@ -669,9 +669,8 @@ fn open(g: &mut Gpu) -> Open {
     std::mem::take(&mut g.dead);
     if g.dev.is_none() {
         if g.windowed {
-            // The first window with an active renderer: Vello's shared device, or the first
-            // window's with BOINK_SHARED_GPU=0.
-            let Some((_, h)) = g.windows_seen.first() else { return Open::Wait };
+            // The main window's device: Vello's shared one, or the main window's own with BOINK_SHARED_GPU=0.
+            let Some((_, h)) = g.windows_seen.iter().find(|(k, _)| *k == 0) else { return Open::Wait };
             let adapter = adapter_text(&h.adapter.get_info());
             g.dev = Some(Ok(Dev { instance: h.instance.clone(), device: h.device.clone(), queue: h.queue.clone(), adapter, lost: Arc::new(Mutex::new(None)) }));
         } else {
