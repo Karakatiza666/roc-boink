@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+Model : { id : U64, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+# `screen` is used by the key of a load, `tabs` by a hole of the file with loads.
+screen = 1
+
+tabs = 2
+
+user = users.at(id + screen).from(get!)
+
+# A record label is no use of `init`.
+init = 3
+
+row = { init: 4 }
+
+# A load that nothing uses is no near miss.
+guard = users.at(id).from(get!)
+
+intit! = |_flags, _ctx| { id: 1, users: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+</script>
+
+<main>
+	{#await user}<p>wait</p>{:then u}<p>{u} {tabs}</p>{/await}
+</main>

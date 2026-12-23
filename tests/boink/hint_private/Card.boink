@@ -1,0 +1,5 @@
+<script lang="roc" component>
+init = 1
+</script>
+
+<p>{init}</p>

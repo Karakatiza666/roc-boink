@@ -11,6 +11,7 @@ const urls = @import("urls");
 const schemam = @import("schema.zig");
 const knownm = @import("known.zig");
 const loadsm = @import("loads.zig");
+const near = @import("near.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
@@ -1621,6 +1622,8 @@ pub const Options = struct {
     infer_probe: ?*InferProbe = null,
     /// WI1: why `compile` made this run with the inference off, for `boink explain` ("": not).
     infer_off_why: []const u8 = "",
+    /// NEAR NAME of a `<script public>` definition: the other files of the app (near.zig).
+    app_uses: ?near.AppUses = null,
 };
 
 /// What the write inference did in a run of `compile` (WI1, design 5.1).
@@ -1815,6 +1818,9 @@ pub const Gen = struct {
 
     a: Allocator,
     src: []const u8,
+    /// The text and the scripts before the load pass.
+    user_src: []const u8 = "",
+    user_scripts: []const parse.Script = &.{},
     opts: Options,
     diag: *Diag,
     model: []const u8 = "Model",
@@ -2228,7 +2234,7 @@ pub const Gen = struct {
             return g.fail(pos, "RESERVED NAME", "`{s}` is not bound here: name a field, a `<script>` definition, an item or a `{{@const}}`.", .{name});
         // `scope.draft` in a root template: name the field.
         if (g.fieldAfter(buf, pos + @as(u32, @intCast(name.len)))) |f| return g.fail(pos, "NOT IN SCOPE", "Nothing is named `{s}` here. Read the field as `{s}` (or `model.{s}`).", .{ name, f, f });
-        return g.fail(pos, "NOT IN SCOPE", "Nothing is named `{s}` here: name a field, a `<script>` definition, a value of an import, an item or a `{{@const}}`.", .{name});
+        return g.fail(pos, "NOT IN SCOPE", "Nothing is named `{s}` here: name a field, a `<script>` definition, a value of an import, an item or a `{{@const}}`.{s}", .{ name, try near.typeLine(g.a, g.role, g.model, g.aliases, name) });
     }
 
     /// The field of the model in `.f` at `buf[at..]`, or null.
@@ -9648,6 +9654,32 @@ pub const Gen = struct {
         }
         if (ins.items.len == 0) return;
         return g.applyIns(o, ins.items);
+    }
+
+    /// PU6 (docs/SCRIPT_MODULE_DESIGN.md 3.4): NEAR NAME for each definition that looks like
+    /// a known name and that nothing uses. A public one only when the caller can ask the
+    /// other files of the app.
+    fn nearNames(g: *Gen) E!void {
+        for (try g.nearValues()) |x| {
+            if (x.public) {
+                const u = g.opts.app_uses orelse continue;
+                if (u.used(u.ctx, g.opts.module, x.name)) continue;
+            }
+            try g.diag.warn(x.pos, near.title, "{s}", .{x.message});
+        }
+    }
+
+    /// The near misses of the user's text. A load is no definition here: the load pass wrote
+    /// its `boink_load_` function.
+    fn nearValues(g: *Gen) E![]const near.Found {
+        const infos = try g.a.alloc(parse.ScriptInfo, g.user_scripts.len);
+        for (g.user_scripts, infos) |s, *inf| inf.* = try parse.scanScript(g.a, g.user_src, s.body);
+        var out: std.ArrayList(near.Found) = .empty;
+        for (try near.values(g.a, g.user_src, g.opts.module, g.role, g.user_scripts, infos)) |x| {
+            const load = try std.fmt.allocPrint(g.a, "boink_load_{s} ", .{x.name});
+            if (std.mem.indexOf(u8, g.src, load) == null) try out.append(g.a, x);
+        }
+        return out.items;
     }
 
     /// PU2 (docs/SCRIPT_MODULE_DESIGN.md 4.2): the names that private code reaches as
@@ -18292,6 +18324,8 @@ fn lowerLoads(a: Allocator, src: []const u8, file: *parse.File, opts: Options, d
 fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
     var file = try ps.parseFile();
+    // NEAR NAME reads the user's text: the load pass moves the scripts.
+    const user_scripts = try a.dupe(parse.Script, file.scripts);
     const src = try lowerLoads(a, src0, &file, opts, diag);
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
@@ -18299,7 +18333,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
     try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
-    var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
+    var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
     for (file.scripts, 0..) |s, k| {
@@ -18342,7 +18376,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
             g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(al.at, "MODEL", "`{s}` is not a record type.", .{g.model});
             break;
         }
-    } else if (!g.component) return diag.report(pstart, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
+    } else if (!g.component) return diag.report(pstart, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.{s}", .{ g.model, try near.typeLine(a, g.role, g.model, pinfo.aliases, null) });
     var route_fns: RouteFns = .{};
     if (opts.route) |r| route_fns = try routeNames(&g, r, file.scripts, infos.items);
     // A component's `Binds` (CB1) is optional: without it, no bindable prop.
@@ -18450,6 +18484,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
             } else return diag.report(0, "SCOPE CHECK", "boink: the component `{s}` was lowered, but scope.componentsUsed misses it. This is a boink bug: please report it.", .{tag});
         }
     }
+    try g.nearNames();
     var out = try g.emit(lowered[0], file.scripts, infos.items);
     out.route = route_fns;
     return out;
@@ -18611,8 +18646,14 @@ fn routeNames(g: *Gen, r: Route, scripts: []const parse.Script, infos: []const p
     // A layout's state lives as long as the app: only the root's `init` gets something (the
     // flags after the URL and the history index); a page's `init` gets its parameters.
     const from: []const u8 = if (root) "Str" else if (r.role == .page and r.params.len > 0) r.params else "{}";
-    if (has_model and !fns.init) return g.diag.report(pstart, title, "A {s} with a `Model` needs `init`, which makes its state: `init : {s} -> Model`.", .{ w, from });
-    if (!has_model) if (init_at) |p| return g.diag.report(p, title, "`init` makes the state of a {s}, and this one has no `Model`: remove `init`, or declare `Model : {{ ... }}` in its `<script>`.", .{w});
+    if (has_model and !fns.init) {
+        var hint: []const u8 = "";
+        for (try g.nearValues()) |x| if (std.mem.eql(u8, x.want, "init")) {
+            hint = try std.fmt.allocPrint(a, "\n{s}", .{x.message});
+        };
+        return g.diag.report(pstart, title, "A {s} with a `Model` needs `init`, which makes its state: `init : {s} -> Model`.{s}", .{ w, from, hint });
+    }
+    if (!has_model) if (init_at) |p| return g.diag.report(p, title, "`init` makes the state of a {s}, and this one has no `Model`: remove `init`, or declare `Model : {{ ... }}` in its `<script>`.{s}", .{ w, try near.typeLine(a, g.role, g.model, g.aliases, null) });
     return fns;
 }
 

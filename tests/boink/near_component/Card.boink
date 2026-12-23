@@ -1,0 +1,12 @@
+<script lang="roc" component>
+guard = 1
+
+# `init` is near `init!`, a name of another role only.
+init = 3
+
+helper = 4
+
+helpr = |x| x + helper
+</script>
+
+<p>card {helpr(1)}</p>

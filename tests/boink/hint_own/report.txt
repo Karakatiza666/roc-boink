@@ -1,0 +1,10 @@
+── ✗ missing nested type ─────────────────────────────────────────── P.boink:6:8
+
+P is in scope, but it doesn't have a nested type named Tone.
+
+tone : P.Tone
+       ^^^^^^
+
+Hint: write `Tone`: a file names its own definitions with no `P.`.
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

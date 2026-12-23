@@ -1,0 +1,7 @@
+── ● NO MODEL ── App.boink:1:20
+
+1 | <script lang="roc">
+                       ^
+
+`<script>` has no type alias `Model : { ... }`.
+Is `Modle` the type `Model`, which boink reads here?

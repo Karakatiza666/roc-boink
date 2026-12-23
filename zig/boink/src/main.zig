@@ -28,6 +28,8 @@ const builtin = @import("builtin");
 const build_info = @import("build_info");
 const Io = std.Io;
 const gen = @import("gen.zig");
+const near = @import("near.zig");
+const knownm = @import("known.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
 const contentm = @import("content.zig");
@@ -607,7 +609,8 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     };
     var sib: Siblings = .{ .ctx = ctx, .dir = dir };
     const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route }, &d) catch |e| switch (e) {
+    var app_files: near.Files = .{ .a = ctx.a, .io = ctx.io, .dir = if (ctx.route != null and ctx.routes_app.len > 0) ctx.routes_app else dir, .self = src };
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .upstream = if (up) |u| u.map else null, .route = ctx.route, .app_uses = app_files.uses() }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -2360,6 +2363,9 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         };
         const rel = !std.fs.path.isAbsolute(h.file);
         const abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st0.cwd, h.file });
+        var end = k + 1;
+        while (end < ls.len and header(ls[end]) == null) end += 1;
+        if (try privateHint(ctx, st0, std.fs.path.basename(abs), ls[k + 1 .. end])) |x| pending_hint = x;
         const st = stageOf(st0, abs) orelse {
             try o.appendSlice(ctx.a, line);
             continue;
@@ -2448,6 +2454,66 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
     return dedupe(ctx.a, try o.toOwnedSlice(ctx.a));
 }
 
+/// The `Module.name` that a report of roc says another file cannot reach, or null.
+fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 } {
+    const t = std.mem.trim(u8, line, " \r");
+    const absent = " does not exist.";
+    if (std.mem.endsWith(u8, t, absent)) {
+        var it = std.mem.splitScalar(u8, t[0 .. t.len - absent.len], '.');
+        const m = it.next().?;
+        return .{ .module = m, .name = it.next() orelse return null };
+    }
+    const hidden = " is not exposed by the module ";
+    for ([_][]const u8{ "The type ", "The value " }) |head| {
+        if (!std.mem.startsWith(u8, t, head)) continue;
+        const at = std.mem.indexOf(u8, t, hidden) orelse return null;
+        return .{ .module = std.mem.trimEnd(u8, t[at + hidden.len ..], "."), .name = t[head.len..at] };
+    }
+    const nested = " is in scope, but it doesn't have a nested type named ";
+    const at = std.mem.indexOf(u8, t, nested) orelse return null;
+    return .{ .module = t[0..at], .name = std.mem.trimEnd(u8, t[at + nested.len ..], ".") };
+}
+
+/// SCRIPT_MODULE_DESIGN 4.6: for a report that names a definition or a type of the `<script>`
+/// of a template of the app, how to reach it. `own`: the file of the report in the copy.
+fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []const u8) !?[]const u8 {
+    for (body) |line| {
+        const miss = missingName(line) orelse continue;
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{miss.module});
+        const boink = findBoink(st, roc_name) orelse continue;
+        if (!std.mem.endsWith(u8, boink, ".boink")) continue;
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, boink, ctx.a, .limited(16 << 20)) catch continue;
+        var d: diagm.Diag = .{ .gpa = ctx.a, .file = boink, .src = src };
+        var ps: parse.Parser = .{ .src = src, .gpa = ctx.a, .diag = &d };
+        const file = ps.parseFile() catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Reported => continue,
+        };
+        for (file.scripts) |s| {
+            if (s.module) continue;
+            const info = try parse.scanScript(ctx.a, src, s.body);
+            for (try gen.splitDefs(ctx.a, src, info.copy)) |def| {
+                if ((def.kind != .value and def.kind != .type) or !std.mem.eql(u8, def.name, miss.name)) continue;
+                if (std.mem.eql(u8, own, roc_name)) return try std.fmt.allocPrint(ctx.a, "write `{s}`: a file names its own definitions with no `{s}.`.", .{ miss.name, miss.module });
+                const role: knownm.Role = if (routesm.appOf(boink)) |at|
+                    (if (std.mem.endsWith(u8, at.rel, "Page.boink")) .page else if (std.mem.eql(u8, at.rel, "routes/Layout.boink")) .root_layout else .layout)
+                else if (s.component) .component else .app;
+                var other = false;
+                for (std.enums.values(knownm.Role)) |r| other = other or (!knownm.isValue(role, miss.name) and knownm.isValue(r, miss.name));
+                const why = if (other) try std.fmt.allocPrint(ctx.a, ": boink does not read it in a {s}", .{role.label()}) else "";
+                return try std.fmt.allocPrint(ctx.a, "`{s}` is private to {s}:{d}{s}. To use it in another file, move it to `<script public lang=\"roc\">` in {s}.", .{ miss.name, boink, diagm.lineCol(src, def.head).line, why, boink });
+            }
+        }
+    }
+    return null;
+}
+
+fn findBoink(st: *const Stage, roc_name: []const u8) ?[]const u8 {
+    if (st.boink.get(roc_name)) |p| return p;
+    for (st.pkgs) |*p| if (findBoink(p, roc_name)) |x| return x;
+    return null;
+}
+
 /// The hint of a report note, after the last line of its report and a blank line.
 fn flushHint(ctx: *Ctx, o: *std.ArrayList(u8), hint: *?[]const u8) !void {
     while (o.items.len > 0 and o.items[o.items.len - 1] == '\n') o.items.len -= 1;
@@ -2522,6 +2588,7 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
     // the accessor's (its excerpt has the case guard `boink_c ==`) goes.
     const gone = try a.alloc(bool, blocks.items.len);
     @memset(gone, false);
+    try loadUses(a, blocks.items, gone);
     for (blocks.items, 0..) |x, i| for (blocks.items[i + 1 ..], i + 1..) |y, j| {
         const fx = x[0 .. std.mem.indexOfScalar(u8, x, '\n') orelse x.len];
         if (gone[i] or gone[j] or !sameSpot(x, y, fx)) continue;
@@ -2552,6 +2619,50 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
         try o.appendSlice(a, b);
     }
     return o.toOwnedSlice(a);
+}
+
+/// LD5 (docs/LOAD_DESIGN.md, the LD5 steps, step 2): a load with an error of its own has no
+/// type, so roc also says "never resolved" at each of its uses. Those reports are `gone`.
+fn loadUses(a: std.mem.Allocator, blocks: []const []const u8, gone: []bool) !void {
+    const never = try a.alloc(bool, blocks.len);
+    for (blocks, never) |b, *n| {
+        const flat = try std.mem.replaceOwned(u8, a, b, "\n", " ");
+        n.* = std.mem.indexOf(u8, flat, "type never resolved") != null;
+    }
+    var loads: std.ArrayList([]const u8) = .empty;
+    for (blocks, never) |b, n| {
+        if (n) continue;
+        var it = std.mem.splitScalar(u8, b, '\n');
+        while (it.next()) |raw| {
+            // The load as the user wrote it, or as boink wrote its function.
+            const l = std.mem.trim(u8, raw, " \t\r");
+            const eq = std.mem.indexOf(u8, l, " = ") orelse continue;
+            var name = l[0..eq];
+            if (std.mem.startsWith(u8, name, "boink_load_")) {
+                name = name["boink_load_".len..];
+            } else if (std.mem.indexOf(u8, l, ".from(") == null) continue;
+            for (name) |c| {
+                if (!isIdent(c)) break;
+            } else if (name.len > 0) try loads.append(a, name);
+        }
+    }
+    for (blocks, never, gone) |b, n, *g| {
+        if (!n) continue;
+        for (loads.items) |name| {
+            const generated = try std.fmt.allocPrint(a, "boink_load_{s}", .{name});
+            if (hasWord(b, name) or hasWord(b, generated)) g.* = true;
+        }
+    }
+}
+
+fn hasWord(text: []const u8, word: []const u8) bool {
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, text, from, word)) |at| {
+        from = at + 1;
+        const end = at + word.len;
+        if ((at == 0 or !isIdent(text[at - 1])) and (end == text.len or !isIdent(text[end]))) return true;
+    }
+    return false;
 }
 
 /// JF5: `b` has the title and the template place of `prev` (its first line `first`), and
@@ -2630,6 +2741,40 @@ fn unstage(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
         if (std.mem.indexOf(u8, l, from) != null) l = try std.mem.replaceOwned(u8, ctx.a, l, from, to);
     }
     return l;
+}
+
+test "PU6: the names that roc says another file cannot reach (SCRIPT_MODULE_DESIGN 4.6)" {
+    const Row = struct { line: []const u8, module: []const u8, name: []const u8 };
+    const rows = [_]Row{
+        .{ .line = "P.hidden does not exist.", .module = "P", .name = "hidden" },
+        .{ .line = "P.Tone.Hi does not exist.", .module = "P", .name = "Tone" },
+        .{ .line = "The type Todo is not exposed by the module P.", .module = "P", .name = "Todo" },
+        .{ .line = "The value hidden is not exposed by the module P.", .module = "P", .name = "hidden" },
+        .{ .line = "P is in scope, but it doesn't have a nested type named Todo.", .module = "P", .name = "Todo" },
+    };
+    for (rows) |r| {
+        const got = missingName(r.line).?;
+        try std.testing.expectEqualStrings(r.module, got.module);
+        try std.testing.expectEqualStrings(r.name, got.name);
+    }
+    for ([_][]const u8{ "hidden does not exist.", "P is in scope, but it has no associated hidden.", "", "The type Todo is not used." }) |l|
+        try std.testing.expect(missingName(l) == null);
+}
+
+test "LD5: no `never resolved` report at the uses of a load that has its own error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const own = "── ✗ type mismatch ── L.boink:2:8\n\nuser = users.at(id).from(get!)\n\nboink_load_user = |boink_l| x\n\n";
+    const use = "── ✗ missing method ── L.boink:5:1\n\nThis map call is on a value whose type never\nresolved.\n\nt = user(m).map(f)\n\n";
+    const marker = "── ✗ missing method ── L.boink:9:1\n\nThis call is on a value whose type never resolved.\n\nboink_load_user(model).marker()\n\n";
+    // Another name, and a report of another kind about the load, stay.
+    const other = "── ✗ missing method ── L.boink:7:1\n\nThis call is on a value whose type never resolved.\n\nusers.x()\n\n";
+    const got = try dedupe(a, own ++ use ++ marker ++ other ++ "── 4 errors and 0 warnings ──────── app.roc\n");
+    try std.testing.expectEqualStrings(own ++ other ++ "── 2 errors and 0 warnings ──────── app.roc\n", got);
+    // With no error of the load's own, its uses are reported.
+    const alone = use ++ "── 1 error and 0 warnings ───────── app.roc\n";
+    try std.testing.expectEqualStrings(alone, try dedupe(a, alone));
 }
 
 test "deepen: a package header's paths get ../../ too (GM1, a local package's copy)" {
@@ -3103,6 +3248,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 
 test {
     _ = lex;
+    _ = @import("near.zig");
     _ = @import("new.zig");
     _ = parse;
     _ = gen;

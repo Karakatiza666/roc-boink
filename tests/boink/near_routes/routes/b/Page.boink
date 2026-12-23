@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { n : U64 }
+
+inti = |{}| { n: 1 }
+</script>
+
+<p>{n}</p>

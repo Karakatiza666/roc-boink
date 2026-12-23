@@ -1,0 +1,10 @@
+<script lang="roc">
+Model : { n : U64 }
+
+Tone := [Hi, Lo]
+
+tone : P.Tone
+tone = Lo
+</script>
+
+<p>{n}</p>

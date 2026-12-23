@@ -1,0 +1,18 @@
+<script lang="roc">
+import Auth exposing [guard]
+
+scren = 1
+
+tabs = []
+
+# Its own body is no use.
+inits = |n| inits(n)
+
+# Not a use of `gaurd`.
+expect gaurd == 2
+</script>
+<script public lang="roc">
+gaurd = 2
+</script>
+
+<p>{RoutesLayout.tabz}</p>

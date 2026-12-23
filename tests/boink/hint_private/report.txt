@@ -1,0 +1,52 @@
+── ✗ does not exist ────────────────────────────────────────────── app.roc:22:29
+
+P.hidden does not exist.
+
+init! = |_flags, _ctx| { n: P.hidden + Q.hidden }
+                            ^^^^^^^^
+
+P is in scope, but it has no associated hidden.
+
+Hint: `hidden` is private to P.boink:8. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+
+── ✗ does not exist ────────────────────────────────────────────── app.roc:22:40
+
+P.hidden does not exist.
+
+init! = |_flags, _ctx| { n: P.hidden + Q.hidden }
+                                       ^^^^^^^^
+
+P is in scope, but it has no associated hidden.
+
+Hint: `hidden` is private to P.boink:8. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+
+── ✗ type not exposed ───────────────────────────────────────────── app.roc:27:9
+
+The type Tone is not exposed by the module P.
+
+tone : P.Tone
+        ^^^^^
+
+Hint: `Tone` is private to P.boink:6. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+
+── ✗ does not exist ─────────────────────────────────────────────── app.roc:30:9
+
+Card.init does not exist.
+
+first = Card.init
+        ^^^^^^^^^
+
+Card is in scope, but it has no associated init.
+
+Hint: `init` is private to Card.boink:2: boink does not read it in a component. To use it in another file, move it to `<script public lang="roc">` in Card.boink.
+
+── ✗ does not exist ──────────────────────────────────────────── Other.boink:5:5
+
+P.shout does not exist.
+
+<p>{P.shout("a")} {n}</p>
+    ^^^^^^^
+
+Hint: `shout` is private to P.boink:10. To use it in another file, move it to `<script public lang="roc">` in P.boink.
+
+── 5 errors and 0 warnings ───────────────────────────────────────────── app.roc

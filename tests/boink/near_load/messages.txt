@@ -1,0 +1,13 @@
+── ○ NEAR NAME ── Loads.boink:20:1
+
+20 | init = 3
+     ^
+
+Nothing uses `init`. Is it `init!`, a name that boink reads here?
+
+── ○ NEAR NAME ── Loads.boink:27:1
+
+27 | intit! = |_flags, _ctx| { id: 1, users: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+     ^
+
+Nothing uses `intit!`. Is it `init!`, a name that boink reads here?

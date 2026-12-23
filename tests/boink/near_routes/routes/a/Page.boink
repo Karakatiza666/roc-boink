@@ -1,0 +1,7 @@
+<script lang="roc">
+Modle : { n : U64 }
+
+init = |{}| { n: 1 }
+</script>
+
+<p>page</p>

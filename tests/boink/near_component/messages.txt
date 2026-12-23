@@ -1,0 +1,13 @@
+── ○ NEAR NAME ── Card.boink:2:1
+
+2 | guard = 1
+    ^
+
+Nothing uses `guard`, and boink does not read it in this kind of file.
+
+── ○ NEAR NAME ── Card.boink:5:1
+
+5 | init = 3
+    ^
+
+Nothing uses `init`, and boink does not read it in this kind of file.

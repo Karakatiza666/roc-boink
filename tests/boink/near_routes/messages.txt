@@ -1,0 +1,64 @@
+── ○ ROUTE FALLBACK ── routes/Layout.boink:1:1
+
+1 | <script lang="roc">
+    ^
+
+No page matches every URL, so a URL that no page matches is `Route.NotFound` and shows the root layout with no page in it. Add a not-found page: `routes/[...path]/Page.boink`.
+
+── ○ NEAR NAME ── routes/Layout.boink:29:1
+
+29 | onit = 4
+     ^
+
+Nothing uses `onit`. Is it `init`, a name that boink reads here?
+
+── ○ NEAR NAME ── routes/Page.boink:4:1
+
+4 | scren = 1
+    ^
+
+Nothing uses `scren`. Is it `screen`, a name that boink reads here?
+
+── ○ NEAR NAME ── routes/Page.boink:6:1
+
+6 | tabs = []
+    ^
+
+Nothing uses `tabs`, and boink does not read it in this kind of file.
+
+── ○ NEAR NAME ── routes/Page.boink:9:1
+
+9 | inits = |n| inits(n)
+    ^
+
+Nothing uses `inits`. Is it `init`, a name that boink reads here?
+
+── ○ NEAR NAME ── routes/Page.boink:15:1
+
+15 | gaurd = 2
+     ^
+
+Nothing uses `gaurd`. Is it `guard`, a name that boink reads here?
+
+── ○ NEAR NAME ── routes/Page.boink:2:1
+
+2 | import Auth exposing [guard]
+    ^
+
+`guard` is imported, so it is not public in this file: write `guard = Auth.guard`.
+
+── ● PAGE ── routes/a/Page.boink:4:1
+
+4 | init = |{}| { n: 1 }
+    ^
+
+`init` makes the state of a page, and this one has no `Model`: remove `init`, or declare `Model : { ... }` in its `<script>`.
+Is `Modle` the type `Model`, which boink reads here?
+
+── ● PAGE ── routes/b/Page.boink:1:20
+
+1 | <script lang="roc">
+                       ^
+
+A page with a `Model` needs `init`, which makes its state: `init : {} -> Model`.
+Nothing uses `inti`. Is it `init`, a name that boink reads here?

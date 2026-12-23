@@ -19,6 +19,8 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const parse = @import("parse.zig");
 const gen = @import("gen.zig");
+const near = @import("near.zig");
+const knownm = @import("known.zig");
 const schemam = @import("schema.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
@@ -107,7 +109,7 @@ pub const Diagnosed = struct {
 
 /// The messages `boink emit` gives for this text, as diagnostics.
 pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
-    return (try diagnoseText(a, &schemam.html, path, src, null, null)).r;
+    return (try diagnoseText(a, &schemam.html, path, src, null, null, null)).r;
 }
 
 /// A route file (RT3): the tree of its app (read from the disk, the open buffers winning)
@@ -133,7 +135,7 @@ fn routeHit(a: Allocator, io: Io, req: Request) Allocator.Error!?RouteHit {
 const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
 
 /// `comps`: the sources of the components it uses, for the checks of their slots (JF7).
-fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8, comps: ?scopem.Components, hit: ?RouteHit) Allocator.Error!Compiled {
+fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8, comps: ?scopem.Components, hit: ?RouteHit, uses: ?near.AppUses) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
     const rf: ?routesm.File = if (hit) |h| h.file else null;
     const module = if (rf) |f| f.module else if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
@@ -158,7 +160,7 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
     const route: ?gen.Route = if (rf) |f| f.route else null;
     // A file of a tree with errors has no names: as `boink emit`, only the scan's messages.
     if (hit != null and rf == null) return .{ .r = .{ .parsed = file != null, .diagnostics = out.items }, .file = file, .compiled = false };
-    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc, .comps = comps, .route = route }, &d)) |_| true else |e| switch (e) {
+    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc, .comps = comps, .route = route, .app_uses = uses }, &d)) |_| true else |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => false,
     };
@@ -173,7 +175,10 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
 /// diagnoses a template again after an edit of a component it uses (`uses`).
 pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnosed {
     var an = try Analyzer.init(a, io, req);
-    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route);
+    const open = try a.alloc(near.Open, req.open.len);
+    for (req.open, open) |d, *o| o.* = .{ .path = d.path, .text = d.text };
+    var app_files: near.Files = .{ .a = a, .io = io, .dir = if (an.route) |h| h.app_dir else an.dir, .self = req.text, .open = open };
+    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route, app_files.uses());
     var r = c.r;
     const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);
@@ -868,7 +873,8 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
     const off = offsetOf(src, req.position);
     var out: std.ArrayList(Item) = .empty;
     switch (contextAt(req.schema, src, off)) {
-        .none, .script => {},
+        .none => {},
+        .script => try knownItems(&an, &out, off),
         .tag_name => |t| {
             if (t.closing) {
                 if (innermostOpen(req.schema, src, off, .tag)) |name| try out.append(a, .{ .label = name, .kind = K.property, .detail = "close the open element" });
@@ -922,6 +928,73 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
         },
     }
     return out.items;
+}
+
+// ---- the known names (docs/SCRIPT_MODULE_DESIGN.md 3) ----
+
+/// The role of the template, which gives its known names.
+fn roleOf(an: *const Analyzer) knownm.Role {
+    if (an.route) |h| if (h.file) |f| return switch (f.route.role) {
+        .page => .page,
+        .layout => if (f.route.layouts.len == 0) .root_layout else .layout,
+    };
+    return if (an.self.component) .component else .app;
+}
+
+/// The type of a known value in a role, as the design's table writes it.
+fn knownType(role: knownm.Role, name: []const u8) []const u8 {
+    const eq = std.mem.eql;
+    if (eq(u8, name, "init!")) return "Str, Ctx(Model) => Model";
+    if (eq(u8, name, "guard")) return "Params, Layouts -> [Show, Redirect(Route)]";
+    if (eq(u8, name, "screen")) return "Mobile.Screen";
+    if (eq(u8, name, "tabs")) return "List(Mobile.Tab(Route))";
+    return switch (role) {
+        .page => "Params -> Model",
+        .root_layout => "Str -> Model",
+        else => "{} -> Model",
+    };
+}
+
+/// At the start of a line of a script: the known names of the role that it does not define.
+/// `<script public>` has no known types.
+fn knownItems(an: *Analyzer, out: *std.ArrayList(Item), off: u32) !void {
+    const a = an.a;
+    const src = an.req.text;
+    var ls: usize = off;
+    while (ls > 0 and src[ls - 1] != '\n') ls -= 1;
+    for (src[ls..off]) |c| if (!isWord(c) and c != '!') return;
+    const open = std.mem.lastIndexOf(u8, src[0..off], "<script") orelse return;
+    const tag = src[open .. std.mem.indexOfScalarPos(u8, src, open, '>') orelse return];
+    const public = std.mem.indexOf(u8, tag, " public") != null or std.mem.indexOf(u8, tag, " module") != null;
+    const role = roleOf(an);
+    const names = knownm.table.get(role);
+    values: for (names.values) |v| {
+        for (an.self.names) |n| if (std.mem.eql(u8, n.text(an.self.src), v)) continue :values;
+        try out.append(a, .{ .label = v, .kind = K.function, .detail = try std.fmt.allocPrint(a, "{s} (boink reads it: {s})", .{ knownType(role, v), role.label() }) });
+    }
+    if (public) return;
+    for (names.types) |t| {
+        if (aliasNamed(an.self.aliases, t) != null) continue;
+        try out.append(a, .{ .label = t, .kind = K.class, .detail = try std.fmt.allocPrint(a, "a record alias whose fields boink reads ({s})", .{role.label()}) });
+    }
+}
+
+/// The hover of a known name that the script defines: that it is public, and why.
+fn knownHover(an: *Analyzer, ws: u32, we: u32) !?struct { md: []const u8, end: u32 } {
+    const a = an.a;
+    const src = an.req.text;
+    if (ws == we or (ws > 0 and src[ws - 1] == '.')) return null;
+    const end: u32 = if (we < src.len and src[we] == '!') we + 1 else we;
+    const name = src[ws..end];
+    const role = roleOf(an);
+    if (knownm.isValue(role, name)) {
+        for (an.self.names) |n| {
+            if (std.mem.eql(u8, n.text(an.self.src), name)) break;
+        } else return null;
+        return .{ .md = try std.fmt.allocPrint(a, "`{s}` is public: boink knows the name ({s}).\n\n```roc\n{s} : {s}\n```\n", .{ name, role.label(), name, knownType(role, name) }), .end = end };
+    }
+    if (!knownm.isType(role, name, an.self.model) or aliasNamed(an.self.aliases, name) == null) return null;
+    return .{ .md = try std.fmt.allocPrint(a, "`{s}` is a type that boink reads ({s}): it goes in `<script lang=\"roc\">`.\n", .{ name, role.label() }), .end = end };
 }
 
 /// The parameter of the handler whose braces start at `start` (`|e|`, docs/TEMPLATES_DESIGN.md
@@ -1657,6 +1730,10 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         try md.appendSlice(a, h.md);
         range = rangeOf(src, ctx.attr_name.start, h.end);
     };
+    if (md.items.len == 0 and (ctx == .script or ctx == .expr)) if (try knownHover(&an, ws, we)) |h| {
+        try md.appendSlice(a, h.md);
+        range = rangeOf(src, ws, h.end);
+    };
     // The read or write set of the hole, handler, keys or label scope around the point.
     if (try explainAt(a, src, off, rows)) |text| {
         if (md.items.len > 0) try md.appendSlice(a, "\n---\n\n");
@@ -2076,6 +2153,54 @@ fn pointAfter(src: []const u8, needle: []const u8) Position {
 fn hasLabel(items: []const Item, label: []const u8) bool {
     for (items) |it| if (std.mem.eql(u8, it.label, label)) return true;
     return false;
+}
+
+test "PU6: completion and hover of the known names; NEAR NAME as a diagnostic (SCRIPT_MODULE_DESIGN 3)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\<script lang="roc">
+        \\Model : { n : U64 }
+        \\
+        \\in
+        \\</script>
+        \\<script public lang="roc">
+        \\
+        \\</script>
+        \\<p>{n}</p>
+    ;
+    var req: Request = .{ .op = "complete", .path = "/nowhere/App.boink", .text = app, .position = pointAfter(app, "\nin") };
+    var items = try complete(a, testing.io, req);
+    try testing.expect(hasLabel(items, "init!"));
+    try testing.expect(!hasLabel(items, "Model"));
+    try testing.expect(!hasLabel(items, "init"));
+    // In `<script public>` no types; a component has no known values.
+    const comp = "<script lang=\"roc\" component>\n\n</script>\n<p></p>";
+    req.text = comp;
+    req.position = pointAfter(comp, "component>\n");
+    items = try complete(a, testing.io, req);
+    try testing.expect(hasLabel(items, "Props") and hasLabel(items, "Binds") and !hasLabel(items, "init!"));
+    const public = "<script public lang=\"roc\">\n\n</script>\n<p></p>";
+    req.text = public;
+    req.position = pointAfter(public, "\"roc\">\n");
+    items = try complete(a, testing.io, req);
+    try testing.expect(hasLabel(items, "init!") and !hasLabel(items, "Model"));
+    // Not inside a line.
+    const mid = "<script lang=\"roc\">\nx = in\n</script>\n<p></p>";
+    req.text = mid;
+    req.position = pointAfter(mid, "x = in");
+    try testing.expectEqual(@as(usize, 0), (try complete(a, testing.io, req)).len);
+
+    const defs = "<script lang=\"roc\">\nModel : { n : U64 }\n\ninit! = |_, _| { n: 1 }\n\nintit = 2\n</script>\n<p>{n}</p>";
+    req = .{ .op = "hover", .path = "/nowhere/App.boink", .text = defs, .position = pointAfter(defs, "\nini") };
+    const h = (try hover(a, testing.io, req)).?;
+    try testing.expect(std.mem.indexOf(u8, h.contents.value, "`init!` is public: boink knows the name (app template).") != null);
+    req.position = pointAfter(defs, "\nMod");
+    try testing.expect(std.mem.indexOf(u8, (try hover(a, testing.io, req)).?.contents.value, "`Model` is a type that boink reads") != null);
+    const d = diagnose(a, "App.boink", "<script lang=\"roc\">\nModel : { n : U64 }\n\nintit! = 2\n</script>\n<p>{n}</p>") catch unreachable;
+    try testing.expectEqualStrings("NEAR NAME", d.diagnostics[0].code);
+    try testing.expectEqual(@as(u8, 2), d.diagnostics[0].severity);
 }
 
 test "lsp_analyze: positions count UTF-16 units and round-trip" {

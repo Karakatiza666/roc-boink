@@ -1,0 +1,37 @@
+<script lang="roc">
+import Auth exposing [tabs]
+
+Row : { onit : U64 }
+
+Tone := [Hi].{
+    size : Tone -> U64
+    size = |_| inot
+}
+
+# A method of a nominal type uses it.
+inot = 1
+
+int = 6
+
+word = "a ${Num.to_str(int)}"
+
+tab = 1
+
+# `guard` is defined, so `guards` is no near miss. `ini` has a use in a definition.
+guard = 1
+
+guards = 2
+
+ini = 3
+
+total = |x| x + ini
+
+onit = 4
+</script>
+<script public lang="roc">
+tabz = 2
+
+inti = |x| x
+</script>
+
+<nav>{tab} {tabs} {inti(1)}{@render children()}</nav>
