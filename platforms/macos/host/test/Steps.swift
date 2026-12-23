@@ -515,6 +515,16 @@ final class StepRun {
                 if Date() > deadline { throw fail("await-http: \(http.pending) requests still in flight after 20 s") }
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
             }
+        case "reply":
+            // `reply ID STATUS "BODY"` (as linux_host.zig): the step is the answer of request ID, so the real one is dropped.
+            guard w.count == 4, let id = UInt32(w[1]), let status = UInt16(w[2]), StepRun.isQuoted(w[3]) else { throw Stop.bad }
+            http.cancel(id: id)
+            let body = Array(StepRun.unquoted(w[3]).utf8)
+            host.turn(.event) {
+                body.withUnsafeBufferPointer { boink_engine_http_done(id, status, nil, 0, $0.baseAddress, $0.count) }
+                return 1
+            }
+            host.drain()
         case "send":
             if w.count < 4 || StepRun.isQuoted(w[1]) || !StepRun.isQuoted(w[w.count - 1]) { throw Stop.bad }
             let (n, used) = try locate(w[2..<(w.count - 1)])
