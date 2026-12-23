@@ -10,6 +10,7 @@
 // until the GPU thread has let go of it.
 
 import AppKit
+import BoinkEngine
 import QuartzCore
 
 final class GpuSurface: NSView {
