@@ -3442,8 +3442,8 @@ expect {
 		and Step.for_host(bad, Web).is_err()
 }
 
-## `dispatch` (SP4e): a host step of the Blitz and DVUI drivers, in an `only` block;
-## its canonical line reads back to the same step; web and native refuse it.
+## `dispatch` (SP4e): a host step of the Blitz, DVUI and web runners, in an `only` block;
+## its canonical line reads back to the same step; native refuses it.
 expect {
 	text =
 		\\(test "d" (steps (only blitz dvui (dispatch (css "input" :nth 1) input "ro")) (only web native (dispatch (css "#a") focus ""))))
@@ -3460,7 +3460,7 @@ expect {
 	text = "(test \"d\" (steps (only web (dispatch (css \"#a\") input \"x\"))))"
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
 	spec.steps.len() == 1
-		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:29: dispatch does not run on web: the web runtime reads an event's data from its element, so the web runner takes the data \"\" only")
+		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:28: dispatch does not run on web: the web runtime reads an event's data from its element, so the web runner takes the data \"\" only")
 }
 expect problem_of("(test \"d\" (steps (dispatch (css \"#a\") input \"x\")))") == "1:18: dispatch is a host step; put it in (only HOST ...)"
 
