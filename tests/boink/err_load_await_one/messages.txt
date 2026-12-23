@@ -1,0 +1,6 @@
+── ● LOAD AWAIT ── Bad.boink:14:12
+
+14 | <p>{#await { user }.Remote}<i>wait</i>{:then u}<i>{u.user}</i>{/await}</p>
+                ^
+
+One load needs no record: write `{#await user}`.

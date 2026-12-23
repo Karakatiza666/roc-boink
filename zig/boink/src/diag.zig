@@ -64,6 +64,23 @@ pub const Diag = struct {
     /// told at the plugin's source through the plugin's map, with one line that names the
     /// plugin. Null: `src` is the template the user wrote.
     up: ?Upstream = null,
+    /// LD5: the runs of the text that the load pass writes after the source (`loads.zig`), in
+    /// order, and where that text starts. A place in it is told at the user's text of its run.
+    tail: std.ArrayList(Run) = .empty,
+    tail_at: u32 = std.math.maxInt(u32),
+
+    pub const Run = struct { at: u32, src: u32, len: u32 };
+
+    /// The user's place of `pos`: in its run, else at the end of the run before it.
+    pub fn origin(d: *const Diag, pos: usize) u32 {
+        if (pos < d.tail_at or d.tail.items.len == 0) return @intCast(pos);
+        var best: Run = d.tail.items[0];
+        for (d.tail.items) |r| {
+            if (r.at > pos) break;
+            best = r;
+        }
+        return best.src + @min(@as(u32, @intCast(pos -| best.at)), best.len);
+    }
 
     pub const Upstream = struct {
         map: *const srcmap.Map,
@@ -74,10 +91,11 @@ pub const Diag = struct {
     };
 
     pub fn loc(d: *const Diag, pos: usize) Loc {
-        return .{ .file = d.file, .lc = lineCol(d.src, pos) };
+        return .{ .file = d.file, .lc = lineCol(d.src, d.origin(pos)) };
     }
 
-    fn write(d: *Diag, kind: @FieldType(Message, "kind"), pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
+    fn write(d: *Diag, kind: @FieldType(Message, "kind"), pos_: usize, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
+        const pos: usize = d.origin(pos_);
         const here = lineCol(d.src, pos);
         const body = try std.fmt.allocPrint(d.gpa, fmt, args);
         // The place told: in the plugin's source when its map has one, else in `src`.

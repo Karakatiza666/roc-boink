@@ -1,0 +1,36 @@
+<script lang="roc">
+import core.Http
+import core.Remote
+import Api
+import Card
+
+# A page of the nested layout: a chain (`projects` waits for `user`), a prefetch (`next`), and a
+# component with its own load in each row.
+Model : { open : Bool, ids : List(U64) }
+
+title = |p| match { user: user(p), projects: projects(p) }.Remote {
+	Ready(x) => "${x.user.name}: ${Str.join_with(x.projects, "+")}"
+	Failed(_) => "failed"
+	_ => "wait"
+}
+
+user = root.users.at(params.id).from(Api.get_user!)
+projects = root.project_lists.at({ user: user.ready()?.id, open }).from(Api.get_projects!)
+next = root.users.at(params.id + 1).from(Api.get_user!)
+
+init : { id : U64 } -> Model
+init = |_| { open: Bool.True, ids: [2, 3, 4] }
+</script>
+<div>
+	<p id="page">user {params.id}</p>
+	{@load next}
+	{#await user}<p id="user">wait</p>{:then u}<p id="user">{u.name}</p>{:catch e}<p id="user">{Http.message(e)}</p>{/await}
+	<p id="title">{title({ root, params, open })}</p>
+	<button id="reload" onclick={|_| root.users = user.reload()}>r</button>
+	<button id="mine" onclick={|_| root.users = user.update(|u| { ..u, name: "Mine" })}>m</button>
+	<button id="rev" onclick={|_| ids = ids.drop_first(1)}>d</button>
+	<ul>{#each ids as id (id.to_str())}
+		<li><Card bind:users={root.users} id={id} /></li>
+	{/each}</ul>
+	{#await projects}<b>none</b>{:then ps}<b>{Str.join_with(ps, ",")}</b>{/await}
+</div>

@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+# boink check maps a type error of a load to the user's text (LD5, docs/LOAD_DESIGN.md 2.10):
+# the key of `user` is a `Str` for a cache of `U64` keys, and `title` reads a field that the
+# value has not.
+Model : { id : U64, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+user = users.at(id.to_str()).from(get!)
+
+title : Model -> Str
+title = |m| user(m).map(|u| u.name).ready() ?? "nobody"
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { id: 1, users: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+</script>
+
+<main>
+	{#await user}<p>wait</p>{:then u}<p>{u}</p>{/await}
+	<h1>{title(model)}</h1>
+</main>

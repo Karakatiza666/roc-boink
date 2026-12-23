@@ -10,6 +10,7 @@ const scopem = @import("scope.zig");
 const urls = @import("urls");
 const schemam = @import("schema.zig");
 const knownm = @import("known.zig");
+const loadsm = @import("loads.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
@@ -440,7 +441,8 @@ fn checkConstPlace(src: []const u8, nodes: []const parse.Node, diag: *Diag) E!vo
 
 fn constPlaceIn(src: []const u8, nodes: []const parse.Node, in_block: bool, diag: *Diag) E!void {
     for (nodes) |n| switch (n) {
-        .const_ => |c| if (!in_block) switch (diag.report(c.open, "CONST PLACE", "`{{@const}}` names a value inside a block (`{{#if}}`, `{{#each}}`, `{{#await}}` part, `{{#key}}`, `{{#snippet}}`, `{{:case}}` body, the content of a component use). For a value of the whole template, write a script function, `total : Model -> U64`, `total = |m| m.rows.len()`, and read it as `{{total(model)}}`.", .{})) {
+        // LD5: the state of `{@load row = member(id)}` may stand at the root (5.3 4).
+        .const_ => |c| if (!in_block and !c.load) switch (diag.report(c.open, "CONST PLACE", "`{{@const}}` names a value inside a block (`{{#if}}`, `{{#each}}`, `{{#await}}` part, `{{#key}}`, `{{#snippet}}`, `{{:case}}` body, the content of a component use). For a value of the whole template, write a script function, `total : Model -> U64`, `total = |m| m.rows.len()`, and read it as `{{total(model)}}`.", .{})) {
             error.Reported => {},
             else => |e| return e,
         },
@@ -1440,7 +1442,7 @@ const Helper = struct { comment: []const u8, text: Buf };
 /// `)` of `at`, the first token of `t`, the `)` of the call; `helper`: its `boink_at_N`.
 /// `late`: `.debounce!(k, ms, f)`, written as `.latest!(k, boink_at_N(Writer.late(ms, f)))`.
 /// `root`: the task is the root's, `ctx.root().first!(...)` (`<boink:query>` in a route file).
-const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32, late: bool = false, root: bool = false };
+const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32, late: bool = false, root: bool = false, top: bool = false };
 
 /// `writers`: the writer tokens of its `ctx.at` tasks (`>/hits >/busy+/error`, X2b), "" for none.
 /// `prevent`, `stop`: the handler modifiers `|prevent` and `|stop` (JF4): mode bits 32 and
@@ -1919,6 +1921,9 @@ pub const Gen = struct {
     cur_at: []const AtSite = &.{},
     /// The `ctx.at` call that boink makes for `<boink:query>` starts a task of the root.
     at_root: bool = false,
+    /// LD5: a `ctx.at` of the node of a load, or `ctx.top().at(..)`: on `Ctx.top`, with paths of
+    /// the root also in an `{#each}` (docs/LOAD_DESIGN.md 4.1, 5.3 1).
+    at_top: bool = false,
     /// EF1: the runs of the pieces of the file in the text that `classify` reads (`classifySrc`).
     classify_src: []const Run = &.{},
     texts: std.ArrayList(Arm) = .empty,
@@ -1950,6 +1955,8 @@ pub const Gen = struct {
     used_str: bool = false,
     /// The parsed template, for the scope check of `boink explain` (`checkScope`).
     tree: []const parse.Node = &.{},
+    /// LD5: the tree of the source before the load pass, for `checkScope` (only with loads).
+    user_tree: ?[]const parse.Node = null,
     /// The component tags lowered, for the check of `scope.componentsUsed` (`explain`).
     comp_tags: std.ArrayList([]const u8) = .empty,
     /// The `Switch` lambdas around the node being emitted (the view): an inner one names
@@ -2104,7 +2111,7 @@ pub const Gen = struct {
     /// `Foo.boink:line:col` of `pos`; through the upstream map, `Post.md:line:col` (a place
     /// it does not map stays at the plugin's output, `Post.boink`).
     fn locStr(g: *Gen, pos: usize) ![]const u8 {
-        const lc = diagm.lineCol(g.src, pos);
+        const lc = diagm.lineCol(g.userSrc(), g.diag.origin(pos));
         if (g.opts.upstream) |up| if (up.resolve(lc.line, lc.col)) |p|
             return g.print("{s}:{d}:{d}", .{ up.source orelse g.opts.file, p.line, p.col });
         return g.print("{s}:{d}:{d}", .{ g.opts.file, lc.line, lc.col });
@@ -2115,13 +2122,18 @@ pub const Gen = struct {
     /// The place of a row of `boink explain`: through the upstream map (PL1b), the plugin's
     /// source (`Post.md:25:18`); a place it does not map stays at the output, as `locStr`.
     fn explainAt(g: *const Gen, pos: usize) ExplainAt {
-        const lc = diagm.lineCol(g.src, pos);
+        const lc = diagm.lineCol(g.userSrc(), g.diag.origin(pos));
         if (g.opts.upstream) |up| if (up.resolve(lc.line, lc.col)) |p|
             return .{ .file = up.source orelse g.opts.file, .lc = .{ .line = p.line, .col = p.col } };
         return .{ .file = g.opts.file, .lc = lc };
     }
 
     /// The file a reader edits: the plugin's source, else the template.
+    /// LD5: the text that the user wrote, `g.src` without the tail of the load pass.
+    fn userSrc(g: *const Gen) []const u8 {
+        return if (g.diag.tail.items.len > 0) g.diag.src else g.src;
+    }
+
     fn sourceName(g: *const Gen) []const u8 {
         if (g.opts.upstream) |up| if (up.source) |n| return n;
         return g.opts.file;
@@ -2129,7 +2141,7 @@ pub const Gen = struct {
 
     /// `Foo.boink:line` of the line of `pos`, through the upstream map as `locStr`.
     fn lineStr(g: *Gen, pos: usize) ![]const u8 {
-        const lc = diagm.lineCol(g.src, pos);
+        const lc = diagm.lineCol(g.userSrc(), g.diag.origin(pos));
         if (g.opts.upstream) |up| if (up.resolve(lc.line, 1)) |p|
             return g.print("{s}:{d}", .{ up.source orelse g.opts.file, p.line });
         return g.print("{s}:{d}", .{ g.opts.file, lc.line });
@@ -4240,7 +4252,7 @@ pub const Gen = struct {
     /// A name the user writes in a hole or a handler that starts with `boink_`: the generated
     /// code's own names start with it (GN1).
     fn checkBoinkNames(g: *Gen, buf: []const u8, toks: []const lex.Tok) E!void {
-        for (toks) |t| if (t.kind == .lower and std.mem.startsWith(u8, buf[t.start..t.end], "boink_") and (t.start == 0 or buf[t.start - 1] != '.'))
+        for (toks) |t| if (t.kind == .lower and std.mem.startsWith(u8, buf[t.start..t.end], "boink_") and (t.start == 0 or buf[t.start - 1] != '.') and !(buf.ptr == g.src.ptr and wroteBoink(g.diag, t.start)))
             return g.fail(t.start, "NAME CLASH", "`{s}`: names starting with `boink_` are for the generated code: rename it.", .{buf[t.start..t.end]});
     }
 
@@ -7118,6 +7130,11 @@ pub const Gen = struct {
         defer g.scope.shrinkRetainingCapacity(saved);
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
+                // LD5: the mount of a load reads the load (its marker).
+                if (el.load) |l| {
+                    try g.note(g.exprCode(l.e), l.e.span.start);
+                    continue;
+                }
                 if (isComponentTag(el.tag.text(g.src))) {
                     // SR2: the self-use of a component that uses itself is the site of its part.
                     if (g.sr_cur != null and std.mem.eql(u8, el.tag.text(g.src), g.opts.module)) {
@@ -7615,7 +7632,9 @@ pub const Gen = struct {
             try b.copy(g.a, g.src, m.e.span.start, m.e.span.end, true);
             try b.s(g.a, "\n\t");
         }
-        try b.copy(g.a, g.src, m.open + 2, m.open + 7, true);
+        // LD5 (5.3 11): the word, with the run of the block's place (an `{#await}` on a load is a match).
+        try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = m.open + 2, .len = 5 });
+        try b.s(g.a, "match");
         if (ty != null) try b.s(g.a, " boink_s {\n") else {
             try b.s(g.a, " ");
             try b.copy(g.a, g.src, m.e.span.start, m.e.span.end, true);
@@ -9415,6 +9434,23 @@ pub const Gen = struct {
         return .{ .sub = .{ .kind = "task", .arg = try g.strLit(try g.print("{s} query", .{h.writers})), .on = h, .key = kh, .one = true } };
     }
 
+    /// LD5 (docs/LOAD_DESIGN.md 5.2): the node of a mount. Its key is the marker of the entry, and
+    /// its act starts the task of the load on `Ctx.top`, with one writer, the cache: so it ends and
+    /// lands also when the item, the part or the page that mounts it goes first (6).
+    fn lowerLoad(g: *Gen, el: *const parse.Element, l: *const parse.Load) E!VNode {
+        const c = l.e.span.text(g.src);
+        const cache = l.cache.?.span.text(g.src);
+        const kc = try g.synth(try g.print("{s}.marker()", .{c}));
+        const kh = try g.textHole(l.e.span.start, "load marker", &.{kc}, try g.wrapped("boink_str", kc));
+        const code = try g.synth(try g.print(syn_ctx ++ ".at({s}).run!(Writer.load({s}.key, {s}.load!))", .{ cache, c, c }));
+        const body = try g.classify(code.buf, code.toks, false, 0, code.end);
+        const saved = g.at_top;
+        g.at_top = true;
+        defer g.at_top = saved;
+        const h = try g.handler(null, el, "task", "", null, .{ .body = body, .pos = l.e.span.start, .what = "load", .ctx = true });
+        return .{ .sub = .{ .kind = "task", .arg = try g.strLit(try g.print("{s} load", .{h.writers})), .on = h, .key = kh, .one = true } };
+    }
+
     /// `Sub("port", "ping", boink_on(...))`, or the task node under its key.
     fn subText(g: *Gen, x: @FieldType(VNode, "sub")) ![]const u8 {
         if (std.mem.eql(u8, x.kind, "title")) {
@@ -11132,7 +11168,8 @@ pub const Gen = struct {
                 else => {},
             }
         }
-        const at = try scopem.scopeAt(g.a, g.src, g.tree, pos);
+        // LD5: with loads, the walk of the tree the user wrote (the generator's is lowered).
+        const at = if (g.user_tree) |t| try scopem.scopeAt(g.a, g.userSrc(), t, g.diag.origin(pos)) else try scopem.scopeAt(g.a, g.src, g.tree, pos);
         var theirs: std.ArrayList([]const u8) = .empty;
         for (at.names) |b| if (!inList(theirs.items, b.name)) try theirs.append(g.a, b.name);
         var same = mine.items.len == theirs.items.len;
@@ -12644,7 +12681,16 @@ pub const Gen = struct {
                 i += 1;
                 continue;
             }
-            if (use_at[i]) |u| if (g.resolve(body.uses[u].name)) |k| {
+            const top_site = for (g.cur_at) |site| {
+                if (site.ctx == i and site.top) break true;
+            } else false;
+            if (top_site) {
+                // LD5 (4.1): `ctx.top()` is on the root's `Ctx`, never an item's (a zoom).
+                if (s.span) |sp| try body.copyTo(&s.line, g.a, sp, t.start);
+                g.uses_ctx = true;
+                try s.line.s(g.a, "boink_ctx");
+                s.span = t.end;
+            } else if (use_at[i]) |u| if (g.resolve(body.uses[u].name)) |k| {
                 if (s.span) |sp| try body.copyTo(&s.line, g.a, sp, t.start);
                 // A `{@const}` (or a payload) outside the leaves was read before its statement,
                 // into `pre` (MH1): the same local, not a fresh one that no line binds.
@@ -12660,7 +12706,7 @@ pub const Gen = struct {
                 if (site.ctx == i) break site;
             } else null;
             if (at_site) |site| {
-                if (site.root) try s.line.s(g.a, ".root()");
+                if (site.top) try s.line.s(g.a, ".top()") else if (site.root) try s.line.s(g.a, ".root()");
                 s.prev_end = tk[site.close].end;
                 s.span = s.prev_end;
                 force = false;
@@ -12919,7 +12965,13 @@ pub const Gen = struct {
             // E3: the root's `Ctx` changes the root model, whose type a route file cannot name.
             if (g.opts.route) |r| if (std.mem.eql(u8, method, "debounce!"))
                 return g.fail(pos, "PLACE", "`{s}.debounce!` changes the model of the whole app, which a {s} cannot name. Name the field: `{s}.at(field).debounce!(key, ms, |old| new)`.", .{ body.uses[u].name, r.word(), body.uses[u].name });
-            if (!std.mem.eql(u8, method, "at")) {
+            // LD5 (docs/LOAD_DESIGN.md 4.1): `ctx.top().at(..)`, a task of the app on the root's `Ctx`.
+            var j = i;
+            var top = g.at_top;
+            if (std.mem.eql(u8, method, "top") and i + 6 < tk.len and tk[i + 3].kind == .lparen and tk[i + 4].kind == .rparen and tk[i + 5].kind == .dot and isWord(buf, tk[i + 6], "at")) {
+                j = i + 4;
+                top = true;
+            } else if (!std.mem.eql(u8, method, "at")) {
                 if (other == null and !inList(&ctx_quiet, method)) {
                     other = pos;
                     other_name = if (method.len > 0) try g.print("{s}.{s}", .{ body.uses[u].name, method }) else body.uses[u].name;
@@ -12928,8 +12980,8 @@ pub const Gen = struct {
             }
             for (body.leaves) |lf| if (i >= lf.first and i < lf.end)
                 return g.fail(pos, "PLACE", "`ctx.at(...)` starts a task: it is a statement of its own, not a part of a write.", .{});
-            if (i + 3 >= tk.len or tk[i + 3].kind != .lparen) return g.fail(pos, "PLACE", "`ctx.at` takes the paths the task writes: `ctx.at(hits, busy).run!(|io, w| ...)`.", .{});
-            const close = lex.matching(tk, i + 3) orelse return g.fail(pos, "PLACE", "`ctx.at(` has no `)`.", .{});
+            if (j + 3 >= tk.len or tk[j + 3].kind != .lparen) return g.fail(pos, "PLACE", "`ctx.at` takes the paths the task writes: `ctx.at(hits, busy).run!(|io, w| ...)`.", .{});
+            const close = lex.matching(tk, j + 3) orelse return g.fail(pos, "PLACE", "`ctx.at(` has no `)`.", .{});
             const meth: []const u8 = if (close + 3 < tk.len and tk[close + 1].kind == .dot and tk[close + 2].kind == .lower and tk[close + 3].kind == .lparen) buf[tk[close + 2].start..tk[close + 2].end] else "";
             // The start modes with a key (`latest!`, F4's `first!`) take it before the task.
             const late = std.mem.eql(u8, meth, "debounce!");
@@ -12943,14 +12995,17 @@ pub const Gen = struct {
             if (late and (arg >= end or (lex.findTop(tk[0..end], arg, .comma) orelse end) + 1 >= end))
                 return g.fail(pos, "PLACE", "`ctx.at(path).debounce!` takes a key, a delay in ms and the update of the path: `ctx.at(text).debounce!(\"typing\", 200, |old| new)`.", .{});
             if (arg >= end) return g.fail(pos, "PLACE", "`ctx.at(...).{s}` needs the task: {s}`|io, w| ...`.", .{ meth, if (keyed) "a key, then " else "" });
-            const ws = try g.atWriters(body, i + 4, close, pos);
+            const saved_top = g.at_top;
+            g.at_top = top;
+            const ws = try g.atWriters(body, j + 4, close, pos);
+            g.at_top = saved_top;
             if (late) {
                 if (ws.len != 1) return g.fail(pos, "PLACE", "`ctx.at(...).debounce!` writes one path or one group: `ctx.at(text).debounce!(...)`, `ctx.at(both: (text, count)).debounce!(...)`. Its update gets the old value and gives the new one.", .{});
                 // The update is of the path itself, so the helper gives its writer, not a record.
                 ws[0].named = false;
             }
             // An effect's act (EF1) is made by boink: its comment shows the user's `at`.
-            const what = if (body.src.len > 0) try g.shortText(try g.print("at={{{s}}}", .{buf[tk[i + 4].start..tk[close - 1].end]})) else try g.shortText(buf[t.start..tk[close].end]);
+            const what = if (body.src.len > 0) try g.shortText(try g.print("at={{{s}}}", .{buf[tk[j + 4].start..tk[close - 1].end]})) else try g.shortText(buf[t.start..tk[close].end]);
             const helper = try g.atHelper(ws, base, pos, what);
             for (ws) |w| {
                 var m: u64 = 0;
@@ -12972,7 +13027,7 @@ pub const Gen = struct {
                 try g.ex_leaves.append(g.a, .{ .pos = w.pos, .len = @intCast(w.text.len), .kind = "writer", .what = w.text, .deps = m });
             }
             base += @intCast(ws.len);
-            try sites.append(g.a, .{ .ctx = i, .close = close, .arg = arg, .end = end, .helper = helper, .late = late, .root = g.at_root });
+            try sites.append(g.a, .{ .ctx = i, .close = close, .arg = arg, .end = end, .helper = helper, .late = late, .root = g.at_root, .top = top });
         }
         if (sites.items.len > 0) if (other) |p|
             return g.fail(p, "PLACE", "`{s}` in a handler that starts a task with `ctx.at`: the handler's other tasks and replies would write nothing (its writer list gives them the empty own set). Start this task with `ctx.at(...)` too; `ctx.at(model)` writes all.", .{other_name});
@@ -13096,7 +13151,7 @@ pub const Gen = struct {
                 else => true,
             };
             if (bad) return g.compPlaceFail(pos, text);
-        } else if (g.innermostEach()) |id| {
+        } else if (if (g.at_top) null else g.innermostEach()) |id| {
             const item = g.eaches.items[id].item_name;
             if (pl.root != .item or pl.root.item != id)
                 return g.fail(pos, "PLACE", "`{s}` is not a path of the item `{s}`: in an `{{#each}}`, `ctx` is the item's, so `ctx.at` names paths of `{s}` (`{s}`, `{s}.field`).", .{ text, item, item, item, item });
@@ -13416,7 +13471,7 @@ pub const Gen = struct {
         if (pre) |pa| try g.pushParam(pa, "", false);
         if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else "", false);
         // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
-        if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.component) null else g.innermostEach() } });
+        if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.component or g.at_top) null else g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const body = if (at_) |at| try g.handlerBody(at, el) else syn.body.?;
         const pbody: ?Body = if (pre) |pa| try g.handlerBody(pa, el) else syn.pre;
@@ -14556,6 +14611,10 @@ pub const Gen = struct {
                     if (g.sr_cur != null and std.mem.eql(u8, el.tag.text(g.src), g.opts.module)) {
                         try out.append(g.a, (try g.srSelfSite(el, true)).?);
                     } else try out.append(g.a, try g.lowerComponent(el));
+                    continue;
+                }
+                if (el.load) |l| {
+                    try out.append(g.a, try g.lowerLoad(el, l));
                     continue;
                 }
                 if (std.mem.startsWith(u8, tag, "boink:")) {
@@ -16015,7 +16074,8 @@ pub const Gen = struct {
     /// a pattern lands where the key hole's report on it does, and `dedupe` (main.zig) keeps one.
     fn payMatch(g: *Gen, o: *Out, info: MatchInfo) !void {
         var head: Buf = .{};
-        try head.copy(g.a, g.src, info.m.open + 2, info.m.open + 7, true);
+        try head.runs.append(g.a, .{ .at = @intCast(head.text.items.len), .src = info.m.open + 2, .len = 5 });
+        try head.s(g.a, "match");
         try head.s(g.a, " boink_s {");
         try o.lines(g.a, 1, head);
     }
@@ -16526,8 +16586,15 @@ pub const Gen = struct {
         var m: std.ArrayList(u8) = .empty;
         // Through the upstream map (PL1): the runs in the plugin's source.
         try m.print(a, "{s}{s}\n# boink map v2: {s}.roc (generated line col, source line col, length)\n", .{ srcmap.source_prefix, g.sourceName(), g.opts.module });
-        for (o.map.items) |e| {
-            const lc = diagm.lineCol(g.src, e.src);
+        // LD5: an entry over the tail of the load pass has the pieces of the user's text in it.
+        var ents: std.ArrayList(MapEntry) = .empty;
+        for (o.map.items) |e| if (e.src < g.diag.tail_at) try ents.append(a, e) else for (g.diag.tail.items) |r| {
+            const lo = @max(e.src, r.at);
+            const hi = @min(e.src + e.len, r.at + r.len);
+            if (lo < hi) try ents.append(a, .{ .gen_line = e.gen_line, .gen_col = e.gen_col + (lo - e.src), .src = r.src + (lo - r.at), .len = hi - lo });
+        };
+        for (ents.items) |e| {
+            const lc = diagm.lineCol(g.userSrc(), e.src);
             const r: srcmap.Run = .{ .out_line = e.gen_line, .out_col = e.gen_col, .src_line = lc.line, .src_col = lc.col, .len = e.len };
             const runs = if (g.opts.upstream) |up| try srcmap.through(a, up.*, r) else &.{r};
             for (runs) |x| try m.print(a, "{d} {d} {d} {d} {d}\n", .{ x.out_line, x.out_col, x.src_line, x.src_col, x.len });
@@ -18175,9 +18242,38 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     return compileOnce(a, src, again, diag);
 }
 
-fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
-    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag, .schema = opts.schema };
-    const file = try ps.parseFile();
+/// LD5: `pos` is in the text that the load pass wrote (5.3 9): a `boink_` name there that the
+/// user did not write (its place in the source is not a `boink_` name).
+fn wroteBoink(d: *const Diag, pos: u32) bool {
+    return pos >= d.tail_at and !std.mem.startsWith(u8, d.src[@min(d.origin(pos), d.src.len)..], "boink_");
+}
+
+/// LD5 (docs/LOAD_DESIGN.md 5.6): the load pass, with the names of the template that a load reads.
+fn lowerLoads(a: Allocator, src: []const u8, file: *parse.File, opts: Options, diag: *Diag) E![]const u8 {
+    var names: std.ArrayList(loadsm.Name) = .empty;
+    var private: ?usize = null;
+    var app = true;
+    var model: []const u8 = "Model";
+    for (file.scripts, 0..) |s, k| if (!s.module) {
+        private = k;
+        model = s.model;
+        app = !s.component and opts.route == null;
+        const info = try parse.scanScript(a, src, s.body);
+        for (info.aliases) |al| if (std.mem.eql(u8, al.name, s.model) or (s.component and std.mem.eql(u8, al.name, "Props")))
+            for ((try parse.recordFields(a, al.body)) orelse &.{}) |f| try names.append(a, .{ .name = f.name, .ty = f.ty });
+    };
+    if (opts.route) |r| {
+        for (r.layouts) |l| try names.append(a, .{ .name = l.name, .ty = try std.fmt.allocPrint(a, "{s}.Model", .{l.module}) });
+        if (r.params.len > 0) try names.append(a, .{ .name = "params", .ty = r.params });
+        try names.append(a, .{ .name = "route", .ty = "Route" });
+    }
+    return loadsm.lower(.{ .a = a, .diag = diag, .src = src, .file = file, .script = private, .names = names.items, .app = app, .model = model });
+}
+
+fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Output {
+    var ps: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
+    var file = try ps.parseFile();
+    const src = try lowerLoads(a, src0, &file, opts, diag);
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     try checkConstPlace(src, file.nodes, diag);
@@ -18256,7 +18352,7 @@ fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (g.isField(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a field of `{s}` and a definition in `<script>`: rename one.", .{ name, g.model });
         if (g.isProp(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a prop and a definition in `<script>`: rename one.", .{name});
         if (g.isReserved(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a name of the generated code: rename it.", .{name});
-        if (std.mem.startsWith(u8, name, "boink_")) return diag.report(n.start, "NAME CLASH", "Names starting with `boink_` are for the generated code.", .{});
+        if (std.mem.startsWith(u8, name, "boink_") and !wroteBoink(diag, n.start)) return diag.report(n.start, "NAME CLASH", "Names starting with `boink_` are for the generated code.", .{});
     };
     g.arg_names = try argNames(a, src, opts.module, file.scripts, infos.items, try g.movedNames());
     var imported: std.ArrayList([]const u8) = .empty;
@@ -18277,7 +18373,7 @@ fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     g.snippets = snippets.items;
     // D9: components that use each other (a Roc import cycle), before the checks that read them.
     if (opts.comps) |cs| if (try scopem.useCycle(a, opts.schema, opts.module, src, file.nodes, cs)) |uses| return componentCycle(&g, uses);
-    if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src, opts.comps, opts.route != null)) orelse &.{};
+    if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src0, opts.comps, opts.route != null)) orelse &.{};
     if (opts.route) |r| try routeSlots(&g, r);
     // P3b (RS1): the cycles of snippet renders and their checks, before any expansion.
     const planned = g.recPlan();
@@ -18298,6 +18394,10 @@ fn compileOnce(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const root_nodes = try a.alloc(parse.Node, 1);
     root_nodes[0] = roots.items[0].*;
     g.tree = file.nodes;
+    if (diag.tail.items.len > 0 and opts.explain != .none) {
+        var ups: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
+        g.user_tree = (try ups.parseFile()).nodes;
+    }
     // SR2 (D9): a component that uses itself is one body, its markup.
     if (g.component) for (g.rec_parts.items, 0..) |p, k| if (p.snips.len == 0) {
         try g.srComponent(@intCast(k), root_nodes);
@@ -23387,4 +23487,44 @@ test "PU0: an item of `<script module>` is `M.name` at its use, with no line tha
         found = true;
     };
     try std.testing.expect(found);
+}
+
+test "LD5: a load in the script: its function, `user(m)` in a function, the node of `{#await}` on Ctx.top" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Loaded\nModel : { id : U64, users : Loaded(U64, Str, [Canceled]) }\n\nget! = |_k, _io| Ok(\"a\")\n\nuser = users.at(id).from(get!)\n\nname : Model -> Str\nname = |m| user(m).ready() ?? \"none\"\n</script>\n<main>{#await user}<p>wait</p>{:then u}<p>{u}</p>{/await}<b>{name(model)}</b></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_load_user = |boink_l| boink_l.users.entry(boink_l.id).from(get!)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_load_user(m).ready()") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_ctx.top().run!(") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_load_user(model).marker()") != null);
+    // The pass wrote a tail; a place in it is a place of the user's text.
+    try std.testing.expect(d.tail.items.len > 0);
+    const tail_pos = d.tail.items[0].at;
+    try std.testing.expect(d.origin(tail_pos) < src.len);
+}
+
+test "LD5: a file with no load is not changed by the pass" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<main><p>{n}</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    try std.testing.expectEqual(@as(usize, 0), d.tail.items.len);
+    try std.testing.expectEqual(@as(u32, 5), d.origin(5));
+}
+
+test "LD5 (LOAD_DESIGN 4.1): `ctx.top().at(..)` in an item of a stored list is on the root's Ctx, not the item's" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { rows : List({ id : U64 }), log : Str }\n\nsave! = |_io, w| { w.write!(|_| \"x\")\n Ok({}) }\n</script>\n<main>{#each rows as row (row.id.to_str())}<div><button onclick={|_, ctx| ctx.top().at(log).run!(save!)}>s</button></div>{/each}</main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    // The top site names the root's ctx and `.top()`, not the item's ctx (a zoom).
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.roc, ".top().run!("));
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_ctx.top().run!(boink_at_0(save!))") != null);
 }

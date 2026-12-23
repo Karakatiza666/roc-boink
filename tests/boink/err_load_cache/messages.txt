@@ -1,0 +1,6 @@
+── ● LOAD CACHE ── Bad.boink:11:8
+
+11 | user = userz.at(id).from(get!)
+            ^
+
+`userz` is no cache that this file can write: a load needs a field of the `Model`, a layout's field or a bind, of type `Loaded`. Did you mean `users`?

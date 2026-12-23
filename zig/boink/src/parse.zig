@@ -38,6 +38,9 @@ pub const Element = struct {
     attrs: []Attr,
     kids: []Node,
     open: u32, // offset of `<`
+    /// LD5: `{@load ...}`, and the mount node of a load (docs/LOAD_DESIGN.md 2.6, 5.2), which the
+    /// load pass (`loads.zig`) writes as an element `<boink:load>` with no attributes.
+    load: ?*const Load = null,
 };
 
 pub const Arm = struct { cond: Expr, body: []Node };
@@ -76,7 +79,12 @@ pub const Snippet = struct { name: Span, params: []Span, types: []const ?Span = 
 /// the body after `{:else}`; null for `{@render}`).
 /// `key`: the option `key={k}` of the value form (`{@render e key={k}}`), null when not given.
 pub const Render = struct { e: Expr, open: u32, fallback: ?[]Node = null, key: ?Expr = null };
-pub const Const = struct { name: Span, e: Expr, open: u32 };
+/// `load`: the state of `{@load row = member(id)}` (LD5), which the load pass writes.
+pub const Const = struct { name: Span, e: Expr, open: u32, load: bool = false };
+/// LD5 (docs/LOAD_DESIGN.md 2.6, 5.2). From the parser: `{@load user, team}` with `e` the text
+/// after `load`. From the load pass: one mount, `e` the call of the load function
+/// (`boink_load_user(model)`) and `cache` the place of its cache (`users`, `root.users`).
+pub const Load = struct { e: Expr, open: u32, cache: ?Expr = null };
 /// `{#await t}...{:then v}...{:catch e}...{/await}`, or `{#await t then v}...{/await}`
 /// (docs/BOINK_TASK_WRITES.md 4.1, step AW3). `pending` is the body before `{:then}` or
 /// `{:catch}` (empty in the short form, whose body is the `then` part).
@@ -97,7 +105,9 @@ pub const AwaitPart = struct { name: ?Span, body: []Node, at: u32 };
 /// `{#match e}{:case Pat if guard}...{/match}` (JF5): a Roc `match` on `e`, a case per pattern.
 pub const Match = struct { e: Expr, cases: []Case, open: u32 };
 /// A `{:case}` of a match: its pattern, its guard (after a top-level `if`), its body, its place.
-pub const Case = struct { pat: Expr, guard: ?Expr, body: []Node, at: u32 };
+/// `scope_at`: LD5, a case that the load pass wrote for an `{#await}`: the place in the source
+/// where the names of the case are in scope (`scope.scopeAt` walks the source).
+pub const Case = struct { pat: Expr, guard: ?Expr, body: []Node, at: u32, scope_at: ?u32 = null };
 
 /// The grammar form of an attribute name (docs/BOINK_SCHEMA.md 2.1). The parser knows no
 /// directive name: gen gives a meaning to each prefix.
@@ -949,7 +959,14 @@ pub const Parser = struct {
         const open = ps.p;
         const w = ps.word();
         if (std.mem.eql(u8, w, "render")) return .{ .render = try ps.renderTag(open) };
-        if (!std.mem.eql(u8, w, "const")) return ps.fail(open, "UNKNOWN TAG", "`{{@{s}}}`: the tags are `{{@const x = e}}` and `{{@render ...}}`.", .{w});
+        if (std.mem.eql(u8, w, "load")) {
+            const e = try ps.hole(ps.p);
+            if (e.toks.len == 0) return ps.fail(open, "LOAD NAME", "`{{@load}}` names the loads to keep loaded: `{{@load user}}`, `{{@load user, team}}`, `{{@load row = member(id)}}`.", .{});
+            const n = try ps.gpa.create(Load);
+            n.* = .{ .e = e, .open = @intCast(open) };
+            return .{ .element = .{ .tag = .{ .start = @intCast(open + 2), .end = @intCast(open + 6) }, .attrs = &.{}, .kids = &.{}, .open = @intCast(open), .load = n } };
+        }
+        if (!std.mem.eql(u8, w, "const")) return ps.fail(open, "UNKNOWN TAG", "`{{@{s}}}`: the tags are `{{@const x = e}}`, `{{@load ...}}` and `{{@render ...}}`.", .{w});
         while (ps.p < ps.src.len and ps.src[ps.p] == ' ') ps.p += 1;
         const ns = ps.p;
         while (ps.p < ps.src.len and (std.ascii.isAlphanumeric(ps.src[ps.p]) or ps.src[ps.p] == '_')) ps.p += 1;

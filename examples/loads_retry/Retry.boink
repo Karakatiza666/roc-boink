@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import core.Loaded
+import Api
+import Slow
+import Refuse
+
+# The page of examples/loads_retry (docs/LOAD_DESIGN.md 3.4), on the real clock of the browser:
+# tests/e2e/loads_retry_test.roc counts the loads.
+Model : { downs : Loaded(U64, Str, Api.Problem), refused : Loaded(U64, Str, Api.Problem) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	downs: Loaded.empty({ keep: 10, max_age: 60000 }),
+	refused: Loaded.empty({ keep: 10, max_age: 60000 }),
+}
+</script>
+
+<main>
+	<h1 id="title">Loads</h1>
+	<Slow bind:downs={downs} />
+	<Refuse bind:refused={refused} />
+</main>

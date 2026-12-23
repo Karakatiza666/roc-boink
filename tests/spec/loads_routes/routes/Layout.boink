@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Http
+import core.Loaded
+import Api
+
+# The root layout: the caches, and a load of the team, shown after a click (a load at the boot
+# would start before the spec's stubs).
+Model : { shown : Bool, users : Loaded(U64, Api.User, Http.Error), project_lists : Loaded(Api.ProjectsOf, List(Str), Http.Error), team : Loaded({}, Str, Http.Error) }
+
+team_now = team.at({}).from(Api.get_team!)
+
+init : Str -> Model
+init = |_| { shown: Bool.False, users: Loaded.empty({ keep: 2, max_age: 60_000 }), project_lists: Loaded.empty({ keep: 4, max_age: 60_000 }), team: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+</script>
+<div>
+	<a id="home" href={Route.href(Index)}>Home</a>
+	<a id="one" href={Route.href(PeopleId({ id: 1 }))}>User 1</a>
+	<a id="two" href={Route.href(PeopleId({ id: 2 }))}>User 2</a>
+	<button id="show-team" onclick={|_| shown = Bool.True}>Team</button>
+	{#if shown}
+		{#await team_now}<p id="team">...</p>{:then t}<p id="team">{t}</p>{/await}
+	{/if}
+	{@render children()}
+</div>

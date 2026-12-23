@@ -1,0 +1,21 @@
+test "a load in a show part: the node goes, the load goes on"
+ok 1 stub-http "u1" "/u/1" 200 "ann" :after 100
+ok 2 expect-no-storage "n-u-1"
+ok 3 click css "#toggle"
+ok 4 expect-text css "#part" "loading"
+ok 5 expect-storage "n-u-1" "1"
+ok 6 click css "#toggle"
+ok 7 expect-count css "#part" 0
+ok 8 expect-text css "#seen" "loading"
+ok 9 advance 200
+ok 10 expect-text css "#seen" "ann"
+ok 11 click css "#stale"
+ok 12 advance 200
+ok 13 expect-storage "n-u-1" "1"
+ok 14 click css "#toggle"
+ok 15 expect-text css "#part" "user: ann"
+ok 16 advance 200
+ok 17 expect-storage "n-u-1" "2"
+ok 18 expect-text css "#part" "user: ann"
+ok 19 expect-law
+passed 19 of 19

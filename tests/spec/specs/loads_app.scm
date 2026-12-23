@@ -1,0 +1,33 @@
+; LD5, the first app of docs/LOAD_DESIGN.md 10 (tests/spec/loads_app): loads in the script of an app
+; template, a chain (`projects` waits for `user`), a record of loads, a load with an argument in
+; an each (`member(id)`), a component with its own load (Card), a write, a reload, and a failed
+; reload that keeps the part.
+(test "loads in an app template: chain, record, rows, component, reload"
+  (setup (app "tests/spec/loads_app/app.roc") (hosts web)) (steps
+ (stub-http "u1" :url "/u/1" :status 200 :body "Ann" :after 10)
+ (stub-http "u2" :url "/u/2" :status 200 :body "Bob" :after 10)
+ (stub-http "u3" :url "/u/3" :status 200 :body "Cy" :after 10)
+ (stub-http "i1" :url "/ids/1" :status 200 :body "a1" :after 5)
+ (stub-http "d1" :url "/details/a1" :status 200 :body "p,q" :after 5)
+ (stub-http "i2" :url "/ids/2" :status 200 :body "a2" :after 5)
+ (stub-http "d2" :url "/details/a2" :status 200 :body "x" :after 5)
+ (stub-http "tm" :url "/team" :status 200 :body "red" :after 5)
+ (stub-http "pu" :url "/rename/1" :status 500 :body "no" :after 20)
+ (click (css "#on")) (expect-text (css "h1") "... (busy)") (expect-text (css "p") "wait") (expect-text (css "h3") "nobody") (expect-text (css "ol") ".........") (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5)
+ (expect-text (css "h1") "Ann") (expect-text (css "h2") "Ann of red: pq") (expect-text (css "b") "2red") (expect-text (css "h4") "none") (expect-text (css "h3") "Hi Ann") (expect-text (css "h5") "Ann") (expect-text (css "ol") "AnnAnnBobBobCyCy")
+ (expect-request :url "/u/1" :method "GET" :count 1) (expect-request :url "/u/3" :method "GET" :count 1) (expect-request :url "/team" :method "GET" :count 1)
+ (click (css "#pick")) (expect-text (css "h4") "Cy") (expect-request :url "/u/3" :method "GET" :count 1)
+ ; the part follows a write and a reload, and keeps its elements
+ (fill (css "#in") "typed")
+ (click (css "#rename")) (expect-text (css "h1") "New") (expect-text (css "h2") "New of red: pq") (expect-value (css "#in") "typed")
+ (click (css "#two")) (expect-text (css "h1") "Bob") (expect-text (css "p") "wait") (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5)
+ (expect-text (css "h2") "Bob of red: x") (expect-value (css "#in") "") (expect-text (css "ol") "AnnAnnBobBobCyCy")
+ (fill (css "#in") "bobs")
+ (click (css "#one")) (expect-text (css "h2") "Ann of red: pq") (expect-value (css "#in") "") (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5)
+ (fill (css "#in") "ann")
+ (click (css "#reload")) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (expect-value (css "#in") "ann")
+ (expect-request :url "/ids/1" :method "GET" :count 2) (expect-request :url "/ids/2" :method "GET" :count 1)
+ ; a failed reload keeps the part
+ (stub-http "u1b" :url "/u/1" :status 500 :body "no" :after 5)
+ (click (css "#again")) (expect-text (css "h1") "Ann (busy)") (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (advance 5) (expect-text (css "h2") "Ann of red: pq") (expect-value (css "#in") "ann")
+ (expect-law)))

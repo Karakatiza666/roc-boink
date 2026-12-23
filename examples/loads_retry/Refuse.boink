@@ -1,0 +1,18 @@
+<script lang="roc" component>
+import core.Loaded
+import Api
+
+# A body that refuses its input with no wait (docs/LOAD_DESIGN.md 3.4): its load ends before the
+# node sees the entry, and the node mounts again with the failed part. The 100 ms rule stops a
+# second load.
+Binds : { refused : Loaded(U64, Str, Api.Problem) }
+
+no = refused.at(1).from(Api.refuse!)
+</script>
+{#await no}
+	<p id="refuse-wait">wait</p>
+{:then v}
+	<p id="refuse-ok">{v}</p>
+{:catch _}
+	<p id="refuse-failed">refused</p>
+{/await}

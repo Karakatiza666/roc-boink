@@ -1,0 +1,34 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# The template of tests/spec/specs/top_at.scm in the macOS vocabulary (LD5, `ctx.top().at(..)`, docs/LOAD_DESIGN.md 4.1).
+# The rows are a stored list, so a handler of a row has the `ctx` of its item, a zoom. A task of
+# `ctx.top().at(log)` runs on the root's `Ctx`: its write after the row went lands.
+Model : { rows : List({ id : U64 }), next : U64, log : Str }
+
+save! : Str -> (Io({}), Writer(Str) => Try({}, [Canceled]))
+save! = |text| |io, w| {
+	io.sleep!(100)?
+	w.write!(|old| if old == "idle" text else "${old} ${text}")
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [{ id: 1 }, { id: 2 }], next: 3, log: "idle" }
+</script>
+
+<vstack spacing={8} padding={All(20)}>
+	<button id="add" onclick={|_| {
+		rows = rows.append({ id: next })
+		next = next + 1
+	}}>Add</button>
+	{#each rows as row (row.id.to_str())}
+		<hstack spacing={8}>
+			<button onclick={|_, ctx| ctx.top().at(log).run!(save!("row${row.id.to_str()}"))}>Save {row.id}</button>
+			<button onclick={|_| rows = rows.drop_if(|r| r.id == row.id)}>Drop {row.id}</button>
+		</hstack>
+	{/each}
+	<text id="log">{log}</text>
+</vstack>

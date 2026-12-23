@@ -1,0 +1,110 @@
+<script lang="roc">
+import core.Codec
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+import core.Remote
+import core.Writer
+import Api
+import Card
+
+ProjectsOf : { user : U64, open : Bool }
+Model : {
+	on : Bool,
+	user_id : U64,
+	open : Bool,
+	picked : Try(U64, [None]),
+	ids : List(U64),
+	users : Loaded(U64, Api.User, Http.Error),
+	project_lists : Loaded(ProjectsOf, List(Str), Http.Error),
+	teams : Loaded({}, Str, Http.Error),
+}
+
+title : Model -> Str
+title = |m| user(m).map(|u| "Hi ${u.name}").ready() ?? "nobody"
+
+reload : Model -> Model
+reload = |m| {
+	n = { ..m, users: user(m).reload() }
+	{ ..n, project_lists: projects(n).reload() }
+}
+
+rename! : Str -> (Io({}), Writer(Model) => Try({}, [Canceled]))
+rename! = |name| |io, w| {
+	id = w.read!(|m| user(m).key) ? |_| Canceled
+	old = w.read!(|m| user(m).ready()) ? |_| Canceled
+	set! = |n| w.write!(|m| { ..m, users: m.users.update(id, |u| { ..u, name: n }) })
+	set!(name)
+	match Http.put("/rename/${old.id.to_str()}").body(Codec.text, name).send!(io, Http.as_text) {
+		Ok(_) => {}
+		Err(_) => set!(old.name)
+	}
+	w.write!(|m| { ..m, users: m.users.invalidate(id) })
+	Ok({})
+}
+
+m0 : Model
+m0 = {
+	on: Bool.False,
+	user_id: 1,
+	open: Bool.True,
+	picked: Err(None),
+	ids: [1, 2, 3],
+	users: Loaded.empty({ keep: 50, max_age: 60_000 }),
+	project_lists: Loaded.empty({ keep: 20, max_age: 60_000 }),
+	teams: Loaded.empty({ keep: 1, max_age: 60_000 }),
+}
+
+expect projects(m0).key == Err(Loading)
+expect {
+	m = { ..m0, users: m0.users.set(1, { id: 1, name: "Ann" }, 0) }
+	projects(m).key == Ok({ user: 1, open: Bool.True }) and title(m) == "Hi Ann"
+}
+
+# declared before what it reads: the order means nothing
+projects = project_lists.at({ user: user.ready()?.id, open }).from(
+	|k, io| {
+		ids = Api.get_text!("/ids/${k.user.to_str()}", io)?
+		Ok(Api.get_text!("/details/${ids}", io)?.split_on(","))
+	},
+)
+
+user = users.at(user_id).from(Api.get_user!)
+team = teams.at({}).from(|_, io| Api.get_text!("/team", io))
+chosen = users.at(picked ? |_| Idle).from(Api.get_user!)
+best = users.at(if open user_id else chosen.ready()?.id).from(Api.get_user!)
+member = |id| users.at(id).from(Api.get_user!)
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| m0
+</script>
+<div>
+<button id="on" onclick={|_| on = Bool.True}>on</button>
+{#if on}
+<main>
+	{@load chosen}
+	<button id="rename" onclick={|_, ctx| ctx.at(model).run!(rename!("New"))}>rename</button>
+	<button id="reload" onclick={|_| model = reload(model)}>reload</button>
+	<button id="again" onclick={|_| users = user.reload()}>again</button>
+	<button id="two" onclick={|_| user_id = 2}>two</button>
+	<button id="one" onclick={|_| user_id = 1}>one</button>
+	<button id="pick" onclick={|_| picked = Ok(3)}>pick</button>
+	<h1>{user.map(|u| u.name).ready() ?? "..."}{if user.loading() " (busy)" else ""}</h1>
+	<h3>{title(model)}</h3>
+	{#await { user, projects, team }.Remote}
+		<p>wait</p>
+	{:then p}
+		<h2>{p.user.name} of {p.team}: {Str.join_with(p.projects, "")}<input id="in" /></h2>
+	{:catch e}
+		<p>{Http.message(e)}</p>
+	{/await}
+	<h4>{chosen.map(|u| u.name).ready() ?? "none"}</h4>
+	<h5>{best.map(|u| u.name).ready() ?? "none"}</h5>
+	<b>{projects.ready().map_ok(|p| p.len().to_str()) ?? ""}{team.ready() ?? ""}</b>
+	<ol>{#each ids as id (id.to_str())}
+		{#await member(id)}<li>...</li>{:then m}<li>{m.name}<Card bind:users={users} id={id} /></li>{/await}
+	{/each}</ol>
+</main>
+{/if}
+</div>

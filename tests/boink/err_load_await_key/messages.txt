@@ -1,0 +1,6 @@
+── ● LOAD AWAIT ── Bad.boink:14:22
+
+14 | <p>{#await user key={id}}<i>wait</i>{:then u}<i>{u}</i>{/await}</p>
+                          ^
+
+A load has its key: change the key in the script.

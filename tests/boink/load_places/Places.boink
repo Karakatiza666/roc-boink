@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+# LD5 (docs/LOAD_DESIGN.md 2.7, 5.2): the node of a load at the root of each part, in a
+# `{#key}`, an `{:else}`, a snippet and a `delay=` part; `user = user(m)` in a function.
+Model : { id : U64, on : Bool, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+
+user = users.at(id).from(get!)
+
+label : Model -> Str
+label = |m| {
+	user = user(m)
+	user.ready() ?? "none"
+}
+</script>
+
+<main>
+	{#key id}
+		{#await user}<p>wait</p>{:then u}<p>{u}</p>{/await}
+	{/key}
+	{#if on}
+		<p>on</p>
+	{:else}
+		{#await user}<i>wait</i>{:then u}<i>{u}</i>{:catch _}<i>failed</i>{/await}
+	{/if}
+	{#snippet row(k)}
+		<li>{#await user}<b>{k}</b>{:then u}<b>{u}</b>{/await}</li>
+	{/snippet}
+	<ul>{@render row(1)}</ul>
+	<div>{#await user delay={200}}<s>wait</s>{:then u}<s>{u}</s>{/await}</div>
+	<h1>{label(model)}</h1>
+</main>

@@ -1,0 +1,16 @@
+test "ctx.top().at: a task of a stored row that went writes at the root"
+ok 1 click role button "Save 1"
+ok 2 click role button "Drop 1"
+ok 3 host "sim"
+ok 4 advance 200
+ok 5 expect-text css "#log" "row1"
+ok 6 click css "#add"
+ok 7 click role button "Save 2"
+ok 8 click role button "Save 3"
+ok 9 click role button "Drop 2"
+ok 10 advance 200
+ok 11 expect-text css "#log" "row1 row2 row3"
+ok 12 expect-count role button "Save 3" 1
+ok 13 host "expect" "running" "0"
+ok 14 expect-law
+passed 14 of 14

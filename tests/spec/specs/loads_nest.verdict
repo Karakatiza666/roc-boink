@@ -1,0 +1,29 @@
+test "loads in nested parts: a settled part, a component's content, a match case"
+ok 1 stub-http "u1" "/u/1" 500 "no" :after 10
+ok 2 stub-http "u2" "/u/2" 200 "Bob" :after 10
+ok 3 stub-http "u3" "/u/3" 200 "Cy" :after 10
+ok 4 stub-http "tm" "/team" 200 "red" :after 5
+ok 5 expect-text css "#c" "choose"
+ok 6 expect-request :url "/u/1" :method "GET" :count 0
+ok 7 click css "#on"
+ok 8 expect-text css "#u" "wait"
+ok 9 advance 10
+ok 10 expect-text css "#u" "The server answered 500"
+ok 11 expect-request :url "/team" :method "GET" :count 0
+ok 12 stub-http "u1b" "/u/1" 200 "Ann" :after 10
+ok 13 click css "#fix"
+ok 14 advance 10
+ok 15 expect-text css "#u" "Annwaitxwait"
+ok 16 expect-request :url "/team" :method "GET"
+ok 17 advance 5
+ok 18 advance 5
+ok 19 expect-text css "#u" "AnnredxBob"
+ok 20 click css "#n"
+ok 21 expect-text css "#u" "Bobredxwait"
+ok 22 advance 10
+ok 23 expect-text css "#u" "BobredxCy"
+ok 24 click css "#b"
+ok 25 expect-text css "#k" "Cy"
+ok 26 expect-request :url "/u/3" :method "GET"
+ok 27 expect-law
+passed 27 of 27

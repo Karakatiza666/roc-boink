@@ -1,0 +1,6 @@
+── ● LOAD ── Bad.boink:11:19
+
+11 | user = users.at(id)
+                       ^
+
+After `.at(key)` comes `.from(load!)`. A load is `user = cache.at(key).from(load!)`, with nothing around it. Put a choice in the key.

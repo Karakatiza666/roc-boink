@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Binds : {}
+Props : { t : Str }
+</script>
+<section><b>{t}</b>{@render children()}</section>

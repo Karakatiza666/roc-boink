@@ -1,0 +1,6 @@
+── ● LOAD NAME ── Bad.boink:13:4
+
+13 | <p>{@load user}</p>
+        ^
+
+`user` is no load of this file. Declare it in the script: `x = cache.at(key).from(load!)`.

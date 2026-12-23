@@ -1,0 +1,13 @@
+<script lang="roc">
+import core.Http
+import core.Io
+import core.Loaded
+
+Model : { id : U64, n : U64, users : Loaded(U64, Str, Http.Error) }
+
+get! : U64, Io({}) => Try(Str, Http.Error)
+get! = |k, io| Http.get("/u/${k.to_str()}").send!(io, Http.as_text)
+# LOAD NAME: a `{@load}` in a file with no load.
+</script>
+
+<p>{@load user}</p>

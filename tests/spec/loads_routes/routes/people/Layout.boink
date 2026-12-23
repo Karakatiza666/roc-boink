@@ -1,0 +1,18 @@
+<script lang="roc">
+import Api
+
+# A nested layout: its own state, and a load of the root's cache at the key of its state. The
+# team has one load for the two nodes of its key.
+Model : { lead : U64 }
+
+crew = root.team.at({}).from(Api.get_team!)
+head = root.users.at(lead).from(Api.get_user!)
+
+init : {} -> Model
+init = |_| { lead: 4 }
+</script>
+<section>
+	{#await crew}<p id="crew">...</p>{:then c}<p id="crew">crew {c}</p>{/await}
+	{#await head}<p id="head">...</p>{:then u}<p id="head">lead {u.name}</p>{/await}
+	{@render children()}
+</section>

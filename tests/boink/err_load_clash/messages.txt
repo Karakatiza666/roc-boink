@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:13:1
+
+13 | user = |m| m.id
+     ^
+
+`user` is a load and another definition: rename one.

@@ -1,0 +1,63 @@
+test "loads in a routed app: root layout, nested layout, page"
+ok 1 stub-http "tm" "/team" 200 "red" :after 5
+ok 2 stub-http "u1" "/u/1" 200 "Ann" :after 40
+ok 3 stub-http "u2" "/u/2" 200 "Bob" :after 10
+ok 4 stub-http "u3" "/u/3" 200 "Cy" :after 30
+ok 5 stub-http "u4" "/u/4" 200 "Di" :after 30
+ok 6 stub-http "i1" "/ids/1" 200 "a1" :after 5
+ok 7 stub-http "d1" "/details/a1" 200 "p,q" :after 5
+ok 8 stub-http "i2" "/ids/2" 200 "a2" :after 5
+ok 9 stub-http "d2" "/details/a2" 200 "x" :after 5
+ok 10 expect-text css "#page" "home"
+ok 11 click css "#show-team"
+ok 12 advance 5
+ok 13 expect-text css "#team" "red"
+ok 14 click css "#one"
+ok 15 expect-text css "#user" "wait"
+ok 16 expect-text css "#title" "wait"
+ok 17 advance 10
+ok 18 expect-text css "ul" "Bobwaitwait"
+ok 19 click css "#rev"
+ok 20 click css "#rev"
+ok 21 advance 10
+ok 22 advance 10
+ok 23 advance 10
+ok 24 advance 10
+ok 25 advance 5
+ok 26 advance 5
+ok 27 expect-text css "ul" "Di"
+ok 28 expect-text css "#title" "Ann: p+q"
+ok 29 expect-text css "b" "p,q"
+ok 30 expect-text css "#team" "red"
+ok 31 expect-text css "#crew" "crew red"
+ok 32 expect-text css "#head" "lead Di"
+ok 33 expect-request :url "/team" :method "GET"
+ok 34 expect-request :url "/u/4" :method "GET"
+ok 35 expect-request :url "/u/3" :method "GET"
+ok 36 click css "#two"
+ok 37 expect-text css "#user" "Bob"
+ok 38 advance 5
+ok 39 advance 5
+ok 40 advance 5
+ok 41 advance 5
+ok 42 advance 5
+ok 43 advance 5
+ok 44 advance 5
+ok 45 expect-text css "#title" "Bob: x"
+ok 46 expect-request :url "/u/2" :method "GET"
+ok 47 expect-request :url "/u/3" :method "GET"
+ok 48 click css "#mine"
+ok 49 expect-text css "#title" "Mine: x"
+ok 50 click css "#home"
+ok 51 expect-text css "#page" "home"
+ok 52 expect-count css "#crew" 0
+ok 53 click css "#two"
+ok 54 expect-text css "#title" "Mine: x"
+ok 55 expect-request :url "/u/2" :method "GET"
+ok 56 click css "#reload"
+ok 57 advance 10
+ok 58 advance 5
+ok 59 expect-text css "#title" "Bob: x"
+ok 60 expect-request :url "/u/2" :method "GET" :count 2
+ok 61 expect-law
+passed 61 of 61

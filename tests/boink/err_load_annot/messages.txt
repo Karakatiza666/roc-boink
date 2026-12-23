@@ -1,0 +1,6 @@
+── ● LOAD ── Bad.boink:11:1
+
+11 | user : Str
+     ^
+
+Remove the annotation of `user`: boink knows the type of a load.

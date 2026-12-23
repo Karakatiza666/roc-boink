@@ -19,12 +19,13 @@
 #   tests/e2e/match_test.roc against examples/match (`{#match}`: payload writes and labels; JF5),
 #   tests/e2e/slots_test.roc against examples/slots (component children; JF7),
 #   tests/e2e/slots_nested_test.roc against examples/slots_nested (content in components),
-#   tests/e2e/slots_args_test.roc against examples/slots_args (slot arguments, slots in eaches).
+#   tests/e2e/slots_args_test.roc against examples/slots_args (slot arguments, slots in eaches),
+#   tests/e2e/loads_retry_test.roc against examples/loads_retry (loads on the real clock; LOAD_DESIGN 3.4).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md}.wasm and
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer,parts,writers,calc,search,rows,plain_await,comps,index,ce,match,slots,slots_nested,slots_args,docs_md,loads_retry}.wasm and
 # served under /todomvc/, ... The tests and specs of the L3 twins (todomvc_l3, jsbench_l3, stress_l3)
 # run on the three templates: BOINK_PAGE_AS (below) makes them open the template's page.
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
@@ -60,7 +61,8 @@ APPS="2 jsbench jsbench tests/e2e/jsbench_l3_test.roc
 4 match match tests/e2e/match_test.roc
 4 slots slots tests/e2e/slots_test.roc
 4 slots_nested slots_nested tests/e2e/slots_nested_test.roc
-4 slots_args slots_args tests/e2e/slots_args_test.roc"
+4 slots_args slots_args tests/e2e/slots_args_test.roc
+4 loads_retry loads_retry tests/e2e/loads_retry_test.roc"
 # The rows of APPS that this run takes (all with no part, none for part 1).
 mine=$(printf '%s\n' "$APPS" | awk -v p="$part" 'p == "" || $1 == p')
 root=$(cd "$(dirname "$0")/.." && pwd)

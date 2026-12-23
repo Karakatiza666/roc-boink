@@ -140,6 +140,13 @@ const Walk = struct {
                 if (w.off > c.e.span.end) try w.push(.{ .name = c.name.text(w.src), .kind = .constant, .at = c.name.start, .detail = c.e.span.text(w.src) });
                 continue;
             }
+            // LD5: `{@load row = member(id)}` names the state, later in its block (LOAD_DESIGN 2.6).
+            if (n.* == .element) if (n.element.load) |l| {
+                const t = l.e.toks;
+                if (t.len > 2 and t[0].kind == .lower and t[1].kind == .eq and w.off > l.e.span.end)
+                    try w.push(.{ .name = w.src[t[0].start..t[0].end], .kind = .constant, .at = t[0].start, .detail = w.src[t[2].start..l.e.span.end] });
+                continue;
+            };
             if (w.off >= e and i + 1 < nodes.len) continue;
             try w.descend(n, e);
             return;

@@ -1,0 +1,6 @@
+── ● LOAD CYCLE ── Bad.boink:12:1
+
+12 | b = users.at(a.ready()? |_| 0).from(get!)
+     ^
+
+The key of `b` reads `a`, and the key of `a` reads `b`.

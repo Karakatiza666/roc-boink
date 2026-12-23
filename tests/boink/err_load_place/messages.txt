@@ -1,0 +1,6 @@
+── ● LOAD PLACE ── Bad.boink:14:14
+
+14 | {#await user}wait{:then u}<i>{u}</i>{/await}
+                  ^
+
+This part has no element for the load: its root is a text. Put an element around it.

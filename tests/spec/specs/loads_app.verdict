@@ -1,0 +1,95 @@
+test "loads in an app template: chain, record, rows, component, reload"
+ok 1 stub-http "u1" "/u/1" 200 "Ann" :after 10
+ok 2 stub-http "u2" "/u/2" 200 "Bob" :after 10
+ok 3 stub-http "u3" "/u/3" 200 "Cy" :after 10
+ok 4 stub-http "i1" "/ids/1" 200 "a1" :after 5
+ok 5 stub-http "d1" "/details/a1" 200 "p,q" :after 5
+ok 6 stub-http "i2" "/ids/2" 200 "a2" :after 5
+ok 7 stub-http "d2" "/details/a2" 200 "x" :after 5
+ok 8 stub-http "tm" "/team" 200 "red" :after 5
+ok 9 stub-http "pu" "/rename/1" 500 "no" :after 20
+ok 10 click css "#on"
+ok 11 expect-text css "h1" "... (busy)"
+ok 12 expect-text css "p" "wait"
+ok 13 expect-text css "h3" "nobody"
+ok 14 expect-text css "ol" "........."
+ok 15 advance 5
+ok 16 advance 5
+ok 17 advance 5
+ok 18 advance 5
+ok 19 advance 5
+ok 20 advance 5
+ok 21 advance 5
+ok 22 advance 5
+ok 23 expect-text css "h1" "Ann"
+ok 24 expect-text css "h2" "Ann of red: pq"
+ok 25 expect-text css "b" "2red"
+ok 26 expect-text css "h4" "none"
+ok 27 expect-text css "h3" "Hi Ann"
+ok 28 expect-text css "h5" "Ann"
+ok 29 expect-text css "ol" "AnnAnnBobBobCyCy"
+ok 30 expect-request :url "/u/1" :method "GET"
+ok 31 expect-request :url "/u/3" :method "GET"
+ok 32 expect-request :url "/team" :method "GET"
+ok 33 click css "#pick"
+ok 34 expect-text css "h4" "Cy"
+ok 35 expect-request :url "/u/3" :method "GET"
+ok 36 fill css "#in" "typed"
+ok 37 click css "#rename"
+ok 38 expect-text css "h1" "New"
+ok 39 expect-text css "h2" "New of red: pq"
+ok 40 expect-value css "#in" "typed"
+ok 41 click css "#two"
+ok 42 expect-text css "h1" "Bob"
+ok 43 expect-text css "p" "wait"
+ok 44 advance 5
+ok 45 advance 5
+ok 46 advance 5
+ok 47 advance 5
+ok 48 advance 5
+ok 49 advance 5
+ok 50 advance 5
+ok 51 advance 5
+ok 52 expect-text css "h2" "Bob of red: x"
+ok 53 expect-value css "#in" ""
+ok 54 expect-text css "ol" "AnnAnnBobBobCyCy"
+ok 55 fill css "#in" "bobs"
+ok 56 click css "#one"
+ok 57 expect-text css "h2" "Ann of red: pq"
+ok 58 expect-value css "#in" ""
+ok 59 advance 5
+ok 60 advance 5
+ok 61 advance 5
+ok 62 advance 5
+ok 63 advance 5
+ok 64 advance 5
+ok 65 advance 5
+ok 66 advance 5
+ok 67 fill css "#in" "ann"
+ok 68 click css "#reload"
+ok 69 advance 5
+ok 70 advance 5
+ok 71 advance 5
+ok 72 advance 5
+ok 73 advance 5
+ok 74 advance 5
+ok 75 advance 5
+ok 76 advance 5
+ok 77 expect-value css "#in" "ann"
+ok 78 expect-request :url "/ids/1" :method "GET" :count 2
+ok 79 expect-request :url "/ids/2" :method "GET"
+ok 80 stub-http "u1b" "/u/1" 500 "no" :after 5
+ok 81 click css "#again"
+ok 82 expect-text css "h1" "Ann (busy)"
+ok 83 advance 5
+ok 84 advance 5
+ok 85 advance 5
+ok 86 advance 5
+ok 87 advance 5
+ok 88 advance 5
+ok 89 advance 5
+ok 90 advance 5
+ok 91 expect-text css "h2" "Ann of red: pq"
+ok 92 expect-value css "#in" "ann"
+ok 93 expect-law
+passed 93 of 93

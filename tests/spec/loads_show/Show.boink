@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Codec
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+import core.Stored
+
+# The template of tests/spec/specs/loads_show.scm, the web twin of tests/dvui/apps/loads_show (LD5, docs/LOAD_DESIGN.md 2.7, 3.2): an
+# `{#await}` on a load in a `show` part. When the part goes, its node goes too: the load goes on
+# and fills the cache, and no node keeps the entry loaded, so an `invalidate` loads nothing
+# until the part comes back.
+Model : { on : Bool, users : Loaded(U64, Str, Http.Error) }
+
+user = users.at(1).from(get_user!)
+
+# Each request counts itself in the local store (`n-u-1`).
+get_user! : U64, Io({}) => Try(Str, Http.Error)
+get_user! = |id, io| {
+	key = Stored.local("n-u-${id.to_str()}", Codec.text)
+	n = U64.from_str(io.load!(key).ok_or("0")).ok_or(0)
+	_ = io.store!(key, (n + 1).to_str())
+	Http.get("/u/${id.to_str()}").send!(io, Http.as_text)
+}
+
+seen : Model -> Str
+seen = |m|
+	match user(m) {
+		Ready(u) => u
+		Failed(_) => "failed"
+		_ => "loading"
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { on: Bool.False, users: Loaded.empty({ keep: 10, max_age: 60000 }) }
+</script>
+
+<main>
+	<button id="toggle" onclick={|_| on = !on}>Toggle</button>
+	<button id="stale" onclick={|_| users = users.invalidate(1)}>Stale</button>
+	{#if on}
+		{#await user}
+			<p id="part">loading</p>
+		{:then u}
+			<p id="part">user: {u}</p>
+		{:catch _}
+			<p id="part">failed</p>
+		{/await}
+	{/if}
+	<p id="seen">{seen(model)}</p>
+</main>

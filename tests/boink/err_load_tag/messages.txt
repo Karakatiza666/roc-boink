@@ -1,0 +1,6 @@
+── ● LOAD NAME ── Bad.boink:14:11
+
+14 | <p>{@load usr}</p>
+               ^
+
+`usr` is no load of this file. Declare it in the script: `usr = cache.at(key).from(load!)`.

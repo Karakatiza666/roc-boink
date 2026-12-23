@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:14:35
+
+14 | <p>{#await user}<i>wait</i>{:then user}<i>{user}</i>{/await}</p>
+                                       ^
+
+`user` is a load. Write `{:then u}`.

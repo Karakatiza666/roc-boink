@@ -1,0 +1,6 @@
+── ● LOAD BODY ── Bad.boink:11:43
+
+11 | user = users.at(id).from(|k, io| get!(k + n, io))
+                                               ^
+
+The body of a load reads its key and `io` only: it cannot read `n`. Put the value in the key.

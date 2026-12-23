@@ -1,0 +1,6 @@
+── ● LOAD ARGUMENTS ── Bad.boink:14:12
+
+14 | <p>{#await member}<i>wait</i>{:then u}<i>{u}</i>{/await}</p>
+                ^
+
+`member` needs its argument: `member(k)`.

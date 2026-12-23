@@ -1,0 +1,23 @@
+<script lang="roc" component>
+import core.Loaded
+import Api
+
+# An `{#await}` on a load at the root of a component (docs/LOAD_DESIGN.md 2.7, 3.4). Its node is in
+# the root element of each part, so the failed part mounts it again. That part is slow to render
+# (20,000 rows, more than 100 ms): the 100 ms rule does not stop the second load. The error stays
+# while the entry loads, so the part does not change and no third load starts.
+Binds : { downs : Loaded(U64, Str, Api.Problem) }
+
+down = downs.at(1).from(Api.get_down!)
+</script>
+{#await down}
+	<p id="down-wait">wait</p>
+{:then v}
+	<p id="down-ok">{v}</p>
+{:catch _}
+	<ul id="down-failed">
+		{#each Api.rows(20000) as r (r.to_str())}
+			<li>{r}</li>
+		{/each}
+	</ul>
+{/await}

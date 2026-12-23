@@ -1,0 +1,6 @@
+── ● LOAD NAME ── Bad.boink:14:14
+
+14 | shown = |_m| user.ready().is_ok()
+                  ^
+
+`user` is a load. In a function write `user(m)`, with `m` the model.
