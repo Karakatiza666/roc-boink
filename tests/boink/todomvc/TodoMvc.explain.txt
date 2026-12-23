@@ -12,6 +12,7 @@ TodoMvc.boink:33:222  write  next_id = next_id + 1  writes next_id
 TodoMvc.boink:35:7  hole  {#if}  reads todos
 TodoMvc.boink:37:71  hole  checked  reads todos.done
 TodoMvc.boink:37:109  handler  change, full  writes todos
+TodoMvc.boink:37:109  map  todos  a full write: the each at TodoMvc.boink:40 shows `todos.keep_if(..)`, not `todos`
 TodoMvc.boink:40:5  keys  {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}  reads todos filter
 TodoMvc.boink:41:10  static  animate:flip = Anim.animate(Anim.flip({})) (html.Anim)  reads nothing
 TodoMvc.boink:41:40  hole  class:completed, TodoMvc.boink:41:66 class:editing  reads todos.done todos.editing
@@ -45,3 +46,4 @@ TodoMvc.boink:61:47  hole  class:selected  reads filter
 TodoMvc.boink:61:83  handler  click, full  writes filter
 TodoMvc.boink:63:9  hole  {#if}  reads todos.done
 TodoMvc.boink:64:50  handler  click, shape  writes todos
+TodoMvc.boink:64:50  keep_if  todos  a full write: the each at TodoMvc.boink:40 shows `todos.keep_if(..)`, not `todos`
