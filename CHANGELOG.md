@@ -125,6 +125,7 @@
 ### Fixed
 
 - On the web, when the browser blocks site data, a storage read or write now answers `Failed` in place of stopping the task with no answer, and a blocked area does not stop the change events of the other area.
+- On Blitz, a released `io.exclusive!` lock is free at once, also while the app starts a child process. Before, the lock could stay held for a moment.
 - On the web, `boink dev` no longer stops with `ERR_HTTP_HEADERS_SENT` when the browser asks for the page before the first build ends. The page says that the app is building, and loads it when the build is good.
 - On the web, a request with a bad URL (`/%E0`, `//`) no longer stops `boink dev`: it gets the answer 400.
 - The message for `on=` on `<boink:effect>` writes `at={...}` once when the tag already has `at=`.

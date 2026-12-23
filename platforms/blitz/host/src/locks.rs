@@ -85,12 +85,14 @@ pub fn try_take(dir: Option<&str>, task: u64, name: &str) -> Take {
     Take::Held(id)
 }
 
-/// End hold `id` (closing its file frees the lock). False when there is no such hold.
+/// End hold `id`: unlock, as a forked child holds the file open until its exec. False when there is no such hold.
 pub fn release(id: u64) -> bool {
     let mut g = HOLDS.lock().unwrap();
     match g.1.iter().position(|h| h.id == id) {
         Some(n) => {
-            g.1.swap_remove(n);
+            if let Some(f) = g.1.swap_remove(n)._file {
+                let _ = f.unlock();
+            }
             true
         }
         None => false,
@@ -128,9 +130,22 @@ mod tests {
         drop(f);
         assert!(release(a));
         assert!(!release(a));
-        // A dropped hold closed its file: the lock is free again, for any task.
+        // A released hold is unlocked: the lock is free again, for any task.
         let Take::Held(b) = try_take(Some(&d), 2, "n") else { panic!("take after release") };
         assert!(release(b));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn release_frees_the_lock_while_a_copy_of_the_file_lives() {
+        let d = dir("copy");
+        let Take::Held(a) = try_take(Some(&d), 1, "copy") else { panic!("first take") };
+        // A child of another thread holds such a copy from its fork to its exec.
+        let copy = HOLDS.lock().unwrap().1.iter().find(|h| h.id == a).unwrap()._file.as_ref().unwrap().try_clone().unwrap();
+        assert!(release(a));
+        let Take::Held(b) = try_take(Some(&d), 2, "copy") else { panic!("take after release") };
+        assert!(release(b));
+        drop(copy);
         let _ = std::fs::remove_dir_all(&d);
     }
 
